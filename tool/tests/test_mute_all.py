@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+from pathlib import Path
 
 import pytest
 
@@ -32,7 +33,7 @@ from sushi_rig.supervisor import parse_lifecycle  # noqa: E402
 from sushi_rig.verify import diff_state  # noqa: E402
 from rig_fixtures import whole_plugins  # noqa: E402
 from test_agent_midi import (  # noqa: E402
-    FBV_PORT, RIG_UP, STATE, PedalboardWorld, log, midi_agent, press, served, settle, until,
+    FBV_PORT, RIG_UP, STATE, PedalboardWorld, Rig, SwitchingRunner, log, midi_agent, press, served, settle, until,
 )
 
 MUTE = {"automatable": True, "value": 0.0, "min_domain_value": 0.0, "max_domain_value": 1.0}
@@ -319,13 +320,24 @@ def test_a_live_switch_never_touches_the_masters_mute():
         ("gain", 0.5)]
 
 
-def test_verify_does_not_call_mute_all_a_config_that_did_not_apply():
+def test_verify_checks_the_masters_mute_against_the_config_or_the_state_file():
+    """Started with `up --muted`, a config whose master mute did not apply is
+    found like any parameter; and given the state file's word (`muted`), the
+    running rig's mute is compared with that, so a mute the start lost, or
+    one set beside the agent, is said rather than ignored."""
     config = {"tracks": [{"name": "master", "plugins": []}],
               "initial_state": [{"processor": "master", "parameters": {"mute": 1.0, "gain": 0.5}}]}
     live = {"processors": {"master": {"parameters": {"mute": 0.0, "gain": 0.5}}}, "tracks": {"master": []}}
-    assert diff_state(config, live) == []
-    live["processors"]["master"]["parameters"]["gain"] = 0.4
-    assert len(diff_state(config, live)) == 1, "the master's other parameters are still checked"
+    assert [str(p) for p in diff_state(config, live)] == ["master: mute did not apply — config 1.0000, rig 0.0000"]
+    assert diff_state(config, live, muted=False) == [], "unmuted since, as the state file says"
+    (said,) = diff_state(config, live, muted=True)
+    assert said.detail == "Mute all: the state file says muted, but Sushi's master is not muted"
+    live["processors"]["master"]["parameters"]["mute"] = 1.0
+    assert diff_state(config, live, muted=True) == []
+    del live["processors"]["master"]["parameters"]["mute"]
+    assert "could not be read" in diff_state(config, live, muted=True)[0].detail
+    live["processors"]["master"]["parameters"].update(mute=1.0, gain=0.4)
+    assert len(diff_state(config, live, muted=True)) == 1, "the master's other parameters are still checked"
 
 
 def test_a_live_switch_keeps_the_state_files_muted():
@@ -345,3 +357,142 @@ def test_up_muted_from_the_command_line_through_the_agent():
     assert lifecycle_request("up", args) == ("/rig/up", {"config_name": "x", "tuner": True, "amp": True,
                                                          "muted": True})
     assert "muted" not in lifecycle_request("up", SimpleNamespace(**{**vars(args), "muted": False}))[1]
+
+
+# --------------------------------------------------------------------------- #
+# PR #258's review: a mute in flight and a switch or a restart; the agent's
+# own record; a muted start whose mute did not apply; jobs_lost from what plays
+# --------------------------------------------------------------------------- #
+
+class Recording(SwitchingRunner):
+    """The runner, noting what the state file said of Mute all as each
+    command started."""
+
+    def __init__(self, rig, world):
+        super().__init__(rig)
+        self.world = world
+        self.muted_at: list = []
+
+    async def __call__(self, args):
+        self.muted_at.append((args[0], self.world.state.get("muted")))
+        return await super().__call__(args)
+
+
+def racing_agent():
+    world = MuteWorld(raw=[])
+    rig = Rig(RIG_UP)
+    runner = Recording(rig, world)
+    agent, fake, _, _, _ = midi_agent(world, runner=runner)
+    agent.describe = rig
+    fake.info["master"] = {"mute": dict(MUTE)}
+    fake.hang_on = "set_parameter"
+    return agent, fake, world, runner
+
+
+def test_a_mute_in_flight_lands_before_a_switch_by_restart_reads_the_state_file():
+    """The switch waits for the live change in flight before it reads the
+    state file, so the next rig comes up with `--muted`, not loud."""
+    agent, fake, world, runner = racing_agent()
+
+    async def test(client):
+        mute = asyncio.ensure_future(client.post("/rig/mute", json={"muted": True}))
+        await until(fake.reached.is_set)
+        switch = asyncio.ensure_future(client.post("/rig/switch", json={"config_name": "lead"}))
+        await asyncio.sleep(0.2)
+        assert runner.calls == [], "the switch waits for the mute"
+        fake.release.set()
+        assert (await mute).status == 200
+        assert (await switch).status == 200, await (await switch).text()
+        assert runner.calls[-1][:2] == ["up", "lead"] and "--muted" in runner.calls[-1], runner.calls
+
+    served(agent, test)
+
+
+def test_a_mute_in_flight_lands_before_a_restart_that_drops_unsaved_work():
+    """`{"discard": true}` skips the unsaved-work guard, which was all that
+    drained the live lock: a restart now drains it whatever, so it reads a
+    state file with the mute in it."""
+    agent, fake, world, runner = racing_agent()
+
+    async def test(client):
+        mute = asyncio.ensure_future(client.post("/rig/mute", json={"muted": True}))
+        await until(fake.reached.is_set)
+        restart = asyncio.ensure_future(client.post("/rig/restart", json={"discard": True}))
+        await asyncio.sleep(0.2)
+        assert runner.calls == []
+        fake.release.set()
+        assert (await mute).status == 200
+        assert (await restart).status == 200
+        assert runner.muted_at == [("restart", True)]
+
+    served(agent, test)
+
+
+def test_the_agents_own_record_of_its_rig_keeps_mute_all_for_a_restart_without_a_state_file():
+    agent, fake, world, runner = mute_agent()
+    kept = []
+    agent.supervisor.keep_muted = kept.append
+
+    async def test(client):
+        assert (await client.post("/rig/mute", json={"muted": True})).status == 200
+        assert (await client.post("/rig/mute", json={"muted": False})).status == 200
+        assert kept == [True, False]
+
+    served(agent, test)
+
+
+def test_a_muted_start_whose_mute_did_not_apply_is_muted_and_said():
+    agent, fake, world, runner = mute_agent()
+    world.state["muted"] = True  # the state file says muted; the fake Sushi is not
+
+    async def test(client):
+        assert (await client.post("/rig/restart", json={"discard": True})).status == 200
+        assert master_mute(fake) == 1.0, "muted after the start"
+        last = (await (await client.get("/health")).json())["agent"]["last_error"]
+        assert last["kind"] == "mute" and "Sushi's master is not muted" in last["message"]
+
+    served(agent, test)
+    # And nothing is asked of Sushi for a run that is not muted.
+    agent, fake, world, runner = mute_agent()
+
+    async def unmuted(client):
+        before = len(fake.calls)
+        assert (await client.post("/rig/restart", json={"discard": True})).status == 200
+        assert not [c for c in fake.calls[before:] if c[1:2] == ("master",)]
+
+    served(agent, unmuted)
+
+
+def test_jobs_lost_is_what_plays_not_what_the_file_says_until_a_restart(tmp_path):
+    """The compiled config that plays binds C on the FBV: Next is lost on
+    it, whatever the file has since. A file that takes C, not yet playing,
+    loses nothing yet."""
+    import json
+
+    from test_agent_midi import FakeWorld, pedal_files
+
+    described = pedal_files(tmp_path)  # the file: no midi:
+    Path(described["config"]).write_text(json.dumps({"tracks": [], "_meta": {"midi_controller": "fbv"},
+                                                     "_midi_agent": [{"control": "c", "cc": 22, "channel": 0,
+                                                                      "bypass": "main/drive"}]}))
+    agent, *_ = midi_agent(FakeWorld(plan=False), described=described)
+    agent.root = tmp_path
+
+    async def plays(client):
+        body = await (await client.get("/midi")).json()
+        assert body["assignments"] is None
+        assert [j["job"] for j in body["jobs_lost"]] == ["next"]
+
+    served(agent, plays)
+    taken = tmp_path / "b"
+    described = pedal_files(taken, midi="midi:\n  controller: fbv\n  controls:\n  - {control: c, bypass: main/drive}\n")
+    Path(described["config"]).write_text(json.dumps({"tracks": [], "_meta": {"midi_controller": None}}))
+    agent, *_ = midi_agent(FakeWorld(plan=False), described=described)
+    agent.root = taken
+
+    async def ahead(client):
+        body = await (await client.get("/midi")).json()
+        assert body["assignments"]["controls"] == [{"control": "c", "bypass": "main/drive"}]
+        assert body["jobs_lost"] == [], "the file is ahead of what plays"
+
+    served(agent, ahead)

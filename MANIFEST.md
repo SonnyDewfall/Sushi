@@ -8013,17 +8013,30 @@ lock. **Held in the state file** (`muted`): a live switch never plans the
 master's mute (`rigfile.diff`), a switch by restart and a restart pass `up
 --muted` (`rig.restart_arguments`, `agent.switch_steps`), which loads the
 config with the master already muted (`rigfile.muted_master`), so a restart
-never comes back loud; `down` ends it with the run. `verify` does not count
-it as a config that did not apply. (A first version also refused the
-master's mute through `POST /live/parameter`; existing tests batch it as an
-ordinary parameter, so that refusal was taken out: the page never sends it.) **The page**: PEDALS says C "Next" and D "Mute
-all", each marked default, and offers both in a badge's select ("C (now
-Next, its default)"); while muted, both screens show a red MUTED band with
+never comes back loud; `down` ends it with the run. (A first version also
+refused the master's mute through `POST /live/parameter`; existing tests
+batch it as an ordinary parameter, so that refusal was taken out: the page
+never sends it.) **The page**: PEDALS says C "Next" and D "Mute all", each
+marked default, and offers both in a badge's select ("C · Next"); while muted, both screens show a red MUTED band with
 the pedal's disc and a one-tap Unmute, a red dot and "Muted" in the status,
 MASTER reading "Muted" with its fader greyed, a red rule under the head and
 "Muted" in the activity zone, after the canvas's `10-stage-muted`; the
 page's own Mute all is beside the master on the rack and beside the Lock on
-the stage, where on a phone the master's fader needs the row. Tests whose
-expectations changed, from A and B stepping to C and D's jobs, are listed in
-the docs commit of `claude/pedal-jobs`. **Not tried on the real FBV or heard through the monitors**; the
-agent and page against fakes only. *(2026-11-28)*
+the stage, where on a phone the master's fader needs the row. The tests
+that pinned A and B stepping rigs (in `test_machine`, `test_midi_listener`,
+`test_rigfile`, `test_agent_midi`, `test_agent_midi_assign` and the fake
+board of `ui_fake.py` the Chromium pedal tests use) now pin C's Next and
+D's Mute all, and Next going round where a step past the last rig was
+refused. **PR #258's review**: what the page shows as muted is Sushi's own
+master mute (`GET /live`), the state file's word only where Sushi could not
+be read, so a mute the file missed still shows, with Unmute; a switch and
+every restart wait for a live change in flight before reading the state
+file, so a mute landing as one starts is not lost to it; the agent's held
+record of its rig keeps Mute all for a restart without a state file; a
+muted start is read back and its mute set and said if it did not apply;
+`verify` compares the master's mute with the config again, or with the
+state file's `muted` where given; `jobs_lost` is read from the compiled
+config that plays, as the listener's bindings are; and PEDALS says
+**Taken** and "C · Next", the sentences in titles. **Not tried on the real
+FBV or heard through the monitors**; the agent and page against fakes
+only. *(2026-11-28)*

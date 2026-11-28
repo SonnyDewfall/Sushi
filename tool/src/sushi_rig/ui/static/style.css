@@ -1077,4 +1077,4 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 .pedal-row .does .tag { margin-left: 6px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--edge);
   font-family: var(--mono); font-size: 10px; color: var(--muted); vertical-align: 1px; }
 .pedal-row .does .lost { margin-left: 6px; color: var(--muted); }
-.pedal-row .does .job-warning { display: block; font-size: 12px; color: var(--refused); }
+.pedal-row .does .job-warning { margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--refused); }

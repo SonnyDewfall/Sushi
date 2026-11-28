@@ -152,9 +152,9 @@ and a toe switch under the pedal:
   quiet, not silent. It cannot ride the master volume.
 - C and D's jobs are their defaults, from the machine's file. A rig may
   give C or D something else to do, as it would A or B: on that rig the
-  switch does that instead, and **PEDALS** says so in red, "on this rig no
-  pedal moves on" (or "no pedal mutes"), so a song is never left without a
-  way on from the board by surprise.
+  switch does that instead, and **PEDALS** marks it **Taken** in red (hold the
+  pointer on it: "on this rig no pedal moves on", or "no pedal mutes"), so a
+  song is never left without a way on from the board by surprise.
 - **The toe switch** (press hard at the toe; it is stiff) flips the pedal
   between its Vol and Wah lights, and the two are separate pedals to the rig:
   `pedal` in Vol and `wah` in Wah, each assigned on its own. So the pedal can
@@ -179,7 +179,7 @@ and shows the control's name (**C**, **pedal**) once something is. To assign:
 
    Only the controls that can do that are offered: footswitches for on/off,
    the pedal for a volume or a knob. C and D are offered too, saying what
-   they do now: **C (now Next, its default)**. Picking one gives it this
+   they do now: **C · Next**. Picking one gives it this
    job on this rig instead, and **PEDALS** then says what the board is
    without.
 3. Pick the control. Pick **none** to take it off again.

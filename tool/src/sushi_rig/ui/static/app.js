@@ -1225,7 +1225,7 @@ function lockButton() {
 }
 
 function statusLine(status) {
-  return h("span", { class: `status tone-${status.tone}`, title: status.tone === "muted" ? R.muteView(state.health).title
+  return h("span", { class: `status tone-${status.tone}`, title: status.tone === "muted" ? R.muteView(state.health, state.live).title
     : status.tone === "up" ? SOUND_NOTE : null },
     h("span", { class: "dot", "aria-hidden": "true" }), ...statusWords(status.detail));
 }
@@ -1338,7 +1338,7 @@ function speakerIcon(muted) {
 }
 
 function muteRegion(regions) {
-  const view = R.muteView(state.health);
+  const view = R.muteView(state.health, state.live);
   const ui = state.muteUi;
   regions.frame.classList.toggle("is-muted", view.muted);
   patch(regions.band, JSON.stringify([view.muted, view.by, view.title, ui.pending]), () => (!view.muted ? null
@@ -2408,7 +2408,7 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     el.classList.toggle("failed", !!failed);
     el.classList.toggle("is-driven", !!driven);
     el.classList.toggle("is-locked", !!locked());
-    const muted = !!mutedSaid && R.muteView(state.health).muted;
+    const muted = !!mutedSaid && R.muteView(state.health, state.live).muted;
     if (mutedSaid) {
       mutedSaid.hidden = !muted;
       el.classList.toggle("is-muted", muted);
@@ -4366,7 +4366,7 @@ function renderStage(regions, model, status) {
   patch(regions.lock, JSON.stringify([state.locked, state.armed]), () => lockButton());
   undoRegion(regions.undo, "stage");
   regions.detail.className = `detail-line tone-${status.tone}`;
-  regions.detail.title = status.tone === "muted" ? R.muteView(state.health).title : status.tone === "up" ? SOUND_NOTE : "";
+  regions.detail.title = status.tone === "muted" ? R.muteView(state.health, state.live).title : status.tone === "up" ? SOUND_NOTE : "";
   patch(regions.detail, status.detail, () => status.detail);
   tilesRegion(regions.tiles);
   problemsRegion(regions.problems);
@@ -4417,9 +4417,9 @@ function pedalBoard() {
 }
 
 // Whether the rack offers pedals at all: a device whose controls can take
-// something, or a map the rig file has.
+// something (a switch with a job too, #224), or a map the rig file has.
 function pedalsShown(board) {
-  return board.ok && (board.controls.some((c) => !c.job && c.takes.length) || board.assignments.length > 0);
+  return board.ok && (board.controls.some((c) => c.takes.length) || board.assignments.length > 0);
 }
 
 // What a unit's badge assigns: its on/off, and each expression control's
@@ -4501,7 +4501,7 @@ function pedalPanel(board, t) {
   const confirm = pu.confirm && pu.confirm.key === t.key ? pu.confirm : null;
   const pick = (name, label, options, value, onChange) => {
     const select = h("select", { name, "aria-label": label, disabled: busy || !!locked, title: locked || null },
-      options.map((o) => h("option", { value: o.value }, o.label)));
+      options.map((o) => h("option", { value: o.value, title: o.title || null }, o.label)));
     // While a move is asked about, its select shows the control picked.
     select.value = confirm && confirm.row === name ? confirm.value : value;
     select.addEventListener("change", () => { pu.row = { name, value: select.value }; onChange(select.value); });
@@ -4514,7 +4514,7 @@ function pedalPanel(board, t) {
       (value) => choosePedal(t, R.pedalChoice(board, r.binding, r.target, value, board.ask ? board.controller : null))));
   }
   if (t.params && t.params.length) {
-    for (const c of board.controls.filter((x) => !x.job && x.takes.includes("parameter"))) {
+    for (const c of board.controls.filter((x) => x.takes.includes("parameter"))) {
       const use = R.pedalUse(board, c.name);
       const here = use && use.binding === "parameter" && String(use.target).startsWith(`${t.path}/`) ? String(use.target).slice(t.path.length + 1) : "";
       const options = [{ value: "", label: "none" }, ...t.params];
@@ -4643,7 +4643,7 @@ function pedalsRegion(el) {
   // an assignment said is shown in its place.
   const behind = pu.result ? null : R.pedalBehind(board);
   patch(el, JSON.stringify([shown, board.controller, board.choose, board.problem, device,
-    rows.map((r) => [r.control, r.name, r.does, r.assigned, r.job, r.default, r.lost, r.warning, r.title])]),
+    rows.map((r) => [r.control, r.name, r.does, r.assigned, r.job, r.default, r.lost, r.warning, r.taken, r.title])]),
     () => (!shown ? [] : [
     h("h2", {}, "PEDALS"),
     board.choose.length ? h("label", { class: "selector pedal-pick" }, h("span", { class: "label", title: "The device this rig's pedal map is for" }, "Device"),
@@ -4665,7 +4665,7 @@ function pedalsRegion(el) {
       h("span", { class: "does", title: r.title || null }, r.does,
         r.default ? h("span", { class: "tag default" }, "default") : null,
         r.lost ? h("s", { class: "lost" }, r.lost) : null,
-        r.warning ? h("span", { class: "job-warning" }, r.warning) : null),
+        r.taken ? h("span", { class: "job-warning", title: `${r.warning[0].toUpperCase()}${r.warning.slice(1)}.` }, r.taken) : null),
       h("span", { class: "value" }),
       h("span", { class: "sr-only heard-said" })))),
     helpAnchor("pedals"),

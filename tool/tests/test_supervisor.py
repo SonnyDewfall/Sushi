@@ -601,6 +601,35 @@ def test_a_muted_rig_restarts_muted(world):
     assert after["muted"] is True
 
 
+def test_a_muted_rig_restarts_muted_from_the_held_record_when_the_state_file_is_gone(world):
+    """PR #258's review: a restart falls back to the agent's own record of
+    the rig it holds when the state file is gone, and that record keeps Mute
+    all as the agent sets it (`keep_muted`)."""
+    asked = []
+    base = world.world.prepare
+
+    def prepare(config_name, *, muted=False, **kwargs):
+        asked.append(muted)
+        return dataclasses.replace(base(config_name, **kwargs), muted=muted)
+
+    supervisor = Supervisor(dataclasses.replace(world.world, prepare=prepare), say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t", tuner=False, amp=False)).ok
+        supervisor.keep_muted(True)
+        assert supervisor.held.record["muted"] is True and supervisor.held.launch.muted is True
+        state_file.clear_state()
+        assert (await supervisor.restart()).ok
+        supervisor.keep_muted(False)
+        record = dict(supervisor.held.record)
+        await supervisor.down()
+        return record
+
+    record = run(go())
+    assert asked == [False, True]
+    assert "muted" not in record
+
+
 @pytest.fixture
 def sigint_ignored():
     """This process started with SIGINT ignored, as an agent started from a

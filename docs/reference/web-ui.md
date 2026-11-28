@@ -772,8 +772,8 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   "Pedal for overdrive"), as a strip's Load… panel opens in the strip: a
   select a target, **none** then each control whose `takes` has that
   binding, one in use elsewhere saying where (**A (now vocal on/off)**) and
-  one with a default job saying it (#224: **C (now Next, its default)**,
-  **D (now Mute all, its default)**). An effect's panel has **On/off** (`bypass`)
+  one with a default job saying it in two words (#224: **C · Next**, **D · Mute
+  all**, the rest in the option's `title`). An effect's panel has **On/off** (`bypass`)
   and, for each expression control, **pedal sweeps** with the unit's
   parameters in its panel's order and labels (`R.pedalParameters`: not a
   profile's control of several, not one it hides, not a read-only one); a
@@ -801,7 +801,8 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   word, marked **default** (C **Next**, D **Mute all**), its `title` saying
   the rest; one the rig's map takes says the map's binding with the job
   struck through and, from `GET /midi`'s `jobs_lost` when no other control
-  has it, **on this rig no pedal moves on** (or **…no pedal mutes**). A
+  has it, **Taken**, whose `title` is the sentence: "On this rig no pedal
+  moves on." (or "…no pedal mutes."). A
   light comes on for 1.5 s when the control's count in `agent.midi.seen`
   moves between two polls (`R.pedalLights`, counted rather than timed, so a
   phone's clock does not matter), on the first sight of one only if it was

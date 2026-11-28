@@ -192,10 +192,13 @@ rigs by the path `POST /rig/switch` takes: live where it can be, otherwise
 change is in the live log with `source: "midi"`. A momentary or single
 footswitch (#191) toggles its bypass or mute on each press, and a pedal on a
 channel's volume is silenced at its heel. A pedal that is not plugged in is
-waited for, and is a problem only where the rig's own map needs it. A machine file's switch whose
-job is `previous-rig` or `next-rig` steps through config/rigs/ by that same
-switch path on every rig, map or no map, stopping at either end; a press
-while a switch or a lifecycle command runs is refused, not queued. Each
+waited for, and is a problem only where the rig's own map needs it. A machine
+file's switch with a job (#224) does it on every rig whose own map does not
+take that switch, map or no map: `next` (C's) steps through config/rigs/ by
+that same switch path, from the last rig round to the first; `mute-all`
+(D's) toggles Mute all (`_mute_all`); `previous-rig`, an older file's,
+steps back, stopping at the first. A press while a switch or a lifecycle
+command runs is refused, not queued. Each
 controller is a port of its own, with a listener of its own. The
 listener starts when a rig comes up (and at the agent's own start, for a rig
 already up) and stops before anything takes the rig down. A port that will
@@ -1105,7 +1108,6 @@ def _refuse_fixed(processor: str, values: dict[str, Any]) -> None:
             why = master_pan_problem(value)
         if why:
             raise AgentError(why)
-
 
 
 def check_bypass(reading: dict[str, Any], processor: str) -> bool | None:
@@ -2437,9 +2439,13 @@ class Agent:
         async with self._lock:
             self.busy = command
             try:
-                if guard is not None:
+                if guard is not None or command == "restart":
+                    # Any live change in flight lands first: a restart's
+                    # guard reads the log, and every restart reads the state
+                    # file, where Mute all is kept (#224), for `up --muted`.
                     async with self._live_lock:
                         pass
+                if guard is not None:
                     refusal = await guard()
                     if refusal is not None:
                         raise _conflict(*refusal)
@@ -2506,7 +2512,40 @@ class Agent:
             self._remember(args, outcome.reason + restored, kind="lifecycle")
             if restored:
                 outcome = Outcome(False, outcome.returncode, outcome.stdout, outcome.stderr.strip() + restored)
+        elif args[:1] in (["up"], ["restart"]):
+            await self._muted_after_start()
         return outcome, args
+
+    async def _muted_after_start(self) -> None:
+        """A run the state file says is muted (Mute all, #224, `up --muted`)
+        checked against Sushi once it is up: a mute that did not apply is
+        said in /health (`last_error`, kind "mute") and on stderr, and set,
+        rather than left loud and believed muted. Nothing for a run that is
+        not muted."""
+        try:
+            state = await asyncio.to_thread(self.switching.read_state) or {}
+        except Exception:  # noqa: BLE001 -- no state file to say muted: nothing to check
+            return
+        if state.get("muted") is not True:
+            return
+        from .verify import mute_problem
+
+        origin = _MidiOrigin("agent", "Mute all")
+        master, parameter = rigfile.MASTER, rigfile.MASTER_MUTE
+        try:
+            async with self._connected(origin) as controller:
+                reading = await self._sushi(origin, self.live.parameter, controller, master, parameter, reading=True)
+                problem = mute_problem(True, check_parameter(reading, master, parameter))
+                if problem is None:
+                    return
+                await self._sushi(origin, self.live.set_parameter, controller, master, parameter, 1.0, reading=False)
+            said = f"{problem.detail} after the start, so the agent muted it"
+        except Exception as exc:  # noqa: BLE001 -- said: a muted rig that may be loud
+            reason = exc.reason if isinstance(exc, web.HTTPException) else f"{type(exc).__name__}: {exc}"
+            said = (f"Mute all: the state file says muted, and the master could not be checked or muted after the "
+                    f"start ({reason}): the rig may be loud")
+        print(f"sushi-rig agent: {said}", file=sys.stderr, flush=True)
+        self._remember(["mute"], said, kind="mute")
 
     # ------------------------------------------------------------------- live
 
@@ -4983,8 +5022,15 @@ class Agent:
                 await self._sushi(origin, self.live.set_parameter, controller, master, parameter,
                                   1.0 if muted else 0.0, reading=False)
             # Under the live lock, so no live switch writes the state file
-            # between Sushi's change and the record of it.
+            # between Sushi's change and the record of it, and a switch or a
+            # restart, which drain the lock before they read the file
+            # (`_switch_held`, `_run_lifecycle`), see it.
             why = await asyncio.to_thread(self._keep_muted, muted)
+            # And in the agent's own record of the rig it holds, which a
+            # restart falls back to when the state file is gone.
+            keep = getattr(self.supervisor, "keep_muted", None)
+            if keep is not None:
+                keep(muted)
         self._mute_last = {"muted": muted, "by": by, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         self.events.publish("mute")
         said: dict[str, Any] = {"muted": muted, "was": was, "kept": why is None}
@@ -4996,18 +5042,19 @@ class Agent:
     def _keep_muted(self, muted: bool) -> str | None:
         """Write Mute all into the state file (`muted`, only while muted), or
         say why it could not be: None when it is there."""
+        word = "muted" if muted else "unmuted"
         try:
             now = self.switching.read_state()
             if not now:
-                return ("Mute all is set in Sushi, but there is no state file to keep it in, so a restart "
-                        "comes back " + ("loud" if muted else "as it was"))
+                return (f"Sushi's master is {word}, but there is no state file to keep that in, so a restart "
+                        f"may not come back {word}")
             after = {k: v for k, v in now.items() if k != "muted"}
             if muted:
                 after["muted"] = True
             if after != now:
                 self.switching.write_state(after)
         except Exception as exc:  # noqa: BLE001 -- said: Sushi holds it either way
-            return (f"Mute all is set in Sushi, but the state file could not be written ({type(exc).__name__}: "
+            return (f"Sushi's master is {word}, but the state file could not be written ({type(exc).__name__}: "
                     f"{exc}), so a restart comes back as the file says")
         return None
 
@@ -5027,9 +5074,9 @@ class Agent:
         or previous-rig from an older file), `takes` what a rig's map may
         bind it to (`rigfile.takes`; a switch with a job too, whose job the
         map's binding then replaces on that rig). `jobs_lost` is each job no
-        control does on the running rig because its file's map takes every
-        control that has it (`machine.jobs_lost`), with the warning PEDALS
-        shows. `targets` is each binding's target as the rig file writes
+        control does on the running rig because the map it plays takes every
+        control that has it (`_jobs_lost`: the compiled config's, as the
+        listener's), with the warning PEDALS shows. `targets` is each binding's target as the rig file writes
         it. `rig` is the running rig file's name or None, `assignments` its
         `midi:` section as the file says it (None without one), `rigs` the
         order a step and a Program Change count through, and `listening` the
@@ -5083,14 +5130,38 @@ class Agent:
                             for c in rig.midi.controls
                         ],
                     }
-                    # A rig's map that takes every switch with a job (#224):
-                    # allowed, and said in PEDALS ("on this rig no pedal
-                    # moves on").
-                    from .machine import jobs_lost
-
-                    answer["jobs_lost"] = jobs_lost(answer["controllers"], rig.midi.controller,
-                                                    {c.control for c in rig.midi.controls})
+            answer["jobs_lost"] = self._jobs_lost(
+                described, answer["controllers"], rig.midi if answer["rig_problem"] is None else None)
         return answer
+
+    @staticmethod
+    def _jobs_lost(described: dict[str, Any], controllers: list[dict[str, Any]], file_map: Any) -> list[dict[str, Any]]:
+        """`machine.jobs_lost` for what plays (#224): a rig's map that takes
+        every switch with a job is allowed, and said in PEDALS ("on this rig
+        no pedal moves on"). Read from the running compiled config, as the
+        listener's `plan_for` reads it (its `_meta` controller and the
+        controls its `_midi_agent` binds), not the rig file, which may be
+        ahead of it until a restart; the file's map only for a config
+        compiled before the controller was recorded in it, as `plan_for`
+        does then."""
+        import json
+
+        from .machine import jobs_lost
+
+        try:
+            config = json.loads(Path(described["config"]).read_text())
+        except (KeyError, TypeError, OSError, ValueError):
+            config = None
+        meta = (config.get("_meta") if isinstance(config, dict) else None) or {}
+        if isinstance(meta, dict) and rigfile.MIDI_CONTROLLER in meta:
+            controller = meta[rigfile.MIDI_CONTROLLER]
+            taken = {e["control"] for e in (config.get(rigfile.AGENT_BINDINGS) or [])
+                     if isinstance(e, dict) and isinstance(e.get("control"), str)}
+        elif file_map is not None:
+            controller, taken = file_map.controller, {c.control for c in file_map.controls}
+        else:
+            return []
+        return jobs_lost(controllers, controller, taken)
 
     def _midi_behind(self, described: dict[str, Any], path: Path, machine_file: Path) -> dict[str, Any] | None:
         """Whether the running rig's pedal mappings are behind its file
@@ -5575,6 +5646,11 @@ class Agent:
             raise SwitchRefused(
                 f"no rig is running to switch from ({described.get('message')}): POST /rig/up", "no_rig")
         world = self.switching
+        # A live change in flight lands first (busy is set, so none starts):
+        # Mute all writes the state file under the live lock, and a switch by
+        # restart reads `muted` from it for `up --muted` (#224).
+        async with self._live_lock:
+            pass
         state = await asyncio.to_thread(world.read_state) or {}
         if amp_on and state.get("amp_requested") is False:
             # As the switch sees the run only: the `up` it restarts into

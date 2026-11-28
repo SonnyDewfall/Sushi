@@ -97,7 +97,7 @@ def test_only_the_controls_that_can_take_a_target_are_offered_and_a_job_as_its_d
       };""", MIDI)
     assert out["controller"] == "fbv"
     assert out["onoff"] == [["", "none"], ["a", "A (now board/overdrive on/off)"], ["b", "B"],
-                            ["c", "C (now Next, its default)"], ["d", "D (now Mute all, its default)"]]
+                            ["c", "C · Next"], ["d", "D · Mute all"]]
     assert out["mute"] == ["", "a", "b", "c", "d"], "every switch, C and D with their jobs too (#224)"
     assert out["volume"] == [["", "none"], ["pedal", "pedal (now vocal volume)"]]
     assert out["on"] == ["a", "pedal", None]
@@ -162,18 +162,22 @@ def test_c_and_d_say_their_jobs_as_defaults_and_a_rig_that_takes_one_says_what_i
         "jobs_lost": [{"job": "next", "controls": ["c"], "warning": "on this rig no pedal moves on"},
                       {"job": "mute-all", "controls": ["d"], "warning": "on this rig no pedal mutes"}]}}
     out = rigjs(blank, """
-      const row = (r) => [r.name, r.does, r.default, r.lost, r.warning];
+      const row = (r) => [r.name, r.does, r.default, r.lost, r.warning, r.taken];
       return {
         plain: R.pedalSummary(R.pedalBoard(arg[0]), {}, 0).map(row),
         taken: R.pedalSummary(R.pedalBoard(arg[1]), {}, 0).map(row),
         titles: R.pedalSummary(R.pedalBoard(arg[1]), {}, 0).map((r) => r.title),
         option: R.pedalOptions(R.pedalBoard(arg[1]), 'mute', 'board').map((o) => o.label),
         words: ['next', 'mute-all', 'previous-rig'].map(R.jobWord),
+        titles_offered: R.pedalOptions(R.pedalBoard(arg[0]), 'mute', 'board').map((o) => o.title || null),
       };""", [MIDI, taken])
-    assert out["plain"][2:4] == [["C", "Next", True, None, None], ["D", "Mute all", True, None, None]]
-    assert out["plain"][1] == ["B", "nothing on this rig", False, None, None]
-    assert out["taken"][2:4] == [["C", "board/overdrive on/off", False, "Next", "on this rig no pedal moves on"],
-                                 ["D", "vocal on/off", False, "Mute all", "on this rig no pedal mutes"]]
+    # Two words in the option, the rest in its title (the UI's text rule).
+    assert out["titles_offered"][:3] == [None, None, None]
+    assert out["titles_offered"][3].startswith("C is Next now, its default from the machine file.")
+    assert out["plain"][2:4] == [["C", "Next", True, None, None, None], ["D", "Mute all", True, None, None, None]]
+    assert out["plain"][1] == ["B", "nothing on this rig", False, None, None, None]
+    assert out["taken"][2:4] == [["C", "board/overdrive on/off", False, "Next", "on this rig no pedal moves on", "Taken"],
+                                 ["D", "vocal on/off", False, "Mute all", "on this rig no pedal mutes", "Taken"]]
     assert "its default job, Next, is off here" in out["titles"][2] and "On this rig no pedal moves on" in out["titles"][2]
     assert out["option"][3:] == ["C (now board/overdrive on/off)", "D (now vocal on/off)"]
     assert out["words"] == ["Next", "Mute all", "Previous"]
@@ -211,7 +215,7 @@ def test_a_switch_is_assigned_to_an_effects_on_off_from_its_row_and_plays_now(br
     panel = open_panel(p, "overdrive")
     onoff = panel.get_by_label("overdrive on/off")
     expect(onoff.locator("option")).to_have_text(
-        ["none", "A", "B", "C (now Next, its default)", "D (now Mute all, its default)"])
+        ["none", "A", "B", "C · Next", "D · Mute all"])
     onoff.select_option("a")
     expect(summary(p, "a")).to_have_text("board/overdrive on/off")
     expect(badge(p, "overdrive")).to_have_text("A")
@@ -237,7 +241,7 @@ def test_a_control_in_use_says_where_it_is_and_moves_at_once_saying_where_it_cam
     panel = open_panel(p, "vocal")
     mute = panel.get_by_label("vocal on/off")
     expect(mute.locator("option")).to_have_text(
-        ["none", "A (now board/overdrive on/off)", "B", "C (now Next, its default)", "D (now Mute all, its default)"])
+        ["none", "A (now board/overdrive on/off)", "B", "C · Next", "D · Mute all"])
     mute.select_option("a")
     expect(summary(p, "a")).to_have_text("vocal on/off")
     expect(p.locator(".pedal-panel .confirm")).to_have_count(0)

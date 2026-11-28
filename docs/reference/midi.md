@@ -248,8 +248,8 @@ It is the page's Mute all too (`POST /rig/mute`, [the agent](agent.md#mute-all-2
 **A rig's map may take C or D.** It is allowed: on that rig the switch does the
 map's binding, and its job is gone. When no other control has the job, the
 board is then without it, and `GET /midi`'s `jobs_lost` says so; PEDALS shows
-the job struck through, with "on this rig no pedal moves on" (or "…no pedal
-mutes"). The rig's binding wins only on the controller its map is written for.
+the job struck through, marked **Taken**, its title saying "On this rig no
+pedal moves on." (or "…no pedal mutes."). The rig's binding wins only on the controller its map is written for.
 
 **An older machine file** (A `previous-rig`, B `next-rig`) still loads and does
 what it says: A steps back, B steps on (round from the last rig, now that
@@ -353,8 +353,10 @@ curl localhost:8029/midi
 - `controllers` lists every controller in the machine file the running rig was
   compiled against, or this host's file when no rig is up. A control's `job`
   is its default (#224); it takes what its kind takes all the same.
-- `jobs_lost` is each job no control does on the running rig, because its
-  file's map takes every control that has it, with the warning PEDALS shows.
+- `jobs_lost` is each job no control does on the running rig, because the map
+  it plays takes every control that has it, with the warning PEDALS shows. It
+  is read from the compiled config that plays, as the listener's bindings
+  are, not the rig file, which may be ahead of it until a restart.
 - `assignments` is the running rig file's `midi:`, as the file says it, or
   null when it has none.
 - `rigs` is the order Next steps through.

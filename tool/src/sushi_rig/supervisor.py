@@ -901,6 +901,18 @@ class Supervisor:
         if model is not None:
             held.launch = dataclasses.replace(held.launch, amp_model=model, amp_model_requested=override)
 
+    def keep_muted(self, muted: bool) -> None:
+        """Mute all (#224) in the agent's own record of the rig it holds, as
+        in the state file: a restart reads the file first and falls back to
+        this record when the file is gone, which then still says it."""
+        held = self.held
+        if held is None:
+            return
+        held.launch = dataclasses.replace(held.launch, muted=muted)
+        if held.record is not None:
+            record = {k: v for k, v in held.record.items() if k != "muted"}
+            held.record = {**record, "muted": True} if muted else record
+
     async def restart(self, amp: bool = False) -> Outcome:
         """`rig.restart`'s steps with the agent's own `down` and `up`, and its
         words. What to bring back is read from the state file first, as the

@@ -1349,8 +1349,8 @@ export function rigStatus(health, live) {
   if (live && !live.ok) return { tone: "down", title: name, detail: `Up, but Sushi did not answer: ${live.reason}`, measured: false };
   const up = duration(rig.uptime_seconds);
   // Mute all (#224): said first, in a word, and the dot red, so a silent
-  // rig is never read as a healthy one.
-  if (rig.muted === true) {
+  // rig is never read as a healthy one. Sushi's own word (`mutedNow`).
+  if (mutedNow(health, live)) {
     return { tone: "muted", title: name, detail: `Muted · Up${up ? " " + up : ""} · sound not measured`, measured: false };
   }
   return { tone: "up", title: name, detail: `Up${up ? " " + up : ""} · sound not measured`, measured: false };
@@ -1365,21 +1365,38 @@ export function rigStatus(health, live) {
 
 export const MUTE_TITLE = "Mute all: mutes the master out to the monitors. Takes keep recording every channel, and a channel muted on its own stays muted after Unmute. Held through a rig switch and a restart. Not an Undo step: Unmute, or D on the board, brings it back.";
 
-// What the page shows of it: `{muted, by, can, label, title}`. `by` is the
-// pedal that muted it ("D"), null for the page or not known; `can` whether
-// a tap would be sent (a rig up, nothing running).
-export function muteView(health) {
+// Whether Mute all holds, as Sushi has it: the master's own `mute`, read with
+// the rig (GET /live, `live` the page's answer), and the state file's word
+// (`rig.muted`) only where Sushi could not be read. The file is what a
+// restart brings back; Sushi is what the monitors hear, so a mute the file
+// missed (its write failed, a call that timed out after Sushi took it, a
+// /live/parameter change) is still shown, and Unmute still offered.
+export function mutedNow(health, live) {
+  const rig = health && health.ok ? health.body.rig || {} : {};
+  if (!rig.running) return false;
+  const value = valueOf(live && live.ok ? live.body : null, MASTER, "mute");
+  return value !== null ? value >= 0.5 : rig.muted === true;
+}
+
+// What the page shows of it: `{muted, by, since, can, label, title, file}`.
+// `muted` is Sushi's (`mutedNow`); `file` is the state file's word where it
+// differs from Sushi's, else null. `by` is the pedal that muted it ("D"),
+// null for the page or not known; `can` whether a tap would be sent (a rig
+// up, nothing running).
+export function muteView(health, live = null) {
   const rig = health && health.ok ? health.body.rig || {} : {};
   const agent = health && health.ok ? health.body.agent || {} : {};
-  const muted = !!rig.running && rig.muted === true;
+  const muted = mutedNow(health, live);
+  const file = rig.running && (rig.muted === true) !== muted ? (rig.muted === true ? "muted" : "unmuted") : null;
   const last = agent.mute || null;
   const by = muted && last && last.muted && typeof last.by === "string" && last.by !== "page" ? pedalName(last.by) : null;
   const can = !!rig.running && !agent.busy;
-  const title = !rig.running ? "No rig is up to mute."
+  const differs = file ? ` The state file says ${file}, so a restart would come back ${file}: ${muted ? "Unmute" : "Mute all"} puts the two together again.` : "";
+  const title = (!rig.running ? "No rig is up to mute."
     : muted ? `Muted${by ? ` by ${by}` : ""}: the monitors hear nothing from the master, and takes keep recording every channel. Unmute brings it back${by ? `, as ${by} does` : ""}.`
-      : MUTE_TITLE;
+      : MUTE_TITLE) + differs;
   const since = muted && last && last.muted ? last.at || null : null;
-  return { muted, by, since, can, label: muted ? "Unmute" : "Mute all", title };
+  return { muted, by, since, can, label: muted ? "Unmute" : "Mute all", title, file };
 }
 
 export function muteCall(muted) {
@@ -3971,9 +3988,11 @@ export function pedalOptions(board, binding, target) {
     if (!c.takes.includes(binding)) continue;
     const use = pedalUse(board, c.name);
     const elsewhere = use && !(use.binding === binding && sameTarget(use.target, target));
+    const job = !use && c.job;
     const label = elsewhere ? `${pedalName(c.name)} (now ${pedalSaid(use.binding, use.target)})`
-      : !use && c.job ? `${pedalName(c.name)} (now ${jobWord(c.job)}, its default)` : pedalName(c.name);
-    options.push({ value: c.name, label });
+      : job ? `${pedalName(c.name)} · ${jobWord(c.job)}` : pedalName(c.name);
+    options.push({ value: c.name, label,
+      ...(job ? { title: `${pedalName(c.name)} is ${jobWord(c.job)} now, its default from the machine file. Chosen here, it does this on this rig instead.` } : {}) });
   }
   return options;
 }
@@ -4066,7 +4085,8 @@ export function pedalLights(held, health, controller, now) {
 // (#224) does its job, marked `default`, unless the rig's map takes it:
 // then it does the map's binding, its job is `lost` (struck through), and
 // `warning` says what the board is then without, when no other control
-// has the job ("on this rig no pedal moves on"). `title` says the rest.
+// has the job ("on this rig no pedal moves on"), shown as a word (`taken`,
+// "Taken") with the sentence in `title`, which says the rest.
 export function pedalSummary(board, lights, now) {
   return board.controls.map((c) => {
     const use = pedalUse(board, c.name);
@@ -4080,7 +4100,8 @@ export function pedalSummary(board, lights, now) {
         : `${pedalName(c.name)}: ${JOB_TITLES[job] || jobWord(job)} Its default, from the machine file; a rig's pedal map may take it.`)
       : null;
     return { control: c.name, name: pedalName(c.name), does, assigned: !!use, job: !!job,
-      default: !!job && !use, lost: job && use ? jobWord(job) : null, warning: lost ? lost.warning : null, title,
+      default: !!job && !use, lost: job && use ? jobWord(job) : null, warning: lost ? lost.warning : null,
+      taken: lost ? "Taken" : null, title,
       lit: !!light && light.until > now, value: c.kind === "expression" && light ? light.value : null,
       heard: !!light };
   });

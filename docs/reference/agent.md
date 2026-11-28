@@ -1163,24 +1163,46 @@ curl localhost:8029/health | jq '.rig.muted, .agent.mute'    # true, and its las
   (`tool/spikes/master_mute/`): the master to digital silence, both stems at
   their level, a vocal muted alone still muted after Unmute.
 - **Kept in the state file** (`muted: true`, only while muted), written under
-  the live lock so a live switch cannot write the file between the two; `/health`'s
-  `rig.muted` reads it, and `status` prints `master MUTED`. A live switch
-  never plans the master's mute (`rigfile.diff`), so it holds; a switch by
-  restart and a restart (`rig.restart_arguments`) run `up --muted`, which
-  loads the config with the master already muted (`rigfile.muted_master`):
-  the new Sushi is silent from its first sample. A `down` ends the run, and
-  the mute with it: the next `up` is unmuted unless asked (`up --muted`, or
-  `"muted": true` on `POST /rig/up`).
+  the live lock so a live switch cannot write the file between the two, and
+  in the agent's own record of the rig it holds (`Supervisor.keep_muted`),
+  which a restart falls back to when the file is gone. `/health`'s
+  `rig.muted` reads the file, and `status` prints `master MUTED`. A live
+  switch never plans the master's mute (`rigfile.diff`), so it holds; a
+  switch by restart and a restart (`rig.restart_arguments`) run `up --muted`,
+  which loads the config with the master already muted
+  (`rigfile.muted_master`): the new Sushi is silent from its first sample.
+  Both wait for a live change in flight before they read the file (the
+  live lock, taken and let go: `_switch_held`, and `_run_lifecycle` for
+  every restart, `{"discard": true}` included), so a mute that lands as a
+  switch starts is not lost to it. After an `up` or a restart of a run the
+  file says is muted, the agent reads the master's mute back
+  (`verify.mute_problem`): one that did not apply is set, and said in
+  `/health` (`last_error`, kind `mute`) and on stderr. A `down` ends the run,
+  and the mute with it: the next `up` is unmuted unless asked (`up --muted`,
+  or `"muted": true` on `POST /rig/up`).
+- **What the page shows is Sushi's word**: the master's `mute` as `GET /live`
+  reads it, and the state file's `rig.muted` only where Sushi could not be
+  read. A mute the file missed (its write failed, a call that timed out after
+  Sushi took it, a `POST /live/parameter` on the master's `mute`) still shows
+  as muted, with Unmute, and the title says what the file says instead.
 - **Not an Undo step**, and not logged: D, or Unmute, is the way back. Not
-  behind the page's lock either, which is the page's. `verify` does not count
-  it as a config that did not apply. (`POST /live/parameter` on the master's
-  `mute` still sets it as any parameter, logged and undoable, without the
-  state file; the page never does that.)
+  behind the page's lock either, which is the page's. `verify` compares the
+  master's mute with the config, as any parameter, so a config started muted
+  whose mute did not apply is found; given the state file's `muted`
+  (`diff_state(..., muted=)`), with that instead. (`POST /live/parameter` on
+  the master's `mute` still sets it as any parameter, logged and undoable,
+  without the state file; the page never does that.)
 - **Answers.** `kept: false` with `why` when Sushi took it and the state file
   could not be written (a restart would come back as the file says). `409
-  not_running` with no rig up; `409 busy` while a lifecycle command or a
-  switch runs (a press of D then is refused and said in `/health`'s
-  `agent.midi`); `400` for a rig with no master track, or a body other than
+  not_running` with no rig up; `409 busy` while a lifecycle command (`up`,
+  `down`, `restart`), a rig switch (a page's, C's, a Program Change's), or a
+  rig file edit (a pedal assigned, a channel loaded or removed, a revert, a
+  reload) holds the agent: a rig half up or half down, or one about to be
+  replaced, is not one to set live, and its state file is about to be
+  written by the change that holds it. Refused, not queued, as every live
+  change is then: press again once it is done. A press of D then is refused
+  and said in `/health`'s `agent.midi`, and the page's tap in the activity
+  zone; `400` for a rig with no master track, or a body other than
   `{"muted": true|false}`; `502` or `504` as any change Sushi fails. Each
   change is pushed as `mute` (#139).
 

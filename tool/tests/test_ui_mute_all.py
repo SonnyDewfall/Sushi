@@ -65,7 +65,8 @@ def test_a_rig_whose_map_takes_c_says_no_pedal_moves_on(browser):
         row = p.locator('section.pedals .pedal-row[data-control="c"]')
         expect(row.locator(".does")).to_contain_text("board/overdrive on/off")
         expect(row.locator(".lost")).to_have_text("Next")
-        expect(row.locator(".job-warning")).to_have_text("on this rig no pedal moves on")
+        expect(row.locator(".job-warning")).to_have_text("Taken")
+        expect(row.locator(".job-warning")).to_have_attribute("title", "On this rig no pedal moves on.")
         expect(row.locator(".tag.default")).to_have_count(0)
         expect(p.locator('section.pedals .pedal-row[data-control="d"] .job-warning')).to_have_count(0)
         # And pressed, it is the map's bypass, not a switch of rig.
@@ -84,11 +85,12 @@ def test_c_and_d_are_offered_in_a_badges_select_saying_their_default(browser, pe
 
     onoff = open_panel(p, "overdrive").get_by_label("overdrive on/off")
     expect(onoff.locator("option")).to_have_text(
-        ["none", "A", "B", "C (now Next, its default)", "D (now Mute all, its default)"])
+        ["none", "A", "B", "C · Next", "D · Mute all"])
     onoff.select_option("d")
     row = p.locator('section.pedals .pedal-row[data-control="d"]')
     expect(row.locator(".lost")).to_have_text("Mute all")
-    expect(row.locator(".job-warning")).to_have_text("on this rig no pedal mutes")
+    expect(row.locator(".job-warning")).to_have_text("Taken")
+    expect(row.locator(".job-warning")).to_have_attribute("title", "On this rig no pedal mutes.")
     page.close()
 
 
@@ -225,4 +227,57 @@ def test_a_refused_mute_is_said_in_the_activity_zone(browser, pedals_served):
     expect(refused.locator("strong")).to_have_text("Not muted")
     expect(refused).to_have_attribute("title", re.compile("still running"))
     assert master_mute(s) == 0.0
+    page.close()
+
+
+# --------------------------------------------------------------------------- #
+# PR #258's review: muted is Sushi's word, the state file's only as a fallback
+# --------------------------------------------------------------------------- #
+
+def test_muted_is_what_sushi_says_and_the_state_file_only_where_sushi_was_not_read(browser, pedals_served):
+    from test_ui import rigjs
+
+    page = Page(browser, pedals_served.url + "/profiles")
+    out = rigjs(page.page, """
+      const health = (muted) => ({ok: true, body: {rig: {running: true, config_name: 'r', uptime_seconds: 60,
+        ...(muted ? {muted: true} : {})}, agent: {}}});
+      const live = (v) => ({ok: true, body: {parameter_info: {master: {mute: {automatable: true, value: v}}}}});
+      const view = (h, l) => { const v = R.muteView(h, l); return [v.muted, v.label, v.file]; };
+      return {
+        agree: view(health(true), live(1)),
+        sushiOnly: view(health(false), live(1)),
+        fileOnly: view(health(true), live(0)),
+        unread: view(health(true), {ok: false, reason: 'no answer'}),
+        none: view(health(false), null),
+        tone: R.rigStatus(health(false), live(1)).tone,
+        toneFile: R.rigStatus(health(true), live(0)).tone,
+        title: R.muteView(health(false), live(1)).title,
+      };""")
+    assert out["agree"] == [True, "Unmute", None]
+    assert out["sushiOnly"] == [True, "Unmute", "unmuted"], "silent, so Unmute is offered whatever the file says"
+    assert out["fileOnly"] == [False, "Mute all", "muted"]
+    assert out["unread"] == [True, "Unmute", None], "Sushi not read: the file's word"
+    assert out["none"] == [False, "Mute all", None]
+    assert (out["tone"], out["toneFile"]) == ("muted", "up")
+    assert "The state file says unmuted, so a restart would come back unmuted" in out["title"]
+    page.close()
+
+
+def test_a_master_muted_beside_the_state_file_shows_muted_and_unmute_works(browser, pedals_served):
+    """Sushi muted with the state file not saying so (its write failed, a
+    call that timed out after Sushi took it, a /live/parameter change): the
+    page shows it muted, from Sushi's own value, and Unmute puts both right."""
+    s = pedals_served
+    with s.rig.lock:
+        s.rig.info["master"]["mute"]["value"] = 1.0
+    assert "muted" not in s.save.state
+    page = stage(browser, s)
+    p = page.page
+    band = p.locator(".stage-head .muted-band")
+    expect(band).to_be_visible()
+    expect(p.locator(".stage-head .row button.mute-all")).to_have_text("Unmute")
+    expect(band).to_have_attribute("title", re.compile("The state file says unmuted"))
+    band.get_by_role("button", name="Unmute").click()
+    until(lambda: master_mute(s) == 0.0)
+    expect(band).to_have_count(0)
     page.close()
