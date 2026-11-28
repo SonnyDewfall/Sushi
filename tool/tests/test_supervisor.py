@@ -575,6 +575,32 @@ def test_restart_brings_back_what_was_asked_for_in_a_new_group(world):
         config_name="t", tuner=False, amp=False, amp_model=None, visualiser_tap=True)
 
 
+def test_a_muted_rig_restarts_muted(world):
+    """Mute all (#224): the agent keeps `muted` in the state file, and a
+    restart asks `up` for the master muted, so the new Sushi is silent from
+    its first sample and the state file it writes still says so."""
+    asked = []
+    base = world.world.prepare
+
+    def prepare(config_name, *, muted=False, **kwargs):
+        asked.append(muted)
+        return dataclasses.replace(base(config_name, **kwargs), muted=muted)
+
+    supervisor = Supervisor(dataclasses.replace(world.world, prepare=prepare), say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t", tuner=False, amp=False)).ok
+        state_file.write_state({**state_file.read_state(), "muted": True})  # as `Agent._mute_all` keeps it
+        assert (await supervisor.restart()).ok
+        after = state_file.read_state()
+        await supervisor.down()
+        return after
+
+    after = run(go())
+    assert asked == [False, True]
+    assert after["muted"] is True
+
+
 @pytest.fixture
 def sigint_ignored():
     """This process started with SIGINT ignored, as an agent started from a

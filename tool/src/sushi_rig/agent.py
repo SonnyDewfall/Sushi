@@ -17,6 +17,8 @@ its listener are retired (#139, #218); the page is the control surface.
     POST /rig/restart   {"discard"?} -- refused (409 unsaved) if it would drop changes no save wrote
     POST /rig/switch    {"config_name" (required)} -- to a rig of config/rigs, live where it can be (#93)
     GET  /midi          the machine's MIDI devices, what each control may take, the running rig's assignments (#191)
+    POST /rig/mute      {"muted": true|false} -- Mute all (#224): the master out to the monitors, the takes
+                        still recording; kept in the state file through switches and restarts; not an Undo step
     POST /rig/midi/assign  {"control", <binding>: <target>} or {"control", "none": true}, "controller"? --
                         a pedal control in the running rig's file's midi: (#192); live where only the agent's
                         bindings change, else at the next restart; written, never committed
@@ -873,6 +875,7 @@ def rebinding_refusal(host: str | None, names: Any) -> str | None:
 
 def lifecycle_arguments(
     command: str, body: dict[str, Any] | None, *, local: bool = False, machine: str | None = None,
+    muted: bool = False,
 ) -> list[str]:
     """The CLI arguments for one lifecycle request, or `AgentError`.
 
@@ -887,6 +890,10 @@ def lifecycle_arguments(
     `discard` is a restart's: `{"discard": true}` lets it drop unsaved live
     work, which it otherwise refuses (`restart_refusal`). It changes no
     argument, since the refusal is the agent's, made before anything runs.
+
+    `muted` (Mute all, #224) is `up --muted`, the master started muted: a
+    switch by restart passes it from the state file (`switch_steps`), and a
+    request may ask for it with `"muted": true`, as `up --muted` does.
     """
     if body is None:
         body = {}
@@ -935,6 +942,8 @@ def lifecycle_arguments(
             # The rig's output offered to the browser (#195, vistap.py): on
             # unless asked not to be, as on the CLI.
             args.append("--no-visualiser-tap")
+        if muted or flag("muted", False):
+            args.append("--muted")
         model = body.get("amp_model")
         if model is not None:
             if local and isinstance(model, str) and "/" in model:
@@ -1087,13 +1096,20 @@ def _refuse_fixed(processor: str, values: dict[str, Any]) -> None:
     """`AgentError` (400) for a set the rig must never take (#137): the
     master's gain above the master volume's top, its pan anywhere but the
     centre (Sushi's pan law lifts the side panned to past the limiter), or
-    the master's limiter set to anything but its fixed settings. Pure."""
+    the master's limiter set to anything but its fixed settings; nor the
+    master's mute, which is Mute all's route (#224). Pure."""
     for parameter, value in values.items():
         why = limiter_problem(processor, parameter, value)
         if why is None and (processor, parameter) == (ramp.MASTER, ramp.GAIN):
             why = master_gain_problem(value)
         if why is None and (processor, parameter) == (ramp.MASTER, "pan"):
             why = master_pan_problem(value)
+        if why is None and (processor, parameter) == (rigfile.MASTER, rigfile.MASTER_MUTE):
+            # Mute all's (#224), set only by POST /rig/mute, which keeps it in
+            # the state file: set here it would be an Undo step, and a
+            # restart would forget it.
+            why = ("the master's mute is Mute all's: POST /rig/mute {\"muted\": true|false}, which keeps it "
+                   "through switches and restarts; it is not set as a parameter (#224)")
         if why:
             raise AgentError(why)
 
@@ -2159,6 +2175,8 @@ class Agent:
         # in /health until a lifecycle command works (a rig started from a
         # file is at 0 dB at most).
         self._master_capped: dict[str, Any] | None = None
+        # Mute all's last change (#224, `_mute_all`), for /health.
+        self._mute_last: dict[str, Any] | None = None
         # The rig's block as pw-top last measured it, in seconds, for the
         # dip's wait (`ramp.settle`); kept from every sample read, since a
         # sample itself is dropped after an add (`_load_last`).
@@ -2234,6 +2252,10 @@ class Agent:
                 "master_down": self._master_down,
                 # A master over 0 dB a dip brought down to it (#137).
                 "master_capped": self._master_capped,
+                # Mute all's last change (#224): `{muted, by, at}`, `by`
+                # "page" or the pedal's control, or None since the agent
+                # started. Whether the rig is muted is `rig.muted`.
+                "mute": self._mute_last,
                 "midi": self._midi_status(),
                 # What `up` warned of as the running rig came up (#246), and
                 # whether its amp is wired (`_amp_wiring`): an amp that is
@@ -4807,7 +4829,7 @@ class Agent:
                 if generation != self._midi_generation or plan is None:
                     return
                 if isinstance(action, midi_listener.StepRig):
-                    action = midi_listener.step_to(action, rigs, plan.rig, plan.running)
+                    action = midi_listener.step_to(action, self._next_order(rigs), plan.rig, plan.running)
                     self._midi_decided(action.describe(), deciding=True)
                 else:
                     message = action
@@ -4827,6 +4849,9 @@ class Agent:
                     await self._midi_mute(origin, action)
                 elif isinstance(action, (midi_listener.SelectRig, midi_listener.StepTo)):
                     await self._midi_switch(action)
+                elif isinstance(action, midi_listener.MuteAll):
+                    said = await self._mute_all(origin, None, by=action.control)
+                    self._midi_decided(f"{action.control}: Mute all, {'muted' if said['muted'] else 'unmuted'}")
             except web.HTTPException as exc:  # what a route would have answered
                 self._midi_error(action, exc.reason)
                 self._midi_forget(action, generation, feed)
@@ -4836,6 +4861,15 @@ class Agent:
             except Exception as exc:  # noqa: BLE001 -- said, with its type; the agent carries on
                 self._midi_error(action, f"{type(exc).__name__}: {exc}")
                 self._midi_forget(action, generation, feed)
+
+    def _next_order(self, rigs: list[str]) -> list[str]:
+        """The order C's Next steps through (#224), given `rigs`, every rig
+        of config/rigs/ by file name (`midi_listener.program_order`): that
+        order, today. The one place it is chosen: while a setlist plays,
+        #224's second part answers its songs here instead, and `step_to`
+        steps through whichever it is given, round from the last to the
+        first."""
+        return rigs
 
     def _midi_forget(self, action: Any, generation: int | None = None, feed: int = 0) -> None:
         """Take back the crossing a CC switch's dropped or failed action
@@ -4909,9 +4943,84 @@ class Agent:
         if not answer["ok"]:
             raise MidiError(f"'{' '.join(answer['command'])}' failed: {answer['reason']}")
 
+    # ------------------------------------------------------------ Mute all (#224)
+    # The master out to the monitors muted, from the page (`POST /rig/mute`)
+    # or a switch whose job is Mute all (D's, by default). The master
+    # track's own mute (`rigfile.MASTER_MUTE`): Sushi applies it after the
+    # master's plugins, so it is exactly what the monitors hear, and each
+    # channel's stem, upstream of the master, still records; a channel's own
+    # mute (its send bypassed, #210) is another switch, which Unmute leaves
+    # as it was. Kept in the state file (`muted`), so a switch (live: the
+    # plan never sets it, `rigfile.diff`; by restart: `up --muted`) and a
+    # restart (`rig.restart_arguments`) keep it. Not logged, so not an Undo
+    # step: D, or Unmute, is the way back. Not behind the page's lock either
+    # (a page's lock is the page's): being stuck silent is worse than a
+    # stray tap.
+
+    async def mute_route(self, request):
+        """`POST /rig/mute {"muted": true|false}` (#224): Mute all on or off.
+        Answers `{"ok", "muted", "was", "kept"}`: `kept` false, with `why`,
+        when Sushi took it and the state file could not be written (a restart
+        would then come back as the file says). 409 `not_running` with no rig
+        up, `busy` while a lifecycle command or a switch runs; 400 for a rig
+        with no master track; 502 or 504 as any change Sushi fails."""
+        body = await self._json_body(request)
+        if not isinstance(body, dict) or set(body) != {"muted"} or not isinstance(body["muted"], bool):
+            raise web.HTTPBadRequest(reason='the body of a mute is {"muted": true} or {"muted": false}')
+        try:
+            said = await self._mute_all(request, body["muted"], by="page")
+        except AgentError as exc:
+            raise web.HTTPBadRequest(reason=str(exc))
+        return web.json_response({"ok": True, **said})
+
+    async def _mute_all(self, origin, want: bool | None, *, by: str) -> dict[str, Any]:
+        """Set Mute all to `want`, or toggle it (None, a press of D) from what
+        Sushi holds now, and keep it in the state file. `by` is who: "page",
+        or the control that was pressed. `{"muted", "was", "kept", "why"?}`;
+        `AgentError` for a rig with no master track, `_conflict` with none up."""
+        if not self.describe().get("running"):
+            raise _conflict("no rig is running, so there is no master to mute", "not_running")
+        master, parameter = rigfile.MASTER, rigfile.MASTER_MUTE
+        async with self._connected_for_a_change(origin) as controller:
+            reading = await self._sushi(origin, self.live.parameter, controller, master, parameter, reading=True)
+            was = check_parameter(reading, master, parameter) >= 0.5
+            muted = (not was) if want is None else want
+            if muted != was:
+                await self._sushi(origin, self.live.set_parameter, controller, master, parameter,
+                                  1.0 if muted else 0.0, reading=False)
+            # Under the live lock, so no live switch writes the state file
+            # between Sushi's change and the record of it.
+            why = await asyncio.to_thread(self._keep_muted, muted)
+        self._mute_last = {"muted": muted, "by": by, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        self.events.publish("mute")
+        said: dict[str, Any] = {"muted": muted, "was": was, "kept": why is None}
+        if why is not None:
+            said["why"] = why
+            print(f"sushi-rig agent: {why}", file=sys.stderr, flush=True)
+        return said
+
+    def _keep_muted(self, muted: bool) -> str | None:
+        """Write Mute all into the state file (`muted`, only while muted), or
+        say why it could not be: None when it is there."""
+        try:
+            now = self.switching.read_state()
+            if not now:
+                return ("Mute all is set in Sushi, but there is no state file to keep it in, so a restart "
+                        "comes back " + ("loud" if muted else "as it was"))
+            after = {k: v for k, v in now.items() if k != "muted"}
+            if muted:
+                after["muted"] = True
+            if after != now:
+                self.switching.write_state(after)
+        except Exception as exc:  # noqa: BLE001 -- said: Sushi holds it either way
+            return (f"Mute all is set in Sushi, but the state file could not be written ({type(exc).__name__}: "
+                    f"{exc}), so a restart comes back as the file says")
+        return None
+
     def _midi_routes(self, app) -> None:
         app.router.add_get("/midi", self.midi_route)
         app.router.add_post("/rig/midi/assign", self.midi_assign_route)
+        app.router.add_post("/rig/mute", self.mute_route)  # Mute all (#224)
 
     async def midi_route(self, request):
         """`GET /midi` (#191): the machine's MIDI devices as the rack's pedal
@@ -4920,9 +5029,13 @@ class Agent:
         `controllers`: each controller of the machine file the run was
         compiled against (this host's with no rig up), `{name, type, port,
         channel, controls}`, each control `{name, sends, kind, behaviour,
-        range, job, takes}` -- `takes` is what a rig's map may bind it to
-        (`rigfile.takes`: none for a control with a job, which steps rigs on
-        every rig). `targets` is each binding's target as the rig file writes
+        range, job, takes}` -- `job` its default job (#224: next, mute-all,
+        or previous-rig from an older file), `takes` what a rig's map may
+        bind it to (`rigfile.takes`; a switch with a job too, whose job the
+        map's binding then replaces on that rig). `jobs_lost` is each job no
+        control does on the running rig because its file's map takes every
+        control that has it (`machine.jobs_lost`), with the warning PEDALS
+        shows. `targets` is each binding's target as the rig file writes
         it. `rig` is the running rig file's name or None, `assignments` its
         `midi:` section as the file says it (None without one), `rigs` the
         order a step and a Program Change count through, and `listening` the
@@ -4942,7 +5055,7 @@ class Agent:
         answer: dict[str, Any] = {
             "machine": machine_file.name, "machine_problem": None, "controllers": [],
             "targets": dict(rigfile.TARGET_SHAPES), "rig": None, "assignments": None, "rig_problem": None,
-            "rigs": midi_listener.program_order(root), "behind": None,
+            "rigs": midi_listener.program_order(root), "behind": None, "jobs_lost": [],
         }
         try:
             machine = MachineSpec.load(machine_file)
@@ -4976,6 +5089,13 @@ class Agent:
                             for c in rig.midi.controls
                         ],
                     }
+                    # A rig's map that takes every switch with a job (#224):
+                    # allowed, and said in PEDALS ("on this rig no pedal
+                    # moves on").
+                    from .machine import jobs_lost
+
+                    answer["jobs_lost"] = jobs_lost(answer["controllers"], rig.midi.controller,
+                                                    {c.control for c in rig.midi.controls})
         return answer
 
     def _midi_behind(self, described: dict[str, Any], path: Path, machine_file: Path) -> dict[str, Any] | None:
@@ -9776,14 +9896,17 @@ def switch_steps(state: dict[str, Any], rig: str) -> list[list[str]]:
     as `Switching.compile` already compiled the next rig against it: until
     2026-11-06 every switch by restart dropped it, and `up` wired the next
     rig against this host's file instead, which need not be the one it was
-    checked against."""
+    checked against.
+
+    So does Mute all (`--muted`, #224): a muted rig switched by restart
+    comes up muted, from its first sample."""
     _, options = restart_arguments(state)
     machine = options.get("machine") or state.get("machine")
     up = lifecycle_arguments("up", {
         "config_name": rig, "tuner": options["tuner"],
         "amp": options["amp"] or not keeps_no_amp(state, rig),
         "visualiser_tap": options["visualiser_tap"],
-    }, machine=_absolute_machine(machine))
+    }, machine=_absolute_machine(machine), muted=options.get("muted") is True)
     return [["down"], up]
 
 

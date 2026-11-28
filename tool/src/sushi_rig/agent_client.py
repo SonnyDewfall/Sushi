@@ -187,6 +187,8 @@ def lifecycle_request(command: str, args: Any) -> tuple[str, dict[str, Any]]:
         if not getattr(args, "visualiser_tap", True):
             # Sent only when off: the agent's default is on, as the CLI's is.
             body["visualiser_tap"] = False
+        if getattr(args, "muted", False):
+            body["muted"] = True  # `up --muted` (#224): sent only when asked, as the agent's default is off
         return "/rig/up", body
     if command == "down":
         return "/rig/down", {"force": args.force}

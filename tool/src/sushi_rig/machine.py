@@ -44,10 +44,29 @@ KINDS = ("switch", "expression")
 # each press (FBV Control's Toggle). A momentary or single press toggles an
 # effect or a channel; a latching switch is followed, on at 64 and above.
 BEHAVIOURS = ("momentary", "single", "latching")
-# A control's fixed job, the device's own on every rig, whatever the rig's map
-# says: step through config/rigs/ by file name, as Program Change counts.
-JOBS = ("previous-rig", "next-rig")
+# A switch's default job (#224), the device's own on every rig unless the
+# rig's own map takes the switch for something else:
+#
+# - `next`: on to the next rig in config/rigs/ by file name, as Program
+#   Change counts, and from the last round to the first (the playing
+#   setlist's next song, once there are setlists);
+# - `mute-all`: the master out to the monitors muted, or unmuted, a toggle;
+#   the takes keep recording each channel;
+# - `previous-rig`: back one rig, stopping at the first. What A did before
+#   #224, kept so that a machine file written then still loads and does what
+#   it says; machines/example.yaml no longer gives it.
+#
+# `next-rig`, what B said before #224, is `next` by another name
+# (`JOB_ALIASES`): read as `next` everywhere past the file.
+JOBS = ("next", "mute-all", "previous-rig")
+JOB_ALIASES = {"next-rig": "next"}
 _MODEL_KEYS = ("kind", "behaviour", "range", "job")
+
+
+def job_of(written: Any) -> Any:
+    """A job as the rest of the tool reads it: `written`, with an alias
+    (`JOB_ALIASES`) read as the job it names. Pure."""
+    return JOB_ALIASES.get(written, written) if isinstance(written, str) else written
 
 
 class MachineError(Exception):
@@ -314,16 +333,16 @@ class MachineSpec:
                                         f"give {name!r} one (type: pedal) or leave it out")
                     continue
                 problems += _control_model_problems(at, kind, sends)
-                job = sends.get("job")
+                job = job_of(sends.get("job"))
                 if job in JOBS:
                     if job in jobs:
                         problems.append(f"{where}: controls {jobs[job]!r} and {control!r} are both {job}")
                     jobs[job] = control
             if jobs and not isinstance(spec.get("port"), str):
                 problems.append(
-                    f"{where}: {', '.join(sorted(jobs.values()))} step through the rigs, which the agent "
-                    "does by reading the controller itself, so it needs the port: add its ALSA name "
-                    "(`aseqdump -l`)")
+                    f"{where}: {', '.join(sorted(jobs.values()))} {'has a job' if len(jobs) == 1 else 'have jobs'} "
+                    f"({', '.join(sorted(jobs))}), which the agent does by reading the controller itself, "
+                    "so it needs the port: add its ALSA name (`aseqdump -l`)")
         return problems
 
     def controller(self, name: str) -> dict[str, Any]:
@@ -344,10 +363,10 @@ class MachineSpec:
         return described
 
     def steppers(self) -> dict[str, dict[str, Any]]:
-        """Every controller with controls that step through the rigs, as
-        `controller(name)` describes it, by name: what the agent listens to on
-        every rig, whatever the rig's own map. Only valid after `validate()`
-        returned nothing about controllers."""
+        """Every controller with a control that has a job (`JOBS`: next,
+        mute-all, previous-rig), as `controller(name)` describes it, by name:
+        what the agent listens to on every rig, whatever the rig's own map.
+        Only valid after `validate()` returned nothing about controllers."""
         found = {}
         for name in sorted(self.controllers or {}):
             described = self.controller(name)
@@ -388,6 +407,36 @@ class MachineSpec:
         return self.controller(name)
 
 
+# What a rig's own map leaves the board without when it takes every switch
+# with a job (#224): said in PEDALS, and in `GET /midi`'s `jobs_lost`.
+JOB_LOST = {
+    "next": "on this rig no pedal moves on",
+    "mute-all": "on this rig no pedal mutes",
+    "previous-rig": "on this rig no pedal goes back",
+}
+
+
+def jobs_lost(devices: list[dict[str, Any]], controller: Any, taken: Any) -> list[dict[str, Any]]:
+    """The jobs no control does on a rig whose map, written for `controller`,
+    takes the controls `taken` (#224): `[{"job", "controls", "warning"}]`,
+    `controls` the ones the map took from it. A rig's own binding of a
+    switch wins over its job on that rig, which is allowed; a job is lost
+    only when every control that has it is taken, so a second board's C
+    still moves on. `devices` is `MachineSpec.devices()`. Pure."""
+    taken = set(taken or ())
+    having: dict[str, list[tuple[str, str]]] = {}
+    for device in devices or []:
+        for control in device.get("controls") or []:
+            if control.get("job"):
+                having.setdefault(control["job"], []).append((device.get("name"), control.get("name")))
+    lost = []
+    for job, holders in having.items():
+        if all(name == controller and control in taken for name, control in holders):
+            lost.append({"job": job, "controls": [control for _, control in holders],
+                         "warning": JOB_LOST.get(job, f"on this rig no pedal does {job}")})
+    return lost
+
+
 def _sends(sends: dict[str, Any]) -> tuple[str, int]:
     kind = "cc" if "cc" in sends else "note"
     return kind, sends[kind]
@@ -405,7 +454,8 @@ def control_model(sends: dict[str, Any]) -> dict[str, Any]:
         "kind": kind,
         "behaviour": sends.get("behaviour") if kind == "switch" else None,
         "range": list(sends.get("range", [0, MIDI_MAX])) if kind == "expression" else None,
-        "job": sends.get("job") if kind == "switch" else None,
+        # An alias read as the job it names (`job_of`): `next-rig` is `next`.
+        "job": job_of(sends.get("job")) if kind == "switch" else None,
     }
 
 
@@ -424,8 +474,9 @@ def _control_model_problems(at: str, sends_kind: str, sends: dict[str, Any]) -> 
             problems.append(f"{at}: a note is a press, so a switch that sends one is momentary or single")
         if "range" in sends:
             problems.append(f"{at}: range is an expression pedal's travel; a switch has none")
-        if "job" in sends and sends["job"] not in JOBS:
-            problems.append(f"{at}: job must be {' or '.join(JOBS)} (got {sends['job']!r})")
+        if "job" in sends and job_of(sends["job"]) not in JOBS:
+            problems.append(f"{at}: job must be {', '.join(JOBS[:-1])} or {JOBS[-1]} "
+                            f"({', '.join(f'{a} is {j}' for a, j in JOB_ALIASES.items())}) (got {sends['job']!r})")
     else:
         if sends_kind == "note":
             problems.append(f"{at}: an expression pedal sweeps, so it sends a cc, not a note")

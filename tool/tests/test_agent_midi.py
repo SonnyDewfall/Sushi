@@ -880,7 +880,7 @@ def test_the_program_order_is_read_off_the_loop():
 
 
 # --------------------------------------------------------------------------- #
-# The pedalboard (#191): A and B step rigs on every rig, a port per controller
+# The pedalboard (#191, #224): C steps on and D mutes on every rig, a port per controller
 # --------------------------------------------------------------------------- #
 
 from sushi_rig import midi_listener  # noqa: E402
@@ -889,20 +889,22 @@ from sushi_rig.midi_listener import Bindings, Feed  # noqa: E402
 FBV_PORT = "FBV Express Mk II:FBV Express Mk II MIDI 1"
 FBV = {
     "port": FBV_PORT, "channel": 0, "type": "pedal",
-    "controls": {"a": ("cc", 20), "b": ("cc", 21), "c": ("cc", 22)},
+    "controls": {"a": ("cc", 20), "b": ("cc", 21), "c": ("cc", 22), "d": ("cc", 23)},
     "model": {
-        "a": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "previous-rig"},
-        "b": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "next-rig"},
-        "c": {"kind": "switch", "behaviour": "momentary", "range": None, "job": None},
+        "a": {"kind": "switch", "behaviour": "momentary", "range": None, "job": None},
+        "b": {"kind": "switch", "behaviour": "momentary", "range": None, "job": None},
+        "c": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "next"},
+        "d": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "mute-all"},
     },
 }
-MOMENTARY_MUTE = {"control": "c", "cc": 22, "channel": 0, "mute": "main", "switch": "momentary"}
+MOMENTARY_MUTE = {"control": "a", "cc": 20, "channel": 0, "mute": "main", "switch": "momentary"}
 
 
 class PedalboardWorld(FakeWorld):
-    """The MPD218's map on its port, and the FBV's steps (and `fbv_raw`, its
-    own map's bindings) on another: two feeds, as `plan_for` makes them for
-    a rig mapped on the MPD218 on a machine with the FBV."""
+    """The MPD218's map on its port, and the FBV's jobs (and `fbv_raw`, its
+    own map's bindings, which take their controls' jobs, #224) on another:
+    two feeds, as `plan_for` makes them for a rig mapped on the MPD218 on a
+    machine with the FBV."""
 
     def __init__(self, raw=None, fbv_raw=(), refuse_port=None, absent_port=None, unavailable=None,
                  fbv_required=False):
@@ -919,7 +921,8 @@ class PedalboardWorld(FakeWorld):
     def plan(self, described, root):
         if not described.get("running"):
             return Off("no rig is running")
-        fbv = Bindings(parse_bindings(self.fbv_raw).controls + midi_listener.step_bindings(FBV))
+        own = parse_bindings(self.fbv_raw).controls
+        fbv = Bindings(own + midi_listener.job_bindings(FBV, {b.control for b in own}))
         feeds = (Feed("mpd218", PORT_NAME, parse_bindings(self.raw)),) if self.raw else ()
         return midi_listener.Plan(described.get("config_name"),
                                   feeds=feeds + (Feed("fbv", FBV_PORT, fbv, self.fbv_required),))
@@ -950,7 +953,7 @@ def press(port, number):
     port.send(0xB0, number, 0)
 
 
-def test_b_steps_to_the_next_rig_by_the_switch_path_and_is_logged_with_its_switch():
+def test_c_steps_to_the_next_rig_by_the_switch_path_and_is_logged_with_its_switch():
     world = PedalboardWorld()
     agent, fake, _, runner, rig = midi_agent(world)
 
@@ -958,30 +961,32 @@ def test_b_steps_to_the_next_rig_by_the_switch_path_and_is_logged_with_its_switc
         await agent.midi_adopt()
         await until(lambda: FBV_PORT in world.named and agent._midi["state"] == "listening")
         assert world.opened == [PORT_NAME, FBV_PORT], "a port for each controller"
-        press(world.named[FBV_PORT], 21)  # b, on guitar_vocal: the next is lead
+        press(world.named[FBV_PORT], 22)  # c, on guitar_vocal: the next is lead
         await until(lambda: len(runner.calls) == 2)
         await settle(agent)
         assert runner.calls == [["down"], ["up", "lead", "--no-tuner"]]
         (entry,) = await log(client)
-        assert entry["op"] == "rig" and entry["source"] == "midi" and entry["control"] == "b"
+        assert entry["op"] == "rig" and entry["source"] == "midi" and entry["control"] == "c"
         assert entry["args"]["rig"] == "lead" and "program" not in entry["args"]
         await until(lambda: agent._midi["state"] == "listening" and agent._midi["rig"] == "lead")
 
     served(agent, test)
 
 
-def test_a_step_past_either_end_is_refused_said_and_runs_nothing():
+def test_c_on_the_last_rig_goes_round_to_the_first():
+    """#224: C on the last rig of config/rigs/ goes round to the first, as a
+    set goes round; before, B there was refused."""
     world = PedalboardWorld()
     agent, fake, _, runner, rig = midi_agent(world, described=dict(RIG_UP, config_name="lead"))
 
     async def test(client):
         await agent.midi_adopt()
         await until(lambda: FBV_PORT in world.named and agent._midi["state"] == "listening")
-        press(world.named[FBV_PORT], 21)  # b on the last rig
-        await until(lambda: agent._midi["last_error"])
+        press(world.named[FBV_PORT], 22)  # c on the last rig
+        await until(lambda: len(runner.calls) == 2)
         await settle(agent)
-        assert "lead is the last rig" in (await health(client))["last_error"]["message"]
-        assert runner.calls == [], "no wrap round to the first rig"
+        assert runner.calls == [["down"], ["up", "clean", "--no-tuner"]]
+        assert agent._midi["last_error"] is None
 
     served(agent, test)
 
@@ -998,10 +1003,10 @@ def test_a_press_while_a_switch_is_running_is_refused_not_queued():
         await agent.midi_adopt()
         await until(lambda: FBV_PORT in world.named and agent._midi["state"] == "listening")
         fbv = world.named[FBV_PORT]
-        press(fbv, 21)
+        press(fbv, 22)
         await until(world.compiling.is_set)
         await asyncio.sleep(midi_listener.DEBOUNCE_SECONDS * 2)  # a second press, not a bounce
-        press(fbv, 21)
+        press(fbv, 22)
         await until(lambda: agent._midi["last_error"])
         assert "still running" in agent._midi["last_error"]["message"]
         world.hold.set()
@@ -1024,7 +1029,7 @@ def test_a_press_while_a_lifecycle_command_holds_the_rig_is_refused():
         await until(lambda: FBV_PORT in world.named and agent._midi["state"] == "listening")
         async with agent._lock:
             agent.busy = "restart"
-            agent._midi_heard(agent._midi_generation, midi_listener.Message("cc", 0, 21, 127), feed=1)
+            agent._midi_heard(agent._midi_generation, midi_listener.Message("cc", 0, 22, 127), feed=1)
             agent.busy = None
         assert "busy: 'restart'" in agent._midi["last_error"]["message"]
         await settle(agent)
@@ -1146,11 +1151,11 @@ def test_a_momentary_footswitch_on_a_mute_toggles_it_on_each_press():
         await until(lambda: FBV_PORT in world.named and agent._midi["state"] == "listening")
         assert world.opened == [FBV_PORT]
         fbv = world.named[FBV_PORT]
-        press(fbv, 22)
+        press(fbv, 20)
         await until(lambda: fake.writes())
         await settle(agent)
         assert fake.writes() == [("set_bypass", "main_send", True)], "the release did not unmute it"
-        press(fbv, 22)
+        press(fbv, 20)
         await until(lambda: len(fake.writes()) == 2)
         await settle(agent)
         assert fake.writes()[-1] == ("set_bypass", "main_send", False)
@@ -1170,9 +1175,10 @@ controllers:
     port: "FBV Express Mk II:FBV Express Mk II MIDI 1"
     channel: 0
     controls:
-      a: {cc: 20, kind: switch, behaviour: momentary, job: previous-rig}
-      b: {cc: 21, kind: switch, behaviour: momentary, job: next-rig}
-      c: {cc: 22, kind: switch, behaviour: momentary}
+      a: {cc: 20, kind: switch, behaviour: momentary}
+      b: {cc: 21, kind: switch, behaviour: momentary}
+      c: {cc: 22, kind: switch, behaviour: momentary, job: next}
+      d: {cc: 23, kind: switch, behaviour: momentary, job: mute-all}
       pedal: {cc: 7, kind: expression, range: [0, 127]}
 """
 
@@ -1199,7 +1205,7 @@ def pedal_files(root, midi=""):
 
 
 def test_a_rig_with_no_map_has_its_steps_served_and_the_listener_follows_the_lifecycle(tmp_path):
-    """A and B on every rig: the real `plan_for`, reading the machine file, on
+    """C and D on every rig: the real `plan_for`, reading the machine file, on
     a rig whose file has no midi:. The listener opens with the rig, closes
     for `down`, opens again with `up`, and is replaced by `restart`."""
     described = pedal_files(tmp_path)
@@ -1257,8 +1263,12 @@ def test_get_midi_gives_the_devices_what_each_control_may_take_and_the_rigs_assi
         assert fbv["name"] == "fbv" and fbv["type"] == "pedal" and fbv["port"] == FBV_PORT
         controls = {c["name"]: c for c in fbv["controls"]}
         assert controls["a"] == {"name": "a", "sends": {"cc": 20}, "kind": "switch", "behaviour": "momentary",
-                                 "range": None, "job": "previous-rig", "takes": []}
-        assert controls["c"]["takes"] == ["bypass", "mute"]
+                                 "range": None, "job": None, "takes": ["bypass", "mute"]}
+        # C's Next is a default, which a rig may take (#224).
+        assert controls["c"]["job"] == "next" and controls["c"]["takes"] == ["bypass", "mute"]
+        assert controls["d"]["job"] == "mute-all"
+        # This rig's map takes C: allowed, and said.
+        assert body["jobs_lost"] == [{"job": "next", "controls": ["c"], "warning": "on this rig no pedal moves on"}]
         assert controls["pedal"]["takes"] == ["volume", "parameter", "blend"]
         assert controls["pedal"]["range"] == [0, 127]
         assert body["targets"]["volume"] == "a channel name, not the master"
@@ -1346,16 +1356,18 @@ def test_a_silencing_that_lands_after_the_pedal_left_the_heel_puts_sushis_value_
 
 def test_a_refused_step_and_a_refused_program_change_are_what_last_says():
     world = PedalboardWorld()
-    agent, fake, _, runner, rig = midi_agent(world, described=dict(RIG_UP, config_name="lead"))
+    # A rig that is not in config/rigs/'s order: C has nowhere to step from
+    # (#224: on the last rig it goes round, so the end is no refusal now).
+    agent, fake, _, runner, rig = midi_agent(world, described=dict(RIG_UP, config_name="solo"))
 
     async def test(client):
         await agent.midi_adopt()
         await until(lambda: FBV_PORT in world.named and agent._midi["state"] == "listening")
-        world.named[FBV_PORT].send(0xB0, 21, 127)  # b pressed and held: no release after it
+        world.named[FBV_PORT].send(0xB0, 22, 127)  # c pressed and held: no release after it
         await until(lambda: agent._midi["last_error"])
         await settle(agent)
         last = (await health(client))["last"]
-        assert "refused" in last["action"] and "lead is the last rig" in last["action"], last
+        assert "refused" in last["action"] and "solo is not a file of config/rigs/" in last["action"], last
         world.named[PORT_NAME].send(0xC0, 7)
         await until(lambda: "program 7" in (agent._midi["last_error"] or {}).get("message", ""))
         await settle(agent)
@@ -1375,7 +1387,7 @@ def test_a_press_refused_during_a_switch_is_what_last_says():
         await until(lambda: FBV_PORT in world.named and agent._midi["state"] == "listening")
         async with agent._lock:
             agent.busy = "restart"
-            agent._midi_heard(agent._midi_generation, midi_listener.Message("cc", 0, 21, 127), feed=1)
+            agent._midi_heard(agent._midi_generation, midi_listener.Message("cc", 0, 22, 127), feed=1)
             agent.busy = None
         assert agent._midi["last"]["action"].startswith("refused, busy: 'restart'")
 
@@ -1519,7 +1531,7 @@ class LinkingWorld(PedalboardWorld):
 
 
 def test_a_switch_brings_a_new_listener_that_links_the_pedal_to_the_new_sushi():
-    """B steps to the next rig (here by restart: a new Sushi): the listener
+    """C steps to the next rig (here by restart: a new Sushi): the listener
     the switch starts after it opens the FBV again, asking for the link, and
     /health says it is linked."""
     world = LinkingWorld(raw=[])
@@ -1530,7 +1542,7 @@ def test_a_switch_brings_a_new_listener_that_links_the_pedal_to_the_new_sushi():
         await until(lambda: FBV_PORT in world.named and agent._midi["state"] == "listening")
         assert world.links == [(FBV_PORT, 0)]
         await until(lambda: agent._midi["feeds"][0].get("linked_to_sushi") is True)
-        press(world.named[FBV_PORT], 21)  # b: the next rig
+        press(world.named[FBV_PORT], 22)  # c: the next rig
         await until(lambda: len(runner.calls) == 2)
         await settle(agent)
         await until(lambda: agent._midi["state"] == "listening" and agent._midi["rig"] == "lead")

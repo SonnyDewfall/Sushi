@@ -80,6 +80,14 @@ class Problem:
 # --- the pure part ----------------------------------------------------------
 
 
+# Mute all's switch (#224): the master track's own mute, which the agent
+# keeps apart from any rig (rigfile.MASTER_MUTE; rigfile imports this
+# module, so it is named here). A rig started muted states it in its config
+# (`up --muted`), and Unmute then clears it live: that is Mute all at work,
+# not a config that did not apply, so it is not compared.
+MUTE_ALL = ("master", "mute")
+
+
 def diff_state(config: dict[str, Any], live: dict[str, Any]) -> list[Problem]:
     """Every way the running rig differs from the config that describes it.
 
@@ -102,6 +110,8 @@ def diff_state(config: dict[str, Any], live: dict[str, Any]) -> list[Problem]:
             continue
 
         for param, expected in (entry.get("parameters") or {}).items():
+            if (name, param) == MUTE_ALL:
+                continue
             got = (actual.get("parameters") or {}).get(param)
             if got is None:
                 problems.append(Problem(name, f"{param} is not a parameter of this processor"))

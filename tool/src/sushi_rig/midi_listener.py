@@ -24,9 +24,12 @@ controller's port itself:
   silences the send, which Sushi's own mapping leaves 40 dB down;
 - a Program Change: program n selects the nth rig in config/rigs/, sorted by
   file name, brought up by the agent's lifecycle;
-- a footswitch whose job is `previous-rig` or `next-rig` (#191), from the
-  machine file rather than the rig's map, so on every rig: a press steps one
-  rig back or on through that same order, stopping at either end.
+- a footswitch with a job (#191, #224), from the machine file rather than the
+  rig's map, so on every rig whose own map does not take that switch: `next`
+  (C's) steps on through that same order, from the last rig round to the
+  first; `mute-all` (D's) toggles the master's mute, which the agent keeps in
+  the state file; `previous-rig`, what A did before #224, steps back,
+  stopping at the first.
 
 A rig whose map names one controller, on a machine with another that steps
 rigs (the MPD218 and the FBV), is two ports: a `Plan` is a `Feed` per port.
@@ -239,8 +242,8 @@ class Binding:
     kind: str  # "note" | "cc"
     number: int
     channel: int | None
-    action: str  # "bypass" | "mute" | "step"
-    target: str  # for a step, "previous" or "next"
+    action: str  # "bypass" | "mute" | "step" | "mute_all" | "snap"
+    target: str  # for a step, "previous" or "next"; for mute_all, the master
     written: str
     # A CC's switch behaviour (#191): "momentary" is pressed when its value
     # rises through 64, "single" by every message, and either toggles;
@@ -416,20 +419,33 @@ def _snap(entry: dict[str, Any], at: str, problems: list[str]) -> Binding | None
                    heel=heel, low=float(low), high=float(high))
 
 
-def step_bindings(controller: dict[str, Any]) -> tuple[Binding, ...]:
-    """The rig-stepping controls of `controller` (`MachineSpec.controller`'s
-    description, `model` and all), as bindings: the device's own job, read
-    from the machine file and not from any rig's map (#191)."""
+# The master track, whose own mute Mute all sets (#224): rigfile.MASTER and
+# ramp.MASTER, which this must not import.
+MASTER = "master"
+
+
+def job_bindings(controller: dict[str, Any], taken: Any = ()) -> tuple[Binding, ...]:
+    """The controls of `controller` (`MachineSpec.controller`'s description,
+    `model` and all) that have a job, as bindings: the device's own, read
+    from the machine file and not from any rig's map (#191, #224). `next`
+    and `previous-rig` step rigs (`step`, "next" or "previous"); `mute-all`
+    toggles the master's mute (`mute_all`). A control in `taken`, which the
+    running rig's own map binds, is left out: on that rig the map's binding
+    is what it does (#224)."""
     channel = controller.get("channel", "all")
+    taken = set(taken or ())
     found = []
     for control, model in sorted((controller.get("model") or {}).items()):
         job = model.get("job")
-        if not job:
+        if not job or control in taken:
             continue
         kind, number = controller["controls"][control]
-        direction = "previous" if job == "previous-rig" else "next"
-        found.append(Binding(control, kind, number, None if channel == "all" else channel, "step",
-                             direction, job, model.get("behaviour") if kind == "cc" else None))
+        if job == "mute-all":
+            action, target = "mute_all", MASTER
+        else:
+            action, target = "step", ("previous" if job == "previous-rig" else "next")
+        found.append(Binding(control, kind, number, None if channel == "all" else channel, action,
+                             target, job, model.get("behaviour") if kind == "cc" else None))
     return tuple(found)
 
 
@@ -516,6 +532,17 @@ class StepTo:
 
 
 @dataclass(frozen=True)
+class MuteAll:
+    """A press of a switch whose job is Mute all (#224): the master's mute
+    toggled, which the agent decides against what Sushi holds now."""
+
+    control: str
+
+    def describe(self) -> str:
+        return f"{self.control}: Mute all, toggled"
+
+
+@dataclass(frozen=True)
 class Snap:
     """A pedal on a channel's volume has reached its heel (#191): the agent
     silences the send, which Sushi's mapping leaves at its floor."""
@@ -540,7 +567,7 @@ class Refused:
 
 
 # What `dispatch` decides: one of these, or None for nothing to do.
-Action = Union[ToggleBypass, SetBypass, ToggleMute, SetMute, SelectRig, StepRig, StepTo, Snap, Refused]
+Action = Union[ToggleBypass, SetBypass, ToggleMute, SetMute, SelectRig, StepRig, StepTo, MuteAll, Snap, Refused]
 
 
 def _on(channel: int | None, message: Message) -> bool:
@@ -651,7 +678,8 @@ def dispatch(
         if switches.get(binding.control) == on:
             return None, switches
         crossed = {**switches, binding.control: on}
-        if binding.action == "step":
+        if binding.action in ("step", "mute_all"):
+            # A latching switch with a job: each crossing is a press.
             return _press(binding), crossed
         if binding.action == "mute":
             return SetMute(binding.control, binding.target, muted=on), crossed
@@ -675,6 +703,8 @@ def _press(binding: Binding) -> Action:
     (a double tap, #191's later work) has one place to go."""
     if binding.action == "step":
         return StepRig(binding.control, binding.target)
+    if binding.action == "mute_all":
+        return MuteAll(binding.control)
     if binding.action == "mute":
         return ToggleMute(binding.control, binding.target)
     return ToggleBypass(binding.control, binding.target)
@@ -682,20 +712,30 @@ def _press(binding: Binding) -> Action:
 
 def step_to(step: StepRig, rigs: Sequence[str], current: str | None,
             running: str | None = None) -> StepTo | Refused:
-    """Where a step press goes, in the program order (`program_order`):
-    the rig before or after `current`, or `Refused` at either end -- it does
-    not wrap round, so a stray press on the last rig cannot jump to the first
-    -- and for a running rig the order does not hold. `current` is the
-    running rig's name in config/rigs/, None when it runs from anywhere else
-    (`Plan.rig`), and `running` what to call it then."""
+    """Where a step press goes, in `rigs`, the order Next steps through
+    (`program_order` today: every rig of config/rigs/; the agent's
+    `_next_order` is the one place that order is chosen, which the playing
+    setlist's songs take over in #224's second part).
+
+    Next (#224) goes from the last rig round to the first: C moves on, and
+    the set goes round. A rig alone in the order is already where Next
+    would go, and is `Refused` as such rather than switched into itself.
+    Previous (a machine file from before #224) stops at the first rig,
+    `Refused` there, as it always has. `Refused` too for a running rig the
+    order does not hold. `current` is the running rig's name in
+    config/rigs/, None when it runs from anywhere else (`Plan.rig`), and
+    `running` what to call it then."""
     if current is None or current not in rigs:
         return Refused(step.control, f"the running rig {current or running or '(unnamed)'} is not a file of "
                                      "config/rigs/, so it has no previous or next")
-    index = rigs.index(current) + (-1 if step.direction == "previous" else 1)
-    if index < 0:
-        return Refused(step.control, f"{current} is the first rig in config/rigs/; there is none before it")
-    if index >= len(rigs):
-        return Refused(step.control, f"{current} is the last rig in config/rigs/; there is none after it")
+    if step.direction == "previous":
+        index = rigs.index(current) - 1
+        if index < 0:
+            return Refused(step.control, f"{current} is the first rig in config/rigs/; there is none before it")
+        return StepTo(step.control, step.direction, index, rigs[index])
+    if len(rigs) == 1:
+        return Refused(step.control, f"{current} is the only rig in config/rigs/, so there is no other to move on to")
+    index = (rigs.index(current) + 1) % len(rigs)
     return StepTo(step.control, step.direction, index, rigs[index])
 
 
@@ -836,10 +876,12 @@ def plan_for(described: dict[str, Any], root: Path) -> Plan | Off:
       a note or CC and keeps no port name -- so it comes from the controller
       the map was compiled for, as the machine file the run was compiled
       against describes it;
-    - the machine's rig-stepping controls (#191), on every running rig, with
-      or without a map, from that same machine file. A machine file that is
-      not there has none; one that will not read or validate is a
-      `MidiError`, since the pedals it describes would then be silently off.
+    - the machine's controls with a job (#191, #224: C's next, D's
+      mute-all), on every running rig, with or without a map, from that same
+      machine file, but for a control the running rig's own map binds,
+      which does what the map says on that rig. A machine file that is not
+      there has none; one that will not read or validate is a `MidiError`,
+      since the pedals it describes would then be silently off.
 
     A feed is `required` only for the controller the running rig's map was
     compiled for, whether or not its map has anything for the agent (a map
@@ -955,8 +997,11 @@ def plan_for(described: dict[str, Any], root: Path) -> Plan | Off:
 
     steppers = load_machine().steppers() if machine_file.is_file() else {}
     for controller_name, controller in steppers.items():
-        steps = step_bindings(controller)
         port, bindings = feeds.get(controller_name, (controller["port"], Bindings()))
+        # What the running rig's own map binds on this controller wins over
+        # a job (#224): its bindings are the agent's, by control name.
+        taken = {b.control for b in bindings.controls} if controller_name == required else set()
+        steps = job_bindings(controller, taken)
         feeds[controller_name] = (port, Bindings(bindings.controls + steps, bindings.programs))
         by_controller.setdefault(controller_name, controller)
     if not feeds:
