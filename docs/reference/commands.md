@@ -46,6 +46,18 @@ reaches the monitors until it is unmuted, from D on the pedals or **Unmute** on
 the page, and takes still record every channel. `restart` and a rig switch
 bring a muted rig back muted by themselves, from the state file.
 
+`up --setlist NAME --song N` starts the rig following the setlist
+`config/setlists/NAME.yaml` at song N (#224, [the setlist
+file](setlist-file.md)): C on the pedals then steps on through its songs.
+**`--song` counts from 0**, as the agent's routes do (`--song 0` is the first
+song, and the default); `status` says the song counting from 1 (`at song 1`).
+`NAME` is the file's name without `.yaml`, and must be there: a typo, a path or
+`--song` without `--setlist` is refused before anything starts, with `--direct`
+and through the agent alike. It is what the agent's restarts and switches by
+restart pass on, as they pass `--muted`; to follow a setlist on a rig that is
+already up, the agent's Play (`POST /rig/setlist/play`) does it with no
+restart.
+
 `up --no-visualiser-tap` means the rig's output is never offered to the web
 page's visualiser (#195). `up` itself never starts the visualiser's tap: the
 agent starts it on demand, a `pw-loopback` in the rig's group (the child
@@ -96,7 +108,7 @@ through it, and say so in one line; see
 **Recovery is the answer to failure, not self-healing**
 ([principle 9](../design/principles.md)). `restart` stops the rig and brings
 back the same one — same config, same mode, and the same `--no-amp` /
-`--no-tuner` / `--no-visualiser-tap` choices and Mute all (`--muted`), read from the state file rather than from you, since
+`--no-tuner` / `--no-visualiser-tap` choices, Mute all (`--muted`) and the playing setlist at its song (`--setlist`), read from the state file rather than from you, since
 after a crash you may not remember them, and for a rig of channels the machine
 file it was started against. Measured end to end at around five seconds.
 Through the agent, a restart that would drop changes it saw and no save has

@@ -63,10 +63,13 @@ lists it (client, `:`, port), its `channel` (0 to 15, or `all`), and its
 - a switch's `job` (#224), what it does on every rig whose own map does
   not take it: `next`, on to the next rig of `config/rigs/` in file name
   order and from the last round to the first (`next-rig` is the same job by
-  its old name); `mute-all`, Mute all, the master out to the monitors muted
-  or unmuted on each press while takes keep recording; or `previous-rig`,
-  back one rig, stopping at the first. A rig's map may take a switch with a
-  job: on that rig the map's binding wins, and PEDALS says what the board is
+  its old name), or, while a setlist plays, on to its next song, round from
+  the last song and skipping songs whose rig is gone
+  ([the setlist file](setlist-file.md)); `mute-all`, Mute all, the master
+  out to the monitors muted or unmuted on each press while takes keep
+  recording; or `previous-rig`, back one rig (or one song, while a setlist
+  plays), stopping at the first. A rig's map may take a switch with a job:
+  on that rig the map's binding wins, and PEDALS says what the board is
   then without. A controller with a job needs its `port`, since the agent
   reads it.
 

@@ -1055,6 +1055,16 @@ def _main(argv: list[str] | None = None) -> int:
         "restart and a switch keep a muted rig muted by themselves",
     )
     p.add_argument(
+        "--setlist", metavar="NAME",
+        help="follow the setlist config/setlists/NAME.yaml (#224): C on the pedals steps on through its songs, "
+        "each a rig switch. Recorded in the state file; restart and a switch keep following it. The agent's "
+        "Play does this for a running rig",
+    )
+    p.add_argument(
+        "--song", metavar="N", type=int,
+        help="with --setlist: the song it is at, from 0 (default 0)",
+    )
+    p.add_argument(
         "--amp-model",
         metavar="NAME",
         help="use this model instead of the one in the config — a filename in "
@@ -1610,6 +1620,10 @@ def _main(argv: list[str] | None = None) -> int:
         if args.command == "up" and args.machine is not None and not args.direct:
             sys.exit("sushi-rig: --machine is taken with --direct only: the agent takes no path from a "
                      "request. Nothing was done.")
+        if args.command == "up":
+            # `--setlist` and `--song` (#224) checked before either path, so
+            # both refuse the same things the same way.
+            _setlist_args(args)
         if args.direct:
             print("sushi-rig: --direct, so acting without asking the agent", file=sys.stderr)
         else:
@@ -1639,6 +1653,8 @@ def _main(argv: list[str] | None = None) -> int:
                     machine=str(args.machine.resolve()) if args.machine is not None else None,
                     # `--muted` (#224), said only when asked for.
                     **({"muted": True} if getattr(args, "muted", False) else {}),
+                    # `--setlist NAME --song N` (#224), likewise.
+                    **_setlist_args(args),
                 )
             if args.command == "down":
                 return down(args.force)
@@ -1652,6 +1668,27 @@ def _main(argv: list[str] | None = None) -> int:
 
         return recorder_main(args.socket)
     return 0
+
+
+def _setlist_args(args: argparse.Namespace, root: Path | None = None) -> dict:
+    """`up`'s `--setlist` and `--song` as keyword arguments, or `SystemExit`
+    for a song with no setlist, one below 0, or a setlist that is not a plain
+    name of a file in config/setlists/ (a typo, `gig.yaml`, would otherwise be
+    followed and refused at every press of C). Nothing was done then."""
+    from . import setlist as setlist_module
+    from .paths import checkout_root
+
+    setlist, song = getattr(args, "setlist", None), getattr(args, "song", None)
+    if setlist is None:
+        if song is not None:
+            sys.exit("sushi-rig: --song is the song of a --setlist; give the setlist too. Nothing was done.")
+        return {}
+    if song is not None and song < 0:
+        sys.exit(f"sushi-rig: --song {song}: songs are numbered from 0. Nothing was done.")
+    if not setlist_module.plain_name(setlist) or setlist not in setlist_module.names(root or checkout_root()):
+        sys.exit(f"sushi-rig: --setlist {setlist}: there is no setlist of that name in config/setlists/ (the name "
+                 "is the file's, without .yaml). Nothing was done.")
+    return {"setlist": setlist, "song": song or 0}
 
 
 if __name__ == "__main__":

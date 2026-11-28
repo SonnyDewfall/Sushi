@@ -30,6 +30,17 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "bypass": "boar
 curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}'               # ... and off again
 curl -X POST localhost:8029/rig/mute -d '{"muted": true}'      # Mute all (#224): the master out to the monitors; takes keep recording
 curl -X POST localhost:8029/rig/mute -d '{"muted": false}'     # ... and Unmute
+curl localhost:8029/setlists         # the setlists of config/setlists/, and which plays (#224)
+curl localhost:8029/setlists/friday  # one's songs, each with missing: true when its rig is not in config/rigs/
+curl -X POST localhost:8029/setlists/new -d '{"name": "friday"}'   # a new setlist, with no songs
+curl -X POST localhost:8029/setlists/friday/songs -d '{"songs": [{"rig": "electric_board", "name": "Opener"}, {"rig": "guitar_vocal"}]}'   # the whole list
+curl -X POST localhost:8029/setlists/friday/rename -d '{"name": "saturday"}'
+curl -X POST localhost:8029/setlists/friday/delete
+curl -X POST localhost:8029/rig/setlist/play -d '{"setlist": "friday", "song": 0}'   # follow it, switching to the song's rig
+curl -X POST localhost:8029/rig/setlist/next     # what C does while it plays: the next song, round from the last
+curl -X POST localhost:8029/rig/setlist/back     # the song before, stopping at the first
+curl -X POST localhost:8029/rig/setlist/song -d '{"song": 3}'   # go to song 3 (from 0)
+curl -X POST localhost:8029/rig/setlist/leave    # stop following it; the rig stays up
 curl localhost:8029/live             # the running rig's parameters, bypass and chains, with ranges
 curl -X POST localhost:8029/live/parameter -d '{"processor": "reverb", "parameter": "Mix", "value": 0.4}'
 curl -X POST localhost:8029/live/parameters -d '{"processor": "hall", "parameters": {"dry": 0.7, "early": 0.57}}'   # all or none, one change (#154)
@@ -1210,6 +1221,193 @@ curl localhost:8029/health | jq '.rig.muted, .agent.mute'    # true, and its las
 tested against the fake Sushi (`tool/tests/test_mute_all.py`), and the page's
 in Chromium (`tool/tests/test_ui_mute_all.py`).
 
+## Setlists (#224)
+
+A setlist is `config/setlists/<name>.yaml`, the songs of a set in order, each a
+rig of `config/rigs/` ([the setlist file](setlist-file.md)). The agent follows
+one at a time, and while it does, C's Next steps through its songs instead of
+the rigs. The page's setlist panel and the stage's band are #224's parts 3 and
+4: these routes are what they will call, and `/health` already says what the
+band needs.
+
+```bash
+curl localhost:8029/setlists
+# {"ok": true, "playing": {"name": "friday", "song": 2},
+#  "setlists": [{"name": "friday", "file": "config/setlists/friday.yaml", "count": 12, "missing": 1, "problem": null}]}
+curl localhost:8029/setlists/friday
+# {"ok": true, "name": "friday", "file": "...", "count": 12, "playing": true, "song": 2,
+#  "songs": [{"index": 0, "rig": "electric_board", "name": "Opener", "title": "Opener", "missing": false}, ...]}
+curl localhost:8029/health | jq .rig.setlist
+# {"name": "friday", "song": 2, "count": 12, "title": "Third", "rig": "guitar_vocal", "missing": false,
+#  "on_song": true, "next": {"song": 3, "title": "Fourth", "rig": "electric-delay"}, "problem": null}
+```
+
+**Reading.** `GET /setlists` lists the files by name, each with its song count,
+how many of its songs are `missing` (a rig not in `config/rigs/`), and
+`problem` for a file that will not read (its `count` null); `playing` is the
+setlist the agent follows and its song, or null. `GET /setlists/<name>` is one
+setlist's songs, each `{index, rig, name, title, missing}` (`name` null where
+the file gives none, `title` what the stage shows), with `playing` and `song`
+while it is the one followed; `409 invalid` with every problem (`problems`) for
+a file that will not read, 404 for none of that name, `409 name` for a name
+that is not plain.
+
+**Numbering.** Every route, `/health` and the state file count songs from 0
+(`"song": 0` is the first); what a person reads counts from 1 (`status`, the
+band's "3 / 12", `agent.midi.last`'s "song 3 of friday").
+
+**`/health`'s `rig.setlist`**, present only while a setlist plays on a rig that
+is up, as `rig.muted` is only while muted: the setlist's `name`, the current
+`song` (an index from 0: the band's "3 / 12" is `song + 1` and `count`), the
+current song's `title`, `rig` and `missing`, `on_song` (whether the rig up is
+the song's; a switch from the picker or a Program Change leaves the setlist
+where it was, and an edit of the song's rig switches nothing), `next`, where C
+goes (`{song, title, rig}`), or null with `next_why`; and what the rig up is
+as it plays: `kept_live_edits` (it holds live changes no save has written) and
+`file_changed` (its file differs from what plays, `GET /rig/reload`'s
+`changed`; null when not known). A playing setlist whose file went or will
+not read is said in `problem`, with `count` null. The setlist's parse is kept
+until the file changes (its inode, mtime or size), since every page polls
+`/health`.
+
+**Editing**, each one Undo step, each refused (`409 busy`) while a switch or a
+lifecycle command runs, and each under the lifecycle lock (`busy: "setlist
+edit"`), as a rig file edit is:
+
+- `POST /setlists/new {"name"}`: an empty setlist. The name by the new rig's
+  rule (`409 name`); one taken is `409 taken`, and a file another program
+  writes there meanwhile is never replaced. Answers `{name, file, how:
+  "created", count: 0, songs: []}`.
+- `POST /setlists/<name>/songs {"songs": [{"rig", "name"?}, ...], "song"?}`:
+  the whole list, in order, written over the file (a hand-written file's
+  comments are not kept). A song naming a rig that is not there is taken, and
+  answered `missing: true`; a list that is not one is `400` with every problem
+  (`problems`). Answers `{name, file, count, how: "saved" | "unchanged",
+  playing, song, songs}`; a list that changes nothing is `unchanged`, and no
+  Undo step.
+- `POST /setlists/<name>/rename {"name"}`: by a link that never moves over a
+  file of the new name (`409 taken`). The playing setlist may be renamed: the
+  state file follows. Answers `{name, was, file, how: "renamed", playing}`.
+- `POST /setlists/<name>/delete`: the file out, a copy kept in
+  `config/setlists/.deleted/` (git ignores it). Refused (`409 playing`) for the
+  setlist the agent follows: leave it first, as the running rig is refused a
+  delete. Answers `{name, file, how: "deleted", binned: {file}, note}`.
+
+**Editing the playing setlist** is allowed. The agent holds no lock of the
+page's: the page's Lock decides what it lets a player change, as it does for a
+rig file. When a save of its songs moves or removes the current song, the
+current song follows its entry (`setlist.follow`): songs are matched by what
+they are (rig and name), the k-th of a kind before to the k-th after, so a
+song moved is found where it went. The answer's `current` says how:
+
+- `kept`: the same song, wherever it went;
+- `edited`: the song at its place is new to the list, its title or its rig
+  changed in place: it stays current, and nothing is switched. A song moved
+  onto another rig plays on the rig up until the next song change (`on_song`
+  false), and C goes on to the song after it as ever;
+- `removed`: the song that followed it is current (the last song when none
+  did), and the rig is not switched: the rig up stays the removed song's until
+  the next song change, so `on_song` is false if the new current song is on
+  another rig;
+- `emptied`: no songs left, so the setlist stops playing, the rig left as it
+  is;
+- `asked`: `"song": N` in the body says which song is current, which the page
+  can send after a drag it knows better than a match. For a setlist that is
+  not playing, `song` is `409 not_playing`.
+
+**The songs.** Each answers what `POST /rig/switch` answers (`how`, `rig`,
+`previous`, `why` for a restart, `seconds`, `entry`, `state`, `dip`), with the
+`setlist`, the `song` it went to, the `count`, the song's `title` and `was`,
+the song it was on (null for a Play of another setlist):
+
+- `POST /rig/setlist/play {"setlist", "song"?}`: follow `setlist` from song
+  `song`, switching to its rig; with no song, the first whose rig is there.
+- `POST /rig/setlist/next`: what C does. The next song whose rig is there,
+  round from the last song to the first; missing songs are skipped.
+- `POST /rig/setlist/back`: the nearest earlier song whose rig is there,
+  stopping at the first (`409 first`), never round. The page's: no pedal has
+  it as a job (an older machine file's `previous-rig` does the same while a
+  setlist plays).
+- `POST /rig/setlist/song {"song"}`: go to song `song`.
+- `POST /rig/setlist/leave`: stop following the setlist, the rig left up: no
+  switch. `{how: "left", was: {name, song}}`, or `{how: "none", was: null}`
+  when none was playing, which is not refused.
+
+How a song change is made:
+
+- **A switch, by the switch's path.** Live where the two rigs allow it,
+  otherwise a restart, with every refusal of a switch (`rig_problem`,
+  `plugins_missing`, a restart that fails brings the previous rig back, at the
+  song it was on). The switch is handed the song it goes to, so the state file
+  names the next rig and its song in one write (live: with the next rig's
+  config; by restart: `up --setlist NAME --song N`). Mute all holds through it
+  as through any switch.
+- **A song on the rig already up switches nothing.** The state file moves to
+  the song, and that is all: the sound does not stop, live work on the rig is
+  kept, nothing is logged (`how: "same rig"`). A switch into the same rig would
+  have put every knob back to the file and ended the live Undo steps, for no
+  change of sound. The answer says what the song then plays:
+  `kept_live_edits` (the rig holds live changes no save has written, kept)
+  and `file_changed` (the rig's file differs from what plays, as `GET
+  /rig/reload` says; null when not known), as `/health`'s band does.
+- **Refused, never queued**, while another switch, a song change, a setlist
+  edit or a lifecycle command runs (`409 busy`, `busy: "song change"` while
+  one runs), as every switch is. The state file is read once the lifecycle
+  lock is held and after any live change in flight has landed (Mute all
+  writes it under the live lock).
+- **Not an Undo step, and not logged as an edit.** The switch a song change
+  makes logs its `op: "rig"` entry as every switch does, `setlist` and `song`
+  in its `args` (and `source: "midi"` with the `control` for C's), which ends
+  the live Undo steps as any switch does.
+- **A state file's setlist that is not one** (a hand edit, a name that is not
+  plain) is dropped by the next switch, said on stderr and as
+  `setlist_dropped` in its answer, before a take is finished or the pedals
+  stopped: never a failed switch. A restart drops it the same way.
+- **Refusals** (409, by `code`): `not_running` (start a rig first: Play does
+  not start one), `none` (no setlist plays), `gone` (no such setlist, or its
+  file went), `invalid` (its file will not read), `empty`, `all_missing`
+  (every song's rig is gone, named), `missing` (a song asked for by number
+  whose rig is gone: never another song in its place), `range`, `only` (Next
+  with the current song the only one there), `first` (Back at the first).
+
+**What else follows the setlist.** A switch from the picker, a Program Change
+or a revert keeps following it at the song it was on: C then goes on to the
+song after, and `/health` says `on_song: false` meanwhile. A restart, a switch
+by restart and an agent restart keep it (the state file); `down` ends it, and
+`up` starts with none unless asked (`up --setlist NAME --song N`, or
+`"setlist"` and `"song"` on `POST /rig/up`, `song` from 0; a setlist that is
+not there is `409 gone`, a name that is not plain or a `song` without a
+`setlist` `400`, with nothing started).
+
+**Undo.** An edit's Undo step is kind `setlist` (`act`: `setlist_new`,
+`setlist_songs`, `setlist_rename`, `setlist_delete`; `setlist` names it): each
+file's bytes before are put back whole, and a file the edit made is removed,
+only while each is as the edit left it (otherwise `409 cant_undo`, the step
+dropped, and the file left as it is). The playing setlist follows, with no rig
+switched, and the answer's `current` (`{song, was}`) says where it is left:
+
+- an edit of the playing setlist's songs keeps where it moved the current
+  song (`was`, and the song it left current, or that it stopped it): still at
+  the song the edit left, the Undo puts it back on `was`, so a removed song
+  undone is current again; a setlist the edit emptied and stopped plays again
+  at `was`, unless another setlist has been played since;
+- a current song moved since by Next, Back or Go to follows its entry into
+  the list put back, as an edit made while it was not playing does;
+- a rename undone renames the playing setlist back, and a new setlist undone
+  is no longer followed.
+
+The page's Lock holds a setlist edit's Undo (`rig.js`'s `UNDO_LOCKED_ACTS`),
+as the edits themselves will be in #224's part 3.
+
+**A rig deleted** (`POST /rigs/<name>/delete`, below) names the setlists with a
+song on it, `setlists` in its answer and a sentence in its `note`, and is not
+refused for it: each keeps its song, missing from then on.
+
+**Not run on the rig**: no song has been switched on the laptop or heard. The
+agent's side is tested against the fake Sushi, the fake ports and a runner
+that writes the state file as `up` does (`tool/tests/test_agent_setlists.py`),
+the format and the stepping on their own (`tool/tests/test_setlist.py`).
+
 ## Deleting a rig file
 
 What the rack picker's **Delete** calls (#129); the one Undo puts it back
@@ -1267,7 +1465,9 @@ committed is then gone for good.
   checkout` that brings HEAD's back; `null` with `git_note` when git cannot
   be read or does not answer within `SAVE_TIMEOUT`, read outside the lock),
   `programs` when a number moves (`programs_deleted`: each later rig down
-  one, `moved` as `{rig, from, to}` with the tables before and after), and
+  one, `moved` as `{rig, from, to}` with the tables before and after),
+  `setlists` (#224: each setlist with a song on the rig, which keeps it as
+  missing; the delete is not refused for it, and `note` says so), and
   `note`. `{"dry_run": true}` gives the same answer, and the same refusals,
   with nothing moved and no lock taken (the page's confirm showed it until
   #209; the page asks no confirm now).
@@ -1357,6 +1557,9 @@ were made elsewhere (#245).
   the rig, as after a revert. The page sends `restart: false` and asks
   "Drop changes?" or "Restart?" before sending again.
 - **`bin`**: a delete, put back by the bin's restore.
+- **`setlist`**: an edit of `config/setlists/` (#224): a setlist made, its
+  songs saved, renamed or deleted, put back from its bytes before while the
+  files are as it left them ([Setlists](#setlists-224)).
 - **`none`**: a Save as, recorded so Undo does not step past it as if it had
   not happened, which it cannot take back (the new rig is the running one).
 

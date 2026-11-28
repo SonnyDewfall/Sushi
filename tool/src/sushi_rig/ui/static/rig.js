@@ -4159,12 +4159,15 @@ export function undoCall(next, { discard = false, restart = false } = {}) {
 // (a revert's, a channel load's or a channel removal's Undo: the rig's
 // structure, as a load and a removal are; an amp added's, #246, which
 // restarts the rig without it; a reload's, #142, which switches the rig back,
-// and a channel move's, which the lock holds as it holds the move).
+// and a channel move's, which the lock holds as it holds the move), and a
+// setlist's edits (#224: made, its songs saved, renamed, deleted), which sit
+// behind the lock, the playing setlist's above all.
 // A knob, a fader and a bypass are let through, as they are locked, and so
 // are the rack's file edits that are not behind the lock (a channel, an
 // input, a save, a delete).
 const UNDO_STRUCTURAL = ["move", "add", "remove", "amp_model"];
-const UNDO_LOCKED_ACTS = ["pedal", "load", "revert", "remove_channel", "add_amp", "reload", "move_channel"];
+const UNDO_LOCKED_ACTS = ["pedal", "load", "revert", "remove_channel", "add_amp", "reload", "move_channel",
+  "setlist_new", "setlist_songs", "setlist_rename", "setlist_delete"];
 
 // The button: `{disabled, title, cant}`. `answer` is GET /undo's (request's
 // shape), `screen` "rack" or "stage": on the stage it is for the live edits.

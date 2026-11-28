@@ -31,6 +31,11 @@ happens and one method:
   live), `restart` (it waits for a restart) or `none` (another rig's file,
   or a Save, which changed nothing that plays).
 - `bin`: a rig deleted into the bin (rigbin.py); reversed by the restore.
+- `setlist`: an edit of config/setlists/ (#224: a setlist made, its songs
+  saved, renamed, deleted). It holds each file's bytes before (`files`,
+  `before` None for one that was not there) and a digest of what the edit
+  left (`after`, None for one it removed), put back only while each is as
+  the edit left it; the playing setlist follows, as the edit made it follow.
 - `none`: a change recorded so Undo does not skip past it as if it had not
   happened, which cannot be put back (`why`): a Save as, which makes a new
   rig the running one.
@@ -194,6 +199,8 @@ def shown(entry: dict[str, Any] | None) -> dict[str, Any] | None:
         out["act"] = entry["act"]
     if entry.get("rig"):
         out["rig"] = entry["rig"]
+    if entry.get("setlist"):
+        out["setlist"] = entry["setlist"]
     if entry["kind"] == "none":
         out["why"] = entry.get("why")
     return out

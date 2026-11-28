@@ -337,6 +337,9 @@ def test_the_button_holds_a_switch_back_locked_and_says_which_step_and_why(blank
         load: R.undoButton(next({act: 'load', label: 'load crunch'}), {locked: true}),
         revert: R.undoButton(next({act: 'revert', label: 'revert board'}), {locked: true}),
         save: R.undoButton(next({act: 'save', label: 'save board'}), {locked: true}),
+        setlists: ['setlist_new', 'setlist_songs', 'setlist_rename', 'setlist_delete'].map((act) =>
+          [R.undoButton(next({kind: 'setlist', act, label: act}), {locked: true}),
+           R.undoButton(next({kind: 'setlist', act, label: act}), {locked: false})]),
         call: R.undoCall({seq: 7}), again: R.undoCall({seq: 7}, {discard: true, restart: true}), none: R.undoCall(null),
         cant: R.undoOutcome({ok: false, status: 409, code: 'cant_undo', reason: "can't undo bypass delay: moved",
                              body: {skipped: {label: 'bypass delay'}}}),
@@ -352,6 +355,11 @@ def test_the_button_holds_a_switch_back_locked_and_says_which_step_and_why(blank
     assert out["load"] == {"disabled": True, "title": "Locked: load crunch", "cant": False}
     assert out["revert"] == {"disabled": True, "title": "Locked: revert board", "cant": False}
     assert out["save"]["disabled"] is False, "a save is not behind the lock, nor its Undo"
+    # #224: a setlist's edits are behind the lock, and so is their Undo.
+    for (locked, unlocked), act in zip(out["setlists"], ["setlist_new", "setlist_songs", "setlist_rename",
+                                                          "setlist_delete"]):
+        assert locked == {"disabled": True, "title": f"Locked: {act}", "cant": False}
+        assert unlocked == {"disabled": False, "title": f"Undo {act}", "cant": False}
     assert out["call"] == {"path": "/undo", "json": {"restart": False, "seq": 7}}
     assert out["again"] == {"path": "/undo", "json": {"restart": True, "seq": 7, "discard": True}}
     assert out["none"] == {"path": "/undo", "json": {"restart": False}}

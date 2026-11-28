@@ -8083,3 +8083,97 @@ the rig box. The guide's `start-a-rig.png` and `save-and-revert.png` were
 taken again (`guide_shots.py`); `rack.png` was not, since the shorter
 column brings the takes folder's temporary path into its view. Not tried
 on the rig's own browser or a real phone. *(2026-11-28)*
+
+**Setlists in the agent: C steps through the songs (#224, PR 2 of the
+setlists).** Scenes were cut by the owner on 28 Nov; setlists are what
+remains, and this part is the agent's, with no page beyond a field in
+`/health`. **The file** is `config/setlists/<name>.yaml`
+([setlist-file.md](docs/reference/setlist-file.md), `setlist.py`): `kind:
+setlist`, `schema_version: 1`, and `songs`, each `rig` (a rig's file name in
+`config/rigs/`, by the rig bin's plain-name rule) and an optional `name` for
+the stage, the rig's name otherwise; the same rig may come more than once,
+and nothing else is in it. Refused with every problem, in the rig file's
+words. A song whose rig is gone is `missing`, never refused: a setlist
+outlives its rigs. **The playing setlist** is the state file's `setlist:
+{name, song}`, carried as `muted` is: a live switch spreads the state
+(`switched_state`, `saved_as_state`), a switch by restart and a restart pass
+`up --setlist NAME --song N` (`rig.restart_arguments`, `switch_steps`,
+`lifecycle_arguments`, `parse_lifecycle`, `Launch`, `state_record`), the
+supervisor's held record keeps it (`keep_setlist`), `describe_rig` and
+`status` say it, and `down` ends it. **C with a setlist playing** goes to
+the next song whose rig is there, round from the last to the first, by
+`_song_change`, which takes the lifecycle lock (`busy: "song change"`),
+reads the state file once it is held, and switches by `_switch_held`, told
+the song so the state file names rig and song in one write (live: with the
+next rig's config; by restart: the `up`'s arguments; a failed restart's
+fallback brings the previous rig back at the song it was on). `_next_order`
+stays the rigs' order while none plays; the press is handed to the songs
+before it is asked. **A song on the rig already up switches nothing**: the
+state file moves to the song, so the sound does not stop and live work is
+kept; a switch into the same rig would have put every knob back to the file
+and ended the live Undo steps, for no change of sound. Every song missing is
+refused, naming the rigs. **Routes**: `GET /setlists`, `GET
+/setlists/<name>` (songs with `missing`), `POST /setlists/new`,
+`/<name>/songs` (the whole list), `/<name>/rename`, `/<name>/delete` (a
+copy kept in `config/setlists/.deleted/`, refused for the playing setlist),
+and `POST /rig/setlist/play {"setlist", "song"?}` (the first song there
+when none is given), `/next`, `/back` (stops at the first, no wrap, and an
+older file's `previous-rig` does it while a setlist plays), `/song
+{"song"}` and `/leave` (no switch). `/health`'s `rig.setlist`, only while one
+plays: the song's index, the count, the current song's title and rig,
+`on_song`, and `next` (where C goes). **A switch from the picker, a Program
+Change or a revert keeps following the setlist** at the song it was on, so C
+goes on to the song after; `on_song` is false meanwhile. **Edits** take the
+lifecycle lock as rig file edits do, and are one Undo step each (a new kind,
+`setlist`: the bytes before of every file touched, put back while each is as
+the edit left it); the agent holds no lock of the page's, as for every edit.
+When an edit moves or removes the playing setlist's current song it follows
+its entry, matched by rig and name, the k-th alike before to the k-th
+after; removed, the song that followed it is current (the last when none
+did) with no switch; emptied, the setlist stops; or the body's `song` says
+which. A rename of the playing setlist moves the state with it, and its Undo
+moves it back. **Deleting a rig** names the setlists that use it (`setlists`,
+and the `note`) and is not refused. Song changes are not Undo steps and not
+edits: the switch's own `op: "rig"` entry is logged as every switch's is,
+with `setlist` and `song`, which ends the live steps as a switch does.
+Expectations changed: `test_agent_cross_site`'s reviewed GET routes gain
+`/setlists` and `/setlists/x`. Tested against the fake Sushi, the fake ports
+and a runner that writes the state file as `up` does
+(`test_agent_setlists.py`; Mute all held across a song change by restart and
+live), the supervisor's real restart with fake children
+(`test_supervisor.py`), and the format and stepping on their own
+(`test_setlist.py`). **Not run against a live Sushi or on the rig**, and no
+FBV press has stepped a song. *(2026-11-28)*
+
+**Setlists in the agent, PR #260's review (#224).** Three faults, each now a
+test. **An edit in place of the playing song was a removal**: `follow`
+matched songs by rig and name, so retitling the current song, or putting it
+on another rig, moved current to the song after and C skipped one. A current
+song with no match whose place in the new list holds a song nothing matched is
+now `edited`, and stays current; on another rig nothing switches, the band
+says `on_song: false`, and C goes on to the song after. **Undo did not put
+the current song back**: [A, B, C] with B current, saved as [A, C], left C
+current; the Undo restored the list and kept C, so C's next press went round
+to A. The history now keeps the edit's move (`was`, and the song it left, or
+that it stopped the setlist), and an Undo with the state still there puts
+`was` back; a setlist an edit emptied plays again at `was` unless another was
+played since; a current song moved by a song change since follows its entry,
+as before. **A bad setlist name**: `up --setlist gig.yaml` was followed, and
+every press of C refused `gone`; a name in the state file that is not plain
+made every switch by restart raise in `switch_steps` after finishing a take
+and stopping the pedals (a 500); and `.foo.yaml` was listed as `.foo`. Now the
+CLI (`--direct` and through the agent alike, which also refuses `--song`
+without `--setlist`, once dropped on the way to the agent) and `POST /rig/up`
+refuse a setlist that is not there, `prepare_launch` and `parse_lifecycle` a
+name that is not plain, `names()` skips one, and the state file's record that
+is not one is no setlist (`setlist.playing`): a switch drops it, said on
+stderr and as `setlist_dropped`, before it touches a take or the pedals. Also:
+a song on the rig already up says what it plays (`kept_live_edits`,
+`file_changed`, in the answer and the band); the page's Lock holds a setlist
+edit's Undo (`UNDO_LOCKED_ACTS`); at most 500 songs; the band's parse kept
+until the file changes; the supervisor's record kept on the loop, as
+`keep_muted` is; and a note that C deciding song or rig outside the lock is
+benign (the press is said either way). Expectations changed: none beyond the
+first build's own tests (`follow`'s "the one that followed, moved" case, a
+song moved in place, is now an edit; the band carries the two new fields).
+Not run against a live Sushi or on the rig. *(2026-11-28)*

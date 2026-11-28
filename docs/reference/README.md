@@ -7,6 +7,7 @@ The detail, for looking things up. To play the rig, start with the
 | Page | What is in it |
 |---|---|
 | [The rig file](rig-file.md) | `config/rigs/<name>.yaml`: channels, chains, levels, the master, and what the compiler makes of them |
+| [The setlist file](setlist-file.md) | `config/setlists/<name>.yaml`: the songs of a set in order, each a rig, and what is checked |
 | [The machine file](machine-file.md) | `machines/<hostname>.yaml`: which physical ports play which role, and the patchbay made from it |
 | [Commands](commands.md) | every `sushi-rig` command, with `up`, `down`, `restart`, `status`, `top` and `verify` in full |
 | [The agent](agent.md) | the agent's routes and rules: live changes, undo, the amp, switching, saving, new rigs, recording |

@@ -91,6 +91,7 @@ For looking things up.
 | Page | What is in it |
 |---|---|
 | [The rig file](docs/reference/rig-file.md) | `config/rigs/<name>.yaml`, and what the compiler makes of it |
+| [The setlist file](docs/reference/setlist-file.md) | `config/setlists/<name>.yaml`: the songs of a set, each a rig, which C steps through |
 | [The machine file](docs/reference/machine-file.md) | Which physical ports play which role |
 | [Commands](docs/reference/commands.md) | Every `sushi-rig` command |
 | [The agent](docs/reference/agent.md) | Its routes and rules |

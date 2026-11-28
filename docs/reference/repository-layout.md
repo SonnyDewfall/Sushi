@@ -12,6 +12,8 @@ then.
 │   ├── rigs/                     the rigs: one file each, channels and a master.
 │   │                             What `sushi-rig up <name>` and the web UI start,
 │   │                             switch and save into; electric_board is `up`'s default
+│   ├── setlists/                 the setlists (#224): songs in order, each a rig of rigs/;
+│   │                             made by the agent (none is committed yet)
 │   ├── sound/                    nulltest references: what each rig (`<name>.yaml`, or
 │   │                             `<name>.<channel>.yaml`, with the rig it was made
 │   │                             from) sounds like

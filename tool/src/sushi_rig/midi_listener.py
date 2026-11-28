@@ -27,7 +27,8 @@ controller's port itself:
 - a footswitch with a job (#191, #224), from the machine file rather than the
   rig's map, so on every rig whose own map does not take that switch: `next`
   (C's) steps on through that same order, from the last rig round to the
-  first; `mute-all` (D's) toggles the master's mute, which the agent keeps in
+  first, or through the playing setlist's songs (#224, the agent's
+  `_song_change`); `mute-all` (D's) toggles the master's mute, which the agent keeps in
   the state file; `previous-rig`, what A did before #224, steps back,
   stopping at the first.
 
@@ -713,9 +714,10 @@ def _press(binding: Binding) -> Action:
 def step_to(step: StepRig, rigs: Sequence[str], current: str | None,
             running: str | None = None) -> StepTo | Refused:
     """Where a step press goes, in `rigs`, the order Next steps through
-    (`program_order` today: every rig of config/rigs/; the agent's
-    `_next_order` is the one place that order is chosen, which the playing
-    setlist's songs take over in #224's second part).
+    the rigs (`program_order`: every rig of config/rigs/; the agent's
+    `_next_order` is the one place that order is chosen). While a setlist
+    plays the agent steps through its songs instead (`setlist.next_song`),
+    and never asks this.
 
     Next (#224) goes from the last rig round to the first: C moves on, and
     the set goes round. A rig alone in the order is already where Next
