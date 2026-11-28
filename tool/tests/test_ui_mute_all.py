@@ -127,7 +127,7 @@ def test_d_mutes_and_the_stage_says_so_everywhere_at_a_glance_and_unmute_works_l
     expect(p.locator("button.lock")).to_have_text("Locked")
     expect(p.locator(".activity .mute-said strong")).to_have_text("Unmuted")
     expect(master.locator(".vol-muted")).to_be_hidden()
-    assert "muted" not in s.save.state
+    until(lambda: "muted" not in s.save.state)
     page.close()
 
 
@@ -141,7 +141,9 @@ def test_the_pages_mute_all_mutes_and_is_no_undo_step(browser, pedals_served):
     expect(button).to_have_attribute("aria-pressed", "false")
     button.click()
     until(lambda: master_mute(s) == 1.0)
-    assert s.save.state.get("muted") is True
+    # The agent sets Sushi first and writes the state file after it, in
+    # another thread: the file is waited for as Sushi is (CI, 4ed48bc).
+    until(lambda: s.save.state.get("muted") is True)
     expect(button).to_have_text("Unmute")
     expect(button).to_have_attribute("aria-pressed", "true")
     expect(p.locator(".stage-head .muted-band .muted-by")).to_have_count(0)  # the page's, not a pedal's
