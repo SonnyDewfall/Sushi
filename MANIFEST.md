@@ -7974,3 +7974,55 @@ page, an edit's Reload goes once the file is what plays again or on Undo,
 and a Yes given after the lock came on says Locked. Each repro is a test
 (`test_agent_reload.py`, `test_agent_midi_assign.py`, `test_ui_reload.py`).
 Not run on the rig. *(2026-11-27)*
+
+**C is Next and D is Mute all: the pedals' fixed jobs (#224, PR 1 of the
+setlists).** Agreed with the owner on 2026-11-28: A and B lose their jobs
+and are a rig's to assign like any switch; C's default job is Next and D's
+is Mute all, both in the machine file (`job: next`, with `next-rig` kept as
+an alias, and `job: mute-all`), both reassignable. A rig's map that takes C
+or D is allowed: the listener leaves that switch's job out on that rig
+(`midi_listener.job_bindings`), and `GET /midi`'s `jobs_lost`
+(`machine.jobs_lost`) says what the board is then without, which PEDALS
+shows: "on this rig no pedal moves on", "…no pedal mutes". Before, a typed
+control with a job could not be assigned by a rig at all (`compile_midi`
+refused it, `rigfile.takes` gave it nothing, the page never offered it).
+**Next** steps through `config/rigs/` as before and now goes round from the
+last rig to the first; the agent's `_next_order` is the one place the order
+is chosen, which the playing setlist takes over in PR 2. **Old machine
+files keep working as written**: A's `previous-rig` steps back (stopping at
+the first, as it did), B's `next-rig` is `next`; nothing is moved onto C
+and D behind the file's back, since a board that changed its behaviour by
+itself mid-set is worse than one that needs its file edited.
+`machines/example.yaml` and the laptop's file now say the new plan.
+**Mute all is the master track's own mute.** Sushi 1.3.0 applies a track's
+mute after its plugins, which on a channel missed the send (#210) and on the
+master is exactly what the monitors get; each stem is its own track's
+output, upstream of the master, so takes keep recording every channel (the
+take's `master.wav`, what reached the monitors, is silent while muted). It is
+a switch apart from a channel's mute (the send bypassed), so a channel muted
+on its own stays muted after Unmute. Measured on a running Sushi 1.3.0 in
+CI's rig image with jackd2 (`tool/spikes/master_mute/`, the rig's own
+compiled guitar_vocal, sines into both inputs, all six outputs recorded,
+each change by the agent's own gRPC calls): Mute all took the master to
+digital silence with both stems unchanged to a tenth of a dB, a vocal muted
+alone stayed 60 dB and more down through Mute all and Unmute, and a config
+with the master's mute in its `initial_state` started silent. `POST
+/rig/mute {"muted"}` and D's press (a toggle, from what Sushi holds) share
+`Agent._mute_all`; not logged, so not an Undo step; not behind the page's
+lock. **Held in the state file** (`muted`): a live switch never plans the
+master's mute (`rigfile.diff`), a switch by restart and a restart pass `up
+--muted` (`rig.restart_arguments`, `agent.switch_steps`), which loads the
+config with the master already muted (`rigfile.muted_master`), so a restart
+never comes back loud; `down` ends it with the run. The master's mute is
+refused as a plain live parameter, and `verify` does not count it as a
+config that did not apply. **The page**: PEDALS says C "Next" and D "Mute
+all", each marked default, and offers both in a badge's select ("C (now
+Next, its default)"); while muted, both screens show a red MUTED band with
+the pedal's disc and a one-tap Unmute, a red dot and "Muted" in the status,
+MASTER reading "Muted" with its fader greyed, a red rule under the head and
+"Muted" in the activity zone, after the canvas's `10-stage-muted`; the
+page's own Mute all is beside the master on the rack and beside the Lock on
+the stage, where on a phone the master's fader needs the row. Tests whose
+expectations changed, from A and B stepping to C and D's jobs, are listed in
+the docs commit of `claude/pedal-jobs`. **Not tried on the real FBV or heard through the monitors**; the
+agent and page against fakes only. *(2026-11-28)*

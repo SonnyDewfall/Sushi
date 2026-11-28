@@ -61,8 +61,8 @@ the sound or change a level mid-song. The rack keeps its **Stop** and
 **Switch to** buttons, and its volumes, even while locked: the lock does not
 protect you there.
 
-While locked you can still turn knobs, bypass effects and record. What the lock
-takes away:
+While locked you can still turn knobs, bypass effects, record, and **Mute
+all** or **Unmute**. What the lock takes away:
 
 - on the stage screen, every volume: **MASTER** and each channel's volume do
   not move by dragging, tapping, the mouse wheel, the keyboard, a typed value
@@ -129,12 +129,18 @@ by hand. The details are in [MIDI](../reference/midi.md).
 The pedalboard is a Line 6 FBV Express MkII, with four footswitches, a pedal
 and a toe switch under the pedal:
 
-- **A and B** step to the previous and next rig, in the order of the rig list,
-  on every rig. They stop at the first and last rig rather than wrapping round.
-  A step may restart the rig, which is about five seconds of silence. A press
-  while a switch is still running is ignored rather than saved up, so press
-  again once the rig is playing.
-- **C and D** each turn an effect or a channel on and off, as assigned on each
+- **C is Next**: on to the next rig, in the order of the rig list, on every
+  rig. From the last rig it goes round to the first. A step may restart the
+  rig, which is about five seconds of silence. A press while a switch is
+  still running is ignored rather than saved up, so press again once the rig
+  is playing.
+- **D is Mute all**: one press mutes everything you hear from the monitors,
+  the next brings it back. Takes keep recording every channel, so you can
+  mute, change guitar, press C and unmute. It stays muted through a rig
+  change and a restart, until D or **Unmute** on the page brings it back. A
+  channel you had turned off on its own stays off after Unmute. It is not an
+  **Undo** step: D is the way back.
+- **A and B** each turn an effect or a channel on and off, as assigned on each
   rig. One press turns it on, the next turns it off. A channel turned off is
   silent in the monitors; its own recording (its stem) still has it. **Undo**
   takes a press back, as it does a tap on the page.
@@ -144,6 +150,11 @@ and a toe switch under the pedal:
   reads 20 or less, so a foot that has just come to rest there is silent too.
   The silence at the heel needs the agent running: without it the heel is
   quiet, not silent. It cannot ride the master volume.
+- C and D's jobs are their defaults, from the machine's file. A rig may
+  give C or D something else to do, as it would A or B: on that rig the
+  switch does that instead, and **PEDALS** says so in red, "on this rig no
+  pedal moves on" (or "no pedal mutes"), so a song is never left without a
+  way on from the board by surprise.
 - **The toe switch** (press hard at the toe; it is stiff) flips the pedal
   between its Vol and Wah lights, and the two are separate pedals to the rig:
   `pedal` in Vol and `wah` in Wah, each assigned on its own. So the pedal can
@@ -167,7 +178,10 @@ and shows the control's name (**C**, **pedal**) once something is. To assign:
      off) and **Volume** (the pedal rides its volume).
 
    Only the controls that can do that are offered: footswitches for on/off,
-   the pedal for a volume or a knob. A and B are never offered: they step rigs.
+   the pedal for a volume or a knob. C and D are offered too, saying what
+   they do now: **C (now Next, its default)**. Picking one gives it this
+   job on this rig instead, and **PEDALS** then says what the board is
+   without.
 3. Pick the control. Pick **none** to take it off again.
 
 If the control you pick is already doing something else on this rig, it moves
@@ -192,9 +206,9 @@ describes several, the **PEDALS** section asks which.
 ### What each control does, and whether the board is heard
 
 Under the channel strips, **PEDALS** lists each control of the board and what
-it does on this rig: for example **C** board/drive on/off, **D** vocal on/off,
-**pedal** lead volume, with A and B as previous and next rig. Above the list is
-the board's state:
+it does on this rig: for example **A** board/drive on/off, **B** vocal on/off,
+**C** Next and **D** Mute all (each marked **default**), **pedal** lead volume.
+Above the list is the board's state:
 
 - **listening**: the board is plugged in and the agent is reading it, and, on
   a rig where the pedal has a volume or a sweep, has linked it to Sushi,
@@ -214,6 +228,16 @@ too. Press each switch and rock the pedal to check that the board is connected
 and sending: a control whose light never comes on is not sending what the
 machine's file says. This is only a check: pressing a control assigns nothing.
 
+### Muted
+
+When D or the page mutes everything, you cannot miss it, on the stage or the
+rack: a red **MUTED** band across the top with **Unmute** in it, a red dot
+and **Muted** where the rig's state is, **MASTER** reading **Muted**, and the
+activity line saying **Muted**. **Unmute** is one tap, locked or not. The
+page's own **Mute all** is beside the master on the rack and beside the Lock
+on the stage (a speaker on a phone), for when the board is not under your
+foot.
+
 ### Playing with them
 
 If a pedal is riding or fading a channel, that channel's **VOLUME** says
@@ -221,7 +245,7 @@ If a pedal is riding or fading a channel, that channel's **VOLUME** says
 how loud the toe is, change the channel's level in the rig's file and start the
 rig again.
 
-If the pedal is not plugged in, A and B do nothing and nothing is shown as
+If the pedal is not plugged in, C and D do nothing and nothing is shown as
 wrong, unless the rig's own pedal settings are for it: then the page says the
 rig is waiting for its pedal. Plug it in (or back in, if it was knocked out
 mid-set) and it works at once, without restarting the rig.

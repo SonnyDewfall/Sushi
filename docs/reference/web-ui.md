@@ -771,8 +771,9 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   control on it is heard. Tapping it opens a panel in the row (a group,
   "Pedal for overdrive"), as a strip's Load… panel opens in the strip: a
   select a target, **none** then each control whose `takes` has that
-  binding and no `job` (A and B never), one in use elsewhere saying where
-  (**C (now vocal on/off)**). An effect's panel has **On/off** (`bypass`)
+  binding, one in use elsewhere saying where (**A (now vocal on/off)**) and
+  one with a default job saying it (#224: **C (now Next, its default)**,
+  **D (now Mute all, its default)**). An effect's panel has **On/off** (`bypass`)
   and, for each expression control, **pedal sweeps** with the unit's
   parameters in its panel's order and labels (`R.pedalParameters`: not a
   profile's control of several, not one it hides, not a read-only one); a
@@ -795,8 +796,12 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   under the strips: the device, its state from `/health`'s
   `agent.midi.feeds` (**listening**, **not connected** for `absent`,
   **waiting: this rig needs it, and it is not plugged in**, or the problem),
-  then each control and what it does on this rig (A and B as previous and
-  next rig), with a light and, for an expression pedal, its last value. A
+  then each control and what it does on this rig, with a light and, for an
+  expression pedal, its last value. A switch with a job (#224) says it in a
+  word, marked **default** (C **Next**, D **Mute all**), its `title` saying
+  the rest; one the rig's map takes says the map's binding with the job
+  struck through and, from `GET /midi`'s `jobs_lost` when no other control
+  has it, **on this rig no pedal moves on** (or **…no pedal mutes**). A
   light comes on for 1.5 s when the control's count in `agent.midi.seen`
   moves between two polls (`R.pedalLights`, counted rather than timed, so a
   phone's clock does not matter), on the first sight of one only if it was
@@ -810,8 +815,27 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   none of this. The decisions are rig.js's (`pedalBoard`, `pedalOptions`,
   `pedalOn`, `pedalUse`, `pedalChoice`, `pedalCall`, `pedalSaid`,
   `pedalSummary`, `pedalLights`, `pedalDeviceState`, `pedalOutcome`,
-  `pedalParameters`), tested on their own and through the page in
-  `tool/tests/test_ui_midi_assign.py`.
+  `pedalParameters`, `jobWord`), tested on their own and through the page in
+  `tool/tests/test_ui_midi_assign.py` and `test_ui_mute_all.py`.
+- **Mute all (#224).** The master out to the monitors muted, from D on the
+  board or from the page ([the agent](agent.md#mute-all-224)); takes keep
+  recording every channel. While it holds, it is unmissable on both
+  screens: a red **MUTED** band over the head (`.muted-band`), with the
+  pedal that did it in a disc (**D**; none for the page's) and a one-tap
+  **Unmute**; the status's dot red (`tone-muted`) and its line starting
+  **Muted**; MASTER reading **Muted** with its fader greyed (still movable:
+  its level is kept for Unmute); a red rule under the head; and the
+  activity zone saying it in a word (**D Mute all Muted**). The page's own
+  **Mute all** (**Unmute** while muted, `aria-pressed`) is beside the master
+  in the rack's controls zone and in the stage's top row beside the Lock,
+  a speaker alone on a phone (in the rack's header it gives way to the
+  band's Unmute while muted). Neither is behind the lock: Unmute must never
+  be a second tap away, and a stray mute is undone by one more tap. What a
+  tap said goes to the activity zone (**Unmuted** for a moment; **Not
+  muted** and why for a refusal). Not an Undo step. The decisions are
+  rig.js's (`muteView`, `muteCall`, `muteOutcome`, and `rigStatus`'s
+  `muted` tone), tested on their own and in Chromium in
+  `tool/tests/test_ui_mute_all.py`.
 - **Record (S7, S8).** A record bar on the stage screen, as the canvas's Record
   frame has it: a take name, a big Record and a big Stop, and while a take
   runs its name and elapsed time in red. Both work locked (recording is a stage

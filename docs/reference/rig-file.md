@@ -48,9 +48,13 @@ a `controller` the machine file describes, and its `controls`, each binding
 one control to a `bypass`, a `mute`, a channel's `volume` (#191: silent at
 the heel, the channel's `level` at the toe, never the master's), a
 `parameter` or a `blend`. A typed device's control may take only what its
-kind can (a switch an on or off, a pedal a sweep), and one with a job, such
-as the FBV's A and B that step rigs, nothing: both are refused when the rig
-compiles.
+kind can (a switch an on or off, a pedal a sweep), and anything else is
+refused when the rig compiles. A switch with a job in the machine file (#224:
+the FBV's C, Next, and D, Mute all) is a default, not a reservation: a rig's
+map may take it like any other switch, and on that rig it does the map's
+binding instead of its job. That is allowed, and said: PEDALS shows the job
+struck through and, when no other control has it, "on this rig no pedal
+moves on" or "on this rig no pedal mutes" (`GET /midi`'s `jobs_lost`).
 
 ## Levels
 
