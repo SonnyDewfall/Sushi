@@ -242,9 +242,12 @@ def test_play_switches_to_the_songs_rig_and_the_state_file_names_both(tmp_path):
                                                                                              None)
         assert runner.calls == [["down"], ["up", "lead", "--no-tuner", "--setlist", "gig", "--song", "1"]]
         assert world.state["setlist"] == {"name": "gig", "song": 1} and world.state["config_name"] == "lead"
-        assert await band(client) == {
+        said = await band(client)
+        rig_as_is = {k: said.pop(k) for k in ("kept_live_edits", "file_changed")}
+        assert said == {
             "name": "gig", "song": 1, "count": 3, "title": "lead", "rig": "lead", "missing": False,
             "next": {"song": 2, "title": "guitar_vocal", "rig": "guitar_vocal"}, "on_song": True, "problem": None}
+        assert rig_as_is["kept_live_edits"] is False
         (entry,) = await log(client)
         assert entry["op"] == "rig" and entry["args"]["setlist"] == "gig" and entry["args"]["song"] == 1
         assert (await body_of(await client.get("/undo")))["next"] is None, "a song change is not an Undo step"
@@ -778,5 +781,240 @@ def test_deleting_a_rig_names_the_setlists_that_use_it_and_is_not_blocked(tmp_pa
         assert (await r.json())["setlists"] == ["gig", "other"]
         r = await client.post("/rigs/guitar_vocal/delete", json={"dry_run": True})
         assert r.status == 409, "the running rig is still refused as before"
+
+    served(agent, test)
+
+
+# --------------------------------------------------------------------------- #
+# PR #260's review
+# --------------------------------------------------------------------------- #
+
+def test_the_current_song_retitled_or_put_on_another_rig_stays_current_and_c_goes_on(tmp_path):
+    """An edit in place of the playing song is not a removal: it stays
+    current. On another rig, nothing switches; the band says the rig up is
+    not the song's, and C goes on to the song after as ever."""
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0),
+                                               gig=[("guitar_vocal", "Opener"), "clean", "lead"])
+
+    async def test(client):
+        r = await client.post("/setlists/gig/songs", json={"songs": [
+            {"rig": "guitar_vocal", "name": "Intro"}, {"rig": "clean"}, {"rig": "lead"}]})
+        assert (await r.json())["current"] == {"how": "edited", "song": 0, "was": 0}
+        r = await client.post("/setlists/gig/songs", json={"songs": [
+            {"rig": "lead", "name": "Intro"}, {"rig": "clean"}, {"rig": "lead"}]})
+        assert (await r.json())["current"] == {"how": "edited", "song": 0, "was": 0}
+        assert runner.calls == [] and world.state["config_name"] == "guitar_vocal", "no switch"
+        said = await band(client)
+        assert said["song"] == 0 and said["rig"] == "lead" and said["on_song"] is False
+        assert said["next"] == {"song": 1, "title": "clean", "rig": "clean"}
+        r = await client.post("/rig/setlist/next")
+        assert (await r.json())["song"] == 1 and world.state["config_name"] == "clean"
+
+    served(agent, test)
+
+
+def test_undo_of_a_removal_puts_the_removed_song_back_as_current(tmp_path):
+    """[A, B, C] with B current, saved as [A, C]: C is current. Its Undo puts
+    B back, and B current, so C's next press plays C, not A."""
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 1), gig=["clean", "guitar_vocal", "lead"])
+
+    async def test(client):
+        r = await client.post("/setlists/gig/songs", json={"songs": [{"rig": "clean"}, {"rig": "lead"}]})
+        assert (await r.json())["current"] == {"how": "removed", "song": 1, "was": 1}
+        said = await body_of(await client.post("/undo"))
+        assert said["said"] == "Undone: songs of gig" and said["current"] == {"song": 1, "was": 1}, said
+        assert world.state["setlist"] == {"name": "gig", "song": 1}
+        assert (await band(client))["next"]["rig"] == "lead", "C plays lead, the song after"
+
+    served(agent, test)
+
+
+def test_undo_of_an_edit_that_emptied_the_playing_setlist_plays_it_again(tmp_path):
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 2), gig=["clean", "lead", "guitar_vocal"])
+
+    async def test(client):
+        r = await client.post("/setlists/gig/songs", json={"songs": []})
+        assert (await r.json())["current"]["how"] == "emptied" and "setlist" not in world.state
+        said = await body_of(await client.post("/undo"))
+        assert said["current"] == {"song": 2, "was": None}, said
+        assert world.state["setlist"] == {"name": "gig", "song": 2}
+        assert runner.calls == [], "no rig switched"
+
+    served(agent, test)
+
+
+def test_undo_of_an_emptying_does_not_take_over_a_setlist_played_since(tmp_path):
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0), gig=["guitar_vocal"],
+                                               other=["guitar_vocal", "clean"])
+
+    async def test(client):
+        assert (await client.post("/setlists/gig/songs", json={"songs": []})).status == 200
+        r = await client.post("/rig/setlist/play", json={"setlist": "other"})
+        assert (await r.json())["how"] == "same rig"
+        said = await body_of(await client.post("/undo"))
+        assert said["said"] == "Undone: songs of gig" and "current" not in said
+        assert world.state["setlist"] == {"name": "other", "song": 0}
+        assert S.read(tmp_path, "gig")[1] == (S.Song("guitar_vocal"),)
+
+    served(agent, test)
+
+
+def test_undo_of_an_edit_while_another_song_is_current_follows_that_song(tmp_path):
+    """The edit moved the current song, then C moved on: the Undo does not
+    put back the song the edit was on, it keeps the song C went to, on its
+    entry in the list put back."""
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0),
+                                               gig=["guitar_vocal", "clean", ("guitar_vocal", "Again")])
+
+    async def test(client):
+        # Again moved to the front: guitar_vocal (current) is now index 1.
+        r = await client.post("/setlists/gig/songs", json={"songs": [
+            {"rig": "guitar_vocal", "name": "Again"}, {"rig": "guitar_vocal"}, {"rig": "clean"}]})
+        assert (await r.json())["current"]["song"] == 1
+        r = await client.post("/rig/setlist/next")  # to clean, index 2
+        assert (await r.json())["song"] == 2
+        said = await body_of(await client.post("/undo"))
+        assert said["said"] == "Undone: songs of gig", said
+        assert world.state["setlist"] == {"name": "gig", "song": 1}, "clean, where it was before the edit"
+
+    served(agent, test)
+
+
+def test_a_setlist_record_that_is_not_one_is_dropped_by_a_switch_not_fatal_to_it(tmp_path, capsys):
+    agent, fake, world, runner = setlist_agent(tmp_path, gig=GIG)
+    world.state["setlist"] = {"name": "../etc", "song": 0}
+
+    async def test(client):
+        r = await client.post("/rig/switch", json={"config_name": "lead"})
+        said = await r.json()
+        assert r.status == 200, said
+        assert "no longer followed" in said["setlist_dropped"]
+        assert runner.calls[-1] == ["up", "lead", "--no-tuner"]
+        assert "setlist" not in world.state
+        assert await band(client) is None
+
+    served(agent, test)
+    assert "no longer followed" in capsys.readouterr().err
+
+
+def test_a_setlist_record_that_is_not_one_is_dropped_by_a_live_switch_too(tmp_path):
+    from test_agent import switch_agent
+
+    agent, fake, world, runner = switch_agent("electric-delay")
+    world.state["setlist"] = {"name": ".hidden", "song": 0}
+
+    async def test(client):
+        r = await client.post("/rig/switch", json={"config_name": "electric-octave-up"})
+        said = await r.json()
+        assert r.status == 200 and said["how"] == "live" and "setlist_dropped" in said, said
+        assert "setlist" not in world.state
+
+    served(agent, test)
+
+
+def test_up_with_a_setlist_that_is_not_there_is_refused_before_anything_runs(tmp_path):
+    agent, fake, world, runner = setlist_agent(tmp_path, gig=GIG)
+    agent.describe = lambda: {"verdict": "absent", "running": False, "message": "No rig is running."}
+    (tmp_path / "config" / "setlists" / ".hidden.yaml").write_text(S.dump(()))
+
+    async def test(client):
+        for name, status, code in (("gig.yaml", 409, "gone"), ("nope", 409, "gone"), ("../gig", 400, None),
+                                   (".hidden", 400, None)):
+            r = await client.post("/rig/up", json={"config_name": "lead", "setlist": name})
+            said = await r.json()
+            assert r.status == status and said.get("code") == code, (name, said)
+        r = await client.post("/rig/up", json={"config_name": "lead", "song": 1})
+        assert r.status == 400 and "name the setlist too" in (await r.json())["reason"]
+        assert runner.calls == []
+        r = await client.post("/rig/up", json={"config_name": "lead", "setlist": "gig", "song": 2})
+        assert r.status == 200 and runner.calls == [["up", "lead", "--setlist", "gig", "--song", "2"]]
+        assert world.state["setlist"] == {"name": "gig", "song": 2}
+
+    served(agent, test)
+
+
+def test_a_hidden_file_is_no_setlist_to_list_read_or_play(tmp_path):
+    agent, fake, world, runner = setlist_agent(tmp_path, gig=GIG)
+    (tmp_path / "config" / "setlists" / ".foo.yaml").write_text(S.dump((S.Song("lead"),)))
+
+    async def test(client):
+        assert [s["name"] for s in (await body_of(await client.get("/setlists")))["setlists"]] == ["gig"]
+        r = await client.post("/rig/setlist/play", json={"setlist": ".foo"})
+        assert r.status == 409 and (await r.json())["code"] == "gone"
+        assert runner.calls == []
+
+    served(agent, test)
+
+
+def test_a_song_on_the_rig_up_says_live_edits_were_kept_and_whether_its_file_changed(tmp_path):
+    import hashlib
+
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0), gig=["guitar_vocal", "guitar_vocal"])
+    rig_file = tmp_path / "config" / "rigs" / "guitar_vocal.yaml"
+    plays = hashlib.sha256(rig_file.read_bytes()).hexdigest()
+    base = agent.switching
+    agent.switching = Switching(compile=base.compile, read_config=lambda path: {
+        "tracks": [], "_meta": {"source_sha256": plays}}, write_config=base.write_config,
+        read_state=base.read_state, write_state=base.write_state, plugins=whole_plugins)
+
+    async def test(client):
+        r = await client.post("/rig/setlist/next")
+        said = await r.json()
+        assert said["how"] == "same rig" and said["kept_live_edits"] is False and said["file_changed"] is False
+        assert (await client.post("/live/bypass", json={"processor": "drive", "bypassed": False})).status == 200
+        rig_file.write_text(rig_file.read_text() + "description: edited\n")
+        r = await client.post("/rig/setlist/back")
+        said = await r.json()
+        assert said["how"] == "same rig" and said["kept_live_edits"] is True, said
+        reload = await body_of(await client.get("/rig/reload"))
+        assert said["file_changed"] is reload["changed"] is True
+        shown = await band(client)
+        assert shown["kept_live_edits"] is True and shown["file_changed"] is True
+        assert fake.writes() == [("set_bypass", "drive", False)], "the live edit is still there: no switch"
+
+    served(agent, test)
+
+
+def test_the_supervisors_record_is_kept_on_the_loop(tmp_path):
+    import threading
+
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0), gig=["guitar_vocal", "guitar_vocal"])
+    where = []
+    agent.supervisor.keep_setlist = lambda held: where.append((held, threading.current_thread().name))
+
+    async def test(client):
+        assert (await client.post("/rig/setlist/next")).status == 200
+        assert (await client.post("/setlists/gig/rename", json={"name": "tour"})).status == 200
+        assert (await client.post("/setlists/tour/songs", json={"songs": [{"rig": "guitar_vocal"}]})).status == 200
+        assert (await client.post("/undo")).status == 200
+        assert (await client.post("/rig/setlist/leave")).status == 200
+        loop = threading.current_thread().name
+        assert [h for h, _ in where] == [("gig", 1), ("tour", 1), ("tour", 0), ("tour", 1), None], where
+        assert {t for _, t in where} == {loop}, "never from a worker thread"
+
+    served(agent, test)
+
+
+def test_the_remaining_refusals_only_invalid_and_gone(tmp_path, monkeypatch):
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0), gig=["guitar_vocal", "gone"],
+                                               broken=["lead"])
+    S.path_of(tmp_path, "broken").write_text("kind: setlist\nschema_version: 1\nsongs: [{tempo: 1}]\n")
+
+    async def test(client):
+        r = await client.post("/rig/setlist/next")
+        said = await r.json()
+        assert r.status == 409 and said["code"] == "only", said
+        assert (await band(client))["next"] is None
+        r = await client.post("/rig/setlist/play", json={"setlist": "broken"})
+        said = await r.json()
+        assert r.status == 409 and said["code"] == "invalid" and "song 1 has no rig" in said["reason"], said
+        # A file gone between the route finding it and the save writing it.
+        real = S.names
+        monkeypatch.setattr(S, "names", lambda root: real(root) + ["vanished"])
+        r = await client.post("/setlists/vanished/songs", json={"songs": []})
+        said = await r.json()
+        assert r.status == 409 and said["code"] == "gone", said
+        assert not S.path_of(tmp_path, "vanished").exists(), "nothing written in its place"
+        assert runner.calls == []
 
     served(agent, test)

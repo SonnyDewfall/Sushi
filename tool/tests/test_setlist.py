@@ -201,8 +201,21 @@ def test_the_current_song_removed_is_the_song_that_followed_it_or_the_last():
     old = songs("clean", "lead", "guitar_vocal")
     assert S.follow(old, songs("clean", "guitar_vocal"), 1) == (1, "removed")
     assert S.follow(old, songs("clean", "lead"), 2) == (1, "removed"), "none followed it: the last"
-    assert S.follow(old, songs("guitar_vocal", "x"), 1) == (0, "removed"), "the one that followed, moved"
+    assert S.follow(old, songs("guitar_vocal"), 1) == (0, "removed"), "the one that followed, moved"
+    assert S.follow(old, songs("guitar_vocal", "clean"), 1) == (0, "removed"), \
+        "the song now at its place is one the edit kept (clean moved there): not an edit in place"
     assert S.follow(old, (), 1) == (None, "emptied")
+
+
+def test_the_current_song_retitled_or_put_on_another_rig_in_place_is_an_edit_not_a_removal():
+    """PR #260's review: matched by rig and name, a song whose title or rig
+    changed was "removed", and current moved on, so C skipped a song."""
+    old = (Song("clean", "Opener"), Song("lead"), Song("guitar_vocal"))
+    assert S.follow(old, (Song("clean", "Intro"), Song("lead"), Song("guitar_vocal")), 0) == (0, "edited")
+    assert S.follow(old, (Song("guitar_vocal", "Opener"), Song("lead"), Song("guitar_vocal")), 0) == (0, "edited")
+    assert S.follow(old, (Song("lead"), Song("clean", "Intro"), Song("guitar_vocal")), 1) == (0, "kept"), \
+        "lead moved, and it is lead that is current: kept where it went, not edited in place"
+    assert S.follow(old, (Song("x"), Song("lead", "Retitled"), Song("guitar_vocal")), 1) == (1, "edited")
 
 
 # --------------------------------------------------------------------------- #
@@ -286,21 +299,66 @@ def test_the_supervisors_own_record_keeps_the_setlist():
     assert supervisor.held.launch.setlist is None and supervisor.held.record == {"config_name": "x", "muted": True}
 
 
-def test_up_setlist_from_the_command_line_directly_and_through_the_agent():
+def test_up_setlist_from_the_command_line_directly_and_through_the_agent(tmp_path):
     from sushi_rig.agent_client import lifecycle_request
     from sushi_rig.cli import _setlist_args
 
+    S.write_new(tmp_path, "gig", S.dump(()).encode())
     args = SimpleNamespace(config_name="x", tuner=True, amp=True, amp_model=None, visualiser_tap=True,
                            setlist="gig", song=2)
     assert lifecycle_request("up", args)[1] == {"config_name": "x", "tuner": True, "amp": True,
                                                 "setlist": "gig", "song": 2}
     assert "setlist" not in lifecycle_request("up", SimpleNamespace(**{**vars(args), "setlist": None}))[1]
-    assert _setlist_args(args) == {"setlist": "gig", "song": 2}
-    assert _setlist_args(SimpleNamespace(setlist="gig", song=None)) == {"setlist": "gig", "song": 0}
-    assert _setlist_args(SimpleNamespace(setlist=None, song=None)) == {}
-    for bad in (SimpleNamespace(setlist=None, song=1), SimpleNamespace(setlist="gig", song=-1)):
+    assert _setlist_args(args, tmp_path) == {"setlist": "gig", "song": 2}
+    assert _setlist_args(SimpleNamespace(setlist="gig", song=None), tmp_path) == {"setlist": "gig", "song": 0}
+    assert _setlist_args(SimpleNamespace(setlist=None, song=None), tmp_path) == {}
+    # PR #260's review: a typo, a path, a hidden file are refused before
+    # anything starts, by the CLI direct and before it asks the agent alike.
+    (S.folder(tmp_path) / ".hidden.yaml").write_text(S.dump(()))
+    for bad, said in ((SimpleNamespace(setlist=None, song=1), "give the setlist too"),
+                      (SimpleNamespace(setlist="gig", song=-1), "numbered from 0"),
+                      (SimpleNamespace(setlist="gig.yaml", song=None), "no setlist of that name"),
+                      (SimpleNamespace(setlist="../gig", song=None), "no setlist of that name"),
+                      (SimpleNamespace(setlist=".hidden", song=None), "no setlist of that name")):
+        with pytest.raises(SystemExit, match=said):
+            _setlist_args(bad, tmp_path)
+
+
+def test_the_command_line_checks_the_setlist_before_it_asks_the_agent(tmp_path, monkeypatch):
+    """`--song` with no `--setlist` was dropped on the way to the agent while
+    `--direct` refused it: both refuse it now, before either path."""
+    from sushi_rig import agent_client, cli
+
+    asked = []
+    monkeypatch.setattr(agent_client, "route", lambda command, args: asked.append(command) or 0)
+    for argv in (["up", "x", "--song", "2"], ["up", "x", "--setlist", "nope"]):
         with pytest.raises(SystemExit):
-            _setlist_args(bad)
+            cli.main(argv)
+    assert asked == [], "the agent was never asked"
+
+
+def test_a_state_files_setlist_that_is_not_a_plain_name_is_no_setlist():
+    """PR #260's review: one in the state file made every switch by restart
+    raise in `switch_steps`; it is now no setlist, dropped and said."""
+    from sushi_rig.agent import switch_steps
+    from sushi_rig.rig import restart_arguments
+    from sushi_rig.supervisor import parse_lifecycle
+    from test_agent_midi import STATE
+
+    bad = {**STATE, "setlist": {"name": "../x", "song": 0}}
+    assert S.playing(bad) is None and "not one" in S.dropped(bad)
+    assert S.dropped(STATE) is None and S.dropped({**STATE, "setlist": {"name": "gig", "song": 0}}) is None
+    assert "--setlist" not in switch_steps(bad, "lead")[1]
+    assert "setlist" not in restart_arguments(bad)[1]
+    with pytest.raises(ValueError):
+        parse_lifecycle(["up", "x", "--setlist", ".hidden"])
+
+
+def test_more_than_five_hundred_songs_are_refused():
+    problems: list[str] = []
+    assert S.parse_songs([{"rig": "clean"}] * (S.MAX_SONGS + 1), problems) == ()
+    assert problems == [f"songs has {S.MAX_SONGS + 1} songs; a setlist has at most {S.MAX_SONGS}"]
+    assert len(S.parse_songs([{"rig": "clean"}] * S.MAX_SONGS, [])) == S.MAX_SONGS
 
 
 # --------------------------------------------------------------------------- #
@@ -312,9 +370,10 @@ def test_the_folder_its_names_and_what_uses_a_rig(tmp_path):
     S.write_new(tmp_path, "gig", S.dump(songs("clean", "lead")).encode())
     S.write_new(tmp_path, "b-side", S.dump(songs("lead")).encode())
     (S.folder(tmp_path) / "broken.yaml").write_text("kind: [\n")
+    (S.folder(tmp_path) / ".hidden.yaml").write_text(S.dump(songs("clean")))
     (S.folder(tmp_path) / S.BIN).mkdir()
     (S.folder(tmp_path) / S.BIN / "old-20261128T000000Z.yaml").write_text(S.dump(songs("clean")))
-    assert S.names(tmp_path) == ["b-side", "broken", "gig"], "the bin is not listed"
+    assert S.names(tmp_path) == ["b-side", "broken", "gig"], "the bin and a hidden file are not listed"
     assert S.using(tmp_path, "clean") == ["gig"] and S.using(tmp_path, "lead") == ["b-side", "gig"]
     with pytest.raises(FileExistsError):
         S.write_new(tmp_path, "gig", b"")
@@ -327,3 +386,13 @@ def test_the_folder_its_names_and_what_uses_a_rig(tmp_path):
     again = S.to_bin(tmp_path, "friday", b"y", now=None)
     assert binned.parent.name == S.BIN and binned != again
     assert (binned.parent / ".gitignore").read_text() == S.IGNORE
+
+
+def test_up_refuses_a_setlist_name_that_is_not_one_before_compiling_anything(monkeypatch):
+    from sushi_rig import rig
+
+    monkeypatch.setattr(rig, "read_state", lambda: None)
+    monkeypatch.setattr(rig, "port_is_open", lambda host, port: False)
+    monkeypatch.setattr(rig, "prepare_rig", lambda *a, **k: pytest.fail("compiled"))
+    with pytest.raises(rig.RigError, match="is not a setlist's name"):
+        rig.prepare_launch("x", setlist="../gig")

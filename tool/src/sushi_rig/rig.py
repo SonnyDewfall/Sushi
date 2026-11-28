@@ -1252,6 +1252,16 @@ def prepare_launch(
             "file exists."
         )
 
+    if setlist is not None:
+        from .setlist import plain_name
+
+        # Never followed: a name that is not one would be refused by every
+        # switch's `up` after it (#224). The CLI and the agent check that the
+        # file is there for an `up` asked for; a restart carries what was.
+        if not plain_name(setlist):
+            raise RigError(f"--setlist {setlist!r} is not a setlist's name: a file name of config/setlists/, "
+                           "without .yaml, with no '/', no '..' and no leading dot")
+
     # After the running-rig and port guards, so a refusal compiles nothing.
     # Every run is a rig of channels, `config/rigs/<name>.yaml`, since the v1
     # configs were retired (#218).

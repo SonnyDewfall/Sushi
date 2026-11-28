@@ -47,11 +47,16 @@ the page, and takes still record every channel. `restart` and a rig switch
 bring a muted rig back muted by themselves, from the state file.
 
 `up --setlist NAME --song N` starts the rig following the setlist
-`config/setlists/NAME.yaml` at song N, from 0 (#224, [the setlist
-file](setlist-file.md)): C on the pedals then steps on through its songs. It is
-what the agent's restarts and switches by restart pass on, as they pass
-`--muted`; to follow a setlist on a rig that is already up, the agent's Play
-(`POST /rig/setlist/play`) does it with no restart. `status` names it.
+`config/setlists/NAME.yaml` at song N (#224, [the setlist
+file](setlist-file.md)): C on the pedals then steps on through its songs.
+**`--song` counts from 0**, as the agent's routes do (`--song 0` is the first
+song, and the default); `status` says the song counting from 1 (`at song 1`).
+`NAME` is the file's name without `.yaml`, and must be there: a typo, a path or
+`--song` without `--setlist` is refused before anything starts, with `--direct`
+and through the agent alike. It is what the agent's restarts and switches by
+restart pass on, as they pass `--muted`; to follow a setlist on a rig that is
+already up, the agent's Play (`POST /rig/setlist/play`) does it with no
+restart.
 
 `up --no-visualiser-tap` means the rig's output is never offered to the web
 page's visualiser (#195). `up` itself never starts the visualiser's tap: the

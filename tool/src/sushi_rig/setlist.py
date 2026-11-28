@@ -58,6 +58,9 @@ _KEYS = ("kind", "schema_version", "songs")
 _SONG_KEYS = ("rig", "name")
 # A song's name is what the stage shows: one line, and short enough to.
 MAX_SONG_NAME = 200
+# More songs than any set: a list longer is a mistake (a paste gone wrong, a
+# loop in a script), refused rather than written and read on every poll.
+MAX_SONGS = 500
 # What the agent writes at the top of a file: what it is, and where it is
 # described. A hand-written file's own comments are not kept by a save of
 # its songs (the whole list is written), which the reference says.
@@ -136,6 +139,9 @@ def parse_songs(value: Any, problems: list[str], where: str = "songs") -> tuple[
     if not isinstance(value, list):
         problems.append(f"{where} must be a list of songs, each {{rig: <a rig of config/rigs/>}} "
                         f"(got {type(value).__name__})")
+        return ()
+    if len(value) > MAX_SONGS:
+        problems.append(f"{where} has {len(value)} songs; a setlist has at most {MAX_SONGS}")
         return ()
     songs = []
     for index, entry in enumerate(value):
@@ -227,17 +233,35 @@ def record(name: str, song: int) -> dict[str, Any]:
     return {"name": name, "song": song}
 
 
+def plain_name(value: Any) -> bool:
+    """Whether `value` can be a setlist's name: a plain file name of
+    config/setlists/ (the rig bin's rule: no `/`, no `..`, no leading dot)."""
+    return plain_rig(value)
+
+
 def playing(state: dict[str, Any] | None) -> tuple[str, int] | None:
     """`(name, song)` of the setlist the state file says is playing, or None:
-    none, or a record that is not one (a hand edit), which is no setlist
-    rather than a crash in everything that reads the state file."""
+    none, or a record that is not one (a hand edit, a name that is not a
+    plain file name), which is no setlist rather than a crash in everything
+    that reads the state file (`dropped` says why)."""
     held = (state or {}).get("setlist")
     if not isinstance(held, dict):
         return None
     name, song = held.get("name"), held.get("song")
-    if not isinstance(name, str) or not name or not isinstance(song, int) or isinstance(song, bool) or song < 0:
+    if not plain_name(name) or not isinstance(song, int) or isinstance(song, bool) or song < 0:
         return None
     return name, song
+
+
+def dropped(state: dict[str, Any] | None) -> str | None:
+    """Why the state file's `setlist` is not followed, or None: there is
+    none, or it is one. A switch says it and drops the record rather than
+    failing over it."""
+    held = (state or {}).get("setlist")
+    if held is None or playing(state) is not None:
+        return None
+    return (f"the state file's setlist {held!r} is not one (a plain setlist name and a song from 0), so it is "
+            "no longer followed")
 
 
 def with_playing(state: dict[str, Any], held: tuple[str, int] | None) -> dict[str, Any]:
@@ -368,6 +392,10 @@ def follow(old: Sequence[Song], new: Sequence[Song], current: int) -> tuple[int 
     """The current song's index after the songs `old` became `new`, and how:
 
     - `kept`: the same song, wherever it went (`_matched`);
+    - `edited`: no song is the same, but the new list has a song nothing
+      was matched to at the current song's place: the same entry, its name
+      or its rig changed in place. It stays current, and its rig is not
+      switched to (the rig up is the old one until the next song change);
     - `removed`: it is gone, and the song that followed it (the first after
       it that the edit kept) is current, or the last song when none did; its
       rig is not switched to, so the rig that plays is the removed song's
@@ -379,6 +407,8 @@ def follow(old: Sequence[Song], new: Sequence[Song], current: int) -> tuple[int 
     matched = _matched(old, new)
     if current in matched:
         return matched[current], "kept"
+    if current < len(new) and current not in matched.values():
+        return current, "edited"
     for i in range(current + 1, len(old)):
         if i in matched:
             return matched[i], "removed"
@@ -395,11 +425,13 @@ def folder(root: Path) -> Path:
 
 def names(root: Path) -> list[str]:
     """config/setlists/*.yaml by name, sorted: the folder's own files, so
-    the bin is in none of it, as config/rigs/'s is not."""
+    the bin is in none of it, as config/rigs/'s is not. A file whose name is
+    not a plain one (`.hidden.yaml`) is not a setlist."""
     where = folder(root)
     if not where.is_dir():
         return []
-    return [p.stem for p in sorted(where.glob("*.yaml"), key=lambda p: p.name) if p.is_file()]
+    return [p.stem for p in sorted(where.glob("*.yaml"), key=lambda p: p.name)
+            if p.is_file() and plain_name(p.stem)]
 
 
 def path_of(root: Path, name: str) -> Path:

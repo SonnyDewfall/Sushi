@@ -8144,3 +8144,36 @@ live), the supervisor's real restart with fake children
 (`test_supervisor.py`), and the format and stepping on their own
 (`test_setlist.py`). **Not run against a live Sushi or on the rig**, and no
 FBV press has stepped a song. *(2026-11-28)*
+
+**Setlists in the agent, PR #260's review (#224).** Three faults, each now a
+test. **An edit in place of the playing song was a removal**: `follow`
+matched songs by rig and name, so retitling the current song, or putting it
+on another rig, moved current to the song after and C skipped one. A current
+song with no match whose place in the new list holds a song nothing matched is
+now `edited`, and stays current; on another rig nothing switches, the band
+says `on_song: false`, and C goes on to the song after. **Undo did not put
+the current song back**: [A, B, C] with B current, saved as [A, C], left C
+current; the Undo restored the list and kept C, so C's next press went round
+to A. The history now keeps the edit's move (`was`, and the song it left, or
+that it stopped the setlist), and an Undo with the state still there puts
+`was` back; a setlist an edit emptied plays again at `was` unless another was
+played since; a current song moved by a song change since follows its entry,
+as before. **A bad setlist name**: `up --setlist gig.yaml` was followed, and
+every press of C refused `gone`; a name in the state file that is not plain
+made every switch by restart raise in `switch_steps` after finishing a take
+and stopping the pedals (a 500); and `.foo.yaml` was listed as `.foo`. Now the
+CLI (`--direct` and through the agent alike, which also refuses `--song`
+without `--setlist`, once dropped on the way to the agent) and `POST /rig/up`
+refuse a setlist that is not there, `prepare_launch` and `parse_lifecycle` a
+name that is not plain, `names()` skips one, and the state file's record that
+is not one is no setlist (`setlist.playing`): a switch drops it, said on
+stderr and as `setlist_dropped`, before it touches a take or the pedals. Also:
+a song on the rig already up says what it plays (`kept_live_edits`,
+`file_changed`, in the answer and the band); the page's Lock holds a setlist
+edit's Undo (`UNDO_LOCKED_ACTS`); at most 500 songs; the band's parse kept
+until the file changes; the supervisor's record kept on the loop, as
+`keep_muted` is; and a note that C deciding song or rig outside the lock is
+benign (the press is said either way). Expectations changed: none beyond the
+first build's own tests (`follow`'s "the one that followed, moved" case, a
+song moved in place, is now an edit; the band carries the two new fields).
+Not run against a live Sushi or on the rig. *(2026-11-28)*

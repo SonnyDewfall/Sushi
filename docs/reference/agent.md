@@ -1252,14 +1252,23 @@ while it is the one followed; `409 invalid` with every problem (`problems`) for
 a file that will not read, 404 for none of that name, `409 name` for a name
 that is not plain.
 
+**Numbering.** Every route, `/health` and the state file count songs from 0
+(`"song": 0` is the first); what a person reads counts from 1 (`status`, the
+band's "3 / 12", `agent.midi.last`'s "song 3 of friday").
+
 **`/health`'s `rig.setlist`**, present only while a setlist plays on a rig that
 is up, as `rig.muted` is only while muted: the setlist's `name`, the current
 `song` (an index from 0: the band's "3 / 12" is `song + 1` and `count`), the
 current song's `title`, `rig` and `missing`, `on_song` (whether the rig up is
 the song's; a switch from the picker or a Program Change leaves the setlist
-where it was), and `next`, where C goes (`{song, title, rig}`), or null with
-`next_why`. A playing setlist whose file went or will not read is said in
-`problem`, with `count` null.
+where it was, and an edit of the song's rig switches nothing), `next`, where C
+goes (`{song, title, rig}`), or null with `next_why`; and what the rig up is
+as it plays: `kept_live_edits` (it holds live changes no save has written) and
+`file_changed` (its file differs from what plays, `GET /rig/reload`'s
+`changed`; null when not known). A playing setlist whose file went or will
+not read is said in `problem`, with `count` null. The setlist's parse is kept
+until the file changes (its inode, mtime or size), since every page polls
+`/health`.
 
 **Editing**, each one Undo step, each refused (`409 busy`) while a switch or a
 lifecycle command runs, and each under the lifecycle lock (`busy: "setlist
@@ -1292,6 +1301,10 @@ they are (rig and name), the k-th of a kind before to the k-th after, so a
 song moved is found where it went. The answer's `current` says how:
 
 - `kept`: the same song, wherever it went;
+- `edited`: the song at its place is new to the list, its title or its rig
+  changed in place: it stays current, and nothing is switched. A song moved
+  onto another rig plays on the rig up until the next song change (`on_song`
+  false), and C goes on to the song after it as ever;
 - `removed`: the song that followed it is current (the last song when none
   did), and the rig is not switched: the rig up stays the removed song's until
   the next song change, so `on_song` is false if the new current song is on
@@ -1333,7 +1346,10 @@ How a song change is made:
   the song, and that is all: the sound does not stop, live work on the rig is
   kept, nothing is logged (`how: "same rig"`). A switch into the same rig would
   have put every knob back to the file and ended the live Undo steps, for no
-  change of sound.
+  change of sound. The answer says what the song then plays:
+  `kept_live_edits` (the rig holds live changes no save has written, kept)
+  and `file_changed` (the rig's file differs from what plays, as `GET
+  /rig/reload` says; null when not known), as `/health`'s band does.
 - **Refused, never queued**, while another switch, a song change, a setlist
   edit or a lifecycle command runs (`409 busy`, `busy: "song change"` while
   one runs), as every switch is. The state file is read once the lifecycle
@@ -1343,6 +1359,10 @@ How a song change is made:
   makes logs its `op: "rig"` entry as every switch does, `setlist` and `song`
   in its `args` (and `source: "midi"` with the `control` for C's), which ends
   the live Undo steps as any switch does.
+- **A state file's setlist that is not one** (a hand edit, a name that is not
+  plain) is dropped by the next switch, said on stderr and as
+  `setlist_dropped` in its answer, before a take is finished or the pedals
+  stopped: never a failed switch. A restart drops it the same way.
 - **Refusals** (409, by `code`): `not_running` (start a rig first: Play does
   not start one), `none` (no setlist plays), `gone` (no such setlist, or its
   file went), `invalid` (its file will not read), `empty`, `all_missing`
@@ -1355,16 +1375,29 @@ or a revert keeps following it at the song it was on: C then goes on to the
 song after, and `/health` says `on_song: false` meanwhile. A restart, a switch
 by restart and an agent restart keep it (the state file); `down` ends it, and
 `up` starts with none unless asked (`up --setlist NAME --song N`, or
-`"setlist"` and `"song"` on `POST /rig/up`).
+`"setlist"` and `"song"` on `POST /rig/up`, `song` from 0; a setlist that is
+not there is `409 gone`, a name that is not plain or a `song` without a
+`setlist` `400`, with nothing started).
 
 **Undo.** An edit's Undo step is kind `setlist` (`act`: `setlist_new`,
 `setlist_songs`, `setlist_rename`, `setlist_delete`; `setlist` names it): each
 file's bytes before are put back whole, and a file the edit made is removed,
 only while each is as the edit left it (otherwise `409 cant_undo`, the step
-dropped, and the file left as it is). The playing setlist follows as the edit
-made it follow: a songs edit undone moves the current song with its entry
-again, a rename undone renames it back. An Undo of a setlist edit switches no
-rig.
+dropped, and the file left as it is). The playing setlist follows, with no rig
+switched, and the answer's `current` (`{song, was}`) says where it is left:
+
+- an edit of the playing setlist's songs keeps where it moved the current
+  song (`was`, and the song it left current, or that it stopped it): still at
+  the song the edit left, the Undo puts it back on `was`, so a removed song
+  undone is current again; a setlist the edit emptied and stopped plays again
+  at `was`, unless another setlist has been played since;
+- a current song moved since by Next, Back or Go to follows its entry into
+  the list put back, as an edit made while it was not playing does;
+- a rename undone renames the playing setlist back, and a new setlist undone
+  is no longer followed.
+
+The page's Lock holds a setlist edit's Undo (`rig.js`'s `UNDO_LOCKED_ACTS`),
+as the edits themselves will be in #224's part 3.
 
 **A rig deleted** (`POST /rigs/<name>/delete`, below) names the setlists with a
 song on it, `setlists` in its answer and a sentence in its `note`, and is not

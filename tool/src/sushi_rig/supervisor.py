@@ -90,6 +90,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from . import rig as rig_module
+from . import setlist as setlist_module
 from . import vistap
 from .paths import log_dir
 from .procs import (
@@ -183,7 +184,7 @@ def parse_lifecycle(args: Sequence[str]) -> tuple[str, dict[str, Any]]:
             elif rest[i] in ("--amp-model", "--machine") and i + 1 < len(rest):
                 options[rest[i][2:].replace("-", "_")] = rest[i + 1]
                 i += 2
-            elif rest[i] == "--setlist" and i + 1 < len(rest):
+            elif rest[i] == "--setlist" and i + 1 < len(rest) and setlist_module.plain_name(rest[i + 1]):
                 # The setlist the agent follows (#224), held through a
                 # restart or a switch as Mute all is; said only while one plays.
                 options["setlist"] = rest[i + 1]

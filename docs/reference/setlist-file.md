@@ -30,8 +30,8 @@ rig file's words ([the rig file](rig-file.md)):
 
 - `kind` must be `setlist` and `schema_version` 1; any other key at the top is
   refused (`setlist: unknown key 'name'`), as a misspelt key in a rig file is.
-- `songs` must be a list, `[]` for none. A setlist with no songs is a setlist:
-  `POST /setlists/new` makes one.
+- `songs` must be a list, `[]` for none, of at most 500 songs. A setlist with
+  no songs is a setlist: `POST /setlists/new` makes one.
 - Each song is a mapping with `rig`, and `name` if it wants one; any other key
   (`tempo`, `key`) is refused, naming the song by its number from 1.
 - `rig` is a rig's file name in `config/rigs/`, without `.yaml`: a plain name,
@@ -50,7 +50,8 @@ agent names the setlists that use it, and does not refuse the delete.
 New setlists and renamed ones take the new rig's naming rule (lowercase letters,
 digits, `-` and `_`, starting with a letter or a digit, at most 64 characters).
 A file written by hand under another plain name is listed and can be played,
-edited and deleted by that name.
+edited and deleted by that name. A file whose name is not a plain one
+(`.hidden.yaml`) is no setlist: it is not listed, and cannot be played.
 
 ## Written by the agent
 
@@ -70,8 +71,14 @@ bin is in no list, as `config/rigs/.deleted/` is in none of the rigs'.
 ## The playing setlist
 
 Which setlist plays, and its current song, is not in the setlist file: it is the
-state file's `setlist: {"name", "song"}`, the song's index from 0, beside the
+state file's `setlist: {"name", "song"}`, the song's index **from 0**, beside the
 running rig and kept as Mute all is: through a live switch, a switch by restart
 and a restart (`up --setlist NAME --song N`), and in the agent's own record of
 the rig it holds. `down` ends the run, and the setlist with it. `sushi-rig
 status` says `setlist    <name>, at song <n>` (from 1) while one plays.
+
+**Numbering**: the routes, `/health`, the state file and `up --song` count
+songs from 0; what a person reads (`status`, the stage's "3 / 12", a pedal's
+line in `/health`'s `agent.midi.last`) counts from 1. A state file whose
+`setlist` is not one (a hand edit, a name that is not plain) is no setlist: the
+next switch drops it and says so (`setlist_dropped`), rather than failing.

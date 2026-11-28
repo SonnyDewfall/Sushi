@@ -2278,6 +2278,8 @@ class Agent:
             except Exception as exc:  # noqa: BLE001 -- the rest of /health is still worth answering
                 band = {"problem": f"the playing setlist could not be read: {type(exc).__name__}: {exc}"}
             if band is not None:
+                if band.get("problem") is None:
+                    band.update(await self._rig_as_is())
                 rig["setlist"] = band
         return web.json_response({
             "ok": True,
@@ -2416,6 +2418,14 @@ class Agent:
             args = lifecycle_arguments(command, body, local=is_local(request.remote))
         except AgentError as exc:
             raise web.HTTPBadRequest(reason=str(exc))
+        if command == "up" and "--setlist" in args:
+            # A setlist asked for must be there (#224): a typo followed all
+            # night would refuse every press of C. `lifecycle_arguments` has
+            # checked it is a plain name.
+            asked = args[args.index("--setlist") + 1]
+            if asked not in await asyncio.to_thread(setlist_module.names, self._midi_root()):
+                raise _conflict(f"there is no setlist called {asked!r} in config/setlists/ (the name is the "
+                                "file's, without .yaml): nothing was started", "gone")
 
         # A restart reloads the rig's file, so live work no save has written
         # is dropped by it: refused (409 `unsaved`) unless the body says
@@ -4906,6 +4916,10 @@ class Agent:
                 if generation != self._midi_generation or plan is None:
                     return
                 if isinstance(action, midi_listener.StepRig):
+                    # Decided outside the lifecycle lock: benign, since a
+                    # setlist left or played meanwhile makes the song change
+                    # refuse (`none`) or the rig step run, and either is said
+                    # in /health: the press is reported, never lost.
                     playing = await asyncio.to_thread(self._setlist_playing_or_none)
                     if playing is not None:
                         # A setlist plays (#224): the step is through its
@@ -5735,6 +5749,15 @@ class Agent:
         async with self._live_lock:
             pass
         state = await asyncio.to_thread(world.read_state) or {}
+        # A setlist record that is not one (a hand edit, a name that is not a
+        # plain one): dropped with a warning, here, before a take is finished
+        # or the pedals stopped, rather than failing the switch over it (#224).
+        dropped = setlist_module.dropped(state)
+        if dropped is not None:
+            print(f"sushi-rig agent: switching to {name}: {dropped}", file=sys.stderr, flush=True)
+            state = setlist_module.with_playing(state, None)
+            if setlist is KEEP_SETLIST:
+                setlist = None  # so the live switch's state file is written without it
         was_playing = setlist_module.playing(state)
         if setlist is not KEEP_SETLIST:
             # As the switch's `up` and record see it: the song it goes to.
@@ -5799,6 +5822,8 @@ class Agent:
         take = await self._finish_take(origin, "switch")
         await self._midi_stop("stopped while a rig switch runs")
         answer: dict[str, Any] = {"rig": name, "previous": previous}
+        if dropped is not None:
+            answer["setlist_dropped"] = dropped
         if take is not None:
             answer["take"] = take
         if isinstance(decided, rigfile.SwitchPlan):
@@ -8017,7 +8042,7 @@ class Agent:
         name, song = held
         root = self._midi_root()
         try:
-            _, songs = setlist_module.read(root, name)
+            songs = self._setlist_parsed(root, name)
         except (OSError, setlist_module.SetlistError) as exc:
             why = "; ".join(exc.problems) if isinstance(exc, setlist_module.SetlistError) else (
                 "the file is not there" if isinstance(exc, FileNotFoundError) else f"{type(exc).__name__}: {exc}")
@@ -8028,6 +8053,35 @@ class Agent:
         said["on_song"] = said["rig"] is not None and said["rig"] == switching_from(state, {})
         said["problem"] = None
         return said
+
+    def _setlist_parsed(self, root: Path, name: str) -> tuple:
+        """Setlist `name`'s songs for /health, parsed again only when the file
+        is another (its inode, mtime or size moved): every page polls /health.
+        `SetlistError` and `OSError` as `setlist_module.read`."""
+        found = setlist_module.path_of(root, name).stat()
+        key = (str(root), name, found.st_ino, found.st_mtime_ns, found.st_size)
+        seen = getattr(self, "_setlist_seen", None)
+        if seen is not None and seen[0] == key:
+            return seen[1]
+        _, songs = setlist_module.read(root, name)
+        self._setlist_seen = (key, songs)
+        return songs
+
+    async def _rig_as_is(self) -> dict[str, Any]:
+        """What a song on the rig already up plays (#224): `kept_live_edits`,
+        whether the rig holds live changes no save has written (kept, since
+        nothing was switched), and `file_changed`, whether the rig's file
+        differs from what plays (`GET /rig/reload`'s `changed`, None when not
+        known): the song plays the rig as it is, not as its file says."""
+        try:
+            run = await self._rigfile_run(look=False)
+            kept = bool(unsaved_entries(self.log, since=run["state"].get("started_at")))
+            changed = None
+            if run["running"] is not None:
+                changed = (await asyncio.to_thread(self._file_state, run, run["running"]))["changed"]
+        except Exception:  # noqa: BLE001 -- not known is said as None; the song change stands
+            return {"kept_live_edits": None, "file_changed": None}
+        return {"kept_live_edits": kept, "file_changed": changed}
 
     # ------------------------------------------------------------- editing
 
@@ -8056,21 +8110,35 @@ class Agent:
                         reason = " ".join(f"writing config/setlists/ failed: {type(exc).__name__}: {exc}".split())
                         self._remember([request.method, request.path], reason, kind="live")
                         raise web.HTTPInternalServerError(reason=reason)
+                    self._keep_held(answer)
             finally:
                 self.busy = None
         self.events.publish("setlist")
         return answer
 
-    def _keep_setlist(self, state: dict[str, Any], held: tuple[str, int] | None) -> None:
-        """The playing setlist written into the state file (off the loop, under
-        the live lock the caller holds) and the supervisor's own record of
-        its rig, as Mute all keeps `muted`. Nothing to write with no state
-        file: no rig runs."""
+    def _keep_setlist(self, state: dict[str, Any], held: tuple[str, int] | None,
+                      answer: dict[str, Any] | None = None) -> None:
+        """The playing setlist written into the state file, off the loop under
+        the live lock the caller holds, as Mute all keeps `muted`. Nothing to
+        write with no state file: no rig runs. The supervisor's own record of
+        its rig is the loop's to change (`_keep_held`): `answer` carries
+        `held` there, under `_keep`."""
         if not state:
             return
         after = setlist_module.with_playing(state, held)
         if after != state:
             self.switching.write_state(after)
+        if answer is not None:
+            answer["_keep"] = (held,)
+
+    def _keep_held(self, answer: dict[str, Any] | None = None, held: Any = KEEP_SETLIST) -> None:
+        """The playing setlist into the supervisor's own record of the rig it
+        holds (`Supervisor.keep_setlist`), on the loop, as `keep_muted` is
+        called: `held`, or what `_keep_setlist` left in `answer`."""
+        if answer is not None and "_keep" in answer:
+            (held,) = answer.pop("_keep")
+        if held is KEEP_SETLIST:
+            return
         keep = getattr(self.supervisor, "keep_setlist", None)
         if keep is not None:
             keep(held)
@@ -8177,9 +8245,11 @@ class Agent:
             else:
                 setlist_module.write(root, name, data)
                 answer["how"] = "saved"
-                self._setlist_history(f"songs of {name}", "setlist_songs", name, [(path, before, data)])
+                # The current song's move, for the Undo to move it back.
+                moved = {"current": {"was": held[1], "song": song}} if playing else {}
+                self._setlist_history(f"songs of {name}", "setlist_songs", name, [(path, before, data)], **moved)
             if playing:
-                self._keep_setlist(state, (name, song) if song is not None else None)
+                self._keep_setlist(state, (name, song) if song is not None else None, answer)
             answer.update(playing=playing and song is not None,
                           song=song if playing else None,
                           songs=setlist_module.shown(songs, midi_listener.program_order(root)))
@@ -8217,9 +8287,10 @@ class Agent:
             self._setlist_history(f"rename {name} to {to}", "setlist_rename", to, [(old, data, None), (new, None, data)],
                                   renamed=[name, to])
             held = setlist_module.playing(state)
+            answer: dict[str, Any] = {}
             if held is not None and held[0] == name:
-                self._keep_setlist(state, (to, held[1]))
-            return {"name": to, "was": name, "file": self._setlist_file(to), "how": "renamed",
+                self._keep_setlist(state, (to, held[1]), answer)
+            return {**answer, "name": to, "was": name, "file": self._setlist_file(to), "how": "renamed",
                     "playing": held is not None and held[0] == name}
 
         return web.json_response({"ok": True, **(await self._setlist_locked(request, work))})
@@ -8349,9 +8420,12 @@ class Agent:
                     async with self._live_lock:
                         now = await asyncio.to_thread(self.switching.read_state) or state
                         await asyncio.to_thread(self._keep_setlist, now, (name, index))
+                        self._keep_held(held=(name, index))
                     self.events.publish("setlist")
+                    # Nothing switched: the song plays the rig as it is, live
+                    # edits and all, not as its file says. Said, not hidden.
                     return {"ok": True, "rig": running, "previous": running, "how": "same rig", **said,
-                            "state": self.describe()}
+                            **(await self._rig_as_is()), "state": self.describe()}
 
                 def mark(entry: dict[str, Any]) -> None:
                     entry["args"].update(setlist=name, song=index)
@@ -8400,6 +8474,7 @@ class Agent:
                     held = setlist_module.playing(state)
                     if held is not None:
                         await asyncio.to_thread(self._keep_setlist, state, None)
+                        self._keep_held(held=None)
             finally:
                 self.busy = None
         if held is not None:
@@ -8427,19 +8502,36 @@ class Agent:
         """An edit of config/setlists/ put back: each file's bytes before
         written back whole (a file that was not there removed) while each is
         still as the edit left it, and the playing setlist made to follow,
-        as the edit made it follow: an edit of its songs undone moves the
-        current song with its entry again (`setlist_module.follow`), a rename
-        undone renames it back, and a new setlist removed is no longer
-        followed. Not a song change: no rig is switched."""
+        as the edit made it follow, and no rig is switched:
+
+        - an edit of the playing setlist's songs (`current`: the song it was
+          on, `was`, and the song the edit left current, or None where it
+          emptied the list and stopped it): the state still at the song the
+          edit left goes back to `was`; a setlist the edit stopped plays
+          again at `was`, unless another has been played since; a current
+          song moved since by a song change follows its entry back
+          (`setlist_module.follow`);
+        - an edit made while it was not playing, undone while it plays: the
+          current song follows its entry;
+        - a rename undone renames the playing setlist back, and a new
+          setlist removed is no longer followed."""
         root = self._midi_root()
+        running = bool(self.describe().get("running"))
+
+        def before_songs() -> tuple | None:
+            try:
+                return setlist_module.load_text(entry["files"][0]["before"].decode())
+            except (setlist_module.SetlistError, UnicodeDecodeError):
+                return None  # put back as it was, a file that will not read: it plays on as is
 
         def work(state: dict[str, Any]) -> dict[str, Any]:
             why = self._setlist_undo_blocked(entry)
             if why is not None:
                 raise CantUndo(why)
             held = setlist_module.playing(state)
+            name, act, moved = entry["setlist"], entry.get("act"), entry.get("current")
             songs_now = None
-            if entry.get("act") == "setlist_songs" and held is not None and held[0] == entry["setlist"]:
+            if act == "setlist_songs" and held is not None and held[0] == name:
                 try:
                     _, songs_now = setlist_module.read(root, entry["setlist"])
                 except (OSError, setlist_module.SetlistError):
@@ -8455,23 +8547,35 @@ class Agent:
                     setlist_module.write(root, path.stem, before)
                 else:
                     setlist_module.write_new(root, path.stem, before)
-            if held is not None:
-                after = held
-                if entry.get("act") == "setlist_rename" and held[0] == entry["renamed"][1]:
-                    after = (entry["renamed"][0], held[1])
-                elif entry.get("act") == "setlist_new" and held[0] == entry["setlist"]:
-                    after = None
-                elif songs_now is not None:
-                    try:
-                        before_songs = setlist_module.load_text(entry["files"][0]["before"].decode())
-                    except (setlist_module.SetlistError, UnicodeDecodeError):
-                        before_songs = None  # put back as it was, a file that will not read: it plays on as is
-                    if before_songs is not None:
-                        song, _ = setlist_module.follow(songs_now, before_songs, held[1])
-                        after = (held[0], song) if song is not None else None
-                if after != held and self.describe().get("running"):
-                    self._keep_setlist(state, after)
-            return {"how": "file", "setlist": entry["setlist"]}
+            answer: dict[str, Any] = {"how": "file", "setlist": name}
+            after = held
+            if act == "setlist_rename" and held is not None and held[0] == entry["renamed"][1]:
+                after = (entry["renamed"][0], held[1])
+            elif act == "setlist_new" and held is not None and held[0] == name:
+                after = None
+            elif act == "setlist_songs" and moved is not None and moved["song"] is None:
+                # The edit emptied the playing setlist and stopped it: played
+                # again at the song it was on, unless one was played since.
+                if held is None:
+                    songs = before_songs()
+                    if songs:
+                        after = (name, min(moved["was"], len(songs) - 1))
+            elif act == "setlist_songs" and moved is not None and held == (name, moved["song"]):
+                after = (name, moved["was"])  # still where the edit left it: back where it was
+            elif songs_now is not None:
+                songs = before_songs()
+                if songs is not None:
+                    song, _ = setlist_module.follow(songs_now, songs, held[1])
+                    after = (name, song) if song is not None else None
+            if not running:
+                return answer
+            if after != held:
+                self._keep_setlist(state, after, answer)
+            if after != held or (held is not None and held[0] in (name, (entry.get("renamed") or [None])[0])):
+                # The current song as the Undo leaves it, said even where its
+                # index is the same: the song at that index is another now.
+                answer["current"] = {"song": after[1] if after else None, "was": held[1] if held else None}
+            return answer
 
         self._refuse_while_busy()
         async with self._lock:
@@ -8480,6 +8584,7 @@ class Agent:
                 async with self._live_lock:
                     state = await asyncio.to_thread(self.switching.read_state) or {}
                     answer = await asyncio.to_thread(work, state)
+                    self._keep_held(answer)
             finally:
                 self.busy = None
         self.events.publish("setlist")
@@ -8838,7 +8943,9 @@ class Agent:
         """`GET /undo`: what the next press of Undo would step back (`next`:
         `label`, `kind`, `op` for a live one, `act` for another (what was
         done: `channel`, `input`, `pedal`, `save`, `save_as`, `revert`,
-        `new_rig`, `delete`, `load`, `remove_channel`, `add_amp`; the page's lock reads it), `can` and `why` when it cannot
+        `new_rig`, `delete`, `load`, `remove_channel`, `add_amp`, and the
+        setlists' (#224) `setlist_new`, `setlist_songs`, `setlist_rename`,
+        `setlist_delete`; the page's lock reads it), `can` and `why` when it cannot
         be), `depth` (steps held) and `limit`. `next` is null with nothing
         to undo. A live step's `can` is true until it is tried: whether the
         rig is still as the change left it is Sushi's to say."""
