@@ -15,7 +15,7 @@ same engine the rig runs, with a made-up guitar signal, and every setting is a
 guess to turn from.
 
 To start one: on the rack, under **RIGS**, pick **string-machine** or
-**synth-lead** and click **Start** or **Switch to**. They need a plugin
+**synth-lead** and click **Start** or **Switch**. They need a plugin
 built, and five installed, on the rig machine first, then copied into the
 rig's own plugins folder. Once, in a terminal on the rig machine:
 

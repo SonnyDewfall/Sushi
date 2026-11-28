@@ -1892,8 +1892,11 @@ function armStop() {
 // mockups' S1 has it. On the stage (`dropdown`, the element to draw it in,
 // #182), a native select in its header instead of the list: shown locked
 // but off, and choosing a rig switches to it through the same `lifecycle`
-// as the list's Switch to.
-function rigsRegion(el, { newRig = false, deletes = false, dropdown = null, title = null } = {}) {
+// as the list's Switch to. On the rack (#257) Start, Switch, Stop and New
+// rig… are drawn in `box`, the rig box's first row at the top of RIGS, over
+// Save, Save as… and Revert… (`saveRegion`), as short words whose whole
+// label is the button's name and title; `el` is the list under it.
+function rigsRegion(el, { newRig = false, deletes = false, dropdown = null, title = null, box = null } = {}) {
   const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
   const running = rig.running ? rig.config_name : null;
   const view = R.rigPicker(state.health, state.rigs, state.chosen ?? running, state.pending);
@@ -1906,10 +1909,12 @@ function rigsRegion(el, { newRig = false, deletes = false, dropdown = null, titl
       detail: `Stop ${stop.name}: the sound stops.`,
       no: () => { clearTimeout(state.confirmTimer); state.confirming = false; render(); } });
   }
-  const acts = (actions) => h("div", { class: "rig-actions" }, actions.map((a) => h("button", {
+  const acts = (actions, short = false) => h("div", { class: "rig-actions" }, actions.map((a) => h("button", {
     class: `rig-act${a.primary ? " primary" : ""}`, disabled: a.disabled || (a.op === "stop" && confirming),
+    "aria-label": short ? a.label : null,
+    title: short ? (a.op === "stop" ? `${a.label}: the sound stops.` : a.label) : null,
     onclick: () => (a.op === "stop" ? armStop() : lifecycle(a.op, a.name)),
-  }, a.label)));
+  }, short ? a.short : a.label)));
   if (dropdown) {
     // The select in the header's first row, beside the Lock button, in the
     // rig's name's place: what it shows is the screen's title (the running
@@ -1945,18 +1950,20 @@ function rigsRegion(el, { newRig = false, deletes = false, dropdown = null, titl
     class: `rig${r.up ? " up" : ""}${r.chosen ? " chosen" : ""}`, "aria-pressed": String(r.chosen),
     onclick: () => { state.chosen = r.name; state.confirming = false; render(); },
   }, h("span", { class: "n" }, r.name), r.up ? h("span", { class: "tag" }, "up now") : null);
-  const rebuilt = patch(el, JSON.stringify([view, confirming, newRig, dels, bin]), () => [
-    h("h2", {}, "RIGS"),
+  // The rig box's first row (#257): Start or Switch, Stop, and New rig….
+  // The New rig screen is from the rack's picker only: making a rig is not
+  // a stage action, so the stage's picker does not offer it.
+  patch(box, JSON.stringify([view.actions, confirming, newRig]), () => h("div", { class: "rig-box-row" },
+    acts(view.actions, true),
+    newRig ? h("a", { class: "rig-act new-rig-open", href: "#new-rig", title: "Make a new rig" }, "New rig…") : null));
+  // The list, under the box; RIGS over both is the frame's.
+  const rebuilt = patch(el, JSON.stringify([view, confirming, dels, bin]), () => [
     view.problem ? h("p", { class: "rig-problem", title: view.problem }, R.shortSaid(view.problem)) : null,
     view.rows.length ? h("div", { class: "rig-list", role: "group", "aria-label": "Rigs in config/rigs" },
       view.rows.map((r, i) => (dels ? h("div", { class: "rig-row", "data-rig": r.name }, rigButton(r),
         h("button", { class: "rig-del", disabled: dels[i].disabled, "aria-label": dels[i].aria, title: dels[i].why,
           onclick: () => deleteRig(r.name) }, dels[i].label))
         : rigButton(r)))) : null,
-    acts(view.actions),
-    // The New rig screen, from the rack's picker only: making a rig is not a
-    // stage action, so the stage's picker does not offer it.
-    newRig ? h("a", { class: "rig-act new-rig", href: "#new-rig" }, "New rig…") : null,
     helpAnchor("rigs"),
   ]);
   // A delete refused, in the activity zone (#245).
@@ -2503,7 +2510,11 @@ function rackFrame() {
     band: h("div", { class: "muted-band-slot" }),
     problems: h("span", { class: "problems", "aria-live": "polite" }),
     tiles: h("span", { class: "tile-row" }),
-    rigs: h("section", { class: "rigs", "aria-label": "Rigs" }),
+    // RIGS (#257): the rig box, then the list. The box is Start or Switch,
+    // Stop and New rig… (`rigActs`, from `rigsRegion`) over Save, Save as…
+    // and Revert… (`save`, `saveRegion`), each region patched on its own.
+    rigActs: h("div", { class: "rig-box-acts" }),
+    rigList: h("div", { class: "rig-list-slot" }),
     channels: h("div", { class: "channel-list" }),
     wiring: h("section", { class: "wiring strips", "aria-label": "Channels and their inputs" }),
     pedals: h("section", { class: "pedals", "aria-label": "Pedals", hidden: true }),
@@ -2511,7 +2522,6 @@ function rackFrame() {
     panel: h("div", { class: "tab-panel", id: "rack-panel" }),
     amp: h("section", { class: "amp-card", "aria-label": "Amp" }),
     rack: h("main", { class: "rack" }),
-    changes: h("div", { class: "changes-list" }),
     save: h("section", { class: "save", "aria-label": "Save" }),
     takes: h("section", { class: "takes", "aria-label": "Takes" }),
     // Takes (#139): the toggle, under the folder's section, its own region.
@@ -2538,6 +2548,13 @@ function rackFrame() {
     h("div", { class: "zone-controls", role: "group", "aria-label": "Controls" },
       masterFader("rack"), regions.mute, regions.lock, h("a", { class: "go", href: "#stage" }, "Stage"), helpAnchor("guide", "go help")));
   Object.assign(regions, activityFrame(regions.undo));
+  // The SAVE heading that stood over Save is gone (#257): its buttons are in
+  // the rig box, and the count of unsaved changes is on Save, as it was.
+  // The head of the column is RIGS alone, where a "Rigs | Setlists" switch
+  // is to go (#224).
+  regions.rigs = h("section", { class: "rigs", "aria-label": "Rigs" }, h("h2", {}, "RIGS"),
+    h("div", { class: "rig-box", role: "group", "aria-label": "Rig actions" }, regions.rigActs, regions.save),
+    regions.rigList);
   // The open tab's panel (#135): the amp first, in the tab of the channel it
   // is in front of (between the guitar and the board), then that chain.
   regions.panel.append(regions.amp, regions.rack);
@@ -2552,7 +2569,6 @@ function rackFrame() {
     h("div", { class: "rack-body" }, h("nav", { class: "channels", "aria-label": "Channel strips" }, regions.wiring, regions.pedals),
       h("div", { class: "rack-main" }, regions.tabs, regions.panel),
       h("div", { class: "side files", "aria-label": "Rigs and files" }, regions.rigs,
-        h("aside", { class: "changes", "aria-label": "Undo, save and revert" }, regions.changes, regions.save),
         regions.takes, regions.takesPlay, regions.channels)),
     // The Library drawer (#130): over the page, not in a column, so opening
     // it moves nothing on the rack, and a chain changing under it moves
@@ -3560,11 +3576,10 @@ function renderRack(regions, model, unsaved, status) {
   chainRegion(regions, model, status, open);
   drawerRegion(regions.drawer, model);
   ampRegion(regions.amp);
-  rigsRegion(regions.rigs, { newRig: true, deletes: true });
+  rigsRegion(regions.rigList, { newRig: true, deletes: true, box: regions.rigActs });
   stripsRegion(regions.wiring, model, unsaved);
   pedalsRegion(regions.pedals);
   agentRegion(regions.channels);
-  renderChanges(regions.changes);
   saveRegion(regions.save, unsaved);
   takesRegion(regions.takes);
   patch(regions.takesPlay, JSON.stringify(state.player.open), () => takesButton());
@@ -3600,15 +3615,11 @@ function agentRegion(el) {
 // A time of today as the page shows one (the log's are to the second).
 const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-// The save column's heading. Its Undo, which undid live edits only, is the
-// one Undo in each screen's header now (#209). The itemised list of
-// unsaved changes that stood here was removed (2026-11-06); what is unsaved
-// is the count on Save, and history is Revert.
-function renderChanges(el) {
-  patch(el, "SAVE", () => [h("h2", {}, "SAVE")]);
-}
-
-// Save, Save as… and Revert… (S4), under Undo. Its own region, keyed without
+// Save, Save as… and Revert… (S4), the rig box's second row (#257), under
+// Stop and New rig…. There is no SAVE heading over them since: its Undo
+// went to the header (#209), its itemised list of unsaved changes went
+// (2026-11-06), and what is unsaved is the count on Save, and history is
+// Revert. Its own region, keyed without
 // what is typed in the name and without the unsaved count, so neither a
 // poll nor a turned knob rebuilds it under the fingers: the count is drawn
 // into the dot in place (`drawSaveDot`), the name's check from the input's
@@ -3622,25 +3633,30 @@ function saveRegion(el, unsaved) {
   const busyNow = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
   const rebuilt = patch(el, JSON.stringify([keyed, state.saveAsOpen, last, revert]), () => {
     return [
+      // Save shows its word and the count; its name is its whole label
+      // with the count said (`drawSaveDot`), "Save to electric_board, 1
+      // unsaved change".
       h("div", { class: "save-acts" },
         h("button", { class: "save-act primary save-main", disabled: view.save.disabled, onclick: () => save(null) },
-          h("span", { class: "save-label" }, view.save.label),
-          h("span", { class: "save-dot", "aria-hidden": "true" }),
-          h("span", { class: "spoken" })),
-        h("button", { class: "save-act", disabled: view.saveAs.disabled, "aria-expanded": String(state.saveAsOpen),
-          onclick: () => { state.saveAsOpen = !state.saveAsOpen; render(); } }, view.saveAs.label),
+          h("span", { class: "save-label" }, view.save.short),
+          h("span", { class: "save-dot", "aria-hidden": "true" })),
+        h("button", { class: "save-act save-as-open", disabled: view.saveAs.disabled, "aria-expanded": String(state.saveAsOpen),
+          title: view.saveAs.title, onclick: () => { state.saveAsOpen = !state.saveAsOpen; render(); } }, view.saveAs.label),
         h("button", { class: "save-act revert-open", disabled: view.revert.disabled, "aria-expanded": String(state.revert.open),
-          onclick: () => toggleRevert(view.running) }, view.revert.label)),
+          title: view.revert.title, onclick: () => toggleRevert(view.running) }, view.revert.label)),
       state.saveAsOpen ? saveAsForm(view) : null,
       state.revert.open ? revertPanel(view) : null,
       // Why Save is off, or what is under way, in a few words; the whole
       // sentence on hover.
-      view.blocked || state.saving ? h("p", { class: "sub save-note", title: view.note }, R.shortSaid(view.note)) : null,
-      last ? h("p", { class: "sub last-save", title: `${last.file}, ${last.then}` }, `Saved ${last.time}`) : null,
-      helpAnchor("save"),
+      // With the last save's time and the guide's link, one line under the
+      // buttons (#257).
+      h("div", { class: "save-foot" },
+        view.blocked || state.saving ? h("p", { class: "sub save-note", title: view.note }, R.shortSaid(view.note)) : null,
+        last ? h("p", { class: "sub last-save", title: `${last.file}, ${last.then}` }, `Saved ${last.time}`) : null,
+        helpAnchor("save")),
     ];
   });
-  drawSaveDot(el, dot);
+  drawSaveDot(el, dot, view.save.label);
   // What the last save or revert said, and the restart a save-as offers, in
   // the activity zone (#245).
   revertAsks();
@@ -3664,13 +3680,15 @@ function saveRegion(el, unsaved) {
 }
 
 // The count on Save, in place: a box of its own width that is always there.
-function drawSaveDot(el, dot) {
+// Save's name is its whole label and the count (`label`, `dot.spoken`).
+function drawSaveDot(el, dot, label) {
   const box = el.querySelector(".save-dot");
   if (!box) return;
   box.textContent = dot.text;
   box.classList.toggle("has", dot.count > 0);
-  el.querySelector(".save-main .spoken").textContent = dot.spoken;
-  el.querySelector(".save-main").title = dot.title;
+  const button = el.querySelector(".save-main");
+  button.setAttribute("aria-label", `${label}${dot.spoken}`);
+  button.title = dot.title;
 }
 
 // ---------------------------------------------------------------- revert to a previous save

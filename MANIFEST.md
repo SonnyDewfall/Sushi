@@ -8040,3 +8040,46 @@ config that plays, as the listener's bindings are; and PEDALS says
 **Taken** and "C · Next", the sentences in titles. **Not tried on the real
 FBV or heard through the monitors**; the agent and page against fakes
 only. *(2026-11-28)*
+
+**The rig box: Stop, New rig, Save, Save as and Revert at the top of RIGS
+(#257).** The owner's words: "At the moment, I have to scroll to save rigs
+and things. I would like stop rig, new rig, save, save as and revert to all
+be together at the top of the rigs section in a smaller box." Before it,
+the rack's right column was RIGS's list, then a full-width Stop and a New
+rig… link (72 px tall: it carried the New rig screen's own class, `.new-rig`,
+and its padding), then a SAVE heading over a full-width Save, then Save as…
+and Revert…, all 48 px. Measured in Chromium against `ui_fake` with twelve
+rigs, a rig up and one unsaved change, the tops were Stop 790, New rig 846,
+Save 1023, Save as and Revert 1079 px, at both 1440 by 900 and 1280 by 800:
+only Stop was in view, and only at 900. **Now** RIGS is the column's head
+alone (room for #224's "Rigs | Setlists" switch), then one bordered box:
+Start or Switch, Stop and New rig… in a row, Save (with its count), Save
+as… and Revert… in the next, the last save's time and "About saving" under
+them, and Save as's form and Revert's list opening inside it; the list of
+rigs under the box. On a laptop the buttons are 34 px at 13 px and a rig's
+row 36 px; the same measurement puts Stop and New rig at 171 px and Save,
+Save as and Revert at 211 px (bottoms 205 and 245) at both sizes, the
+column 979 px tall where it was 1370. The SAVE heading went: nothing hung
+off it but the heading (the unsaved count was already on Save, and stays
+there). Labels are a word or two, the rest in `title`: Stop, Start and
+Switch show one word on the rack (`rigPicker`'s `short`), Save shows "Save"
+(`saveView`'s `short`), and each button's accessible name is still its
+whole label ("Stop electric_board", "Save to electric_board, 1 unsaved
+change"), so a screen reader, and the tests that click by name, are
+unchanged. Save as… and Revert… keep their ellipses, as Load… and New rig…
+do: each opens something first. Behaviour is unchanged: the same functions,
+Stop's second tap asked as **Stop?** in the activity zone, results through
+`actResult`/`actAsk`, and none of the five behind the lock on the rack. At
+phone width (rack at 320 and 390) the box is the same two rows, wrapping,
+each button and rig row its full 48 px, nothing wider than the screen; the
+box is above the list there too, the one change to the phone's rack. The
+stage is untouched: its dropdown path in `rigsRegion` is as it was, its
+Start and Stop say the whole label. `test_ui_rig_box.py` pins the order,
+the five in view at both laptop sizes without scrolling the page or the
+column, the phone widths, and each of the five (and Start and Switch)
+working while locked. Two older assertions that had gone vacuous with the
+SAVE column (`aside.changes .change`, `.changes-list button`) now look in
+the rig box. The guide's `start-a-rig.png` and `save-and-revert.png` were
+taken again (`guide_shots.py`); `rack.png` was not, since the shorter
+column brings the takes folder's temporary path into its view. Not tried
+on the rig's own browser or a real phone. *(2026-11-28)*

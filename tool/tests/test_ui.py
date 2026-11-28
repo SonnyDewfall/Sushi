@@ -1099,7 +1099,10 @@ def test_a_turned_knob_is_heard_at_once_and_marked_unsaved(rack, served):
     # Unsaved is the count on Save, and nothing beside the knob says "was".
     unsaved_count(rack, 1)
     expect(rack.locator('.knob[data-control$="Drive"]')).not_to_contain_text("was")
-    expect(rack.locator("aside.changes .change")).to_have_count(0)
+    # Nor in the rig box, where Save is since #257 (the itemised list that
+    # stood beside Save is gone).
+    expect(rack.locator(".rig-box .save-main")).to_have_count(1)
+    expect(rack.locator(".change")).to_have_count(0)
 
 
 def test_a_knob_turns_by_dragging_with_a_pointer(rack, served):

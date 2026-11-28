@@ -1644,11 +1644,13 @@ export function rigPicker(health, rigsAnswer, chosen, pending) {
   };
   if (!agentUp) { view.problem = view.problem || "The agent is not answering, so no rig can be started or stopped."; return view; }
   const idle = !pending && !busy;
+  // `short`: the word on the rack's rig box (#257), where the whole label is
+  // the button's name and title; the stage's buttons show the whole label.
   if (!rig.running) {
-    view.actions.push({ op: "start", name: pick, label: pick ? `Start ${pick}` : "Choose a rig to start", disabled: !idle || !pick, primary: true });
+    view.actions.push({ op: "start", name: pick, label: pick ? `Start ${pick}` : "Choose a rig to start", short: "Start", disabled: !idle || !pick, primary: true });
   } else {
-    if (pick && pick !== running) view.actions.push({ op: "switch", name: pick, label: `Switch to ${pick}`, disabled: !idle, primary: true });
-    view.actions.push({ op: "stop", name: running, label: `Stop ${running || "the rig"}`, disabled: !idle, primary: false });
+    if (pick && pick !== running) view.actions.push({ op: "switch", name: pick, label: `Switch to ${pick}`, short: "Switch", disabled: !idle, primary: true });
+    view.actions.push({ op: "stop", name: running, label: `Stop ${running || "the rig"}`, short: "Stop", disabled: !idle, primary: false });
   }
   return view;
 }
@@ -1879,9 +1881,10 @@ export function saveView(health, unsaved, pending, logAnswer = null, fmt = (iso)
   const seen = since ? fmt(since) : "the agent started";
   return {
     running, file, blocked, since,
-    save: { label: running ? `Save to ${running}` : "Save", disabled: off },
-    saveAs: { label: "Save as…", disabled: off },
-    revert: { label: "Revert…", disabled: off },
+    // `label` is Save's name and `short` the word it shows (#257).
+    save: { label: running ? `Save to ${running}` : "Save", short: "Save", disabled: off },
+    saveAs: { label: "Save as…", title: running ? `Save ${running} as a new rig` : "Save as a new rig", disabled: off },
+    revert: { label: "Revert…", title: running ? `Revert ${running} to a previous save` : "Revert to a previous save", disabled: off },
     // The quiet indicator on the Save button, the one sign of unsaved work
     // now the itemised list is gone (2026-11-06: labels that came and went
     // as values changed were what the player asked to be rid of). A count

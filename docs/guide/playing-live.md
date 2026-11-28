@@ -58,7 +58,7 @@ again to close it. For every control an effect has, use the rack: see
 The page starts **Locked**. On the stage screen that holds every volume and
 puts stopping and switching the rig out of reach, so a stray thumb cannot cut
 the sound or change a level mid-song. The rack keeps its **Stop** and
-**Switch to** buttons, and its volumes, even while locked: the lock does not
+**Switch** buttons, and its volumes, even while locked: the lock does not
 protect you there.
 
 While locked you can still turn knobs, bypass effects, record, and **Mute
@@ -100,7 +100,7 @@ says what is happening. With no rig up, choosing a rig does not start it: tap
 is up, and the bar asks **Stop?** before it stops the sound.
 
 On the rack the list of rigs is always there, under **RIGS** on the right: tap
-the rig you want, then **Switch to** and its name.
+the rig you want, then **Switch**, in the box at the top of **RIGS**.
 
 A line then tells you how it went. **Switched to … live** means the change was
 made without restarting anything: on the rig this took about a second or less,

@@ -125,6 +125,32 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .rig-del:hover:not(:disabled) { border-color: var(--refused-edge); color: var(--refused); }
 .rig-del:disabled { opacity: .45; cursor: default; }
 .rig-del-why { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+/* The rig box (#257): at the top of the rack's RIGS, under its heading,
+   Start or Switch, Stop and New rig… over Save, Save as… and Revert…, with
+   the last save's time and the guide's link under them; Save as's form and
+   Revert's list open in it. Each row's buttons share its width. On a laptop
+   it is small (below), so the five are in view without scrolling with a
+   dozen rigs listed; on a phone each keeps a thumb's height. */
+.rig-box { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 12px; background: var(--card); border: 1px solid var(--edge); }
+.rig-box-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.rig-box-row .rig-actions { display: contents; }
+.rig-box .rig-act, .rig-box .save-acts .save-act { flex: 1 1 auto; }
+.rig-box .save { gap: 6px; padding-top: 0; border-top: none; }
+.rig-box .save-acts { gap: 6px; }
+.save-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
+.save-foot .sub { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+.save-foot .help-link { margin-left: auto; }
+@media (min-width: 641px) {
+  .rig-box .rig-act, .rig-box .save-acts .save-act { min-height: 34px; padding: 0 8px; border-radius: 9px; font-size: 13px; }
+  .rig-box .save-foot .help-link { min-height: 24px; }
+  .rig-box .save-as input { min-height: 34px; font-size: 14px; }
+  .rig-box .revert-point { min-height: 38px; }
+  /* The list under it a little tighter than a phone's. */
+  .rigs .rig { min-height: 36px; }
+  .rigs .rig .n { font-size: 14px; }
+  .rigs .rig-del { min-height: 36px; }
+  .rigs .rig-list { gap: 2px; }
+}
 
 .lock {
   min-height: 44px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px;
@@ -313,11 +339,8 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .missing { margin: 0; font-size: 13px; color: var(--refused); }
 
 
-/* The right column: the unsaved changes and Save, then the takes folder (S8). */
+/* The right column: the rigs, with the rig box (#257), then the takes folder (S8). */
 .side { flex: 0 1 320px; border-left: 1px solid var(--line); background: var(--panel); padding: 18px 16px; display: flex; flex-direction: column; gap: 12px; }
-.changes { display: flex; flex-direction: column; gap: 12px; }
-.changes h2 { font-family: var(--display); font-size: 14px; font-weight: 500; letter-spacing: .1em; color: var(--muted); }
-.changes .sub { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
 .change { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: #1A1B20; }
 .change .where { font-size: 13px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
 .change .diff { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
@@ -602,7 +625,6 @@ a.rig-act { display: inline-flex; align-items: center; justify-content: center; 
    the rack's left column, and a phone's page, wider than they are: each
    picker takes the width it is given instead. */
 .channels { min-width: 0; }
-.rigs a.new-rig { flex: none; }
 .channel-draft .selector, .wiring .selector, .add-channel-form .selector { flex: 1 1 200px; min-width: 0; max-width: 100%; }
 .channel-draft .selector select, .wiring .selector select, .add-channel-form .selector select { width: 100%; min-width: 0; }
 .wiring code { overflow-wrap: anywhere; }

@@ -79,7 +79,10 @@ def shots(browser) -> list[str]:
         page.wait_for_selector(".rig-list")
         page.click(".rig-list button.rig:has-text('electric-clean')")
         time.sleep(SETTLE)
-        shoot(page, "start-a-rig.png")
+        # Down to the end of RIGS: the takes folder under it, in view since the
+        # rig box (#257) made the column shorter, is this machine's path.
+        rigs = box_of(page, "section.rigs")
+        shoot(page, "start-a-rig.png", clip={"x": 0, "y": 0, "width": 1280, "height": rigs["y"] + rigs["height"] + 12})
         context.close()
 
     with Served(save=True, record=True) as served:
@@ -87,6 +90,9 @@ def shots(browser) -> list[str]:
         context, page = page_of(browser, served.url + "/", DESKTOP)
         page.wait_for_selector(".unit")
         time.sleep(SETTLE)
+        # Since the rig box (#257) shortened RIGS, the takes folder's
+        # temporary path is in this picture's view: rack.png was left as it
+        # was taken before, until the shot leaves it out.
         shoot(page, "rack.png")
 
         # Saving and going back: two saves, a change since, and the list open
@@ -104,7 +110,8 @@ def shots(browser) -> list[str]:
         page.wait_for_selector(".revert-point")
         time.sleep(SETTLE)
         page.set_viewport_size({"width": 1280, "height": 1100})
-        shoot(page, "save-and-revert.png", clip=span(page, ".changes", ".revert"))
+        # The rig box at the top of RIGS (#257), its heading with it.
+        shoot(page, "save-and-revert.png", clip=span(page, ".rigs > h2", ".rig-box"))
         context.close()
 
         # Building a rig: the New rig screen, two channels drafted.

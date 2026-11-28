@@ -5,18 +5,19 @@ This guide covers the three buttons that deal with that: **Save**, which keeps
 the rig as it sounds now; **Save as…**, which keeps it under a new name; and
 **Revert…**, which goes back to an earlier save.
 
-They are on the right of the rack, under **SAVE**. They are not on the stage
-screen.
+They are on the right of the rack, in the box at the top of **RIGS**, under
+**Stop** and **New rig…**. They are not on the stage screen.
 
 A **rig** is one saved setup, and each rig is one file on the laptop, in the
 `config/rigs/` folder of the project.
 
-<img src="img/save-and-revert.png" alt="The SAVE part of the rack: Save to electric_board with a 1 on it for one unsaved change, Save as and Revert, and the Revert list opened with its saves and commits" width="320">
+<img src="img/save-and-revert.png" alt="The box at the top of RIGS on the rack: Stop and New rig, then Save with a 1 on it for one unsaved change, Save as and Revert, and the Revert list opened under them with its saves and commits" width="320">
 
 ## Save
 
-1. Look at the big button, **Save to** and the rig's name. A number on it is
-   how many changes you have made since the last save.
+1. Look at **Save**, the orange button. A number on it is how many changes
+   you have made since the last save. It saves to the rig that is playing,
+   whose name is at the top left.
 2. Click it.
 
 **Saved** and the rig's name, in the bar at the top, tells you it worked; hover over it for
