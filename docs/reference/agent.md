@@ -1172,10 +1172,10 @@ curl localhost:8029/health | jq '.rig.muted, .agent.mute'    # true, and its las
   the mute with it: the next `up` is unmuted unless asked (`up --muted`, or
   `"muted": true` on `POST /rig/up`).
 - **Not an Undo step**, and not logged: D, or Unmute, is the way back. Not
-  behind the page's lock either, which is the page's. The master's mute is
-  refused as a plain live parameter (`400` from `POST /live/parameter`), so
-  nothing else sets it, and `verify` does not count it as a config that did
-  not apply.
+  behind the page's lock either, which is the page's. `verify` does not count
+  it as a config that did not apply. (`POST /live/parameter` on the master's
+  `mute` still sets it as any parameter, logged and undoable, without the
+  state file; the page never does that.)
 - **Answers.** `kept: false` with `why` when Sushi took it and the state file
   could not be written (a restart would come back as the file says). `409
   not_running` with no rig up; `409 busy` while a lifecycle command or a

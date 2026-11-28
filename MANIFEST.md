@@ -8013,9 +8013,10 @@ lock. **Held in the state file** (`muted`): a live switch never plans the
 master's mute (`rigfile.diff`), a switch by restart and a restart pass `up
 --muted` (`rig.restart_arguments`, `agent.switch_steps`), which loads the
 config with the master already muted (`rigfile.muted_master`), so a restart
-never comes back loud; `down` ends it with the run. The master's mute is
-refused as a plain live parameter, and `verify` does not count it as a
-config that did not apply. **The page**: PEDALS says C "Next" and D "Mute
+never comes back loud; `down` ends it with the run. `verify` does not count
+it as a config that did not apply. (A first version also refused the
+master's mute through `POST /live/parameter`; existing tests batch it as an
+ordinary parameter, so that refusal was taken out: the page never sends it.) **The page**: PEDALS says C "Next" and D "Mute
 all", each marked default, and offers both in a badge's select ("C (now
 Next, its default)"); while muted, both screens show a red MUTED band with
 the pedal's disc and a one-tap Unmute, a red dot and "Muted" in the status,

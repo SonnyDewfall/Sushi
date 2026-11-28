@@ -1096,22 +1096,16 @@ def _refuse_fixed(processor: str, values: dict[str, Any]) -> None:
     """`AgentError` (400) for a set the rig must never take (#137): the
     master's gain above the master volume's top, its pan anywhere but the
     centre (Sushi's pan law lifts the side panned to past the limiter), or
-    the master's limiter set to anything but its fixed settings; nor the
-    master's mute, which is Mute all's route (#224). Pure."""
+    the master's limiter set to anything but its fixed settings. Pure."""
     for parameter, value in values.items():
         why = limiter_problem(processor, parameter, value)
         if why is None and (processor, parameter) == (ramp.MASTER, ramp.GAIN):
             why = master_gain_problem(value)
         if why is None and (processor, parameter) == (ramp.MASTER, "pan"):
             why = master_pan_problem(value)
-        if why is None and (processor, parameter) == (rigfile.MASTER, rigfile.MASTER_MUTE):
-            # Mute all's (#224), set only by POST /rig/mute, which keeps it in
-            # the state file: set here it would be an Undo step, and a
-            # restart would forget it.
-            why = ("the master's mute is Mute all's: POST /rig/mute {\"muted\": true|false}, which keeps it "
-                   "through switches and restarts; it is not set as a parameter (#224)")
         if why:
             raise AgentError(why)
+
 
 
 def check_bypass(reading: dict[str, Any], processor: str) -> bool | None:

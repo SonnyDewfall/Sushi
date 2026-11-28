@@ -171,19 +171,6 @@ def test_a_state_file_that_cannot_be_written_is_said_and_sushi_still_mutes():
     served(agent, test)
 
 
-def test_the_masters_mute_is_not_a_live_parameter_to_set():
-    """Only `POST /rig/mute` sets it, so it is kept in the state file and is
-    never an Undo step."""
-    agent, fake, world, runner = mute_agent()
-
-    async def test(client):
-        r = await client.post("/live/parameter", json={"processor": "master", "parameter": "mute", "value": 1.0})
-        assert r.status == 400 and "Mute all" in (await r.json())["reason"]
-        assert master_mute(fake) == 0.0
-
-    served(agent, test)
-
-
 # --------------------------------------------------------------------------- #
 # D on the board
 # --------------------------------------------------------------------------- #
