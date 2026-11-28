@@ -26,22 +26,22 @@ has had its one-time volume fix (see [The audio interface](audio-interface.md)).
    terminal open: closing it, or pressing Ctrl+C, stops the agent.
 3. In a browser on the laptop, open <http://127.0.0.1:8029/>. This is the
    **rack**. With nothing playing, the top left reads **Rig down**.
-4. On the right, under **RIGS**, click the rig you want. The big button under
-   the list now reads **Start** and the rig's name.
-5. Click **Start …**. It takes about five seconds; the bar under the top of
+4. On the right, under **RIGS**, click the rig you want in the list.
+5. Click **Start**, in the box at the top of **RIGS** (hover over it to see
+   the rig it starts). It takes about five seconds; the bar under the top of
    the page says **Starting …** meanwhile. When it is done, the bar says
    **Started …**, the top left shows the
    rig's name, and beside it you see **Up** and how long.
 6. Turn the monitors up and play.
 
-![The rack with no rig running: Rig down at the top left, in the middle a line saying no rig is running and a Browse the library button, the list of rigs on the right with electric-clean chosen, and the Start electric-clean button under the list](img/start-a-rig.png)
+![The rack with no rig running: Rig down at the top left, in the middle a line saying no rig is running and a Browse the library button, on the right under RIGS a box with Start, New rig, and Save, Save as and Revert greyed out, then the list of rigs with electric-clean chosen](img/start-a-rig.png)
 
 **sound not measured** is normal. Nothing in the rig listens to its own sound
 yet, so the page tells you the rig is up but never claims it sounds right.
 
 ## Stop the rig
 
-1. Under **RIGS**, click **Stop** and the rig's name.
+1. In the box at the top of **RIGS**, click **Stop**.
 2. The page asks **Stop?**, because stopping cuts the sound. Click **Yes**
    within a few seconds, or **No**.
 

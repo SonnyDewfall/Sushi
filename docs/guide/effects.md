@@ -36,7 +36,7 @@ detail is in [Plugins and portability](../reference/plugins.md).)
 ## Try one
 
 The quickest way to hear all four: under **RIGS**, pick the rig **pedals**
-and click **Start** or **Switch to**. It has the four in a row on the guitar,
+and click **Start** or **Switch**. It has the four in a row on the guitar,
 after the amp: the tape echo and the shimmer on, the tremolo and the flanger
 off. Click a pedal's round button to bring it in or take it out.
 

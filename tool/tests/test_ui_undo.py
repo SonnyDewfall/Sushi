@@ -241,7 +241,10 @@ def test_the_old_undo_controls_are_gone(browser, served):
     until(lambda: not rig_file(served, "clean").exists())
     expect(p.locator("button.undo")).to_have_count(1)
     assert p.locator(".bin-offers, .undo-delete").count() == 0
-    assert p.locator(".changes-list button").count() == 0, "the save column has no Undo of its own"
+    # The save column's place is the rig box since #257: no Undo there either.
+    expect(p.locator(".rig-box .save")).to_have_count(1)
+    assert p.locator(".rig-box button", has_text=re.compile("^Undo")).count() == 0, \
+        "the save column has no Undo of its own"
     page.close()
 
 

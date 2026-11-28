@@ -23,8 +23,9 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   name, a small, quiet input line, and its volume as the large part, then a
   strip for the master), **one chain at a time in the middle**, the widest
   part, behind a tab per channel and Master (below), and **the files on the
-  right**: the rig picker, New rig…, Start, Stop and Switch, Save,
-  Save as…, Revert…, and the takes folder. The one **Undo** is in the
+  right**: under **RIGS**, the rig box (Start or Switch, Stop and New rig…,
+  then Save, Save as… and Revert…, #257) and the rig picker's list, then the
+  takes folder. The one **Undo** is in the
   activity zone under the header (#209, #245, below). The **master volume is in the header**,
   not in a column. At phone width the columns stack in that order, strips
   first, since volume is what a hand reaches for. A chain is a row of
@@ -532,6 +533,37 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   or by restart, and why. While a command runs, from this page or another,
   nothing else is offered and what is running is said, in the activity
   zone; a refusal shows the agent's reason there.
+- **The rig box (#257, 2026-11-28).** The owner's words: "I have to scroll
+  to save rigs and things. I would like stop rig, new rig, save, save as and
+  revert to all be together at the top of the rigs section in a smaller
+  box." On the rack, the column's head is **RIGS** (where a "Rigs |
+  Setlists" switch is to go, #224), and under it one bordered box of two
+  rows: **Start** (with no rig up) or **Switch** (with another rig chosen),
+  **Stop** and **New rig…**; then **Save**, **Save as…** and **Revert…**,
+  with the last save's time ("Saved 14:02"), why Save is off when it is,
+  and the guide's link on one line under them. Save as's form and Revert's
+  list open inside the box. The list of rigs is under it, with its Delete
+  on each row; the takes folder after. The **SAVE** heading that stood
+  between the picker and Save is gone: nothing else hung off it, and the
+  count of unsaved changes is on Save as before. Each button shows a word
+  or two and its `title` says the rest; a button's accessible name is its
+  whole label, so a screen reader (and the tests) still hear "Stop
+  electric_board", "Switch to electric-delay", "Save to electric_board, 1
+  unsaved change". Save as… and Revert… keep their ellipses, as Load… does:
+  each opens something before it acts. What each button does is unchanged:
+  Stop still asks **Stop?** in the activity zone and is off meanwhile,
+  Start and Switch still go through the same `lifecycle`, Save, Save as…
+  and Revert… are `saveRegion`'s as before, and none of the five is behind
+  the lock on the rack (the stage's dropdown and its Start and Stop are, as
+  before). On a laptop the buttons are 34 px tall at 13 px, and the rows
+  of the list 36 px: with twelve rigs listed and a rig up, the five are
+  in view without scrolling at 1440 by 900 and 1280 by 800, their tops
+  at 171 and 211 px, against Stop at 790 and Save at 1023 px before
+  (`test_ui_rig_box.py`, Chromium against `ui_fake`). At phone width
+  (640 px and under) the box is the same two rows, wrapping where a word
+  does not fit, with each button and row its full 48 px; it is above the
+  list there too. The stage is untouched: its dropdown and its Start and
+  Stop say the whole label, as they did.
 - **The amp.** A card at the top of its channel's tab (above), since the amp
   is in front of the board: the model's name and what it declares, faders for Input and Output in
   dB, Quality shown but not on a fader (it trades CPU for accuracy, not tone),
@@ -556,7 +588,7 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   unsaved work offers **Add anyway**. Its Undo is held while locked, as a
   load's is. The decisions are rig.js's (`ampCard`'s `addAmp`,
   `addAmpOffer`, `addAmpCall`, `addAmpOutcome`).
-- **Save (S4).** In the files column: Save writes the
+- **Save (S4).** In the rig box (#257): Save writes the
   running rig's own file of `config/rigs/` in place, keeping its comments, and
   is offered whenever a rig that can be saved from here is up, since the
   count on it is only what the agent saw (its title says since when, and
@@ -625,7 +657,7 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   unsaved after it, and the live edits before it are another run's: the one
   Undo goes past them to the revert itself. `GET /rigs/<name>/saves` and `POST
   /rigs/<name>/revert {"save", "discard"?}` are the agent's routes.
-- **New rig, and a channel's input.** "New rig…" under the rack's rig picker
+- **New rig, and a channel's input.** "New rig…", in the rig box at the top of RIGS (#257),
   opens the New rig screen (`#new-rig`): a name, then a channel per row, each
   with a name, an input picked from the machine file's roles (each shown with
   its port), mono or stereo, and optionally a channel of another rig to start
