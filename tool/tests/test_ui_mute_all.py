@@ -1,0 +1,228 @@
+"""C's Next and D's Mute all on the page (#224): PEDALS, and the muted stage and rack.
+
+Chromium against a real agent over the fake of `ui_fake.py` with pedals
+(`Served(save=True, pedals=True)`): the machine file's FBV gives C `job: next`
+and D `job: mute-all`, the agent's real listener reads `ui_fake.UiPedals`'
+fake port, and the agent's real `POST /rig/mute` sets the fake rig's master
+mute and keeps it in the fake's state file. What a monitor hears is not here:
+tool/spikes/master_mute/ measured that on a running Sushi.
+"""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+
+pytest.importorskip("aiohttp")
+
+from test_ui import Page, browser, expect, served, until  # noqa: E402,F401
+from test_ui_midi_assign import PHONE, rack, summary, unlock  # noqa: E402
+from ui_fake import RIG_FILE, Served  # noqa: E402
+
+
+@pytest.fixture
+def pedals_served():
+    with Served(save=True, pedals=True) as s:
+        yield s
+
+
+def master_mute(s):
+    return s.rig.info["master"]["mute"]["value"]
+
+
+def stage(browser, s, **size):
+    page = Page(browser, s.url + "/#stage", **size)
+    page.page.wait_for_selector(".stage-screen .card")
+    return page
+
+
+# --------------------------------------------------------------------------- #
+# PEDALS
+# --------------------------------------------------------------------------- #
+
+def test_pedals_shows_c_next_and_d_mute_all_each_marked_default(browser, pedals_served):
+    s = pedals_served
+    page = rack(browser, s)
+    p = page.page
+    for control, word in (("c", "Next"), ("d", "Mute all")):
+        row = p.locator(f'section.pedals .pedal-row[data-control="{control}"]')
+        expect(row.locator(".does")).to_have_text(f"{word}default")
+        expect(row.locator(".tag.default")).to_have_text("default")
+        expect(row.locator(".does")).to_have_attribute("title", re.compile(f"^{control.upper()}: {word}: "))
+    expect(summary(p, "a")).to_have_text("nothing on this rig")
+    expect(summary(p, "b")).to_have_text("nothing on this rig")
+    page.close()
+
+
+def test_a_rig_whose_map_takes_c_says_no_pedal_moves_on(browser):
+    """Allowed, with a warning (#224): C does the map's binding on this rig,
+    Next is struck through, and PEDALS says what the board is without."""
+    mapped = RIG_FILE + "midi:\n  controller: fbv\n  controls:\n  - {control: c, bypass: board/overdrive}\n"
+    with Served(save=True, pedals=True, rig_file=mapped) as s:
+        page = rack(browser, s)
+        p = page.page
+        row = p.locator('section.pedals .pedal-row[data-control="c"]')
+        expect(row.locator(".does")).to_contain_text("board/overdrive on/off")
+        expect(row.locator(".lost")).to_have_text("Next")
+        expect(row.locator(".job-warning")).to_have_text("on this rig no pedal moves on")
+        expect(row.locator(".tag.default")).to_have_count(0)
+        expect(p.locator('section.pedals .pedal-row[data-control="d"] .job-warning')).to_have_count(0)
+        # And pressed, it is the map's bypass, not a switch of rig.
+        s.pedals.press("c")
+        until(lambda: s.rig.bypassed["overdrive"] is True)
+        assert not [c for c in s.lifecycle.calls if c[:1] == ["switch"]]
+        page.close()
+
+
+def test_c_and_d_are_offered_in_a_badges_select_saying_their_default(browser, pedals_served):
+    s = pedals_served
+    page = rack(browser, s)
+    p = page.page
+    unlock(p)
+    from test_ui_midi_assign import open_panel
+
+    onoff = open_panel(p, "overdrive").get_by_label("overdrive on/off")
+    expect(onoff.locator("option")).to_have_text(
+        ["none", "A", "B", "C (now Next, its default)", "D (now Mute all, its default)"])
+    onoff.select_option("d")
+    row = p.locator('section.pedals .pedal-row[data-control="d"]')
+    expect(row.locator(".lost")).to_have_text("Mute all")
+    expect(row.locator(".job-warning")).to_have_text("on this rig no pedal mutes")
+    page.close()
+
+
+# --------------------------------------------------------------------------- #
+# Muted, on the stage
+# --------------------------------------------------------------------------- #
+
+def test_d_mutes_and_the_stage_says_so_everywhere_at_a_glance_and_unmute_works_locked(browser, pedals_served):
+    s = pedals_served
+    page = stage(browser, s)
+    p = page.page
+    expect(p.locator("button.lock")).to_have_text("Locked")
+    band = p.locator(".stage-head .muted-band")
+    expect(band).to_have_count(0)
+    s.pedals.press("d")
+    until(lambda: master_mute(s) == 1.0)
+    expect(band).to_be_visible()
+    expect(band.locator(".muted-word")).to_have_text("MUTED")
+    expect(band.locator(".muted-by")).to_have_text("D")
+    # The status's dot and its word, MASTER's word, the activity's word.
+    expect(p.locator(".stage-head .status-slot .dot")).to_have_class(re.compile("tone-muted"))
+    expect(p.locator(".stage-head .detail-line")).to_have_text(re.compile("^Muted · Up"))
+    master = p.locator(".stage-head .volume-stage")
+    expect(master).to_have_class(re.compile("is-muted"))
+    expect(master.locator(".vol-muted")).to_have_text("Muted")
+    said = p.locator(".activity .muted-said")
+    expect(said.locator("strong")).to_have_text("Muted")
+    expect(said.locator(".what")).to_have_text("D Mute all")
+    expect(p.locator(".stage-screen")).to_have_class(re.compile("is-muted"))
+    # One tap, still locked.
+    band.get_by_role("button", name="Unmute").click()
+    until(lambda: master_mute(s) == 0.0)
+    expect(band).to_have_count(0)
+    expect(p.locator("button.lock")).to_have_text("Locked")
+    expect(p.locator(".activity .mute-said strong")).to_have_text("Unmuted")
+    expect(master.locator(".vol-muted")).to_be_hidden()
+    assert "muted" not in s.save.state
+    page.close()
+
+
+def test_the_pages_mute_all_mutes_and_is_no_undo_step(browser, pedals_served):
+    s = pedals_served
+    page = stage(browser, s)
+    p = page.page
+    button = p.locator(".stage-head .row button.mute-all")
+    expect(button).to_have_text("Mute all")
+    expect(button).to_have_accessible_name("Mute all")
+    expect(button).to_have_attribute("aria-pressed", "false")
+    button.click()
+    until(lambda: master_mute(s) == 1.0)
+    assert s.save.state.get("muted") is True
+    expect(button).to_have_text("Unmute")
+    expect(button).to_have_attribute("aria-pressed", "true")
+    expect(p.locator(".stage-head .muted-band .muted-by")).to_have_count(0)  # the page's, not a pedal's
+    expect(p.locator("button.undo")).to_be_disabled()
+    button.click()
+    until(lambda: master_mute(s) == 0.0)
+    expect(button).to_have_text("Mute all")
+    page.close()
+
+
+def test_muted_holds_across_a_reload_of_the_page(browser, pedals_served):
+    s = pedals_served
+    s.pedals.press("d")
+    until(lambda: master_mute(s) == 1.0)
+    page = stage(browser, s)
+    expect(page.page.locator(".stage-head .muted-band")).to_be_visible()
+    page.close()
+
+
+def test_the_muted_stage_fits_a_phone(browser, pedals_served):
+    s = pedals_served
+    s.pedals.press("d")
+    until(lambda: master_mute(s) == 1.0)
+    page = stage(browser, s, **PHONE)
+    p = page.page
+    band = p.locator(".stage-head .muted-band")
+    expect(band).to_be_visible()
+    box = band.get_by_role("button", name="Unmute").bounding_box()
+    assert box["height"] >= 44 and box["width"] >= 44, box
+    icon = p.locator(".stage-head .row button.mute-all").bounding_box()
+    assert icon["height"] >= 44 and icon["width"] >= 44, icon
+    assert box["y"] < 120, "the band is at the top, where a glance lands"
+    assert p.evaluate("() => document.documentElement.scrollWidth <= innerWidth")
+    page.close()
+
+
+# --------------------------------------------------------------------------- #
+# Muted, on the rack
+# --------------------------------------------------------------------------- #
+
+def test_the_rack_says_muted_in_its_status_master_activity_and_band(browser, pedals_served):
+    s = pedals_served
+    page = rack(browser, s)
+    p = page.page
+    button = p.locator(".zone-controls button.mute-all")
+    expect(button).to_have_accessible_name("Mute all")
+    button.click()  # locked, and it still mutes
+    until(lambda: master_mute(s) == 1.0)
+    band = p.locator(".rack-screen .muted-band")
+    expect(band).to_be_visible()
+    expect(p.locator(".zone-status .status")).to_have_class(re.compile("tone-muted"))
+    expect(p.locator(".zone-status .status-text")).to_contain_text("Muted")
+    expect(p.locator(".zone-controls .volume-rack .vol-muted")).to_have_text("Muted")
+    expect(p.locator(".activity .muted-said strong")).to_have_text("Muted")
+    band.get_by_role("button", name="Unmute").click()
+    until(lambda: master_mute(s) == 0.0)
+    expect(band).to_have_count(0)
+    expect(p.locator(".zone-status .status")).to_have_class(re.compile("tone-up"))
+    page.close()
+
+
+def test_the_muted_rack_fits_a_phone(browser, pedals_served):
+    s = pedals_served
+    s.pedals.press("d")
+    until(lambda: master_mute(s) == 1.0)
+    page = rack(browser, s, **PHONE)
+    p = page.page
+    expect(p.locator(".rack-screen .muted-band")).to_be_visible()
+    wide = p.evaluate("() => [...document.querySelectorAll('#app *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 0.5).map((e) => e.className)")
+    assert wide == [], wide
+    page.close()
+
+
+def test_a_refused_mute_is_said_in_the_activity_zone(browser, pedals_served):
+    s = pedals_served
+    page = stage(browser, s)
+    p = page.page
+    p.route("**/rig/mute", lambda route: route.fulfill(
+        status=409, content_type="application/json",
+        body='{"ok": false, "code": "busy", "reason": "busy: \'restart\' is still running"}'))
+    p.locator(".stage-head button.mute-all").click()
+    refused = p.locator(".activity .act-item.refused")
+    expect(refused.locator("strong")).to_have_text("Not muted")
+    expect(refused).to_have_attribute("title", re.compile("still running"))
+    assert master_mute(s) == 0.0
+    page.close()

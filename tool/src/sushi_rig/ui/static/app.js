@@ -195,6 +195,9 @@ const state = {
   // press said (`R.undoOutcome`, with its time), and the restart it offers
   // asked again before it runs.
   undo: { answer: null, pending: false, said: null, restartConfirm: false, ask: null },
+  // Mute all (#224): a tap in flight, and what the last tap said (with its
+  // time, gone after R.NOTICE_MS when it worked).
+  muteUi: { pending: false, said: null },
   pollSeq: 0, seq: 0, timer: null, polling: false,
   pollAgain: false,          // a push or a kick came while a poll was in flight: poll again when it ends
   stream: null, streamed: false,  // the EventSource (#139), and whether it has opened once
@@ -1222,7 +1225,8 @@ function lockButton() {
 }
 
 function statusLine(status) {
-  return h("span", { class: `status tone-${status.tone}`, title: status.tone === "up" ? SOUND_NOTE : null },
+  return h("span", { class: `status tone-${status.tone}`, title: status.tone === "muted" ? R.muteView(state.health).title
+    : status.tone === "up" ? SOUND_NOTE : null },
     h("span", { class: "dot", "aria-hidden": "true" }), ...statusWords(status.detail));
 }
 
@@ -1290,6 +1294,76 @@ function problemsRegion(el) {
   const list = problems();
   patch(el, JSON.stringify(list), () => list.map((p) => h("span", { class: `problem ${p.kind}`, title: p.reason || null },
     h("strong", {}, p.title), p.at ? h("span", { class: "at" }, clock(p.at)) : null)));
+}
+
+// ---------------------------------------------------------------- Mute all (#224)
+// The master out to the monitors, muted from D on the board or from here;
+// the takes keep recording. While it holds it is unmissable on both screens:
+// the MUTED band over the head with a one-tap Unmute, the status's red dot
+// and "Muted", MASTER reading "Muted", a red rule under the head, and the
+// activity zone saying it in a word. Not an Undo step, and not behind the
+// lock either way: Unmute must never be a second tap away, and a mute is
+// undone by one more tap. What a tap said goes to the activity zone.
+
+async function setMuted(muted) {
+  const ui = state.muteUi;
+  if (ui.pending) return;
+  ui.pending = true;
+  render();
+  let answer;
+  try {
+    const call = R.muteCall(muted);
+    answer = await request("POST", call.path, call.json);
+  } finally {
+    ui.pending = false;
+  }
+  const said = R.muteOutcome(muted, answer);
+  if (!said.ok) {
+    fail(said.title, answer);
+    ui.said = null;
+  } else {
+    // A mute is said by the band while it holds; an Unmute, or a mute
+    // whose state file could not be written, by a word that goes by itself.
+    ui.said = !said.kept || !muted ? { ...said, ok: said.kept, at: noticeClock() } : null;
+    armNotices();
+  }
+  render();
+  kick();
+}
+
+function speakerIcon(muted) {
+  return h("svg", { width: 16, height: 16, viewBox: "0 0 16 16", "aria-hidden": "true", class: "icon" },
+    h("path", { d: "M2 6h3l4-3v10l-4-3H2z" }),
+    muted ? h("path", { d: "M11 6l4 4M15 6l-4 4" }) : h("path", { d: "M11.5 5.5a3.5 3.5 0 0 1 0 5" }));
+}
+
+function muteRegion(regions) {
+  const view = R.muteView(state.health);
+  const ui = state.muteUi;
+  regions.frame.classList.toggle("is-muted", view.muted);
+  patch(regions.band, JSON.stringify([view.muted, view.by, view.title, ui.pending]), () => (!view.muted ? null
+    : h("div", { class: "muted-band", role: "alert", "aria-label": "Muted", title: view.title },
+      view.by ? h("span", { class: "muted-by", title: `Muted by ${view.by} on the board` }, view.by) : null,
+      h("strong", { class: "muted-word" }, "MUTED"),
+      h("button", { type: "button", class: "unmute", disabled: ui.pending || !view.can,
+        title: "Unmute: the master back in the monitors. Works locked.", onclick: () => setMuted(false) }, "Unmute"))));
+  // A speaker and its word; on a phone's rack the speaker alone, so the
+  // rig's name keeps its room (the word stays its accessible name).
+  patch(regions.mute, JSON.stringify([view.muted, view.can, view.title, ui.pending]), () => h("button", {
+    type: "button", class: `mute-all${view.muted ? " on" : ""}`, "aria-pressed": String(view.muted),
+    "aria-label": view.label, disabled: ui.pending || !view.can, title: view.title, onclick: () => setMuted(!view.muted),
+  }, speakerIcon(view.muted), h("span", { class: "mute-word" }, view.label)));
+  // The activity zone says it in a word while it holds, with the pedal that
+  // did it; and what a tap said.
+  if (view.muted) {
+    actResult({ id: actId(`muted ${view.since || ""}`, "m"), cls: "muted-said", ok: true, what: view.by ? `${view.by} Mute all` : "Mute all",
+      title: "Muted", detail: view.title });
+  }
+  const said = ui.said;
+  if (said) {
+    actResult({ id: actId(said, "m"), cls: "mute-said", ok: said.ok, what: "Mute all", title: said.title, detail: said.detail,
+      dismiss: () => { ui.said = null; render(); } });
+  }
 }
 
 // The page's own refusals and notices, in the activity zone (#245): what a
@@ -1925,7 +1999,7 @@ function undoNotice() {
 function armNotices() {
   clearTimeout(noticeTimer);
   noticeTimer = null;
-  const wait = R.nextNoticeIn([state.takesOpen.result, state.recordResult, undoNotice(), ...state.elsewhere], noticeClock());
+  const wait = R.nextNoticeIn([state.takesOpen.result, state.recordResult, undoNotice(), state.muteUi.said, ...state.elsewhere], noticeClock());
   if (wait !== null) noticeTimer = setTimeout(expireNotices, wait);
 }
 
@@ -1949,7 +2023,8 @@ function expireNotices() {
   const recordDone = R.noticeDone(state.recordResult, now);
   const undoDone = R.noticeDone(undoNotice(), now);
   const elsewhereDone = state.elsewhere.some((e) => R.noticeDone(e, now));
-  if (openDone || recordDone || undoDone || elsewhereDone) {
+  const muteDone = R.noticeDone(state.muteUi.said, now);
+  if (openDone || recordDone || undoDone || elsewhereDone || muteDone) {
     const active = document.activeElement;
     const held = active && active !== document.body ? active : null;
     const item = held && held.closest(".act-item");
@@ -1960,6 +2035,7 @@ function expireNotices() {
     if (undoDone) state.undo.said = null;
     if (openDone) state.takesOpen.result = null;
     if (recordDone) state.recordResult = null;
+    if (muteDone) state.muteUi.said = null;
     state.elsewhere = state.elsewhere.filter((e) => !R.noticeDone(e, now));
     render();
     if (held && !held.isConnected) {
@@ -2246,6 +2322,9 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     return { ok: true, text: R.volumeText(said.db) };
   }, `volume-${processor}-value`);
   const note = h("span", { class: "driven" });
+  // The master's (#224): "Muted" beside its name while Mute all holds, the
+  // fader greyed; it still moves the master's level, which Unmute keeps.
+  const mutedSaid = processor === R.MASTER ? h("span", { class: "vol-muted", hidden: true }, "Muted") : null;
   const steps = where === "stage" ? [stepButton(-1), stepButton(1)] : null;
   // On the stage, one row a thumb high (review of PR #184: two rows pushed
   // the channels off a small phone): the name over the value, the value
@@ -2255,10 +2334,10 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
       h("span", { class: "vol-cell" },
         h("span", { class: "vol-label", "aria-hidden": "true" }, name ? h("span", { class: "n" }, name) : h("span", { class: "k" }, label),
           h("span", { class: "vol-lock" }, lockIcon())),
-        field.input),
+        mutedSaid, field.input),
       steps[0], input, steps[1], note)
     : h("div", { class: `volume volume-${where}`, role: "group", "aria-label": aria, "data-control": key },
-      h("span", { class: "k" }, label), input, field.input, note);
+      h("span", { class: "k" }, label), mutedSaid, input, field.input, note);
   // A step button: a tap is one step; held, the step repeats at a steady
   // rate (R.VOLUME_REPEAT_MS) once held R.VOLUME_HOLD_MS, at most
   // R.VOLUME_REPEAT_MAX steps a hold. It stops when the press ends however
@@ -2329,9 +2408,15 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     el.classList.toggle("failed", !!failed);
     el.classList.toggle("is-driven", !!driven);
     el.classList.toggle("is-locked", !!locked());
+    const muted = !!mutedSaid && R.muteView(state.health).muted;
+    if (mutedSaid) {
+      mutedSaid.hidden = !muted;
+      el.classList.toggle("is-muted", muted);
+    }
     const over = live && !driven ? R.overTopNote(db, maxDb) : null;
     note.textContent = driven ? `driven by ${driven}` : over ? "over the top" : "";
     el.title = failed ? `refused: ${failed}`
+      : muted ? `Muted: Mute all holds the master silent. Its level is kept for Unmute.`
       : locked() ? locked()
       : over ? `${over[0].toUpperCase()}${over.slice(1)}.`
       : driven ? `Driven by ${driven}, a MIDI blend: it follows the pedal, so it is not set from here (and a save does not write it).`
@@ -2414,6 +2499,8 @@ function rackFrame() {
       } }),
     lock: h("span", { class: "lock-slot" }),
     undo: h("span", { class: "undo-slot" }),
+    mute: h("span", { class: "mute-slot" }),
+    band: h("div", { class: "muted-band-slot" }),
     problems: h("span", { class: "problems", "aria-live": "polite" }),
     tiles: h("span", { class: "tile-row" }),
     rigs: h("section", { class: "rigs", "aria-label": "Rigs" }),
@@ -2449,12 +2536,12 @@ function rackFrame() {
       h("svg", { width: 28, height: 28, viewBox: "0 0 28 28", "aria-hidden": "true", class: "mark" }, h("path", { d: "M5 18a9 9 0 0 1 18 0" }), h("path", { d: "M10 18a4 4 0 0 1 8 0" })),
       regions.title, regions.status, regions.problems, regions.tiles),
     h("div", { class: "zone-controls", role: "group", "aria-label": "Controls" },
-      masterFader("rack"), regions.lock, h("a", { class: "go", href: "#stage" }, "Stage"), helpAnchor("guide", "go help")));
+      masterFader("rack"), regions.mute, regions.lock, h("a", { class: "go", href: "#stage" }, "Stage"), helpAnchor("guide", "go help")));
   Object.assign(regions, activityFrame(regions.undo));
   // The open tab's panel (#135): the amp first, in the tab of the channel it
   // is in front of (between the guitar and the board), then that chain.
   regions.panel.append(regions.amp, regions.rack);
-  const frame = h("div", { class: "screen rack-screen" }, regions.header, regions.activity,
+  const frame = h("div", { class: "screen rack-screen" }, regions.band, regions.header, regions.activity,
     // A mixing desk (2026-11-06): the channel strips on the left, the chains
     // in the middle, one at a time behind a tab per channel (#135), the
     // files (rigs, save, revert, takes) on the right, the master in the
@@ -3467,6 +3554,7 @@ function renderRack(regions, model, unsaved, status) {
   undoRegion(regions.undo, "rack");
   tilesRegion(regions.tiles);
   problemsRegion(regions.problems);
+  muteRegion(regions);
   const ampView = R.ampCard(state.amp, state.ampModels, { locked: state.locked, pending: state.ampPending });
   const open = tabsRegion(regions, model, ampView);
   chainRegion(regions, model, status, open);
@@ -4228,18 +4316,24 @@ function stageFrame() {
     pick: h("span", { class: "pick-slot" }),
     undo: h("span", { class: "undo-slot" }),
     lock: h("span", { class: "lock-slot" }),
+    mute: h("span", { class: "mute-slot" }),
+    band: h("div", { class: "muted-band-slot" }),
   };
   // One row: the state's dot, the rig dropdown in the rig's name's place
-  // (the name itself kept for the screen readers' heading), and the Lock.
-  regions.row.append(regions.title, regions.pick, regions.lock);
+  // (the name itself kept for the screen readers' heading), Mute all (#224)
+  // and the Lock. Mute all is here rather than beside the master, as on the
+  // rack: on a phone the master's fader needs the row's width.
+  regions.row.append(regions.title, regions.pick, regions.mute, regions.lock);
   // Built once, its parts patched on their own, as the rack's is: the master
   // fader under the rig's state keeps a drag and its focus through a poll.
   // Start and Stop (#182) under the master and the tiles, so the header is
   // no taller locked than it was before the dropdown. The rig's problems
   // under its tiles, in a word or two; and under the header the activity
   // zone, with Undo (#245), as the rack's.
-  regions.header = h("header", { class: "stage-head" }, regions.row, regions.detail, masterFader("stage"), regions.tiles,
-    regions.problems, regions.rigs);
+  // Mute all (#224): the MUTED band over the head while it holds, with
+  // Unmute.
+  regions.header = h("header", { class: "stage-head" }, regions.band, regions.row, regions.detail,
+    masterFader("stage"), regions.tiles, regions.problems, regions.rigs);
   Object.assign(regions, activityFrame(regions.undo));
   // Takes (#139) after the record bar, put in only while shown
   // (`placeShown`); Broken before the bar at the foot, only while broken.
@@ -4272,10 +4366,11 @@ function renderStage(regions, model, status) {
   patch(regions.lock, JSON.stringify([state.locked, state.armed]), () => lockButton());
   undoRegion(regions.undo, "stage");
   regions.detail.className = `detail-line tone-${status.tone}`;
-  regions.detail.title = status.tone === "up" ? SOUND_NOTE : "";
+  regions.detail.title = status.tone === "muted" ? R.muteView(state.health).title : status.tone === "up" ? SOUND_NOTE : "";
   patch(regions.detail, status.detail, () => status.detail);
   tilesRegion(regions.tiles);
   problemsRegion(regions.problems);
+  muteRegion(regions);
   brokenRegion(regions.broken, regions.frame);
   recordRegion(regions.record);  // not behind the lock: recording is a stage action
   playerRegion(regions.player, regions.record);
@@ -4547,7 +4642,8 @@ function pedalsRegion(el) {
   // The file's mappings waiting for a restart (#210), offered while nothing
   // an assignment said is shown in its place.
   const behind = pu.result ? null : R.pedalBehind(board);
-  patch(el, JSON.stringify([shown, board.controller, board.choose, board.problem, device, rows.map((r) => [r.control, r.name, r.does, r.assigned, r.job])]),
+  patch(el, JSON.stringify([shown, board.controller, board.choose, board.problem, device,
+    rows.map((r) => [r.control, r.name, r.does, r.assigned, r.job, r.default, r.lost, r.warning, r.title])]),
     () => (!shown ? [] : [
     h("h2", {}, "PEDALS"),
     board.choose.length ? h("label", { class: "selector pedal-pick" }, h("span", { class: "label", title: "The device this rig's pedal map is for" }, "Device"),
@@ -4560,9 +4656,17 @@ function pedalsRegion(el) {
     device ? h("p", { class: `pedal-device state-${device.state}`, title: device.title || device.link || null }, h("span", { class: "dot", "aria-hidden": "true" }),
       h("strong", {}, board.controller), ` · ${device.text}`) : null,
     board.problem ? h("p", { class: "rig-problem", title: board.problem }, R.shortSaid(board.problem)) : null,
-    h("ul", { class: "pedal-list" }, rows.map((r) => h("li", { class: `pedal-row${r.assigned ? " assigned" : ""}${r.job ? " job" : ""}`, "data-control": r.control },
+    h("ul", { class: "pedal-list" }, rows.map((r) => h("li", { class: `pedal-row${r.assigned ? " assigned" : ""}${r.job ? " job" : ""}${r.warning ? " job-lost" : ""}`, "data-control": r.control },
       h("span", { class: "heard", "aria-hidden": "true" }),
-      h("strong", { class: "pedal-name" }, r.name), h("span", { class: "does" }, r.does), h("span", { class: "value" }),
+      h("strong", { class: "pedal-name" }, r.name),
+      // A switch's default job (#224) is marked `default`; one the rig's
+      // map takes has its job struck through and, when no other control
+      // has it, what the board is then without.
+      h("span", { class: "does", title: r.title || null }, r.does,
+        r.default ? h("span", { class: "tag default" }, "default") : null,
+        r.lost ? h("s", { class: "lost" }, r.lost) : null,
+        r.warning ? h("span", { class: "job-warning" }, r.warning) : null),
+      h("span", { class: "value" }),
       h("span", { class: "sr-only heard-said" })))),
     helpAnchor("pedals"),
   ]));

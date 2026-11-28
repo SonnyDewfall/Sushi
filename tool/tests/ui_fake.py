@@ -800,7 +800,9 @@ class UiSave:
             return self.lifecycle.describe()
         return {**describe_up(self.lifecycle.started, self.state["config_name"])(),
                 "rig": self.state["rig"], "config": self.state["config"],
-                **({"machine": self.state["machine"]} if self.pedals else {})}
+                **({"machine": self.state["machine"]} if self.pedals else {}),
+                # Mute all (#224), as `describe_rig` reads the state file.
+                **({"muted": True} if self.state.get("muted") is True else {})}
 
     def close(self):
         self._dir.cleanup()
@@ -823,9 +825,10 @@ roles:
 """
 
 
-# The FBV Express MkII as machines/example.yaml describes it (#191): A and B
-# step rigs on every rig, C and D are footswitches, the pedal sweeps. Its
-# CCs and behaviours are that file's placeholders, not read off a board.
+# The FBV Express MkII as machines/example.yaml describes it (#191, #224): A
+# and B are footswitches for a rig to assign, C is Next and D Mute all on
+# every rig unless the rig's map takes them, the pedal sweeps. Its CCs are
+# that file's; the behaviours are momentary here, not what the board sends.
 FBV_PORT = "FBV Express Mk II:FBV Express Mk II MIDI 1"
 FBV_CONTROLLERS = f"""\
 controllers:
@@ -834,10 +837,10 @@ controllers:
     port: "{FBV_PORT}"
     channel: 0
     controls:
-      a: {{cc: 20, kind: switch, behaviour: momentary, job: previous-rig}}
-      b: {{cc: 21, kind: switch, behaviour: momentary, job: next-rig}}
-      c: {{cc: 22, kind: switch, behaviour: momentary}}
-      d: {{cc: 23, kind: switch, behaviour: momentary}}
+      a: {{cc: 20, kind: switch, behaviour: momentary}}
+      b: {{cc: 21, kind: switch, behaviour: momentary}}
+      c: {{cc: 22, kind: switch, behaviour: momentary, job: next}}
+      d: {{cc: 23, kind: switch, behaviour: momentary, job: mute-all}}
       pedal: {{cc: 7, kind: expression, range: [0, 127]}}
 """
 FBV_CC = {"a": 20, "b": 21, "c": 22, "d": 23, "pedal": 7}
