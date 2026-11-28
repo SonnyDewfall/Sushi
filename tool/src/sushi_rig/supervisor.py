@@ -183,8 +183,18 @@ def parse_lifecycle(args: Sequence[str]) -> tuple[str, dict[str, Any]]:
             elif rest[i] in ("--amp-model", "--machine") and i + 1 < len(rest):
                 options[rest[i][2:].replace("-", "_")] = rest[i + 1]
                 i += 2
+            elif rest[i] == "--setlist" and i + 1 < len(rest):
+                # The setlist the agent follows (#224), held through a
+                # restart or a switch as Mute all is; said only while one plays.
+                options["setlist"] = rest[i + 1]
+                i += 2
+            elif rest[i] == "--song" and i + 1 < len(rest) and rest[i + 1].isdigit():
+                options["song"] = int(rest[i + 1])
+                i += 2
             else:
                 raise ValueError(f"'up' does not take {rest[i]!r}")
+        if "song" in options and "setlist" not in options:
+            raise ValueError("'up' takes --song only with --setlist")
         return "up", options
     if command == "down" and rest in ([], ["--force"]):
         return "down", {"force": rest == ["--force"]}
@@ -604,12 +614,14 @@ class Supervisor:
         self, config_name: str, *,
         tuner: bool = True, amp: bool = True, amp_model: str | None = None,
         machine: str | None = None, visualiser_tap: bool = True, muted: bool = False,
+        setlist: str | None = None, song: int = 0,
     ) -> Outcome:
         """Start a rig and hold it. Refused, compiled and planned by
         `rig.prepare_launch`, which refuses a second rig (the agent's own
         included, through the state file it wrote) before anything starts.
         `visualiser_tap` False is `--no-visualiser-tap`; `muted` is
-        `--muted`, the master started muted (Mute all, #224)."""
+        `--muted`, the master started muted (Mute all, #224); `setlist` and
+        `song` are `--setlist --song`, the setlist the agent follows (#224)."""
         warnings: list[str] = []
         # Python 3.11 is the package's floor because of `process_group`: without
         # it a child cannot be put into the holder's group except by running
@@ -622,6 +634,7 @@ class Supervisor:
                 amp_model=amp_model, warn=warnings.append,
                 visualiser_tap=visualiser_tap, **({"machine": machine} if machine else {}),
                 **({"muted": True} if muted else {}),
+                **({"setlist": setlist, "song": song} if setlist else {}),
             )
         except Exception as exc:
             if not _plain(exc):
@@ -912,6 +925,19 @@ class Supervisor:
         if held.record is not None:
             record = {k: v for k, v in held.record.items() if k != "muted"}
             held.record = {**record, "muted": True} if muted else record
+
+    def keep_setlist(self, held_setlist: tuple[str, int] | None) -> None:
+        """The playing setlist and its song (#224) in the agent's own record of
+        the rig it holds, as `keep_muted` keeps Mute all: a restart without a
+        state file then still follows it. None: no setlist."""
+        held = self.held
+        if held is None:
+            return
+        name, song = held_setlist if held_setlist is not None else (None, 0)
+        held.launch = dataclasses.replace(held.launch, setlist=name, song=song)
+        if held.record is not None:
+            record = {k: v for k, v in held.record.items() if k != "setlist"}
+            held.record = {**record, "setlist": {"name": name, "song": song}} if name else record
 
     async def restart(self, amp: bool = False) -> Outcome:
         """`rig.restart`'s steps with the agent's own `down` and `up`, and its

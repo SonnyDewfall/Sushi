@@ -189,6 +189,11 @@ def lifecycle_request(command: str, args: Any) -> tuple[str, dict[str, Any]]:
             body["visualiser_tap"] = False
         if getattr(args, "muted", False):
             body["muted"] = True  # `up --muted` (#224): sent only when asked, as the agent's default is off
+        if getattr(args, "setlist", None) is not None:
+            # `up --setlist NAME --song N` (#224): sent only when asked.
+            body["setlist"] = args.setlist
+            if getattr(args, "song", None) is not None:
+                body["song"] = args.song
         return "/rig/up", body
     if command == "down":
         return "/rig/down", {"force": args.force}

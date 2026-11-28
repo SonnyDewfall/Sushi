@@ -464,6 +464,8 @@ GET_ROUTES = {
     "/takes/x/x",  # one file of a take (#139): read-only from the takes folder, and cross-site checked
     "/rig/reload",  # whether the running rig's file differs from what plays (#142): reads and compiles the file,
                     # keeping only what it found (the agent's own note of what plays); plays and writes nothing
+    "/setlists", "/setlists/x",  # the setlists and one's songs (#224): read config/setlists/, config/rigs/ and the
+                                 # state file, and write nothing
 }
 
 

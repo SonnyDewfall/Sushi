@@ -197,12 +197,25 @@ rig with no `midi:` at all, unless the rig's own map takes that switch. On
 the FBV, C is Next and D is Mute all (`machines/example.yaml`); A and B have
 no job, and are a rig's to assign.
 
-**Next** (`job: next`, or `next-rig` by its old name) steps on to the next rig.
+**Next** (`job: next`, or `next-rig` by its old name) steps on to the next rig,
+or, while a setlist plays, to its next song.
 
 - **The order** is `config/rigs/*.yaml` by file name, as Program Change counts
-  (`GET /midi` lists it as `rigs`). It is chosen in one place, the agent's
-  `_next_order`, which the playing setlist's songs take over in #224's second
-  part.
+  (`GET /midi` lists it as `rigs`), chosen in one place, the agent's
+  `_next_order`, while no setlist plays.
+- **With a setlist playing** ([the setlist file](setlist-file.md), [the
+  agent](agent.md#setlists-224)) C steps to its next song instead: a switch to
+  that song's rig by the same path, the state file naming the song with the
+  rig, and round from the last song to the first. A song whose rig is gone is
+  skipped; with every song's rig gone the press is refused and said, naming
+  them. A song on the rig already up moves the song and switches nothing, so
+  nothing stops. The same rig twice in a row is two songs: C goes on to the
+  second. It is decided under the agent's lifecycle lock from the state file
+  as it is then (`Agent._song_change`, which the page's Next calls too), and
+  refused, not queued, as any step is. An older machine file's `previous-rig`
+  steps back through the songs while one plays, stopping at the first, as the
+  page's Back does; Back has no pedal job of its own. `/health`'s
+  `rig.setlist.next` says where C goes.
 - **From the last rig it goes round to the first**, as a set does. A rig alone
   in the order has nowhere else to go, and a press there is refused, in
   `/health` (`agent.midi.last_error`, and `last` says so) and on the agent's
@@ -214,7 +227,8 @@ no job, and are a rig's to assign.
   refused and said the same way.
 - **It switches by `POST /rig/switch`'s path**: live where it can be, otherwise a
   restart, about five seconds of silence. The log entry is `op: "rig"`,
-  `source: "midi"`, with the switch's `control`.
+  `source: "midi"`, with the switch's `control` (and, for a song, `setlist`
+  and `song` in its `args`).
 - **A press while a switch is running is refused, not queued.** That holds for
   a step or a Program Change while any rig switch, `up`, `down` or `restart` is
   running. For most of a switch the ports are closed, and a press is not heard

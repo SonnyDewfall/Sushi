@@ -630,6 +630,58 @@ def test_a_muted_rig_restarts_muted_from_the_held_record_when_the_state_file_is_
     assert "muted" not in record
 
 
+def test_a_rig_following_a_setlist_restarts_following_it_at_its_song(world):
+    """#224: `up --setlist NAME --song N` records the setlist in the state
+    file, the agent moves its song there as C steps on, and a restart asks
+    `up` for it at the song it is on, as it asks for Mute all."""
+    asked = []
+    base = world.world.prepare
+
+    def prepare(config_name, *, setlist=None, song=0, **kwargs):
+        asked.append((setlist, song))
+        return dataclasses.replace(base(config_name, **kwargs), setlist=setlist, song=song)
+
+    supervisor = Supervisor(dataclasses.replace(world.world, prepare=prepare), say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.run(["up", "t", "--no-tuner", "--no-amp", "--setlist", "gig", "--song", "2"])).ok
+        first = state_file.read_state()
+        state_file.write_state({**first, "setlist": {"name": "gig", "song": 3}})  # as the agent keeps it
+        assert (await supervisor.restart()).ok
+        after = state_file.read_state()
+        await supervisor.down()
+        return first, after
+
+    first, after = run(go())
+    assert first["setlist"] == {"name": "gig", "song": 2}
+    assert asked == [("gig", 2), ("gig", 3)]
+    assert after["setlist"] == {"name": "gig", "song": 3}
+
+
+def test_the_held_record_keeps_the_setlist_for_a_restart_without_a_state_file(world):
+    asked = []
+    base = world.world.prepare
+
+    def prepare(config_name, *, setlist=None, song=0, **kwargs):
+        asked.append((setlist, song))
+        return dataclasses.replace(base(config_name, **kwargs), setlist=setlist, song=song)
+
+    supervisor = Supervisor(dataclasses.replace(world.world, prepare=prepare), say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t", tuner=False, amp=False)).ok
+        supervisor.keep_setlist(("gig", 1))
+        state_file.clear_state()
+        assert (await supervisor.restart()).ok
+        record = dict(supervisor.held.record)
+        await supervisor.down()
+        return record
+
+    record = run(go())
+    assert asked == [(None, 0), ("gig", 1)]
+    assert record["setlist"] == {"name": "gig", "song": 1}
+
+
 @pytest.fixture
 def sigint_ignored():
     """This process started with SIGINT ignored, as an agent started from a

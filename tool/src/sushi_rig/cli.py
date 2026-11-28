@@ -1055,6 +1055,16 @@ def _main(argv: list[str] | None = None) -> int:
         "restart and a switch keep a muted rig muted by themselves",
     )
     p.add_argument(
+        "--setlist", metavar="NAME",
+        help="follow the setlist config/setlists/NAME.yaml (#224): C on the pedals steps on through its songs, "
+        "each a rig switch. Recorded in the state file; restart and a switch keep following it. The agent's "
+        "Play does this for a running rig",
+    )
+    p.add_argument(
+        "--song", metavar="N", type=int,
+        help="with --setlist: the song it is at, from 0 (default 0)",
+    )
+    p.add_argument(
         "--amp-model",
         metavar="NAME",
         help="use this model instead of the one in the config — a filename in "
@@ -1639,6 +1649,8 @@ def _main(argv: list[str] | None = None) -> int:
                     machine=str(args.machine.resolve()) if args.machine is not None else None,
                     # `--muted` (#224), said only when asked for.
                     **({"muted": True} if getattr(args, "muted", False) else {}),
+                    # `--setlist NAME --song N` (#224), likewise.
+                    **_setlist_args(args),
                 )
             if args.command == "down":
                 return down(args.force)
@@ -1652,6 +1664,19 @@ def _main(argv: list[str] | None = None) -> int:
 
         return recorder_main(args.socket)
     return 0
+
+
+def _setlist_args(args: argparse.Namespace) -> dict:
+    """`up`'s `--setlist` and `--song` as keyword arguments, or `SystemExit`
+    for a song with no setlist, or one below 0."""
+    setlist, song = getattr(args, "setlist", None), getattr(args, "song", None)
+    if setlist is None:
+        if song is not None:
+            sys.exit("sushi-rig: --song is the song of a --setlist; give the setlist too")
+        return {}
+    if song is not None and song < 0:
+        sys.exit(f"sushi-rig: --song {song}: songs are numbered from 0")
+    return {"setlist": setlist, "song": song or 0}
 
 
 if __name__ == "__main__":

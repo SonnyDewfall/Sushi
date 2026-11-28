@@ -64,3 +64,5 @@ squashfs-root/
 # The rig bin: rig files deleted from the web UI, kept for Undo
 # (tool/src/sushi_rig/rigbin.py). The directory also ignores itself.
 config/rigs/.deleted/
+# The same for setlists deleted through the agent (setlist.py).
+config/setlists/.deleted/

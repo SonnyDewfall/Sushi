@@ -677,6 +677,10 @@ def state_record(
         # which the agent then keeps here as it mutes and unmutes, so a
         # restart or a switch brings it back as it was. Only while muted.
         **({"muted": True} if launch.muted else {}),
+        # The playing setlist and its current song (#224, setlist.py): the
+        # agent rewrites it as the songs change, and a restart or a switch
+        # by restart passes it on (`up --setlist --song`). Only while one plays.
+        **({"setlist": {"name": launch.setlist, "song": launch.song}} if launch.setlist else {}),
     }
 
 
@@ -1166,6 +1170,11 @@ class Launch:
     visualiser_tap_requested: bool = False
     # Whether the master starts muted (`up --muted`, Mute all, #224).
     muted: bool = False
+    # The setlist the agent follows and its current song (`up --setlist NAME
+    # --song N`, #224): None for none. Nothing of the sound: carried so a
+    # restart or a switch by restart keeps following it.
+    setlist: str | None = None
+    song: int = 0
 
 
 def prepare_launch(
@@ -1178,6 +1187,8 @@ def prepare_launch(
     machine: str | None = None,
     visualiser_tap: bool = True,
     muted: bool = False,
+    setlist: str | None = None,
+    song: int = 0,
 ) -> Launch:
     """Everything `up` does before it starts a process: refuse a second rig,
     compile a rig of channels, prepare the amp, plan the children.
@@ -1286,7 +1297,7 @@ def prepare_launch(
         amp_model=amp_model_stored, amp_values=amp_values,
         tuner_requested=tuner, amp_requested=amp, amp_model_requested=amp_model,
         rig_source=rig_source, machine_file=rig_machine, visualiser_tap_requested=visualiser_tap,
-        muted=muted,
+        muted=muted, setlist=setlist, song=song if setlist else 0,
     )
 
 
@@ -1299,6 +1310,8 @@ def up(
     machine: str | None = None,
     visualiser_tap: bool = True,
     muted: bool = False,
+    setlist: str | None = None,
+    song: int = 0,
 ) -> int:
     """Start the rig and return to the prompt.
 
@@ -1323,10 +1336,14 @@ def up(
 
     `muted` is `--muted` (#224): the master starts muted, as Mute all left
     it; `restart` and a switch by restart pass it from the state file.
+    `setlist` and `song` are `--setlist NAME --song N` (#224): the setlist
+    the agent follows, recorded in the state file, which `restart` and a
+    switch by restart pass on as they pass Mute all.
     """
     launch = prepare_launch(
         config_name, tuner=tuner, amp=amp, amp_model=amp_model,
         machine=machine, visualiser_tap=visualiser_tap, muted=muted,
+        **({"setlist": setlist, "song": song} if setlist else {}),
     )
     pid, ready_r = _fork_supervisor(lambda ready_w: _supervise(launch, ready_w=ready_w))
     outcome = ""
@@ -1578,7 +1595,17 @@ def restart_arguments(state: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         # sample, so a restart never comes back loud. Only when muted, so a
         # restart of an unmuted rig asks for what it always asked for.
         **({"muted": True} if state.get("muted") is True else {}),
+        # The playing setlist (#224): a restart keeps following it, at the
+        # song it was on. Only while one plays.
+        **_setlist_option(state),
     }
+
+
+def _setlist_option(state: dict[str, Any]) -> dict[str, Any]:
+    from .setlist import playing
+
+    held = playing(state)
+    return {"setlist": held[0], "song": held[1]} if held else {}
 
 
 def restart(amp: bool = False) -> int:
@@ -1707,6 +1734,13 @@ def describe_rig(
         # Mute all (#224): the master out to the monitors is muted, and the
         # takes still record every channel.
         described["muted"] = True
+    from .setlist import playing, record
+
+    held = playing(state)
+    if held is not None:
+        # The setlist the agent follows (#224): its name and the current
+        # song's index; /health adds what its file says of it.
+        described["setlist"] = record(*held)
     # The visualiser's tap (#195), by the record beside the state file
     # (`vistap.write_record`), when it is of this rig's group: the agent's
     # while it runs one, or one an agent that died left running.
@@ -1751,6 +1785,11 @@ def status_lines(described: dict[str, Any]) -> list[str]:
         lines.append(f"  amp model  {described['amp_model']}")
     if described.get("muted"):
         lines.append("  master     MUTED (Mute all): the monitors hear nothing; takes still record")
+    held = described.get("setlist")
+    if isinstance(held, dict):
+        song = held.get("song")
+        at = f", at song {song + 1}" if isinstance(song, int) else ""
+        lines.append(f"  setlist    {held.get('name')}{at}: C steps through its songs")
     lines.append(f"  logs       {described['log_dir']}")
     return lines
 

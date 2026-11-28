@@ -116,6 +116,24 @@ knobs you want to keep, save first: see [Saving and going back](saving.md).
 If a take is recording when you switch, the take is finished first (not yet
 tried on the rig).
 
+## Setlists
+
+A setlist is the songs of a set in order, each played on one of your rigs; the
+same rig can come up more than once. While one is playing, **C** moves on to
+the next song, switching to its rig, and from the last song goes round to the
+first. A song on the rig that is already up just moves on, with no switch and
+no gap. If a rig a song uses has been deleted, that song stays in the list,
+marked missing, and C skips it.
+
+The page's setlist panel and the stage's song band are still to come. Until
+then a setlist is made and played through the agent, or written by hand: the
+format is in [the setlist file](../reference/setlist-file.md), and the calls
+(Play, Next, Back, Go to a song, Leave) in [the
+agent](../reference/agent.md#setlists-224). Leaving a setlist keeps the rig you
+are on. A setlist keeps playing through a restart, and through switching rigs
+from the picker in the middle of a song: C then goes on to the song after.
+Stopping the rig ends it.
+
 ## Pedals
 
 A rig can be set up to answer a MIDI pedal or pad controller: a footswitch or
@@ -133,7 +151,8 @@ and a toe switch under the pedal:
   rig. From the last rig it goes round to the first. A step may restart the
   rig, which is about five seconds of silence. A press while a switch is
   still running is ignored rather than saved up, so press again once the rig
-  is playing.
+  is playing. While a setlist is playing (below), C goes on to its next song
+  instead.
 - **D is Mute all**: one press mutes everything you hear from the monitors,
   the next brings it back. Takes keep recording every channel, so you can
   mute, change guitar, press C and unmute. It stays muted through a rig
