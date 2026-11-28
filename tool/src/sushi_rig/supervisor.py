@@ -170,6 +170,9 @@ def parse_lifecycle(args: Sequence[str]) -> tuple[str, dict[str, Any]]:
         flags = {
             "--no-tuner": ("tuner", False), "--no-amp": ("amp", False),
             "--no-visualiser-tap": ("visualiser_tap", False),
+            # Mute all held through a restart or a switch (#224); said
+            # only when muted, so an unmuted `up` reads as it always did.
+            "--muted": ("muted", True),
         }
         i = 1
         while i < len(rest):
@@ -600,12 +603,13 @@ class Supervisor:
     async def up(
         self, config_name: str, *,
         tuner: bool = True, amp: bool = True, amp_model: str | None = None,
-        machine: str | None = None, visualiser_tap: bool = True,
+        machine: str | None = None, visualiser_tap: bool = True, muted: bool = False,
     ) -> Outcome:
         """Start a rig and hold it. Refused, compiled and planned by
         `rig.prepare_launch`, which refuses a second rig (the agent's own
         included, through the state file it wrote) before anything starts.
-        `visualiser_tap` False is `--no-visualiser-tap`."""
+        `visualiser_tap` False is `--no-visualiser-tap`; `muted` is
+        `--muted`, the master started muted (Mute all, #224)."""
         warnings: list[str] = []
         # Python 3.11 is the package's floor because of `process_group`: without
         # it a child cannot be put into the holder's group except by running
@@ -617,6 +621,7 @@ class Supervisor:
                 self.world.prepare, config_name, tuner=tuner, amp=amp,
                 amp_model=amp_model, warn=warnings.append,
                 visualiser_tap=visualiser_tap, **({"machine": machine} if machine else {}),
+                **({"muted": True} if muted else {}),
             )
         except Exception as exc:
             if not _plain(exc):
@@ -895,6 +900,18 @@ class Supervisor:
         held.record = await asyncio.to_thread(write)
         if model is not None:
             held.launch = dataclasses.replace(held.launch, amp_model=model, amp_model_requested=override)
+
+    def keep_muted(self, muted: bool) -> None:
+        """Mute all (#224) in the agent's own record of the rig it holds, as
+        in the state file: a restart reads the file first and falls back to
+        this record when the file is gone, which then still says it."""
+        held = self.held
+        if held is None:
+            return
+        held.launch = dataclasses.replace(held.launch, muted=muted)
+        if held.record is not None:
+            record = {k: v for k, v in held.record.items() if k != "muted"}
+            held.record = {**record, "muted": True} if muted else record
 
     async def restart(self, amp: bool = False) -> Outcome:
         """`rig.restart`'s steps with the agent's own `down` and `up`, and its

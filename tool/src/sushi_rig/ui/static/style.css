@@ -72,6 +72,9 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .tone-down .dot, .dot.tone-down { background: var(--refused); }
 .tone-down { color: var(--refused); }
 /* A rig that is not running is a state, not a failure (#111): muted, not red. */
+/* Mute all (#224): the master is silent, so the state is red, not amber. */
+.tone-muted .dot, .dot.tone-muted { background: var(--recording); box-shadow: 0 0 8px var(--recording); }
+.tone-muted { color: var(--refused); }
 .tone-off .dot, .dot.tone-off { background: #4A4C57; }
 .tone-off { color: var(--muted); }
 
@@ -1034,3 +1037,44 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
   .act-list { left: -16px; right: -16px; }
   .act-list > * { padding: 6px 16px; }
 }
+
+/* ---------------------------------------------------------------- Mute all (#224) */
+/* Unmissable at a glance, on both screens: a red band over the head with the
+   pedal that did it and a one-tap Unmute, a red rule under the head, MASTER
+   reading "Muted" with its fader greyed, and "Muted" in the status. */
+.muted-band-slot:empty { display: none; }
+.muted-band { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px;
+  background: #5A1E19; border: 2px solid var(--recording); color: #FFE3DE; }
+.rack-screen > .muted-band-slot { padding: 10px 20px 0; }
+.muted-band .muted-by { flex: none; width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--recording); color: #2A0C09; font-family: var(--mono); font-weight: 700; box-shadow: 0 0 12px var(--recording); }
+.muted-band .muted-word { flex: none; font-family: var(--display); font-size: 34px; line-height: 1; letter-spacing: .08em; font-weight: 700; }
+.muted-band .unmute { flex: 1 1 auto; max-width: 20em; margin-left: auto; min-height: 48px; min-width: 7em; border-radius: 12px; background: #2A0F0C; border: 1px solid #E8806F;
+  color: #FFF1EE; font-weight: 600; font-size: 17px; cursor: pointer; }
+.muted-band .unmute:disabled { opacity: .5; cursor: default; }
+.muted-band .unmute:focus-visible { outline: 2px solid #FFF1EE; outline-offset: 2px; }
+.is-muted .stage-head, .is-muted .bar.zones { border-bottom: 3px solid var(--recording); }
+.volume .vol-muted { font-size: 13px; font-weight: 700; color: var(--refused); font-family: var(--mono); }
+.volume .vol-muted[hidden] { display: none; }
+.volume.is-muted { border-color: var(--recording); }
+.volume.is-muted input[type=range] { opacity: .35; filter: grayscale(1); }
+.volume-stage .vol-muted { position: absolute; left: 5px; bottom: 6px; pointer-events: none; }
+.volume-stage.is-muted .vol-cell .value-field { color: transparent; }
+.mute-slot { display: contents; }
+.mute-all { min-height: 44px; min-width: 44px; padding: 0 14px; border-radius: 22px; background: transparent; border: 1px solid var(--edge);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 14px; cursor: pointer; white-space: nowrap; }
+.mute-all:hover:not(:disabled) { border-color: var(--recording); }
+.mute-all.on { background: var(--recording); border-color: var(--recording); color: #2A0C09; font-weight: 700; }
+.mute-all:disabled { opacity: .45; cursor: default; }
+/* On a phone's rack the band's Unmute is the one: the header keeps its room. */
+@media (max-width: 640px) {
+  .is-muted .zone-controls .mute-all { display: none; }
+  .zone-controls .mute-all, .stage-head .mute-all { padding: 0; flex: none; }
+  .zone-controls .mute-all .mute-word, .stage-head .mute-all .mute-word { display: none; }
+}
+.act-item.muted-said strong { color: var(--refused); }
+/* PEDALS: a switch's default job (#224), and one a rig's map has taken. */
+.pedal-row .does .tag { margin-left: 6px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--edge);
+  font-family: var(--mono); font-size: 10px; color: var(--muted); vertical-align: 1px; }
+.pedal-row .does .lost { margin-left: 6px; color: var(--muted); }
+.pedal-row .does .job-warning { margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--refused); }

@@ -218,6 +218,7 @@ def prepare_rig(
     tuner: bool = True,
     machine_file: Path | None = None,
     dump: str | None = None,
+    muted: bool = False,
 ) -> dict[str, Any]:
     """Everything a run of a v2 rig needs, written out: the compiled config and
     the patchbay generated for it (#30's last slice).
@@ -234,12 +235,19 @@ def prepare_rig(
     paid for before.
 
     `dump` is the live graph's pw-dump text; None reads it. `machine_file`
-    defaults to this machine's. Raises `RigError` with the reason, since a rig
-    whose channels cannot be wired must not come up half-wired.
+    defaults to this machine's. `muted` (`up --muted`, #224) starts the
+    master muted, Mute all held through a restart or a switch by restart:
+    the compiled config sets the master track's own mute
+    (`rigfile.muted_master`), so not a sample reaches the monitors before
+    the agent could have muted it. Raises `RigError` with the reason, since
+    a rig whose channels cannot be wired must not come up half-wired.
     """
     from .patchbay import PatchbayError, patchbay_for, read_pw_dump
+    from .rigfile import muted_master
 
     path, machine_file, machine, spec, compiled = _compile_named_rig(name, root, machine_file)
+    if muted:
+        compiled = muted_master(compiled)
 
     if dump is None:
         try:
@@ -665,6 +673,10 @@ def state_record(
         # switch and a take recompile the rig and must
         # read the same file, not whatever this host's default is.
         "machine": _machine_record(launch.machine_file),
+        # Mute all (#224): the master muted from the start (`up --muted`),
+        # which the agent then keeps here as it mutes and unmutes, so a
+        # restart or a switch brings it back as it was. Only while muted.
+        **({"muted": True} if launch.muted else {}),
     }
 
 
@@ -1152,6 +1164,8 @@ class Launch:
     # Whether the agent may offer the visualiser's tap (`vistap`). False
     # unless said, so a Launch built by hand offers none.
     visualiser_tap_requested: bool = False
+    # Whether the master starts muted (`up --muted`, Mute all, #224).
+    muted: bool = False
 
 
 def prepare_launch(
@@ -1163,6 +1177,7 @@ def prepare_launch(
     warn: Callable[[str], None] | None = None,
     machine: str | None = None,
     visualiser_tap: bool = True,
+    muted: bool = False,
 ) -> Launch:
     """Everything `up` does before it starts a process: refuse a second rig,
     compile a rig of channels, prepare the amp, plan the children.
@@ -1230,7 +1245,7 @@ def prepare_launch(
     # Every run is a rig of channels, `config/rigs/<name>.yaml`, since the v1
     # configs were retired (#218).
     prepared_rig = prepare_rig(config_name, root, runtime_dir(), tuner=tuner,
-                               machine_file=Path(machine) if machine else None)
+                               machine_file=Path(machine) if machine else None, muted=muted)
     config = prepared_rig["config"]
     rig_patchbay = prepared_rig["patchbay"]
     rig_source = prepared_rig["source"]
@@ -1271,6 +1286,7 @@ def prepare_launch(
         amp_model=amp_model_stored, amp_values=amp_values,
         tuner_requested=tuner, amp_requested=amp, amp_model_requested=amp_model,
         rig_source=rig_source, machine_file=rig_machine, visualiser_tap_requested=visualiser_tap,
+        muted=muted,
     )
 
 
@@ -1282,6 +1298,7 @@ def up(
     amp_model: str | None = None,
     machine: str | None = None,
     visualiser_tap: bool = True,
+    muted: bool = False,
 ) -> int:
     """Start the rig and return to the prompt.
 
@@ -1303,10 +1320,13 @@ def up(
     `visualiser_tap` False is `--no-visualiser-tap`: the agent never offers
     this rig's output to the page (`vistap`). `up` itself starts no tap
     either way; the agent starts one while the visualiser listens.
+
+    `muted` is `--muted` (#224): the master starts muted, as Mute all left
+    it; `restart` and a switch by restart pass it from the state file.
     """
     launch = prepare_launch(
         config_name, tuner=tuner, amp=amp, amp_model=amp_model,
-        machine=machine, visualiser_tap=visualiser_tap,
+        machine=machine, visualiser_tap=visualiser_tap, muted=muted,
     )
     pid, ready_r = _fork_supervisor(lambda ready_w: _supervise(launch, ready_w=ready_w))
     outcome = ""
@@ -1554,6 +1574,10 @@ def restart_arguments(state: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         # file an older `up` wrote for a v1 config has none: that restart
         # runs the rig of channels of its name, on this host's file.
         "machine": machine if isinstance(machine, str) and machine else None,
+        # Mute all (#224): a muted master comes back muted, from its first
+        # sample, so a restart never comes back loud. Only when muted, so a
+        # restart of an unmuted rig asks for what it always asked for.
+        **({"muted": True} if state.get("muted") is True else {}),
     }
 
 
@@ -1679,6 +1703,10 @@ def describe_rig(
     if isinstance(state.get("machine"), str):
         # Which machine file a rig run was compiled against; a v1 run has none.
         described["machine"] = state["machine"]
+    if state.get("muted") is True:
+        # Mute all (#224): the master out to the monitors is muted, and the
+        # takes still record every channel.
+        described["muted"] = True
     # The visualiser's tap (#195), by the record beside the state file
     # (`vistap.write_record`), when it is of this rig's group: the agent's
     # while it runs one, or one an agent that died left running.
@@ -1721,6 +1749,8 @@ def status_lines(described: dict[str, Any]) -> list[str]:
                      + ("  (the visualiser's tap on the rig's output)" if tap.get("alive") else ""))
     if described.get("amp_model"):
         lines.append(f"  amp model  {described['amp_model']}")
+    if described.get("muted"):
+        lines.append("  master     MUTED (Mute all): the monitors hear nothing; takes still record")
     lines.append(f"  logs       {described['log_dir']}")
     return lines
 

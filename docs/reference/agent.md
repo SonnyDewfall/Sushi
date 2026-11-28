@@ -28,6 +28,8 @@ curl -X POST localhost:8029/rig/switch -d '{"config_name": "electric-delay"}'   
 curl localhost:8029/midi             # the machine's MIDI devices, what each control may take, the rig's assignments (#191)
 curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "bypass": "board/drive"}'   # a pedal control in the running rig's file (#192)
 curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}'               # ... and off again
+curl -X POST localhost:8029/rig/mute -d '{"muted": true}'      # Mute all (#224): the master out to the monitors; takes keep recording
+curl -X POST localhost:8029/rig/mute -d '{"muted": false}'     # ... and Unmute
 curl localhost:8029/live             # the running rig's parameters, bypass and chains, with ranges
 curl -X POST localhost:8029/live/parameter -d '{"processor": "reverb", "parameter": "Mix", "value": 0.4}'
 curl -X POST localhost:8029/live/parameters -d '{"processor": "hall", "parameters": {"dry": 0.7, "early": 0.57}}'   # all or none, one change (#154)
@@ -1037,8 +1039,7 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
   `rig.compile_rig_draft` against the run's machine file, as a channel edit
   does, and nothing is written unless it passes: `409 rig_problem` with
   `compile_midi`'s and `check_rig`'s own words for a switch given a volume, a
-  pedal given a bypass, A or B (a job on every rig), a control the device
-  does not have, a target the rig file does not have (a plugin added live
+  pedal given a bypass, a control the device does not have, a target the rig file does not have (a plugin added live
   and not saved is one), the master's volume, or two drivers of one volume.
   `400` for a body of the wrong shape: not exactly one binding or `none`, a
   target that is not text (a blend, two), a key nobody reads.
@@ -1134,6 +1135,80 @@ and is a check that the board sends, not a learn.
 agent's real route, the real compiler and `write_rig` on copies of a rig file
 in a temporary checkout, and the agent's real listener on a fake port
 (`tool/tests/test_agent_midi_assign.py`).
+
+**A switch with a job** (#224: C's Next, D's Mute all) is assigned like any
+switch. On that rig the map's binding wins and the job is off: `GET /midi`'s
+`jobs_lost` says what the board is then without, when no other control has
+the job ("on this rig no pedal moves on"), and PEDALS shows it.
+
+## Mute all (#224)
+
+The master out to the monitors muted, from the page or from a switch whose
+job is `mute-all` (the FBV's D, by default; [MIDI](midi.md#c-is-next-and-d-is-mute-all-224)):
+
+```bash
+curl -X POST localhost:8029/rig/mute -d '{"muted": true}'    # {"ok": true, "muted": true, "was": false, "kept": true}
+curl -X POST localhost:8029/rig/mute -d '{"muted": false}'
+curl localhost:8029/health | jq '.rig.muted, .agent.mute'    # true, and its last change: {muted, by: "page" | "d", at}
+```
+
+- **The master track's own mute**, set over gRPC with the read-check-set of
+  any live change, on one connection under the live lock. Sushi applies a
+  track's mute after its plugins, so on the master it is what the monitors
+  get, and nothing upstream: each channel's stem plays on, and takes keep
+  recording every channel (the take's `master.wav` is what reached the
+  monitors, so it is silent while muted). A channel's own mute is its send
+  bypassed (#210), another switch: Unmute leaves it as it was. Measured on
+  a running Sushi 1.3.0 with the rig's own compiled guitar_vocal
+  (`tool/spikes/master_mute/`): the master to digital silence, both stems at
+  their level, a vocal muted alone still muted after Unmute.
+- **Kept in the state file** (`muted: true`, only while muted), written under
+  the live lock so a live switch cannot write the file between the two, and
+  in the agent's own record of the rig it holds (`Supervisor.keep_muted`),
+  which a restart falls back to when the file is gone. `/health`'s
+  `rig.muted` reads the file, and `status` prints `master MUTED`. A live
+  switch never plans the master's mute (`rigfile.diff`), so it holds; a
+  switch by restart and a restart (`rig.restart_arguments`) run `up --muted`,
+  which loads the config with the master already muted
+  (`rigfile.muted_master`): the new Sushi is silent from its first sample.
+  Both wait for a live change in flight before they read the file (the
+  live lock, taken and let go: `_switch_held`, and `_run_lifecycle` for
+  every restart, `{"discard": true}` included), so a mute that lands as a
+  switch starts is not lost to it. After an `up` or a restart of a run the
+  file says is muted, the agent reads the master's mute back
+  (`verify.mute_problem`): one that did not apply is set, and said in
+  `/health` (`last_error`, kind `mute`) and on stderr. A `down` ends the run,
+  and the mute with it: the next `up` is unmuted unless asked (`up --muted`,
+  or `"muted": true` on `POST /rig/up`).
+- **What the page shows is Sushi's word**: the master's `mute` as `GET /live`
+  reads it, and the state file's `rig.muted` only where Sushi could not be
+  read. A mute the file missed (its write failed, a call that timed out after
+  Sushi took it, a `POST /live/parameter` on the master's `mute`) still shows
+  as muted, with Unmute, and the title says what the file says instead.
+- **Not an Undo step**, and not logged: D, or Unmute, is the way back. Not
+  behind the page's lock either, which is the page's. `verify` compares the
+  master's mute with the config, as any parameter, so a config started muted
+  whose mute did not apply is found; given the state file's `muted`
+  (`diff_state(..., muted=)`), with that instead. (`POST /live/parameter` on
+  the master's `mute` still sets it as any parameter, logged and undoable,
+  without the state file; the page never does that.)
+- **Answers.** `kept: false` with `why` when Sushi took it and the state file
+  could not be written (a restart would come back as the file says). `409
+  not_running` with no rig up; `409 busy` while a lifecycle command (`up`,
+  `down`, `restart`), a rig switch (a page's, C's, a Program Change's), or a
+  rig file edit (a pedal assigned, a channel loaded or removed, a revert, a
+  reload) holds the agent: a rig half up or half down, or one about to be
+  replaced, is not one to set live, and its state file is about to be
+  written by the change that holds it. Refused, not queued, as every live
+  change is then: press again once it is done. A press of D then is refused
+  and said in `/health`'s `agent.midi`, and the page's tap in the activity
+  zone; `400` for a rig with no master track, or a body other than
+  `{"muted": true|false}`; `502` or `504` as any change Sushi fails. Each
+  change is pushed as `mute` (#139).
+
+**Not run on the rig**: no monitor has been heard muted. The agent's side is
+tested against the fake Sushi (`tool/tests/test_mute_all.py`), and the page's
+in Chromium (`tool/tests/test_ui_mute_all.py`).
 
 ## Deleting a rig file
 

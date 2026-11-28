@@ -256,16 +256,16 @@ def test_a_pedal_moved_off_what_it_did_asks_nothing_and_undo_puts_it_back(browse
     page = open_page(browser, served)
     p = page.page
     p.wait_for_selector(".pedal-badge")
-    open_panel(p, "overdrive").get_by_label("overdrive on/off").select_option("c")
-    expect(summary(p, "c")).to_have_text("board/overdrive on/off")
-    open_panel(p, "vocal").get_by_label("vocal on/off").select_option("c")
-    # Moved at once: no "Move C" or "Keep it" to answer.
-    expect(summary(p, "c")).to_have_text("vocal on/off")
+    open_panel(p, "overdrive").get_by_label("overdrive on/off").select_option("a")
+    expect(summary(p, "a")).to_have_text("board/overdrive on/off")
+    open_panel(p, "vocal").get_by_label("vocal on/off").select_option("a")
+    # Moved at once: no "Move A" or "Keep it" to answer.
+    expect(summary(p, "a")).to_have_text("vocal on/off")
     assert p.locator(".pedal-panel .confirm").count() == 0
-    assert midi()["controls"] == [{"control": "c", "mute": "vocal"}]
-    press_undo(p, "pedal c")
-    until(lambda: midi()["controls"] == [{"control": "c", "bypass": "board/overdrive"}])
-    expect(summary(p, "c")).to_have_text("board/overdrive on/off")
+    assert midi()["controls"] == [{"control": "a", "mute": "vocal"}]
+    press_undo(p, "pedal a")
+    until(lambda: midi()["controls"] == [{"control": "a", "bypass": "board/overdrive"}])
+    expect(summary(p, "a")).to_have_text("board/overdrive on/off")
     page.close()
 
 

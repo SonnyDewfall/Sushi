@@ -31,16 +31,20 @@ roles:
 # same rig file works on another machine with other pedals. A controller with
 # a `type` describes each control's kind (switch or expression), how a switch
 # behaves (momentary, single or latching), a pedal's travel, and a job the device does
-# on every rig (previous-rig, next-rig). See docs/reference/machine-file.md.
+# on every rig whose own map does not take that control (next, mute-all). See
+# docs/reference/machine-file.md.
 controllers:
   # The Line 6 FBV Express MkII (#191), as aseqdump heard it on the laptop on
   # 2026-11-22. Out of the box its switches send MMC transport SysEx and its
   # pedal nothing, so it was set up in Line 6's FBV Control (Windows):
   # machines/fbv/sushi-rig-line-6.fbv is that setup, to load into FBV Control
   # if the board is ever reset. Everything arrives on its first port, channel
-  # 1 (0 here); ports 2 to 4 are silent. A and B step to the previous and next
-  # rig on every rig (their job); C, D, the pedal, the wah and the toe switch
-  # are what a rig's midi: assigns.
+  # 1 (0 here); ports 2 to 4 are silent. C and D have jobs on every rig
+  # (#224): C is Next, on to the next rig (round from the last to the
+  # first), and D is Mute all, the master out to the monitors muted or
+  # unmuted, the takes still recording. A rig's midi: may take C or D for
+  # something else, and on that rig the job is gone (PEDALS says so). A, B,
+  # the pedal, the wah and the toe switch are what a rig's midi: assigns.
   fbv:   # checked with aseqdump on the laptop, 2026-11-22; set up in FBV Control as machines/fbv/sushi-rig-line-6.fbv
     type: pedal
     port: "FBV Express Mk II:FBV Express Mk II MIDI 1"
@@ -51,10 +55,10 @@ controllers:
       # message on the switch's own CC: single. Setting the press value to
       # 127 and the release to the same CC in FBV Control should make them
       # momentary proper (not tried).
-      a: {cc: 20, kind: switch, behaviour: single, job: previous-rig}
-      b: {cc: 21, kind: switch, behaviour: single, job: next-rig}
-      c: {cc: 22, kind: switch, behaviour: single}
-      d: {cc: 23, kind: switch, behaviour: single}
+      a: {cc: 20, kind: switch, behaviour: single}
+      b: {cc: 21, kind: switch, behaviour: single}
+      c: {cc: 22, kind: switch, behaviour: single, job: next}       # Next: a default, a rig may take C
+      d: {cc: 23, kind: switch, behaviour: single, job: mute-all}   # Mute all: a toggle on each press
       # The pedal is two, by the toe switch's mode: Vol sends CC 7, Wah CC 11.
       # The heel rests at 8 to 13, never 0, and at 14 to 17 just after a
       # move: the agent silences a volume at or below 20, so a foot come to

@@ -1049,6 +1049,12 @@ def _main(argv: list[str] | None = None) -> int:
         "restart and a switch keep this choice",
     )
     p.add_argument(
+        "--muted", action="store_true",
+        help="start with the master muted (Mute all, #224): the monitors hear nothing until it is "
+        "unmuted, from D on the pedals or Unmute on the page, and takes still record every channel. "
+        "restart and a switch keep a muted rig muted by themselves",
+    )
+    p.add_argument(
         "--amp-model",
         metavar="NAME",
         help="use this model instead of the one in the config — a filename in "
@@ -1631,6 +1637,8 @@ def _main(argv: list[str] | None = None) -> int:
                     tuner=args.tuner, amp=args.amp,
                     amp_model=args.amp_model, visualiser_tap=args.visualiser_tap,
                     machine=str(args.machine.resolve()) if args.machine is not None else None,
+                    # `--muted` (#224), said only when asked for.
+                    **({"muted": True} if getattr(args, "muted", False) else {}),
                 )
             if args.command == "down":
                 return down(args.force)

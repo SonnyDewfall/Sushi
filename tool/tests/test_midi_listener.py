@@ -546,17 +546,28 @@ MOMENTARY_BYPASS = {"control": "c", "cc": 22, "channel": 0, "bypass": "lead/driv
 MOMENTARY_MUTE = {"control": "d", "cc": 23, "channel": 0, "mute": "clean", "switch": "momentary"}
 LATCHING_BYPASS = {"control": "c", "cc": 22, "channel": 0, "bypass": "lead/drive", "switch": "latching"}
 
-# The machine file's FBV, as `MachineSpec.controller` describes it.
+# The machine file's FBV, as `MachineSpec.controller` describes it: #224's
+# plan, A and B free, C Next and D Mute all.
 FBV = {
     "port": "FBV Express Mk II:FBV Express Mk II MIDI 1", "channel": 0, "type": "pedal",
-    "controls": {"a": ("cc", 20), "b": ("cc", 21), "c": ("cc", 22), "pedal": ("cc", 7)},
+    "controls": {"a": ("cc", 20), "b": ("cc", 21), "c": ("cc", 22), "d": ("cc", 23), "pedal": ("cc", 7)},
     "model": {
-        "a": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "previous-rig"},
-        "b": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "next-rig"},
-        "c": {"kind": "switch", "behaviour": "momentary", "range": None, "job": None},
+        "a": {"kind": "switch", "behaviour": "momentary", "range": None, "job": None},
+        "b": {"kind": "switch", "behaviour": "momentary", "range": None, "job": None},
+        "c": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "next"},
+        "d": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "mute-all"},
         "pedal": {"kind": "expression", "behaviour": None, "range": [0, 127], "job": None},
     },
 }
+# A machine file from before #224 (A previous-rig, B next-rig), as
+# `MachineSpec.controller` reads it: `next-rig` is `next` by its old name.
+OLD_FBV = {**FBV, "model": {
+    **FBV["model"],
+    "a": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "previous-rig"},
+    "b": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "next"},
+    "c": {"kind": "switch", "behaviour": "momentary", "range": None, "job": None},
+    "d": {"kind": "switch", "behaviour": "momentary", "range": None, "job": None},
+}}
 
 
 def cc(control_value, number):
@@ -596,49 +607,77 @@ def test_a_switch_binding_in_a_shape_compile_midi_does_not_write_is_refused(raw,
         parse_bindings(raw)
 
 
-def test_the_machine_files_rig_stepping_controls_are_bindings_of_their_own():
-    steps = ml.step_bindings(FBV)
-    assert steps == (
-        Binding("a", "cc", 20, 0, "step", "previous", "previous-rig", "momentary"),
-        Binding("b", "cc", 21, 0, "step", "next", "next-rig", "momentary"),
+def test_the_machine_files_controls_with_jobs_are_bindings_of_their_own():
+    """#224: C's Next steps rigs and D's Mute all mutes the master, from the
+    machine file; A and B have no job and are not bound here."""
+    jobs = ml.job_bindings(FBV)
+    assert jobs == (
+        Binding("c", "cc", 22, 0, "step", "next", "next", "momentary"),
+        Binding("d", "cc", 23, 0, "mute_all", "master", "mute-all", "momentary"),
     )
-    assert ml.step_bindings({"port": "x:y", "channel": "all", "controls": {"k": ("cc", 3)}}) == ()
+    assert ml.job_bindings({"port": "x:y", "channel": "all", "controls": {"k": ("cc", 3)}}) == ()
 
 
-def test_a_step_press_is_a_step_and_its_release_nothing():
-    parsed = ml.Bindings(ml.step_bindings(FBV))
+def test_a_control_the_rigs_map_takes_loses_its_job_on_that_rig():
+    """#224: a rig's own map may take C or D; its binding is what the
+    switch does there, so the job is left out."""
+    assert [b.control for b in ml.job_bindings(FBV, {"c"})] == ["d"]
+    assert ml.job_bindings(FBV, {"c", "d", "a"}) == ()
+
+
+def test_a_machine_file_from_before_224_still_steps_with_a_and_b():
+    """An older file's A (previous-rig) and B (next-rig, read as next)
+    still step, as the file says: nothing moves onto C and D by itself."""
+    assert ml.job_bindings(OLD_FBV) == (
+        Binding("a", "cc", 20, 0, "step", "previous", "previous-rig", "momentary"),
+        Binding("b", "cc", 21, 0, "step", "next", "next", "momentary"),
+    )
+    parsed = ml.Bindings(ml.job_bindings(OLD_FBV))
     assert dispatch(cc(127, 21), parsed, {})[0] == ml.StepRig("b", "next")
-    assert dispatch(cc(0, 21), parsed, {})[0] is None
-    assert dispatch(cc(100, 20), parsed, {})[0] == ml.StepRig("a", "previous")
+    assert dispatch(cc(127, 20), parsed, {})[0] == ml.StepRig("a", "previous")
+    assert dispatch(cc(127, 22), parsed, {})[0] is None
 
 
-def test_a_latching_step_switch_steps_on_every_change_of_its_value():
-    latching = ml.Bindings((Binding("b", "cc", 21, 0, "step", "next", "next-rig", "latching"),))
-    switches: dict = {}
-    seen = []
-    for value in (127, 127, 0, 127):
-        action, switches = dispatch(cc(value, 21), latching, switches)
-        seen.append(action)
-    step = ml.StepRig("b", "next")
-    assert seen == [step, None, step, step]
+def test_a_job_press_is_its_job_and_its_release_nothing():
+    parsed = ml.Bindings(ml.job_bindings(FBV))
+    assert dispatch(cc(127, 22), parsed, {})[0] == ml.StepRig("c", "next")
+    assert dispatch(cc(0, 22), parsed, {})[0] is None
+    assert dispatch(cc(100, 23), parsed, {})[0] == ml.MuteAll("d")
+    assert dispatch(cc(0, 23), parsed, {})[0] is None
+    assert dispatch(cc(127, 20), parsed, {})[0] is None, "A has no job"
+
+
+def test_a_latching_switch_with_a_job_does_it_on_every_change_of_its_value():
+    latching = ml.Bindings((Binding("c", "cc", 22, 0, "step", "next", "next", "latching"),
+                            Binding("d", "cc", 23, 0, "mute_all", "master", "mute-all", "latching")))
+    for number, press in ((22, ml.StepRig("c", "next")), (23, ml.MuteAll("d"))):
+        switches: dict = {}
+        seen = []
+        for value in (127, 127, 0, 127):
+            action, switches = dispatch(cc(value, number), latching, switches)
+            seen.append(action)
+        assert seen == [press, None, press, press]
 
 
 def test_a_step_goes_one_rig_on_or_back_in_file_name_order():
-    assert ml.step_to(ml.StepRig("b", "next"), RIGS, "clean") == ml.StepTo("b", "next", 1, "guitar_vocal")
+    assert ml.step_to(ml.StepRig("c", "next"), RIGS, "clean") == ml.StepTo("c", "next", 1, "guitar_vocal")
+    # Previous is an older machine file's (#224 keeps it loading).
     assert ml.step_to(ml.StepRig("a", "previous"), RIGS, "lead") == ml.StepTo("a", "previous", 1, "guitar_vocal")
 
 
-def test_a_step_stops_at_either_end_and_does_not_wrap_round():
-    last = ml.step_to(ml.StepRig("b", "next"), RIGS, "lead")
-    assert isinstance(last, Refused) and "lead is the last rig" in last.reason
+def test_next_goes_round_from_the_last_rig_to_the_first_and_previous_stops_at_the_first():
+    """#224: C on the last rig goes round to the first. An older file's
+    previous still stops at the first, as it always did. A rig alone has
+    nowhere else to go."""
+    assert ml.step_to(ml.StepRig("c", "next"), RIGS, "lead") == ml.StepTo("c", "next", 0, "clean")
     first = ml.step_to(ml.StepRig("a", "previous"), RIGS, "clean")
     assert isinstance(first, Refused) and "clean is the first rig" in first.reason
-    alone = ml.step_to(ml.StepRig("b", "next"), ["clean"], "clean")
-    assert isinstance(alone, Refused)
+    alone = ml.step_to(ml.StepRig("c", "next"), ["clean"], "clean")
+    assert isinstance(alone, Refused) and "only rig" in alone.reason
 
 
 def test_a_step_from_a_rig_outside_config_rigs_is_refused_and_said():
-    gone = ml.step_to(ml.StepRig("b", "next"), RIGS, "electric_board")
+    gone = ml.step_to(ml.StepRig("c", "next"), RIGS, "electric_board")
     assert isinstance(gone, Refused) and "electric_board is not a file of config/rigs/" in gone.reason
 
 
@@ -648,25 +687,39 @@ FBV_MACHINE = MACHINE + """\
     port: "FBV Express Mk II:FBV Express Mk II MIDI 1"
     channel: 0
     controls:
-      a: {cc: 20, kind: switch, behaviour: momentary, job: previous-rig}
-      b: {cc: 21, kind: switch, behaviour: momentary, job: next-rig}
-      c: {cc: 22, kind: switch, behaviour: momentary}
+      a: {cc: 20, kind: switch, behaviour: momentary}
+      b: {cc: 21, kind: switch, behaviour: momentary}
+      c: {cc: 22, kind: switch, behaviour: momentary, job: next}
+      d: {cc: 23, kind: switch, behaviour: momentary, job: mute-all}
       pedal: {cc: 7, kind: expression}
 """
+# The same board in a machine file from before #224.
+OLD_FBV_MACHINE = FBV_MACHINE.replace(
+    "behaviour: momentary}\n      b:", "behaviour: momentary, job: previous-rig}\n      b:").replace(
+    "b: {cc: 21, kind: switch, behaviour: momentary}", "b: {cc: 21, kind: switch, behaviour: momentary, job: next-rig}").replace(
+    ", job: next}", "}").replace(", job: mute-all}", "}")
 
 UNMAPPED_RIG = RIG[:RIG.index("midi:")]
 
 
-def test_a_rig_with_no_map_on_a_machine_with_a_stepping_pedal_listens_for_the_steps(tmp_path):
-    """A and B work on every rig: a rig with no midi: at all still has a
-    listener, on the stepping pedal's port, for its steps alone."""
+def test_a_rig_with_no_map_on_a_machine_with_jobs_listens_for_them(tmp_path):
+    """C and D work on every rig (#224): a rig with no midi: at all still has
+    a listener, on the board's port, for its jobs alone."""
     described = rig_files(tmp_path, bindings_=False, machine=FBV_MACHINE, rig=UNMAPPED_RIG)
     plan = plan_for(described, tmp_path)
     assert plan.rig == "lead"
     assert [(f.controller, f.port) for f in plan.feeds] == [("fbv", "FBV Express Mk II:FBV Express Mk II MIDI 1")]
     assert [(b.control, b.action, b.target) for b in plan.feeds[0].bindings.controls] == [
-        ("a", "step", "previous"), ("b", "step", "next")]
+        ("c", "step", "next"), ("d", "mute_all", "master")]
     assert not plan.programs
+
+
+def test_an_older_machine_files_a_and_b_still_step_on_every_rig(tmp_path):
+    """A machine file from before #224 keeps working as written."""
+    described = rig_files(tmp_path, bindings_=False, machine=OLD_FBV_MACHINE, rig=UNMAPPED_RIG)
+    plan = plan_for(described, tmp_path)
+    assert [(b.control, b.action, b.target) for b in plan.feeds[0].bindings.controls] == [
+        ("a", "step", "previous"), ("b", "step", "next")]
 
 
 def test_a_map_on_another_controller_is_a_second_port_beside_the_steps(tmp_path):
@@ -676,23 +729,26 @@ def test_a_map_on_another_controller_is_a_second_port_beside_the_steps(tmp_path)
     assert [f.controller for f in plan.feeds] == ["mpd218", "fbv"]
     assert plan.controller == "mpd218" and plan.port == "MPD218:MPD218 Port A"
     assert [b.control for b in plan.feeds[0].bindings.controls] == ["pad1"]
-    assert [b.control for b in plan.feeds[1].bindings.controls] == ["a", "b"]
+    assert [b.control for b in plan.feeds[1].bindings.controls] == ["c", "d"]
     assert plan.programs
 
 
-def test_a_map_on_the_stepping_pedal_is_one_port_with_both(tmp_path):
+def test_a_map_on_the_board_is_one_port_with_both_and_takes_cs_job_when_it_binds_c(tmp_path):
+    """#224: the rig's map binds C, so on this rig C is the map's bypass and
+    not Next; D keeps Mute all."""
     rig = RIG.replace("controller: mpd218", "controller: fbv").replace("control: pad1", "control: c")
     described = rig_files(tmp_path, machine=FBV_MACHINE, rig=rig,
                           bindings_=[MOMENTARY_BYPASS, PROGRAMS])
     plan = plan_for(described, tmp_path)
     assert [f.controller for f in plan.feeds] == ["fbv"]
-    assert [b.control for b in plan.bindings.controls] == ["c", "a", "b"]
+    assert [(b.control, b.action) for b in plan.bindings.controls] == [("c", "bypass"), ("d", "mute_all")]
+    assert dispatch(cc(127, 22), plan.bindings, {})[0] == ToggleBypass("c", "drive")
 
 
-def test_a_machine_file_that_does_not_validate_is_a_named_problem_not_silently_no_steps(tmp_path):
-    described = rig_files(tmp_path, bindings_=False, machine=FBV_MACHINE.replace("job: next-rig", "job: onwards"),
+def test_a_machine_file_that_does_not_validate_is_a_named_problem_not_silently_no_jobs(tmp_path):
+    described = rig_files(tmp_path, bindings_=False, machine=FBV_MACHINE.replace("job: next}", "job: onwards}"),
                           rig=UNMAPPED_RIG)
-    with pytest.raises(MidiError, match="job must be previous-rig or next-rig"):
+    with pytest.raises(MidiError, match="job must be next, mute-all or previous-rig"):
         plan_for(described, tmp_path)
 
 
@@ -734,8 +790,9 @@ def test_a_press_within_the_debounce_of_the_last_is_a_bounce():
 def test_the_debounce_holds_for_a_mute_and_for_a_rig_step_too():
     mute = parse_bindings([dict(MOMENTARY_MUTE, switch="single")])
     assert presses(mute, (127, 127), (1.0, 1.02), number=23) == [ToggleMute("d", "clean"), None]
-    steps = ml.Bindings(ml.step_bindings(FBV))
-    assert presses(steps, (127, 0, 127), (1.0, 1.01, 1.02), number=21) == [ml.StepRig("b", "next"), None, None]
+    steps = ml.Bindings(ml.job_bindings(FBV))
+    assert presses(steps, (127, 0, 127), (1.0, 1.01, 1.02), number=22) == [ml.StepRig("c", "next"), None, None]
+    assert presses(steps, (127, 0, 127), (1.0, 1.01, 1.02), number=23) == [ml.MuteAll("d"), None, None]
 
 
 def test_a_pedal_on_a_volume_is_silenced_at_its_heel_and_left_to_sushi_above_it():
@@ -781,7 +838,7 @@ def test_a_rig_run_from_outside_config_rigs_is_not_stepped_from_even_by_a_matchi
     described["rig"] = "config/src/lead.yaml"
     plan = plan_for(described, tmp_path)
     assert plan.rig is None and plan.running == "lead"
-    refused = ml.step_to(ml.StepRig("b", "next"), ["clean", "lead", "zed"], plan.rig, plan.running)
+    refused = ml.step_to(ml.StepRig("c", "next"), ["clean", "lead", "zed"], plan.rig, plan.running)
     assert isinstance(refused, Refused) and "lead is not a file of config/rigs/" in refused.reason
 
 
@@ -1038,7 +1095,7 @@ def test_an_unreadable_rig_file_behind_a_map_of_sweeps_is_said_not_swallowed(tmp
     config.write_text(json.dumps({"tracks": [], "midi": {"cc_mappings": [{"cc_number": 7}]}}))
     (tmp_path / "config" / "rigs" / "lead.yaml").write_text("kind: [rig\n")
     plan = plan_for(described, tmp_path)
-    assert [b.control for b in plan.feeds[0].bindings.controls] == ["a", "b"]
+    assert [b.control for b in plan.feeds[0].bindings.controls] == ["c", "d"]
     assert plan.rig_problem and "could not read config/rigs/lead.yaml" in plan.rig_problem
     config.write_text(json.dumps({"tracks": []}))
     assert plan_for(described, tmp_path).rig_problem is None, "no map of sweeps, nothing it needs"
@@ -1069,6 +1126,8 @@ def test_the_real_fbvs_messages_through_the_committed_machine_file_and_a_rig_usi
         ],
         "master": {"output": "monitor-out", "chain": [{"name": "lim", "uri": "http://drobilla.net/plugins/mda/Loudness"}]},
         "midi": {"controller": "fbv", "controls": [
+            {"control": "a", "bypass": "clean/comp"},
+            {"control": "b", "mute": "lead"},
             {"control": "c", "bypass": "lead/drive"},
             {"control": "d", "mute": "clean"},
             {"control": "pedal", "volume": "lead"},
@@ -1080,7 +1139,10 @@ def test_the_real_fbvs_messages_through_the_committed_machine_file_and_a_rig_usi
     # The pedal's volume and the wah's sweep are Sushi's; nothing is on CC 0.
     assert sorted(m["cc_number"] for m in section["cc_mappings"]) == [7, 11]
     parsed = parse_bindings(agent)
-    parsed = ml.Bindings(parsed.controls + ml.step_bindings(fbv), parsed.programs)
+    # Every control is the map's, C and D too (#224): no job is left.
+    taken = {b.control for b in parsed.controls}
+    assert ml.job_bindings(fbv, taken) == ()
+    parsed = ml.Bindings(parsed.controls + ml.job_bindings(fbv, taken), parsed.programs)
     heard = [  # (cc, value, seconds), as aseqdump printed them
         (20, 0, 0.0), (0, 0, 0.3), (21, 0, 1.0), (0, 0, 1.3),
         (22, 0, 2.0), (0, 0, 2.3), (22, 0, 3.0), (0, 0, 3.3), (23, 0, 4.0), (0, 0, 4.3),
@@ -1095,12 +1157,31 @@ def test_the_real_fbvs_messages_through_the_committed_machine_file_and_a_rig_usi
                                     rigs=["a", "fbv-all", "z"], current="fbv-all", now=at)
         seen.append(type(action).__name__ if action is not None else None)
     assert seen == [
-        "StepRig", None, "StepRig", None,
+        "ToggleBypass", None, "ToggleMute", None,
         "ToggleBypass", None, "ToggleBypass", None, "ToggleMute", None,
         # Resting at 16 or 17 just after a move is the heel too (#210).
         "Snap", "Snap", "Snap", "Snap", "Snap", "Snap", None, None,
         "SetBypass", None, "SetBypass",
     ]
+
+
+def test_the_real_fbvs_c_and_d_do_their_jobs_through_the_committed_machine_file():
+    """#224: on a rig whose map takes A and B only, the real board's C (CC 22,
+    a single press of CC n = 0) steps on, round from the last rig to the
+    first, and D (CC 23) toggles Mute all; their releases (CC 0) do nothing."""
+    from sushi_rig.machine import MachineSpec
+    from sushi_rig.paths import checkout_root
+
+    for name in ("sonny-dewfall-XPS-9320.yaml", "example.yaml"):
+        fbv = MachineSpec.load(checkout_root() / "machines" / name).controller("fbv")
+        parsed = ml.Bindings(ml.job_bindings(fbv, {"a", "b"}))
+        switches: dict = {}
+        seen = []
+        for number, value, at in ((22, 0, 0.0), (0, 0, 0.3), (23, 0, 1.0), (0, 0, 1.3), (23, 0, 2.0)):
+            action, switches = dispatch(cc(value, number), parsed, switches, now=at)
+            seen.append(action)
+        assert seen == [ml.StepRig("c", "next"), None, ml.MuteAll("d"), None, ml.MuteAll("d")], name
+        assert ml.step_to(seen[0], ["a", "fbv-all", "z"], "z") == ml.StepTo("c", "next", 0, "a")
 
 
 # --------------------------------------------------------------------------- #

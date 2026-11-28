@@ -239,8 +239,6 @@ def test_a_parameter_keeps_its_range_only_for_the_same_parameter(served):
     ({"control": "pedal", "bypass": "board/overdrive"}, "rig_problem",
      "'pedal' is an expression pedal, which can take volume or parameter or blend, not a bypass"),
     ({"control": "c", "volume": "vocal"}, "rig_problem", "'c' is a switch, which can take bypass or mute, not a volume"),
-    ({"control": "a", "bypass": "board/overdrive"}, "rig_problem",
-     "'a' is fbv's previous-rig on every rig (its job in the machine file), so a rig cannot assign it"),
     ({"control": "e", "bypass": "board/overdrive"}, "rig_problem", "'e' is not a control of controller 'fbv'"),
     ({"control": "c", "bypass": "board/chorus"}, "rig_problem", "'chorus', which is not in board's chain"),
     ({"control": "pedal", "volume": "master"}, "rig_problem", "a pedal cannot drive the master's volume"),

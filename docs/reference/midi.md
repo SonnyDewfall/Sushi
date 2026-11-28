@@ -26,10 +26,10 @@ controllers:
     port: "FBV Express Mk II:FBV Express Mk II MIDI 1"
     channel: 0
     controls:
-      a: {cc: 20, kind: switch, behaviour: single, job: previous-rig}
-      b: {cc: 21, kind: switch, behaviour: single, job: next-rig}
-      c: {cc: 22, kind: switch, behaviour: single}
-      d: {cc: 23, kind: switch, behaviour: single}
+      a: {cc: 20, kind: switch, behaviour: single}
+      b: {cc: 21, kind: switch, behaviour: single}
+      c: {cc: 22, kind: switch, behaviour: single, job: next}       # Next, on every rig (#224)
+      d: {cc: 23, kind: switch, behaviour: single, job: mute-all}   # Mute all, on every rig
       pedal: {cc: 7, kind: expression, range: [20, 127]}   # Vol mode
       wah: {cc: 11, kind: expression, range: [20, 127]}     # Wah mode, by the toe switch
       toe: {cc: 43, kind: switch, behaviour: latching}
@@ -47,8 +47,8 @@ midi:
 midi:
   controller: fbv
   controls:
-  - {control: c, bypass: lead/drive}               # C turns the drive on and off
-  - {control: d, mute: vocal}                      # D turns the vocal channel on and off
+  - {control: a, bypass: lead/drive}               # A turns the drive on and off
+  - {control: b, mute: vocal}                      # B turns the vocal channel on and off
   - {control: pedal, volume: lead}                 # the pedal is lead's volume: silent at the heel, its level at the toe
 ```
 
@@ -57,9 +57,9 @@ the engine with no Python in the path, once the pedal is linked to Sushi's MIDI
 input ([below](#linking-the-pedals-to-sushi-210)); a blend is two mappings on
 the two channels' sends with their ranges reversed, each channel's own level
 being its loudest. Bypass, every mute ([a mute](#a-mute-is-the-channels-send-bypassed-210)),
-a volume pedal's silence at the heel, rig stepping and rig switching by Program
-Change go through the agent,
-which reads them from the compiled config's `_midi_agent` (rig stepping from the
+a volume pedal's silence at the heel, the switches' jobs (Next and Mute all) and
+rig switching by Program Change go through the agent,
+which reads them from the compiled config's `_midi_agent` (the jobs from the
 machine file) and opens the controller's port itself while the rig is up
 (`sushi-rig agent`, with the `midi` extra; see
 [the agent](agent.md#what-it-needs-and-what-it-refuses)): so they work only with
@@ -86,7 +86,7 @@ controller without one (the MPD218's entry) is read as it always was.
 | `kind` | every control | `switch` (a footswitch) or `expression` (a pedal that sweeps) |
 | `behaviour` | a switch | `momentary`: 64 or more when pressed and less when let go. `single`: one message a press, whatever its value. `latching`: its value alternates on each press |
 | `range` | an expression pedal | `[heel, toe]`, what it sends at either end, whole numbers 0 to 127; `[0, 127]` if left out. Informational, but for the heel: see [the volume](#a-pedal-on-a-channels-volume) |
-| `job` | a switch | `previous-rig` or `next-rig`: the device's own job, on every rig (below) |
+| `job` | a switch | `next` (`next-rig` is the same, by its old name) or `mute-all`, and `previous-rig` from an older file: the device's own job, on every rig whose map does not take the switch ([below](#c-is-next-and-d-is-mute-all-224)) |
 
 What a control may be given in a rig's `midi:`:
 
@@ -98,14 +98,15 @@ What a control may be given in a rig's `midi:`:
 A parameter is everything after the plugin, as Sushi names it, a slash and all:
 `parameter: board/delay/Dry/Wet level` is SWH lcrDelay's mix. A bypass is
 `channel/plugin` exactly.
-| a switch with a `job` | nothing: it steps rigs on every rig |
+| a switch with a `job` | the same as any switch: its job is a default, and the map's binding replaces it on that rig |
 | an untyped CC (the MPD218's knob) | any of them |
 | an untyped note (a pad) | `bypass`, `mute` |
 
 A rig map that names a control the device does not have, gives a switch a
-volume or a parameter, gives the pedal a bypass or a mute, or names a control
-with a job, is refused when it compiles (`up`, a switch, the new-rig screen),
-naming the control and what it can take.
+volume or a parameter, or gives the pedal a bypass or a mute, is refused when it
+compiles (`up`, a switch, the new-rig screen), naming the control and what it
+can take. A map that takes a switch with a job is not refused (#224): see
+[below](#c-is-next-and-d-is-mute-all-224).
 
 **A footswitch's press depends on how it sends.** Read as "on at 64 and
 above", a switch that sends 127 when pressed and 0 when let go would be on only
@@ -119,11 +120,12 @@ while held. So:
   CC *n* = 0 on a press and CC 0 = 0 on release, which is `single` here.
 - **latching**: the switch is followed. Its effect is on at 64 and above and
   bypassed below, acting only when the value crosses 64; its channel is
-  muted at 64 and above, by the agent, the same way; a step goes on each
-  crossing (FBV Control's "Toggle", which alternates 127 and 0).
+  muted at 64 and above, by the agent, the same way; a job (a step, or Mute
+  all's toggle) goes on each crossing (FBV Control's "Toggle", which
+  alternates 127 and 0).
 
 A momentary or single press toggles its effect's bypass or its channel's mute,
-or steps the rig. A press within 40 ms of the last one accepted on the same
+or does its job: steps the rig, or toggles Mute all. A press within 40 ms of the last one accepted on the same
 switch is a bounce or a resend, and does nothing, and so is a momentary
 switch's rise within 40 ms of its release (a release that bounces). A switch described as the
 wrong one misbehaves in a way that says which it is: a Toggle switch read as
@@ -188,18 +190,24 @@ The page has no mute of its own to fix: a channel's volume at **-∞** is the
 send's gain at its floor, which is heard, and the volume of a channel a pedal
 drives is not movable from the page.
 
-## Previous and next rig, on every rig
+## C is Next and D is Mute all (#224)
 
-A switch whose `job` is `previous-rig` or `next-rig` steps through the rigs on
-every rig, whatever the rig's own map says, including a rig with no `midi:` at
-all. On the FBV that is A and B.
+A switch with a `job` in the machine file does it on every rig, including a
+rig with no `midi:` at all, unless the rig's own map takes that switch. On
+the FBV, C is Next and D is Mute all (`machines/example.yaml`); A and B have
+no job, and are a rig's to assign.
+
+**Next** (`job: next`, or `next-rig` by its old name) steps on to the next rig.
 
 - **The order** is `config/rigs/*.yaml` by file name, as Program Change counts
-  (`GET /midi` lists it as `rigs`).
-- **It stops at the first and last rig.** It does not wrap round, so a stray
-  press on the last rig cannot jump to the first. A press past either end is
-  refused, in `/health` (`agent.midi.last_error`, and `last` says so) and on the
-  agent's stderr.
+  (`GET /midi` lists it as `rigs`). It is chosen in one place, the agent's
+  `_next_order`, which the playing setlist's songs take over in #224's second
+  part.
+- **From the last rig it goes round to the first**, as a set does. A rig alone
+  in the order has nowhere else to go, and a press there is refused, in
+  `/health` (`agent.midi.last_error`, and `last` says so) and on the agent's
+  stderr. A `previous-rig` switch (an older machine file's A) steps back and
+  stops at the first rig, refused past it, as it always did.
 - **It counts only from a rig of `config/rigs/`.** A rig running from any other
   file (a v1 config an older `up` started, or a retired rig.yaml) is not in the order,
   even where a file of `config/rigs/` has the same name, and a step from it is
@@ -214,9 +222,44 @@ all. On the FBV that is A and B.
   tap is not built (`midi_listener._press` and `Agent._midi_switch_refusal` are
   where it would go).
 
+**Mute all** (`job: mute-all`) mutes the master out to the monitors, and a
+second press unmutes it: a toggle, from what Sushi holds when it is pressed.
+It is the page's Mute all too (`POST /rig/mute`, [the agent](agent.md#mute-all-224)).
+
+- **What it mutes is the master track itself**, its own `mute`, which Sushi
+  applies after the master's plugins: exactly what the monitors get. Each
+  channel's stem is its own track's output, upstream of the master, so takes
+  keep recording every channel (the take's `master.wav`, what reached the
+  monitors, is silent while muted, as the monitors are). Measured on a running
+  Sushi 1.3.0: the master to digital silence, both stems at their level
+  (`tool/spikes/master_mute/`).
+- **A channel muted on its own stays muted after Unmute.** A channel's mute is
+  its send bypassed ([above](#a-mute-is-the-channels-send-bypassed-210)), a
+  switch of its own, which Mute all never touches.
+- **It holds across a rig switch and a restart**, kept in the state file
+  (`muted`). A live switch never sets the master's mute; a switch by restart,
+  and a restart, start the next Sushi with it already set (`up --muted`), so a
+  muted rig never comes back loud.
+- **It is not an Undo step**: D, or the page's Unmute, is the way back. Nor is
+  it behind the page's lock: being stuck silent is worse than a stray tap.
+- A press while a lifecycle command or a switch runs is refused and said, as
+  a step is.
+
+**A rig's map may take C or D.** It is allowed: on that rig the switch does the
+map's binding, and its job is gone. When no other control has the job, the
+board is then without it, and `GET /midi`'s `jobs_lost` says so; PEDALS shows
+the job struck through, marked **Taken**, its title saying "On this rig no
+pedal moves on." (or "…no pedal mutes."). The rig's binding wins only on the controller its map is written for.
+
+**An older machine file** (A `previous-rig`, B `next-rig`) still loads and does
+what it says: A steps back, B steps on (round from the last rig, now that
+`next-rig` is `next`), and C and D are free. Nothing is moved onto C and D by
+itself; give them `job: next` and `job: mute-all` and take A's and B's away, as
+`machines/example.yaml` does.
+
 The agent listens to every controller with a job on its port, on every rig it
 runs. A rig whose map is on another controller is two ports: the MPD218's map,
-and the FBV's A and B.
+and the FBV's C and D.
 
 **A pedal that is not plugged in is not a fault unless the rig needs it.** Each
 port in `/health`'s `agent.midi.feeds` is `required` when the running rig's
@@ -294,24 +337,29 @@ curl localhost:8029/midi
 {"ok": true, "machine": "sonny-dewfall-XPS-9320.yaml", "machine_problem": null,
  "controllers": [{"name": "fbv", "type": "pedal", "port": "FBV Express Mk II:FBV Express Mk II MIDI 1", "channel": 0,
    "controls": [
-     {"name": "a", "sends": {"cc": 20}, "kind": "switch", "behaviour": "momentary", "range": null, "job": "previous-rig", "takes": []},
-     {"name": "c", "sends": {"cc": 22}, "kind": "switch", "behaviour": "momentary", "range": null, "job": null, "takes": ["bypass", "mute"]},
+     {"name": "a", "sends": {"cc": 20}, "kind": "switch", "behaviour": "momentary", "range": null, "job": null, "takes": ["bypass", "mute"]},
+     {"name": "c", "sends": {"cc": 22}, "kind": "switch", "behaviour": "momentary", "range": null, "job": "next", "takes": ["bypass", "mute"]},
      {"name": "pedal", "sends": {"cc": 7}, "kind": "expression", "behaviour": null, "range": [0, 127], "job": null,
       "takes": ["volume", "parameter", "blend"]}]}],
  "targets": {"bypass": "channel/plugin", "mute": "a channel name", "volume": "a channel name, not the master", "...": "..."},
  "rig": "electric-clean", "rig_problem": null,
  "assignments": {"controller": "fbv", "port": 0, "programs": null,
    "controls": [{"control": "c", "bypass": "lead/drive"}, {"control": "pedal", "volume": "lead"}]},
+ "jobs_lost": [{"job": "next", "controls": ["c"], "warning": "on this rig no pedal moves on"}],
  "rigs": ["accustomed", "clean", "..."], "listening": "listening",
  "behind": {"midi": false, "agent": false, "restart": false}}
 ```
 
 - `controllers` lists every controller in the machine file the running rig was
-  compiled against, or this host's file when no rig is up. A control with a
-  `job` takes nothing.
+  compiled against, or this host's file when no rig is up. A control's `job`
+  is its default (#224); it takes what its kind takes all the same.
+- `jobs_lost` is each job no control does on the running rig, because the map
+  it plays takes every control that has it, with the warning PEDALS shows. It
+  is read from the compiled config that plays, as the listener's bindings
+  are, not the rig file, which may be ahead of it until a restart.
 - `assignments` is the running rig file's `midi:`, as the file says it, or
   null when it has none.
-- `rigs` is the order a step counts through.
+- `rigs` is the order Next steps through.
 - `listening` is `/health`'s `agent.midi.state`.
 - `behind` says whether the running rig's mappings are behind its file
   (#210, [above](#assigning-from-the-rack-192)).
@@ -326,7 +374,8 @@ the rig file's `midi:` as you would by hand, keeping the file's comments,
 compiled and refused as above, so a page cannot write a map a compile would
 refuse:
 
-- a control takes only what its kind may (`takes`), and one with a job none;
+- a control takes only what its kind may (`takes`), one with a job too (its
+  job is then off on that rig, and said);
 - a target holds one control of a binding, and a control does one thing on a
   rig: assigning one in use moves it, after the page asks;
 - the map's `controller` is filled in on the first assignment when the
@@ -389,7 +438,7 @@ the line's title. A Save does not apply them live.
 map records its controller (`_meta`'s `midi_controller`), and the listener
 plans from that, not from the rig file as it is now: a file given a map, or
 having its map taken out, for the next restart does not change which pedal
-the running rig needs, or turn its A and B off. A config with nothing of a
+the running rig needs, or turn its C and D off. A config with nothing of a
 map in it needs no pedal. One compiled before the controller was recorded
 there has its rig file read, as before.
 
@@ -565,7 +614,7 @@ a pedal on a volume, linked by hand, followed smoothly. Still to verify:
 
 What a rig's MIDI map asks of the agent (#34, #93, #191) — a bypass, a pad or a
 momentary footswitch on a mute, Program Change rig switching — and the
-machine's rig-stepping switches, the agent serves while the rig is up, by
+machine's switches with jobs (Next, Mute all), the agent serves while the rig is up, by
 opening each controller's port itself (the port the machine file names, through
 the ALSA sequencer), and links each to Sushi's MIDI input
 ([above](#linking-the-pedals-to-sushi-210)). Sushi does the sweeps, blends and
@@ -583,7 +632,8 @@ volumes itself.
   acting only when it crosses 64, so an expression pedal or a chattering
   switch does nothing between crossings.
 - Releases and aftertouch (an MPD218 pad sends it while held) do nothing.
-- A step goes one rig back or on, as above.
+- A step goes one rig on (round from the last) or, from an older file, back,
+  as above; Mute all toggles the master's mute.
 - A Program Change on the controller switches rigs: program *n* is the *n*th
   file of `config/rigs/*.yaml` sorted by file name, counted from 0 (a pedal may
   display it as *n*+1), and `GET /rig` lists the order as `programs` while the
@@ -595,8 +645,8 @@ A switch, by Program Change or step, is
 otherwise `down` then `up` with the tuner, amp and visualiser tap choices `restart`
 would keep (not an `--amp-model` override, which belonged to the rig being
 left), about five seconds of silence. Switched by Program Change, the next rig
-switches on only if its own map says `programs: rigs`; the rig-stepping switches
-work on every rig. The rig switched to is compiled first, and one that would not
+switches on only if its own map says `programs: rigs`; Next works on every rig
+whose map does not take its switch. The rig switched to is compiled first, and one that would not
 is refused with the running rig left playing; if its `up` fails anyway, the rig
 that was playing is brought back. `/live/undo` stops at a rig switch: what came
 before it was done to the other rig. Each change is in `/live/log` with
@@ -613,7 +663,7 @@ needs it (`required`), its state (`opening`, `listening`, `absent`, `waiting` or
 `failed`), its reason and its problem, and whether it is linked to Sushi's
 MIDI input (`linked_to_sushi`, and why: `link`); `controller` and `port` are the first's,
 the rig map's when it has one; `link_wanted` says whether the plan links it. `rig_problem` says when the running rig's file
-could not be read to say which pedal its map of sweeps needs: A and B still
+could not be read to say which pedal its map of sweeps needs: C and D still
 work, but a missing pedal that map needs is then only "not connected". A port that will not open is said once, naming the port, the
 controller and what ALSA does list, and not retried until the next `up` or
 `restart`; a pedal that is only unplugged is waited for instead (above).

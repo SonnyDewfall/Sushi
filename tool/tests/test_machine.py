@@ -393,10 +393,12 @@ def test_the_rig_machines_file_describes_the_mpd218():
 # --- the device model (#191) ------------------------------------------------
 
 def _fbv(**controls):
+    # #224's plan: A and B plain, C Next and D Mute all.
     base = {
-        "a": {"cc": 20, "kind": "switch", "behaviour": "momentary", "job": "previous-rig"},
-        "b": {"cc": 21, "kind": "switch", "behaviour": "momentary", "job": "next-rig"},
-        "c": {"cc": 22, "kind": "switch", "behaviour": "latching"},
+        "a": {"cc": 20, "kind": "switch", "behaviour": "momentary"},
+        "b": {"cc": 21, "kind": "switch", "behaviour": "latching"},
+        "c": {"cc": 22, "kind": "switch", "behaviour": "momentary", "job": "next"},
+        "d": {"cc": 23, "kind": "switch", "behaviour": "momentary", "job": "mute-all"},
         "pedal": {"cc": 7, "kind": "expression", "range": [3, 125]},
     }
     base.update(controls)
@@ -411,23 +413,61 @@ def test_a_controller_with_a_type_describes_each_controls_kind_behaviour_range_a
     assert described["type"] == "pedal"
     assert described["controls"]["pedal"] == ("cc", 7), "what it sends, as for any controller"
     assert described["model"] == {
-        "a": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "previous-rig"},
-        "b": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "next-rig"},
-        "c": {"kind": "switch", "behaviour": "latching", "range": None, "job": None},
+        "a": {"kind": "switch", "behaviour": "momentary", "range": None, "job": None},
+        "b": {"kind": "switch", "behaviour": "latching", "range": None, "job": None},
+        "c": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "next"},
+        "d": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "mute-all"},
         "pedal": {"kind": "expression", "behaviour": None, "range": [3, 125], "job": None},
     }
     assert _with_controllers(_fbv(pedal={"cc": 7, "kind": "expression"})).controller("fbv")["model"]["pedal"][
         "range"] == [0, 127], "a pedal's travel is the full 0 to 127 unless said"
 
 
-def test_the_controllers_that_step_rigs_and_every_device_for_the_page():
+def test_the_controllers_with_jobs_and_every_device_for_the_page():
     machine = _with_controllers({**_fbv(), "mpd218": {"controls": {"knob1": {"cc": 3}}}})
     assert list(machine.steppers()) == ["fbv"]
     devices = {d["name"]: d for d in machine.devices()}
     assert devices["mpd218"] == {"name": "mpd218", "type": None, "port": None, "channel": "all", "controls": [
         {"name": "knob1", "sends": {"cc": 3}, "kind": None, "behaviour": None, "range": None, "job": None}]}
     assert devices["fbv"]["controls"][0] == {"name": "a", "sends": {"cc": 20}, "kind": "switch",
-                                             "behaviour": "momentary", "range": None, "job": "previous-rig"}
+                                             "behaviour": "momentary", "range": None, "job": None}
+    assert devices["fbv"]["controls"][2] == {"name": "c", "sends": {"cc": 22}, "kind": "switch",
+                                             "behaviour": "momentary", "range": None, "job": "next"}
+
+
+def test_a_machine_file_from_before_224_still_loads_and_does_what_it_says():
+    """#224: A and B lost their jobs in machines/, but a machine file written
+    before then (A previous-rig, B next-rig) still validates, and does what
+    it says: `next-rig` is `next` by its old name, and `previous-rig` steps
+    back. Nothing is moved onto C and D behind the file's back."""
+    old = {"fbv": {"type": "pedal", "port": "FBV:FBV MIDI 1", "channel": 0, "controls": {
+        "a": {"cc": 20, "kind": "switch", "behaviour": "single", "job": "previous-rig"},
+        "b": {"cc": 21, "kind": "switch", "behaviour": "single", "job": "next-rig"},
+        "c": {"cc": 22, "kind": "switch", "behaviour": "single"},
+        "d": {"cc": 23, "kind": "switch", "behaviour": "single"}}}}
+    machine = _with_controllers(old)
+    assert machine.validate() == []
+    assert {c: m["job"] for c, m in machine.controller("fbv")["model"].items()} == {
+        "a": "previous-rig", "b": "next", "c": None, "d": None}
+    assert list(machine.steppers()) == ["fbv"]
+
+
+def test_a_job_the_rigs_map_takes_is_lost_only_when_no_other_control_has_it():
+    """#224: a rig's own map may take C or D, and on that rig the job is
+    gone, which PEDALS says in a few words; a second board's C still moves
+    on, so then nothing is lost."""
+    from sushi_rig.machine import jobs_lost
+
+    devices = _with_controllers(_fbv()).devices()
+    assert jobs_lost(devices, "fbv", {"a", "b"}) == []
+    assert jobs_lost(devices, "fbv", {"c"}) == [
+        {"job": "next", "controls": ["c"], "warning": "on this rig no pedal moves on"}]
+    assert jobs_lost(devices, "fbv", {"c", "d"}) == [
+        {"job": "next", "controls": ["c"], "warning": "on this rig no pedal moves on"},
+        {"job": "mute-all", "controls": ["d"], "warning": "on this rig no pedal mutes"}]
+    assert jobs_lost(devices, "mpd218", {"c", "d"}) == [], "a map for another controller takes nothing of this one"
+    second = devices + [{"name": "spare", "controls": [{"name": "x", "job": "next"}]}]
+    assert jobs_lost(second, "fbv", {"c"}) == [], "the spare's Next still moves on"
 
 
 @pytest.mark.parametrize("controllers, said", [
@@ -439,8 +479,10 @@ def test_the_controllers_that_step_rigs_and_every_device_for_the_page():
     (_fbv(c={"cc": 22, "kind": "switch", "behaviour": "sticky"}), "behaviour must be momentary, single, latching"),
     (_fbv(c={"note": 40, "kind": "switch", "behaviour": "latching"}), "a note is a press"),
     (_fbv(c={"cc": 22, "kind": "switch", "behaviour": "momentary", "range": [0, 127]}), "a switch has none"),
-    (_fbv(c={"cc": 22, "kind": "switch", "behaviour": "momentary", "job": "tuner"}), "job must be previous-rig or next-rig"),
-    (_fbv(c={"cc": 22, "kind": "switch", "behaviour": "momentary", "job": "next-rig"}), "are both next-rig"),
+    (_fbv(c={"cc": 22, "kind": "switch", "behaviour": "momentary", "job": "tuner"}),
+     "job must be next, mute-all or previous-rig (next-rig is next)"),
+    (_fbv(a={"cc": 20, "kind": "switch", "behaviour": "momentary", "job": "next-rig"}), "are both next"),
+    (_fbv(a={"cc": 20, "kind": "switch", "behaviour": "momentary", "job": "mute-all"}), "are both mute-all"),
     (_fbv(pedal={"note": 7, "kind": "expression"}), "sends a cc, not a note"),
     (_fbv(pedal={"cc": 7, "kind": "expression", "behaviour": "momentary"}), "an expression pedal has none"),
     (_fbv(pedal={"cc": 7, "kind": "expression", "range": [100, 20]}), "heel below toe"),
@@ -449,6 +491,8 @@ def test_the_controllers_that_step_rigs_and_every_device_for_the_page():
     ({"x": {"controls": {"k": {"cc": 3, "kind": "switch"}}}}, "give 'x' one (type: pedal)"),
     ({"x": {"type": "pedal", "controls": {"a": {"cc": 1, "kind": "switch", "behaviour": "momentary",
                                                 "job": "next-rig"}}}}, "needs the port"),
+    ({"x": {"type": "pedal", "controls": {"d": {"cc": 1, "kind": "switch", "behaviour": "momentary",
+                                                "job": "mute-all"}}}}, "needs the port"),
 ])
 def test_a_device_model_that_is_not_one_is_named(controllers, said):
     problems = _with_controllers(controllers).validate()
@@ -470,7 +514,8 @@ def test_the_committed_machine_files_describe_the_fbv_as_aseqdump_heard_it(name)
     assert fbv["port"] == "FBV Express Mk II:FBV Express Mk II MIDI 1"
     assert fbv["controls"] == {"a": ("cc", 20), "b": ("cc", 21), "c": ("cc", 22), "d": ("cc", 23),
                                "pedal": ("cc", 7), "wah": ("cc", 11), "toe": ("cc", 43)}
-    assert {c: m["job"] for c, m in fbv["model"].items() if m["job"]} == {"a": "previous-rig", "b": "next-rig"}
+    # #224: A and B are free to assign; C is Next and D Mute all, by default.
+    assert {c: m["job"] for c, m in fbv["model"].items() if m["job"]} == {"c": "next", "d": "mute-all"}
     assert {c: (m["kind"], m["behaviour"]) for c, m in fbv["model"].items()} == {
         "a": ("switch", "single"), "b": ("switch", "single"), "c": ("switch", "single"),
         "d": ("switch", "single"), "pedal": ("expression", None), "wah": ("expression", None),

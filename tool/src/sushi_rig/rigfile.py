@@ -181,9 +181,11 @@ _CONTROL_KEYS = ("control", "blend", "parameter", "mute", "bypass", "volume", "r
 _BINDINGS = ("blend", "parameter", "mute", "bypass", "volume")
 # What a typed control (`machine.KINDS`, #191) may be bound to in a rig's map:
 # a footswitch turns something on or off, an expression pedal sweeps. A
-# control with a job (`machine.JOBS`) takes nothing: it steps rigs on every
-# rig. An untyped control takes what its message can: a cc anything, a note
-# what a press can do.
+# control with a job (`machine.JOBS`: C's next, D's mute-all, #224) takes the
+# same as any switch: its job is a default, and a rig's map that takes it
+# wins on that rig (`machine.jobs_lost` says what the board is then without).
+# An untyped control takes what its message can: a cc anything, a note what a
+# press can do.
 TAKES = {"switch": ("bypass", "mute"), "expression": ("volume", "parameter", "blend")}
 UNTYPED_TAKES = {"cc": _BINDINGS, "note": ("bypass", "mute")}
 # Each binding's target, as the rig file writes it: for a page that assigns
@@ -660,6 +662,35 @@ MASTER_GAIN_MAX = level_to_gain(MASTER_LEVEL_MAX)
 MASTER_GAIN_SLACK = 1e-6
 
 
+# Mute all (#224): the master track's own `mute`, which Sushi 1.3.0 applies
+# after the track's plugins (`_strip_problems`), so after the master's return
+# and limiter: on the master that is exactly what the monitors get, and
+# nothing upstream of it. Each channel's stem is its own track's output,
+# which the master's mute does not reach, so takes keep recording every
+# channel; the take's `master.wav`, what reached the monitors, is silent
+# while muted, as the monitors are. And it is a switch of its own, apart
+# from a channel's mute (its send bypassed, #210), so a channel muted on its
+# own stays muted after Unmute. A rig file has no say in it: the agent keeps
+# it in the state file, `up --muted` starts with it (`muted_master`), and a
+# live switch never touches it (`diff`).
+MASTER_MUTE = "mute"
+
+
+def muted_master(compiled: dict[str, Any]) -> dict[str, Any]:
+    """`compiled` with the master track's mute on in its `initial_state`,
+    for `up --muted` (#224): Sushi loads it with the config, so the master
+    is silent from the first sample. A copy; `compiled` is not changed.
+    Pure."""
+    out = copy.deepcopy(compiled)
+    state = out.setdefault("initial_state", [])
+    entry = next((e for e in state if isinstance(e, dict) and e.get("processor") == MASTER), None)
+    if entry is None:
+        entry = {"processor": MASTER}
+        state.append(entry)
+    entry["parameters"] = {**(entry.get("parameters") or {}), MASTER_MUTE: 1.0}
+    return out
+
+
 def master_level(level: float) -> float:
     """The master's level as it is compiled and saved: `level`, but never
     above `MASTER_LEVEL_MAX`. Pure."""
@@ -1104,10 +1135,11 @@ def _sends_driven(control: MidiControl) -> tuple[str, ...]:
 
 def takes(kind: str, model: dict[str, Any] | None) -> tuple[str, ...]:
     """What a control may be bound to in a rig's map: by its model's kind
-    (`TAKES`) for a typed control, nothing for one with a job, and by what it
-    sends (`UNTYPED_TAKES`) for an untyped one."""
+    (`TAKES`) for a typed control, one with a job too (#224: the job is its
+    default, and a rig may take it), and by what it sends (`UNTYPED_TAKES`)
+    for an untyped one."""
     if model:
-        return () if model.get("job") else TAKES[model["kind"]]
+        return TAKES[model["kind"]]
     return UNTYPED_TAKES[kind]
 
 
@@ -1160,9 +1192,11 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
       pedal's top until the rig is saved and brought up again.
 
     A controller with a type (#191) describes each control (`model`): a
-    control with a job (stepping rigs) is the device's on every rig and is
-    refused here; a switch takes a bypass or a mute, an expression pedal a
-    volume, a parameter or a blend (`TAKES`). A momentary or single switch
+    switch takes a bypass or a mute, an expression pedal a volume, a
+    parameter or a blend (`TAKES`). A switch with a job (#224: C's next, D's
+    mute-all) takes them too: its job is the device's default, and the rig's
+    own binding wins on this rig (`midi_listener.plan_for` leaves the job
+    out; `machine.jobs_lost` says what the board is then without). A momentary or single switch
     toggles on each press, which Sushi's mappings cannot do (they follow the
     value): its bypass or mute is marked with its behaviour (`switch`), as a
     latching one's is, which follows the value.
@@ -1197,11 +1231,6 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
         kind, number = sends[control.control]
         typed = model.get(control.control)
         allowed = takes(kind, typed)
-        if typed and typed.get("job"):
-            problems.append(
-                f"midi: {control.control!r} is {rig.midi.controller}'s {typed['job']} on every rig (its job in "
-                "the machine file), so a rig cannot assign it")
-            continue
         if typed and control.binding not in allowed:
             what = "a switch" if typed["kind"] == "switch" else "an expression pedal"
             problems.append(
@@ -2470,6 +2499,11 @@ def diff(
 
     for track in by_track_n:  # the strips, which are the tracks' own parameters
         set_values(track, fresh=False)
+    # The master's mute is Mute all's (#224), never a rig's: no step sets
+    # it, so a muted rig stays muted through a switch, and a rig started
+    # muted (`muted_master`) plays as its file does.
+    parameters = [p for p in parameters
+                  if not (p.args["processor"] == MASTER and p.args["parameter"] == MASTER_MUTE)]
     for name in where_n:
         set_values(name, fresh=name not in survivors)
 

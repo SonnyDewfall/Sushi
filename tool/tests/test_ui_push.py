@@ -258,7 +258,7 @@ def test_a_burst_of_pedal_presses_and_changes_costs_a_bounded_number_of_rig_read
 
         before, began = rig_reads(s), time.monotonic()
         for _ in range(40):
-            s.pedals.press("d")
+            s.pedals.press("b")
             clock.wait_for_timeout(50)
         lights = rig_reads(s) - before
         took = time.monotonic() - began
@@ -288,7 +288,7 @@ def test_a_mapped_pedal_swept_reads_the_rig_and_a_footswitch_only_health(browser
     """The expression pedal, once the rig maps it (a volume, here, played
     after the restart the assignment asks for), moves a parameter through
     Sushi's own mapping, with no write of the agent's: its push names "live"
-    and the watching page reads the rig. Footswitch D, on nothing, is a light
+    and the watching page reads the rig. Footswitch B, on nothing, is a light
     only: the page reads /health and not the rig. The watching page's poll is
     stopped, so each read is the push's."""
     with Served(save=True, pedals=True) as s:
@@ -301,7 +301,7 @@ def test_a_mapped_pedal_swept_reads_the_rig_and_a_footswitch_only_health(browser
         frozen(watching, seconds=1.5)
 
         reads = rig_reads(s)
-        s.pedals.press("d")
+        s.pedals.press("b")
         watching.until(lambda: "health" in watching.asked)
         watching.wait(500)
         assert "live" not in watching.asked and rig_reads(s) == reads, watching.asked

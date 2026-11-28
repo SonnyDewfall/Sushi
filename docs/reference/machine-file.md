@@ -28,10 +28,10 @@ controllers:            # MIDI controllers: see the MIDI page
     port: "FBV Express Mk II:FBV Express Mk II MIDI 1"
     channel: 0
     controls:
-      a: {cc: 20, kind: switch, behaviour: single, job: previous-rig}
-      b: {cc: 21, kind: switch, behaviour: single, job: next-rig}
-      c: {cc: 22, kind: switch, behaviour: single}
-      d: {cc: 23, kind: switch, behaviour: single}
+      a: {cc: 20, kind: switch, behaviour: single}
+      b: {cc: 21, kind: switch, behaviour: single}
+      c: {cc: 22, kind: switch, behaviour: single, job: next}       # Next, by default
+      d: {cc: 23, kind: switch, behaviour: single, job: mute-all}   # Mute all, a toggle
       pedal: {cc: 7, kind: expression, range: [20, 127]}
       wah: {cc: 11, kind: expression, range: [20, 127]}
       toe: {cc: 43, kind: switch, behaviour: latching}
@@ -60,9 +60,21 @@ lists it (client, `:`, port), its `channel` (0 to 15, or `all`), and its
 - an expression pedal's `range`: `[heel, toe]`, what it sends, `[0, 127]` if left
   out. Informational, except that the agent silences a pedalled volume at or
   below the heel;
-- a switch's `job`: `previous-rig` or `next-rig`, which steps through
-  `config/rigs/` on every rig, whatever the rig's own map says. A controller
-  with a job needs its `port`, since the agent reads it.
+- a switch's `job` (#224), what it does on every rig whose own map does
+  not take it: `next`, on to the next rig of `config/rigs/` in file name
+  order and from the last round to the first (`next-rig` is the same job by
+  its old name); `mute-all`, Mute all, the master out to the monitors muted
+  or unmuted on each press while takes keep recording; or `previous-rig`,
+  back one rig, stopping at the first. A rig's map may take a switch with a
+  job: on that rig the map's binding wins, and PEDALS says what the board is
+  then without. A controller with a job needs its `port`, since the agent
+  reads it.
+
+A machine file written before #224 gave A `previous-rig` and B `next-rig`.
+It still loads, and does what it says: A steps back and B steps on (now
+round from the last rig to the first, since `next-rig` is `next`), and C
+and D stay free. Nothing is moved onto C and D behind the file's back;
+`machines/example.yaml` and this machine's file give C and D the jobs.
 
 `sushi-rig machine check` refuses a control that is not one: a type, kind or
 behaviour it does not know, a note on a pedal or on a latching switch, a range

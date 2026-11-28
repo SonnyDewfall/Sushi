@@ -80,7 +80,27 @@ class Problem:
 # --- the pure part ----------------------------------------------------------
 
 
-def diff_state(config: dict[str, Any], live: dict[str, Any]) -> list[Problem]:
+# Mute all's switch (#224): the master track's own mute, which the agent
+# keeps in the state file (`muted`) apart from any rig (rigfile.MASTER_MUTE;
+# rigfile imports this module, so it is named here).
+MUTE_ALL = ("master", "mute")
+
+
+def mute_problem(muted: bool, value: Any) -> Problem | None:
+    """Mute all as the state file has it (`muted`) against the master's mute
+    Sushi reports (`value`, normalised; None where it could not be read), or
+    None where they agree: a `up --muted` whose mute did not apply, or a mute
+    set beside the agent, is said rather than ignored."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return Problem(MUTE_ALL[0], f"Mute all: the state file says {'muted' if muted else 'unmuted'}, and the "
+                       "master's mute could not be read to check it")
+    if (value >= 0.5) == muted:
+        return None
+    return Problem(MUTE_ALL[0], f"Mute all: the state file says {'muted' if muted else 'unmuted'}, but Sushi's "
+                   f"master is {'muted' if value >= 0.5 else 'not muted'}")
+
+
+def diff_state(config: dict[str, Any], live: dict[str, Any], muted: bool | None = None) -> list[Problem]:
     """Every way the running rig differs from the config that describes it.
 
     `live` is exactly what `live.capture()` returns, so this is pure dictionary
@@ -89,6 +109,13 @@ def diff_state(config: dict[str, Any], live: dict[str, Any]) -> list[Problem]:
 
     Reports every difference rather than the first, following `RigSpec.validate`:
     at rig scale you want the whole list, not one fix cycle per problem.
+
+    `muted` (Mute all, #224), when given, is the state file's word on the
+    master's mute, which is then compared with that (`mute_problem`) and not
+    with the config's: a running rig muted or unmuted since it started.
+    Without it the master's mute is the config's, compared like any other
+    parameter, so a config started muted (`up --muted`) whose mute did not
+    apply is found.
     """
     problems: list[Problem] = []
     tracks = {t.get("name") for t in config.get("tracks", [])}
@@ -102,6 +129,8 @@ def diff_state(config: dict[str, Any], live: dict[str, Any]) -> list[Problem]:
             continue
 
         for param, expected in (entry.get("parameters") or {}).items():
+            if muted is not None and (name, param) == MUTE_ALL:
+                continue
             got = (actual.get("parameters") or {}).get(param)
             if got is None:
                 problems.append(Problem(name, f"{param} is not a parameter of this processor"))
@@ -148,6 +177,12 @@ def diff_state(config: dict[str, Any], live: dict[str, Any]) -> list[Problem]:
                     f"bypass did not apply — config {entry['bypassed']}, "
                     f"rig {actual.get('bypassed')}",
                 ))
+
+    if muted is not None:
+        master = processors.get(MUTE_ALL[0])
+        said = mute_problem(muted, ((master or {}).get("parameters") or {}).get(MUTE_ALL[1]))
+        if said is not None:
+            problems.append(said)
 
     for track in config.get("tracks", []):
         expected_chain = [p.get("name") for p in track.get("plugins", [])]

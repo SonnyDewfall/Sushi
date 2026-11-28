@@ -72,19 +72,20 @@ def summary(p, control):
 # The decisions, pure (rig.js)
 # --------------------------------------------------------------------------- #
 
+# #224: A and B free, C Next and D Mute all by default, and assignable.
 FBV = {"name": "fbv", "type": "pedal", "port": "FBV", "channel": 0, "controls": [
-    {"name": "a", "sends": {"cc": 20}, "kind": "switch", "behaviour": "momentary", "range": None, "job": "previous-rig", "takes": []},
-    {"name": "b", "sends": {"cc": 21}, "kind": "switch", "behaviour": "momentary", "range": None, "job": "next-rig", "takes": []},
-    {"name": "c", "sends": {"cc": 22}, "kind": "switch", "behaviour": "momentary", "range": None, "job": None, "takes": ["bypass", "mute"]},
-    {"name": "d", "sends": {"cc": 23}, "kind": "switch", "behaviour": "momentary", "range": None, "job": None, "takes": ["bypass", "mute"]},
+    {"name": "a", "sends": {"cc": 20}, "kind": "switch", "behaviour": "momentary", "range": None, "job": None, "takes": ["bypass", "mute"]},
+    {"name": "b", "sends": {"cc": 21}, "kind": "switch", "behaviour": "momentary", "range": None, "job": None, "takes": ["bypass", "mute"]},
+    {"name": "c", "sends": {"cc": 22}, "kind": "switch", "behaviour": "momentary", "range": None, "job": "next", "takes": ["bypass", "mute"]},
+    {"name": "d", "sends": {"cc": 23}, "kind": "switch", "behaviour": "momentary", "range": None, "job": "mute-all", "takes": ["bypass", "mute"]},
     {"name": "pedal", "sends": {"cc": 7}, "kind": "expression", "behaviour": None, "range": [0, 127], "job": None,
      "takes": ["volume", "parameter", "blend"]}]}
 MIDI = {"ok": True, "status": 200, "body": {"ok": True, "controllers": [FBV], "rig": "electric_board",
         "assignments": {"controller": "fbv", "port": 0, "programs": None, "controls": [
-            {"control": "c", "bypass": "board/overdrive"}, {"control": "pedal", "volume": "vocal"}]}}}
+            {"control": "a", "bypass": "board/overdrive"}, {"control": "pedal", "volume": "vocal"}]}, "jobs_lost": []}}
 
 
-def test_only_the_controls_that_can_take_a_target_are_offered_and_a_job_never(blank):
+def test_only_the_controls_that_can_take_a_target_are_offered_and_a_job_as_its_default(blank):
     out = rigjs(blank, """
       const b = R.pedalBoard(arg);
       return {
@@ -95,27 +96,28 @@ def test_only_the_controls_that_can_take_a_target_are_offered_and_a_job_never(bl
         on: [R.pedalOn(b, 'bypass', 'board/overdrive'), R.pedalOn(b, 'volume', 'vocal'), R.pedalOn(b, 'mute', 'vocal')],
       };""", MIDI)
     assert out["controller"] == "fbv"
-    assert out["onoff"] == [["", "none"], ["c", "C (now board/overdrive on/off)"], ["d", "D"]]
-    assert out["mute"] == ["", "c", "d"], "the switches only, never A or B, which step rigs"
+    assert out["onoff"] == [["", "none"], ["a", "A (now board/overdrive on/off)"], ["b", "B"],
+                            ["c", "C · Next"], ["d", "D · Mute all"]]
+    assert out["mute"] == ["", "a", "b", "c", "d"], "every switch, C and D with their jobs too (#224)"
     assert out["volume"] == [["", "none"], ["pedal", "pedal (now vocal volume)"]]
-    assert out["on"] == ["c", "pedal", None]
+    assert out["on"] == ["a", "pedal", None]
 
 
 def test_a_choice_that_moves_a_control_asks_first_naming_what_it_is_taken_from(blank):
     out = rigjs(blank, """
       const b = R.pedalBoard(arg);
       return {
-        move: R.pedalChoice(b, 'mute', 'vocal', 'c'),
-        fresh: R.pedalChoice(b, 'mute', 'vocal', 'd'),
+        move: R.pedalChoice(b, 'mute', 'vocal', 'a'),
+        fresh: R.pedalChoice(b, 'mute', 'vocal', 'b'),
         off: R.pedalChoice(b, 'bypass', 'board/overdrive', ''),
-        same: R.pedalChoice(b, 'bypass', 'board/overdrive', 'c'),
+        same: R.pedalChoice(b, 'bypass', 'board/overdrive', 'a'),
         asked: R.pedalChoice(R.pedalBoard({ok: true, body: {controllers: [arg.body.controllers[0], {...arg.body.controllers[0], name: 'fbv2'}], assignments: null}}, 'fbv2'), 'mute', 'vocal', 'd', 'fbv2'),
       };""", MIDI)
-    assert out["move"]["confirm"] == "C is on board/overdrive on/off. Move it to vocal on/off?"
-    assert out["move"]["moveLabel"] == "Move C" and out["move"]["call"] == {"path": "/rig/midi/assign",
-                                                                         "json": {"control": "c", "mute": "vocal"}}
-    assert out["fresh"]["confirm"] is None and out["fresh"]["call"]["json"] == {"control": "d", "mute": "vocal"}
-    assert out["off"]["call"]["json"] == {"control": "c", "none": True} and out["off"]["confirm"] is None
+    assert out["move"]["confirm"] == "A is on board/overdrive on/off. Move it to vocal on/off?"
+    assert out["move"]["moveLabel"] == "Move A" and out["move"]["call"] == {"path": "/rig/midi/assign",
+                                                                         "json": {"control": "a", "mute": "vocal"}}
+    assert out["fresh"]["confirm"] is None and out["fresh"]["call"]["json"] == {"control": "b", "mute": "vocal"}
+    assert out["off"]["call"]["json"] == {"control": "a", "none": True} and out["off"]["confirm"] is None
     assert out["same"] is None, "nothing changes, nothing is sent"
     assert out["asked"]["call"]["json"] == {"control": "d", "mute": "vocal", "controller": "fbv2"}
 
@@ -125,13 +127,13 @@ def test_the_lights_and_states(blank):
       const health = (seen, state = 'listening', extra = {}) => ({ok: true, body: {agent: {midi: {
         state, feeds: [{controller: 'fbv', state, required: false, problem: extra.problem || null}], seen: {fbv: seen}}}}});
       const b = R.pedalBoard(arg);
-      const h1 = health({c: {count: 2, value: 0, ago: 30}});
-      const h2 = health({c: {count: 4, value: 0, ago: 0.2}, pedal: {count: 1, value: 90, ago: 0.1}});
+      const h1 = health({a: {count: 2, value: 0, ago: 30}});
+      const h2 = health({a: {count: 4, value: 0, ago: 0.2}, pedal: {count: 1, value: 90, ago: 0.1}});
       const first = R.pedalLights({}, h1, 'fbv', 1000);
       const second = R.pedalLights(first, h2, 'fbv', 2000);
       const third = R.pedalLights(second, h2, 'fbv', 4000);
       return {
-        old: R.pedalSummary(b, first, 1000).find((r) => r.control === 'c').lit,
+        old: R.pedalSummary(b, first, 1000).find((r) => r.control === 'a').lit,
         rows: R.pedalSummary(b, second, 2000).map((r) => [r.name, r.does, r.lit, r.value]),
         later: R.pedalSummary(b, third, 4000).map((r) => r.lit),
         states: ['listening', 'absent', 'waiting', 'failed'].map((s) =>
@@ -141,14 +143,44 @@ def test_the_lights_and_states(blank):
         locked: R.lockRefusal(true, 'pedal'), open: R.lockRefusal(false, 'pedal'),
       };""", MIDI)
     assert out["old"] is False, "a count first seen long after it was heard does not light"
-    assert out["rows"] == [["A", "previous rig", False, None], ["B", "next rig", False, None],
-                           ["C", "board/overdrive on/off", True, None], ["D", "nothing on this rig", False, None],
+    assert out["rows"] == [["A", "board/overdrive on/off", True, None], ["B", "nothing on this rig", False, None],
+                           ["C", "Next", False, None], ["D", "Mute all", False, None],
                            ["pedal", "vocal volume", True, 90]]
     assert out["later"] == [False] * 5, "a light goes out once nothing more is heard"
     assert out["states"] == ["listening", "not connected", "waiting", "it broke"]
     assert out["waiting"] == "Waiting: this rig needs it, and it is not plugged in"
     assert out["down"] == "not listened to: no rig is running"
     assert "assigning a pedal" in out["locked"] and out["open"] is None
+
+
+def test_c_and_d_say_their_jobs_as_defaults_and_a_rig_that_takes_one_says_what_is_lost(blank):
+    """#224: PEDALS says C "Next" and D "Mute all", each marked default. A
+    rig whose map takes C does the map's binding with Next struck through,
+    and says "on this rig no pedal moves on" (GET /midi's `jobs_lost`)."""
+    taken = {**MIDI, "body": {**MIDI["body"], "assignments": {**MIDI["body"]["assignments"], "controls": [
+        {"control": "c", "bypass": "board/overdrive"}, {"control": "d", "mute": "vocal"}]},
+        "jobs_lost": [{"job": "next", "controls": ["c"], "warning": "on this rig no pedal moves on"},
+                      {"job": "mute-all", "controls": ["d"], "warning": "on this rig no pedal mutes"}]}}
+    out = rigjs(blank, """
+      const row = (r) => [r.name, r.does, r.default, r.lost, r.warning, r.taken];
+      return {
+        plain: R.pedalSummary(R.pedalBoard(arg[0]), {}, 0).map(row),
+        taken: R.pedalSummary(R.pedalBoard(arg[1]), {}, 0).map(row),
+        titles: R.pedalSummary(R.pedalBoard(arg[1]), {}, 0).map((r) => r.title),
+        option: R.pedalOptions(R.pedalBoard(arg[1]), 'mute', 'board').map((o) => o.label),
+        words: ['next', 'mute-all', 'previous-rig'].map(R.jobWord),
+        titles_offered: R.pedalOptions(R.pedalBoard(arg[0]), 'mute', 'board').map((o) => o.title || null),
+      };""", [MIDI, taken])
+    # Two words in the option, the rest in its title (the UI's text rule).
+    assert out["titles_offered"][:3] == [None, None, None]
+    assert out["titles_offered"][3].startswith("C is Next now, its default from the machine file.")
+    assert out["plain"][2:4] == [["C", "Next", True, None, None, None], ["D", "Mute all", True, None, None, None]]
+    assert out["plain"][1] == ["B", "nothing on this rig", False, None, None, None]
+    assert out["taken"][2:4] == [["C", "board/overdrive on/off", False, "Next", "on this rig no pedal moves on", "Taken"],
+                                 ["D", "vocal on/off", False, "Mute all", "on this rig no pedal mutes", "Taken"]]
+    assert "its default job, Next, is off here" in out["titles"][2] and "On this rig no pedal moves on" in out["titles"][2]
+    assert out["option"][3:] == ["C (now board/overdrive on/off)", "D (now vocal on/off)"]
+    assert out["words"] == ["Next", "Mute all", "Previous"]
 
 
 def test_what_an_assignment_said(blank):
@@ -178,44 +210,46 @@ def test_a_switch_is_assigned_to_an_effects_on_off_from_its_row_and_plays_now(br
     s = pedals_served
     page = rack(browser, s)
     p = page.page
-    expect(summary(p, "c")).to_have_text("nothing on this rig")
+    expect(summary(p, "a")).to_have_text("nothing on this rig")
     unlock(p)
     panel = open_panel(p, "overdrive")
     onoff = panel.get_by_label("overdrive on/off")
-    expect(onoff.locator("option")).to_have_text(["none", "C", "D"])
-    onoff.select_option("c")
-    expect(summary(p, "c")).to_have_text("board/overdrive on/off")
-    expect(badge(p, "overdrive")).to_have_text("C")
+    expect(onoff.locator("option")).to_have_text(
+        ["none", "A", "B", "C · Next", "D · Mute all"])
+    onoff.select_option("a")
+    expect(summary(p, "a")).to_have_text("board/overdrive on/off")
+    expect(badge(p, "overdrive")).to_have_text("A")
     result = p.locator(".activity .pedal-result")
-    expect(result).to_contain_text("Assigned C: board/overdrive on/off")
+    expect(result).to_contain_text("Assigned A: board/overdrive on/off")
     expect(result).to_have_attribute("title", re.compile(re.escape("It plays now.")))
-    assert midi_of(s) == {"controller": "fbv", "controls": [{"control": "c", "bypass": "board/overdrive"}]}
-    s.pedals.press("c")
+    assert midi_of(s) == {"controller": "fbv", "controls": [{"control": "a", "bypass": "board/overdrive"}]}
+    s.pedals.press("a")
     until(lambda: s.rig.bypassed["overdrive"] is True)
     page.close()
 
 
 def test_a_control_in_use_says_where_it_is_and_moves_at_once_saying_where_it_came_off(browser, pedals_served):
-    """#209: no "Move C?" confirm: the one Undo takes a move back
+    """#209: no "Move A?" confirm: the one Undo takes a move back
     (test_ui_undo.py). The option still names where the control is now, and
     the result where it came off."""
     s = pedals_served
     page = rack(browser, s)
     p = page.page
     unlock(p)
-    open_panel(p, "overdrive").get_by_label("overdrive on/off").select_option("c")
-    expect(summary(p, "c")).to_have_text("board/overdrive on/off")
+    open_panel(p, "overdrive").get_by_label("overdrive on/off").select_option("a")
+    expect(summary(p, "a")).to_have_text("board/overdrive on/off")
     panel = open_panel(p, "vocal")
     mute = panel.get_by_label("vocal on/off")
-    expect(mute.locator("option")).to_have_text(["none", "C (now board/overdrive on/off)", "D"])
-    mute.select_option("c")
-    expect(summary(p, "c")).to_have_text("vocal on/off")
+    expect(mute.locator("option")).to_have_text(
+        ["none", "A (now board/overdrive on/off)", "B", "C · Next", "D · Mute all"])
+    mute.select_option("a")
+    expect(summary(p, "a")).to_have_text("vocal on/off")
     expect(p.locator(".pedal-panel .confirm")).to_have_count(0)
     expect(p.locator(".activity .pedal-result")).to_have_attribute(
-        "title", re.compile(re.escape("C came off bypass board/overdrive.")))
+        "title", re.compile(re.escape("A came off bypass board/overdrive.")))
     expect(badge(p, "overdrive")).to_have_text("")
-    expect(badge(p, "vocal")).to_have_text("C")
-    assert midi_of(s)["controls"] == [{"control": "c", "mute": "vocal"}]
+    expect(badge(p, "vocal")).to_have_text("A")
+    assert midi_of(s)["controls"] == [{"control": "a", "mute": "vocal"}]
     page.close()
 
 
@@ -224,10 +258,10 @@ def test_none_takes_a_control_off_and_the_map_goes_with_the_last(browser, pedals
     page = rack(browser, s)
     p = page.page
     unlock(p)
-    open_panel(p, "overdrive").get_by_label("overdrive on/off").select_option("c")
-    expect(summary(p, "c")).to_have_text("board/overdrive on/off")
+    open_panel(p, "overdrive").get_by_label("overdrive on/off").select_option("a")
+    expect(summary(p, "a")).to_have_text("board/overdrive on/off")
     open_panel(p, "overdrive").get_by_label("overdrive on/off").select_option("")
-    expect(summary(p, "c")).to_have_text("nothing on this rig")
+    expect(summary(p, "a")).to_have_text("nothing on this rig")
     assert midi_of(s) is None
     page.close()
 
@@ -291,7 +325,7 @@ def test_the_compilers_refusal_is_said_in_the_panel_and_nothing_is_written(brows
     """The page offers what `takes` allows; what it cannot know is the
     compiler's to refuse, in its words. Here a plugin added live and not
     saved (an echo, put on the fake rig as an add from the library leaves
-    it): the rig file's chain has no echo, so C cannot be bound to it."""
+    it): the rig file's chain has no echo, so A cannot be bound to it."""
     s = pedals_served
     with s.rig.lock:
         s.rig.chains["board"].insert(3, "echo")
@@ -304,27 +338,27 @@ def test_the_compilers_refusal_is_said_in_the_panel_and_nothing_is_written(brows
     p = page.page
     unlock(p)
     panel = open_panel(p, "echo")
-    panel.get_by_label("echo on/off").select_option("c")
+    panel.get_by_label("echo on/off").select_option("a")
     refused = p.locator(".activity .pedal-refused")
     expect(refused).to_have_attribute("role", "alert")
     expect(refused.locator("strong")).to_have_text("Not assigned")
     expect(refused).to_have_attribute("title", re.compile(
         "^Not assigned: .*" + re.escape("bypass names 'echo', which is not in board's chain")))
     assert path.read_text() == before
-    expect(summary(p, "c")).to_have_text("nothing on this rig")
+    expect(summary(p, "a")).to_have_text("nothing on this rig")
     page.close()
 
 
 def test_the_heard_light_and_the_pedals_value(browser, pedals_served):
-    """D is on nothing: its light still comes on when it is pressed, and the
+    """B is on nothing: its light still comes on when it is pressed, and the
     pedal's row shows its last value. A check that the board sends, not a
     learn: nothing is assigned by it."""
     s = pedals_served
     page = rack(browser, s)
     p = page.page
-    d = p.locator('section.pedals .pedal-row[data-control="d"]')
+    d = p.locator('section.pedals .pedal-row[data-control="b"]')
     expect(d).not_to_have_class("pedal-row lit")
-    s.pedals.press("d")
+    s.pedals.press("b")
     expect(d).to_have_class("pedal-row lit heard-once")
     s.pedals.sweep(90)
     expect(p.locator('section.pedals .pedal-row[data-control="pedal"] .value')).to_have_text("90")
@@ -342,7 +376,7 @@ def test_the_device_state_is_said_plainly(browser, pedals_served):
     s.pedals.plugged = False
     expect(device).to_have_text("fbv · not connected")
     unlock(p)
-    open_panel(p, "overdrive").get_by_label("overdrive on/off").select_option("c")
+    open_panel(p, "overdrive").get_by_label("overdrive on/off").select_option("a")
     expect(device).to_have_text("fbv · waiting")
     expect(device).to_have_attribute("title", "Waiting: this rig needs it, and it is not plugged in")
     s.pedals.plugged = True
@@ -368,8 +402,8 @@ def test_at_phone_width_the_badges_and_panels_fit(browser, pedals_served, font):
     if font:
         p.add_style_tag(content=font)
     unlock(p)
-    open_panel(p, "overdrive").get_by_label("overdrive on/off").select_option("c")
-    expect(summary(p, "c")).to_have_text("board/overdrive on/off")
+    open_panel(p, "overdrive").get_by_label("overdrive on/off").select_option("a")
+    expect(summary(p, "a")).to_have_text("board/overdrive on/off")
     open_panel(p, "overdrive")
     open_panel(p, "vocal")
     for b in p.locator(".pedal-badge").all():
@@ -394,8 +428,8 @@ def test_the_badge_names_its_panel_and_has_the_focus_back_after_an_assignment(br
     assert controls and p.locator(f"#{controls}").locator(".pedal-panel").count() == 1
     onoff = panel.get_by_label("overdrive on/off")
     onoff.focus()
-    onoff.select_option("c")
-    expect(summary(p, "c")).to_have_text("board/overdrive on/off")
+    onoff.select_option("a")
+    expect(summary(p, "a")).to_have_text("board/overdrive on/off")
     expect(panel).to_have_count(0)
     expect(badge(p, "overdrive")).to_be_focused()
     page.close()
@@ -405,9 +439,9 @@ def test_a_light_is_said_in_words_too(browser, pedals_served):
     s = pedals_served
     page = rack(browser, s)
     p = page.page
-    said = p.locator('section.pedals .pedal-row[data-control="d"] .heard-said')
+    said = p.locator('section.pedals .pedal-row[data-control="b"] .heard-said')
     expect(said).to_have_text("not heard yet")
-    s.pedals.press("d")
+    s.pedals.press("b")
     expect(said).to_have_text("heard just now")
     expect(said).to_have_text("heard before", timeout=6000)
     page.close()

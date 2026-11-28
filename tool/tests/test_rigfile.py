@@ -912,16 +912,17 @@ def test_fold_state_does_not_save_a_blended_channels_gain_as_its_level():
 # The pedalboard (#191): a typed device's controls, and a pedal on a volume
 # --------------------------------------------------------------------------- #
 
-# `MachineSpec.controller("fbv")` for the machine files' FBV entry, with C
-# latching to show both behaviours.
+# `MachineSpec.controller("fbv")` for the machine files' FBV entry (#224: A
+# and B free, C Next and D Mute all), with C latching to show both
+# behaviours.
 FBV = {
     "port": "FBV Express Mk II:FBV Express Mk II MIDI 1", "channel": 0, "type": "pedal",
     "controls": {"a": ("cc", 20), "b": ("cc", 21), "c": ("cc", 22), "d": ("cc", 23), "pedal": ("cc", 7)},
     "model": {
-        "a": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "previous-rig"},
-        "b": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "next-rig"},
-        "c": {"kind": "switch", "behaviour": "latching", "range": None, "job": None},
-        "d": {"kind": "switch", "behaviour": "momentary", "range": None, "job": None},
+        "a": {"kind": "switch", "behaviour": "momentary", "range": None, "job": None},
+        "b": {"kind": "switch", "behaviour": "momentary", "range": None, "job": None},
+        "c": {"kind": "switch", "behaviour": "latching", "range": None, "job": "next"},
+        "d": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "mute-all"},
         "pedal": {"kind": "expression", "behaviour": None, "range": [0, 127], "job": None},
     },
 }
@@ -978,9 +979,19 @@ def test_the_agent_reads_what_the_compiler_writes_for_a_footswitch():
         ("d", "mute", "momentary"), ("c", "bypass", "latching")]
 
 
+def test_a_switch_with_a_job_may_be_taken_by_a_rigs_map():
+    """#224: C's Next and D's Mute all are defaults; a rig's map may take
+    either (the listener then leaves the job out on that rig), and A and B
+    are free, as any switch is. An older file's previous-rig is no
+    different."""
+    _, agent = compile_midi(_fbv_rig([{"control": "a", "bypass": "lead/drive"}, {"control": "b", "mute": "lead"},
+                                      {"control": "c", "bypass": "lead/drive"}, {"control": "d", "mute": "clean"}]),
+                            dict(FBV, model={**FBV["model"], "a": dict(FBV["model"]["a"], job="previous-rig")}))
+    assert [(a["control"], "bypass" if "bypass" in a else "mute") for a in agent] == [
+        ("a", "bypass"), ("b", "mute"), ("c", "bypass"), ("d", "mute")]
+
+
 @pytest.mark.parametrize("controls, said", [
-    ([{"control": "a", "bypass": "lead/drive"}], "'a' is fbv's previous-rig on every rig"),
-    ([{"control": "b", "mute": "lead"}], "'b' is fbv's next-rig on every rig"),
     ([{"control": "c", "volume": "lead"}], "'c' is a switch, which can take bypass or mute, not a volume"),
     ([{"control": "d", "parameter": "lead/hall/Mix"}], "is a switch, which can take bypass or mute, not a parameter"),
     ([{"control": "pedal", "bypass": "lead/drive"}],
@@ -988,7 +999,7 @@ def test_the_agent_reads_what_the_compiler_writes_for_a_footswitch():
     ([{"control": "pedal", "mute": "lead"}], "is an expression pedal, which can take"),
     ([{"control": "e", "mute": "lead"}], "'e' is not a control of controller 'fbv'; it has: a, b, c, d, pedal"),
 ])
-def test_a_control_given_what_its_kind_cannot_take_or_reserved_for_stepping_is_refused(controls, said):
+def test_a_control_given_what_its_kind_cannot_take_is_refused(controls, said):
     with pytest.raises(RigFileError, match=said):
         compile_midi(_fbv_rig(controls), FBV)
 
@@ -1031,8 +1042,8 @@ def test_a_channel_a_pedal_drives_the_volume_of_is_not_saved_from_its_position()
 
 
 def test_what_each_control_may_take():
-    assert rigfile.takes("cc", FBV["model"]["a"]) == ()
-    assert rigfile.takes("cc", FBV["model"]["c"]) == ("bypass", "mute")
+    assert rigfile.takes("cc", FBV["model"]["a"]) == ("bypass", "mute")
+    assert rigfile.takes("cc", FBV["model"]["c"]) == ("bypass", "mute"), "a job is a default (#224)"
     assert rigfile.takes("cc", FBV["model"]["pedal"]) == ("volume", "parameter", "blend")
     assert rigfile.takes("note", None) == ("bypass", "mute")
     assert set(rigfile.takes("cc", None)) == {"blend", "parameter", "mute", "bypass", "volume"}
