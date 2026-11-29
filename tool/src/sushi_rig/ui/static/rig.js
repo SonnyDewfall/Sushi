@@ -1456,11 +1456,62 @@ export function crashProblem(record, rig) {
   };
 }
 
+// The agent's `last_error` as a problem box. `rig` is /health's rig and
+// `live` the page's GET /live answer, for a failed read's steady key below.
+export function lastErrorProblem(e, rig = null, live = null) {
+  const problem = { title: `Last error${e.command ? " (" + [].concat(e.command).join(" ") + ")" : ""}`, reason: e.message, at: e.at || null };
+  const id = live && live.ok ? null : liveReadKey(e, rig);
+  return id ? { ...problem, id } : problem;
+}
+
+// A read of Sushi that failed (#261, PR #263's review): `last_error` of kind
+// "live" and a GET, as GET /live is every poll. While Sushi stays out the
+// agent writes it again on every failed read, with a new `at` and, but for
+// an outage it already holds, new words, so a dismissal keyed on them would
+// be back a second later. Its key is the command, the kind of failure (by
+// the agent's own words for each: `liveReadClass`) and the run, not its words
+// or `at`, while /live is not answering (unread counts as not). Once /live
+// answers that key is not current, so it is forgotten and the next outage
+// is said again; a record the agent keeps after it (all but an outage's,
+// until a live change works) is keyed by its words and `at` again, which no
+// longer change, and the page carries the dismissal over to it
+// (`carryLiveRead`). Null for any other last error.
+export function liveReadKey(e, rig) {
+  const command = Array.isArray(e && e.command) ? e.command : [];
+  if (!e || e.kind !== "live" || command[0] !== "GET") return null;
+  return JSON.stringify(["failed read", command.join(" "), liveReadClass(e.message),
+    (rig && rig.config_name) || null, (rig && rig.started_at) || null]);
+}
+
+// The kind of a failed read, from the start of the agent's words for it
+// (agent.py `_sushi`, `_unreachable_while_up`): Sushi gone, Sushi not
+// answering in time, or anything else (a refusal, a failure).
+export function liveReadClass(message) {
+  const text = typeof message === "string" ? message : "";
+  if (/^the rig is up but Sushi is not reachable/.test(text)) return "unreachable";
+  if (/^Sushi did not answer within/.test(text)) return "timeout";
+  return "failed";
+}
+
+// When /live answers again and the agent still holds the failed read's
+// record, the dismissal of its steady key is carried to the record's own
+// key, so the box the owner hid during the outage does not come back once
+// it is over. `dismissed` unchanged when there is nothing to carry.
+export function carryLiveRead(dismissed, health, live) {
+  if (!dismissed || !health || !health.ok || !live || !live.ok) return dismissed;
+  const agent = health.body.agent || {};
+  const e = agent.last_error;
+  const steady = e ? liveReadKey(e, health.body.rig || {}) : null;
+  if (!steady || !keyDismissed(dismissed, steady)) return dismissed;
+  const own = problemKey(lastErrorProblem(e, health.body.rig || {}, live));
+  return keyDismissed(dismissed, own) ? dismissed : dismiss(dismissed, [own], "agent");
+}
+
 // The agent's own record of what last went wrong, the rig's children that
 // exited and the supervisor's problems, and a MIDI listener that failed: all
 // belong in the same glance as everything else (rule 2), and the crashes as
 // loudly as the last error.
-export function agentProblems(health) {
+export function agentProblems(health, live = null) {
   if (!health || !health.ok) return [];
   const agent = health.body.agent || {};
   const rig = health.body.rig || {};
@@ -1473,10 +1524,7 @@ export function agentProblems(health) {
   for (const p of Array.isArray(supervisor.problems) ? supervisor.problems : []) {
     if (p && typeof p === "object") out.push({ title: "The rig's supervisor", reason: p.message || p.kind || "a problem with no message", at: p.at || null });
   }
-  if (agent.last_error) {
-    const e = agent.last_error;
-    out.push({ title: `Last error${e.command ? " (" + [].concat(e.command).join(" ") + ")" : ""}`, reason: e.message, at: e.at || null });
-  }
+  if (agent.last_error) out.push(lastErrorProblem(agent.last_error, rig, live));
   // What `up` warned of as the running rig came up, and an amp whose links
   // are not made (#246): by every other measure such a rig looks healthy.
   // Each in a word or two, the whole of it on hover.
@@ -1488,6 +1536,78 @@ export function agentProblems(health) {
   if (agent.stuck_live_calls) out.push({ title: "Sushi", reason: `${agent.stuck_live_calls} call(s) to Sushi never returned`, at: null });
   out.push(...crashes.filter((c) => c.kind));
   return out;
+}
+
+// ---------------------------------------------------------------- dismissing a problem (#261)
+// The owner, 29 Nov: "Is there a way I can get rid of an error message on
+// the bottom bar once it appears? e.g. the 'Tuner exited' error." Each
+// problem box, and the Broken band, has an × that hides it in this browser
+// until it happens again. Nothing on the rig changes, so it is not behind
+// the lock and there is no agent route: what is hidden is kept in
+// localStorage (DISMISSED_KEY), as the lock and the open tab are.
+//
+// A problem's identity is its title, its reason and when it happened (`at`):
+// a crash again is a new `at`, a warning that changes is a new reason, and
+// either shows again. A problem with no `at` (a warning, an amp not wired,
+// the pedals failed) is its reason, so the same standing warning stays
+// hidden until it changes or clears. A box in the status zone and the band
+// that says the same fault share the key (`brokenView`), so one × hides
+// both: one problem, one dismissal.
+export const DISMISSED_KEY = "sushi-rig.dismissed";
+// More than a rig has problems at once: a cap on what a browser keeps, should
+// the clearing below never run (storage written by another page, say).
+export const DISMISSED_MAX = 200;
+
+// A problem may carry its own `id` instead (a failed read, `liveReadKey`).
+export function problemKey(problem) {
+  return problem.id ?? JSON.stringify([problem.title ?? "", problem.reason ?? "", problem.at ?? null]);
+}
+
+// What is kept: {key: from}, `from` the source the problem was read from
+// ("agent": /health; "live": GET /live, Broken's "Sushi unreachable";
+// "file": GET /rig/reload; "page": the page's own reads, the profiles and
+// which plugin each processor is), so that `keepDismissed` forgets a key
+// only once its source has been read and the problem is not in it.
+export function readDismissed(text) {
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch { return {}; }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  const entries = Object.entries(parsed).filter(([, from]) => typeof from === "string");
+  return Object.fromEntries(entries.slice(-DISMISSED_MAX));
+}
+
+export function keyDismissed(dismissed, key) {
+  return !!dismissed && Object.prototype.hasOwnProperty.call(dismissed, key);
+}
+
+export function isDismissed(dismissed, problem) {
+  return keyDismissed(dismissed, problemKey(problem));
+}
+
+// `dismissed` with `keys` added, each from `from`; the oldest dropped past
+// DISMISSED_MAX.
+export function dismiss(dismissed, keys, from) {
+  const out = { ...(dismissed || {}) };
+  for (const key of keys) { delete out[key]; out[key] = from; }
+  return Object.fromEntries(Object.entries(out).slice(-DISMISSED_MAX));
+}
+
+// `dismissed` without `keys`: "Show N hidden".
+export function undismiss(dismissed, keys) {
+  const out = { ...(dismissed || {}) };
+  for (const key of keys) delete out[key];
+  return out;
+}
+
+// Once a dismissed problem has cleared, its key is forgotten, so the list
+// does not grow and the same words coming back later show again. `current`
+// is every problem's key now (the boxes' and the band's), `settled` the
+// sources whose reads are in: a key whose source is not (the page just
+// loaded, the agent busy or not answering, the reload not read yet) is kept,
+// since its problem's absence there means nothing.
+export function keepDismissed(dismissed, current, settled) {
+  const now = new Set(current);
+  return Object.fromEntries(Object.entries(dismissed || {}).filter(([key, from]) => !settled.includes(from) || now.has(key)));
 }
 
 // ---------------------------------------------------------------- load and xruns
@@ -2799,21 +2919,25 @@ const CHILD_WORD = { sushi: "Sushi", amp: "Amp", fmit: "Tuner", qpwgraph: "Patch
 // the amp, a channel's links, and what plays on without it.
 const CHILD_RANK = { sushi: 0, amp: 2 };
 
-export function brokenView(health, live) {
+export function brokenView(health, live, dismissed = null) {
   if (!health || !health.ok) return null;
   const agent = health.body.agent || {};
   const rig = health.body.rig || {};
   if (agent.busy) return null;
+  // Each fault keyed as the status zone's box that says it (`problemKey`),
+  // so a dismissal there is one here and the other way round.
   const faults = [];
   if (rig.running && live && !live.ok) {
-    faults.push({ rank: 0, word: "Sushi unreachable", detail: `The rig is up, but Sushi did not answer: ${live.reason}` });
+    const detail = `The rig is up, but Sushi did not answer: ${live.reason}`;
+    faults.push({ rank: 0, word: "Sushi unreachable", detail, key: unreachableKey(live, rig), from: "live" });
   }
   const crashes = Array.isArray((agent.supervisor || {}).crashed) ? agent.supervisor.crashed : [];
   for (const record of crashes) {
     if (!record || typeof record !== "object" || !sameRun(record, rig)) continue;
     const name = record.name || "?";
+    const problem = crashProblem(record, rig);
     faults.push({ rank: CHILD_RANK[name] ?? 4, word: `${CHILD_WORD[name] || capital(name)} exited`,
-      detail: crashProblem(record, rig).reason, log: record.log || null });
+      detail: problem.reason, log: record.log || null, key: problemKey(problem), from: "agent" });
   }
   const failed = agent.last_error && agent.last_error.kind === "lifecycle" ? agent.last_error : null;
   const command = failed && Array.isArray(failed.command) ? failed.command : [];
@@ -2821,20 +2945,36 @@ export function brokenView(health, live) {
   if (failed && !rig.running && (command[0] === "up" || restartFailed)) {
     faults.push({ rank: 1, word: restartFailed ? "Restart failed" : "Start failed",
       detail: [failed.message, ...(failed.also || [])].filter(Boolean).join("\n"),
-      start: command[0] === "up" && typeof command[1] === "string" ? command[1] : null });
+      start: command[0] === "up" && typeof command[1] === "string" ? command[1] : null,
+      key: problemKey(lastErrorProblem(failed)), from: "agent" });
   }
   if (rig.running) {
     const unwired = wiringTag(agent.amp_wiring);
     const warned = warningsTag(boxedWarnings(agent.warnings));
-    if (unwired) faults.push({ rank: 2, word: unwired.text, detail: unwired.title });
+    const tagKey = (tag) => problemKey({ title: tag.text, reason: tag.title, at: null });
+    if (unwired) faults.push({ rank: 2, word: unwired.text, detail: unwired.title, key: tagKey(unwired), from: "agent" });
     if (warned && !(unwired && warned.text === unwired.text)) {
-      faults.push({ rank: warned.text === "Links not made" ? 3 : 2, word: warned.text, detail: warned.title });
+      faults.push({ rank: warned.text === "Links not made" ? 3 : 2, word: warned.text, detail: warned.title, key: tagKey(warned),
+        from: "agent" });
     }
   }
   if (!faults.length) return null;
   faults.sort((a, b) => a.rank - b.rank);
-  const worst = faults[0];
-  const log = worst.log || faults.map((f) => f.log).find(Boolean) || (rig.running ? rig.log_dir || null : null);
+  const said = (list) => list.map((f) => `${f.word}: ${f.detail}`).join("\n\n");
+  // What the band says is what is not dismissed (#261). With every fault
+  // dismissed the view is still there, `word` null: the rig is still broken
+  // (the header keeps its red), only the band is hidden.
+  const shown = faults.filter((f) => !keyDismissed(dismissed, f.key));
+  const hidden = faults.filter((f) => !shown.includes(f));
+  const keys = faults.map((f) => f.key);
+  // Where each fault was read from, for its dismissal (`keepDismissed`).
+  const from = Object.fromEntries(faults.map((f) => [f.key, f.from]));
+  if (!shown.length) {
+    return { word: null, more: 0, title: said(faults), log: null, actions: [], keys, shownKeys: [], from,
+      hidden: hidden.map((f) => f.word) };
+  }
+  const worst = shown[0];
+  const log = worst.log || shown.map((f) => f.log).find(Boolean) || (rig.running ? rig.log_dir || null : null);
   const actions = [];
   if (rig.running) {
     actions.push({ op: "restart", name: rig.config_name || null, label: "Restart", primary: true });
@@ -2843,10 +2983,26 @@ export function brokenView(health, live) {
     actions.push({ op: "start", name: worst.start, label: "Start again", primary: true });
   }
   return {
-    word: worst.word, more: faults.length - 1,
-    title: faults.map((f) => `${f.word}: ${f.detail}`).join("\n\n") + (log ? `\n\nLog: ${log}` : ""),
-    log, actions,
+    word: worst.word, more: shown.length - 1,
+    title: said(shown) + (log ? `\n\nLog: ${log}` : ""),
+    log, actions, keys, shownKeys: shown.map((f) => f.key), from, hidden: hidden.map((f) => f.word),
   };
+}
+
+// "Sushi unreachable"'s key (#261): GET /live's failure, which has no `at`
+// and whose reason is not steady from poll to poll (elkpy's text for a Sushi
+// gone is gRPC's, and the agent's record of an outage keeps its start but
+// lets its words follow), so its reason would bring it back on any poll.
+// Its identity is the kind of failure, by the answer's status (503 Sushi not
+// reachable, 504 not answering in time, anything else failed), and the run:
+// the key of the status zone's "Last error (GET /live)" box for the same
+// failure (`liveReadKey`), so one × hides both. A dismissal holds for one
+// outage of one run, which ends when /live answers again (the fault clears,
+// and the key is forgotten), and the next is said again.
+export function unreachableKey(live, rig) {
+  const status = live && live.status;
+  const kind = status === 503 ? "unreachable" : status === 504 ? "timeout" : "failed";
+  return JSON.stringify(["failed read", "GET /live", kind, (rig && rig.config_name) || null, (rig && rig.started_at) || null]);
 }
 
 // ---------------------------------------------------------------- notices that go by themselves (#189)

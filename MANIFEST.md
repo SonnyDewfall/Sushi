@@ -8218,6 +8218,128 @@ the refusal says it. Expectations changed: the "a second blend" case of
 channel's words in the row's title are "vocal (has Volume): …".
 *(2026-11-29)*
 
+**The running mute test failed on the recording's lost chunks, not a leak;
+and a git timeout test raced its own write (CI on adc37bc, 0e9009c, 7ec9f5a
+and PR #263).** (1) `test_on_a_running_sushi_a_bypassed_send_sends_nothing_and_the_stem_plays_on`
+failed `stem_side_extras` in three of the four slow runs: one to three
+blocks, scattered through copy runs, where the stem's side was not at the
+copy blocks' median level within 1e-4. **Not #258**: nothing the test runs
+changed between 55d0cfb and adc37bc (its config is its own, Sushi's
+internal plugins only; `live.py`, `signals.py`, `render.py`, conftest, the
+test file and `ci/Dockerfile` are untouched), the same check failed CI on
+PR #249 before it (an Intel 8573C runner), and here (Sushi 1.3.0's
+AppImage in CI's image with jackd2, dummy frontend, a 4-core Xeon) it
+failed 2 runs of 20 on 55d0cfb, 1 of 20 on adc37bc and 1 of 20 on 7ec9f5a.
+The three master failures and PR #263's ran on AMD EPYC 9V74 runners;
+0e9009c's, which passed this test, on a 7763; PR #264's passed twice. **What
+the flagged blocks are**, in the local failures: copy blocks, the send's
+side equal to the stem's to the bit, with the 440 Hz sine spliced once at a
+multiple of 64 frames into the file, its phase moved by a whole number of
+64-frame chunks (7, 35 and 24 of them, modulo the 75 that make the block)
+and its peak unchanged. A 100 ms block holds a whole number of the sine's
+1200-frame repeat, so its level is the same to the last bit until a splice,
+which moves it by 1.1e-4 to 9e-4. Two wav_writers on one master lost
+different numbers of chunks at the same moment, so it is the writer
+dropping chunks when its worker falls behind (as #243 read in Sushi's
+source), from both sides at once: not the stem's source, its level, or a
+leak. **The check** is now chunk by chunk against the tone the channel
+plays: every 64-frame chunk of the stem's side in a copy, mute or ramp
+block must be a 440 Hz sine of peak 0.5 and nothing else, to `EXACT`
+(1e-6), at whatever phase it has. Not a weakening: a chunk loss is no
+longer seen (it is the recorder's, not the mute's), but the stem is now
+held to the source's own level rather than the run's median, and to its
+shape; in 162 recordings the worst chunk was 9e-8 from the tone. The
+made-up case's leak 60 dB down still fails in its three blocks; added
+there, a lost-chunk splice that passes and a stem 0.01 dB quiet that fails.
+On every one of the 162 recordings, the stem's copy added 60 dB down during
+the mute failed every muted block, and white noise 100 dB down in one
+muted block failed that block. (2) `test_a_git_that_does_not_answer_leaves_the_sources_git_not_known`
+504'd once (0e9009c): it held git for 5 s against `SAVE_TIMEOUT` 0.5 s, and
+the load's real compile and write (0.25 s here) are held to the same
+budget, so on a loaded runner the write ran out of it. Here, with six busy
+loops beside it, it failed the same way 2 runs in 10. Git is now held until
+the agent has answered (`calls`' `answered`), so it cannot answer in time
+whatever the budget, and the budget is 2 s; let go, it answers a state, so
+an agent that waited for it fails (seen: with the budget past the 30 s
+backstop both tests fail rather than hang). The old stub answered `None`,
+so an agent that never timed out would have passed it. The same shape in
+`test_agent_rigfiles.py` (1 s against 5 s) is changed alike. Expectations
+changed: its `library_note` says 2s, not 1s; the load's test now also holds
+that git was asked of the source first and that the written file's git is
+not known. **After**, in the container: the running test passed 10 of 10 a
+side, 25 of 25 a side more, and 10 of 10 a side beside three busy loops; 2
+of those 90 recordings had a chunk loss the old check fails. The two git
+tests passed 10 of 10 each, and 10 of 10 each beside six busy loops (the
+load's, before: 8 of 10). **Not established:** why the writer falls behind
+more on some runners; the CI recordings themselves were not seen, only
+their failure lines, which match. *(2026-11-29)*
+
+**Dismissing a problem on the page (#261).** The owner: "Is there a way I
+can get rid of an error message on the bottom bar once it appears? e.g. the
+'Tuner exited' error." The bottom bar on a laptop is Broken's band (#139),
+held at the foot; the status zone's box says the same at the top ("The tuner
+(fmit) exited"). Each problem box (rack, stage, New rig) and the band now
+has an ×, "Dismiss <title>", its title "Hide this until it happens again",
+that hides it in this browser: kept in `localStorage`
+(`sushi-rig.dismissed`, every read and write in a try), seen by other tabs,
+not behind the lock, and no agent route, since hiding a message changes
+nothing on the rig. **The key** is the problem's title, reason and `at`
+(`R.problemKey`), so a crash again (a new `at`) or a warning that changes
+shows again, and a standing warning with no `at` stays hidden while its
+reason is the same; the band's faults carry the key of the box that says
+them, so one × hides both. **Forgetting**: a key whose problem has cleared is
+dropped (`R.keepDismissed`), but only once the read it came from is in (the
+agent answering and not busy, the reload read for the running rig, the
+profiles), else a page just loaded would forget what it had not yet read;
+at most 200 kept. **Broken stays said**: a dismissal hides the band, never
+the broken state. The header keeps its red (`.is-broken`, from the whole
+`brokenView`), and with every fault the band would say hidden the status
+zone shows **Show N hidden** (its title names them), which brings the band
+and its Restart back: the band is the fix, and a stray tap on a stage must
+not take it away for good. With nothing broken, every box dismissed leaves
+the zone empty. Expectations changed: two of `test_ui_broken_meters.py`'s
+lists of the band's buttons are now of its fix (`.broken-acts`), with the ×
+asserted beside them by name. Tested in Chromium against the fake rig
+(`test_ui_dismiss.py`: dismiss, a reload, a new `at`, locked, the stage at
+390 px, storage refused, two tabs) and the key and the clearing in
+`rig.js` on their own. Not run on the rig or on a real phone. *(2026-11-29)*
+
+**Dismissing a problem, PR #263's review (#261).** Two faults, each now a
+test. **A dismissed "Sushi unreachable" could come back**: it is read from
+`GET /live`, but its dismissal was filed under /health's source, so a page
+whose /health was in and /live not yet could forget it; it now has a source
+of its own, `live`, settled only once /live has been read for the run
+/health shows (`state.liveRun`). **Its key was its words**, and they are not
+steady: elkpy's text for a Sushi gone is gRPC's, the agent's outage record
+lets its message follow, and a refusal's words may carry what changed; the
+key is now the failure's status (503, 504, 502) and the run
+(`R.unreachableKey`), so a dismissal holds for the outage and the next one
+is said. A browser test with words that change on every read failed with
+the old key. Every other fault was checked against its source: the band's
+other faults and every status-zone box are /health's, File changed the
+reload's, and the profiles' and plugins' problems the page's own, each
+already settled only once its read is in. Expectations changed: none. Not
+run on the rig. *(2026-11-29)*
+
+**Dismissing a failed read's Last error (#261, PR #263's review).** During
+an outage the agent writes GET /live's failure into `last_error` on every
+failed read, with a new `at` and (but for an outage it already holds, whose
+start stays) new words, so the status zone's "Last error (GET /live)" box,
+dismissed, was back a second later. A `last_error` of kind `live` and a GET
+is now keyed, while /live is not answering, by its command, the kind of
+failure (`liveReadClass`, from the start of the agent's words: Sushi gone,
+not answering in time, failed) and the run (`R.liveReadKey`), from /live's
+source; Broken's "Sushi unreachable" has the same key (`unreachableKey`, by
+the answer's status), so one × hides both. Once /live answers that key is
+not current and is forgotten, so the next outage is said again; the record
+the agent keeps after it (all but an outage's, until a live change works) is
+keyed by its words and `at` again, and the dismissal is carried to it
+(`carryLiveRead`), so the box does not come back when Sushi does.
+Expectations changed: the previous Sushi-unreachable browser test expected
+nothing kept once Sushi answered; it now expects the carried record's key,
+from /health, and no /live key. A browser test with words and `at` new on
+every read failed with the old key. Not run on the rig. *(2026-11-29)*
+
 **Pedal jobs always win over a rig's own assignment (#266).** The owner tried
 #224 on the real FBV on 29 Nov: C and D worked "apart from when they were
 already assigned", which is how #224 built it (a rig's map that took C or D

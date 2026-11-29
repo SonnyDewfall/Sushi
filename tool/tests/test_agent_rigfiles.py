@@ -151,20 +151,27 @@ class _NoSushi:
         raise AssertionError(f"a rig file route reached Sushi ({name})")
 
 
-def calls(agent, *requests):
+def calls(agent, *requests, answered=None):
+    """Each request in turn, and their answers. `answered`, a
+    threading.Event, is set once they are in, before the loop waits on its
+    threads: what a stub holds on it cannot answer before the agent has."""
     async def go():
         out = []
-        async with TestClient(TestServer(agent.app())) as client:
-            for method, path, kwargs in requests:
-                response = await client.request(method, path, **kwargs)
-                out.append((response.status, await response.json()))
+        try:
+            async with TestClient(TestServer(agent.app())) as client:
+                for method, path, kwargs in requests:
+                    response = await client.request(method, path, **kwargs)
+                    out.append((response.status, await response.json()))
+        finally:
+            if answered is not None:
+                answered.set()
         return out
 
     return asyncio.run(go())
 
 
-def call(agent, method, path, **kwargs):
-    return calls(agent, (method, path, kwargs))[0]
+def call(agent, method, path, answered=None, **kwargs):
+    return calls(agent, (method, path, kwargs), answered=answered)[0]
 
 
 def rig_text(root, name):
@@ -839,18 +846,22 @@ def test_git_is_read_after_the_lifecycle_lock_is_let_go(root, monkeypatch):
 
 
 def test_a_git_that_does_not_answer_in_time_leaves_the_write_said_and_git_not_known(root, monkeypatch):
+    """Git is held until the answer is in (`calls`' `answered`), so it
+    cannot answer within any budget, and the budget can be one the real
+    compile and write keep to on a loaded runner: until 2026-11-29 they had
+    1 s, against git held for 5 s. What git says when let go is a state, so
+    an agent that waited for it is seen; let go after 30 s if nothing
+    answers, so such an agent fails and does not hang."""
     import threading
 
     agent, _ = rig_agent(root, World(root, rig=None))
-    release = threading.Event()
-    monkeypatch.setattr(agent_module, "SAVE_TIMEOUT", 1.0)
-    monkeypatch.setattr(Agent, "_rigfile_git", lambda self, path: release.wait(5) and None)
-    try:
-        status, answer = call(agent, "POST", "/rigs/new", json={"name": "solo", "channels": [mono("a")]})
-    finally:
-        release.set()
+    answered = threading.Event()
+    monkeypatch.setattr(agent_module, "SAVE_TIMEOUT", 2.0)
+    monkeypatch.setattr(Agent, "_rigfile_git", lambda self, path: (answered.wait(30), {"file": "unchanged"})[1])
+    status, answer = call(agent, "POST", "/rigs/new", answered=answered,
+                          json={"name": "solo", "channels": [mono("a")]})
     assert status == 200 and answer["library"] is None
-    assert answer["library_note"] == ("git did not answer within 1s, so what it says of config/rigs/solo.yaml is "
+    assert answer["library_note"] == ("git did not answer within 2s, so what it says of config/rigs/solo.yaml is "
                                       "not known; the file is written")
     assert (root / "config" / "rigs" / "solo.yaml").is_file() and not agent._lock.locked()
 
