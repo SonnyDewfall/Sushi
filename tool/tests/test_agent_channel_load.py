@@ -115,20 +115,27 @@ def make_agent(root, rig="guitar_vocal", amp=False):
     return agent, world, fake, runner
 
 
-def calls(agent, *requests):
+def calls(agent, *requests, answered=None):
+    """Each request in turn, and their answers. `answered`, a
+    threading.Event, is set once they are in, before the loop waits on its
+    threads: what a stub holds on it cannot answer before the agent has."""
     async def go():
         out = []
-        async with TestClient(TestServer(agent.app())) as client:
-            for method, path, kwargs in requests:
-                response = await client.request(method, path, **kwargs)
-                out.append((response.status, await response.json()))
+        try:
+            async with TestClient(TestServer(agent.app())) as client:
+                for method, path, kwargs in requests:
+                    response = await client.request(method, path, **kwargs)
+                    out.append((response.status, await response.json()))
+        finally:
+            if answered is not None:
+                answered.set()
         return out
 
     return asyncio.run(go())
 
 
-def call(agent, method, path, **kwargs):
-    return calls(agent, (method, path, kwargs))[0]
+def call(agent, method, path, answered=None, **kwargs):
+    return calls(agent, (method, path, kwargs), answered=answered)[0]
 
 
 def rig_file(root, name):
@@ -849,19 +856,32 @@ def test_git_of_the_source_is_read_outside_the_lifecycle_lock(root, monkeypatch)
 
 
 def test_a_git_that_does_not_answer_leaves_the_sources_git_not_known(root, monkeypatch):
+    """Git is held until the load has answered (`calls`' `answered`), so it
+    cannot answer within any budget, and the budget can be one the real
+    write keeps to on a loaded runner. Until 2026-11-29 git was held for 5 s
+    against a budget of 0.5 s, which the write itself (0.25 s here) then had
+    to keep to as well, and once in CI did not (0e9009c). What git says
+    when let go is a state, so an agent that waited for it is seen; let go
+    after 30 s if nothing answers, so such an agent fails and does not hang."""
     import threading
 
     import sushi_rig.agent as agent_module
     import sushi_rig.save as save
 
     agent, world, fake, _ = make_agent(root)
-    release = threading.Event()
-    monkeypatch.setattr(agent_module, "SAVE_TIMEOUT", 0.5)
-    monkeypatch.setattr(save, "file_git_state", lambda r, p: release.wait(5) and None)
-    try:
-        status, body = load(agent, "vocal", "accustomed", "board")
-    finally:
-        release.set()
+    answered, asked = threading.Event(), []
+
+    def held(root, path):
+        asked.append(path.name)
+        answered.wait(30)
+        return {"file": "unchanged", "others": False}
+
+    monkeypatch.setattr(agent_module, "SAVE_TIMEOUT", 2.0)
+    monkeypatch.setattr(save, "file_git_state", held)
+    status, body = call(agent, "POST", "/rig/channels/vocal/load", answered=answered,
+                        json={"from": {"rig": "accustomed", "channel": "board"}})
     assert status == 200 and body["from"]["git"] is None, body
+    assert asked[:1] == ["accustomed.yaml"], f"git was not asked of the source first: {asked}"
+    assert body["library"] is None and "git did not answer within 2s" in body["library_note"], body
     assert rig_file(root, "guitar_vocal").read_text().count("accustomed / board") == 1, "the load is written"
     assert not agent._lock.locked()

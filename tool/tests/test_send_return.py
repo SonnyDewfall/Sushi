@@ -274,14 +274,12 @@ def running_config(tmp_path, sine, side: int = LEFT) -> dict:
          "parameters": {"recording": 1.0}}]}
 
 
+# What the running test's channel plays: a sine at this frequency and peak.
+TONE_HZ, TONE_PEAK = 440, 0.5
 # Sushi's internal chunk, AUDIO_CHUNK_SIZE: the stem plays through a block
 # when each chunk of it does. A 64-frame stretch of the 440 Hz sine always
 # holds a peak of the sine.
 CHUNK = 64
-# How far the stem's side may stray from its level in the copy blocks,
-# relative. Measured here: every block where the stem played throughout had
-# the same level to the last bit, copy, ramp or mute alike.
-STEM_LEVEL = 1e-4
 
 
 def plays_through(stem) -> bool:
@@ -307,20 +305,40 @@ def master_blocks(master, side: int = LEFT) -> list[str]:
 
 def stem_side_extras(master, side: int, kinds: list[str]) -> list[int]:
     """The blocks where the master's other side, the stem's, is not the stem
-    at its level: its level in a copy, mute or ramp block strays from its
-    level in the copy blocks by more than `STEM_LEVEL`. The other side is
-    the classifier's reference, so this is what holds it: a bypassed send
-    sending its channel into the other side would add to the stem there,
-    and the mute would still read as one."""
-    def level(i: int) -> float:
+    the channel plays: in a copy, mute or ramp block, a chunk of it that is
+    not the tone (`TONE_HZ`, `TONE_PEAK`) and nothing else, to `EXACT`. The
+    other side is the classifier's reference, so this is what holds it: a
+    bypassed send sending its channel into the other side would add to the
+    stem there, and the mute would still read as one.
+
+    Chunk by chunk, each against the tone at whatever phase it has, because
+    the recording loses whole chunks: the wav_writer falls behind a frontend
+    running faster than real time and drops what does not fit
+    (`running_config`), from both sides at once, a whole number of chunks at
+    a multiple of 64 frames into the file (two writers on one master lost
+    different numbers at the same moment, 2026-11-29). A loss splices the
+    sine there, and a 100 ms block holding the splice is no longer a whole
+    number of the sine's 1200-frame repeat, so its level moves with nothing
+    added: by 1.1e-4 to 9e-4 of itself in the runs looked at. Until
+    2026-11-29 this held each block's level to the copy blocks' median
+    within 1e-4, and a loss failed it: CI on PR #249, on adc37bc and the
+    merges after it, and here 4 runs in 60, before #258 as after it. Every
+    chunk on its own is still the tone, so a loss says nothing here; a leak
+    is in every chunk it touches. In 162 recordings no chunk the tone played
+    through strayed from it by more than 9e-8."""
+    j = np.arange(CHUNK)
+    basis = np.stack([np.sin(2 * np.pi * TONE_HZ * j / SR), np.cos(2 * np.pi * TONE_HZ * j / SR)], axis=1)
+    project = np.linalg.pinv(basis)
+
+    def is_the_tone(i: int) -> bool:
         block = master[i * BLOCK:(i + 1) * BLOCK, 1 - side].astype(np.float64)
-        return float(np.sqrt(np.mean(block ** 2)))
-    copies = [level(i) for i, kind in enumerate(kinds) if kind == "copy"]
-    if not copies:
-        return []
-    expected = float(np.median(copies))
-    return [i for i, kind in enumerate(kinds) if kind in ("copy", "muted", "between")
-            and abs(level(i) - expected) > STEM_LEVEL * expected]
+        chunks = block.reshape(-1, CHUNK)
+        fitted = chunks @ project.T
+        rest = chunks - fitted @ basis.T
+        peak = np.hypot(fitted[:, 0], fitted[:, 1])
+        return bool(np.max(np.abs(rest)) < EXACT and np.max(np.abs(peak - TONE_PEAK)) < EXACT)
+
+    return [i for i, kind in enumerate(kinds) if kind in ("copy", "muted", "between") and not is_the_tone(i)]
 
 
 def what_the_master_did(kinds: list[str]) -> list[str]:
@@ -351,7 +369,7 @@ def test_the_master_is_read_on_its_own_timeline(side):
     stem's. Read from the wrong side, the same recording is no copy."""
     pair = (lambda sent, stem: np.stack([sent, stem] if side == LEFT else [stem, sent], axis=1))
     n = BLOCK
-    tone = 0.5 * np.sin(2 * np.pi * 440 * np.arange(10 * n) / SR)
+    tone = TONE_PEAK * np.sin(2 * np.pi * TONE_HZ * np.arange(10 * n) / SR)
     stem = tone.copy()
     stem[n:2 * n] = 0.0                      # the streamer's gap
     sent = stem.copy()
@@ -374,6 +392,18 @@ def test_the_master_is_read_on_its_own_timeline(side):
     leaked[4 * n:7 * n] += 0.001 * tone[4 * n:7 * n]
     assert master_blocks(pair(sent, leaked), side) == kinds
     assert stem_side_extras(pair(sent, leaked), side, kinds) == [4, 5, 6]
+    # A recording that lost seven chunks in block 8, from both sides, as the
+    # wav_writer does, is still the stem: every chunk it kept is the tone.
+    # Its level over the block is not the tone's (by 4e-4).
+    lost = np.delete(pair(sent, stem), np.s_[8 * n + 10 * CHUNK:8 * n + 17 * CHUNK], axis=0)
+    assert master_blocks(lost, side) == kinds[:9]
+    assert stem_side_extras(lost, side, kinds[:9]) == []
+    # The stem's own level is held, not only its shape: a channel that
+    # plays 0.01 dB quiet is not the stem at its level, copy or not.
+    quiet = pair(sent, stem)
+    quiet[9 * n:] *= 10 ** (-0.01 / 20)
+    assert master_blocks(quiet, side) == kinds
+    assert stem_side_extras(quiet, side, kinds) == [9]
     # A stem playing for part of a block says nothing.
     half = stem.copy()
     half[2 * n + n // 2:3 * n] = 0.0
@@ -411,7 +441,7 @@ def test_on_a_running_sushi_a_bypassed_send_sends_nothing_and_the_stem_plays_on(
 
     seconds = np.arange(SR) / SR
     sine = tmp_path / "sine.wav"
-    tone = 0.5 * np.sin(2 * np.pi * 440 * seconds)
+    tone = TONE_PEAK * np.sin(2 * np.pi * TONE_HZ * seconds)
     silent = np.zeros_like(tone)
     signals.write_wav(sine, np.stack([tone, silent] if side == LEFT else [silent, tone], axis=1), SR)
     config = tmp_path / "running.json"
