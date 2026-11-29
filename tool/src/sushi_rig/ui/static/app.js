@@ -86,6 +86,19 @@ function writeTab(text) {
   try { localStorage.setItem(TAB_KEY, text); } catch { /* the page still works */ }
 }
 
+// The problems dismissed in this browser (#261), as R.readDismissed reads
+// them: hidden until they happen again, kept across reloads, as the lock
+// is. Read afresh before each change, and on another tab's ("storage"), so
+// two tabs of the page do not undo each other's. Storage absent or refusing
+// keeps them for this page's life only.
+function readDismissedNow() {
+  try { return R.readDismissed(localStorage.getItem(R.DISMISSED_KEY)); } catch { return null; }
+}
+function writeDismissed(dismissed) {
+  state.dismissed = dismissed;
+  try { localStorage.setItem(R.DISMISSED_KEY, JSON.stringify(dismissed)); } catch { /* kept for this page only */ }
+}
+
 // What this browser kept for the page once and no longer reads
 // (`R.RETIRED_KEYS`): the Undos of deletes, kept across reloads until #189.
 // Removed as the page loads, so an old record neither lingers nor comes back.
@@ -94,7 +107,7 @@ for (const key of R.RETIRED_KEYS) {
 }
 
 const state = {
-  health: null, live: null, log: null,
+  health: null, live: null, liveRun: null, log: null,
   plugins: null, pluginsFor: null, pluginsRig: null, pluginsError: null, pluginsAt: 0,
   reading: null,             // another rig's plugins being read: {rig, since}; its chain is held back meanwhile
   switches: null,            // the live switches seen in the log (R.switchesSeen), for `rigIdentity`
@@ -103,6 +116,7 @@ const state = {
   names: null, namesAt: 0,   // plugin names by URI, from /library: decoration, so a failure is not shown
   library: null, libraryError: null,  // GET /library's body, for the Library drawer (#130); its failure is said there
   locked: readLocked(), armed: false, armTimer: null,
+  dismissed: readDismissedNow() || {},  // the problems hidden by their × (#261): {key: from}
   load: null, loadView: null, xruns: null, xrunsFor: null, loadTimer: null,  // GET /rig/load, every LOAD_MS
   rigs: null, rigsAt: 0,     // GET /rigs: kept once it answers, read again after a lifecycle command
   amp: null,                 // GET /amp, with /live: what the agent last sent Carla
@@ -597,6 +611,8 @@ async function poll() {
     // Each control's light, from /health's counts (#192): a count that moved since the last poll lights it.
     state.pedalUi.lights = R.pedalLights(state.pedalUi.lights, health, pedalBoard().controller, Date.now());
     state.live = live;
+    // The run this /live answer is of, for what a dismissal may forget (#261).
+    state.liveRun = live ? R.runKeyOf(health) : null;
     state.amp = amp;
     noteRecord(record);
     state.log = logBody;
@@ -1274,27 +1290,106 @@ function fileChangedNow() {
   return R.fileChanged(look);
 }
 
+// Every problem, dismissed or not; `from` is the source it was read from,
+// for forgetting a dismissal once it has cleared (R.keepDismissed).
 function problems() {
   const out = [];
-  for (const p of R.agentProblems(state.health)) out.push({ kind: "agent", ...p });
+  // A failed read's box is keyed by /live's state (R.liveReadKey), so its source is /live.
+  for (const p of R.agentProblems(state.health, state.live)) out.push({ kind: "agent", ...p, from: p.id ? "live" : "agent" });
   // The running rig's file differs from what plays (#142): a state of the
   // rig, said in a word; Reload is offered in the activity zone.
   const changed = fileChangedNow();
-  if (changed) out.push({ kind: "file file-changed", title: changed.title, reason: changed.detail });
-  if (state.pluginsError) out.push({ kind: "page", title: "Which plugin each processor is", reason: `${state.pluginsError}: every card shows its parameters in a plain list, without profiles` });
-  if (state.profilesError) out.push({ kind: "page", title: "Profiles could not be read", reason: `${state.profilesError}; asking again every ${RETRY_MS / 1000} s, and every card shows its parameters in a plain list meanwhile` });
-  for (const problem of state.profileProblems) out.push({ kind: "page", title: "Profile", reason: problem });
+  if (changed) out.push({ kind: "file file-changed", title: changed.title, reason: changed.detail, from: "file" });
+  if (state.pluginsError) out.push({ kind: "page", title: "Which plugin each processor is", reason: `${state.pluginsError}: every card shows its parameters in a plain list, without profiles`, from: "page" });
+  if (state.profilesError) out.push({ kind: "page", title: "Profiles could not be read", reason: `${state.profilesError}; asking again every ${RETRY_MS / 1000} s, and every card shows its parameters in a plain list meanwhile`, from: "page" });
+  for (const problem of state.profileProblems) out.push({ kind: "page", title: "Profile", reason: problem, from: "page" });
   return out;
+}
+
+// Dismissing (#261): `keys` hidden, or shown again, in this browser. `from`
+// is each key's source, one for all or {key: source}.
+const DISMISS_TITLE = "Hide this until it happens again";
+function dismissKeys(keys, from) {
+  let dismissed = readDismissedNow() || state.dismissed;
+  for (const key of keys) dismissed = R.dismiss(dismissed, [key], typeof from === "string" ? from : from[key]);
+  writeDismissed(dismissed);
+  render();
+}
+function showAgain(keys) {
+  writeDismissed(R.undismiss(readDismissedNow() || state.dismissed, keys));
+  render();
+}
+
+// The sources whose reads are in, for R.keepDismissed: a problem absent from
+// one that is not (the agent busy or not answering, /live not read for this
+// run, the reload not read for the running rig yet, the profiles not yet
+// answered as the page loads) may only be unread, so its dismissal is kept.
+function settledSources() {
+  const ok = !!state.health && state.health.ok;
+  const agent = ok ? state.health.body.agent || {} : {};
+  const rig = ok ? state.health.body.rig || {} : {};
+  const out = [];
+  if (!ok || agent.busy) return out;
+  out.push("agent");
+  if (!rig.running || (state.live && state.liveRun === R.runKeyOf(state.health))) out.push("live");
+  const look = state.reloadUi.look;
+  if (!rig.running || (!state.reloadUi.pending && look && look.ok && look.body.rig === rig.config_name)) out.push("file");
+  const pluginsIn = !R.readsLive(state.health) || !!state.plugins || !!state.pluginsError;
+  if ((state.profiles || state.profilesError) && pluginsIn) out.push("page");
+  return out;
+}
+
+// A dismissed problem that has cleared is forgotten (R.keepDismissed), so
+// the same words later show again and the list does not grow.
+function settleDismissed() {
+  if (!Object.keys(state.dismissed).length) return;
+  const carried = R.carryLiveRead(state.dismissed, state.health, state.live);
+  if (carried !== state.dismissed) writeDismissed(carried);
+  const settled = settledSources();
+  if (!settled.length) return;
+  const broken = R.brokenView(state.health, state.live);
+  const current = [...problems().map(R.problemKey), ...(broken ? broken.keys : [])];
+  const kept = R.keepDismissed(state.dismissed, current, settled);
+  if (Object.keys(kept).length !== Object.keys(state.dismissed).length) writeDismissed(kept);
 }
 
 // The rig's problems, in the status zone (#245): each a box of a word or two
 // (its title: "No amp", "Amp not wired", "The tuner (fmit) exited"), the
 // whole of it on hover. They are states of the rig, not answers to a tap:
-// those are the activity zone's (`activityRegion`).
+// those are the activity zone's (`activityRegion`). Each has an × (#261)
+// that hides it in this browser until it happens again; with every one
+// hidden the zone shows nothing more, except while the rig is broken and
+// its band is hidden too: then "Show N hidden" says why the header is red
+// and brings the band's fix back after a stray tap.
 function problemsRegion(el) {
-  const list = problems();
-  patch(el, JSON.stringify(list), () => list.map((p) => h("span", { class: `problem ${p.kind}`, title: p.reason || null },
-    h("strong", {}, p.title), p.at ? h("span", { class: "at" }, clock(p.at)) : null)));
+  const all = problems();
+  const list = all.filter((p) => !R.isDismissed(state.dismissed, p));
+  const link = hiddenWhileBroken(all);
+  patch(el, JSON.stringify([list, link]), () => [
+    ...list.map((p) => h("span", { class: `problem ${p.kind}`, title: p.reason || null },
+      h("strong", {}, p.title), p.at ? h("span", { class: "at" }, clock(p.at)) : null,
+      h("button", { type: "button", class: "problem-dismiss", "aria-label": `Dismiss ${p.title}`, title: DISMISS_TITLE,
+        onclick: () => dismissKeys([R.problemKey(p)], p.from) }))),
+    link ? h("button", { type: "button", class: "problems-hidden", title: link.title, onclick: () => showAgain(link.keys) },
+      `Show ${link.keys.length} hidden`) : null,
+  ]);
+}
+
+// "Show N hidden": only while the rig is broken and every fault the band
+// would say is dismissed. N is what is hidden now, the boxes' and the
+// band's, each problem once; its detail is in the title.
+function hiddenWhileBroken(all) {
+  const broken = R.brokenView(state.health, state.live, state.dismissed);
+  if (!broken || broken.word) return null;
+  const keys = new Set();
+  const names = [];
+  for (const p of all) {
+    const key = R.problemKey(p);
+    if (R.keyDismissed(state.dismissed, key) && !keys.has(key)) { keys.add(key); names.push(p.title); }
+  }
+  for (const key of broken.keys) keys.add(key);
+  for (const word of broken.hidden) if (!names.includes(word)) names.push(word);
+  return { keys: [...keys], title: `The rig is still broken. Hidden: ${names.join("; ")}. Show them again` };
 }
 
 // ---------------------------------------------------------------- Mute all (#224)
@@ -4131,8 +4226,11 @@ function placeShown(el, shown, anchor) {
 }
 
 function brokenRegion(el, frame) {
-  const view = R.brokenView(state.health, state.live);
-  frame.classList.toggle("is-broken", !!view);
+  // Dismissed (#261), the band is hidden and the header keeps its red: a
+  // dismissal hides what is said, never that the rig is broken.
+  const broken = R.brokenView(state.health, state.live, state.dismissed);
+  frame.classList.toggle("is-broken", !!broken);
+  const view = broken && broken.word ? broken : null;
   const nav = frame.querySelector(":scope > .stage-nav");
   if (!view) el.remove();
   else {
@@ -4160,6 +4258,9 @@ function brokenRegion(el, frame) {
           render();
         },
       }, a.label))) : null,
+      // Its × (#261): the faults it says, hidden until they happen again.
+      h("button", { type: "button", class: "broken-dismiss", "aria-label": `Dismiss ${view.word}`, title: DISMISS_TITLE,
+        onclick: () => dismissKeys(view.shownKeys, view.from) }),
     ];
   });
   const ask = state.brokenAsk;
@@ -5667,6 +5768,7 @@ function render() {
       }
     }
     settleEdits();
+    settleDismissed();
     state.activity.items = [];
     state.activity.asks = [];
     const live = liveBody();
@@ -5698,6 +5800,13 @@ function render() {
 // count stays flat as regions are rebuilt. Read-only, and nothing else.
 window.sushiRigUpdaters = () => ({ rack: state.updaters.length + [...state.unitUpdaters.values()].flat().length, amp: state.ampUpdaters.length,
   levels: state.levelUpdaters.length, strips: state.stripUpdaters.length, master: state.masterUpdaters.length });
+
+// Another tab of the page dismissed a problem or brought one back (#261).
+window.addEventListener("storage", (event) => {
+  if (event.key !== R.DISMISSED_KEY && event.key !== null) return;
+  state.dismissed = readDismissedNow() || {};
+  render();
+});
 
 // Only a change of screen closes what was open.
 window.addEventListener("hashchange", () => {

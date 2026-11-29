@@ -8273,3 +8273,69 @@ tests passed 10 of 10 each, and 10 of 10 each beside six busy loops (the
 load's, before: 8 of 10). **Not established:** why the writer falls behind
 more on some runners; the CI recordings themselves were not seen, only
 their failure lines, which match. *(2026-11-29)*
+
+**Dismissing a problem on the page (#261).** The owner: "Is there a way I
+can get rid of an error message on the bottom bar once it appears? e.g. the
+'Tuner exited' error." The bottom bar on a laptop is Broken's band (#139),
+held at the foot; the status zone's box says the same at the top ("The tuner
+(fmit) exited"). Each problem box (rack, stage, New rig) and the band now
+has an ×, "Dismiss <title>", its title "Hide this until it happens again",
+that hides it in this browser: kept in `localStorage`
+(`sushi-rig.dismissed`, every read and write in a try), seen by other tabs,
+not behind the lock, and no agent route, since hiding a message changes
+nothing on the rig. **The key** is the problem's title, reason and `at`
+(`R.problemKey`), so a crash again (a new `at`) or a warning that changes
+shows again, and a standing warning with no `at` stays hidden while its
+reason is the same; the band's faults carry the key of the box that says
+them, so one × hides both. **Forgetting**: a key whose problem has cleared is
+dropped (`R.keepDismissed`), but only once the read it came from is in (the
+agent answering and not busy, the reload read for the running rig, the
+profiles), else a page just loaded would forget what it had not yet read;
+at most 200 kept. **Broken stays said**: a dismissal hides the band, never
+the broken state. The header keeps its red (`.is-broken`, from the whole
+`brokenView`), and with every fault the band would say hidden the status
+zone shows **Show N hidden** (its title names them), which brings the band
+and its Restart back: the band is the fix, and a stray tap on a stage must
+not take it away for good. With nothing broken, every box dismissed leaves
+the zone empty. Expectations changed: two of `test_ui_broken_meters.py`'s
+lists of the band's buttons are now of its fix (`.broken-acts`), with the ×
+asserted beside them by name. Tested in Chromium against the fake rig
+(`test_ui_dismiss.py`: dismiss, a reload, a new `at`, locked, the stage at
+390 px, storage refused, two tabs) and the key and the clearing in
+`rig.js` on their own. Not run on the rig or on a real phone. *(2026-11-29)*
+
+**Dismissing a problem, PR #263's review (#261).** Two faults, each now a
+test. **A dismissed "Sushi unreachable" could come back**: it is read from
+`GET /live`, but its dismissal was filed under /health's source, so a page
+whose /health was in and /live not yet could forget it; it now has a source
+of its own, `live`, settled only once /live has been read for the run
+/health shows (`state.liveRun`). **Its key was its words**, and they are not
+steady: elkpy's text for a Sushi gone is gRPC's, the agent's outage record
+lets its message follow, and a refusal's words may carry what changed; the
+key is now the failure's status (503, 504, 502) and the run
+(`R.unreachableKey`), so a dismissal holds for the outage and the next one
+is said. A browser test with words that change on every read failed with
+the old key. Every other fault was checked against its source: the band's
+other faults and every status-zone box are /health's, File changed the
+reload's, and the profiles' and plugins' problems the page's own, each
+already settled only once its read is in. Expectations changed: none. Not
+run on the rig. *(2026-11-29)*
+
+**Dismissing a failed read's Last error (#261, PR #263's review).** During
+an outage the agent writes GET /live's failure into `last_error` on every
+failed read, with a new `at` and (but for an outage it already holds, whose
+start stays) new words, so the status zone's "Last error (GET /live)" box,
+dismissed, was back a second later. A `last_error` of kind `live` and a GET
+is now keyed, while /live is not answering, by its command, the kind of
+failure (`liveReadClass`, from the start of the agent's words: Sushi gone,
+not answering in time, failed) and the run (`R.liveReadKey`), from /live's
+source; Broken's "Sushi unreachable" has the same key (`unreachableKey`, by
+the answer's status), so one × hides both. Once /live answers that key is
+not current and is forgotten, so the next outage is said again; the record
+the agent keeps after it (all but an outage's, until a live change works) is
+keyed by its words and `at` again, and the dismissal is carried to it
+(`carryLiveRead`), so the box does not come back when Sushi does.
+Expectations changed: the previous Sushi-unreachable browser test expected
+nothing kept once Sushi answered; it now expects the carried record's key,
+from /health, and no /live key. A browser test with words and `at` new on
+every read failed with the old key. Not run on the rig. *(2026-11-29)*
