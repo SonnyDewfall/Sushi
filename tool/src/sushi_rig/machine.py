@@ -44,8 +44,9 @@ KINDS = ("switch", "expression")
 # each press (FBV Control's Toggle). A momentary or single press toggles an
 # effect or a channel; a latching switch is followed, on at 64 and above.
 BEHAVIOURS = ("momentary", "single", "latching")
-# A switch's default job (#224), the device's own on every rig unless the
-# rig's own map takes the switch for something else:
+# A switch's job (#224), the device's own on every rig, whatever the rig's
+# own map says (#266: a job always wins; a rig file's line on the switch is
+# not compiled, with a warning, and only the machine file changes the job):
 #
 # - `next`: on to the next rig in config/rigs/ by file name, as Program
 #   Change counts, and from the last round to the first (the playing
@@ -407,34 +408,9 @@ class MachineSpec:
         return self.controller(name)
 
 
-# What a rig's own map leaves the board without when it takes every switch
-# with a job (#224): said in PEDALS, and in `GET /midi`'s `jobs_lost`.
-JOB_LOST = {
-    "next": "on this rig no pedal moves on",
-    "mute-all": "on this rig no pedal mutes",
-    "previous-rig": "on this rig no pedal goes back",
-}
-
-
-def jobs_lost(devices: list[dict[str, Any]], controller: Any, taken: Any) -> list[dict[str, Any]]:
-    """The jobs no control does on a rig whose map, written for `controller`,
-    takes the controls `taken` (#224): `[{"job", "controls", "warning"}]`,
-    `controls` the ones the map took from it. A rig's own binding of a
-    switch wins over its job on that rig, which is allowed; a job is lost
-    only when every control that has it is taken, so a second board's C
-    still moves on. `devices` is `MachineSpec.devices()`. Pure."""
-    taken = set(taken or ())
-    having: dict[str, list[tuple[str, str]]] = {}
-    for device in devices or []:
-        for control in device.get("controls") or []:
-            if control.get("job"):
-                having.setdefault(control["job"], []).append((device.get("name"), control.get("name")))
-    lost = []
-    for job, holders in having.items():
-        if all(name == controller and control in taken for name, control in holders):
-            lost.append({"job": job, "controls": [control for _, control in holders],
-                         "warning": JOB_LOST.get(job, f"on this rig no pedal does {job}")})
-    return lost
+# A job in a word or two, as the page says it (rig.js's JOB_WORDS) and the
+# compiler's warning for a rig file's line on a switch that has one (#266).
+JOB_WORDS = {"next": "Next", "mute-all": "Mute all", "previous-rig": "Previous"}
 
 
 def _sends(sends: dict[str, Any]) -> tuple[str, int]:

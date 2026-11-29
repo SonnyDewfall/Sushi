@@ -63,9 +63,11 @@ controllers:
   # 1 (0 here); ports 2 to 4 are silent. C and D have jobs on every rig
   # (#224): C is Next, on to the next rig (round from the last to the
   # first), and D is Mute all, the master out to the monitors muted or
-  # unmuted, the takes still recording. A rig's midi: may take C or D for
-  # something else, and on that rig the job is gone (PEDALS says so). A, B,
-  # the pedal, the wah and the toe switch are what a rig's midi: assigns.
+  # unmuted, the takes still recording. A job beats a rig's midi: (#266): a
+  # rig cannot assign C or D, and a rig file's line on either is not used
+  # (PEDALS says "Old line" and offers Drop). This file is where a job is
+  # changed: give C or D another job, or none. A, B, the pedal, the wah and
+  # the toe switch are what a rig's midi: assigns.
   fbv:   # checked with aseqdump on the laptop, 2026-11-22; set up in FBV Control as machines/fbv/sushi-rig-line-6.fbv
     type: pedal
     port: "FBV Express Mk II:FBV Express Mk II MIDI 1"
@@ -78,7 +80,7 @@ controllers:
       # momentary proper (not tried).
       a: {cc: 20, kind: switch, behaviour: single}
       b: {cc: 21, kind: switch, behaviour: single}
-      c: {cc: 22, kind: switch, behaviour: single, job: next}       # Next: a default, a rig may take C
+      c: {cc: 22, kind: switch, behaviour: single, job: next}       # Next, on every rig
       d: {cc: 23, kind: switch, behaviour: single, job: mute-all}   # Mute all: a toggle on each press
       # The pedal is two, by the toe switch's mode: Vol sends CC 7, Wah CC 11.
       # The heel rests at 8 to 13, never 0, and at 14 to 17 just after a

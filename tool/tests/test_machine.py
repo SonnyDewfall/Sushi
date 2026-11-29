@@ -452,22 +452,16 @@ def test_a_machine_file_from_before_224_still_loads_and_does_what_it_says():
     assert list(machine.steppers()) == ["fbv"]
 
 
-def test_a_job_the_rigs_map_takes_is_lost_only_when_no_other_control_has_it():
-    """#224: a rig's own map may take C or D, and on that rig the job is
-    gone, which PEDALS says in a few words; a second board's C still moves
-    on, so then nothing is lost."""
-    from sushi_rig.machine import jobs_lost
+def test_every_job_has_its_word_for_the_page_and_the_compilers_warning():
+    """#266: a job wins on every rig, and the compiler's warning for a rig
+    file's line on its switch names it as the page does (rig.js's
+    JOB_WORDS): "C is Next on every rig"."""
+    from sushi_rig.machine import JOB_WORDS, JOBS
 
-    devices = _with_controllers(_fbv()).devices()
-    assert jobs_lost(devices, "fbv", {"a", "b"}) == []
-    assert jobs_lost(devices, "fbv", {"c"}) == [
-        {"job": "next", "controls": ["c"], "warning": "on this rig no pedal moves on"}]
-    assert jobs_lost(devices, "fbv", {"c", "d"}) == [
-        {"job": "next", "controls": ["c"], "warning": "on this rig no pedal moves on"},
-        {"job": "mute-all", "controls": ["d"], "warning": "on this rig no pedal mutes"}]
-    assert jobs_lost(devices, "mpd218", {"c", "d"}) == [], "a map for another controller takes nothing of this one"
-    second = devices + [{"name": "spare", "controls": [{"name": "x", "job": "next"}]}]
-    assert jobs_lost(second, "fbv", {"c"}) == [], "the spare's Next still moves on"
+    assert set(JOB_WORDS) == set(JOBS)
+    assert JOB_WORDS == {"next": "Next", "mute-all": "Mute all", "previous-rig": "Previous"}
+    rigjs = (Path(__file__).resolve().parents[1] / "src" / "sushi_rig" / "ui" / "static" / "rig.js").read_text()
+    assert 'const JOB_WORDS = { next: "Next", "mute-all": "Mute all", "previous-rig": "Previous" };' in rigjs
 
 
 @pytest.mark.parametrize("controllers, said", [

@@ -50,11 +50,17 @@ the heel, the channel's `level` at the toe, never the master's), a
 `parameter` or a `blend`. A typed device's control may take only what its
 kind can (a switch an on or off, a pedal a sweep), and anything else is
 refused when the rig compiles. A switch with a job in the machine file (#224:
-the FBV's C, Next, and D, Mute all) is a default, not a reservation: a rig's
-map may take it like any other switch, and on that rig it does the map's
-binding instead of its job. That is allowed, and said: PEDALS shows the job
-struck through and, when no other control has it, "on this rig no pedal
-moves on" or "on this rig no pedal mutes" (`GET /midi`'s `jobs_lost`).
+the FBV's C, Next, and D, Mute all) is not a rig's to assign: **a job beats a
+rig's map** (#266). A line on one is not refused, so an older rig file still
+compiles and plays, but the line is not used: it is left out of the compile,
+the switch does its job, and `up` warns, naming the rig, the control, its job
+and the line ("C is Next on every rig (its job in the machine file), so this
+rig's `{control: c, bypass: lead/drive}` is not used: …"). What such a line
+names is not checked (a plugin or channel gone, say), so it never stops the
+rig: a map's targets are checked when it is compiled against the machine
+file's controller. PEDALS says "Old line" under that switch and offers Drop,
+which takes the line out. Only the machine file changes a job
+([MIDI](midi.md#c-is-next-and-d-is-mute-all-224)).
 
 ## Levels
 

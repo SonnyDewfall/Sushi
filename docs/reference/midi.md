@@ -86,7 +86,7 @@ controller without one (the MPD218's entry) is read as it always was.
 | `kind` | every control | `switch` (a footswitch) or `expression` (a pedal that sweeps) |
 | `behaviour` | a switch | `momentary`: 64 or more when pressed and less when let go. `single`: one message a press, whatever its value. `latching`: its value alternates on each press |
 | `range` | an expression pedal | `[heel, toe]`, what it sends at either end, whole numbers 0 to 127; `[0, 127]` if left out. Informational, but for the heel: see [the volume](#a-pedal-on-a-channels-volume) |
-| `job` | a switch | `next` (`next-rig` is the same, by its old name) or `mute-all`, and `previous-rig` from an older file: the device's own job, on every rig whose map does not take the switch ([below](#c-is-next-and-d-is-mute-all-224)) |
+| `job` | a switch | `next` (`next-rig` is the same, by its old name) or `mute-all`, and `previous-rig` from an older file: the device's own job, on every rig, whatever the rig's map says ([below](#c-is-next-and-d-is-mute-all-224)) |
 
 What a control may be given in a rig's `midi:`:
 
@@ -94,19 +94,25 @@ What a control may be given in a rig's `midi:`:
 |---|---|
 | a switch | `bypass: channel/plugin` (an effect on or off), `mute: channel` (a channel on or off) |
 | an expression pedal | `volume: channel`, `parameter: channel/plugin/parameter`, `blend: [channel, channel]` |
+| a switch with a `job` | nothing: **a job beats a rig's map** (#266). The map's line on it is not used, with a warning, and the job goes on |
+| an untyped CC (the MPD218's knob) | any of them |
+| an untyped note (a pad) | `bypass`, `mute` |
 
 A parameter is everything after the plugin, as Sushi names it, a slash and all:
 `parameter: board/delay/Dry/Wet level` is SWH lcrDelay's mix. A bypass is
 `channel/plugin` exactly.
-| a switch with a `job` | the same as any switch: its job is a default, and the map's binding replaces it on that rig |
-| an untyped CC (the MPD218's knob) | any of them |
-| an untyped note (a pad) | `bypass`, `mute` |
 
 A rig map that names a control the device does not have, gives a switch a
 volume or a parameter, or gives the pedal a bypass or a mute, is refused when it
 compiles (`up`, a switch, the new-rig screen), naming the control and what it
-can take. A map that takes a switch with a job is not refused (#224): see
-[below](#c-is-next-and-d-is-mute-all-224).
+can take. So is a line that names a channel or a plugin the rig does not have,
+the master's volume, a control bound twice, or a second driver of a channel's
+volume (`rigfile.map_problems`). All of that is checked where the map is
+compiled against its controller (`compile_midi`), not when the file is read
+(#266), because only the machine file says which lines a switch's job wins
+over. A line on a switch with a job is never refused, whatever it names, so an
+older rig file still loads and plays: the line is left out of the compile, with
+a warning ([below](#c-is-next-and-d-is-mute-all-224)).
 
 **A footswitch's press depends on how it sends.** Read as "on at 64 and
 above", a switch that sends 127 when pressed and 0 when let go would be on only
@@ -193,9 +199,10 @@ drives is not movable from the page.
 ## C is Next and D is Mute all (#224)
 
 A switch with a `job` in the machine file does it on every rig, including a
-rig with no `midi:` at all, unless the rig's own map takes that switch. On
-the FBV, C is Next and D is Mute all (`machines/example.yaml`); A and B have
-no job, and are a rig's to assign.
+rig with no `midi:` at all. **A job beats a rig's map** (#266): whatever a rig
+file says of that switch, the switch does its job, and only the machine file
+changes or removes it. On the FBV, C is Next and D is Mute all
+(`machines/example.yaml`); A and B have no job, and are a rig's to assign.
 
 **Next** (`job: next`, or `next-rig` by its old name) steps on to the next rig,
 or, while a setlist plays, to its next song.
@@ -259,17 +266,48 @@ It is the page's Mute all too (`POST /rig/mute`, [the agent](agent.md#mute-all-2
 - A press while a lifecycle command or a switch runs is refused and said, as
   a step is.
 
-**A rig's map may take C or D.** It is allowed: on that rig the switch does the
-map's binding, and its job is gone. When no other control has the job, the
-board is then without it, and `GET /midi`'s `jobs_lost` says so; PEDALS shows
-the job struck through, marked **Taken**, its title saying "On this rig no
-pedal moves on." (or "…no pedal mutes."). The rig's binding wins only on the controller its map is written for.
+**A rig's map cannot take C or D** (#266). From the owner's test on the real
+FBV (29 Nov): C and D worked, apart from on a rig whose own map had already
+assigned them, where #224 had let the map win and the job was lost. Now the job
+always wins:
+
+- **`POST /rig/midi/assign` refuses** a switch with a job, 409 `job`, saying
+  the job is the machine file's ([the agent](agent.md#assigning-a-pedal)). The
+  page shows such a switch disabled in its selects ("C · Next", the reason in
+  the option's title).
+- **A rig file that already has a line on C or D** still compiles and plays.
+  The line is left out of the compile (`rigfile.ignored_controls`): nothing of
+  it reaches Sushi or the agent's bindings, and `up` warns, naming the rig, the
+  control, its job and the line: "electric-clean: C is Next on every rig (its
+  job in the machine file), so this rig's `{control: c, bypass: lead/drive}` is
+  not used: …". The compiled config keeps the warnings in `_meta.midi_ignored`.
+  A config compiled before #266 may still bind the switch; the listener drops
+  that binding and keeps the job (`midi_listener.plan_for`).
+- **Whatever such a line names is not checked**: a plugin or a channel the rig
+  no longer has, the master's volume, a second driver of a volume, C twice.
+  It never stops the rig loading, playing, switching or reloading, and it is
+  no pedal anywhere else: it drives no channel's volume (the page does not say
+  "driven by C", a save writes the channel's level, and a real pedal on that
+  volume is assigned), and removing or loading a channel it names is not
+  refused for it (`rigfile.map_jobs` gives these the machine file's job
+  switches).
+- **PEDALS says "Old line"** under that switch's row, on a line of its own so
+  that it is not read as the job not being used, the line in its title, with
+  a one-tap **Drop** that takes the line out of the file: `POST
+  /rig/midi/assign` with `none`, which is never refused for a job (and takes
+  out each of the control's lines), so it is one Undo step, and behind the
+  page's lock as every pedal edit is. `GET /midi`'s `ignored` lists the lines,
+  even when what they name is gone.
+- **To give C or D to a rig**, change its job in the machine file: give it
+  another job, or none (take the `job:` key out). That is the one place a job
+  is changed.
 
 **An older machine file** (A `previous-rig`, B `next-rig`) still loads and does
 what it says: A steps back, B steps on (round from the last rig, now that
-`next-rig` is `next`), and C and D are free. Nothing is moved onto C and D by
-itself; give them `job: next` and `job: mute-all` and take A's and B's away, as
-`machines/example.yaml` does.
+`next-rig` is `next`), and C and D are free. Its A and B win over a rig's map
+too (#266), as any switch with a job does: there, a rig's line on A or B is the
+one not used. Nothing is moved onto C and D by itself; give them `job: next`
+and `job: mute-all` and take A's and B's away, as `machines/example.yaml` does.
 
 The agent listens to every controller with a job on its port, on every rig it
 runs. A rig whose map is on another controller is two ports: the MPD218's map,
@@ -352,25 +390,30 @@ curl localhost:8029/midi
  "controllers": [{"name": "fbv", "type": "pedal", "port": "FBV Express Mk II:FBV Express Mk II MIDI 1", "channel": 0,
    "controls": [
      {"name": "a", "sends": {"cc": 20}, "kind": "switch", "behaviour": "momentary", "range": null, "job": null, "takes": ["bypass", "mute"]},
-     {"name": "c", "sends": {"cc": 22}, "kind": "switch", "behaviour": "momentary", "range": null, "job": "next", "takes": ["bypass", "mute"]},
+     {"name": "c", "sends": {"cc": 22}, "kind": "switch", "behaviour": "momentary", "range": null, "job": "next", "takes": []},
      {"name": "pedal", "sends": {"cc": 7}, "kind": "expression", "behaviour": null, "range": [0, 127], "job": null,
       "takes": ["volume", "parameter", "blend"]}]}],
  "targets": {"bypass": "channel/plugin", "mute": "a channel name", "volume": "a channel name, not the master", "...": "..."},
  "rig": "electric-clean", "rig_problem": null,
  "assignments": {"controller": "fbv", "port": 0, "programs": null,
    "controls": [{"control": "c", "bypass": "lead/drive"}, {"control": "pedal", "volume": "lead"}]},
- "jobs_lost": [{"job": "next", "controls": ["c"], "warning": "on this rig no pedal moves on"}],
+ "ignored": [{"control": "c", "job": "next", "line": {"control": "c", "bypass": "lead/drive"},
+   "said": "{control: c, bypass: lead/drive}",
+   "warning": "electric-clean: C is Next on every rig (its job in the machine file), so this rig's `{control: c, bypass: lead/drive}` is not used: ..."}],
  "rigs": ["accustomed", "clean", "..."], "listening": "listening",
  "behind": {"midi": false, "agent": false, "restart": false}}
 ```
 
 - `controllers` lists every controller in the machine file the running rig was
   compiled against, or this host's file when no rig is up. A control's `job`
-  is its default (#224); it takes what its kind takes all the same.
-- `jobs_lost` is each job no control does on the running rig, because the map
-  it plays takes every control that has it, with the warning PEDALS shows. It
-  is read from the compiled config that plays, as the listener's bindings
-  are, not the rig file, which may be ahead of it until a restart.
+  is what it does on every rig (#224); a switch with one `takes` nothing
+  (#266).
+- `ignored` is each line of the running rig file's `midi:` on a switch with a
+  job (#266), `{control, job, line, said, warning}`: not used, since the job
+  wins, with the line in YAML's flow style (`said`) and the warning `up` gives.
+  It is read from the rig file, since that is what Drop changes; PEDALS shows
+  each as "Old line". `[]` when there are none. It replaces #224's `jobs_lost`: a job
+  is never lost now.
 - `assignments` is the running rig file's `midi:`, as the file says it, or
   null when it has none.
 - `rigs` is the order Next steps through.
@@ -388,8 +431,9 @@ the rig file's `midi:` as you would by hand, keeping the file's comments,
 compiled and refused as above, so a page cannot write a map a compile would
 refuse:
 
-- a control takes only what its kind may (`takes`), one with a job too (its
-  job is then off on that rig, and said);
+- a control takes only what its kind may (`takes`); a switch with a job takes
+  nothing, and assigning it is refused (`job`, #266), while taking it off
+  (`none`, the page's Drop) is allowed, to drop a stale line;
 - a target holds one control of a binding, and a control does one thing on a
   rig: assigning one in use moves it, after the page asks;
 - the map's `controller` is filled in on the first assignment when the

@@ -91,6 +91,7 @@ def save_rig(
     raw: dict[str, Any] | None = None,
     state: dict[str, Any] | None = None,
     edits: dict[str, Any] | None = None,
+    machine_file: Path | None = None,
 ) -> Path:
     """Capture the running Sushi's state and write it into a rig of channels,
     `<name>.yaml` beside `rig_path` (#30's last slice, the half SAVE is).
@@ -127,7 +128,7 @@ def save_rig(
     """
     import yaml
 
-    from .rigfile import RigFileError, fold_state, write_rig
+    from .rigfile import RigFileError, fold_state, map_jobs, write_rig
     from .spec import looks_like_rig_file
 
     rig_path = Path(rig_path)
@@ -158,8 +159,16 @@ def save_rig(
     # (rigfile.merged_state).
     for values in state.get("processors", {}).values():
         values.pop("properties", None)
+    # The map's lines on a switch with a job (#266) drive no volume, so a
+    # channel's level is saved as any other's: read against the machine file
+    # the run was compiled for (the agent's), else this host's.
+    if machine_file is None:
+        from .machine import machine_path
+        from .paths import checkout_root
+
+        machine_file = machine_path(checkout_root())
     try:
-        folded = fold_state(raw, state, edits)
+        folded = fold_state(raw, state, edits, ignore=map_jobs(raw, machine_file))
     except RigFileError as exc:
         raise SaveError("; ".join(exc.problems)) from exc
 

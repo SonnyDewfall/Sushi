@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 import queue
 import threading
 import time
@@ -902,14 +903,19 @@ MOMENTARY_MUTE = {"control": "a", "cc": 20, "channel": 0, "mute": "main", "switc
 
 class PedalboardWorld(FakeWorld):
     """The MPD218's map on its port, and the FBV's jobs (and `fbv_raw`, its
-    own map's bindings, which take their controls' jobs, #224) on another:
-    two feeds, as `plan_for` makes them for a rig mapped on the MPD218 on a
-    machine with the FBV."""
+    own map's bindings) on another: two feeds, as `plan_for` makes them for
+    a rig mapped on the MPD218 on a machine with the FBV. A stand-in that
+    does not decide what wins: `fbv_raw` on a control with a job is refused
+    here, and a test of a job beating a rig's map (#266) goes through the
+    real `plan_for` (`real_plan_agent`)."""
 
     def __init__(self, raw=None, fbv_raw=(), refuse_port=None, absent_port=None, unavailable=None,
                  fbv_required=False):
         super().__init__(raw=raw)
         self.fbv_raw = list(fbv_raw)
+        jobbed = {c for c, m in FBV["model"].items() if m.get("job")}
+        assert not [e for e in self.fbv_raw if e.get("control") in jobbed], \
+            "a binding on a switch with a job: test that through the real plan_for (real_plan_agent)"
         self.refuse_port = refuse_port
         self.absent_port = absent_port  # opens with its pedal not plugged in, as AlsaPort does
         self.unavailable = unavailable  # MidiUnavailable from opening it: no alsa-midi
@@ -921,8 +927,7 @@ class PedalboardWorld(FakeWorld):
     def plan(self, described, root):
         if not described.get("running"):
             return Off("no rig is running")
-        own = parse_bindings(self.fbv_raw).controls
-        fbv = Bindings(own + midi_listener.job_bindings(FBV, {b.control for b in own}))
+        fbv = Bindings(parse_bindings(self.fbv_raw).controls + midi_listener.job_bindings(FBV))
         feeds = (Feed("mpd218", PORT_NAME, parse_bindings(self.raw)),) if self.raw else ()
         return midi_listener.Plan(described.get("config_name"),
                                   feeds=feeds + (Feed("fbv", FBV_PORT, fbv, self.fbv_required),))
@@ -1204,6 +1209,51 @@ def pedal_files(root, midi=""):
     return dict(RIG_UP, config=str(compiled), machine=str(root / "machines" / "box.yaml"))
 
 
+def real_plan_agent(tmp_path, midi="", agent_bindings=None, world=None):
+    """An agent whose listener plans with the real `plan_for` from real files
+    (`pedal_files`: the FBV's machine file, the rigs, the running compiled
+    config), over fake ports: for what the plan decides, a job beating a
+    rig's map included (#266). `agent_bindings` is the running config's
+    `_midi_agent`, as a config compiled before #266 may hold them."""
+    import json
+
+    described = pedal_files(tmp_path, midi=midi)
+    config = {"tracks": [], "_meta": {"midi_controller": "fbv"} if midi else {}}
+    if agent_bindings:
+        config["_midi_agent"] = agent_bindings
+    Path(described["config"]).write_text(json.dumps(config))
+    world = world or FakeWorld()
+    agent, fake, _, runner, rig = midi_agent(world, described=described)
+    agent.root = tmp_path
+    agent._midi_world = World(open_port=world.open_port, rigs=lambda root: list(RIGS))
+    return agent, fake, world, runner
+
+
+def test_c_on_a_rig_whose_file_and_config_map_c_steps_and_toggles_nothing(tmp_path):
+    """#266, through the real `plan_for`: the rig file has a line on C and
+    the running config (compiled before #266) binds it to the drive. C is
+    Next all the same: a press switches the rig, and the drive is not
+    bypassed."""
+    stale = {"control": "c", "cc": 22, "channel": 0, "bypass": "main/drive", "switch": "momentary"}
+    agent, fake, world, runner = real_plan_agent(
+        tmp_path, midi="midi:\n  controller: fbv\n  controls:\n  - {control: c, bypass: main/drive}\n",
+        agent_bindings=[stale])
+
+    async def test(client):
+        await agent.midi_adopt()
+        await until(lambda: agent._midi["state"] == "listening")
+        assert [b for b in agent._midi["bindings"] if b.startswith("c:")] == ["c: cc 22 on channel 0 (momentary), step next"], \
+            agent._midi["bindings"]
+        press(world.ports[-1], 22)
+        await until(lambda: runner.calls)
+        await settle(agent)
+        await until(lambda: len(runner.calls) == 2)
+        assert runner.calls == [["down"], ["up", "lead", "--no-tuner"]], "on to the next rig"
+        assert not [w for w in fake.writes() if w[0] == "set_bypass"], "the drive was not toggled"
+
+    served(agent, test)
+
+
 def test_a_rig_with_no_map_has_its_steps_served_and_the_listener_follows_the_lifecycle(tmp_path):
     """C and D on every rig: the real `plan_for`, reading the machine file, on
     a rig whose file has no midi:. The listener opens with the rig, closes
@@ -1264,11 +1314,15 @@ def test_get_midi_gives_the_devices_what_each_control_may_take_and_the_rigs_assi
         controls = {c["name"]: c for c in fbv["controls"]}
         assert controls["a"] == {"name": "a", "sends": {"cc": 20}, "kind": "switch", "behaviour": "momentary",
                                  "range": None, "job": None, "takes": ["bypass", "mute"]}
-        # C's Next is a default, which a rig may take (#224).
-        assert controls["c"]["job"] == "next" and controls["c"]["takes"] == ["bypass", "mute"]
-        assert controls["d"]["job"] == "mute-all"
-        # This rig's map takes C: allowed, and said.
-        assert body["jobs_lost"] == [{"job": "next", "controls": ["c"], "warning": "on this rig no pedal moves on"}]
+        # C's Next wins on every rig (#266): it takes nothing.
+        assert controls["c"]["job"] == "next" and controls["c"]["takes"] == []
+        assert controls["d"]["job"] == "mute-all" and controls["d"]["takes"] == []
+        # This rig's file still has a line on C: not used, and said, for PEDALS to offer to drop.
+        (ignored,) = body["ignored"]
+        assert {k: ignored[k] for k in ("control", "job", "line")} == {
+            "control": "c", "job": "next", "line": {"control": "c", "bypass": "main/drive"}}
+        assert ignored["warning"].startswith("guitar_vocal: C is Next on every rig")
+        assert "jobs_lost" not in body
         assert controls["pedal"]["takes"] == ["volume", "parameter", "blend"]
         assert controls["pedal"]["range"] == [0, 127]
         assert body["targets"]["volume"] == "a channel name, not the master"
@@ -1472,7 +1526,8 @@ def test_an_unreadable_rig_file_is_said_in_health():
 # #210: a mute the monitors hear, beside a volume pedal on the same channel
 # --------------------------------------------------------------------------- #
 
-LATCHING_MUTE = {"control": "c", "cc": 22, "channel": 0, "mute": "main", "switch": "latching"}
+# On B: C and D have jobs, which win on every rig (#266).
+LATCHING_MUTE = {"control": "b", "cc": 21, "channel": 0, "mute": "main", "switch": "latching"}
 
 
 def test_a_latching_mute_bypasses_the_send_and_leaves_the_volume_pedals_gain_alone():
@@ -1490,7 +1545,7 @@ def test_a_latching_mute_bypasses_the_send_and_leaves_the_volume_pedals_gain_alo
         await agent.midi_adopt()
         await until(lambda: agent._midi["state"] == "listening")
         fbv = world.named[FBV_PORT]
-        fbv.send(0xB0, 22, 127)      # the toe: muted
+        fbv.send(0xB0, 21, 127)      # the toe: muted
         await until(lambda: fake.writes())
         await settle(agent)
         assert fake.writes() == [("set_bypass", "main_send", True)]
@@ -1499,7 +1554,7 @@ def test_a_latching_mute_bypasses_the_send_and_leaves_the_volume_pedals_gain_alo
         await settle(agent)
         assert fake.bypassed["main_send"] is True, "the heel's silence did not unmute it"
         assert gains(fake) == [0.0]
-        fbv.send(0xB0, 22, 0)        # the toe again: unmuted, the pedal's gain left where it is
+        fbv.send(0xB0, 21, 0)        # the toe again: unmuted, the pedal's gain left where it is
         await until(lambda: len(fake.writes()) == 3)
         await settle(agent)
         assert fake.writes()[-1] == ("set_bypass", "main_send", False)

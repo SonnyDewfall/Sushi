@@ -1023,12 +1023,13 @@ control of the device the running rig's map is for into that rig's file's
 `midi:` (the shape is [MIDI](midi.md#the-device-model-191)'s):
 
 ```bash
-curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "bypass": "board/drive"}'   # C turns the drive on and off
-curl -X POST localhost:8029/rig/midi/assign -d '{"control": "d", "mute": "vocal"}'           # D, the vocal channel
+curl -X POST localhost:8029/rig/midi/assign -d '{"control": "a", "bypass": "board/drive"}'   # A turns the drive on and off
+curl -X POST localhost:8029/rig/midi/assign -d '{"control": "b", "mute": "vocal"}'           # B, the vocal channel
 curl -X POST localhost:8029/rig/midi/assign -d '{"control": "pedal", "volume": "lead"}'      # the pedal rides lead's volume
 curl -X POST localhost:8029/rig/midi/assign -d '{"control": "pedal", "parameter": "lead/hall/Mix"}'
 curl -X POST localhost:8029/rig/midi/assign -d '{"control": "pedal", "blend": ["clean", "lead"]}'
-curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}'              # C does nothing on this rig
+curl -X POST localhost:8029/rig/midi/assign -d '{"control": "a", "none": true}'              # A does nothing on this rig
+curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}'              # a stale line on C dropped (#266)
 ```
 
 - **One control, one thing.** The control's own entry is changed in place,
@@ -1037,8 +1038,8 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
   from what); a blend turned round, the same control on the same two
   channels with heel and toe the other way (the page's **Swap**, #222), is
   not a move but `change.swapped`. Another control with the same binding on the same target
-  is taken off it (`change.replaced`): choosing C for an effect D switched
-  means C instead of D. A blend's pair is the same target in either order
+  is taken off it (`change.replaced`): choosing A for an effect B switched
+  means A instead of B. A blend's pair is the same target in either order
   (`rigedit.same_target`): the wah on `[vocal, board]` takes the pedal off
   `[board, vocal]`, since both drive the same two volumes. `none` takes the control's entry out; a map left with
   no controls and no `programs` is taken out whole, so the rig no longer
@@ -1050,6 +1051,14 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
   the machine file with a `type` is written in (`change.controller_set`);
   several is `409 which_controller` with their names in `controllers`, and
   the assignment again with `controller` writes it.
+- **A switch with a job is refused** (#266): `409 job`, with the job in
+  `job`, nothing written. A job beats a rig's map: "C is Next on every rig:
+  its job is sonny-dewfall-XPS-9320.yaml's, and a job always wins over a rig's
+  pedal map, so C cannot be assigned here. Give it another job, or none, in
+  sonny-dewfall-XPS-9320.yaml to free it". The machine file is where a job is
+  changed. `none` on one is never refused: it is how a rig file's line on it,
+  which is not used, is dropped (PEDALS' **Drop**), written, live and undone as
+  taking any control off is.
 - **The compiler decides.** The edited file goes through
   `rig.compile_rig_draft` against the run's machine file, as a channel edit
   does, and nothing is written unless it passes: `409 rig_problem` with
@@ -1151,15 +1160,20 @@ agent's real route, the real compiler and `write_rig` on copies of a rig file
 in a temporary checkout, and the agent's real listener on a fake port
 (`tool/tests/test_agent_midi_assign.py`).
 
-**A switch with a job** (#224: C's Next, D's Mute all) is assigned like any
-switch. On that rig the map's binding wins and the job is off: `GET /midi`'s
-`jobs_lost` says what the board is then without, when no other control has
-the job ("on this rig no pedal moves on"), and PEDALS shows it.
+**A switch with a job** (#224: C's Next, D's Mute all) does its job on every
+rig: a job beats a rig's map (#266). Assigning one is refused (`409 job`,
+above). A rig file that already has a line on one still compiles and plays,
+without the line, and `up` warns of it; `GET /midi`'s `ignored` lists such
+lines (`{control, job, line, said, warning}`), which PEDALS shows as "Old line"
+with a Drop. What such a line names is never checked (a plugin or a channel
+gone, the master's volume, a second driver): the map's targets are checked
+where it is compiled against its controller, and these lines are left out
+there, so they never stop a rig, a save, a channel's removal or load. #224's `jobs_lost` is gone: a job is never lost now.
 
 ## Mute all (#224)
 
 The master out to the monitors muted, from the page or from a switch whose
-job is `mute-all` (the FBV's D, by default; [MIDI](midi.md#c-is-next-and-d-is-mute-all-224)):
+job is `mute-all` (the FBV's D; [MIDI](midi.md#c-is-next-and-d-is-mute-all-224)):
 
 ```bash
 curl -X POST localhost:8029/rig/mute -d '{"muted": true}'    # {"ok": true, "muted": true, "was": false, "kept": true}

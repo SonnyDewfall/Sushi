@@ -722,6 +722,21 @@ def test_a_note_cannot_sweep_and_an_unknown_control_is_named():
     ([{"control": "knob1", "parameter": "lead/verb/Mix"}], "'verb', which is not in lead's chain"),
     ([{"control": "knob1", "mute": "bass"}], "mute names channel 'bass'"),
     ([{"control": "knob1", "mute": "lead"}, {"control": "knob1", "mute": "clean"}], "bound twice"),
+])
+def test_a_midi_map_that_names_what_the_rig_lacks_is_refused_where_it_compiles(controls, said):
+    """#266: what a map's lines name is checked where the map is compiled,
+    against its controller (`map_problems` in `compile_midi`), not when the
+    file is read, so a line a switch's job wins over can never stop a rig
+    from loading. `up`, a switch and every page edit compile, so each is
+    still refused there."""
+    rig = parse_rig(_midi_rig(controls))
+    with pytest.raises(RigFileError, match=said):
+        compile_midi(rig, MPD218)
+    with pytest.raises(RigFileError, match=said):
+        rigfile.emit_rig(rig, controller=MPD218)
+
+
+@pytest.mark.parametrize("controls, said", [
     ([{"control": "knob1", "parameter": "lead/hall"}], "channel/plugin/parameter"),
     ([{"control": "knob1", "mute": "lead", "bypass": "lead/drive"}], "exactly one of"),
     ([{"control": "knob1", "mute": "lead", "range": [0, 1]}], "range applies to a parameter only"),
@@ -913,15 +928,15 @@ def test_fold_state_does_not_save_a_blended_channels_gain_as_its_level():
 # --------------------------------------------------------------------------- #
 
 # `MachineSpec.controller("fbv")` for the machine files' FBV entry (#224: A
-# and B free, C Next and D Mute all), with C latching to show both
-# behaviours.
+# and B free, C Next and D Mute all), with B latching to show both
+# behaviours on switches a rig's map may take (#266: C's and D's jobs win).
 FBV = {
     "port": "FBV Express Mk II:FBV Express Mk II MIDI 1", "channel": 0, "type": "pedal",
     "controls": {"a": ("cc", 20), "b": ("cc", 21), "c": ("cc", 22), "d": ("cc", 23), "pedal": ("cc", 7)},
     "model": {
         "a": {"kind": "switch", "behaviour": "momentary", "range": None, "job": None},
-        "b": {"kind": "switch", "behaviour": "momentary", "range": None, "job": None},
-        "c": {"kind": "switch", "behaviour": "latching", "range": None, "job": "next"},
+        "b": {"kind": "switch", "behaviour": "latching", "range": None, "job": None},
+        "c": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "next"},
         "d": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "mute-all"},
         "pedal": {"kind": "expression", "behaviour": None, "range": [0, 127], "job": None},
     },
@@ -955,45 +970,85 @@ def test_a_momentary_switch_toggles_through_the_agent_and_a_latching_one_is_foll
     marked to toggle; a latching one's goes to the agent too (#210), marked
     to follow its value, since the mute is the send's bypass."""
     section, agent = compile_midi(_fbv_rig([
-        {"control": "d", "mute": "lead"},
-        {"control": "c", "bypass": "lead/drive"},
+        {"control": "a", "mute": "lead"},
+        {"control": "b", "bypass": "lead/drive"},
     ]), FBV)
     assert agent == [
-        {"control": "d", "cc": 23, "channel": 0, "mute": "lead", "switch": "momentary"},
-        {"control": "c", "cc": 22, "channel": 0, "bypass": "lead/drive", "switch": "latching"},
+        {"control": "a", "cc": 20, "channel": 0, "mute": "lead", "switch": "momentary"},
+        {"control": "b", "cc": 21, "channel": 0, "bypass": "lead/drive", "switch": "latching"},
     ]
     assert section == {}
-    latching = dict(FBV, model={**FBV["model"], "d": dict(FBV["model"]["d"], behaviour="latching")})
-    section, agent = compile_midi(_fbv_rig([{"control": "d", "mute": "lead"}]), latching)
-    assert agent == [{"control": "d", "cc": 23, "channel": 0, "mute": "lead", "switch": "latching"}]
+    latching = dict(FBV, model={**FBV["model"], "a": dict(FBV["model"]["a"], behaviour="latching")})
+    section, agent = compile_midi(_fbv_rig([{"control": "a", "mute": "lead"}]), latching)
+    assert agent == [{"control": "a", "cc": 20, "channel": 0, "mute": "lead", "switch": "latching"}]
     assert section == {}
 
 
 def test_the_agent_reads_what_the_compiler_writes_for_a_footswitch():
     from sushi_rig.midi_listener import parse_bindings
 
-    _, agent = compile_midi(_fbv_rig([{"control": "d", "mute": "lead"},
-                                      {"control": "c", "bypass": "lead/drive"}]), FBV)
+    _, agent = compile_midi(_fbv_rig([{"control": "a", "mute": "lead"},
+                                      {"control": "b", "bypass": "lead/drive"}]), FBV)
     parsed = parse_bindings(agent)
     assert [(b.control, b.action, b.switch) for b in parsed.controls] == [
-        ("d", "mute", "momentary"), ("c", "bypass", "latching")]
+        ("a", "mute", "momentary"), ("b", "bypass", "latching")]
 
 
-def test_a_switch_with_a_job_may_be_taken_by_a_rigs_map():
-    """#224: C's Next and D's Mute all are defaults; a rig's map may take
-    either (the listener then leaves the job out on that rig), and A and B
-    are free, as any switch is. An older file's previous-rig is no
-    different."""
-    _, agent = compile_midi(_fbv_rig([{"control": "a", "bypass": "lead/drive"}, {"control": "b", "mute": "lead"},
-                                      {"control": "c", "bypass": "lead/drive"}, {"control": "d", "mute": "clean"}]),
-                            dict(FBV, model={**FBV["model"], "a": dict(FBV["model"]["a"], job="previous-rig")}))
-    assert [(a["control"], "bypass" if "bypass" in a else "mute") for a in agent] == [
-        ("a", "bypass"), ("b", "mute"), ("c", "bypass"), ("d", "mute")]
+def test_a_rigs_line_on_a_switch_with_a_job_is_not_compiled_and_said():
+    """#266: a job always wins. C's Next and D's Mute all are the switch's on
+    every rig, so a rig file's own line on C or D is left out of the compile,
+    not refused (an older rig file still plays), with a warning naming the
+    rig, the control, its job and the line. A and B are free, as any switch
+    is; an older machine file's A (previous-rig) wins in the same way."""
+    old = dict(FBV, model={**FBV["model"], "a": dict(FBV["model"]["a"], job="previous-rig")})
+    rig = _fbv_rig([{"control": "a", "bypass": "lead/drive"}, {"control": "b", "mute": "lead"},
+                    {"control": "c", "bypass": "lead/drive"}, {"control": "d", "mute": "clean"}])
+    _, agent = compile_midi(rig, old)
+    assert [(a["control"], "bypass" if "bypass" in a else "mute") for a in agent] == [("b", "mute")]
+    ignored = rigfile.ignored_controls(rig, old)
+    assert [(i["control"], i["job"], i["line"]) for i in ignored] == [
+        ("a", "previous-rig", {"control": "a", "bypass": "lead/drive"}),
+        ("c", "next", {"control": "c", "bypass": "lead/drive"}),
+        ("d", "mute-all", {"control": "d", "mute": "clean"})]
+    assert ignored[1]["warning"] == (
+        f"{rig.name}: C is Next on every rig (its job in the machine file), so this rig's "
+        "`{control: c, bypass: lead/drive}` is not used: drop the line from the rig file's midi:, or give C "
+        "another job, or none, in the machine file")
+    assert "D is Mute all on every rig" in ignored[2]["warning"]
+    assert "A is Previous on every rig" in ignored[0]["warning"]
+    assert rigfile.ignored_controls(rig, None) == [], "no controller to read the map against: nothing said"
+    assert rigfile.ignored_controls(_fbv_rig([{"control": "a", "bypass": "lead/drive"}]), FBV) == []
+
+
+def test_a_line_on_a_switch_with_a_job_is_not_used_whatever_it_binds():
+    """#266: what the line asks for does not matter, a binding a switch
+    cannot take included: the job wins, so the line is left out with the
+    warning rather than refused."""
+    rig = _fbv_rig([{"control": "c", "volume": "lead"}, {"control": "pedal", "volume": "clean"}])
+    section, agent = compile_midi(rig, FBV)
+    assert [m["plugin_name"] for m in section["cc_mappings"]] == ["clean_send"]
+    assert [a["control"] for a in agent] == ["pedal"]
+    assert [i["line"] for i in rigfile.ignored_controls(rig, FBV)] == [{"control": "c", "volume": "lead"}]
+
+
+def test_the_compiled_config_carries_the_warning_for_up(tmp_path):
+    """#266: `compile_rig` keeps the warnings in the config's `_meta`
+    (`MIDI_IGNORED`), which `up` says (`prepare_rig`, through
+    `ignored_warnings`); a rig with none carries no key, so every other
+    rig compiles exactly as before."""
+    rig = _fbv_rig([{"control": "c", "bypass": "lead/drive"}, {"control": "a", "mute": "lead"}])
+    config = rigfile.emit_rig(rig, controller=FBV)
+    (said,) = rigfile.ignored_warnings(config)
+    assert said.startswith(f"{rig.name}: C is Next on every rig") and "{control: c, bypass: lead/drive}" in said
+    assert [e["control"] for e in config[rigfile.AGENT_BINDINGS]] == ["a"]
+    plain = rigfile.emit_rig(_fbv_rig([{"control": "a", "mute": "lead"}]), controller=FBV)
+    assert rigfile.MIDI_IGNORED not in plain["_meta"] and rigfile.ignored_warnings(plain) == []
+    assert rigfile.ignored_warnings({}) == [] and rigfile.ignored_warnings({"_meta": {rigfile.MIDI_IGNORED: 3}}) == []
 
 
 @pytest.mark.parametrize("controls, said", [
-    ([{"control": "c", "volume": "lead"}], "'c' is a switch, which can take bypass or mute, not a volume"),
-    ([{"control": "d", "parameter": "lead/hall/Mix"}], "is a switch, which can take bypass or mute, not a parameter"),
+    ([{"control": "a", "volume": "lead"}], "'a' is a switch, which can take bypass or mute, not a volume"),
+    ([{"control": "b", "parameter": "lead/hall/Mix"}], "is a switch, which can take bypass or mute, not a parameter"),
     ([{"control": "pedal", "bypass": "lead/drive"}],
      "'pedal' is an expression pedal, which can take volume or parameter or blend, not a bypass"),
     ([{"control": "pedal", "mute": "lead"}], "is an expression pedal, which can take"),
@@ -1006,9 +1061,9 @@ def test_a_control_given_what_its_kind_cannot_take_is_refused(controls, said):
 
 def test_a_pedal_on_the_masters_volume_is_refused_naming_the_cap():
     with pytest.raises(RigFileError, match=r"cannot drive the master's volume.*#172"):
-        _fbv_rig([{"control": "pedal", "volume": "master"}])
+        compile_midi(_fbv_rig([{"control": "pedal", "volume": "master"}]), FBV)
     with pytest.raises(RigFileError, match="volume names channel 'bass'"):
-        _fbv_rig([{"control": "pedal", "volume": "bass"}])
+        compile_midi(_fbv_rig([{"control": "pedal", "volume": "bass"}]), FBV)
 
 
 def test_an_expression_pedal_may_sweep_any_effects_parameter_the_masters_included():
@@ -1018,8 +1073,8 @@ def test_an_expression_pedal_may_sweep_any_effects_parameter_the_masters_include
 
 def test_two_controls_on_one_channels_volume_are_refused():
     with pytest.raises(RigFileError, match="knob1 and knob2 both drive lead's volume"):
-        parse_rig(_midi_rig([{"control": "knob1", "blend": ["clean", "lead"]},
-                             {"control": "knob2", "volume": "lead"}]))
+        compile_midi(parse_rig(_midi_rig([{"control": "knob1", "blend": ["clean", "lead"]},
+                                          {"control": "knob2", "volume": "lead"}])), MPD218)
 
 
 def test_an_untyped_controllers_cc_may_take_a_volume_too():
@@ -1043,21 +1098,23 @@ def test_a_channel_a_pedal_drives_the_volume_of_is_not_saved_from_its_position()
 
 def test_what_each_control_may_take():
     assert rigfile.takes("cc", FBV["model"]["a"]) == ("bypass", "mute")
-    assert rigfile.takes("cc", FBV["model"]["c"]) == ("bypass", "mute"), "a job is a default (#224)"
+    assert rigfile.takes("cc", FBV["model"]["b"]) == ("bypass", "mute")
+    assert rigfile.takes("cc", FBV["model"]["c"]) == (), "a job wins on every rig (#266)"
+    assert rigfile.takes("cc", FBV["model"]["d"]) == ()
     assert rigfile.takes("cc", FBV["model"]["pedal"]) == ("volume", "parameter", "blend")
     assert rigfile.takes("note", None) == ("bypass", "mute")
     assert set(rigfile.takes("cc", None)) == {"blend", "parameter", "mute", "bypass", "volume"}
 
 
 def test_a_single_switch_toggles_through_the_agent_as_a_momentary_one_does():
-    single = dict(FBV, model={**FBV["model"], "d": dict(FBV["model"]["d"], behaviour="single"),
-                              "c": dict(FBV["model"]["c"], behaviour="single")})
-    section, agent = compile_midi(_fbv_rig([{"control": "d", "mute": "lead"},
-                                            {"control": "c", "bypass": "lead/drive"}]), single)
+    single = dict(FBV, model={**FBV["model"], "a": dict(FBV["model"]["a"], behaviour="single"),
+                              "b": dict(FBV["model"]["b"], behaviour="single")})
+    section, agent = compile_midi(_fbv_rig([{"control": "a", "mute": "lead"},
+                                            {"control": "b", "bypass": "lead/drive"}]), single)
     assert section == {}
     assert agent == [
-        {"control": "d", "cc": 23, "channel": 0, "mute": "lead", "switch": "single"},
-        {"control": "c", "cc": 22, "channel": 0, "bypass": "lead/drive", "switch": "single"},
+        {"control": "a", "cc": 20, "channel": 0, "mute": "lead", "switch": "single"},
+        {"control": "b", "cc": 21, "channel": 0, "bypass": "lead/drive", "switch": "single"},
     ]
 
 

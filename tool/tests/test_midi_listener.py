@@ -618,13 +618,6 @@ def test_the_machine_files_controls_with_jobs_are_bindings_of_their_own():
     assert ml.job_bindings({"port": "x:y", "channel": "all", "controls": {"k": ("cc", 3)}}) == ()
 
 
-def test_a_control_the_rigs_map_takes_loses_its_job_on_that_rig():
-    """#224: a rig's own map may take C or D; its binding is what the
-    switch does there, so the job is left out."""
-    assert [b.control for b in ml.job_bindings(FBV, {"c"})] == ["d"]
-    assert ml.job_bindings(FBV, {"c", "d", "a"}) == ()
-
-
 def test_a_machine_file_from_before_224_still_steps_with_a_and_b():
     """An older file's A (previous-rig) and B (next-rig, read as next)
     still step, as the file says: nothing moves onto C and D by itself."""
@@ -733,16 +726,39 @@ def test_a_map_on_another_controller_is_a_second_port_beside_the_steps(tmp_path)
     assert plan.programs
 
 
-def test_a_map_on_the_board_is_one_port_with_both_and_takes_cs_job_when_it_binds_c(tmp_path):
-    """#224: the rig's map binds C, so on this rig C is the map's bypass and
-    not Next; D keeps Mute all."""
+def test_a_map_on_the_board_is_one_port_with_both_and_c_keeps_its_job_on_a_rig_that_maps_it(tmp_path):
+    """#266: a job always wins. The rig's map is for the board and binds A,
+    and a running config compiled before #266 binds C too: C is still Next
+    and D Mute all on this rig, the config's binding of C dropped, and A is
+    the map's."""
     rig = RIG.replace("controller: mpd218", "controller: fbv").replace("control: pad1", "control: c")
+    own_a = dict(MOMENTARY_BYPASS, control="a", cc=20)
     described = rig_files(tmp_path, machine=FBV_MACHINE, rig=rig,
-                          bindings_=[MOMENTARY_BYPASS, PROGRAMS])
+                          bindings_=[MOMENTARY_BYPASS, own_a, PROGRAMS])
     plan = plan_for(described, tmp_path)
     assert [f.controller for f in plan.feeds] == ["fbv"]
-    assert [(b.control, b.action) for b in plan.bindings.controls] == [("c", "bypass"), ("d", "mute_all")]
-    assert dispatch(cc(127, 22), plan.bindings, {})[0] == ToggleBypass("c", "drive")
+    assert [(b.control, b.action) for b in plan.bindings.controls] == [
+        ("a", "bypass"), ("c", "step"), ("d", "mute_all")]
+    assert dispatch(cc(127, 22), plan.bindings, {})[0] == ml.StepRig("c", "next")
+    assert dispatch(cc(127, 20), plan.bindings, {})[0] == ToggleBypass("a", "drive")
+
+
+def test_a_rig_that_maps_c_compiles_to_bindings_that_leave_c_its_job(tmp_path):
+    """#266, through the real compile: a rig file whose map binds C is
+    compiled with no binding of C (the warning is the compiler's), and the
+    listener planned from that config does Next on C and Mute all on D."""
+    import yaml
+
+    from sushi_rig.rigfile import compile_midi, parse_rig
+
+    raw = yaml.safe_load(RIG.replace("controller: mpd218", "controller: fbv").replace("control: pad1", "control: c"))
+    _, agent = compile_midi(parse_rig(raw), FBV)
+    assert [e.get("control") for e in agent if "control" in e] == [], "C's line is not compiled"
+    described = rig_files(tmp_path, machine=FBV_MACHINE, rig=yaml.safe_dump(raw), bindings_=agent or False)
+    plan = plan_for(described, tmp_path)
+    assert [(b.control, b.action, b.target) for b in plan.feeds[0].bindings.controls] == [
+        ("c", "step", "next"), ("d", "mute_all", "master")]
+    assert dispatch(cc(127, 22), plan.feeds[0].bindings, {})[0] == ml.StepRig("c", "next")
 
 
 def test_a_machine_file_that_does_not_validate_is_a_named_problem_not_silently_no_jobs(tmp_path):
@@ -1139,10 +1155,10 @@ def test_the_real_fbvs_messages_through_the_committed_machine_file_and_a_rig_usi
     # The pedal's volume and the wah's sweep are Sushi's; nothing is on CC 0.
     assert sorted(m["cc_number"] for m in section["cc_mappings"]) == [7, 11]
     parsed = parse_bindings(agent)
-    # Every control is the map's, C and D too (#224): no job is left.
-    taken = {b.control for b in parsed.controls}
-    assert ml.job_bindings(fbv, taken) == ()
-    parsed = ml.Bindings(parsed.controls + ml.job_bindings(fbv, taken), parsed.programs)
+    # Every control is the map's but C and D, whose jobs win (#266): the
+    # map's lines on them are not compiled.
+    assert {b.control for b in parsed.controls} == {"a", "b", "pedal", "toe"}, "the wah is Sushi's"
+    parsed = ml.Bindings(parsed.controls + ml.job_bindings(fbv), parsed.programs)
     heard = [  # (cc, value, seconds), as aseqdump printed them
         (20, 0, 0.0), (0, 0, 0.3), (21, 0, 1.0), (0, 0, 1.3),
         (22, 0, 2.0), (0, 0, 2.3), (22, 0, 3.0), (0, 0, 3.3), (23, 0, 4.0), (0, 0, 4.3),
@@ -1158,7 +1174,7 @@ def test_the_real_fbvs_messages_through_the_committed_machine_file_and_a_rig_usi
         seen.append(type(action).__name__ if action is not None else None)
     assert seen == [
         "ToggleBypass", None, "ToggleMute", None,
-        "ToggleBypass", None, "ToggleBypass", None, "ToggleMute", None,
+        "StepRig", None, "StepRig", None, "MuteAll", None,
         # Resting at 16 or 17 just after a move is the heel too (#210).
         "Snap", "Snap", "Snap", "Snap", "Snap", "Snap", None, None,
         "SetBypass", None, "SetBypass",
@@ -1174,7 +1190,7 @@ def test_the_real_fbvs_c_and_d_do_their_jobs_through_the_committed_machine_file(
 
     for name in ("sonny-dewfall-XPS-9320.yaml", "example.yaml"):
         fbv = MachineSpec.load(checkout_root() / "machines" / name).controller("fbv")
-        parsed = ml.Bindings(ml.job_bindings(fbv, {"a", "b"}))
+        parsed = ml.Bindings(ml.job_bindings(fbv))
         switches: dict = {}
         seen = []
         for number, value, at in ((22, 0, 0.0), (0, 0, 0.3), (23, 0, 1.0), (0, 0, 1.3), (23, 0, 2.0)):

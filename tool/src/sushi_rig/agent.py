@@ -199,8 +199,8 @@ change is in the live log with `source: "midi"`. A momentary or single
 footswitch (#191) toggles its bypass or mute on each press, and a pedal on a
 channel's volume is silenced at its heel. A pedal that is not plugged in is
 waited for, and is a problem only where the rig's own map needs it. A machine
-file's switch with a job (#224) does it on every rig whose own map does not
-take that switch, map or no map: `next` (C's) steps through config/rigs/ by
+file's switch with a job (#224) does it on every rig, whatever the rig's own
+map says (#266), map or no map: `next` (C's) steps through config/rigs/ by
 that same switch path, from the last rig round to the first; `mute-all`
 (D's) toggles Mute all (`_mute_all`); `previous-rig`, an older file's,
 steps back, stopping at the first. A press while a switch or a lifecycle
@@ -5158,14 +5158,15 @@ class Agent:
         `controllers`: each controller of the machine file the run was
         compiled against (this host's with no rig up), `{name, type, port,
         channel, controls}`, each control `{name, sends, kind, behaviour,
-        range, job, takes}` -- `job` its default job (#224: next, mute-all,
-        or previous-rig from an older file), `takes` what a rig's map may
-        bind it to (`rigfile.takes`; a switch with a job too, whose job the
-        map's binding then replaces on that rig). `jobs_lost` is each job no
-        control does on the running rig because the map it plays takes every
-        control that has it (`_jobs_lost`: the compiled config's, as the
-        listener's), with the warning PEDALS shows. `targets` is each binding's target as the rig file writes
-        it. `rig` is the running rig file's name or None, `assignments` its
+        range, job, takes}` -- `job` its job (#224: next, mute-all, or
+        previous-rig from an older file), which it does on every rig (#266),
+        `takes` what a rig's map may bind it to (`rigfile.takes`: nothing,
+        for a switch with a job). `ignored` is each line of the running rig
+        file's map on a switch with a job, `{control, job, line, said,
+        warning}` (`rigfile.ignored_controls`; `said` is the line in YAML's
+        flow style): not used, since the job wins, and what PEDALS offers to
+        drop, whatever the line names (a plugin or channel gone too). `targets` is each binding's target as
+        the rig file writes it. `rig` is the running rig file's name or None, `assignments` its
         `midi:` section as the file says it (None without one), `rigs` the
         order a step and a Program Change count through, and `listening` the
         listener's state (`/health`'s `agent.midi`). A machine file that will
@@ -5184,13 +5185,15 @@ class Agent:
         answer: dict[str, Any] = {
             "machine": machine_file.name, "machine_problem": None, "controllers": [],
             "targets": dict(rigfile.TARGET_SHAPES), "rig": None, "assignments": None, "rig_problem": None,
-            "rigs": midi_listener.program_order(root), "behind": None, "jobs_lost": [],
+            "rigs": midi_listener.program_order(root), "behind": None, "ignored": [],
         }
+        machine: MachineSpec | None = None
         try:
-            machine = MachineSpec.load(machine_file)
-            problems = machine.validate()
+            loaded = MachineSpec.load(machine_file)
+            problems = loaded.validate()
             if problems:
                 raise MachineError("; ".join(problems))
+            machine = loaded
         except MachineError as exc:
             answer["machine_problem"] = " ".join(f"{machine_file.name}: {exc}".split())
         else:
@@ -5212,44 +5215,11 @@ class Agent:
                 if rig.midi is not None:
                     answer["assignments"] = {
                         "controller": rig.midi.controller, "port": rig.midi.port, "programs": rig.midi.programs,
-                        "controls": [
-                            {"control": c.control, c.binding: list(c.target) if isinstance(c.target, tuple)
-                             else c.target, **({"range": list(c.range)} if c.range != (0.0, 1.0) else {})}
-                            for c in rig.midi.controls
-                        ],
+                        "controls": [rigfile.control_line(c) for c in rig.midi.controls],
                     }
-            answer["jobs_lost"] = self._jobs_lost(
-                described, answer["controllers"], rig.midi if answer["rig_problem"] is None else None)
+                    if machine is not None and rig.midi.controller in (machine.controllers or {}):
+                        answer["ignored"] = rigfile.ignored_controls(rig, machine.controller(rig.midi.controller))
         return answer
-
-    @staticmethod
-    def _jobs_lost(described: dict[str, Any], controllers: list[dict[str, Any]], file_map: Any) -> list[dict[str, Any]]:
-        """`machine.jobs_lost` for what plays (#224): a rig's map that takes
-        every switch with a job is allowed, and said in PEDALS ("on this rig
-        no pedal moves on"). Read from the running compiled config, as the
-        listener's `plan_for` reads it (its `_meta` controller and the
-        controls its `_midi_agent` binds), not the rig file, which may be
-        ahead of it until a restart; the file's map only for a config
-        compiled before the controller was recorded in it, as `plan_for`
-        does then."""
-        import json
-
-        from .machine import jobs_lost
-
-        try:
-            config = json.loads(Path(described["config"]).read_text())
-        except (KeyError, TypeError, OSError, ValueError):
-            config = None
-        meta = (config.get("_meta") if isinstance(config, dict) else None) or {}
-        if isinstance(meta, dict) and rigfile.MIDI_CONTROLLER in meta:
-            controller = meta[rigfile.MIDI_CONTROLLER]
-            taken = {e["control"] for e in (config.get(rigfile.AGENT_BINDINGS) or [])
-                     if isinstance(e, dict) and isinstance(e.get("control"), str)}
-        elif file_map is not None:
-            controller, taken = file_map.controller, {c.control for c in file_map.controls}
-        else:
-            return []
-        return jobs_lost(controllers, controller, taken)
 
     def _midi_behind(self, described: dict[str, Any], path: Path, machine_file: Path) -> dict[str, Any] | None:
         """Whether the running rig's pedal mappings are behind its file
@@ -5311,7 +5281,10 @@ class Agent:
         other way, which is not a move), and `assignments`, the file's
         `midi:` after it.
         409 with nothing written: `no_rig`, `machine`, `controller` or
-        `which_controller` (with `controllers` to choose from),
+        `which_controller` (with `controllers` to choose from), `job` (#266:
+        the control is a switch with a job, which it does on every rig; only
+        the machine file changes that, and `none` on it is let through, to
+        drop a rig file's line the job wins over),
         `rig_problem` (the compiler's refusal, `compile_midi`'s words for a
         control that cannot take that target), and for a change that needs a
         restart, `unsaved` (`rigfile_refusal`). 400 for a body of
@@ -5376,6 +5349,13 @@ class Agent:
                 controller, refused = rigedit.pick_controller(current, asked["controller"], machine.devices())
                 if refused is not None:
                     raise RigFileRefused(*refused)
+                if asked["binding"] is not None:
+                    # A switch with a job does it on every rig (#266); `none`
+                    # on one is let through, to drop a stale line.
+                    refused = rigedit.job_refusal(controller, asked["control"], machine.devices(),
+                                                  machine_file.name)
+                    if refused is not None:
+                        raise RigFileRefused(*refused)
                 edited, change = rigedit.with_assignment(raw, controller, asked)
                 if edited == raw:
                     return {"change": change, "unchanged": True, "assignments": rigedit.midi_of(raw)}
@@ -6993,12 +6973,14 @@ class Agent:
         from .take import library_state
 
         root = self._midi_root()
+        # The run's machine file, for the map's lines a job wins over (#266).
+        machine = (state or {}).get("machine") or self.describe().get("machine")
 
         def write() -> tuple[Path, dict[str, Any] | None, bytes]:
             if kept is not None:  # what the file held, for Undo (#209)
                 kept["before"] = target.read_bytes() if target.exists() else None
             out = save_rig(target.stem, source, amp_model=model, amp_parameters=parameters, state=captured,
-                           edits=edits)
+                           edits=edits, machine_file=Path(machine) if machine else None)
             written = out.read_bytes()
             if state is not None and kept is not None and out == source:
                 kept["played"] = self._stamp_after_write(state, kept.get("before"), written)
@@ -7226,7 +7208,10 @@ class Agent:
         # The channels a MIDI blend drives, and by which control (#34): their
         # volume follows the pedal, so the page shows it and does not set it.
         try:
-            blended = rigfile.blend_controls(rigfile.parse_rig(raw))
+            # Not a line on a switch with a job (#266): it drives nothing.
+            parsed = rigfile.parse_rig(raw)
+            jobs = await asyncio.to_thread(rigfile.map_jobs, parsed, run["machine"])
+            blended = rigfile.blend_controls(parsed, jobs)
             blended_note = None
         except Exception as exc:  # noqa: BLE001 -- the channels are still worth listing
             blended = {}
@@ -9553,7 +9538,8 @@ class Agent:
         if copied_amp is not None:
             edited = rigedit.with_amp(edited, copied_amp)
         midi, followed, orphaned = channelcopy.midi_after_load(raw.get("midi"), channel, old.get("chain") or [],
-                                                               entry["chain"])
+                                                               entry["chain"],
+                                                               rigfile.map_jobs(raw, run["machine"]))
         dropped: list[dict[str, Any]] = []
         if "midi" in raw:
             edited["midi"] = midi
@@ -9819,7 +9805,7 @@ class Agent:
         if not [c for c in edited.get("channels") or [] if isinstance(c, dict)]:
             raise RigFileRefused(f"nothing was written: {channel} is {path.stem}'s only channel, and a rig needs "
                                  "one: add another first, or delete the rig", "last_channel")
-        named = rigedit.midi_naming(raw.get("midi"), channel)
+        named = rigedit.midi_naming(raw.get("midi"), channel, rigfile.map_jobs(raw, run["machine"]))
         if named and not drop_midi:
             count = f"{len(named)} control{'s' if len(named) != 1 else ''}"
             raise RigFileRefused(
@@ -11885,16 +11871,19 @@ def running_with_map(running: dict[str, Any], compiled: dict[str, Any], *, midi:
     and the controller they are read from, and, with `midi`, the cc_mappings
     now made live as its `midi` section (the host stays what Sushi opened).
     Pure."""
-    from .rigfile import AGENT_BINDINGS, MIDI_CONTROLLER
+    from .rigfile import AGENT_BINDINGS, MIDI_CONTROLLER, MIDI_IGNORED
 
     updated = copy.deepcopy(running)
     updated.pop(AGENT_BINDINGS, None)
     if compiled.get(AGENT_BINDINGS):
         updated[AGENT_BINDINGS] = copy.deepcopy(compiled[AGENT_BINDINGS])
     meta = dict(updated.get("_meta") or {}) if isinstance(updated.get("_meta"), dict) else {}
-    meta.pop(MIDI_CONTROLLER, None)
-    if MIDI_CONTROLLER in (compiled.get("_meta") or {}):
-        meta[MIDI_CONTROLLER] = compiled["_meta"][MIDI_CONTROLLER]
+    # The controller, and the file's lines a job wins over (#266), as the
+    # edited file's compile says them: a Drop leaves none.
+    for key in (MIDI_CONTROLLER, MIDI_IGNORED):
+        meta.pop(key, None)
+        if key in (compiled.get("_meta") or {}):
+            meta[key] = copy.deepcopy(compiled["_meta"][key])
     updated["_meta"] = meta
     if midi:
         updated.pop("midi", None)

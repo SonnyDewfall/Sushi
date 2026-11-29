@@ -35,7 +35,7 @@ def board_of(controls, extra=()):
     """GET /midi's answer with these assignments, the FBV's controls and `extra`."""
     return {"ok": True, "status": 200, "body": {"ok": True, "controllers": [{**FBV, "controls": FBV["controls"] + list(extra)}],
             "rig": "electric_board", "assignments": {"controller": "fbv", "port": 0, "programs": None, "controls": controls},
-            "jobs_lost": []}}
+            "ignored": []}}
 
 
 BLENDED = board_of([{"control": "pedal", "blend": ["board", "vocal"]}])

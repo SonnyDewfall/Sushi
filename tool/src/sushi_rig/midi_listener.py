@@ -25,7 +25,7 @@ controller's port itself:
 - a Program Change: program n selects the nth rig in config/rigs/, sorted by
   file name, brought up by the agent's lifecycle;
 - a footswitch with a job (#191, #224), from the machine file rather than the
-  rig's map, so on every rig whose own map does not take that switch: `next`
+  rig's map, so on every rig, whatever its own map says (#266): `next`
   (C's) steps on through that same order, from the last rig round to the
   first, or through the playing setlist's songs (#224, the agent's
   `_song_change`); `mute-all` (D's) toggles the master's mute, which the agent keeps in
@@ -425,20 +425,19 @@ def _snap(entry: dict[str, Any], at: str, problems: list[str]) -> Binding | None
 MASTER = "master"
 
 
-def job_bindings(controller: dict[str, Any], taken: Any = ()) -> tuple[Binding, ...]:
+def job_bindings(controller: dict[str, Any]) -> tuple[Binding, ...]:
     """The controls of `controller` (`MachineSpec.controller`'s description,
     `model` and all) that have a job, as bindings: the device's own, read
     from the machine file and not from any rig's map (#191, #224). `next`
     and `previous-rig` step rigs (`step`, "next" or "previous"); `mute-all`
-    toggles the master's mute (`mute_all`). A control in `taken`, which the
-    running rig's own map binds, is left out: on that rig the map's binding
-    is what it does (#224)."""
+    toggles the master's mute (`mute_all`). On every rig, whatever its map
+    says (#266: a job always wins; `plan_for` drops a running config's own
+    binding of the control, which a config compiled before #266 may hold)."""
     channel = controller.get("channel", "all")
-    taken = set(taken or ())
     found = []
     for control, model in sorted((controller.get("model") or {}).items()):
         job = model.get("job")
-        if not job or control in taken:
+        if not job:
             continue
         kind, number = controller["controls"][control]
         if job == "mute-all":
@@ -880,8 +879,9 @@ def plan_for(described: dict[str, Any], root: Path) -> Plan | Off:
       against describes it;
     - the machine's controls with a job (#191, #224: C's next, D's
       mute-all), on every running rig, with or without a map, from that same
-      machine file, but for a control the running rig's own map binds,
-      which does what the map says on that rig. A machine file that is not
+      machine file. A job always wins (#266): the running config's own
+      binding of such a control (one compiled before #266) is dropped. A
+      machine file that is not
       there has none; one that will not read or validate is a `MidiError`,
       since the pedals it describes would then be silently off.
 
@@ -1000,11 +1000,13 @@ def plan_for(described: dict[str, Any], root: Path) -> Plan | Off:
     steppers = load_machine().steppers() if machine_file.is_file() else {}
     for controller_name, controller in steppers.items():
         port, bindings = feeds.get(controller_name, (controller["port"], Bindings()))
-        # What the running rig's own map binds on this controller wins over
-        # a job (#224): its bindings are the agent's, by control name.
-        taken = {b.control for b in bindings.controls} if controller_name == required else set()
-        steps = job_bindings(controller, taken)
-        feeds[controller_name] = (port, Bindings(bindings.controls + steps, bindings.programs))
+        # A job wins over the running rig's own map (#266): the compiler no
+        # longer binds a switch with a job, and a config compiled before it
+        # did may, so its binding of one is dropped here and the job kept.
+        steps = job_bindings(controller)
+        jobbed = {b.control for b in steps}
+        own = tuple(b for b in bindings.controls if b.control not in jobbed)
+        feeds[controller_name] = (port, Bindings(own + steps, bindings.programs))
         by_controller.setdefault(controller_name, controller)
     if not feeds:
         return Off(f"{name} has no MIDI bindings for the agent" + (f"; {rig_problem}" if rig_problem else ""))

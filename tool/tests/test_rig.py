@@ -109,6 +109,45 @@ def test_a_rig_with_a_midi_map_is_compiled_for_the_machines_controller(tmp_path)
         rig.prepare_rig("pedal", root, tmp_path / "run", machine_file=MACHINE, dump=CAPTURED_DUMP)
 
 
+def test_a_rigs_line_on_a_switch_with_a_job_is_a_warning_of_ups_and_the_rig_still_compiles(tmp_path):
+    """#266: a job always wins. A rig file whose map has a line on C (Next,
+    the machine file's) still compiles, without that line, and `prepare_rig`
+    returns the compiler's warning first among the start's warnings, which
+    `up` says on stderr (`warning: ...`) and the agent hands the page."""
+    import textwrap
+
+    root = tmp_path / "checkout"
+    (root / "config" / "rigs").mkdir(parents=True)
+    machine = tmp_path / "box.yaml"
+    machine.write_text(MACHINE.read_text() + (
+        "  fbv:\n"
+        "    type: pedal\n"
+        '    port: "FBV Express Mk II:FBV Express Mk II MIDI 1"\n'
+        "    channel: 0\n"
+        "    controls:\n"
+        "      a: {cc: 20, kind: switch, behaviour: momentary}\n"
+        "      c: {cc: 22, kind: switch, behaviour: momentary, job: next}\n"))
+    (root / "config" / "rigs" / "stale.yaml").write_text(textwrap.dedent("""\
+        kind: rig
+        schema_version: 1
+        name: stale
+        channels:
+        - {name: clean, input: guitar-in, width: mono, chain: []}
+        master: {output: monitor-out, chain: []}
+        midi:
+          controller: fbv
+          controls:
+          - {control: c, mute: clean}
+          - {control: a, mute: clean}
+        """))
+    out = rig.prepare_rig("stale", root, tmp_path / "run", machine_file=machine, dump=CAPTURED_DUMP)
+    compiled = json.loads(out["config"].read_text())
+    assert [e["control"] for e in compiled["_midi_agent"]] == ["a"], "C's line is not compiled"
+    assert out["warnings"][0] == (
+        "stale: C is Next on every rig (its job in the machine file), so this rig's `{control: c, mute: clean}` "
+        "is not used: drop the line from the rig file's midi:, or give C another job, or none, in the machine file")
+
+
 def test_prepare_rig_reads_the_machine_file_once_and_says_which(tmp_path, monkeypatch):
     """The patchbay and the MIDI map both need the machine; the file is
     loaded and validated once, and the run's result names it so `up` can

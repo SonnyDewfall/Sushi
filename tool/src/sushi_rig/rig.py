@@ -243,7 +243,7 @@ def prepare_rig(
     a rig whose channels cannot be wired must not come up half-wired.
     """
     from .patchbay import PatchbayError, patchbay_for, read_pw_dump
-    from .rigfile import muted_master
+    from .rigfile import ignored_warnings, muted_master
 
     path, machine_file, machine, spec, compiled = _compile_named_rig(name, root, machine_file)
     if muted:
@@ -272,7 +272,8 @@ def prepare_rig(
         "config": config,
         "patchbay": patchbay,
         "source": source,
-        "warnings": warnings,
+        # The map's lines a switch's job wins over (#266) first: the compile's.
+        "warnings": ignored_warnings(compiled) + list(warnings),
         # What the config and patchbay were compiled against, for the state
         # file: a restart, a switch and a take must compile against the same one.
         "machine": machine_file,

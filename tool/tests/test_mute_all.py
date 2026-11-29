@@ -201,19 +201,25 @@ def test_d_toggles_mute_all_on_each_press():
     served(agent, test)
 
 
-def test_a_rigs_map_that_takes_d_mutes_its_channel_and_not_all():
-    """#224: the rig's own binding of D wins on that rig."""
-    taken = {"control": "d", "cc": 23, "channel": 0, "mute": "main", "switch": "momentary"}
-    agent, fake, world, runner = mute_agent(raw=[], fbv_raw=[taken], fbv_required=True)
+def test_d_mutes_all_on_a_rig_whose_config_binds_d_to_a_channel(tmp_path):
+    """#266: a job always wins, through the real `plan_for`. The rig file has
+    a line on D, and the running config (compiled before #266) binds D to the
+    channel's mute; D still mutes all, and the channel is left be."""
+    from test_agent_midi import real_plan_agent
+
+    stale = {"control": "d", "cc": 23, "channel": 0, "mute": "main", "switch": "momentary"}
+    agent, fake, world, runner = real_plan_agent(
+        tmp_path, midi="midi:\n  controller: fbv\n  controls:\n  - {control: d, mute: main}\n",
+        agent_bindings=[stale], world=MuteWorld(raw=[]))
+    fake.info["master"] = {"mute": dict(MUTE), "gain": {**MUTE, "value": 0.833333}}
 
     async def test(client):
         await agent.midi_adopt()
-        await until(lambda: FBV_PORT in world.named and agent._midi["state"] == "listening")
-        press(world.named[FBV_PORT], 23)
-        await until(lambda: fake.writes())
+        await until(lambda: agent._midi["state"] == "listening")
+        press(world.ports[-1], 23)
+        await until(lambda: master_mute(fake) == 1.0)
         await settle(agent)
-        assert fake.writes() == [("set_bypass", "main_send", True)]
-        assert master_mute(fake) == 0.0
+        assert [w for w in fake.writes() if w[0] == "set_bypass"] == [], "the channel is not muted on its own"
 
     served(agent, test)
 
@@ -361,7 +367,7 @@ def test_up_muted_from_the_command_line_through_the_agent():
 
 # --------------------------------------------------------------------------- #
 # PR #258's review: a mute in flight and a switch or a restart; the agent's
-# own record; a muted start whose mute did not apply; jobs_lost from what plays
+# own record; a muted start whose mute did not apply; (#266) the file's ignored lines
 # --------------------------------------------------------------------------- #
 
 class Recording(SwitchingRunner):
@@ -463,10 +469,11 @@ def test_a_muted_start_whose_mute_did_not_apply_is_muted_and_said():
     served(agent, unmuted)
 
 
-def test_jobs_lost_is_what_plays_not_what_the_file_says_until_a_restart(tmp_path):
-    """The compiled config that plays binds C on the FBV: Next is lost on
-    it, whatever the file has since. A file that takes C, not yet playing,
-    loses nothing yet."""
+def test_ignored_is_the_files_lines_on_a_switch_with_a_job_whatever_plays(tmp_path):
+    """#266: GET /midi's `ignored` is the rig file's own lines on a switch
+    with a job, which is what PEDALS drops: a config that plays a binding of
+    C (compiled before #266) with no such line in the file has nothing to
+    drop, and a file with one has it, whatever plays."""
     import json
 
     from test_agent_midi import FakeWorld, pedal_files
@@ -481,7 +488,7 @@ def test_jobs_lost_is_what_plays_not_what_the_file_says_until_a_restart(tmp_path
     async def plays(client):
         body = await (await client.get("/midi")).json()
         assert body["assignments"] is None
-        assert [j["job"] for j in body["jobs_lost"]] == ["next"]
+        assert body["ignored"] == [], "nothing in the file to drop"
 
     served(agent, plays)
     taken = tmp_path / "b"
@@ -493,6 +500,6 @@ def test_jobs_lost_is_what_plays_not_what_the_file_says_until_a_restart(tmp_path
     async def ahead(client):
         body = await (await client.get("/midi")).json()
         assert body["assignments"]["controls"] == [{"control": "c", "bypass": "main/drive"}]
-        assert body["jobs_lost"] == [], "the file is ahead of what plays"
+        assert [(i["control"], i["job"]) for i in body["ignored"]] == [("c", "next")]
 
     served(agent, ahead)

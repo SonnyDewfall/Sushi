@@ -25,7 +25,7 @@ import pytest
 from rig_fixtures import FROZEN, compiled, frozen, valid_committed
 from sushi_rig import live, rigfile, verify
 from sushi_rig.rigfile import (
-    LIMITER, LIMITER_SETTINGS, LIMITER_URI, MASTER_GAIN_MAX, RigFileError, compile_rig, diff, emit_rig,
+    LIMITER, LIMITER_SETTINGS, LIMITER_URI, MASTER_GAIN_MAX, RigFileError, compile_midi, compile_rig, diff, emit_rig,
     fold_state, gain_to_level, level_to_gain, limiter_problem, master_gain_problem, merged_state, parse_rig,
 )
 
@@ -109,8 +109,9 @@ def test_the_limiter_is_never_in_a_rig_file_and_its_name_is_the_compilers():
 def test_a_midi_map_cannot_reach_the_limiter(binding):
     raw = rig()
     raw["midi"] = {"controller": "pedal", "controls": [{"control": "exp", **binding}]}
+    # Checked where the map is compiled, against its controller (#266).
     with pytest.raises(RigFileError, match="'master_limiter', which is not in master's chain"):
-        parse_rig(raw)
+        compile_midi(parse_rig(raw), {"port": "x:y", "channel": "all", "controls": {"exp": ("cc", 1)}})
 
 
 def test_a_player_may_still_put_mda_limiter_on_the_master_under_another_name():

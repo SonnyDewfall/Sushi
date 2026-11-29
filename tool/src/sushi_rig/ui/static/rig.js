@@ -4075,20 +4075,21 @@ export function pedalBoard(answer, chosen = null) {
   const named = map && map.controller ? map.controller : typed.length === 1 ? typed[0].name
     : ask ? (typed.some((c) => c.name === chosen) ? chosen : typed[0].name) : null;
   const device = controllers.find((c) => c.name === named) || null;
+  // The file's lines on a switch with a job (#266, GET /midi's `ignored`):
+  // not used, since the job wins on every rig, so not an assignment here.
+  // PEDALS says "Not used" and offers to drop them.
+  const ignored = Array.isArray(body.ignored) ? body.ignored.filter((i) => i && typeof i.control === "string") : [];
   const assignments = [];
   for (const entry of (map && map.controls) || []) {
     const binding = Object.keys(PEDAL_WORDS).find((k) => k in entry);
-    if (binding) assignments.push({ control: entry.control, binding, target: entry[binding] });
+    if (binding && !ignored.some((i) => i.control === entry.control)) assignments.push({ control: entry.control, binding, target: entry[binding] });
   }
   return {
     ok: true, rig: body.rig || null, problem: body.machine_problem || body.rig_problem || null,
     controller: device ? device.name : null, mapController: map ? map.controller || null : null,
     choose: ask ? typed.map((c) => c.name) : [], ask,
     controls: device ? device.controls.map((c) => ({ name: c.name, kind: c.kind, takes: c.takes || [], job: c.job || null })) : [],
-    assignments,
-    // The jobs no control does on this rig, its map having taken every
-    // control that has one (#224, GET /midi's `jobs_lost`).
-    jobsLost: Array.isArray(body.jobs_lost) ? body.jobs_lost : [],
+    assignments, ignored, machine: body.machine || null,
     // The running rig's Sushi mappings are behind its file (#210): only a
     // restart loads them, so the Pedals section offers it.
     behindRestart: !!(body.behind && body.behind.restart),
@@ -4112,8 +4113,8 @@ export function pedalBehind(board) {
 
 const PEDAL_WORDS = { bypass: true, mute: true, volume: true, parameter: true, blend: true };
 
-// A switch's default job (#224, the machine file's `job`), in a word or two.
-// `previous-rig` is an older machine file's A.
+// A switch's job (#224, the machine file's `job`), in a word or two: it does
+// it on every rig (#266). `previous-rig` is an older machine file's A.
 const JOB_WORDS = { next: "Next", "mute-all": "Mute all", "previous-rig": "Previous" };
 const JOB_TITLES = {
   next: "Next: on to the next rig in config/rigs/, and from the last round to the first.",
@@ -4136,22 +4137,33 @@ export function pedalUse(board, control) {
   return board.assignments.find((a) => a.control === control) || null;
 }
 
+// What a switch takes (rigfile.TAKES's switch), for showing a switch with a
+// job, which takes nothing (#266), in the selects it would otherwise be in.
+const SWITCH_TAKES = ["bypass", "mute"];
+
+// Why a switch with a job is not offered, for its option's `title` (#266).
+export function jobReason(board, control) {
+  const name = pedalName(control.name);
+  const file = board.machine || "the machine file";
+  return `${name} is ${jobWord(control.job)} on every rig: its job is ${file}'s, and a job always wins over a rig's pedal map. Give it another job, or none, in ${file} to assign it here.`;
+}
+
 // The choices for a target: none, then each control that can take its
 // binding, each saying what it does now when it does something else. A
-// switch with a job (#224: C's Next, D's Mute all) is offered as any other,
-// saying its job is what it does now: chosen, the rig's map takes it, and
-// PEDALS says what the board is then without.
+// switch with a job (#224: C's Next, D's Mute all) is shown, disabled, as
+// "C · Next" with the reason in its title: the job wins on every rig (#266).
 export function pedalOptions(board, binding, target) {
   const options = [{ value: "", label: "none" }];
   for (const c of board.controls) {
+    if (c.job && c.kind === "switch" && SWITCH_TAKES.includes(binding)) {
+      options.push({ value: c.name, label: `${pedalName(c.name)} · ${jobWord(c.job)}`, disabled: true, title: jobReason(board, c) });
+      continue;
+    }
     if (!c.takes.includes(binding)) continue;
     const use = pedalUse(board, c.name);
     const elsewhere = use && !(use.binding === binding && sameTarget(use.target, target));
-    const job = !use && c.job;
-    const label = elsewhere ? `${pedalName(c.name)} (now ${pedalSaid(use.binding, use.target)})`
-      : job ? `${pedalName(c.name)} · ${jobWord(c.job)}` : pedalName(c.name);
-    options.push({ value: c.name, label,
-      ...(job ? { title: `${pedalName(c.name)} is ${jobWord(c.job)} now, its default from the machine file. Chosen here, it does this on this rig instead.` } : {}) });
+    const label = elsewhere ? `${pedalName(c.name)} (now ${pedalSaid(use.binding, use.target)})` : pedalName(c.name);
+    options.push({ value: c.name, label });
   }
   return options;
 }
@@ -4354,27 +4366,33 @@ export function pedalLights(held, health, controller, now) {
 
 // The summary: each control of the device in its order, what it does on this
 // rig, and its light and, for the pedal, its value. A switch with a job
-// (#224) does its job, marked `default`, unless the rig's map takes it:
-// then it does the map's binding, its job is `lost` (struck through), and
-// `warning` says what the board is then without, when no other control
-// has the job ("on this rig no pedal moves on"), shown as a word (`taken`,
-// "Taken") with the sentence in `title`, which says the rest.
+// (#224) does its job on every rig (#266), marked `fixed` ("every rig").
+// Where the rig file still has a line on it (GET /midi's `ignored`), the row
+// has `stale`, said on a line of its own under the row so that it is not
+// read as the job not being used: "Old line" (the line and why in its
+// `title`) and `drop`, the line taken out as taking a control off is
+// (`pedalCall` with no binding), Undo-able and behind the lock.
 export function pedalSummary(board, lights, now) {
   return board.controls.map((c) => {
     const use = pedalUse(board, c.name);
     const light = lights ? lights[c.name] : null;
     const job = c.job || null;
-    const lost = job && use ? (board.jobsLost || []).find((l) => l.job === job && (l.controls || []).includes(c.name)) : null;
-    const does = use ? pedalSaid(use.binding, use.target) : job ? jobWord(job) : "nothing on this rig";
-    const blend = use && use.binding === "blend" && Array.isArray(use.target) ? use.target : null;
+    const ignored = (board.ignored || []).find((i) => i.control === c.name) || null;
+    const does = job ? jobWord(job) : use ? pedalSaid(use.binding, use.target) : "nothing on this rig";
+    const blend = !job && use && use.binding === "blend" && Array.isArray(use.target) ? use.target : null;
     const title = job
-      ? (use ? `${pedalName(c.name)}: ${does} on this rig, from its pedal map; its default job, ${jobWord(job)}, is off here.`
-        + (lost ? ` ${capital(lost.warning)}.` : "")
-        : `${pedalName(c.name)}: ${JOB_TITLES[job] || jobWord(job)} Its default, from the machine file; a rig's pedal map may take it.`)
+      ? `${pedalName(c.name)}: ${JOB_TITLES[job] || jobWord(job)} On every rig: its job is ${board.machine || "the machine file"}'s, which is where it changes.`
       : blend ? `${pedalName(c.name)}: ${does}: ${blendSaid(blend[0], blend[1])}.` : null;
-    return { control: c.name, name: pedalName(c.name), does, assigned: !!use, job: !!job,
-      default: !!job && !use, lost: job && use ? jobWord(job) : null, warning: lost ? lost.warning : null,
-      taken: lost ? "Taken" : null, title,
+    // The line as the agent wrote it out (GET /midi's `said`).
+    const line = ignored ? (typeof ignored.said === "string" ? ignored.said : `{control: ${ignored.control}}`) : null;
+    const stale = ignored ? {
+      text: "Old line",
+      title: `Not used: ${board.rig || "this rig"}'s file says ${line}, and ${pedalName(c.name)} is ${jobWord(job || ignored.job)} on every rig. Drop takes the line out of the file (Undo puts it back).`,
+      drop: { call: pedalCall(c.name, null, null), what: `${pedalName(c.name)}'s old line`, label: "Drop",
+        title: `Drop ${line} from ${board.rig || "the rig"}'s file` },
+    } : null;
+    return { control: c.name, name: pedalName(c.name), does, assigned: !job && !!use, job: !!job, fixed: !!job,
+      stale, title,
       lit: !!light && light.until > now, value: c.kind === "expression" && light ? light.value : null,
       heard: !!light };
   });
