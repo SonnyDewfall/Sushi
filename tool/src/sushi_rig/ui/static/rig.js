@@ -1456,16 +1456,62 @@ export function crashProblem(record, rig) {
   };
 }
 
-// The agent's `last_error` as a problem box.
-export function lastErrorProblem(e) {
-  return { title: `Last error${e.command ? " (" + [].concat(e.command).join(" ") + ")" : ""}`, reason: e.message, at: e.at || null };
+// The agent's `last_error` as a problem box. `rig` is /health's rig and
+// `live` the page's GET /live answer, for a failed read's steady key below.
+export function lastErrorProblem(e, rig = null, live = null) {
+  const problem = { title: `Last error${e.command ? " (" + [].concat(e.command).join(" ") + ")" : ""}`, reason: e.message, at: e.at || null };
+  const id = live && live.ok ? null : liveReadKey(e, rig);
+  return id ? { ...problem, id } : problem;
+}
+
+// A read of Sushi that failed (#261, PR #263's review): `last_error` of kind
+// "live" and a GET, as GET /live is every poll. While Sushi stays out the
+// agent writes it again on every failed read, with a new `at` and, but for
+// an outage it already holds, new words, so a dismissal keyed on them would
+// be back a second later. Its key is the command, the kind of failure (by
+// the agent's own words for each: `liveReadClass`) and the run, not its words
+// or `at`, while /live is not answering (unread counts as not). Once /live
+// answers that key is not current, so it is forgotten and the next outage
+// is said again; a record the agent keeps after it (all but an outage's,
+// until a live change works) is keyed by its words and `at` again, which no
+// longer change, and the page carries the dismissal over to it
+// (`carryLiveRead`). Null for any other last error.
+export function liveReadKey(e, rig) {
+  const command = Array.isArray(e && e.command) ? e.command : [];
+  if (!e || e.kind !== "live" || command[0] !== "GET") return null;
+  return JSON.stringify(["failed read", command.join(" "), liveReadClass(e.message),
+    (rig && rig.config_name) || null, (rig && rig.started_at) || null]);
+}
+
+// The kind of a failed read, from the start of the agent's words for it
+// (agent.py `_sushi`, `_unreachable_while_up`): Sushi gone, Sushi not
+// answering in time, or anything else (a refusal, a failure).
+export function liveReadClass(message) {
+  const text = typeof message === "string" ? message : "";
+  if (/^the rig is up but Sushi is not reachable/.test(text)) return "unreachable";
+  if (/^Sushi did not answer within/.test(text)) return "timeout";
+  return "failed";
+}
+
+// When /live answers again and the agent still holds the failed read's
+// record, the dismissal of its steady key is carried to the record's own
+// key, so the box the owner hid during the outage does not come back once
+// it is over. `dismissed` unchanged when there is nothing to carry.
+export function carryLiveRead(dismissed, health, live) {
+  if (!dismissed || !health || !health.ok || !live || !live.ok) return dismissed;
+  const agent = health.body.agent || {};
+  const e = agent.last_error;
+  const steady = e ? liveReadKey(e, health.body.rig || {}) : null;
+  if (!steady || !keyDismissed(dismissed, steady)) return dismissed;
+  const own = problemKey(lastErrorProblem(e, health.body.rig || {}, live));
+  return keyDismissed(dismissed, own) ? dismissed : dismiss(dismissed, [own], "agent");
 }
 
 // The agent's own record of what last went wrong, the rig's children that
 // exited and the supervisor's problems, and a MIDI listener that failed: all
 // belong in the same glance as everything else (rule 2), and the crashes as
 // loudly as the last error.
-export function agentProblems(health) {
+export function agentProblems(health, live = null) {
   if (!health || !health.ok) return [];
   const agent = health.body.agent || {};
   const rig = health.body.rig || {};
@@ -1478,7 +1524,7 @@ export function agentProblems(health) {
   for (const p of Array.isArray(supervisor.problems) ? supervisor.problems : []) {
     if (p && typeof p === "object") out.push({ title: "The rig's supervisor", reason: p.message || p.kind || "a problem with no message", at: p.at || null });
   }
-  if (agent.last_error) out.push(lastErrorProblem(agent.last_error));
+  if (agent.last_error) out.push(lastErrorProblem(agent.last_error, rig, live));
   // What `up` warned of as the running rig came up, and an amp whose links
   // are not made (#246): by every other measure such a rig looks healthy.
   // Each in a word or two, the whole of it on hover.
@@ -1512,8 +1558,9 @@ export const DISMISSED_KEY = "sushi-rig.dismissed";
 // the clearing below never run (storage written by another page, say).
 export const DISMISSED_MAX = 200;
 
+// A problem may carry its own `id` instead (a failed read, `liveReadKey`).
 export function problemKey(problem) {
-  return JSON.stringify([problem.title ?? "", problem.reason ?? "", problem.at ?? null]);
+  return problem.id ?? JSON.stringify([problem.title ?? "", problem.reason ?? "", problem.at ?? null]);
 }
 
 // What is kept: {key: from}, `from` the source the problem was read from
@@ -2946,15 +2993,16 @@ export function brokenView(health, live, dismissed = null) {
 // and whose reason is not steady from poll to poll (elkpy's text for a Sushi
 // gone is gRPC's, and the agent's record of an outage keeps its start but
 // lets its words follow), so its reason would bring it back on any poll.
-// Its identity is the kind of failure, by the answer's status (503 Sushi
-// not reachable, 504 not answering in time, 502 refusing or failing, 0 the
-// agent not answering), and the run it is of: a dismissal holds for one
+// Its identity is the kind of failure, by the answer's status (503 Sushi not
+// reachable, 504 not answering in time, anything else failed), and the run:
+// the key of the status zone's "Last error (GET /live)" box for the same
+// failure (`liveReadKey`), so one × hides both. A dismissal holds for one
 // outage of one run, which ends when /live answers again (the fault clears,
 // and the key is forgotten), and the next is said again.
 export function unreachableKey(live, rig) {
-  return problemKey({ title: "Sushi unreachable",
-    reason: `status ${(live && live.status) ?? "?"} of ${(rig && rig.config_name) || "?"} started ${(rig && rig.started_at) || "?"}`,
-    at: null });
+  const status = live && live.status;
+  const kind = status === 503 ? "unreachable" : status === 504 ? "timeout" : "failed";
+  return JSON.stringify(["failed read", "GET /live", kind, (rig && rig.config_name) || null, (rig && rig.started_at) || null]);
 }
 
 // ---------------------------------------------------------------- notices that go by themselves (#189)

@@ -182,6 +182,62 @@ def test_sushi_unreachable_is_keyed_steadily_and_read_from_live(blank):
                    "detail": [True, True], "hidden": None}
 
 
+def test_a_failed_read_of_sushi_is_keyed_by_its_command_kind_and_run_not_its_words_or_time(blank):
+    """GET /live's `last_error` (kind "live"), written again by the agent on
+    every failed read with new words and a new `at`."""
+    out = rigjs(blank, """
+      const [rig, other] = arg;
+      const failing = {ok: false, status: 502, reason: 'x'};
+      const e = (message, at, extra = {}) => ({kind: 'live', command: ['GET', '/live'], message, at, ...extra});
+      const key = (err, live = failing, r = rig) => R.problemKey(R.lastErrorProblem(err, r, live));
+      const one = e('Sushi stopped answering (read 1)', '2026-11-29T21:00:01+00:00');
+      const two = e('Sushi stopped answering (read 2)', '2026-11-29T21:00:02+00:00');
+      const gone = e('the rig is up but Sushi is not reachable: SushiUnavailableError: x', 't');
+      const late = e('Sushi did not answer within 5s: read /live before trying again', 't');
+      return {
+        steady: key(one) === key(two),
+        unread: key(one, null) === key(two, null) && key(one, null) === key(one),
+        answered: [key(one, {ok: true}) === key(two, {ok: true}), key(one, {ok: true}) === key(one)],
+        byKind: [key(one) === key(gone), key(one) === key(late), key(gone) === key(late)],
+        byRun: key(one) === key(one, failing, other),
+        classes: [R.liveReadClass(one.message), R.liveReadClass(gone.message), R.liveReadClass(late.message), R.liveReadClass(null)],
+        // A write's failure, and a lifecycle's, are keyed by their words and time.
+        others: [R.lastErrorProblem(e('m', 't', {command: ['POST', '/live/set']}), rig, failing).id ?? null,
+                 R.lastErrorProblem({kind: 'lifecycle', command: ['up', 'x'], message: 'm', at: 't'}, rig, failing).id ?? null,
+                 R.lastErrorProblem({command: ['GET', '/live'], message: 'm', at: 't'}, rig, failing).id ?? null],
+        // The band's "Sushi unreachable" is the same failure, keyed alike.
+        band: [[502, one], [503, gone], [504, late]].map(([status, err]) =>
+          R.unreachableKey({status}, rig) === key(err, {ok: false, status, reason: 'x'})),
+      };""", [RUN, {**RUN, "started_at": "2026-11-29T22:00:00+00:00"}])
+    assert out == {"steady": True, "unread": True, "answered": [False, False], "byKind": [False, False, False],
+                   "byRun": False, "classes": ["failed", "unreachable", "timeout", "failed"],
+                   "others": [None, None, None], "band": [True, True, True]}
+
+
+def test_a_failed_reads_dismissal_is_carried_to_its_record_once_live_answers(blank):
+    out = rigjs(blank, """
+      const [h] = arg;
+      const rig = h.body.rig;
+      const err = h.body.agent.last_error;
+      const steady = R.liveReadKey(err, rig);
+      const own = R.problemKey(R.lastErrorProblem(err, rig, {ok: true}));
+      const d = {[steady]: 'live'};
+      const carried = R.carryLiveRead(d, h, {ok: true});
+      return {
+        carried: [carried[own], carried[steady]],
+        stillFailing: R.carryLiveRead(d, h, {ok: false, status: 502}) === d,
+        notDismissed: R.carryLiveRead({}, h, {ok: true}),
+        unread: R.carryLiveRead(d, h, null) === d,
+        // Then the steady key, not current with /live answering, is forgotten.
+        kept: R.keepDismissed(carried, R.agentProblems(h, {ok: true}).map(R.problemKey), ['agent', 'live']),
+        own,
+      };""", [health(last_error={"kind": "live", "command": ["GET", "/live"], "message": "Sushi stopped answering (read 7)",
+                                "at": "2026-11-29T21:00:07+00:00"})])
+    assert out["carried"] == ["agent", "live"]
+    assert out["stillFailing"] is True and out["unread"] is True and out["notDismissed"] == {}
+    assert out["kept"] == {out["own"]: "agent"}
+
+
 def test_each_band_fault_says_where_it_was_read_from(blank):
     out = rigjs(blank, """
       const [crashed, warned, down] = arg;
@@ -427,13 +483,71 @@ def test_sushi_unreachable_dismissed_stays_hidden_over_polls_and_a_reload_until_
         expect(p.locator("section.broken")).to_be_hidden()
         expect(p.locator("header .problems-hidden")).to_have_text("Show 1 hidden")
         assert list(stored(p).values()) == ["live"]
-        # Sushi answers: the outage is over, and its dismissal forgotten.
+        # Sushi answers: the outage is over, and its dismissal forgotten. The
+        # agent keeps the failed read's record (all but an outage's, until a
+        # live change works), and the dismissal is carried to it, so what is
+        # left is that record's own key, from /health.
         del rig.connect
         p.wait_for_selector(".unit")
-        p.wait_for_function(f"() => (localStorage.getItem('{KEY}') || '{{}}') === '{{}}'")
+        p.wait_for_function(f"() => !Object.values(JSON.parse(localStorage.getItem('{KEY}') || '{{}}')).includes('live')")
+        assert list(stored(p).values()) == ["agent"]
         expect(p.locator(".screen")).not_to_have_class(BROKEN)
         # The next outage is said.
         rig.connect = refuse
+        expect(p.locator("section.broken .broken-word")).to_have_text("Sushi unreachable")
+        del rig.connect
+        page.close()
+
+
+def test_the_last_error_of_a_failed_read_stays_hidden_while_its_words_and_time_change(browser):
+    """The agent writes GET /live's failure into `last_error` on every failed
+    read, its message and `at` new each time: the box hidden stays hidden for
+    the outage, and after it, and the next outage is said again."""
+    from ui_fake import UiRig
+
+    from sushi_rig.live import LiveError
+
+    rig = UiRig()
+    calls = []
+
+    def refuse(*_):
+        calls.append(1)
+        raise LiveError(f"Sushi stopped answering (test, read {len(calls)})")
+
+    def last_error(p):
+        return p.evaluate("async () => (await (await fetch('/health')).json()).agent.last_error")
+
+    with Served(rig) as served:
+        page = page_at(browser, served, "rack")
+        p = page.page
+        rig.connect = refuse
+        box = p.locator("header .problem.agent", has_text="Last error (GET /live)")
+        expect(box).to_have_count(1)
+        before = last_error(p)
+        box.get_by_role("button", name="Dismiss Last error (GET /live)").click()
+        expect(box).to_have_count(0)
+        # One failure, one dismissal: the band that says it goes too.
+        expect(p.locator("section.broken")).to_be_hidden()
+        assert list(stored(p).values()) == ["live"]
+        p.wait_for_timeout(3500)
+        after = last_error(p)
+        assert after["message"] != before["message"] and after["at"] != before["at"], (before, after)
+        expect(box).to_have_count(0)
+        expect(p.locator("section.broken")).to_be_hidden()
+        p.reload()
+        p.wait_for_selector(".bar.zones")
+        p.wait_for_timeout(2500)
+        expect(p.locator("header .problem.agent", has_text="Last error (GET /live)")).to_have_count(0)
+        # Sushi answers: the agent keeps the record, and the box stays hidden.
+        del rig.connect
+        p.wait_for_selector(".unit")
+        p.wait_for_function(f"() => !Object.values(JSON.parse(localStorage.getItem('{KEY}') || '{{}}')).includes('live')")
+        assert last_error(p)["command"] == ["GET", "/live"]
+        p.wait_for_timeout(2500)
+        expect(box).to_have_count(0)
+        # The next outage is said, box and band.
+        rig.connect = refuse
+        expect(box).to_have_count(1)
         expect(p.locator("section.broken .broken-word")).to_have_text("Sushi unreachable")
         del rig.connect
         page.close()

@@ -1032,10 +1032,16 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   answered with the agent not busy; `GET /live` for this run, for **Sushi
   unreachable**; the running rig's `GET /rig/reload`; the profiles), so a
   page just loaded does not forget what it has not read yet. **Sushi
-  unreachable** is keyed by the failure's status and the run
-  (`R.unreachableKey`), not its words, which are gRPC's and may change from
-  read to read: hidden, it stays hidden for that outage, and the next one,
-  after /live has answered, is said again.
+  unreachable** and the status zone's **Last error (GET /live)** are one
+  failure, keyed alike by the command, the kind of failure (Sushi gone, not
+  answering in time, or failed: the status of /live's answer, the start of
+  the agent's words) and the run (`R.unreachableKey`, `R.liveReadKey`), not
+  by the words or the `at`, which the agent writes afresh on every failed
+  read: hidden, both stay hidden for that outage, and the next one, after
+  /live has answered, is said again. A failed read's record the agent keeps
+  after the outage is keyed by its own words and time again, and the
+  dismissal is carried to it (`R.carryLiveRead`), so it does not come back
+  when Sushi does.
   **A dismissal never hides that the rig is broken**: the header keeps
   Broken's red, and with every fault the band would say hidden the status
   zone shows **Show N hidden**, its `title` naming what is hidden; a tap

@@ -8224,3 +8224,22 @@ other faults and every status-zone box are /health's, File changed the
 reload's, and the profiles' and plugins' problems the page's own, each
 already settled only once its read is in. Expectations changed: none. Not
 run on the rig. *(2026-11-29)*
+
+**Dismissing a failed read's Last error (#261, PR #263's review).** During
+an outage the agent writes GET /live's failure into `last_error` on every
+failed read, with a new `at` and (but for an outage it already holds, whose
+start stays) new words, so the status zone's "Last error (GET /live)" box,
+dismissed, was back a second later. A `last_error` of kind `live` and a GET
+is now keyed, while /live is not answering, by its command, the kind of
+failure (`liveReadClass`, from the start of the agent's words: Sushi gone,
+not answering in time, failed) and the run (`R.liveReadKey`), from /live's
+source; Broken's "Sushi unreachable" has the same key (`unreachableKey`, by
+the answer's status), so one × hides both. Once /live answers that key is
+not current and is forgotten, so the next outage is said again; the record
+the agent keeps after it (all but an outage's, until a live change works) is
+keyed by its words and `at` again, and the dismissal is carried to it
+(`carryLiveRead`), so the box does not come back when Sushi does.
+Expectations changed: the previous Sushi-unreachable browser test expected
+nothing kept once Sushi answered; it now expects the carried record's key,
+from /health, and no /live key. A browser test with words and `at` new on
+every read failed with the old key. Not run on the rig. *(2026-11-29)*

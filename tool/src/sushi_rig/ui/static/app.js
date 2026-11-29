@@ -1293,7 +1293,8 @@ function fileChangedNow() {
 // for forgetting a dismissal once it has cleared (R.keepDismissed).
 function problems() {
   const out = [];
-  for (const p of R.agentProblems(state.health)) out.push({ kind: "agent", ...p, from: "agent" });
+  // A failed read's box is keyed by /live's state (R.liveReadKey), so its source is /live.
+  for (const p of R.agentProblems(state.health, state.live)) out.push({ kind: "agent", ...p, from: p.id ? "live" : "agent" });
   // The running rig's file differs from what plays (#142): a state of the
   // rig, said in a word; Reload is offered in the activity zone.
   const changed = fileChangedNow();
@@ -1341,6 +1342,8 @@ function settledSources() {
 // the same words later show again and the list does not grow.
 function settleDismissed() {
   if (!Object.keys(state.dismissed).length) return;
+  const carried = R.carryLiveRead(state.dismissed, state.health, state.live);
+  if (carried !== state.dismissed) writeDismissed(carried);
   const settled = settledSources();
   if (!settled.length) return;
   const broken = R.brokenView(state.health, state.live);
