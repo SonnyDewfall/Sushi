@@ -8217,3 +8217,59 @@ the refusal says it. Expectations changed: the "a second blend" case of
 [vocal, keys] (the reversed pair is a replace, its own test), and the own
 channel's words in the row's title are "vocal (has Volume): …".
 *(2026-11-29)*
+
+**The running mute test failed on the recording's lost chunks, not a leak;
+and a git timeout test raced its own write (CI on adc37bc, 0e9009c, 7ec9f5a
+and PR #263).** (1) `test_on_a_running_sushi_a_bypassed_send_sends_nothing_and_the_stem_plays_on`
+failed `stem_side_extras` in three of the four slow runs: one to three
+blocks, scattered through copy runs, where the stem's side was not at the
+copy blocks' median level within 1e-4. **Not #258**: nothing the test runs
+changed between 55d0cfb and adc37bc (its config is its own, Sushi's
+internal plugins only; `live.py`, `signals.py`, `render.py`, conftest, the
+test file and `ci/Dockerfile` are untouched), the same check failed CI on
+PR #249 before it (an Intel 8573C runner), and here (Sushi 1.3.0's
+AppImage in CI's image with jackd2, dummy frontend, a 4-core Xeon) it
+failed 2 runs of 20 on 55d0cfb, 1 of 20 on adc37bc and 1 of 20 on 7ec9f5a.
+The three master failures and PR #263's ran on AMD EPYC 9V74 runners;
+0e9009c's, which passed this test, on a 7763; PR #264's passed twice. **What
+the flagged blocks are**, in the local failures: copy blocks, the send's
+side equal to the stem's to the bit, with the 440 Hz sine spliced once at a
+multiple of 64 frames into the file, its phase moved by a whole number of
+64-frame chunks (7, 35 and 24 of them, modulo the 75 that make the block)
+and its peak unchanged. A 100 ms block holds a whole number of the sine's
+1200-frame repeat, so its level is the same to the last bit until a splice,
+which moves it by 1.1e-4 to 9e-4. Two wav_writers on one master lost
+different numbers of chunks at the same moment, so it is the writer
+dropping chunks when its worker falls behind (as #243 read in Sushi's
+source), from both sides at once: not the stem's source, its level, or a
+leak. **The check** is now chunk by chunk against the tone the channel
+plays: every 64-frame chunk of the stem's side in a copy, mute or ramp
+block must be a 440 Hz sine of peak 0.5 and nothing else, to `EXACT`
+(1e-6), at whatever phase it has. Not a weakening: a chunk loss is no
+longer seen (it is the recorder's, not the mute's), but the stem is now
+held to the source's own level rather than the run's median, and to its
+shape; in 162 recordings the worst chunk was 9e-8 from the tone. The
+made-up case's leak 60 dB down still fails in its three blocks; added
+there, a lost-chunk splice that passes and a stem 0.01 dB quiet that fails.
+On every one of the 162 recordings, the stem's copy added 60 dB down during
+the mute failed every muted block, and white noise 100 dB down in one
+muted block failed that block. (2) `test_a_git_that_does_not_answer_leaves_the_sources_git_not_known`
+504'd once (0e9009c): it held git for 5 s against `SAVE_TIMEOUT` 0.5 s, and
+the load's real compile and write (0.25 s here) are held to the same
+budget, so on a loaded runner the write ran out of it. Here, with six busy
+loops beside it, it failed the same way 2 runs in 10. Git is now held until
+the agent has answered (`calls`' `answered`), so it cannot answer in time
+whatever the budget, and the budget is 2 s; let go, it answers a state, so
+an agent that waited for it fails (seen: with the budget past the 30 s
+backstop both tests fail rather than hang). The old stub answered `None`,
+so an agent that never timed out would have passed it. The same shape in
+`test_agent_rigfiles.py` (1 s against 5 s) is changed alike. Expectations
+changed: its `library_note` says 2s, not 1s; the load's test now also holds
+that git was asked of the source first and that the written file's git is
+not known. **After**, in the container: the running test passed 10 of 10 a
+side, 25 of 25 a side more, and 10 of 10 a side beside three busy loops; 2
+of those 90 recordings had a chunk loss the old check fails. The two git
+tests passed 10 of 10 each, and 10 of 10 each beside six busy loops (the
+load's, before: 8 of 10). **Not established:** why the writer falls behind
+more on some runners; the CI recordings themselves were not seen, only
+their failure lines, which match. *(2026-11-29)*
