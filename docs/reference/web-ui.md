@@ -809,7 +809,30 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   and, for each expression control, **pedal sweeps** with the unit's
   parameters in its panel's order and labels (`R.pedalParameters`: not a
   profile's control of several, not one it hides, not a read-only one); a
-  channel's has **On/off** (`mute`) and **Volume**. The master's strip has
+  channel's has **On/off** (`mute`) and **Volume**, and, where two or more
+  channels play, a **Blend** row (#222, a group whose `title` says which
+  channel is at the heel and which at the toe): **blend**, the expression
+  control (none, then each whose `takes` has `blend`), **with**, the other
+  channel (each playing channel but this one, never the master; "choose"
+  first while none is picked among several, the only one picked already
+  where there are two; a blend's other channel the rig does not play yet,
+  in the file and not reloaded, offered too, "(not playing)" in its
+  `title`), and **Swap** once a blend is on. Both picked sends
+  `blend: [this, other]`, this channel at the heel; a half-picked row is held
+  as the page's draft. A blend on is shown from either strip (each badge
+  names the control, each panel has the row filled in, each fader says
+  "driven by"); its other channel or its control changed keeps each channel
+  at its end, so a control changed is the same target and the one it had
+  comes off it (`replaced`; a blend's pair is the same target in either
+  order), and a new other channel is said as "pedal now blends board and
+  keys, not board and vocal", not as a move; **Swap** sends the same control on
+  `[toe, heel]`, which the agent answers as `swapped`, not a move ("Heel and
+  toe swapped" in the result's title); **none** takes the control off. One
+  driver per channel is the compiler's to refuse; the row says it ahead only
+  in a **with** option's `title` ("vocal (has Volume): …" for a pedal on
+  its volume, "vocal (already driven): …" for another blend), and a refusal of
+  it is said in the activity zone as "Not assigned · vocal already driven"
+  (`pedalRefusedWords`), the compiler's sentence on hover. The master's strip has
   none (its mute and its volume cannot be a pedal's), its units do. Choosing
   sends POST /rig/midi/assign ([the agent](agent.md#assigning-a-pedal));
   **none** takes the control off. A control in use elsewhere is moved at
@@ -848,8 +871,12 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   none of this. The decisions are rig.js's (`pedalBoard`, `pedalOptions`,
   `pedalOn`, `pedalUse`, `pedalChoice`, `pedalCall`, `pedalSaid`,
   `pedalSummary`, `pedalLights`, `pedalDeviceState`, `pedalOutcome`,
-  `pedalParameters`, `jobWord`), tested on their own and through the page in
-  `tool/tests/test_ui_midi_assign.py` and `test_ui_mute_all.py`.
+  `pedalParameters`, `jobWord`; for a blend `pedalBlend`, `blendOffered`,
+  `blendRow`, `blendChoice`, `blendSwap`, `volumeDriver`,
+  `pedalRefusedWords`), tested on their own and through the page in
+  `tool/tests/test_ui_midi_assign.py`, `test_ui_pedal_blend.py` and
+  `test_ui_mute_all.py`. **PEDALS** says a blend as "blend board → vocal",
+  heel first, with heel and toe in its `title`.
 - **Mute all (#224).** The master out to the monitors muted, from D on the
   board or from the page ([the agent](agent.md#mute-all-224)); takes keep
   recording every channel. While it holds, it is unmissable on both
@@ -1539,6 +1566,15 @@ are tested in headless Chromium against the fake rig, where a tap is a click
 and "a pedal" is the fake Sushi's bypass changed under the agent: not on the
 rig's touch screen, not from a phone, and not with a real pedal's bypass
 arriving through the MIDI listener.
+
+Not run on the rig (2026-11-29): a blend assigned from a strip's Blend row
+(#222), its Swap and its Undo. Tested in headless Chromium against the
+agent's real route writing the real rig file in a temporary checkout, over
+the fake rig with two channels (`test_ui_pedal_blend.py`); a rig of three or
+more playing channels (the "choose" and the draft) only in rig.js's own
+tests; Swap and its Undo going live only against `test_agent_midi_assign.py`'s
+stand-in for Sushi's live mappings. No blend has been heard from a real
+pedal, nor the row opened on a phone or the touch screen.
 
 ## Trying it without a rig
 

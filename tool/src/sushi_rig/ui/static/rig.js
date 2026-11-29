@@ -3874,7 +3874,7 @@ export function agentLine(listen, here) {
 // ---------------------------------------------------------------- pedals (#192)
 // Assigning a device control (a footswitch, the expression pedal) to a target
 // on the rack: an effect's on/off (`bypass`), a channel's on/off (`mute`) or
-// volume, an effect's parameter. What a control may take is GET /midi's
+// volume, a blend of two channels (#222, below), an effect's parameter. What a control may take is GET /midi's
 // `takes` (rigfile.takes on the agent); whether the target names anything the
 // rig has is the compiler's, said when POST /rig/midi/assign refuses. Nothing
 // here is a learn: the board is never asked what it sends.
@@ -4040,6 +4040,119 @@ export function pedalChoice(board, binding, target, control, controller = null) 
     moveLabel: use ? `Move ${pedalName(control)}` : null };
 }
 
+// ---------------------------------------------------------------- a blend (#222)
+// One expression control fading between two channels: its heel is the first
+// channel alone, its toe the second alone (rigfile.compile_midi's `blend`).
+// A channel strip's panel has a Blend row where the rig has two or more
+// playing channels: the other channel (never the master) and the control.
+// Seen from either side: each strip of the two shows the same blend.
+
+// The blend `channel` is in, from either side, or null: its control and
+// target, the other channel, and whether this one is the heel.
+export function pedalBlend(board, channel) {
+  const found = board.assignments.find((a) => a.binding === "blend" && Array.isArray(a.target) && a.target.includes(channel));
+  if (!found) return null;
+  const [heel, toe] = found.target;
+  return { control: found.control, target: [heel, toe], heel, toe, other: heel === channel ? toe : heel, heelHere: heel === channel };
+}
+
+// What else drives a channel's volume on this rig, besides `except`: the
+// control and how ("volume", or the blend), for the "(has Volume)" hint.
+// The compiler refuses two drivers of one volume (midi.md "One driver per
+// channel"); the page only says so ahead, and lets the agent refuse.
+export function volumeDriver(board, channel, except = null) {
+  const found = board.assignments.find((a) => a.control !== except
+    && ((a.binding === "volume" && a.target === channel) || (a.binding === "blend" && Array.isArray(a.target) && a.target.includes(channel))));
+  return found ? { control: found.control, binding: found.binding, target: found.target } : null;
+}
+
+// Whether a strip offers the row: a control that takes a blend, and two or
+// more playing channels, this one among them (the master is never one).
+export function blendOffered(board, channel, playing) {
+  const channels = (playing || []).filter((c) => c !== MASTER);
+  return pedalTakes(board, "blend") && channel !== MASTER && channels.includes(channel) && channels.length >= 2;
+}
+
+// The heel and toe in words, for a title.
+export function blendSaid(heel, toe) {
+  return `${heel} alone at the heel, ${toe} alone at the toe`;
+}
+
+// The row as the panel draws it: the other channel's choices (each playing
+// channel but this one and the master; "choose" first while none is picked
+// and there are several), the control's (none, then each that takes a
+// blend), what each shows now, the Swap when a blend is on, and the row's
+// title. `draft` is what was picked before both were: `{other, control}`.
+export function blendRow(board, channel, playing, draft = null) {
+  const now = pedalBlend(board, channel);
+  const others = (playing || []).filter((c) => c !== channel && c !== MASTER);
+  const other = now ? now.other : draft && others.includes(draft.other) ? draft.other : others.length === 1 ? others[0] : "";
+  const control = now ? now.control : (draft && draft.control) || "";
+  // A blend's other channel the rig does not play yet (in the file, not
+  // reloaded) is still offered, so the row shows what the file says.
+  const absent = now && !others.includes(now.other) ? now.other : null;
+  const withOptions = [
+    ...(other ? [] : [{ value: "", label: "choose", title: `Choose the channel to blend ${channel} with` }]),
+    ...others.map((c) => {
+      const driver = volumeDriver(board, c, now ? now.control : null);
+      return { value: c, label: c, title: driver ? `${drivenWords(c, driver)} A channel's volume has one driver: blending ${c} with another control is refused, and with ${pedalName(driver.control)} moves it.`
+        : `Blend ${channel} with ${c}` };
+    }),
+    ...(absent ? [{ value: absent, label: absent, title: `${absent} (not playing): the file blends it, and the rig plays it once reloaded.` }] : []),
+  ];
+  const own = volumeDriver(board, channel, now ? now.control : null);
+  const title = (now
+    ? `${pedalName(now.control)} blends ${now.heel} and ${now.toe}: ${blendSaid(now.heel, now.toe)}. Swap turns it round.`
+    : `Blend ${channel} with another channel on one expression control: ${blendSaid(channel, other || "the other")}.`)
+    + (own ? ` ${drivenWords(channel, own)} A channel's volume has one driver.` : "");
+  return {
+    other, control, now, title, withOptions,
+    controlOptions: pedalOptions(board, "blend", now ? now.target : [channel, other]),
+    swap: now ? { label: "Swap", title: `Swap heel and toe: ${blendSaid(now.toe, now.heel)}` } : null,
+  };
+}
+
+// A channel's volume driver in a few words, for a title: "(has Volume)" for
+// a pedal on its volume, "(already driven)" for a blend, as the refusal
+// says it (`pedalRefusedWords`).
+function drivenWords(channel, driver) {
+  return `${channel} (${driver.binding === "volume" ? "has Volume" : "already driven"}): ${pedalName(driver.control)} is on ${pedalSaid(driver.binding, driver.target)}.`;
+}
+
+// What choosing in the row does: the call, or null when there is nothing to
+// send yet (one of the two still to pick) or nothing changes. A new blend
+// is this channel at the heel and the other at the toe; a blend already on
+// keeps this channel where it is when the other or the control changes, so
+// a control changed is the same target and the one it had comes off it.
+// `control` "" takes the blend's control off.
+export function blendChoice(board, channel, other, control, controller = null) {
+  const now = pedalBlend(board, channel);
+  if (!control) {
+    return now ? { call: pedalCall(now.control, null, null), confirm: null, what: `${pedalName(now.control)} off ${pedalSaid("blend", now.target)}` } : null;
+  }
+  if (!other || other === channel || other === MASTER) return null;
+  const target = now && !now.heelHere ? [other, channel] : [channel, other];
+  if (now && now.control === control && sameTarget(now.target, target)) return null;
+  return { call: pedalCall(control, "blend", target, controller), confirm: null, what: `${pedalName(control)}: ${pedalSaid("blend", target)}` };
+}
+
+// Swap: the same control on the same two channels, heel and toe the other
+// way. Null with no blend on this channel.
+export function blendSwap(board, channel, controller = null) {
+  const now = pedalBlend(board, channel);
+  if (!now) return null;
+  const target = [now.toe, now.heel];
+  return { call: pedalCall(now.control, "blend", target, controller), confirm: null, what: `${pedalName(now.control)}: ${pedalSaid("blend", target)}` };
+}
+
+// A refusal of an assignment in a few words, beside "Not assigned", for the
+// refusals a blend meets most: a second driver of a channel's volume (the
+// channel, "vocal already driven"). Null for the rest, which their title says.
+export function pedalRefusedWords(reason) {
+  const m = typeof reason === "string" ? /both drive (.+?)'s volume/.exec(reason) : null;
+  return m ? `${m[1]} already driven` : null;
+}
+
 // The device's state as the page says it, from /health's `agent.midi.feeds`
 // for its controller: listening, not connected (absent), waiting (the rig's
 // map needs it and it is not plugged in), or what else the agent says.
@@ -4097,11 +4210,12 @@ export function pedalSummary(board, lights, now) {
     const job = c.job || null;
     const lost = job && use ? (board.jobsLost || []).find((l) => l.job === job && (l.controls || []).includes(c.name)) : null;
     const does = use ? pedalSaid(use.binding, use.target) : job ? jobWord(job) : "nothing on this rig";
+    const blend = use && use.binding === "blend" && Array.isArray(use.target) ? use.target : null;
     const title = job
       ? (use ? `${pedalName(c.name)}: ${does} on this rig, from its pedal map; its default job, ${jobWord(job)}, is off here.`
         + (lost ? ` ${capital(lost.warning)}.` : "")
         : `${pedalName(c.name)}: ${JOB_TITLES[job] || jobWord(job)} Its default, from the machine file; a rig's pedal map may take it.`)
-      : null;
+      : blend ? `${pedalName(c.name)}: ${does}: ${blendSaid(blend[0], blend[1])}.` : null;
     return { control: c.name, name: pedalName(c.name), does, assigned: !!use, job: !!job,
       default: !!job && !use, lost: job && use ? jobWord(job) : null, warning: lost ? lost.warning : null,
       taken: lost ? "Taken" : null, title,
@@ -4123,7 +4237,12 @@ export function pedalOutcome(what, answer) {
       commit: commitText(body.library), offer: null, file: body.file };
   }
   let text = `Wrote ${body.file} in place, keeping its comments.`;
-  if (change.moved) text += ` ${pedalName(change.control)} came off ${change.moved.said}.`;
+  const blendTo = change.binding === "blend" && Array.isArray(change.target) ? change.target : null;
+  const blendFrom = change.moved && change.moved.from && Array.isArray(change.moved.from.blend) ? change.moved.from.blend : null;
+  if (change.swapped && blendTo) text += ` Heel and toe swapped: ${blendSaid(blendTo[0], blendTo[1])}.`;
+  // A blend to another blend by the same control (a new "with"): not "came off".
+  if (blendTo && blendFrom) text += ` ${pedalName(change.control)} now blends ${blendTo[0]} and ${blendTo[1]}, not ${blendFrom[0]} and ${blendFrom[1]}.`;
+  else if (change.moved) text += ` ${pedalName(change.control)} came off ${change.moved.said}.`;
   for (const r of change.replaced || []) text += ` ${pedalName(r.control)} came off it.`;
   if (change.controller_set) text += ` The rig's map is now written for ${change.controller}.`;
   let offer = null;
