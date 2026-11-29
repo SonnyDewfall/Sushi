@@ -8275,3 +8275,45 @@ rig whose file maps C, and Drop with its Undo (`test_agent_midi_assign`), and
 Not used and Drop at phone width (`test_ui_mute_all`). **Not tried on the real
 FBV**, and nothing heard: the agent and the page against fakes only.
 *(2026-11-29)*
+
+**A job wins over a rig's map: PR #268's review (#266).** Two gaps, both a
+stale line on a job switch still acting as a pedal. **What a map names is
+now checked where it is compiled, not when the file is read**: the target,
+bound-twice and one-driver checks moved from `check_rig` (which runs with no
+machine file, so cannot know which lines a job wins over) to
+`rigfile.map_problems`, run by `compile_midi` against the controller and
+skipping the job switches' lines. A line on C naming a plugin or channel the
+rig lacks, the master's volume, a second driver of a volume, or C twice no
+longer refuses the rig: it loads, plays, restarts and switches, C is Next,
+and GET /midi lists the line for Drop. Every path that plays a rig or writes
+one from the page compiles against the controller, so a used line is refused
+as before; what changed is that `parse_rig` alone (a routing-only compile, a
+read of the file) no longer refuses for a map's targets. **The line drives
+no volume**: `blended_channels`, `blend_controls`, `fold_state`, a save, the
+rig's channels for the page, a channel's removal (`rigedit.midi_naming`) and
+load (`channelcopy.midi_after_load`) leave the job switches' lines out
+(`rigfile.map_jobs`, from the run's machine file), so a fader no longer says
+"driven by c", a save writes the level, a real pedal on that volume is
+assigned, and removing a channel the line names is not refused for it. `none`
+takes out each of a control's lines. **The agent tests of a job winning go
+through the real `plan_for`** (`test_agent_midi.real_plan_agent`), and
+`PedalboardWorld` refuses a binding on a job switch, so the rule is no longer
+re-implemented in a fake: a press of C on a rig whose file and config map C
+switches the rig and toggles nothing; D on one that binds D mutes all. **The
+page**: the stale line is said on a line of its own under the switch's row,
+"Old line" + Drop (the line in its title), as "Not used" beside "Next" read
+as Next not being used; a Drop refused for unsaved work offers **Save &
+drop**; GET /midi sends each line already in flow style (`said`). Cleanups:
+`pedal_name`, `flow`, `job_controls` in rigfile; `ignored_controls` once per
+compile; GET /midi's machine read once. Tests changed: the map-target cases
+of `test_a_midi_map_that_names_what_the_rig_lacks...` (now `..._is_refused_where_it_compiles`),
+`test_a_pedal_on_the_masters_volume_is_refused_naming_the_cap`,
+`test_two_controls_on_one_channels_volume_are_refused` and
+`test_limiter.test_a_midi_map_cannot_reach_the_limiter` assert the refusal
+at `compile_midi`, where it now is; `test_ui_channel_remove`'s mapped rig uses
+B and A; the Drop UI tests say "Old line". Added: each of the review's five
+stale lines (the rig plays and restarts, C is Next, Drop), a stale volume
+line driving nothing, channel removal and load, a C press end to end, D end
+to end, a job refused with `controller`, an old file's A and B refused,
+Drop refused while busy, Save & drop. **Not tried on the real FBV.**
+*(2026-11-29)*

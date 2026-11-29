@@ -71,7 +71,7 @@ lists it (client, `:`, port), its `channel` (0 to 15, or `all`), and its
   plays), stopping at the first. **A job beats a rig's map** (#266): a rig
   cannot assign a switch that has one (the page shows it disabled, and the
   agent refuses), and a rig file's line on it is not used, with a warning
-  (PEDALS says "Not used" and offers to drop it). This file is the one place a
+  (PEDALS says "Old line" under the switch and offers to drop it). This file is the one place a
   job is changed: give the switch another job, or take its `job:` out to free
   it for the rigs. A controller with a job needs its `port`, since the agent
   reads it.

@@ -4669,12 +4669,23 @@ async function dropPedalLine(drop) {
   } finally {
     pu.pending = null;
   }
+  // Refused for unsaved work (a Drop that needs a restart, which would drop
+  // that work): offered as Save, then Drop, as an assignment's is.
   pu.result = answer.ok ? { ...R.pedalOutcome(drop.what, answer), title: `Dropped ${drop.what}` }
-    : { ok: false, title: `Not dropped: ${drop.what}`, reason: answer.reason };
+    : { ok: false, title: `Not dropped: ${drop.what}`, reason: answer.reason, saveThenDrop: answer.code === "unsaved" ? drop : null };
   pu.restartConfirm = false;
   if (answer.ok) await refreshMidi(true);
   render();
   kick();
+}
+
+// The unsaved refusal of a Drop: Save, then the same Drop.
+async function saveThenDrop(drop) {
+  if (state.saving) return;
+  state.pedalUi.result = null;
+  const saved = await save();
+  if (saved && saved.ok) await dropPedalLine(drop);
+  else render();
 }
 
 // The unsaved refusal's one step (#210): Save, then the same assignment
@@ -4718,7 +4729,7 @@ function pedalsRegion(el) {
   // an assignment said is shown in its place.
   const behind = pu.result ? null : R.pedalBehind(board);
   patch(el, JSON.stringify([shown, board.controller, board.choose, board.problem, device,
-    rows.map((r) => [r.control, r.name, r.does, r.assigned, r.job, r.fixed, r.notUsed, r.notUsedTitle, r.title]),
+    rows.map((r) => [r.control, r.name, r.does, r.assigned, r.job, r.fixed, r.stale, r.title]),
     state.locked, !!pu.pending]),
     () => (!shown ? [] : [
     h("h2", {}, "PEDALS"),
@@ -4732,21 +4743,23 @@ function pedalsRegion(el) {
     device ? h("p", { class: `pedal-device state-${device.state}`, title: device.title || device.link || null }, h("span", { class: "dot", "aria-hidden": "true" }),
       h("strong", {}, board.controller), ` · ${device.text}`) : null,
     board.problem ? h("p", { class: "rig-problem", title: board.problem }, R.shortSaid(board.problem)) : null,
-    h("ul", { class: "pedal-list" }, rows.map((r) => h("li", { class: `pedal-row${r.assigned ? " assigned" : ""}${r.job ? " job" : ""}${r.notUsed ? " not-used" : ""}`, "data-control": r.control },
+    h("ul", { class: "pedal-list" }, rows.map((r) => h("li", { class: `pedal-row${r.assigned ? " assigned" : ""}${r.job ? " job" : ""}${r.stale ? " stale" : ""}`, "data-control": r.control },
       h("span", { class: "heard", "aria-hidden": "true" }),
       h("strong", { class: "pedal-name" }, r.name),
-      // A switch's job (#224) is the same on every rig (#266); a line the
-      // rig file still has on it is "Not used", with a one-tap Drop.
+      // A switch's job (#224) is the same on every rig (#266).
       h("span", { class: "does", title: r.title || null }, r.does,
-        r.fixed ? h("span", { class: "tag fixed" }, "every rig") : null,
-        r.notUsed ? h("span", { class: "not-used", title: r.notUsedTitle }, r.notUsed) : null),
-      r.drop ? (() => {
-        const locked = pedalLockRefusal();
-        return h("button", { type: "button", class: "rig-act small pedal-drop", disabled: !!pu.pending || !!locked,
-          title: locked || r.drop.title, onclick: () => dropPedalLine(r.drop) }, r.drop.label);
-      })() : null,
+        r.fixed ? h("span", { class: "tag fixed" }, "every rig") : null),
       h("span", { class: "value" }),
-      h("span", { class: "sr-only heard-said" })))),
+      h("span", { class: "sr-only heard-said" }),
+      // A line the rig file still has on it, on a line of its own under the
+      // row (it is the line that is not used, not the job), with Drop.
+      r.stale ? (() => {
+        const locked = pedalLockRefusal();
+        return h("div", { class: "pedal-stale" },
+          h("span", { class: "stale-said", title: r.stale.title }, r.stale.text),
+          h("button", { type: "button", class: "rig-act small pedal-drop", disabled: !!pu.pending || !!locked,
+            title: locked || r.stale.drop.title, onclick: () => dropPedalLine(r.stale.drop) }, r.stale.drop.label));
+      })() : null))),
     helpAnchor("pedals"),
   ]));
   // What an assignment said, the map waiting for a restart, and the restart
@@ -4755,7 +4768,10 @@ function pedalsRegion(el) {
     actResult({ id: actId(pu.result, "q"), cls: "rigfile-result pedal-result", ...rigFileWords(pu.result),
       dismiss: () => { pu.result = null; render(); }, extra: rigFileHint(pu.result),
       offer: pu.result.ok && pu.result.offer && !pu.restartConfirm ? { label: pu.result.offer.op === "restart" ? "Restart" : pu.result.offer.label,
-        cls: "rig-act primary offer", disabled: !!state.pending, run: () => { pu.restartConfirm = true; render(); } } : null });
+        cls: "rig-act primary offer", disabled: !!state.pending, run: () => { pu.restartConfirm = true; render(); } }
+        : !pu.result.ok && pu.result.saveThenDrop ? { label: "Save & drop", cls: "rig-act primary small save-then",
+          disabled: !!pu.pending || !!pedalLockRefusal() || !!state.saving,
+          title: "Save, then drop the old line", run: () => saveThenDrop(pu.result.saveThenDrop) } : null });
   }
   // One object an appearance, so each time it comes back it is new.
   const shownBehind = shown && behind ? behind : null;

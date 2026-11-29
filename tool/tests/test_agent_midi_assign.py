@@ -1402,3 +1402,121 @@ def test_drop_takes_the_stale_line_out_live_and_undo_puts_it_back_byte_for_byte(
         assert [i["control"] for i in ask(s, "GET", "/midi")[1]["ignored"]] == ["c"]
         listening(s)
         assert [e["control"] for e in s.save.config[AGENT_BINDINGS]] == ["a"], "the line is back, still not used"
+
+
+# --------------------------------------------------------------------------- #
+# PR #268's review: a line on a job switch never stops a rig, whatever it
+# names, and is never counted as a pedal anywhere
+# --------------------------------------------------------------------------- #
+
+def _stale(*lines):
+    return RIG_FILE + "midi:\n  controller: fbv\n  controls:\n" + "".join(f"  - {line}\n" for line in lines)
+
+
+@pytest.mark.parametrize("lines", [
+    ["{control: c, bypass: board/gone}"],                               # a plugin the rig does not have
+    ["{control: c, mute: nochannel}"],                                  # a channel it does not have
+    ["{control: c, volume: master}"],                                   # the master's volume
+    ["{control: c, volume: vocal}", "{control: pedal, volume: vocal}"],  # a second driver of a volume
+    ["{control: c, bypass: board/overdrive}", "{control: c, mute: vocal}"],  # C bound twice
+], ids=["missing-plugin", "missing-channel", "master-volume", "second-driver", "bound-twice"])
+def test_a_line_on_c_never_stops_the_rig_c_is_next_and_drop_takes_it_out(lines):
+    """#266's review: what a line on C names is not checked, since it is not
+    used, so the rig loads, plays (its running config is the real compile)
+    and restarts; C is Next; GET /midi lists the line for PEDALS' Drop, and
+    Drop takes it (each of C's lines) out."""
+    with Served(save=True, pedals=True, rig_file=_stale(*lines)) as s:
+        listening(s)
+        bindings = midi_health(s)["bindings"]
+        assert "c: cc 22 on channel 0 (momentary), step next" in bindings, bindings
+        assert not [e for e in s.save.config.get(AGENT_BINDINGS) or [] if e.get("control") == "c"]
+        status, midi = ask(s, "GET", "/midi")
+        assert status == 200 and midi["rig_problem"] is None, midi
+        assert [i["said"] for i in midi["ignored"]] == [line for line in lines if "control: c," in line]
+        status, body = ask(s, "POST", "/rig/restart", {"discard": True})
+        assert status == 200, body
+        status, answer = assign(s, control="c", none=True)
+        assert status == 200, answer
+        assert "control: c" not in rig_text(s)
+        assert ask(s, "GET", "/midi")[1]["ignored"] == []
+        if any("pedal" in line for line in lines):
+            assert {"control": "pedal", "volume": "vocal"} in rig_midi(s)["controls"], "the real pedal stays"
+
+
+def test_a_stale_volume_line_on_c_drives_nothing_the_real_pedal_is_assigned_and_the_level_saves():
+    """#266's review: a line on C giving it a volume is not used, so it is
+    no driver: the page's channels do not say the vocal is driven by C, a
+    real pedal on the vocal's volume is assigned (not refused as a second
+    driver), and before that a save writes the vocal's level as any other."""
+    with Served(save=True, pedals=True, rig_file=_stale("{control: c, volume: vocal}")) as s:
+        listening(s)
+        status, channels = ask(s, "GET", f"/rigs/{RIG}/channels")
+        assert status == 200 and channels["blended"] == {}, channels
+        from sushi_rig import rigfile
+
+        raw = yaml.safe_load(rig_text(s))
+        assert rigfile.blended_channels(rigfile.parse_rig(raw)) == {"vocal"}, "the line read alone names it"
+        jobs = rigfile.map_jobs(raw, s.save.machine)
+        assert jobs == {"c", "d"}
+        assert rigfile.blended_channels(rigfile.parse_rig(raw), jobs) == frozenset()
+        folded = rigfile.fold_state(raw, {"processors": {"vocal_send": {"parameters": {
+            "gain": rigfile.level_to_gain(-12.0)}}}}, ignore=jobs)
+        assert folded["channels"][1]["level"] == -12.0, "the vocal's level is saved"
+        status, answer = assign(s, control="pedal", volume="vocal")
+        assert status == 200, answer
+        status, channels = ask(s, "GET", f"/rigs/{RIG}/channels")
+        assert channels["blended"] == {"vocal": "pedal"}
+
+
+def test_removing_a_channel_a_stale_line_on_c_names_is_not_refused_for_it():
+    """#266's review: `midi_naming` does not count a line on C as a pedal that
+    names the channel: the vocal goes without `drop_midi`, and the line stays,
+    still not used, for Drop."""
+    with Served(save=True, pedals=True, rig_file=_stale("{control: c, mute: vocal}")) as s:
+        listening(s)
+        status, answer = ask(s, "POST", "/rig/channels/vocal/remove", {})
+        assert status == 200, answer
+        assert [c["name"] for c in yaml.safe_load(rig_text(s))["channels"]] == ["board"]
+        assert rig_midi(s)["controls"] == [{"control": "c", "mute": "vocal"}]
+        assert [i["control"] for i in ask(s, "GET", "/midi")[1]["ignored"]] == ["c"]
+
+
+def test_a_channel_load_leaves_a_stale_line_on_c_as_it_was():
+    """#266's review: `midi_after_load` neither follows nor orphans a line on
+    C: loading the board's chain onto the vocal is not refused for it, and
+    the line is left as the file had it."""
+    with Served(save=True, pedals=True, rig_file=_stale("{control: c, bypass: vocal/vocal_delay}")) as s:
+        listening(s)
+        status, answer = ask(s, "POST", "/rig/channels/vocal/load", {"from": {"rig": RIG, "channel": "board"}})
+        assert status == 200, answer
+        assert rig_midi(s)["controls"] == [{"control": "c", "bypass": "vocal/vocal_delay"}]
+        assert [i["control"] for i in ask(s, "GET", "/midi")[1]["ignored"]] == ["c"]
+
+
+def test_a_job_switch_is_refused_with_its_controller_named_too(served):
+    """#266's review: naming the controller does not get round the job."""
+    status, answer = assign(served, control="c", bypass="board/overdrive", controller="fbv")
+    assert status == 409 and answer["code"] == "job", answer
+    assert rig_midi(served) is None
+
+
+def test_an_older_machine_files_a_previous_rig_is_refused_as_any_job():
+    """#266: an older machine file's A (`previous-rig`) and B (`next-rig`)
+    win over a rig's map as C and D do; assigning A is refused, said as
+    "Previous", and C, free on such a file, is assigned."""
+    with Served(save=True, pedals=True) as s:
+        old = s.save.machine.read_text().replace(
+            "a: {cc: 20, kind: switch, behaviour: momentary}",
+            "a: {cc: 20, kind: switch, behaviour: momentary, job: previous-rig}").replace(
+            "b: {cc: 21, kind: switch, behaviour: momentary}",
+            "b: {cc: 21, kind: switch, behaviour: momentary, job: next-rig}").replace(
+            ", job: next}", "}").replace(", job: mute-all}", "}")
+        assert old != s.save.machine.read_text()
+        s.save.machine.write_text(old)
+        status, answer = assign(s, control="a", bypass="board/overdrive")
+        assert status == 409 and answer["code"] == "job" and answer["job"] == "previous-rig", answer
+        assert answer["reason"].startswith("A is Previous on every rig")
+        status, answer = assign(s, control="b", mute="vocal")
+        assert status == 409 and answer["job"] == "next", answer
+        status, answer = assign(s, control="c", bypass="board/overdrive")
+        assert status == 200, answer

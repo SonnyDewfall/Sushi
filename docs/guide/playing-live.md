@@ -174,9 +174,10 @@ and a toe switch under the pedal:
   left without a way on, or a way to mute, from the board. The jobs are the
   machine's file's, and that is the one place to change them (give C or D
   another job, or none). A rig file written before this that gave C or D
-  something still plays, without that line: **PEDALS** says **Not used** on the
-  switch (hold the pointer on it to see the line) with a **Drop** button that
-  takes the line out of the rig's file. **Undo** puts it back.
+  something still plays, without that line: **PEDALS** shows **Old line**
+  under C (or D), with a **Drop** button that takes the line out of the rig's
+  file. **Undo** puts it back. The line itself is in the rig's file, under
+  `midi:`; with a mouse, holding the pointer on **Old line** shows it too.
 - **The toe switch** (press hard at the toe; it is stiff) flips the pedal
   between its Vol and Wah lights, and the two are separate pedals to the rig:
   `pedal` in Vol and `wah` in Wah, each assigned on its own. So the pedal can
@@ -203,7 +204,7 @@ and shows the control's name (**C**, **pedal**) once something is. To assign:
    Only the controls that can do that are offered: footswitches for on/off,
    the pedal for a volume or a knob. C and D are listed with their jobs,
    **C · Next** and **D · Mute all**, greyed out: they cannot be picked, since
-   their jobs win on every rig (hold the pointer on one for why).
+   their jobs win on every rig, and only the machine's file changes them.
 3. Pick the control. Pick **none** to take it off again.
 
 **Blend: one pedal fading from one channel to another.** In a channel's panel,

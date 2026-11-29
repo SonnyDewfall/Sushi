@@ -201,16 +201,22 @@ def test_d_toggles_mute_all_on_each_press():
     served(agent, test)
 
 
-def test_d_mutes_all_on_a_rig_whose_config_binds_d_to_a_channel():
-    """#266: a job always wins. A running config compiled before #266 binds
-    D to a channel's mute; D still mutes all, and the channel is left be."""
+def test_d_mutes_all_on_a_rig_whose_config_binds_d_to_a_channel(tmp_path):
+    """#266: a job always wins, through the real `plan_for`. The rig file has
+    a line on D, and the running config (compiled before #266) binds D to the
+    channel's mute; D still mutes all, and the channel is left be."""
+    from test_agent_midi import real_plan_agent
+
     stale = {"control": "d", "cc": 23, "channel": 0, "mute": "main", "switch": "momentary"}
-    agent, fake, world, runner = mute_agent(raw=[], fbv_raw=[stale], fbv_required=True)
+    agent, fake, world, runner = real_plan_agent(
+        tmp_path, midi="midi:\n  controller: fbv\n  controls:\n  - {control: d, mute: main}\n",
+        agent_bindings=[stale], world=MuteWorld(raw=[]))
+    fake.info["master"] = {"mute": dict(MUTE), "gain": {**MUTE, "value": 0.833333}}
 
     async def test(client):
         await agent.midi_adopt()
-        await until(lambda: FBV_PORT in world.named and agent._midi["state"] == "listening")
-        press(world.named[FBV_PORT], 23)
+        await until(lambda: agent._midi["state"] == "listening")
+        press(world.ports[-1], 23)
         await until(lambda: master_mute(fake) == 1.0)
         await settle(agent)
         assert [w for w in fake.writes() if w[0] == "set_bypass"] == [], "the channel is not muted on its own"

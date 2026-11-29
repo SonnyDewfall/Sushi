@@ -178,7 +178,8 @@ def _target_of(control: dict[str, Any]) -> tuple[str, str | None] | None:
 
 
 def midi_after_load(midi: Any, channel: str, old_chain: list[dict[str, Any]],
-                    new_chain: list[dict[str, Any]]) -> tuple[Any, list[dict[str, Any]], list[dict[str, Any]]]:
+                    new_chain: list[dict[str, Any]],
+                    ignore: Any = ()) -> tuple[Any, list[dict[str, Any]], list[dict[str, Any]]]:
     """`(midi, followed, orphaned)`: a rig file's `midi:` section once
     channel `channel`'s chain `old_chain` is replaced by `new_chain`. Pure;
     `midi` is left as it is.
@@ -200,7 +201,9 @@ def midi_after_load(midi: Any, channel: str, old_chain: list[dict[str, Any]],
        (`drop_orphaned`).
 
     Blends and mutes name channels, which a load does not change, and are
-    left alone."""
+    left alone, as is a line on a control in `ignore` (#266: a switch with a
+    job, `rigfile.map_jobs`), which is not used: neither followed nor
+    orphaned, it stays for PEDALS' Drop."""
     if not isinstance(midi, dict) or not isinstance(midi.get("controls"), list):
         return copy.deepcopy(midi), [], []
     old = {e.get("name"): e for e in old_chain if isinstance(e, dict)}
@@ -232,7 +235,7 @@ def midi_after_load(midi: Any, channel: str, old_chain: list[dict[str, Any]],
     out = copy.deepcopy(midi)
     followed, orphaned = [], []
     for control in out["controls"]:
-        if not isinstance(control, dict):
+        if not isinstance(control, dict) or control.get("control") in ignore:
             continue
         found = _target_of(control)
         if found is None:

@@ -5162,9 +5162,10 @@ class Agent:
         previous-rig from an older file), which it does on every rig (#266),
         `takes` what a rig's map may bind it to (`rigfile.takes`: nothing,
         for a switch with a job). `ignored` is each line of the running rig
-        file's map on a switch with a job, `{control, job, line, warning}`
-        (`rigfile.ignored_controls`): not used, since the job wins, and
-        what PEDALS offers to drop. `targets` is each binding's target as
+        file's map on a switch with a job, `{control, job, line, said,
+        warning}` (`rigfile.ignored_controls`; `said` is the line in YAML's
+        flow style): not used, since the job wins, and what PEDALS offers to
+        drop, whatever the line names (a plugin or channel gone too). `targets` is each binding's target as
         the rig file writes it. `rig` is the running rig file's name or None, `assignments` its
         `midi:` section as the file says it (None without one), `rigs` the
         order a step and a Program Change count through, and `listening` the
@@ -5186,14 +5187,14 @@ class Agent:
             "targets": dict(rigfile.TARGET_SHAPES), "rig": None, "assignments": None, "rig_problem": None,
             "rigs": midi_listener.program_order(root), "behind": None, "ignored": [],
         }
-        machine = None
+        machine: MachineSpec | None = None
         try:
-            machine = MachineSpec.load(machine_file)
-            problems = machine.validate()
+            loaded = MachineSpec.load(machine_file)
+            problems = loaded.validate()
             if problems:
                 raise MachineError("; ".join(problems))
+            machine = loaded
         except MachineError as exc:
-            machine = None
             answer["machine_problem"] = " ".join(f"{machine_file.name}: {exc}".split())
         else:
             for device in machine.devices():
@@ -6972,12 +6973,14 @@ class Agent:
         from .take import library_state
 
         root = self._midi_root()
+        # The run's machine file, for the map's lines a job wins over (#266).
+        machine = (state or {}).get("machine") or self.describe().get("machine")
 
         def write() -> tuple[Path, dict[str, Any] | None, bytes]:
             if kept is not None:  # what the file held, for Undo (#209)
                 kept["before"] = target.read_bytes() if target.exists() else None
             out = save_rig(target.stem, source, amp_model=model, amp_parameters=parameters, state=captured,
-                           edits=edits)
+                           edits=edits, machine_file=Path(machine) if machine else None)
             written = out.read_bytes()
             if state is not None and kept is not None and out == source:
                 kept["played"] = self._stamp_after_write(state, kept.get("before"), written)
@@ -7205,7 +7208,10 @@ class Agent:
         # The channels a MIDI blend drives, and by which control (#34): their
         # volume follows the pedal, so the page shows it and does not set it.
         try:
-            blended = rigfile.blend_controls(rigfile.parse_rig(raw))
+            # Not a line on a switch with a job (#266): it drives nothing.
+            parsed = rigfile.parse_rig(raw)
+            jobs = await asyncio.to_thread(rigfile.map_jobs, parsed, run["machine"])
+            blended = rigfile.blend_controls(parsed, jobs)
             blended_note = None
         except Exception as exc:  # noqa: BLE001 -- the channels are still worth listing
             blended = {}
@@ -9532,7 +9538,8 @@ class Agent:
         if copied_amp is not None:
             edited = rigedit.with_amp(edited, copied_amp)
         midi, followed, orphaned = channelcopy.midi_after_load(raw.get("midi"), channel, old.get("chain") or [],
-                                                               entry["chain"])
+                                                               entry["chain"],
+                                                               rigfile.map_jobs(raw, run["machine"]))
         dropped: list[dict[str, Any]] = []
         if "midi" in raw:
             edited["midi"] = midi
@@ -9798,7 +9805,7 @@ class Agent:
         if not [c for c in edited.get("channels") or [] if isinstance(c, dict)]:
             raise RigFileRefused(f"nothing was written: {channel} is {path.stem}'s only channel, and a rig needs "
                                  "one: add another first, or delete the rig", "last_channel")
-        named = rigedit.midi_naming(raw.get("midi"), channel)
+        named = rigedit.midi_naming(raw.get("midi"), channel, rigfile.map_jobs(raw, run["machine"]))
         if named and not drop_midi:
             count = f"{len(named)} control{'s' if len(named) != 1 else ''}"
             raise RigFileRefused(

@@ -856,13 +856,16 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   expression pedal, its last value. A switch with a job (#224) says it in a
   word, marked **every rig** (C **Next**, D **Mute all**), its `title` saying
   the rest: it does its job on every rig (#266). Where the running rig's file
-  still has a line on it (`GET /midi`'s `ignored`), the row says **Not used**,
-  the line and why in its `title`, with a one-tap **Drop** beside it, which
-  sends POST /rig/midi/assign with `none` for that control: the line taken out
-  of the file, one Undo step, behind the lock (disabled while locked, the
-  lock's reason in its `title`), what it said in the activity zone
-  ("Dropped C's unused line"). #224's **Taken** and the struck-through job
-  are gone. A
+  still has a line on it (`GET /midi`'s `ignored`), a line of its own under the
+  row says **Old line** (so it is not read as "Next is not used"), the line
+  and why in its `title`, with a one-tap **Drop** beside it, which sends POST
+  /rig/midi/assign with `none` for that control: the line taken out of the
+  file, one Undo step, behind the lock (disabled while locked, the lock's
+  reason in its `title`), what it said in the activity zone ("Dropped C's old
+  line", or "Not dropped" with the reason, busy for one). A Drop refused for
+  unsaved work (it would play by a restart) offers **Save & drop** there, as
+  an assignment offers Save & assign. #224's **Taken** and the struck-through
+  job are gone. A
   light comes on for 1.5 s when the control's count in `agent.midi.seen`
   moves between two polls (`R.pedalLights`, counted rather than timed, so a
   phone's clock does not matter), on the first sight of one only if it was

@@ -158,22 +158,25 @@ def test_the_lights_and_states(blank):
 def test_c_and_d_do_their_jobs_on_every_rig_and_a_files_line_on_one_is_not_used(blank):
     """#266: PEDALS says C "Next" and D "Mute all", each `fixed` (every rig),
     never "Taken". A rig file with a line on C (GET /midi's `ignored`): the
-    line is not an assignment (no badge, no select says it), the row says
-    "Not used" with the line in its title, and offers Drop: `none` on C."""
+    line is not an assignment (no badge, no select says it), and the row
+    has `stale`: "Old line", on a line of its own (so it is not read as
+    Next not being used), the line in its title as the agent wrote it
+    (`said`), and Drop: `none` on C."""
     line = {"control": "c", "bypass": "board/overdrive"}
     stale = {**MIDI, "body": {**MIDI["body"], "assignments": {**MIDI["body"]["assignments"], "controls": [
         line, {"control": "b", "mute": "vocal"}]},
-        "ignored": [{"control": "c", "job": "next", "line": line, "warning": "electric_board: C is Next on every rig"}]}}
+        "ignored": [{"control": "c", "job": "next", "line": line, "said": "{control: c, bypass: board/overdrive}",
+                     "warning": "electric_board: C is Next on every rig"}]}}
     out = rigjs(blank, """
-      const row = (r) => [r.name, r.does, r.fixed, r.notUsed, r.assigned];
+      const row = (r) => [r.name, r.does, r.fixed, r.stale ? r.stale.text : null, r.assigned];
       const b = R.pedalBoard(arg[1]);
       const rows = R.pedalSummary(b, {}, 0);
       return {
         plain: R.pedalSummary(R.pedalBoard(arg[0]), {}, 0).map(row),
         stale: rows.map(row),
         titles: rows.map((r) => r.title),
-        notUsedTitle: rows[2].notUsedTitle, drop: rows[2].drop,
-        dropOthers: rows.filter((r) => r.drop).map((r) => r.control),
+        staleTitle: rows[2].stale.title, drop: rows[2].stale.drop,
+        dropOthers: rows.filter((r) => r.stale).map((r) => r.control),
         keys: Object.keys(rows[2]).filter((k) => ['lost', 'warning', 'taken', 'default'].includes(k)),
         on: R.pedalOn(b, 'bypass', 'board/overdrive'), use: R.pedalUse(b, 'c'),
         option: R.pedalOptions(b, 'mute', 'board').map((o) => o.label),
@@ -188,12 +191,12 @@ def test_c_and_d_do_their_jobs_on_every_rig_and_a_files_line_on_one_is_not_used(
     assert out["titles_offered"][4].startswith("D is Mute all on every rig")
     assert out["plain"][2:4] == [["C", "Next", True, None, False], ["D", "Mute all", True, None, False]]
     assert out["plain"][1] == ["B", "nothing on this rig", False, None, False]
-    assert out["stale"][2] == ["C", "Next", True, "Not used", False]
+    assert out["stale"][2] == ["C", "Next", True, "Old line", False]
     assert out["stale"][1] == ["B", "vocal on/off", False, None, True], "B's line is used as ever"
-    assert out["notUsedTitle"] == ("Not used: electric_board's file says {control: c, bypass: board/overdrive}, and C is "
+    assert out["staleTitle"] == ("Not used: electric_board's file says {control: c, bypass: board/overdrive}, and C is "
                                    "Next on every rig. Drop takes the line out of the file (Undo puts it back).")
     assert out["drop"] == {"call": {"path": "/rig/midi/assign", "json": {"control": "c", "none": True}},
-                           "what": "C's unused line", "label": "Drop",
+                           "what": "C's old line", "label": "Drop",
                            "title": "Drop {control: c, bypass: board/overdrive} from electric_board's file"}
     assert out["dropOthers"] == ["c"]
     assert out["keys"] == [], "no Taken, no struck-through job (#266)"

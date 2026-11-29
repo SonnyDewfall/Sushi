@@ -40,7 +40,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from .rigfile import KIND, SCHEMA_VERSION, TARGET_SHAPES, Channel, Master, Rig, check_rig
+from .rigfile import KIND, SCHEMA_VERSION, TARGET_SHAPES, Channel, Master, Rig, check_rig, pedal_name
 
 _CHANNEL_KEYS = ("name", "input", "width", "from")
 _FROM_KEYS = ("rig", "channel")
@@ -283,17 +283,19 @@ def without_channel(raw: dict[str, Any], channel: str) -> tuple[dict[str, Any], 
     return out, entry
 
 
-def midi_naming(midi: Any, channel: str) -> list[dict[str, Any]]:
+def midi_naming(midi: Any, channel: str, ignore: Any = ()) -> list[dict[str, Any]]:
     """Each control of a rig file's `midi:` section that names channel
     `channel`, as `{"control", "binding", "target", "why"}`, in the file's
     order: a parameter or a bypass of one of its plugins, its mute, its
     volume, a blend of it and another. Pure; an entry the compiler would
-    refuse anyway is passed over."""
+    refuse anyway is passed over, and so is a line on a control in `ignore`
+    (#266: a switch with a job, `rigfile.map_jobs`), which is not used and
+    names nothing that plays: it stays, for PEDALS' Drop."""
     controls = midi.get("controls") if isinstance(midi, dict) else None
     out = []
     for entry in controls if isinstance(controls, list) else []:
         bound = assignment_of(entry)
-        if bound is None:
+        if bound is None or entry.get("control") in ignore:
             continue
         binding, target = bound
         if binding in ("parameter", "bypass"):
@@ -516,7 +518,7 @@ def job_refusal(controller: str, control: str, devices: list[dict[str, Any]],
     job = (found or {}).get("job")
     if not job:
         return None
-    name = control.upper() if len(control) == 1 else control
+    name = pedal_name(control)
     return (f"{name} is {JOB_WORDS.get(job, job)} on every rig: its job is {machine_name}'s, and a job "
             f"always wins over a rig's pedal map, so {name} cannot be assigned here. Give it another job, "
             f"or none, in {machine_name} to free it", "job", {"job": job})
@@ -576,7 +578,8 @@ def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any
       `moved`: assigning a control that is in use moves it. A blend turned
       round (the same two channels, heel and toe the other way, #222) is
       not a move: it is `swapped`, and `moved` stays None.
-    - `none` takes the control's entry out. A map left with no controls
+    - `none` takes the control's entry out (each of them, for a file that
+      has it twice). A map left with no controls
       and no `programs` is taken out whole, so a rig no longer waits for a
       pedal it does not use.
     - `controller` is written when the map has none (`controller_set`).
@@ -595,8 +598,9 @@ def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any
         "swapped": False,
     }
     if binding is None:
-        if index is not None:
-            del entries[index]
+        # Every entry of the control: a file may bind one twice, which the
+        # compiler refuses, or, on a switch with a job, does not use (#266).
+        entries = [e for e in entries if not (isinstance(e, dict) and e.get("control") == control)]
     else:
         same = (binding, target)
         if binding == "blend" and was is not None and was[0] == "blend" and was[1] != target and same_target(binding, was, target):

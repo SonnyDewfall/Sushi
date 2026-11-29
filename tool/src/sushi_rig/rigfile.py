@@ -1060,8 +1060,10 @@ def check_rig(rig: Rig) -> list[str]:
             f"and 2 for each channel's stem — and Sushi has {MAX_FRONTEND_CHANNELS}, "
             f"so a rig has at most {MAX_FRONTEND_CHANNELS // 2 - 1} channels"
         )
-    if rig.midi is not None:
-        problems += _midi_problems(rig)
+    # The MIDI map's targets and drivers are not checked here but in
+    # `compile_midi`, against the controller (#266): only there is it known
+    # which lines a switch's job wins over, and a line that is not used must
+    # never stop a rig from loading, playing or offering its Drop.
     return problems
 
 
@@ -1079,14 +1081,22 @@ def _inputs(first: int, width: str) -> list[dict[str, int]]:
     ]
 
 
-def _midi_problems(rig: Rig) -> list[str]:
-    """Every MIDI binding names something the rig has."""
+def map_problems(rig: Rig, ignore: Any = frozenset()) -> list[str]:
+    """Every MIDI binding names something the rig has, once, and no channel's
+    volume has two drivers: for the map's lines but those on a control in
+    `ignore` (#266: the switches with a job, `job_controls`, whose lines are
+    not used). Checked by `compile_midi`, where the controller is known, and
+    not when a rig file is read, so a stale line on C can never stop a rig
+    from loading. Pure."""
     problems: list[str] = []
+    if rig.midi is None:
+        return problems
     channels = {c.name for c in rig.channels}
     chains = {c.name: {p.name for p in c.chain} for c in rig.channels}
     chains[MASTER] = {p.name for p in rig.master.chain}
     seen: set[str] = set()
-    for control in rig.midi.controls:
+    used = [control for control in rig.midi.controls if control.control not in ignore]
+    for control in used:
         at = f"midi: {control.control}"
         if control.control in seen:
             problems.append(f"{at} is bound twice")
@@ -1118,7 +1128,7 @@ def _midi_problems(rig: Rig) -> list[str]:
             elif plugin not in chains[channel]:
                 problems.append(f"{at}: {control.binding} names {plugin!r}, which is not in {channel}'s chain")
     driven: dict[str, str] = {}
-    for control in rig.midi.controls:
+    for control in used:
         for name in _sends_driven(control):
             if name in driven and driven[name] != control.control:
                 problems.append(f"midi: {driven[name]} and {control.control} both drive {name}'s volume, "
@@ -1146,6 +1156,51 @@ def takes(kind: str, model: dict[str, Any] | None) -> tuple[str, ...]:
     return UNTYPED_TAKES[kind]
 
 
+def job_controls(controller: dict[str, Any] | None) -> frozenset[str]:
+    """The controls of `controller` (`MachineSpec.controller`'s description)
+    that have a job (#224), which a rig's map does not take (#266). Pure."""
+    return frozenset(name for name, model in ((controller or {}).get("model") or {}).items()
+                     if isinstance(model, dict) and model.get("job"))
+
+
+def map_jobs(rig: Any, machine_file: Path | None) -> frozenset[str]:
+    """`job_controls` of the controller `rig`'s map is written for (a `Rig`
+    or the dict a rig file reads as), as `machine_file` describes it: for a
+    caller that holds a rig file and the run's machine file but no compile
+    (a save, a channel's removal or load, the page's driven volumes). Empty
+    where there is no map, or the machine file will not read or does not
+    describe the controller: a compile says those, and nothing here refuses."""
+    from .machine import MachineError, MachineSpec
+
+    midi = rig.midi if isinstance(rig, Rig) else (rig.get("midi") if isinstance(rig, dict) else None)
+    name = midi.controller if isinstance(midi, MidiMap) else (midi.get("controller") if isinstance(midi, dict) else None)
+    if not isinstance(name, str) or machine_file is None:
+        return frozenset()
+    try:
+        machine = MachineSpec.load(Path(machine_file))
+        if machine.validate() or name not in (machine.controllers or {}):
+            return frozenset()
+        return job_controls(machine.controller(name))
+    except (MachineError, OSError, ValueError, KeyError, TypeError):
+        return frozenset()
+
+
+def pedal_name(control: str) -> str:
+    """A control as the page names it: a letter upper-cased ("C"), any other
+    name as it is ("pedal"), as rig.js's `pedalName`."""
+    return control.upper() if len(control) == 1 else control
+
+
+def flow(value: Any) -> str:
+    """`value` as YAML's flow style writes it, for a line in a sentence:
+    `{control: c, bypass: lead/drive}`."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{k}: {flow(v)}" for k, v in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(flow(v) for v in value) + "]"
+    return str(value)
+
+
 def control_line(control: MidiControl) -> dict[str, Any]:
     """One control of a rig's map as the rig file writes it:
     `{"control", <binding>: <target>}`, with its `range` when narrowed."""
@@ -1154,19 +1209,11 @@ def control_line(control: MidiControl) -> dict[str, Any]:
             **({"range": list(control.range)} if control.range != (0.0, 1.0) else {})}
 
 
-def _flow(value: Any) -> str:
-    """`value` as YAML's flow style writes it, for a line in a sentence."""
-    if isinstance(value, dict):
-        return "{" + ", ".join(f"{k}: {_flow(v)}" for k, v in value.items()) + "}"
-    if isinstance(value, list):
-        return "[" + ", ".join(_flow(v) for v in value) + "]"
-    return str(value)
-
-
 def ignored_controls(rig: Rig, controller: dict[str, Any] | None) -> list[dict[str, Any]]:
     """The lines of `rig`'s map on a switch of `controller` that has a job
-    (#266): `[{"control", "job", "line", "warning"}]`, in the file's order,
-    `line` as the file writes it (`control_line`). A job always wins: the
+    (#266): `[{"control", "job", "line", "said", "warning"}]`, in the file's
+    order, `line` as the file writes it (`control_line`) and `said` the same
+    in YAML's flow style, as the page shows it. A job always wins: the
     switch does it on every rig, so `compile_midi` leaves these lines out
     and the listener never binds them. The rig still compiles and plays.
     `controller` is `MachineSpec.controller`'s description; None (no map,
@@ -1181,11 +1228,11 @@ def ignored_controls(rig: Rig, controller: dict[str, Any] | None) -> list[dict[s
         job = (model.get(control.control) or {}).get("job")
         if not job:
             continue
-        name = control.control.upper() if len(control.control) == 1 else control.control
+        name = pedal_name(control.control)
         line = control_line(control)
-        found.append({"control": control.control, "job": job, "line": line, "warning": (
+        found.append({"control": control.control, "job": job, "line": line, "said": flow(line), "warning": (
             f"{rig.name}: {name} is {JOB_WORDS.get(job, job)} on every rig (its job in the machine file), so "
-            f"this rig's `{_flow(line)}` is not used: drop the line from the rig file's midi:, or give {name} "
+            f"this rig's `{flow(line)}` is not used: drop the line from the rig file's midi:, or give {name} "
             "another job, or none, in the machine file")})
     return found
 
@@ -1267,8 +1314,12 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
     levels = {c.name: c.level for c in rig.channels}
     mappings: list[dict[str, Any]] = []
     agent: list[dict[str, Any]] = []
-    problems: list[str] = []
-    jobs = {c["control"] for c in ignored_controls(rig, controller)}
+    jobs = job_controls(controller)
+    # The map's targets and drivers, for the lines that are used (#266): a
+    # line on a switch with a job is left out, whatever it names.
+    problems: list[str] = map_problems(rig, jobs)
+    if problems:
+        raise RigFileError(problems)
 
     def mapping(plugin: str, parameter: str, low: float, high: float, number: int) -> dict[str, Any]:
         return {
@@ -1373,8 +1424,9 @@ def compile_rig(
     `ignored_controls`), which `emit_compiled` keeps in `_meta`.
 
     `controller` is the machine's description of the controller the rig's
-    MIDI map names (`MachineSpec.controller`). Without one the MIDI map is
-    left out, which is right for reading the rig's routing and wrong for
+    MIDI map names (`MachineSpec.controller`); the map's targets are checked
+    against the rig there (`map_problems`, #266). Without one the MIDI map is
+    left out, its targets unchecked, which is right for reading the rig's routing and wrong for
     running it: `emit_rig` refuses that, since a rig quietly running without
     its pedals is the silent failure principle 8 forbids.
 
@@ -1413,11 +1465,11 @@ def compile_rig(
     # config is where a missing controller is refused: `emit_rig`.
     midi_section: dict[str, Any] = {}
     agent_bindings: list[dict[str, Any]] = []
-    ignored: list[str] = []
+    ignored: list[dict[str, Any]] = []
     host = dict(rig.host or {"samplerate": 48000})
     if rig.midi is not None and controller is not None:
         midi_section, agent_bindings = compile_midi(rig, controller)
-        ignored = [entry["warning"] for entry in ignored_controls(rig, controller)]
+        ignored = ignored_controls(rig, controller)
         # Sushi opens `midi_inputs` ports and refuses a mapping on one it did
         # not open, so the host asks for enough to hold the map's port.
         # `check_rig` has already refused a value that is not a count.
@@ -1479,7 +1531,9 @@ def compile_rig(
         # writes them into the config for the agent.
         fixed["agent"] = agent_bindings
     if ignored:
-        fixed["ignored"] = ignored  # `emit_compiled` keeps them in `_meta` (#266)
+        # `emit_compiled` keeps the warnings in `_meta`, and leaves the lines
+        # out of the channels a pedal drives (#266).
+        fixed["ignored"] = ignored
     return spec, fixed
 
 
@@ -1488,27 +1542,29 @@ def limiter_plugin() -> PluginSpec:
     return PluginSpec(name=LIMITER, uri=LIMITER_URI, type="lv2")
 
 
-def blended_channels(rig: Rig) -> frozenset[str]:
+def blended_channels(rig: Rig, ignore: Any = frozenset()) -> frozenset[str]:
     """The channels a pedal drives the volume of: a blend's two, and a
     `volume` binding's one (#191). The pedal moves their sends' gain, so a
     gain read off such a send is the pedal's position and not the channel's
     level: neither `fold_state` nor `merged_state` may take it as one.
     (Found by review, 2026-11-02: saved, the next blend is silent at every
     position; emitted, the rig comes up with a channel silent until the pedal
-    first moves.)"""
+    first moves.) A line on a control in `ignore`, a switch with a job
+    (#266, `map_jobs`), drives nothing: it is not used."""
     return frozenset(
-        name for control in (rig.midi.controls if rig.midi else ()) for name in _sends_driven(control)
+        name for control in (rig.midi.controls if rig.midi else ()) if control.control not in ignore
+        for name in _sends_driven(control)
     )
 
 
-def blend_controls(rig: Rig) -> dict[str, str]:
+def blend_controls(rig: Rig, ignore: Any = frozenset()) -> dict[str, str]:
     """Which control of the MIDI map drives each blended channel's send
-    gain, by channel (`blended_channels` names the same channels): for the
-    web UI's channel volume, which says "driven by <control>" there and does
-    not fight the pedal. Pure."""
+    gain, by channel (`blended_channels` names the same channels, `ignore`
+    the same lines left out): for the web UI's channel volume, which says
+    "driven by <control>" there and does not fight the pedal. Pure."""
     return {
         name: control.control for control in (rig.midi.controls if rig.midi else ())
-        for name in _sends_driven(control)
+        if control.control not in ignore for name in _sends_driven(control)
     }
 
 
@@ -1655,6 +1711,7 @@ def _differs(value: Any, defaults: dict[str, Any], name: str) -> bool:
 
 def fold_state(
     raw: dict[str, Any], captured: dict[str, Any] | None, edits: dict[str, Any] | None = None,
+    ignore: Any = frozenset(),
 ) -> dict[str, Any]:
     """The rig file's document with a live capture folded into it: what SAVE
     writes for a rig of channels (#30's last slice).
@@ -1829,7 +1886,8 @@ def fold_state(
             return said["defaults"]
         return None
 
-    blended = blended_channels(rig)
+    # A line on a switch with a job (`ignore`, #266) drives no volume.
+    blended = blended_channels(rig, ignore)
     out = copy.deepcopy(raw)
     # A key the format dropped (`RETIRED_META`) is not written back, and a
     # `meta` that held nothing else goes with it.
@@ -1936,7 +1994,8 @@ def emit_compiled(
     (`prepare_rig` compiles once for the patchbay and the config)."""
     from .emit import emit
 
-    state = merged_state(fixed, captured, blended_channels(rig))
+    jobs = frozenset(i["control"] for i in fixed.get("ignored") or ())
+    state = merged_state(fixed, captured, blended_channels(rig, jobs))
     problems = [
         problem for channel in rig.channels
         for problem in _strip_problems(
@@ -1960,7 +2019,8 @@ def emit_compiled(
         # agent, is a rig that needs no pedal (`midi_listener.plan_for`).
         meta = config.get("_meta") if isinstance(config.get("_meta"), dict) else {}
         config["_meta"] = {**meta, MIDI_CONTROLLER: rig.midi.controller,
-                           **({MIDI_IGNORED: list(fixed["ignored"])} if fixed.get("ignored") else {})}
+                           **({MIDI_IGNORED: [i["warning"] for i in fixed["ignored"]]}
+                              if fixed.get("ignored") else {})}
     # Which machine roles each track is wired to (#93). Sushi never sees them
     # (`TrackSpec.to_sushi` leaves them out) and only the patchbay does, so
     # without this a live switch between two rigs that differ only in a

@@ -722,6 +722,21 @@ def test_a_note_cannot_sweep_and_an_unknown_control_is_named():
     ([{"control": "knob1", "parameter": "lead/verb/Mix"}], "'verb', which is not in lead's chain"),
     ([{"control": "knob1", "mute": "bass"}], "mute names channel 'bass'"),
     ([{"control": "knob1", "mute": "lead"}, {"control": "knob1", "mute": "clean"}], "bound twice"),
+])
+def test_a_midi_map_that_names_what_the_rig_lacks_is_refused_where_it_compiles(controls, said):
+    """#266: what a map's lines name is checked where the map is compiled,
+    against its controller (`map_problems` in `compile_midi`), not when the
+    file is read, so a line a switch's job wins over can never stop a rig
+    from loading. `up`, a switch and every page edit compile, so each is
+    still refused there."""
+    rig = parse_rig(_midi_rig(controls))
+    with pytest.raises(RigFileError, match=said):
+        compile_midi(rig, MPD218)
+    with pytest.raises(RigFileError, match=said):
+        rigfile.emit_rig(rig, controller=MPD218)
+
+
+@pytest.mark.parametrize("controls, said", [
     ([{"control": "knob1", "parameter": "lead/hall"}], "channel/plugin/parameter"),
     ([{"control": "knob1", "mute": "lead", "bypass": "lead/drive"}], "exactly one of"),
     ([{"control": "knob1", "mute": "lead", "range": [0, 1]}], "range applies to a parameter only"),
@@ -1046,9 +1061,9 @@ def test_a_control_given_what_its_kind_cannot_take_is_refused(controls, said):
 
 def test_a_pedal_on_the_masters_volume_is_refused_naming_the_cap():
     with pytest.raises(RigFileError, match=r"cannot drive the master's volume.*#172"):
-        _fbv_rig([{"control": "pedal", "volume": "master"}])
+        compile_midi(_fbv_rig([{"control": "pedal", "volume": "master"}]), FBV)
     with pytest.raises(RigFileError, match="volume names channel 'bass'"):
-        _fbv_rig([{"control": "pedal", "volume": "bass"}])
+        compile_midi(_fbv_rig([{"control": "pedal", "volume": "bass"}]), FBV)
 
 
 def test_an_expression_pedal_may_sweep_any_effects_parameter_the_masters_included():
@@ -1058,8 +1073,8 @@ def test_an_expression_pedal_may_sweep_any_effects_parameter_the_masters_include
 
 def test_two_controls_on_one_channels_volume_are_refused():
     with pytest.raises(RigFileError, match="knob1 and knob2 both drive lead's volume"):
-        parse_rig(_midi_rig([{"control": "knob1", "blend": ["clean", "lead"]},
-                             {"control": "knob2", "volume": "lead"}]))
+        compile_midi(parse_rig(_midi_rig([{"control": "knob1", "blend": ["clean", "lead"]},
+                                          {"control": "knob2", "volume": "lead"}])), MPD218)
 
 
 def test_an_untyped_controllers_cc_may_take_a_volume_too():

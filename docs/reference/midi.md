@@ -105,9 +105,14 @@ A parameter is everything after the plugin, as Sushi names it, a slash and all:
 A rig map that names a control the device does not have, gives a switch a
 volume or a parameter, or gives the pedal a bypass or a mute, is refused when it
 compiles (`up`, a switch, the new-rig screen), naming the control and what it
-can take. A map with a line on a switch with a job is not refused, so an older
-rig file still plays: the line is left out of the compile, with a warning (#266,
-[below](#c-is-next-and-d-is-mute-all-224)).
+can take. So is a line that names a channel or a plugin the rig does not have,
+the master's volume, a control bound twice, or a second driver of a channel's
+volume (`rigfile.map_problems`). All of that is checked where the map is
+compiled against its controller (`compile_midi`), not when the file is read
+(#266), because only the machine file says which lines a switch's job wins
+over. A line on a switch with a job is never refused, whatever it names, so an
+older rig file still loads and plays: the line is left out of the compile, with
+a warning ([below](#c-is-next-and-d-is-mute-all-224)).
 
 **A footswitch's press depends on how it sends.** Read as "on at 64 and
 above", a switch that sends 127 when pressed and 0 when let go would be on only
@@ -278,11 +283,21 @@ always wins:
   not used: …". The compiled config keeps the warnings in `_meta.midi_ignored`.
   A config compiled before #266 may still bind the switch; the listener drops
   that binding and keeps the job (`midi_listener.plan_for`).
-- **PEDALS says "Not used"** on that switch's row, the line in its title, with a
-  one-tap **Drop** that takes the line out of the file: `POST
-  /rig/midi/assign` with `none`, which is never refused for a job, so it is one
-  Undo step, and behind the page's lock as every pedal edit is. `GET /midi`'s
-  `ignored` lists the lines.
+- **Whatever such a line names is not checked**: a plugin or a channel the rig
+  no longer has, the master's volume, a second driver of a volume, C twice.
+  It never stops the rig loading, playing, switching or reloading, and it is
+  no pedal anywhere else: it drives no channel's volume (the page does not say
+  "driven by C", a save writes the channel's level, and a real pedal on that
+  volume is assigned), and removing or loading a channel it names is not
+  refused for it (`rigfile.map_jobs` gives these the machine file's job
+  switches).
+- **PEDALS says "Old line"** under that switch's row, on a line of its own so
+  that it is not read as the job not being used, the line in its title, with
+  a one-tap **Drop** that takes the line out of the file: `POST
+  /rig/midi/assign` with `none`, which is never refused for a job (and takes
+  out each of the control's lines), so it is one Undo step, and behind the
+  page's lock as every pedal edit is. `GET /midi`'s `ignored` lists the lines,
+  even when what they name is gone.
 - **To give C or D to a rig**, change its job in the machine file: give it
   another job, or none (take the `job:` key out). That is the one place a job
   is changed.
@@ -383,6 +398,7 @@ curl localhost:8029/midi
  "assignments": {"controller": "fbv", "port": 0, "programs": null,
    "controls": [{"control": "c", "bypass": "lead/drive"}, {"control": "pedal", "volume": "lead"}]},
  "ignored": [{"control": "c", "job": "next", "line": {"control": "c", "bypass": "lead/drive"},
+   "said": "{control: c, bypass: lead/drive}",
    "warning": "electric-clean: C is Next on every rig (its job in the machine file), so this rig's `{control: c, bypass: lead/drive}` is not used: ..."}],
  "rigs": ["accustomed", "clean", "..."], "listening": "listening",
  "behind": {"midi": false, "agent": false, "restart": false}}
@@ -393,9 +409,10 @@ curl localhost:8029/midi
   is what it does on every rig (#224); a switch with one `takes` nothing
   (#266).
 - `ignored` is each line of the running rig file's `midi:` on a switch with a
-  job (#266): not used, since the job wins, with the warning `up` gives. It is
-  read from the rig file, since that is what Drop changes; PEDALS shows each as
-  "Not used". `[]` when there are none. It replaces #224's `jobs_lost`: a job
+  job (#266), `{control, job, line, said, warning}`: not used, since the job
+  wins, with the line in YAML's flow style (`said`) and the warning `up` gives.
+  It is read from the rig file, since that is what Drop changes; PEDALS shows
+  each as "Old line". `[]` when there are none. It replaces #224's `jobs_lost`: a job
   is never lost now.
 - `assignments` is the running rig file's `midi:`, as the file says it, or
   null when it has none.

@@ -1164,8 +1164,11 @@ in a temporary checkout, and the agent's real listener on a fake port
 rig: a job beats a rig's map (#266). Assigning one is refused (`409 job`,
 above). A rig file that already has a line on one still compiles and plays,
 without the line, and `up` warns of it; `GET /midi`'s `ignored` lists such
-lines (`{control, job, line, warning}`), which PEDALS shows as "Not used" with
-a Drop. #224's `jobs_lost` is gone: a job is never lost now.
+lines (`{control, job, line, said, warning}`), which PEDALS shows as "Old line"
+with a Drop. What such a line names is never checked (a plugin or a channel
+gone, the master's volume, a second driver): the map's targets are checked
+where it is compiled against its controller, and these lines are left out
+there, so they never stop a rig, a save, a channel's removal or load. #224's `jobs_lost` is gone: a job is never lost now.
 
 ## Mute all (#224)
 

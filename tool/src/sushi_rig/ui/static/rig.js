@@ -4212,37 +4212,34 @@ export function pedalLights(held, health, controller, now) {
 // rig, and its light and, for the pedal, its value. A switch with a job
 // (#224) does its job on every rig (#266), marked `fixed` ("every rig").
 // Where the rig file still has a line on it (GET /midi's `ignored`), the row
-// says `notUsed` ("Not used", the line and why in `notUsedTitle`) and offers
-// `drop`: the line taken out, as taking a control off is (`pedalCall` with
-// no binding), Undo-able and behind the lock.
+// has `stale`, said on a line of its own under the row so that it is not
+// read as the job not being used: "Old line" (the line and why in its
+// `title`) and `drop`, the line taken out as taking a control off is
+// (`pedalCall` with no binding), Undo-able and behind the lock.
 export function pedalSummary(board, lights, now) {
   return board.controls.map((c) => {
     const use = pedalUse(board, c.name);
     const light = lights ? lights[c.name] : null;
     const job = c.job || null;
-    const stale = (board.ignored || []).find((i) => i.control === c.name) || null;
+    const ignored = (board.ignored || []).find((i) => i.control === c.name) || null;
     const does = job ? jobWord(job) : use ? pedalSaid(use.binding, use.target) : "nothing on this rig";
     const blend = !job && use && use.binding === "blend" && Array.isArray(use.target) ? use.target : null;
     const title = job
       ? `${pedalName(c.name)}: ${JOB_TITLES[job] || jobWord(job)} On every rig: its job is ${board.machine || "the machine file"}'s, which is where it changes.`
       : blend ? `${pedalName(c.name)}: ${does}: ${blendSaid(blend[0], blend[1])}.` : null;
-    const line = stale ? staleLine(stale) : null;
+    // The line as the agent wrote it out (GET /midi's `said`).
+    const line = ignored ? (typeof ignored.said === "string" ? ignored.said : `{control: ${ignored.control}}`) : null;
+    const stale = ignored ? {
+      text: "Old line",
+      title: `Not used: ${board.rig || "this rig"}'s file says ${line}, and ${pedalName(c.name)} is ${jobWord(job || ignored.job)} on every rig. Drop takes the line out of the file (Undo puts it back).`,
+      drop: { call: pedalCall(c.name, null, null), what: `${pedalName(c.name)}'s old line`, label: "Drop",
+        title: `Drop ${line} from ${board.rig || "the rig"}'s file` },
+    } : null;
     return { control: c.name, name: pedalName(c.name), does, assigned: !job && !!use, job: !!job, fixed: !!job,
-      notUsed: stale ? "Not used" : null,
-      notUsedTitle: stale ? `Not used: ${board.rig || "this rig"}'s file says ${line}, and ${pedalName(c.name)} is ${jobWord(job || stale.job)} on every rig. Drop takes the line out of the file (Undo puts it back).` : null,
-      drop: stale ? { call: pedalCall(c.name, null, null), what: `${pedalName(c.name)}'s unused line`, label: "Drop",
-        title: `Drop ${line} from ${board.rig || "the rig"}'s file` } : null,
-      title,
+      stale, title,
       lit: !!light && light.until > now, value: c.kind === "expression" && light ? light.value : null,
       heard: !!light };
   });
-}
-
-// A rig file's line as it reads in the file: "{control: c, bypass: board/overdrive}".
-function staleLine(stale) {
-  const flow = (v) => (Array.isArray(v) ? `[${v.map(flow).join(", ")}]`
-    : v && typeof v === "object" ? `{${Object.entries(v).map(([k, x]) => `${k}: ${flow(x)}`).join(", ")}}` : String(v));
-  return stale.line && typeof stale.line === "object" ? flow(stale.line) : `{control: ${stale.control}}`;
 }
 
 // What an assignment said, for the box under the summary.

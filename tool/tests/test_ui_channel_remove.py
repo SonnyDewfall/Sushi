@@ -29,7 +29,8 @@ pytest.importorskip("aiohttp")
 from test_ui import Watched, blank, browser, expect, rigjs, served  # noqa: E402,F401
 from ui_fake import RIG_FILE, Served  # noqa: E402
 
-MAPPED = RIG_FILE + "midi:\n  controller: fbv\n  controls:\n  - {control: d, mute: vocal}\n  - {control: c, bypass: board/delay}\n"
+# On B and A: a line on C or D is not used, and names nothing (#266).
+MAPPED = RIG_FILE + "midi:\n  controller: fbv\n  controls:\n  - {control: b, mute: vocal}\n  - {control: a, bypass: board/delay}\n"
 
 
 @pytest.fixture
@@ -261,17 +262,17 @@ def test_midi_controls_on_the_channel_are_named_and_dropped_on_the_second_tap(br
         unlock(p)
         group = ask(p, "vocal")
         expect(group.locator(".remove-goes")).to_have_text("vocal · 1 plugin · 1 MIDI")
-        expect(group.locator(".remove-goes")).to_have_attribute("title", re.compile(", and MIDI d \\(mute vocal\\) go\\.$"))
+        expect(group.locator(".remove-goes")).to_have_attribute("title", re.compile(", and MIDI b \\(mute vocal\\) go\\.$"))
         bar(p).get_by_role("button", name="Yes").click()
         result = bar(p).locator(".remove-result")
-        expect(result.locator(".said")).to_have_text("MIDI: d")
-        expect(result).to_have_attribute("title", re.compile("d: mute vocal\\. it is the channel's mute\\."))
+        expect(result.locator(".said")).to_have_text("MIDI: b")
+        expect(result).to_have_attribute("title", re.compile("b: mute vocal\\. it is the channel's mute\\."))
         assert channels(served) == ["board", "vocal"]
         result.get_by_role("button", name="Drop 1 and remove").click()
         expect(bar(p).locator(".remove-done")).to_contain_text("Removed vocal")
         written = yaml.safe_load(path_of(served).read_text())
         assert [c["name"] for c in written["channels"]] == ["board"]
-        assert written["midi"]["controls"] == [{"control": "c", "bypass": "board/delay"}]
+        assert written["midi"]["controls"] == [{"control": "a", "bypass": "board/delay"}]
         assert page.errors == []
         page.close()
 

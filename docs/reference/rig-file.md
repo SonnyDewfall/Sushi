@@ -55,9 +55,12 @@ rig's map** (#266). A line on one is not refused, so an older rig file still
 compiles and plays, but the line is not used: it is left out of the compile,
 the switch does its job, and `up` warns, naming the rig, the control, its job
 and the line ("C is Next on every rig (its job in the machine file), so this
-rig's `{control: c, bypass: lead/drive}` is not used: …"). PEDALS says "Not
-used" on that switch and offers Drop, which takes the line out. Only the
-machine file changes a job ([MIDI](midi.md#c-is-next-and-d-is-mute-all-224)).
+rig's `{control: c, bypass: lead/drive}` is not used: …"). What such a line
+names is not checked (a plugin or channel gone, say), so it never stops the
+rig: a map's targets are checked when it is compiled against the machine
+file's controller. PEDALS says "Old line" under that switch and offers Drop,
+which takes the line out. Only the machine file changes a job
+([MIDI](midi.md#c-is-next-and-d-is-mute-all-224)).
 
 ## Levels
 

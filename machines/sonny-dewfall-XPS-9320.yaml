@@ -65,7 +65,7 @@ controllers:
   # first), and D is Mute all, the master out to the monitors muted or
   # unmuted, the takes still recording. A job beats a rig's midi: (#266): a
   # rig cannot assign C or D, and a rig file's line on either is not used
-  # (PEDALS says "Not used" and offers Drop). This file is where a job is
+  # (PEDALS says "Old line" and offers Drop). This file is where a job is
   # changed: give C or D another job, or none. A, B, the pedal, the wah and
   # the toe switch are what a rig's midi: assigns.
   fbv:   # checked with aseqdump on the laptop, 2026-11-22; set up in FBV Control as machines/fbv/sushi-rig-line-6.fbv
