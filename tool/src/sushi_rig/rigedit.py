@@ -529,6 +529,18 @@ def unassigned_noop(raw: dict[str, Any], current: Any, control: str,
              "was": None, "moved": None, "replaced": [], "controller_set": False, "swapped": False}, None)
 
 
+def same_target(binding: str, assignment: tuple[str, Any], target: Any) -> bool:
+    """Whether `assignment` (`assignment_of`'s) is `binding` on `target`: a
+    blend's pair in either order, since a blend turned round drives the same
+    two volumes and the compiler allows one driver of each (#222); any other
+    target exactly."""
+    if assignment[0] != binding:
+        return False
+    if binding == "blend" and isinstance(assignment[1], list) and isinstance(target, list):
+        return sorted(assignment[1]) == sorted(target) and len(assignment[1]) == len(target) == 2
+    return assignment[1] == target
+
+
 def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """`raw` with `request` (`assign_request`'s) written into its `midi:`,
     and what changed; `raw` is left as it is.
@@ -537,7 +549,8 @@ def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any
       with it; a control not in the map yet is added at the end.
     - A target holds one control of a binding: another control with the
       same binding and target is taken off it (`replaced`), as choosing C
-      for an effect that D switched means C instead of D.
+      for an effect that D switched means C instead of D. A blend's two
+      channels are the same target in either order (`same_target`).
     - The control's previous assignment, when it had another, is in
       `moved`: assigning a control that is in use moves it. A blend turned
       round (the same two channels, heel and toe the other way, #222) is
@@ -565,14 +578,15 @@ def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any
             del entries[index]
     else:
         same = (binding, target)
-        if binding == "blend" and was is not None and was[0] == "blend" and was[1] == list(reversed(target)):
+        if binding == "blend" and was is not None and was[0] == "blend" and was[1] != target and same_target(binding, was, target):
             said["swapped"] = True
         elif was is not None and was != same:
             said["moved"] = {"control": control, "from": {was[0]: was[1]}, "said": said_assignment(*was)}
         kept = []
         for i, entry in enumerate(entries):
-            if i != index and assignment_of(entry) == same:
-                said["replaced"].append({"control": entry.get("control"), binding: target})
+            theirs = assignment_of(entry) if i != index else None
+            if theirs is not None and same_target(binding, theirs, target):
+                said["replaced"].append({"control": entry.get("control"), binding: copy.deepcopy(theirs[1])})
                 continue
             kept.append(entry)
         entries = kept

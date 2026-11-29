@@ -216,7 +216,7 @@ them now, so they cannot be moved from the page. **none** in **blend** takes it
 off. A channel's volume has one driver: a channel the pedal already rides
 (**Volume**), or that is in another blend, is refused, and the page says
 "already driven", the whole reason under the pointer. A channel offered with
-one is marked in its tip, "(has Volume)". Picking the same pedal that rides it
+one is marked in its tip, "(has Volume)" or "(already driven)". Picking the same pedal that rides it
 moves the pedal to the blend instead, as below.
 
 If the control you pick is already doing something else on this rig, it moves

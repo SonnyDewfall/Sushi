@@ -815,17 +815,22 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   control (none, then each whose `takes` has `blend`), **with**, the other
   channel (each playing channel but this one, never the master; "choose"
   first while none is picked among several, the only one picked already
-  where there are two), and **Swap** once a blend is on. Both picked sends
+  where there are two; a blend's other channel the rig does not play yet,
+  in the file and not reloaded, offered too, "(not playing)" in its
+  `title`), and **Swap** once a blend is on. Both picked sends
   `blend: [this, other]`, this channel at the heel; a half-picked row is held
   as the page's draft. A blend on is shown from either strip (each badge
   names the control, each panel has the row filled in, each fader says
   "driven by"); its other channel or its control changed keeps each channel
   at its end, so a control changed is the same target and the one it had
-  comes off it (`replaced`); **Swap** sends the same control on
+  comes off it (`replaced`; a blend's pair is the same target in either
+  order), and a new other channel is said as "pedal now blends board and
+  keys, not board and vocal", not as a move; **Swap** sends the same control on
   `[toe, heel]`, which the agent answers as `swapped`, not a move ("Heel and
   toe swapped" in the result's title); **none** takes the control off. One
   driver per channel is the compiler's to refuse; the row says it ahead only
-  in a **with** option's `title` ("vocal (has Volume): …"), and a refusal of
+  in a **with** option's `title` ("vocal (has Volume): …" for a pedal on
+  its volume, "vocal (already driven): …" for another blend), and a refusal of
   it is said in the activity zone as "Not assigned · vocal already driven"
   (`pedalRefusedWords`), the compiler's sentence on hover. The master's strip has
   none (its mute and its volume cannot be a pedal's), its units do. Choosing

@@ -4088,29 +4088,35 @@ export function blendRow(board, channel, playing, draft = null) {
   const others = (playing || []).filter((c) => c !== channel && c !== MASTER);
   const other = now ? now.other : draft && others.includes(draft.other) ? draft.other : others.length === 1 ? others[0] : "";
   const control = now ? now.control : (draft && draft.control) || "";
+  // A blend's other channel the rig does not play yet (in the file, not
+  // reloaded) is still offered, so the row shows what the file says.
+  const absent = now && !others.includes(now.other) ? now.other : null;
   const withOptions = [
     ...(other ? [] : [{ value: "", label: "choose", title: `Choose the channel to blend ${channel} with` }]),
     ...others.map((c) => {
       const driver = volumeDriver(board, c, now ? now.control : null);
-      const busy = driver && !(now && driver.control === now.control);
-      return { value: c, label: c, title: busy
-        ? `${c} (has Volume): ${pedalName(driver.control)} is on ${pedalSaid(driver.binding, driver.target)}. A channel's volume has one driver: blending ${c} with another control is refused, and with ${pedalName(driver.control)} moves it.`
+      return { value: c, label: c, title: driver ? `${drivenWords(c, driver)} A channel's volume has one driver: blending ${c} with another control is refused, and with ${pedalName(driver.control)} moves it.`
         : `Blend ${channel} with ${c}` };
     }),
+    ...(absent ? [{ value: absent, label: absent, title: `${absent} (not playing): the file blends it, and the rig plays it once reloaded.` }] : []),
   ];
-  const heel = now ? now.heel : channel;
-  const toe = now ? now.toe : other || "the other";
-  const target = now ? now.target : [channel, other || ""];
   const own = volumeDriver(board, channel, now ? now.control : null);
   const title = (now
     ? `${pedalName(now.control)} blends ${now.heel} and ${now.toe}: ${blendSaid(now.heel, now.toe)}. Swap turns it round.`
-    : `Blend ${channel} with another channel on one expression control: ${blendSaid(heel, toe)}.`)
-    + (own ? ` ${channel} has Volume: ${pedalName(own.control)} is on ${pedalSaid(own.binding, own.target)}, and a channel's volume has one driver.` : "");
+    : `Blend ${channel} with another channel on one expression control: ${blendSaid(channel, other || "the other")}.`)
+    + (own ? ` ${drivenWords(channel, own)} A channel's volume has one driver.` : "");
   return {
     other, control, now, title, withOptions,
-    controlOptions: pedalOptions(board, "blend", target),
+    controlOptions: pedalOptions(board, "blend", now ? now.target : [channel, other]),
     swap: now ? { label: "Swap", title: `Swap heel and toe: ${blendSaid(now.toe, now.heel)}` } : null,
   };
+}
+
+// A channel's volume driver in a few words, for a title: "(has Volume)" for
+// a pedal on its volume, "(already driven)" for a blend, as the refusal
+// says it (`pedalRefusedWords`).
+function drivenWords(channel, driver) {
+  return `${channel} (${driver.binding === "volume" ? "has Volume" : "already driven"}): ${pedalName(driver.control)} is on ${pedalSaid(driver.binding, driver.target)}.`;
 }
 
 // What choosing in the row does: the call, or null when there is nothing to
@@ -4231,8 +4237,12 @@ export function pedalOutcome(what, answer) {
       commit: commitText(body.library), offer: null, file: body.file };
   }
   let text = `Wrote ${body.file} in place, keeping its comments.`;
-  if (change.swapped && Array.isArray(change.target)) text += ` Heel and toe swapped: ${blendSaid(change.target[0], change.target[1])}.`;
-  if (change.moved) text += ` ${pedalName(change.control)} came off ${change.moved.said}.`;
+  const blendTo = change.binding === "blend" && Array.isArray(change.target) ? change.target : null;
+  const blendFrom = change.moved && change.moved.from && Array.isArray(change.moved.from.blend) ? change.moved.from.blend : null;
+  if (change.swapped && blendTo) text += ` Heel and toe swapped: ${blendSaid(blendTo[0], blendTo[1])}.`;
+  // A blend to another blend by the same control (a new "with"): not "came off".
+  if (blendTo && blendFrom) text += ` ${pedalName(change.control)} now blends ${blendTo[0]} and ${blendTo[1]}, not ${blendFrom[0]} and ${blendFrom[1]}.`;
+  else if (change.moved) text += ` ${pedalName(change.control)} came off ${change.moved.said}.`;
   for (const r of change.replaced || []) text += ` ${pedalName(r.control)} came off it.`;
   if (change.controller_set) text += ` The rig's map is now written for ${change.controller}.`;
   let offer = null;

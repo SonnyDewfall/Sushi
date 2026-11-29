@@ -276,6 +276,13 @@ def with_wah(s):
     s.save.machine.write_text(s.save.machine.read_text() + "      wah: {cc: 11, kind: expression, range: [20, 127]}\n")
 
 
+def with_keys(s):
+    """A third channel in the file (not on the rig until it restarts)."""
+    status, answer = ask(s, "POST", "/rigs/electric_board/channels/add",
+                         {"name": "keys", "input": "guitar-in", "width": "mono"})
+    assert status == 200, answer
+
+
 def test_a_blend_turned_round_is_swapped_not_moved_and_undo_takes_each_step_back(served):
     """Swap is the same control on the same two channels, heel and toe the
     other way: `swapped`, not `moved` (the page said "came off blend board,
@@ -318,10 +325,26 @@ def test_a_blend_given_to_another_control_takes_the_first_off_it(served):
     assert rig_midi(served)["controls"] == [{"control": "wah", "blend": ["board", "vocal"]}]
 
 
-@pytest.mark.parametrize("second", [{"blend": ["vocal", "board"]}, {"volume": "vocal"}],
+def test_a_blend_given_to_another_control_turned_round_takes_the_first_off_it_too(served):
+    """A blend's pair is the same target in either order: the wah on
+    [vocal, board] drives the same two volumes the pedal on [board, vocal]
+    did, so the pedal comes off it, as the same order would take it off."""
+    with_wah(served)
+    assert assign(served, control="pedal", blend=["board", "vocal"])[0] == 200
+    status, body = assign(served, control="wah", blend=["vocal", "board"])
+    assert status == 200, body
+    assert body["change"]["replaced"] == [{"control": "pedal", "blend": ["board", "vocal"]}]
+    assert body["change"]["swapped"] is False and body["change"]["moved"] is None
+    assert rig_midi(served)["controls"] == [{"control": "wah", "blend": ["vocal", "board"]}]
+
+
+@pytest.mark.parametrize("second", [{"blend": ["vocal", "keys"]}, {"volume": "vocal"}],
                          ids=["a second blend", "a volume beside the blend"])
 def test_one_driver_per_channel_refuses_a_second_driver_beside_a_blend(served, second):
+    """A second blend sharing one channel with the first, or a volume on
+    one of its channels: two drivers of vocal's volume."""
     with_wah(served)
+    with_keys(served)
     assert assign(served, control="pedal", blend=["board", "vocal"])[0] == 200
     before = rig_text(served)
     status, answer = assign(served, control="wah", **second)

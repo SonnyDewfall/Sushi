@@ -154,8 +154,48 @@ def test_a_channel_with_a_volume_driver_is_marked_in_the_title_only(blank):
     assert vocal[2].startswith("vocal (has Volume): pedal is on vocal volume.")
     assert keys[2] == "Blend board with keys"
     assert out["driver"] == {"control": "pedal", "binding": "volume", "target": "vocal"} and out["except"] is None
-    assert "vocal has Volume: pedal is on vocal volume" in out["vocalTitle"]
+    assert "vocal (has Volume): pedal is on vocal volume." in out["vocalTitle"]
     assert out["controls"] == ["none", "pedal (now vocal volume)", "wah"]
+
+
+def test_a_channel_in_another_blend_is_marked_already_driven_as_the_refusal_says(blank):
+    out = rigjs(blank, """
+      const b = R.pedalBoard(arg);
+      return R.blendRow(b, 'board', ['board', 'vocal', 'keys']).withOptions.map((o) => [o.value, o.title]);""",
+        board_of([{"control": "wah", "blend": ["vocal", "keys"]}], [WAH]))
+    titles = dict(out)
+    assert titles["vocal"].startswith("vocal (already driven): wah is on blend vocal → keys.")
+    assert titles["keys"].startswith("keys (already driven): wah is on blend vocal → keys.")
+
+
+def test_a_blends_other_channel_not_playing_yet_is_shown_as_the_file_says(blank):
+    """A blend on a channel in the file and not reloaded: the row shows it,
+    marked "(not playing)" in its title, not a blank select."""
+    out = rigjs(blank, """
+      const b = R.pedalBoard(arg);
+      const r = R.blendRow(b, 'board', ['board', 'vocal']);
+      return {other: r.other, with: r.withOptions.map((o) => [o.value, o.label, o.title])};""",
+        board_of([{"control": "pedal", "blend": ["board", "keys"]}]))
+    assert out["other"] == "keys"
+    assert [o[0] for o in out["with"]] == ["vocal", "keys"]
+    assert out["with"][1][1] == "keys"
+    assert out["with"][1][2] == "keys (not playing): the file blends it, and the rig plays it once reloaded."
+
+
+def test_a_blend_given_a_new_channel_by_the_same_control_says_what_it_blends_now(blank):
+    out = rigjs(blank, """
+      const ok = (body) => ({ok: true, status: 200, body: {ok: true, file: 'config/rigs/r.yaml', rig: 'r', ...body}});
+      return {
+        blend: R.pedalOutcome('pedal: blend board → keys', ok({how: 'restart', why: [], change: {control: 'pedal',
+          binding: 'blend', target: ['board', 'keys'], swapped: false, replaced: [],
+          moved: {control: 'pedal', from: {blend: ['board', 'vocal']}, said: 'blend board, vocal'}}})).text,
+        volume: R.pedalOutcome('pedal: blend board → keys', ok({how: 'restart', why: [], change: {control: 'pedal',
+          binding: 'blend', target: ['board', 'keys'], swapped: false, replaced: [],
+          moved: {control: 'pedal', from: {volume: 'vocal'}, said: 'volume vocal'}}})).text,
+      };""")
+    assert "pedal now blends board and keys, not board and vocal." in out["blend"]
+    assert "came off" not in out["blend"]
+    assert "pedal came off volume vocal." in out["volume"], "a move from anything else is said as before"
 
 
 def test_pedals_summary_an_answer_and_a_refusal_say_a_blend_plainly(blank):
@@ -367,4 +407,31 @@ def test_at_phone_width_the_blend_row_fits(browser, pedals_served):
     wide = p.evaluate("() => [...document.querySelectorAll('#app *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 0.5).map((e) => e.className)")
     assert wide == [], wide
     assert p.evaluate("() => document.documentElement.scrollWidth <= innerWidth")
+    page.close()
+
+
+def test_from_the_toe_strip_the_control_is_changed_and_taken_off(browser, pedals_served):
+    """vocal is the toe: its row changes the control on the same pair, in
+    the same order (the pedal comes off it), and none takes it off."""
+    s = pedals_served
+    with_wah(s)
+    page = rack(browser, s)
+    p = page.page
+    unlock(p)
+    open_panel(p, "board").get_by_label("board blend", exact=True).select_option("pedal")
+    expect(summary(p, "pedal")).to_have_text("blend board → vocal")
+    panel = open_panel(p, "vocal")
+    expect(panel.get_by_label("vocal blend", exact=True).locator("option")).to_have_text(["none", "pedal", "wah"])
+    panel.get_by_label("vocal blend", exact=True).select_option("wah")
+    expect(summary(p, "wah")).to_have_text("blend board → vocal")
+    expect(summary(p, "pedal")).to_have_text("nothing on this rig")
+    assert midi_of(s)["controls"] == [{"control": "wah", "blend": ["board", "vocal"]}], "vocal still at the toe"
+    expect(p.locator(".activity .pedal-result")).to_have_attribute("title", re.compile(re.escape("pedal came off it.")))
+    expect(badge(p, "board")).to_have_text("wah")
+    expect(badge(p, "vocal")).to_have_text("wah")
+    open_panel(p, "vocal").get_by_label("vocal blend", exact=True).select_option("")
+    expect(summary(p, "wah")).to_have_text("nothing on this rig")
+    assert midi_of(s) is None
+    expect(badge(p, "board")).to_have_text("")
+    expect(badge(p, "vocal")).to_have_text("")
     page.close()
