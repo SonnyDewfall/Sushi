@@ -325,7 +325,9 @@ def test_a_failed_start_is_broken_and_start_again_runs_it_once_more(browser):
         p.get_by_role("button", name="Start electric-delay").click()
         expect(band.locator(".broken-word")).to_have_text("Start failed")
         expect(band.locator(".broken-word")).to_have_attribute("title", re.compile(re.escape("no machine file for this host (test)")))
-        expect(band.get_by_role("button")).to_have_text(["Start again"])
+        # The fix, and the band's × (#261), which is no fix.
+        expect(band.locator(".broken-acts").get_by_role("button")).to_have_text(["Start again"])
+        expect(band.get_by_role("button", name="Dismiss Start failed")).to_have_count(1)
         world.refuse_up = None
         band.get_by_role("button", name="Start again").click()
         until(lambda: world.calls == [["up", "electric-delay"], ["up", "electric-delay"]])
@@ -347,7 +349,8 @@ def test_sushi_not_answering_is_broken(browser):
         band = page.page.locator("section.broken")
         expect(band.locator(".broken-word")).to_have_text("Sushi unreachable")
         expect(band.locator(".broken-word")).to_have_attribute("title", re.compile(re.escape("Sushi stopped answering (test)")))
-        expect(band.get_by_role("button")).to_have_text(["Restart", "Stop"])
+        expect(band.locator(".broken-acts").get_by_role("button")).to_have_text(["Restart", "Stop"])
+        expect(band.get_by_role("button", name="Dismiss Sushi unreachable")).to_have_count(1)
         page.close()
 
 

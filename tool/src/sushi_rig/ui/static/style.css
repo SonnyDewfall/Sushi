@@ -585,6 +585,20 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
   background: transparent; border: 1px solid var(--edge); }
 .broken-act.primary { background: var(--accent); border-color: var(--accent); color: #1A1206; }
 .broken-act:disabled { opacity: .5; cursor: default; }
+/* The band's × (#261), last: after the fix on the rack at a laptop's width;
+   beside the word on a phone and on the stage, whose column is narrow. */
+.broken-dismiss { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0;
+  border-radius: 50%; border: 1px solid transparent; background: transparent; color: var(--recording-soft); cursor: pointer; }
+.broken-dismiss::before { content: "\00D7"; font-size: 26px; line-height: 1; }
+.broken-dismiss:hover, .broken-dismiss:focus-visible { border-color: var(--edge); color: var(--text); }
+.stage-screen .broken-what { order: 1; flex-basis: 120px; }
+.stage-screen .broken-dismiss { order: 2; }
+.stage-screen .broken-acts { order: 3; }
+@media (max-width: 640px) {
+  .broken-what { order: 1; flex-basis: 120px; }
+  .broken-dismiss { order: 2; }
+  .broken-acts { order: 3; }
+}
 .is-broken .stage-head, .is-broken .bar.zones { background: var(--recording-ground); border-bottom-color: #7A3B3B; }
 .rack-screen .broken { margin: 12px 20px 8px; }
 
@@ -958,6 +972,16 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 .zone-status .problem strong, .stage-head .problem strong, .new-rig-screen .problem strong { color: inherit; font-weight: 600; }
 .zone-status .problem .at, .stage-head .problem .at, .new-rig-screen .problem .at { margin-left: 6px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
 .zone-status .problem.agent, .stage-head .problem.agent, .new-rig-screen .problem.agent { color: var(--refused); }
+/* A box's × (#261): hides it in this browser until it happens again. The
+   × is drawn by CSS, so the box's text is still its words alone. */
+.problem-dismiss { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
+  margin: 0 -6px 0 auto; padding: 0 0 0 0; border: none; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; opacity: .75; }
+.problem-dismiss::before { content: "\00D7"; font-size: 18px; line-height: 1; }
+.problem-dismiss:hover, .problem-dismiss:focus-visible { opacity: 1; background: rgba(255, 255, 255, .08); }
+.problem-dismiss:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* "Show N hidden": only while the rig is broken and all of it is hidden. */
+.problems-hidden { flex: none; min-height: 32px; padding: 0 6px; border: none; background: none; color: var(--refused); font-size: 13px;
+  text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; white-space: nowrap; }
 /* "File changed" (#142): the running rig's file differs from what plays. */
 .zone-status .problem.file, .stage-head .problem.file { color: var(--accent-soft); background: var(--accent-ground); border-color: var(--accent); }
 /* A strip's move up and down (#142), beside its other edits. */

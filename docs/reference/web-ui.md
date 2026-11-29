@@ -1008,6 +1008,38 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   on its own. The supervisor's own problems (a group that would not stop, its
   holder lost) are shown the same way. A crash outlives its rig in the record,
   and once that rig is down the box says so instead of telling you to restart.
+- **Dismissing a problem (#261, 2026-11-29).** The owner: "Is there a way I
+  can get rid of an error message on the bottom bar once it appears? e.g.
+  the 'Tuner exited' error." The bar at the foot on a laptop is Broken's
+  band; the status zone's boxes say the same in their own words. Each box,
+  on the rack, the stage and the New rig screen, and the band, has an ×
+  (`problem-dismiss`, `broken-dismiss`; its name "Dismiss <title>", its
+  `title` "Hide this until it happens again", the × itself drawn by CSS so a
+  box's text is still its words) that hides it in this browser. Not behind
+  the lock and no route of the agent's: hiding a message changes nothing on
+  the rig. What is hidden is kept in `localStorage` (`sushi-rig.dismissed`,
+  every read and write in a try, so storage that refuses keeps it for the
+  page's life only), and a reload does not bring it back; another tab of
+  the page sees it at once. A problem's identity is its title, reason and
+  `at` (`R.problemKey`): the same child exiting again is a new `at`, a
+  warning that changes is a new reason, and either shows again; a problem
+  with no `at` (a warning, an amp not wired, the pedals failed) is its
+  reason, so the same standing warning stays hidden until it changes or
+  clears. The band's faults are keyed as the boxes that say them
+  (`R.brokenView`'s `keys`), so one × hides both: one problem, one
+  dismissal. Once a dismissed problem has cleared its key is forgotten
+  (`R.keepDismissed`), but only once the read it came from is in (`/health`
+  answered with the agent not busy, the running rig's `GET /rig/reload`, the
+  profiles), so a page just loaded does not forget what it has not read yet.
+  **A dismissal never hides that the rig is broken**: the header keeps
+  Broken's red, and with every fault the band would say hidden the status
+  zone shows **Show N hidden**, its `title` naming what is hidden; a tap
+  brings the band and its Restart back, after a stray tap on a stage. That
+  link is the only thing it adds: with nothing broken, every box dismissed
+  leaves the zone empty. On a phone the band's × is beside its word, above
+  Restart and Stop; on the rack at phone width a box is behind the status
+  dot's tap, as before. Tested in Chromium against the fake rig
+  (`test_ui_dismiss.py`); not on the rig or a real phone.
 - **What `up` warned of** (#246) as the running rig came up, by a start, a
   restart or any switch by restart (the picker's, a revert's, a channel load's,
   an Undo's, a pedal's), is in the same boxes from `/health`'s

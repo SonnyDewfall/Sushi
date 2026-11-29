@@ -1456,6 +1456,11 @@ export function crashProblem(record, rig) {
   };
 }
 
+// The agent's `last_error` as a problem box.
+export function lastErrorProblem(e) {
+  return { title: `Last error${e.command ? " (" + [].concat(e.command).join(" ") + ")" : ""}`, reason: e.message, at: e.at || null };
+}
+
 // The agent's own record of what last went wrong, the rig's children that
 // exited and the supervisor's problems, and a MIDI listener that failed: all
 // belong in the same glance as everything else (rule 2), and the crashes as
@@ -1473,10 +1478,7 @@ export function agentProblems(health) {
   for (const p of Array.isArray(supervisor.problems) ? supervisor.problems : []) {
     if (p && typeof p === "object") out.push({ title: "The rig's supervisor", reason: p.message || p.kind || "a problem with no message", at: p.at || null });
   }
-  if (agent.last_error) {
-    const e = agent.last_error;
-    out.push({ title: `Last error${e.command ? " (" + [].concat(e.command).join(" ") + ")" : ""}`, reason: e.message, at: e.at || null });
-  }
+  if (agent.last_error) out.push(lastErrorProblem(agent.last_error));
   // What `up` warned of as the running rig came up, and an amp whose links
   // are not made (#246): by every other measure such a rig looks healthy.
   // Each in a word or two, the whole of it on hover.
@@ -1488,6 +1490,76 @@ export function agentProblems(health) {
   if (agent.stuck_live_calls) out.push({ title: "Sushi", reason: `${agent.stuck_live_calls} call(s) to Sushi never returned`, at: null });
   out.push(...crashes.filter((c) => c.kind));
   return out;
+}
+
+// ---------------------------------------------------------------- dismissing a problem (#261)
+// The owner, 29 Nov: "Is there a way I can get rid of an error message on
+// the bottom bar once it appears? e.g. the 'Tuner exited' error." Each
+// problem box, and the Broken band, has an × that hides it in this browser
+// until it happens again. Nothing on the rig changes, so it is not behind
+// the lock and there is no agent route: what is hidden is kept in
+// localStorage (DISMISSED_KEY), as the lock and the open tab are.
+//
+// A problem's identity is its title, its reason and when it happened (`at`):
+// a crash again is a new `at`, a warning that changes is a new reason, and
+// either shows again. A problem with no `at` (a warning, an amp not wired,
+// the pedals failed) is its reason, so the same standing warning stays
+// hidden until it changes or clears. A box in the status zone and the band
+// that says the same fault share the key (`brokenView`), so one × hides
+// both: one problem, one dismissal.
+export const DISMISSED_KEY = "sushi-rig.dismissed";
+// More than a rig has problems at once: a cap on what a browser keeps, should
+// the clearing below never run (storage written by another page, say).
+export const DISMISSED_MAX = 200;
+
+export function problemKey(problem) {
+  return JSON.stringify([problem.title ?? "", problem.reason ?? "", problem.at ?? null]);
+}
+
+// What is kept: {key: from}, `from` the source the problem was read from
+// ("agent": /health and /live; "file": GET /rig/reload; "page": the page's
+// own reads), so that `keepDismissed` forgets a key only once its source has
+// been read and the problem is not in it.
+export function readDismissed(text) {
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch { return {}; }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  const entries = Object.entries(parsed).filter(([, from]) => typeof from === "string");
+  return Object.fromEntries(entries.slice(-DISMISSED_MAX));
+}
+
+export function keyDismissed(dismissed, key) {
+  return !!dismissed && Object.prototype.hasOwnProperty.call(dismissed, key);
+}
+
+export function isDismissed(dismissed, problem) {
+  return keyDismissed(dismissed, problemKey(problem));
+}
+
+// `dismissed` with `keys` added, each from `from`; the oldest dropped past
+// DISMISSED_MAX.
+export function dismiss(dismissed, keys, from) {
+  const out = { ...(dismissed || {}) };
+  for (const key of keys) { delete out[key]; out[key] = from; }
+  return Object.fromEntries(Object.entries(out).slice(-DISMISSED_MAX));
+}
+
+// `dismissed` without `keys`: "Show N hidden".
+export function undismiss(dismissed, keys) {
+  const out = { ...(dismissed || {}) };
+  for (const key of keys) delete out[key];
+  return out;
+}
+
+// Once a dismissed problem has cleared, its key is forgotten, so the list
+// does not grow and the same words coming back later show again. `current`
+// is every problem's key now (the boxes' and the band's), `settled` the
+// sources whose reads are in: a key whose source is not (the page just
+// loaded, the agent busy or not answering, the reload not read yet) is kept,
+// since its problem's absence there means nothing.
+export function keepDismissed(dismissed, current, settled) {
+  const now = new Set(current);
+  return Object.fromEntries(Object.entries(dismissed || {}).filter(([key, from]) => !settled.includes(from) || now.has(key)));
 }
 
 // ---------------------------------------------------------------- load and xruns
@@ -2799,21 +2871,25 @@ const CHILD_WORD = { sushi: "Sushi", amp: "Amp", fmit: "Tuner", qpwgraph: "Patch
 // the amp, a channel's links, and what plays on without it.
 const CHILD_RANK = { sushi: 0, amp: 2 };
 
-export function brokenView(health, live) {
+export function brokenView(health, live, dismissed = null) {
   if (!health || !health.ok) return null;
   const agent = health.body.agent || {};
   const rig = health.body.rig || {};
   if (agent.busy) return null;
+  // Each fault keyed as the status zone's box that says it (`problemKey`),
+  // so a dismissal there is one here and the other way round.
   const faults = [];
   if (rig.running && live && !live.ok) {
-    faults.push({ rank: 0, word: "Sushi unreachable", detail: `The rig is up, but Sushi did not answer: ${live.reason}` });
+    const detail = `The rig is up, but Sushi did not answer: ${live.reason}`;
+    faults.push({ rank: 0, word: "Sushi unreachable", detail, key: problemKey({ title: "Sushi unreachable", reason: detail, at: null }) });
   }
   const crashes = Array.isArray((agent.supervisor || {}).crashed) ? agent.supervisor.crashed : [];
   for (const record of crashes) {
     if (!record || typeof record !== "object" || !sameRun(record, rig)) continue;
     const name = record.name || "?";
+    const problem = crashProblem(record, rig);
     faults.push({ rank: CHILD_RANK[name] ?? 4, word: `${CHILD_WORD[name] || capital(name)} exited`,
-      detail: crashProblem(record, rig).reason, log: record.log || null });
+      detail: problem.reason, log: record.log || null, key: problemKey(problem) });
   }
   const failed = agent.last_error && agent.last_error.kind === "lifecycle" ? agent.last_error : null;
   const command = failed && Array.isArray(failed.command) ? failed.command : [];
@@ -2821,20 +2897,33 @@ export function brokenView(health, live) {
   if (failed && !rig.running && (command[0] === "up" || restartFailed)) {
     faults.push({ rank: 1, word: restartFailed ? "Restart failed" : "Start failed",
       detail: [failed.message, ...(failed.also || [])].filter(Boolean).join("\n"),
-      start: command[0] === "up" && typeof command[1] === "string" ? command[1] : null });
+      start: command[0] === "up" && typeof command[1] === "string" ? command[1] : null,
+      key: problemKey(lastErrorProblem(failed)) });
   }
   if (rig.running) {
     const unwired = wiringTag(agent.amp_wiring);
     const warned = warningsTag(boxedWarnings(agent.warnings));
-    if (unwired) faults.push({ rank: 2, word: unwired.text, detail: unwired.title });
+    const tagKey = (tag) => problemKey({ title: tag.text, reason: tag.title, at: null });
+    if (unwired) faults.push({ rank: 2, word: unwired.text, detail: unwired.title, key: tagKey(unwired) });
     if (warned && !(unwired && warned.text === unwired.text)) {
-      faults.push({ rank: warned.text === "Links not made" ? 3 : 2, word: warned.text, detail: warned.title });
+      faults.push({ rank: warned.text === "Links not made" ? 3 : 2, word: warned.text, detail: warned.title, key: tagKey(warned) });
     }
   }
   if (!faults.length) return null;
   faults.sort((a, b) => a.rank - b.rank);
-  const worst = faults[0];
-  const log = worst.log || faults.map((f) => f.log).find(Boolean) || (rig.running ? rig.log_dir || null : null);
+  const said = (list) => list.map((f) => `${f.word}: ${f.detail}`).join("\n\n");
+  // What the band says is what is not dismissed (#261). With every fault
+  // dismissed the view is still there, `word` null: the rig is still broken
+  // (the header keeps its red), only the band is hidden.
+  const shown = faults.filter((f) => !keyDismissed(dismissed, f.key));
+  const hidden = faults.filter((f) => !shown.includes(f));
+  const keys = faults.map((f) => f.key);
+  if (!shown.length) {
+    return { word: null, more: 0, title: said(faults), log: null, actions: [], keys, shownKeys: [],
+      hidden: hidden.map((f) => f.word) };
+  }
+  const worst = shown[0];
+  const log = worst.log || shown.map((f) => f.log).find(Boolean) || (rig.running ? rig.log_dir || null : null);
   const actions = [];
   if (rig.running) {
     actions.push({ op: "restart", name: rig.config_name || null, label: "Restart", primary: true });
@@ -2843,9 +2932,9 @@ export function brokenView(health, live) {
     actions.push({ op: "start", name: worst.start, label: "Start again", primary: true });
   }
   return {
-    word: worst.word, more: faults.length - 1,
-    title: faults.map((f) => `${f.word}: ${f.detail}`).join("\n\n") + (log ? `\n\nLog: ${log}` : ""),
-    log, actions,
+    word: worst.word, more: shown.length - 1,
+    title: said(shown) + (log ? `\n\nLog: ${log}` : ""),
+    log, actions, keys, shownKeys: shown.map((f) => f.key), hidden: hidden.map((f) => f.word),
   };
 }
 

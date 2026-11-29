@@ -8177,3 +8177,33 @@ benign (the press is said either way). Expectations changed: none beyond the
 first build's own tests (`follow`'s "the one that followed, moved" case, a
 song moved in place, is now an edit; the band carries the two new fields).
 Not run against a live Sushi or on the rig. *(2026-11-28)*
+
+**Dismissing a problem on the page (#261).** The owner: "Is there a way I
+can get rid of an error message on the bottom bar once it appears? e.g. the
+'Tuner exited' error." The bottom bar on a laptop is Broken's band (#139),
+held at the foot; the status zone's box says the same at the top ("The tuner
+(fmit) exited"). Each problem box (rack, stage, New rig) and the band now
+has an ×, "Dismiss <title>", its title "Hide this until it happens again",
+that hides it in this browser: kept in `localStorage`
+(`sushi-rig.dismissed`, every read and write in a try), seen by other tabs,
+not behind the lock, and no agent route, since hiding a message changes
+nothing on the rig. **The key** is the problem's title, reason and `at`
+(`R.problemKey`), so a crash again (a new `at`) or a warning that changes
+shows again, and a standing warning with no `at` stays hidden while its
+reason is the same; the band's faults carry the key of the box that says
+them, so one × hides both. **Forgetting**: a key whose problem has cleared is
+dropped (`R.keepDismissed`), but only once the read it came from is in (the
+agent answering and not busy, the reload read for the running rig, the
+profiles), else a page just loaded would forget what it had not yet read;
+at most 200 kept. **Broken stays said**: a dismissal hides the band, never
+the broken state. The header keeps its red (`.is-broken`, from the whole
+`brokenView`), and with every fault the band would say hidden the status
+zone shows **Show N hidden** (its title names them), which brings the band
+and its Restart back: the band is the fix, and a stray tap on a stage must
+not take it away for good. With nothing broken, every box dismissed leaves
+the zone empty. Expectations changed: two of `test_ui_broken_meters.py`'s
+lists of the band's buttons are now of its fix (`.broken-acts`), with the ×
+asserted beside them by name. Tested in Chromium against the fake rig
+(`test_ui_dismiss.py`: dismiss, a reload, a new `at`, locked, the stage at
+390 px, storage refused, two tabs) and the key and the clearing in
+`rig.js` on their own. Not run on the rig or on a real phone. *(2026-11-29)*
