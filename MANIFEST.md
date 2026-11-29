@@ -8217,3 +8217,61 @@ the refusal says it. Expectations changed: the "a second blend" case of
 [vocal, keys] (the reversed pair is a replace, its own test), and the own
 channel's words in the row's title are "vocal (has Volume): …".
 *(2026-11-29)*
+
+**Pedal jobs always win over a rig's own assignment (#266).** The owner tried
+#224 on the real FBV on 29 Nov: C and D worked "apart from when they were
+already assigned", which is how #224 built it (a rig's map that took C or D
+won on that rig, and PEDALS said **Taken**). Decided: **jobs always win**. A
+switch with a job (the machine file's `job:`: C Next, D Mute all, and an older
+file's A `previous-rig` and B `next-rig` alike) does it on every rig, and only
+the machine file changes or removes it. **The compiler**: a rig file's line on
+such a switch is left out (`rigfile.ignored_controls`), not refused, so an old
+rig file still compiles and plays; the warning names the rig, the control, its
+job and the line ("C is Next on every rig (its job in the machine file), so
+this rig's `{control: c, bypass: lead/drive}` is not used: …"), is kept in the
+compiled config's `_meta.midi_ignored` and is the first of `prepare_rig`'s
+warnings, so `up` prints it, the agent returns it with a start or a restart,
+and /health keeps it with the run's. `rigfile.takes` is empty for a switch with
+a job. **The listener** binds every job whatever the map says, and drops a
+running config's own binding of a job switch (one compiled before this).
+**The agent**: `POST /rig/midi/assign` refuses a switch with a job, `409 job`,
+naming the machine file; `none` on one is never refused, which is the Drop.
+**`jobs_lost` is removed** (`machine.jobs_lost`, `JOB_LOST`,
+`Agent._jobs_lost`, `GET /midi`'s key), not reduced: a job is never lost now.
+In its place `GET /midi` has `ignored`, the running rig file's lines on a
+switch with a job (`{control, job, line, warning}`), read from the file since
+that is what Drop changes. **The page**: a switch with a job is shown disabled
+in a pedal panel's selects ("C · Next", the reason in the option's `title`);
+PEDALS marks C and D **every rig** (no longer **default**), never says
+**Taken**, and where the running rig's file has a line on one says **Not
+used** (the line in its `title`) with a one-tap **Drop**: POST
+/rig/midi/assign with `none`, behind the lock, one Undo step, said in the
+activity zone. Such a line is not an assignment on the page (no badge, no
+select shows it). Docs: midi.md, machine-file.md, rig-file.md, web-ui.md,
+agent.md, the guide's playing-live.md, and both committed machine files'
+comments. **Tests changed** (a deliberate change of behaviour the owner chose,
+not a weakening): `test_rigfile` (the FBV fixture's latching switch is B;
+the switch-behaviour tests use A and B; `test_a_switch_with_a_job_may_be_taken_by_a_rigs_map`
+is now `test_a_rigs_line_on_a_switch_with_a_job_is_not_compiled_and_said`;
+the kind refusals use A and B; `test_what_each_control_may_take` pins C and D
+taking nothing); `test_midi_listener`
+(`test_a_control_the_rigs_map_takes_loses_its_job_on_that_rig` removed, with
+`job_bindings`' `taken`; `..._takes_cs_job_when_it_binds_c` is now
+`..._c_keeps_its_job_on_a_rig_that_maps_it`; the real FBV's replay has C and D
+do their jobs on a rig that maps every control); `test_machine` (the
+`jobs_lost` test is now one of `JOB_WORDS`); `test_mute_all` (D's map
+binding now loses to Mute all; the `jobs_lost` test is now one of `ignored`);
+`test_agent_midi` (`PedalboardWorld` drops a job switch's own binding, the
+latching mute is on B, GET /midi's C takes nothing and lists the line);
+`test_agent_midi_assign`, `test_agent_undo` and `test_ui_undo` assign A and B
+where they assigned C and D; `test_ui_midi_assign` (C and D disabled; the
+"Taken" test is now one of "Not used" and Drop) and `test_ui_mute_all`
+("every rig"; the "Taken" Chromium test is now Not used, Drop and its Undo;
+the select test checks C and D disabled with their reason). **Added**: the
+warning in `prepare_rig` (`test_rig`), the compiled `_meta` and a line that
+binds what a switch cannot take (`test_rigfile`), the listener and the real
+compile leaving C its job (`test_midi_listener`), the `job` refusal, a running
+rig whose file maps C, and Drop with its Undo (`test_agent_midi_assign`), and
+Not used and Drop at phone width (`test_ui_mute_all`). **Not tried on the real
+FBV**, and nothing heard: the agent and the page against fakes only.
+*(2026-11-29)*

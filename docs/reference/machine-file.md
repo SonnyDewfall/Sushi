@@ -30,7 +30,7 @@ controllers:            # MIDI controllers: see the MIDI page
     controls:
       a: {cc: 20, kind: switch, behaviour: single}
       b: {cc: 21, kind: switch, behaviour: single}
-      c: {cc: 22, kind: switch, behaviour: single, job: next}       # Next, by default
+      c: {cc: 22, kind: switch, behaviour: single, job: next}       # Next, on every rig
       d: {cc: 23, kind: switch, behaviour: single, job: mute-all}   # Mute all, a toggle
       pedal: {cc: 7, kind: expression, range: [20, 127]}
       wah: {cc: 11, kind: expression, range: [20, 127]}
@@ -60,24 +60,29 @@ lists it (client, `:`, port), its `channel` (0 to 15, or `all`), and its
 - an expression pedal's `range`: `[heel, toe]`, what it sends, `[0, 127]` if left
   out. Informational, except that the agent silences a pedalled volume at or
   below the heel;
-- a switch's `job` (#224), what it does on every rig whose own map does
-  not take it: `next`, on to the next rig of `config/rigs/` in file name
+- a switch's `job` (#224), what it does on every rig, whatever the rig's own
+  map says: `next`, on to the next rig of `config/rigs/` in file name
   order and from the last round to the first (`next-rig` is the same job by
   its old name), or, while a setlist plays, on to its next song, round from
   the last song and skipping songs whose rig is gone
   ([the setlist file](setlist-file.md)); `mute-all`, Mute all, the master
   out to the monitors muted or unmuted on each press while takes keep
   recording; or `previous-rig`, back one rig (or one song, while a setlist
-  plays), stopping at the first. A rig's map may take a switch with a job:
-  on that rig the map's binding wins, and PEDALS says what the board is
-  then without. A controller with a job needs its `port`, since the agent
+  plays), stopping at the first. **A job beats a rig's map** (#266): a rig
+  cannot assign a switch that has one (the page shows it disabled, and the
+  agent refuses), and a rig file's line on it is not used, with a warning
+  (PEDALS says "Not used" and offers to drop it). This file is the one place a
+  job is changed: give the switch another job, or take its `job:` out to free
+  it for the rigs. A controller with a job needs its `port`, since the agent
   reads it.
 
 A machine file written before #224 gave A `previous-rig` and B `next-rig`.
 It still loads, and does what it says: A steps back and B steps on (now
 round from the last rig to the first, since `next-rig` is `next`), and C
-and D stay free. Nothing is moved onto C and D behind the file's back;
-`machines/example.yaml` and this machine's file give C and D the jobs.
+and D stay free. Its A and B win over a rig's map as any job does (#266), so
+on such a file it is a rig's line on A or B that is not used. Nothing is moved
+onto C and D behind the file's back; `machines/example.yaml` and this machine's
+file give C and D the jobs.
 
 `sushi-rig machine check` refuses a control that is not one: a type, kind or
 behaviour it does not know, a note on a pedal or on a latching switch, a range

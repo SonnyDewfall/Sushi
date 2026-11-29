@@ -169,11 +169,14 @@ and a toe switch under the pedal:
   reads 20 or less, so a foot that has just come to rest there is silent too.
   The silence at the heel needs the agent running: without it the heel is
   quiet, not silent. It cannot ride the master volume.
-- C and D's jobs are their defaults, from the machine's file. A rig may
-  give C or D something else to do, as it would A or B: on that rig the
-  switch does that instead, and **PEDALS** marks it **Taken** in red (hold the
-  pointer on it: "on this rig no pedal moves on", or "no pedal mutes"), so a
-  song is never left without a way on from the board by surprise.
+- **C and D always do their jobs**, on every rig: a job beats a rig's own
+  pedal map. A rig cannot give C or D something else to do, so a song is never
+  left without a way on, or a way to mute, from the board. The jobs are the
+  machine's file's, and that is the one place to change them (give C or D
+  another job, or none). A rig file written before this that gave C or D
+  something still plays, without that line: **PEDALS** says **Not used** on the
+  switch (hold the pointer on it to see the line) with a **Drop** button that
+  takes the line out of the rig's file. **Undo** puts it back.
 - **The toe switch** (press hard at the toe; it is stiff) flips the pedal
   between its Vol and Wah lights, and the two are separate pedals to the rig:
   `pedal` in Vol and `wah` in Wah, each assigned on its own. So the pedal can
@@ -198,10 +201,9 @@ and shows the control's name (**C**, **pedal**) once something is. To assign:
      plays two channels or more, **Blend** (below).
 
    Only the controls that can do that are offered: footswitches for on/off,
-   the pedal for a volume or a knob. C and D are offered too, saying what
-   they do now: **C · Next**. Picking one gives it this
-   job on this rig instead, and **PEDALS** then says what the board is
-   without.
+   the pedal for a volume or a knob. C and D are listed with their jobs,
+   **C · Next** and **D · Mute all**, greyed out: they cannot be picked, since
+   their jobs win on every rig (hold the pointer on one for why).
 3. Pick the control. Pick **none** to take it off again.
 
 **Blend: one pedal fading from one channel to another.** In a channel's panel,
@@ -242,7 +244,7 @@ describes several, the **PEDALS** section asks which.
 
 Under the channel strips, **PEDALS** lists each control of the board and what
 it does on this rig: for example **A** board/drive on/off, **B** vocal on/off,
-**C** Next and **D** Mute all (each marked **default**), **pedal** lead volume.
+**C** Next and **D** Mute all (each marked **every rig**), **pedal** lead volume.
 Above the list is the board's state:
 
 - **listening**: the board is plugged in and the agent is reading it, and, on
