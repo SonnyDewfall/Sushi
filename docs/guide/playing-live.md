@@ -194,7 +194,8 @@ and shows the control's name (**C**, **pedal**) once something is. To assign:
      and **pedal sweeps** (the pedal sweeps one of the effect's knobs, which
      you pick from the list);
    - beside a channel: **On/off** (a footswitch turns the whole channel on and
-     off) and **Volume** (the pedal rides its volume).
+     off) and **Volume** (the pedal rides its volume); and, where the rig
+     plays two channels or more, **Blend** (below).
 
    Only the controls that can do that are offered: footswitches for on/off,
    the pedal for a volume or a knob. C and D are offered too, saying what
@@ -202,6 +203,21 @@ and shows the control's name (**C**, **pedal**) once something is. To assign:
    job on this rig instead, and **PEDALS** then says what the board is
    without.
 3. Pick the control. Pick **none** to take it off again.
+
+**Blend: one pedal fading from one channel to another.** In a channel's panel,
+**blend** is the pedal and **with** the other channel (the only other one is
+picked already; the master is never offered). Pick both and the blend is on:
+at the heel you hear this channel alone, at the toe the other alone, each at
+its own level at its loudest, so the blend keeps your mix. Hold the pointer on
+the row to see which end is which. **Swap** turns it round, the other channel
+at the heel. Both channels' pedal buttons then show **pedal**, both open to
+the same blend, and both volume faders say **driven by pedal**: the pedal sets
+them now, so they cannot be moved from the page. **none** in **blend** takes it
+off. A channel's volume has one driver: a channel the pedal already rides
+(**Volume**), or that is in another blend, is refused, and the page says
+"already driven", the whole reason under the pointer. A channel offered with
+one is marked in its tip, "(has Volume)". Picking the same pedal that rides it
+moves the pedal to the blend instead, as below.
 
 If the control you pick is already doing something else on this rig, it moves
 at once: a control does one thing on a rig, so moving it takes it off the

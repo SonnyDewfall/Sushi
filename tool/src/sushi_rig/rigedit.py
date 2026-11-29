@@ -526,7 +526,7 @@ def unassigned_noop(raw: dict[str, Any], current: Any, control: str,
         return None, (f"{where} {'has' if current else 'have'} no control called {control!r} (there are: "
                       f"{', '.join(names) or 'none'}), so there is nothing to take off", "no_control", {})
     return ({"op": "midi", "control": control, "controller": current or None, "binding": None, "target": None,
-             "was": None, "moved": None, "replaced": [], "controller_set": False}, None)
+             "was": None, "moved": None, "replaced": [], "controller_set": False, "swapped": False}, None)
 
 
 def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -539,7 +539,9 @@ def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any
       same binding and target is taken off it (`replaced`), as choosing C
       for an effect that D switched means C instead of D.
     - The control's previous assignment, when it had another, is in
-      `moved`: assigning a control that is in use moves it.
+      `moved`: assigning a control that is in use moves it. A blend turned
+      round (the same two channels, heel and toe the other way, #222) is
+      not a move: it is `swapped`, and `moved` stays None.
     - `none` takes the control's entry out. A map left with no controls
       and no `programs` is taken out whole, so a rig no longer waits for a
       pedal it does not use.
@@ -556,13 +558,16 @@ def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any
     said: dict[str, Any] = {
         "op": "midi", "control": control, "controller": controller, "binding": binding, "target": target,
         "was": None if was is None else {was[0]: was[1]}, "moved": None, "replaced": [], "controller_set": False,
+        "swapped": False,
     }
     if binding is None:
         if index is not None:
             del entries[index]
     else:
         same = (binding, target)
-        if was is not None and was != same:
+        if binding == "blend" and was is not None and was[0] == "blend" and was[1] == list(reversed(target)):
+            said["swapped"] = True
+        elif was is not None and was != same:
             said["moved"] = {"control": control, "from": {was[0]: was[1]}, "said": said_assignment(*was)}
         kept = []
         for i, entry in enumerate(entries):

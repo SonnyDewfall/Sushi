@@ -1034,7 +1034,9 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
 - **One control, one thing.** The control's own entry is changed in place,
   keeping its comment; a control not in the map yet is added at its end. A
   control that did something else is moved (the answer's `change.moved` says
-  from what), and another control with the same binding on the same target
+  from what); a blend turned round, the same control on the same two
+  channels with heel and toe the other way (the page's **Swap**, #222), is
+  not a move but `change.swapped`. Another control with the same binding on the same target
   is taken off it (`change.replaced`): choosing C for an effect D switched
   means C instead of D. `none` takes the control's entry out; a map left with
   no controls and no `programs` is taken out whole, so the rig no longer

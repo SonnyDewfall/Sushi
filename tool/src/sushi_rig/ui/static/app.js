@@ -155,9 +155,10 @@ const state = {
   // and the rack's pedal menus: the one open (a target's key), the move it
   // asks to confirm, the assignment in flight, what the last one said (and
   // the restart it offers), the device chosen when the machine has several,
-  // and each control's light (`R.pedalLights`).
+  // a Blend row's half-picked choice (#222, `blendDraft`: `{key, other,
+  // control}`), and each control's light (`R.pedalLights`).
   midi: null, midiAt: 0, midiFor: null,
-  pedalUi: { open: null, confirm: null, pending: null, result: null, restartConfirm: false, device: null,
+  pedalUi: { open: null, confirm: null, pending: null, result: null, restartConfirm: false, device: null, blendDraft: null,
     lights: {}, refused: null, row: null },
   // A strip's Load… panel (#208): a channel of another rig onto this one.
   // `pending` and `result` name the channel and rig the load was for, so an
@@ -4448,14 +4449,20 @@ function unitPedalTarget(track, unit) {
     rows: [{ binding: "bypass", target: `${track.name}/${unit.name}`, label: "On/off" }], params };
 }
 
-function stripPedalTarget(channel) {
+// A channel's: its on/off, its volume, and a blend of it and another of the
+// rig's `playing` channels (#222: R.blendRow, offered where there are two).
+function stripPedalTarget(channel, playing = []) {
   return { key: `c\u0000${channel}`, what: channel, path: channel, params: null,
-    rows: [{ binding: "mute", target: channel, label: "On/off" }, { binding: "volume", target: channel, label: "Volume" }] };
+    rows: [{ binding: "mute", target: channel, label: "On/off" }, { binding: "volume", target: channel, label: "Volume" }],
+    blend: { playing } };
 }
 
 // The controls on a target's rows, for its badge: "C", "C · pedal".
 function pedalOnTarget(board, t) {
   const on = t.rows.map((r) => R.pedalOn(board, r.binding, r.target)).filter(Boolean);
+  // A blend, from either of its two strips (#222).
+  const blend = t.blend ? R.pedalBlend(board, t.path) : null;
+  if (blend) on.push(blend.control);
   if (t.params) {
     for (const a of board.assignments) if (a.binding === "parameter" && String(a.target).startsWith(`${t.path}/`)) on.push(a.control);
   }
@@ -4478,13 +4485,13 @@ function pedalSlots(badgeEl, panelEl, t) {
     "aria-controls": panelId, "data-pedal": t.key,
     "aria-label": `Pedal for ${t.what}: ${on.length ? on.map(R.pedalName).join(", ") : "none"}`,
     title: on.length ? `${on.map(R.pedalName).join(", ")} on ${t.what}` : `Assign a pedal control to ${t.what}`,
-    onclick: () => { pu.open = open ? null : t.key; pu.confirm = null; pu.refused = null; render(); },
+    onclick: () => { pu.open = open ? null : t.key; pu.confirm = null; pu.refused = null; pu.blendDraft = null; render(); },
   }, pedalIcon(), on.length ? h("span", { class: "on" }, on.map(R.pedalName).join(" ")) : null)));
   const button = badgeEl.querySelector(".pedal-badge");
   if (button) button.classList.toggle("lit", on.some((c) => (pu.lights[c] || {}).until > Date.now()));
   const focus = focusedName(panelEl);
   const rebuilt = patch(panelEl, JSON.stringify(open ? [board, t.rows, t.params, pu.confirm && pu.confirm.key === t.key ? [pu.confirm.what, pu.confirm.row, pu.confirm.value] : null,
-    pu.pending, state.locked] : null),
+    pu.pending, state.locked, t.blend || null, pu.blendDraft && pu.blendDraft.key === t.key ? pu.blendDraft : null] : null),
   () => (open ? pedalPanel(board, t) : null));
   if (rebuilt) refocus(panelEl, focus);
   // An assignment refused, in the activity zone (#245): for unsaved work
@@ -4493,7 +4500,7 @@ function pedalSlots(badgeEl, panelEl, t) {
   if (refused) {
     const locked = pedalLockRefusal();
     actResult({ id: actId(refused, "p"), cls: "pedal-refused", ok: false, what: t.what, title: R.shortSaid(refused.reason),
-      detail: refused.reason, channel: t.path.split("/")[0],
+      said: R.pedalRefusedWords(refused.reason), detail: refused.reason, channel: t.path.split("/")[0],
       dismiss: () => { if (pu.refused === refused) pu.refused = null; render(); },
       offer: refused.saveThen ? { label: "Save & assign", cls: "rig-act primary small save-then",
         disabled: !!pu.pending || !!locked || !!state.saving,
@@ -4517,13 +4524,13 @@ function pedalPanel(board, t) {
   const busy = !!pu.pending;
   const rows = [];
   const confirm = pu.confirm && pu.confirm.key === t.key ? pu.confirm : null;
-  const pick = (name, label, options, value, onChange) => {
+  const pick = (name, label, options, value, onChange, shown = null) => {
     const select = h("select", { name, "aria-label": label, disabled: busy || !!locked, title: locked || null },
       options.map((o) => h("option", { value: o.value, title: o.title || null }, o.label)));
     // While a move is asked about, its select shows the control picked.
     select.value = confirm && confirm.row === name ? confirm.value : value;
     select.addEventListener("change", () => { pu.row = { name, value: select.value }; onChange(select.value); });
-    return h("label", { class: "selector pedal-pick" }, h("span", { class: "label" }, label.replace(`${t.what} `, "")), select);
+    return h("label", { class: "selector pedal-pick" }, h("span", { class: "label" }, shown || label.replace(`${t.what} `, "")), select);
   };
   for (const r of t.rows) {
     if (!R.pedalTakes(board, r.binding)) continue;
@@ -4531,6 +4538,7 @@ function pedalPanel(board, t) {
     rows.push(pick(`pedal-${r.binding}-${t.path}`, `${t.what} ${r.label.toLowerCase()}`, R.pedalOptions(board, r.binding, r.target), current,
       (value) => choosePedal(t, R.pedalChoice(board, r.binding, r.target, value, board.ask ? board.controller : null))));
   }
+  if (t.blend && R.blendOffered(board, t.path, t.blend.playing)) rows.push(blendPicks(board, t, pick, { locked, busy }));
   if (t.params && t.params.length) {
     for (const c of board.controls.filter((x) => x.takes.includes("parameter"))) {
       const use = R.pedalUse(board, c.name);
@@ -4548,6 +4556,28 @@ function pedalPanel(board, t) {
     rows.length ? rows : h("p", { class: "sub", title: "None of the device's controls can take this." }, "Nothing fits"),
     busy ? h("p", { class: "sub", role: "status" }, "Assigning…") : null,
     locked ? h("p", { class: "sub lock-says", title: locked }, lockIcon(), "Locked") : null);
+}
+
+// A strip's Blend row (#222): the control, the other channel, and Swap once
+// a blend is on. A new blend is sent once both are picked (this channel at
+// the heel, the other at the toe); until then what was picked is kept as a
+// draft. Heel and toe are said in the row's title.
+function blendPicks(board, t, pick, { locked, busy }) {
+  const pu = state.pedalUi;
+  const draft = pu.blendDraft && pu.blendDraft.key === t.key ? pu.blendDraft : null;
+  const row = R.blendRow(board, t.path, t.blend.playing, draft);
+  const controller = board.ask ? board.controller : null;
+  const chosen = (other, control) => {
+    const choice = R.blendChoice(board, t.path, other, control, controller);
+    if (choice) { pu.blendDraft = null; choosePedal(t, choice); return; }
+    pu.blendDraft = row.now ? null : { key: t.key, other, control };
+    render();
+  };
+  return h("div", { class: "pedal-blend", role: "group", "aria-label": `Blend for ${t.what}`, title: row.title },
+    pick(`pedal-blend-${t.path}`, `${t.what} blend`, row.controlOptions, row.control, (value) => chosen(row.other, value), "blend"),
+    pick(`pedal-blend-with-${t.path}`, `${t.what} blend with`, row.withOptions, row.other, (value) => chosen(value, row.control), "with"),
+    row.swap ? h("button", { type: "button", class: "rig-act small pedal-swap", disabled: busy || !!locked,
+      title: locked || row.swap.title, onclick: () => choosePedal(t, R.blendSwap(board, t.path, controller)) }, row.swap.label) : null);
 }
 
 function pedalLockRefusal() {
@@ -4592,6 +4622,7 @@ async function sendPedal(t, choice) {
   pu.restartConfirm = false;
   if (answer.ok) {
     pu.open = null;
+    pu.blendDraft = null;
     await refreshMidi(true);
     const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
     if (rig.config_name) refreshRigChannels(rig.config_name, true).then(render);
@@ -5103,7 +5134,8 @@ function stripsRegion(el, model, unsaved) {
     ];
   });
   if (listRebuilt) giveBack(parts.list, typing);
-  for (const [name, [pedal, panel]] of parts.pedals || []) pedalSlots(pedal, panel, stripPedalTarget(name));
+  const playing = [...(parts.pedals || new Map()).keys()];
+  for (const [name, [pedal, panel]] of parts.pedals || []) pedalSlots(pedal, panel, stripPedalTarget(name, playing));
   // The open tab's strip is marked, in place: choosing a tab rebuilds no strip.
   const openTab = state.rackParts ? state.rackParts.open : null;
   for (const el of parts.list.querySelectorAll(".strip")) {

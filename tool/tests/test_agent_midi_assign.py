@@ -269,6 +269,67 @@ def test_a_second_driver_of_a_volume_is_refused(mapped):
     assert rig_text(mapped) == before
 
 
+# #222: a blend from the page, its Swap and its Undo. The fake's FBV has one
+# expression control; `with_wah` gives it the second machines/example.yaml has.
+
+def with_wah(s):
+    s.save.machine.write_text(s.save.machine.read_text() + "      wah: {cc: 11, kind: expression, range: [20, 127]}\n")
+
+
+def test_a_blend_turned_round_is_swapped_not_moved_and_undo_takes_each_step_back(served):
+    """Swap is the same control on the same two channels, heel and toe the
+    other way: `swapped`, not `moved` (the page said "came off blend board,
+    vocal", which it had not). The one Undo takes the swap back, then the
+    blend, each as one step."""
+    status, body = assign(served, control="pedal", blend=["board", "vocal"])
+    assert status == 200 and body["change"]["swapped"] is False and body["change"]["moved"] is None, body
+    assert ask(served, "GET", "/rigs/electric_board/channels")[1]["blended"] == {"board": "pedal", "vocal": "pedal"}
+    status, body = assign(served, control="pedal", blend=["vocal", "board"])
+    assert status == 200 and body["how"] != "unchanged", body
+    assert body["change"]["swapped"] is True and body["change"]["moved"] is None, body["change"]
+    assert body["change"]["was"] == {"blend": ["board", "vocal"]}
+    assert rig_midi(served)["controls"] == [{"control": "pedal", "blend": ["vocal", "board"]}]
+    # Swapped again to the same: nothing to change, nothing written.
+    assert assign(served, control="pedal", blend=["vocal", "board"])[1]["how"] == "unchanged"
+    status, body = ask(served, "POST", "/undo", {"restart": True})
+    assert status == 200 and body["said"] == "Undone: pedal", body
+    assert rig_midi(served)["controls"] == [{"control": "pedal", "blend": ["board", "vocal"]}]
+    status, body = ask(served, "POST", "/undo", {"restart": True})
+    assert status == 200, body
+    assert rig_midi(served) is None, "the blend's own Undo takes the map out with it"
+
+
+def test_a_blend_moved_from_a_volume_says_where_it_came_from(served):
+    assert assign(served, control="pedal", volume="vocal")[0] == 200
+    status, body = assign(served, control="pedal", blend=["vocal", "board"])
+    assert status == 200, body
+    assert body["change"]["swapped"] is False
+    assert body["change"]["moved"] == {"control": "pedal", "from": {"volume": "vocal"}, "said": "volume vocal"}
+
+
+def test_a_blend_given_to_another_control_takes_the_first_off_it(served):
+    """The page keeps a blend's channels and their order when its control
+    changes, so it is the same target, and the other control comes off it."""
+    with_wah(served)
+    assert assign(served, control="pedal", blend=["board", "vocal"])[0] == 200
+    status, body = assign(served, control="wah", blend=["board", "vocal"])
+    assert status == 200, body
+    assert body["change"]["replaced"] == [{"control": "pedal", "blend": ["board", "vocal"]}]
+    assert rig_midi(served)["controls"] == [{"control": "wah", "blend": ["board", "vocal"]}]
+
+
+@pytest.mark.parametrize("second", [{"blend": ["vocal", "board"]}, {"volume": "vocal"}],
+                         ids=["a second blend", "a volume beside the blend"])
+def test_one_driver_per_channel_refuses_a_second_driver_beside_a_blend(served, second):
+    with_wah(served)
+    assert assign(served, control="pedal", blend=["board", "vocal"])[0] == 200
+    before = rig_text(served)
+    status, answer = assign(served, control="wah", **second)
+    assert status == 409 and answer["code"] == "rig_problem", answer
+    assert "pedal and wah both drive vocal's volume" in answer["reason"], answer["reason"]
+    assert rig_text(served) == before
+
+
 @pytest.mark.parametrize("body", [
     {"control": "c"}, {"control": "c", "bypass": "a/b", "mute": "vocal"}, {"control": "c", "none": False},
     {"control": "c", "none": True, "mute": "vocal"}, {"control": "", "mute": "vocal"},
@@ -1036,6 +1097,25 @@ def test_a_change_of_ranges_alone_goes_live(served):
     assert after == {name: tuple(reversed(r)) for name, r in before.items()}, (before, after)
     assert sorted((m["plugin_name"], m["min_range"]) for m in served.save.config["midi"]["cc_mappings"]) == \
         sorted((name, r[0]) for name, r in after.items())
+
+
+def test_a_blends_swap_and_its_undo_go_live(served):
+    """#222: Swap from the page, live where Sushi takes the mappings; its
+    Undo turns Sushi's ranges back, live too."""
+    sushi = LiveCC(served.rig)
+    listening(served)
+
+    def ranges():
+        return {m["plugin_name"]: (m["min_range"], m["max_range"]) for m in sushi.held}
+
+    assert assign(served, control="pedal", blend=["board", "vocal"])[1]["how"] == "live"
+    first = ranges()
+    assert first["board_send"][1] == 0.0 and first["vocal_send"][0] == 0.0, "board at the heel, vocal at the toe"
+    status, body = assign(served, control="pedal", blend=["vocal", "board"])
+    assert status == 200 and body["how"] == "live" and body["change"]["swapped"] is True, body
+    status, body = ask(served, "POST", "/undo", {"restart": False})
+    assert status == 200 and body["said"] == "Undone: pedal", body
+    assert ranges() == first
 
 
 def test_a_mapping_sushi_holds_with_other_ranges_is_not_confirmed(served):
