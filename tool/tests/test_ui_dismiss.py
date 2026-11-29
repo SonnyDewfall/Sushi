@@ -104,12 +104,15 @@ def test_a_dismissal_is_forgotten_once_its_problem_has_cleared_and_its_source_wa
         allRead: R.keepDismissed(d, ['here'], ['agent', 'file', 'page']),
         // The reload and the profiles not read yet: their absence means nothing.
         agentOnly: R.keepDismissed(d, ['here'], ['agent']),
+        // /health in, /live not yet: "Sushi unreachable" is kept.
+        liveUnread: R.keepDismissed({gone: 'agent', sushi: 'live'}, [], ['agent', 'file', 'page']),
         // The agent busy or not answering: nothing is forgotten.
         none: R.keepDismissed(d, [], []),
         empty: R.keepDismissed({}, ['here'], ['agent']),
       };""")
     assert out["allRead"] == {"here": "agent"}
     assert out["agentOnly"] == {"here": "agent", "fileGone": "file", "pageGone": "page"}
+    assert out["liveUnread"] == {"sushi": "live"}
     assert out["none"] == {"gone": "agent", "here": "agent", "fileGone": "file", "pageGone": "page"}
     assert out["empty"] == {}
 
@@ -157,6 +160,39 @@ def test_a_dismissed_fault_leaves_the_band_but_never_the_broken_state(blank):
     assert out["one"] == ["Tuner exited", 0, [out["tunerKey"]], ["Amp exited"], ["Restart", "Stop"], False]
     # Both: no band, but a view still, so the header keeps its red.
     assert out["both"] == [None, 0, [], ["Amp exited", "Tuner exited"], [], 2, True]
+
+
+def test_sushi_unreachable_is_keyed_steadily_and_read_from_live(blank):
+    """GET /live's failure says gRPC's words, and the agent's outage record
+    lets its words follow, so its reason may change from poll to poll: its
+    key is the failure's status and the run, and its source is /live."""
+    out = rigjs(blank, """
+      const [h, other] = arg;
+      const live = (status, reason) => ({ok: false, status, reason});
+      const a = R.brokenView(h, live(502, 'Sushi stopped answering (call 1)'));
+      const b = R.brokenView(h, live(502, 'Sushi stopped answering (call 2)'));
+      const timedOut = R.brokenView(h, live(504, 'Sushi did not answer within 5s: read /live before trying again'));
+      const nextRun = R.brokenView(other, live(502, 'Sushi stopped answering (call 1)'));
+      return {same: a.keys[0] === b.keys[0], ofLive: a.from[a.keys[0]], byStatus: a.keys[0] === timedOut.keys[0],
+              byRun: a.keys[0] === nextRun.keys[0], named: a.keys[0] === R.unreachableKey({status: 502}, h.body.rig),
+              detail: [a.title.includes('(call 1)'), b.title.includes('(call 2)')],
+              hidden: R.brokenView(h, live(502, 'Sushi stopped answering (call 9)'), {[a.keys[0]]: 'live'}).word};""",
+        [health(), health(rig={**RUN, "started_at": "2026-11-29T22:00:00+00:00"})])
+    assert out == {"same": True, "ofLive": "live", "byStatus": False, "byRun": False, "named": True,
+                   "detail": [True, True], "hidden": None}
+
+
+def test_each_band_fault_says_where_it_was_read_from(blank):
+    out = rigjs(blank, """
+      const [crashed, warned, down] = arg;
+      const froms = (v) => v.keys.map((k) => v.from[k]);
+      return [froms(R.brokenView(crashed, {ok: true})), froms(R.brokenView(warned, {ok: true})),
+              froms(R.brokenView(down, null))];""",
+        [health(supervisor={"crashed": [tuner()], "problems": []}),
+         health(warnings=["NO AMP in the signal path: the amp exited (test)"]),
+         health(rig={"running": False}, last_error={"kind": "lifecycle", "command": ["up", "lead"],
+                                                    "message": "no machine file (test)", "at": "t"})])
+    assert out == [["agent"], ["agent"], ["agent"]]
 
 
 def test_a_rig_that_is_not_broken_is_none_whatever_is_dismissed(blank):
@@ -352,3 +388,52 @@ def test_another_tabs_dismissal_is_seen(browser):
         expect(two.locator("section.broken")).to_be_hidden()
         context.close()
         assert errors == []
+
+
+def test_sushi_unreachable_dismissed_stays_hidden_over_polls_and_a_reload_until_it_answers(browser):
+    """Its reason changes on every read here (a count in it), as gRPC's words
+    may on the rig; the dismissal holds for the outage, over a reload, and
+    once Sushi answers it is forgotten, so the next outage is said."""
+    from ui_fake import UiRig
+
+    from sushi_rig.live import LiveError
+
+    rig = UiRig()
+    calls = []
+
+    def refuse(*_):
+        calls.append(1)
+        raise LiveError(f"Sushi stopped answering (test, read {len(calls)})")
+
+    with Served(rig) as served:
+        page = page_at(browser, served, "rack")
+        p = page.page
+        rig.connect = refuse
+        band = p.locator("section.broken")
+        expect(band.locator(".broken-word")).to_have_text("Sushi unreachable")
+        band.get_by_role("button", name="Dismiss Sushi unreachable").click()
+        expect(band).to_be_hidden()
+        assert list(stored(p).values()) == ["live"]
+        seen = len(calls)
+        p.wait_for_timeout(3500)
+        assert len(calls) >= seen + 3, "the reads went on, each with words of its own"
+        expect(band).to_be_hidden()
+        expect(p.locator(".screen")).to_have_class(BROKEN)
+        expect(p.locator("header .problems-hidden")).to_have_text("Show 1 hidden")
+        # A reload: /health may be read before /live; the dismissal is kept.
+        p.reload()
+        p.wait_for_selector(".bar.zones")
+        p.wait_for_timeout(3500)
+        expect(p.locator("section.broken")).to_be_hidden()
+        expect(p.locator("header .problems-hidden")).to_have_text("Show 1 hidden")
+        assert list(stored(p).values()) == ["live"]
+        # Sushi answers: the outage is over, and its dismissal forgotten.
+        del rig.connect
+        p.wait_for_selector(".unit")
+        p.wait_for_function(f"() => (localStorage.getItem('{KEY}') || '{{}}') === '{{}}'")
+        expect(p.locator(".screen")).not_to_have_class(BROKEN)
+        # The next outage is said.
+        rig.connect = refuse
+        expect(p.locator("section.broken .broken-word")).to_have_text("Sushi unreachable")
+        del rig.connect
+        page.close()

@@ -107,7 +107,7 @@ for (const key of R.RETIRED_KEYS) {
 }
 
 const state = {
-  health: null, live: null, log: null,
+  health: null, live: null, liveRun: null, log: null,
   plugins: null, pluginsFor: null, pluginsRig: null, pluginsError: null, pluginsAt: 0,
   reading: null,             // another rig's plugins being read: {rig, since}; its chain is held back meanwhile
   switches: null,            // the live switches seen in the log (R.switchesSeen), for `rigIdentity`
@@ -610,6 +610,8 @@ async function poll() {
     // Each control's light, from /health's counts (#192): a count that moved since the last poll lights it.
     state.pedalUi.lights = R.pedalLights(state.pedalUi.lights, health, pedalBoard().controller, Date.now());
     state.live = live;
+    // The run this /live answer is of, for what a dismissal may forget (#261).
+    state.liveRun = live ? R.runKeyOf(health) : null;
     state.amp = amp;
     noteRecord(record);
     state.log = logBody;
@@ -1302,10 +1304,13 @@ function problems() {
   return out;
 }
 
-// Dismissing (#261): `keys` hidden, or shown again, in this browser.
+// Dismissing (#261): `keys` hidden, or shown again, in this browser. `from`
+// is each key's source, one for all or {key: source}.
 const DISMISS_TITLE = "Hide this until it happens again";
 function dismissKeys(keys, from) {
-  writeDismissed(R.dismiss(readDismissedNow() || state.dismissed, keys, from));
+  let dismissed = readDismissedNow() || state.dismissed;
+  for (const key of keys) dismissed = R.dismiss(dismissed, [key], typeof from === "string" ? from : from[key]);
+  writeDismissed(dismissed);
   render();
 }
 function showAgain(keys) {
@@ -1314,9 +1319,9 @@ function showAgain(keys) {
 }
 
 // The sources whose reads are in, for R.keepDismissed: a problem absent from
-// one that is not (the agent busy or not answering, the reload not read for
-// the running rig yet, the profiles not yet answered as the page loads) may
-// only be unread, so its dismissal is kept.
+// one that is not (the agent busy or not answering, /live not read for this
+// run, the reload not read for the running rig yet, the profiles not yet
+// answered as the page loads) may only be unread, so its dismissal is kept.
 function settledSources() {
   const ok = !!state.health && state.health.ok;
   const agent = ok ? state.health.body.agent || {} : {};
@@ -1324,6 +1329,7 @@ function settledSources() {
   const out = [];
   if (!ok || agent.busy) return out;
   out.push("agent");
+  if (!rig.running || (state.live && state.liveRun === R.runKeyOf(state.health))) out.push("live");
   const look = state.reloadUi.look;
   if (!rig.running || (!state.reloadUi.pending && look && look.ok && look.body.rig === rig.config_name)) out.push("file");
   const pluginsIn = !R.readsLive(state.health) || !!state.plugins || !!state.pluginsError;
@@ -4250,7 +4256,7 @@ function brokenRegion(el, frame) {
       }, a.label))) : null,
       // Its × (#261): the faults it says, hidden until they happen again.
       h("button", { type: "button", class: "broken-dismiss", "aria-label": `Dismiss ${view.word}`, title: DISMISS_TITLE,
-        onclick: () => dismissKeys(view.shownKeys, "agent") }),
+        onclick: () => dismissKeys(view.shownKeys, view.from) }),
     ];
   });
   const ask = state.brokenAsk;

@@ -8207,3 +8207,20 @@ asserted beside them by name. Tested in Chromium against the fake rig
 (`test_ui_dismiss.py`: dismiss, a reload, a new `at`, locked, the stage at
 390 px, storage refused, two tabs) and the key and the clearing in
 `rig.js` on their own. Not run on the rig or on a real phone. *(2026-11-29)*
+
+**Dismissing a problem, PR #263's review (#261).** Two faults, each now a
+test. **A dismissed "Sushi unreachable" could come back**: it is read from
+`GET /live`, but its dismissal was filed under /health's source, so a page
+whose /health was in and /live not yet could forget it; it now has a source
+of its own, `live`, settled only once /live has been read for the run
+/health shows (`state.liveRun`). **Its key was its words**, and they are not
+steady: elkpy's text for a Sushi gone is gRPC's, the agent's outage record
+lets its message follow, and a refusal's words may carry what changed; the
+key is now the failure's status (503, 504, 502) and the run
+(`R.unreachableKey`), so a dismissal holds for the outage and the next one
+is said. A browser test with words that change on every read failed with
+the old key. Every other fault was checked against its source: the band's
+other faults and every status-zone box are /health's, File changed the
+reload's, and the profiles' and plugins' problems the page's own, each
+already settled only once its read is in. Expectations changed: none. Not
+run on the rig. *(2026-11-29)*

@@ -1517,9 +1517,10 @@ export function problemKey(problem) {
 }
 
 // What is kept: {key: from}, `from` the source the problem was read from
-// ("agent": /health and /live; "file": GET /rig/reload; "page": the page's
-// own reads), so that `keepDismissed` forgets a key only once its source has
-// been read and the problem is not in it.
+// ("agent": /health; "live": GET /live, Broken's "Sushi unreachable";
+// "file": GET /rig/reload; "page": the page's own reads, the profiles and
+// which plugin each processor is), so that `keepDismissed` forgets a key
+// only once its source has been read and the problem is not in it.
 export function readDismissed(text) {
   let parsed = null;
   try { parsed = JSON.parse(text); } catch { return {}; }
@@ -2881,7 +2882,7 @@ export function brokenView(health, live, dismissed = null) {
   const faults = [];
   if (rig.running && live && !live.ok) {
     const detail = `The rig is up, but Sushi did not answer: ${live.reason}`;
-    faults.push({ rank: 0, word: "Sushi unreachable", detail, key: problemKey({ title: "Sushi unreachable", reason: detail, at: null }) });
+    faults.push({ rank: 0, word: "Sushi unreachable", detail, key: unreachableKey(live, rig), from: "live" });
   }
   const crashes = Array.isArray((agent.supervisor || {}).crashed) ? agent.supervisor.crashed : [];
   for (const record of crashes) {
@@ -2889,7 +2890,7 @@ export function brokenView(health, live, dismissed = null) {
     const name = record.name || "?";
     const problem = crashProblem(record, rig);
     faults.push({ rank: CHILD_RANK[name] ?? 4, word: `${CHILD_WORD[name] || capital(name)} exited`,
-      detail: problem.reason, log: record.log || null, key: problemKey(problem) });
+      detail: problem.reason, log: record.log || null, key: problemKey(problem), from: "agent" });
   }
   const failed = agent.last_error && agent.last_error.kind === "lifecycle" ? agent.last_error : null;
   const command = failed && Array.isArray(failed.command) ? failed.command : [];
@@ -2898,15 +2899,16 @@ export function brokenView(health, live, dismissed = null) {
     faults.push({ rank: 1, word: restartFailed ? "Restart failed" : "Start failed",
       detail: [failed.message, ...(failed.also || [])].filter(Boolean).join("\n"),
       start: command[0] === "up" && typeof command[1] === "string" ? command[1] : null,
-      key: problemKey(lastErrorProblem(failed)) });
+      key: problemKey(lastErrorProblem(failed)), from: "agent" });
   }
   if (rig.running) {
     const unwired = wiringTag(agent.amp_wiring);
     const warned = warningsTag(boxedWarnings(agent.warnings));
     const tagKey = (tag) => problemKey({ title: tag.text, reason: tag.title, at: null });
-    if (unwired) faults.push({ rank: 2, word: unwired.text, detail: unwired.title, key: tagKey(unwired) });
+    if (unwired) faults.push({ rank: 2, word: unwired.text, detail: unwired.title, key: tagKey(unwired), from: "agent" });
     if (warned && !(unwired && warned.text === unwired.text)) {
-      faults.push({ rank: warned.text === "Links not made" ? 3 : 2, word: warned.text, detail: warned.title, key: tagKey(warned) });
+      faults.push({ rank: warned.text === "Links not made" ? 3 : 2, word: warned.text, detail: warned.title, key: tagKey(warned),
+        from: "agent" });
     }
   }
   if (!faults.length) return null;
@@ -2918,8 +2920,10 @@ export function brokenView(health, live, dismissed = null) {
   const shown = faults.filter((f) => !keyDismissed(dismissed, f.key));
   const hidden = faults.filter((f) => !shown.includes(f));
   const keys = faults.map((f) => f.key);
+  // Where each fault was read from, for its dismissal (`keepDismissed`).
+  const from = Object.fromEntries(faults.map((f) => [f.key, f.from]));
   if (!shown.length) {
-    return { word: null, more: 0, title: said(faults), log: null, actions: [], keys, shownKeys: [],
+    return { word: null, more: 0, title: said(faults), log: null, actions: [], keys, shownKeys: [], from,
       hidden: hidden.map((f) => f.word) };
   }
   const worst = shown[0];
@@ -2934,8 +2938,23 @@ export function brokenView(health, live, dismissed = null) {
   return {
     word: worst.word, more: shown.length - 1,
     title: said(shown) + (log ? `\n\nLog: ${log}` : ""),
-    log, actions, keys, shownKeys: shown.map((f) => f.key), hidden: hidden.map((f) => f.word),
+    log, actions, keys, shownKeys: shown.map((f) => f.key), from, hidden: hidden.map((f) => f.word),
   };
+}
+
+// "Sushi unreachable"'s key (#261): GET /live's failure, which has no `at`
+// and whose reason is not steady from poll to poll (elkpy's text for a Sushi
+// gone is gRPC's, and the agent's record of an outage keeps its start but
+// lets its words follow), so its reason would bring it back on any poll.
+// Its identity is the kind of failure, by the answer's status (503 Sushi
+// not reachable, 504 not answering in time, 502 refusing or failing, 0 the
+// agent not answering), and the run it is of: a dismissal holds for one
+// outage of one run, which ends when /live answers again (the fault clears,
+// and the key is forgotten), and the next is said again.
+export function unreachableKey(live, rig) {
+  return problemKey({ title: "Sushi unreachable",
+    reason: `status ${(live && live.status) ?? "?"} of ${(rig && rig.config_name) || "?"} started ${(rig && rig.started_at) || "?"}`,
+    at: null });
 }
 
 // ---------------------------------------------------------------- notices that go by themselves (#189)

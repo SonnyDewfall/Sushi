@@ -1029,8 +1029,13 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   (`R.brokenView`'s `keys`), so one × hides both: one problem, one
   dismissal. Once a dismissed problem has cleared its key is forgotten
   (`R.keepDismissed`), but only once the read it came from is in (`/health`
-  answered with the agent not busy, the running rig's `GET /rig/reload`, the
-  profiles), so a page just loaded does not forget what it has not read yet.
+  answered with the agent not busy; `GET /live` for this run, for **Sushi
+  unreachable**; the running rig's `GET /rig/reload`; the profiles), so a
+  page just loaded does not forget what it has not read yet. **Sushi
+  unreachable** is keyed by the failure's status and the run
+  (`R.unreachableKey`), not its words, which are gRPC's and may change from
+  read to read: hidden, it stays hidden for that outage, and the next one,
+  after /live has answered, is said again.
   **A dismissal never hides that the rig is broken**: the header keeps
   Broken's red, and with every fault the band would say hidden the status
   zone shows **Show N hidden**, its `title` naming what is hidden; a tap
