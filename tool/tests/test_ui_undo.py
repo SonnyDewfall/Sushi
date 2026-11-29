@@ -156,14 +156,14 @@ def test_locked_the_button_holds_what_the_lock_holds_and_lets_the_rest_through(b
     # A pedal assigned elsewhere: locked, it is not undone here.
     assert p.evaluate("""async () => (await fetch('/rig/midi/assign', {method: 'POST',
         headers: {'content-type': 'application/json'},
-        body: JSON.stringify({control: 'c', bypass: 'board/delay'})})).status""") == 200
+        body: JSON.stringify({control: 'a', bypass: 'board/delay'})})).status""") == 200
     expect(undo_button(p)).to_be_disabled()
-    expect(undo_button(p)).to_have_attribute("title", "Locked: pedal c")
+    expect(undo_button(p)).to_have_attribute("title", "Locked: pedal a")
     page.close()
     # The same page unlocked undoes it, then the delete.
     page = open_page(browser, served, locked=False)
     p = page.page
-    press_undo(p, "pedal c")
+    press_undo(p, "pedal a")
     press_undo(p, "delete clean")
     until(rig_file(served, "clean").exists)
     page.close()

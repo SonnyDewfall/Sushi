@@ -501,6 +501,27 @@ def pick_controller(current: Any, asked: str | None, devices: list[dict[str, Any
                   f"{', '.join(names) or 'none'})", "controller", {})
 
 
+def job_refusal(controller: str, control: str, devices: list[dict[str, Any]],
+                machine_name: str = "the machine file") -> tuple[str, str, dict[str, Any]] | None:
+    """`(reason, "job", {"job"})` for assigning `control` of `controller`
+    when the machine file gives it a job (#266), else None. A job always
+    wins: the switch does it on every rig, so a rig's map cannot take it,
+    and only the machine file changes or removes it. Taking a control off
+    (`none`) is never refused, so a rig file's stale line on one can be
+    dropped. `devices` is `MachineSpec.devices()`. Pure."""
+    from .machine import JOB_WORDS
+
+    device = next((d for d in devices if d.get("name") == controller), None)
+    found = next((c for c in (device or {}).get("controls") or [] if c.get("name") == control), None)
+    job = (found or {}).get("job")
+    if not job:
+        return None
+    name = control.upper() if len(control) == 1 else control
+    return (f"{name} is {JOB_WORDS.get(job, job)} on every rig: its job is {machine_name}'s, and a job "
+            f"always wins over a rig's pedal map, so {name} cannot be assigned here. Give it another job, "
+            f"or none, in {machine_name} to free it", "job", {"job": job})
+
+
 def midi_of(raw: Any) -> dict[str, Any] | None:
     """A rig file's `midi:` as the file has it, or None."""
     midi = raw.get("midi") if isinstance(raw, dict) else None

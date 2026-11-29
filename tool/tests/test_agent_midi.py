@@ -902,9 +902,9 @@ MOMENTARY_MUTE = {"control": "a", "cc": 20, "channel": 0, "mute": "main", "switc
 
 class PedalboardWorld(FakeWorld):
     """The MPD218's map on its port, and the FBV's jobs (and `fbv_raw`, its
-    own map's bindings, which take their controls' jobs, #224) on another:
-    two feeds, as `plan_for` makes them for a rig mapped on the MPD218 on a
-    machine with the FBV."""
+    own map's bindings, but none on a control with a job, which wins, #266)
+    on another: two feeds, as `plan_for` makes them for a rig mapped on the
+    MPD218 on a machine with the FBV."""
 
     def __init__(self, raw=None, fbv_raw=(), refuse_port=None, absent_port=None, unavailable=None,
                  fbv_required=False):
@@ -921,8 +921,9 @@ class PedalboardWorld(FakeWorld):
     def plan(self, described, root):
         if not described.get("running"):
             return Off("no rig is running")
-        own = parse_bindings(self.fbv_raw).controls
-        fbv = Bindings(own + midi_listener.job_bindings(FBV, {b.control for b in own}))
+        jobs = midi_listener.job_bindings(FBV)
+        own = tuple(b for b in parse_bindings(self.fbv_raw).controls if b.control not in {j.control for j in jobs})
+        fbv = Bindings(own + jobs)
         feeds = (Feed("mpd218", PORT_NAME, parse_bindings(self.raw)),) if self.raw else ()
         return midi_listener.Plan(described.get("config_name"),
                                   feeds=feeds + (Feed("fbv", FBV_PORT, fbv, self.fbv_required),))
@@ -1264,11 +1265,15 @@ def test_get_midi_gives_the_devices_what_each_control_may_take_and_the_rigs_assi
         controls = {c["name"]: c for c in fbv["controls"]}
         assert controls["a"] == {"name": "a", "sends": {"cc": 20}, "kind": "switch", "behaviour": "momentary",
                                  "range": None, "job": None, "takes": ["bypass", "mute"]}
-        # C's Next is a default, which a rig may take (#224).
-        assert controls["c"]["job"] == "next" and controls["c"]["takes"] == ["bypass", "mute"]
-        assert controls["d"]["job"] == "mute-all"
-        # This rig's map takes C: allowed, and said.
-        assert body["jobs_lost"] == [{"job": "next", "controls": ["c"], "warning": "on this rig no pedal moves on"}]
+        # C's Next wins on every rig (#266): it takes nothing.
+        assert controls["c"]["job"] == "next" and controls["c"]["takes"] == []
+        assert controls["d"]["job"] == "mute-all" and controls["d"]["takes"] == []
+        # This rig's file still has a line on C: not used, and said, for PEDALS to offer to drop.
+        (ignored,) = body["ignored"]
+        assert {k: ignored[k] for k in ("control", "job", "line")} == {
+            "control": "c", "job": "next", "line": {"control": "c", "bypass": "main/drive"}}
+        assert ignored["warning"].startswith("guitar_vocal: C is Next on every rig")
+        assert "jobs_lost" not in body
         assert controls["pedal"]["takes"] == ["volume", "parameter", "blend"]
         assert controls["pedal"]["range"] == [0, 127]
         assert body["targets"]["volume"] == "a channel name, not the master"
@@ -1472,7 +1477,8 @@ def test_an_unreadable_rig_file_is_said_in_health():
 # #210: a mute the monitors hear, beside a volume pedal on the same channel
 # --------------------------------------------------------------------------- #
 
-LATCHING_MUTE = {"control": "c", "cc": 22, "channel": 0, "mute": "main", "switch": "latching"}
+# On B: C and D have jobs, which win on every rig (#266).
+LATCHING_MUTE = {"control": "b", "cc": 21, "channel": 0, "mute": "main", "switch": "latching"}
 
 
 def test_a_latching_mute_bypasses_the_send_and_leaves_the_volume_pedals_gain_alone():
@@ -1490,7 +1496,7 @@ def test_a_latching_mute_bypasses_the_send_and_leaves_the_volume_pedals_gain_alo
         await agent.midi_adopt()
         await until(lambda: agent._midi["state"] == "listening")
         fbv = world.named[FBV_PORT]
-        fbv.send(0xB0, 22, 127)      # the toe: muted
+        fbv.send(0xB0, 21, 127)      # the toe: muted
         await until(lambda: fake.writes())
         await settle(agent)
         assert fake.writes() == [("set_bypass", "main_send", True)]
@@ -1499,7 +1505,7 @@ def test_a_latching_mute_bypasses_the_send_and_leaves_the_volume_pedals_gain_alo
         await settle(agent)
         assert fake.bypassed["main_send"] is True, "the heel's silence did not unmute it"
         assert gains(fake) == [0.0]
-        fbv.send(0xB0, 22, 0)        # the toe again: unmuted, the pedal's gain left where it is
+        fbv.send(0xB0, 21, 0)        # the toe again: unmuted, the pedal's gain left where it is
         await until(lambda: len(fake.writes()) == 3)
         await settle(agent)
         assert fake.writes()[-1] == ("set_bypass", "main_send", False)

@@ -72,33 +72,35 @@ def summary(p, control):
 # The decisions, pure (rig.js)
 # --------------------------------------------------------------------------- #
 
-# #224: A and B free, C Next and D Mute all by default, and assignable.
+# #224: A and B free, C Next and D Mute all, which take nothing (#266: a job
+# always wins), as GET /midi says them.
 FBV = {"name": "fbv", "type": "pedal", "port": "FBV", "channel": 0, "controls": [
     {"name": "a", "sends": {"cc": 20}, "kind": "switch", "behaviour": "momentary", "range": None, "job": None, "takes": ["bypass", "mute"]},
     {"name": "b", "sends": {"cc": 21}, "kind": "switch", "behaviour": "momentary", "range": None, "job": None, "takes": ["bypass", "mute"]},
-    {"name": "c", "sends": {"cc": 22}, "kind": "switch", "behaviour": "momentary", "range": None, "job": "next", "takes": ["bypass", "mute"]},
-    {"name": "d", "sends": {"cc": 23}, "kind": "switch", "behaviour": "momentary", "range": None, "job": "mute-all", "takes": ["bypass", "mute"]},
+    {"name": "c", "sends": {"cc": 22}, "kind": "switch", "behaviour": "momentary", "range": None, "job": "next", "takes": []},
+    {"name": "d", "sends": {"cc": 23}, "kind": "switch", "behaviour": "momentary", "range": None, "job": "mute-all", "takes": []},
     {"name": "pedal", "sends": {"cc": 7}, "kind": "expression", "behaviour": None, "range": [0, 127], "job": None,
      "takes": ["volume", "parameter", "blend"]}]}
 MIDI = {"ok": True, "status": 200, "body": {"ok": True, "controllers": [FBV], "rig": "electric_board",
         "assignments": {"controller": "fbv", "port": 0, "programs": None, "controls": [
-            {"control": "a", "bypass": "board/overdrive"}, {"control": "pedal", "volume": "vocal"}]}, "jobs_lost": []}}
+            {"control": "a", "bypass": "board/overdrive"}, {"control": "pedal", "volume": "vocal"}]}, "ignored": [],
+        "machine": "box.yaml"}}
 
 
-def test_only_the_controls_that_can_take_a_target_are_offered_and_a_job_as_its_default(blank):
+def test_only_the_controls_that_can_take_a_target_are_offered_and_a_job_shown_disabled(blank):
     out = rigjs(blank, """
       const b = R.pedalBoard(arg);
       return {
         controller: b.controller,
-        onoff: R.pedalOptions(b, 'bypass', 'board/delay').map((o) => [o.value, o.label]),
+        onoff: R.pedalOptions(b, 'bypass', 'board/delay').map((o) => [o.value, o.label, !!o.disabled]),
         mute: R.pedalOptions(b, 'mute', 'vocal').map((o) => o.value),
         volume: R.pedalOptions(b, 'volume', 'board').map((o) => [o.value, o.label]),
         on: [R.pedalOn(b, 'bypass', 'board/overdrive'), R.pedalOn(b, 'volume', 'vocal'), R.pedalOn(b, 'mute', 'vocal')],
       };""", MIDI)
     assert out["controller"] == "fbv"
-    assert out["onoff"] == [["", "none"], ["a", "A (now board/overdrive on/off)"], ["b", "B"],
-                            ["c", "C · Next"], ["d", "D · Mute all"]]
-    assert out["mute"] == ["", "a", "b", "c", "d"], "every switch, C and D with their jobs too (#224)"
+    assert out["onoff"] == [["", "none", False], ["a", "A (now board/overdrive on/off)", False], ["b", "B", False],
+                            ["c", "C · Next", True], ["d", "D · Mute all", True]]
+    assert out["mute"] == ["", "a", "b", "c", "d"], "every switch, C and D shown with their jobs, disabled (#266)"
     assert out["volume"] == [["", "none"], ["pedal", "pedal (now vocal volume)"]]
     assert out["on"] == ["a", "pedal", None]
 
@@ -153,33 +155,51 @@ def test_the_lights_and_states(blank):
     assert "assigning a pedal" in out["locked"] and out["open"] is None
 
 
-def test_c_and_d_say_their_jobs_as_defaults_and_a_rig_that_takes_one_says_what_is_lost(blank):
-    """#224: PEDALS says C "Next" and D "Mute all", each marked default. A
-    rig whose map takes C does the map's binding with Next struck through,
-    and says "on this rig no pedal moves on" (GET /midi's `jobs_lost`)."""
-    taken = {**MIDI, "body": {**MIDI["body"], "assignments": {**MIDI["body"]["assignments"], "controls": [
-        {"control": "c", "bypass": "board/overdrive"}, {"control": "d", "mute": "vocal"}]},
-        "jobs_lost": [{"job": "next", "controls": ["c"], "warning": "on this rig no pedal moves on"},
-                      {"job": "mute-all", "controls": ["d"], "warning": "on this rig no pedal mutes"}]}}
+def test_c_and_d_do_their_jobs_on_every_rig_and_a_files_line_on_one_is_not_used(blank):
+    """#266: PEDALS says C "Next" and D "Mute all", each `fixed` (every rig),
+    never "Taken". A rig file with a line on C (GET /midi's `ignored`): the
+    line is not an assignment (no badge, no select says it), the row says
+    "Not used" with the line in its title, and offers Drop: `none` on C."""
+    line = {"control": "c", "bypass": "board/overdrive"}
+    stale = {**MIDI, "body": {**MIDI["body"], "assignments": {**MIDI["body"]["assignments"], "controls": [
+        line, {"control": "b", "mute": "vocal"}]},
+        "ignored": [{"control": "c", "job": "next", "line": line, "warning": "electric_board: C is Next on every rig"}]}}
     out = rigjs(blank, """
-      const row = (r) => [r.name, r.does, r.default, r.lost, r.warning, r.taken];
+      const row = (r) => [r.name, r.does, r.fixed, r.notUsed, r.assigned];
+      const b = R.pedalBoard(arg[1]);
+      const rows = R.pedalSummary(b, {}, 0);
       return {
         plain: R.pedalSummary(R.pedalBoard(arg[0]), {}, 0).map(row),
-        taken: R.pedalSummary(R.pedalBoard(arg[1]), {}, 0).map(row),
-        titles: R.pedalSummary(R.pedalBoard(arg[1]), {}, 0).map((r) => r.title),
-        option: R.pedalOptions(R.pedalBoard(arg[1]), 'mute', 'board').map((o) => o.label),
+        stale: rows.map(row),
+        titles: rows.map((r) => r.title),
+        notUsedTitle: rows[2].notUsedTitle, drop: rows[2].drop,
+        dropOthers: rows.filter((r) => r.drop).map((r) => r.control),
+        keys: Object.keys(rows[2]).filter((k) => ['lost', 'warning', 'taken', 'default'].includes(k)),
+        on: R.pedalOn(b, 'bypass', 'board/overdrive'), use: R.pedalUse(b, 'c'),
+        option: R.pedalOptions(b, 'mute', 'board').map((o) => o.label),
         words: ['next', 'mute-all', 'previous-rig'].map(R.jobWord),
         titles_offered: R.pedalOptions(R.pedalBoard(arg[0]), 'mute', 'board').map((o) => o.title || null),
-      };""", [MIDI, taken])
+      };""", [MIDI, stale])
     # Two words in the option, the rest in its title (the UI's text rule).
     assert out["titles_offered"][:3] == [None, None, None]
-    assert out["titles_offered"][3].startswith("C is Next now, its default from the machine file.")
-    assert out["plain"][2:4] == [["C", "Next", True, None, None, None], ["D", "Mute all", True, None, None, None]]
-    assert out["plain"][1] == ["B", "nothing on this rig", False, None, None, None]
-    assert out["taken"][2:4] == [["C", "board/overdrive on/off", False, "Next", "on this rig no pedal moves on", "Taken"],
-                                 ["D", "vocal on/off", False, "Mute all", "on this rig no pedal mutes", "Taken"]]
-    assert "its default job, Next, is off here" in out["titles"][2] and "On this rig no pedal moves on" in out["titles"][2]
-    assert out["option"][3:] == ["C (now board/overdrive on/off)", "D (now vocal on/off)"]
+    assert out["titles_offered"][3] == (
+        "C is Next on every rig: its job is box.yaml's, and a job always wins over a rig's pedal map. "
+        "Give it another job, or none, in box.yaml to assign it here.")
+    assert out["titles_offered"][4].startswith("D is Mute all on every rig")
+    assert out["plain"][2:4] == [["C", "Next", True, None, False], ["D", "Mute all", True, None, False]]
+    assert out["plain"][1] == ["B", "nothing on this rig", False, None, False]
+    assert out["stale"][2] == ["C", "Next", True, "Not used", False]
+    assert out["stale"][1] == ["B", "vocal on/off", False, None, True], "B's line is used as ever"
+    assert out["notUsedTitle"] == ("Not used: electric_board's file says {control: c, bypass: board/overdrive}, and C is "
+                                   "Next on every rig. Drop takes the line out of the file (Undo puts it back).")
+    assert out["drop"] == {"call": {"path": "/rig/midi/assign", "json": {"control": "c", "none": True}},
+                           "what": "C's unused line", "label": "Drop",
+                           "title": "Drop {control: c, bypass: board/overdrive} from electric_board's file"}
+    assert out["dropOthers"] == ["c"]
+    assert out["keys"] == [], "no Taken, no struck-through job (#266)"
+    assert "On every rig: its job is box.yaml's" in out["titles"][2]
+    assert out["on"] is None and out["use"] is None, "the line is not an assignment"
+    assert out["option"][3:] == ["C · Next", "D · Mute all"]
     assert out["words"] == ["Next", "Mute all", "Previous"]
 
 

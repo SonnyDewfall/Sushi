@@ -41,56 +41,87 @@ def stage(browser, s, **size):
 # PEDALS
 # --------------------------------------------------------------------------- #
 
-def test_pedals_shows_c_next_and_d_mute_all_each_marked_default(browser, pedals_served):
+def test_pedals_shows_c_next_and_d_mute_all_each_on_every_rig(browser, pedals_served):
+    """#266: a job always wins, so C and D are marked "every rig", not as
+    a default a rig's map could take."""
     s = pedals_served
     page = rack(browser, s)
     p = page.page
     for control, word in (("c", "Next"), ("d", "Mute all")):
         row = p.locator(f'section.pedals .pedal-row[data-control="{control}"]')
-        expect(row.locator(".does")).to_have_text(f"{word}default")
-        expect(row.locator(".tag.default")).to_have_text("default")
-        expect(row.locator(".does")).to_have_attribute("title", re.compile(f"^{control.upper()}: {word}: "))
+        expect(row.locator(".does")).to_have_text(f"{word}every rig")
+        expect(row.locator(".tag.fixed")).to_have_text("every rig")
+        expect(row.locator(".does")).to_have_attribute("title", re.compile(f"^{control.upper()}: {word}: .* On every rig"))
+        expect(row.locator(".not-used")).to_have_count(0)
+        expect(row.locator(".pedal-drop")).to_have_count(0)
     expect(summary(p, "a")).to_have_text("nothing on this rig")
     expect(summary(p, "b")).to_have_text("nothing on this rig")
+    expect(p.locator("section.pedals .job-warning")).to_have_count(0)
     page.close()
 
 
-def test_a_rig_whose_map_takes_c_says_no_pedal_moves_on(browser):
-    """Allowed, with a warning (#224): C does the map's binding on this rig,
-    Next is struck through, and PEDALS says what the board is without."""
-    mapped = RIG_FILE + "midi:\n  controller: fbv\n  controls:\n  - {control: c, bypass: board/overdrive}\n"
-    with Served(save=True, pedals=True, rig_file=mapped) as s:
+STALE = RIG_FILE + "midi:\n  controller: fbv\n  controls:\n  - {control: c, bypass: board/overdrive}   # an old line\n"
+
+
+def test_a_rig_whose_file_maps_c_says_not_used_and_drop_takes_the_line_out_with_undo(browser):
+    """#266: the rig's line on C is not used, since C is Next on every rig.
+    PEDALS says "Not used" (the line and why in its title, no "Taken"), and
+    Drop takes the line out of the file: behind the lock, then one tap, and
+    the one Undo puts it back."""
+    with Served(save=True, pedals=True, rig_file=STALE) as s:
+        path = s.save.root / "config" / "rigs" / "electric_board.yaml"
         page = rack(browser, s)
         p = page.page
         row = p.locator('section.pedals .pedal-row[data-control="c"]')
-        expect(row.locator(".does")).to_contain_text("board/overdrive on/off")
-        expect(row.locator(".lost")).to_have_text("Next")
-        expect(row.locator(".job-warning")).to_have_text("Taken")
-        expect(row.locator(".job-warning")).to_have_attribute("title", "On this rig no pedal moves on.")
-        expect(row.locator(".tag.default")).to_have_count(0)
-        expect(p.locator('section.pedals .pedal-row[data-control="d"] .job-warning')).to_have_count(0)
-        # And pressed, it is the map's bypass, not a switch of rig.
-        s.pedals.press("c")
-        until(lambda: s.rig.bypassed["overdrive"] is True)
-        assert not [c for c in s.lifecycle.calls if c[:1] == ["switch"]]
+        expect(row.locator(".does")).to_have_text("Nextevery rigNot used")
+        expect(row.locator(".not-used")).to_have_attribute("title", re.compile(
+            r"^Not used: electric_board's file says \{control: c, bypass: board/overdrive\}, and C is Next on every rig\."))
+        expect(row.locator(".job-warning")).to_have_count(0)
+        expect(row.locator(".lost")).to_have_count(0)
+        # The drive's badge does not say C: the line is not an assignment.
+        expect(p.locator('.pedal-badge[aria-label="Pedal for overdrive: none"]')).to_have_count(1)
+        drop = row.get_by_role("button", name="Drop")
+        expect(drop).to_be_disabled()  # locked, as every pedal edit is
+        expect(drop).to_have_attribute("title", re.compile("assigning a pedal"))
+        unlock(p)
+        expect(drop).to_be_enabled()
+        expect(drop).to_have_attribute("title", "Drop {control: c, bypass: board/overdrive} from electric_board's file")
+        drop.click()
+        until(lambda: "control: c" not in path.read_text())
+        expect(row.locator(".not-used")).to_have_count(0)
+        expect(row.locator(".pedal-drop")).to_have_count(0)
+        expect(row.locator(".does")).to_have_text("Nextevery rig")
+        expect(p.locator(".activity .pedal-result strong").first).to_have_text("Dropped C's unused line")
+        assert "# an old line" not in path.read_text()
+        undo = p.locator("button.undo")
+        expect(undo).to_have_attribute("title", "Undo pedal c")
+        undo.click()
+        until(lambda: path.read_text() == STALE)
+        expect(row.locator(".not-used")).to_have_text("Not used")
         page.close()
 
 
-def test_c_and_d_are_offered_in_a_badges_select_saying_their_default(browser, pedals_served):
+def test_c_and_d_are_shown_disabled_in_a_badges_select_with_the_reason(browser, pedals_served):
+    """#266: the panel's select shows C and D with their jobs, disabled, the
+    reason in each option's title; A and B are chosen as before."""
     s = pedals_served
     page = rack(browser, s)
     p = page.page
     unlock(p)
-    from test_ui_midi_assign import open_panel
+    from test_ui_midi_assign import midi_of, open_panel
 
     onoff = open_panel(p, "overdrive").get_by_label("overdrive on/off")
     expect(onoff.locator("option")).to_have_text(
         ["none", "A", "B", "C · Next", "D · Mute all"])
-    onoff.select_option("d")
-    row = p.locator('section.pedals .pedal-row[data-control="d"]')
-    expect(row.locator(".lost")).to_have_text("Mute all")
-    expect(row.locator(".job-warning")).to_have_text("Taken")
-    expect(row.locator(".job-warning")).to_have_attribute("title", "On this rig no pedal mutes.")
+    for control, word in (("c", "Next"), ("d", "Mute all")):
+        option = onoff.locator(f'option[value="{control}"]')
+        expect(option).to_be_disabled()
+        expect(option).to_have_attribute("title", re.compile(
+            f"^{control.upper()} is {word} on every rig: its job is [^ ]+\\.yaml's, and a job always wins"))
+    expect(onoff.locator('option[value="a"]')).to_be_enabled()
+    onoff.select_option("a")
+    expect(summary(p, "a")).to_have_text("board/overdrive on/off")
+    assert midi_of(s)["controls"] == [{"control": "a", "bypass": "board/overdrive"}]
     page.close()
 
 
@@ -283,3 +314,19 @@ def test_a_master_muted_beside_the_state_file_shows_muted_and_unmute_works(brows
     until(lambda: master_mute(s) == 0.0)
     expect(band).to_have_count(0)
     page.close()
+
+
+def test_not_used_and_its_drop_fit_a_phone(browser):
+    """#266: the row with "Not used" and Drop fits at 390 px, and Drop is a
+    44 px target."""
+    with Served(save=True, pedals=True, rig_file=STALE) as s:
+        page = rack(browser, s, **PHONE)
+        p = page.page
+        row = p.locator('section.pedals .pedal-row[data-control="c"]')
+        expect(row.locator(".not-used")).to_have_text("Not used")
+        box = row.get_by_role("button", name="Drop").bounding_box()
+        assert box["height"] >= 44 and box["width"] >= 44, box
+        wide = p.evaluate("() => [...document.querySelectorAll('#app *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 0.5).map((e) => e.className)")
+        assert wide == [], wide
+        assert p.evaluate("() => document.documentElement.scrollWidth <= innerWidth")
+        page.close()

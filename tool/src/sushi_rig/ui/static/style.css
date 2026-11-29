@@ -1095,11 +1095,12 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
   .zone-controls .mute-all .mute-word, .stage-head .mute-all .mute-word { display: none; }
 }
 .act-item.muted-said strong { color: var(--refused); }
-/* PEDALS: a switch's default job (#224), and one a rig's map has taken. */
+/* PEDALS: a switch's job (#224), the same on every rig (#266), and a rig file's line on it that is not used, with its Drop. */
 .pedal-row .does .tag { margin-left: 6px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--edge);
-  font-family: var(--mono); font-size: 10px; color: var(--muted); vertical-align: 1px; }
-.pedal-row .does .lost { margin-left: 6px; color: var(--muted); }
-.pedal-row .does .job-warning { margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--refused); }
+  font-family: var(--mono); font-size: 10px; color: var(--muted); vertical-align: 1px; white-space: nowrap; }
+.pedal-row .does .not-used { margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--refused); white-space: nowrap; }
+.pedal-row.not-used { grid-template-columns: 10px 3.2em minmax(0, 1fr) auto auto; }
+.pedal-row .pedal-drop { min-height: 44px; min-width: 44px; padding: 0 10px; font-size: 12px; }
 /* A strip's Blend row (#222): the control, the other channel and Swap, on a line of their own under On/off and Volume. */
 .pedal-blend { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; min-width: 0; }
 .pedal-blend .pedal-pick select { min-width: 7em; }

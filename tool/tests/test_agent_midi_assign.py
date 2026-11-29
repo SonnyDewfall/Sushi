@@ -41,8 +41,8 @@ MAPPED = RIG_FILE + """\
 midi:
   controller: fbv   # the board on the floor
   controls:
-  - {control: c, bypass: board/overdrive}   # C: the drive
-  - {control: d, mute: vocal}               # D: the vocal
+  - {control: a, bypass: board/overdrive}   # A: the drive
+  - {control: b, mute: vocal}               # B: the vocal
   - {control: pedal, parameter: board/delay/FX Mix}   # the pedal: the delay's mix
 """
 
@@ -99,28 +99,28 @@ def test_a_switch_on_an_effect_is_written_with_the_controller_and_plays_now(serv
     """No midi: in the file, one typed device in the machine file: the map is
     written for it, the file keeps its comments, and since a bypass is the
     agent's alone the running config takes the binding and the listener is
-    re-planned, so a press of C toggles the drive with no restart."""
+    re-planned, so a press of A toggles the drive with no restart."""
     listening(served)
     before = rig_text(served)
-    status, body = assign(served, control="c", bypass="board/overdrive")
+    status, body = assign(served, control="a", bypass="board/overdrive")
     assert status == 200, body
     assert body["how"] == "live" and body["takes_effect"] == "now" and body["offer"] is None
     assert body["change"]["controller_set"] is True and body["change"]["was"] is None
-    assert body["assignments"] == {"controller": "fbv", "controls": [{"control": "c", "bypass": "board/overdrive"}]}
+    assert body["assignments"] == {"controller": "fbv", "controls": [{"control": "a", "bypass": "board/overdrive"}]}
     after = rig_text(served)
     assert after.startswith(before), "the file changes by its new midi: lines and nothing else"
     assert "# the drive: a comment the save keeps" in after and after.startswith("# The fake rig")
-    assert rig_midi(served) == {"controller": "fbv", "controls": [{"control": "c", "bypass": "board/overdrive"}]}
+    assert rig_midi(served) == {"controller": "fbv", "controls": [{"control": "a", "bypass": "board/overdrive"}]}
     assert served.save.config[AGENT_BINDINGS] == [
-        {"control": "c", "cc": 22, "channel": 0, "bypass": "board/overdrive", "switch": "momentary"}]
+        {"control": "a", "cc": 20, "channel": 0, "bypass": "board/overdrive", "switch": "momentary"}]
     assert served.lifecycle.calls == [], "nothing restarted"
     listening(served)
     assert any("bypass board/overdrive" in b for b in midi_health(served)["bindings"]), midi_health(served)
     assert served.rig.bypassed["overdrive"] is False
-    served.pedals.press("c")
-    until(lambda: served.rig.bypassed["overdrive"] is True, what="C to bypass the drive")
+    served.pedals.press("a")
+    until(lambda: served.rig.bypassed["overdrive"] is True, what="A to bypass the drive")
     (entry,) = ask(served, "GET", "/live/log")[1]["log"]
-    assert entry["source"] == "midi" and entry["control"] == "c" and entry["op"] == "bypass"
+    assert entry["source"] == "midi" and entry["control"] == "a" and entry["op"] == "bypass"
 
 
 def test_a_pedal_assigned_live_leaves_the_file_what_plays_and_so_does_its_undo(served):
@@ -128,17 +128,17 @@ def test_a_pedal_assigned_live_leaves_the_file_what_plays_and_so_does_its_undo(s
     at once, so it records what it wrote; its Undo, live too, records the
     file put back. Neither is "File changed"."""
     assert ask(served, "GET", "/rig/reload")[1]["changed"] is False
-    status, body = assign(served, control="c", bypass="board/overdrive")
+    status, body = assign(served, control="a", bypass="board/overdrive")
     assert status == 200 and body["how"] == "live", body
     assert ask(served, "GET", "/rig/reload")[1]["changed"] is False
     status, body = ask(served, "POST", "/undo", {})
-    assert status == 200 and body["said"] == "Undone: pedal c", body
+    assert status == 200 and body["said"] == "Undone: pedal a", body
     assert ask(served, "GET", "/rig/reload")[1]["changed"] is False
 
 
 def test_without_the_re_plan_the_listener_would_still_serve_the_old_bindings(served, monkeypatch):
     """The re-plan is what makes it live: with `_midi_sync` stood down, the
-    same write leaves C doing nothing. (Shows the test above is about the
+    same write leaves A doing nothing. (Shows the test above is about the
     listener, not about the file.)"""
     listening(served)
     calls = []
@@ -147,7 +147,7 @@ def test_without_the_re_plan_the_listener_would_still_serve_the_old_bindings(ser
         calls.append(1)
 
     monkeypatch.setattr(served.agent, "_midi_sync", no_sync)
-    assert assign(served, control="c", bypass="board/overdrive")[0] == 200
+    assert assign(served, control="a", bypass="board/overdrive")[0] == 200
     assert calls == [1]
     assert not any("bypass" in b for b in midi_health(served)["bindings"])
 
@@ -175,41 +175,41 @@ def test_a_pedal_on_a_volume_is_written_and_plays_after_a_restart(served):
 
 
 def test_assigning_a_control_in_use_moves_it_and_says_from_what(mapped):
-    """C was the drive's; given the vocal's mute it leaves the drive, keeps
+    """A was the drive's; given the vocal's mute it leaves the drive, keeps
     its place and its comment in the map, and the answer names what it was
-    taken from. D was on the vocal's mute, so it is taken off it: a target
+    taken from. B was on the vocal's mute, so it is taken off it: a target
     holds one control of a binding."""
     listening(mapped)
-    status, body = assign(mapped, control="c", mute="vocal")
+    status, body = assign(mapped, control="a", mute="vocal")
     assert status == 200, body
-    assert body["change"]["moved"] == {"control": "c", "from": {"bypass": "board/overdrive"},
+    assert body["change"]["moved"] == {"control": "a", "from": {"bypass": "board/overdrive"},
                                        "said": "bypass board/overdrive"}
-    assert body["change"]["replaced"] == [{"control": "d", "mute": "vocal"}]
-    assert rig_midi(mapped)["controls"] == [{"control": "c", "mute": "vocal"},
+    assert body["change"]["replaced"] == [{"control": "b", "mute": "vocal"}]
+    assert rig_midi(mapped)["controls"] == [{"control": "a", "mute": "vocal"},
                                             {"control": "pedal", "parameter": "board/delay/FX Mix"}]
     text = rig_text(mapped)
-    assert re.search(r"- \{control: c, mute: vocal\} +# C: the drive\n", text), text
-    assert "# D: the vocal" not in text, "D's comment went with D's entry"
+    assert re.search(r"- \{control: a, mute: vocal\} +# A: the drive\n", text), text
+    assert "# B: the vocal" not in text, "B's comment went with B's entry"
     assert "# the pedal: the delay's mix" in text and "# the board on the floor" in text
 
 
 def test_none_takes_a_control_off_and_the_others_keep_their_comments(mapped):
-    """D, in the middle of the map, is taken off: C and the pedal keep their
+    """B, in the middle of the map, is taken off: A and the pedal keep their
     own comments (the map's list is matched by `control`, not by position)."""
     listening(mapped)
-    status, body = assign(mapped, control="d", none=True)
+    status, body = assign(mapped, control="b", none=True)
     assert status == 200, body
     assert body["change"]["was"] == {"mute": "vocal"}
     text = rig_text(mapped)
-    assert re.search(r"- \{control: c, bypass: board/overdrive\} +# C: the drive\n", text), text
+    assert re.search(r"- \{control: a, bypass: board/overdrive\} +# A: the drive\n", text), text
     assert re.search(r"- \{control: pedal, parameter: board/delay/FX Mix\} +# the pedal: the delay's mix\n", text)
-    assert "# D: the vocal" not in text and "control: d" not in text
+    assert "# B: the vocal" not in text and "control: b" not in text
 
 
 def test_taking_off_the_last_control_takes_the_map_out(served):
     listening(served)
-    assert assign(served, control="c", bypass="board/overdrive")[0] == 200
-    status, body = assign(served, control="c", none=True)
+    assert assign(served, control="a", bypass="board/overdrive")[0] == 200
+    status, body = assign(served, control="a", none=True)
     assert status == 200, body
     assert body["assignments"] is None and rig_midi(served) is None
     assert AGENT_BINDINGS not in served.save.config
@@ -238,11 +238,11 @@ def test_a_parameter_keeps_its_range_only_for_the_same_parameter(served):
 @pytest.mark.parametrize("body, code, said", [
     ({"control": "pedal", "bypass": "board/overdrive"}, "rig_problem",
      "'pedal' is an expression pedal, which can take volume or parameter or blend, not a bypass"),
-    ({"control": "c", "volume": "vocal"}, "rig_problem", "'c' is a switch, which can take bypass or mute, not a volume"),
+    ({"control": "a", "volume": "vocal"}, "rig_problem", "'a' is a switch, which can take bypass or mute, not a volume"),
     ({"control": "e", "bypass": "board/overdrive"}, "rig_problem", "'e' is not a control of controller 'fbv'"),
-    ({"control": "c", "bypass": "board/chorus"}, "rig_problem", "'chorus', which is not in board's chain"),
+    ({"control": "a", "bypass": "board/chorus"}, "rig_problem", "'chorus', which is not in board's chain"),
     ({"control": "pedal", "volume": "master"}, "rig_problem", "a pedal cannot drive the master's volume"),
-    ({"control": "c", "bypass": "board/overdrive", "controller": "mpd218"}, "controller",
+    ({"control": "a", "bypass": "board/overdrive", "controller": "mpd218"}, "controller",
      "no controller called 'mpd218'"),
 ])
 def test_what_the_compiler_refuses_is_refused_with_its_words_and_nothing_written(served, body, code, said):
@@ -257,8 +257,8 @@ def test_a_second_driver_of_a_volume_is_refused(mapped):
     """The pedal on the vocal's volume while a blend of board and vocal
     drives it: two drivers of one send, the compiler's refusal."""
     raw = yaml.safe_load(rig_text(mapped))
-    raw["midi"]["controls"].append({"control": "d", "blend": ["board", "vocal"]})
-    raw["midi"]["controls"] = [c for c in raw["midi"]["controls"] if c["control"] != "d" or "blend" in c]
+    raw["midi"]["controls"].append({"control": "b", "blend": ["board", "vocal"]})
+    raw["midi"]["controls"] = [c for c in raw["midi"]["controls"] if c["control"] != "b" or "blend" in c]
     path = mapped.save.root / "config" / "rigs" / f"{RIG}.yaml"
     from sushi_rig.rigfile import write_rig
 
@@ -354,9 +354,9 @@ def test_one_driver_per_channel_refuses_a_second_driver_beside_a_blend(served, s
 
 
 @pytest.mark.parametrize("body", [
-    {"control": "c"}, {"control": "c", "bypass": "a/b", "mute": "vocal"}, {"control": "c", "none": False},
-    {"control": "c", "none": True, "mute": "vocal"}, {"control": "", "mute": "vocal"},
-    {"control": "c", "blend": "board"}, {"control": "c", "mute": "vocal", "learn": True}, ["c"],
+    {"control": "a"}, {"control": "a", "bypass": "a/b", "mute": "vocal"}, {"control": "a", "none": False},
+    {"control": "a", "none": True, "mute": "vocal"}, {"control": "", "mute": "vocal"},
+    {"control": "a", "blend": "board"}, {"control": "a", "mute": "vocal", "learn": True}, ["a"],
 ])
 def test_a_body_of_the_wrong_shape_is_400(served, body):
     before = rig_text(served)
@@ -371,14 +371,14 @@ def test_several_typed_devices_and_no_controller_in_the_map_is_a_question(served
     served.save.machine.write_text(MACHINE_FILE + FBV_CONTROLLERS + FBV_CONTROLLERS.split("\n", 1)[1]
                                    .replace("  fbv:", "  fbv2:").replace("FBV Express Mk II MIDI 1", "MIDI 2"))
     before = rig_text(served)
-    status, answer = assign(served, control="c", bypass="board/overdrive")
+    status, answer = assign(served, control="a", bypass="board/overdrive")
     assert status == 409 and answer["code"] == "which_controller", answer
     assert answer["controllers"] == ["fbv", "fbv2"]
     assert rig_text(served) == before
-    status, answer = assign(served, control="c", bypass="board/overdrive", controller="fbv2")
+    status, answer = assign(served, control="a", bypass="board/overdrive", controller="fbv2")
     assert status == 200, answer
     assert rig_midi(served)["controller"] == "fbv2"
-    status, answer = assign(served, control="d", mute="vocal", controller="fbv")
+    status, answer = assign(served, control="b", mute="vocal", controller="fbv")
     assert status == 409 and answer["code"] == "controller" and "written for fbv2" in answer["reason"]
 
 
@@ -392,7 +392,7 @@ def test_a_change_for_the_restart_waits_for_unsaved_work_and_a_live_one_does_not
     status, answer = assign(served, control="pedal", volume="vocal")
     assert status == 409 and answer["code"] == "unsaved", answer
     assert rig_text(served) == before
-    status, answer = assign(served, control="c", bypass="board/overdrive")
+    status, answer = assign(served, control="a", bypass="board/overdrive")
     assert status == 200 and answer["how"] == "live", answer
 
 
@@ -401,7 +401,7 @@ def test_with_no_rig_up_there_is_nothing_to_assign_on():
 
     with Served(save=True, pedals=True, lifecycle=UiLifecycle(up="electric_board")) as s:
         s.lifecycle.rig = None
-        status, answer = assign(s, control="c", bypass="board/overdrive")
+        status, answer = assign(s, control="a", bypass="board/overdrive")
         assert status == 409 and answer["code"] == "no_rig", answer
 
 
@@ -409,7 +409,7 @@ def test_another_sites_page_cannot_assign(served):
     """Behind the one guard (#161): refused before the body is read."""
     before = rig_text(served)
     request = urllib.request.Request(
-        served.url + "/rig/midi/assign", data=json.dumps({"control": "c", "bypass": "board/overdrive"}).encode(),
+        served.url + "/rig/midi/assign", data=json.dumps({"control": "a", "bypass": "board/overdrive"}).encode(),
         method="POST", headers={"Content-Type": "application/json", "Origin": "https://example.invalid"})
     try:
         urllib.request.urlopen(request, timeout=5)
@@ -424,18 +424,18 @@ def test_another_sites_page_cannot_assign(served):
 # --------------------------------------------------------------------------- #
 
 def test_each_control_heard_is_counted_bound_or_not_with_its_value(served):
-    """D is bound to nothing and the pedal neither, on a rig with no map:
+    """B is bound to nothing and the pedal neither, on a rig with no map:
     each is still counted, by what the machine file says it sends, and the
     pedal's value is its last."""
     listening(served)
-    served.pedals.press("d")
+    served.pedals.press("b")
     served.pedals.sweep(40)
     served.pedals.sweep(90)
     until(lambda: midi_health(served)["seen"].get("fbv", {}).get("pedal", {}).get("count") == 2, what="the pedal")
     seen = midi_health(served)["seen"]["fbv"]
-    assert seen["d"]["count"] == 2 and seen["d"]["value"] == 0, "a press and its release"
+    assert seen["b"]["count"] == 2 and seen["b"]["value"] == 0, "a press and its release"
     assert seen["pedal"]["value"] == 90 and seen["pedal"]["ago"] < 5
-    assert set(seen) == {"d", "pedal"}
+    assert set(seen) == {"b", "pedal"}
     served.pedals.send(0xB1, 7, 30)  # channel 1: not the board's
     served.pedals.send(0xB0, 99, 1)  # a CC no control sends
     served.pedals.press("a")
@@ -450,7 +450,7 @@ def test_the_device_states_are_the_feeds(served):
     served.pedals.plugged = False
     until(lambda: midi_health(served)["feeds"][0]["state"] == "absent", what="absent")
     assert midi_health(served)["state"] == "absent"
-    assert assign(served, control="c", bypass="board/overdrive")[0] == 200
+    assert assign(served, control="a", bypass="board/overdrive")[0] == 200
     until(lambda: midi_health(served)["feeds"][0]["state"] == "waiting", what="waiting")
     assert midi_health(served)["state"] == "failed" and midi_health(served)["feeds"][0]["required"] is True
     served.pedals.plugged = True
@@ -465,7 +465,7 @@ BOTH = RIG_FILE + """\
 midi:
   controller: fbv
   controls:
-  - {control: c, bypass: board/overdrive}
+  - {control: a, bypass: board/overdrive}
   - {control: pedal, volume: board}
 """
 
@@ -487,12 +487,12 @@ def refused_restart(s):
 
 def test_a_map_written_for_the_restart_does_not_turn_the_running_rigs_pedals_off():
     """The file loses its midi: (both controls taken off, for the restart):
-    a re-sync before that restart still plans from what runs, so C still
+    a re-sync before that restart still plans from what runs, so A still
     switches the drive and A and B still step (the reviewer's scenario)."""
     with Served(save=True, pedals=True, rig_file=BOTH) as s:
         listening(s)
         assert assign(s, control="pedal", none=True)[1]["how"] == "restart"
-        assert assign(s, control="c", none=True)[1]["how"] == "restart"
+        assert assign(s, control="a", none=True)[1]["how"] == "restart"
         assert rig_midi(s) is None
         refused_restart(s)
         listening(s)
@@ -500,8 +500,8 @@ def test_a_map_written_for_the_restart_does_not_turn_the_running_rigs_pedals_off
         assert health["problem"] is None and health["feeds"][0]["required"] is True
         assert any("bypass board/overdrive" in b for b in health["bindings"]), health["bindings"]
         before = s.rig.bypassed["overdrive"]
-        s.pedals.press("c")
-        until(lambda: s.rig.bypassed["overdrive"] is (not before), what="C, as the running rig was compiled")
+        s.pedals.press("a")
+        until(lambda: s.rig.bypassed["overdrive"] is (not before), what="A, as the running rig was compiled")
 
 
 def test_a_map_gained_for_the_restart_does_not_make_the_running_rig_wait_for_its_pedal(served):
@@ -518,13 +518,13 @@ def test_a_map_gained_for_the_restart_does_not_make_the_running_rig_wait_for_its
 
 
 def test_a_switch_on_a_channel_the_file_has_and_the_rig_does_not_waits_for_the_restart(served):
-    """A channel added to the file is not on the rig until it restarts: D on
+    """A channel added to the file is not on the rig until it restarts: B on
     its mute is written for that restart, not served on nothing."""
     listening(served)
     status, answer = ask(served, "POST", "/rigs/electric_board/channels/add",
                          {"name": "lead", "input": "guitar-in", "width": "mono"})
     assert status == 200, answer
-    status, answer = assign(served, control="d", mute="lead")
+    status, answer = assign(served, control="b", mute="lead")
     assert status == 200, answer
     assert answer["how"] == "restart" and "not_running" in [r["code"] for r in answer["why"]], answer
     assert AGENT_BINDINGS not in served.save.config
@@ -538,7 +538,7 @@ def test_a_switch_on_a_plugin_taken_out_live_is_not_served_live(served):
     listening(served)
     assert ask(served, "POST", "/live/remove", {"processor": "overdrive"})[0] == 200
     before = rig_text(served)
-    status, answer = assign(served, control="c", bypass="board/overdrive")
+    status, answer = assign(served, control="a", bypass="board/overdrive")
     assert status == 409 and answer["code"] == "unsaved", answer
     assert rig_text(served) == before
     assert ask(served, "POST", "/rig/save", {})[0] == 200, "SAVE is not blocked by a map naming nothing"
@@ -566,11 +566,11 @@ def test_a_re_plan_while_the_heel_is_being_silenced_keeps_the_silence_it_lands()
         s.rig.set_parameter = slow
         s.pedals.sweep(0)
         until(entered.is_set, what="the silencing to reach Sushi")
-        # The plan changes (C given the drive, as an assignment applied live
+        # The plan changes (A given the drive, as an assignment applied live
         # leaves the running config) while that call is out.
         config = json.loads(json.dumps(s.save.config))
         config[AGENT_BINDINGS] = config[AGENT_BINDINGS] + [
-            {"control": "c", "cc": 22, "channel": 0, "bypass": "board/overdrive", "switch": "momentary"}]
+            {"control": "a", "cc": 20, "channel": 0, "bypass": "board/overdrive", "switch": "momentary"}]
         s.save.write_config("electric_board", config)
         on_loop(s, s.agent._midi_sync())
         assert any("bypass board/overdrive" in b for b in midi_health(s)["bindings"])
@@ -584,12 +584,12 @@ def test_a_re_plan_while_the_heel_is_being_silenced_keeps_the_silence_it_lands()
 def test_a_press_a_stopped_listener_heard_is_said_as_dropped():
     """A press waiting its turn when the listener is replaced is not acted on,
     and /health says so rather than naming it as done."""
-    mapped = RIG_FILE + "midi:\n  controller: fbv\n  controls:\n  - {control: c, bypass: board/overdrive}\n"
+    mapped = RIG_FILE + "midi:\n  controller: fbv\n  controls:\n  - {control: a, bypass: board/overdrive}\n"
     with Served(save=True, pedals=True, rig_file=mapped) as s:
         listening(s)
         on_loop(s, s.agent._midi_lock.acquire())
-        s.pedals.press("c")
-        until(lambda: (midi_health(s)["last"] or {}).get("message", "").startswith("cc 22"), what="the press")
+        s.pedals.press("a")
+        until(lambda: (midi_health(s)["last"] or {}).get("message", "").startswith("cc 20"), what="the press")
         on_loop(s, s.agent._midi_stop("a test replacing it"))
 
         async def release():
@@ -607,19 +607,19 @@ def test_nothing_to_change_is_not_written_and_not_a_question(served):
     listening(served)
     path = served.save.root / "config" / "rigs" / f"{RIG}.yaml"
     stamp = path.stat().st_mtime_ns
-    status, answer = assign(served, control="d", none=True)
+    status, answer = assign(served, control="b", none=True)
     assert status == 200 and answer["how"] == "unchanged", answer
     assert path.stat().st_mtime_ns == stamp and rig_midi(served) is None
     status, answer = assign(served, control="zz", none=True)
     assert status == 409 and answer["code"] == "no_control", answer
-    assert assign(served, control="c", bypass="board/overdrive")[1]["how"] == "live"
+    assert assign(served, control="a", bypass="board/overdrive")[1]["how"] == "live"
     stamp = path.stat().st_mtime_ns
-    status, answer = assign(served, control="c", bypass="board/overdrive")
+    status, answer = assign(served, control="a", bypass="board/overdrive")
     assert status == 200 and answer["how"] == "unchanged" and path.stat().st_mtime_ns == stamp, answer
-    assert assign(served, control="c", none=True)[1]["how"] == "live"
+    assert assign(served, control="a", none=True)[1]["how"] == "live"
     served.save.machine.write_text(MACHINE_FILE + FBV_CONTROLLERS + FBV_CONTROLLERS.split("\n", 1)[1]
                                    .replace("  fbv:", "  fbv2:").replace("FBV Express Mk II MIDI 1", "MIDI 2"))
-    status, answer = assign(served, control="c", none=True)
+    status, answer = assign(served, control="a", none=True)
     assert status == 200 and answer["how"] == "unchanged", answer
 
 
@@ -641,7 +641,7 @@ def test_a_write_that_outlasts_the_answer_is_still_followed_by_the_listener(serv
 
     served.save.write_config = slow
     served.agent.switching = served.save.switching()
-    status, answer = assign(served, control="c", bypass="board/overdrive")
+    status, answer = assign(served, control="a", bypass="board/overdrive")
     assert status == 504, answer
     assert not any("bypass" in b for b in midi_health(served)["bindings"])
     gate.set()
@@ -792,7 +792,7 @@ def test_a_late_write_after_another_command_writes_nothing(served, monkeypatch):
 
     served.agent._rigfile_compile = slow
     before = rig_text(served)
-    status, answer = assign(served, control="c", bypass="board/overdrive")
+    status, answer = assign(served, control="a", bypass="board/overdrive")
     assert status == 504, answer
     assert ask(served, "POST", "/rig/restart", {})[0] == 200
     listening(served)
@@ -833,7 +833,7 @@ def test_following_a_late_write_says_what_holds_the_agent(served, monkeypatch):
         await real_sync()
 
     served.agent._midi_sync = slow_sync
-    assert assign(served, control="c", bypass="board/overdrive")[0] == 504
+    assert assign(served, control="a", bypass="board/overdrive")[0] == 504
     gate.set()
     until(syncing.is_set, what="the listener to follow")
     status, answer = ask(served, "POST", "/rig/restart", {})
@@ -860,7 +860,7 @@ def test_a_heel_silencing_refused_as_busy_lands_once_the_agent_is_free():
 
         s.agent._rigfile_compile = slow
         answer = {}
-        t = threading.Thread(target=lambda: answer.update(r=assign(s, control="c", bypass="board/overdrive")))
+        t = threading.Thread(target=lambda: answer.update(r=assign(s, control="a", bypass="board/overdrive")))
         t.start()
         until(compiling.is_set, what="the assignment to hold the agent")
         s.pedals.sweep(0)
@@ -902,7 +902,7 @@ def test_a_late_write_does_not_point_a_new_run_at_this_rigs_config(served, monke
 
     served.save.write_config = slow
     served.agent.switching = served.save.switching()
-    assert assign(served, control="c", bypass="board/overdrive")[0] == 504
+    assert assign(served, control="a", bypass="board/overdrive")[0] == 504
     until(entered.is_set, what="the write to be under way")
     assert ask(served, "POST", "/rig/restart", {})[0] == 200
     after = dict(served.save.state)
@@ -1270,7 +1270,7 @@ def test_save_in_place_keeps_the_files_midi_and_its_comments(mapped):
     assert status == 200 and answer["ok"], answer
     assert rig_midi(mapped) == before
     assert "controller: fbv   # the board on the floor" in rig_text(mapped)
-    assert re.search(r"- \{control: d, mute: vocal\} +# D: the vocal", rig_text(mapped)), rig_text(mapped)
+    assert re.search(r"- \{control: b, mute: vocal\} +# B: the vocal", rig_text(mapped)), rig_text(mapped)
 
 
 def test_save_as_writes_the_midi_into_the_new_file_and_leaves_the_old_ones(mapped, real_compile):
@@ -1284,7 +1284,7 @@ def test_save_as_writes_the_midi_into_the_new_file_and_leaves_the_old_ones(mappe
     # The run, renamed foo, still serves the map it was started with.
     listening(mapped)
     assert midi_health(mapped)["rig"] == "foo"
-    assert any(b.startswith("c: cc 22") for b in midi_health(mapped)["bindings"]), midi_health(mapped)["bindings"]
+    assert any(b.startswith("a: cc 20") for b in midi_health(mapped)["bindings"]), midi_health(mapped)["bindings"]
 
 
 def test_a_switch_compiles_the_next_rigs_map_into_what_it_runs_and_writes_no_rig_file(tmp_path):
@@ -1306,6 +1306,99 @@ def test_a_switch_compiles_the_next_rigs_map_into_what_it_runs_and_writes_no_rig
     before = (rigs / "mapped.yaml").read_text()
     config = compile_named_rig("mapped", tmp_path, machine)
     assert [m["plugin_name"] for m in config["midi"]["cc_mappings"]] == ["board_send"]
-    assert {b["control"] for b in config[AGENT_BINDINGS]} == {"c", "pedal"}
+    assert {b["control"] for b in config[AGENT_BINDINGS]} == {"a", "pedal"}
     assert config["_meta"]["midi_controller"] == "fbv"
     assert (rigs / "mapped.yaml").read_text() == before
+
+
+# --------------------------------------------------------------------------- #
+# #266: a job always wins. A switch with a job is never assigned, and a rig
+# file's line on one is not used, and can be dropped as any line is taken off
+# --------------------------------------------------------------------------- #
+
+# A file written before #266, whose map has C on the drive: on this rig C is
+# Next all the same, and A is the map's.
+STALE = RIG_FILE + """\
+midi:
+  controller: fbv
+  controls:
+  - {control: c, bypass: board/overdrive}   # C: an old line
+  - {control: a, mute: vocal}               # A: the vocal
+"""
+
+
+@pytest.mark.parametrize("control, job, body", [
+    ("c", "Next", {"bypass": "board/overdrive"}),
+    ("d", "Mute all", {"mute": "vocal"}),
+])
+def test_a_switch_with_a_job_is_refused_with_the_reason_and_nothing_is_written(served, control, job, body):
+    """#266: the job wins on every rig, so assigning C or D is refused, 409
+    `job`, saying where the job is changed; the file is not touched."""
+    path = served.save.root / "config" / "rigs" / f"{RIG}.yaml"
+    before = path.read_bytes()
+    status, answer = assign(served, control=control, **body)
+    assert status == 409 and answer["code"] == "job", answer
+    assert answer["reason"].startswith(f"{control.upper()} is {job} on every rig: its job is ")
+    assert "always wins over a rig's pedal map" in answer["reason"] and "in the machine file" not in answer["reason"]
+    assert ".yaml" in answer["reason"], "the machine file is named"
+    assert path.read_bytes() == before
+    assert ask(served, "GET", "/undo")[1]["next"] is None, "nothing to undo"
+    # Taking it off, with no line to take, is not refused: there is nothing to change.
+    status, answer = assign(served, control=control, none=True)
+    assert status == 200 and answer["how"] == "unchanged", answer
+
+
+def test_a_job_switch_is_refused_whatever_the_map_already_says():
+    """#266: a stale line on C is not a way in: assigning C to something
+    else on a rig whose file has a line on it is refused too."""
+    with Served(save=True, pedals=True, rig_file=STALE) as s:
+        before = rig_text(s)
+        status, answer = assign(s, control="c", mute="vocal")
+        assert status == 409 and answer["code"] == "job", answer
+        assert rig_text(s) == before
+
+
+def test_a_rig_whose_file_maps_c_plays_and_c_is_next_and_get_midi_lists_the_line():
+    """#266: the stale line is not compiled (the running config binds A
+    only), the listener does Next on C, and GET /midi says the line is not
+    used, for PEDALS to offer to drop."""
+    with Served(save=True, pedals=True, rig_file=STALE) as s:
+        listening(s)
+        assert [e["control"] for e in s.save.config[AGENT_BINDINGS]] == ["a"]
+        bindings = midi_health(s)["bindings"]
+        assert any(b.startswith("c: cc 22") and "next" in b.lower() for b in bindings), bindings
+        assert not any("bypass board/overdrive" in b for b in bindings), bindings
+        status, midi = ask(s, "GET", "/midi")
+        assert status == 200
+        (ignored,) = midi["ignored"]
+        assert ignored["control"] == "c" and ignored["job"] == "next"
+        assert ignored["line"] == {"control": "c", "bypass": "board/overdrive"}
+        assert "C is Next on every rig" in ignored["warning"]
+
+
+def test_drop_takes_the_stale_line_out_live_and_undo_puts_it_back_byte_for_byte():
+    """#266's Drop is `none` on the job switch: allowed, written as taking a
+    control off is (A and its comment kept), live (no binding of C plays to
+    take out), one Undo step, and the Undo puts the file's bytes back."""
+    with Served(save=True, pedals=True, rig_file=STALE) as s:
+        listening(s)
+        before = rig_text(s)
+        (said,) = s.save.config["_meta"]["midi_ignored"]
+        assert said.startswith("electric_board: C is Next on every rig"), said
+        status, answer = assign(s, control="c", none=True)
+        assert status == 200 and answer["how"] == "live", answer
+        assert answer["change"]["was"] == {"bypass": "board/overdrive"}
+        after = rig_text(s)
+        assert "control: c" not in after and "# C: an old line" not in after
+        assert re.search(r"- \{control: a, mute: vocal\} +# A: the vocal\n", after), after
+        assert ask(s, "GET", "/midi")[1]["ignored"] == []
+        assert "midi_ignored" not in s.save.config["_meta"], "the running config says the line is gone"
+        assert s.lifecycle.calls == [], "nothing restarted"
+        undo = ask(s, "GET", "/undo")[1]["next"]
+        assert undo["act"] == "pedal" and undo["label"] == "pedal c", undo
+        status, body = ask(s, "POST", "/undo", {})
+        assert status == 200 and body["said"] == "Undone: pedal c", body
+        assert rig_text(s) == before
+        assert [i["control"] for i in ask(s, "GET", "/midi")[1]["ignored"]] == ["c"]
+        listening(s)
+        assert [e["control"] for e in s.save.config[AGENT_BINDINGS]] == ["a"], "the line is back, still not used"

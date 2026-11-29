@@ -275,13 +275,13 @@ def test_an_input_change_undone_after_a_restart_says_restart(served):
 def test_a_pedal_assignment_is_undone_live(served):
     path = rig_file(served)
     original = path.read_bytes()
-    status, body = call(served, "POST", "/rig/midi/assign", {"control": "c", "bypass": "board/delay"})
+    status, body = call(served, "POST", "/rig/midi/assign", {"control": "a", "bypass": "board/delay"})
     assert status == 200, body
     assert body["how"] == "live"
     assert "delay" in json.dumps(served.save.config.get("_agent_bindings") or served.save.config)
     status, body = undo(served)
     assert status == 200, body
-    assert body["said"] == "Undone: pedal c" and body["how"] == "live"
+    assert body["said"] == "Undone: pedal a" and body["how"] == "live"
     assert path.read_bytes() == original
     from sushi_rig.rigfile import AGENT_BINDINGS
     assert not served.save.config.get(AGENT_BINDINGS)
@@ -411,14 +411,14 @@ def test_a_pedal_mapping_that_cannot_be_taken_back_live_offers_the_restart(serve
 
 
 def test_a_channel_muted_from_a_footswitch_is_unmuted_by_undo(served):
-    """#210: a channel's mute is its send bypassed. A press of C, assigned
+    """#210: a channel's mute is its send bypassed. A press of A, assigned
     to the vocal's on/off, is a live step like any bypass, said as a mute."""
     from test_agent_midi_assign import listening
 
     listening(served)
-    status, body = call(served, "POST", "/rig/midi/assign", {"control": "c", "mute": "vocal"})
+    status, body = call(served, "POST", "/rig/midi/assign", {"control": "a", "mute": "vocal"})
     assert status == 200 and body["how"] == "live", body
-    served.pedals.press("c")
+    served.pedals.press("a")
     deadline = time.monotonic() + 5
     while served.rig.bypassed["vocal_send"] is not True and time.monotonic() < deadline:
         time.sleep(0.02)
@@ -429,7 +429,7 @@ def test_a_channel_muted_from_a_footswitch_is_unmuted_by_undo(served):
     assert body["said"] == "Undone: mute vocal" and body["how"] == "live"
     assert served.rig.bypassed["vocal_send"] is False
     status, body = undo(served)
-    assert status == 200 and body["said"] == "Undone: pedal c", body
+    assert status == 200 and body["said"] == "Undone: pedal a", body
 
 
 # ------------------------------------------------------------- PR #235's review

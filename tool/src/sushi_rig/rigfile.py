@@ -113,6 +113,10 @@ AGENT_BINDINGS = "_midi_agent"
 # while it runs (a pedal assigned for the next restart) cannot change which
 # pedal the running rig needs, or which port its bindings are read from.
 MIDI_CONTROLLER = "midi_controller"
+# The rig file's lines on a switch with a job (#266), kept in the compiled
+# config's `_meta` as the warnings `up` says (`ignored_warnings`): a job
+# always wins, so those lines are not compiled. Only where there are some.
+MIDI_IGNORED = "midi_ignored"
 # Set in a running config by the agent (#210's review) when a live change to
 # Sushi's CC mappings failed and Sushi's list could not be shown to be the
 # config's again: why, as text. Never compiled; `diff` restarts on it.
@@ -181,11 +185,10 @@ _CONTROL_KEYS = ("control", "blend", "parameter", "mute", "bypass", "volume", "r
 _BINDINGS = ("blend", "parameter", "mute", "bypass", "volume")
 # What a typed control (`machine.KINDS`, #191) may be bound to in a rig's map:
 # a footswitch turns something on or off, an expression pedal sweeps. A
-# control with a job (`machine.JOBS`: C's next, D's mute-all, #224) takes the
-# same as any switch: its job is a default, and a rig's map that takes it
-# wins on that rig (`machine.jobs_lost` says what the board is then without).
-# An untyped control takes what its message can: a cc anything, a note what a
-# press can do.
+# control with a job (`machine.JOBS`: C's next, D's mute-all, #224) takes
+# nothing: its job wins on every rig (#266), and a rig file's line on it is
+# not compiled (`ignored_controls`). An untyped control takes what its
+# message can: a cc anything, a note what a press can do.
 TAKES = {"switch": ("bypass", "mute"), "expression": ("volume", "parameter", "blend")}
 UNTYPED_TAKES = {"cc": _BINDINGS, "note": ("bypass", "mute")}
 # Each binding's target, as the rig file writes it: for a page that assigns
@@ -1135,12 +1138,64 @@ def _sends_driven(control: MidiControl) -> tuple[str, ...]:
 
 def takes(kind: str, model: dict[str, Any] | None) -> tuple[str, ...]:
     """What a control may be bound to in a rig's map: by its model's kind
-    (`TAKES`) for a typed control, one with a job too (#224: the job is its
-    default, and a rig may take it), and by what it sends (`UNTYPED_TAKES`)
-    for an untyped one."""
+    (`TAKES`) for a typed control, nothing for one with a job (#266: the
+    job wins on every rig, and only the machine file changes it), and by
+    what it sends (`UNTYPED_TAKES`) for an untyped one."""
     if model:
-        return TAKES[model["kind"]]
+        return () if model.get("job") else TAKES[model["kind"]]
     return UNTYPED_TAKES[kind]
+
+
+def control_line(control: MidiControl) -> dict[str, Any]:
+    """One control of a rig's map as the rig file writes it:
+    `{"control", <binding>: <target>}`, with its `range` when narrowed."""
+    target = list(control.target) if isinstance(control.target, tuple) else control.target
+    return {"control": control.control, control.binding: target,
+            **({"range": list(control.range)} if control.range != (0.0, 1.0) else {})}
+
+
+def _flow(value: Any) -> str:
+    """`value` as YAML's flow style writes it, for a line in a sentence."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{k}: {_flow(v)}" for k, v in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(_flow(v) for v in value) + "]"
+    return str(value)
+
+
+def ignored_controls(rig: Rig, controller: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The lines of `rig`'s map on a switch of `controller` that has a job
+    (#266): `[{"control", "job", "line", "warning"}]`, in the file's order,
+    `line` as the file writes it (`control_line`). A job always wins: the
+    switch does it on every rig, so `compile_midi` leaves these lines out
+    and the listener never binds them. The rig still compiles and plays.
+    `controller` is `MachineSpec.controller`'s description; None (no map,
+    or no controller to read it against) is no lines. Pure."""
+    if rig.midi is None or not controller:
+        return []
+    from .machine import JOB_WORDS
+
+    model = controller.get("model") or {}
+    found = []
+    for control in rig.midi.controls:
+        job = (model.get(control.control) or {}).get("job")
+        if not job:
+            continue
+        name = control.control.upper() if len(control.control) == 1 else control.control
+        line = control_line(control)
+        found.append({"control": control.control, "job": job, "line": line, "warning": (
+            f"{rig.name}: {name} is {JOB_WORDS.get(job, job)} on every rig (its job in the machine file), so "
+            f"this rig's `{_flow(line)}` is not used: drop the line from the rig file's midi:, or give {name} "
+            "another job, or none, in the machine file")})
+    return found
+
+
+def ignored_warnings(config: Any) -> list[str]:
+    """The warnings a compiled config carries for its rig file's lines on a
+    switch with a job (#266, `MIDI_IGNORED`), for `up` to say. Pure."""
+    meta = config.get("_meta") if isinstance(config, dict) else None
+    said = meta.get(MIDI_IGNORED) if isinstance(meta, dict) else None
+    return [w for w in said if isinstance(w, str)] if isinstance(said, list) else []
 
 
 def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -1194,10 +1249,10 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
     A controller with a type (#191) describes each control (`model`): a
     switch takes a bypass or a mute, an expression pedal a volume, a
     parameter or a blend (`TAKES`). A switch with a job (#224: C's next, D's
-    mute-all) takes them too: its job is the device's default, and the rig's
-    own binding wins on this rig (`midi_listener.plan_for` leaves the job
-    out; `machine.jobs_lost` says what the board is then without). A momentary or single switch
-    toggles on each press, which Sushi's mappings cannot do (they follow the
+    mute-all) does its job on every rig (#266): the rig's own line on it is
+    left out, not refused, so an older rig file still plays
+    (`ignored_controls`, which `compile_rig` keeps as `up`'s warnings). A
+    momentary or single switch toggles on each press, which Sushi's mappings cannot do (they follow the
     value): its bypass or mute is marked with its behaviour (`switch`), as a
     latching one's is, which follows the value.
 
@@ -1213,6 +1268,7 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
     mappings: list[dict[str, Any]] = []
     agent: list[dict[str, Any]] = []
     problems: list[str] = []
+    jobs = {c["control"] for c in ignored_controls(rig, controller)}
 
     def mapping(plugin: str, parameter: str, low: float, high: float, number: int) -> dict[str, Any]:
         return {
@@ -1228,6 +1284,8 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
                 f"it has: {', '.join(sorted(sends))}"
             )
             continue
+        if control.control in jobs:
+            continue  # the switch's job wins (#266): said by `ignored_controls`
         kind, number = sends[control.control]
         typed = model.get(control.control)
         allowed = takes(kind, typed)
@@ -1310,7 +1368,9 @@ def compile_rig(
     silent in the monitors while its stem looks healthy. It is
     `{"processors": {...}}`, and `"agent"` beside it, when the MIDI map has
     bindings only the agent can serve (a bypass, a Program Change): a list
-    of them, for `emit_compiled` to write into the config.
+    of them, for `emit_compiled` to write into the config; and `"ignored"`,
+    the warnings for the map's lines on a switch with a job (#266,
+    `ignored_controls`), which `emit_compiled` keeps in `_meta`.
 
     `controller` is the machine's description of the controller the rig's
     MIDI map names (`MachineSpec.controller`). Without one the MIDI map is
@@ -1353,9 +1413,11 @@ def compile_rig(
     # config is where a missing controller is refused: `emit_rig`.
     midi_section: dict[str, Any] = {}
     agent_bindings: list[dict[str, Any]] = []
+    ignored: list[str] = []
     host = dict(rig.host or {"samplerate": 48000})
     if rig.midi is not None and controller is not None:
         midi_section, agent_bindings = compile_midi(rig, controller)
+        ignored = [entry["warning"] for entry in ignored_controls(rig, controller)]
         # Sushi opens `midi_inputs` ports and refuses a mapping on one it did
         # not open, so the host asks for enough to hold the map's port.
         # `check_rig` has already refused a value that is not a count.
@@ -1416,6 +1478,8 @@ def compile_rig(
         # read as processors by everything that touches it. `emit_compiled`
         # writes them into the config for the agent.
         fixed["agent"] = agent_bindings
+    if ignored:
+        fixed["ignored"] = ignored  # `emit_compiled` keeps them in `_meta` (#266)
     return spec, fixed
 
 
@@ -1895,7 +1959,8 @@ def emit_compiled(
         # Only with a map: a config with none, nothing of it for Sushi or the
         # agent, is a rig that needs no pedal (`midi_listener.plan_for`).
         meta = config.get("_meta") if isinstance(config.get("_meta"), dict) else {}
-        config["_meta"] = {**meta, MIDI_CONTROLLER: rig.midi.controller}
+        config["_meta"] = {**meta, MIDI_CONTROLLER: rig.midi.controller,
+                           **({MIDI_IGNORED: list(fixed["ignored"])} if fixed.get("ignored") else {})}
     # Which machine roles each track is wired to (#93). Sushi never sees them
     # (`TrackSpec.to_sushi` leaves them out) and only the patchbay does, so
     # without this a live switch between two rigs that differ only in a

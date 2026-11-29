@@ -4436,9 +4436,10 @@ function pedalBoard() {
 }
 
 // Whether the rack offers pedals at all: a device whose controls can take
-// something (a switch with a job too, #224), or a map the rig file has.
+// something or have a job (#224), or a map the rig file has.
 function pedalsShown(board) {
-  return board.ok && (board.controls.some((c) => c.takes.length) || board.assignments.length > 0);
+  return board.ok && (board.controls.some((c) => c.takes.length || c.job) || board.assignments.length > 0
+    || board.ignored.length > 0);
 }
 
 // What a unit's badge assigns: its on/off, and each expression control's
@@ -4526,7 +4527,7 @@ function pedalPanel(board, t) {
   const confirm = pu.confirm && pu.confirm.key === t.key ? pu.confirm : null;
   const pick = (name, label, options, value, onChange, shown = null) => {
     const select = h("select", { name, "aria-label": label, disabled: busy || !!locked, title: locked || null },
-      options.map((o) => h("option", { value: o.value, title: o.title || null }, o.label)));
+      options.map((o) => h("option", { value: o.value, title: o.title || null, disabled: !!o.disabled }, o.label)));
     // While a move is asked about, its select shows the control picked.
     select.value = confirm && confirm.row === name ? confirm.value : value;
     select.addEventListener("change", () => { pu.row = { name, value: select.value }; onChange(select.value); });
@@ -4651,6 +4652,31 @@ async function sendPedal(t, choice) {
   kick();
 }
 
+// PEDALS' Drop (#266): a rig file's line on a switch with a job taken out,
+// as taking a control off is (POST /rig/midi/assign with `none`), so it is
+// one Undo step, and behind the lock as every pedal edit is. What it said
+// goes to the activity zone, where an assignment's does.
+async function dropPedalLine(drop) {
+  const pu = state.pedalUi;
+  if (pu.pending) return;
+  const locked = pedalLockRefusal();
+  if (locked) { pu.result = { ok: false, title: `Not dropped: ${drop.what}`, reason: locked }; render(); return; }
+  pu.pending = drop.what;
+  render();
+  let answer;
+  try {
+    answer = await request("POST", drop.call.path, drop.call.json);
+  } finally {
+    pu.pending = null;
+  }
+  pu.result = answer.ok ? { ...R.pedalOutcome(drop.what, answer), title: `Dropped ${drop.what}` }
+    : { ok: false, title: `Not dropped: ${drop.what}`, reason: answer.reason };
+  pu.restartConfirm = false;
+  if (answer.ok) await refreshMidi(true);
+  render();
+  kick();
+}
+
 // The unsaved refusal's one step (#210): Save, then the same assignment
 // again, whose answer offers the restart that plays it.
 async function saveThenAssign(t, choice) {
@@ -4692,7 +4718,8 @@ function pedalsRegion(el) {
   // an assignment said is shown in its place.
   const behind = pu.result ? null : R.pedalBehind(board);
   patch(el, JSON.stringify([shown, board.controller, board.choose, board.problem, device,
-    rows.map((r) => [r.control, r.name, r.does, r.assigned, r.job, r.default, r.lost, r.warning, r.taken, r.title])]),
+    rows.map((r) => [r.control, r.name, r.does, r.assigned, r.job, r.fixed, r.notUsed, r.notUsedTitle, r.title]),
+    state.locked, !!pu.pending]),
     () => (!shown ? [] : [
     h("h2", {}, "PEDALS"),
     board.choose.length ? h("label", { class: "selector pedal-pick" }, h("span", { class: "label", title: "The device this rig's pedal map is for" }, "Device"),
@@ -4705,16 +4732,19 @@ function pedalsRegion(el) {
     device ? h("p", { class: `pedal-device state-${device.state}`, title: device.title || device.link || null }, h("span", { class: "dot", "aria-hidden": "true" }),
       h("strong", {}, board.controller), ` · ${device.text}`) : null,
     board.problem ? h("p", { class: "rig-problem", title: board.problem }, R.shortSaid(board.problem)) : null,
-    h("ul", { class: "pedal-list" }, rows.map((r) => h("li", { class: `pedal-row${r.assigned ? " assigned" : ""}${r.job ? " job" : ""}${r.warning ? " job-lost" : ""}`, "data-control": r.control },
+    h("ul", { class: "pedal-list" }, rows.map((r) => h("li", { class: `pedal-row${r.assigned ? " assigned" : ""}${r.job ? " job" : ""}${r.notUsed ? " not-used" : ""}`, "data-control": r.control },
       h("span", { class: "heard", "aria-hidden": "true" }),
       h("strong", { class: "pedal-name" }, r.name),
-      // A switch's default job (#224) is marked `default`; one the rig's
-      // map takes has its job struck through and, when no other control
-      // has it, what the board is then without.
+      // A switch's job (#224) is the same on every rig (#266); a line the
+      // rig file still has on it is "Not used", with a one-tap Drop.
       h("span", { class: "does", title: r.title || null }, r.does,
-        r.default ? h("span", { class: "tag default" }, "default") : null,
-        r.lost ? h("s", { class: "lost" }, r.lost) : null,
-        r.taken ? h("span", { class: "job-warning", title: `${r.warning[0].toUpperCase()}${r.warning.slice(1)}.` }, r.taken) : null),
+        r.fixed ? h("span", { class: "tag fixed" }, "every rig") : null,
+        r.notUsed ? h("span", { class: "not-used", title: r.notUsedTitle }, r.notUsed) : null),
+      r.drop ? (() => {
+        const locked = pedalLockRefusal();
+        return h("button", { type: "button", class: "rig-act small pedal-drop", disabled: !!pu.pending || !!locked,
+          title: locked || r.drop.title, onclick: () => dropPedalLine(r.drop) }, r.drop.label);
+      })() : null,
       h("span", { class: "value" }),
       h("span", { class: "sr-only heard-said" })))),
     helpAnchor("pedals"),
