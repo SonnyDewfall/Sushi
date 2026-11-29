@@ -526,7 +526,19 @@ def unassigned_noop(raw: dict[str, Any], current: Any, control: str,
         return None, (f"{where} {'has' if current else 'have'} no control called {control!r} (there are: "
                       f"{', '.join(names) or 'none'}), so there is nothing to take off", "no_control", {})
     return ({"op": "midi", "control": control, "controller": current or None, "binding": None, "target": None,
-             "was": None, "moved": None, "replaced": [], "controller_set": False}, None)
+             "was": None, "moved": None, "replaced": [], "controller_set": False, "swapped": False}, None)
+
+
+def same_target(binding: str, assignment: tuple[str, Any], target: Any) -> bool:
+    """Whether `assignment` (`assignment_of`'s) is `binding` on `target`: a
+    blend's pair in either order, since a blend turned round drives the same
+    two volumes and the compiler allows one driver of each (#222); any other
+    target exactly."""
+    if assignment[0] != binding:
+        return False
+    if binding == "blend" and isinstance(assignment[1], list) and isinstance(target, list):
+        return sorted(assignment[1]) == sorted(target) and len(assignment[1]) == len(target) == 2
+    return assignment[1] == target
 
 
 def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -537,9 +549,12 @@ def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any
       with it; a control not in the map yet is added at the end.
     - A target holds one control of a binding: another control with the
       same binding and target is taken off it (`replaced`), as choosing C
-      for an effect that D switched means C instead of D.
+      for an effect that D switched means C instead of D. A blend's two
+      channels are the same target in either order (`same_target`).
     - The control's previous assignment, when it had another, is in
-      `moved`: assigning a control that is in use moves it.
+      `moved`: assigning a control that is in use moves it. A blend turned
+      round (the same two channels, heel and toe the other way, #222) is
+      not a move: it is `swapped`, and `moved` stays None.
     - `none` takes the control's entry out. A map left with no controls
       and no `programs` is taken out whole, so a rig no longer waits for a
       pedal it does not use.
@@ -556,18 +571,22 @@ def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any
     said: dict[str, Any] = {
         "op": "midi", "control": control, "controller": controller, "binding": binding, "target": target,
         "was": None if was is None else {was[0]: was[1]}, "moved": None, "replaced": [], "controller_set": False,
+        "swapped": False,
     }
     if binding is None:
         if index is not None:
             del entries[index]
     else:
         same = (binding, target)
-        if was is not None and was != same:
+        if binding == "blend" and was is not None and was[0] == "blend" and was[1] != target and same_target(binding, was, target):
+            said["swapped"] = True
+        elif was is not None and was != same:
             said["moved"] = {"control": control, "from": {was[0]: was[1]}, "said": said_assignment(*was)}
         kept = []
         for i, entry in enumerate(entries):
-            if i != index and assignment_of(entry) == same:
-                said["replaced"].append({"control": entry.get("control"), binding: target})
+            theirs = assignment_of(entry) if i != index else None
+            if theirs is not None and same_target(binding, theirs, target):
+                said["replaced"].append({"control": entry.get("control"), binding: copy.deepcopy(theirs[1])})
                 continue
             kept.append(entry)
         entries = kept

@@ -8178,6 +8178,102 @@ first build's own tests (`follow`'s "the one that followed, moved" case, a
 song moved in place, is now an edit; the band carries the two new fields).
 Not run against a live Sushi or on the rig. *(2026-11-28)*
 
+**A pedal blend from the page (#222, its first slice).** A channel strip's
+pedal panel has a **Blend** row under On/off and Volume, where two or more
+channels play: the expression control and the other channel (never the
+master), sent as `blend: [this, other]`, this channel at the heel and the
+other at the toe (said in the row's `title`); **Swap** sends it turned
+round, and **none** takes it off. Seen from either strip: both badges name
+the control, both panels have the row filled in, both faders say "driven
+by". A blend whose other channel or control changes keeps each channel at
+its end, so a control changed is the same target and the old one comes off
+it. The agent's route already took a blend, and its Undo was the file's
+like any assignment's; one thing was wrong for a swap: `with_assignment`
+called it a move, so the page said the pedal "came off blend board, vocal",
+which it had not. It is now `change.swapped`, `moved` None, and the page says
+"Heel and toe swapped". One driver per channel stays the compiler's to
+refuse; the page says it ahead only in an option's `title` ("(has Volume)")
+and says the refusal as "vocal already driven". Tested in rig.js on its own,
+in Chromium against the real agent over `ui_fake` (assign, both strips,
+Swap, none, locked, a second driver refused, Save & assign, the one Undo,
+phone width: `test_ui_pedal_blend.py`), and in the agent's tests (swapped,
+each step undone, a blend moved from a volume, given to another control,
+the second driver refused, Swap and its Undo live against the stand-in for
+Sushi's mappings). Expectations changed: none. Not run against a live Sushi
+or on the rig; a rig of three or more channels only in rig.js. Tied,
+Opposite and heel/toe cuffs on the knob are the rest of #222.
+*(2026-11-29)*
+
+**The blend's review (PR #264).** A blend's pair is now the same target in
+either order for `replaced` (`rigedit.same_target`): the wah on [vocal,
+board] takes the pedal off [board, vocal], where it was refused as two
+drivers while the same order was a replace; it drives the same two volumes,
+and the swap's detection already read the pair that way. Also: a blend to a
+new channel by the same control says "now blends board and keys", not "came
+off"; a blend's other channel not playing yet is shown as the file says,
+"(not playing)"; another blend's channel is hinted "(already driven)", as
+the refusal says it. Expectations changed: the "a second blend" case of
+`test_one_driver_per_channel_refuses_a_second_driver_beside_a_blend` is now
+[vocal, keys] (the reversed pair is a replace, its own test), and the own
+channel's words in the row's title are "vocal (has Volume): …".
+*(2026-11-29)*
+
+**The running mute test failed on the recording's lost chunks, not a leak;
+and a git timeout test raced its own write (CI on adc37bc, 0e9009c, 7ec9f5a
+and PR #263).** (1) `test_on_a_running_sushi_a_bypassed_send_sends_nothing_and_the_stem_plays_on`
+failed `stem_side_extras` in three of the four slow runs: one to three
+blocks, scattered through copy runs, where the stem's side was not at the
+copy blocks' median level within 1e-4. **Not #258**: nothing the test runs
+changed between 55d0cfb and adc37bc (its config is its own, Sushi's
+internal plugins only; `live.py`, `signals.py`, `render.py`, conftest, the
+test file and `ci/Dockerfile` are untouched), the same check failed CI on
+PR #249 before it (an Intel 8573C runner), and here (Sushi 1.3.0's
+AppImage in CI's image with jackd2, dummy frontend, a 4-core Xeon) it
+failed 2 runs of 20 on 55d0cfb, 1 of 20 on adc37bc and 1 of 20 on 7ec9f5a.
+The three master failures and PR #263's ran on AMD EPYC 9V74 runners;
+0e9009c's, which passed this test, on a 7763; PR #264's passed twice. **What
+the flagged blocks are**, in the local failures: copy blocks, the send's
+side equal to the stem's to the bit, with the 440 Hz sine spliced once at a
+multiple of 64 frames into the file, its phase moved by a whole number of
+64-frame chunks (7, 35 and 24 of them, modulo the 75 that make the block)
+and its peak unchanged. A 100 ms block holds a whole number of the sine's
+1200-frame repeat, so its level is the same to the last bit until a splice,
+which moves it by 1.1e-4 to 9e-4. Two wav_writers on one master lost
+different numbers of chunks at the same moment, so it is the writer
+dropping chunks when its worker falls behind (as #243 read in Sushi's
+source), from both sides at once: not the stem's source, its level, or a
+leak. **The check** is now chunk by chunk against the tone the channel
+plays: every 64-frame chunk of the stem's side in a copy, mute or ramp
+block must be a 440 Hz sine of peak 0.5 and nothing else, to `EXACT`
+(1e-6), at whatever phase it has. Not a weakening: a chunk loss is no
+longer seen (it is the recorder's, not the mute's), but the stem is now
+held to the source's own level rather than the run's median, and to its
+shape; in 162 recordings the worst chunk was 9e-8 from the tone. The
+made-up case's leak 60 dB down still fails in its three blocks; added
+there, a lost-chunk splice that passes and a stem 0.01 dB quiet that fails.
+On every one of the 162 recordings, the stem's copy added 60 dB down during
+the mute failed every muted block, and white noise 100 dB down in one
+muted block failed that block. (2) `test_a_git_that_does_not_answer_leaves_the_sources_git_not_known`
+504'd once (0e9009c): it held git for 5 s against `SAVE_TIMEOUT` 0.5 s, and
+the load's real compile and write (0.25 s here) are held to the same
+budget, so on a loaded runner the write ran out of it. Here, with six busy
+loops beside it, it failed the same way 2 runs in 10. Git is now held until
+the agent has answered (`calls`' `answered`), so it cannot answer in time
+whatever the budget, and the budget is 2 s; let go, it answers a state, so
+an agent that waited for it fails (seen: with the budget past the 30 s
+backstop both tests fail rather than hang). The old stub answered `None`,
+so an agent that never timed out would have passed it. The same shape in
+`test_agent_rigfiles.py` (1 s against 5 s) is changed alike. Expectations
+changed: its `library_note` says 2s, not 1s; the load's test now also holds
+that git was asked of the source first and that the written file's git is
+not known. **After**, in the container: the running test passed 10 of 10 a
+side, 25 of 25 a side more, and 10 of 10 a side beside three busy loops; 2
+of those 90 recordings had a chunk loss the old check fails. The two git
+tests passed 10 of 10 each, and 10 of 10 each beside six busy loops (the
+load's, before: 8 of 10). **Not established:** why the writer falls behind
+more on some runners; the CI recordings themselves were not seen, only
+their failure lines, which match. *(2026-11-29)*
+
 **Dismissing a problem on the page (#261).** The owner: "Is there a way I
 can get rid of an error message on the bottom bar once it appears? e.g. the
 'Tuner exited' error." The bottom bar on a laptop is Broken's band (#139),

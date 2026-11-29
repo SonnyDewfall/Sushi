@@ -5307,7 +5307,9 @@ class Agent:
         (`offer: "restart"`, `why`, as a channel edit's); `change` says what
         was written (`was`, `moved`: the control's previous assignment,
         `replaced`: another control taken off the same target,
-        `controller_set`), and `assignments`, the file's `midi:` after it.
+        `controller_set`, `swapped`: a blend turned round, heel and toe the
+        other way, which is not a move), and `assignments`, the file's
+        `midi:` after it.
         409 with nothing written: `no_rig`, `machine`, `controller` or
         `which_controller` (with `controllers` to choose from),
         `rig_problem` (the compiler's refusal, `compile_midi`'s words for a
