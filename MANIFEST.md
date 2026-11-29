@@ -8177,3 +8177,43 @@ benign (the press is said either way). Expectations changed: none beyond the
 first build's own tests (`follow`'s "the one that followed, moved" case, a
 song moved in place, is now an edit; the band carries the two new fields).
 Not run against a live Sushi or on the rig. *(2026-11-28)*
+
+**A pedal blend from the page (#222, its first slice).** A channel strip's
+pedal panel has a **Blend** row under On/off and Volume, where two or more
+channels play: the expression control and the other channel (never the
+master), sent as `blend: [this, other]`, this channel at the heel and the
+other at the toe (said in the row's `title`); **Swap** sends it turned
+round, and **none** takes it off. Seen from either strip: both badges name
+the control, both panels have the row filled in, both faders say "driven
+by". A blend whose other channel or control changes keeps each channel at
+its end, so a control changed is the same target and the old one comes off
+it. The agent's route already took a blend, and its Undo was the file's
+like any assignment's; one thing was wrong for a swap: `with_assignment`
+called it a move, so the page said the pedal "came off blend board, vocal",
+which it had not. It is now `change.swapped`, `moved` None, and the page says
+"Heel and toe swapped". One driver per channel stays the compiler's to
+refuse; the page says it ahead only in an option's `title` ("(has Volume)")
+and says the refusal as "vocal already driven". Tested in rig.js on its own,
+in Chromium against the real agent over `ui_fake` (assign, both strips,
+Swap, none, locked, a second driver refused, Save & assign, the one Undo,
+phone width: `test_ui_pedal_blend.py`), and in the agent's tests (swapped,
+each step undone, a blend moved from a volume, given to another control,
+the second driver refused, Swap and its Undo live against the stand-in for
+Sushi's mappings). Expectations changed: none. Not run against a live Sushi
+or on the rig; a rig of three or more channels only in rig.js. Tied,
+Opposite and heel/toe cuffs on the knob are the rest of #222.
+*(2026-11-29)*
+
+**The blend's review (PR #264).** A blend's pair is now the same target in
+either order for `replaced` (`rigedit.same_target`): the wah on [vocal,
+board] takes the pedal off [board, vocal], where it was refused as two
+drivers while the same order was a replace; it drives the same two volumes,
+and the swap's detection already read the pair that way. Also: a blend to a
+new channel by the same control says "now blends board and keys", not "came
+off"; a blend's other channel not playing yet is shown as the file says,
+"(not playing)"; another blend's channel is hinted "(already driven)", as
+the refusal says it. Expectations changed: the "a second blend" case of
+`test_one_driver_per_channel_refuses_a_second_driver_beside_a_blend` is now
+[vocal, keys] (the reversed pair is a replace, its own test), and the own
+channel's words in the row's title are "vocal (has Volume): …".
+*(2026-11-29)*
