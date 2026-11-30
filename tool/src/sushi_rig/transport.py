@@ -69,6 +69,15 @@ one signal, and two stems of it would be one signal under two names. The rig
 in the take says which channels to re-amp it through, and `take check`
 accepts a dry stem named for one of that rig's inputs.
 
+A dry tap has as many channels as its role has ports. A role the machine file
+declares `mono_to_stereo` has one port, which the patchbay feeds into both
+halves of a stereo channel, so its dry tap is one channel whatever the width
+of the channels playing from it: a stereo guitar channel on the rig's
+`guitar-in` records a mono `guitar-dry.wav` (#279). Until then the plan
+compared the port count with each channel's width alone, and refused every
+take of such a run. A stereo channel on a one-port role that does not declare
+it is still refused, as the patchbay refuses to wire it.
+
 ## One socket, three names
 
 A port is named three ways, and a take must use the third. The machine file and
@@ -543,6 +552,13 @@ def rig_stems(rig: Any, machine: Any, config: dict[str, Any],
     share one dry tap, recorded once and named for the role, since it is one
     signal: `guitar-in-dry.wav`. A role only one channel plays from keeps the
     channel's name, `guitar-dry.wav`.
+
+    A dry tap is as wide as its role has ports, and each channel on the role
+    must use that many inputs, except on a role declared `mono_to_stereo`
+    (`MachineSpec.mono_roles`): its one port feeds a stereo channel's both
+    halves, so its dry tap is that port, one channel, whatever the width of
+    the channels playing from it (#279). A stereo channel on a one-port role
+    that does not declare it is refused, as the patchbay refuses it.
     """
     from types import SimpleNamespace
 
@@ -555,6 +571,7 @@ def rig_stems(rig: Any, machine: Any, config: dict[str, Any],
         for track in (config.get("tracks") or []) if isinstance(track, dict)
     }
     roles = machine.role_ports()
+    mono = machine.mono_roles()
     problems: list[str] = []
     stems: list[tuple[Stem, int]] = []
 
@@ -607,7 +624,14 @@ def rig_stems(rig: Any, machine: Any, config: dict[str, Any],
                 f"gives no ports, so it has no dry tap"
             )
             continue
-        wrong = [c for c in players if len(ports) != c.inputs_used]
+        # A role declared `mono_to_stereo` is one port whatever plays from it:
+        # the patchbay feeds that port into both halves of a stereo channel
+        # (`patchbay._pair_source`), so the dry signal is the port, once. Any
+        # other role must give each channel on it one port per input it uses.
+        if channel.input in mono and len(ports) == 1:
+            wrong = []
+        else:
+            wrong = [c for c in players if len(ports) != c.inputs_used]
         for c in wrong:
             problems.append(
                 f"channel {c.name!r} is {c.width} but {c.input!r} "

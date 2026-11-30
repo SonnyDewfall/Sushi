@@ -455,6 +455,65 @@ def test_two_channels_on_one_input_share_one_dry_tap_named_for_the_input(tmp_pat
     ]
 
 
+STEREO_GUITAR = TWO_CHANNELS.replace("input: guitar-in\n    width: mono", "input: guitar-in\n    width: stereo")
+PLAIN_GUITAR = MACHINE.replace('ports: ["iface:capture_AUX0"]\n    mono_to_stereo: true',
+                               'ports: ["iface:capture_AUX0"]')
+
+
+def test_a_stereo_channel_on_a_mono_to_stereo_role_records_one_channel_dry(tmp_path):
+    """#279: the machine file feeds the role's one port into both halves of
+    the stereo channel, so the rig plays, and the dry signal is that port:
+    one channel, recorded once, not a refusal of every take."""
+    from sushi_rig.recorder_process import stems_shown
+
+    assert STEREO_GUITAR != TWO_CHANNELS
+    machine = MachineSpec.load(write(tmp_path / "m.yaml", MACHINE))
+    assert machine.validate() == [] and "guitar-in" in machine.mono_roles()
+    stems = stems_of(write(tmp_path / "stereo.yaml", STEREO_GUITAR), machine)
+    assert [(s.filename, s.port, n) for s, n in stems] == [
+        ("guitar.wav", "sushi:audio_output_2", 2),
+        ("guitar-dry.wav", "iface:capture_AUX0", 1),
+        ("keys.wav", "sushi:audio_output_4", 2),
+        ("keys-dry.wav", "iface:capture_AUX2", 2),
+        ("master.wav", "sushi:audio_output_0", 2),
+    ]
+    # One column for the dry tap, linked from the one port, and the stems the
+    # recorder lists say so.
+    columns = plan_columns(stems)
+    assert [(c.channel, c.source, c.label) for c in columns if c.stem == "guitar-dry.wav"] == [
+        (0, "iface:capture_AUX0", "guitar-dry.wav")]
+    assert len(columns) == 9
+    assert [(s["file"], s["channels"]) for s in stems_shown(stems)][1] == ("guitar-dry.wav", 1)
+
+
+def test_a_stereo_channel_on_a_plain_one_port_role_is_still_refused(tmp_path):
+    """Without `mono_to_stereo` the patchbay will not feed one port into a
+    stereo channel, so there is no one input to call its dry tap."""
+    assert PLAIN_GUITAR != MACHINE
+    machine = MachineSpec.load(write(tmp_path / "plain.yaml", PLAIN_GUITAR))
+    assert "guitar-in" not in machine.mono_roles()
+    with pytest.raises(PlanError) as caught:
+        stems_of(write(tmp_path / "stereo.yaml", STEREO_GUITAR), machine)
+    assert caught.value.problems == [
+        "channel 'guitar' is stereo but 'guitar-in' has 1 port(s), so its dry tap is not one input"
+    ]
+
+
+MIXED_BLEND = TWO_CHANNELS.replace("name: keys\n    input: keys-in\n    width: stereo",
+                                   "name: wide\n    input: guitar-in\n    width: stereo")
+
+
+def test_a_mono_and_a_stereo_channel_on_a_mono_to_stereo_role_share_one_mono_dry_tap(tmp_path):
+    assert MIXED_BLEND != TWO_CHANNELS
+    stems = stems_of(write(tmp_path / "mixed.yaml", MIXED_BLEND), write(tmp_path / "m.yaml", MACHINE))
+    assert [(s.filename, s.port, n) for s, n in stems] == [
+        ("guitar.wav", "sushi:audio_output_2", 2),
+        ("guitar-in-dry.wav", "iface:capture_AUX0", 1),
+        ("wide.wav", "sushi:audio_output_4", 2),
+        ("master.wav", "sushi:audio_output_0", 2),
+    ]
+
+
 def test_the_outputs_are_the_ones_in_the_config_sushi_loaded(duo):
     """Not a fresh compile of the rig file, which may have changed since `up`."""
     rig_path, config_path, machine_path = duo
@@ -744,6 +803,26 @@ def test_a_shared_dry_tap_makes_a_take_that_checks_clean(tmp_path):
     record(session_for(paths, tmp_path, engine=Pushing), "blend-idea")
     folder = tmp_path / "takes" / "blend-idea"
     assert (folder / "guitar-in-dry.wav").is_file()
+    assert check_take(load_take(folder)) == []
+
+
+def test_a_stereo_channel_on_a_mono_to_stereo_role_makes_a_take_that_checks_clean(tmp_path):
+    """#279: the take of such a plan has a one-channel dry stem, listed as the
+    plan made it, and `take check` finds nothing wrong with it."""
+    pytest.importorskip("numpy")
+    import yaml
+
+    from sushi_rig.take import check_take, load_take, wav_info
+
+    rig_path = write(tmp_path / "config" / "rigs" / "duo.yaml", STEREO_GUITAR)
+    config_path = write(tmp_path / "run" / "duo.json", json.dumps(config_of(load_rig(rig_path))))
+    paths = (rig_path, config_path, write(tmp_path / "machines" / "box.yaml", MACHINE))
+    record(session_for(paths, tmp_path, engine=Pushing), "stereo-idea")
+    folder = tmp_path / "takes" / "stereo-idea"
+    assert wav_info(folder / "guitar-dry.wav").channels == 1
+    assert wav_info(folder / "guitar.wav").channels == 2
+    listed = yaml.safe_load((folder / "take.yaml").read_text())["stems"]
+    assert {s["file"]: s["port"] for s in listed}["guitar-dry.wav"] == "iface:capture_AUX0"
     assert check_take(load_take(folder)) == []
 
 

@@ -38,7 +38,12 @@ input, because with the amp running Sushi's input is the amp's output, and the
 dry signal is what re-amping needs. `master.wav` is the master track's output:
 the only stem with the mix, the channel volumes, the master chain and the master
 volume in it. Two channels that play from one input share one dry tap, named
-for the role (`guitar-in-dry.wav`). A v1 run (a rig.yaml of tracks) cannot be
+for the role (`guitar-in-dry.wav`). A dry tap has as many channels as its
+input role has ports: a role the machine file declares `mono_to_stereo` has one
+port, fed into both halves of a stereo channel, so a stereo channel on it
+records a one-channel dry tap, as a mono one does (#279). A stereo channel on a
+one-port role that does not declare `mono_to_stereo` cannot be recorded, or
+wired. A v1 run (a rig.yaml of tracks) cannot be
 recorded from the web UI: its routing sums every track into the monitor bus, so
 there is no stem of one track to take.
 
