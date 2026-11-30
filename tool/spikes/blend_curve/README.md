@@ -113,6 +113,24 @@ Columns from run a but the pairs; run b within a millisecond or two.)
   37% flat out. An FBV's pedal swept heel to toe in half a second sends
   about 250.
 
+### With the read-back (after CI's real Sushi, `results/period-256-readback.json`)
+
+CI's rig container then ran the blend on a real Sushi 1.3.0
+(`tests/test_blend_sushi.py`): read straight after `set_live_parameters`
+returned, the heel's send still had its old gain and the toe's its new one.
+The call returned before Sushi held its sets (`live.py`'s `_wait` returns at
+once on an answer that is no async response, and reads back only when a
+notice is late), and both landed between the two reads. It now reads each
+set back until Sushi holds it, sending one not held once more. Run again,
+together, period 256: CC to both gains 6.5 ms median (p95 8.7, max 11.2) on
+a held connection and 15.2 on a new one, the sends 0.2 ms apart, heel first
+every time; the gains land when they did, and the read-back costs the rate
+behind them: every value up to 100 CCs a second, about 145 pairs a second
+past that (185 before), staleness at most 16 ms, the last CC's value 5 to
+17 ms after it. The stand-in confirms each set only once it holds it, so it
+never needed the read-back: these numbers say what it costs, not that it
+works, which is the CI test's.
+
 ## Against the old mapping
 
 Not measured (above). What can be said, by its shape and not by a

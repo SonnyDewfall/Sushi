@@ -8557,3 +8557,29 @@ the machine file moves a blend's `heel` and `toe`, and says **Ranges
 changed** too. Tests: the reassignment to a volume (failing on the commit
 before), a range moved (`test_agent_midi`, `test_agent_midi_assign`).
 *(2026-11-30)*
+
+**A blend's sets returned before Sushi held them (#267, CI on c4f176a).**
+The rig container's real Sushi 1.3.0 failed the new slow test: read straight
+after `set_live_parameters` returned, the heel's send still had its 0 dB
+gain and the toe's its new one. Most likely not a set dropped: the reads are
+made heel first, so the toe's new value with the heel's old one says, read
+as Sushi applies events in order, that both sets landed between the two
+reads, after the call had returned (one read cannot rule out a drop, which
+the fix covers too). `_wait` returns at once
+on an answer that is not an async response (no `is_set`), and reads back
+only when a notice is late, never when it has come, so neither Sushi's
+answer nor a confirmation was ever the value held. The confirmation cannot
+match the wrong send (each response is its own object, matched by Sushi's
+request id; each read-back is bound to its own ids). Fix, in
+`set_live_parameters`, the pedal's path only: after the sends and their
+confirmations, each value is read back (`_holds_value`) until Sushi holds
+it, every 1 ms for up to `PEDAL_HELD_TIMEOUT` (0.25 s); one not held is sent
+once more, in order, and one still not held is `LiveError` naming it, which
+the pedal's task says in /health. Whether `set_live_parameter`, a page's
+set, has the same gap is likely (the same `_wait`) and not changed here.
+The slow test is unchanged. Fast tests with a Sushi that answers at once and
+holds a set some reads later (failing on c4f176a's `live.py`), drops the
+heel's first set (sent again), or never holds it (`LiveError`). Measured
+again against the stand-in: the same latency, the rate past 100 CCs a
+second down from about 185 pairs a second to 145. *(2026-11-30)*
+
