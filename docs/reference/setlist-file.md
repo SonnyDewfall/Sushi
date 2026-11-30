@@ -4,8 +4,8 @@ A setlist is one file, `config/setlists/<name>.yaml`: the songs of a set in the
 order they are played, each naming the rig it is played on (#224). The agent
 follows one at a time, and C on the pedals steps on through its songs
 ([the agent](agent.md#setlists-224), [MIDI](midi.md#c-is-next-and-d-is-mute-all-224)).
-The page's setlist panel is not built yet; the agent's routes write these files,
-and they can be written by hand.
+The rack's setlist panel (the rig column's Setlists side, [the web UI](web-ui.md))
+writes these files through the agent's routes, and they can be written by hand.
 
 ```yaml
 # A setlist: songs in the order played, each a rig of config/rigs/ (docs/reference/setlist-file.md).

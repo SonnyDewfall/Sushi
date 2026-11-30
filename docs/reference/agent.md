@@ -1332,9 +1332,9 @@ in Chromium (`tool/tests/test_ui_mute_all.py`, `tool/tests/test_ui_tuner.py`).
 A setlist is `config/setlists/<name>.yaml`, the songs of a set in order, each a
 rig of `config/rigs/` ([the setlist file](setlist-file.md)). The agent follows
 one at a time, and while it does, C's Next steps through its songs instead of
-the rigs. The page's setlist panel and the stage's band are #224's parts 3 and
-4: these routes are what they will call, and `/health` already says what the
-band needs.
+the rigs. The rack's setlist panel and the Library's Rigs tab (#224's part 3,
+[the web UI](web-ui.md)) call these routes; the stage's band is part 4, and
+`/health` already says what it needs.
 
 ```bash
 curl localhost:8029/setlists
@@ -1503,11 +1503,13 @@ switched, and the answer's `current` (`{song, was}`) says where it is left:
   is no longer followed.
 
 The page's Lock holds a setlist edit's Undo (`rig.js`'s `UNDO_LOCKED_ACTS`),
-as the edits themselves will be in #224's part 3.
+as it holds the edits themselves (`lockRefusal(…, "setlist")`); Play and
+Leave are not held, as the rack's picker is not.
 
 **A rig deleted** (`POST /rigs/<name>/delete`, below) names the setlists with a
 song on it, `setlists` in its answer and a sentence in its `note`, and is not
-refused for it: each keeps its song, missing from then on.
+refused for it: each keeps its song, missing from then on. The rack says which
+in the activity zone ("Deleted clean · In friday", the rest on hover).
 
 **Not run on the rig**: no song has been switched on the laptop or heard. The
 agent's side is tested against the fake Sushi, the fake ports and a runner

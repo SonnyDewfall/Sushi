@@ -536,8 +536,8 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
 - **The rig box (#257, 2026-11-28).** The owner's words: "I have to scroll
   to save rigs and things. I would like stop rig, new rig, save, save as and
   revert to all be together at the top of the rigs section in a smaller
-  box." On the rack, the column's head is **RIGS** (where a "Rigs |
-  Setlists" switch is to go, #224), and under it one bordered box of two
+  box." On the rack, the column's head is **RIGS** (since #224's part 3 the
+  **Rigs | Setlists** switch, below), and under it one bordered box of two
   rows: **Start** (with no rig up) or **Switch** (with another rig chosen),
   **Stop** and **New rig…**; then **Save**, **Save as…** and **Revert…**,
   with the last save's time ("Saved 14:02"), why Save is off when it is,
@@ -564,6 +564,66 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   does not fit, with each button and row its full 48 px; it is above the
   list there too. The stage is untouched: its dropdown and its Start and
   Stop say the whole label, as they did.
+- **Setlists (#224, part 3, 2026-11-30).** The rig column's head is a
+  switch, **Rigs | Setlists**, kept in this browser as the open tab is
+  (`sushi-rig.column`). Rigs is the rig box and the list, as above;
+  **Setlists** is the setlists of `config/setlists/` ([the setlist
+  file](setlist-file.md)) in a select, one open (the playing one, or the
+  first), "playing" beside it while the agent follows it, and its songs in
+  order: each a grip, its number, its name (a tap chooses it, for Play or
+  Go to start from), what it is ("now" for the song playing, "missing" for a
+  song whose rig is not in `config/rigs/`, struck through, "added" for the
+  rig just added), **↑**, **↓** and **×**. Under them **Add rigs…**, then
+  **Play** (from song 1, the first whose rig is there, or from the song
+  chosen; `POST /rig/setlist/play`), or while it plays **Leave** (`POST
+  /rig/setlist/leave`: the rig that is up stays, and C steps through every
+  rig again) and **Go** (to the song chosen); **More…** (Delete, into
+  `config/setlists/.deleted/`, with no confirm, off for the playing
+  setlist); and **New setlist…**, just a name, checked as typed by the new
+  rig's rule, then **Create** (`POST /setlists/new`). Every edit sends the
+  whole list (`POST /setlists/<name>/songs`) and is one step of the one
+  Undo, whose title says it ("Undo songs of friday"); for the playing
+  setlist the page sends which song is current after it (`song`) when it
+  and `/health` agree, so a song moved is followed exactly, two on the same
+  rig included. A song change is not an Undo step. What each did is said in
+  the activity zone, the rig in its chip's place: "fuzz-lead · Added · song
+  2", "Moved up · song 5", "Removed", "Playing · song 3", "Left", and a
+  refusal kept until dismissed, the agent's words on hover. **Adding a
+  rig.** Add rigs… opens the Library drawer on its new **Rigs** tab (the
+  drawer now has **Plugins | Rigs**; a chain's "Add after…" opens it on
+  Plugins, and switching to Rigs shows the Setlists side): every rig of
+  `config/rigs/` with its channels in a word ("2 channels") and each
+  channel's input and plugins on hover (`GET /rigs/<rig>/channels`), where
+  it already is in the setlist ("in", "in ×2", "song 4" for the one just
+  added), a search, and **Place** (At the start, After each song, At the
+  end), where **Add** puts a rig; after an Add, Place follows the song
+  added. On a laptop (wider than 640 px) the drawer is **docked** beside the
+  rig column, which stays in reach (the rest of the rack is faded and inert,
+  the activity zone and its Undo are not), and a rig is **dragged** from it
+  with a mouse or a pen into the setlist: a gap opens between the songs
+  where it would land ("2 fuzz-lead"), and the drop is one edit; let go
+  elsewhere, nothing is added. On a phone the drawer is the sheet, and Add
+  with Place is the way in: a finger scrolls the list and is never a drag.
+  A song moves by its grip the same way (pointer events, captured, a move
+  of 5 px before it is a drag, Escape or a lost pointer cancelling it), or
+  by ↑ and ↓, the focus staying on the song moved. A song may repeat a rig.
+  **The lock** holds every edit (`lockRefusal(…, "setlist")`: ↑ ↓ ×, the
+  grips, Add, New setlist…, Delete, and their Undo), each off with the
+  reason as its title; Play, Go and Leave are allowed locked, as the rack's
+  picker switches rigs locked. The playing setlist can be edited unlocked.
+  **A rig deleted** from the Rigs side names the setlists that keep a song
+  on it, in the activity zone ("Deleted clean · In friday", the agent's
+  words on hover), and the song shows as missing there. The setlists are
+  read while they are on screen, every 3 s and at once when the playing
+  song, the Undo's next step or the rigs change. The decisions are
+  rig.js's (`setlistEdit`, `setlistSongsCall`, `gapAt`, `placeChoices`,
+  `placeIndex`, `placeAfterAdd`, `rigShelf`, `rigMatch`, `setlistRows`,
+  `setlistActs`, `setlistChoices`, `checkSetlistName`, `songChangeSaid`,
+  `setlistRefused`), tested on their own and in Chromium against the
+  agent's real routes over `ui_fake` (`tool/tests/test_ui_setlists.py`:
+  the drag on a laptop, Add and Place at a phone's width, reorder, remove,
+  missing, Play, Go and Leave, Undo, locked). The stage's song band is
+  #224's part 4.
 - **The amp.** A card at the top of its channel's tab (above), since the amp
   is in front of the board: the model's name and what it declares, faders for Input and Output in
   dB, Quality shown but not on a fader (it trades CPU for accuracy, not tone),
@@ -1685,6 +1745,12 @@ are tested in headless Chromium against the fake rig, where a tap is a click
 and "a pedal" is the fake Sushi's bypass changed under the agent: not on the
 rig's touch screen, not from a phone, and not with a real pedal's bypass
 arriving through the MIDI listener.
+
+Not run on the rig (2026-11-30): the setlist panel and the Library's Rigs
+tab (#224, part 3). Tested in headless Chromium against the agent's real
+setlist and song routes over the fake rig, where a drag is Playwright's mouse
+and "a phone" a 390 px viewport with a click for a tap: not on the rig's touch
+screen, not on a real phone, and no song change from the page has been heard.
 
 Not run on the rig (2026-11-29): a blend assigned from a strip's Blend row
 (#222), its Swap and its Undo. Tested in headless Chromium against the

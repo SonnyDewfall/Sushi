@@ -8837,3 +8837,47 @@ in view) and that a lifecycle command made it stand back; both corrected.
 The stage's order check passed over every hidden child; it now passes over
 the tuner's empty place alone. Tests: each fix's, in `test_tuner.py` and
 `test_ui_tuner.py`, each seen to fail without its fix. *(2026-11-30)*
+
+**The setlist panel and the Library's Rigs tab (#224, PR 3 of the
+setlists).** The page side of part 2's routes, as the 28 Nov mock-ups have
+it. **The rig column's head is a switch, Rigs | Setlists**, kept in the
+browser as the open tab is. **Setlists** lists `config/setlists/` in a
+select, opens one (the playing one, or the first), and shows its songs: a
+grip, the number, the name (a tap chooses it for Play or Go), "now",
+"missing" (struck through) or "added", ↑ ↓ and ×; then Add rigs…, Play or
+Leave and Go, More… (Delete), and New setlist…, which needs just a name.
+**Every edit is the whole list** sent to `POST /setlists/<name>/songs`, so
+each is one step of the one Undo with no new route; for the playing
+setlist the page sends the current song after the edit (`song`) when it and
+`/health` agree, so a song moved is followed exactly even with two songs on
+one rig, and leaves it out otherwise (and for the current song removed),
+where the agent's match decides. **Play** (from song 1 or the song chosen),
+**Go** and **Leave** are `POST /rig/setlist/play` and `/leave`, not Undo
+steps. **The Library drawer has tabs, Plugins | Rigs.** Rigs lists
+`config/rigs/` with each rig's channels in a word and the detail on hover,
+where it is in the setlist ("in", "in ×2", "song 4"), a search, and Place;
+Add puts a rig at the Place, which then follows it. On a laptop the drawer
+docks beside the rig column, which (with the activity zone and its Undo)
+stays out of the inert rest, and a rig is dragged into a gap between songs
+with pointer events (a gap opens where it would land; let go elsewhere,
+nothing happens); on a phone it is the sheet, and Add with Place is the
+touch path, a finger never starting a drag. A song moves by its grip the
+same way, or by ↑ and ↓. No list-reorder drag existed to reuse; this one
+keeps the knobs' conventions (`bindGestures`: captured, ended by release,
+cancel or a lost capture, nothing under it rebuilt meanwhile). **The lock**
+holds every edit (`lockRefusal(…, "setlist")`) and, as part 2 made it, their
+Undo; Play, Go and Leave are allowed locked, as the rack's picker switches
+rigs locked. **A rig deleted** now says the setlists that keep a song on it
+in the activity zone ("Deleted clean · In friday"), which part 2's answer
+carried and no page showed. The activity zone says each edit as the mock-up
+does ("fuzz-lead · Added · song 2", with Undo). `ui_fake`'s switch now takes
+a song change's setlist and writes it into the state file, as the real
+switch does. Expectations changed: `test_ui_rig_box`'s column order (the
+heading is the switch now, the hidden Setlists side after the list; still
+the heading alone over the box, then the list). Tests: `test_ui_setlists.py`
+(rig.js's decisions; in Chromium against the agent's real routes: the drag
+on a laptop, a drag let go elsewhere, Add and Place at a phone's width,
+reorder by grip and arrows, remove, missing after a rig's delete, Play, Go
+and Leave, the playing setlist edited and undone, locked, New and Delete).
+**Not run on the rig**, on its touch screen or on a real phone; no song
+change made from the page has been heard. *(2026-11-30)*

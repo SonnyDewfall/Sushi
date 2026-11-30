@@ -1920,10 +1920,18 @@ export function deletedOutcome(rig, answer) {
   if (!answer.ok) return { ok: false, title: `Not deleted: ${rig}`, reason: answer.reason, code: answer.code || null, retry: passing(answer) };
   const b = answer.body || {};
   const moves = programMoves(b.programs);
+  // The setlists with a song on it (#224), which keep that song as missing.
+  const setlists = Array.isArray(b.setlists) ? b.setlists.filter((n) => typeof n === "string") : [];
   return {
     ok: true, title: `Deleted ${rig}`,
     text: `${b.file} is now ${b.binned.file}. ${binGitText(b.git, b.git_note)}${moves.length ? ` ${moves.join("; ")}.` : ""}`,
     binned: { rig, entry: b.binned.entry, file: b.binned.file },
+    setlists,
+    inSetlists: setlists.length ? {
+      said: setlists.length === 1 ? `In ${setlists[0]}` : `In ${setlists.length} setlists`,
+      detail: `${setlists.join(", ")} ${setlists.length === 1 ? "keeps its song" : "each keep their song"} on ${rig}, `
+        + "shown as missing until the rig is back: C skips it. Undo puts the rig back.",
+    } : null,
   };
 }
 
@@ -2385,6 +2393,10 @@ export function lockRefusal(locked, op) {
   // A reload (#142) plays the rig's file as it is now: whatever the file
   // changed, plugins and channels too, and it may restart the rig.
   if (locked && op === "reload") return "Locked: a reload plays the rig's file as it is now, which can change the rig's structure or restart it, and the lock refuses it. Unlock to reload.";
+  // A setlist's edits (#224): what C steps through mid-set, the playing
+  // setlist's above all. Play and Leave are not edits: they switch rigs as
+  // the rack's picker does, which is not behind the lock on the rack.
+  if (locked && op === "setlist") return SETLIST_LOCKED;
   if (!locked || !(op in STRUCTURAL)) return null;
   return `Locked: ${STRUCTURAL[op]} changes the rig's structure, which the lock refuses. Unlock to edit it.`;
 }
@@ -4925,4 +4937,250 @@ export function elsewhereSaid(entry) {
     case "amp_model": return said("Amp", `Amp model: ${modelName(a.model)}`);
     default: return said("Changed", entry && entry.op ? `Changed: ${entry.op}` : "Changed");
   }
+}
+
+// ---------------------------------------------------------------- setlists (#224, part 3)
+// The rig column's Setlists side and the Library drawer's Rigs tab. A
+// setlist is the agent's (`GET /setlists`, `GET /setlists/<name>`), and
+// every edit here is the whole list sent again (`POST /setlists/<name>/songs`),
+// one Undo step each, the agent's. Play and Leave are the agent's song
+// routes (`POST /rig/setlist/play`, `/leave`), which are not Undo steps.
+// Songs count from 0 in every route and from 1 on the page.
+
+export const SETLIST_LOCKED = "Locked: editing a setlist changes what C steps through, which the lock refuses. Unlock to edit it.";
+
+const clampIndex = (x, lo, hi) => Math.min(hi, Math.max(lo, Number.isInteger(x) ? x : hi));
+
+// The songs as a save sends them: `rig`, and `name` only where the song has one.
+export function songsBody(songs) {
+  return (songs || []).map((s) => (typeof s.name === "string" && s.name ? { rig: s.rig, name: s.name } : { rig: s.rig }));
+}
+
+// The save of the whole list. `song` (from 0) says which song is current
+// after it, for the playing setlist: the page knows where a song it moved
+// went better than a match by rig and name, which two songs on one rig
+// would confuse. Left out for a setlist that is not playing (the agent
+// refuses it there) and for a removed current song (the agent's rule
+// then: the song that followed it is current, no switch).
+export function setlistSongsCall(name, songs, song = null) {
+  return { path: `/setlists/${encodeURIComponent(name)}/songs`,
+    json: { songs: songsBody(songs), ...(Number.isInteger(song) ? { song } : {}) } };
+}
+
+// One edit of the list, pure: `{op: "add", rig, at}` (a new song at `at`,
+// 0 the start, the length the end), `{op: "remove", index}` or `{op:
+// "move", from, to, how?}` (`how: "drag"` says "Moved", ↑ and ↓ say "Moved
+// up" or "Moved down"). `current` is the playing song's index, or null when
+// this setlist is not playing. `{songs, at, rig, title, said, current}`:
+// the list after, where the edited song is, the words for the activity bar
+// ("Added" · "song 4"), and the current song after (null: not playing, or
+// the current song itself removed). Null for an edit that changes nothing.
+export function setlistEdit(songs, edit, current = null) {
+  const list = (songs || []).map((s) => ({ rig: s.rig, name: typeof s.name === "string" && s.name ? s.name : null }));
+  const n = list.length;
+  const playing = Number.isInteger(current);
+  if (edit.op === "add") {
+    if (typeof edit.rig !== "string" || !edit.rig) return null;
+    const at = clampIndex(edit.at, 0, n);
+    list.splice(at, 0, { rig: edit.rig, name: null });
+    return { songs: list, at, rig: edit.rig, title: "Added", said: `song ${at + 1}`,
+      current: playing ? (at <= current ? current + 1 : current) : null };
+  }
+  if (edit.op === "remove") {
+    if (!(Number.isInteger(edit.index) && edit.index >= 0 && edit.index < n)) return null;
+    const [gone] = list.splice(edit.index, 1);
+    return { songs: list, at: edit.index, rig: gone.rig, title: "Removed", said: `song ${edit.index + 1}`,
+      current: !playing || current === edit.index ? null : edit.index < current ? current - 1 : current };
+  }
+  if (edit.op === "move") {
+    const from = edit.from;
+    if (!(Number.isInteger(from) && from >= 0 && from < n)) return null;
+    const to = clampIndex(edit.to, 0, n - 1);
+    if (to === from) return null;
+    const [song] = list.splice(from, 1);
+    list.splice(to, 0, song);
+    let after = playing ? current : null;
+    if (playing) {
+      if (current === from) after = to;
+      else if (from < current && to >= current) after = current - 1;
+      else if (from > current && to <= current) after = current + 1;
+    }
+    return { songs: list, at: to, rig: song.rig, title: edit.how === "drag" ? "Moved" : to < from ? "Moved up" : "Moved down",
+      said: `song ${to + 1}`, current: after };
+  }
+  return null;
+}
+
+// The gap a drop lands in: before the first row whose middle is below the
+// pointer, or after the last. `mids` are the rows' middles, top to bottom.
+export function gapAt(mids, y) {
+  let i = 0;
+  while (i < mids.length && y > mids[i]) i++;
+  return i;
+}
+
+// Where Add puts a rig (the drawer's Place): at the start, after each song,
+// or at the end, which follows the list as it grows. `value` is the
+// select's: "end", or the index the new song takes.
+export function placeChoices(songs) {
+  const list = songs || [];
+  const out = list.length ? [{ value: "0", label: "At the start" }] : [];
+  for (let k = 1; k < list.length; k++) out.push({ value: String(k), label: `After ${k} · ${list[k - 1].title || list[k - 1].rig}` });
+  out.push({ value: "end", label: "At the end" });
+  return out;
+}
+
+// The index a Place stands for in a list of `n` songs.
+export function placeIndex(value, n) {
+  if (value === "end" || value === null || value === undefined) return n;
+  const at = Number.parseInt(value, 10);
+  return Number.isInteger(at) ? Math.min(n, Math.max(0, at)) : n;
+}
+
+// The Place after an add at `at`: after the song just added, so the next Add
+// follows it (the mock-up's "After 4 · electric-clean"), or still the end.
+export function placeAfterAdd(value, at) {
+  return value === "end" || value === null || value === undefined ? "end" : String(at + 1);
+}
+
+// What a Place shown before an edit is after it: the same place where it
+// still is one, else the end.
+export function placeKept(value, n) {
+  if (value === "end" || value === null || value === undefined) return "end";
+  const at = Number.parseInt(value, 10);
+  return Number.isInteger(at) && at >= 0 && at < n ? String(at) : "end";
+}
+
+// The Library's Rigs tab: each rig of config/rigs/ (GET /rigs) with its
+// channels in a word ("2 channels") and the detail on hover (each channel,
+// its input and its plugins, from GET /rigs/<rig>/channels), and where it
+// is in the setlist open: "in", "in ×2", or "song 4" for the rig just added.
+export function rigShelf(rigsAnswer, byRig, songs, added = null) {
+  const rigs = rigsAnswer && rigsAnswer.ok && Array.isArray(rigsAnswer.body.rigs) ? rigsAnswer.body.rigs : [];
+  const list = songs || [];
+  return rigs.map((name) => {
+    const answer = byRig ? byRig[name] : null;
+    const channels = answer && answer.ok && Array.isArray(answer.body.channels) ? answer.body.channels : null;
+    const count = channels ? `${channels.length} channel${channels.length === 1 ? "" : "s"}` : answer ? "Unreadable" : "";
+    const detail = channels
+      ? channels.map((c) => `${c.name} (${c.input || "no input"}, ${c.width || "?"}): ${(c.plugins || []).filter(Boolean).join(", ") || "no plugins"}`).join("\n")
+      : answer ? `${name} could not be read: ${answer.reason || "no reason given"}` : `${name}: reading its channels…`;
+    const uses = list.map((s, i) => (s.rig === name ? i : -1)).filter((i) => i >= 0);
+    const just = !!added && added.rig === name && list[added.at] && list[added.at].rig === name;
+    const note = just ? `song ${added.at + 1}` : uses.length > 1 ? `in ×${uses.length}` : uses.length ? "in" : "";
+    const noteTitle = uses.length ? `In the setlist as song${uses.length > 1 ? "s" : ""} ${uses.map((i) => i + 1).join(", ")}` : "";
+    return { name, count, title: detail, uses, note, noteTitle, just };
+  });
+}
+
+// The playing setlist, as /health says it (`rig.setlist`), or null.
+export function setlistPlaying(health) {
+  const rig = health && health.ok ? health.body.rig || {} : {};
+  const band = rig.running ? rig.setlist : null;
+  return band && typeof band.name === "string" && Number.isInteger(band.song) ? band : null;
+}
+
+// The rows of the setlist open: `{index, n, rig, title, missing, current, why}`,
+// `why` the hover of a missing song.
+export function setlistRows(songs, current = null) {
+  return (songs || []).map((s, i) => ({
+    index: i, n: i + 1, rig: s.rig, title: s.title || s.name || s.rig, named: !!s.name, missing: !!s.missing,
+    current: i === current,
+    why: s.missing ? `${s.rig} is not in config/rigs/ (deleted or renamed): C skips this song, and Play cannot start on it.` : null,
+  }));
+}
+
+// What an edit is refused for before it is sent, or null.
+export function setlistEditBlocked({ locked = false, pending = false } = {}) {
+  if (locked) return SETLIST_LOCKED;
+  if (pending) return "One setlist change at a time: the last is still being written.";
+  return null;
+}
+
+// Play, Go and Leave, for setlist `name` open with `rows`: Play from song 1
+// (the first whose rig is there, as the agent chooses) or from the song
+// chosen; while it plays, Leave, and Go to a chosen song other than the
+// current one. None is an edit, and none is behind the lock (the rack's
+// picker switches rigs locked too). Each `{label, disabled, title, song}`.
+export function setlistActs({ name, rows, playing, running, chosen = null, pending = false }) {
+  const here = !!playing && playing.name === name;
+  const pick = Number.isInteger(chosen) && rows[chosen] ? rows[chosen] : null;
+  const busy = pending ? "Wait: a song change is under way." : null;
+  const startable = (row) => (row.missing ? `Song ${row.n}, ${row.title}, is missing: ${row.rig} is not in config/rigs/.` : null);
+  const switches = (row) => `switches to ${row.rig}, live where it can`;
+  if (here) {
+    const leave = { label: "Leave", disabled: !!busy, song: null,
+      title: busy || `Leave ${name}: ${playing.rig || "the rig that is up"} stays up, and C goes back to stepping through every rig.` };
+    let go = null;
+    if (pick && pick.index !== playing.song) {
+      const why = busy || startable(pick);
+      go = { label: "Go", disabled: !!why, song: pick.index,
+        title: why || `Go to song ${pick.n}, ${pick.title}: ${switches(pick)}. Not an Undo step.` };
+    }
+    return { play: null, leave, go };
+  }
+  let why = busy;
+  if (!why && !running) why = "Start a rig first: Play switches from the rig that is up.";
+  if (!why && !rows.length) why = `${name} has no songs yet: add rigs to it.`;
+  if (!why && rows.every((r) => r.missing)) why = `Every song of ${name} is missing: none of its rigs is in config/rigs/.`;
+  if (!why && pick) why = startable(pick);
+  const first = rows.find((r) => !r.missing);
+  const from = pick || first;
+  const other = playing ? ` It leaves ${playing.name}.` : "";
+  return {
+    play: { label: "Play", disabled: !!why, song: pick ? pick.index : null,
+      title: why || `Play ${name} from song ${from.n}, ${from.title}: ${switches(from)}. C then steps through its songs.${other}` },
+    leave: null, go: null,
+  };
+}
+
+// A new setlist's name, as the agent checks it (save.validate_name, the
+// rule a rig's name follows): the reason it will not do, or null.
+export function checkSetlistName(name, taken = []) {
+  const n = typeof name === "string" ? name : "";
+  if (!n) return "Name the setlist: it becomes config/setlists/<name>.yaml.";
+  if (!NAME_RE.test(n)) {
+    return "A setlist's name is lowercase letters, digits, '-' and '_', starting with a letter or digit, "
+      + "at most 64 characters: it becomes config/setlists/<name>.yaml.";
+  }
+  if (taken.includes(n)) return `A setlist called ${n} already exists: choose another name.`;
+  return null;
+}
+
+// The setlists' select: each by name, one that will not read or has a song
+// missing said after it. The one playing is said beside the select, as the
+// mock-up has it, and in its option's title.
+export function setlistChoices(listAnswer, playing = null) {
+  const lists = listAnswer && listAnswer.ok && Array.isArray(listAnswer.body.setlists) ? listAnswer.body.setlists : [];
+  return lists.map((s) => {
+    const marks = [];
+    const now = playing && playing.name === s.name ? " Playing now." : "";
+    if (s.problem) marks.push("unreadable");
+    else if (s.missing) marks.push(`${s.missing} missing`);
+    return { value: s.name, label: marks.length ? `${s.name} · ${marks.join(" · ")}` : s.name,
+      title: (s.problem ? `${s.file} cannot be used: ${s.problem}` : `${s.file}: ${s.count} song${s.count === 1 ? "" : "s"}.`) + now };
+  });
+}
+
+// A song change's or an edit's refusal, in a few words: `{ok: false, title,
+// said, detail}`. `title` is the page's ("Not added", "Not played").
+export function setlistRefused(title, answer) {
+  const reason = answer.reason || "no reason given";
+  return { ok: false, title, said: answer.code === "busy" ? "Busy" : shortSaid(reason, 40, title), detail: reason };
+}
+
+// What a Play or a Go said: "Playing" · "song 3", with what plays in its title.
+export function songChangeSaid(answer) {
+  const b = answer.body || {};
+  const how = b.how === "same rig" ? "on the rig already up: nothing switched"
+    : b.how === "live" ? `switched to ${b.rig} live` : b.how === "restart" ? `switched to ${b.rig} by restart` : `on ${b.rig}`;
+  return { ok: true, title: "Playing", said: `song ${(b.song ?? 0) + 1}`,
+    detail: `${b.setlist}: song ${(b.song ?? 0) + 1} of ${b.count}, ${b.title}, ${how}. A song change is not an Undo step.` };
+}
+
+// The Rigs tab's search: every word typed, in any case, in the rig's name.
+export function rigMatch(name, query) {
+  const words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+  const hay = String(name || "").toLowerCase();
+  return words.every((w) => hay.includes(w));
 }
