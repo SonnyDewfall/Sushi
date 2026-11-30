@@ -46,7 +46,9 @@ and busy, over a stand-in for what they run. Invented: the whole of what a
 lifecycle step does (it flips the rig up or down and records the call), and
 the answer of a switch (`switch_held`), shaped as `Agent._switch_held`
 builds one -- `how`, `why` as `RestartReason.as_dict` gives it, `seconds` --
-but decided by the test, not by `rigfile.diff`. GET /rig/load answers with
+but decided by the test, not by `rigfile.diff`; a song change's switch
+(#224) hands it the setlist, which `UiSave.keep_setlist` writes into the
+state file with the rig, as the real switch does. GET /rig/load answers with
 `fixtures/pw-top-b-n2.txt`, which is test_top.py's sample of `pw-top -b -n 2`
 (said there to be real output, trimmed) copied as it is.
 
@@ -131,7 +133,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sushi_rig import midi_listener
-from sushi_rig.agent import Agent, Switching, SwitchRefused
+from sushi_rig import setlist as setlist_module
+from sushi_rig.agent import KEEP_SETLIST, Agent, Switching, SwitchRefused
 from sushi_rig.supervisor import AmpRestart
 from sushi_rig.library import IRI, Literal, parse_turtle
 from sushi_rig.live import LiveError, decide_move
@@ -694,6 +697,7 @@ class UiSave:
         self.config = self.compile_running()
         lifecycle.on_restart = self.restarted
         lifecycle.on_switch = self.switched
+        lifecycle.on_setlist = self.keep_setlist
         # Recording (`UiRecorder`): a machine file and the config `up --rig`
         # compiles, at real paths the state file names, and a recorder.
         self.recorder = UiRecorder(self.root, self.state) if record else None
@@ -739,6 +743,11 @@ class UiSave:
     def write_state(self, state):
         self.state = copy.deepcopy(state)
         self.lifecycle.rig = state["config_name"]
+
+    def keep_setlist(self, held):
+        """The playing setlist a song change's switch leaves in the state
+        file (#224): `(name, song)`, as `setlist.with_playing` writes it."""
+        self.state = setlist_module.with_playing(self.state, held)
 
     def switched(self, name):
         """A switch into the running rig's own file as it now stands (a
@@ -1115,6 +1124,7 @@ class UiLifecycle:
         self.agent: Agent | None = None
         self.on_restart = None  # `UiSave.restarted`, when there is a rig file
         self.on_switch = None  # `UiSave.switched`, likewise
+        self.on_setlist = None  # `UiSave.keep_setlist`, likewise: a song change's setlist (#224)
         # What `up` warns of on stderr as an `up` or a restart brings a rig
         # up (#246), one line each, as `Supervisor._start` writes them.
         self.warnings: list[str] = []
@@ -1151,7 +1161,8 @@ class UiLifecycle:
     def _warned(self) -> str:
         return "".join(f"warning: {line}\n" for line in self.warnings)
 
-    async def switch_held(self, origin, name, program, mark, discarded=None, remove_tracks=(), amp_on=False):
+    async def switch_held(self, origin, name, program, mark, discarded=None, remove_tracks=(), amp_on=False,
+                          setlist=KEEP_SETLIST):
         # `discarded`: the unsaved work a revert or a load drops, which the
         # agent's real switch puts back (`agent.discard_plan`); this stand-in
         # changes no value, so it has nothing to put back. `remove_tracks`:
@@ -1178,6 +1189,10 @@ class UiLifecycle:
         self.rig = name
         if self.on_switch:
             self.on_switch(name)
+        if setlist is not KEEP_SETLIST and self.on_setlist:
+            # A song change (#224): the state file names the song with the
+            # rig, as the real switch writes them in one go.
+            self.on_setlist(setlist)
         if how != "live" and same and self.on_restart:
             # A switch by restart into the rig that runs (a reload, #142)
             # starts it again from its file, as `restart` does: a channel

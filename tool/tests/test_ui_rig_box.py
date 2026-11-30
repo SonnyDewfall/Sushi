@@ -61,11 +61,14 @@ def test_the_box_is_at_the_top_of_rigs_with_the_five_in_order_and_no_save_headin
     page = rack(browser, twelve)
     p = page.page
     rigs = p.get_by_role("region", name="Rigs")
-    # RIGS, then the box, then the list: the heading alone over the box,
-    # where #224's "Rigs | Setlists" switch is to go.
+    # The heading, then the box, then the list: the heading alone over the
+    # box. Since #224's part 3 the heading is the "Rigs | Setlists" switch,
+    # on Rigs, and the setlists' side after the list is hidden.
     order = rigs.evaluate("""(s) => [...s.children].map((e) => e.tagName === 'H2' ? 'h2:' + e.textContent
       : e.classList.contains('rig-box') ? 'box' : e.querySelector('.rig-list') ? 'list' : e.className)""")
-    assert order == ["h2:RIGS", "box", "list"], order
+    assert order == ["h2:RigsSetlists", "box", "list", "setlist-panel"], order
+    expect(rigs.locator("h2 button", has_text="Rigs")).to_have_attribute("aria-pressed", "true")
+    expect(rigs.locator(".setlist-panel")).to_be_hidden()
     box, five = box_buttons(p)
     for button in five:
         expect(button).to_be_visible()

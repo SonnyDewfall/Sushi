@@ -51,6 +51,15 @@ const UNLOCK_MS = 4000;
 const LOCK_KEY = "sushi-rig.locked";
 // The rack's open tab, kept in this browser (#135): `R.tabToRemember`'s record.
 const TAB_KEY = "sushi-rig.tab";
+// The rig column's side, Rigs or Setlists (#224), kept as the open tab is.
+const COLUMN_KEY = "sushi-rig.column";
+// The setlists (GET /setlists, and the one open) are read again this often
+// while their side or the Library's Rigs tab is shown, and at once when the
+// playing song, the Undo's next step or the rigs change (`setlistsDue`).
+const SETLISTS_MS = 3000;
+// How far a press on a grip or a rig moves before it is a drag (px): less is
+// a tap.
+const DRAG_START_PX = 5;
 // amp/models is listed again this often while the page is open, so a model
 // copied in shows in the picker without a reload; a failed listing is asked
 // for again after RETRY_MS.
@@ -84,6 +93,12 @@ function readTab() {
 }
 function writeTab(text) {
   try { localStorage.setItem(TAB_KEY, text); } catch { /* the page still works */ }
+}
+function readColumn() {
+  try { return localStorage.getItem(COLUMN_KEY) === "setlists" ? "setlists" : "rigs"; } catch { return "rigs"; }
+}
+function writeColumn(side) {
+  try { localStorage.setItem(COLUMN_KEY, side); } catch { /* the page still works */ }
 }
 
 // The problems dismissed in this browser (#261), as R.readDismissed reads
@@ -137,7 +152,7 @@ const state = {
   // Deleting a rig from the rack's picker (#129): the delete in flight, a
   // refusal (until dismissed), and where the focus goes after. No confirm
   // and no Undo of its own: the one Undo puts a rig back (#209).
-  bin: { pending: false, said: null, focus: null },
+  bin: { pending: false, said: null, focus: null, note: null },  // `note`: the setlists a delete left a missing song in (#224)
   rigsRunKey: null,          // the run GET /rigs was last read for (`R.runKeyOf`): its `running` follows the run
   pending: null,             // this page's lifecycle command in flight: {op, name}
   saving: null,              // this page's save in flight: {name}, null for the running rig's own file
@@ -216,6 +231,17 @@ const state = {
   // Mute all (#224): a tap in flight, and what the last tap said (with its
   // time, gone after R.NOTICE_MS when it worked).
   muteUi: { pending: false, said: null },
+  // Setlists (#224, part 3): the rig column's side ("rigs" or "setlists"),
+  // GET /setlists (when, and for what it was read: `setlistsDue`), and the
+  // panel: the setlist open and its GET /setlists/<name>, the song chosen
+  // to Play or Go from, the edit or song change in flight, what the last
+  // said (with its time), the New setlist form, More…'s row, the drag under
+  // way, the rig just added (the Rigs tab's "song 4"), the drawer's Place,
+  // and where the focus goes after a rebuild.
+  column: readColumn(),
+  setlists: null, setlistsAt: 0, setlistsKey: null,
+  setlistUi: { open: null, answer: null, chosen: null, pending: null, said: null, newOpen: false, newName: "",
+    more: false, drag: null, added: null, place: "end", focus: null, version: 0, form: null },
   pollSeq: 0, seq: 0, timer: null, polling: false,
   pollAgain: false,          // a push or a kick came while a poll was in flight: poll again when it ends
   stream: null, streamed: false,  // the EventSource (#139), and whether it has opened once
@@ -658,6 +684,10 @@ async function poll() {
       // Every rig's channels only while Add channel is open: "start from".
       if (state.wiring.adding) inBackground("rig channels", refreshAllRigChannels);
     }
+    // The setlists (#224) while they are on screen, and every rig's channels
+    // for the Library's Rigs tab while it is open.
+    if (setlistsShown()) inBackground("setlists", refreshSetlists);
+    if (state.screen === "rack" && state.drawer && state.drawer.tab === "rigs") inBackground("rig channels", refreshAllRigChannels);
   } finally {
     state.polling = false;
     state.timer = setTimeout(poll, POLL_MS);
@@ -1541,6 +1571,11 @@ async function undo(opts = {}) {
     dropReloadOffer();
     refreshReload(true).then(render);
     if (state.revert.open) refreshSaves();
+    // A setlist's edit undone (#224): its songs read again, and the rig
+    // "just added" is no longer that.
+    state.setlistUi.added = null;
+    state.setlistUi.version += 1;  // a read from before the Undo is dropped
+    if (setlistsShown()) refreshSetlists(true).then(render);
   }
 }
 
@@ -2074,6 +2109,11 @@ function rigsRegion(el, { newRig = false, deletes = false, dropdown = null, titl
     actResult({ id: actId(b, "d"), cls: "save-result rig-deleted", ok: false, title: b.title, detail: b.reason || null,
       dismiss: () => { state.bin.said = null; render(); } });
   }
+  if (bin && state.bin.note) {
+    const n = state.bin.note;
+    actResult({ id: actId(n, "d"), cls: "rig-in-setlists", ok: true, title: n.title, said: n.said, detail: n.detail,
+      dismiss: () => { state.bin.note = null; render(); } });
+  }
   if (rebuilt && state.bin.focus) {
     const target = el.querySelector(state.bin.focus);
     if (target) { state.bin.focus = null; target.focus(); }
@@ -2108,7 +2148,8 @@ function undoNotice() {
 function armNotices() {
   clearTimeout(noticeTimer);
   noticeTimer = null;
-  const wait = R.nextNoticeIn([state.takesOpen.result, state.recordResult, undoNotice(), state.muteUi.said, ...state.elsewhere], noticeClock());
+  const wait = R.nextNoticeIn([state.takesOpen.result, state.recordResult, undoNotice(), state.muteUi.said, state.setlistUi.said,
+    state.bin.note, ...state.elsewhere], noticeClock());
   if (wait !== null) noticeTimer = setTimeout(expireNotices, wait);
 }
 
@@ -2133,7 +2174,9 @@ function expireNotices() {
   const undoDone = R.noticeDone(undoNotice(), now);
   const elsewhereDone = state.elsewhere.some((e) => R.noticeDone(e, now));
   const muteDone = R.noticeDone(state.muteUi.said, now);
-  if (openDone || recordDone || undoDone || elsewhereDone || muteDone) {
+  const setlistDone = R.noticeDone(state.setlistUi.said, now);
+  const binNoteDone = R.noticeDone(state.bin.note, now);
+  if (openDone || recordDone || undoDone || elsewhereDone || muteDone || setlistDone || binNoteDone) {
     const active = document.activeElement;
     const held = active && active !== document.body ? active : null;
     const item = held && held.closest(".act-item");
@@ -2145,6 +2188,8 @@ function expireNotices() {
     if (openDone) state.takesOpen.result = null;
     if (recordDone) state.recordResult = null;
     if (muteDone) state.muteUi.said = null;
+    if (setlistDone) state.setlistUi.said = null;
+    if (binNoteDone) state.bin.note = null;
     state.elsewhere = state.elsewhere.filter((e) => !R.noticeDone(e, now));
     render();
     if (held && !held.isConnected) {
@@ -2172,6 +2217,10 @@ async function deleteRig(rig) {
   // No confirm and no Undo of its own (#209): the one Undo puts it back,
   // and says so; only a refusal is said here, in a few words.
   b.said = said.ok ? null : said;
+  // The setlists it leaves a missing song in (#224), said for R.NOTICE_MS.
+  b.note = said.ok && said.inSetlists ? { ok: true, title: said.title, said: said.inSetlists.said, detail: said.inSetlists.detail,
+    at: noticeClock() } : null;
+  if (b.note) armNotices();
   if (said.ok) {
     if (state.chosen === rig) state.chosen = null;
     b.focus = ".rig-list button.rig";
@@ -2817,11 +2866,13 @@ function rackFrame() {
   Object.assign(regions, activityFrame(regions.undo));
   // The SAVE heading that stood over Save is gone (#257): its buttons are in
   // the rig box, and the count of unsaved changes is on Save, as it was.
-  // The head of the column is RIGS alone, where a "Rigs | Setlists" switch
-  // is to go (#224).
-  regions.rigs = h("section", { class: "rigs", "aria-label": "Rigs" }, h("h2", {}, "RIGS"),
-    h("div", { class: "rig-box", role: "group", "aria-label": "Rig actions" }, regions.rigActs, regions.save),
-    regions.rigList);
+  // The head of the column is its switch, Rigs | Setlists (#224): the rig
+  // box and the list of rigs, or the setlists (`columnRegion`).
+  regions.columnSwitch = h("h2", { class: "column-switch" });
+  regions.rigBox = h("div", { class: "rig-box", role: "group", "aria-label": "Rig actions" }, regions.rigActs, regions.save);
+  regions.setlists = h("div", { class: "setlist-panel", role: "group", "aria-label": "Setlists", hidden: true });
+  regions.rigs = h("section", { class: "rigs", "aria-label": "Rigs" }, regions.columnSwitch, regions.rigBox,
+    regions.rigList, regions.setlists);
   // The open tab's panel (#135): the amp first, in the tab of the channel it
   // is in front of (between the guitar and the board), then that chain.
   regions.panel.append(regions.amp, regions.rack);
@@ -3516,10 +3567,46 @@ function drawAddSlot(parts, track, slot) {
 // what it is (`back`), not by the element, which may be gone when it closes.
 // The focus goes into it (`drawerRegion`, `drawerHome`).
 function openDrawer(track, slot) {
-  state.drawer = { track, slot, query: "", run: shownRun(),
+  state.drawer = { track, slot, query: "", run: shownRun(), tab: "plugins", rigQuery: "",
     back: slot ? { track, key: slot.key, index: slot.index } : { browse: true } };
   inBackground("names", refreshNames);
   render();
+}
+
+// The drawer on its Rigs tab (#224), from the setlist panel's Add rigs…: on
+// a laptop docked beside the rig column, which stays in reach for a rig to
+// be dragged into a gap between songs; on a phone the sheet, with Add and
+// Place. Every rig's channels are read for the entries' words.
+function openRigsDrawer() {
+  state.drawer = { track: null, slot: null, query: "", run: shownRun(), tab: "rigs", rigQuery: "", back: { setlist: true } };
+  inBackground("rig channels", refreshAllRigChannels);
+  render();
+}
+
+// The drawer's tab, Plugins or Rigs: the same drawer, opened for the same
+// place, showing the other list.
+function drawerTab(tab) {
+  const d = state.drawer;
+  if (!d || d.tab === tab) return;
+  d.tab = tab;
+  d.said = null;
+  if (tab === "rigs") {
+    inBackground("rig channels", refreshAllRigChannels);
+    // The setlist a rig goes into is the one open in the rig column: shown,
+    // so a drag has somewhere to land and an Add is seen to land.
+    if (state.column !== "setlists") { state.column = "setlists"; writeColumn("setlists"); }
+    inBackground("setlists", refreshSetlists);
+  }
+  render();
+  const parts = state.drawerParts;
+  const pressed = parts && parts.sheet.querySelector(`.drawer-tabs [data-tab="${tab}"]`);
+  if (pressed) pressed.focus({ preventScroll: true });
+}
+
+// Whether the drawer is docked beside the rig column (its Rigs tab, on a
+// laptop's width): the column and the activity zone stay in reach under it.
+function drawerDocked() {
+  return !!state.drawer && state.drawer.tab === "rigs" && matchMedia(WIDE).matches;
 }
 
 function closeDrawer() {
@@ -3541,7 +3628,8 @@ function focusBack(back) {
   const places = [...rack.querySelectorAll(".add-slot")];
   const button = (place) => (place ? place.querySelector("button.add") : null);
   let to = null;
-  if (back.browse) to = rack.querySelector("button.browse-library") || button(places[0]);
+  if (back.setlist) to = document.querySelector("button.setlist-add") || document.querySelector(".column-switch button[aria-pressed=\"true\"]");
+  else if (back.browse) to = rack.querySelector("button.browse-library") || button(places[0]);
   else if (rack.querySelector(`#t-${CSS.escape(back.track)}`) && places.length) {
     to = button(places.find((p) => p.dataset.slot === back.key))
       || button(places[Math.max(0, Math.min(back.index - 1, places.length - 1))]);
@@ -3563,8 +3651,19 @@ function drawerHome(parts) {
 // is inert meanwhile.
 document.addEventListener("keydown", (event) => {
   if (!state.drawer || !state.drawerParts) return;
-  if (event.key === "Escape") { event.preventDefault(); closeDrawer(); return; }
+  if (event.key === "Escape") {
+    // Taken already by what had the focus (the New setlist name closes its
+    // own form): not the drawer's too.
+    if (event.defaultPrevented) return;
+    event.preventDefault();
+    if (state.setlistUi.drag) { dragEnd(false); return; }
+    closeDrawer();
+    return;
+  }
   if (event.key !== "Tab") return;
+  // Docked (#224), the rig column and the activity zone are in reach beside
+  // it: the Tab goes through them as through the drawer, the rest inert.
+  if (drawerDocked()) return;
   const sheet = state.drawerParts.sheet;
   const stops = [...sheet.querySelectorAll("button, input")].filter((e) => !e.disabled && e.offsetParent !== null);
   if (!stops.length) return;
@@ -3672,10 +3771,30 @@ function knowAdded(track, entry, args) {
 function drawerRegion(el, model) {
   const frame = el.parentNode;
   const open = !!state.drawer;
-  for (const child of frame ? frame.children : []) if (child !== el) child.inert = open;
+  // The Rigs tab (#224) keeps the activity zone in reach (its Undo, what an
+  // Add said), and docked, the rig column too, for a rig dragged into it.
+  const rigsTab = open && state.drawer.tab === "rigs";
+  const docked = open && drawerDocked();
+  for (const child of frame ? frame.children : []) {
+    if (child === el) continue;
+    const body = child.classList.contains("rack-body");
+    child.inert = open && !((rigsTab && child === state.regions.activity) || (docked && body));
+    if (body) for (const c of child.children) c.inert = docked && !c.classList.contains("side");
+  }
+  el.classList.toggle("docked", docked);
+  if (frame) frame.classList.toggle("docking", docked);
   el.hidden = !open;
   if (!open) { patch(el, "closed", () => []); return; }
   const d = state.drawer;
+  if (docked) {
+    const side = frame.querySelector(".side");
+    const zone = state.regions.activity;
+    // From the column's left edge to the window's right: the page is centred
+    // in a wide window, so the column is not at the window's edge.
+    const right = side ? document.documentElement.clientWidth - Math.round(side.getBoundingClientRect().left) : 320;
+    el.style.setProperty("--dock-right", `${Math.max(0, right)}px`);
+    el.style.setProperty("--dock-top", `${Math.max(8, zone ? Math.round(zone.getBoundingClientRect().bottom) + 8 : 56)}px`);
+  }
   // Opened while /health did not answer: it is for the first rig it sees
   // once it answers (review of #130: one opened then stayed on no rig, and
   // an add from it did nothing). Until then it adds nothing, and says why.
@@ -3687,19 +3806,37 @@ function drawerRegion(el, model) {
   const slot = d.slot ? (track ? R.addSlots(track).find((x) => x.key === d.slot.key) : null) || d.slot : null;
   if (slot) d.slot = slot;
   const where = !d.slot ? "Look through what can be added." : d.slot.first ? `Add at the start of ${d.track}` : `Add after ${d.slot.after} on ${d.track}`;
-  patch(el, JSON.stringify(["open", d.track, d.slot && d.slot.key]), () => {
-    const parts = { list: h("div", { class: "drawer-list" }), why: h("p", { class: "drawer-why", role: "status" }) };
-    parts.search = h("input", { type: "search", name: "library-search", placeholder: "Search by name or kind",
-      "aria-label": "Search the library", autocomplete: "off", spellcheck: "false",
-      oninput: (event) => { d.query = event.target.value; filterDrawer(parts); } });
-    parts.search.value = d.query;
+  patch(el, JSON.stringify(["open", d.tab, d.track, d.slot && d.slot.key]), () => {
+    const parts = { tab: d.tab, list: h("div", { class: "drawer-list" }), why: h("p", { class: "drawer-why", role: "status" }) };
+    const rigs = d.tab === "rigs";
+    parts.search = h("input", { type: "search", name: rigs ? "rigs-search" : "library-search",
+      placeholder: rigs ? "Search rigs" : "Search by name or kind",
+      "aria-label": rigs ? "Search the rigs" : "Search the library", autocomplete: "off", spellcheck: "false",
+      oninput: (event) => {
+        if (rigs) { d.rigQuery = event.target.value; filterRigs(parts); } else { d.query = event.target.value; filterDrawer(parts); }
+      } });
+    parts.search.value = rigs ? d.rigQuery : d.query;
     parts.close = h("button", { class: "drawer-close", "aria-label": "Close the library", onclick: closeDrawer }, "Close");
-    const sheet = h("div", { class: "drawer-sheet", role: "dialog", "aria-modal": "true", "aria-labelledby": "drawer-title", tabindex: "-1" },
+    // Plugins | Rigs (#224), after Close in the order a Tab takes (Close is
+    // the sheet's first stop), shown before it.
+    parts.tabs = h("div", { class: "drawer-tabs", role: "tablist", "aria-label": "Library" },
+      [["plugins", "Plugins", "Plugins to add to a chain"], ["rigs", "Rigs", "Rigs of config/rigs/ to add to a setlist"]].map(([tab, label, title]) =>
+        h("button", { type: "button", role: "tab", class: "drawer-tab", "data-tab": tab, "aria-selected": String(d.tab === tab),
+          tabindex: d.tab === tab ? "0" : "-1", title, onclick: () => drawerTab(tab) }, label)));
+    parts.where = h("p", { class: "drawer-where" }, rigs ? "" : where);
+    if (rigs) {
+      parts.place = h("select", { name: "setlist-place", class: "drawer-place-pick", "aria-label": "Place",
+        title: "Where Add puts a rig in the setlist",
+        onchange: (event) => { state.setlistUi.place = event.target.value; render(); } });
+      parts.placeRow = h("label", { class: "drawer-place" }, h("span", {}, "Place"), parts.place);
+    }
+    const sheet = h("div", { class: `drawer-sheet${rigs ? " rigs-sheet" : ""}`, role: "dialog", "aria-modal": "true",
+      "aria-labelledby": "drawer-title", tabindex: "-1" },
     h("div", { class: "drawer-head" },
       h("div", { class: "drawer-title" },
         h("h2", { id: "drawer-title" }, "LIBRARY"),
-        parts.close),
-      h("p", { class: "drawer-where" }, where),
+        parts.close, parts.tabs),
+      parts.where, parts.placeRow || null,
       parts.search, parts.why),
     parts.list);
     parts.sheet = sheet;
@@ -3707,6 +3844,7 @@ function drawerRegion(el, model) {
     return [h("div", { class: "drawer-back", "aria-hidden": "true", onclick: closeDrawer }), sheet];
   });
   const parts = state.drawerParts;
+  if (d.tab === "rigs") { rigsDrawerRegion(parts, docked); return; }
   patch(parts.list, JSON.stringify([state.library ? state.library.plugins.map((p) => p.uri) : null, state.libraryError]), () => {
     parts.entries = [];
     parts.groups = [];
@@ -3785,6 +3923,639 @@ function filterDrawer(parts) {
   if (nothing) nothing.hidden = any;
 }
 
+// ---------------------------------------------------------------- setlists (#224, part 3)
+// The rig column's Setlists side (Rigs | Setlists) and the Library drawer's
+// Rigs tab. What a setlist is, and every edit's Undo, is the agent's: each
+// edit here sends the whole list (`POST /setlists/<name>/songs`), one Undo
+// step through the one Undo (#209); Play and Leave are its song routes,
+// which are not. The decisions are rig.js's (`setlistEdit`, `setlistActs`,
+// `rigShelf`, `placeChoices`, `gapAt`...).
+//
+// A rig goes into a setlist by a drag from the Library's Rigs tab into a gap
+// between songs (pointer events, a mouse or a pen: the drawer is docked
+// beside the column on a laptop), or by its Add, at the drawer's Place, which
+// is the touch path on a phone. A song moves by its grip (a drag) or by ↑ and
+// ↓, and goes by ×. Every edit is behind the lock, Play and Leave are not
+// (the rack's picker switches rigs locked too).
+
+// Whether the setlists are on screen: their side of the rig column, or the
+// Library's Rigs tab, which adds to the setlist open there.
+function setlistsShown() {
+  return state.screen === "rack" && (state.column === "setlists" || (!!state.drawer && state.drawer.tab === "rigs"));
+}
+
+// What makes the setlists worth reading again at once: the playing song (a
+// press of C, a song change from anywhere), the Undo's next step (an edit or
+// an Undo from any page), and the rigs (one deleted leaves a song missing).
+function setlistsKeyNow() {
+  const band = R.setlistPlaying(state.health);
+  const next = state.undo.answer && state.undo.answer.ok ? state.undo.answer.body.next : null;
+  const rigs = state.rigs && state.rigs.ok ? state.rigs.body.rigs : null;
+  return JSON.stringify([band ? [band.name, band.song, band.count] : null, next ? [next.seq ?? null, next.label ?? null] : null, rigs]);
+}
+
+// GET /setlists, then the one open (the playing one, or the first, when none
+// is open or the one open has gone). An answer read while an edit of this
+// page's was in flight or landed is dropped: the edit's own answer is newer.
+async function refreshSetlists(force = false) {
+  const key = setlistsKeyNow();
+  if (!force && key === state.setlistsKey && Date.now() - state.setlistsAt < SETLISTS_MS) return false;
+  state.setlistsKey = key;
+  state.setlistsAt = Date.now();
+  const ui = state.setlistUi;
+  const version = ui.version;
+  const list = await request("GET", "/setlists");
+  if (ui.version !== version) return false;
+  state.setlists = list;
+  if (list.ok) {
+    const names = list.body.setlists.map((s) => s.name);
+    if (!ui.open || !names.includes(ui.open)) {
+      const playing = list.body.playing;
+      openSetlistNamed(playing && names.includes(playing.name) ? playing.name : names[0] || null, { read: false });
+    }
+  }
+  const name = ui.open;
+  if (!name) { ui.answer = null; return true; }
+  const answer = await request("GET", `/setlists/${encodeURIComponent(name)}`);
+  if (ui.version === version && ui.open === name) {
+    // A list changed under the page (another page, an Undo): the rig "just
+    // added" is no longer known to be where it was.
+    const rigsOf = (a) => JSON.stringify(a && a.ok ? a.body.songs.map((x) => [x.rig, x.name ?? null]) : null);
+    if (rigsOf(answer) !== rigsOf(ui.answer)) ui.added = null;
+    ui.answer = answer;
+  }
+  return true;
+}
+
+// The setlist open, as last read: `{name, songs, current}`, `current` the
+// playing song's index when it is the one playing (null otherwise), from the
+// same read as its songs; null while it is not read, or will not read.
+function openSetlist() {
+  const ui = state.setlistUi;
+  const a = ui.answer;
+  if (!ui.open || !a || !a.ok || a.body.name !== ui.open) return null;
+  return { name: ui.open, songs: a.body.songs, current: a.body.playing && Number.isInteger(a.body.song) ? a.body.song : null };
+}
+
+function openSetlistNamed(name, { read = true } = {}) {
+  const ui = state.setlistUi;
+  if (ui.open !== name) Object.assign(ui, { open: name, answer: null, chosen: null, added: null, place: "end", more: false });
+  if (read) refreshSetlists(true).then(render);
+}
+
+// The Rigs | Setlists switch, and which side shows. Allowed locked: it
+// changes what is shown.
+function chooseColumn(side) {
+  if (state.column === side) return;
+  state.column = side;
+  writeColumn(side);
+  render();
+  if (side === "setlists") refreshSetlists(true).then(render);
+  const pressed = state.regions && state.regions.columnSwitch.querySelector(`[data-side="${side}"]`);
+  if (pressed) pressed.focus({ preventScroll: true });
+}
+
+function columnRegion(regions) {
+  const side = state.column;
+  patch(regions.columnSwitch, side, () => [
+    ["rigs", "Rigs", "The rigs of config/rigs/: start, switch, save"],
+    ["setlists", "Setlists", "The setlists of config/setlists/: the songs C steps through"],
+  ].map(([s, label, title]) => h("button", { type: "button", class: "column-side", "data-side": s, "aria-pressed": String(side === s),
+    title, onclick: () => chooseColumn(s) }, label)));
+  const setlists = side === "setlists";
+  regions.rigBox.hidden = setlists;
+  regions.rigList.hidden = setlists;
+  regions.setlists.hidden = !setlists;
+  setlistRegion(regions.setlists, setlists);
+}
+
+// What the last edit, Play or Leave said, in the activity zone (#245), the
+// rig it was about in its chip's place ("electric-clean · Added · song 4"),
+// beside the Undo that would take an edit back; gone after R.NOTICE_MS when
+// it worked, kept until dismissed when it did not.
+function setlistActivity() {
+  const ui = state.setlistUi;
+  const said = ui.said;
+  if (!said) return;
+  actResult({ id: actId(said, "s"), cls: `setlist-said${said.ok ? "" : " refused"}`, ok: said.ok, what: said.rig || null,
+    title: said.title, said: said.said || null, detail: said.detail || null,
+    dismiss: () => { ui.said = null; render(); } });
+}
+
+// The Setlists side: the setlist open (a select of them all, the playing one
+// said), its songs, Add rigs…, Play or Leave (and Go), More… (Delete), and
+// New setlist…. Rebuilt only when what it shows changes, never under a drag,
+// and the focus is put back by what it was on (`data-focus`), or where an
+// edit asked it to go (the song moved's ↑, the place of a song removed).
+function setlistRegion(el, shown) {
+  const ui = state.setlistUi;
+  setlistActivity();
+  if (!shown || ui.drag) return;
+  const list = state.setlists;
+  const band = R.setlistPlaying(state.health);
+  const choices = R.setlistChoices(list, band || (list && list.ok ? list.body.playing : null));
+  const open = openSetlist();
+  const rows = open ? R.setlistRows(open.songs, open.current) : [];
+  const blocked = R.setlistEditBlocked({ locked: state.locked });
+  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  const playing = band || (open && open.current !== null ? { name: open.name, song: open.current, rig: rig.config_name } : null);
+  const acts = open ? R.setlistActs({ name: open.name, rows, playing, running: !!rig.running, chosen: ui.chosen,
+    pending: ui.pending === "song" || !!state.pending }) : null;
+  const added = ui.added && open && ui.added.setlist === open.name ? ui.added : null;
+  const answerState = !ui.answer ? "reading" : ui.answer.ok ? "ok" : ui.answer.reason;
+  const key = JSON.stringify([list ? (list.ok ? choices : list.reason) : null, ui.open, answerState, rows, acts, blocked,
+    ui.chosen, ui.newOpen, ui.newOpen ? null : ui.more, added, !!ui.pending]);
+  const active = document.activeElement;
+  const held = active && el.contains(active) ? active.dataset.focus || null : null;
+  const rebuilt = patch(el, key, () => (ui.newOpen ? newSetlistParts()
+    : setlistParts({ list, choices, open, rows, acts, blocked, playing, added })));
+  if (ui.newOpen) drawNewSetlist();
+  const want = ui.focus || (rebuilt ? held : null);
+  if (want) {
+    ui.focus = null;
+    const index = want.split(":")[1];
+    const tries = [want, ...(index !== undefined ? ["up", "down", "del", "name"].map((k) => `${k}:${index}`) : [])];
+    const to = tries.map((k) => el.querySelector(`[data-focus="${CSS.escape(k)}"]`)).find((e) => e && !e.disabled);
+    if (to) to.focus({ preventScroll: true });
+  }
+}
+
+function setlistParts({ list, choices, open, rows, acts, blocked, playing, added }) {
+  const ui = state.setlistUi;
+  const newButton = h("button", { type: "button", class: "rig-act setlist-new-open", "data-focus": "new",
+    title: state.locked ? R.SETLIST_LOCKED : "Make a new setlist: just a name, then add rigs to it",
+    disabled: state.locked, onclick: () => { ui.newOpen = true; ui.newName = ""; ui.focus = "new-name"; render(); } }, "New setlist…");
+  if (!list) return [h("p", { class: "setlist-none" }, "Reading…")];
+  if (!list.ok) {
+    return [h("p", { class: "setlist-none refused", title: `config/setlists/ could not be read: ${list.reason}` }, "Setlists unreadable"), newButton];
+  }
+  const out = [];
+  if (!choices.length) {
+    out.push(h("p", { class: "setlist-none", title: "A setlist is config/setlists/<name>.yaml: the songs of a set in order, each a rig of config/rigs/." },
+      "No setlists yet"));
+  } else {
+    const here = !!playing && playing.name === ui.open;
+    out.push(h("div", { class: "setlist-head" },
+      h("select", { name: "setlist", class: "setlist-pick", "aria-label": "Setlist", "data-focus": "pick",
+        onchange: (event) => { openSetlistNamed(event.target.value); render(); } },
+      choices.map((c) => h("option", { value: c.value, selected: c.value === ui.open, title: c.title }, c.label))),
+      here ? h("span", { class: "setlist-tag", title: `${ui.open} is playing: C steps through its songs` }, "playing") : null));
+  }
+  if (open) {
+    const songs = h("ol", { class: "setlist-songs", "aria-label": `Songs of ${open.name}`, "aria-busy": String(!!ui.pending) },
+      rows.map((r) => songRow(r, rows.length, blocked, added, open)));
+    out.push(songs);
+    if (!rows.length) out.push(h("p", { class: "setlist-none" }, "No songs yet"));
+    out.push(h("button", { type: "button", class: "setlist-add", "data-focus": "add-rigs", "aria-haspopup": "dialog",
+      title: blocked ? `${blocked} The rigs can still be looked through.`
+        : `The Library's rigs: drag one into a gap between songs, or Add it at the Place chosen there`,
+      onclick: openRigsDrawer }, "Add rigs…"));
+    const act = (a, cls, run) => (a ? h("button", { type: "button", class: `rig-act ${cls}`, "data-focus": cls, disabled: a.disabled,
+      title: a.title, "aria-label": a.title.split(":")[0], onclick: run }, a.label) : null);
+    out.push(h("div", { class: "setlist-acts" },
+      act(acts.play, "primary setlist-play", () => setlistSong("play", acts.play.song)),
+      act(acts.go, "setlist-go", () => setlistSong("play", acts.go.song)),
+      act(acts.leave, "setlist-leave", () => setlistSong("leave")),
+      h("button", { type: "button", class: "rig-act setlist-more", "data-focus": "more", "aria-expanded": String(ui.more),
+        title: "Delete this setlist", onclick: () => { ui.more = !ui.more; render(); } }, "More…")));
+    if (ui.more) {
+      const isPlaying = !!playing && playing.name === open.name;
+      const why = state.locked ? R.SETLIST_LOCKED : isPlaying ? `${open.name} is playing: Leave it first.` : null;
+      out.push(h("div", { class: "setlist-acts setlist-more-row" },
+        h("button", { type: "button", class: "rig-act setlist-delete", "data-focus": "delete", disabled: !!why || !!ui.pending,
+          "aria-label": `Delete ${open.name}`,
+          title: why || `Delete ${open.name}: config/setlists/${open.name}.yaml goes to the bin, and Undo puts it back`,
+          onclick: () => deleteSetlist(open.name) }, "Delete")));
+    }
+  } else if (ui.open && ui.answer && !ui.answer.ok) {
+    out.push(h("p", { class: "setlist-none refused", title: ui.answer.reason }, R.shortSaid(ui.answer.reason) || "Unreadable"));
+  } else if (ui.open) {
+    out.push(h("p", { class: "setlist-none" }, "Reading…"));
+  }
+  out.push(newButton);
+  return out;
+}
+
+// One song: its grip (a drag moves it), its number, its name (a tap chooses
+// it for Play or Go), what it is ("now", "missing", "added"), ↑ ↓ and ×.
+// Each edit is made on `open`, the setlist as read when the row was drawn,
+// and says so (`setlistApply`'s base).
+function songRow(r, count, blocked, added, open) {
+  const ui = state.setlistUi;
+  const chosen = ui.chosen === r.index;
+  const just = !!added && added.at === r.index && added.rig === r.rig;
+  const tag = r.current ? ["now", "The song playing"] : r.missing ? ["missing", r.why] : just ? ["added", "Just added"] : null;
+  const step = (dir) => {
+    const to = dir === "up" ? r.index - 1 : r.index + 1;
+    const end = to < 0 || to >= count;
+    return h("button", { type: "button", class: "song-step", "data-focus": `${dir}:${r.index}`,
+      "aria-label": `Move song ${r.n} ${dir}`, disabled: !!blocked || end,
+      title: blocked || (end ? null : `Move ${r.title} ${dir}, to song ${to + 1}`),
+      onclick: () => setlistApply({ op: "move", from: r.index, to, focus: dir }, open) }, dir === "up" ? "↑" : "↓");
+  };
+  const grip = h("span", { class: `song-grip${blocked ? " off" : ""}`, "aria-hidden": "true",
+    title: blocked || "Drag to move it; ↑ and ↓ do the same" }, "⠿");
+  const row = h("li", { class: `song-row${r.current ? " current" : ""}${r.missing ? " missing" : ""}${chosen ? " chosen" : ""}${just ? " just" : ""}`,
+    "data-index": r.index, "data-rig": r.rig },
+  grip,
+  h("span", { class: "song-n" }, String(r.n)),
+  h("button", { type: "button", class: "song-name", "data-focus": `name:${r.index}`, "aria-pressed": String(chosen),
+    title: r.missing ? r.why : `Song ${r.n}: ${r.rig}. Tap to choose it, for Play or Go to start from it.`,
+    onclick: () => { ui.chosen = chosen ? null : r.index; render(); } }, r.title),
+  tag ? h("span", { class: "song-tag", title: tag[1] }, tag[0]) : null,
+  step("up"), step("down"),
+  h("button", { type: "button", class: "song-del", "data-focus": `del:${r.index}`, "aria-label": `Remove song ${r.n}, ${r.title}`,
+    disabled: !!blocked, title: blocked || `Remove song ${r.n}, ${r.title}: Undo puts it back`,
+    onclick: () => setlistApply({ op: "remove", index: r.index }, open) }, "×"));
+  grip.addEventListener("pointerdown", (event) => {
+    if (R.setlistEditBlocked({ locked: state.locked })) return;
+    dragStart(event, row, { from: r.index, rig: r.rig, label: r.title, base: open });
+  });
+  return row;
+}
+
+// An edit of the setlist open (R.setlistEdit), sent as the whole list, with
+// what it was made on (`base`: the songs and the current song as read, the
+// snapshot a row or a drag was drawn from), so the agent refuses it (409
+// `changed`) when either has changed since: an Undo, another page, a press
+// of C. Refused so, it is said as "Changed elsewhere" and the setlist is
+// read again; it is never sent again by itself. For the playing setlist the
+// current song after it is sent too (`song`), checked by the same base.
+async function setlistApply(edit, base = openSetlist()) {
+  const ui = state.setlistUi;
+  const open = base;
+  if (!open || open.name !== ui.open || ui.pending) return;
+  const verb = { add: "added", remove: "removed", move: "moved" }[edit.op];
+  const refusal = R.setlistEditBlocked({ locked: state.locked });
+  if (refusal) {
+    ui.said = { ok: false, title: `Not ${verb}`, said: "Locked", detail: refusal, rig: edit.rig || null };
+    render();
+    return;
+  }
+  const done = R.setlistEdit(open.songs, edit, open.current);
+  if (!done) return;
+  ui.pending = "edit";
+  ui.version += 1;
+  render();
+  const call = R.setlistSongsCall(open.name, done.songs, done.current, open);
+  let answer;
+  try {
+    answer = await request("POST", call.path, call.json);
+  } finally {
+    ui.pending = null;
+    ui.version += 1;
+  }
+  if (answer.ok) {
+    if (ui.open === open.name) {
+      const b = answer.body;
+      ui.answer = { ok: true, status: answer.status, body: { name: open.name, file: b.file, count: b.count, songs: b.songs, playing: !!b.playing, song: b.song ?? null } };
+      ui.chosen = null;
+      ui.added = edit.op === "add" ? { setlist: open.name, rig: done.rig, at: done.at } : null;
+      ui.place = edit.op === "add" ? R.placeAfterAdd(ui.place, done.at) : R.placeKept(ui.place, done.songs.length);
+      if (edit.focus) ui.focus = `${edit.focus}:${done.at}`;
+      else if (edit.op === "remove") ui.focus = done.songs.length ? `del:${Math.min(done.at, done.songs.length - 1)}` : "add-rigs";
+    }
+    const how = { add: `into ${open.name} as song ${done.at + 1}`, remove: `out of ${open.name}, from song ${done.at + 1}`,
+      move: `in ${open.name}, to song ${done.at + 1}` }[edit.op];
+    ui.said = { ok: true, title: done.title, said: done.said, rig: done.rig, at: noticeClock(),
+      detail: `${done.rig} ${verb} ${how}. Undo puts it back.` };
+    armNotices();
+  } else {
+    ui.said = { ...R.setlistRefused(`Not ${verb}`, answer), rig: done.rig };
+    if (answer.code === "changed") ui.added = null;
+  }
+  render();
+  kick();
+  refreshSetlists(true).then(render);
+}
+
+// Play (from song 1, or the song chosen), Go (to the song chosen, while it
+// plays) and Leave: the agent's song routes, not Undo steps.
+async function setlistSong(kind, song = null) {
+  const ui = state.setlistUi;
+  const open = openSetlist();
+  if (ui.pending || state.pending || (kind !== "leave" && !open)) return;
+  ui.pending = "song";
+  ui.version += 1;
+  render();
+  let answer;
+  try {
+    answer = kind === "leave" ? await request("POST", "/rig/setlist/leave", {})
+      : await request("POST", "/rig/setlist/play", Number.isInteger(song) ? { setlist: open.name, song } : { setlist: open.name });
+  } finally {
+    ui.pending = null;
+    ui.version += 1;
+  }
+  if (answer.ok) {
+    ui.chosen = null;
+    if (kind === "leave") {
+      const was = answer.body.was;
+      const rig = state.health && state.health.ok ? (state.health.body.rig || {}).config_name : null;
+      ui.said = { ok: true, title: "Left", said: was ? was.name : null, rig: null, at: noticeClock(),
+        detail: was ? `${was.name} is no longer followed: ${rig || "the rig that is up"} stays up, and C steps through every rig again.`
+          : "No setlist was playing." };
+    } else {
+      ui.said = { ...R.songChangeSaid(answer), rig: answer.body.rig || null, at: noticeClock() };
+    }
+    armNotices();
+  } else {
+    ui.said = R.setlistRefused(kind === "leave" ? "Not left" : "Not played", answer);
+  }
+  render();
+  kick();
+  refreshSetlists(true).then(render);
+  refreshRigs(true).then(render);
+}
+
+// New setlist…: just a name (the mock-up's 2c), checked as it is typed
+// (R.checkSetlistName), and POST /setlists/new. Behind the lock, as every
+// edit. The form is built once and drawn in place, so typing rebuilds nothing.
+function newSetlistParts() {
+  const ui = state.setlistUi;
+  const parts = {};
+  parts.input = h("input", { type: "text", name: "setlist-name", class: "setlist-name", "data-focus": "new-name",
+    autocomplete: "off", spellcheck: "false", maxlength: "64", "aria-label": "Name", placeholder: "friday-crown",
+    oninput: (event) => { ui.newName = event.target.value; drawNewSetlist(); },
+    onkeydown: (event) => {
+      if (event.key === "Enter") { event.preventDefault(); createSetlist(); }
+      if (event.key === "Escape") { event.preventDefault(); closeNewSetlist(); }
+    } });
+  parts.input.value = ui.newName;
+  parts.hint = h("p", { class: "setlist-hint", role: "status" });
+  parts.create = h("button", { type: "button", class: "rig-act primary setlist-create", onclick: createSetlist }, "Create");
+  ui.form = parts;
+  return h("div", { class: "setlist-new" },
+    h("label", { class: "setlist-new-name" }, h("span", {}, "Name"), parts.input), parts.hint,
+    h("div", { class: "setlist-acts" }, parts.create,
+      h("button", { type: "button", class: "rig-act setlist-cancel", onclick: closeNewSetlist }, "Cancel")));
+}
+
+function drawNewSetlist() {
+  const ui = state.setlistUi;
+  const parts = ui.form;
+  if (!parts) return;
+  const taken = state.setlists && state.setlists.ok ? state.setlists.body.setlists.map((s) => s.name) : [];
+  const check = R.checkSetlistName(ui.newName, taken);
+  const why = state.locked ? R.SETLIST_LOCKED : ui.pending ? "Creating…" : check;
+  const hint = ui.newName && check ? R.shortSaid(check, 60) : `config/setlists/${ui.newName || "<name>"}.yaml · new`;
+  if (parts.hint.textContent !== hint) parts.hint.textContent = hint;
+  parts.hint.title = check || "";
+  parts.hint.classList.toggle("refused", !!(ui.newName && check));
+  parts.create.disabled = !!why;
+  parts.create.title = why || `Make config/setlists/${ui.newName}.yaml, with no songs`;
+}
+
+function closeNewSetlist() {
+  const ui = state.setlistUi;
+  ui.newOpen = false;
+  ui.form = null;
+  ui.focus = "new";
+  render();
+}
+
+async function createSetlist() {
+  const ui = state.setlistUi;
+  const name = ui.newName;
+  const taken = state.setlists && state.setlists.ok ? state.setlists.body.setlists.map((s) => s.name) : [];
+  if (ui.pending || state.locked || R.checkSetlistName(name, taken)) return;
+  ui.pending = "edit";
+  // A read of the setlists in flight from before is dropped (`refreshSetlists`):
+  // it would open what it saw, not the setlist made.
+  ui.version += 1;
+  drawNewSetlist();
+  let answer;
+  try {
+    answer = await request("POST", "/setlists/new", { name });
+  } finally {
+    ui.pending = null;
+    ui.version += 1;
+  }
+  if (answer.ok) {
+    Object.assign(ui, { newOpen: false, newName: "", form: null, focus: "add-rigs" });
+    openSetlistNamed(name, { read: false });
+    ui.said = { ok: true, title: "New setlist", said: name, rig: null, at: noticeClock(),
+      detail: `config/setlists/${name}.yaml, with no songs: add rigs to it. Undo removes it.` };
+    armNotices();
+  } else {
+    ui.said = R.setlistRefused("Not created", answer);
+    drawNewSetlist();
+  }
+  render();
+  kick();
+  refreshSetlists(true).then(render);
+}
+
+// More…'s Delete: into config/setlists/.deleted/, with no confirm, since
+// the one Undo puts it back (#209), as a rig's Delete. The playing setlist
+// is not deleted (the agent refuses it too): Leave it first.
+async function deleteSetlist(name) {
+  const ui = state.setlistUi;
+  if (ui.pending) return;
+  if (state.locked) { ui.said = { ok: false, title: "Not deleted", said: "Locked", detail: R.SETLIST_LOCKED }; render(); return; }
+  ui.pending = "edit";
+  // As a new setlist's: a read from before would open the setlist deleted.
+  ui.version += 1;
+  render();
+  let answer;
+  try {
+    answer = await request("POST", `/setlists/${encodeURIComponent(name)}/delete`, {});
+  } finally {
+    ui.pending = null;
+    ui.version += 1;
+  }
+  if (answer.ok) {
+    if (ui.open === name) Object.assign(ui, { open: null, answer: null, chosen: null, added: null, more: false, focus: "pick" });
+    ui.said = { ok: true, title: "Deleted", said: name, rig: null, at: noticeClock(), detail: answer.body.note || null };
+    armNotices();
+  } else {
+    ui.said = R.setlistRefused("Not deleted", answer);
+  }
+  render();
+  kick();
+  refreshSetlists(true).then(render);
+}
+
+// The Library's Rigs tab (#224): every rig of config/rigs/ with its channels
+// in a word and the detail on hover, where it already is in the setlist
+// open, and its Add, which puts it at the Place chosen. Built once the rigs
+// are read, and again only when they change, never under a drag; whether
+// Add is possible, and the "in" and "song 4" words, are drawn in place.
+function rigsDrawerRegion(parts, docked) {
+  const d = state.drawer;
+  const ui = state.setlistUi;
+  parts.sheet.setAttribute("aria-modal", String(!docked));
+  const open = openSetlist();
+  const songs = open ? open.songs : [];
+  const where = open ? `Add to ${open.name}` : "Rigs";
+  if (parts.where.textContent !== where) parts.where.textContent = where;
+  const choices = R.placeChoices(songs);
+  if (!choices.some((c) => c.value === ui.place)) ui.place = "end";
+  patch(parts.place, JSON.stringify(choices), () => choices.map((c) => h("option", { value: c.value }, c.label)));
+  if (parts.place.value !== ui.place) parts.place.value = ui.place;
+  parts.place.disabled = !open;
+  const none = state.setlists && state.setlists.ok && !state.setlists.body.setlists.length;
+  const blocked = !open ? (none ? "Make a setlist first, in the rig column's Setlists, to add rigs to it."
+    : "Open a setlist in the rig column's Setlists to add rigs to it.") : R.setlistEditBlocked({ locked: state.locked });
+  const why = blocked || d.said || null;
+  const whyShort = R.shortSaid(why || "", 60);
+  if (parts.why.textContent !== whyShort) parts.why.textContent = whyShort;
+  parts.why.title = why || "";
+  parts.why.hidden = !why;
+  const added = ui.added && open && ui.added.setlist === open.name ? ui.added : null;
+  const shelf = R.rigShelf(state.rigs, state.rigChannels, songs, added);
+  if (!ui.drag) {
+    patch(parts.list, JSON.stringify(["rigs", state.rigs ? (state.rigs.ok ? shelf.map((r) => [r.name, r.count, r.title]) : state.rigs.reason) : null]), () => {
+      parts.rigItems = [];
+      if (!state.rigs) return h("p", { class: "drawer-none" }, "Reading…");
+      if (!state.rigs.ok) return h("p", { class: "drawer-none", title: `config/rigs/ could not be read: ${state.rigs.reason}` }, "Rigs unreadable");
+      parts.rigItems = shelf.map((r) => rigItem(r));
+      return [h("section", { class: "lib-group rig-group" }, h("h3", {}, `RIGS · ${shelf.length}`), parts.rigItems.map((i) => i.el)),
+        h("p", { class: "drawer-none lib-nothing", hidden: true }, "No rig matches that.")];
+    });
+  }
+  const home = drawerHome(parts);
+  const place = choices.find((c) => c.value === ui.place);
+  for (const item of parts.rigItems || []) {
+    const row = shelf.find((r) => r.name === item.name);
+    if (!row) continue;
+    if (item.note.textContent !== row.note) item.note.textContent = row.note;
+    item.note.title = row.noteTitle;
+    item.el.classList.toggle("just", row.just);
+    item.el.classList.toggle("grab", !blocked && docked);
+    if (blocked && !item.add.disabled && document.activeElement === item.add) home.focus({ preventScroll: true });
+    item.add.disabled = !!blocked;
+    item.add.title = blocked || `Add ${row.name} to ${open.name}: ${place ? place.label.toLowerCase() : "at the end"}`;
+  }
+  filterRigs(parts);
+  const active = document.activeElement;
+  if (!parts.sheet.contains(active) && (!active || active === document.body || active.closest("[inert]"))) home.focus({ preventScroll: true });
+}
+
+// One rig of the Rigs tab: a card that a mouse or a pen drags (from
+// anywhere but its Add) into a gap of the setlist beside it; a finger
+// scrolls the list instead, and taps Add.
+function rigItem(r) {
+  const item = { name: r.name, note: h("span", { class: "lib-in" }),
+    add: h("button", { type: "button", class: "lib-add", "aria-label": `Add ${r.name}`, onclick: () => addRigFromShelf(r.name) }, "Add") };
+  item.el = h("div", { class: "lib-rig", "data-rig": r.name },
+    h("span", { class: "lib-grip", "aria-hidden": "true" }, "⠿"),
+    h("span", { class: "lib-rig-who", title: r.title }, h("span", { class: "lib-name" }, r.name), h("span", { class: "lib-count" }, r.count)),
+    item.note, item.add);
+  item.el.addEventListener("pointerdown", (event) => {
+    if (event.target.closest("button") || event.pointerType === "touch" || !drawerDocked()) return;
+    if (!openSetlist() || R.setlistEditBlocked({ locked: state.locked })) return;
+    dragStart(event, item.el, { from: null, rig: r.name, label: r.name, sub: r.count });
+  });
+  return item;
+}
+
+function addRigFromShelf(name) {
+  const open = openSetlist();
+  if (!open) return;
+  setlistApply({ op: "add", rig: name, at: R.placeIndex(state.setlistUi.place, open.songs.length) });
+}
+
+// The Rigs tab's search, applied in place.
+function filterRigs(parts) {
+  if (!parts.rigItems) return;
+  const query = state.drawer ? state.drawer.rigQuery : "";
+  let any = false;
+  for (const item of parts.rigItems) {
+    const match = R.rigMatch(item.name, query);
+    item.el.hidden = !match;
+    any = any || match;
+  }
+  const nothing = parts.list.querySelector(".lib-nothing");
+  if (nothing) nothing.hidden = any || !parts.rigItems.length;
+}
+
+// A drag into the setlist open (#224): a rig from the Library's Rigs tab
+// (`from` null), or a song by its grip (`from`, its index). Pointer events,
+// as a knob's drag (`bindGestures`): the press is captured, a move past
+// DRAG_START_PX starts it (less is a tap), and it ends however its pointer
+// goes (released, cancelled, its capture lost, Escape). While it moves, a
+// gap opens in the list where it would land (R.gapAt, over the rows'
+// middles, the song moved left out); dropped there, it is one edit. Nothing
+// it is over is rebuilt meanwhile (`setlistRegion`, `rigsDrawerRegion`).
+function dragStart(event, source, what) {
+  const ui = state.setlistUi;
+  if ((event.button !== undefined && event.button > 0) || ui.drag || ui.pending) return;
+  const handle = event.currentTarget;
+  // The setlist as it is now, which the drop is an edit of (not the list a
+  // poll may have read by the time it lands): `setlistApply`'s base.
+  const base = what.base || openSetlist();
+  if (!base) return;
+  try { handle.setPointerCapture(event.pointerId); } catch { return; }
+  const d = { id: event.pointerId, handle, source, ...what, base, x: event.clientX, y: event.clientY, started: false, gap: null,
+    ghost: null, gapEl: null };
+  const mine = (e) => ui.drag === d && e.pointerId === d.id;
+  const listeners = {
+    pointermove: (e) => { if (mine(e)) dragMove(e); },
+    pointerup: (e) => { if (mine(e)) dragEnd(true); },
+    pointercancel: (e) => { if (mine(e)) dragEnd(false); },
+    lostpointercapture: (e) => { if (mine(e)) dragEnd(false); },
+  };
+  for (const [type, fn] of Object.entries(listeners)) handle.addEventListener(type, fn);
+  d.off = () => { for (const [type, fn] of Object.entries(listeners)) handle.removeEventListener(type, fn); };
+  ui.drag = d;
+  event.preventDefault();
+}
+
+function dragMove(event) {
+  const d = state.setlistUi.drag;
+  if (!d.started) {
+    if (Math.hypot(event.clientX - d.x, event.clientY - d.y) < DRAG_START_PX) return;
+    d.started = true;
+    d.ghost = h("div", { class: "drag-ghost", "aria-hidden": "true" }, h("span", { class: "lib-name" }, d.label),
+      d.sub ? h("span", { class: "lib-count" }, d.sub) : null);
+    document.body.append(d.ghost);
+    d.source.classList.add(d.from === null ? "drag-source" : "drag-moving");
+    d.gapEl = h("li", { class: "song-gap", "aria-hidden": "true" });
+  }
+  d.ghost.style.transform = `translate(${Math.round(event.clientX + 12)}px, ${Math.round(event.clientY - 20)}px)`;
+  const panel = state.regions && state.regions.setlists;
+  const list = panel && !panel.hidden ? panel.querySelector(".setlist-songs") : null;
+  d.gapEl.remove();
+  let gap = null;
+  if (list) {
+    const box = list.getBoundingClientRect();
+    const near = 48;
+    if (event.clientX >= box.left - near && event.clientX <= box.right + near
+      && event.clientY >= box.top - near && event.clientY <= box.bottom + near) {
+      const rows = [...list.querySelectorAll(".song-row")].filter((row) => row !== d.source);
+      gap = R.gapAt(rows.map((row) => { const b = row.getBoundingClientRect(); return b.top + b.height / 2; }), event.clientY);
+      d.gapEl.textContent = `${gap + 1} ${d.label}`;
+      list.insertBefore(d.gapEl, rows[gap] || null);
+    }
+  }
+  d.gap = gap;
+  d.source.classList.toggle("drag-over", gap !== null);
+}
+
+function dragEnd(drop) {
+  const ui = state.setlistUi;
+  const d = ui.drag;
+  if (!d) return;
+  ui.drag = null;
+  d.off();
+  try { if (d.handle.hasPointerCapture(d.id)) d.handle.releasePointerCapture(d.id); } catch { /* gone with its element */ }
+  if (d.ghost) d.ghost.remove();
+  if (d.gapEl) d.gapEl.remove();
+  d.source.classList.remove("drag-source", "drag-moving", "drag-over");
+  const gap = drop && d.started ? d.gap : null;
+  if (gap !== null) {
+    if (d.from === null) setlistApply({ op: "add", rig: d.rig, at: gap }, d.base);
+    else if (gap !== d.from) setlistApply({ op: "move", from: d.from, to: gap, how: "drag" }, d.base);
+  }
+  // Outside the event that ended it, as a knob's drag is: what was held
+  // unchanged under it takes its changes then.
+  setTimeout(render, 0);
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && state.setlistUi.drag) { event.preventDefault(); dragEnd(false); }
+});
+
 // The small "mono" mark on a plugin the compiler copies to stereo after
 // (R.monoNote), its reason in the title: a warning where it follows a stereo
 // plugin, whose width it collapses. Fixed in its line: it comes and goes
@@ -3845,6 +4616,7 @@ function renderRack(regions, model, unsaved, status) {
   drawerRegion(regions.drawer, model);
   ampRegion(regions.amp);
   rigsRegion(regions.rigList, { newRig: true, deletes: true, box: regions.rigActs });
+  columnRegion(regions);
   stripsRegion(regions.wiring, model, unsaved);
   pedalsRegion(regions.pedals);
   agentRegion(regions.channels);

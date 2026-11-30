@@ -8220,7 +8220,7 @@ class Agent:
         for key in required:
             if key not in body:
                 raise web.HTTPBadRequest(reason=f"{key!r} is required")
-        words = {str: "text", list: "a list", int: "a number"}
+        words = {str: "text", list: "a list", int: "a number", dict: "an object"}
         for key, kinds in keys.items():
             if key in body and (not isinstance(body[key], kinds) or isinstance(body[key], bool)):
                 raise web.HTTPBadRequest(reason=f"{key} must be {' or '.join(words[k] for k in kinds)}")
@@ -8453,15 +8453,41 @@ class Agent:
         up) or `asked` (`song` given: that song is current, without a
         switch). `song` for a setlist that is not playing is 409
         `not_playing`. One Undo step; a list that changes nothing is `how:
-        "unchanged"`, and none."""
+        "unchanged"`, and none.
+
+        `base` (#224's part 3 review), optional: `{"songs": [...], "song"?}`,
+        what the edit was made on, the list as its sender read it and the
+        current song it believed (null: none playing). Refused, 409
+        `changed`, with nothing written, when the file's songs are not
+        `base.songs`, or `base.song` is given and is not the playing song of
+        this setlist now: another page's edit, an Undo, or a press of C came
+        between the read and the edit, which would otherwise be undone or
+        put on the wrong song. Without `base`, as before."""
         name = self._setlist_url_name(request)
-        body = await self._setlist_body(request, {"songs": (list,), "song": (int,)}, required=("songs",))
+        body = await self._setlist_body(request, {"songs": (list,), "song": (int,), "base": (dict,)},
+                                        required=("songs",))
         problems: list[str] = []
         songs = setlist_module.parse_songs(body["songs"], problems)
         if problems:
             error = web.HTTPBadRequest(reason="the songs cannot be saved: " + "; ".join(problems))
             error.agent_extra = {"problems": problems}
             raise error
+        base = body.get("base")
+        base_songs: tuple | None = None
+        if base is not None:
+            unknown = sorted(set(base) - {"songs", "song"})
+            if unknown:
+                raise web.HTTPBadRequest(reason=f"nobody reads base.{', base.'.join(unknown)}: base is {{songs, song}}")
+            if "songs" not in base:
+                raise web.HTTPBadRequest(reason="base.songs is required: the songs the edit was made on")
+            base_songs = setlist_module.parse_songs(base["songs"], problems, where="base.songs")
+            if problems:
+                error = web.HTTPBadRequest(reason="base cannot be read: " + "; ".join(problems))
+                error.agent_extra = {"problems": problems}
+                raise error
+            believed = base.get("song")
+            if believed is not None and (not isinstance(believed, int) or isinstance(believed, bool) or believed < 0):
+                raise web.HTTPBadRequest(reason=f"base.song is the song believed current, from 0, or null; not {believed!r}")
         if "song" in body and not 0 <= body["song"] < len(songs):
             raise web.HTTPBadRequest(reason=f"song {body['song']} is not one of the {len(songs)} songs given")
         root = self._midi_root()
@@ -8481,6 +8507,19 @@ class Agent:
                 old = None  # a file being put right: no song of it to follow
             held = setlist_module.playing(state) if running else None
             playing = held is not None and held[0] == name
+            if base_songs is not None:
+                if old is None or tuple(old) != base_songs:
+                    raise setlist_module.SetlistRefused(
+                        f"{self._setlist_file(name)} has changed since this edit's songs were read (another page, "
+                        "an Undo or a hand edit): nothing was written; read it again and redo the edit", "changed")
+                now = held[1] if playing else None
+                if "song" in base and base["song"] != now:
+                    said = "no song of it is playing" if now is None else f"song {now + 1} is playing"
+                    believed = "none" if base["song"] is None else f"song {base['song'] + 1}"
+                    raise setlist_module.SetlistRefused(
+                        f"the song playing has changed since this edit was made: {said}, not {believed} (a press "
+                        "of C, a song change, or Play or Leave elsewhere): nothing was written; read it again",
+                        "changed")
             if "song" in body and not playing:
                 raise setlist_module.SetlistRefused(
                     f"'song' is the playing setlist's current song, and {name} is not playing", "not_playing")
