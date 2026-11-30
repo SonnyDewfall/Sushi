@@ -62,8 +62,9 @@ repository root (the AppImage, or a symlink to it), and `plugins/`
 ([Plugins and portability](plugins.md)), which needs Rubber Band 4.0 built
 into it for the octave ([the commands](plugins.md#rubber-band-40-built-for-the-octave)). The amp needs Carla and the neural amp
 modeler's LV2 plugin, and the patchbay needs qpwgraph. The rig no longer
-starts a tuner of its own (#262): fmit, the one it ran, is not needed. A
-tuner in the rig is to replace it (#58), and is not built yet.
+starts a tuner process (#262): fmit, the one it ran, is not needed. Its
+replacement is GxTuner inside Sushi (#58), from guitarix-lv2, which the rig
+already installs, assembled into `plugins/` with the rest of the manifest.
 The Audient iD14 needs its volume fix once per machine:
 [The audio interface](../guide/audio-interface.md).
 

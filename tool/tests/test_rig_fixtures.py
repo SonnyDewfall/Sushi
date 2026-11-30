@@ -60,6 +60,13 @@ needs_sushi = pytest.mark.skipif(
 )
 
 
+def _tracks(loaded) -> list[str]:
+    """The tracks a compiled rig has, in order: its channels, the guitar's
+    tuner where a channel plays from the guitar's role (#58), the master."""
+    channels = [c.name for c in loaded.channels]
+    return channels + ([rigfile.TUNER_TRACK] if rigfile.tuner_channel(loaded) else []) + [rigfile.MASTER]
+
+
 def _wired(xml: str, channels: list[str], name: str) -> None:
     links = parse_patchbay(xml)
     into_sushi = {link.in_port for link in links if link.in_port.startswith("sushi:audio_input")}
@@ -105,10 +112,10 @@ def test_every_committed_rig_parses_compiles_and_wires(path):
     loaded = rigfile.load_rig(path)
     channels = [c.name for c in loaded.channels]
     assert loaded.name and channels, f"{path.name}: a rig has a name and a channel"
-    assert [t["name"] for t in config["tracks"]] == channels + [rigfile.MASTER]
+    assert [t["name"] for t in config["tracks"]] == _tracks(loaded)
     # RigError says why not: a controller the machine file lacks, a role, a plugin.
     as_up = rig.compile_named_rig(path.stem, ROOT, COMMITTED_MACHINE)
-    assert [t["name"] for t in as_up["tracks"]] == channels + [rigfile.MASTER]
+    assert [t["name"] for t in as_up["tracks"]] == _tracks(loaded)
     xml, _ = patchbay_for(rigfile.spec_of(path, routing_only=True), MachineSpec.load(COMMITTED_MACHINE), None,
                           rig_name=path.name)
     _wired(xml, channels, path.name)
@@ -252,11 +259,12 @@ def test_every_frozen_rig_is_still_a_rig(name, frozen_root, tmp_path):
     machine file and wired against the graph captured from that machine."""
     path = frozen_root / "config" / "rigs" / f"{name}.yaml"
     config = valid(path, frozen_root)
-    channels = [c.name for c in rigfile.load_rig(path).channels]
-    assert [t["name"] for t in config["tracks"]] == channels + [rigfile.MASTER]
+    loaded = rigfile.load_rig(path)
+    channels = [c.name for c in loaded.channels]
+    assert [t["name"] for t in config["tracks"]] == _tracks(loaded)
     out = rig.prepare_rig(name, frozen_root, tmp_path / "run",
                           machine_file=frozen_root / "machines" / FROZEN_MACHINE.name, dump=CAPTURED_DUMP)
-    assert [t["name"] for t in json.loads(out["config"].read_text())["tracks"]] == channels + [rigfile.MASTER]
+    assert [t["name"] for t in json.loads(out["config"].read_text())["tracks"]] == _tracks(loaded)
     assert out["warnings"] == []
     _wired(out["patchbay"].read_text(), channels, path.name)
 

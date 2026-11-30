@@ -50,6 +50,7 @@ MANIFEST = read_manifest((ROOT / "plugin-manifest.txt").read_text())
 PROFILES = ROOT / "tool" / "examples" / "profiles"
 GXTS9 = "http://guitarix.sourceforge.net/plugins/gxts9#ts9sim"
 NAM = "http://github.com/mikeoliphant/neural-amp-modeler-lv2"
+TUNER = "http://guitarix.sourceforge.net/plugins/gxtuner#tuner"
 
 LV2 = "http://lv2plug.in/ns/lv2core#"
 RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
@@ -247,8 +248,17 @@ def test_the_amp_is_listed_but_cannot_be_added_and_says_why():
     entry = next(e for e in build_library(MANIFEST, {}, {})["plugins"] if e["uri"] == NAM)
     assert entry["addable"] is False
     assert "Carla" in entry["why_not"]
-    others = [e for e in build_library(MANIFEST, {}, {})["plugins"] if e["uri"] != NAM]
+    others = [e for e in build_library(MANIFEST, {}, {})["plugins"] if e["uri"] not in (NAM, TUNER)]
     assert all(e["addable"] is True and "why_not" not in e for e in others)
+
+
+def test_the_guitars_tuner_is_listed_but_cannot_be_added_and_says_why():
+    """GxTuner is in the manifest because every rig with a guitar channel has
+    it, the compiler's, on its own track (#58); on a chain it would show
+    nothing, so the drawer never offers it."""
+    entry = next(e for e in build_library(MANIFEST, {}, {})["plugins"] if e["uri"] == TUNER)
+    assert entry["addable"] is False
+    assert "the compiler's" in entry["why_not"] and "#58" in entry["why_not"]
 
 
 def test_a_profile_gives_its_plugin_groups():

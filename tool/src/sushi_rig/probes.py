@@ -204,6 +204,7 @@ from .rigfile import (
     RETURN_UID,
     SEND_SUFFIX,
     SEND_UID,
+    is_tuner_track,
 )
 from .spec import PROBE_TRACK, PluginSpec, TrackSpec, probe_track_problem
 
@@ -333,6 +334,15 @@ def plan_probes(rig: Any, *, amp: bool, sushi_node: str = SUSHI_NODE) -> ProbePl
         master_out, master_broken = track_route(master, "outputs")
         master_ports = sushi_ports(sushi_node, "output", master_out)
     for track in rig.tracks:
+        if is_tuner_track(track):
+            # The guitar's tuner (#58) reaches no output, so there is nothing
+            # to probe; it is not one the amp is in front of either
+            # (`amp.amp_patchbay` leaves its link dry). Its reading is the page's.
+            not_checked.append(
+                f"{track.name}: the guitar's tuner, which reaches no output, so it is not probed; "
+                "the page's tuner shows whether it hears the guitar"
+            )
+            continue
         into, found = track_route(track, "inputs", track.source)
         out, more = track_route(track, "outputs", track.sink)
         inject = sushi_ports(sushi_node, "input", into)

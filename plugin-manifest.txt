@@ -58,6 +58,7 @@ http://guitarix.sourceforge.net/plugins/gx_tremolo#_tremolo
 http://guitarix.sourceforge.net/plugins/gx_zita_rev1_stereo#_zita_rev1_stereo
 http://guitarix.sourceforge.net/plugins/gxechocat#echocat
 http://guitarix.sourceforge.net/plugins/gxts9#ts9sim
+http://guitarix.sourceforge.net/plugins/gxtuner#tuner
 http://hippie.lt/lv2/gate
 http://jpcima.sdf1.org/lv2/string-machine-chorus
 http://plugin.org.uk/swh-plugins/lcrDelay

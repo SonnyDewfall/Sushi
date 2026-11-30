@@ -784,7 +784,10 @@ def role_options(machine: Any, wiring: dict[str, Any] | None = None) -> list[dic
     `widths` is whether the role can feed a channel of each width and
     `master` whether it can take the mix, each the patchbay's answer.
     `used_by` is the running rig's tracks wired to it (`wiring`, the running
-    config's `_wiring`: `{track: {"source", "sink"}}`), the master included."""
+    config's `_wiring`: `{track: {"source", "sink"}}`), the master included
+    and the guitar's tuner's track (#58) not: it is no channel to pick."""
+    from .rigfile import TUNER_TRACK
+
     roles = []
     mono = machine.mono_roles()
     for role, ports in machine.role_ports().items():
@@ -794,7 +797,8 @@ def role_options(machine: Any, wiring: dict[str, Any] | None = None) -> list[dic
             widths[width] = {"ok": why is None, "why": why}
         why = _probe(machine, role, feeds=False)
         used = sorted(track for track, wired in (wiring or {}).items()
-                      if isinstance(wired, dict) and role in (wired.get("source"), wired.get("sink")))
+                      if isinstance(wired, dict) and role in (wired.get("source"), wired.get("sink"))
+                      and track != TUNER_TRACK)
         roles.append({"name": role, "ports": list(ports), "mono_to_stereo": role in mono,
                       "direction": direction_of(role), "widths": widths,
                       "master": {"ok": why is None, "why": why}, "used_by": used})

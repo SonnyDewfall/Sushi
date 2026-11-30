@@ -41,7 +41,7 @@ import json
 import math
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Collection
 from xml.sax.saxutils import escape
 
 NAM_URI = "http://github.com/mikeoliphant/neural-amp-modeler-lv2"
@@ -257,7 +257,8 @@ _PATCHBAY_ITEM = (
 
 
 def amp_patchbay(
-    base_xml: str, guitar_port: str | None = None, sushi_node: str = "sushi"
+    base_xml: str, guitar_port: str | None = None, sushi_node: str = "sushi",
+    dry_inputs: Collection[str] = (),
 ) -> str:
     """The base patchbay, rewired to put the amp in front of the guitar.
 
@@ -265,6 +266,11 @@ def amp_patchbay(
     Whatever feeds it into Sushi is redirected through the amp; the amp feeds the
     inputs that port used to feed, and everything else is left exactly as it was
     — Sushi's outputs, any other tap off the same port, and every other source.
+
+    `dry_inputs` are Sushi inputs the guitar's port keeps feeding directly:
+    the guitar's tuner's (#58, `rigfile.TUNER_TRACK`, read off the compiled
+    config by `dry_inputs_of`), which must hear the string before the amp, as
+    fmit's tap once did. Its link is left exactly as the base has it.
 
     **Why a role and not a port index.** This used to take whatever fed
     `sushi:audio_input_0` to be the guitar, which was true only while the rig
@@ -331,21 +337,27 @@ def amp_patchbay(
         # input below: its warning is one of `up`'s.
         return base_xml
 
+    dry = set(dry_inputs)
+
+    def amped(out_port: str, in_port: str) -> bool:
+        return out_port == port and in_port.startswith(into_sushi) and in_port not in dry
+
     # Every node the port is saved under, in file order and without duplicates.
     nodes: list[str] = []
     for match in item_re.finditer(base_xml):
         out_node, out_port, _in_node, in_port = match.groups()
-        if out_port == port and in_port.startswith(into_sushi) and out_node not in nodes:
+        if amped(out_port, in_port) and out_node not in nodes:
             nodes.append(out_node)
     if not nodes:
         return base_xml
 
     def redirect(match: re.Match) -> str:
         _out_node, out_port, in_node, in_port = match.groups()
-        # Any other link leaving the same port (an old patchbay's tuner tap,
-        # say) is deliberately not rewired: it wants the dry string, and NAM's
-        # output is mono anyway. Only what reaches Sushi is redirected.
-        if out_port == port and in_port.startswith(into_sushi):
+        # Any other link leaving the same port (the guitar's tuner's, #58, or
+        # an old patchbay's fmit tap) is deliberately not rewired: it wants
+        # the dry string, and NAM's output is mono anyway. Only what reaches
+        # the guitar's channels in Sushi is redirected.
+        if amped(out_port, in_port):
             return _PATCHBAY_ITEM.format(
                 out_node=AMP_NODE, out_port=AMP_OUTPUT,
                 in_node=in_node, in_port=in_port,
@@ -360,6 +372,22 @@ def amp_patchbay(
         for node in nodes
     )
     return rewired.replace("</items>", feed + "</items>", 1)
+
+
+def dry_inputs_of(config: dict[str, Any], sushi_node: str = "sushi") -> list[str]:
+    """The Sushi inputs of a compiled config that hear the guitar dry, not
+    through the amp: the guitar's tuner's (#58), none in a rig without one.
+    Pure; an unreadable config has none."""
+    from .rigfile import is_tuner_track
+
+    tracks = config.get("tracks") if isinstance(config, dict) else None
+    return [
+        f"{sushi_node}:audio_input_{entry['engine_channel']}"
+        for track in (tracks if isinstance(tracks, list) else [])
+        if isinstance(track, dict) and is_tuner_track(track)
+        for entry in track.get("inputs") or []
+        if isinstance(entry, dict) and type(entry.get("engine_channel")) is int
+    ]
 
 
 def unwired_amp(patchbay_xml: str) -> list[str]:
@@ -630,7 +658,12 @@ def prepare(
         patchbay = runtime / "rig-amp.qpwgraph"
         # `machine_file` is the run's, the one `base` was generated from.
         port = guitar_port(Path(root), machine_file)
-        wired = amp_patchbay(base.read_text(), port)
+        # The guitar's tuner hears the string dry (#58): its link is not the amp's.
+        try:
+            dry = dry_inputs_of(json.loads(Path(config).read_text()))
+        except (OSError, ValueError):
+            dry = []
+        wired = amp_patchbay(base.read_text(), port, dry_inputs=dry)
         patchbay.write_text(wired)
         missing = unwired_amp(wired)
         if missing:

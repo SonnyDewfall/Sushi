@@ -42,6 +42,7 @@ curl -X POST localhost:8029/rig/setlist/back     # the song before, stopping at 
 curl -X POST localhost:8029/rig/setlist/song -d '{"song": 3}'   # go to song 3 (from 0)
 curl -X POST localhost:8029/rig/setlist/leave    # stop following it; the rig stays up
 curl localhost:8029/live             # the running rig's parameters, bypass and chains, with ranges
+curl localhost:8029/tuner            # the guitar's tuner (#58): note, octave and cents, A4 = 440 Hz
 curl -X POST localhost:8029/live/parameter -d '{"processor": "reverb", "parameter": "Mix", "value": 0.4}'
 curl -X POST localhost:8029/live/parameters -d '{"processor": "hall", "parameters": {"dry": 0.7, "early": 0.57}}'   # all or none, one change (#154)
 curl -X POST localhost:8029/live/bypass -d '{"processor": "drive", "bypassed": true}'
@@ -561,6 +562,72 @@ writes no more than `level: 0.0`, and a rig file that says more still
 loads, compiled at 0 dB. **Not run against a live Sushi**: the refusals are
 shown against the fakes; the limiter's sound in Sushi's offline renders
 (`tests/test_limiter_sushi.py`).
+
+### The guitar's tuner (#58)
+
+Every compiled rig with a guitar channel has GxTuner on a track of its own,
+`tuner`, hearing the guitar's port before the amp ([the rig
+file](rig-file.md#the-guitars-tuner-58)). It replaces fmit (#262). The agent
+treats it as the compiler's as it does the limiter: a remove or move of it is
+refused (`live.protected_processor`), nothing is added to its track (`409`),
+neither name may be taken by a plugin added live (`400`), and it is never
+bypassed and none of its parameters is set, its track's strip included
+(`400`, `rigfile.tuner_problem`), through `/live/parameter`,
+`/live/parameters`, `/live/bypass`, an undo or a switch's step; bypass off,
+or `MIDI_ON` set to the 0 it is pinned at, is allowed, since that puts it
+right. **`GET /live` leaves the tuner and its track out**: they are no
+channel, and the page shows the tuner from its own route.
+
+```bash
+curl localhost:8029/tuner
+# {"ok": true, "state": "note", "hz": 110.318, "note": "A", "octave": 2, "cents": 4.99, "midi": 45,
+#  "age_s": 0.04, "a4_hz": 440.0, "period_s": 0.1, "lease_s": 2.0}
+```
+
+**`GET /tuner`** is the page's: `state` is `note` (with `hz`, `note`,
+`octave`, `cents` from -50 up to +50 against A4 fixed at 440 Hz,
+`tuner.note_of`, and `age_s`), `quiet` (GxTuner's FREQ is 0: nothing heard),
+`starting` (the first ask in a while, nothing read yet), `stale` (the last
+reading is over half a second old), `no_rig`, `no_tuner` (no channel on the
+guitar's role, or a rig started before the tuner: restart it), `busy` (the
+rig is being started, stopped, restarted or switched), `unreachable` or
+`unavailable`; every state but
+`note` with its `reason`. Always `200`: a page asks ten times a second while
+a tuner is on screen, so nothing here is remembered for `/health` or said as
+a fault.
+
+**How it is read** (`tuner.TunerReader`, modelled on the record meters'
+lease, `recorder.METER_LEASE_S`): one connection to Sushi, held, on a thread
+of its own (not the live pool, so a stuck read never takes a fader's
+worker), reading GxTuner's `FREQ` output (`get_parameter_value_in_domain`,
+`live.read_tuner`) about ten times a second (`TUNER_PERIOD_S`; the plugin
+itself updates about 11 times a second). Each ask arms it for
+`TUNER_LEASE_S` (2 s) more, and every page shares its one reading; once no
+page asks, it closes the connection and stops, so with no page asking it
+costs nothing. The processor's ids are looked up when a connection is
+made and then once a second (`TUNER_FIND_S`), whether the tuner was found
+or not, so a rig with none is asked no more often than one with
+(`live.find_tuner`). While the rig is being started, stopped, restarted or
+switched (`_lifecycle_steps` and `_switch_held`, marked `_changes_sushi`) it
+holds no connection at all, since an id from before a restart may name
+another processor in the next Sushi; everything else the agent does under
+its lifecycle lock (a save, a rig file or setlist edit, a revert that
+writes no switch, an amp change, an undo, the MIDI follow-up) leaves it
+reading, and the page's tuner as it was. A read Sushi does not answer within
+`TUNER_CALL_TIMEOUT` is said (`unreachable`), and nothing more is asked until
+it returns; then the next read is on a new connection. The reader stops
+with the agent (the app's cleanup), and a connection that arrives after it
+has stopped, or whose close was queued behind a call Sushi had not
+answered, is closed when it comes back, never left open. `GET /live/plugins`
+leaves the tuner and its track out, as `GET /live` does.
+
+Measured in CI's image (`tests/test_tuner_sushi.py`): the compiled tuner
+loaded as compiled, silence read as `quiet`, and a tone stood in front of
+GxTuner on its track (mda TestTone: A2, E2, and a third-octave sine at
+158.489 Hz, D#3 +32 cents) read back through `GET /tuner` as its note and
+cents on one held connection at about ten reads a second. **Not run on the
+rig**: a real string, PipeWire's JACK and the link into the tuner's input,
+the amp in front of the guitar and not the tuner.
 
 ### The dip around a chain edit
 
@@ -1250,9 +1317,15 @@ curl localhost:8029/health | jq '.rig.muted, .agent.mute'    # true, and its las
   `{"muted": true|false}`; `502` or `504` as any change Sushi fails. Each
   change is pushed as `mute` (#139).
 
+**The tuner grows big while muted** (#58): Mute all is when to tune, so the
+page shows the guitar's tuner big under the MUTED band, and Unmute, or D
+again, puts it back. That is the page's alone: the agent's mute is this one,
+not a second, and the tuner reads the guitar before the amp whether muted or
+not ([the guitar's tuner](#the-guitars-tuner-58)).
+
 **Not run on the rig**: no monitor has been heard muted. The agent's side is
 tested against the fake Sushi (`tool/tests/test_mute_all.py`), and the page's
-in Chromium (`tool/tests/test_ui_mute_all.py`).
+in Chromium (`tool/tests/test_ui_mute_all.py`, `tool/tests/test_ui_tuner.py`).
 
 ## Setlists (#224)
 

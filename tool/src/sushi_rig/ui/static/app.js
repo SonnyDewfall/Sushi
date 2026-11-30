@@ -155,6 +155,9 @@ const state = {
   // and its timer, and whether the last read failed (drawn faded, not said:
   // the record bar says what is wrong with the recorder).
   meter: { steps: null, timer: null, reading: false, stale: false },
+  // The guitar's tuner (#58): GET /tuner's last answer, the read in flight
+  // and its timer. Asked ten times a second while a tuner is on screen.
+  tuner: { answer: null, shown: false, timer: null, reading: false },
   // Takes (#139): the player open, GET /takes's answer, the take chosen, a
   // read in flight. Read when it opens, never polled.
   player: { open: false, answer: null, chosen: null, pending: false, failed: null },
@@ -1437,10 +1440,13 @@ function muteRegion(regions) {
   const view = R.muteView(state.health, state.live);
   const ui = state.muteUi;
   regions.frame.classList.toggle("is-muted", view.muted);
-  patch(regions.band, JSON.stringify([view.muted, view.by, view.title, ui.pending]), () => (!view.muted ? null
+  const tuning = state.tuner.shown;
+  patch(regions.band, JSON.stringify([view.muted, view.by, view.title, ui.pending, tuning]), () => (!view.muted ? null
     : h("div", { class: "muted-band", role: "alert", "aria-label": "Muted", title: view.title },
       view.by ? h("span", { class: "muted-by", title: `Muted by ${view.by} on the board` }, view.by) : null,
       h("strong", { class: "muted-word" }, "MUTED"),
+      // The tuner grows big while muted (#58): this is the time to tune.
+      tuning ? h("span", { class: "muted-tuning", title: "Tune now: the monitors are off, the tuner is big, and takes keep recording" }, "Tuning") : null,
       h("button", { type: "button", class: "unmute", disabled: ui.pending || !view.can,
         title: "Unmute: the master back in the monitors. Works locked.", onclick: () => setMuted(false) }, "Unmute"))));
   // A speaker and its word; on a phone's rack the speaker alone, so the
@@ -2764,6 +2770,10 @@ function rackFrame() {
     undo: h("span", { class: "undo-slot" }),
     mute: h("span", { class: "mute-slot" }),
     band: h("div", { class: "muted-band-slot" }),
+    // The guitar's tuner (#58): small beside MASTER on a laptop; on a phone
+    // a strip under the head, always; big under the MUTED band while muted.
+    tuner: h("span", { class: "tuner-slot" }),
+    tunerBand: h("div", { class: "tuner-band-slot rack-tuner" }),
     problems: h("span", { class: "problems", "aria-live": "polite" }),
     tiles: h("span", { class: "tile-row" }),
     // RIGS (#257): the rig box, then the list. The box is Start or Switch,
@@ -2802,7 +2812,8 @@ function rackFrame() {
       h("svg", { width: 28, height: 28, viewBox: "0 0 28 28", "aria-hidden": "true", class: "mark" }, h("path", { d: "M5 18a9 9 0 0 1 18 0" }), h("path", { d: "M10 18a4 4 0 0 1 8 0" })),
       regions.title, regions.status, regions.problems, regions.tiles),
     h("div", { class: "zone-controls", role: "group", "aria-label": "Controls" },
-      masterFader("rack"), regions.mute, regions.lock, h("a", { class: "go", href: "#stage" }, "Stage"), helpAnchor("guide", "go help")));
+      regions.tuner, masterFader("rack"), regions.mute, regions.lock, h("a", { class: "go", href: "#stage" }, "Stage"),
+      helpAnchor("guide", "go help")));
   Object.assign(regions, activityFrame(regions.undo));
   // The SAVE heading that stood over Save is gone (#257): its buttons are in
   // the rig box, and the count of unsaved changes is on Save, as it was.
@@ -2814,7 +2825,7 @@ function rackFrame() {
   // The open tab's panel (#135): the amp first, in the tab of the channel it
   // is in front of (between the guitar and the board), then that chain.
   regions.panel.append(regions.amp, regions.rack);
-  const frame = h("div", { class: "screen rack-screen" }, regions.band, regions.header, regions.activity,
+  const frame = h("div", { class: "screen rack-screen" }, regions.band, regions.header, regions.activity, regions.tunerBand,
     // A mixing desk (2026-11-06): the channel strips on the left, the chains
     // in the middle, one at a time behind a tab per channel (#135), the
     // files (rigs, save, revert, takes) on the right, the master in the
@@ -3827,6 +3838,7 @@ function renderRack(regions, model, unsaved, status) {
   tilesRegion(regions.tiles);
   problemsRegion(regions.problems);
   muteRegion(regions);
+  tunerRegion(regions);
   const ampView = R.ampCard(state.amp, state.ampModels, { locked: state.locked, pending: state.ampPending });
   const open = tabsRegion(regions, model, ampView);
   chainRegion(regions, model, status, open);
@@ -4504,6 +4516,102 @@ function drawMeters() {
 }
 document.addEventListener("visibilitychange", () => metersFollow());
 
+// ---------------------------------------------------------------- the tuner (#58)
+// GxTuner on the guitar's port, before the amp, always on. Read from GET
+// /tuner every R.tunerPollMs while a rig is up and the rack or the stage is
+// in view, never through /live or the poll (the agent reads it on a lease,
+// so a page that stops asking costs nothing). Drawn in place, ten times a
+// second, as the meters are: only the words, the needle and the tone change.
+// Where it is (R.tunerView says what): small beside MASTER on a laptop's
+// rack, a band the stage's width, a strip on a phone, always; big while
+// muted, under the MUTED band, on both screens.
+
+function tunerWanted() {
+  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  return (state.screen === "rack" || state.screen === "stage") && document.visibilityState !== "hidden" && !!rig.running;
+}
+
+function tunerTick() {
+  const t = state.tuner;
+  clearTimeout(t.timer);
+  t.timer = null;
+  if (!tunerWanted()) { tunerForget(); return; }
+  if (t.reading) return;
+  t.reading = true;
+  request("GET", "/tuner").then((answer) => {
+    t.reading = false;
+    const was = t.shown;
+    // A read that failed is a tuner that cannot be read, said greyed, not
+    // one that is gone: it comes back on the next read.
+    t.answer = answer.ok ? answer : { ok: true, body: { state: "unreachable", reason: answer.reason } };
+    if (!tunerWanted()) { tunerForget(); return; }
+    t.shown = R.tunerView(t.answer, was).shown;
+    if (t.shown !== was) render(); else drawTuner();
+    t.timer = setTimeout(tunerTick, R.tunerPollMs(t.answer));
+  });
+}
+
+// `later`: called from inside a draw (`tunerFollow`), which must not draw
+// the page again part-way through itself (the activity zone's items would
+// be gathered twice): the draw that takes the tuner away is the next task's.
+function tunerForget(later = false) {
+  const t = state.tuner;
+  clearTimeout(t.timer);
+  t.timer = null;
+  if (t.answer !== null || t.shown) {
+    t.answer = null;
+    t.shown = false;
+    if (later) setTimeout(render, 0); else render();
+  }
+}
+
+// Start the reads when they are wanted and none is due; called on each draw.
+function tunerFollow() {
+  const t = state.tuner;
+  if (tunerWanted()) { if (!t.timer && !t.reading) tunerTick(); } else if (t.timer || t.answer || t.shown) tunerForget(true);
+}
+document.addEventListener("visibilitychange", () => tunerFollow());
+
+// One tuner's parts: `pill` beside MASTER, `band` the stage's and a strip's.
+function tunerElement(kind) {
+  const band = kind !== "pill";
+  const ticks = band ? [-50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50].map((c) =>
+    h("span", { class: `tuner-tick${c % 50 === 0 ? " major" : ""}`, style: `left:${50 + c}%` })) : [];
+  return h("section", { class: `tuner tuner-${kind} tone-none`, role: "group", "aria-label": "Tuner" },
+    h("span", { class: "tuner-note" }, h("span", { class: "tuner-name" }, "—"), h("span", { class: "tuner-octave" })),
+    h("div", { class: "tuner-dial" },
+      h("div", { class: "tuner-scale", "aria-hidden": "true" }, h("span", { class: "tuner-rail" }), h("span", { class: "tuner-zone" }),
+        ...ticks, h("span", { class: "tuner-centre" }), h("span", { class: "tuner-needle", hidden: true })),
+      band ? h("div", { class: "tuner-labels", "aria-hidden": "true" }, [-50, -25, 0, 25, 50].map((c) =>
+        h("span", { style: `left:${50 + c}%` }, c > 0 ? `+${c}` : c < 0 ? `−${-c}` : "0"))) : null),
+    h("span", { class: "tuner-read" }, h("span", { class: "tuner-cents" }, "—"), band ? h("span", { class: "tuner-verdict" }) : null));
+}
+
+function tunerRegion(regions) {
+  const { shown } = state.tuner;
+  if (regions.tuner) patch(regions.tuner, JSON.stringify(shown), () => (shown ? tunerElement("pill") : null));
+  patch(regions.tunerBand, JSON.stringify(shown), () => (shown ? tunerElement("band") : null));
+  drawTuner();
+  tunerFollow();
+}
+
+function drawTuner() {
+  const view = R.tunerView(state.tuner.answer, state.tuner.shown);
+  const set = (el, name, value) => { if (el && el.getAttribute(name) !== value) el.setAttribute(name, value); };
+  const text = (el, value) => { if (el && el.textContent !== value) el.textContent = value; };
+  for (const el of document.querySelectorAll(".tuner")) {
+    for (const tone of ["in", "off", "none"]) el.classList.toggle(`tone-${tone}`, view.tone === tone);
+    set(el, "title", view.title);
+    text(el.querySelector(".tuner-name"), view.note);
+    text(el.querySelector(".tuner-octave"), view.octave);
+    text(el.querySelector(".tuner-cents"), view.centsText);
+    text(el.querySelector(".tuner-verdict"), view.verdict);
+    const needle = el.querySelector(".tuner-needle");
+    needle.hidden = !view.has;
+    if (view.has) set(needle, "style", `left:${view.needle}%`);
+  }
+}
+
 // ---------------------------------------------------------------- takes (#139)
 // Takes, on the stage's record bar and beside the rack's takes folder: a
 // take chosen from GET /takes (newest first, read when it opens and not
@@ -4598,6 +4706,8 @@ function stageFrame() {
     lock: h("span", { class: "lock-slot" }),
     mute: h("span", { class: "mute-slot" }),
     band: h("div", { class: "muted-band-slot" }),
+    // The guitar's tuner (#58): a band the stage's width, big while muted.
+    tunerBand: h("div", { class: "tuner-band-slot" }),
   };
   // One row: the state's dot, the rig dropdown in the rig's name's place
   // (the name itself kept for the screen readers' heading), Mute all (#224)
@@ -4617,7 +4727,7 @@ function stageFrame() {
   Object.assign(regions, activityFrame(regions.undo));
   // Takes (#139) after the record bar, put in only while shown
   // (`placeShown`); Broken before the bar at the foot, only while broken.
-  const frame = h("div", { class: "screen stage-screen" }, regions.header, regions.activity, regions.record,
+  const frame = h("div", { class: "screen stage-screen" }, regions.header, regions.activity, regions.tunerBand, regions.record,
     regions.levels, regions.amp, regions.cards,
     h("nav", { class: "stage-nav" }, h("a", { href: "#stage", class: "here", "aria-current": "page" }, "Stage"), h("a", { href: "#rack" }, "Rack"),
       helpAnchor("stage", "help")));
@@ -4651,6 +4761,7 @@ function renderStage(regions, model, status) {
   tilesRegion(regions.tiles);
   problemsRegion(regions.problems);
   muteRegion(regions);
+  tunerRegion(regions);
   brokenRegion(regions.broken, regions.frame);
   recordRegion(regions.record);  // not behind the lock: recording is a stage action
   playerRegion(regions.player, regions.record);
@@ -5971,7 +6082,19 @@ function currentScreen() {
   return "rack";
 }
 
+// How many draws began inside another (none should), for the browser tests.
+let renderDepth = 0, rendersNested = 0;
 function render() {
+  renderDepth += 1;
+  if (renderDepth > 1) rendersNested += 1;
+  try {
+    renderOnce();
+  } finally {
+    renderDepth -= 1;
+  }
+}
+
+function renderOnce() {
   const app = document.getElementById("app");
   try {
     const screen = currentScreen();
@@ -6024,6 +6147,7 @@ function render() {
 
 // How many updaters the page holds, for the browser tests to see that the
 // count stays flat as regions are rebuilt. Read-only, and nothing else.
+window.sushiRigNestedRenders = () => rendersNested;
 window.sushiRigUpdaters = () => ({ rack: state.updaters.length + [...state.unitUpdaters.values()].flat().length, amp: state.ampUpdaters.length,
   levels: state.levelUpdaters.length, strips: state.stripUpdaters.length, master: state.masterUpdaters.length });
 

@@ -36,6 +36,10 @@ locked, except **Remove**, which needs the page unlocked.
    how many you have, of at most three.
 5. Click **Create** and the rig's name.
 
+A rig with a channel on `guitar-in` gets the guitar's tuner by itself: you
+do not add it, and it is not in the rig's file
+([Tune](playing-live.md#tune)).
+
 A box headed **Made** confirms the file, and offers a button to play it:
 **Start** and its name if nothing is running, **Switch to** and its name if a
 rig is. **Back to the rack**, at the top right, leaves the screen.

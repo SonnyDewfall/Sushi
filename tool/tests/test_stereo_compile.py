@@ -77,6 +77,9 @@ def test_a_copy_follows_each_mono_plugin_and_no_stereo_one():
     )))
     assert chains_of(config) == {
         "board": ["comp", "comp_to_stereo", "eq", "ts", "ts_to_stereo", "board_send"],
+        # GxTuner is mono, on a track one channel wide that reaches no
+        # output (#58): it needs no copy.
+        "tuner": ["guitar_tuner"],
         "master": ["master_return", "ceiling", "ceiling_to_stereo", "master_limiter"],
     }
     copies = [p for t in config["tracks"] for p in t["plugins"] if p["name"].endswith("_to_stereo")]

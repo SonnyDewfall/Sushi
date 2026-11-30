@@ -1203,10 +1203,13 @@ def _links(capsys, *extra) -> set[tuple[str, str]]:
 def test_a_v2_rig_wires_each_input_once_and_only_the_master_to_the_monitors(capsys):
     """Each mono channel is one engine input, so its port is linked once, not
     duplicated across a bus. The stems are linked to nothing: only the master
-    reaches the speakers."""
+    reaches the speakers. The guitar's port is linked once more, into the
+    guitar's tuner's input at the top of Sushi's frontend (#58), which the
+    amp leaves dry."""
     assert _links(capsys, "--no-tuner") == {
         ("Audient iD14:capture_AUX0", "sushi:audio_input_0"),
         ("Audient iD14:capture_AUX1", "sushi:audio_input_1"),
+        ("Audient iD14:capture_AUX0", "sushi:audio_input_7"),
         ("sushi:audio_output_0", "Audient iD14:playback_FL"),
         ("sushi:audio_output_1", "Audient iD14:playback_FR"),
     }
@@ -1231,6 +1234,28 @@ def test_the_amp_goes_in_front_of_a_v2_guitar_and_nothing_else(capsys):
     assert ("Audient iD14:capture_AUX0", "NAM:Input") in links
     assert ("NAM:Output", "sushi:audio_input_0") in links
     assert ("Audient iD14:capture_AUX0", "sushi:audio_input_0") not in links
+
+
+def test_the_amp_leaves_the_guitars_tuner_dry(capsys, tmp_path):
+    """The guitar's tuner hears the string before the amp (#58): `prepare`
+    reads its input off the compiled config (`dry_inputs_of`) and the amp's
+    patchbay keeps the guitar's port linked straight into it, while the
+    guitar's channel goes through the amp."""
+    from sushi_rig.amp import dry_inputs_of
+    from sushi_rig.rigfile import compile_rig, emit_compiled, load_rig
+
+    assert cli.main(["patchbay", "generate", str(V2_RIG), "--machine", str(THIS_MACHINE), "--offline"]) == 0
+    base = capsys.readouterr().out
+    rig = load_rig(V2_RIG)
+    dry = dry_inputs_of(emit_compiled(rig, *compile_rig(rig)))
+    assert dry == ["sushi:audio_input_7"]
+    links = {(l.out_port, l.in_port)
+             for l in parse_patchbay(amp_patchbay(base, "Audient iD14:capture_AUX0", dry_inputs=dry))}
+    assert ("Audient iD14:capture_AUX0", "sushi:audio_input_7") in links
+    assert ("NAM:Output", "sushi:audio_input_7") not in links
+    assert ("NAM:Output", "sushi:audio_input_0") in links
+    assert ("Audient iD14:capture_AUX0", "sushi:audio_input_0") not in links
+    assert ("Audient iD14:capture_AUX0", "NAM:Input") in links
     assert ("Audient iD14:capture_AUX1", "sushi:audio_input_1") in links
 
 

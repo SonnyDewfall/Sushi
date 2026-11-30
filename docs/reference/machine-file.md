@@ -126,8 +126,11 @@ listed, it does not fail, and it is not a pass for those links either — run
 > states above are the fix.
 
 `generate` builds a patchbay from the machine file's roles and the `source:` /
-`sink:` a track names (no tuner tap since the tuner was removed, #262; a
-patchbay saved with one still checks, its tuner links passed over). It prints to stdout
+`sink:` a track names (no fmit tap since fmit was removed, #262; a
+patchbay saved with one still checks, its fmit links passed over). A rig of
+channels with a guitar channel also links the guitar's port into the
+guitar's tuner's input at the top of Sushi's frontend (`sushi:audio_input_7`,
+#58), which the amp's patchbay leaves dry ([the rig file](rig-file.md#the-guitars-tuner-58)). It prints to stdout
 or the path you give. **`Patchbay/rig.qpwgraph` is generated** — from
 guitar_vocal's v1 source, `config/retired/v1/src/guitar_vocal.yaml` since the
 v1 configs were retired (#218), and `machines/sonny-dewfall-XPS-9320.yaml` — and

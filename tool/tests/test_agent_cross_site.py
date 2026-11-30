@@ -466,6 +466,7 @@ GET_ROUTES = {
                     # keeping only what it found (the agent's own note of what plays); plays and writes nothing
     "/setlists", "/setlists/x",  # the setlists and one's songs (#224): read config/setlists/, config/rigs/ and the
                                  # state file, and write nothing
+    "/tuner",  # the guitar's tuner (#58): reads its FREQ on the reader's own connection for a lease; sets nothing
 }
 
 

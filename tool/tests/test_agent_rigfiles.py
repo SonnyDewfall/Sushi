@@ -317,7 +317,8 @@ def test_a_new_rig_of_two_channels_on_one_input_is_written_and_compiles(root):
     assert doc["master"] == {"output": "monitor-out", "chain": []}
     assert rig_text(root, "two-guitars").startswith("# Made on the web UI's New rig screen, ")
     compiled = compile_named_rig("two-guitars", root, machine_file(root))
-    assert [t["name"] for t in compiled["tracks"]] == ["clean", "dirty", "master"]
+    # One guitar's tuner for both (#58), as wide as the first, mono.
+    assert [t["name"] for t in compiled["tracks"]] == ["clean", "dirty", "tuner", "master"]
     assert answer["library"]["file"] == "untracked" and answer["library"]["commit"] == git(root, "rev-parse", "HEAD")
     assert git(root, "status", "--porcelain") == "?? config/rigs/two-guitars.yaml", "nothing committed"
     assert machine_file(root).read_bytes() == machine_before, "the machine file is never written"

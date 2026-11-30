@@ -65,14 +65,16 @@ def test_a_v2_rig_is_compiled_and_wired_from_its_own_file(tmp_path, frozen_root)
                           machine_file=MACHINE, dump=CAPTURED_DUMP)
     assert out["source"] == "config/rigs/guitar_vocal.yaml"
     config = json.loads(out["config"].read_text())
-    assert [t["name"] for t in config["tracks"]] == ["guitar", "vocal", "master"]
+    assert [t["name"] for t in config["tracks"]] == ["guitar", "vocal", "tuner", "master"]
     assert config["_meta"]["source"] == "config/rigs/guitar_vocal.yaml"
     links = {(l.out_port, l.in_port) for l in parse_patchbay(out["patchbay"].read_text())}
-    sushi_in = {o: i for o, i in links if i.startswith("sushi:audio_input")}
+    sushi_in = {(o, i) for o, i in links if i.startswith("sushi:audio_input")}
     assert sushi_in == {
-        "Audient iD14:capture_AUX0": "sushi:audio_input_0",
-        "Audient iD14:capture_AUX1": "sushi:audio_input_1",
-    }, "one link per mono source: the widening happens inside Sushi, not in the patchbay"
+        ("Audient iD14:capture_AUX0", "sushi:audio_input_0"),
+        ("Audient iD14:capture_AUX1", "sushi:audio_input_1"),
+        # The guitar's tuner (#58), at the top of the frontend, from the same port.
+        ("Audient iD14:capture_AUX0", "sushi:audio_input_7"),
+    }, "one link per mono source and channel: the widening happens inside Sushi, not in the patchbay"
     assert ("sushi:audio_output_0", "Audient iD14:playback_FL") in links
     assert out["warnings"] == []
 

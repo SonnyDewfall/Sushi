@@ -52,6 +52,11 @@ in Carla, not Sushi: Sushi's LV2 wrapper cannot set its model (`amp.py`). Added
 to a Sushi chain it would load and pass audio with no model, which is the kind
 of silent half-success this project has been bitten by, so its entry is
 `addable: false` with the reason, and the agent refuses it.
+
+GxTuner is in the manifest because every rig with a guitar channel has it,
+the compiler's, on a track of its own (#58, `rigfile.TUNER_TRACK`). On a
+chain it would pass the sound through and show nothing, so it is not
+addable either.
 """
 
 from __future__ import annotations
@@ -62,6 +67,7 @@ from typing import Any
 from urllib.parse import unquote, urljoin, urlparse
 
 from .amp import PLUGIN_URIS as AMP_PLUGIN_URIS
+from .rigfile import TUNER_URI  # the guitar's tuner (#58): the compiler's, not addable
 from .plugins import ARCHIVE_DIR, read_manifest
 
 RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
@@ -749,6 +755,10 @@ def build_library(
             entry["addable"] = False
             entry["why_not"] = ("the amp runs in Carla, not Sushi: Sushi cannot set its model "
                                 "(see amp.py), so on a Sushi chain it would pass audio with no model")
+        elif uri == TUNER_URI:
+            entry["addable"] = False
+            entry["why_not"] = ("the guitar's tuner is the compiler's: every rig with a guitar channel has "
+                                "one, hearing the guitar before the amp, and the page shows it (#58)")
         else:
             entry["addable"] = True
         entries.append(entry)

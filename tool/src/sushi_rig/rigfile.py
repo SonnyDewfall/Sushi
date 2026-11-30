@@ -54,6 +54,10 @@ module adds no second path to Sushi.
   track's gain after its plugins, so the master's gain comes after the limiter
   and anything above unity would lift what the limiter let through. A file that
   says more still loads, and compiles at 0 dB; the next save writes 0.
+- **A rig with a guitar channel has the guitar's tuner** (#58): GxTuner on
+  a track of its own, `tuner`, whose input is the top of the frontend, fed
+  by the patchbay from the guitar's port dry, before the amp, and with no
+  output. Always on; the compiler's as the limiter is (`TUNER_TRACK`).
 - **A mono input feeds both halves of its channel** from one engine channel.
   Today the patchbay duplicates the physical port into two engine channels to
   do the same; doing it inside Sushi spends one input instead of two.
@@ -67,7 +71,8 @@ module adds no second path to Sushi.
 ## The ceiling
 
 Sushi 1.3.0's JACK frontend has 8 input and 8 output channels
-(`MAX_FRONTEND_CHANNELS`). Inputs are one per mono channel and two per stereo;
+(`MAX_FRONTEND_CHANNELS`). Inputs are one per mono channel and two per stereo,
+and the guitar's tuner takes as many as the guitar channel (#58);
 outputs are two for the master and two per channel. So three channels is the
 most a rig can have, however its inputs are made up, and a rig over either
 limit is refused with the arithmetic rather than left to Sushi's "Failed to
@@ -77,8 +82,8 @@ load tracks".
 
 A channel's name becomes its track's, its stem's file name in a take, and its
 send's prefix, so it follows the rule takes and configs already use
-(`save.NAME_PATTERN`). `master`, `master_return`, `master_limiter` and
-`<channel>_send` belong to the compiler; a name that would collide with one is
+(`save.NAME_PATTERN`). `master`, `master_return`, `master_limiter`, `tuner`,
+`guitar_tuner` and `<channel>_send` belong to the compiler; a name that would collide with one is
 refused by name.
 """
 
@@ -153,6 +158,38 @@ LIMITER_SETTINGS: dict[str, Any] = {
     "bypassed": False,
     "parameters": {"Thresh": 0.975, "Output": 0.5, "Release": 0.5, "Attack": 0.15, "Knee": 0.0},
 }
+
+# The guitar's tuner (#58): GxTuner, the compiler's, on a track of its own
+# (`TUNER_TRACK`) in every rig with a channel on the guitar's role. Never in a
+# rig file, never saved into one, never bypassed, moved, removed or retuned
+# through the agent, as the limiter is not; the page reads its `FREQ` output
+# all the time (tuner.py, GET /tuner).
+#
+# Its own track, not first on the guitar channel's chain, because the amp is
+# not in Sushi: `amp.amp_patchbay` puts Carla's NAM between the guitar's port
+# and the guitar channel's Sushi input, so a plugin anywhere on that channel
+# hears the amp. The tuner track's input is fed straight from the guitar's
+# port by the patchbay generated from the rig (its `source` is the guitar's
+# role), and `amp_patchbay` leaves that link alone (`dry_inputs`), as it
+# always left fmit's tap: so the tuner hears the dry string, before the amp
+# and every effect, with or without an amp. The track has no output: nothing
+# of it reaches the mix, a stem or a take. Its input is the top of Sushi's
+# frontend (`tuner_inputs`), so it never moves a channel's input, and the
+# link into it is the same in every rig.
+#
+# GxTuner is mono (one in, one out). On a mono guitar channel its track is
+# one channel wide; on a stereo one, two (left into GxTuner, which reads its
+# first channel alone): the tuner takes as many inputs as the guitar does,
+# paired as the guitar channel's are, so the patchbay wires it from the same
+# ports with the same rule. `MIDI_ON` is pinned at 0: GxTuner writes MIDI
+# notes from its atom port while it is 1, which nothing here wants, and
+# Sushi copies each written event into 4 bytes (tool/spikes/tuner/README.md).
+TUNER_TRACK = "tuner"
+TUNER = "guitar_tuner"
+TUNER_URI = "http://guitarix.sourceforge.net/plugins/gxtuner#tuner"
+# The output parameter the page reads, in hertz, 0 when it hears no note.
+TUNER_FREQ = "FREQ"
+TUNER_SETTINGS: dict[str, Any] = {"bypassed": False, "parameters": {"MIDI_ON": 0.0}}
 
 # The master volume's top (#137): unity. Sushi 1.3.0 applies a track's gain
 # after its plugins (`Track::process_audio`: `_process_plugins`, then
@@ -769,6 +806,68 @@ def limiter_problem(processor: str, parameter: str | None = None, value: Any = N
             "live (#137)")
 
 
+def tuner_problem(processor: str, parameter: str | None = None, value: Any = None,
+                  bypassed: bool | None = None) -> str | None:
+    """Why a change to the guitar's tuner (#58) is refused, or None: its
+    settings are the compiler's (`TUNER_SETTINGS`) and it is never bypassed,
+    and its track, which reaches nothing, has nothing to set. Bypass off, or
+    a setting it is pinned at set to that value, is allowed, as the
+    limiter's is: that puts the tuner right. Any other parameter is refused:
+    the tuner is always at its defaults but for the pins. Pure; by name."""
+    if processor == TUNER_TRACK:
+        return (f"{TUNER_TRACK!r} is the guitar's tuner's own track, the compiler's: it reaches no output, "
+                "and nothing on it is set live (#58)")
+    if processor != TUNER:
+        return None
+    if bypassed is not None:
+        if bypassed:
+            return f"{TUNER!r} is the guitar's tuner, the compiler's: it is always on, never bypassed (#58)"
+        return None
+    fixed = TUNER_SETTINGS["parameters"]
+    if (parameter in fixed and isinstance(value, (int, float)) and not isinstance(value, bool)
+            and abs(value - fixed[parameter]) <= 1e-6):
+        return None
+    return (f"{TUNER!r} is the guitar's tuner, the compiler's: its settings are fixed and not set "
+            "live (#58)")
+
+
+def tuner_channel(rig: "Rig") -> "Channel | None":
+    """The channel the tuner listens to (#58): the first on the guitar's
+    role, or None, and then the rig has no tuner. Two channels on the
+    guitar's role (a blend) share its port, so one tuner hears both."""
+    from .patchbay import GUITAR_ROLE
+
+    return next((c for c in rig.channels if c.input == GUITAR_ROLE), None)
+
+
+def tuner_inputs(width: str) -> list[dict[str, int]]:
+    """The tuner track's inputs: the top of Sushi's frontend, as many as the
+    guitar channel's `width` takes, paired as `_inputs` pairs a stereo
+    channel's. The top, so no channel's input moves and the link into it is
+    the same in every rig."""
+    count = WIDTHS[width]
+    first = MAX_FRONTEND_CHANNELS - count
+    return [{"engine_channel": first + i, "track_channel": i} for i in range(count)]
+
+
+def tuner_track(channel: "Channel") -> TrackSpec:
+    """The tuner's track for the guitar `channel` (#58): see `TUNER_TRACK`."""
+    return TrackSpec(
+        name=TUNER_TRACK,
+        channels=WIDTHS[channel.width],
+        inputs=tuner_inputs(channel.width),
+        outputs=[],
+        plugins=[PluginSpec(name=TUNER, uri=TUNER_URI, type="lv2")],
+        source=channel.input,
+    )
+
+
+def is_tuner_track(track: Any) -> bool:
+    """Whether a compiled config's track (a dict) or a spec's is the tuner's."""
+    name = track.get("name") if isinstance(track, dict) else getattr(track, "name", None)
+    return name == TUNER_TRACK
+
+
 def _strip_problems(where: str, strip: dict[str, Any]) -> list[str]:
     """A strip anywhere but unity changes the stem and not the monitors.
 
@@ -1058,7 +1157,7 @@ def check_rig(rig: Rig) -> list[str]:
         if type(count) is not int or count < 0:
             problems.append(f"host.midi_inputs must be a whole number, 0 or more (got {count!r})")
     seen: set[str] = set()
-    reserved = {MASTER, RETURN, LIMITER} | {c.name + SEND_SUFFIX for c in rig.channels}
+    reserved = {MASTER, RETURN, LIMITER, TUNER_TRACK, TUNER} | {c.name + SEND_SUFFIX for c in rig.channels}
     for channel in rig.channels:
         if not _is_width(channel.width):
             problems.append(
@@ -1073,7 +1172,7 @@ def check_rig(rig: Rig) -> list[str]:
         if channel.name in reserved:
             problems.append(
                 f"channel {channel.name!r}: a name the compiler gives the master track, "
-                "its return or limiter, or a channel's send; rename it"
+                "its return or limiter, the guitar's tuner, or a channel's send; rename it"
             )
         if channel.name in seen:
             problems.append(f"channel {channel.name!r} appears twice")
@@ -1087,7 +1186,7 @@ def check_rig(rig: Rig) -> list[str]:
             if plugin.name in reserved:
                 problems.append(
                     f"{owner}: plugin {plugin.name!r} has a name the compiler gives its "
-                    "own send, return, limiter or master track; rename it"
+                    "own send, return, limiter, master track or the guitar's tuner; rename it"
                 )
             problems += [f"{owner}: {p}" for p in [stereo.reserved_problem("plugin", plugin.name)] if p]
 
@@ -1095,11 +1194,15 @@ def check_rig(rig: Rig) -> list[str]:
         return problems
     # Unreachable while every stem is stereo — three channels use at most six
     # inputs — and kept for when a mono source can have a mono stem.
-    inputs = sum(c.inputs_used for c in rig.channels)
+    # The guitar's tuner (#58) takes as many more as the guitar channel does.
+    guitar = tuner_channel(rig)
+    tuner = guitar.inputs_used if guitar is not None else 0
+    inputs = sum(c.inputs_used for c in rig.channels) + tuner
     if inputs > MAX_FRONTEND_CHANNELS:
         problems.append(
             f"the channels need {inputs} inputs ("
-            + " + ".join(f"{c.name} {c.inputs_used}" for c in rig.channels)
+            + " + ".join([f"{c.name} {c.inputs_used}" for c in rig.channels]
+                         + ([f"the guitar's tuner {tuner}"] if tuner else []))
             + f") and Sushi has {MAX_FRONTEND_CHANNELS}"
         )
     outputs = 2 * (1 + len(rig.channels))
@@ -1573,6 +1676,14 @@ def compile_rig(
             # and every existing rig compiles exactly as before.
             processors[send]["parameters"] = {"gain": level_to_gain(channel.level)}  # emit rounds
         next_input += channel.inputs_used
+    guitar = tuner_channel(rig)
+    if guitar is not None:
+        # The guitar's tuner (#58), on its own track hearing the guitar's
+        # port dry, before the master, which is always last. For routing as
+        # well as for Sushi: the patchbay wires its input from the guitar's
+        # role. Its settings are the compiler's, as the limiter's are.
+        tracks.append(tuner_track(guitar))
+        processors[TUNER] = copy.deepcopy(TUNER_SETTINGS)
     level = master_level(rig.master.level)
     if level != 0.0:
         # The master's level is its track's own gain, set as a channel's
@@ -1707,6 +1818,13 @@ def merged_state(
         # destination is: a capture that read it bypassed or retuned (set
         # beside the agent, through Sushi itself) is not baked in.
         processors[LIMITER] = copy.deepcopy(fixed["processors"][LIMITER])
+    # So are the tuner's (#58), and its track has nothing of the player's: a
+    # capture's strip of it is not written in, and a tuner captured from a
+    # rig that has none now (its guitar channel gone) goes with it.
+    processors.pop(TUNER_TRACK, None)
+    processors.pop(TUNER, None)
+    if TUNER in fixed["processors"]:
+        processors[TUNER] = copy.deepcopy(fixed["processors"][TUNER])
     gain = ((processors.get(MASTER) or {}).get("parameters") or {}).get("gain")
     if isinstance(gain, (int, float)) and not isinstance(gain, bool) and gain > MASTER_GAIN_MAX:
         # Nor a master volume over the top, captured from a rig that let one
@@ -1848,7 +1966,8 @@ def fold_state(
     files = {p.name: (ch.name, p) for ch in rig.channels for p in ch.chain}
     files |= {p.name: (MASTER, p) for p in rig.master.chain}
     known = set(files) | {ch.name for ch in rig.channels} | {MASTER}
-    internal = {ch.name + SEND_SUFFIX for ch in rig.channels} | {RETURN, LIMITER}
+    # The guitar's tuner and its track (#58) are the compiler's too.
+    internal = {ch.name + SEND_SUFFIX for ch in rig.channels} | {RETURN, LIMITER, TUNER_TRACK, TUNER}
     named = set(processors) | {n for order in orders.values() for n in (order or [])}
 
     def captured_on(name: str) -> str | None:
@@ -2130,7 +2249,9 @@ def heard(config: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
 
     name = (config.get("_meta") or {}).get("name", "rig")
     master = next(t for t in config["tracks"] if t["name"] == MASTER)
-    channels = [t for t in config["tracks"] if t["name"] != MASTER]
+    # The guitar's tuner (#58) reaches no output, so it is no part of what
+    # the monitors hear, and is not rendered.
+    channels = [t for t in config["tracks"] if t["name"] != MASTER and not is_tuner_track(t)]
     views = []
     for track in channels:
         view = _alone(config, track)

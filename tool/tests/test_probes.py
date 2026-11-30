@@ -540,10 +540,17 @@ def _plan_with_the_amp(spec):
     in front of every track on the guitar's role, as the patchbay wires it,
     so each of them is probed through it or said not to be. A rig with none
     (vocals only) is a rig all the same, and asked for the amp it refuses in
-    a sentence, so its plan here is the one without."""
+    a sentence, so its plan here is the one without. The guitar's tuner
+    (#58) takes the guitar's role too, and is the one track on it the amp is
+    not in front of: it is said, not probed, since it reaches no output."""
     from sushi_rig.patchbay import GUITAR_ROLE
+    from sushi_rig.rigfile import TUNER_TRACK
 
-    guitars = [t.name for t in spec.tracks if t.source == GUITAR_ROLE]
+    guitars = [t.name for t in spec.tracks if t.source == GUITAR_ROLE and t.name != TUNER_TRACK]
+    if any(t.name == TUNER_TRACK for t in spec.tracks):
+        plan = plan_probes(spec, amp=bool(guitars))
+        assert any(line.startswith(f"{TUNER_TRACK}: the guitar's tuner") for line in plan.not_checked)
+        assert not any(p.name.startswith(TUNER_TRACK) for p in plan.points)
     if not guitars:
         with pytest.raises(ProbeError, match=GUITAR_ROLE):
             plan_probes(spec, amp=True)

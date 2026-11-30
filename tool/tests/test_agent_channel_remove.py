@@ -139,7 +139,7 @@ def test_the_last_channel_of_the_file_is_removed_live_its_chain_and_send_with_it
     assert status == 200, body
     assert body["how"] == "live" and body["plan"] == [{"op": "remove_track", "track": "vocal"}], body
     assert runner.calls == [], "nothing was restarted"
-    assert fake.tracks == ["guitar", "master"] and "vocal" not in fake.chains, "the rig plays it: the fake"
+    assert fake.tracks == ["guitar", "tuner", "master"] and "vocal" not in fake.chains, "the rig plays it: the fake"
     assert not any(name.startswith("vocal_") for name in fake.plugins), "its chain and its send went with it"
     assert plugins_of(fake, "guitar") == GUITAR, "the other channel is as it was"
     assert body["removed"] == {"plugins": VOCAL, "send": "vocal_send"} and body["dropped"] == []
@@ -206,7 +206,7 @@ def test_a_channel_added_to_the_file_and_not_yet_playing_is_removed_from_the_fil
     assert status == 200 and body["how"] == "file" and body["discarded"] is False, body
     assert "plan" not in body and "entry" not in body, "nothing was switched"
     assert [c["name"] for c in yaml.safe_load(path.read_text())["channels"]] == ["guitar", "vocal"]
-    assert fake.tracks == ["guitar", "vocal", "master"] and runner.calls == []
+    assert fake.tracks == ["guitar", "vocal", "tuner", "master"] and runner.calls == []
     assert fake.values["guitar_overdrive"][turned] == 0.25, "the unsaved knob plays on, not discarded"
     assert len(agent.log) == logged and not [e for e in agent.log if e.get("op") == "rig"], "no switch logged"
     assert finished == [] and syncs == [], "no take stopped, no listener restarted"
@@ -286,7 +286,7 @@ def test_a_channel_the_rig_does_not_have_another_rig_and_a_bad_body_are_refused(
     assert "the running rig is guitar_vocal, not accustomed" in body["reason"]
     status, body = call(agent, "POST", "/rig/channels/vocal/remove", json={"channel": "vocal"})
     assert status == 400, body
-    assert rig_file(root, "guitar_vocal").read_bytes() == before and fake.tracks == ["guitar", "vocal", "master"]
+    assert rig_file(root, "guitar_vocal").read_bytes() == before and fake.tracks == ["guitar", "vocal", "tuner", "master"]
 
 
 def test_no_rig_up_is_refused(root):
@@ -342,7 +342,7 @@ def test_another_sites_page_is_refused_before_the_route(root):
 
     status, body = asyncio.run(go())
     assert status == 403 and body["code"] == "cross_site", body
-    assert rig_file(root, "guitar_vocal").read_bytes() == before and fake.tracks == ["guitar", "vocal", "master"]
+    assert rig_file(root, "guitar_vocal").read_bytes() == before and fake.tracks == ["guitar", "vocal", "tuner", "master"]
 
 
 # --------------------------------------------------------------------------- #
@@ -483,6 +483,6 @@ def test_a_channel_renamed_by_hand_while_it_plays_goes_through_the_switch_and_is
     status, body = remove(agent, "vox", restart=False)
     assert status == 409 and body["code"] == "restarts", body
     assert "track_removed" in [r["code"] for r in body["why"]], body
-    assert path.read_bytes() == before and fake.tracks == ["guitar", "vocal", "master"]
+    assert path.read_bytes() == before and fake.tracks == ["guitar", "vocal", "tuner", "master"]
     status, body = remove(agent, "vox", restart=True)
     assert status == 200 and body["how"] == "restart" and runner.calls[0][0] == "down", body

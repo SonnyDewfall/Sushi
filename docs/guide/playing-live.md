@@ -28,6 +28,7 @@ From the top:
 - **XRUNS**: how many times the sound has dropped out since you opened the
   page. If it says **rising**, it is dropping out now.
 - **AMP**: the amp model that is playing, or **none**.
+- **The tuner**: see [Tune](#tune).
 - **Record**: see [Recording](recording.md).
 - **CHANNELS**: a volume for each channel, under the channel's name.
 - **A card for each plugin** (each effect), grouped under its channel's name.
@@ -42,6 +43,29 @@ as soon as your finger slides off the button or you switch to another app.
 If the master is above 0 dB because the rig was started before that limit,
 **+0.5** does nothing and **−0.5** brings it straight down to 0 dB. The volumes
 only move while the page is unlocked: see [The lock](#the-lock).
+
+## Tune
+
+The rig has a tuner built in, always on: it listens to the guitar straight
+from the interface, **before the amp and every effect**, so a drive or a
+chorus never confuses it. It shows the **note** you are playing with its
+octave (**A2**), how far off it is in **cents** (**+3¢** is sharp, **−22¢**
+flat; a cent is a hundredth of a semitone), and a **needle** that sits in the
+middle when you are in tune. Within 3 cents it is **green**; further off,
+**amber**. With nothing played it is greyed out with **—**. The note is named
+against A at 440 Hz. On a laptop, hover over it for the frequency.
+
+It is on the stage as a band under the top, on the rack beside **MASTER**,
+and on a phone always as a strip. To tune quietly, press **D** (or **Mute
+all** on the page): the monitors go silent, your takes keep recording, and
+the tuner grows big under the red **MUTED** band, saying **Flat**, **Sharp**
+or **In tune** as well. **D** again, or **Unmute**, brings the sound back and
+the tuner back to its size.
+
+A rig with no guitar channel has no tuner, and a rig started before the tuner
+existed shows none until it is restarted. It replaces fmit, the separate
+tuner program the rig used to start. It has not yet been tried with a real
+guitar on the rig (#58).
 
 ## Turn an effect on or off
 
@@ -155,7 +179,8 @@ and a toe switch under the pedal:
   instead.
 - **D is Mute all**: one press mutes everything you hear from the monitors,
   the next brings it back. Takes keep recording every channel, so you can
-  mute, change guitar, press C and unmute. It stays muted through a rig
+  mute, change guitar, press C and unmute. While muted the tuner is big:
+  see [Tune](#tune). It stays muted through a rig
   change and a restart, until D or **Unmute** on the page brings it back. A
   channel you had turned off on its own stays off after Unmute. It is not an
   **Undo** step: D is the way back.
@@ -301,7 +326,8 @@ machine's file says. This is only a check: pressing a control assigns nothing.
 When D or the page mutes everything, you cannot miss it, on the stage or the
 rack: a red **MUTED** band across the top with **Unmute** in it, a red dot
 and **Muted** where the rig's state is, **MASTER** reading **Muted**, and the
-activity line saying **Muted**. **Unmute** is one tap, locked or not. The
+activity line saying **Muted**, and the [tuner](#tune) big under the band,
+with **Tuning** beside **MUTED**. **Unmute** is one tap, locked or not. The
 page's own **Mute all** is beside the master on the rack and beside the Lock
 on the stage (a speaker on a phone), for when the board is not under your
 foot.

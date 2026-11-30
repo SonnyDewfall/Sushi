@@ -933,7 +933,38 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   muted** and why for a refusal). Not an Undo step. The decisions are
   rig.js's (`muteView`, `muteCall`, `muteOutcome`, and `rigStatus`'s
   `muted` tone), tested on their own and in Chromium in
-  `tool/tests/test_ui_mute_all.py`.
+  `tool/tests/test_ui_mute_all.py`. While muted, the guitar's tuner is big
+  under the band, with **Tuning** beside **MUTED** (below).
+- **The guitar's tuner (#58, 2026-11-30).** GxTuner on the guitar before
+  the amp and every effect, always on ([the rig file](rig-file.md#the-guitars-tuner-58)),
+  replacing fmit. It shows the **note and octave** (Newsreader, the octave
+  small in Geist Mono), the **cents** as a signed whole number (**+3¢**,
+  **−22¢**, **0¢**), and a **needle** over −50 to +50 cents with the centre
+  and the in-tune zone marked: **green** (`--in-tune`) within ±3 cents as
+  shown, **amber** outside; a half cent is rounded away from zero, the same
+  either side, so ±3.49 is green and ±3.5 shows ±4 and is amber, as
+  `tuner.in_tune` says too. **No note** (FREQ 0, nothing played, or
+  nothing read) is greyed, **—** and no needle, and never hidden. Cents
+  only, A4 fixed at 440 Hz (decided with the owner); the detail is in the
+  `title`: the note, the hertz, the cents against A4 = 440 Hz, flat or sharp,
+  and that it hears the guitar before the amp. Where: **small in the rack's
+  header, beside MASTER** (a pill the master's size, no word, its name
+  "Tuner"); a **band** the stage's width under the stage's head and activity
+  zone; on a **phone** a strip, always, on the stage and on the rack, and on
+  a laptop narrower than 1241 px the rack's strip in place of the pill, since
+  the rig's name and its state are never cut. **While muted** (Mute all, D
+  or the page's) the tuner is **big** under the MUTED band on both screens,
+  with **Flat**, **Sharp** or **In tune** under the cents, and **Tuning**
+  beside MUTED; Unmute, or D again, puts it back. No second mute: it is Mute
+  all's. Shown only where there is a tuner: none with no rig up or on a rig
+  with no guitar channel, and never shown first by an answer that read
+  nothing (a rig without one does not flash it). Read from `GET /tuner`
+  ([the agent](agent.md#the-guitars-tuner-58)) every 100 ms while a rig is
+  up, the rack or the stage is shown and the page is in view, once a second
+  while the agent says there is none, never through `/live` or the poll;
+  drawn in place, as the meters are. The decisions are rig.js's
+  (`tunerView`, `tunerPollMs`), tested on their own and in Chromium in
+  `tool/tests/test_ui_tuner.py`. **Not seen on the rig**, nor with a real string.
 - **Record (S7, S8).** A record bar on the stage screen, as the canvas's Record
   frame has it: a take name, a big Record and a big Stop, and while a take
   runs its name and elapsed time in red. Both work locked (recording is a stage
@@ -1078,8 +1109,8 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   from before then, serving this page from an updated checkout, can still
   report fmit's crash or list it among the rig's children: the page passes
   over both quietly (`R.retiredChild`), with no box and no Broken band, and
-  never says a tuner is broken or missing. A tuner in the rig is to replace
-  it (#58), and is not built yet.
+  never says a tuner is broken or missing. The tuner in the rig replaces it
+  (#58, the guitar's tuner, above): a plugin in Sushi, no child.
 - **Dismissing a problem (#261, 2026-11-29).** The owner: "Is there a way I
   can get rid of an error message on the bottom bar once it appears? e.g.
   the 'Tuner exited' error." The bar at the foot on a laptop is Broken's

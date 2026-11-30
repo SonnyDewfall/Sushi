@@ -145,6 +145,22 @@ workflows because no single runner has everything:
   catching a hot input; every render there must be finite, two-sided and
   balanced. Its fast half, and the agent's refusals, are `tests/test_limiter.py`
   and `tests/test_ui_limiter.py`.
+- **The guitar's tuner (#58)** is the compiler's too, on a track of its own
+  with no output, so it is in no render (`rigfile.heard` leaves it out) and
+  no reference changed when it went in. Its slow checks are
+  `tests/test_tuner_sushi.py` (in the container): the compiled tuner loaded
+  as compiled on Sushi's dummy frontend, read through the agent's `GET
+  /tuner` as no note in silence, and, with mda TestTone stood in front of it
+  on its track for the guitar's string, three known tones (A2, E2, and a
+  third-octave sine at D#3 +32 cents) read back as their note and cents on
+  one held connection at about ten reads a second. Its fast half is
+  `tests/test_tuner.py` (the compiler's track and settings, the patchbay's
+  dry link, `verify`, the cents against A4 = 440 Hz and their edges, the
+  agent's reader and its lease against a fake Sushi) and
+  `tests/test_ui_tuner.py` (the page's states on the rack, the stage, a
+  phone and muted, in Chromium). What the dummy frontend cannot show, and
+  nothing here does: the JACK frontend's input 7 under PipeWire, a real
+  string, and the amp in front of the guitar and not the tuner.
 - **One config did not render the same twice**: the v1 config
   `electric_board.json` (retired to `config/retired/v1/`, #218), the only one
   that still runs gx_detune_ unbypassed

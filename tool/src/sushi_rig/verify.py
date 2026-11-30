@@ -253,6 +253,54 @@ def limiter_problems(config: dict[str, Any]) -> list[Problem]:
     return []
 
 
+def tuner_problems(config: dict[str, Any]) -> list[Problem]:
+    """A compiled rig of channels with a channel on the guitar's role whose
+    tuner (#58) is not the compiler's: its own track, at the top of the
+    frontend's inputs and with no output, carrying GxTuner alone at its
+    fixed settings; or a tuner in a rig with no guitar channel. None for a
+    v1 config (no `_wiring`, which says each track's role). Pure: that Sushi
+    applies the settings is `diff_state`'s, from the running rig."""
+    from .patchbay import GUITAR_ROLE
+    from .rigfile import (
+        MAX_FRONTEND_CHANNELS, TUNER, TUNER_SETTINGS, TUNER_TRACK, TUNER_URI, WIRING,
+    )
+
+    wiring = config.get(WIRING)
+    if not isinstance(wiring, dict):
+        return []
+    guitar = [name for name, roles in wiring.items()
+              if name != TUNER_TRACK and isinstance(roles, dict) and roles.get("source") == GUITAR_ROLE]
+    track = next((t for t in config.get("tracks") or []
+                  if isinstance(t, dict) and t.get("name") == TUNER_TRACK), None)
+    if not guitar:
+        return [] if track is None else [Problem(TUNER_TRACK, "the rig has no channel on the guitar's role, so it "
+                                                              "has no tuner to have; recompile it")]
+    if track is None:
+        return [Problem(TUNER_TRACK, f"{', '.join(guitar)} {'plays' if len(guitar) == 1 else 'play'} from "
+                                     f"{GUITAR_ROLE!r} and the rig has no tuner track: every compiled rig with a "
+                                     "guitar channel has one (#58); recompile it")]
+    problems = []
+    plugins = [p for p in track.get("plugins") or [] if isinstance(p, dict)]
+    if [(p.get("name"), p.get("uri")) for p in plugins] != [(TUNER, TUNER_URI)]:
+        problems.append(Problem(TUNER_TRACK, f"carries {[p.get('name') for p in plugins]!r}, not the tuner alone "
+                                             f"({TUNER}, {TUNER_URI})"))
+    if track.get("outputs"):
+        problems.append(Problem(TUNER_TRACK, f"has outputs {track['outputs']!r}: the tuner reaches nothing"))
+    channels = [e.get("engine_channel") for e in track.get("inputs") or [] if isinstance(e, dict)]
+    width = track.get("channels")
+    top = list(range(MAX_FRONTEND_CHANNELS - len(channels), MAX_FRONTEND_CHANNELS))
+    if not channels or channels != top or width != len(channels):
+        problems.append(Problem(TUNER_TRACK, f"listens on engine channels {channels!r} ({width} wide), not the top "
+                                             f"of the frontend: no channel's input may be its"))
+    if (wiring.get(TUNER_TRACK) or {}).get("source") != GUITAR_ROLE:
+        problems.append(Problem(TUNER_TRACK, f"is not wired to {GUITAR_ROLE!r}, so it would hear nothing"))
+    state = next((e for e in config.get("initial_state") or []
+                  if isinstance(e, dict) and e.get("processor") == TUNER), {})
+    if state != {"processor": TUNER, **TUNER_SETTINGS}:
+        problems.append(Problem(TUNER, f"its settings are {state!r}, not the compiler's fixed {TUNER_SETTINGS!r}"))
+    return problems
+
+
 def check_names(config: dict[str, Any], dump: Any) -> list[Problem]:
     """Every parameter named in `initial_state` exists on its processor, and
     every property named on an internal plugin is one it has.
@@ -509,7 +557,7 @@ def verify(config: Path, sushi_bin: str = "sushi", quick: bool = False) -> list[
     # along with a near miss.
     dump = dump_plugins(_without_state(config), sushi_bin, env=sushi_env(root))
 
-    problems = limiter_problems(parsed) + check_names(parsed, dump)
+    problems = limiter_problems(parsed) + tuner_problems(parsed) + check_names(parsed, dump)
     # A config that names something wrong will not load: Sushi exits 7 and
     # names nothing. Running it anyway would raise out of `capture_headless`
     # and lose the names just found, which is the whole answer.
