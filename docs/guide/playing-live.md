@@ -22,6 +22,8 @@ From the top:
   your rigs, for switching: see [Switch to another rig](#switch-to-another-rig).
   A name too long for the screen ends in **…**. Under it, whether the rig is up
   and for how long. With no rig up it says **Rig down**.
+- **The song band**, only while a setlist is playing: see
+  [Setlists](#setlists).
 - **MASTER**: the overall volume. See [Mixing](mixing.md).
 - **LOAD**: how much of its time budget the rig is using. Near 100% the sound
   starts to break up, and the tile says **over budget**.
@@ -149,14 +151,41 @@ first. A song on the rig that is already up just moves on, with no switch and
 no gap. If a rig a song uses has been deleted, that song stays in the list,
 marked missing, and C skips it.
 
-The page's setlist panel and the stage's song band are still to come. Until
-then a setlist is made and played through the agent, or written by hand: the
-format is in [the setlist file](../reference/setlist-file.md), and the calls
-(Play, Next, Back, Go to a song, Leave) in [the
-agent](../reference/agent.md#setlists-224). Leaving a setlist keeps the rig you
-are on. A setlist keeps playing through a restart, and through switching rigs
-from the picker in the middle of a song: C then goes on to the song after.
-Stopping the rig ends it.
+A setlist is made, and started with **Play**, on the rack: the **Setlists**
+side of the rig column, from the **Rigs | Setlists** switch at its top. The
+file is described in [the setlist file](../reference/setlist-file.md).
+
+### On the stage
+
+While a setlist plays, a band under the rig's name says where you are and
+what is next:
+
+- **3 / 12**: the third song of twelve, then the song's name (or its rig's).
+- **C Next** and the song **C** goes to. On the last song that is song 1, and
+  a missing song is passed over, as C passes it. Hover over it, on a laptop,
+  for the whole of it.
+
+On a phone, **C Next** comes first and **3 / 12** is at the right, with the
+song's name under it.
+
+Locked, the band only shows. Unlocked:
+
+- **Tap the song** for the list of songs, and tap any of them to go to it.
+  The song playing says **now**; a missing one is greyed out. **Leave …** is
+  at the foot of the list.
+- **Back**, beside **Leave** and **Stop** under the tiles, goes to the song
+  before; from song 1 it goes round to the last, as C goes round the other
+  way. Back is only on the page: no pedal does it.
+- **Leave** stops following the setlist: the rig you are on stays up, the
+  band goes, and C steps through all your rigs again.
+
+None of these is an Undo step. While muted (**D**), the band stays, slimmer,
+between the red **MUTED** band and the big tuner, and C still moves on.
+
+A setlist keeps playing through a restart, and through switching rigs from
+the rig's name in the middle of a song: C then goes on to the song after.
+Stopping the rig ends it. The band has not yet been tried on the rig or with
+a real board.
 
 ## Pedals
 

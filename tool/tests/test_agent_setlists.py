@@ -246,7 +246,8 @@ def test_play_switches_to_the_songs_rig_and_the_state_file_names_both(tmp_path):
         rig_as_is = {k: said.pop(k) for k in ("kept_live_edits", "file_changed")}
         assert said == {
             "name": "gig", "song": 1, "count": 3, "title": "lead", "rig": "lead", "missing": False,
-            "next": {"song": 2, "title": "guitar_vocal", "rig": "guitar_vocal"}, "on_song": True, "problem": None}
+            "next": {"song": 2, "title": "guitar_vocal", "rig": "guitar_vocal"},
+            "back": {"song": 0, "title": "clean", "rig": "clean"}, "on_song": True, "problem": None}
         assert rig_as_is["kept_live_edits"] is False
         (entry,) = await log(client)
         assert entry["op"] == "rig" and entry["args"]["setlist"] == "gig" and entry["args"]["song"] == 1
@@ -323,6 +324,44 @@ def test_back_goes_to_the_song_before_and_stops_at_the_first(tmp_path):
         assert r.status == 409 and said["code"] == "first", said
         assert world.state["setlist"] == {"name": "gig", "song": 0}
         assert len(runner.calls) == 2, "one switch, no wrap"
+
+    served(agent, test)
+
+
+def test_back_round_goes_from_the_first_song_to_the_last_as_the_band_says(tmp_path):
+    """The stage's Back (#224's part 4): `"round": true` goes round from the
+    first song to the last, skipping missing songs, where /health's band
+    said it would; without it, Back still stops at the first."""
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0), gig=["guitar_vocal", "lead", "gone"])
+
+    async def test(client):
+        assert (await band(client))["back"] == {"song": 1, "title": "lead", "rig": "lead"}
+        r = await client.post("/rig/setlist/back")
+        assert r.status == 409 and (await r.json())["code"] == "first"
+        r = await client.post("/rig/setlist/back", json={"round": True})
+        said = await r.json()
+        assert r.status == 200 and said["song"] == 1 and said["rig"] == "lead" and said["was"] == 0, said
+        assert world.state["setlist"] == {"name": "gig", "song": 1}
+        assert (await body_of(await client.get("/undo")))["next"] is None, "not an Undo step"
+        assert (await band(client))["back"]["song"] == 0
+        for bad in ({"round": 1}, {"round": "yes"}, {"wrap": True}):
+            r = await client.post("/rig/setlist/back", json=bad)
+            assert r.status == 400, bad
+        assert world.state["setlist"] == {"name": "gig", "song": 1}
+
+    served(agent, test)
+
+
+def test_back_round_with_one_song_there_is_refused_only(tmp_path):
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0), gig=["guitar_vocal", "gone"])
+
+    async def test(client):
+        shown = await band(client)
+        assert shown["back"] is None and "only song" in shown["back_why"]
+        r = await client.post("/rig/setlist/back", json={"round": True})
+        said = await r.json()
+        assert r.status == 409 and said["code"] == "only", said
+        assert runner.calls == []
 
     served(agent, test)
 

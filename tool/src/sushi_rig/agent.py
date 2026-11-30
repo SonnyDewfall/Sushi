@@ -24,7 +24,8 @@ its listener are retired (#139, #218); the page is the control surface.
     POST /setlists/new  {"name"} -- an empty setlist; POST /setlists/{name}/songs {"songs", "song"?} the whole
                         list; /setlists/{name}/rename {"name"}; /setlists/{name}/delete -- each one Undo step
     POST /rig/setlist/play  {"setlist", "song"?} -- follow it, switching to the song's rig; /rig/setlist/next
-                        (C's), /rig/setlist/back, /rig/setlist/song {"song"}, /rig/setlist/leave (no switch)
+                        (C's), /rig/setlist/back {"round"?}, /rig/setlist/song {"song"}, /rig/setlist/leave
+                        (no switch)
     POST /rig/midi/assign  {"control", <binding>: <target>} or {"control", "none": true}, "controller"? --
                         a pedal control in the running rig's file's midi: (#192); live where only the agent's
                         bindings change, else at the next restart; written, never committed; a blend may
@@ -8220,9 +8221,9 @@ class Agent:
         for key in required:
             if key not in body:
                 raise web.HTTPBadRequest(reason=f"{key!r} is required")
-        words = {str: "text", list: "a list", int: "a number", dict: "an object"}
+        words = {str: "text", list: "a list", int: "a number", dict: "an object", bool: "true or false"}
         for key, kinds in keys.items():
-            if key in body and (not isinstance(body[key], kinds) or isinstance(body[key], bool)):
+            if key in body and (not isinstance(body[key], kinds) or (isinstance(body[key], bool) and bool not in kinds)):
                 raise web.HTTPBadRequest(reason=f"{key} must be {' or '.join(words[k] for k in kinds)}")
             if key in body and int in kinds and body[key] < 0:
                 raise web.HTTPBadRequest(reason=f"{key} is a song's number, from 0, not {body[key]}")
@@ -8283,9 +8284,10 @@ class Agent:
     def _setlist_band(self) -> dict[str, Any] | None:
         """/health's `rig.setlist`: the playing setlist for the stage's band
         (`setlist_module.band`: the song, the count, the current song's
-        title and rig, and where C goes next), with `on_song` (whether the
-        rig up is the current song's: a switch from the page or a Program
-        Change leaves the setlist where it was), or None with none playing.
+        title and rig, where C goes next and where the stage's Back goes),
+        with `on_song` (whether the rig up is the current song's: a switch
+        from the page or a Program Change leaves the setlist where it was),
+        or None with none playing.
         A file that will not read, or is gone, is `problem`, with `count`
         null. Off the loop: it reads the state file and the setlist."""
         state = self.switching.read_state() or {}
@@ -8300,7 +8302,7 @@ class Agent:
             why = "; ".join(exc.problems) if isinstance(exc, setlist_module.SetlistError) else (
                 "the file is not there" if isinstance(exc, FileNotFoundError) else f"{type(exc).__name__}: {exc}")
             return {"name": name, "song": song, "count": None, "title": None, "rig": None, "missing": None,
-                    "next": None, "next_why": None, "on_song": None,
+                    "next": None, "next_why": None, "back": None, "back_why": None, "on_song": None,
                     "problem": f"{self._setlist_file(name)} cannot be read: {why}"}
         said = setlist_module.band(name, songs, song, midi_listener.program_order(root))
         said["on_song"] = said["rig"] is not None and said["rig"] == switching_from(state, {})
@@ -8631,11 +8633,13 @@ class Agent:
         return await self._song_route(request, "next")
 
     async def setlist_back_route(self, request):
-        """`POST /rig/setlist/back`: the song before, skipping missing ones,
-        stopping at the first (409 `first`), never round. The page's: no
-        pedal has it as a job."""
-        await self._setlist_body(request, {})
-        return await self._song_route(request, "back")
+        """`POST /rig/setlist/back {"round"?}`: the song before, skipping
+        missing ones, stopping at the first (409 `first`); with `"round":
+        true` (the stage's Back, #224's part 4), round from the first song
+        to the last, as C goes round the other way (409 `only` when no
+        other song is there). The page's: no pedal has it as a job."""
+        body = await self._setlist_body(request, {"round": (bool,)})
+        return await self._song_route(request, "back", wrap=body.get("round", False))
 
     async def setlist_song_route(self, request):
         """`POST /rig/setlist/song {"song"}`: go to song `song` (from 0) of
@@ -8654,7 +8658,7 @@ class Agent:
         return web.json_response({**answer, **_dip_answer(request)}, status=status)
 
     async def _song_change(self, origin, how: str, *, setlist: str | None = None, song: int | None = None,
-                           control: str | None = None) -> dict[str, Any]:
+                           control: str | None = None, wrap: bool = False) -> dict[str, Any]:
         """A song change: `how` is `play` (setlist `setlist`, from `song` or
         its first song there), `next` (C's), `back`, or `song` (go to
         `song`). Decided under the lifecycle lock, from the state file and the
@@ -8668,7 +8672,8 @@ class Agent:
         `SetlistRefused` (409, its `code`): `not_running`, `none` (no setlist
         plays), `empty`, `all_missing`, `missing`, `range`, `only`, `first`,
         `invalid` (a file that will not read); `SwitchRefused` as a switch's.
-        `control` is the pedal pressed, for the switch's log entry."""
+        `control` is the pedal pressed, for the switch's log entry; `wrap`,
+        for `back`, goes round from the first song to the last."""
         self._refuse_while_busy()
         switched = False
         async with self._lock:
@@ -8701,7 +8706,7 @@ class Agent:
                 elif how == "next":
                     index = setlist_module.next_song(name, songs, current, rigs)
                 elif how == "back":
-                    index = setlist_module.previous_song(name, songs, current, rigs)
+                    index = setlist_module.previous_song(name, songs, current, rigs, wrap=wrap)
                 else:
                     index = setlist_module.song_at(name, songs, song, rigs)
                 target = songs[index]

@@ -307,14 +307,26 @@ def next_song(name: str, songs: Sequence[Song], current: int, rigs: Sequence[str
     return index
 
 
-def previous_song(name: str, songs: Sequence[Song], current: int, rigs: Sequence[str]) -> int:
+def previous_song(name: str, songs: Sequence[Song], current: int, rigs: Sequence[str], *,
+                  wrap: bool = False) -> int:
     """Where Back goes from song `current`: the nearest earlier song whose
-    rig is there, stopping at the first, never round. `SetlistRefused`
-    `first` when there is none before it, `empty` and `all_missing` as Next."""
+    rig is there. By default it stops at the first, never round: an older
+    machine file's `previous-rig` pedal, and `POST /rig/setlist/back` with
+    no body. `wrap` (the stage's Back, #224's part 4) goes round from the
+    first song to the last, as C's Next goes round the other way, and is
+    refused `only` when the one song there is `current` itself.
+    `SetlistRefused` `first` when there is none before it (not `wrap`),
+    `empty` and `all_missing` as Next."""
     present = _present(songs, rigs)
     if not present:
         raise _none_there(name, songs)
     before = [i for i in present if i < min(current, len(songs))]
+    if wrap:
+        index = (before or present)[-1]
+        if index == current:
+            raise SetlistRefused(f"{songs[current].title} is the only song of {name} whose rig is there, so there "
+                                 "is no other to go back to", "only")
+        return index
     if not before:
         raise SetlistRefused(f"{songs[min(current, len(songs) - 1)].title} is the first song of {name} whose rig "
                              "is there; there is none before it", "first")
@@ -348,8 +360,10 @@ def song_at(name: str, songs: Sequence[Song], index: int, rigs: Sequence[str]) -
 def band(name: str, songs: Sequence[Song], current: int, rigs: Sequence[str]) -> dict[str, Any]:
     """What /health says of the playing setlist, for the stage's band ("3 /
     12", the song, "C Next <rig>"): the song's index (from 0), the count,
-    the current song (`title`, `rig`, `missing`), and `next`, where C would
-    go (`{song, title, rig}`), or None with `next_why`."""
+    the current song (`title`, `rig`, `missing`), `next`, where C would
+    go (`{song, title, rig}`), or None with `next_why`, and `back`, where
+    the stage's Back would go (`previous_song` going round), or None with
+    `back_why`."""
     out: dict[str, Any] = {"name": name, "song": current, "count": len(songs)}
     if 0 <= current < len(songs):
         here = songs[current]
@@ -362,6 +376,12 @@ def band(name: str, songs: Sequence[Song], current: int, rigs: Sequence[str]) ->
         out.update(next=None, next_why=str(exc))
     else:
         out["next"] = {"song": index, "title": songs[index].title, "rig": songs[index].rig}
+    try:
+        index = previous_song(name, songs, current, rigs, wrap=True)
+    except SetlistRefused as exc:
+        out.update(back=None, back_why=str(exc))
+    else:
+        out["back"] = {"song": index, "title": songs[index].title, "rig": songs[index].rig}
     return out
 
 

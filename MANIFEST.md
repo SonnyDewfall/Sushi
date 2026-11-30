@@ -8916,3 +8916,47 @@ is not one; the removal through the route), `test_ui_setlists.py` (an edit
 right after an Undo, an edit after C between two reads, the removal, a read
 from before a Delete, Escape, the tag), each UI one but the removal seen to
 fail without its fix. Not run on the rig. *(2026-11-30)*
+
+**The stage's song band (#224, PR 4 of the setlists).** As the 28 Nov
+mock-ups have it (3a, 3b, 3d, 3e, 5a). **While a setlist plays**, a band
+under the stage's first row: "3 / 12", the song (its name, else its rig),
+and C's disc with NEXT and the song C goes to. Where C goes is `/health`'s
+`rig.setlist.next`, the agent's own answer, so a missing song is skipped
+and the last song goes round to the first exactly as a press of C does;
+the page only says it ("It skips 1 missing song", "This is the last song"
+in the title). The disc is the switch whose job is Next on the machine
+file's device (`GET /midi`, now read on the stage while a setlist plays);
+with no such switch the band says Next alone rather than a C that is not
+there. On a phone C's Next comes first and the count sits at the right
+(5a). With no setlist playing there is no band and the stage is unchanged.
+**Locked** it only shows. **Unlocked** the song opens the setlist's songs
+over the page (3d): any one is played by `POST /rig/setlist/play`, as the
+rack's Go, with Leave at the foot; and **Back** and **Leave** join Stop in
+the slim row (3e). None is an Undo step. **Back goes round**, as asked
+("wrapping as C does"), which part 2's route did not: `POST
+/rig/setlist/back` stopped at the first song, as the older `previous-rig`
+pedal does. It now takes `{"round": true}` (`setlist.previous_song`'s
+`wrap`), decided under the agent's lock like every song change, and
+`/health`'s band carries `back` (or `back_why`), where it would go, for
+Back's title; without `round` it stops at the first as before, so the
+pedal is unchanged. **Muted**, the band stays between the MUTED band and
+the big tuner, slimmer (44 px, NEXT inline, the song's name dropped on a
+phone), so neither covers the other and the tuner keeps its room. **Found
+on the way**: on a phone, muted by D with the tuner shown, D's disc,
+MUTED, Tuning and Unmute were 400 px in a band of 260 to 330, and Unmute
+went past the screen's edge (the page scrolled sideways), setlist or not;
+MUTED is smaller on a phone now, and under 361 px Tuning is left to the big
+tuner. The rack's Play, Go and Leave and the band's share one request path
+(`songRequest`) and one at a time. Tests: `test_setlist.py` and
+`test_agent_setlists.py` (Back round and its refusals, the band's `back`;
+two existing band equality checks gain the new key),
+`test_ui_song_band.py` (rig.js's `songBand`, `bandSongs` and
+`nextControl`; in Chromium against the agent's real routes: shown and
+hidden, "n / N" and the next song with the wrap and a missing song
+skipped, a press of C on the fake board, locked and unlocked, the list's
+jump, Escape and a tap outside, Back round and past a missing song, Leave
+from the row and from the list, the Lock closing it all, 320, 390 and
+1280 px locked and unlocked, muted with the big tuner, and the MUTED band
+on a phone). **Not run on the rig**, on its touch screen or on a real
+phone, and no C pressed on the real FBV with a setlist playing.
+*(2026-11-30)*
