@@ -255,7 +255,11 @@ def status_text(health: dict[str, Any]) -> str:
     lines = status_lines(health.get("rig") or {"message": "the agent did not say", "running": False})
     supervisor = (health.get("agent") or {}).get("supervisor") or {}
     for crash in supervisor.get("crashed") or []:
-        if isinstance(crash, dict) and crash.get("name") in RETIRED_CHILDREN:
+        # A name that is not a string (a malformed record) is printed as it
+        # always was: only a str can be a retired child, and a list or a dict
+        # would make the set's `in` raise.
+        name = crash.get("name") if isinstance(crash, dict) else None
+        if isinstance(name, str) and name in RETIRED_CHILDREN:
             continue
         how = f"killed by {crash['signal']}" if crash.get("signal") else f"exited {crash.get('returncode')}"
         lines.append(f"  CRASHED    {crash.get('name')} (pid {crash.get('pid')}) {how} at {crash.get('at')}"

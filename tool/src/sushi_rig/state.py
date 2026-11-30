@@ -26,7 +26,7 @@ _UMASK = _read_umask()
 
 
 # Children the rig used to start and no longer does: the tuner, fmit, removed
-# in #262 (a tuner in the rig replaces it, #58). A state file an older `up`
+# in #262 (a tuner in the rig is to replace it, #58). A state file an older `up`
 # wrote can still list one, and a saved patchbay can still wire one. Either
 # is ignored quietly, never reported as broken, missing or failed: the rig
 # does not start it, so its absence is not news, and its presence is a

@@ -128,6 +128,18 @@ def test_status_through_an_agent_from_before_262_says_nothing_of_its_tuner():
     assert "  sushi      pid 4002" in text
 
 
+@pytest.mark.parametrize("name", [["fmit"], {"fmit": 1}, 7, None])
+def test_a_crash_whose_name_is_not_a_string_is_printed_as_before(name):
+    """The retired-child check takes only a str: a malformed record's name
+    (a list or a dict, which a set's `in` would raise on) is printed as it
+    always was, never raised and never mistaken for the retired tuner."""
+    running = {"verdict": "running", "running": True, "message": "board, up 5s", "config": "/c/board.json",
+               "rig": None, "pgid": 4000, "amp_model": None, "log_dir": "/logs", "children": {}}
+    health = {"rig": running, "agent": {"supervisor": {"crashed": [
+        {"name": name, "pid": 4001, "returncode": 3, "signal": None, "at": "T", "log": None}], "note": None}}}
+    assert f"  CRASHED    {name} (pid 4001) exited 3 at T" in agent_client.status_text(health)
+
+
 # --------------------------------------------------------------------------- #
 # The choice, both ways, through the CLI
 # --------------------------------------------------------------------------- #

@@ -642,11 +642,11 @@ def test_a_rig_name_is_only_excused_while_that_process_has_no_live_node():
     assert set(stopped.not_running) == {"NAM", "sushi"} and stopped.missing == {}
 
 
-@pytest.mark.parametrize("name", ["NAMM Keys", "NAM Keys", "fmit-old", "my sushi"])
+@pytest.mark.parametrize("name", ["NAMM Keys", "NAM Keys", "Carla-old", "my sushi"])
 def test_a_rig_node_name_does_not_claim_a_device_whose_name_merely_contains_it(name):
-    """`NAM`, `fmit` and `sushi` are rig nodes. An earlier version matched on any
-    non-alphanumeric boundary, which excused every one of these dead names as
-    "the rig is not running"."""
+    """`NAM`, `Carla` and `sushi` are rig nodes. An earlier version matched on
+    any non-alphanumeric boundary, which excused every one of these dead names
+    as "the rig is not running"."""
     link = Link(name, "k:o", "sushi", "sushi:audio_input_0")
     assert set(check_nodes([link], {"sushi"}).missing) == {name}
 

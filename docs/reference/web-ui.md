@@ -1078,8 +1078,8 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   from before then, serving this page from an updated checkout, can still
   report fmit's crash or list it among the rig's children: the page passes
   over both quietly (`R.retiredChild`), with no box and no Broken band, and
-  never says a tuner is broken or missing. A tuner in the rig replaces it
-  (#58).
+  never says a tuner is broken or missing. A tuner in the rig is to replace
+  it (#58), and is not built yet.
 - **Dismissing a problem (#261, 2026-11-29).** The owner: "Is there a way I
   can get rid of an error message on the bottom bar once it appears? e.g.
   the 'Tuner exited' error." The bar at the foot on a laptop is Broken's

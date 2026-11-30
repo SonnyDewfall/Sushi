@@ -967,6 +967,31 @@ def test_doctor_says_a_child_in_the_supervisors_own_words():
     assert record["label"] == child_label("amp") and record["means"] == CHILD_ROLES["amp"][1]
 
 
+@pytest.mark.parametrize("node, child", [
+    ("NAM", "amp"), ("ALSA Capture [NAM]", "amp"), ("PipeWire ALSA [NAM]/ALSA Capture [NAM]", "amp"),
+    ("alsa_capture.NAM", "amp"), ("Carla", "amp"), ("PipeWire ALSA [sushi]/ALSA Capture [sushi]", "sushi"),
+    ("Audient iD14 Multichannel", None), ("NAM Keys", None),
+])
+def test_a_saved_node_in_any_of_pipewires_forms_is_traced_to_its_child(node, child):
+    """`child_of_node` goes through the patchbay's own matcher, so a saved
+    name in the bracketed or slashed form PipeWire's ALSA layer gives a
+    client (the forms the hand-made patchbay used) is the same child as the
+    bare one, and a device is none."""
+    assert doctor.child_of_node(node) == child
+
+
+def test_an_absent_node_saved_in_the_slashed_form_is_said_as_its_child():
+    """The check names the process, not the form it was saved in: a
+    slashed name for the amp, absent with the rig up and the amp dead, is
+    the amp (Carla) no longer running."""
+    slashed = "PipeWire ALSA [NAM]/ALSA Capture [NAM]"
+    checks = doctor.patchbay_checks({}, {slashed: ["a"]}, file_name="rig.qpwgraph", links=20,
+                                    rig={"running": True, "children": {"amp": {"pid": 8302, "alive": False}}})
+    assert "the amp (Carla) (pid 8302) is no longer running" in checks[0].message
+    assert f"since the rig started, so {slashed!r} is not in the graph" in checks[0].message
+    assert "sushi-rig restart" in checks[0].remedy
+
+
 def _without_fmit(dump: str) -> str:
     """The capture with the tuner's nodes and ports gone, as the graph is
     once fmit is no longer started (#262)."""

@@ -252,7 +252,6 @@ def prepare_rig(
     try:
         xml, warnings = patchbay_for(
             spec, machine, dump, rig_name=path.name,
-            machine_name=machine_file.name,
         )
     except PatchbayError as exc:
         raise RigError(f"{path.name} cannot be wired on this machine:\n  " + "\n  ".join(exc.problems)) from exc
@@ -443,7 +442,7 @@ def compile_rig_draft(raw: Any, root: Path, machine_file: Path | None = None) ->
             raise RigError(f"{label}:\n  " + "\n  ".join(exc.problems)) from exc
         machine_file, machine, spec, compiled = _compile_loaded(loaded, label, root, machine_file)
         try:
-            patchbay_for(spec, machine, None, rig_name=label, machine_name=machine_file.name)
+            patchbay_for(spec, machine, None, rig_name=label)
         except PatchbayError as exc:
             raise RigError(f"{label} cannot be wired on this machine:\n  " + "\n  ".join(exc.problems)) from exc
     except RigError:
@@ -503,7 +502,7 @@ def plan_children(
     patchbay: it is not in the audio path.
 
     No tuner: the external one this started first was removed (#262), and a
-    tuner in the rig replaces it (#58).
+    tuner in the rig is to replace it (#58, not built yet).
     """
     children: list[dict[str, Any]] = []
 
@@ -1000,13 +999,19 @@ def _unmade_link_problems(
     made. Never raises: this runs inside the supervisor's try, where an
     exception would report FAIL and tear down a playing rig.
 
-    `running` is the rig's own children that are up. A link to or from a
-    child that is not running is left out: one that failed to start is
-    already reported as that, and `up` must not wait the settle and then
-    warn about a link that was never going to be made. So is a link to or
-    from a child the rig no longer starts (`patchbay.without_retired`): a
-    patchbay saved when it started the tuner still wires fmit, and that
-    link is nothing to wait for or to say. The advice names the
+    `running` is the rig's own children that are up, by their child names
+    ("sushi", "amp", "recorder"). A link is left out when one of its ends is
+    a rig node (`patchbay.rig_node_names`, which are node names: "sushi",
+    "NAM", "Carla", the tap's) whose *node name* is not in `running`. That
+    compares node names with child names, so it does what was meant only
+    where the two agree, which is Sushi alone: a link to Sushi is left out
+    while Sushi is not running, and a link to the amp (`NAM`) is left out
+    always, running or not, so the amp's links are never waited for or said
+    here. That is a bug, filed as #274; the amp's two links are checked on
+    their own (`amp_live.unmade_amp_links`, #246). A link to or from a
+    child the rig no longer starts (`patchbay.without_retired`) is left out
+    too: a patchbay saved when it started the tuner still wires fmit, and
+    that link is nothing to wait for or to say. The advice names the
     file qpwgraph loaded; a rig run adds the machine file, which is where its
     patchbay's ports come from (`rig_run`, which every run is since the v1
     configs were retired, #218; False is the committed patchbay's advice).
@@ -1756,7 +1761,7 @@ def status_lines(described: dict[str, Any]) -> list[str]:
         lines.append(f"  machine    {described['machine']}")
     lines.append(f"  group      {described['pgid']}")
     for name, child in described["children"].items():
-        if name in RETIRED_CHILDREN:
+        if isinstance(name, str) and name in RETIRED_CHILDREN:
             continue
         if child["alive"] is None:
             # Read from a file, so not trusted to be a pid at all; said, not

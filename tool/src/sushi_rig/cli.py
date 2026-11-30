@@ -245,7 +245,7 @@ def _patchbay(args: argparse.Namespace) -> int:
         dump = None if args.offline else read_pw_dump()
         xml, warnings = patchbay_for(
             rig, machine, dump,
-            rig_name=args.rig.name, machine_name=machine_file.name,
+            rig_name=args.rig.name,
         )
     except PatchbayError as exc:
         sys.exit("\n".join(exc.problems))

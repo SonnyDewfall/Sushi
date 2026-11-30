@@ -105,12 +105,17 @@ def test_an_old_agents_tuner_crash_is_not_broken_and_no_problem_box(blank):
       const [alone, beside] = arg;
       return {view: R.brokenView(alone, {ok: true}), boxes: R.agentProblems(alone),
               beside: R.brokenView(beside, {ok: true}).title, besideBoxes: R.agentProblems(beside).map((p) => p.title),
-              retired: R.retiredChild({name: "fmit"}), kept: R.retiredChild({name: "amp"})};""",
+              retired: R.retiredChild({name: "fmit"}), kept: R.retiredChild({name: "amp"}),
+              odd: [["fmit"], {fmit: 1}, 7, null, undefined].map((name) => R.retiredChild({name})),
+              oddBoxes: R.agentProblems({...alone, body: {...alone.body, agent: {supervisor: {crashed: [
+                {...alone.body.agent.supervisor.crashed[0], name: ["fmit"], label: null}]}}}}).length};""",
         [alone, health(rig=rig, supervisor={"crashed": [old, crash("amp")]})])
     assert got["view"] is None and got["boxes"] == []
     assert "Amp exited" in got["beside"] and "uner" not in got["beside"] and "fmit" not in got["beside"]
     assert got["besideBoxes"] == ["The amp (Carla) exited"]
     assert got["retired"] is True and got["kept"] is False
+    # A name that is not a string is never the retired child, and is still said.
+    assert got["odd"] == [False] * 5 and got["oddBoxes"] == 1
 
 
 @pytest.mark.parametrize("agent, word", [

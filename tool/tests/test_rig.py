@@ -1145,23 +1145,44 @@ def test_an_old_state_files_tuner_is_not_in_status_alive_or_dead(world, monkeypa
     assert "fmit" not in out and "4003" not in out and "DEAD" not in out and "tuner" not in out.lower()
 
 
-def test_down_still_stops_an_old_state_files_tuner_with_its_group(world, monkeypatch, capsys):
-    """Back-compat for #262: an fmit an older `up` started is a member of the
-    recorded process group, and `down` signals that group, never a list of
-    children, so it stops with the rest and nothing is orphaned."""
-    group = world(dies_on={signal.SIGINT})
-    assert "fmit" in state_file.read_state()["children"]
-    signalled = []
+def test_down_still_stops_an_old_state_files_tuner_with_its_group(runtime, capsys):
+    """Back-compat for #262, with real processes: an fmit an older `up`
+    started was put into the rig's process group, so a stand-in for it is
+    started into a real group led by a stand-in supervisor, and the state
+    file names it among the children as an older `up` wrote it. `down`,
+    which nothing here stands in for, takes it with the group: it signals
+    the recorded group and nothing else, with no step for fmit, so it is
+    not orphaned. Each process is reaped as it exits, as the rig's are by
+    whoever started them, so a zombie does not count as a member left."""
+    import subprocess
+    import sys
+    import threading
 
-    def killpg(pgid, sig):
-        signalled.append(pgid)
-        group.killpg(pgid, sig)
-
-    monkeypatch.setattr(os, "killpg", killpg)
-    assert rig.down() == 0
-    assert signalled and set(signalled) == {4001}, "the recorded group, which holds the old fmit"
-    assert state_file.read_state() is None
-    assert "Rig offline." in capsys.readouterr().out
+    sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
+    # A group of its own in this session (as the agent's holder leads one),
+    # since a group in another session cannot be joined.
+    leader = subprocess.Popen(sleeper, process_group=0)
+    started = [leader]
+    try:
+        fmit = subprocess.Popen(sleeper, process_group=leader.pid)
+        started.append(fmit)
+        for proc in started:
+            threading.Thread(target=proc.wait, daemon=True).start()
+        assert os.getpgid(fmit.pid) == leader.pid != os.getpgrp()
+        state_file.write_state(running_state(
+            supervisor_pid=leader.pid, pgid=leader.pid, started_at="2026-11-29T20:00:00+00:00",
+            children={"sushi": leader.pid, "fmit": fmit.pid}, tuner_requested=True))
+        assert rig.down() == 0
+        assert "Rig offline." in capsys.readouterr().out
+        fmit.wait(timeout=5)
+        leader.wait(timeout=5)
+        assert fmit.returncode is not None, "the old fmit went with the group"
+        assert state_file.read_state() is None
+    finally:
+        for proc in started:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
 
 
 def test_status_survives_a_child_pid_that_is_not_a_pid(world, capsys):

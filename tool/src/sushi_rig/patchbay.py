@@ -433,7 +433,6 @@ def patchbay_for(
     dump: str | None,
     *,
     rig_name: str = "rig",
-    machine_name: str = "machine",
 ) -> tuple[str, list[str]]:
     """The patchbay for `rig` on `machine`, and the warnings worth printing.
 
@@ -446,8 +445,7 @@ def patchbay_for(
 
     The warnings are empty today: the one there was, a guitar role the tuner
     (fmit) could not tap, went with the tuner (#262). Kept as a list so a
-    caller that prints them need not change when the next one arrives, and
-    `machine_name`, which a warning names the machine file by, with it.
+    caller that prints them need not change when the next one arrives.
     """
     feeds, sinks = routes_from_rig(rig)
     if not feeds and not sinks:
