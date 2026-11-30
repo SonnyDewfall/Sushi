@@ -447,8 +447,9 @@ The curve and its ends are set in one place (`midi_listener.BLEND_CURVE`,
   mute or a bypass does nothing without the agent: both channels play at
   their levels. Run the rig through the agent (`sushi-rig agent`, which `up`
   asks) to have it.
-- **A blended channel's `level:` moved in the file** plays when the rig
-  restarts, as a volume's range does: `GET /midi`'s `behind` says `ranges`
+- **A blended channel's `level:` moved in the file**, or the pedal's
+  `range:` in the machine file, plays when the rig restarts, as a volume's
+  range does: `GET /midi`'s `behind` says `ranges`
   and `restart`, and **PEDALS** says **Ranges changed**, with **Restart**.
 - **Upgrading: restart the agent too.** An agent from before this change
   does not know the `blend` binding: it refuses the compiled config's whole

@@ -8531,8 +8531,9 @@ rather than drop it; **a stop mid-set** ends the linger at once. **"New blend
 curve"** only for the old blend's exact shape (one CC, falling on one
 blended send and rising on the other), not a volume's mapping. **A blended
 channel's level moved in the file** says **Ranges changed** with Restart
-again (`map_behind`'s `ranges`, `blend_levels_only`). Docs: a live
-assignment moves an old rig onto the curve too, and after upgrading the
+again, and so does a pedal's `range:` moved in the machine file
+(`map_behind`'s `ranges`, `blend_scale_only`). Docs: a live assignment
+moves an old rig onto the curve too, and after upgrading the
 agent must be restarted (an older one refuses the `blend` binding and turns
 every pedal off). **A slow test on a real Sushi** (`test_blend_sushi.py`):
 the compiled blend through the real agent and `set_live_parameters`, both
@@ -8543,3 +8544,16 @@ the close race for a blend and for the heel snap, a Swap during a busy
 wait, a stop mid-set (`test_agent_midi`, each failing on the commit before),
 the old shape, a level moved, a live assignment on an old rig
 (`test_agent_midi_assign`). *(2026-11-30)*
+
+**The blend's re-review (PR #269, #267).** The close-race fix let a blend
+come back after its pedal was reassigned live to a volume: the foot above
+the heel bumps the pedal's count but decides nothing, so the lingering task,
+seeing a new count after its close, set both sends on the old curve against
+Sushi's volume mapping, and went on doing so while the pedal moved. The
+task now checks its action is still the plan's before every set and before
+going on after a close, and `_midi_swap` forgets a changed control's action
+and wakes its waiting task, which ends at once. A pedal's `range:` edited in
+the machine file moves a blend's `heel` and `toe`, and says **Ranges
+changed** too. Tests: the reassignment to a volume (failing on the commit
+before), a range moved (`test_agent_midi`, `test_agent_midi_assign`).
+*(2026-11-30)*

@@ -1766,6 +1766,45 @@ def test_a_blend_swapped_while_it_waited_for_the_agent_is_set_as_swapped(quick_l
     served(agent, test)
 
 
+def test_a_blend_reassigned_live_to_a_volume_never_sets_the_old_curve_again(monkeypatch):
+    """#267's re-review: the blend's task lingers, the pedal is assigned live
+    to the main's volume, and the foot moves above the heel, where Sushi's
+    mapping has the volume and the agent decides nothing. The task must not
+    take those values for its own: it ends, at once, with no set on the old
+    curve, and lets go of Sushi."""
+    monkeypatch.setattr(agent_module, "MIDI_PEDAL_LINGER", 0.5)
+    agent, fake, world = blend_agent()
+
+    async def test(client):
+        await agent.midi_adopt()
+        await until(lambda: agent._midi["state"] == "listening")
+        fbv = world.named[FBV_PORT]
+        fbv.send(0xB0, 7, 0)
+        await until(lambda: len(sends(fake)) == 2)
+        assert agent._midi_snapping, "lingering, connected"
+        plan = agent._midi_plan
+        feed = plan.feeds[0]
+        volume = dict(SNAP, channel=0)
+        others = tuple(b for b in feed.bindings.controls if b.control != "pedal")
+        new = Bindings(parse_bindings([volume]).controls + others, feed.bindings.programs)
+        import dataclasses
+
+        agent._midi_swap(midi_listener.Plan(plan.rig, feeds=(dataclasses.replace(feed, bindings=new),)))
+        started = time.monotonic()
+        for value in (90, 100, 110):
+            fbv.send(0xB0, 7, value)  # above the volume's heel: Sushi's, nothing for the agent
+            await asyncio.sleep(0.02)
+        await until(lambda: agent._midi_pedal.get((0, "pedal"), (None,))[0] == 110)
+        await until(lambda: not agent._midi_snapping, timeout=2.0)
+        assert time.monotonic() - started < 0.5, "woken and ended, not lingered"
+        await asyncio.sleep(0.6)
+        await settle(agent)
+        assert sends(fake) == curve(0), "nothing on the old curve after the reassignment"
+        assert fake.one_connection_per_request_all_closed()
+
+    served(agent, test)
+
+
 def test_a_stop_while_a_blend_sets_lets_go_of_sushi_at_once(monkeypatch):
     """#267's review: a `_midi_stop` (a down, a switch) landing while a set
     is in Sushi must not leave the task lingering, connected, while Sushi

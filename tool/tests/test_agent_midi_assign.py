@@ -1672,3 +1672,18 @@ def test_an_assignment_sushi_takes_live_moves_an_old_blend_onto_the_curve_too(se
     assert [b["sends"] for b in served.save.config["_midi_agent"] if "blend" in b] == [["board_send", "vocal_send"]]
     assert midi_of_midi_route(served)["behind"]["curve"] is False
     until(lambda: any("blend board and vocal" in b for b in midi_health(served)["bindings"]), what="the blend served")
+
+
+def test_a_pedals_range_moved_in_the_machine_file_says_ranges_changed():
+    """#267's re-review: a machine file's `range:` moves a blend's `heel`
+    and `toe`, which play at a restart as its levels do: `ranges`, so
+    PEDALS says Ranges changed and offers Restart."""
+    from sushi_rig.agent import blend_scale_only, map_behind
+
+    running = {AGENT_BINDINGS: [BLEND_BINDING]}
+    moved = {AGENT_BINDINGS: [dict(BLEND_BINDING, heel=20)]}
+    assert map_behind(running, moved) == {"midi": False, "agent": True, "ranges": True, "curve": False}
+    both = {AGENT_BINDINGS: [dict(BLEND_BINDING, heel=20, toe=120, levels=[0.8, 0.8])]}
+    assert blend_scale_only(running, both)
+    swapped = {AGENT_BINDINGS: [dict(BLEND_BINDING, blend=["vocal", "board"], sends=["vocal_send", "board_send"])]}
+    assert map_behind(running, swapped)["ranges"] is False, "a Swap is not a range"

@@ -4528,6 +4528,13 @@ class Agent:
             for control in changed:
                 self._midi_pedal.pop((index, control), None)
                 self._midi_silenced.discard((generation, index, control))
+                # A pedal's task on the old binding (#267's review): its
+                # action is forgotten, and one waiting for the next value
+                # is woken, to find itself unbound and let go of Sushi.
+                self._midi_acting.pop((generation, index, control), None)
+                waking = self._midi_waking.get((generation, index, control))
+                if waking is not None:
+                    waking.set()
             entry = self._midi["feeds"][index]
             if not entry.get("linked_to_sushi") and now.sushi_port is None and now.link_reason:
                 entry["link"] = now.link_reason
@@ -4865,6 +4872,12 @@ class Agent:
                             # this waited may have changed it.
                             action = self._midi_acting.get(mine, action)
                             binding = action.binding
+                            if not self._midi_still_bound(feed, binding):
+                                # Reassigned live (a volume now, say): the
+                                # new plan's own messages decide what the
+                                # pedal does, never this binding's curve.
+                                self._midi_silenced.discard(mine)
+                                break
                             blend = binding.action == "blend"
                             value, count = self._midi_pedal.get(key, (binding.heel, 0))
                             changes = self._midi_pedal_changes(action, value)
@@ -4886,8 +4899,12 @@ class Agent:
                     # Closing the connection awaits Sushi: a value that came
                     # meanwhile found this task still running, so only this
                     # task can set it (#267's review). Looked at once more,
-                    # with no await between here and the task's end.
+                    # with no await between here and the task's end, and
+                    # only for what the plan still binds: a pedal moved
+                    # after a live reassignment is the new binding's.
+                    action = self._midi_acting.get(mine, action)
                     if (generation != self._midi_generation
+                            or not self._midi_still_bound(feed, action.binding)
                             or self._midi_pedal.get(key, (None, handled))[1] == handled):
                         return
                 except web.HTTPConflict as exc:
@@ -12016,8 +12033,8 @@ def map_behind(running: dict[str, Any] | None, compiled: dict[str, Any] | None) 
     their ranges, `cc_ranges_only`), and the agent's bindings (`agent`,
     which an assignment applies at once, so it differs only after an edit
     by hand, or in a volume's heel binding's gains, or a blend's levels,
-    when the level moved). `ranges` is also a blend's levels alone moved,
-    the agent's half (`blend_levels_only`): either plays at a restart.
+    when the level moved). `ranges` is also a blend's levels or ends alone
+    moved, the agent's half (`blend_scale_only`): either plays at a restart.
 
     `curve` (#267): the running rig was compiled before a blend became the
     agent's, so Sushi still plays one of the file's blends as its two old
@@ -12033,20 +12050,25 @@ def map_behind(running: dict[str, Any] | None, compiled: dict[str, Any] | None) 
     agent = (running.get(AGENT_BINDINGS) or []) != (compiled.get(AGENT_BINDINGS) or [])
     return {"midi": midi, "agent": agent,
             "ranges": (midi and cc_ranges_only(running, compiled))
-                      or (not midi and agent and blend_levels_only(running, compiled)),
+                      or (not midi and agent and blend_scale_only(running, compiled)),
             "curve": midi and old_blend_mapping(running, compiled)}
 
 
-def blend_levels_only(running: dict[str, Any], compiled: dict[str, Any]) -> bool:
+# What of a blend's binding scales its curve, and not which pedal or sends.
+BLEND_SCALE = ("levels", "heel", "toe")
+
+
+def blend_scale_only(running: dict[str, Any], compiled: dict[str, Any]) -> bool:
     """Whether the two configs' agent bindings are the same but for a
-    blend's `levels` (#267's review): a blended channel's `level:` moved in
-    the file, which plays when the rig restarts, as a volume's range does.
+    blend's `levels`, `heel` or `toe` (#267's reviews): a blended channel's
+    `level:` moved in the file, or the pedal's `range:` in the machine
+    file, which plays when the rig restarts, as a volume's range does.
     Pure."""
     from .rigfile import AGENT_BINDINGS
 
     def without(config: dict[str, Any]) -> list[Any]:
-        return [{k: v for k, v in b.items() if k != "levels"} if isinstance(b, dict) and "blend" in b else b
-                for b in config.get(AGENT_BINDINGS) or []]
+        return [{k: v for k, v in b.items() if k not in BLEND_SCALE} if isinstance(b, dict) and "blend" in b
+                else b for b in config.get(AGENT_BINDINGS) or []]
 
     return without(running) == without(compiled)
 
