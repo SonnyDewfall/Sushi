@@ -8917,6 +8917,30 @@ right after an Undo, an edit after C between two reads, the removal, a read
 from before a Delete, Escape, the tag), each UI one but the removal seen to
 fail without its fix. Not run on the rig. *(2026-11-30)*
 
+**A stereo channel on a `mono_to_stereo` input could not be recorded
+(#279).** Found on the rig: a rig whose guitar channel is stereo refused every
+take, "channel '…' is stereo but 'guitar-in' has 1 port(s), so its dry tap is
+not one input". The machine file declares `guitar-in` one port with
+`mono_to_stereo: true`, and the patchbay feeds that port into both halves of a
+stereo channel (`patchbay._pair_source`), so the rig played; but
+`transport.rig_stems` compared the role's port count with each channel's width
+alone, which takes no account of the declaration, and refused the plan, so
+the whole take and not only its dry tap. The check dated from 16 Nov, and no
+committed rig had a stereo channel. A role declared `mono_to_stereo` with one
+port now gives a one-channel dry tap, recorded once, whatever the width of the
+channels playing from it, shared as before when more than one does; every
+other mismatch is still refused, a stereo channel on a plain one-port role
+with the same words. `capture.plan_columns`, `take check` and repair, the
+take's stem list and the recorder's (`stems_shown`) read the plan's channel
+count and needed no change. Tests (`test_record_session.py`): the stereo
+channel plans a 1-channel dry stem, one column, listed as one channel; the
+same on a role without the declaration is refused with the same message; a
+mono and a stereo channel on one declared role share one 1-channel
+`guitar-in-dry.wav`; and a take of the stereo plan, through the recorder and a
+stood-in engine, has a one-channel `guitar-dry.wav` and checks clean. The
+three that plan or record failed without the fix. Not run on the rig: no take
+of a stereo channel has been recorded. *(2026-11-30)*
+
 **The stage's song band (#224, PR 4 of the setlists).** As the 28 Nov
 mock-ups have it (3a, 3b, 3d, 3e, 5a). **While a setlist plays**, a band
 under the stage's first row: "3 / 12", the song (its name, else its rig),
