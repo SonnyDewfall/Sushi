@@ -231,3 +231,45 @@ def test_a_setter_on_the_callers_controller_uses_it_and_leaves_it_open(controlle
     live.set_live_bypass("reverb", True, controller=controller)
     assert len(controller.calls) == 5
     assert not controller.closed
+
+
+def test_a_pedals_sets_are_looked_up_then_sent_back_to_back_in_their_order(monkeypatch):
+    """#267: a blend's two sends' gains, the heel channel's first. Every id
+    first, then both sets, then each confirmed, so the second does not wait
+    a confirmation behind the first; polled at the pedal's interval."""
+    class Two(_Controller):
+        def get_processor_id(self, name):
+            self.calls.append(("get_processor_id", name))
+            return {"clean_send": 4, "lead_send": 5}[name]
+
+        def get_parameter_id(self, pid, name):
+            self.calls.append(("get_parameter_id", pid, name))
+            return {"gain": 0}[name]
+
+    fake = Two()
+    waits = []
+    monkeypatch.setattr(live, "_controller", lambda address: fake)
+    monkeypatch.setattr(live, "_wait", lambda response, **kw: waits.append((fake.calls[-1][0], kw["interval"])))
+    live.set_live_parameters([("clean_send", "gain", 0.7), ("lead_send", "gain", 0.2)])
+    assert fake.calls == [
+        ("get_processor_id", "clean_send"), ("get_parameter_id", 4, "gain"),
+        ("get_processor_id", "lead_send"), ("get_parameter_id", 5, "gain"),
+        ("set_parameter_value", 4, 0, 0.7), ("set_parameter_value", 5, 0, 0.2),
+    ]
+    assert waits == [("set_parameter_value", live.PEDAL_CONFIRM_POLL)] * 2, "both sent before either waited"
+    assert fake.closed
+
+
+def test_a_pedals_ids_are_looked_up_once_a_connection(monkeypatch):
+    """The pedal's task holds its connection while the pedal moves: its
+    sends are looked up on the first set and not again on that connection."""
+    fake = _Controller()
+    monkeypatch.setattr(live, "_wait", lambda response, **kw: None)
+    for value in (0.1, 0.2):
+        live.set_live_parameters([("reverb", "Mix", value)], controller=fake)
+    assert fake.calls == [("get_processor_id", "reverb"), ("get_parameter_id", 7, "Mix"),
+                          ("set_parameter_value", 7, 3, 0.1), ("set_parameter_value", 7, 3, 0.2)]
+    assert not fake.closed, "the caller's connection stays the caller's"
+    other = _Controller()
+    live.set_live_parameters([("reverb", "Mix", 0.3)], controller=other)
+    assert other.calls[0] == ("get_processor_id", "reverb"), "another connection looks them up again"

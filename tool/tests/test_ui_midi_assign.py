@@ -528,6 +528,7 @@ def test_the_link_and_the_maps_restart_as_rig_js_says_them(blank):
         not: R.pedalDeviceState(feed({linked_to_sushi: false, link: 'not linked: no Sushi'}), 'fbv'),
         unneeded: R.pedalDeviceState(feed({linked_to_sushi: false, link_wanted: false, link: 'not linked to Sushi: steps only'}), 'fbv'),
         ranges: R.pedalBehind(board({midi: true, agent: true, ranges: true, unconfirmed: null, restart: true})),
+        curve: R.pedalBehind(board({midi: true, agent: true, ranges: false, curve: true, unconfirmed: null, restart: true})),
         older: R.pedalDeviceState(feed({}), 'fbv').text,
         behind: R.pedalBehind(board({midi: true, agent: true, restart: true})),
         level: R.pedalBehind(board({midi: false, agent: false, restart: false})),
@@ -541,6 +542,11 @@ def test_the_link_and_the_maps_restart_as_rig_js_says_them(blank):
     assert out["ranges"]["text"] == "Ranges changed"
     assert out["ranges"]["title"] == "Pedal ranges changed: they apply when electric_board restarts."
     assert out["ranges"]["offer"] == {"op": "restart", "name": "electric_board", "label": "Restart"}
+    # #267: a blend compiled before the agent served it plays Sushi's old line.
+    assert out["curve"]["text"] == "New blend curve"
+    assert out["curve"]["title"] == ("The blend plays its old straight-line fade until electric_board restarts, "
+                                     "which brings the equal-power crossfade.")
+    assert out["curve"]["offer"] == {"op": "restart", "name": "electric_board", "label": "Restart"}
     assert out["behind"]["offer"] == {"op": "restart", "name": "electric_board", "label": "Restart"}
     assert out["behind"]["text"] == "Not playing yet"
     assert out["behind"]["title"] == ("This file's pedal mappings are not playing yet: Sushi loads them when "

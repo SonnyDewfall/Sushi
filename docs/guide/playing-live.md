@@ -211,7 +211,14 @@ and shows the control's name (**C**, **pedal**) once something is. To assign:
 **blend** is the pedal and **with** the other channel (the only other one is
 picked already; the master is never offered). Pick both and the blend is on:
 at the heel you hear this channel alone, at the toe the other alone, each at
-its own level at its loudest, so the blend keeps your mix. Hold the pointer on
+its own level at its loudest, so the blend keeps your mix. In between it is an
+even crossfade: half way down the pedal both channels are 3 dB under their
+levels, so the two together stay as loud as either alone, and each fades to
+silence only at the far end. It plays through the agent, which sets both
+channels' volumes as the pedal moves; with the agent not running a blend does
+nothing. A rig brought up before this crossfade arrived still plays its blend
+the old way, the quieter channel all but silent half way down, until it
+restarts: **PEDALS** says **New blend curve** and offers **Restart**. Hold the pointer on
 the row to see which end is which. **Swap** turns it round, the other channel
 at the heel. Both channels' pedal buttons then show **pedal**, both open to
 the same blend, and both volume faders say **driven by pedal**: the pedal sets

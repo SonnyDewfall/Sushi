@@ -1503,6 +1503,168 @@ def test_a_rise_after_the_agent_silenced_the_pedal_sets_sushis_value_again():
     served(agent, test)
 
 
+# #267: a blend, served by the agent as an equal-power crossfade.
+
+BLEND = {"control": "pedal", "cc": 7, "channel": 0, "blend": ["main", "vocal"],
+         "sends": ["main_send", "vocal_send"], "levels": [0.8, 0.75], "curve": "equal-power", "heel": 0, "toe": 127}
+
+
+def blend_agent(fake=None):
+    world = PedalboardWorld(raw=[], fbv_raw=[BLEND], fbv_required=True)
+    agent, made, _, runner, rig = midi_agent(world)
+    if fake is not None:
+        agent.live = fake
+    fake = agent.live
+    for send in ("main_send", "vocal_send"):
+        fake.info[send] = {"gain": {"automatable": True, "value": 0.8,
+                                    "min_domain_value": 0.0, "max_domain_value": 1.0}}
+    return agent, fake, world
+
+
+def sends(fake):
+    """Each send gain the agent set, in the order it set them."""
+    found = []
+    for call in fake.calls:
+        if call[:1] == ("set_parameter",) and call[2] == "gain":
+            found.append((call[1], call[3]))
+        elif call[:1] == ("set_parameters",):
+            found += [(processor, value) for processor, _, value in call[1]]
+    return found
+
+
+def curve(value):
+    heel, toe = midi_listener.blend_gains(value, BLEND["levels"])
+    return [("main_send", heel), ("vocal_send", toe)]
+
+
+@pytest.fixture
+def quick_linger(monkeypatch):
+    monkeypatch.setattr(agent_module, "MIDI_PEDAL_LINGER", 0.05)
+
+
+def test_a_blend_pedal_sets_both_sends_on_the_curve_heel_first(quick_linger):
+    """Through the fake Sushi: each position sets the heel channel's send,
+    then the toe channel's, to the equal-power crossfade, and nothing is
+    logged (a pedal's position is not a change to undo or save)."""
+    agent, fake, world = blend_agent()
+
+    async def test(client):
+        await agent.midi_adopt()
+        await until(lambda: agent._midi["state"] == "listening")
+        fbv = world.named[FBV_PORT]
+        for at, value in enumerate((0, 127, 64)):
+            fbv.send(0xB0, 7, value)
+            await until(lambda: len(sends(fake)) == 2 * (at + 1))
+            await settle(agent)
+        assert sends(fake) == curve(0) + curve(127) + curve(64)
+        assert curve(0) == [("main_send", 0.8), ("vocal_send", 0.0)], "the heel: the main alone, at its level"
+        assert curve(127) == [("main_send", 0.0), ("vocal_send", 0.75)], "the toe: the vocal alone"
+        assert fake.info["main_send"]["gain"]["value"] == curve(64)[0][1]
+        assert fake.info["vocal_send"]["gain"]["value"] == curve(64)[1][1]
+        assert await log(client) == []
+        assert "blend main and vocal" in (await health(client))["last"]["action"]
+
+    served(agent, test)
+
+
+def test_a_burst_faster_than_sushi_answers_is_coalesced_into_its_latest_value(quick_linger):
+    """The first set hangs in Sushi while the pedal goes on moving: once it
+    answers, the agent sends the latest value, once, and nothing of the
+    values between. No backlog."""
+    agent, fake, world = blend_agent()
+    fake.hang_on = "set_parameter"
+
+    async def test(client):
+        await agent.midi_adopt()
+        await until(lambda: agent._midi["state"] == "listening")
+        fbv = world.named[FBV_PORT]
+        fbv.send(0xB0, 7, 10)
+        await asyncio.get_running_loop().run_in_executor(None, fake.reached.wait, 3)
+        for value in (20, 30, 40, 50):
+            fbv.send(0xB0, 7, value)
+        await until(lambda: agent._midi_pedal.get((0, "pedal"), (None,))[0] == 50)
+        fake.release.set()
+        await until(lambda: len(sends(fake)) == 4)
+        await settle(agent)
+        assert sends(fake) == curve(10) + curve(50)
+        assert len(agent._midi_tasks) == 0 and not agent._midi_snapping
+
+    served(agent, test)
+
+
+def test_a_blend_keeps_its_connection_for_the_next_value_and_lets_go_after(monkeypatch):
+    """A connection is costly to make (`MIDI_PEDAL_LINGER`): values a while
+    apart are set on the one connection, which is closed once the pedal has
+    been still that long."""
+    monkeypatch.setattr(agent_module, "MIDI_PEDAL_LINGER", 0.5)
+    agent, fake, world = blend_agent()
+
+    async def test(client):
+        await agent.midi_adopt()
+        await until(lambda: agent._midi["state"] == "listening")
+        before = len(fake.opened)
+        fbv = world.named[FBV_PORT]
+        fbv.send(0xB0, 7, 0)
+        await until(lambda: len(sends(fake)) == 2)
+        await asyncio.sleep(0.1)
+        fbv.send(0xB0, 7, 127)
+        await until(lambda: len(sends(fake)) == 4)
+        assert len(fake.opened) == before + 1, "both on one connection"
+        await settle(agent)
+        assert sends(fake) == curve(0) + curve(127)
+        assert fake.one_connection_per_request_all_closed(), "let go once the pedal was still"
+
+    served(agent, test)
+
+
+def test_a_blend_is_sent_together_where_the_connection_can(quick_linger):
+    """`Live.set_parameters` (#267): the two sets back to back in one call,
+    the heel channel's first, rather than one confirmation apart."""
+    class Together(FakeLive):
+        def set_parameters(self, connection, changes):
+            self._enter("set_parameters", connection, list(changes))
+            for processor, parameter, value in changes:
+                self.info[processor][parameter]["value"] = value
+
+    agent, fake, world = blend_agent(Together())
+
+    async def test(client):
+        await agent.midi_adopt()
+        await until(lambda: agent._midi["state"] == "listening")
+        world.named[FBV_PORT].send(0xB0, 7, 32)
+        await until(lambda: sends(fake))
+        await settle(agent)
+        assert [c[0] for c in fake.calls if c[0].startswith("set_")] == ["set_parameters"]
+        assert sends(fake) == curve(32)
+
+    served(agent, test)
+
+
+def test_a_blend_waits_out_a_lifecycle_command_and_sets_where_the_pedal_is_then(quick_linger):
+    """Refused while busy, as a heel's silencing is: once the agent is free,
+    the latest value is set, not the one that met the refusal."""
+    agent, fake, world = blend_agent()
+
+    async def test(client):
+        await agent.midi_adopt()
+        await until(lambda: agent._midi["state"] == "listening")
+        fbv = world.named[FBV_PORT]
+        async with agent._lock:
+            agent.busy = "rig file edit"
+            fbv.send(0xB0, 7, 20)
+            await until(lambda: agent._midi_snapping)
+            fbv.send(0xB0, 7, 90)
+            await until(lambda: agent._midi_pedal.get((0, "pedal"), (None,))[0] == 90)
+            await asyncio.sleep(0.1)
+            assert sends(fake) == []
+            agent.busy = None
+        await until(lambda: len(sends(fake)) == 2)
+        await settle(agent)
+        assert sends(fake) == curve(90)
+
+    served(agent, test)
+
+
 def test_an_unreadable_rig_file_is_said_in_health():
     class Unread(PedalboardWorld):
         def plan(self, described, root):

@@ -71,7 +71,7 @@ missing". Each of its jobs, now:
 | The amp's two levels | The amp card ([the agent](agent.md#the-amp)) |
 | SAVE, with a name | **Save** and **Save as…** (`POST /rig/save`), or `sushi-rig save` |
 | The record bar | The record bar (`POST /record/start`, `/record/stop`), through `sushi-rig recorder` |
-| Ran without the agent (`up`) | `sushi-rig up --direct` still runs a rig with no agent; it is then controlled from nothing but the CLI and Sushi's own MIDI, until an agent is started, which adopts it |
+| Ran without the agent (`up`) | `sushi-rig up --direct` still runs a rig with no agent; it is then controlled from nothing but the CLI and Sushi's own MIDI (sweeps and volumes: a blend, a mute or a bypass needs the agent), until an agent is started, which adopts it |
 | Wrote to Sushi over OSC, past the agent | Gone: every change goes through the agent, so Undo, the unsaved count and the pushed changes see it |
 
 `up --headless`, and `"headless": true` in `POST /rig/up`, are still taken so

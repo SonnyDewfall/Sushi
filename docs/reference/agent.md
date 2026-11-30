@@ -335,7 +335,8 @@ message of a control the machine file names, a Program Change, or what
 `/health` says became of the last message or action: the page reads
 `/health` alone for it), `live` (with `midi`, for a message that moves a
 parameter with no write of the agent's: a CC the running rig's cc_mappings
-map, a sweep, a volume or a blend, or a heel's snap) and `supervisor` (a child of the rig that
+map, a sweep or a volume, or a heel's snap; and after each of a blend's sets,
+which are the agent's, #267) and `supervisor` (a child of the rig that
 exited with no `down`), or `many` past sixteen at once. An event says what
 changed and carries no state: the page polls `/health`, `/live` and the rest
 at once, as it does every second, because its poll is the one place its
@@ -1070,7 +1071,7 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
 - **Live where only the agent's bindings change.** Sushi loads its
   `cc_mappings` with the config. An assignment whose compile leaves the
   running config's `midi` section as it is (a footswitch on a bypass or a
-  mute: [the agent's own](midi.md#what-the-agent-does-with-a-pedal)),
+  mute, the pedal on a blend, its Swap: [the agent's own](midi.md#what-the-agent-does-with-a-pedal)),
   and every one of whose bindings names a processor the running rig has
   (its config's tracks and plugins, less those removed and plus those added
   through the agent since the last save or switch: `assignment_not_live`),
@@ -1081,7 +1082,7 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
   silencing in flight goes on, and a switch's state is kept where its
   binding did not change. The answer is `how: "live"`.
 - **Sushi's mappings tried live (#210).** One whose only difference is
-  Sushi's `midi` section (the pedal on a volume, a parameter or a blend) is
+  Sushi's `midi` section (the pedal on a volume or a parameter) is
   written, then applied with elkpy's `connect_cc_to_parameter` and
   `disconnect_cc` on one connection under the live lock (`Live.connect_cc`,
   `disconnect_cc`, `cc_connections`; `Agent._midi_cc_live`), and Sushi's own

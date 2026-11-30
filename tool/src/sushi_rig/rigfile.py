@@ -1254,7 +1254,8 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
     against 1.3.0's `json_configurator.cpp` and `midi_dispatcher.cpp` on
     2026-11-01, is `cc_mappings` only: a CC drives a parameter as
     `min_range + (max_range - min_range) * value / 127`, in the parameter's
-    normalised domain, in the engine with no Python in the path. The channel
+    normalised domain, in the engine with no Python in the path: a straight
+    line, so a curve is the agent's (a blend, #267). The channel
     is written as the machine file gives it, as Sushi counts it, or "all"
     (any string is omni to Sushi). Sushi counts them from 0, as ALSA does: a
     mapping on channel 0 followed the FBV on the wire's channel 0 (the
@@ -1271,11 +1272,20 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
       footswitch was not heard at all. Sushi has no CC-to-bypass, so a
       latching switch's mute, and an untyped CC's (a knob), go to the agent
       too, following the value: muted at 64 and above.
-    - **blend**: two mappings on the two channels' sends, parameter `gain`,
-      one from the channel's own level down to silence and the other the
-      reverse, so a single pedal fades one channel out as the other comes
-      in; heel is the first channel, toe the second. A channel's `level` is
-      its loudest, so the blend respects the mix.
+    - **blend** (#267): the agent's, as an equal-power crossfade. Each CC
+      sets both channels' sends' `gain`: the heel channel (the first) at its
+      level + 20*log10(cos(x*pi/2)) and the toe channel (the second) at its
+      level + 20*log10(sin(x*pi/2)), x running from 0 at the heel to 1 at
+      the toe, so both are about 3 dB down at the middle and each is silent
+      (the send's minimum gain) at its far end. A channel's `level` is its
+      loudest, so the blend respects the mix. Sushi's mapping is a straight
+      line in the send's normalised domain, which is linear in dB from -120:
+      the two mappings this used to write put the fading channel 60 dB down
+      at the pedal's middle. The binding carries what the listener needs:
+      the pair as written, their sends, their levels as normalised gain,
+      and the curve with its heel and toe ends (`midi_listener.BLEND_CURVE`,
+      `BLEND_HEEL`, `BLEND_TOE`: the one place they are set, for the cuffs
+      to come, #222). Nothing is written for Sushi.
     - **bypass**: Sushi has no CC-to-bypass connection, so nothing is
       written whether the control is a note or a CC; the binding is returned
       for the agent to serve over gRPC (a CC as a switch: on at 64 and above).
@@ -1375,9 +1385,13 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
                           "snap": control.target, "heel": heel,
                           "low": round(low, 6), "high": round(high, 6)})
         else:
+            from .midi_listener import BLEND_CURVE, BLEND_HEEL, BLEND_TOE
+
             first, second = control.target
-            mappings.append(mapping(first + SEND_SUFFIX, "gain", level_to_gain(levels[first]), 0.0, number))
-            mappings.append(mapping(second + SEND_SUFFIX, "gain", 0.0, level_to_gain(levels[second]), number))
+            agent.append({"control": control.control, "cc": number, "channel": channel,
+                          "blend": [first, second], "sends": [first + SEND_SUFFIX, second + SEND_SUFFIX],
+                          "levels": [round(level_to_gain(levels[first]), 6), round(level_to_gain(levels[second]), 6)],
+                          "curve": BLEND_CURVE, "heel": BLEND_HEEL, "toe": BLEND_TOE})
     if rig.midi.programs:
         agent.append({"programs": rig.midi.programs, "port": port, "channel": channel})
     if problems:

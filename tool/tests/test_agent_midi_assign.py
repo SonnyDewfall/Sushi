@@ -29,7 +29,7 @@ import yaml
 pytest.importorskip("aiohttp")
 
 from sushi_rig import agent_client  # noqa: E402
-from sushi_rig.rigfile import AGENT_BINDINGS  # noqa: E402
+from sushi_rig.rigfile import AGENT_BINDINGS, level_to_gain  # noqa: E402
 
 from ui_fake import FBV_CONTROLLERS, MACHINE_FILE, RIG_FILE, Served  # noqa: E402
 
@@ -1070,7 +1070,7 @@ def test_a_pedal_on_a_volume_plays_now_where_sushi_takes_the_mapping_live(served
     assert (mapping["plugin_name"], mapping["parameter_name"], mapping["cc_number"]) == ("vocal_send", "gain", 7)
     assert served.save.config["host_config"]["midi_inputs"] == 1
     until(lambda: any("silence vocal" in b for b in midi_health(served)["bindings"]), what="the heel binding")
-    assert midi_of_midi_route(served)["behind"] == {"midi": False, "agent": False, "ranges": False, "unconfirmed": None, "restart": False}
+    assert midi_of_midi_route(served)["behind"] == {"midi": False, "agent": False, "ranges": False, "curve": False, "unconfirmed": None, "restart": False}
     # Taken off again: disconnected live, and the config says so.
     status, body = assign(served, control="pedal", none=True)
     assert status == 200 and body["how"] == "live", body
@@ -1089,9 +1089,9 @@ def test_a_mapping_sushi_will_not_take_live_falls_back_to_the_restart_offer(serv
     assert live and "Sushi refused: no such parameter" in live[0]["detail"], body["why"]
     assert served.save.config == running_before, "the running config still says what Sushi loaded"
     assert rig_midi(served) == {"controller": "fbv", "controls": [{"control": "pedal", "volume": "vocal"}]}
-    assert midi_of_midi_route(served)["behind"] == {"midi": True, "agent": True, "ranges": False, "unconfirmed": None, "restart": True}
+    assert midi_of_midi_route(served)["behind"] == {"midi": True, "agent": True, "ranges": False, "curve": False, "unconfirmed": None, "restart": True}
     assert ask(served, "POST", "/rig/restart")[0] == 200
-    assert midi_of_midi_route(served)["behind"] == {"midi": False, "agent": False, "ranges": False, "unconfirmed": None, "restart": False}
+    assert midi_of_midi_route(served)["behind"] == {"midi": False, "agent": False, "ranges": False, "curve": False, "unconfirmed": None, "restart": False}
 
 
 def test_a_mapping_sushi_accepts_and_does_not_list_is_undone_and_a_restart(served):
@@ -1107,38 +1107,53 @@ def test_a_mapping_sushi_accepts_and_does_not_list_is_undone_and_a_restart(serve
 
 
 def test_a_change_of_ranges_alone_goes_live(served):
-    """#210's review: a blend turned round is the same two mappings with
-    their ranges swapped, a remove and an add of each. Sushi's list showing
-    the new ranges is the change made, not the old mapping "still there"."""
+    """#210's review: the same mapping with other ranges is a remove and an
+    add of it. Sushi's list showing the new ranges is the change made, not
+    the old mapping "still there". A volume whose channel's level was moved
+    in the file (a blend turned round was the example until #267 made a
+    blend the agent's): the next assignment takes its range live with it."""
     sushi = LiveCC(served.rig)
     listening(served)
-    assert assign(served, control="pedal", blend=["board", "vocal"])[1]["how"] == "live"
-    before = {m["plugin_name"]: (m["min_range"], m["max_range"]) for m in sushi.held}
-    status, body = assign(served, control="pedal", blend=["vocal", "board"])
+    assert assign(served, control="pedal", volume="vocal")[1]["how"] == "live"
+    (before,) = [(m["min_range"], m["max_range"]) for m in sushi.held]
+    path = served.save.root / "config" / "rigs" / f"{RIG}.yaml"
+    path.write_text(path.read_text().replace("level: -6.0", "level: -3.0"))
+    status, body = assign(served, control="a", mute="board")
     assert status == 200 and body["how"] == "live", body
-    after = {m["plugin_name"]: (m["min_range"], m["max_range"]) for m in sushi.held}
-    assert after == {name: tuple(reversed(r)) for name, r in before.items()}, (before, after)
-    assert sorted((m["plugin_name"], m["min_range"]) for m in served.save.config["midi"]["cc_mappings"]) == \
-        sorted((name, r[0]) for name, r in after.items())
+    (after,) = [(m["min_range"], m["max_range"]) for m in sushi.held]
+    assert after != before and after[1] == round(level_to_gain(-3.0), 6), (before, after)
+    (mapping,) = served.save.config["midi"]["cc_mappings"]
+    assert (mapping["min_range"], mapping["max_range"]) == after
 
 
 def test_a_blends_swap_and_its_undo_go_live(served):
-    """#222: Swap from the page, live where Sushi takes the mappings; its
-    Undo turns Sushi's ranges back, live too."""
+    """#222: Swap from the page, live; its Undo turns the heel and toe back,
+    live too. A blend is the agent's binding (#267), so each step is the
+    running config's `_midi_agent` and the listener re-planned: Sushi is
+    asked to map nothing, whatever its connection can do."""
     sushi = LiveCC(served.rig)
     listening(served)
 
-    def ranges():
-        return {m["plugin_name"]: (m["min_range"], m["max_range"]) for m in sushi.held}
+    def heel_first():
+        (blend,) = [b for b in served.save.config.get("_midi_agent") or [] if "blend" in b]
+        return blend["sends"]
 
-    assert assign(served, control="pedal", blend=["board", "vocal"])[1]["how"] == "live"
-    first = ranges()
-    assert first["board_send"][1] == 0.0 and first["vocal_send"][0] == 0.0, "board at the heel, vocal at the toe"
+    def served_blend():
+        return [b for b in midi_health(served)["bindings"] if "blend" in b]
+
+    status, body = assign(served, control="pedal", blend=["board", "vocal"])
+    assert status == 200 and body["how"] == "live", body
+    assert "only the agent's bindings changed" in body["note"]
+    assert heel_first() == ["board_send", "vocal_send"], "board at the heel, vocal at the toe"
+    until(lambda: any("blend board and vocal" in b for b in served_blend()), what="the blend served")
     status, body = assign(served, control="pedal", blend=["vocal", "board"])
     assert status == 200 and body["how"] == "live" and body["change"]["swapped"] is True, body
+    assert heel_first() == ["vocal_send", "board_send"]
+    until(lambda: any("blend vocal and board" in b for b in served_blend()), what="the swap served")
     status, body = ask(served, "POST", "/undo", {"restart": False})
     assert status == 200 and body["said"] == "Undone: pedal", body
-    assert ranges() == first
+    assert heel_first() == ["board_send", "vocal_send"]
+    assert sushi.calls == [] and not (served.save.config.get("midi") or {}).get("cc_mappings")
 
 
 def test_a_mapping_sushi_holds_with_other_ranges_is_not_confirmed(served):
@@ -1209,10 +1224,10 @@ def test_midi_says_the_running_map_is_behind_a_file_edited_for_the_restart(serve
     not be live): /midi says the running rig's mappings are behind it, and
     that a restart is what brings Sushi's half in."""
     listening(served)
-    assert midi_of_midi_route(served)["behind"] == {"midi": False, "agent": False, "ranges": False, "unconfirmed": None, "restart": False}
+    assert midi_of_midi_route(served)["behind"] == {"midi": False, "agent": False, "ranges": False, "curve": False, "unconfirmed": None, "restart": False}
     path = served.save.root / "config" / "rigs" / f"{RIG}.yaml"
     path.write_text(path.read_text() + "midi:\n  controller: fbv\n  controls:\n  - {control: pedal, volume: vocal}\n")
-    assert midi_of_midi_route(served)["behind"] == {"midi": True, "agent": True, "ranges": False, "unconfirmed": None, "restart": True}
+    assert midi_of_midi_route(served)["behind"] == {"midi": True, "agent": True, "ranges": False, "curve": False, "unconfirmed": None, "restart": True}
 
 
 def test_a_parameter_whose_name_holds_a_slash_is_assigned_and_mapped_live(served):
@@ -1250,11 +1265,13 @@ def test_a_mapping_is_planned_live_only_on_an_input_sushi_opened_and_a_processor
     assert live_cc_plan({**running, "midi": {"cc_mappings": [mapping]}},
                         {"midi": {"cc_mappings": [moved]}}, {}) == ([mapping], [moved])
     assert map_behind(None, {}) is None
-    assert map_behind({"midi": {"cc_mappings": [mapping]}}, {}) == {"midi": True, "agent": False, "ranges": False}
+    assert map_behind({"midi": {"cc_mappings": [mapping]}}, {}) == {"midi": True, "agent": False, "ranges": False,
+                                                                     "curve": False}
     # A Save that moved the channel's level moves the volume's range with it:
     # the same mapping, other ranges (#210's review).
     louder = {"midi": {"cc_mappings": [dict(mapping, min_range=0.6, max_range=0.9)]}}
-    assert map_behind({"midi": {"cc_mappings": [mapping]}}, louder) == {"midi": True, "agent": False, "ranges": True}
+    assert map_behind({"midi": {"cc_mappings": [mapping]}}, louder) == {"midi": True, "agent": False, "ranges": True,
+                                                                         "curve": False}
     assert map_behind({"midi": {"cc_mappings": [mapping]}}, {"midi": {"cc_mappings": [moved]}})["ranges"] is False
 
 
@@ -1520,3 +1537,65 @@ def test_an_older_machine_files_a_previous_rig_is_refused_as_any_job():
         assert status == 409 and answer["job"] == "next", answer
         status, answer = assign(s, control="c", bypass="board/overdrive")
         assert status == 200, answer
+
+
+# --------------------------------------------------------------------------- #
+# #267: a rig compiled before the agent served blends
+# --------------------------------------------------------------------------- #
+
+def test_a_blend_still_on_sushis_old_mappings_is_behind_until_a_restart():
+    """A rig brought up before #267 has its blend as two cc_mappings on the
+    sends' gain, and no binding of it for the agent: Sushi plays the old
+    straight line, alone, until a restart. `map_behind` says so (`curve`),
+    with `midi` (the file's compile has no such mapping), and the restart is
+    what /midi offers."""
+    from sushi_rig.agent import map_behind
+
+    old = [{"port": 0, "channel": 0, "cc_number": 7, "plugin_name": "board_send", "parameter_name": "gain",
+            "min_range": 0.833333, "max_range": 0.0, "mode": "absolute"},
+           {"port": 0, "channel": 0, "cc_number": 7, "plugin_name": "vocal_send", "parameter_name": "gain",
+            "min_range": 0.0, "max_range": 0.791667, "mode": "absolute"}]
+    blend = {"control": "pedal", "cc": 7, "channel": 0, "blend": ["board", "vocal"],
+             "sends": ["board_send", "vocal_send"], "levels": [0.833333, 0.791667], "curve": "equal-power",
+             "heel": 0, "toe": 127}
+    running = {"midi": {"cc_mappings": old}}
+    compiled = {AGENT_BINDINGS: [blend]}
+    assert map_behind(running, compiled) == {"midi": True, "agent": True, "ranges": False, "curve": True}
+    assert map_behind({**running, AGENT_BINDINGS: [blend]}, {**compiled, "midi": {"cc_mappings": old}})["curve"] is False
+    # A volume's mapping on a send the file does not blend is not the old curve.
+    volume = [dict(old[1], min_range=0.5)]
+    assert map_behind({"midi": {"cc_mappings": volume}}, {})["curve"] is False
+
+
+def test_midi_offers_the_restart_for_a_blend_compiled_before_the_agent_served_it(served):
+    """The served rig as an older `up` left it: its blend in Sushi's
+    cc_mappings and nothing of it in `_midi_agent`. /midi says the curve is
+    behind, and the restart brings it in."""
+    listening(served)
+    assert assign(served, control="pedal", blend=["board", "vocal"])[1]["how"] == "live"
+    config = json.loads(json.dumps(served.save.config))
+    config["_midi_agent"] = [b for b in config["_midi_agent"] if "blend" not in b]
+    config["midi"] = {"cc_mappings": [
+        {"port": 0, "channel": 0, "cc_number": 7, "plugin_name": "board_send", "parameter_name": "gain",
+         "min_range": 0.833333, "max_range": 0.0, "mode": "absolute"},
+        {"port": 0, "channel": 0, "cc_number": 7, "plugin_name": "vocal_send", "parameter_name": "gain",
+         "min_range": 0.0, "max_range": 0.791667, "mode": "absolute"}]}
+    served.save.config.clear()
+    served.save.config.update(config)
+    behind = midi_of_midi_route(served)["behind"]
+    assert behind["curve"] is True and behind["restart"] is True, behind
+    assert ask(served, "POST", "/rig/restart")[0] == 200
+    assert midi_of_midi_route(served)["behind"]["curve"] is False
+
+
+def test_a_blends_two_sends_must_be_on_the_running_rig_to_be_live():
+    from sushi_rig.agent import assignment_not_live
+
+    running = {"tracks": [{"name": "board", "plugins": [{"name": "board_send"}]}]}
+    compiled = {AGENT_BINDINGS: [{"control": "pedal", "cc": 7, "channel": 0, "blend": ["board", "keys"],
+                                  "sends": ["board_send", "keys_send"], "levels": [0.8, 0.8],
+                                  "curve": "equal-power", "heel": 0, "toe": 127}]}
+    (reason,) = assignment_not_live(running, compiled, {})
+    assert reason["code"] == "not_running" and reason["detail"].startswith("keys_send is in the file"), reason
+    running["tracks"].append({"name": "keys", "plugins": [{"name": "keys_send"}]})
+    assert assignment_not_live(running, compiled, {}) == []

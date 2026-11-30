@@ -38,7 +38,7 @@ controllers:
 midi:
   controller: mpd218
   controls:
-  - {control: knob1, blend: [clean, lead]}        # one pedal fades clean out as lead comes in
+  - {control: knob1, blend: [clean, lead]}        # one pedal fades clean out as lead comes in: the agent's
   - {control: knob2, parameter: lead/hall/Mix}     # a sweep, 0 to 1 normalised, or range: [a, b]
   - {control: knob3, mute: lead}                   # a whole channel, native
   - {control: pad1, bypass: lead/drive}            # one plugin: the agent's, Sushi has no CC-to-bypass; a CC here is a switch
@@ -52,11 +52,12 @@ midi:
   - {control: pedal, volume: lead}                 # the pedal is lead's volume: silent at the heel, its level at the toe
 ```
 
-Blend, parameter and volume compile into Sushi's own `cc_mappings` and run in
-the engine with no Python in the path, once the pedal is linked to Sushi's MIDI
-input ([below](#linking-the-pedals-to-sushi-210)); a blend is two mappings on
-the two channels' sends with their ranges reversed, each channel's own level
-being its loudest. Bypass, every mute ([a mute](#a-mute-is-the-channels-send-bypassed-210)),
+Parameter and volume compile into Sushi's own `cc_mappings` and run in the
+engine with no Python in the path, once the pedal is linked to Sushi's MIDI
+input ([below](#linking-the-pedals-to-sushi-210)). A blend is an equal-power
+crossfade the agent draws (#267, [below](#a-pedal-blending-two-channels-267)),
+each channel's own level being its loudest. Every blend, bypass, every mute
+([a mute](#a-mute-is-the-channels-send-bypassed-210)),
 a volume pedal's silence at the heel, the switches' jobs (Next and Mute all) and
 rig switching by Program Change go through the agent,
 which reads them from the compiled config's `_midi_agent` (the jobs from the
@@ -377,6 +378,79 @@ the pedal puts it back on the pedal's scale, whose top is still the compiled
 level. SAVE does not write the pedal's position into the file. To change the top,
 change `level:` in the rig file and bring the rig up again, or switch to it.
 
+## A pedal blending two channels (#267)
+
+`blend: [heel channel, toe channel]` fades one channel out as the other comes
+in, on one pedal. It is an **equal-power crossfade**, with x the pedal's
+position, CC/127, 0 at the heel and 1 at the toe:
+
+- the heel channel (the first) is at its `level` + 20·log10(cos(x·π/2));
+- the toe channel (the second) is at its `level` + 20·log10(sin(x·π/2));
+- both are 3 dB down at the middle, so the two together keep their loudness
+  through the sweep;
+- each is silent at its far end: its send's gain at the send's minimum (0.0,
+  -120 dB), as the volume pedal's heel silences it. A blend never touches the
+  send's bypass, which is a mute's, so a mute and a blend on one channel do not
+  fight.
+
+| CC | 0 | 16 | 32 | 48 | 64 | 80 | 96 | 112 | 126 | 127 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| heel channel, dB below its level | 0 | 0.2 | 0.7 | 1.6 | 3.1 | 5.2 | 8.5 | 14.7 | 38.2 | silent |
+| toe channel, dB below its level | silent | 14.1 | 8.3 | 5.0 | 3.0 | 1.6 | 0.7 | 0.2 | 0 | 0 |
+| before #267, heel channel at 0 dB | 0 | 15.1 | 30.2 | 45.4 | 60.5 | 75.6 | 90.7 | 105.8 | 119.1 | 120 |
+
+The last row is why: a blend was two Sushi `cc_mappings` on the sends' gain,
+each a straight line in the send's normalised domain, which is linear in dB
+from -120 to +24, so the channel fading out was 60 dB down, silence in
+practice, half way down the pedal. The owner heard it on 29 November: "the
+midpoint on the pedal still has the quieter channel muted". A cc_mapping cannot
+draw a curve, so **the agent serves blends**: `compile_midi` writes the blend
+into `_midi_agent` and no longer as cc_mappings,
+
+```json
+{"control": "pedal", "cc": 7, "channel": 0, "blend": ["clean", "lead"],
+ "sends": ["clean_send", "lead_send"], "levels": [0.833333, 0.791667],
+ "curve": "equal-power", "heel": 0, "toe": 127}
+```
+
+with each channel's level as its send's normalised gain, and the curve's ends.
+The curve and its ends are set in one place (`midi_listener.BLEND_CURVE`,
+`BLEND_HEEL`, `BLEND_TOE`, `blend_gains`), for the heel and toe cuffs to come
+(#222), which will set where each channel fades.
+
+- **Each CC sets both sends' `gain`**, over the agent's Sushi connection, the
+  heel channel's send first and then the toe channel's, always in that order.
+  Where the connection can (`Live.set_parameters`), both sets are sent back to
+  back and then each is confirmed, not one confirmation apart.
+- **A burst is coalesced.** One task a pedal sets what the pedal's latest value
+  says; values that arrive while it is setting are not queued: when Sushi has
+  answered it sets the latest, once, and the values between are never sent.
+- **The connection is kept a second** (`MIDI_PEDAL_LINGER`) after the pedal's
+  last value, for the next, so a pedal moved slowly does not pay a new
+  connection for every value; then it is closed.
+- **Busy**: refused while a lifecycle command or a rig file edit holds the
+  agent, it waits and sets where the pedal is once the agent is free, as the
+  volume's heel does. Not in the live log: a pedal's position is not a change
+  to undo or to save, and SAVE never writes a blended channel's gain as its
+  `level`.
+- **Assigned from the rack it plays at once**: a blend is the agent's bindings
+  alone, so an assignment, a Swap and their Undo are live with no restart and
+  ask nothing of Sushi's mappings.
+- **Without the agent, a blend does nothing.** The pedal moves no send, as a
+  mute or a bypass does nothing without the agent: both channels play at
+  their levels. Run the rig through the agent (`sushi-rig agent`, which `up`
+  asks) to have it.
+- **A rig brought up before this change** still has its blend in Sushi's
+  `cc_mappings`, and nothing of it in `_midi_agent`. It keeps playing as it
+  was, the old straight line, alone: the listener serves no blend for it and
+  the pedal stays linked to Sushi for it. `GET /midi`'s `behind` says `curve:
+  true` (with `midi` and `restart`), and **PEDALS** says **New blend curve**,
+  with **Restart**: a restart, or any switch into the rig, compiles it anew
+  with the curve.
+
+Measured against the old mapping: [tool/spikes/blend_curve/](../../tool/spikes/blend_curve/README.md).
+Not yet heard on the rig.
+
 ## What the page uses (#192)
 
 `GET /midi` is what the rack's pedal assignments read. It changes nothing.
@@ -450,13 +524,13 @@ rig as it runs (a channel added to the file and not yet restarted, a plugin
 taken out live and not saved) plays after a restart, as an edit of the file by
 hand would; the page offers it.
 
-What Sushi maps (a sweep, a volume, a blend) is tried live (#210): elkpy's
+What Sushi maps (a sweep, a volume) is tried live (#210): elkpy's
 `MidiController.connect_cc_to_parameter` and `disconnect_cc` take the running
 Sushi's mappings to the edited file's, and Sushi's own list of them
 (`get_all_cc_input_connections`) is read back, each mapping with its ranges and
 mode (the ranges compared within 1e-6: the API carries them as 32-bit floats),
-so a change of ranges alone (a blend turned round, a volume whose channel's
-`level:` moved) is a change Sushi is seen to make, and a mapping Sushi holds
+so a change of ranges alone (a volume whose channel's `level:` moved) is a
+change Sushi is seen to make, and a mapping Sushi holds
 with other ranges is not the one asked for. Taken, the answer is `how:
 "live"` and the running config records the new `midi` section. Refused, not
 confirmed, or not in the list read back, what was done is undone, the call in
@@ -483,13 +557,16 @@ back, the restart it offers asks for the save itself.
 config with a compile of the rig file as it is now: `{"midi": true, ...}`
 when Sushi's mappings differ, `"ranges"` when they are the same mappings and
 only their ranges differ (a Save that moved a channel's `level:` moves its
-volume's and blends' ranges), `"agent"` when the agent's bindings do,
+volume's range), `"agent"` when the agent's bindings do (a blend's levels
+too), `"curve"` when Sushi still plays a blend as its old straight-line
+mappings (#267, [above](#a-pedal-blending-two-channels-267)),
 `"unconfirmed"` (why, or null) when a live change left Sushi's mappings not
 known, and `"restart": true` when only a restart brings the file's map in
 (null when either cannot be read). The **PEDALS** section offers that restart
 whenever it says so, however the file got ahead (a hand edit, a save, an
-assignment that could not be live), in two words, **Not playing yet**, or
-**Ranges changed** for ranges alone, with **Restart**; the whole of it is
+assignment that could not be live), in two words, **Not playing yet**,
+**Ranges changed** for ranges alone, or **New blend curve** for an old
+blend, with **Restart**; the whole of it is
 the line's title. A Save does not apply them live.
 
 **The running rig keeps the pedal it started with.** A compiled config with a
@@ -598,10 +675,10 @@ Sushi starts (from ALSA's announcements, as for a hot-plugged pedal):
 
 - **Which pedal, which input.** The controller the running rig's map is
   written for, when the running config's `cc_mappings` are not empty (a
-  volume, a sweep, a blend), goes to the input they name (the map's `port`, 0
+  volume, a sweep; a blend only in a config compiled before #267), goes to the input they name (the map's `port`, 0
   unless it says; the host opens `port + 1` inputs, `compile_midi`). No other
   controller is linked: one whose only bindings are rig steps or the agent's
-  (a bypass, a mute, a heel) needs nothing of Sushi's input, and `/health`
+  (a bypass, a mute, a heel, a blend) needs nothing of Sushi's input, and `/health`
   says why. One that sends a CC the running rig's mappings use, on an
   overlapping channel, says that too: Sushi would move that mapping from
   either device, so it must not be linked even by hand.
@@ -630,7 +707,8 @@ Sushi starts (from ALSA's announcements, as for a hot-plugged pedal):
   `up --direct`, link the rig's own pedal once, after Sushi answers, by the
   same rule (`midi_listener.link_once`, printed as `pedals` under the rig's
   summary): without it the rig's sweeps and volumes are silent, which is the
-  failure #210 was. Once only, since there is no agent to watch for a
+  failure #210 was. A blend, a mute, a bypass, a heel's silence and the
+  switches' jobs are the agent's, and do nothing without it. Once only, since there is no agent to watch for a
   replug; the agent, started later, leaves that link alone, as not its own.
 
 Seen on the laptop: the names, and that a link made with `aconnect` works.
@@ -662,6 +740,8 @@ a pedal on a volume, linked by hand, followed smoothly. Still to verify:
 - that Sushi takes a pedal's mapping live (an assignment answered `how:
   "live"` for a volume or a sweep, and the pedal following it with no
   restart);
+- a blend's crossfade heard (#267): even through the sweep, and how its
+  latency feels against the old mapping's, which ran in the engine;
 - that a pedal plugged in or unplugged is announced by ALSA as `AlsaPort`
   expects (shown against a stand-in for alsa-midi only);
 - how long a step that restarts takes;
@@ -670,13 +750,13 @@ a pedal on a volume, linked by hand, followed smoothly. Still to verify:
 
 ## What the agent does with a pedal
 
-What a rig's MIDI map asks of the agent (#34, #93, #191) — a bypass, a pad or a
-momentary footswitch on a mute, Program Change rig switching — and the
+What a rig's MIDI map asks of the agent (#34, #93, #191, #267) — a bypass, a pad or a
+momentary footswitch on a mute, a blend, Program Change rig switching — and the
 machine's switches with jobs (Next, Mute all), the agent serves while the rig is up, by
 opening each controller's port itself (the port the machine file names, through
 the ALSA sequencer), and links each to Sushi's MIDI input
-([above](#linking-the-pedals-to-sushi-210)). Sushi does the sweeps, blends and
-volumes itself.
+([above](#linking-the-pedals-to-sushi-210)). Sushi does the sweeps and the
+volumes itself; the blends are the agent's (#267).
 
 - A pad press (note on) toggles its plugin's bypass, exactly as
   `POST /live/bypass` would; a pad on a mute toggles the bypass of the
@@ -684,6 +764,9 @@ volumes itself.
 - A momentary or single footswitch's press toggles its bypass or mute; a
   momentary one's release does nothing, and a bounce within 40 ms is ignored.
 - A pedal on a volume at or below its heel has its channel's send silenced.
+- A pedal on a blend sets both channels' sends at every value, on the
+  equal-power curve, the heel channel's first, a burst coalesced into its
+  latest value ([a blend](#a-pedal-blending-two-channels-267)).
 - A latching CC bound to a bypass or a mute, and an untyped controller's CC
   (the MPD218's) on either, is a switch: the effect on, or the channel muted,
   at 64 and above and the other way below,

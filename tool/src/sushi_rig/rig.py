@@ -1386,7 +1386,8 @@ def up(
 def _link_pedals_once(state: dict[str, Any]) -> None:
     """With no agent, link the rig's own pedal to Sushi's MIDI input once
     (#210, `midi_listener.link_once`), so that what Sushi maps (sweeps,
-    volumes, blends) is heard. This is `up` with no agent to ask, or
+    volumes) is heard. A blend is the agent's (#267), as a mute and a
+    bypass are, and plays only with the agent. This is `up` with no agent to ask, or
     `--direct`: through the agent, its listener links the pedals itself and
     keeps them linked across a hot-plug. Said, never a failure."""
     if not state.get("rig") or not state.get("config"):
