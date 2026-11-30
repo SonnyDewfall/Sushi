@@ -42,7 +42,7 @@ dropped 2026-11-26: a rig is its name, and git is its history): a
 Save or Save as writes the file without it. A channel's name becomes its track's, its stem's file name in a take and
 its send's prefix, so it follows the naming rule takes and rigs share
 (lowercase letters, digits, `-` and `_`); `master`, `master_return` and
-`<channel>_send` belong to the compiler, and so does `master_limiter` (#137). The roles are the
+`<channel>_send` belong to the compiler, and so do `master_limiter` (#137) and the guitar's tuner, `tuner` and `guitar_tuner` (#58). The roles are the
 [machine file](machine-file.md)'s; the `midi:` section is in [MIDI](midi.md):
 a `controller` the machine file describes, and its `controls`, each binding
 one control to a `bypass`, a `mute`, a channel's `volume` (#191: silent at
@@ -102,7 +102,8 @@ sushi-rig emit config/rigs/guitar_vocal.yaml -o /tmp/gv.json
 engine input per mono channel (feeding both halves of its stereo chain), each
 channel's own output for its stem, a send at the end of each chain, and a
 master track — last, on output bus 0, with its own chain — that
-is all the monitors hear, ending with [the master's limiter](#the-masters-limiter-137). A rig has at most three channels, because the master
+is all the monitors hear, ending with [the master's limiter](#the-masters-limiter-137); and, in a rig with a channel on the
+guitar's role, [the guitar's tuner](#the-guitars-tuner-58) on a track of its own. A rig has at most three channels, because the master
 and three stereo stems fill Sushi's eight outputs; more is refused with the
 arithmetic.
 
@@ -160,6 +161,50 @@ in the compiled config, and the compiler's win over any capture.
 
 A rig started before the limiter has none until it restarts: a live switch
 from it says so (`protected`) and restarts, and the Master tab says it.
+
+## The guitar's tuner (#58)
+
+Every compiled rig with a channel on the **`guitar-in`** role has the
+guitar's tuner: **GxTuner** (`http://guitarix.sourceforge.net/plugins/gxtuner#tuner`,
+from guitarix-lv2), `guitar_tuner`, on a track of its own, `tuner`, before the
+master. It is the compiler's, as the limiter is: never written in a rig file
+(a channel or plugin of either name is refused), never saved into one, never
+rendered, and the agent never moves, removes, bypasses or retunes it. It
+replaces fmit, the external tuner the rig ran until #262. **Always on**, never
+bypassed; the page reads it all the time ([the agent](agent.md#the-guitars-tuner-58),
+[the web UI](web-ui.md)).
+
+**It hears the guitar before the amp and every effect.** The amp is not in
+Sushi: `amp.amp_patchbay` puts Carla's NAM between the guitar's port and the
+guitar channel's input, so a plugin on that channel would hear the amp. So
+the tuner's track has an input of its own, **the top of Sushi's frontend**
+(engine channel 7, or 6 and 7 for a stereo guitar channel, paired as the
+channel's are), which the patchbay generated from the rig links straight
+from the guitar's port (its `source` is `guitar-in`), and which the amp's
+patchbay leaves alone (`dry_inputs`, read off the compiled config), as it
+always left fmit's tap. It has **no output**: nothing of it reaches the
+monitors, a stem or a take. Two channels on the guitar's role share one
+tuner, as wide as the first of them. A rig with no guitar channel has none.
+
+| Setting | Value | Why |
+|---|---|---|
+| bypassed | false | always on |
+| MIDI_ON | 0 | GxTuner writes MIDI notes from its atom output while it is 1, which nothing wants, and Sushi copies each event a plugin writes into 4 bytes (`tool/spikes/tuner/README.md`) |
+
+Everything else is at GxTuner's defaults. Its reference (`REFFREQ`) does not
+change the frequency it reports, and A4 is fixed at 440 Hz where the agent
+names the note. Measured in CI's image (`tests/test_tuner_sushi.py`, the
+spike): a sine reads back to within 0.003 cents, about 11 readings a second.
+
+The track takes the guitar channel's width in inputs more, so the ceiling is
+counted with it; three stereo channels and a stereo guitar's tuner are
+exactly Sushi's eight inputs, so the outputs, not the inputs, still cap a
+rig at three channels. A rig started before the tuner has none until it
+restarts, and a live switch between a rig with a guitar channel and one
+without is a restart (a track added or removed). `verify` holds a compiled
+rig to it (`verify.tuner_problems`) and, deep, to Sushi having applied it.
+Not run on the rig: the JACK frontend's input 7 under PipeWire, the link
+into it, and a real string.
 
 ## A mono plugin on a stereo channel
 

@@ -45,6 +45,13 @@
   --recording: #E0514B;
   --recording-ground: #2A1A1A;
   --recording-soft: #F0C0C0;
+  /* The tuner (#58): in tune, from the tuner's mock-ups. Its own token, not
+     --measured's green, which keeps its one meaning. */
+  --in-tune: #7FB24A;
+  --in-tune-ground: #24301A;
+  --in-tune-edge: #3D5226;
+  /* The tuner hearing no note: greyed, never hidden. */
+  --tuner-none: #5C5F69;
   --display: Newsreader, Georgia, "Times New Roman", serif;
   --body: "Instrument Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
@@ -1145,6 +1152,107 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
   .zone-controls .mute-all .mute-word, .stage-head .mute-all .mute-word { display: none; }
 }
 .act-item.muted-said strong { color: var(--refused); }
+.muted-band .muted-tuning { flex: none; font-size: 17px; font-weight: 600; color: #FFE3DE; }
+
+/* ---------------------------------------------------------------- the tuner (#58) */
+/* GxTuner on the guitar before the amp, always on: the note and octave, the
+   cents, a needle over -50 to +50 cents with the centre and the in-tune zone
+   (±3 cents) marked. Green in tune, amber out, grey with no note. Small
+   beside MASTER on a laptop's rack, a band on the stage, a strip on a phone,
+   and big under the MUTED band while muted. */
+.tuner { color: var(--tuner-none); }
+.tuner.tone-in { color: var(--in-tune); }
+.tuner.tone-off { color: var(--accent); }
+.tuner-note { display: inline-flex; align-items: baseline; font-family: var(--display); font-weight: 600; line-height: 1; }
+.tuner-octave { font-family: var(--mono); font-weight: 400; color: var(--muted); margin-left: 2px; }
+.tuner-dial { position: relative; min-width: 0; }
+.tuner-scale { position: relative; }
+.tuner-scale > span { position: absolute; }
+.tuner-rail { left: 0; right: 0; top: calc(50% - 1px); height: 2px; background: var(--well); }
+.tuner-zone { left: 47%; width: 6%; top: 25%; height: 50%; border-radius: 4px; background: var(--in-tune-ground); }
+.tuner-centre { left: 50%; top: 10%; height: 80%; width: 1px; background: var(--tuner-none); }
+.tuner-tick { top: 32%; height: 36%; width: 2px; margin-left: -1px; background: var(--tuner-none); }
+.tuner-tick.major { top: 18%; height: 64%; }
+.tuner-needle { top: 0; height: 100%; width: 4px; margin-left: -2px; border-radius: 2px; background: currentColor; }
+.tuner-needle[hidden] { display: none; }
+.tuner-read { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.tuner-cents { font-family: var(--mono); white-space: nowrap; }
+.tuner-verdict { font-size: 15px; white-space: nowrap; }
+.tuner-labels { position: relative; height: 18px; font-family: var(--mono); font-size: 13px; color: var(--muted); }
+.tuner-labels span { position: absolute; transform: translateX(-50%); }
+
+/* Beside MASTER, the size of the master's own pill. */
+.tuner-slot { display: contents; }
+.tuner-pill { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px 0 12px; border-radius: 22px;
+  background: var(--card); border: 1px solid var(--edge); }
+.tuner-pill.tone-in { border-color: var(--in-tune-edge); }
+.tuner-pill .tuner-note { min-width: 2.2em; font-size: 24px; }
+.tuner-pill .tuner-octave { font-size: 11px; }
+.tuner-pill .tuner-dial { width: 120px; }
+.tuner-pill .tuner-scale { height: 22px; }
+.tuner-pill .tuner-cents { display: inline-block; width: 3.4em; text-align: right; font-size: 13px; }
+/* The rig's name and its state are never cut (#245's review), and the
+   header is full: so the pill carries no word (its title and its accessible
+   name say "Tuner"), its needle narrows, and below 1241 px it gives way to the strip
+   under the head, as on a phone. While muted it goes, the big tuner under
+   the band in its place. Measured in Chromium at every 40 px. */
+@media (min-width: 1241px) and (max-width: 1280px) { .tuner-pill .tuner-dial { width: 64px; } }
+.is-muted .tuner-pill { display: none; }
+
+/* A band: the stage's, a phone's strip, and the big one while muted. */
+.tuner-band-slot { padding: 12px 16px 0; }
+.tuner-band-slot:empty { display: none; }
+.tuner-band { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "note dial read";
+  align-items: center; gap: 12px 28px; padding: 16px 24px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line); }
+.tuner-band.tone-in { border-color: var(--in-tune-edge); }
+.tuner-band .tuner-note { grid-area: note; min-width: 1.3em; font-size: 88px; }
+.tuner-band .tuner-octave { font-size: 22px; margin-left: 4px; }
+.tuner-band .tuner-dial { grid-area: dial; display: flex; flex-direction: column; gap: 8px; }
+.tuner-band .tuner-scale { height: 56px; }
+.tuner-band .tuner-needle { width: 8px; margin-left: -4px; border-radius: 4px; }
+.tuner-band .tuner-read { grid-area: read; min-width: 3.4em; }
+.tuner-band .tuner-cents { font-size: 40px; font-weight: 500; }
+.tuner-band .tuner-verdict { display: none; }
+/* The rack's band is a phone's strip, and a narrow laptop's, and the big
+   tuner while muted. */
+@media (min-width: 1241px) { .rack-screen:not(.is-muted) .rack-tuner { display: none; } }
+@media (max-width: 1240px) { .tuner-pill { display: none; } }
+@media (max-width: 640px) {
+  .tuner-band { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "note read" "dial dial"; gap: 8px 12px; padding: 12px 16px; }
+  .tuner-band .tuner-note { font-size: 56px; }
+  .tuner-band .tuner-octave { font-size: 16px; }
+  .tuner-band .tuner-scale { height: 40px; }
+  .tuner-band .tuner-needle { width: 6px; margin-left: -3px; }
+  .tuner-band .tuner-cents { font-size: 30px; }
+  .tuner-band .tuner-labels { display: none; }
+}
+/* The rack's strip, unmuted: one line, the rack's room is the chains'. */
+.rack-screen:not(.is-muted) .rack-tuner .tuner-band { grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "note dial read"; gap: 8px 16px; padding: 8px 16px; border-radius: 14px; }
+.rack-screen:not(.is-muted) .rack-tuner .tuner-note { font-size: 40px; }
+.rack-screen:not(.is-muted) .rack-tuner .tuner-octave { font-size: 14px; }
+.rack-screen:not(.is-muted) .rack-tuner .tuner-scale { height: 32px; }
+.rack-screen:not(.is-muted) .rack-tuner .tuner-needle { width: 5px; margin-left: -2.5px; }
+.rack-screen:not(.is-muted) .rack-tuner .tuner-cents { font-size: 24px; }
+.rack-screen:not(.is-muted) .rack-tuner .tuner-labels { display: none; }
+/* Muted (#224's Mute all, D or the page's): the time to tune, so the tuner
+   is big, under the MUTED band, on both screens. */
+.is-muted .tuner-band { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "note read" "dial dial";
+  gap: 20px 24px; padding: 24px 32px; border-radius: 24px; }
+.is-muted .tuner-band .tuner-note { font-size: 200px; line-height: .85; }
+.is-muted .tuner-band .tuner-octave { font-size: 40px; margin-left: 8px; }
+.is-muted .tuner-band .tuner-scale { height: 96px; }
+.is-muted .tuner-band .tuner-needle { width: 12px; margin-left: -6px; border-radius: 6px; }
+.is-muted .tuner-band .tuner-cents { font-size: 80px; line-height: 1; }
+.is-muted .tuner-band .tuner-verdict { display: block; font-size: 20px; }
+.is-muted .tuner-band .tuner-labels { display: block; font-size: 15px; }
+@media (max-width: 640px) {
+  .is-muted .tuner-band { padding: 16px; gap: 12px; }
+  .is-muted .tuner-band .tuner-note { font-size: 120px; }
+  .is-muted .tuner-band .tuner-octave { font-size: 28px; }
+  .is-muted .tuner-band .tuner-cents { font-size: 48px; }
+  .is-muted .tuner-band .tuner-scale { height: 64px; }
+}
 /* PEDALS: a switch's job (#224), the same on every rig (#266), and under it a rig file's old line on it, not used, with its Drop. */
 .pedal-row .does .tag { margin-left: 6px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--edge);
   font-family: var(--mono); font-size: 10px; color: var(--muted); vertical-align: 1px; white-space: nowrap; }

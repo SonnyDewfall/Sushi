@@ -37,9 +37,11 @@ sushi-rig down              # stop everything, and verify it stopped
 
 `up` also takes `--no-amp`, and `--amp-model "Some Model.nam"` to
 audition a different amp capture without editing the config. It starts no
-tuner: fmit, the external one it used to start, was removed (#262), and
+tuner process: fmit, the external one it used to start, was removed (#262), and
 `--no-tuner` is still taken, so a command written before runs, and changes
-nothing. It starts no
+nothing. The tuner is in Sushi now, the compiler's (#58,
+[the rig file](rig-file.md#the-guitars-tuner-58)): `--no-tuner` does not
+take it out. It starts no
 control panel: the web page, served by `sushi-rig agent`, is the rig's control
 surface, and every run is what used to be called headless (`--headless` is
 still taken, and changes nothing).
@@ -158,7 +160,10 @@ configs were retired (#218) it checked `config/*.json`. A YAML file
 from anywhere else, or a file that is not JSON, is refused with a sentence
 saying what to pass, not a traceback. A compiled rig is also held to ending
 with the master's limiter at the compiler's settings (#137,
-`verify.limiter_problems`), and the deep check then shows Sushi applied them.
+`verify.limiter_problems`), and, where a channel plays from `guitar-in`, to
+the guitar's tuner on its own track at the top of the inputs with no output,
+on and with its MIDI out pinned off (#58, `verify.tuner_problems`); the deep
+check then shows Sushi applied them.
 
 The deep check loads the config into a throwaway Sushi — `--dummy`, so no audio
 hardware, no JACK — and compares the running rig against the file, naming every

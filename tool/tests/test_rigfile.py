@@ -51,7 +51,8 @@ def tracks(raw) -> dict[str, dict]:
 
 def test_the_example_compiles_to_two_stems_and_a_master():
     config = emit_rig(rigfile.load_rig(EXAMPLE))
-    assert [t["name"] for t in config["tracks"]] == ["guitar", "vocal", "master"]
+    # And the guitar's tuner's track (#58), which has no output.
+    assert [t["name"] for t in config["tracks"]] == ["guitar", "vocal", "tuner", "master"]
     by_name = {t["name"]: t for t in config["tracks"]}
     assert by_name["guitar"]["outputs"] == [{"engine_bus": 1, "track_bus": 0}]
     assert by_name["vocal"]["outputs"] == [{"engine_bus": 2, "track_bus": 0}]
@@ -80,7 +81,9 @@ def test_a_stereo_input_takes_the_next_two_engine_channels():
 def test_every_channel_ends_in_a_send_to_the_master_and_the_master_is_last():
     config = emit_rig(parse_rig(rig_yaml(channel("guitar") + channel("vocal"))))
     assert config["tracks"][-1]["name"] == "master"
-    for track in config["tracks"][:-1]:
+    # The guitar's tuner's track (#58) is no channel: it sends nowhere.
+    assert config["tracks"][-2]["name"] == rigfile.TUNER_TRACK
+    for track in config["tracks"][:-2]:
         last = track["plugins"][-1]
         assert last == {"name": f"{track['name']}_send", "type": "internal", "uid": rigfile.SEND_UID}
     assert config["tracks"][-1]["plugins"][0]["uid"] == rigfile.RETURN_UID
@@ -92,6 +95,8 @@ def test_every_channel_ends_in_a_send_to_the_master_and_the_master_is_last():
         {"processor": "vocal_send", "properties": {"destination_name": "master_return"}},
         {"processor": "master_limiter", "bypassed": False,
          "parameters": {"Thresh": 0.975, "Output": 0.5, "Release": 0.5, "Attack": 0.15, "Knee": 0.0}},
+        # And the guitar's tuner (#58): always on, its MIDI out pinned off.
+        {"processor": "guitar_tuner", "bypassed": False, "parameters": {"MIDI_ON": 0.0}},
     ]
 
 
@@ -837,7 +842,7 @@ def test_a_rig_with_a_map_still_compiles_for_routing_but_not_to_a_config_without
     running without its pedals would be the silent failure."""
     rig = parse_rig(_midi_rig([{"control": "knob1", "blend": ["clean", "lead"]}]))
     spec, _ = compile_rig(rig)
-    assert [t.name for t in spec.tracks] == ["clean", "lead", "master"] and spec.midi == {}
+    assert [t.name for t in spec.tracks] == ["clean", "lead", "tuner", "master"] and spec.midi == {}
     with pytest.raises(RigFileError, match="written for controller 'mpd218', and no controller was given"):
         emit_rig(rig)
     config = emit_rig(rig, controller=MPD218)

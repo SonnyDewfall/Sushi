@@ -1363,7 +1363,7 @@ export function rigStatus(health, live) {
 // by "page" or the control pressed, at). Not an Undo step, and not behind
 // the page's lock: Unmute is one tap, locked or not.
 
-export const MUTE_TITLE = "Mute all: mutes the master out to the monitors. Takes keep recording every channel, and a channel muted on its own stays muted after Unmute. Held through a rig switch and a restart. Not an Undo step: Unmute, or D on the board, brings it back.";
+export const MUTE_TITLE = "Mute all: mutes the master out to the monitors. Takes keep recording every channel, and a channel muted on its own stays muted after Unmute. The guitar's tuner is shown big while muted. Held through a rig switch and a restart. Not an Undo step: Unmute, or D on the board, brings it back.";
 
 // Whether Mute all holds, as Sushi has it: the master's own `mute`, read with
 // the rig (GET /live, `live` the page's answer), and the state file's word
@@ -2886,6 +2886,63 @@ export function meterView(m, now) {
   };
 }
 
+// ---------------------------------------------------------------- the tuner (#58)
+// GxTuner hears the guitar before the amp and every effect, always on; the
+// agent reads it (GET /tuner) and names the note, octave and cents against
+// A4 at 440 Hz (tuner.py `note_of`). This is what the page draws of an
+// answer: the note and octave, the cents as a signed whole number ("+3¢",
+// "−22¢"), a needle over −50 to +50 cents, green within ±3 cents as shown
+// and amber outside, and no note (nothing heard, or nothing read) greyed
+// with "—" and no needle, never hidden. Hidden only where there is no tuner
+// to show: no rig up, or one with no channel on the guitar's role. Cents
+// only: the hertz, the reference and where it listens are in `title`.
+
+export const TUNER = { inTuneCents: 3, rangeCents: 50, a4: 440 };
+// The answers that mean there is no tuner to show, not a tuner hearing nothing;
+// and those that mean a tuner read. Any other (starting, busy, unreachable,
+// stale) leaves it as it was: shown greyed where it was shown, and never
+// shown first by a rig that turns out to have none.
+const TUNER_ABSENT = ["no_tuner", "no_rig", "unavailable"];
+const TUNER_READ = ["note", "quiet"];
+const TUNER_WHERE = "It hears the guitar before the amp and every effect.";
+
+// How long the page waits between asks: ten a second while a tuner is
+// shown, once a second while the agent says there is none (a rig switched to
+// one with a guitar channel brings it back), as tuner.TUNER_PERIOD_S reads.
+export function tunerPollMs(answer) {
+  const body = answer && answer.ok ? answer.body : null;
+  return body && TUNER_ABSENT.includes(body.state) ? 1000 : 100;
+}
+
+// `before` is whether the tuner was shown before this answer.
+export function tunerView(answer, before = false) {
+  const body = answer && answer.ok ? answer.body : null;
+  const said = body && typeof body.state === "string" ? body.state : null;
+  const shown = TUNER_READ.includes(said) || (!!before && !!said && !TUNER_ABSENT.includes(said));
+  const has = said === "note" && typeof body.note === "string" && isNumber(body.cents) && Number.isInteger(body.octave);
+  if (!has) {
+    const why = !body ? "" : said === "quiet" ? " Nothing played, or nothing it can name."
+      : body.reason ? ` ${body.reason[0].toUpperCase()}${body.reason.slice(1)}.` : "";
+    return {
+      shown, has: false, note: "—", octave: "", cents: null, centsText: "—", needle: null, tone: "none", verdict: "No note",
+      title: `Tuner: no note.${why} ${TUNER_WHERE} A4 = ${TUNER.a4} Hz.`,
+    };
+  }
+  const cents = Math.round(body.cents) || 0;  // never −0
+  const centsText = `${cents > 0 ? "+" : cents < 0 ? "−" : ""}${Math.abs(cents)}¢`;
+  const inTune = Math.abs(cents) <= TUNER.inTuneCents;
+  const clamped = Math.max(-TUNER.rangeCents, Math.min(TUNER.rangeCents, body.cents));
+  const hz = isNumber(body.hz) ? `${body.hz.toFixed(1)} Hz, ` : "";
+  return {
+    shown: true, has: true, note: body.note, octave: String(body.octave), cents, centsText,
+    // 0 to 100 along the scale, −50 cents at 0 and +50 at 100.
+    needle: Math.round(1000 * (50 + 50 * clamped / TUNER.rangeCents)) / 1000,
+    tone: inTune ? "in" : "off", verdict: inTune ? "In tune" : cents < 0 ? "Flat" : "Sharp",
+    title: `Tuner: ${body.note}${body.octave}, ${hz}${centsText.slice(0, -1)} cents against A4 = ${TUNER.a4} Hz`
+      + `${inTune ? ", in tune" : cents < 0 ? ": flat, tune up" : ": sharp, tune down"}. ${TUNER_WHERE}`,
+  };
+}
+
 // A take's file, as the agent serves it (GET /takes/{take}/{file}):
 // `download` asks for it to be saved rather than played.
 export function takeFileUrl(take, file, download = false) {
@@ -4141,7 +4198,7 @@ const PEDAL_WORDS = { bypass: true, mute: true, volume: true, parameter: true, b
 const JOB_WORDS = { next: "Next", "mute-all": "Mute all", "previous-rig": "Previous" };
 const JOB_TITLES = {
   next: "Next: on to the next rig in config/rigs/, and from the last round to the first.",
-  "mute-all": "Mute all: the master out to the monitors muted, or unmuted, on each press. Takes keep recording every channel.",
+  "mute-all": "Mute all: the master out to the monitors muted, or unmuted, on each press. Takes keep recording every channel, and the guitar's tuner is shown big while muted.",
   "previous-rig": "Previous: back one rig in config/rigs/, stopping at the first (an older machine file's job).",
 };
 

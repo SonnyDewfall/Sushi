@@ -493,7 +493,9 @@ def test_the_pieces_in_place_make_a_take_session(duo, tmp_path):
     assert plan.config_source == "config/rigs/duo.yaml"
     assert plan.rig_path == duo[0] and plan.library_root == tmp_path
     assert plan.takes_dir == tmp_path / "takes"
-    assert [t["name"] for t in plan.config["tracks"]] == ["guitar", "keys", "master"]
+    # The guitar's tuner (#58) is a track of the config, the compiler's, and
+    # records nothing: no stem of its own.
+    assert [t["name"] for t in plan.config["tracks"]] == ["guitar", "keys", "tuner", "master"]
 
 
 def test_the_quantum_is_the_one_up_gives_sushi(duo, tmp_path):

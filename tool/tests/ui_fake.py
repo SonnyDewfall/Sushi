@@ -295,6 +295,12 @@ class UiRig:
         # the first was planned with.
         self._id_of: dict = {}
         self._id_next = 0  # only ever goes up: an id is never given twice
+        # The guitar's tuner (#58): what GxTuner's FREQ reads, in hertz (0
+        # for no note), or None for a rig with no tuner, the default, so a
+        # page here shows none unless a test gives it one. Invented: the
+        # reading; the agent's reader and GET /tuner are the real ones.
+        self.tuner: float | None = None
+        self.tuner_reads = 0
 
     def hold_as_float32(self):
         """From now on hold every value as Sushi does, a 32-bit float
@@ -317,6 +323,14 @@ class UiRig:
 
     def disconnect(self, connection):
         pass
+
+    def tuner_find(self, connection):
+        return None if self.tuner is None else ("guitar_tuner", "FREQ")
+
+    def tuner_read(self, connection, ids):
+        with self.lock:
+            self.tuner_reads += 1
+            return self.tuner
 
     def _ids(self):
         names = list(self.chains) + [p for chain in self.chains.values() for p in chain]

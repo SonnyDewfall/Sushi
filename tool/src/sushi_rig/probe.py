@@ -25,7 +25,9 @@ Three signals, all read from the plugin's own TTL, and all three must be clear:
 
 - **atom ports** — the usual transport for `patch:` messages; one the plugin
   declares `lv2:connectionOptional` does not count, since it runs with
-  nothing there (`is_config_drivable`, #177)
+  nothing there (`is_config_drivable`, #177), and nor does an output, which
+  carries what the plugin says (MIDI it writes, notes to its own GUI) and
+  never state set into it (GxTuner's MIDI out, #58)
 - **`patch:writable`** — properties the plugin expects to be *set*, which for a
   model loader is the model path
 - **`state:interface`** in `lv2:extensionData` — the plugin implements LV2 state
@@ -220,7 +222,7 @@ def _describe_port(world, plugin, port) -> dict[str, Any]:
 
 def is_config_drivable(
     atom_ports: int, patch_writables: list[str], state_interface: bool,
-    optional_atom_ports: int = 0,
+    optional_atom_ports: int = 0, output_atom_ports: int = 0,
 ) -> bool:
     """Whether a Sushi JSON config can fully describe this plugin's state.
 
@@ -236,8 +238,15 @@ def is_config_drivable(
     `state:interface`, either of which still makes it not drivable. Calf's
     Envelope Filter is the case (#177): its two atom ports, MIDI and Calf's
     own messages, are both optional, and Sushi sets every control it has.
+
+    Nor does an atom output that is not optional (`output_atom_ports`, of the
+    `atom_ports` and not among the optional ones): a plugin writes to it and
+    never reads state from it, and one that takes state still declares a
+    `patch:writable` or `state:interface`. GxTuner is the case (#58): its one
+    atom port is the MIDI it writes while its `MIDI_ON` is 1. x42's tuner
+    (tuna) is still not drivable: it has an atom input as well.
     """
-    required_atom_ports = atom_ports - optional_atom_ports
+    required_atom_ports = atom_ports - optional_atom_ports - output_atom_ports
     return required_atom_ports == 0 and not patch_writables and not state_interface
 
 
@@ -247,7 +256,7 @@ def describe(plugin, world) -> dict[str, Any]:
     atom_port = world.new_uri(_ATOM_PORT)
 
     parameters: list[dict[str, Any]] = []
-    audio_in = audio_out = atom_ports = optional_atom_ports = 0
+    audio_in = audio_out = atom_ports = optional_atom_ports = output_atom_ports = 0
 
     for i in range(plugin.get_num_ports()):
         port = plugin.get_port_by_index(i)
@@ -263,6 +272,8 @@ def describe(plugin, world) -> dict[str, Any]:
             atom_ports += 1
             if port.has_property(world.new_uri(_CONNECTION_OPTIONAL)):
                 optional_atom_ports += 1
+            elif not is_input:
+                output_atom_ports += 1
 
     try:
         plugin_class = str(plugin.get_class().get_label())
@@ -286,10 +297,11 @@ def describe(plugin, world) -> dict[str, Any]:
         "audio_out": audio_out,
         "atom_ports": atom_ports,
         "optional_atom_ports": optional_atom_ports,
+        "output_atom_ports": output_atom_ports,
         "patch_writables": patch_writables,
         "state_interface": state_interface,
         "config_drivable": is_config_drivable(
-            atom_ports, patch_writables, state_interface, optional_atom_ports
+            atom_ports, patch_writables, state_interface, optional_atom_ports, output_atom_ports
         ),
         "parameters": parameters,
     }

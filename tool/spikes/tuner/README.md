@@ -199,6 +199,14 @@ second. Off when the toggle is turned off, when the page leaves the stage,
 or when the lease runs out. Whether to mute the channel while tuning is
 Sonny's to decide; the plugin passes the guitar unchanged either way.
 
+**As built (2026-11-30), two of these were decided otherwise by the owner.**
+The tuner is **always on**, never bypassed, so nothing engages it and no
+reading is stale from a bypass; and it sits on **a track of its own** fed
+from the guitar's port, not first on the guitar channel, so that it hears
+the string before the amp as fmit did. See docs/reference/rig-file.md, "The
+guitar's tuner (#58)", and tests/test_tuner_sushi.py, which reads it through
+the agent's path on CI's image.
+
 ## What was not measured here
 
 - The rig: PipeWire's JACK, realtime scheduling, the interface. The xruns

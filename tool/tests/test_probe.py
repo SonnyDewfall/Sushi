@@ -386,3 +386,25 @@ def test_probe_cli_errors_helpfully_on_an_invisible_plugin():
     result = _probe_cli("http://lsp-plug.in/plugins/lv2/compressor_mono")
     assert result.returncode != 0
     assert "LV2_PATH" in result.stderr
+
+
+# --- the guitar's tuner (#58): an atom output is not state ----------------------
+
+GXTUNER = "http://guitarix.sourceforge.net/plugins/gxtuner#tuner"
+TUNA = "http://gareus.org/oss/lv2/tuna#one"
+
+
+def test_an_atom_output_does_not_count_against_a_plugin():
+    """GxTuner's one atom port is the MIDI it writes: drivable, and its 1 in
+    and 1 out are what plugin-ports.txt says."""
+    d = _describe_installed(GXTUNER)
+    assert (d["atom_ports"], d["output_atom_ports"], d["optional_atom_ports"]) == (1, 1, 0)
+    assert d["config_drivable"] and (d["audio_in"], d["audio_out"]) == (1, 1)
+    assert {p["symbol"] for p in d["parameters"]} >= {"MIDI_ON", "REFFREQ", "THRESHOLD"}
+
+
+def test_an_atom_input_still_does():
+    """x42's tuner has an atom input as well as its output: not drivable."""
+    d = _describe_installed(TUNA)
+    assert d["atom_ports"] - d["output_atom_ports"] - d["optional_atom_ports"] >= 1
+    assert not d["config_drivable"]

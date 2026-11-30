@@ -349,7 +349,23 @@ Such a plugin loads without complaint and then silently ignores the part you
 cared about. `probe` checks three signals for this (atom ports,
 `patch:writable`, `state:interface`), because any one alone is insufficient:
 `zeroconvolv` declares no atom ports and no `patch:writable` yet is entirely
-driven by an IR file, and only `state:interface` reveals it.
+driven by an IR file, and only `state:interface` reveals it. An atom port the
+plugin declares `lv2:connectionOptional` does not count (#177), and nor does
+an atom **output** (#58): the plugin writes to it (MIDI, notes to its own
+GUI) and never reads state from it, and a plugin that takes state still
+declares a `patch:writable` or `state:interface`. GxTuner, the guitar's tuner,
+is the case: its one atom port is the MIDI out it writes while its `MIDI_ON`
+is 1, which the compiler pins at 0 ([the rig file](rig-file.md#the-guitars-tuner-58)).
+x42's tuner (tuna) is still not drivable, with an atom input, and Sushi
+1.3.0 cannot host it anyway: it writes MIDI tuning SysEx, which Sushi copies
+into 4 bytes and aborts on (`tool/spikes/tuner/README.md`).
+
+**GxTuner is in the manifest and not offered by the Library** (#58): every
+rig with a guitar channel has it, the compiler's, on a track of its own, so
+`GET /library` marks it `addable: false` with the reason, as it does the
+neural amp. Its line in `plugin-ports.txt` is `1 1`: mono, on a track one
+channel wide (two for a stereo guitar), with no copy to stereo, since the
+track reaches no output.
 
 Note that `probe` reads and reports — it doesn't write a catalogue or decide
 which parameters are worth showing. Those are judgment calls, and keeping them

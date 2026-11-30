@@ -775,6 +775,32 @@ def read_live_parameter(
         return reading
 
 
+def find_tuner(controller: Any) -> tuple[int, int] | None:
+    """`(processor id, FREQ's parameter id)` of the guitar's tuner (#58) on
+    the running rig, or None when it has none: the tuner's track, then the
+    tuner on it, then its `FREQ`. A handful of calls, made once a second by
+    the agent's reader (`tuner.TunerReader`), never per read."""
+    from .rigfile import TUNER, TUNER_FREQ, TUNER_TRACK
+
+    track = next((t for t in controller.audio_graph.get_all_tracks() if t.name == TUNER_TRACK), None)
+    if track is None:
+        return None
+    proc = next((p for p in controller.audio_graph.get_track_processors(track.id) if p.name == TUNER), None)
+    if proc is None:
+        return None
+    freq = next((p for p in controller.parameters.get_processor_parameters(proc.id) if p.name == TUNER_FREQ), None)
+    return None if freq is None else (proc.id, freq.id)
+
+
+def read_tuner(controller: Any, ids: tuple[int, int]) -> float:
+    """The tuner's `FREQ` in hertz, 0 for no note: one call. An output port,
+    which Sushi lists as a parameter that is not automatable and reads from
+    the plugin's buffer; `get_parameter_value_in_domain` is the real-world
+    value (this module's docstring)."""
+    processor, parameter = ids
+    return float(controller.parameters.get_parameter_value_in_domain(processor, parameter))
+
+
 def read_live_bypass(
     processor: str, address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None
 ) -> dict[str, Any]:
@@ -1222,7 +1248,8 @@ def protected_processor(track: str, processor: str, uid: str | None = None) -> s
     send renamed by hand is still the send -- and the name serves where no uid
     was read. The master's limiter (#137) is `master_limiter` on `master`, by
     name alone: it is an LV2 plugin, whose uid is its URI, and a player may
-    put the same plugin anywhere else. Pure.
+    put the same plugin anywhere else. The guitar's tuner (#58) is
+    `guitar_tuner` on `tuner`, the same way. Pure.
     """
     # Here, not at the top: rigfile imports save, which imports this module.
     from .rigfile import MASTER, RETURN, RETURN_UID
@@ -1237,7 +1264,17 @@ def protected_processor(track: str, processor: str, uid: str | None = None) -> s
         # The compiler's copy to stereo after a mono plugin (stereo.py): it
         # goes, moves and is removed with its plugin, never on its own.
         return f"{processor!r} is {stereo.source_of(processor)!r}'s copy to stereo"
+    if is_tuner(track, processor):
+        return f"{processor!r} is the guitar's tuner"
     return None
+
+
+def is_tuner(track: str, processor: str) -> bool:
+    """Whether `processor` on `track` is the guitar's tuner (#58), the
+    compiler's, on its own track: by name, as the limiter is."""
+    from .rigfile import TUNER, TUNER_TRACK
+
+    return track == TUNER_TRACK and processor == TUNER
 
 
 def is_send(track: str, processor: str, uid: str | None = None) -> bool:

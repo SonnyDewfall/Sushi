@@ -8728,3 +8728,81 @@ old state file, an old patchbay and an old agent's /health, each showing
 nothing of a tuner, and `down` taking an old fmit with the group. Not run on
 the rig: a state file and a patchbay from a real older run were not tried,
 only built to match. *(2026-11-30)*
+
+**The guitar's tuner in the rig (#58).** The second half of the owner's
+"get rid of fmit and then build a tuner in the rig": GxTuner, from
+guitarix-lv2, inside Sushi, **always on** (never bypassed) and read by the
+page all the time, as decided with the owner on 29 Nov. **It hears the
+guitar before the amp and every effect.** The amp is not in Sushi:
+`amp.amp_patchbay` puts Carla's NAM between the guitar's port and the guitar
+channel's Sushi input, so a plugin first on the guitar channel would have
+heard the amp. So the compiler gives the tuner a track of its own, `tuner`,
+carrying `guitar_tuner` alone, one channel wide (two for a stereo guitar),
+on the **top of Sushi's frontend** (engine input 7, or 6 and 7), with **no
+output**, its source the guitar's role: the patchbay generated from the rig
+links the guitar's port straight into it, and `amp_patchbay` now leaves
+that link dry (`dry_inputs`, which `amp.prepare` reads off the compiled
+config, `dry_inputs_of`), as it always left fmit's tap. Chosen over a
+detector outside Sushi on a tap (a new process and client, a pitch tracker
+of our own) and over the plugin on the guitar channel (it would hear the
+amp); the top of the frontend so that no channel's input moves and the link
+is the same in every rig. No machine file and no iD14 routing value changed.
+**The compiler's, as the limiter is**: in every rig with a channel on
+`guitar-in` (one for two channels sharing it), never in a rig file (its two
+names refused), never saved (`fold_state`), never rendered (`rigfile.heard`
+leaves it out, so no sound reference changed: `nulltest --all` sounds the
+same), its settings the compiler's over any capture (`merged_state`):
+bypassed false and `MIDI_ON` pinned at 0. The ceiling counts its inputs.
+GxTuner's URI is in `plugin-manifest.txt`, its `1 1` in `plugin-ports.txt`
+(CI's lilv check reads it), and `probe` no longer counts an atom **output**
+against a plugin (`output_atom_ports`): GxTuner's one atom port is the MIDI
+it writes, so it is drivable, and x42's tuna, with an atom input, is still
+not. The Library lists it and never offers it (`addable: false`, as the
+amp). `verify` holds a compiled rig to it (`verify.tuner_problems`: the
+track, the top inputs, no output, wired to `guitar-in`, the settings) and
+the deep check to Sushi applying them; `verify --all` passes every committed
+rig with it. `GET /live` leaves the tuner and its track out; the live routes
+refuse to move, remove, bypass or retune it or add to its track
+(`rigfile.tuner_problem`, `live.protected_processor`); `/machine/roles`
+does not count it a channel; selftest's probes say it is not probed.
+**The reading**: `GET /tuner`, the note, octave and cents against A4 fixed
+at 440 Hz (`tuner.note_of`, cents from -50 up to +50), always 200 with a
+`state` (`note`, `quiet` for FREQ 0, `starting`, `stale`, `no_rig`,
+`no_tuner`, `busy`, `unreachable`), never in /health. `tuner.TunerReader`
+holds one connection on a thread of its own and reads FREQ about ten times
+a second, on a lease like the record meters' (#254): each ask arms it for
+2 s, every page shares the reading, and with no page asking it closes the
+connection and stops; it holds nothing while a lifecycle command runs, finds
+the tuner's ids again once a second and after any failure, and a read Sushi
+does not answer is said and waited for. **The page** (`R.tunerView`): the
+note and octave, signed cents ("+3¢", "−22¢"), a needle over −50 to +50
+with the centre and the ±3 cent zone marked, green within ±3 cents as shown
+and amber outside, no note greyed with "—" and no needle and never hidden,
+the hertz, A440 and "before the amp" in its `title`; small beside MASTER in
+the rack's header, a band under the stage's head, a strip on a phone always
+(and on a laptop under 1241 px, where the pill would cut the rig's name),
+and **big under the MUTED band while muted** by D or Mute all, with
+"Tuning" beside MUTED and Flat, Sharp or In tune; Unmute or D again puts it
+back. Mute all itself is unchanged. Asked every 100 ms only while a rig is
+up and the rack or stage is in view, once a second while the agent says
+there is none, and never shown first by an answer that read nothing.
+Tests: `test_tuner.py` (the compiler, the patchbay's dry link, verify, the
+maths and its edges, the reader and its lease against a fake Sushi, the
+agent's route and refusals), `test_ui_tuner.py` (the states in Chromium on
+the rack, the stage, a phone and muted, and the header never cut at eight
+widths), `test_probe.py`'s two against lilv, and **`test_tuner_sushi.py`**,
+slow, on Sushi 1.3.0's dummy frontend in CI's image: the compiled tuner
+loads and applies as compiled and the agent reads it; with mda TestTone
+stood in front of GxTuner for the string, A2, E2, a third-octave sine (D#3
++32 cents) and silence come back through `GET /tuner` as their note and
+cents, or no note, on one held connection at about ten reads a second,
+about 105 ms from a change to the page's next reading. Run here in that
+image: the whole slow suite, `verify --all` and `nulltest --all` passed.
+Found on the way: the dummy frontend's input is not silence (GxTuner names
+a random note in it), so silence is TestTone's "---". **Not run on the
+rig**: a real string (harmonics, the low E, a pluck's decay), the iD14's
+noise against GxTuner's −50 dB threshold, the JACK frontend's input 7 under
+PipeWire and qpwgraph keeping its link, and the amp in front of the guitar
+and not the tuner. A rig started before this has no tuner until it
+restarts, and a switch between a rig with a guitar channel and one without
+is a restart. *(2026-11-30)*

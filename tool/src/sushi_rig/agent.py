@@ -30,6 +30,10 @@ its listener are retired (#139, #218); the page is the control surface.
                         bindings change, else at the next restart; written, never committed; a blend may
                         carry "fades": {channel: [from, to]}, its cuffs (#222)
     GET  /live          the running rig's parameters, bypass and chains, with each parameter's range
+                        (the guitar's tuner and its track left out: they are the compiler's)
+    GET  /tuner         the guitar's tuner (#58): the note, octave and cents GxTuner hears on the guitar's
+                        port before the amp, A4 at 440 Hz; read at about 10 Hz on one held connection, and
+                        only for a lease after each ask
     POST /live/parameter  {"processor", "parameter", "value"}   value is normalised, 0 to 1
     POST /live/parameters {"processor", "parameters": {name: value, ...}} -- several of one
                         processor's at once, all or none, one log entry, one undo (#154)
@@ -398,6 +402,21 @@ open` with no shell, in a thread. `/health`'s `agent.takes` gives the
 folder and whether this peer may ask (`can_open`). **Not run on a desktop**:
 only against stand-in openers.
 
+## The guitar's tuner (#58)
+
+`GET /tuner` is the page's tuner: GxTuner, the compiler's, on a track of its
+own hearing the guitar's port before the amp (`rigfile.TUNER_TRACK`). The
+note, octave and cents against A4 at 440 Hz, read by `tuner.TunerReader` on
+one connection held only while a page asks (a lease, as the record meters'
+`recorder.METER_LEASE_S`), about ten times a second, on a thread of its own,
+never through `/live` or the page's poll; `GET /live` leaves the tuner and
+its track out, and the live routes refuse to move, remove, bypass or retune
+it, or to add to its track (`rigfile.tuner_problem`, `live.protected_processor`),
+as they do the limiter. Always 200, with a `state`: nothing here goes to
+/health. Mute all is unchanged: the page shows the tuner big while muted.
+Shown against a fake Sushi, and in CI's container against a real one with a
+tone stood in front of GxTuner (tests/test_tuner_sushi.py); not on the rig.
+
 ## Local-first, so localhost first
 
 The CLI binds it to 127.0.0.1:8029 unless told otherwise. `--host 0.0.0.0`
@@ -577,6 +596,7 @@ from . import ramp  # the master's dip around a live structural edit (#137)
 from . import history as history_module  # One Undo (#209): the history POST /undo steps back through
 from . import events as events_module  # pushed changes (#139): GET /events
 from . import setlist as setlist_module  # setlists (#224): the songs C steps through
+from . import tuner as tuner_module  # the guitar's tuner (#58): GET /tuner
 from .live import DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveError, Move
 from .live import is_send, is_tail, protected_processor
 from .rig import describe_rig
@@ -1141,7 +1161,7 @@ def _refuse_fixed(processor: str, values: dict[str, Any]) -> None:
     centre (Sushi's pan law lifts the side panned to past the limiter), or
     the master's limiter set to anything but its fixed settings. Pure."""
     for parameter, value in values.items():
-        why = limiter_problem(processor, parameter, value)
+        why = limiter_problem(processor, parameter, value) or rigfile.tuner_problem(processor, parameter, value)
         if why is None and (processor, parameter) == (ramp.MASTER, ramp.GAIN):
             why = master_gain_problem(value)
         if why is None and (processor, parameter) == (ramp.MASTER, "pan"):
@@ -1611,14 +1631,15 @@ def add_request(body: Any, library: dict[str, Any]) -> AddRequest:
     reserved = stereo.reserved_problem("processor", name)
     if reserved:
         raise AgentError(reserved)
-    if name in (rigfile.MASTER, rigfile.RETURN, rigfile.LIMITER):
+    if name in (rigfile.MASTER, rigfile.RETURN, rigfile.LIMITER, rigfile.TUNER_TRACK, rigfile.TUNER):
         # The compiler's names, refused as `check_rig` refuses them (#137,
         # PR #172's review): on a rig from before the limiter, a plugin added
         # as `master_limiter` would be protected by its name, so it could not
-        # be removed or bypassed, and a save could not write it.
+        # be removed or bypassed, and a save could not write it. The same for
+        # the guitar's tuner and its track (#58).
         raise AgentError(
-            f"{name!r} is a name the compiler gives the master track, its return or its limiter: "
-            "give the plugin another name")
+            f"{name!r} is a name the compiler gives the master track, its return or its limiter, "
+            "or the guitar's tuner: give the plugin another name")
     after = body.get("after")
     if after is not None and (not isinstance(after, str) or not after):
         raise AgentError(f"'after' must name a processor on the track, or be left out, not {after!r}")
@@ -1702,6 +1723,11 @@ def check_add(reading: dict[str, Any], request: AddRequest) -> Addition:
     track, name, after = request.track, request.name, request.after
     if track not in chains:
         raise Conflict(f"the running rig has no track {track!r}: it has {sorted(chains)}")
+    if track == rigfile.TUNER_TRACK:
+        # The guitar's tuner's own track (#58) reaches no output: a plugin on
+        # it would be heard by nobody, and it is the compiler's.
+        raise Conflict(f"{track!r} is the guitar's tuner's own track, the compiler's, which reaches no "
+                       "output: add the plugin to a channel")
     if name in chains:
         raise Conflict(f"{name!r} is a track of the running rig; give the processor another name", "name_taken")
     holder = _track_of(chains, name)
@@ -1987,6 +2013,11 @@ class Live:
     # value)], sent back to back, then each confirmed. None (or a stand-in
     # without it) is one `set_parameter` after another, in the same order.
     set_parameters: Callable[[Any, list], None] | None = None
+    # -- the guitar's tuner (#58), read on a connection of its own held
+    # while a page asks (`tuner.TunerReader`): (c) -> its ids or None, and
+    # (c, ids) -> hertz. None (or a stand-in without them) is no tuner.
+    tuner_find: Callable[[Any], Any] | None = None
+    tuner_read: Callable[[Any, Any], float] | None = None
 
     @classmethod
     def at(cls, address: str = DEFAULT_GRPC_ADDRESS) -> "Live":
@@ -2024,6 +2055,8 @@ class Live:
             # Sushi that can be shown to do it every time.
             remove_track=None,
             set_parameters=lambda c, changes: m.set_live_parameters(changes, address, c),  # #267
+            tuner_find=m.find_tuner,  # #58
+            tuner_read=m.read_tuner,
         )
 
 
@@ -2183,6 +2216,7 @@ class Agent:
         self.switching = switching or Switching()  # the live switch (#93): see its section
         self._amp_init(carla)  # the amp: see its block
         self._record_init(recorder, takes_dir)  # recording (S7): see its block
+        self._tuner: tuner_module.TunerReader | None = None  # the guitar's tuner (#58): GET /tuner
         # #111: what the agent says in place of elkpy's dropped prints (see
         # "Quiet"; they are dropped on the first connection, `connect_quietly`):
         # a Sushi gone while the rig is up, said once an outage, and the
@@ -2259,6 +2293,8 @@ class Agent:
         app.router.add_post("/live/bypass", self.live_bypass)
         app.router.add_post("/live/move", self.live_move)
         app.router.add_post("/live/undo", self.live_undo)
+        app.router.add_get("/tuner", self.tuner_route)  # the guitar's tuner (#58)
+        app.on_cleanup.append(self.tuner_release)  # its held connection, wherever the app is served
         self._edit_routes(app)
         self._switch_routes(app)  # the live switch (#93)
         self._midi_routes(app)  # GET /midi, the pedals and their assignments (#191)
@@ -2955,12 +2991,14 @@ class Agent:
         async with self._connected(request) as controller:
             rig = await self._sushi(request, self.live.snapshot, controller, reading=True)
         processors = self._hide_dip(rig.get("processors", {}), before, dips_before)
-        return {
+        # The guitar's tuner and its track (#58) are the compiler's and no
+        # channel: the page shows the tuner from GET /tuner, never as a track.
+        return tuner_module.without_tuner({
             "ok": True,
             "processors": processors,
             "tracks": rig.get("tracks", {}),
             "parameter_info": rig.get("parameter_info", {}),
-        }
+        })
 
     def _hide_dip(self, processors: Any, before: float | None, dips_before: int) -> Any:
         """`processors` with the master's gain as the level a dip puts back,
@@ -3251,7 +3289,7 @@ class Agent:
         """Bypass or un-bypass one processor and return the state it replaced.
         The master's limiter is never bypassed (#137); un-bypassing it is
         allowed, since that puts it right."""
-        why = limiter_problem(processor, bypassed=bypassed)
+        why = limiter_problem(processor, bypassed=bypassed) or rigfile.tuner_problem(processor, bypassed=bypassed)
         if why:
             raise AgentError(why)
         reading = await self._sushi(request, self.live.bypass, controller, processor, reading=True)
@@ -3599,6 +3637,55 @@ class Agent:
             return pick_undo(self.log, self._trimmed)
         except UndoBarrier as exc:
             raise _conflict(str(exc), "nothing_to_undo")
+
+    # ----------------------------------------------------- the guitar's tuner (#58)
+
+    async def tuner_route(self, request):
+        """`GET /tuner` (#58): the guitar's tuner, as GxTuner hears the
+        guitar's port before the amp. `state` is `note` (`hz`, `note`,
+        `octave`, `cents` against A4 at 440 Hz, `age_s`), `quiet` (it hears
+        no note: FREQ 0), `starting` (the first ask in a while: nothing read
+        yet), `stale`, `no_rig`, `no_tuner` (a rig with no channel on the
+        guitar's role, or one started before the tuner existed), `busy` (a
+        lifecycle command runs), `unreachable` or `unavailable`, each but
+        `note` with its `reason`. Always 200: a page asks ten times a second
+        while it shows the tuner, so nothing here is remembered for /health
+        or said as a fault. Each ask keeps the reader reading for
+        `tuner.TUNER_LEASE_S` more, on one held connection, at about 10 Hz,
+        and every page shares its reading; with no page asking it stops and
+        lets go of the connection (`tuner.TunerReader`). Never through
+        `/live` or the page's poll."""
+        reader = self._tuner_reader()
+        if reader is None:
+            return web.json_response({"ok": True, "state": "unavailable", "hz": None,
+                                      "reason": "this agent's link to Sushi cannot read a tuner"})
+        return web.json_response(reader.ask())
+
+    def _tuner_reader(self) -> "tuner_module.TunerReader | None":
+        """The one reader, made on the first ask, or None when the agent's
+        Sushi link has no tuner calls (a stand-in without them)."""
+        if self._tuner is None:
+            find, read = getattr(self.live, "tuner_find", None), getattr(self.live, "tuner_read", None)
+            if find is None or read is None:
+                return None
+            t = tuner_module
+            self._tuner = t.TunerReader(
+                connect=self.live.connect, disconnect=self.live.disconnect, find=find, read=read,
+                rig_up=self._tuner_rig_up, busy=self._lock.locked,
+                lease_s=t.TUNER_LEASE_S, period_s=t.TUNER_PERIOD_S, call_timeout=t.TUNER_CALL_TIMEOUT,
+                find_s=t.TUNER_FIND_S, retry_s=t.TUNER_RETRY_S, stale_s=t.TUNER_STALE_S)
+        return self._tuner
+
+    def _tuner_rig_up(self) -> bool:
+        try:
+            return bool(self.describe().get("running"))
+        except Exception:  # noqa: BLE001 -- an unreadable state file: try Sushi, which will say
+            return True
+
+    async def tuner_release(self, app=None) -> None:
+        """Stop the tuner's reader and close its connection: the agent is stopping."""
+        if self._tuner is not None:
+            await self._tuner.close()
 
     async def release_workers(self, app=None) -> None:
         """Stop handing Sushi calls to the pool. Calls still inside Sushi are
@@ -9979,7 +10066,8 @@ class Agent:
         # which asks (re-review of PR #238).
         try:
             running = self.switching.read_config(run["described"].get("config"))
-            tracks = {t.get("name") for t in running.get("tracks") or [] if isinstance(t, dict)} - {rigfile.MASTER}
+            tracks = ({t.get("name") for t in running.get("tracks") or [] if isinstance(t, dict)}
+                      - {rigfile.MASTER, rigfile.TUNER_TRACK})
             filed = {c.get("name") for c in raw.get("channels") or [] if isinstance(c, dict)}
             playing = channel in tracks or not tracks <= filed
         except Exception:  # noqa: BLE001 -- not known: switched, which plays whatever it is

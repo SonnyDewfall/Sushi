@@ -1462,7 +1462,7 @@ def _main(argv: list[str] | None = None) -> int:
                 print("  config  drivable — all state lives in control ports")
             else:
                 reasons = []
-                required = d["atom_ports"] - d.get("optional_atom_ports", 0)
+                required = d["atom_ports"] - d.get("optional_atom_ports", 0) - d.get("output_atom_ports", 0)
                 if required:
                     reasons.append(f"{required} atom port(s) it needs connected")
                 if d["patch_writables"]:

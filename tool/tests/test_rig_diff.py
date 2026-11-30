@@ -572,8 +572,14 @@ def test_a_rig_may_hold_anything_a_rig_file_can_and_the_pair_test_still_holds_of
     # And the rest, one each way of saying it.
     assert isinstance(decided("as it is", "a parameter of an LV2 plugin dropped"), SwitchPlan), "replaced fresh"
     assert decided("as it is", "a program").codes == ["program"]
-    assert decided("as it is", "a stereo channel").codes == ["track"]
-    assert decided("as it is", "another input").codes == ["wiring"]
+    # The guitar channel and its tuner's track (#58), which takes as many
+    # inputs as the guitar does.
+    stereo = decided("as it is", "a stereo channel")
+    assert stereo.codes == ["track", "track"]
+    assert any(r.detail.startswith("track 'tuner': ") for r in stereo.reasons)
+    # The guitar channel moved off the guitar's role takes the guitar's
+    # tuner (#58) with it: a track gone.
+    assert decided("as it is", "another input").codes == ["wiring", "track_removed"]
     assert decided("as it is", "an amp parameter left out").codes == ["amp"]
     assert decided("as it is", "an internal plugin on the master").codes == ["plugin_type"]
     assert isinstance(decided("as it is", "a plugin on the master"), SwitchPlan)

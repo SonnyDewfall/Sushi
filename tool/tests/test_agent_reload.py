@@ -239,7 +239,7 @@ def test_a_channel_added_offers_a_reload_that_restarts_and_says_why_first(root):
     assert status == 409 and body["code"] == "restarts", body
     assert body["reason"].startswith("nothing was changed: reloading guitar_vocal restarts Sushi: track_added")
     assert "track_added" in [r["code"] for r in body["why"]]
-    assert runner.calls == [] and fake.tracks == ["guitar", "vocal", "master"], "asked first: nothing changed"
+    assert runner.calls == [] and fake.tracks == ["guitar", "vocal", "tuner", "master"], "asked first: nothing changed"
     status, body = reload(agent, restart=True)
     assert status == 200, body
     assert body["how"] == "restart" and "track_added" in [r["code"] for r in body["why"]], body
