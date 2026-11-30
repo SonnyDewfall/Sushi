@@ -43,6 +43,17 @@ class _Controller:
         self.closed = True
 
 
+class _Holding(_Controller):
+    """A Sushi that holds what it is set at once, as a read back shows."""
+
+    def set_parameter_value(self, pid, param_id, value):
+        self.__dict__.setdefault("values", {})[(pid, param_id)] = value
+        return super().set_parameter_value(pid, param_id, value)
+
+    def get_parameter_value(self, pid, param_id):
+        return self.__dict__.get("values", {}).get((pid, param_id), 0.0)
+
+
 @pytest.fixture
 def controller(monkeypatch):
     fake = _Controller()
@@ -231,3 +242,116 @@ def test_a_setter_on_the_callers_controller_uses_it_and_leaves_it_open(controlle
     live.set_live_bypass("reverb", True, controller=controller)
     assert len(controller.calls) == 5
     assert not controller.closed
+
+
+def test_a_pedals_sets_are_looked_up_then_sent_back_to_back_in_their_order(monkeypatch):
+    """#267: a blend's two sends' gains, the heel channel's first. Every id
+    first, then both sets, then each confirmed, so the second does not wait
+    a confirmation behind the first; polled at the pedal's interval."""
+    class Two(_Holding):
+        def get_processor_id(self, name):
+            self.calls.append(("get_processor_id", name))
+            return {"clean_send": 4, "lead_send": 5}[name]
+
+        def get_parameter_id(self, pid, name):
+            self.calls.append(("get_parameter_id", pid, name))
+            return {"gain": 0}[name]
+
+    fake = Two()
+    waits = []
+    monkeypatch.setattr(live, "_controller", lambda address: fake)
+    monkeypatch.setattr(live, "_wait", lambda response, **kw: waits.append((fake.calls[-1][0], kw["interval"])))
+    live.set_live_parameters([("clean_send", "gain", 0.7), ("lead_send", "gain", 0.2)])
+    assert fake.calls == [
+        ("get_processor_id", "clean_send"), ("get_parameter_id", 4, "gain"),
+        ("get_processor_id", "lead_send"), ("get_parameter_id", 5, "gain"),
+        ("set_parameter_value", 4, 0, 0.7), ("set_parameter_value", 5, 0, 0.2),
+    ]
+    assert waits == [("set_parameter_value", live.PEDAL_CONFIRM_POLL)] * 2, "both sent before either waited"
+    assert fake.closed
+
+
+def test_a_pedals_ids_are_looked_up_once_a_connection(monkeypatch):
+    """The pedal's task holds its connection while the pedal moves: its
+    sends are looked up on the first set and not again on that connection."""
+    fake = _Holding()
+    monkeypatch.setattr(live, "_wait", lambda response, **kw: None)
+    for value in (0.1, 0.2):
+        live.set_live_parameters([("reverb", "Mix", value)], controller=fake)
+    assert fake.calls == [("get_processor_id", "reverb"), ("get_parameter_id", 7, "Mix"),
+                          ("set_parameter_value", 7, 3, 0.1), ("set_parameter_value", 7, 3, 0.2)]
+    assert not fake.closed, "the caller's connection stays the caller's"
+    other = _Holding()
+    live.set_live_parameters([("reverb", "Mix", 0.3)], controller=other)
+    assert other.calls[0] == ("get_processor_id", "reverb"), "another connection looks them up again"
+
+
+class Lagging(_Controller):
+    """Sushi as the CI run saw it (#267): a set answered at once (no async
+    response to wait on), its value held only some reads later, and
+    the sets `dropped` counts, by processor id, never held at all."""
+
+    def __init__(self, lag=3, dropped=None):
+        super().__init__()
+        self.lag, self.dropped = lag, dict(dropped or {})
+        self.held: dict = {}
+        self.queued: dict = {}
+        self.reads = 0
+
+    def get_processor_id(self, name):
+        return {"clean_send": 4, "lead_send": 5}[name]
+
+    def get_parameter_id(self, pid, name):
+        return 0
+
+    def set_parameter_value(self, pid, param_id, value):
+        self.calls.append(("set_parameter_value", pid, param_id, value))
+        if self.dropped.get(pid):
+            self.dropped[pid] -= 1
+            return None
+        self.queued[(pid, param_id)] = [value, self.lag]
+        return None
+
+    def get_parameter_value(self, pid, param_id):
+        self.reads += 1
+        waiting = self.queued.get((pid, param_id))
+        if waiting is not None:
+            waiting[1] -= 1
+            if waiting[1] <= 0:
+                self.held[(pid, param_id)] = self.queued.pop((pid, param_id))[0]
+        return self.held.get((pid, param_id), 0.8333333)
+
+
+PAIR = [("clean_send", "gain", 0.25), ("lead_send", "gain", 0.5)]
+
+
+def test_a_pedals_sets_return_only_once_sushi_holds_both(monkeypatch):
+    """#267's CI run on a real Sushi: read straight after the call, the
+    heel's send still had its old gain. The call reads each set back until
+    Sushi holds it, so it returns with both there, and sends nothing twice."""
+    fake = Lagging(lag=3)
+    live.set_live_parameters(PAIR, controller=fake)
+    assert [fake.get_parameter_value(4, 0), fake.get_parameter_value(5, 0)] == [0.25, 0.5]
+    assert [c[1] for c in fake.calls] == [4, 5], "each sent once, heel first"
+    assert fake.reads > 2, "read back, more than once"
+
+
+def test_a_set_sushi_did_not_take_is_sent_again(monkeypatch):
+    """The heel's first set dropped (the other way the run could be read):
+    not held within `PEDAL_HELD_TIMEOUT`, so it is sent once more, and the
+    call returns with both held."""
+    monkeypatch.setattr(live, "PEDAL_HELD_TIMEOUT", 0.02)
+    fake = Lagging(lag=1, dropped={4: 1})
+    live.set_live_parameters(PAIR, controller=fake)
+    assert [c[1:] for c in fake.calls] == [(4, 0, 0.25), (5, 0, 0.5), (4, 0, 0.25)], "the heel's again, alone"
+    assert fake.held == {(4, 0): 0.25, (5, 0): 0.5}
+
+
+def test_a_set_sushi_never_holds_is_an_error_naming_it(monkeypatch):
+    """Never left at a stale value without a word: set twice, not held,
+    `LiveError` naming the send (the pedal's task says it in /health)."""
+    monkeypatch.setattr(live, "PEDAL_HELD_TIMEOUT", 0.02)
+    fake = Lagging(lag=1, dropped={4: 2})
+    with pytest.raises(live.LiveError, match="Sushi does not hold clean_send/gain at 0.25: set twice"):
+        live.set_live_parameters(PAIR, controller=fake)
+    assert [c[1] for c in fake.calls] == [4, 5, 4]

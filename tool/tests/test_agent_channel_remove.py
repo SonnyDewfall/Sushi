@@ -376,10 +376,10 @@ def test_controls_on_the_channel_are_refused_and_dropped_with_drop_midi(root):
     assert syncs, "the listener follows the rig, and its bindings with it"
 
 
-def test_a_blend_of_the_channel_and_another_is_refused_and_dropped_by_restart(root):
-    """A blend needs two channels, so it goes with either. A blend is Sushi's
-    own mapping, loaded only with the config: dropping it is a restart,
-    asked about first."""
+def test_a_blend_of_the_channel_and_another_is_refused_and_dropped_live(root):
+    """A blend needs two channels, so it goes with either. A blend is the
+    agent's binding (#267), as a pad's mute is, not Sushi's mapping, so
+    dropping it with the channel is live, as the pads' are: no restart."""
     with_midi(root, "guitar_vocal", [{"control": "knob1", "blend": ["guitar", "vocal"]}])
     agent, world, fake, runner = make_agent(root)
     path = rig_file(root, "guitar_vocal")
@@ -388,13 +388,13 @@ def test_a_blend_of_the_channel_and_another_is_refused_and_dropped_by_restart(ro
     assert status == 409 and body["code"] == "midi", body
     assert body["mappings"] == [{"control": "knob1", "binding": "blend", "target": ["guitar", "vocal"],
                                  "why": "a blend needs two channels"}]
-    status, body = remove(agent, "vocal", restart=False, drop_midi=True)
-    assert status == 409 and body["code"] == "restarts", body
-    assert "midi" in [r["code"] for r in body["why"]]
     assert path.read_bytes() == before
-    status, body = remove(agent, "vocal", restart=True, drop_midi=True)
-    assert status == 200 and body["how"] == "restart", body
+    syncs = counting_syncs(agent)
+    status, body = remove(agent, "vocal", restart=False, drop_midi=True)
+    assert status == 200 and body["how"] == "live", body
+    assert [d["control"] for d in body["dropped"]] == ["knob1"]
     assert yaml.safe_load(path.read_text())["midi"]["controls"] == []
+    assert syncs, "the listener follows the rig, and lets go of the blend"
 
 
 # --------------------------------------------------------------------------- #

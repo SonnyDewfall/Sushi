@@ -4095,6 +4095,9 @@ export function pedalBoard(answer, chosen = null) {
     behindRestart: !!(body.behind && body.behind.restart),
     // Only the ranges moved (a Save that moved a level, #210's review).
     behindRanges: !!(body.behind && body.behind.ranges && !body.behind.unconfirmed),
+    // A blend still on Sushi's old straight line (#267): the rig was
+    // compiled before the agent served blends, and plays it until restarted.
+    behindCurve: !!(body.behind && body.behind.curve && !body.behind.unconfirmed),
   };
 }
 
@@ -4104,6 +4107,10 @@ export function pedalBoard(answer, chosen = null) {
 export function pedalBehind(board) {
   if (!board.ok || !board.behindRestart || !board.rig) return null;
   const offer = { op: "restart", name: board.rig, label: "Restart" };
+  if (board.behindCurve) {
+    return { text: "New blend curve",
+      title: `The blend plays its old straight-line fade until ${board.rig} restarts, which brings the equal-power crossfade.`, offer };
+  }
   if (board.behindRanges) {
     return { text: "Ranges changed", title: `Pedal ranges changed: they apply when ${board.rig} restarts.`, offer };
   }

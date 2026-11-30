@@ -30,7 +30,8 @@ The agent publishes (`Hub.publish`) when:
   "midi", for which the page reads `/health` alone when the event names
   nothing else; and "live" as well when the message moves a parameter
   without any write of the agent's (a CC Sushi's own cc_mappings map: a
-  sweep, a volume, a blend; or a heel's snap), so the page reads `/live`;
+  sweep, a volume; or a heel's snap), so the page reads `/live`, and once
+  each set of a blend the agent makes (#267) is made;
 - the supervisor sees a child of the rig exit that no `down` asked for.
 
 What it cannot see is not pushed: a change made to Sushi from outside the

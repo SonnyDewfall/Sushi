@@ -8439,3 +8439,147 @@ line driving nothing, channel removal and load, a C press end to end, D end
 to end, a job refused with `controller`, an old file's A and B refused,
 Drop refused while busy, Save & drop. **Not tried on the real FBV.**
 *(2026-11-29)*
+
+**A blend is an equal-power crossfade, served by the agent (#267).** The
+owner, trying a blend (PR #264): "the toe position mutes one channel but the
+midpoint on the pedal still has the quieter channel muted". A blend compiled
+to two Sushi `cc_mappings` on the sends' `gain`, each a straight line in the
+send's normalised domain, which is linear in dB from -120 to +24: the
+channel fading out was 60 dB down half way along. The volume pedal had had
+the same fault (#191's 40 dB floor and heel snap); blend never got a fix.
+**Decided by the owner: equal power**, x = CC/127: the heel channel at its
+level + 20·log10(cos(x·π/2)), the toe channel at its level +
+20·log10(sin(x·π/2)), both 3 dB down at the middle, each silent at its far
+end. A cc_mapping cannot draw that, so **`compile_midi` writes a blend into
+`_midi_agent`** (`{control, cc, channel, blend, sends, levels, curve, heel,
+toe}`: the pair as written, their sends, their levels as normalised gain,
+the curve and its ends) **and no cc_mapping**. The curve and its ends are in
+one place (`midi_listener.BLEND_CURVE`, `BLEND_HEEL` 0, `BLEND_TOE` 127,
+`blend_gains`) for the heel and toe cuffs (#222) to feed. **Silence** is the
+send's gain at its minimum, 0.0, as the volume's heel snap sets it; a blend
+never touches the send's bypass, which is a mute's. **The agent serves it**
+on the port it already reads: `dispatch` makes every CC on the blend's
+control a `Blend`, and the agent's pedal task (the volume snap's task,
+generalised: `_midi_snap`) sets both sends' `gain` for the pedal's latest
+value, the heel channel's send first, always, both sent back to back
+(`Live.set_parameters`, `live.set_live_parameters`: ids looked up once a
+connection, confirmations polled every 1 ms; `set_parameter` twice where a
+connection lacks it). **Coalesced**: values that come while it sets are not
+queued; when Sushi has answered it sets the latest, once. **The connection is
+kept** `MIDI_PEDAL_LINGER` (1 s) after the last value, then closed; a stop
+wakes and ends it. Everything that reads blends still does:
+`blended_channels`, `blend_controls` (with #266's `ignore`), `fold_state`
+never saving a blended channel's gain, "driven by", the one-driver check,
+Undo, Swap and the assign route (a blend is now the agent's bindings alone,
+so it is **live with no restart**, and no longer refused for unsaved work);
+`assignment_not_live` checks both sends are on the running rig. **A rig
+compiled before this** keeps its blend as Sushi's old mappings, and nothing
+of it in `_midi_agent`: chosen to leave it playing as it was, alone, until a
+restart (the listener serves no blend for it, the pedal stays linked to
+Sushi), and `map_behind` says `curve: true` with `midi` and `restart`, so
+PEDALS says **New blend curve** and offers Restart. **Without the agent a
+blend does nothing** now, as a mute and a bypass: said in midi.md, rig-file.md,
+v1-workflow.md and the guide. **Measured** (tool/spikes/blend_curve/, the
+real agent and elkpy against a stand-in Sushi gRPC server with a 256-frame
+period model, **not a real Sushi**: the CI image needs the Sushi AppImage
+from elk-audio/sushi, which this session could not fetch, so the old
+mapping's latency is not measured at all): CC to both gains 6.1 to 6.7 ms
+median (p95 under 9.4) on a held connection, about 15 ms on a new one, the
+two sends 0.2 ms apart; every value set up to 100 CCs a second, about 185
+pairs a second past that with no backlog, the last CC's value landing 4 to
+11 ms after it; the sequential fallback (a 20 ms confirmation poll) held to
+21 to 25 pairs a second, which is why the sets go together. **Tests
+changed**: `test_rigfile` (the blend's mapping test is now
+`test_a_blend_is_the_agents_crossfade_and_not_a_cc_mapping`; the routing
+test and the agent-bindings test expect the blend's binding and no
+cc_mappings; the slow Sushi-load test maps a volume, since a blend no longer
+puts a mapping on a send); `test_rig` (the compiled config carries the
+blend's binding); `test_agent_channel_remove` (a blend dropped with its
+channel is now live, `..._dropped_live`); `test_agent_midi_assign` (the
+ranges-only live test uses a volume whose level moved; a blend's Swap and
+Undo are live through the agent's bindings, asking nothing of Sushi; the
+exact `behind` dicts gain `curve`); `test_ui_pedal_blend` (a blend with
+unsaved work now plays at once, `..._plays_at_once_and_asks_for_no_save`).
+**Added**: the curve, pure (-3 dB ±0.1 at the middle, full level at each
+channel's end, silent at the far one, monotonic, its ends as parameters),
+the binding's parse and refusals and `dispatch` (`test_midi_listener`), the
+real compile through `plan_for` for a new and an old config; the agent end
+to end with the fake Sushi: a pedal move sets both sends heel first, a burst
+coalesced, the connection kept and let go, the sets together, a busy wait
+(`test_agent_midi`); `map_behind`'s `curve`, /midi on an old config and its
+restart, a blend's sends on the running rig (`test_agent_midi_assign`);
+`set_live_parameters` (`test_live_set`); the page's note
+(`test_ui_midi_assign`). **Not run on a real Sushi or the rig**, and nothing
+heard: the crossfade's evenness, its latency against the old mapping, and
+`set_live_parameters` on Sushi 1.3.0. *(2026-11-30)*
+
+**The blend's review (PR #269, #267).** Eight findings. **The pedal's
+travel**: a blend's heel and toe are now the machine file's typed `range`,
+as a volume's heel is (0 and 127 for an untyped control), and a value below
+the heel is the heel end: on the owner's FBV (`range: [20, 127]`, the heel
+resting at 8 to 13) the toe channel was 12 to 20 dB down at rest, heard; it
+is silent there now. The machine file is unchanged. **A value lost while
+the connection closed** (reproduced): the pedal task checked for a new
+value and returned inside its connection, whose close awaits Sushi; a value
+arriving then found the task still running and was dropped. The task looks
+once more after the close, with no await before it ends, and goes on with a
+new connection, as the heel snap's loop did before the blend shared it. The
+pedal's message count is the agent's own now, so a re-plan that forgets a
+pedal's value cannot bring back a count a waiting task has seen. **After a
+busy wait** the task carries on with the newest action (a Swap applied live)
+rather than drop it; **a stop mid-set** ends the linger at once. **"New blend
+curve"** only for the old blend's exact shape (one CC, falling on one
+blended send and rising on the other), not a volume's mapping. **A blended
+channel's level moved in the file** says **Ranges changed** with Restart
+again, and so does a pedal's `range:` moved in the machine file
+(`map_behind`'s `ranges`, `blend_scale_only`). Docs: a live assignment
+moves an old rig onto the curve too, and after upgrading the
+agent must be restarted (an older one refuses the `blend` binding and turns
+every pedal off). **A slow test on a real Sushi** (`test_blend_sushi.py`):
+the compiled blend through the real agent and `set_live_parameters`, both
+sends read back at the curve's values, timings said in a warning for CI's
+log, nothing asserted of them; run here only against the spike's stand-in,
+since no Sushi could be fetched. Tests added: the travel (`test_rigfile`),
+the close race for a blend and for the heel snap, a Swap during a busy
+wait, a stop mid-set (`test_agent_midi`, each failing on the commit before),
+the old shape, a level moved, a live assignment on an old rig
+(`test_agent_midi_assign`). *(2026-11-30)*
+
+**The blend's re-review (PR #269, #267).** The close-race fix let a blend
+come back after its pedal was reassigned live to a volume: the foot above
+the heel bumps the pedal's count but decides nothing, so the lingering task,
+seeing a new count after its close, set both sends on the old curve against
+Sushi's volume mapping, and went on doing so while the pedal moved. The
+task now checks its action is still the plan's before every set and before
+going on after a close, and `_midi_swap` forgets a changed control's action
+and wakes its waiting task, which ends at once. A pedal's `range:` edited in
+the machine file moves a blend's `heel` and `toe`, and says **Ranges
+changed** too. Tests: the reassignment to a volume (failing on the commit
+before), a range moved (`test_agent_midi`, `test_agent_midi_assign`).
+*(2026-11-30)*
+
+**A blend's sets returned before Sushi held them (#267, CI on c4f176a).**
+The rig container's real Sushi 1.3.0 failed the new slow test: read straight
+after `set_live_parameters` returned, the heel's send still had its 0 dB
+gain and the toe's its new one. Most likely not a set dropped: the reads are
+made heel first, so the toe's new value with the heel's old one says, read
+as Sushi applies events in order, that both sets landed between the two
+reads, after the call had returned (one read cannot rule out a drop, which
+the fix covers too). `_wait` returns at once
+on an answer that is not an async response (no `is_set`), and reads back
+only when a notice is late, never when it has come, so neither Sushi's
+answer nor a confirmation was ever the value held. The confirmation cannot
+match the wrong send (each response is its own object, matched by Sushi's
+request id; each read-back is bound to its own ids). Fix, in
+`set_live_parameters`, the pedal's path only: after the sends and their
+confirmations, each value is read back (`_holds_value`) until Sushi holds
+it, every 1 ms for up to `PEDAL_HELD_TIMEOUT` (0.25 s); one not held is sent
+once more, in order, and one still not held is `LiveError` naming it, which
+the pedal's task says in /health. Whether `set_live_parameter`, a page's
+set, has the same gap is likely (the same `_wait`) and not changed here.
+The slow test is unchanged. Fast tests with a Sushi that answers at once and
+holds a set some reads later (failing on c4f176a's `live.py`), drops the
+heel's first set (sent again), or never holds it (`LiveError`). Measured
+again against the stand-in: the same latency, the rate past 100 CCs a
+second down from about 185 pairs a second to 145. *(2026-11-30)*
+

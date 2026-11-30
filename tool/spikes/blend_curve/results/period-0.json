@@ -1,0 +1,440 @@
+{
+  "period_frames": 0,
+  "linger_s": 1.0,
+  "binding": {
+    "control": "pedal",
+    "cc": 7,
+    "channel": 0,
+    "blend": [
+      "clean",
+      "lead"
+    ],
+    "sends": [
+      "clean_send",
+      "lead_send"
+    ],
+    "levels": [
+      0.833333,
+      0.791667
+    ],
+    "curve": "equal-power",
+    "heel": 0,
+    "toe": 127
+  },
+  "python": "3.13.18",
+  "cpus": 4,
+  "modes": {
+    "together": {
+      "first": {
+        "spacing_s": 0.1,
+        "heel_send": {
+          "n": 1,
+          "min_ms": 58.514,
+          "median_ms": 58.514,
+          "p95_ms": 58.514,
+          "max_ms": 58.514
+        },
+        "toe_send": {
+          "n": 1,
+          "min_ms": 59.294,
+          "median_ms": 59.294,
+          "p95_ms": 59.294,
+          "max_ms": 59.294
+        },
+        "both": {
+          "n": 1,
+          "min_ms": 59.294,
+          "median_ms": 59.294,
+          "p95_ms": 59.294,
+          "max_ms": 59.294
+        },
+        "gap_between_the_two": {
+          "n": 1,
+          "min_ms": 0.78,
+          "median_ms": 0.78,
+          "p95_ms": 0.78,
+          "max_ms": 0.78
+        },
+        "heel_first_every_time": true,
+        "missed": 0
+      },
+      "held": {
+        "spacing_s": 0.1,
+        "heel_send": {
+          "n": 100,
+          "min_ms": 1.469,
+          "median_ms": 1.937,
+          "p95_ms": 2.616,
+          "max_ms": 6.118
+        },
+        "toe_send": {
+          "n": 100,
+          "min_ms": 2.235,
+          "median_ms": 3.133,
+          "p95_ms": 4.84,
+          "max_ms": 7.363
+        },
+        "both": {
+          "n": 100,
+          "min_ms": 2.235,
+          "median_ms": 3.133,
+          "p95_ms": 4.84,
+          "max_ms": 7.363
+        },
+        "gap_between_the_two": {
+          "n": 100,
+          "min_ms": 0.704,
+          "median_ms": 1.161,
+          "p95_ms": 2.002,
+          "max_ms": 2.834
+        },
+        "heel_first_every_time": true,
+        "missed": 0
+      },
+      "fresh": {
+        "spacing_s": 1.3,
+        "heel_send": {
+          "n": 15,
+          "min_ms": 9.949,
+          "median_ms": 11.148,
+          "p95_ms": 13.577,
+          "max_ms": 13.577
+        },
+        "toe_send": {
+          "n": 15,
+          "min_ms": 10.694,
+          "median_ms": 11.959,
+          "p95_ms": 14.972,
+          "max_ms": 14.972
+        },
+        "both": {
+          "n": 15,
+          "min_ms": 10.694,
+          "median_ms": 11.959,
+          "p95_ms": 14.972,
+          "max_ms": 14.972
+        },
+        "gap_between_the_two": {
+          "n": 15,
+          "min_ms": 0.709,
+          "median_ms": 0.867,
+          "p95_ms": 1.395,
+          "max_ms": 1.395
+        },
+        "heel_first_every_time": true,
+        "missed": 0
+      },
+      "rates": [
+        {
+          "rate_hz": 25.0,
+          "seconds": 3.0,
+          "ccs": 75,
+          "pairs_set": 75,
+          "pairs_per_s": 25.0,
+          "share_of_ccs_set": 1.0,
+          "staleness": {
+            "n": 75,
+            "min_ms": 1.44,
+            "median_ms": 1.728,
+            "p95_ms": 2.511,
+            "max_ms": 10.144
+          },
+          "last_cc_to_its_gain_ms": 2.773,
+          "agent_cpu_pct": 5.3
+        },
+        {
+          "rate_hz": 50.0,
+          "seconds": 3.0,
+          "ccs": 150,
+          "pairs_set": 150,
+          "pairs_per_s": 50.0,
+          "share_of_ccs_set": 1.0,
+          "staleness": {
+            "n": 150,
+            "min_ms": 0.915,
+            "median_ms": 1.417,
+            "p95_ms": 1.977,
+            "max_ms": 12.989
+          },
+          "last_cc_to_its_gain_ms": 2.374,
+          "agent_cpu_pct": 8.3
+        },
+        {
+          "rate_hz": 100.0,
+          "seconds": 3.0,
+          "ccs": 300,
+          "pairs_set": 300,
+          "pairs_per_s": 100.0,
+          "share_of_ccs_set": 1.0,
+          "staleness": {
+            "n": 300,
+            "min_ms": 0.895,
+            "median_ms": 1.324,
+            "p95_ms": 1.615,
+            "max_ms": 11.165
+          },
+          "last_cc_to_its_gain_ms": 2.498,
+          "agent_cpu_pct": 15.2
+        },
+        {
+          "rate_hz": 200.0,
+          "seconds": 3.0,
+          "ccs": 600,
+          "pairs_set": 597,
+          "pairs_per_s": 199.0,
+          "share_of_ccs_set": 0.995,
+          "staleness": {
+            "n": 597,
+            "min_ms": 0.805,
+            "median_ms": 1.203,
+            "p95_ms": 1.63,
+            "max_ms": 8.935
+          },
+          "last_cc_to_its_gain_ms": 2.791,
+          "agent_cpu_pct": 28.7
+        },
+        {
+          "rate_hz": 500.0,
+          "seconds": 3.0,
+          "ccs": 1500,
+          "pairs_set": 940,
+          "pairs_per_s": 313.3,
+          "share_of_ccs_set": 0.627,
+          "staleness": {
+            "n": 940,
+            "min_ms": 0.852,
+            "median_ms": 1.949,
+            "p95_ms": 3.006,
+            "max_ms": 8.419
+          },
+          "last_cc_to_its_gain_ms": 3.214,
+          "agent_cpu_pct": 44.3
+        },
+        {
+          "rate_hz": 1000.0,
+          "seconds": 3.0,
+          "ccs": 3000,
+          "pairs_set": 970,
+          "pairs_per_s": 323.3,
+          "share_of_ccs_set": 0.323,
+          "staleness": {
+            "n": 970,
+            "min_ms": 0.059,
+            "median_ms": 1.461,
+            "p95_ms": 2.155,
+            "max_ms": 6.079
+          },
+          "last_cc_to_its_gain_ms": 4.734,
+          "agent_cpu_pct": 51.5
+        }
+      ],
+      "errors": null
+    },
+    "sequential": {
+      "first": {
+        "spacing_s": 0.1,
+        "heel_send": {
+          "n": 1,
+          "min_ms": 8.349,
+          "median_ms": 8.349,
+          "p95_ms": 8.349,
+          "max_ms": 8.349
+        },
+        "toe_send": {
+          "n": 1,
+          "min_ms": 31.979,
+          "median_ms": 31.979,
+          "p95_ms": 31.979,
+          "max_ms": 31.979
+        },
+        "both": {
+          "n": 1,
+          "min_ms": 31.979,
+          "median_ms": 31.979,
+          "p95_ms": 31.979,
+          "max_ms": 31.979
+        },
+        "gap_between_the_two": {
+          "n": 1,
+          "min_ms": 23.63,
+          "median_ms": 23.63,
+          "p95_ms": 23.63,
+          "max_ms": 23.63
+        },
+        "heel_first_every_time": true,
+        "missed": 0
+      },
+      "held": {
+        "spacing_s": 0.1,
+        "heel_send": {
+          "n": 100,
+          "min_ms": 3.136,
+          "median_ms": 4.03,
+          "p95_ms": 4.852,
+          "max_ms": 5.325
+        },
+        "toe_send": {
+          "n": 100,
+          "min_ms": 6.25,
+          "median_ms": 27.763,
+          "p95_ms": 29.161,
+          "max_ms": 31.662
+        },
+        "both": {
+          "n": 100,
+          "min_ms": 6.25,
+          "median_ms": 27.763,
+          "p95_ms": 29.161,
+          "max_ms": 31.662
+        },
+        "gap_between_the_two": {
+          "n": 100,
+          "min_ms": 2.659,
+          "median_ms": 23.727,
+          "p95_ms": 24.78,
+          "max_ms": 26.786
+        },
+        "heel_first_every_time": true,
+        "missed": 0
+      },
+      "fresh": {
+        "spacing_s": 1.3,
+        "heel_send": {
+          "n": 15,
+          "min_ms": 8.067,
+          "median_ms": 9.437,
+          "p95_ms": 28.871,
+          "max_ms": 28.871
+        },
+        "toe_send": {
+          "n": 15,
+          "min_ms": 31.204,
+          "median_ms": 33.268,
+          "p95_ms": 53.683,
+          "max_ms": 53.683
+        },
+        "both": {
+          "n": 15,
+          "min_ms": 31.204,
+          "median_ms": 33.268,
+          "p95_ms": 53.683,
+          "max_ms": 53.683
+        },
+        "gap_between_the_two": {
+          "n": 15,
+          "min_ms": 23.137,
+          "median_ms": 23.9,
+          "p95_ms": 24.812,
+          "max_ms": 24.812
+        },
+        "heel_first_every_time": true,
+        "missed": 0
+      },
+      "rates": [
+        {
+          "rate_hz": 25.0,
+          "seconds": 3.0,
+          "ccs": 75,
+          "pairs_set": 67,
+          "pairs_per_s": 22.3,
+          "share_of_ccs_set": 0.893,
+          "staleness": {
+            "n": 67,
+            "min_ms": 3.185,
+            "median_ms": 24.352,
+            "p95_ms": 41.593,
+            "max_ms": 43.194
+          },
+          "last_cc_to_its_gain_ms": 35.764,
+          "agent_cpu_pct": 7.7
+        },
+        {
+          "rate_hz": 50.0,
+          "seconds": 3.0,
+          "ccs": 150,
+          "pairs_set": 74,
+          "pairs_per_s": 24.7,
+          "share_of_ccs_set": 0.493,
+          "staleness": {
+            "n": 74,
+            "min_ms": 2.905,
+            "median_ms": 12.972,
+            "p95_ms": 22.303,
+            "max_ms": 46.987
+          },
+          "last_cc_to_its_gain_ms": 70.692,
+          "agent_cpu_pct": 8.3
+        },
+        {
+          "rate_hz": 100.0,
+          "seconds": 3.0,
+          "ccs": 300,
+          "pairs_set": 68,
+          "pairs_per_s": 22.7,
+          "share_of_ccs_set": 0.227,
+          "staleness": {
+            "n": 68,
+            "min_ms": 2.877,
+            "median_ms": 8.552,
+            "p95_ms": 12.911,
+            "max_ms": 20.012
+          },
+          "last_cc_to_its_gain_ms": 32.554,
+          "agent_cpu_pct": 9.2
+        },
+        {
+          "rate_hz": 200.0,
+          "seconds": 3.0,
+          "ccs": 600,
+          "pairs_set": 75,
+          "pairs_per_s": 25.0,
+          "share_of_ccs_set": 0.125,
+          "staleness": {
+            "n": 75,
+            "min_ms": 2.591,
+            "median_ms": 5.63,
+            "p95_ms": 8.135,
+            "max_ms": 35.298
+          },
+          "last_cc_to_its_gain_ms": 59.354,
+          "agent_cpu_pct": 10.8
+        },
+        {
+          "rate_hz": 500.0,
+          "seconds": 3.0,
+          "ccs": 1500,
+          "pairs_set": 73,
+          "pairs_per_s": 24.3,
+          "share_of_ccs_set": 0.049,
+          "staleness": {
+            "n": 73,
+            "min_ms": 3.084,
+            "median_ms": 4.362,
+            "p95_ms": 6.157,
+            "max_ms": 27.891
+          },
+          "last_cc_to_its_gain_ms": 51.987,
+          "agent_cpu_pct": 16.7
+        },
+        {
+          "rate_hz": 1000.0,
+          "seconds": 3.0,
+          "ccs": 3000,
+          "pairs_set": 72,
+          "pairs_per_s": 24.0,
+          "share_of_ccs_set": 0.024,
+          "staleness": {
+            "n": 72,
+            "min_ms": 0.062,
+            "median_ms": 3.886,
+            "p95_ms": 5.282,
+            "max_ms": 37.632
+          },
+          "last_cc_to_its_gain_ms": 61.385,
+          "agent_cpu_pct": 21.5
+        }
+      ],
+      "errors": null
+    }
+  }
+}

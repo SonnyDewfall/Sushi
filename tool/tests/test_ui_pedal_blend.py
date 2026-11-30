@@ -349,9 +349,13 @@ def test_a_second_driver_is_refused_by_the_agent_and_said_in_a_few_words(browser
     page.close()
 
 
-def test_a_blend_refused_for_unsaved_work_is_saved_then_assigned(browser, pedals_served):
-    """As the other assignments: a blend that waits for a restart while
-    knobs are unsaved is refused, and Save & assign does both."""
+def test_a_blend_with_unsaved_work_plays_at_once_and_asks_for_no_save(browser, pedals_served):
+    """#267: a blend is the agent's binding, not Sushi's mapping, so it
+    plays at once as a footswitch's assignment does: with knobs turned and
+    not saved there is no restart to lose them, so nothing is refused,
+    nothing is saved first, and no restart is offered. (A blend was
+    refused here, and Save & assign offered, while it was two of Sushi's
+    mappings that waited for a restart.)"""
     from sushi_rig import agent_client
 
     s = pedals_served
@@ -361,16 +365,13 @@ def test_a_blend_refused_for_unsaved_work_is_saved_then_assigned(browser, pedals
     assert agent_client.ask(s.url, "POST", "/live/parameter",
                             {"processor": "overdrive", "parameter": "Drive", "value": 0.4})[0] == 200
     open_panel(p, "vocal").get_by_label("vocal blend", exact=True).select_option("pedal")
-    refused = p.locator(".activity .pedal-refused")
-    expect(refused.locator("strong")).to_have_text("Not assigned")
-    assert midi_of(s) is None
-    p.locator(".activity").get_by_role("button", name="Save & assign").click()
-    offer = p.locator(".activity .pedal-result").get_by_role("button", name="Restart", exact=True)
-    expect(offer).to_be_visible()
+    result = p.locator(".activity .pedal-result")
+    expect(result).to_contain_text("Assigned pedal: blend vocal → board")
+    expect(p.locator(".activity .pedal-refused")).to_have_count(0)
+    expect(result.get_by_role("button", name="Restart", exact=True)).to_have_count(0)
     assert midi_of(s)["controls"] == [{"control": "pedal", "blend": ["vocal", "board"]}], "vocal at the heel"
-    offer.click()
-    p.locator(".activity").get_by_role("group", name="Restart?").get_by_role("button", name="Yes").click()
-    until(lambda: ["restart"] in s.lifecycle.calls)
+    assert "restart" not in [c[0] for c in s.lifecycle.calls if c]
+    assert s.save.config["_midi_agent"][0]["sends"] == ["vocal_send", "board_send"], "the running rig serves it"
     page.close()
 
 

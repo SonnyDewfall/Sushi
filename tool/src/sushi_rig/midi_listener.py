@@ -1,12 +1,13 @@
 """The agent's MIDI listener (#34, #93): the pedal bindings Sushi cannot serve.
 
-A rig's `midi:` section compiles to Sushi's own `cc_mappings` for sweeps,
-blends and volumes, which run in the engine with nothing from here.
+A rig's `midi:` section compiles to Sushi's own `cc_mappings` for sweeps
+and volumes, which run in the engine with nothing from here.
 Sushi 1.3.0 cannot do the rest -- `midi_dispatcher.cpp` has no CC-to-bypass,
-and its Program Change reaches a plugin's program, not a rig -- so
-`compile_midi` writes those into the compiled config under `_midi_agent`
-(`rigfile.AGENT_BINDINGS`), and the agent serves them by opening the
-controller's port itself:
+its Program Change reaches a plugin's program, not a rig, and a mapping is a
+straight line in the parameter's normalised domain, which cannot draw a
+crossfade -- so `compile_midi` writes those into the compiled config under
+`_midi_agent` (`rigfile.AGENT_BINDINGS`), and the agent serves them by
+opening the controller's port itself:
 
 - a note on a bypass: each press (note on) toggles the plugin's bypass;
 - a CC on a bypass: a switch, on (the effect engaged) at 64 and above, off
@@ -22,6 +23,10 @@ controller's port itself:
   is ignored;
 - a pedal on a channel's volume (#191): at or below its heel the agent
   silences the send, which Sushi's own mapping leaves 40 dB down;
+- a pedal blending two channels (#267): each CC sets both sends' gain, an
+  equal-power crossfade (`blend_gains`), the heel channel's send first. A
+  burst faster than Sushi answers is coalesced: the agent sends the latest
+  value once the last set is done, and never a backlog;
 - a Program Change: program n selects the nth rig in config/rigs/, sorted by
   file name, brought up by the agent's lifecycle;
 - a footswitch with a job (#191, #224), from the machine file rather than the
@@ -81,6 +86,7 @@ from __future__ import annotations
 
 import errno
 import json
+import math
 import sys
 import threading
 import time
@@ -113,6 +119,18 @@ SUSHI_CLIENT = "Sushi"
 
 CHANNELS = 16
 MIDI_MAX = 127
+
+# A blend's crossfade (#267), in one place, so the heel and toe cuffs (#222)
+# can feed it later: equal power, from `BLEND_HEEL` (the heel channel alone)
+# to `BLEND_TOE` (the toe channel alone), the CC values each end is at. The
+# send's gain is linear in dB over `SEND_DB` (rigfile.LEVEL_RANGE, which this
+# must not import; test_midi_listener.py checks they agree), and a gain below
+# its floor is its minimum, 0.0: what the volume pedal's heel snap silences a
+# send to. A blend never touches a send's bypass, which is the mute's (#210).
+BLEND_CURVE = "equal-power"
+BLEND_HEEL = 0
+BLEND_TOE = MIDI_MAX
+SEND_DB = (-120.0, 24.0)
 
 # The alsa-midi names `AlsaPort` uses; test_midi_alsa.py checks each exists in
 # the installed version (`Owner.attribute`, or a module-level name).
@@ -229,6 +247,61 @@ def decode(data: bytes | Sequence[int]) -> Message | None:
 
 
 # --------------------------------------------------------------------------- #
+# A blend's curve (#267)
+# --------------------------------------------------------------------------- #
+
+def blend_position(value: float, heel: float = BLEND_HEEL, toe: float = BLEND_TOE) -> float:
+    """Where a pedal at CC `value` is between the blend's heel end (0) and
+    its toe end (1), clamped: a value at or past an end is that end. Pure."""
+    if toe <= heel:
+        raise ValueError(f"a blend's toe ({toe}) must be above its heel ({heel})")
+    return min(1.0, max(0.0, (float(value) - heel) / (toe - heel)))
+
+
+def blend_db(x: float) -> tuple[float, float]:
+    """The equal-power crossfade at position `x` (0 at the heel, 1 at the
+    toe), as each channel's dB below its own level: the heel channel's
+    20*log10(cos(x*pi/2)) and the toe channel's 20*log10(sin(x*pi/2)), both
+    about -3.01 at the middle, and -inf (silent) at the far end. Pure."""
+    x = min(1.0, max(0.0, float(x)))
+
+    def db(amplitude: float) -> float:
+        return 20.0 * math.log10(amplitude) if amplitude > 0.0 else -math.inf
+
+    # The ends exactly: cos(pi/2) in floating point is 6e-17, not 0.
+    heel = -math.inf if x >= 1.0 else db(math.cos(x * math.pi / 2))
+    toe = -math.inf if x <= 0.0 else db(math.sin(x * math.pi / 2))
+    return heel, toe
+
+
+def level_gain(level_db: float) -> float:
+    """A level in dB as the send's normalised gain (rigfile.level_to_gain),
+    clamped to the send's range; -inf, or anything below its floor, is 0.0,
+    the send's minimum. Pure."""
+    low, high = SEND_DB
+    if level_db == -math.inf or level_db <= low:
+        return 0.0
+    return min(1.0, (float(level_db) - low) / (high - low))
+
+
+def blend_gains(value: float, levels: Sequence[float], heel: float = BLEND_HEEL,
+                toe: float = BLEND_TOE) -> tuple[float, float]:
+    """The two send gains, normalised, of a blend whose pedal is at CC
+    `value`: `(heel channel's, toe channel's)`. `levels` is each channel's
+    level as its send's normalised gain, which is its loudest: the heel
+    channel is at it at the heel and the toe channel at the toe, each its
+    level plus `blend_db`, and silent (0.0) at its far end. Pure."""
+    low, high = SEND_DB
+
+    def gain(level: float, offset: float) -> float:
+        # At its own end a channel is its level exactly, not a round trip through dB.
+        return float(level) if offset == 0.0 else level_gain(low + float(level) * (high - low) + offset)
+
+    off_heel, off_toe = blend_db(blend_position(value, heel, toe))
+    return gain(levels[0], off_heel), gain(levels[1], off_toe)
+
+
+# --------------------------------------------------------------------------- #
 # The bindings
 # --------------------------------------------------------------------------- #
 
@@ -243,8 +316,8 @@ class Binding:
     kind: str  # "note" | "cc"
     number: int
     channel: int | None
-    action: str  # "bypass" | "mute" | "step" | "mute_all" | "snap"
-    target: str  # for a step, "previous" or "next"; for mute_all, the master
+    action: str  # "bypass" | "mute" | "step" | "mute_all" | "snap" | "blend"
+    target: str  # for a step, "previous" or "next"; for mute_all, the master; for a blend, the heel's send
     written: str
     # A CC's switch behaviour (#191): "momentary" is pressed when its value
     # rises through 64, "single" by every message, and either toggles;
@@ -258,13 +331,31 @@ class Binding:
     heel: int = 0
     low: float = 0.0
     high: float = 0.0
+    # A pedal blending two channels (#267, action "blend"): `sends` the heel
+    # channel's send and the toe channel's, `levels` each channel's level as
+    # its send's normalised gain (its loudest), `curve` the crossfade
+    # (`BLEND_CURVE`), and `heel` and `toe` the CC values at which each
+    # channel is alone (`BLEND_HEEL`, `BLEND_TOE` as compiled now).
+    sends: tuple[str, ...] = ()
+    levels: tuple[float, ...] = ()
+    curve: str | None = None
+    toe: int = MIDI_MAX
 
     def describe(self) -> str:
         on = "all channels" if self.channel is None else f"channel {self.channel}"
         how = f" ({self.switch})" if self.switch else ""
         if self.action == "snap":
             return f"{self.control}: {self.kind} {self.number} on {on}, silence {self.written} at the heel ({self.heel})"
+        if self.action == "blend":
+            return f"{self.control}: {self.kind} {self.number} on {on}, blend {self.written} ({self.curve})"
         return f"{self.control}: {self.kind} {self.number} on {on}{how}, {self.action} {self.written}"
+
+    def blend_at(self, value: int) -> tuple[tuple[str, float], tuple[str, float]]:
+        """The two sets a blend binding's pedal at `value` makes, in the
+        order they are sent: the heel channel's send, then the toe
+        channel's, each with its normalised gain (`blend_gains`)."""
+        heel_gain, toe_gain = blend_gains(value, self.levels, self.heel, self.toe)
+        return (self.sends[0], heel_gain), (self.sends[1], toe_gain)
 
     def gain_at(self, value: int) -> float:
         """The send gain a snap binding's pedal at `value` should have: silent
@@ -292,6 +383,7 @@ class Bindings:
 
 _CONTROL_KEYS = ("control", "note", "cc", "channel", "bypass", "mute", "switch")
 _SNAP_KEYS = ("control", "cc", "channel", "snap", "heel", "low", "high")
+_BLEND_KEYS = ("control", "cc", "channel", "blend", "sends", "levels", "curve", "heel", "toe")
 SWITCH_BEHAVIOURS = ("momentary", "single", "latching")  # machine.BEHAVIOURS, which this must not import
 PRESSED = ("momentary", "single")  # the behaviours whose press toggles
 _PROGRAM_KEYS = ("programs", "port", "channel")
@@ -343,6 +435,11 @@ def parse_bindings(raw: Any) -> Bindings:
             if snap is not None:
                 controls.append(snap)
             continue
+        if "blend" in entry:
+            blend = _blend(entry, at, problems)
+            if blend is not None:
+                controls.append(blend)
+            continue
         problems += [f"{at}: unknown key {k!r}" for k in entry if k not in _CONTROL_KEYS]
         sends = [k for k in ("note", "cc") if k in entry]
         does = [k for k in ("bypass", "mute") if k in entry]
@@ -383,11 +480,11 @@ def parse_bindings(raw: Any) -> Bindings:
             continue
         claimed.setdefault((kind, number), []).append((channel, name))
         controls.append(Binding(name, kind, number, channel, action, target, written, switch))
-    for snap in (b for b in controls if b.action == "snap"):
-        clash = next((b.control for b in controls if b is not snap and b.kind == "cc" and b.number == snap.number
-                      and (b.channel is None or snap.channel is None or b.channel == snap.channel)), None)
+    for pedal in (b for b in controls if b.action in ("snap", "blend")):
+        clash = next((b.control for b in controls if b is not pedal and b.kind == "cc" and b.number == pedal.number
+                      and (b.channel is None or pedal.channel is None or b.channel == pedal.channel)), None)
         if clash is not None:
-            problems.append(f"{snap.control!r} and {clash!r} both send cc {snap.number} on overlapping channels")
+            problems.append(f"{pedal.control!r} and {clash!r} both send cc {pedal.number} on overlapping channels")
     if problems:
         raise BindingError(problems)
     return Bindings(tuple(controls), programs)
@@ -418,6 +515,51 @@ def _snap(entry: dict[str, Any], at: str, problems: list[str]) -> Binding | None
     channel = _channel(entry.get("channel", "all"), at, problems)
     return Binding(name, "cc", number, channel, "snap", channel_name + "_send", channel_name,
                    heel=heel, low=float(low), high=float(high))
+
+
+def _blend(entry: dict[str, Any], at: str, problems: list[str]) -> Binding | None:
+    """A pedal blending two channels (#267): `compile_midi`'s `{"control",
+    "cc", "channel", "blend": [heel channel, toe channel], "sends": [their
+    sends], "levels": [their levels as normalised gain], "curve", "heel",
+    "toe"}`."""
+    problems += [f"{at}: unknown key {k!r}" for k in entry if k not in _BLEND_KEYS]
+    name, number = entry.get("control"), entry.get("cc")
+    pair, sends, levels = entry.get("blend"), entry.get("sends"), entry.get("levels")
+    heel, toe, curve = entry.get("heel"), entry.get("toe"), entry.get("curve")
+
+    def two(value: Any, ok: Callable[[Any], bool]) -> bool:
+        return isinstance(value, list) and len(value) == 2 and all(ok(v) for v in value)
+
+    def text(value: Any) -> bool:
+        return isinstance(value, str) and bool(value)
+
+    def gain(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1
+
+    if not isinstance(name, str) or not name:
+        problems.append(f"{at}: control must name the control")
+        return None
+    if type(number) is not int or not 0 <= number <= MIDI_MAX:
+        problems.append(f"{at}: a pedal on a blend sends a cc, 0 to 127 (got {number!r})")
+        return None
+    if not two(pair, text) or pair[0] == pair[1]:
+        problems.append(f"{at}: blend must name two different channels (got {pair!r})")
+        return None
+    if not two(sends, text) or sends[0] == sends[1]:
+        problems.append(f"{at}: sends must name the two channels' sends (got {sends!r})")
+        return None
+    if not two(levels, gain):
+        problems.append(f"{at}: levels must be the two sends' gains, 0 to 1 (got {levels!r})")
+        return None
+    if curve != BLEND_CURVE:
+        problems.append(f"{at}: curve must be {BLEND_CURVE!r} (got {curve!r})")
+        return None
+    if not (type(heel) is int and type(toe) is int and 0 <= heel < toe <= MIDI_MAX):
+        problems.append(f"{at}: heel and toe must be 0 to 127, the heel below the toe (got {heel!r}, {toe!r})")
+        return None
+    channel = _channel(entry.get("channel", "all"), at, problems)
+    return Binding(name, "cc", number, channel, "blend", sends[0], f"{pair[0]} and {pair[1]}",
+                   heel=heel, toe=toe, sends=tuple(sends), levels=tuple(float(v) for v in levels), curve=curve)
 
 
 # The master track, whose own mute Mute all sets (#224): rigfile.MASTER and
@@ -556,6 +698,19 @@ class Snap:
 
 
 @dataclass(frozen=True)
+class Blend:
+    """A pedal blending two channels has moved (#267): the agent sets both
+    sends' gain to where the pedal is now (`Binding.blend_at`), the heel
+    channel's first. Sushi's own mapping cannot draw the crossfade."""
+
+    control: str
+    binding: Binding
+
+    def describe(self) -> str:
+        return f"{self.control}: blend {self.binding.written} to the pedal's position"
+
+
+@dataclass(frozen=True)
 class Refused:
     """A message that was bound and cannot be acted on, and why: said, not dropped."""
 
@@ -567,7 +722,8 @@ class Refused:
 
 
 # What `dispatch` decides: one of these, or None for nothing to do.
-Action = Union[ToggleBypass, SetBypass, ToggleMute, SetMute, SelectRig, StepRig, StepTo, MuteAll, Snap, Refused]
+Action = Union[ToggleBypass, SetBypass, ToggleMute, SetMute, SelectRig, StepRig, StepTo, MuteAll, Snap, Blend,
+               Refused]
 
 
 def _on(channel: int | None, message: Message) -> bool:
@@ -621,7 +777,8 @@ def dispatch(
     on, or the channel muted, at 64 and above (`SetBypass`, `SetMute`).
 
     A pedal on a volume (`snap`) is `Snap` at or below its heel and None
-    above it, where Sushi's own mapping has it.
+    above it, where Sushi's own mapping has it. A pedal on a blend is
+    `Blend` at every value (#267): the agent draws the whole curve.
 
     `switches` holds each switch's last level under its control's name, the
     time of its last press under `("pressed", control)` and of a momentary
@@ -655,6 +812,8 @@ def dispatch(
             if message.value <= binding.heel:
                 return Snap(binding.control, binding.target, binding), switches
             return None, switches
+        if binding.action == "blend":
+            return Blend(binding.control, binding), switches
         on = message.value >= SWITCH_ON
         if binding.switch in PRESSED:
             level = {**switches, binding.control: on}
@@ -688,12 +847,14 @@ def dispatch(
 
 
 def snap_binding(message: Message | None, bindings: Bindings) -> Binding | None:
-    """The pedal-on-a-volume binding `message` moves, if any: the agent keeps
-    each one's latest value, so a silencing that lands after the pedal has
-    left the heel puts Sushi's value back rather than leaving it silent."""
+    """The pedal binding `message` moves, if any: a pedal on a volume
+    (`snap`) or on a blend (#267). The agent keeps each one's latest value,
+    so a silencing that lands after the pedal has left the heel puts
+    Sushi's value back rather than leaving it silent, and a blend's sets
+    end on where the pedal is now, however many values came meanwhile."""
     if message is None or message.kind != "cc":
         return None
-    return next((b for b in bindings.controls if b.action == "snap" and b.number == message.number
+    return next((b for b in bindings.controls if b.action in ("snap", "blend") and b.number == message.number
                  and _on(b.channel, message)), None)
 
 
@@ -808,8 +969,9 @@ class Feed:
     link_reason: str | None = None
     # The CCs Sushi moves a parameter by on this feed (#139): the running
     # config's cc_mappings, `(cc number, channel or None for all)`, for the
-    # feed linked to Sushi; empty for any other. A sweep, a volume or a
-    # blend: what a message of one changes is in /live, not only /health.
+    # feed linked to Sushi; empty for any other. A sweep or a volume: what
+    # a message of one changes is in /live, not only /health. (A blend is
+    # the agent's own write since #267, and pushes "live" itself.)
     sushi_ccs: tuple[tuple[int, int | None], ...] = ()
 
     def moves_sushi(self, message: "Message") -> bool:
@@ -1019,7 +1181,7 @@ def plan_for(described: dict[str, Any], root: Path) -> Plan | Off:
             sushi_port, reason = (own_port if type(own_port) is int else 0), None
         elif c == required:
             sushi_port, reason = None, (f"not linked to Sushi: {name}'s map has Sushi play nothing of it (no "
-                                        "volume, sweep or blend), so it needs no link")
+                                        "volume or sweep; a blend is the agent's), so it needs no link")
         else:
             sushi_port = None
             reason = _clash(c, heard, mappings, name) or (
@@ -1190,9 +1352,9 @@ class AlsaPort:
     sequencer). NOT VERIFIED against a sequencer: nothing here has run with
     /dev/snd/seq, and the hot-plug is shown against a stand-in for alsa-midi.
 
-    **The link to Sushi (#210).** Sushi's `cc_mappings` (sweeps, volumes,
-    blends) act only on what reaches Sushi's own MIDI input, and the patchbay
-    links audio alone, so with `sushi_port` given this subscribes Sushi's
+    **The link to Sushi (#210).** Sushi's `cc_mappings` (sweeps and
+    volumes; a blend is the agent's since #267) act only on what reaches
+    Sushi's own MIDI input, and the patchbay links audio alone, so with `sushi_port` given this subscribes Sushi's
     input number `sushi_port` (`sushi_input`) to the pedal, as `aconnect
     "<pedal>" "Sushi:0"` does: by name, whenever the pedal is attached and
     Sushi is listed. What there is is read from ALSA's own lists each time

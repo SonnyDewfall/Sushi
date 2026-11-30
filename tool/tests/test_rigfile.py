@@ -668,21 +668,31 @@ def _midi_rig(controls, level=-6.0, **extra):
     }
 
 
-def test_a_blend_is_two_send_mappings_on_one_cc_in_opposite_directions():
-    """Sushi computes min + (max - min) * value / 127, so a reversed range
-    inverts: heel is the first channel at its own level, toe the second at
-    its own level. A channel's level is its loudest, so the blend respects
-    the mix. Verified against midi_dispatcher.cpp, 1.3.0."""
+def test_a_blend_is_the_agents_crossfade_and_not_a_cc_mapping():
+    """#267: Sushi's mapping is a straight line in the send's normalised
+    domain, which is linear in dB from -120, so the two opposite mappings a
+    blend used to be left the fading channel 60 dB down at the pedal's
+    middle. The blend is the agent's binding now, an equal-power crossfade,
+    with what the listener needs: the pair (heel first), their sends, their
+    levels as normalised gain (each its loudest, so the blend respects the
+    mix), and the curve with its ends. Nothing of it is Sushi's."""
+    from sushi_rig import midi_listener
+
     rig = parse_rig(_midi_rig([{"control": "knob1", "blend": ["clean", "lead"]}]))
     section, agent = compile_midi(rig, MPD218)
-    assert agent == []
-    a, b = section["cc_mappings"]
-    assert a == {"port": 0, "channel": "all", "cc_number": 3, "plugin_name": "clean_send",
-                 "parameter_name": "gain", "min_range": round(level_to_gain(0.0), 6), "max_range": 0.0,
-                 "mode": "absolute"}
-    assert b == {"port": 0, "channel": "all", "cc_number": 3, "plugin_name": "lead_send",
-                 "parameter_name": "gain", "min_range": 0.0, "max_range": round(level_to_gain(-6.0), 6),
-                 "mode": "absolute"}
+    assert section == {}, "no cc_mapping for a blend"
+    assert agent == [{"control": "knob1", "cc": 3, "channel": "all", "blend": ["clean", "lead"],
+                      "sends": ["clean_send", "lead_send"],
+                      "levels": [round(level_to_gain(0.0), 6), round(level_to_gain(-6.0), 6)],
+                      "curve": "equal-power", "heel": 0, "toe": 127}]
+    (binding,) = midi_listener.parse_bindings(agent).controls
+    assert binding.action == "blend" and binding.levels == (round(level_to_gain(0.0), 6), round(level_to_gain(-6.0), 6))
+    # Beside a sweep, Sushi still gets the sweep and only the sweep.
+    rig = parse_rig(_midi_rig([{"control": "knob1", "blend": ["clean", "lead"]},
+                               {"control": "knob2", "parameter": "lead/hall/Mix"}]))
+    section, agent = compile_midi(rig, MPD218)
+    assert [m["plugin_name"] for m in section["cc_mappings"]] == ["hall"]
+    assert [a["control"] for a in agent] == ["knob1"]
 
 
 def test_a_parameter_compiles_natively_and_a_mute_and_a_bypass_go_to_the_agent():
@@ -758,7 +768,8 @@ def test_a_rig_with_a_map_still_compiles_for_routing_but_not_to_a_config_without
     with pytest.raises(RigFileError, match="written for controller 'mpd218', and no controller was given"):
         emit_rig(rig)
     config = emit_rig(rig, controller=MPD218)
-    assert len(config["midi"]["cc_mappings"]) == 2
+    # A blend is the agent's (#267): its binding, and no cc_mapping.
+    assert "midi" not in config and [b["blend"] for b in config[rigfile.AGENT_BINDINGS]] == [["clean", "lead"]]
 
 
 def test_a_rig_without_a_map_compiles_as_before():
@@ -769,17 +780,18 @@ def test_a_rig_without_a_map_compiles_as_before():
 @pytest.mark.slow
 def test_a_rig_with_a_midi_map_loads_in_sushi_with_its_mappings(tmp_path):
     """The one thing the pure tests cannot settle: that Sushi 1.3.0 accepts
-    what `compile_midi` writes (port 0, channel "all", two mappings on the
-    sends' gain, `midi_inputs` in the host config, and a mute, now the
-    agent's, beside them)
-    and still loads the rig. Headless, through `verify`, which also reads
+    what `compile_midi` writes (port 0, channel "all", a mapping on a send's
+    gain, `midi_inputs` in the host config, and the agent's bindings beside
+    it: a volume's heel and a mute) and still loads the rig. (A blend was
+    the two mappings on the sends' gain here until #267 made it the
+    agent's: a volume is what maps a send's gain now.) Headless, through `verify`, which also reads
     every send's destination back. Every chain is emptied first, the
     master's included: a made-up LV2 URI fails to load with "Failed to load
     tracks", which is how the first version of this test failed in CI."""
     from sushi_rig.verify import verify
 
     rig = parse_rig(_midi_rig([
-        {"control": "knob1", "blend": ["clean", "lead"]},
+        {"control": "knob1", "volume": "clean"},
         {"control": "knob2", "mute": "lead"},
     ]))
     for channel in rig.channels:
@@ -803,6 +815,9 @@ def test_the_agents_bindings_and_the_midi_port_are_written_into_the_config():
     config = emit_rig(rig, controller=MPD218, captured={"processors": {"drive": {"bypassed": True}}})
     assert config["host_config"]["midi_inputs"] == 2
     assert config[AGENT_BINDINGS] == [
+        {"control": "knob1", "cc": 3, "channel": "all", "blend": ["clean", "lead"],
+         "sends": ["clean_send", "lead_send"], "levels": [round(level_to_gain(0.0), 6), round(level_to_gain(-6.0), 6)],
+         "curve": "equal-power", "heel": 0, "toe": 127},
         {"control": "pad1", "note": 36, "channel": "all", "bypass": "lead/drive"},
         {"programs": "rigs", "port": 1, "channel": "all"},
     ]
@@ -1136,3 +1151,35 @@ def test_the_agent_reads_what_the_compiler_writes_for_a_volume_pedal():
     (snap,) = parse_bindings(agent).controls
     assert (snap.action, snap.target, snap.heel) == ("snap", "lead_send", 0)
     assert snap.gain_at(127) == round(level_to_gain(-6.0), 6) and snap.gain_at(0) == 0.0
+
+
+def test_a_blend_follows_the_pedals_travel_so_the_toe_channel_is_silent_at_a_resting_heel():
+    """#267's review: the owner's FBV is `range: [20, 127]` and its heel
+    rests at 8 to 13. The blend's ends are the pedal's travel, as a
+    volume's heel is, and a value below the heel is the heel end: the toe
+    channel silent at 8, 13 and 20 (with 0 to 127 it was 12 to 20 dB down
+    there, clearly heard), and both 3 dB down at the travel's middle."""
+    import copy
+    import math
+
+    from sushi_rig import midi_listener
+
+    controller = copy.deepcopy(FBV)
+    controller["model"]["pedal"]["range"] = [20, 127]
+    rig = parse_rig(_midi_rig([{"control": "pedal", "blend": ["clean", "lead"]}]))
+    _, agent = compile_midi(rig, controller)
+    (raw,) = [b for b in agent if "blend" in b]
+    assert (raw["heel"], raw["toe"]) == (20, 127)
+    (blend,) = midi_listener.parse_bindings([raw]).controls
+    for value in (8, 13, 20):
+        (_, heel), (_, toe) = blend.blend_at(value)
+        assert toe == 0.0, f"the toe channel is silent at {value}"
+        assert heel == blend.levels[0], f"the heel channel at its level at {value}"
+    middle = (20 + 127) / 2
+    heel, toe = midi_listener.blend_gains(middle, blend.levels, blend.heel, blend.toe)
+    assert gain_to_level(heel) - 0.0 == pytest.approx(-3.0, abs=0.1)
+    assert gain_to_level(toe) - (-6.0) == pytest.approx(-3.0, abs=0.1)
+    assert midi_listener.blend_db(0.5)[0] == pytest.approx(20 * math.log10(math.cos(math.pi / 4)))
+    # An untyped control (the MPD218's knob) keeps the full travel.
+    _, agent = compile_midi(parse_rig(_midi_rig([{"control": "knob1", "blend": ["clean", "lead"]}])), MPD218)
+    assert (agent[0]["heel"], agent[0]["toe"]) == (0, 127)

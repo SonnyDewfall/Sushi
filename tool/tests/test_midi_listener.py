@@ -837,6 +837,107 @@ def test_a_pedal_binding_compile_midi_does_not_write_is_refused(raw, said):
         parse_bindings(raw)
 
 
+# --------------------------------------------------------------------------- #
+# #267: a blend is the agent's, an equal-power crossfade
+# --------------------------------------------------------------------------- #
+
+import math  # noqa: E402
+
+from sushi_rig.rigfile import LEVEL_RANGE, gain_to_level, level_to_gain  # noqa: E402
+
+BLEND = {"control": "pedal", "cc": 7, "channel": 0, "blend": ["clean", "lead"],
+         "sends": ["clean_send", "lead_send"], "levels": [round(level_to_gain(0.0), 6), round(level_to_gain(-6.0), 6)],
+         "curve": "equal-power", "heel": 0, "toe": 127}
+
+
+def db_below(gain, level):
+    """How far a send's normalised `gain` is below `level` dB."""
+    return gain_to_level(gain) - level
+
+
+def test_the_send_range_the_curve_uses_is_the_compilers():
+    assert ml.SEND_DB == LEVEL_RANGE
+    assert ml.level_gain(-6.0) == pytest.approx(level_to_gain(-6.0))
+    assert ml.level_gain(-math.inf) == 0.0 and ml.level_gain(-130.0) == 0.0 and ml.level_gain(30.0) == 1.0
+    assert (ml.BLEND_CURVE, ml.BLEND_HEEL, ml.BLEND_TOE) == ("equal-power", 0, 127)
+
+
+@pytest.mark.parametrize("levels", [(0.0, -6.0), (-12.0, 3.0)])
+def test_the_blend_curve_is_equal_power(levels):
+    """The owner's curve (#267), pure: with x = CC/127, the heel channel at
+    its level + 20*log10(cos(x*pi/2)) and the toe channel at its level +
+    20*log10(sin(x*pi/2)). Each is at its full level at its own end and
+    silent (the send's minimum, 0.0) at the far one; both are 3 dB down,
+    within a tenth, at the middle; the heel channel only falls and the toe
+    channel only rises as the pedal goes down."""
+    gains = [level_to_gain(level) for level in levels]
+
+    def at(value):
+        return ml.blend_gains(value, gains)
+
+    heel_end, toe_end = at(0), at(127)
+    assert heel_end == (gains[0], 0.0), "the heel: its channel alone, at its level"
+    assert toe_end == (0.0, gains[1]), "the toe: its channel alone, at its level"
+    middle = at(127 / 2)
+    assert db_below(middle[0], levels[0]) == pytest.approx(-3.0, abs=0.1)
+    assert db_below(middle[1], levels[1]) == pytest.approx(-3.0, abs=0.1)
+    for value in (63, 64):  # the two CCs either side of the middle
+        assert db_below(at(value)[0], levels[0]) == pytest.approx(-3.0, abs=0.1)
+        assert db_below(at(value)[1], levels[1]) == pytest.approx(-3.0, abs=0.1)
+    curve = [at(value) for value in range(128)]
+    heel, toe = [g for g, _ in curve], [g for _, g in curve]
+    assert all(a > b for a, b in zip(heel, heel[1:])), "the heel channel falls at every step"
+    assert all(a < b for a, b in zip(toe, toe[1:])), "the toe channel rises at every step"
+    # The dB the owner wrote, at a value in between.
+    x = 32 / 127
+    assert db_below(at(32)[0], levels[0]) == pytest.approx(20 * math.log10(math.cos(x * math.pi / 2)), abs=1e-3)
+    assert db_below(at(32)[1], levels[1]) == pytest.approx(20 * math.log10(math.sin(x * math.pi / 2)), abs=1e-3)
+
+
+def test_the_curves_heel_and_toe_ends_are_its_parameters():
+    """For the cuffs to come (#222): the ends move the curve, and a value
+    past an end is that end."""
+    gains = (level_to_gain(0.0), level_to_gain(0.0))
+    assert ml.blend_gains(10, gains, heel=10, toe=110) == (gains[0], 0.0)
+    assert ml.blend_gains(0, gains, heel=10, toe=110) == (gains[0], 0.0)
+    assert ml.blend_gains(120, gains, heel=10, toe=110) == (0.0, gains[1])
+    assert ml.blend_position(60, 10, 110) == 0.5
+    with pytest.raises(ValueError):
+        ml.blend_position(60, 110, 10)
+
+
+def test_a_cc_on_a_blend_is_a_blend_of_both_sends_heel_first():
+    parsed = parse_bindings([BLEND])
+    (blend,) = parsed.controls
+    assert (blend.action, blend.sends, blend.written, blend.curve) == (
+        "blend", ("clean_send", "lead_send"), "clean and lead", "equal-power")
+    for value in (0, 1, 64, 126, 127):
+        action, switches = dispatch(cc(value, 7), parsed, {})
+        assert action == ml.Blend("pedal", blend) and switches == {}
+    assert dispatch(cc(64, 8), parsed, {})[0] is None
+    assert dispatch(Message("cc", 1, 7, 64), parsed, {})[0] is None, "another channel"
+    (first, a), (second, b) = blend.blend_at(64)
+    assert (first, second) == ("clean_send", "lead_send"), "the heel channel's send first, always"
+    assert (a, b) == ml.blend_gains(64, blend.levels)
+    assert ml.snap_binding(cc(90, 7), parsed) is blend, "the agent keeps its latest value"
+
+
+@pytest.mark.parametrize("raw, said", [
+    ([dict(BLEND, blend=["clean", "clean"])], "two different channels"),
+    ([dict(BLEND, sends=["clean_send"])], "sends must name the two channels' sends"),
+    ([dict(BLEND, levels=[0.8, 1.5])], "levels must be the two sends' gains"),
+    ([dict(BLEND, curve="linear")], "curve must be 'equal-power'"),
+    ([dict(BLEND, heel=100, toe=20)], "the heel below the toe"),
+    ([dict(BLEND, cc=200)], "sends a cc, 0 to 127"),
+    ([dict(BLEND, colour="red")], "unknown key 'colour'"),
+    ([BLEND, dict(MOMENTARY_BYPASS, cc=7, channel=0)], "both send cc 7"),
+    ([BLEND, dict(SNAP, control="other")], "both send cc 7"),
+])
+def test_a_blend_binding_compile_midi_does_not_write_is_refused(raw, said):
+    with pytest.raises(BindingError, match=said):
+        parse_bindings(raw)
+
+
 def test_only_a_file_of_config_rigs_is_in_the_order(tmp_path):
     assert ml.rig_in_order("config/rigs/electric_board.yaml", tmp_path) == "electric_board"
     assert ml.rig_in_order(str(tmp_path / "config" / "rigs" / "lead.yaml"), tmp_path) == "lead"
@@ -867,7 +968,7 @@ def test_a_feed_is_required_only_for_the_controller_the_rigs_map_names(tmp_path)
 
 
 def test_a_map_of_sweeps_alone_on_the_stepping_pedal_still_requires_it(tmp_path):
-    """No bindings for the agent (a blend is Sushi's), but the rig's map is
+    """No bindings for the agent (a sweep is Sushi's), but the rig's map is
     written for the FBV: its being unplugged is the rig's problem."""
     rig = RIG.replace("controller: mpd218", "controller: fbv").replace(
         "  programs: rigs\n", "").replace("{control: pad1, bypass: lead/drive}", "{control: pedal, parameter: lead/drive/Drive}")
@@ -1541,3 +1642,52 @@ def test_up_with_no_agent_links_the_rigs_own_pedal_once_and_says_so(tmp_path, mo
     (said,) = ml.link_once(described, tmp_path, wait=0.05)
     assert "not linked" in said and alsa.links == [], said
     assert "could not say" in ml.link_once({"running": True, "config": "/nowhere"}, tmp_path)[0]
+
+
+BLEND_RIG = """\
+kind: rig
+schema_version: 1
+name: lead
+channels:
+- {name: clean, input: guitar-in, width: mono, chain: []}
+- {name: lead, input: guitar-in, width: mono, chain: [], level: -6}
+master: {output: monitor-out, chain: []}
+midi:
+  controller: fbv
+  controls:
+  - {control: pedal, blend: [clean, lead]}
+"""
+
+
+def test_a_blend_is_served_by_the_listener_and_an_older_configs_is_left_to_sushi(tmp_path):
+    """#267, through the real compiler and `plan_for`: a blend compiled now
+    is the listener's binding, and the pedal needs no link to Sushi for it.
+    A config compiled before (its blend two cc_mappings on the sends, and
+    nothing of it for the agent) is left as it runs: the listener serves no
+    blend, and the pedal stays linked so Sushi's old mapping plays on until
+    the restart."""
+    from sushi_rig import rigfile
+    from sushi_rig.machine import MachineSpec
+
+    described = rig_files(tmp_path, bindings_=False, machine=FBV_MACHINE, rig=BLEND_RIG)
+    controller = MachineSpec.load(Path(described["machine"])).controller("fbv")
+    config = rigfile.emit_rig(rigfile.load_rig(tmp_path / "config" / "rigs" / "lead.yaml"), controller=controller)
+    assert "midi" not in config
+    Path(described["config"]).write_text(json.dumps(config))
+    plan = plan_for(described, tmp_path)
+    (feed,) = plan.feeds
+    (blend,) = [b for b in feed.bindings.controls if b.action == "blend"]
+    assert (feed.controller, feed.required, blend.number, blend.sends) == ("fbv", True, 7, ("clean_send", "lead_send"))
+    assert feed.sushi_port is None and "a blend is the agent's" in feed.link_reason
+    old = dict(config, _midi_agent=[b for b in config["_midi_agent"] if "blend" not in b])
+    old["midi"] = {"cc_mappings": [
+        {"port": 0, "channel": 0, "cc_number": 7, "plugin_name": "clean_send", "parameter_name": "gain",
+         "min_range": round(level_to_gain(0.0), 6), "max_range": 0.0, "mode": "absolute"},
+        {"port": 0, "channel": 0, "cc_number": 7, "plugin_name": "lead_send", "parameter_name": "gain",
+         "min_range": 0.0, "max_range": round(level_to_gain(-6.0), 6), "mode": "absolute"}]}
+    if not old["_midi_agent"]:
+        del old["_midi_agent"]
+    Path(described["config"]).write_text(json.dumps(old))
+    (feed,) = plan_for(described, tmp_path).feeds
+    assert not [b for b in feed.bindings.controls if b.action == "blend"], "the old mapping is Sushi's alone"
+    assert feed.sushi_port == 0 and feed.sushi_ccs == ((7, 0), (7, 0))

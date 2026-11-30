@@ -80,7 +80,8 @@ def test_a_v2_rig_is_compiled_and_wired_from_its_own_file(tmp_path, frozen_root)
 
 def test_a_rig_with_a_midi_map_is_compiled_for_the_machines_controller(tmp_path):
     """The machine file says what the MPD218 sends; the rig names its
-    controls; the compiled config carries Sushi's mappings."""
+    controls; the compiled config carries the bindings for them: a blend's
+    is the agent's (#267), on the CC the machine file gives the knob."""
     import textwrap
 
     root = tmp_path / "checkout"
@@ -99,8 +100,9 @@ def test_a_rig_with_a_midi_map_is_compiled_for_the_machines_controller(tmp_path)
           - {control: knob1, blend: [clean, lead]}
         """))
     out = rig.prepare_rig("blend", root, tmp_path / "run", machine_file=MACHINE, dump=CAPTURED_DUMP)
-    mappings = json.loads(out["config"].read_text())["midi"]["cc_mappings"]
-    assert [(m["plugin_name"], m["cc_number"]) for m in mappings] == [("clean_send", 3), ("lead_send", 3)]
+    compiled = json.loads(out["config"].read_text())
+    assert "midi" not in compiled, "a blend is no cc_mapping"
+    assert [(b["sends"], b["cc"]) for b in compiled["_midi_agent"]] == [(["clean_send", "lead_send"], 3)]
 
     (root / "config" / "rigs" / "pedal.yaml").write_text(
         (root / "config" / "rigs" / "blend.yaml").read_text().replace("controller: mpd218", "controller: fs6")

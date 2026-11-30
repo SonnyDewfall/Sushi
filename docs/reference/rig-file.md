@@ -47,7 +47,8 @@ its send's prefix, so it follows the naming rule takes and rigs share
 a `controller` the machine file describes, and its `controls`, each binding
 one control to a `bypass`, a `mute`, a channel's `volume` (#191: silent at
 the heel, the channel's `level` at the toe, never the master's), a
-`parameter` or a `blend`. A typed device's control may take only what its
+`parameter` or a `blend` (#267: an equal-power crossfade of two channels,
+which the agent plays, [MIDI](midi.md#a-pedal-blending-two-channels-267)). A typed device's control may take only what its
 kind can (a switch an on or off, a pedal a sweep), and anything else is
 refused when the rig compiles. A switch with a job in the machine file (#224:
 the FBV's C, Next, and D, Mute all) is not a rig's to assign: **a job beats a
@@ -68,8 +69,11 @@ A channel's level in the mix is `level:` on the channel, in dB, 0 being unity.
 It is the send's gain: the stem is unaffected, which is why it is not a strip
 (a strip acts after the send and would change the stem). This is where the
 expression pedal's blend between two channels lives (#34): one CC driving two
-channels' levels in opposite directions. SAVE writes a level moved live back
-as dB to a thousandth.
+channels' sends in opposite directions, each from its `level` (its loudest)
+on an equal-power crossfade, both 3 dB down at the middle (#267). The agent
+sets the two sends' gain at each CC; with no agent running, a blend does
+nothing. SAVE writes a level moved live back as dB to a thousandth, but never
+a blended channel's, whose gain is the pedal's position.
 
 The master's volume is `level:` on `master`, in dB, compiled to the master
 track's own gain as a channel's `level:` is to its send's. Unity writes nothing.

@@ -525,6 +525,96 @@ def set_live_parameter(
               applied=lambda: _holds_value(c, proc_id, param_id, float(value)))
 
 
+# How often a pedal's sets look for Sushi's confirmation (#267). `_wait`'s
+# own 20 ms is for a page's change, which waits on nothing after it; a
+# pedal's next value waits on this one, so a sweep would be held to one set
+# per 20 ms by the poll alone.
+PEDAL_CONFIRM_POLL = 0.001
+# Where `set_live_parameters` keeps the ids it looked up, on the connection.
+PEDAL_IDS = "_sushi_rig_pedal_ids"
+# How long `set_live_parameters` reads a set back for Sushi to hold it, before
+# sending it once more, and again before giving up (#267's CI run).
+PEDAL_HELD_TIMEOUT = 0.25
+
+
+def set_live_parameters(
+    changes: list[tuple[str, str, float]],
+    address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
+) -> None:
+    """Set several parameters of a running Sushi together, each
+    `(processor, parameter, normalised value)`, in the order given (#267: a
+    blend's two sends' gains, the heel channel's first). Every id is looked
+    up first (once a connection), then every set is sent, then each is confirmed as
+    `set_live_parameter` confirms one (strictly, read back when Sushi's
+    notice is late), polled every `PEDAL_CONFIRM_POLL`: so the sets reach
+    Sushi back to back, not a confirmation apart. `LiveError` as there, for
+    the first that fails; the others were sent and may have been applied.
+
+    **Then each value is read back until Sushi holds it** (#267's CI run, a
+    real Sushi 1.3.0: read straight after this returned, the first send
+    still had its old gain and the second its new one). Sushi's answer, and
+    elkpy's confirmation where Sushi gives one, are not the value applied:
+    `_wait` returns at once on an answer that is not an async response (no
+    `is_set`), and reads back only when a notice is late, never when it has
+    come. With the two reads made heel first, the toe's new value and the
+    heel's old one say, most likely, that both sets landed between the
+    reads, after this had returned (a set dropped is covered too). So a set is done when `get_parameter_value` gives it back
+    (`_holds_value`), polled every `PEDAL_CONFIRM_POLL`; one not held
+    within `PEDAL_HELD_TIMEOUT` is sent once more, and one still not held
+    after that is `LiveError`, naming it, so the pedal's task says so and
+    never takes a send left at its old gain for done.
+
+    The ids are kept on the connection (`PEDAL_IDS`), so a pedal's task,
+    which holds one connection for as long as the pedal moves, looks its
+    sends up once: two RPCs a set where it was four. A connection is
+    never kept past a switch or a restart (the task ends with the
+    listener's generation), and a send is the compiler's, never removed or
+    added live (`protected_processor`), so its id holds for the
+    connection's life.
+
+    Not run against a real Sushi: against tool/spikes/blend_curve/'s
+    stand-in gRPC server only."""
+    with _connection(address, controller) as c:
+        known = getattr(c, PEDAL_IDS, None)
+        if not isinstance(known, dict):
+            known = {}
+            try:
+                setattr(c, PEDAL_IDS, known)
+            except AttributeError:
+                pass  # a controller that takes no attributes: looked up each time
+        ids = []
+        for processor, parameter, value in changes:
+            key = (processor, parameter)
+            if key not in known:
+                proc_id = c.audio_graph.get_processor_id(processor)
+                known[key] = (proc_id, c.parameters.get_parameter_id(proc_id, parameter))
+            ids.append((*known[key], float(value)))
+        sent = [(c.parameters.set_parameter_value(proc_id, param_id, value), proc_id, param_id, value)
+                for proc_id, param_id, value in ids]
+        for response, proc_id, param_id, value in sent:
+            _wait(response, strict=True, interval=PEDAL_CONFIRM_POLL,
+                  applied=lambda p=proc_id, q=param_id, v=value: _holds_value(c, p, q, v))
+        names = {(proc_id, param_id): key for key, (proc_id, param_id) in known.items()}
+        pending = ids
+        for attempt in (1, 2):
+            deadline = time.monotonic() + PEDAL_HELD_TIMEOUT
+            while True:
+                pending = [(p, q, v) for p, q, v in pending
+                           if not _read_back(lambda p=p, q=q, v=v: _holds_value(c, p, q, v))]
+                if not pending or time.monotonic() > deadline:
+                    break
+                time.sleep(PEDAL_CONFIRM_POLL)
+            if not pending:
+                return
+            if attempt == 1:
+                for p, q, v in pending:  # in the order given, as the first time
+                    _wait(c.parameters.set_parameter_value(p, q, v), strict=True, interval=PEDAL_CONFIRM_POLL,
+                          applied=lambda p=p, q=q, v=v: _holds_value(c, p, q, v))
+        said = ", ".join(f"{'/'.join(names.get((p, q), (str(p), str(q))))} at {v:g}" for p, q, v in pending)
+        raise LiveError(f"Sushi does not hold {said}: set twice, and read back for "
+                        f"{2 * PEDAL_HELD_TIMEOUT:g}s")
+
+
 def set_live_bypass(
     processor: str, bypassed: bool,
     address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
