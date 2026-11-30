@@ -8620,3 +8620,28 @@ while `/health` said the agent was free, during the re-plan), which dropped
 the focus from whatever was in them; the list now keeps what had the focus
 across that and gives it back. Not heard on the rig, and not tried on a
 touch screen. *(2026-11-30)*
+
+**The cuffs' review (PR #272, #222).** Seven findings, each fixed. **A
+pedal at rest** stayed on the old curve after its cuffs moved: `_midi_swap`
+dropped the pedal's value with its binding. A blend rebound on the same
+control and the same two sends (cuffs moved, Swap, Even) now keeps the
+value and sets the new curve at once through the pedal's own task
+(`_midi_snap`: heel first, read back), and sends nothing for a pedal not
+heard. **Swap mirrors the spans**, `[100 - to, 100 - from]`, so the
+crossfade is the mirror image and a gap stays a gap; it kept the numbers,
+which turned a gap into an overlap. `test_swap_keeps_each_channels_cuffs`
+became `test_swap_mirrors_each_channels_cuffs`, its expectation changed
+with the behaviour. **Stacked cuffs** at [99, 100] could not be pulled
+apart with the pointer (the end, on top, could not move); closer than a
+cuff's grab width, the first move picks the cuff (`R.cuffPick`). **A
+request naming one channel** no longer resets the other's span. **`fades`
+with `"none": true`** is a 400. **Another control taking a cuffed blend**
+says its cuffs were dropped (`replaced`'s `fades`, the note, the page's
+result). **The strips' kept focus** lasted any number of renders; it is
+now dropped by the first rebuild with live strips. Tests: the pedal at rest
+through the fake Sushi, and never heard; the mirror, and on `blend_db` the
+swapped blend at x equal to the original at 100 - x; one channel named;
+`none` with fades; the dropped cuffs said (`test_agent_midi_assign`);
+`cuffPick` and the stacked pair in Chromium (`test_ui_blend_cuffs`). The
+kept focus is not tested in Chromium: bringing a removed channel back live
+is not something the fake rig does. *(2026-11-30)*

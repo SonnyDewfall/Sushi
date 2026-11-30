@@ -1042,11 +1042,17 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
   not a move but `change.swapped`. A blend may carry `fades`, its channels'
   cuffs ([MIDI](midi.md#where-each-channel-fades-the-cuffs-222)): written
   as given (both channels, in the blend's order, or no key when both are
-  `[0, 100]`), kept as they were when a blend of the same two channels comes
-  without them (a Swap keeps each channel's own), dropped for any other
-  target; `change.fades` and `change.fades_was` say them after and before,
-  and the note says "fading clean 0-60%, lead 30-100%" when they moved.
-  `fades` beside anything but a blend is a `400`. Another control with the same binding on the same target
+  `[0, 100]`), a channel the request does not name keeping its own; kept as
+  they were when a blend of the same two channels comes without them, and
+  mirrored by a Swap, each channel's span to `[100 - to, 100 - from]`;
+  dropped for any other target. `change.fades` and `change.fades_was` say
+  them after and before, and the note says "fading clean 0-60%, lead
+  30-100%" when they moved. Another control taken off the same blend loses
+  its cuffs: its `change.replaced` entry carries them as `fades`, and the
+  note says they were dropped. `fades` beside anything but a blend, or
+  beside `"none": true`, is a `400`. A change of a blend's curve played live
+  sets the pedal's sends again at its last value
+  ([MIDI](midi.md#where-each-channel-fades-the-cuffs-222)). Another control with the same binding on the same target
   is taken off it (`change.replaced`): choosing A for an effect B switched
   means A instead of B. A blend's pair is the same target in either order
   (`rigedit.same_target`): the wah on `[vocal, board]` takes the pedal off

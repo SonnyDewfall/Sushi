@@ -2623,11 +2623,15 @@ function cuffTrack(input, cuffsNow) {
     // Named, as the fader is, so a strip rebuilt around it gives it the focus back (`giveBack`).
     cuff.name = `${input.name}-cuff-${which ? "end" : "start"}`;
     cuff.setAttribute("name", cuff.name);
+    // A drag is the pressed cuff's (it holds the pointer), or, where the
+    // two are stacked closer than a cuff's width, whichever the first move
+    // goes towards (`R.cuffPick`): the start leftwards, the end rightwards,
+    // so a pair at [99, 100] can always be pulled apart.
     const finish = (send) => {
       const d = draft;
-      if (!d || d.which !== which) return;
+      if (!d || d.el !== cuff) return;
       draft = null;
-      cuff.classList.remove("dragging");
+      for (const x of handles) x.cuff.classList.remove("dragging");
       if (send && (d.fade[0] !== d.from[0] || d.fade[1] !== d.from[1])) commit(d.fade);
       draw();
     };
@@ -2636,27 +2640,35 @@ function cuffTrack(input, cuffsNow) {
       event.preventDefault();
       try { cuff.setPointerCapture(event.pointerId); } catch { /* gone */ }
       const fade = queued || sent || shown.fade;
-      draft = { which, fade: [...fade], from: [...fade], id: event.pointerId };
-      cuff.classList.add("dragging");
+      const picked = R.cuffPick(fade, which, 0, input.getBoundingClientRect().width);
+      draft = { which: picked, fade: [...fade], from: [...fade], id: event.pointerId, el: cuff, x: event.clientX };
+      if (picked !== null) handles[picked].cuff.classList.add("dragging");
       cuff.focus({ preventScroll: true });
     });
     cuff.addEventListener("pointermove", (event) => {
-      if (!draft || draft.which !== which || draft.id !== event.pointerId) return;
-      draft.fade = R.cuffMoved(draft.fade, which, R.cuffPercent(event.clientX, input.getBoundingClientRect()));
+      if (!draft || draft.el !== cuff || draft.id !== event.pointerId) return;
+      const rect = input.getBoundingClientRect();
+      if (draft.which === null) {
+        draft.which = R.cuffPick(draft.fade, which, event.clientX - draft.x, rect.width);
+        if (draft.which === null) return;
+        handles[draft.which].cuff.classList.add("dragging");
+        if (draft.which !== which) handles[draft.which].cuff.focus({ preventScroll: true });
+      }
+      draft.fade = R.cuffMoved(draft.fade, draft.which, R.cuffPercent(event.clientX, rect));
       draw();
     });
     cuff.addEventListener("pointerup", () => finish(true));
     for (const type of ["pointercancel", "lostpointercapture"]) {
-      cuff.addEventListener(type, () => { if (draft && draft.which === which && draft.id !== null) { draft.fade = draft.from; finish(false); } });
+      cuff.addEventListener(type, () => { if (draft && draft.el === cuff && draft.id !== null) { draft.fade = draft.from; finish(false); } });
     }
     // The keys move it at once and send once let go, so a key held is one change.
     cuff.addEventListener("keydown", (event) => {
-      if (!shown || stopped()) return;
+      if (!shown || stopped() || (draft && draft.id !== null)) return;  // not while a drag holds it
       const base = draft && draft.which === which ? draft.fade : queued || sent || shown.fade;
       const next = R.cuffKey(base, which, event.key);
       if (!next) return;
       event.preventDefault();
-      draft = { which, fade: next, from: draft && draft.which === which ? draft.from : [...base], id: null };
+      draft = { which, fade: next, from: draft && draft.which === which ? draft.from : [...base], id: null, el: cuff };
       cuff.classList.add("keyed");  // its percent shown, as while dragged, until the focus goes
       draw();
     });
@@ -5431,15 +5443,17 @@ function stripsRegion(el, model, unsaved) {
         h("p", { class: "sub master-says" })), R.MASTER) : null,
     ];
   });
-  // A list rebuilt empty and then whole again (a /live read refused while
-  // /health said the agent was free, as an assignment's re-plan can make
-  // it) gives the focus back on the second: until then it is kept, and
-  // only while nothing else has the focus.
+  // A list rebuilt with no live strip and then whole again (a /live read
+  // refused while /health said the agent was free, as an assignment's
+  // re-plan can make it) gives the focus back on the second rebuild. It is
+  // kept only across that: the first rebuild with live strips gives it back
+  // or drops it, and so does anything else taking the focus meanwhile, so a
+  // channel removed and brought back later is never handed a stale focus.
   const nowhere = !document.activeElement || document.activeElement === document.body;
   const held = typing || (nowhere ? parts.focusLost || null : null);
   if (listRebuilt) {
     giveBack(parts.list, held);
-    parts.focusLost = held && !parts.list.contains(document.activeElement) ? held : null;
+    parts.focusLost = held && !live.length ? held : null;
   } else if (!nowhere) parts.focusLost = null;
   const playing = [...(parts.pedals || new Map()).keys()];
   for (const [name, [pedal, panel]] of parts.pedals || []) pedalSlots(pedal, panel, stripPedalTarget(name, playing));

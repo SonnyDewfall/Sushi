@@ -4516,9 +4516,16 @@ class Agent:
         as it was. What is kept of each control (a switch's last state, the
         pedal's last value, a silencing) is kept only where its binding did
         not change. `required` follows the plan, a pedal not plugged in going
-        from not connected to waiting, or back."""
+        from not connected to waiting, or back.
+
+        A blend whose curve changed on the same control and the same two
+        sends (#222: its cuffs moved, a Swap, Even) is set again at once, at
+        the pedal's last value, through the pedal's own task (`_midi_snap`,
+        heel channel first, read back), so a pedal at rest plays the new
+        curve without being moved. One never heard sends nothing."""
         old, self._midi_plan = self._midi_plan, plan
         generation = self._midi_generation
+        recurved: list[tuple[int, midi_listener.Binding]] = []
         for index, (was, now) in enumerate(zip(old.feeds, plan.feeds)):
             before = {b.control: b for b in was.bindings.controls}
             after = {b.control: b for b in now.bindings.controls}
@@ -4527,7 +4534,10 @@ class Agent:
             if switches:
                 self._midi_switches[index] = {c: v for c, v in switches.items() if c not in changed}
             for control in changed:
-                self._midi_pedal.pop((index, control), None)
+                if same_blend_pedal(before.get(control), after.get(control)) and (index, control) in self._midi_pedal:
+                    recurved.append((index, after[control]))
+                else:
+                    self._midi_pedal.pop((index, control), None)
                 self._midi_silenced.discard((generation, index, control))
                 # A pedal's task on the old binding (#267's review): its
                 # action is forgotten, and one waiting for the next value
@@ -4550,6 +4560,13 @@ class Agent:
             rig_problem=plan.rig_problem,
         )
         self._midi_feed_state()
+        for index, binding in recurved:
+            # A new count, so a task of the old curve waiting for the next
+            # value takes this as one and sets it on the new curve.
+            value = self._midi_pedal[(index, binding.control)][0]
+            self._midi_pedal_seq += 1
+            self._midi_pedal[(index, binding.control)] = (value, self._midi_pedal_seq)
+            self._midi_snap_start(generation, index, midi_listener.Blend(binding.control, binding))
 
     def _midi_start(self, plan: midi_listener.Plan) -> None:
         loop = asyncio.get_running_loop()
@@ -5548,6 +5565,10 @@ class Agent:
         what = f"{change['control']}: {rigedit.said_assignment(change['binding'], change['target'])}"
         if change.get("binding") == "blend" and change.get("fades") != change.get("fades_was"):
             what += f", fading {rigedit.said_fades(change.get('fades'))}"  # the cuffs moved (#222)
+        for gone in change.get("replaced") or []:
+            if gone.get("fades"):  # another control's blend taken over: its cuffs are not kept (#222)
+                what += (f" ({gone['control']} came off it, and its cuffs, {rigedit.said_fades(gone['fades'])}, "
+                         "were dropped)")
         answer = {"ok": True, "rig": path.stem, "file": shown, "how": "updated", "committed": False,
                   "change": change, "running": True, "path": path, "assignments": done["assignments"]}
         if done.get("unchanged"):
@@ -12029,6 +12050,16 @@ def running_with_map(running: dict[str, Any], compiled: dict[str, Any], *, midi:
         if host is not None and isinstance(wanted, int) and wanted <= (host.get("midi_inputs") or 1):
             updated["host_config"] = {**host, "midi_inputs": max(wanted, host.get("midi_inputs") or 1)}
     return updated
+
+
+def same_blend_pedal(before: Any, after: Any) -> bool:
+    """Whether two bindings are a blend of the same pedal (its message) on
+    the same two sends, in either order, whatever their curve: its cuffs
+    moved, a Swap or Even (#222), which the pedal's last value plays at
+    once (`Agent._midi_swap`). Pure."""
+    return (before is not None and after is not None and before.action == after.action == "blend"
+            and (before.kind, before.number, before.channel) == (after.kind, after.number, after.channel)
+            and sorted(before.sends) == sorted(after.sends))
 
 
 def map_behind(running: dict[str, Any] | None, compiled: dict[str, Any] | None) -> dict[str, Any] | None:

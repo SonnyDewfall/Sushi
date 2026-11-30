@@ -250,8 +250,11 @@ gap where neither plays. A line on the track is where the pedal is, and the
 fader's value is the channel's volume now. **Even**, beside **Swap**, puts
 both back to the whole travel (it is greyed when they are), and its tip says
 where the two meet: "Both play between 30% and 60%", or "A gap: neither plays
-between 40% and 60%". **Swap** keeps each channel's own cuffs. Locked, the
-cuffs do not move. In the rig file they are `fades:` on the blend's line.
+between 40% and 60%". **Swap** mirrors the cuffs with the blend, so it
+sounds the same from the other end: a gap stays a gap. A change plays
+straight away even with your foot still, at where the pedal rests. Two cuffs
+pushed together can be pulled apart again: drag left and the first moves,
+right and the second does. Locked, the cuffs do not move. In the rig file they are `fades:` on the blend's line.
 
 What you assign is written into the running rig's file, keeping the file's
 comments, and not committed. A footswitch on an effect or a channel works at

@@ -487,8 +487,11 @@ to 1 at its second:
 - {control: pedal, blend: [clean, lead], fades: {clean: [0, 60], lead: [30, 100]}}
 ```
 
-`fades:` is keyed by channel, so **Swap** turns the blend round and each
-channel keeps its own cuffs. Each channel's cuffs are its own: the two spans
+`fades:` is keyed by channel. **Swap** turns the blend round and mirrors
+each channel's span, `[100 - to, 100 - from]`, so the crossfade is the mirror
+image of what it was: a channel fading out over the first 40% at the heel
+fades in over the last 40% at the toe, and a gap stays a gap (the swapped
+blend at x is the original at 100 - x). Each channel's cuffs are its own: the two spans
 may overlap (both heard between the toe channel's first cuff and the heel
 channel's second: above, 30% to 60%) or leave a gap where neither plays. A
 channel not in `fades:` fades over the whole travel, `[0, 100]`, and both at
@@ -506,7 +509,14 @@ numbers from 0 to 100, the first below the second.
   bindings alone, live with no restart, behind the lock, one Undo step, the
   file written in place with its comments. The rack sets them by dragging
   each blended channel's cuffs on its volume fader ([the
-  guide](../guide/playing-live.md#assign-a-pedal-on-the-rack)).
+  guide](../guide/playing-live.md#assign-a-pedal-on-the-rack)). A request
+  naming one channel's fades leaves the other's as they were.
+- **A pedal at rest plays the new curve at once**: a change of a blend's
+  curve on the same control and the same two sends (its cuffs moved, a Swap,
+  Even), set from the rack, has the agent set both sends again at the
+  pedal's last value, through the pedal's own task (heel channel first,
+  each read back until Sushi holds it), without the pedal moving. A pedal
+  not heard since the rig came up sends nothing until it moves.
 - **Edited in the file by hand**, they play when the rig restarts: `GET
   /midi`'s `behind` says `ranges` and `restart`, and **PEDALS** says **Ranges
   changed**, with **Restart**, as for a blended channel's `level:`
@@ -516,7 +526,8 @@ numbers from 0 to 100, the first below the second.
 - **Upgrading**: an agent from before this change refuses a binding with
   `fades` (and with it the config's whole `_midi_agent`, as for the blend
   itself, [above](#a-pedal-blending-two-channels-267)); restart the agent.
-  Not yet heard on the rig.
+  Not yet heard on the rig: the curve, and a pedal at rest set again, are
+  tested against the fake Sushi only.
 
 ## What the page uses (#192)
 

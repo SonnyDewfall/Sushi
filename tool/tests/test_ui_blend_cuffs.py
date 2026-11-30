@@ -141,6 +141,22 @@ def test_even_says_where_the_lanes_meet_and_is_off_when_they_are_even(blank):
     assert out["none"] is None
 
 
+def test_a_press_on_stacked_cuffs_drags_the_one_the_move_goes_towards(blank):
+    out = rigjs(blank, """
+      return [R.cuffPick([0, 60], 1, 0, 200), R.cuffPick([99, 100], 1, 0, 200), R.cuffPick([99, 100], 1, -3, 200),
+              R.cuffPick([99, 100], 0, 4, 200), R.cuffPick([0, 1], 0, 5, 200), R.cuffPick([40, 50], 0, 0, 200),
+              R.cuffPick([40, 60], 0, 0, 200), R.CUFF_GRAB_PX];""")
+    assert out == [1, None, 0, 1, 1, None, 0, 28]
+
+
+def test_another_control_taking_a_cuffed_blend_says_its_cuffs_were_dropped(blank):
+    out = rigjs(blank, """
+      return R.pedalOutcome('wah: blend board → vocal', {ok: true, body: {how: 'live', file: 'f.yaml', rig: 'r',
+        change: {control: 'wah', binding: 'blend', target: ['board', 'vocal'],
+          replaced: [{control: 'pedal', blend: ['board', 'vocal'], fades: {board: [0, 60], vocal: [30, 100]}}]}}}).text;""")
+    assert "pedal came off it, and its cuffs were dropped." in out
+
+
 # --------------------------------------------------------------------------- #
 # The rack, against the agent
 # --------------------------------------------------------------------------- #
@@ -307,4 +323,22 @@ def test_at_phone_width_the_cuffs_are_a_thumb_high_and_nothing_spills(browser, b
     wide = p.evaluate("() => [...document.querySelectorAll('#app *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 0.5).map((e) => e.className)")
     assert wide == [], wide
     assert p.evaluate("() => document.documentElement.scrollWidth <= innerWidth")
+    page.close()
+
+
+def test_stacked_cuffs_at_the_right_end_can_be_pulled_apart(browser, blended):
+    """The review of PR #272: the end cuff, drawn on top, at 100 with the
+    start at 99, could not move, so a press on the pair did nothing. The
+    first move decides: leftwards, the start."""
+    s = blended
+    page = rack(browser, s)
+    p = page.page
+    unlock(p)
+    drag(p, cuff(p, "vocal", "start"), 100, "vocal")
+    until(lambda: (midi_of(s)["controls"][0].get("fades") or {}).get("vocal") == [99, 100])
+    expect(cuff(p, "vocal", "start")).to_have_attribute("aria-valuenow", "99")
+    drag(p, cuff(p, "vocal", "end"), 50, "vocal")  # pressed where the end cuff is on top
+    until(lambda: (midi_of(s)["controls"][0].get("fades") or {}).get("vocal", [None])[0] in (49, 50, 51))
+    assert midi_of(s)["controls"][0]["fades"]["vocal"][1] == 100, "the end stayed where it was"
+    expect(cuff(p, "vocal", "end")).to_have_attribute("aria-valuenow", "100")
     page.close()

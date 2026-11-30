@@ -436,6 +436,8 @@ def assign_request(body: Any) -> dict[str, Any]:
     controller = _text(body, "controller", "the assignment") if "controller" in body else None
     bound = [key for key in ASSIGN_BINDINGS if key in body]
     if "none" in body:
+        if "fades" in body:
+            raise EditRequestError('the assignment: fades go with a blend, not with "none": true')
         if body["none"] is not True or bound:
             raise EditRequestError('the assignment: "none": true takes the control off what it does, alone '
                                    f"(got {({k: body[k] for k in ('none', *bound)})!r})")
@@ -586,13 +588,23 @@ def fades_written(pair: list[str], fades: dict[str, Any]) -> dict[str, Any] | No
     writes no `fades`. Pure; the values are the compiler's to judge."""
     from .midi_listener import BLEND_FADE
 
-    ordered = {name: list(fades[name]) for name in pair if name in fades}
-    ordered.update({name: list(span) for name, span in fades.items() if name not in pair})
+    ordered = {name: copy.deepcopy(fades[name]) for name in pair if name in fades}
+    ordered.update({name: copy.deepcopy(span) for name, span in fades.items() if name not in pair})
     even = all(ordered.get(name, list(BLEND_FADE)) == list(BLEND_FADE) for name in pair)
     if even and set(ordered) <= set(pair):
         return None
     return {**{name: ordered.get(name, list(BLEND_FADE)) for name in pair},
             **{name: span for name, span in ordered.items() if name not in pair}}
+
+
+def mirrored_fade(span: Any) -> Any:
+    """A channel's span of the pedal's travel as a Swap turns it (#222):
+    `[100 - to, 100 - from]`, so the channel fades over the same stretch of
+    the travel seen from the other end. A span that is not two whole
+    percents is left as it is, for the compiler to refuse. Pure."""
+    whole = (isinstance(span, list) and len(span) == 2
+             and all(type(v) is int and 0 <= v <= 100 for v in span) and span[0] < span[1])
+    return [100 - span[1], 100 - span[0]] if whole else copy.deepcopy(span)
 
 
 def said_fades(fades: dict[str, Any] | None) -> str:
@@ -628,12 +640,14 @@ def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any
     here judges the target, which the compiler does.
 
     A blend's `fades` (#222, its cuffs) are the request's when it gives
-    them, each channel's own whatever its side, and written only where a
-    channel's are not the whole travel (`fades_written`); without them, the
-    entry's are kept for the same two channels, turned round or not (a
-    Swap keeps each channel's cuffs), and dropped for any other target.
-    `fades` in the change is what the entry has after it, `fades_was`
-    before, each None for none."""
+    them, a channel it does not name keeping its own, and written only
+    where a channel's are not the whole travel (`fades_written`); without
+    them, the entry's are kept for the same two channels, and a Swap
+    mirrors each channel's span (`mirrored_fade`), so the crossfade is the
+    mirror image; they are dropped for any other target. `fades` in the
+    change is what the entry has after it, `fades_was` before, each None
+    for none. A control taken off the same blend (`replaced`) carries the
+    cuffs it lost, `fades`, where it had any."""
     out = copy.deepcopy(raw)
     midi = out.get("midi") if isinstance(out.get("midi"), dict) else None
     entries = list(midi.get("controls") or []) if midi and isinstance(midi.get("controls"), list) else []
@@ -662,7 +676,10 @@ def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any
         for i, entry in enumerate(entries):
             theirs = assignment_of(entry) if i != index else None
             if theirs is not None and same_target(binding, theirs, target):
-                said["replaced"].append({"control": entry.get("control"), binding: copy.deepcopy(theirs[1])})
+                gone = {"control": entry.get("control"), binding: copy.deepcopy(theirs[1])}
+                if binding == "blend" and isinstance(entry, dict) and entry.get("fades") is not None:
+                    gone["fades"] = copy.deepcopy(entry["fades"])  # its cuffs go with it, and the answer says so
+                said["replaced"].append(gone)
                 continue
             kept.append(entry)
         entries = kept
@@ -671,12 +688,20 @@ def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any
             written["range"] = copy.deepcopy(raw["midi"]["controls"][index]["range"])
         if binding == "blend":
             asked = request.get("fades")
+            # The entry's own cuffs, for the same two channels; a Swap
+            # mirrors each channel's span, so the crossfade is the mirror
+            # image of what it was (a gap stays a gap).
+            same_pair = was is not None and same_target(binding, was, target)
+            had = old_fades if same_pair else None
+            if said["swapped"] and isinstance(had, dict):
+                had = {name: mirrored_fade(span) for name, span in had.items()}
             if asked is not None:
-                fades = fades_written(target, asked)
-            elif was is not None and same_target(binding, was, target):
-                fades = copy.deepcopy(old_fades)
+                # A channel the request does not name keeps its own span.
+                fades = fades_written(target, {**(had if isinstance(had, dict) else {}), **asked})
+            elif said["swapped"] and isinstance(had, dict):
+                fades = fades_written(target, had)
             else:
-                fades = None
+                fades = copy.deepcopy(had)
             if fades is not None:
                 written["fades"] = fades
                 said["fades"] = copy.deepcopy(fades)

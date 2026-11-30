@@ -4398,6 +4398,20 @@ export function cuffMoved(fade, which, pct) {
   return which === 0 ? [clampTo(v, 0, fade[1] - 1), fade[1]] : [fade[0], clampTo(v, fade[0] + 1, 100)];
 }
 
+// Which cuff a press on `pressed` drags, once it has moved `dx` pixels on a
+// track `width` wide: the one pressed, unless the two are closer than a
+// cuff's grab width (`CUFF_GRAB_PX`), where the first move decides, the
+// start leftwards and the end rightwards, so a pair stacked at [99, 100]
+// can be pulled apart (the end, drawn on top, could not move). Null while
+// that is still to decide.
+export const CUFF_GRAB_PX = 28;
+export function cuffPick(fade, pressed, dx, width) {
+  const apart = isNumber(width) && width > 0 ? ((fade[1] - fade[0]) * width) / 100 : Infinity;
+  if (apart >= CUFF_GRAB_PX) return pressed;
+  if (!dx) return null;
+  return dx < 0 ? 0 : 1;
+}
+
 // A key on a cuff: the arrows move it 1%, Page Up and Down 10%, Home and
 // End to as far as it goes. Null for any other key.
 export function cuffKey(fade, which, key) {
@@ -4548,7 +4562,7 @@ export function pedalOutcome(what, answer) {
   // A blend to another blend by the same control (a new "with"): not "came off".
   if (blendTo && blendFrom) text += ` ${pedalName(change.control)} now blends ${blendTo[0]} and ${blendTo[1]}, not ${blendFrom[0]} and ${blendFrom[1]}.`;
   else if (change.moved) text += ` ${pedalName(change.control)} came off ${change.moved.said}.`;
-  for (const r of change.replaced || []) text += ` ${pedalName(r.control)} came off it.`;
+  for (const r of change.replaced || []) text += ` ${pedalName(r.control)} came off it${r.fades ? ", and its cuffs were dropped" : ""}.`;
   if (change.controller_set) text += ` The rig's map is now written for ${change.controller}.`;
   let offer = null;
   if (body.how === "live") text += " It plays now.";

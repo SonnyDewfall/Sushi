@@ -1210,17 +1210,71 @@ def test_a_blends_cuffs_from_the_page_play_at_once_and_one_undo_takes_them_back(
     assert midi_of_midi_route(served)["behind"]["restart"] is False
 
 
-def test_swap_keeps_each_channels_cuffs_and_even_writes_none(served):
-    """Turned round, each channel keeps its own fades (they are keyed by
-    channel); Even, both at [0, 100], takes the key out of the file; a blend
-    of other channels drops them."""
+def gain_sets(s):
+    return [c[1:] for c in s.rig.calls if c[0] == "set_parameter" and c[2] == "gain"]
+
+
+def test_cuffs_moved_reach_a_pedal_at_rest_on_the_new_curve(served):
+    """The pedal at CC 64, both channels about 3 dB down; the cuffs moved
+    to board [0, 40] and vocal [70, 100], a gap where the pedal rests: both
+    sends land silent, heel channel first, without the pedal moving, through
+    the pedal's own task (`_midi_snap`)."""
+    from sushi_rig import midi_listener
+
+    listening(served)
+    assert assign(served, control="pedal", blend=["board", "vocal"])[1]["how"] == "live"
+    listening(served)
+    served.pedals.sweep(64)
+    even = blend_binding(served)
+    at_rest = midi_listener.blend_gains(64, even["levels"], even["heel"], even["toe"])
+    until(lambda: gain_sets(served)[-2:] == [("board_send", "gain", at_rest[0]), ("vocal_send", "gain", at_rest[1])],
+          what="the pedal at rest on the even curve")
+    assert 0.0 < at_rest[0] and 0.0 < at_rest[1]
+    served.rig.calls.clear()
+    status, body = assign(served, control="pedal", blend=["board", "vocal"],
+                          fades={"board": [0, 40], "vocal": [70, 100]})
+    assert status == 200 and body["how"] == "live", body
+    until(lambda: gain_sets(served)[-2:] == [("board_send", "gain", 0.0), ("vocal_send", "gain", 0.0)],
+          what="both sends silent in the gap, the pedal not moved")
+    # A Swap plays the mirror at once too: the pedal at 64 is x = 0.504,
+    # vocal now the heel channel over [0, 30], board the toe over [60, 100].
+    served.rig.calls.clear()
+    status, body = assign(served, control="pedal", blend=["vocal", "board"])
+    assert status == 200 and body["how"] == "live", body
+    until(lambda: gain_sets(served)[-2:] == [("vocal_send", "gain", 0.0), ("board_send", "gain", 0.0)],
+          what="the swapped curve set at the pedal's rest, vocal's send first")
+
+
+def test_cuffs_moved_before_the_pedal_was_heard_send_nothing(served):
+    listening(served)
+    assert assign(served, control="pedal", blend=["board", "vocal"])[1]["how"] == "live"
+    served.rig.calls.clear()
+    status, body = assign(served, control="pedal", blend=["board", "vocal"], fades=CUFFS)
+    assert status == 200 and body["how"] == "live", body
+    time.sleep(0.5)
+    assert gain_sets(served) == [], "no value seen: nothing to play"
+
+
+MIRRORED = {"vocal": [0, 70], "board": [40, 100]}
+
+
+def test_swap_mirrors_each_channels_cuffs_and_even_writes_none(served):
+    """Turned round, each channel's span is mirrored, [100 - to, 100 -
+    from], so the crossfade is the mirror image of what it was: board
+    fading out over [0, 60] at the heel fades in over [40, 100] at the toe.
+    (Until the review of PR #272 a Swap kept the numbers, which turned a
+    gap into an overlap.) Even, both at [0, 100], takes the key out of the
+    file."""
     listening(served)
     assert assign(served, control="pedal", blend=["board", "vocal"], fades=CUFFS)[0] == 200
     status, body = assign(served, control="pedal", blend=["vocal", "board"])
     assert status == 200 and body["how"] == "live" and body["change"]["swapped"] is True, body
-    assert body["change"]["fades"] == CUFFS == body["change"]["fades_was"]
-    assert rig_midi(served)["controls"] == [{"control": "pedal", "blend": ["vocal", "board"], "fades": CUFFS}]
-    assert blend_binding(served)["fades"] == [[30, 100], [0, 60]], "the heel channel's first, as sends are"
+    assert body["change"]["fades_was"] == CUFFS and body["change"]["fades"] == MIRRORED, body["change"]
+    assert rig_midi(served)["controls"] == [{"control": "pedal", "blend": ["vocal", "board"], "fades": MIRRORED}]
+    assert blend_binding(served)["fades"] == [[0, 70], [40, 100]], "the heel channel's first, as sends are"
+    # Swapped back, the numbers the file had.
+    assert assign(served, control="pedal", blend=["board", "vocal"])[1]["change"]["fades"] == CUFFS
+    assert assign(served, control="pedal", blend=["vocal", "board"])[0] == 200
     status, body = assign(served, control="pedal", blend=["vocal", "board"],
                           fades={"vocal": [0, 100], "board": [0, 100]})
     assert status == 200 and body["how"] == "live" and body["change"]["fades"] is None, body
@@ -1240,9 +1294,45 @@ def test_cuffs_another_change_would_not_keep_are_dropped_with_the_blend():
     other, said = with_assignment(raw, "fbv", asked)
     assert other["midi"]["controls"] == [{"control": "pedal", "blend": ["board", "keys"]}]
     assert said["fades"] is None and said["fades_was"] == CUFFS
-    one, _ = with_assignment(raw, "fbv", dict(asked, target=["board", "vocal"], fades={"vocal": [30, 100]}))
+    bare = {"midi": {"controller": "fbv", "controls": [{"control": "pedal", "blend": ["board", "vocal"]}]}}
+    one, _ = with_assignment(bare, "fbv", dict(asked, target=["board", "vocal"], fades={"vocal": [30, 100]}))
     assert one["midi"]["controls"][0]["fades"] == {"board": [0, 100], "vocal": [30, 100]}, \
         "both channels written, in the blend's order, once either is not even"
+
+
+def test_cuffs_for_one_channel_keep_the_other_channels_own():
+    """A request naming one channel's fades leaves the other's as the file
+    has them (the review of PR #272: it was reset to the whole travel)."""
+    from sushi_rig.rigedit import with_assignment
+
+    raw = {"midi": {"controller": "fbv", "controls": [
+        {"control": "pedal", "blend": ["clean", "lead"], "fades": {"clean": [0, 40], "lead": [60, 100]}}]}}
+    asked = {"control": "pedal", "binding": "blend", "target": ["clean", "lead"], "controller": None,
+             "fades": {"clean": [0, 50]}}
+    out, said = with_assignment(raw, "fbv", asked)
+    assert out["midi"]["controls"][0]["fades"] == {"clean": [0, 50], "lead": [60, 100]}
+    assert said["fades"] == {"clean": [0, 50], "lead": [60, 100]}
+    # Swapped with one channel named: the other's mirrored, the named one as asked.
+    out, said = with_assignment(raw, "fbv", dict(asked, target=["lead", "clean"], fades={"clean": [50, 100]}))
+    assert said["swapped"] is True
+    assert out["midi"]["controls"][0]["fades"] == {"lead": [0, 40], "clean": [50, 100]}
+
+
+def test_a_swapped_blend_at_x_is_the_original_at_the_other_end():
+    """The mirror, on the curve itself: the swapped blend's heel channel at x
+    is the original's toe channel at 1 - x, and the other way round."""
+    from sushi_rig import midi_listener
+    from sushi_rig.rigedit import mirrored_fade
+
+    for board, vocal in (([0, 60], [30, 100]), ([0, 40], [70, 100]), ([10, 50], [20, 90]), ([0, 100], [0, 100])):
+        original = (board, vocal)  # board at the heel
+        swapped = (mirrored_fade(vocal), mirrored_fade(board))  # vocal at the heel
+        for step in range(101):
+            x = step / 100
+            b_heel, v_toe = midi_listener.blend_db(x, original)
+            v_heel, b_toe = midi_listener.blend_db(1 - x, swapped)
+            assert v_heel == pytest.approx(v_toe, abs=1e-9) and b_toe == pytest.approx(b_heel, abs=1e-9), (board, vocal, x)
+    assert mirrored_fade([0, 40]) == [60, 100] and mirrored_fade([60, 0]) == [60, 0], "a bad span is left to the compiler"
 
 
 @pytest.mark.parametrize("fades, status, said", [
@@ -1266,6 +1356,21 @@ def test_bad_cuffs_are_refused_and_nothing_is_written(served, fades, status, sai
 def test_fades_beside_anything_but_a_blend_are_refused_as_the_wrong_shape(served):
     status, body = assign(served, control="pedal", volume="vocal", fades=CUFFS)
     assert status == 400 and "fades go with a blend, not a volume" in json.dumps(body), body
+    assert assign(served, control="pedal", blend=["board", "vocal"], fades=CUFFS)[0] == 200
+    before = rig_text(served)
+    status, body = assign(served, control="pedal", none=True, fades=CUFFS)
+    assert status == 400 and 'fades go with a blend, not with \\"none\\": true' in json.dumps(body), body
+    assert rig_text(served) == before
+
+
+def test_another_control_taking_the_blend_says_its_cuffs_were_dropped(served):
+    with_wah(served)
+    assert assign(served, control="pedal", blend=["board", "vocal"], fades=CUFFS)[0] == 200
+    status, body = assign(served, control="wah", blend=["board", "vocal"])
+    assert status == 200, body
+    assert body["change"]["replaced"] == [{"control": "pedal", "blend": ["board", "vocal"], "fades": CUFFS}]
+    assert "(pedal came off it, and its cuffs, board 0-60%, vocal 30-100%, were dropped)" in body["note"]
+    assert rig_midi(served)["controls"] == [{"control": "wah", "blend": ["board", "vocal"]}]
 
 
 def test_cuffs_wait_for_a_busy_agent_as_every_assignment_does(served):

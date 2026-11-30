@@ -842,7 +842,10 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   fade between them; their percent shows on hover, focus or drag only. A
   drag (pointer events, so a touch too) or the arrow keys (1%; Page Up and
   Down 10%; Home and End) move one, never onto the other (`R.cuffMoved`,
-  `R.cuffKey`), and it is sent when let go, one POST /rig/midi/assign
+  `R.cuffKey`); where the two are closer than a cuff's grab width
+  (`R.cuffPick`, 28 px), a press drags whichever the first move goes
+  towards, the start leftwards and the end rightwards, so a pair stacked at
+  [99, 100] can be pulled apart. It is sent when let go, one POST /rig/midi/assign
   (`R.cuffCall`: the blend with both channels' `fades`), one Undo step; one
   let go while another assignment is on its way waits for it, the latest
   only. Off while locked (`aria-disabled`, the lock's reason in the cuff's
@@ -853,8 +856,9 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   volume as `/live` has it. A cuff is named, as a fader is, so the strips
   rebuilt give it the focus back; a list rebuilt empty and then whole again
   (a `/live` read refused while `/health` said the agent was free, which an
-  assignment's re-plan can bring) gives it back on the second rebuild. Not
-  on the stage. One
+  assignment's re-plan can bring) gives it back on the second rebuild, and
+  only that: the first rebuild with live strips, or the focus going
+  anywhere else, drops what was kept. Not on the stage. One
   driver per channel is the compiler's to refuse; the row says it ahead only
   in a **with** option's `title` ("vocal (has Volume): …" for a pedal on
   its volume, "vocal (already driven): …" for another blend), and a refusal of
