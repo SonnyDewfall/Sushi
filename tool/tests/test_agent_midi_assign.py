@@ -1156,6 +1156,165 @@ def test_a_blends_swap_and_its_undo_go_live(served):
     assert sushi.calls == [] and not (served.save.config.get("midi") or {}).get("cc_mappings")
 
 
+# --------------------------------------------------------------------------- #
+# A blend's cuffs (#222): `fades` beside `blend` in the same route
+# --------------------------------------------------------------------------- #
+
+CUFFS = {"board": [0, 60], "vocal": [30, 100]}
+
+
+def blend_binding(s):
+    (blend,) = [b for b in s.save.config.get(AGENT_BINDINGS) or [] if "blend" in b]
+    return blend
+
+
+def test_a_blends_cuffs_from_the_page_play_at_once_and_one_undo_takes_them_back(served):
+    """The cuffs are the agent's binding alone: written to the file in
+    place, the running config's `_midi_agent` carries them, the listener is
+    re-planned and the pedal plays the new curve, with no restart and
+    nothing asked of Sushi's mappings. One change, one Undo."""
+    from sushi_rig import midi_listener
+
+    sushi = LiveCC(served.rig)
+    listening(served)
+    assert assign(served, control="pedal", blend=["board", "vocal"])[1]["how"] == "live"
+    assert "fades" not in blend_binding(served)
+    before = rig_text(served)
+    status, body = assign(served, control="pedal", blend=["board", "vocal"], fades=CUFFS)
+    assert status == 200 and body["how"] == "live" and body["takes_effect"] == "now", body
+    assert body["change"]["fades"] == CUFFS and body["change"]["fades_was"] is None, body["change"]
+    assert body["change"]["swapped"] is False and body["change"]["moved"] is None
+    assert "fading board 0-60%, vocal 30-100%" in body["note"]
+    assert rig_midi(served)["controls"] == [{"control": "pedal", "blend": ["board", "vocal"], "fades": CUFFS}]
+    assert rig_text(served).startswith(before.split("midi:")[0]), "the rest of the file as it was"
+    assert blend_binding(served)["fades"] == [[0, 60], [30, 100]]
+    assert served.lifecycle.calls == [] and sushi.calls == []
+    assert body["assignments"]["controls"][0]["fades"] == CUFFS
+    # The pedal plays the cuffs: at 20% of the travel, the vocal (the toe
+    # channel, from 30%) is silent and the board already fading.
+    listening(served)
+    binding = blend_binding(served)
+    served.rig.calls.clear()
+    served.pedals.sweep(25)
+    expected = midi_listener.blend_gains(25, binding["levels"], binding["heel"], binding["toe"],
+                                         binding["fades"])
+    assert expected[1] == 0.0 and 0.0 < expected[0] < binding["levels"][0]
+    until(lambda: [c[1:] for c in served.rig.calls if c[0] == "set_parameter" and c[2] == "gain"][-2:]
+          == [("board_send", "gain", expected[0]), ("vocal_send", "gain", expected[1])],
+          what="the pedal to set both sends on the cuffed curve")
+    # One Undo takes the cuffs back, live.
+    status, body = ask(served, "POST", "/undo", {"restart": False})
+    assert status == 200 and body["said"] == "Undone: pedal", body
+    assert rig_midi(served)["controls"] == [{"control": "pedal", "blend": ["board", "vocal"]}]
+    assert "fades" not in blend_binding(served)
+    assert midi_of_midi_route(served)["behind"]["restart"] is False
+
+
+def test_swap_keeps_each_channels_cuffs_and_even_writes_none(served):
+    """Turned round, each channel keeps its own fades (they are keyed by
+    channel); Even, both at [0, 100], takes the key out of the file; a blend
+    of other channels drops them."""
+    listening(served)
+    assert assign(served, control="pedal", blend=["board", "vocal"], fades=CUFFS)[0] == 200
+    status, body = assign(served, control="pedal", blend=["vocal", "board"])
+    assert status == 200 and body["how"] == "live" and body["change"]["swapped"] is True, body
+    assert body["change"]["fades"] == CUFFS == body["change"]["fades_was"]
+    assert rig_midi(served)["controls"] == [{"control": "pedal", "blend": ["vocal", "board"], "fades": CUFFS}]
+    assert blend_binding(served)["fades"] == [[30, 100], [0, 60]], "the heel channel's first, as sends are"
+    status, body = assign(served, control="pedal", blend=["vocal", "board"],
+                          fades={"vocal": [0, 100], "board": [0, 100]})
+    assert status == 200 and body["how"] == "live" and body["change"]["fades"] is None, body
+    assert "fading even" in body["note"]
+    assert rig_midi(served)["controls"] == [{"control": "pedal", "blend": ["vocal", "board"]}]
+    assert "fades" not in blend_binding(served)
+    assert assign(served, control="pedal", blend=["vocal", "board"],
+                  fades={"vocal": [0, 100], "board": [0, 100]})[1]["how"] == "unchanged"
+
+
+def test_cuffs_another_change_would_not_keep_are_dropped_with_the_blend():
+    from sushi_rig.rigedit import with_assignment
+
+    raw = {"midi": {"controller": "fbv", "controls": [
+        {"control": "pedal", "blend": ["board", "vocal"], "fades": dict(CUFFS)}]}}
+    asked = {"control": "pedal", "binding": "blend", "target": ["board", "keys"], "controller": None}
+    other, said = with_assignment(raw, "fbv", asked)
+    assert other["midi"]["controls"] == [{"control": "pedal", "blend": ["board", "keys"]}]
+    assert said["fades"] is None and said["fades_was"] == CUFFS
+    one, _ = with_assignment(raw, "fbv", dict(asked, target=["board", "vocal"], fades={"vocal": [30, 100]}))
+    assert one["midi"]["controls"][0]["fades"] == {"board": [0, 100], "vocal": [30, 100]}, \
+        "both channels written, in the blend's order, once either is not even"
+
+
+@pytest.mark.parametrize("fades, status, said", [
+    ({"board": [60, 20]}, 409, "board's fade must be \\[from, to\\]"),
+    ({"board": [0, 120]}, 409, "from 0 to 100"),
+    ({"keys": [0, 50]}, 409, "fades names 'keys', which is not one of the blend's two channels"),
+    ({"board": [0, 60.5]}, 400, "fades must be {channel: \\[from, to\\]}"),
+    ({"board": "half"}, 400, "fades must be"),
+    ([[0, 60], [30, 100]], 400, "fades must be"),
+])
+def test_bad_cuffs_are_refused_and_nothing_is_written(served, fades, status, said):
+    listening(served)
+    assert assign(served, control="pedal", blend=["board", "vocal"])[0] == 200
+    before, running = rig_text(served), json.loads(json.dumps(served.save.config))
+    answer_status, body = assign(served, control="pedal", blend=["board", "vocal"], fades=fades)
+    assert answer_status == status, body
+    assert re.search(said, body.get("reason") or body.get("error") or json.dumps(body)), body
+    assert rig_text(served) == before and served.save.config == running
+
+
+def test_fades_beside_anything_but_a_blend_are_refused_as_the_wrong_shape(served):
+    status, body = assign(served, control="pedal", volume="vocal", fades=CUFFS)
+    assert status == 400 and "fades go with a blend, not a volume" in json.dumps(body), body
+
+
+def test_cuffs_wait_for_a_busy_agent_as_every_assignment_does(served):
+    """Behind the lifecycle lock: refused as busy while a lifecycle command
+    holds the agent, nothing written; taken once it is free."""
+    listening(served)
+    assert assign(served, control="pedal", blend=["board", "vocal"])[0] == 200
+    before = rig_text(served)
+    on_loop(served, served.agent._lock.acquire())
+    served.agent.busy = "switch"
+    try:
+        status, body = assign(served, control="pedal", blend=["board", "vocal"], fades=CUFFS)
+    finally:
+        async def release():
+            served.agent.busy = None
+            served.agent._lock.release()
+
+        on_loop(served, release())
+    assert status == 409 and body["code"] == "busy", body
+    assert rig_text(served) == before
+    status, body = assign(served, control="pedal", blend=["board", "vocal"], fades=CUFFS)
+    assert status == 200 and body["how"] == "live", body
+
+
+def test_cuffs_edited_by_hand_say_ranges_changed_and_offer_the_restart(served):
+    """A hand edit of `fades:` is the agent's half alone, as a blended
+    channel's `level:` is: **Ranges changed**, with the restart."""
+    from sushi_rig.agent import BLEND_SCALE, map_behind
+
+    assert "fades" in BLEND_SCALE
+    listening(served)
+    assert assign(served, control="pedal", blend=["board", "vocal"])[1]["how"] == "live"
+    path = served.save.root / "config" / "rigs" / f"{RIG}.yaml"
+    raw = yaml.safe_load(path.read_text())
+    raw["midi"]["controls"][0]["fades"] = CUFFS
+    from sushi_rig.rigfile import write_rig
+
+    write_rig(path, raw)
+    behind = midi_of_midi_route(served)["behind"]
+    assert behind == {"midi": False, "agent": True, "ranges": True, "curve": False, "unconfirmed": None,
+                      "restart": True}, behind
+    cuffed = dict(BLEND_BINDING, fades=[[0, 60], [30, 100]])
+    assert map_behind({AGENT_BINDINGS: [BLEND_BINDING]}, {AGENT_BINDINGS: [cuffed]})["ranges"] is True
+    assert map_behind({AGENT_BINDINGS: [cuffed]}, {AGENT_BINDINGS: [cuffed]}) == {
+        "midi": False, "agent": False, "ranges": False, "curve": False}
+    assert map_behind({AGENT_BINDINGS: [BLEND_BINDING]}, {AGENT_BINDINGS: [BLEND_BINDING]})["agent"] is False, \
+        "a config compiled before the cuffs is not behind a file without them"
+
+
 def test_a_mapping_sushi_holds_with_other_ranges_is_not_confirmed(served):
     sushi = LiveCC(served.rig)
     sushi.skew = 0.05

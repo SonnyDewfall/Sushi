@@ -418,7 +418,7 @@ def channels_of(raw: Any) -> list[dict[str, Any]]:
 # runs before it writes (`rig.compile_rig_draft`).
 
 ASSIGN_BINDINGS = tuple(TARGET_SHAPES)  # blend, parameter, mute, bypass, volume
-_ASSIGN_KEYS = ("control", "controller", "none", *ASSIGN_BINDINGS)
+_ASSIGN_KEYS = ("control", "controller", "none", "fades", *ASSIGN_BINDINGS)
 
 
 def assign_request(body: Any) -> dict[str, Any]:
@@ -427,8 +427,10 @@ def assign_request(body: Any) -> dict[str, Any]:
     `{"control", "none": true}` to take the control off whatever it does,
     and `"controller"` to name the device when the rig's map names none and
     the machine has several. `binding` and `target` are None for `none`.
-    Shape only: a target is text (a blend, two texts), and what it must name
-    is the compiler's."""
+    A blend may carry `"fades": {channel: [from, to]}` (#222), its cuffs,
+    as the rig file writes them: `fades` in the answer, None when not
+    given. Shape only: a target is text (a blend, two texts), a fade two
+    whole numbers, and what they must name and hold is the compiler's."""
     body = _only(body, _ASSIGN_KEYS, "the body of an assignment")
     control = _text(body, "control", "the assignment")
     controller = _text(body, "controller", "the assignment") if "controller" in body else None
@@ -437,19 +439,30 @@ def assign_request(body: Any) -> dict[str, Any]:
         if body["none"] is not True or bound:
             raise EditRequestError('the assignment: "none": true takes the control off what it does, alone '
                                    f"(got {({k: body[k] for k in ('none', *bound)})!r})")
-        return {"control": control, "controller": controller, "binding": None, "target": None}
+        return {"control": control, "controller": controller, "binding": None, "target": None, "fades": None}
     if len(bound) != 1:
         raise EditRequestError(f"the assignment names exactly one of {', '.join(ASSIGN_BINDINGS)}, or "
                                f'"none": true (got {", ".join(bound) or "none of them"})')
     binding = bound[0]
     target = body[binding]
+    fades = None
+    if "fades" in body:
+        fades = body["fades"]
+        if binding != "blend":
+            raise EditRequestError(f"the assignment: fades go with a blend, not a {binding}")
+        if not (isinstance(fades, dict) and fades and all(
+                isinstance(k, str) and k and isinstance(v, list) and len(v) == 2
+                and all(type(n) is int for n in v) for k, v in fades.items())):
+            raise EditRequestError("the assignment: fades must be {channel: [from, to]}, each channel's span of "
+                                   f"the pedal's travel in whole percent, not {fades!r}")
+        fades = {k: list(v) for k, v in fades.items()}
     if binding == "blend":
         if not (isinstance(target, list) and len(target) == 2 and all(isinstance(t, str) and t for t in target)):
             raise EditRequestError(f"the assignment: blend must be {TARGET_SHAPES['blend']}, not {target!r}")
         target = list(target)
     elif not isinstance(target, str) or not target.strip():
         raise EditRequestError(f"the assignment: {binding} must be {TARGET_SHAPES[binding]}, not {target!r}")
-    return {"control": control, "controller": controller, "binding": binding, "target": target}
+    return {"control": control, "controller": controller, "binding": binding, "target": target, "fades": fades}
 
 
 def assignment_of(entry: Any) -> tuple[str, Any] | None:
@@ -549,7 +562,8 @@ def unassigned_noop(raw: dict[str, Any], current: Any, control: str,
         return None, (f"{where} {'has' if current else 'have'} no control called {control!r} (there are: "
                       f"{', '.join(names) or 'none'}), so there is nothing to take off", "no_control", {})
     return ({"op": "midi", "control": control, "controller": current or None, "binding": None, "target": None,
-             "was": None, "moved": None, "replaced": [], "controller_set": False, "swapped": False}, None)
+             "was": None, "moved": None, "replaced": [], "controller_set": False, "swapped": False,
+             "fades": None, "fades_was": None}, None)
 
 
 def same_target(binding: str, assignment: tuple[str, Any], target: Any) -> bool:
@@ -562,6 +576,32 @@ def same_target(binding: str, assignment: tuple[str, Any], target: Any) -> bool:
     if binding == "blend" and isinstance(assignment[1], list) and isinstance(target, list):
         return sorted(assignment[1]) == sorted(target) and len(assignment[1]) == len(target) == 2
     return assignment[1] == target
+
+
+def fades_written(pair: list[str], fades: dict[str, Any]) -> dict[str, Any] | None:
+    """A blend's `fades` (#222) as the rig file is written with them: the
+    blend's two channels in its order, then anything else asked (which the
+    compiler refuses, naming it), or None when each of the two fades over
+    the whole travel and nothing else is asked: a blend at the default
+    writes no `fades`. Pure; the values are the compiler's to judge."""
+    from .midi_listener import BLEND_FADE
+
+    ordered = {name: list(fades[name]) for name in pair if name in fades}
+    ordered.update({name: list(span) for name, span in fades.items() if name not in pair})
+    even = all(ordered.get(name, list(BLEND_FADE)) == list(BLEND_FADE) for name in pair)
+    if even and set(ordered) <= set(pair):
+        return None
+    return {**{name: ordered.get(name, list(BLEND_FADE)) for name in pair},
+            **{name: span for name, span in ordered.items() if name not in pair}}
+
+
+def said_fades(fades: dict[str, Any] | None) -> str:
+    """A blend's fades in words, as the answers say them: "clean 0-60%,
+    lead 30-100%", or "even" for none."""
+    if not fades:
+        return "even"
+    return ", ".join(f"{name} {span[0]}-{span[1]}%" for name, span in fades.items()
+                     if isinstance(span, list) and len(span) == 2)
 
 
 def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -585,7 +625,15 @@ def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any
     - `controller` is written when the map has none (`controller_set`).
 
     A `range` the entry had is kept only for the same parameter; nothing
-    here judges the target, which the compiler does."""
+    here judges the target, which the compiler does.
+
+    A blend's `fades` (#222, its cuffs) are the request's when it gives
+    them, each channel's own whatever its side, and written only where a
+    channel's are not the whole travel (`fades_written`); without them, the
+    entry's are kept for the same two channels, turned round or not (a
+    Swap keeps each channel's cuffs), and dropped for any other target.
+    `fades` in the change is what the entry has after it, `fades_was`
+    before, each None for none."""
     out = copy.deepcopy(raw)
     midi = out.get("midi") if isinstance(out.get("midi"), dict) else None
     entries = list(midi.get("controls") or []) if midi and isinstance(midi.get("controls"), list) else []
@@ -595,8 +643,11 @@ def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any
     said: dict[str, Any] = {
         "op": "midi", "control": control, "controller": controller, "binding": binding, "target": target,
         "was": None if was is None else {was[0]: was[1]}, "moved": None, "replaced": [], "controller_set": False,
-        "swapped": False,
+        "swapped": False, "fades": None, "fades_was": None,
     }
+    old_fades = entries[index].get("fades") if index is not None and isinstance(entries[index], dict) else None
+    if was is not None and was[0] == "blend" and old_fades is not None:
+        said["fades_was"] = copy.deepcopy(old_fades)
     if binding is None:
         # Every entry of the control: a file may bind one twice, which the
         # compiler refuses, or, on a switch with a job, does not use (#266).
@@ -618,6 +669,17 @@ def with_assignment(raw: dict[str, Any], controller: str, request: dict[str, Any
         written: dict[str, Any] = {"control": control, binding: copy.deepcopy(target)}
         if index is not None and was == same and "range" in raw["midi"]["controls"][index]:
             written["range"] = copy.deepcopy(raw["midi"]["controls"][index]["range"])
+        if binding == "blend":
+            asked = request.get("fades")
+            if asked is not None:
+                fades = fades_written(target, asked)
+            elif was is not None and same_target(binding, was, target):
+                fades = copy.deepcopy(old_fades)
+            else:
+                fades = None
+            if fades is not None:
+                written["fades"] = fades
+                said["fades"] = copy.deepcopy(fades)
         at = next((i for i, e in enumerate(entries) if isinstance(e, dict) and e.get("control") == control), None)
         if at is None:
             entries.append(written)

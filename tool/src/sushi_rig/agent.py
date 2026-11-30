@@ -27,7 +27,8 @@ its listener are retired (#139, #218); the page is the control surface.
                         (C's), /rig/setlist/back, /rig/setlist/song {"song"}, /rig/setlist/leave (no switch)
     POST /rig/midi/assign  {"control", <binding>: <target>} or {"control", "none": true}, "controller"? --
                         a pedal control in the running rig's file's midi: (#192); live where only the agent's
-                        bindings change, else at the next restart; written, never committed
+                        bindings change, else at the next restart; written, never committed; a blend may
+                        carry "fades": {channel: [from, to]}, its cuffs (#222)
     GET  /live          the running rig's parameters, bypass and chains, with each parameter's range
     POST /live/parameter  {"processor", "parameter", "value"}   value is normalised, 0 to 1
     POST /live/parameters {"processor", "parameters": {name: value, ...}} -- several of one
@@ -5395,15 +5396,19 @@ class Agent:
         """`POST /rig/midi/assign {"control", <binding>: <target>}` (a binding
         of `rigfile.TARGET_SHAPES`: `bypass`, `mute`, `volume`, `parameter`,
         `blend`), or `{"control", "none": true}`, with `"controller"` when
-        the rig's map names none and the machine has several devices.
+        the rig's map names none and the machine has several devices. A
+        blend may carry `"fades": {channel: [from, to]}`, its channels' cuffs
+        (#222): the same blend with new fades is a change of the agent's
+        bindings alone, live, and one Undo step, as a Swap is.
 
         200 with `how`: `live` (the listener serves it now), or `restart`
         (`offer: "restart"`, `why`, as a channel edit's); `change` says what
         was written (`was`, `moved`: the control's previous assignment,
         `replaced`: another control taken off the same target,
         `controller_set`, `swapped`: a blend turned round, heel and toe the
-        other way, which is not a move), and `assignments`, the file's
-        `midi:` after it.
+        other way, which is not a move, `fades` and `fades_was`: a blend's
+        cuffs after and before), and `assignments`, the file's `midi:`
+        after it.
         409 with nothing written: `no_rig`, `machine`, `controller` or
         `which_controller` (with `controllers` to choose from), `job` (#266:
         the control is a switch with a job, which it does on every rig; only
@@ -5541,6 +5546,8 @@ class Agent:
         shown = self._save_shown(path)
         change = done["change"]
         what = f"{change['control']}: {rigedit.said_assignment(change['binding'], change['target'])}"
+        if change.get("binding") == "blend" and change.get("fades") != change.get("fades_was"):
+            what += f", fading {rigedit.said_fades(change.get('fades'))}"  # the cuffs moved (#222)
         answer = {"ok": True, "rig": path.stem, "file": shown, "how": "updated", "committed": False,
                   "change": change, "running": True, "path": path, "assignments": done["assignments"]}
         if done.get("unchanged"):
@@ -12054,16 +12061,18 @@ def map_behind(running: dict[str, Any] | None, compiled: dict[str, Any] | None) 
             "curve": midi and old_blend_mapping(running, compiled)}
 
 
-# What of a blend's binding scales its curve, and not which pedal or sends.
-BLEND_SCALE = ("levels", "heel", "toe")
+# What of a blend's binding scales its curve, and not which pedal or sends:
+# its levels, its ends, and its channels' cuffs (#222), which an assignment
+# from the rack plays at once and a hand edit at the restart.
+BLEND_SCALE = ("levels", "heel", "toe", "fades")
 
 
 def blend_scale_only(running: dict[str, Any], compiled: dict[str, Any]) -> bool:
     """Whether the two configs' agent bindings are the same but for a
-    blend's `levels`, `heel` or `toe` (#267's reviews): a blended channel's
-    `level:` moved in the file, or the pedal's `range:` in the machine
-    file, which plays when the rig restarts, as a volume's range does.
-    Pure."""
+    blend's `levels`, `heel`, `toe` or `fades` (#267's reviews, #222): a
+    blended channel's `level:` moved in the file, the pedal's `range:` in
+    the machine file, or a blend's `fades:` edited by hand, which plays
+    when the rig restarts, as a volume's range does. Pure."""
     from .rigfile import AGENT_BINDINGS
 
     def without(config: dict[str, Any]) -> list[Any]:
