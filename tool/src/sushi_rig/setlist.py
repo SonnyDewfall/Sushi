@@ -369,22 +369,49 @@ def band(name: str, songs: Sequence[Song], current: int, rigs: Sequence[str]) ->
 # An edit of the playing setlist: which song is current afterwards
 # --------------------------------------------------------------------------- #
 
+def _lcs(old: Sequence[Song], new: Sequence[Song]) -> dict[int, int]:
+    """Old index -> new index along a longest common subsequence of the two
+    lists, by dynamic programming (O(n·m): at most MAX_SONGS² cells). Ties
+    are broken one way throughout: a song that is equal at both heads is
+    matched there when matching it still gives a longest one, otherwise the
+    new song is passed over first, so of songs alike the later ones keep
+    their places ([clean, lead, clean, lead] as [lead, clean, lead, clean]
+    is the last lead moved to the front, and the second clean is still the
+    second). A true LCS, not the greedy longest block
+    `difflib` takes, which on [a, b, a, b, a] less its b at 1 kept the wrong
+    songs (#224's part 3 review)."""
+    n, m = len(old), len(new)
+    # best[i][j]: the length of a longest common subsequence of old[i:] and new[j:].
+    best = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n - 1, -1, -1):
+        row, below = best[i], best[i + 1]
+        for j in range(m - 1, -1, -1):
+            row[j] = below[j + 1] + 1 if old[i] == new[j] else max(below[j], row[j + 1])
+    out: dict[int, int] = {}
+    i = j = 0
+    while i < n and j < m:
+        if old[i] == new[j] and best[i][j] == best[i + 1][j + 1] + 1:
+            out[i] = j
+            i, j = i + 1, j + 1
+        elif best[i][j + 1] >= best[i + 1][j]:
+            j += 1
+        else:
+            i += 1
+    return out
+
+
 def _matched(old: Sequence[Song], new: Sequence[Song]) -> dict[int, int]:
     """Old index -> new index for each song the edit kept. First by order:
-    the longest runs the two lists share, in place (`difflib`'s matching
-    blocks), so a song taken out of a run of rigs that repeat is the one
-    gone, and the songs after it keep their entries ([A, B, A] less its first
-    A is [B, A]: B and the second A kept, the first A removed; matched by kind
-    alone, the first A was "kept" as the second and B was skipped, #224's
-    part 3 review). Then by what they are (rig and name), the k-th left of a
-    kind before to the k-th left after, so a song moved out of its run is
-    found where it went."""
-    from difflib import SequenceMatcher
-
-    out: dict[int, int] = {}
-    for block in SequenceMatcher(None, list(old), list(new), autojunk=False).get_matching_blocks():
-        for k in range(block.size):
-            out[block.a + k] = block.b + k
+    a longest common subsequence of the two lists (`_lcs`), so a song taken
+    out of a list whose rigs repeat is the one gone, and the songs around it
+    keep their entries ([A, B, A] less its first A is [B, A]: B and the
+    second A kept; matched by kind alone, the first A was "kept" as the
+    second and B was skipped, #224's part 3 review). A single removal or
+    insertion is so followed exactly, but within a run of songs alike, which
+    of them went cannot be told and does not matter to the list. Then by what
+    they are (rig and name), the k-th left of a kind before to the k-th left
+    after, so a song moved out of the order is found where it went."""
+    out = _lcs(old, new)
     taken = set(out.values())
     free: dict[Song, list[int]] = {}
     for j, song in enumerate(new):

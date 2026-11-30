@@ -8885,9 +8885,10 @@ change made from the page has been heard. *(2026-11-30)*
 song removed from a run of one rig made the wrong song current**: [A, B, A]
 with the first A playing, less that song, made the second A current and C
 skipped B, because `setlist.follow` matched songs by kind alone (the k-th A
-before to the k-th after). It now matches by order first, the longest runs
-the two lists share (`difflib`), then by kind for a song moved out of its
-run; and the page, which knows which song it removed, sends the song that
+before to the k-th after). It now matches by order first, along a longest
+common subsequence found by dynamic programming (a first try with
+`difflib`'s greedy longest block was still wrong on a, b, a, b, a less its
+b), then by kind for a song moved out of the order; and the page, which knows which song it removed, sends the song that
 followed it as current (at its place, the last song when none followed).
 **Edits were made on whatever the page last read**, so an edit right after
 this page's Undo put the undone change back, another page's edit was lost,
@@ -8908,7 +8909,8 @@ Library as well; the drawer now leaves an Escape already taken. The docs
 named the lock's rule `lockRefusal(…, "setlist")`, which the code reaches
 only through `setlistEditBlocked`; they now name that, and say that a
 finger never drags a rig's card but does drag a song's grip. Tests:
-`test_setlist.py` (the run of one rig), `test_agent_setlists.py` (`base`:
+`test_setlist.py` (the run of one rig, and every single removal, insertion
+and move enumerated on lists with and without repeats), `test_agent_setlists.py` (`base`:
 matched, the list changed, the song moved by C, none given, and a base that
 is not one; the removal through the route), `test_ui_setlists.py` (an edit
 right after an Undo, an edit after C between two reads, the removal, a read

@@ -214,9 +214,96 @@ def test_the_current_song_removed_from_a_run_of_one_rig_is_followed_by_the_song_
     assert S.follow((a, b, a), (b, a), 0) == (0, "removed")
     assert S.follow((a, b, a), (b, a), 2) == (1, "kept"), "the second A is the one that stayed"
     assert S.follow((a, b, a), (a, b), 2) == (1, "removed"), "the last A removed: the last song"
-    assert S.follow((a, a, b), (a, b), 0) == (0, "removed"), \
-        "of two alike in a row, the first removed: the second, which followed it, is first now"
+    assert S.follow((a, a, b), (a, b), 0)[0] == 0, \
+        "of two alike in a row, which went cannot be told: the song at the front either way"
     assert S.follow((a, b, a, b), (a, b, b), 2) == (2, "removed")
+
+
+# Every single removal, insertion and move, enumerated (#224's part 3
+# review): `follow` once took difflib's greedy longest block for a longest
+# common subsequence, and on a, b, a, b, a less its b at 1 put the current
+# song on the wrong entry. A removal or an insertion inside a run of songs
+# alike gives the same list whichever of the run it was, so every index
+# that gives the new list is an answer, each with its own outcome.
+PROPERTY_LISTS = ["ababa", "aabba", "aaaa", "abab", "abcde", "a", "ab", "abcab", "baaab"]
+
+
+def as_songs(word):
+    return tuple(Song(c) for c in word)
+
+
+def removal_answers(old, new, current):
+    """What `follow` may say for `current` when `new` is `old` less one song:
+    for each index whose removal gives `new`, the current song kept (one
+    place up if it was after it), or, removed, the song that followed it
+    (at its place) or the last."""
+    answers = set()
+    for r in range(len(old)):
+        if old[:r] + old[r + 1:] != new:
+            continue
+        if not new:
+            answers.add((None, "emptied"))
+        elif current == r:
+            answers.add((min(r, len(new) - 1), "removed"))
+        else:
+            answers.add((current - (current > r), "kept"))
+    return answers
+
+
+@pytest.mark.parametrize("word", PROPERTY_LISTS)
+def test_every_single_removal_keeps_the_current_song_or_hands_on_to_the_one_after(word):
+    old = as_songs(word)
+    for r in range(len(old)):
+        new = old[:r] + old[r + 1:]
+        for current in range(len(old)):
+            got = S.follow(old, new, current)
+            want = removal_answers(old, new, current)
+            assert got in want, (word, r, current, got, want)
+            if len(want) == 1 and current != r:
+                assert got == (current - (current > r), "kept")
+
+
+@pytest.mark.parametrize("word", PROPERTY_LISTS)
+def test_every_single_insertion_keeps_the_current_song(word):
+    old = as_songs(word)
+    for at in range(len(old) + 1):
+        for extra in "abz":
+            new = old[:at] + (Song(extra),) + old[at:]
+            for current in range(len(old)):
+                got = S.follow(old, new, current)
+                # Every place the extra song could have gone in, giving `new`.
+                want = {(current + (current >= k), "kept") for k in range(len(old) + 1)
+                        if old[:k] + (Song(extra),) + old[k:] == new}
+                assert got in want, (word, at, extra, current, got, want)
+
+
+@pytest.mark.parametrize("word", ["abcde", "ab", "abc", "a"])
+def test_every_single_move_of_distinct_songs_takes_the_current_song_with_its_song(word):
+    old = as_songs(word)
+    for frm in range(len(old)):
+        for to in range(len(old)):
+            rest = list(old[:frm] + old[frm + 1:])
+            rest.insert(to, old[frm])
+            new = tuple(rest)
+            for current in range(len(old)):
+                assert S.follow(old, new, current) == (new.index(old[current]), "kept"), (word, frm, to, current)
+
+
+def test_the_examples_the_review_found_on_ababa():
+    old = as_songs("ababa")
+    new = old[:1] + old[2:]
+    assert [S.follow(old, new, c) for c in range(5)] == [
+        (0, "kept"), (1, "removed"), (1, "kept"), (2, "kept"), (3, "kept")]
+
+
+def test_follow_over_the_longest_setlist_is_quick():
+    import time
+
+    old = tuple(Song("abc"[i % 3]) for i in range(S.MAX_SONGS))
+    new = old[:250] + old[251:]
+    start = time.monotonic()
+    assert S.follow(old, new, 250) == (250, "removed"), "no run here: the song that followed it"
+    assert time.monotonic() - start < 5, "500 songs, 250k cells: well under a lock's patience"
 
 
 def test_the_current_song_retitled_or_put_on_another_rig_in_place_is_an_edit_not_a_removal():

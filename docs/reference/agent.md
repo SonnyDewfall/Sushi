@@ -1413,9 +1413,10 @@ edit"`), as a rig file edit is:
 page's: the page's Lock decides what it lets a player change, as it does for a
 rig file. When a save of its songs moves or removes the current song, the
 current song follows its entry (`setlist.follow`): songs are matched first
-by order, the longest runs the two lists share (so of [A, B, A] less its
-first A, B and the second A are the ones kept, and B follows the song
-removed), then by what they are (rig and name), the k-th of a kind left
+by order, along a longest common subsequence of the two lists (so of [A, B,
+A] less its first A, B and the second A are the ones kept, and B follows the
+song removed; a single removal or insertion is followed exactly, though
+within a run of songs alike which one went cannot be told), then by what they are (rig and name), the k-th of a kind left
 before to the k-th left after, so a song moved is found where it went. The answer's `current` says how:
 
 - `kept`: the same song, wherever it went;
