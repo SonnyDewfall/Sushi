@@ -8940,3 +8940,79 @@ mono and a stereo channel on one declared role share one 1-channel
 stood-in engine, has a one-channel `guitar-dry.wav` and checks clean. The
 three that plan or record failed without the fix. Not run on the rig: no take
 of a stereo channel has been recorded. *(2026-11-30)*
+
+**The stage's song band (#224, PR 4 of the setlists).** As the 28 Nov
+mock-ups have it (3a, 3b, 3d, 3e, 5a). **While a setlist plays**, a band
+under the stage's first row: "3 / 12", the song (its name, else its rig),
+and C's disc with NEXT and the song C goes to. Where C goes is `/health`'s
+`rig.setlist.next`, the agent's own answer, so a missing song is skipped
+and the last song goes round to the first exactly as a press of C does;
+the page only says it ("It skips 1 missing song", "This is the last song"
+in the title). The disc is the switch whose job is Next on the machine
+file's device (`GET /midi`, now read on the stage while a setlist plays);
+with no such switch the band says Next alone rather than a C that is not
+there. On a phone C's Next comes first and the count sits at the right
+(5a). With no setlist playing there is no band and the stage is unchanged.
+**Locked** it only shows. **Unlocked** the song opens the setlist's songs
+over the page (3d): any one is played by `POST /rig/setlist/play`, as the
+rack's Go, with Leave at the foot; and **Back** and **Leave** join Stop in
+the slim row (3e). None is an Undo step. **Back goes round**, as asked
+("wrapping as C does"), which part 2's route did not: `POST
+/rig/setlist/back` stopped at the first song, as the older `previous-rig`
+pedal does. It now takes `{"round": true}` (`setlist.previous_song`'s
+`wrap`), decided under the agent's lock like every song change, and
+`/health`'s band carries `back` (or `back_why`), where it would go, for
+Back's title; without `round` it stops at the first as before, so the
+pedal is unchanged. **Muted**, the band stays between the MUTED band and
+the big tuner, slimmer (44 px, NEXT inline, the song's name dropped on a
+phone), so neither covers the other and the tuner keeps its room. **Found
+on the way**: on a phone, muted by D with the tuner shown, D's disc,
+MUTED, Tuning and Unmute were 400 px in a band of 260 to 330, and Unmute
+went past the screen's edge (the page scrolled sideways), setlist or not;
+MUTED is smaller on a phone now, and under 361 px Tuning is left to the big
+tuner. The rack's Play, Go and Leave and the band's share one request path
+(`songRequest`) and one at a time. Tests: `test_setlist.py` and
+`test_agent_setlists.py` (Back round and its refusals, the band's `back`;
+two existing band equality checks gain the new key),
+`test_ui_song_band.py` (rig.js's `songBand`, `bandSongs` and
+`nextControl`; in Chromium against the agent's real routes: shown and
+hidden, "n / N" and the next song with the wrap and a missing song
+skipped, a press of C on the fake board, locked and unlocked, the list's
+jump, Escape and a tap outside, Back round and past a missing song, Leave
+from the row and from the list, the Lock closing it all, 320, 390 and
+1280 px locked and unlocked, muted with the big tuner, and the MUTED band
+on a phone). **Not run on the rig**, on its touch screen or on a real
+phone, and no C pressed on the real FBV with a setlist playing.
+*(2026-11-30)*
+
+**The stage's song band, PR #281's review (#224).** Four findings. **A
+song tapped in the list was sent with no check of what the list showed**:
+`POST /rig/setlist/play {setlist, song}` takes anything, so a tap after a
+Leave or another setlist's Play elsewhere started the old setlist again,
+and after a reorder elsewhere or a hand edit of the file (which moves
+nothing the band's key holds) played whatever now sat at that number; and a
+reopened list showed its old answer, tappable, until the new read came
+back. `POST /rig/setlist/song` now takes `base`, `{setlist, song, songs}`,
+the setlist believed playing, its current song and the songs as read, and
+refuses `409 changed`, switching nothing, when any of it is no longer so
+(`setlist.jump_changed`, checked under the agent's lock); without `base`
+it is as before. The page sends it with every tap (`R.jumpCall`), says
+**Changed elsewhere**, keeps the list open, reads it again and never
+resends; and only an answer read for the band as it is now can be tapped
+(the list says "Reading…" until then, every time it opens). **A current
+song past the end** (the file shortened by hand) read "6 / 3", and Back's
+title said "round" for a step back: it is counted as the last song, as the
+agent steps from it, and Back's round and skipped songs are worked out
+from the real step. **The focus fell to the page after Back or Leave** in
+the slim row, which is drawn again while the change runs and again when the
+switch lands: the button that had it has it again, Back after Back, and
+Stop after a Leave takes Back and Leave away. **The guide said no pedal
+goes back a song**; an older machine file's `previous-rig` does, stopping
+at the first song, and only going round is the page's. Tests:
+`test_setlist.py` and `test_agent_setlists.py` (the jump's base matched,
+and refused for a Leave, another setlist, C, a reorder and a renamed song;
+a base that is not one), `test_ui_song_band.py` (a tap after a Leave and
+after another Play elsewhere, after a hand reorder then the second tap, the
+reopened list while its read is held, the focus after Back, Enter and
+Leave, a song past the end, the jump's call), each browser one seen to fail
+without its fix. Not run on the rig. *(2026-11-30)*

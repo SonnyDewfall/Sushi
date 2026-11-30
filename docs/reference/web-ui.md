@@ -481,6 +481,7 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
 - **The stage screen (S5).** One glance: the rig, up or down, load and xruns,
   each channel's level, and the last error. One tap: a 56 px bypass per plugin,
   or a card opened for its knobs. Locked by default; unlocking takes two taps.
+  While a setlist plays, the song band under its first row (below).
 - **The stage's volumes, its lock and its rig dropdown (#182, 2026-11-18).**
   For a phone. **The lock holds every stage volume**, the master's and each
   channel's (`volumeFader` with `where` "stage", `R.lockRefusal`
@@ -631,7 +632,61 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   agent's real routes over `ui_fake` (`tool/tests/test_ui_setlists.py`:
   the drag on a laptop, Add and Place at a phone's width, reorder, remove,
   missing, Play, Go and Leave, Undo, locked). The stage's song band is
-  #224's part 4.
+  below.
+- **The stage's song band (#224, part 4, 2026-11-30).** While a setlist
+  plays, a band under the stage's first row, over the status line: **"3 /
+  12"** in the accent's chip, **the song** (its name, else its rig), then
+  **C's disc, NEXT and the song C goes to** (the mock-ups' 3a), all from
+  `/health`'s `rig.setlist` ([the agent](agent.md#setlists-224)): where C
+  goes is the agent's `next`, never worked out on the page, so a missing
+  song is skipped and the last song goes round to the first exactly as C
+  does, and the `title` says so ("C goes round to song 1 of friday-crown,
+  clean. This is the last song.", "It skips 1 missing song."). The disc is
+  the switch whose job is Next on the machine file's device (`GET /midi`,
+  read on the stage only while a setlist plays); with none, the band says
+  Next without one. On a phone (640 px and narrower) C's Next comes first and
+  the count sits at the right with the song small under it (5a). With no
+  setlist playing there is no band and the stage is as it was. **Locked**,
+  nothing in it is a button. **Unlocked**, the song is a button with a
+  chevron that opens the setlist's songs over the page (3d), read from `GET
+  /setlists/<name>` when it opens and again when the song, the count or the
+  Undo's next step moves, every time it opens; until that read is in, it
+  says "Reading…" and nothing in it can be tapped. A song is played by `POST
+  /rig/setlist/song` with `base` (`R.jumpCall`): the setlist and song the
+  band showed playing and the songs as read, so a Leave, a Play or a press
+  of C elsewhere, or a reorder or hand edit of the file, is refused `409
+  changed` and nothing switches; the page says **Changed elsewhere**, keeps
+  the list open and reads it again, and never sends the tap again (#224's
+  part 4 review: a play with no base had started a setlist just left, or
+  played whatever now sat at that number). The one playing ("now") and a
+  missing one are there, off, with why in the title; **Leave <setlist>** is
+  at its foot. Escape (the
+  focus back on the song), a tap outside, a song played or the Lock close
+  it. **Back** and **Leave** join Stop in the slim row under the tiles (3e):
+  Back is the page's alone, `POST /rig/setlist/back` with `round`, the song
+  before, round from the first song to the last as C goes round the other
+  way, missing songs skipped, its target the agent's `back` in its title
+  (an older machine file's `previous-rig` pedal also goes back, stopping at
+  the first song). The row is drawn again while a change runs; the focus
+  stays on the button that had it, Back after Back, and Stop after Leave
+  takes Back and Leave away. A current song past the end (the file
+  shortened by hand) is counted as the last, as the agent steps from it:
+  "3 / 3", never "6 / 3", and Back from it is a step back, not round.
+  None is an Undo step; what each said goes to the activity zone, as the
+  rack's ("Playing · song 5", "Back · song 1", "Left"). **Muted**, the band
+  stays, between the MUTED band and the big tuner, slimmer (44 px, NEXT
+  inline, the song's name dropped on a phone) so the tuner keeps its room;
+  none covers another, and C still moves the song with the mute held. With
+  it, the MUTED band was made to fit a phone: D's disc, MUTED, Tuning and
+  Unmute were wider than it, and Unmute went past the screen's edge; MUTED
+  is smaller there, and under 361 px Tuning is left to the big tuner. The
+  decisions are rig.js's (`songBand`, `bandSongs`, `nextControl`), tested on
+  their own and in Chromium in `tool/tests/test_ui_song_band.py` (shown and
+  hidden, "n / N" and the next song with the wrap and a missing song skipped,
+  a press of C, locked and unlocked, the list's jump, Back round, Leave from
+  the row and the list, 320, 390 and 1280 px, muted with the tuner). Not seen
+  on the rig, on its touch screen or a real phone, and no C pressed on a real
+  board with a setlist playing.
 - **The amp.** A card at the top of its channel's tab (above), since the amp
   is in front of the board: the model's name and what it declares, faders for Input and Output in
   dB, Quality shown but not on a fader (it trades CPU for accuracy, not tone),

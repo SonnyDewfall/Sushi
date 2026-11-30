@@ -154,6 +154,33 @@ def test_back_stops_at_the_first_and_never_goes_round():
     assert raised.value.code == "first", "nothing there before it"
 
 
+def test_back_wrapping_goes_round_from_the_first_to_the_last_song_there():
+    given = songs("clean", "lead", "gone")
+    assert S.previous_song("gig", given, 0, RIGS, wrap=True) == 1, "round, past the missing last song"
+    assert S.previous_song("gig", given, 1, RIGS, wrap=True) == 0
+    assert S.previous_song("gig", given, 2, RIGS, wrap=True) == 1, "from the missing song, the one before it"
+    assert S.previous_song("gig", given, 9, RIGS, wrap=True) == 1, "past the end counts as after the last"
+    with pytest.raises(SetlistRefused) as raised:
+        S.previous_song("gig", songs("gone", "clean"), 1, RIGS, wrap=True)
+    assert raised.value.code == "only", "no other song to go back to"
+    for given, code in (((), "empty"), (songs("gone"), "all_missing")):
+        with pytest.raises(SetlistRefused) as raised:
+            S.previous_song("gig", given, 0, RIGS, wrap=True)
+        assert raised.value.code == code
+
+
+def test_a_jump_is_changed_when_what_it_was_chosen_from_is_not_so():
+    shown = songs("clean", "lead")
+    base = ("gig", 1, shown)
+    assert S.jump_changed(base, ("gig", 1)) is None
+    assert S.jump_changed(base, ("gig", 1), shown) is None
+    assert "no setlist is playing now, not gig" in S.jump_changed(base, None)
+    assert "other is playing now, not gig" in S.jump_changed(base, ("other", 1))
+    assert "song 1 of gig is playing now, not song 2" in S.jump_changed(base, ("gig", 0))
+    assert "songs have changed" in S.jump_changed(base, ("gig", 1), songs("lead", "clean"))
+    assert "songs have changed" in S.jump_changed(base, ("gig", 1), (Song("clean"), Song("lead", "Solo")))
+
+
 def test_play_starts_at_the_first_song_there_and_go_to_is_that_song_or_refused():
     given = songs("gone", "lead", "clean")
     assert S.first_song("gig", given, RIGS) == 1
@@ -171,11 +198,25 @@ def test_the_band_says_the_song_the_count_and_where_c_goes():
     given = (Song("clean", "Opener"), Song("gone", "Lost"), Song("lead"))
     assert S.band("gig", given, 0, RIGS) == {
         "name": "gig", "song": 0, "count": 3, "title": "Opener", "rig": "clean", "missing": False,
-        "next": {"song": 2, "title": "lead", "rig": "lead"}}
+        "next": {"song": 2, "title": "lead", "rig": "lead"},
+        "back": {"song": 2, "title": "lead", "rig": "lead"}}
     alone = S.band("gig", given[:2], 0, RIGS)
     assert alone["next"] is None and "only song" in alone["next_why"]
+    assert alone["back"] is None and "only song" in alone["back_why"]
     past = S.band("gig", given, 7, RIGS)
     assert past["title"] is None and past["next"]["song"] == 0
+    assert past["back"]["song"] == 2
+
+
+def test_the_bands_back_goes_round_and_skips_missing_songs_as_c_does():
+    """The stage's Back (#224's part 4): the song before, round from the
+    first to the last, skipping missing songs, the mirror of C's Next."""
+    given = songs("clean", "gone", "lead", "gone")
+    assert S.band("gig", given, 2, RIGS)["back"] == {"song": 0, "title": "clean", "rig": "clean"}, "past song 2"
+    assert S.band("gig", given, 0, RIGS)["back"] == {"song": 2, "title": "lead", "rig": "lead"}, "round, past song 4"
+    assert S.band("gig", given, 1, RIGS)["back"]["song"] == 0, "from a missing song, the one before it"
+    every = S.band("gig", songs("gone", "away"), 0, RIGS)
+    assert every["back"] is None and "every song of gig is missing" in every["back_why"]
 
 
 # --------------------------------------------------------------------------- #

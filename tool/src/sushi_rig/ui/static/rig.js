@@ -5193,3 +5193,117 @@ export function rigMatch(name, query) {
   const hay = String(name || "").toLowerCase();
   return words.every((w) => hay.includes(w));
 }
+
+// ---------------------------------------------------------------- the stage's song band (#224, part 4)
+// While a setlist plays, the stage shows "3 / 12", the song, and "C Next
+// <song>", all from /health's `rig.setlist` (the agent's `setlist.band`):
+// where C goes next is the agent's answer, missing songs skipped and round
+// from the last to the first, never worked out here. Unlocked, the song
+// opens the list of songs (any one played by the play route, as the rack's
+// Go), and the slim row under the tiles has Back (the agent's `back`, round
+// from the first song to the last) and Leave. None is an Undo step.
+
+// The switch whose job is Next on the device the agent reads (GET /midi),
+// as the band names it ("C"), or null: no device, or none has the job.
+export function nextControl(board) {
+  const c = board && board.ok ? board.controls.find((x) => x.job === "next" && x.kind === "switch") : null;
+  return c ? pedalName(c.name) : null;
+}
+
+// How many songs C's step from `from` to `to` passes over, round a list of
+// `count`: the missing songs the agent skipped, since it never stops on one.
+function songsPassed(from, to, count) {
+  const steps = ((to - from) + count) % count;
+  return Math.max(0, steps - 1);
+}
+
+// The band, or null with no setlist playing. `control` is `nextControl`'s,
+// `up` the rig up's name, `pending` a song change under way. Labels are a
+// word or two; the detail is in each `title`.
+export function songBand(health, { control = null, locked = false, pending = false } = {}) {
+  const band = setlistPlaying(health);
+  if (!band) return null;
+  const rig = health.body.rig || {};
+  const up = rig.config_name || null;
+  const name = band.name;
+  const who = control || "Next";
+  if (band.problem || !Number.isInteger(band.count)) {
+    const why = band.problem || `${name} cannot be read.`;
+    return { name, song: band.song, count: null, countText: "—", title: "Unreadable", problem: why, canOpen: false,
+      hereTitle: `${name}: ${why}`, missing: false,
+      next: { key: control, label: "Next", value: "—", song: null, title: `${who}: ${why}` },
+      back: { label: "Back", disabled: true, song: null, title: why },
+      leave: { label: "Leave", disabled: !!pending, title: pending ? "Wait: a song change is under way."
+        : `Leave ${name}: ${up || "the rig that is up"} stays up, and C goes back to stepping through every rig.` } };
+  }
+  const count = band.count;
+  // A current song past the end (the file shortened by hand, #224's part 4
+  // review) is counted as the last, as the agent steps from it
+  // (`setlist.next_song`): "3 / 3", never "6 / 3".
+  const past = band.song >= count;
+  const at = Math.min(band.song, Math.max(0, count - 1));
+  const n = count ? at + 1 : 0;
+  const title = band.title || band.rig || "—";
+  const busy = pending ? "Wait: a song change is under way." : null;
+  const canOpen = !locked;
+  const here = [past ? `${name} has ${count} song${count === 1 ? "" : "s"}, and the song playing was song ${band.song + 1}: `
+    + "C counts it as the last." : `Song ${n} of ${count} of ${name}: ${title}${band.rig && band.rig !== title ? `, on ${band.rig}` : ""}.`];
+  if (band.missing) here.push(`Its rig, ${band.rig}, is not in config/rigs/: the rig up stays, and C goes on.`);
+  else if (band.on_song === false && up) here.push(`The rig up is ${up}, not this song's: C goes on to the song after.`);
+  if (canOpen) here.push(`Tap for the songs: go to any of them, or leave ${name}.`);
+  let next;
+  if (!band.next) {
+    next = { key: control, label: "Next", value: "None", song: null, round: false,
+      title: `No next song: ${band.next_why || "none of the other songs can be played"}` };
+  } else {
+    const to = band.next;
+    const round = to.song <= at;
+    const passed = songsPassed(at, to.song, count);
+    const said = `${to.title}${to.rig !== to.title ? ` (on ${to.rig})` : ""}`;
+    let words = round ? `${who} goes round to song ${to.song + 1} of ${name}, ${said}. This is the last song${passed ? " whose rig is there" : ""}.`
+      : `${who} goes on to song ${to.song + 1} of ${count}, ${said}.`;
+    if (passed) words += ` It skips ${passed} missing song${passed === 1 ? "" : "s"}.`;
+    next = { key: control, label: "Next", value: to.title, song: to.song, round, title: words };
+  }
+  let back;
+  if (busy) back = { label: "Back", disabled: true, song: null, title: busy };
+  else if (!band.back) {
+    back = { label: "Back", disabled: true, song: null,
+      title: `No song to go back to: ${band.back_why || "none of the other songs can be played"}` };
+  } else {
+    const to = band.back;
+    // From past the end (one after the last song) Back is a step back, not round.
+    const from = Math.min(band.song, count);
+    const round = to.song >= from;
+    const passed = (round ? from + count - to.song : from - to.song) - 1;
+    back = { label: "Back", disabled: false, song: to.song,
+      title: `Back to song ${to.song + 1} of ${count}, ${to.title}${round ? ", round from the first song to the last" : ""}`
+        + `${passed ? `, skipping ${passed} missing song${passed === 1 ? "" : "s"}` : ""}: switches to ${to.rig} where it is not up. Not an Undo step.` };
+  }
+  const leave = { label: "Leave", disabled: !!busy,
+    title: busy || `Leave ${name}: ${up || "the rig that is up"} stays up, and C goes back to stepping through every rig.` };
+  return { name, song: band.song, count, countText: `${n} / ${count}`, title, problem: null, missing: !!band.missing,
+    canOpen, hereTitle: here.join(" "), next, back, leave };
+}
+
+// A jump from the band's list to song `index`: `POST /rig/setlist/song` with
+// what it was chosen from (`base`: the setlist and song the band showed
+// playing, and the songs as read), which the agent refuses `changed` when
+// any of it is no longer so (#224's part 4 review): a Leave, a Play, a
+// press of C or an edit elsewhere never turns a tap into another song.
+export function jumpCall(view, index, songs) {
+  return { path: "/rig/setlist/song",
+    json: { song: index, base: { setlist: view.name, song: view.song, songs: songsBody(songs) } } };
+}
+
+// The band's list of songs (`setlistRows`), each to jump to by the song
+// route: `{index, n, title, tag, disabled, why}`. The song playing and a
+// missing one are there, off, with why; all are off while a change runs.
+export function bandSongs(rows, { name, pending = false } = {}) {
+  return rows.map((r) => {
+    const why = r.current ? "The song playing" : r.missing ? r.why : pending ? "Wait: a song change is under way." : null;
+    return { index: r.index, n: r.n, title: r.title, current: r.current, missing: r.missing,
+      tag: r.current ? "now" : r.missing ? "missing" : null, disabled: !!why,
+      why: why || `Go to song ${r.n} of ${name}, ${r.title}${r.rig !== r.title ? ` (on ${r.rig})` : ""}: switches to ${r.rig} where it is not up. Not an Undo step.` };
+  });
+}

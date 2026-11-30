@@ -246,7 +246,8 @@ def test_play_switches_to_the_songs_rig_and_the_state_file_names_both(tmp_path):
         rig_as_is = {k: said.pop(k) for k in ("kept_live_edits", "file_changed")}
         assert said == {
             "name": "gig", "song": 1, "count": 3, "title": "lead", "rig": "lead", "missing": False,
-            "next": {"song": 2, "title": "guitar_vocal", "rig": "guitar_vocal"}, "on_song": True, "problem": None}
+            "next": {"song": 2, "title": "guitar_vocal", "rig": "guitar_vocal"},
+            "back": {"song": 0, "title": "clean", "rig": "clean"}, "on_song": True, "problem": None}
         assert rig_as_is["kept_live_edits"] is False
         (entry,) = await log(client)
         assert entry["op"] == "rig" and entry["args"]["setlist"] == "gig" and entry["args"]["song"] == 1
@@ -323,6 +324,113 @@ def test_back_goes_to_the_song_before_and_stops_at_the_first(tmp_path):
         assert r.status == 409 and said["code"] == "first", said
         assert world.state["setlist"] == {"name": "gig", "song": 0}
         assert len(runner.calls) == 2, "one switch, no wrap"
+
+    served(agent, test)
+
+
+def test_back_round_goes_from_the_first_song_to_the_last_as_the_band_says(tmp_path):
+    """The stage's Back (#224's part 4): `"round": true` goes round from the
+    first song to the last, skipping missing songs, where /health's band
+    said it would; without it, Back still stops at the first."""
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0), gig=["guitar_vocal", "lead", "gone"])
+
+    async def test(client):
+        assert (await band(client))["back"] == {"song": 1, "title": "lead", "rig": "lead"}
+        r = await client.post("/rig/setlist/back")
+        assert r.status == 409 and (await r.json())["code"] == "first"
+        r = await client.post("/rig/setlist/back", json={"round": True})
+        said = await r.json()
+        assert r.status == 200 and said["song"] == 1 and said["rig"] == "lead" and said["was"] == 0, said
+        assert world.state["setlist"] == {"name": "gig", "song": 1}
+        assert (await body_of(await client.get("/undo")))["next"] is None, "not an Undo step"
+        assert (await band(client))["back"]["song"] == 0
+        for bad in ({"round": 1}, {"round": "yes"}, {"wrap": True}):
+            r = await client.post("/rig/setlist/back", json=bad)
+            assert r.status == 400, bad
+        assert world.state["setlist"] == {"name": "gig", "song": 1}
+
+    served(agent, test)
+
+
+def test_back_round_with_one_song_there_is_refused_only(tmp_path):
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0), gig=["guitar_vocal", "gone"])
+
+    async def test(client):
+        shown = await band(client)
+        assert shown["back"] is None and "only song" in shown["back_why"]
+        r = await client.post("/rig/setlist/back", json={"round": True})
+        said = await r.json()
+        assert r.status == 409 and said["code"] == "only", said
+        assert runner.calls == []
+
+    served(agent, test)
+
+
+def jump(song, setlist="gig", current=0, songs=("guitar_vocal", "lead", "clean")):
+    return {"song": song, "base": {"setlist": setlist, "song": current, "songs": [{"rig": r} for r in songs]}}
+
+
+def test_a_jump_with_its_base_goes_to_the_song_when_nothing_changed(tmp_path):
+    """The stage's list (#224's part 4 review): a jump says what it was
+    chosen from, and is made when that is still so."""
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0), gig=["guitar_vocal", "lead", "clean"])
+
+    async def test(client):
+        r = await client.post("/rig/setlist/song", json=jump(2))
+        said = await r.json()
+        assert r.status == 200 and said["song"] == 2 and said["rig"] == "clean" and said["was"] == 0, said
+        assert world.state["setlist"] == {"name": "gig", "song": 2}
+        assert (await body_of(await client.get("/undo")))["next"] is None, "not an Undo step"
+
+    served(agent, test)
+
+
+@pytest.mark.parametrize("what", ["left", "another", "moved on", "reordered", "renamed song"])
+def test_a_jump_whose_base_is_no_longer_so_is_refused_changed_and_switches_nothing(tmp_path, what):
+    """Each way the list a jump was chosen from can be out of date: Leave,
+    another setlist played, C pressed, the songs reordered or edited by
+    hand. Without `base` each would have played whatever is song 2 now."""
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0), gig=["guitar_vocal", "lead", "clean"],
+                                               other=["lead", "clean"])
+    if what == "left":
+        del world.state["setlist"]
+    elif what == "another":
+        world.state["setlist"] = S.record("other", 0)
+    elif what == "moved on":
+        world.state["setlist"] = S.record("gig", 1)
+    elif what == "reordered":
+        S.write(tmp_path, "gig", S.dump((S.Song("guitar_vocal"), S.Song("clean"), S.Song("lead"))).encode())
+    else:
+        S.write(tmp_path, "gig", S.dump((S.Song("guitar_vocal"), S.Song("lead"), S.Song("clean", "Encore"))).encode())
+    before = dict(world.state)
+
+    async def test(client):
+        r = await client.post("/rig/setlist/song", json=jump(2))
+        said = await r.json()
+        assert r.status == 409 and said["code"] == "changed", said
+        assert "nothing was switched" in said["reason"]
+        assert runner.calls == [] and fake.writes() == [] and world.state == before
+
+    served(agent, test)
+
+
+def test_a_jump_base_that_is_not_one_is_400_and_one_without_base_is_as_before(tmp_path):
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0), gig=["guitar_vocal", "lead", "clean"])
+
+    async def test(client):
+        for base in ({"setlist": "gig", "song": 0}, {"setlist": "gig", "song": -1, "songs": []},
+                     {"setlist": "gig", "song": True, "songs": []}, {"setlist": "../x", "song": 0, "songs": []},
+                     {"setlist": "gig", "song": 0, "songs": [{"tempo": 1}]},
+                     {"setlist": "gig", "song": 0, "songs": [], "extra": 1}, []):
+            r = await client.post("/rig/setlist/song", json={"song": 1, "base": base})
+            assert r.status == 400, (base, await r.json())
+        assert world.state["setlist"] == {"name": "gig", "song": 0}
+        r = await client.post("/rig/setlist/song", json={"song": 1})
+        assert r.status == 200 and (await r.json())["song"] == 1
+        # And with none playing and no base, still `none`.
+        del world.state["setlist"]
+        r = await client.post("/rig/setlist/song", json={"song": 1})
+        assert r.status == 409 and (await r.json())["code"] == "none"
 
     served(agent, test)
 

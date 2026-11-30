@@ -39,7 +39,8 @@ curl -X POST localhost:8029/setlists/friday/delete
 curl -X POST localhost:8029/rig/setlist/play -d '{"setlist": "friday", "song": 0}'   # follow it, switching to the song's rig
 curl -X POST localhost:8029/rig/setlist/next     # what C does while it plays: the next song, round from the last
 curl -X POST localhost:8029/rig/setlist/back     # the song before, stopping at the first
-curl -X POST localhost:8029/rig/setlist/song -d '{"song": 3}'   # go to song 3 (from 0)
+curl -X POST localhost:8029/rig/setlist/back -d '{"round": true}'   # the stage's Back: round from the first song to the last
+curl -X POST localhost:8029/rig/setlist/song -d '{"song": 3}'   # go to song 3 (from 0); "base" refuses it if the list changed
 curl -X POST localhost:8029/rig/setlist/leave    # stop following it; the rig stays up
 curl localhost:8029/live             # the running rig's parameters, bypass and chains, with ranges
 curl localhost:8029/tuner            # the guitar's tuner (#58): note, octave and cents, A4 = 440 Hz
@@ -1333,8 +1334,8 @@ A setlist is `config/setlists/<name>.yaml`, the songs of a set in order, each a
 rig of `config/rigs/` ([the setlist file](setlist-file.md)). The agent follows
 one at a time, and while it does, C's Next steps through its songs instead of
 the rigs. The rack's setlist panel and the Library's Rigs tab (#224's part 3,
-[the web UI](web-ui.md)) call these routes; the stage's band is part 4, and
-`/health` already says what it needs.
+[the web UI](web-ui.md)) call these routes, and so does the stage's song band
+(part 4), which shows what `/health` says.
 
 ```bash
 curl localhost:8029/setlists
@@ -1345,7 +1346,8 @@ curl localhost:8029/setlists/friday
 #  "songs": [{"index": 0, "rig": "electric_board", "name": "Opener", "title": "Opener", "missing": false}, ...]}
 curl localhost:8029/health | jq .rig.setlist
 # {"name": "friday", "song": 2, "count": 12, "title": "Third", "rig": "guitar_vocal", "missing": false,
-#  "on_song": true, "next": {"song": 3, "title": "Fourth", "rig": "electric-delay"}, "problem": null}
+#  "on_song": true, "next": {"song": 3, "title": "Fourth", "rig": "electric-delay"},
+#  "back": {"song": 1, "title": "Second", "rig": "clean"}, "problem": null}
 ```
 
 **Reading.** `GET /setlists` lists the files by name, each with its song count,
@@ -1368,7 +1370,9 @@ is up, as `rig.muted` is only while muted: the setlist's `name`, the current
 current song's `title`, `rig` and `missing`, `on_song` (whether the rig up is
 the song's; a switch from the picker or a Program Change leaves the setlist
 where it was, and an edit of the song's rig switches nothing), `next`, where C
-goes (`{song, title, rig}`), or null with `next_why`; and what the rig up is
+goes (`{song, title, rig}`), or null with `next_why`; `back`, where the
+stage's Back goes (`POST /rig/setlist/back` with `round`: round from the first
+song to the last), or null with `back_why`; and what the rig up is
 as it plays: `kept_live_edits` (it holds live changes no save has written) and
 `file_changed` (its file differs from what plays, `GET /rig/reload`'s
 `changed`; null when not known). A playing setlist whose file went or will
@@ -1443,11 +1447,22 @@ the song it was on (null for a Play of another setlist):
   `song`, switching to its rig; with no song, the first whose rig is there.
 - `POST /rig/setlist/next`: what C does. The next song whose rig is there,
   round from the last song to the first; missing songs are skipped.
-- `POST /rig/setlist/back`: the nearest earlier song whose rig is there,
-  stopping at the first (`409 first`), never round. The page's: no pedal has
-  it as a job (an older machine file's `previous-rig` does the same while a
-  setlist plays).
-- `POST /rig/setlist/song {"song"}`: go to song `song`.
+- `POST /rig/setlist/back {"round"?}`: the nearest earlier song whose rig is
+  there, stopping at the first (`409 first`). With `"round": true` (#224's
+  part 4, the stage's Back) it goes round from the first song to the last, as
+  C goes round the other way, missing songs skipped, and is `409 only` when no
+  other song's rig is there. The page's: no pedal has it as a job (an older
+  machine file's `previous-rig` does the same as no body while a setlist
+  plays).
+- `POST /rig/setlist/song {"song", "base"?}`: go to song `song`. `base`,
+  optional (#224's part 4 review), is `{"setlist", "song", "songs"}`: what
+  the jump was chosen from, the setlist believed playing, its current song
+  (from 0) and its songs as read. Refused `409 changed`, with nothing
+  switched, when no setlist plays now, another does, its current song is
+  another, or its songs are not `base.songs` (`setlist.jump_changed`): a
+  Leave, a Play, a press of C, an edit or a hand edit came between. The
+  stage's list sends it with every tap. Without `base`, as before (`409
+  none` with none playing).
 - `POST /rig/setlist/leave`: stop following the setlist, the rig left up: no
   switch. `{how: "left", was: {name, song}}`, or `{how: "none", was: null}`
   when none was playing, which is not refused.
