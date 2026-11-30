@@ -8663,6 +8663,33 @@ swapped blend at x equal to the original at 100 - x; one channel named;
 kept focus is not tested in Chromium: bringing a removed channel back live
 is not something the fake rig does. *(2026-11-30)*
 
+**A cuff's key lost after an answer that came while busy (#275).**
+`test_the_arrow_keys_move_a_cuff_and_a_key_let_go_is_one_change` failed
+about one run in six, and it was the page, not the test. An assignment
+holds the agent busy for its re-plan; a poll that lands then reads no
+`/live`, and while there is no `/live` the rack keeps its strips but runs
+none of their updaters. When the `[0, 97]` call was answered in that
+window, its render drew no cuff, so the track's `shown` stayed at the
+`[0, 99]` of the call before, while the cuff itself still showed 97 from
+what it had sent. The next key moved from `shown`: one Left drew 98, a
+move the wrong way, the second 97, and the key let go committed `[0, 97]`,
+the file's own value, so `R.cuffCall` sent nothing and the press was lost.
+Found by logging each keydown, draw, send and GET /midi in the page and
+comparing failing runs with passing ones: in every failing run the first
+key after the flush read `shown` one call old, and the render after the
+answer had no `/live`. A player tapping or holding the arrows just after a
+move commits can hit it the same way. The fix is in `cuffTrack`: a key or a
+press starts from the file as read now (`draw()` first, not the last
+drawn `shown`), and the track draws itself once its calls are done, since
+`render` will not while the agent is busy. New,
+`test_a_key_after_an_answer_that_came_while_the_agent_was_busy_moves_from_that_answer`
+forces the order: the page's `/health` says busy from before the first key
+(the agent itself is free and writes), and the open panel's Even title,
+drawn after the GET /midi that follows the answer, says when to press
+again. Without the fix it failed five runs in five; the old test then
+passed 60 runs in a row. Not tried on the rig, and a drag started in that
+window is fixed by the same line but not tested. *(2026-11-30)*
+
 **fmit removed (#262).** The owner: "Can we get rid of fmit and then build
 a tuner in the rig please?" This is the first half: the rig no longer starts
 fmit, the external tuner, and a tuner in the rig replaces it later (#58).
