@@ -940,8 +940,10 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   replacing fmit. It shows the **note and octave** (Newsreader, the octave
   small in Geist Mono), the **cents** as a signed whole number (**+3¢**,
   **−22¢**, **0¢**), and a **needle** over −50 to +50 cents with the centre
-  and the in-tune zone marked: **green** within ±3 cents as shown
-  (`--in-tune`), **amber** outside. **No note** (FREQ 0, nothing played, or
+  and the in-tune zone marked: **green** (`--in-tune`) within ±3 cents as
+  shown, **amber** outside; a half cent is rounded away from zero, the same
+  either side, so ±3.49 is green and ±3.5 shows ±4 and is amber, as
+  `tuner.in_tune` says too. **No note** (FREQ 0, nothing played, or
   nothing read) is greyed, **—** and no needle, and never hidden. Cents
   only, A4 fixed at 440 Hz (decided with the owner); the detail is in the
   `title`: the note, the hertz, the cents against A4 = 440 Hz, flat or sharp,

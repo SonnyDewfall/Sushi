@@ -4551,17 +4551,24 @@ function tunerTick() {
   });
 }
 
-function tunerForget() {
+// `later`: called from inside a draw (`tunerFollow`), which must not draw
+// the page again part-way through itself (the activity zone's items would
+// be gathered twice): the draw that takes the tuner away is the next task's.
+function tunerForget(later = false) {
   const t = state.tuner;
   clearTimeout(t.timer);
   t.timer = null;
-  if (t.answer !== null || t.shown) { t.answer = null; t.shown = false; render(); }
+  if (t.answer !== null || t.shown) {
+    t.answer = null;
+    t.shown = false;
+    if (later) setTimeout(render, 0); else render();
+  }
 }
 
 // Start the reads when they are wanted and none is due; called on each draw.
 function tunerFollow() {
   const t = state.tuner;
-  if (tunerWanted()) { if (!t.timer && !t.reading) tunerTick(); } else if (t.timer || t.answer || t.shown) tunerForget();
+  if (tunerWanted()) { if (!t.timer && !t.reading) tunerTick(); } else if (t.timer || t.answer || t.shown) tunerForget(true);
 }
 document.addEventListener("visibilitychange", () => tunerFollow());
 
@@ -6075,7 +6082,19 @@ function currentScreen() {
   return "rack";
 }
 
+// How many draws began inside another (none should), for the browser tests.
+let renderDepth = 0, rendersNested = 0;
 function render() {
+  renderDepth += 1;
+  if (renderDepth > 1) rendersNested += 1;
+  try {
+    renderOnce();
+  } finally {
+    renderDepth -= 1;
+  }
+}
+
+function renderOnce() {
   const app = document.getElementById("app");
   try {
     const screen = currentScreen();
@@ -6128,6 +6147,7 @@ function render() {
 
 // How many updaters the page holds, for the browser tests to see that the
 // count stays flat as regions are rebuilt. Read-only, and nothing else.
+window.sushiRigNestedRenders = () => rendersNested;
 window.sushiRigUpdaters = () => ({ rack: state.updaters.length + [...state.unitUpdaters.values()].flat().length, amp: state.ampUpdaters.length,
   levels: state.levelUpdaters.length, strips: state.stripUpdaters.length, master: state.masterUpdaters.length });
 

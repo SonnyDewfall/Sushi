@@ -589,8 +589,9 @@ curl localhost:8029/tuner
 `tuner.note_of`, and `age_s`), `quiet` (GxTuner's FREQ is 0: nothing heard),
 `starting` (the first ask in a while, nothing read yet), `stale` (the last
 reading is over half a second old), `no_rig`, `no_tuner` (no channel on the
-guitar's role, or a rig started before the tuner: restart it), `busy` (a
-lifecycle command runs), `unreachable` or `unavailable`; every state but
+guitar's role, or a rig started before the tuner: restart it), `busy` (the
+rig is being started, stopped, restarted or switched), `unreachable` or
+`unavailable`; every state but
 `note` with its `reason`. Always `200`: a page asks ten times a second while
 a tuner is on screen, so nothing here is remembered for `/health` or said as
 a fault.
@@ -603,13 +604,22 @@ worker), reading GxTuner's `FREQ` output (`get_parameter_value_in_domain`,
 itself updates about 11 times a second). Each ask arms it for
 `TUNER_LEASE_S` (2 s) more, and every page shares its one reading; once no
 page asks, it closes the connection and stops, so with no page asking it
-costs nothing. The processor's ids are looked up once a second and after any
-failure (`live.find_tuner`); while a lifecycle command runs it holds no
-connection at all, since an id from before a restart may name another
-processor in the next Sushi. A read Sushi does not answer within
+costs nothing. The processor's ids are looked up when a connection is
+made and then once a second (`TUNER_FIND_S`), whether the tuner was found
+or not, so a rig with none is asked no more often than one with
+(`live.find_tuner`). While the rig is being started, stopped, restarted or
+switched (`_lifecycle_steps` and `_switch_held`, marked `_changes_sushi`) it
+holds no connection at all, since an id from before a restart may name
+another processor in the next Sushi; everything else the agent does under
+its lifecycle lock (a save, a rig file or setlist edit, a revert that
+writes no switch, an amp change, an undo, the MIDI follow-up) leaves it
+reading, and the page's tuner as it was. A read Sushi does not answer within
 `TUNER_CALL_TIMEOUT` is said (`unreachable`), and nothing more is asked until
 it returns; then the next read is on a new connection. The reader stops
-with the agent (the app's cleanup).
+with the agent (the app's cleanup), and a connection that arrives after it
+has stopped, or whose close was queued behind a call Sushi had not
+answered, is closed when it comes back, never left open. `GET /live/plugins`
+leaves the tuner and its track out, as `GET /live` does.
 
 Measured in CI's image (`tests/test_tuner_sushi.py`): the compiled tuner
 loaded as compiled, silence read as `quiet`, and a tone stood in front of

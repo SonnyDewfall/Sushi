@@ -8806,3 +8806,34 @@ PipeWire and qpwgraph keeping its link, and the amp in front of the guitar
 and not the tuner. A rig started before this has no tuner until it
 restarts, and a switch between a rig with a guitar channel and one without
 is a restart. *(2026-11-30)*
+
+**The tuner's review (PR #277, #58).** Eight findings, each fixed. **A rig
+with no tuner was looked at every read:** a miss left the ids unset, so the
+reader looked for the tuner ten times a second while the page, asking once
+a second about a rig with none, kept its lease; the lookup now runs when a
+connection is made and then every `TUNER_FIND_S`, found or not.
+**Any command under the lifecycle lock greyed it:** the reader stood back
+for saves, rig file and setlist edits, an amp change, an undo and the MIDI
+follow-up, dropping and reopening its connection each time; it now stands
+back only while `_lifecycle_steps` or `_switch_held` runs (`_changes_sushi`),
+the starts, stops, restarts and switches. **A draw inside a draw:** the
+page's tuner, finding in a draw that no rig is up, drew the page again from
+inside it, so the activity zone's items were gathered twice; that draw is
+now the next task's, and the page counts draws begun inside another
+(`sushiRigNestedRenders`) for the test. **A lopsided green zone:** Python's
+`round(-3.5)` is -4 and JavaScript's `Math.round(-3.5)` is -3, so the page
+showed -3.5 as "−3¢" in green and +3.5 as "+4¢" in amber, and
+`tuner.in_tune` disagreed with it; both now round a half away from zero on
+the size alone (`tuner.shown_cents`, `tunerView`), held to one table on
+both sides. **`/live/plugins` called the tuner a "return":** it now leaves
+the tuner and its track out, as `/live` does. **A connection left open:** a
+connect in flight when the reader stopped, and a close queued behind a call
+Sushi had not answered (cancelled by the thread pool's shutdown, or by the
+wait on it timing out), left a connection open; a late connection is now
+closed when it comes, the close is shielded from the wait, and the pool is
+shut down without cancelling what is queued. The docs said the page reads
+the tuner all the time (it reads only on a lease while the rack or stage is
+in view) and that a lifecycle command made it stand back; both corrected.
+The stage's order check passed over every hidden child; it now passes over
+the tuner's empty place alone. Tests: each fix's, in `test_tuner.py` and
+`test_ui_tuner.py`, each seen to fail without its fix. *(2026-11-30)*

@@ -2117,6 +2117,21 @@ def _remove_with_copy(address: str, controller: Any, removal: "Removal") -> None
             f"{removal.processor!r} ({exc}), so the copy was put back: nothing was removed") from exc
 
 
+def _changes_sushi(method):
+    """Mark a coroutine method as one that starts, stops or switches the rig
+    (`Agent._sushi_changing`): the guitar's tuner's reader holds no
+    connection while one runs (#58). Not every command under the lifecycle
+    lock: a save, a rig file edit or an amp change leaves Sushi as it is."""
+    @functools.wraps(method)
+    async def marked(self, *args: Any, **kwargs: Any) -> Any:
+        self._sushi_changing = getattr(self, "_sushi_changing", 0) + 1
+        try:
+            return await method(self, *args, **kwargs)
+        finally:
+            self._sushi_changing -= 1
+    return marked
+
+
 class Agent:
     """The routes and the one piece of state they share: whether a lifecycle
     command is running, and the last thing that went wrong (until a lifecycle
@@ -2217,6 +2232,9 @@ class Agent:
         self._amp_init(carla)  # the amp: see its block
         self._record_init(recorder, takes_dir)  # recording (S7): see its block
         self._tuner: tuner_module.TunerReader | None = None  # the guitar's tuner (#58): GET /tuner
+        # How many starts, stops, restarts or switches of the rig are under
+        # way (`_changes_sushi`): what the tuner's reader stands back for.
+        self._sushi_changing = 0
         # #111: what the agent says in place of elkpy's dropped prints (see
         # "Quiet"; they are dropped on the first connection, `connect_quietly`):
         # a Sushi gone while the rig is up, said once an outage, and the
@@ -2574,6 +2592,7 @@ class Agent:
                 await self._midi_sync()
         return outcome, args, take
 
+    @_changes_sushi
     async def _lifecycle_steps(
         self, steps: list[list[str]], fallback: list[str] | None = None,
     ) -> tuple[Outcome, list[str]]:
@@ -3671,7 +3690,7 @@ class Agent:
             t = tuner_module
             self._tuner = t.TunerReader(
                 connect=self.live.connect, disconnect=self.live.disconnect, find=find, read=read,
-                rig_up=self._tuner_rig_up, busy=self._lock.locked,
+                rig_up=self._tuner_rig_up, busy=lambda: self._sushi_changing > 0,
                 lease_s=t.TUNER_LEASE_S, period_s=t.TUNER_PERIOD_S, call_timeout=t.TUNER_CALL_TIMEOUT,
                 find_s=t.TUNER_FIND_S, retry_s=t.TUNER_RETRY_S, stale_s=t.TUNER_STALE_S)
         return self._tuner
@@ -4347,7 +4366,8 @@ class Agent:
         """Which plugin each processor on the rig is, from Sushi's session
         (`live.read_live_plugins`), with `role` "send", "return" or "limiter"
         (#137) for the compiler's (`live.protected_processor`, the one rule for them) and None
-        for a plugin. A read: busy, 503 and 502 as `/live` answers them, and
+        for a plugin. The guitar's tuner and its track (#58) are left out, as
+        `/live` leaves them. A read: busy, 503 and 502 as `/live` answers them, and
         no live lock. 501 from a `Live` that cannot say, rather than an answer
         the page would take for a rig of unknown plugins."""
         plugins = getattr(self.live, "plugins", None)
@@ -4370,6 +4390,10 @@ class Agent:
         processors = {}
         for name, plugin in (found or {}).items():
             track = plugin.get("track") or ""
+            if track == rigfile.TUNER_TRACK or name in (rigfile.TUNER, rigfile.TUNER_TRACK):
+                # The guitar's tuner (#58), left out as GET /live leaves it:
+                # the compiler's, no channel's, and shown from GET /tuner.
+                continue
             role = None
             if stereo.is_copy(name, plugin.get("uid")):
                 role = "stereo"  # the compiler's copy to stereo: the page does not show it
@@ -5944,6 +5968,7 @@ class Agent:
                 self.busy = None
                 await self._midi_sync()
 
+    @_changes_sushi
     async def _switch_held(self, origin, name, program, mark, discarded: list[dict[str, Any]] | None = None,
                            remove_tracks: tuple[str, ...] = (), amp_on: bool = False,
                            setlist: Any = KEEP_SETLIST) -> dict[str, Any]:

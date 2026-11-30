@@ -95,6 +95,19 @@ def test_in_tune_is_three_cents_as_the_page_rounds_them():
     assert not tuner.in_tune(3.6) and not tuner.in_tune(-4)
 
 
+@pytest.mark.parametrize("cents, shown, tuned", [
+    (3.49, 3, True), (-3.49, -3, True), (3.5, 4, False), (-3.5, -4, False),
+    (0.5, 1, True), (-0.5, -1, True), (-0.4, 0, True), (2.5, 3, True), (-2.5, -3, True),
+])
+def test_the_in_tune_zone_is_the_same_either_side(cents, shown, tuned):
+    """Decided on the size alone, a half away from zero: Python's round(-3.5)
+    is -4 and JavaScript's Math.round(-3.5) is -3, and either alone made the
+    green zone lopsided. test_ui_tuner.py holds the page to the same table."""
+    assert tuner.shown_cents(cents) == shown
+    assert tuner.in_tune(cents) is tuned
+    assert math.copysign(1, tuner.shown_cents(-0.2)) == 1, "never -0"
+
+
 # --------------------------------------------------------------------------- #
 # The compiler's
 # --------------------------------------------------------------------------- #
@@ -306,6 +319,7 @@ class FakeSushi:
         self.fail = None
         self.hang = None
         self.released = threading.Event()
+        self.entered: set = set()  # the hanging calls that have begun
         self.opened, self.closed, self.reads, self.finds = [], [], 0, 0
         self.threads = set()
         self.lock = threading.Lock()
@@ -315,6 +329,7 @@ class FakeSushi:
         if self.fail is not None:
             raise self.fail
         if self.hang == name:
+            self.entered.add(name)
             self.released.wait(10)
 
     def connect(self):
@@ -435,6 +450,84 @@ def test_nothing_heard_is_no_note_and_no_tuner_is_said_as_such():
         await until(lambda: r.ask()["state"] == "no_tuner")
         assert "no channel on the guitar" in r.ask()["reason"]
         await r.close()
+
+    run(body)
+
+
+def test_a_rig_with_no_tuner_is_looked_at_once_a_second_not_every_read():
+    """The page asks about a rig with none once a second, which keeps the
+    lease: the reader then looks for the tuner every `find_s`, not every
+    tick (review of PR #277)."""
+    fake = FakeSushi()
+    fake.find_none = True
+
+    async def body():
+        r, _ = reader(fake, period_s=0.02, find_s=0.3, lease_s=5.0)
+        r.ask()
+        await until(lambda: r.ask()["state"] == "no_tuner")
+        began = fake.finds
+        await asyncio.sleep(0.95)
+        r.ask()
+        looked = fake.finds - began
+        # 0.95 s at one look every 0.3 s is 3 or 4 (it was ~47, one a tick).
+        assert 2 <= looked <= 4, looked
+        assert fake.reads == 0 and fake.opened == [1]
+        await r.close()
+
+    run(body)
+
+
+def test_a_tuner_found_is_looked_for_again_only_every_find_s():
+    fake = FakeSushi()
+
+    async def body():
+        r, _ = reader(fake, period_s=0.02, find_s=0.3, lease_s=5.0)
+        r.ask()
+        await until(lambda: fake.reads >= 1)
+        await asyncio.sleep(0.95)
+        r.ask()
+        assert 3 <= fake.finds <= 5, fake.finds
+        assert fake.reads >= 20
+        await r.close()
+
+    run(body)
+
+
+def test_a_connection_that_arrives_after_close_is_closed():
+    """`close` while a connect is in flight: the connection it returns,
+    however late, is closed, not left open (review of PR #277)."""
+    fake = FakeSushi()
+    fake.hang = "connect"
+
+    async def body():
+        r, _ = reader(fake, call_timeout=5.0)
+        r.ask()
+        await until(lambda: "connect" in fake.entered)
+        await r.close()
+        assert fake.opened == []
+        fake.released.set()
+        await until(lambda: fake.opened == [1] and fake.closed == [1])
+
+    run(body)
+
+
+def test_a_close_queued_behind_a_stuck_read_still_runs_after_close():
+    """A read Sushi does not answer holds the reader's thread; the close of
+    its connection is queued behind it, and `close` must not cancel it."""
+    fake = FakeSushi()
+
+    async def body():
+        r, _ = reader(fake, call_timeout=0.3)
+        r.ask()
+        await until(lambda: r.ask()["state"] == "note")
+        fake.hang = "read"
+        await until(lambda: "read" in fake.entered)
+        # Closed while the read is still inside Sushi: the reader's close of
+        # its connection is queued behind it, waited for, and outlasts that.
+        await r.close()
+        assert fake.closed == []
+        fake.released.set()
+        await until(lambda: fake.closed == [1])
 
     run(body)
 
@@ -666,3 +759,81 @@ def test_a_live_add_onto_the_tuners_track_or_under_its_names_is_refused():
         with pytest.raises(AgentError, match="the guitar's tuner"):
             agent_module.add_request({"track": "guitar", "uri": "http://distrho.sf.net/plugins/3BandEQ",
                                       "name": name}, library)
+
+
+def test_a_save_or_any_command_but_a_start_stop_or_switch_leaves_the_reader_reading(fast):
+    """The lifecycle lock is held by saves, rig file and setlist edits, an
+    amp change, an undo and the MIDI follow-up too: none of them changes
+    Sushi, so none greys the tuner or drops its connection. Only a start,
+    a stop, a restart or a switch does (`_changes_sushi`). Review of PR #277."""
+    fake = LiveWithTuner()
+    agent = served(fake)
+    held = asyncio.Event()
+    let_go = asyncio.Event()
+
+    async def run(args):
+        held.set()
+        await let_go.wait()
+        from sushi_rig.supervisor import Outcome
+
+        return Outcome(True, 0, "", "")
+
+    agent.run = run
+
+    async def body():
+        async with TestClient(TestServer(agent.app())) as client:
+            await client.get("/tuner")
+            await until(lambda: fake.reads >= 2)
+            # A save, as the agent does one: the lifecycle lock, `busy` "save".
+            async with agent._lock:
+                agent.busy = "save"
+                try:
+                    reads = fake.reads
+                    await asyncio.sleep(0.25)
+                    said = await (await client.get("/tuner")).json()
+                    assert said["state"] == "note", said
+                    assert fake.reads > reads and fake.opened == [1] and fake.closed == [], "still on its connection"
+                finally:
+                    agent.busy = None
+            # A restart: the reader stands back, connection closed, until it is done.
+            restart = asyncio.ensure_future(agent._lifecycle_steps([["restart"]]))
+            await held.wait()
+            await until(lambda: 1 in fake.closed)
+            said = await (await client.get("/tuner")).json()
+            assert said["state"] == "busy" and "starting, stopping or switching" in said["reason"]
+            let_go.set()
+            await restart
+            await until(lambda: len(fake.opened) == 2 and fake.reads > 0)
+            said = await (await client.get("/tuner")).json()
+            assert said["state"] == "note"
+
+    asyncio.run(body())
+    agent._executor.shutdown(wait=True, cancel_futures=True)
+
+
+def test_live_plugins_leaves_the_tuner_out_as_live_does():
+    """GET /live/plugins once called guitar_tuner a "return" (review of PR
+    #277): it is the compiler's and no channel's, left out as /live leaves it."""
+    fake = LiveWithTuner()
+
+    def plugins(c):
+        return {"eq": {"track": "guitar", "uri": "http://distrho.sf.net/plugins/3BandEQ", "uid": None, "type": "lv2"},
+                "guitar_send": {"track": "guitar", "uri": None, "uid": rigfile.SEND_UID, "type": "internal"},
+                TUNER: {"track": TUNER_TRACK, "uri": TUNER_URI, "uid": None, "type": "lv2"},
+                "master_return": {"track": MASTER, "uri": None, "uid": rigfile.RETURN_UID, "type": "internal"}}
+
+    fake.plugins = plugins
+    agent = served(fake)
+
+    async def body():
+        async with TestClient(TestServer(agent.app())) as client:
+            response = await client.get("/live/plugins")
+            return response.status, await response.json()
+
+    status, said = asyncio.run(body())
+    agent._executor.shutdown(wait=True, cancel_futures=True)
+    assert status == 200, said
+    assert TUNER not in said["processors"] and TUNER_TRACK not in said["processors"]
+    assert said["processors"]["guitar_send"]["role"] == "send"
+    assert said["processors"]["master_return"]["role"] == "return"
+    assert said["processors"]["eq"]["role"] is None

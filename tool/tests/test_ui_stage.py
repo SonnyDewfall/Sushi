@@ -652,12 +652,15 @@ def test_on_a_small_phone_the_header_is_no_taller_and_the_channels_are_on_the_fi
         assert head <= 240, head
     # Nothing new between the header and the channels but the activity zone
     # (#245, the rig's problems now in the header): the record bar, then
-    # CHANNELS and the first channel's volume. Of what is shown: a rig with
-    # the guitar's tuner (#58) has its strip under the activity zone, always
-    # on a phone (decided with the owner), and this rig has none, so its
-    # place is empty and not drawn (test_ui_tuner.py has the one with it).
+    # CHANNELS and the first channel's volume. A rig with the guitar's tuner
+    # (#58) has its strip under the activity zone, always on a phone
+    # (decided with the owner), and this rig has none, so the tuner's place
+    # is empty and not drawn, and is the one child passed over here
+    # (test_ui_tuner.py has the stage with it). Anything else hidden counts.
     order = p.evaluate("""() => [...document.querySelector('.stage-screen').children]
-      .filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.className.split(' ')[0])""")
+      .filter((e) => !(e.classList.contains('tuner-band-slot') && !e.children.length
+                       && getComputedStyle(e).display === 'none'))
+      .map((e) => e.className.split(' ')[0])""")
     assert order[:4] == ["stage-head", "activity", "record-bar", "levels"], order
     activity = p.locator(".activity").bounding_box()
     record = p.locator("section.record-bar").bounding_box()

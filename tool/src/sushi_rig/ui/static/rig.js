@@ -2928,7 +2928,10 @@ export function tunerView(answer, before = false) {
       title: `Tuner: no note.${why} ${TUNER_WHERE} A4 = ${TUNER.a4} Hz.`,
     };
   }
-  const cents = Math.round(body.cents) || 0;  // never −0
+  // The nearest whole cent, a half rounded away from zero, decided on the
+  // size alone, so the in-tune zone is the same either side: Math.round(-3.5)
+  // is -3 but Math.round(3.5) is 4. tuner.py's `shown_cents` is the same rule.
+  const cents = Math.sign(body.cents) * Math.floor(Math.abs(body.cents) + 0.5) || 0;  // never −0
   const centsText = `${cents > 0 ? "+" : cents < 0 ? "−" : ""}${Math.abs(cents)}¢`;
   const inTune = Math.abs(cents) <= TUNER.inTuneCents;
   const clamped = Math.max(-TUNER.rangeCents, Math.min(TUNER.rangeCents, body.cents));

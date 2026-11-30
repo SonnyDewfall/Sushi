@@ -171,8 +171,10 @@ master. It is the compiler's, as the limiter is: never written in a rig file
 (a channel or plugin of either name is refused), never saved into one, never
 rendered, and the agent never moves, removes, bypasses or retunes it. It
 replaces fmit, the external tuner the rig ran until #262. **Always on**, never
-bypassed; the page reads it all the time ([the agent](agent.md#the-guitars-tuner-58),
-[the web UI](web-ui.md)).
+bypassed. The page shows it wherever the rack or the stage is in view
+while a rig is up, and the agent reads it only then, on a lease that each
+of the page's asks renews ([the agent](agent.md#the-guitars-tuner-58),
+[the web UI](web-ui.md)): with no page asking, nothing reads it.
 
 **It hears the guitar before the amp and every effect.** The amp is not in
 Sushi: `amp.amp_patchbay` puts Carla's NAM between the guitar's port and the

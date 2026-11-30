@@ -36,13 +36,15 @@ holds up the tuner. A call Sushi does not answer within `TUNER_CALL_TIMEOUT`
 cannot be stopped (`agent.LIVE_TIMEOUT` says why); the reader says so, makes
 no further call until it returns, and then starts again on a new connection.
 
-The processor's ids are looked up again every `TUNER_FIND_S`, and after any
-failure, on a new connection; and while a lifecycle command runs the reader
-holds no connection at all, since Sushi is going or coming and an id from
-before a restart may name another processor in the next Sushi. Nothing here
-is remembered for /health: a page asks ten times a second, and a reading
-that cannot be had is said in the answer (`state`, `reason`), greyed on the
-page, and never an error.
+The processor's ids are looked up once a connection and then every
+`TUNER_FIND_S`, found or not, and after any failure on a new connection.
+The reader holds no connection at all while the rig is started, stopped,
+restarted or switched, since Sushi is going or coming and an id from before
+a restart may name another processor in the next Sushi; anything else the
+agent does under its lock (a save, a rig file edit, an amp change) leaves it
+reading. Nothing here is remembered for /health: a page asks ten times a
+second, and a reading that cannot be had is said in the answer (`state`,
+`reason`), greyed on the page, and never an error.
 
 Not run against the rig: a real string (harmonics, a pluck's decay, the low
 E's weak fundamental), PipeWire's JACK and the interface. A sine through the
@@ -79,7 +81,8 @@ TUNER_STALE_S = 0.5
 # takes about a millisecond on a held connection (p99 1.4 ms at 10 a second);
 # a connect, a dozen RPCs. A guess with room in it.
 TUNER_CALL_TIMEOUT = 2.0
-# How often the processor's ids are looked up again on a held connection.
+# How often the processor's ids are looked up again on a held connection,
+# whether they were found or not.
 TUNER_FIND_S = 1.0
 # How long to wait after a failure before connecting again: a Sushi that is
 # not there is not asked ten times a second.
@@ -107,10 +110,20 @@ def note_of(hz: Any, a4: float = A4_HZ) -> dict[str, Any] | None:
     }
 
 
+def shown_cents(cents: float) -> int:
+    """`cents` as the page shows it: the nearest whole cent, a half rounded
+    away from zero, so -3.5 and +3.5 both show 4. Decided on the size alone,
+    as rig.js's `tunerView` decides it: Python's `round` (half to even) and
+    JavaScript's `Math.round` (half up) disagree at -3.5. Pure."""
+    whole = math.floor(abs(cents) + 0.5)
+    return -whole if cents < 0 else whole
+
+
 def in_tune(cents: float) -> bool:
     """Whether a note `cents` off is shown in tune: within `IN_TUNE_CENTS`
-    as the page rounds it. Pure; what rig.js's `tunerView` decides."""
-    return abs(round(cents)) <= IN_TUNE_CENTS
+    as it is shown (`shown_cents`), the same either side. Pure; what
+    rig.js's `tunerView` decides."""
+    return abs(shown_cents(cents)) <= IN_TUNE_CENTS
 
 
 def without_tuner(reading: dict[str, Any]) -> dict[str, Any]:
@@ -137,8 +150,9 @@ class TunerReader:
     reader's own thread: `connect()` a connection, `disconnect(c)` closes
     it, `find(c)` the tuner's ids on it or None when the rig has no tuner,
     `read(c, ids)` the hertz. `rig_up()` is whether a rig is up (the state
-    file; called only when not connected), `busy()` whether a lifecycle
-    command runs. `clock` and `sleep` are injectable for the tests.
+    file; called only when not connected), `busy()` whether the rig is
+    being started, stopped or switched (not any command under the agent's
+    lock). `clock` and `sleep` are injectable for the tests.
     """
 
     def __init__(
@@ -237,7 +251,11 @@ class TunerReader:
                     return
                 self._conn = await self._call(self._connect)
                 self._ids, self._found_at = None, float("-inf")
-            if self._ids is None or self.clock() - self._found_at >= self.find_s:
+            # Looked for once a connection, and then once every `find_s`,
+            # whether it was found or not: a rig with no tuner is asked no
+            # more often than one with (the page keeps the lease while it
+            # asks once a second about a rig with none).
+            if self.clock() - self._found_at >= self.find_s:
                 self._ids = await self._call(self._find, self._conn)
                 self._found_at = self.clock()
             if self._ids is None:
@@ -267,6 +285,15 @@ class TunerReader:
         future = self._executor.submit(fn, *args)
         try:
             return await asyncio.wait_for(asyncio.wrap_future(future), self.call_timeout)
+        except asyncio.CancelledError:
+            # The reader is stopping (`close`) with this call in flight. A
+            # connect's connection, when it comes, is nobody's: closed then,
+            # however late. Any other call's connection is `_conn`, which
+            # `_drop` closes.
+            if fn is self._connect:
+                future.add_done_callback(
+                    lambda f: self._close_later(None if f.cancelled() or f.exception() else f.result()))
+            raise
         except asyncio.TimeoutError:
             if future.done() and not future.cancelled():
                 return future.result()
@@ -279,20 +306,22 @@ class TunerReader:
             else:
                 held, self._conn = self._conn, None
                 future.add_done_callback(lambda _f: self._close_later(held))
-            self._ids = None
+            self._ids, self._found_at = None, float("-inf")
             self._said = {"state": "unreachable",
                           "reason": f"Sushi did not answer the tuner within {self.call_timeout:g}s"}
             raise _Stuck() from None
 
     def _close_later(self, conn: Any) -> None:
-        """Close a connection a stuck call was using, once it is back (in
-        the reader's thread, which is free again then)."""
+        """Close a connection a stuck or cancelled call was using, once it is
+        back: in the reader's thread, which is free again then; or, once the
+        reader has shut its thread down, here, in whatever thread the call
+        came back on. Never left open."""
         if conn is None:
             return
         try:
             self._executor.submit(self._quietly_disconnect, conn)
         except RuntimeError:  # the executor has shut down with the agent
-            pass
+            self._quietly_disconnect(conn)
 
     def _quietly_disconnect(self, conn: Any) -> None:
         try:
@@ -301,15 +330,24 @@ class TunerReader:
             pass
 
     async def _drop(self) -> None:
-        """Close the held connection, if there is one, and forget its ids."""
-        conn, self._conn, self._ids = self._conn, None, None
+        """Close the held connection, if there is one, and forget its ids.
+        The close is queued on the reader's thread, behind any call still in
+        it, and runs however long that takes: waited for here only up to
+        `call_timeout`, and never cancelled (`close` shuts the thread down
+        without cancelling what is queued)."""
+        conn, self._conn, self._ids, self._found_at = self._conn, None, None, float("-inf")
         if conn is None:
             return
         try:
-            await asyncio.wait_for(
-                asyncio.wrap_future(self._executor.submit(self._quietly_disconnect, conn)),
-                self.call_timeout)
-        except (asyncio.TimeoutError, RuntimeError):
+            closing = self._executor.submit(self._quietly_disconnect, conn)
+        except RuntimeError:  # the thread is gone: close it here
+            self._quietly_disconnect(conn)
+            return
+        try:
+            # Shielded: a wait that times out or is cancelled must not cancel
+            # the close itself, still queued behind a stuck call.
+            await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(closing)), self.call_timeout)
+        except asyncio.TimeoutError:
             pass
 
     async def close(self) -> None:
@@ -323,7 +361,9 @@ class TunerReader:
             except BaseException:  # noqa: BLE001 -- cancelled, or what it raised: it is over
                 pass
         await self._drop()
-        self._executor.shutdown(wait=False, cancel_futures=True)
+        # Not `cancel_futures`: a close queued behind a call Sushi has not
+        # answered must still run when that call comes back.
+        self._executor.shutdown(wait=False)
 
 
 class _Stuck(Exception):

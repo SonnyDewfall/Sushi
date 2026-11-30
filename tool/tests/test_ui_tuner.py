@@ -85,6 +85,23 @@ def test_the_view_of_a_reading(blank):
     assert v["poll"] == [100, 1000, 100]
 
 
+@pytest.mark.parametrize("cents, text, tone", [
+    (3.49, "+3¢", "in"), (-3.49, "−3¢", "in"), (3.5, "+4¢", "off"), (-3.5, "−4¢", "off"),
+    (-0.4, "0¢", "in"), (2.5, "+3¢", "in"), (-2.5, "−3¢", "in"),
+])
+def test_the_in_tune_zone_is_the_same_either_side_and_as_python_says(blank, cents, text, tone):
+    """Math.round(-3.5) is -3 and Math.round(3.5) is 4: decided on the size
+    alone, a half away from zero, as tuner.shown_cents and in_tune decide it
+    (review of PR #277)."""
+    from sushi_rig import tuner
+
+    view = rigjs(blank, "return R.tunerView({ ok: true, body: { state: 'note', note: 'A', octave: 2, cents: arg } });",
+                 cents)
+    assert (view["centsText"], view["tone"]) == (text, tone)
+    assert view["cents"] == tuner.shown_cents(cents)
+    assert (view["tone"] == "in") is tuner.in_tune(cents)
+
+
 # --------------------------------------------------------------------------- #
 # The rack: beside MASTER
 # --------------------------------------------------------------------------- #
@@ -149,6 +166,23 @@ def test_a_rig_without_a_tuner_shows_none_and_is_asked_once_a_second(browser, se
     # A rig that has one (a switch, as far as the page can tell) brings it back.
     s.rig.tuner = A2
     expect(tuner_of(p)).to_be_visible(timeout=4000)
+    page.close()
+
+
+def test_a_rig_going_down_takes_the_tuner_away_without_drawing_the_page_inside_a_draw(browser, served):
+    """The tuner learns in a draw that no rig is up, and the draw that takes
+    it away is the next one, never one inside it (review of PR #277: the
+    activity zone's items were gathered twice)."""
+    s = served
+    s.rig.tuner = A2
+    page = at(browser, s, width=1440, height=800)
+    p = page.page
+    expect(tuner_of(p)).to_be_visible()
+    nested = p.evaluate("() => window.sushiRigNestedRenders()")
+    s.state["describe"] = lambda: {"verdict": "absent", "running": False, "message": "No rig is running."}
+    expect(p.locator(".tuner")).to_have_count(0)
+    p.wait_for_timeout(300)
+    assert p.evaluate("() => window.sushiRigNestedRenders()") == nested
     page.close()
 
 
