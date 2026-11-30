@@ -106,9 +106,11 @@ def call(agent, method, path, **kwargs):
 @pytest.mark.parametrize("command, body, expected", [
     ("up", {"config_name": "guitar_vocal"}, ["up", "guitar_vocal"]),
     # "headless": true is what every run is since the panel was retired
-    # (#139): taken, and it changes nothing.
+    # (#139), and "tuner" since the tuner was (#262): taken, and they change
+    # nothing.
     ("up", {"config_name": "electric_board", "headless": True, "tuner": False, "amp": False},
-     ["up", "electric_board", "--no-tuner", "--no-amp"]),
+     ["up", "electric_board", "--no-amp"]),
+    ("up", {"config_name": "electric_board", "tuner": True}, ["up", "electric_board"]),
     ("up", {"config_name": "electric_board", "amp_model": "Some Amp.nam"},
      ["up", "electric_board", "--amp-model", "Some Amp.nam"]),
     ("down", None, ["down"]),

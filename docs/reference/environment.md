@@ -9,7 +9,7 @@ Verified on the rig machine (`sonny-dewfall-XPS-9320`):
 |---|---|
 | Sushi 1.3.0 | ✅ built with `vst3, lv2, jack, rpc control, ableton link` |
 | LV2 plugins discoverable | ✅ every URI in `plugin-manifest.txt` but six, from the bundles in `plugins/`; `sushi-rig plugins check` is the test. Not installed there yet: Rubber Band 4.0's Live shifter (#164) and string-machine chorus (#177), which are built, not packaged ([Plugins](plugins.md#rubber-band-40-built-for-the-octave)), and the packaged Calf Envelope Filter, abGate, GxBigMuffPi and GxZita_rev1-Stereo (#177, [Plugins](plugins.md#string-machine-chorus-built-for-the-string-machine)) |
-| PipeWire / JACK, qpwgraph, fmit | ✅ |
+| PipeWire / JACK, qpwgraph | ✅ |
 | `lilv` Python bindings (system) | ✅ `python3-lilv` + `liblilv-dev` |
 | `elkpy` (in `tool/.venv`) | ✅ imports cleanly on Python 3.14 |
 | `python-osc` (in `tool/.venv`) | ✅ for the amp's control (Carla's OSC): the agent's, and `up`'s replay of the amp's knobs; in the `live` and `agent` extras |
@@ -61,7 +61,9 @@ Untracked but required at run time: Sushi 1.3.0 itself, as `./sushi` at the
 repository root (the AppImage, or a symlink to it), and `plugins/`
 ([Plugins and portability](plugins.md)), which needs Rubber Band 4.0 built
 into it for the octave ([the commands](plugins.md#rubber-band-40-built-for-the-octave)). The amp needs Carla and the neural amp
-modeler's LV2 plugin, the patchbay needs qpwgraph, and the tuner is fmit.
+modeler's LV2 plugin, and the patchbay needs qpwgraph. The rig no longer
+starts a tuner of its own (#262): fmit, the one it ran, is not needed, and a
+tuner in the rig replaces it (#58).
 The Audient iD14 needs its volume fix once per machine:
 [The audio interface](../guide/audio-interface.md).
 

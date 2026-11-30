@@ -1377,16 +1377,17 @@ def test_the_stage_shows_the_agents_last_error(stage, served):
 
 # -- a child of the rig that exited (the rig, 2026-11-02) ---------------------------------
 #
-# After `kill` of the tuner, /health, `status` and the agent's terminal all said
+# After `kill` of a child (the tuner the rig then ran), /health, `status` and the agent's terminal all said
 # so, and a text search of either screen found nothing: the page drew
 # `agent.last_error` and not `agent.supervisor.crashed`.
 
-def fmit_crash(started_at="2026-11-02T20:30:00+00:00", pgid=8301):
-    """The supervisor's own record of the tuner killed on the rig."""
+def recorder_crash(started_at="2026-11-02T20:30:00+00:00", pgid=8301):
+    """The supervisor's own record of a child killed on the rig: the
+    recorder, since the tuner it was is no longer started (#262)."""
     from sushi_rig.supervisor import exit_record
 
-    return exit_record("fmit", 8302, -15, at="2026-11-02T21:08:22+00:00", phase="running",
-                       config_name="electric-chorus-2", log=Path("/run/user/1000/sushi-rig/logs/fmit.log"),
+    return exit_record("recorder", 8302, -15, at="2026-11-02T21:08:22+00:00", phase="running",
+                       config_name="electric-chorus-2", log=Path("/run/user/1000/sushi-rig/logs/recorder.log"),
                        pgid=pgid, started_at=started_at)
 
 
@@ -1395,20 +1396,20 @@ RUNNING = {"running": True, "pgid": 8301, "started_at": "2026-11-02T20:30:00+00:
 
 def test_a_crashed_child_is_named_with_what_it_means_and_what_to_do(blank):
     up, earlier = rigjs(blank, "return [R.crashProblem(arg.c, arg.rig), R.crashProblem(arg.c, {...arg.rig, started_at: 'x'})];",
-                        {"c": fmit_crash(), "rig": RUNNING})
-    assert up["title"] == "The tuner (fmit) exited"
-    assert up["reason"] == ("The tuner (fmit) was killed by SIGTERM in electric-chorus-2; sound is unaffected; "
-                            "there is no tuner. Restart the rig to bring it back: nothing restarts it on its own. "
-                            "Its log is /run/user/1000/sushi-rig/logs/fmit.log.")
+                        {"c": recorder_crash(), "rig": RUNNING})
+    assert up["title"] == "The recorder exited"
+    assert up["reason"] == ("The recorder was killed by SIGTERM in electric-chorus-2; sound is unaffected, but Record "
+                            "cannot start a take, and a take it was recording is cut off. Restart the rig to bring it "
+                            "back: nothing restarts it on its own. Its log is /run/user/1000/sushi-rig/logs/recorder.log.")
     assert up["at"] == "2026-11-02T21:08:22+00:00" and "kind" not in up
-    assert earlier["kind"] == "page" and earlier["title"] == "The tuner (fmit) exited in an earlier run"
+    assert earlier["kind"] == "page" and earlier["title"] == "The recorder exited in an earlier run"
     assert "Restart" not in earlier["reason"] and "no longer the one up" in earlier["reason"]
 
 
 def test_what_a_child_is_comes_from_the_agent_not_a_copy_in_the_page(blank):
     """The labels are the supervisor's (`CHILD_ROLES`), carried in each crash
     record; a name the page has never heard of is said as the agent says it."""
-    record = {**fmit_crash(), "name": "newchild", "label": "the new child", "means": "it means this"}
+    record = {**recorder_crash(), "name": "newchild", "label": "the new child", "means": "it means this"}
     got = rigjs(blank, "return R.crashProblem(arg.c, arg.rig);", {"c": record, "rig": RUNNING})
     assert got["title"] == "The new child exited" and "; it means this." in got["reason"]
     source = (UI_DIR / "rig.js").read_text()
@@ -1418,11 +1419,11 @@ def test_what_a_child_is_comes_from_the_agent_not_a_copy_in_the_page(blank):
 def test_crashes_and_the_supervisors_problems_come_before_the_last_error_and_earlier_runs_last(blank):
     health = {"ok": True, "body": {"rig": RUNNING, "agent": {
         "last_error": {"message": "record failed", "command": ["POST", "/record/start"], "at": "t"},
-        "supervisor": {"crashed": [fmit_crash(pgid=7001), fmit_crash()], "problems": [
+        "supervisor": {"crashed": [recorder_crash(pgid=7001), recorder_crash()], "problems": [
             {"kind": "holder_lost", "at": "t2", "message": "the group holder of x (pid 9) exited"}]}}}}
     got = rigjs(blank, "return R.agentProblems(arg);", health)
-    assert [g["title"] for g in got] == ["The tuner (fmit) exited", "The rig's supervisor",
-                                         "Last error (POST /record/start)", "The tuner (fmit) exited in an earlier run"]
+    assert [g["title"] for g in got] == ["The recorder exited", "The rig's supervisor",
+                                         "Last error (POST /record/start)", "The recorder exited in an earlier run"]
     assert got[1]["reason"] == "the group holder of x (pid 9) exited"
 
 
@@ -1434,11 +1435,11 @@ def test_a_crashed_child_is_on_both_screens_as_loudly_as_the_last_error(browser,
     p.wait_for_selector(".card" if screen == "stage" else ".unit")
     expect(p.locator(".problem")).to_have_count(0)
     up = served.state["describe"]()
-    served.agent.supervisor.crashed.append(fmit_crash(pgid=up["pgid"], started_at=up["started_at"]))
-    served.agent.supervisor.crashed.append(fmit_crash(pgid=999, started_at=up["started_at"]))
+    served.agent.supervisor.crashed.append(recorder_crash(pgid=up["pgid"], started_at=up["started_at"]))
+    served.agent.supervisor.crashed.append(recorder_crash(pgid=999, started_at=up["started_at"]))
     served.agent.supervisor.problems.append({"kind": "stuck", "at": "2026-11-02T21:09:00+00:00",
                                              "message": "the rig's group would not stop: pids 1, 2 are left"})
-    crash = p.locator("header .problem.agent", has_text="The tuner (fmit) exited")
+    crash = p.locator("header .problem.agent", has_text="The recorder exited")
     expect(crash).to_have_attribute("title", re.compile(re.escape("sound is unaffected")))
     expect(crash).to_have_attribute("title", re.compile(re.escape("Restart the rig to bring it back")))
     expect(p.locator("header .problem.agent", has_text="The rig's supervisor")).to_have_attribute("title", re.compile("would not stop"))

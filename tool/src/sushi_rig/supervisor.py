@@ -165,11 +165,11 @@ def parse_lifecycle(args: Sequence[str]) -> tuple[str, dict[str, Any]]:
             raise ValueError("'up' needs a config name first")
         options: dict[str, Any] = {
             "config_name": rest[0],
-            "tuner": True, "amp": True, "amp_model": None, "machine": None,
+            "amp": True, "amp_model": None, "machine": None,
             "visualiser_tap": True,
         }
         flags = {
-            "--no-tuner": ("tuner", False), "--no-amp": ("amp", False),
+            "--no-amp": ("amp", False),
             "--no-visualiser-tap": ("visualiser_tap", False),
             # Mute all held through a restart or a switch (#224); said
             # only when muted, so an unmuted `up` reads as it always did.
@@ -211,7 +211,6 @@ def parse_lifecycle(args: Sequence[str]) -> tuple[str, dict[str, Any]]:
 CHILD_ROLES: dict[str, tuple[str, str]] = {
     "sushi": ("Sushi", "there is no sound: every channel runs in it"),
     "amp": ("the amp (Carla)", "the guitar through the amp is silent; the rest of the rig plays on"),
-    "fmit": ("the tuner (fmit)", "sound is unaffected; there is no tuner"),
     "qpwgraph": ("the patchbay (qpwgraph)",
                  "the links it made may stay, but nothing keeps or remakes them: listen"),
     "recorder": ("the recorder",
@@ -226,7 +225,7 @@ CHILD_ROLES: dict[str, tuple[str, str]] = {
 
 
 def child_label(name: str) -> str:
-    """What the rig's process `name` is, for a sentence: "the tuner (fmit)"."""
+    """What the rig's process `name` is, for a sentence: "the amp (Carla)"."""
     return CHILD_ROLES.get(name, (name, ""))[0]
 
 
@@ -247,7 +246,7 @@ def exit_record(
     `pgid` and `started_at` are the run it belonged to, as the state file has
     them: a crash outlives its rig in `crashed`, and a reader matches these
     against the rig up now before it says the crash is that rig's (an earlier
-    held rig's tuner is not the running rig's)."""
+    held rig's amp is not the running rig's)."""
     try:
         killed_by = signal.Signals(-returncode).name if returncode < 0 else None
     except ValueError:
@@ -613,7 +612,7 @@ class Supervisor:
 
     async def up(
         self, config_name: str, *,
-        tuner: bool = True, amp: bool = True, amp_model: str | None = None,
+        amp: bool = True, amp_model: str | None = None,
         machine: str | None = None, visualiser_tap: bool = True, muted: bool = False,
         setlist: str | None = None, song: int = 0,
     ) -> Outcome:
@@ -631,7 +630,7 @@ class Supervisor:
         self.doing = "preparing the rig (rig.prepare_launch: compiling it, reading the graph, the amp, the plan)"
         try:
             launch = await asyncio.to_thread(
-                self.world.prepare, config_name, tuner=tuner, amp=amp,
+                self.world.prepare, config_name, amp=amp,
                 amp_model=amp_model, warn=warnings.append,
                 visualiser_tap=visualiser_tap, **({"machine": machine} if machine else {}),
                 **({"muted": True} if muted else {}),

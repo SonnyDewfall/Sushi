@@ -72,7 +72,8 @@ def parse_pw_top(output: str) -> list[dict[str, Any]]:
     one display built to explain latency could never show the number that
     causes it. Keeping the association also makes *which device is driving*
     visible, which is worth seeing on its own — a webcam that had joined the
-    graph through the tuner was clocking this rig at 2048 and nothing said so.
+    graph through the tuner the rig once ran was clocking this rig at 2048 and
+    nothing said so.
     """
     blocks = output.split(PW_TOP_HEADER)
     if len(blocks) < 2:
@@ -139,16 +140,17 @@ def parse_pw_top(output: str) -> list[dict[str, Any]]:
 CHILD_NODES: dict[str, tuple[str, ...]] = {
     "sushi": ("sushi",),
     "amp": ("NAM", "Carla"),
-    "fmit": ("fmit",),
     "vistap": ("sushi_rig_output_tap", "sushi_rig_output"),
 }
 
 
 # Signal order, not the order the supervisor happens to start things in. The
-# amp is in front of Sushi, and the tuner only taps the input — reading the
-# display top to bottom should follow the guitar. The visualiser's tap hangs
-# off the output, so it is last.
-DISPLAY_ORDER = ("amp", "sushi", "fmit", "vistap")
+# amp is in front of Sushi — reading the display top to bottom should follow
+# the guitar. The visualiser's tap hangs off the output, so it is last. A child
+# the rig no longer starts (`state.RETIRED_CHILDREN`, the tuner) is in neither
+# table, so a state file that still lists one shows no row for it and nothing
+# missing.
+DISPLAY_ORDER = ("amp", "sushi", "vistap")
 
 
 def rig_nodes(
@@ -184,8 +186,8 @@ def budget_source(nodes: list[dict[str, Any]]) -> dict[str, Any] | None:
     for node in nodes:
         if node["name"] == BUDGET_NODE:
             return node
-    # No Sushi on display (--no-amp aside, that means someone is running the
-    # tuner alone): any node that knows its driver beats one that does not.
+    # No Sushi on display (the amp alone, or a tap left over): any node that
+    # knows its driver beats one that does not.
     for node in nodes:
         if node.get("driver"):
             return node

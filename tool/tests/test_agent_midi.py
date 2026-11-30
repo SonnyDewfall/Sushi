@@ -346,7 +346,7 @@ def test_a_program_change_switches_rigs_with_the_restart_the_agent_runs():
         await settle(agent)
         # The same options `restart` would bring back, read from the state
         # file; the amp model override belonged to the last rig and is not kept.
-        assert runner.calls == [["down"], ["up", "lead", "--no-tuner"]]
+        assert runner.calls == [["down"], ["up", "lead"]]
         assert port.closed.is_set(), "the old rig's listener stopped with its down"
         await until(lambda: len(world.ports) == 2 and agent._midi["state"] == "listening")
         assert agent._midi["rig"] == "lead", "and the new rig's listener came up with its up"
@@ -481,7 +481,7 @@ def test_get_rig_has_no_programs_when_the_rig_does_not_switch_by_them():
 
 
 def test_switch_steps_are_down_then_up_with_what_restart_would_bring_back():
-    assert switch_steps(STATE, "lead") == [["down"], ["up", "lead", "--no-tuner"]]
+    assert switch_steps(STATE, "lead") == [["down"], ["up", "lead"]]
     no_amp = {"config_name": "x", "tuner_requested": True, "amp_requested": False}
     assert switch_steps(no_amp, "x") == [["down"], ["up", "x", "--no-amp"]]
     # Into another rig the run's --no-amp is not carried (#246): it was, and
@@ -492,8 +492,8 @@ def test_switch_steps_are_down_then_up_with_what_restart_would_bring_back():
 
 
 def test_a_switch_by_restart_keeps_the_visualiser_tap_declined():
-    """`--no-visualiser-tap` is kept in the state file, as `--no-tuner` is,
-    and the next rig comes up without the tap too."""
+    """`--no-visualiser-tap` is kept in the state file, and the next rig
+    comes up without the tap too."""
     off = {"config_name": "x", "tuner_requested": True, "amp_requested": True,
            "visualiser_tap_requested": False}
     assert switch_steps(off, "clean") == [["down"], ["up", "clean", "--no-visualiser-tap"]]
@@ -728,8 +728,8 @@ def test_a_switch_whose_up_fails_brings_the_previous_rig_back():
         await until(lambda: len(runner.calls) == 3)
         await settle(agent)
         assert runner.calls == [
-            ["down"], ["up", "lead", "--no-tuner"],
-            ["up", "guitar_vocal", "--no-tuner"],
+            ["down"], ["up", "lead"],
+            ["up", "guitar_vocal"],
         ]
         await until(lambda: agent._midi["state"] == "listening")
         assert agent._midi["rig"] == "guitar_vocal", "and its pedals with it"
@@ -969,7 +969,7 @@ def test_c_steps_to_the_next_rig_by_the_switch_path_and_is_logged_with_its_switc
         press(world.named[FBV_PORT], 22)  # c, on guitar_vocal: the next is lead
         await until(lambda: len(runner.calls) == 2)
         await settle(agent)
-        assert runner.calls == [["down"], ["up", "lead", "--no-tuner"]]
+        assert runner.calls == [["down"], ["up", "lead"]]
         (entry,) = await log(client)
         assert entry["op"] == "rig" and entry["source"] == "midi" and entry["control"] == "c"
         assert entry["args"]["rig"] == "lead" and "program" not in entry["args"]
@@ -990,7 +990,7 @@ def test_c_on_the_last_rig_goes_round_to_the_first():
         press(world.named[FBV_PORT], 22)  # c on the last rig
         await until(lambda: len(runner.calls) == 2)
         await settle(agent)
-        assert runner.calls == [["down"], ["up", "clean", "--no-tuner"]]
+        assert runner.calls == [["down"], ["up", "clean"]]
         assert agent._midi["last_error"] is None
 
     served(agent, test)
@@ -1020,7 +1020,7 @@ def test_a_press_while_a_switch_is_running_is_refused_not_queued():
         await asyncio.sleep(0.1)
         await settle(agent)
         assert world.checked == ["lead"], "one switch: the second press was not queued behind it"
-        assert runner.calls == [["down"], ["up", "lead", "--no-tuner"]]
+        assert runner.calls == [["down"], ["up", "lead"]]
 
     served(agent, test)
 
@@ -1248,7 +1248,7 @@ def test_c_on_a_rig_whose_file_and_config_map_c_steps_and_toggles_nothing(tmp_pa
         await until(lambda: runner.calls)
         await settle(agent)
         await until(lambda: len(runner.calls) == 2)
-        assert runner.calls == [["down"], ["up", "lead", "--no-tuner"]], "on to the next rig"
+        assert runner.calls == [["down"], ["up", "lead"]], "on to the next rig"
         assert not [w for w in fake.writes() if w[0] == "set_bypass"], "the drive was not toggled"
 
     served(agent, test)

@@ -264,15 +264,15 @@ def amp_patchbay(
     `guitar_port` is the physical port the machine file gives the guitar role.
     Whatever feeds it into Sushi is redirected through the amp; the amp feeds the
     inputs that port used to feed, and everything else is left exactly as it was
-    — Sushi's outputs, the tuner's tap, and every other source.
+    — Sushi's outputs, any other tap off the same port, and every other source.
 
     **Why a role and not a port index.** This used to take whatever fed
     `sushi:audio_input_0` to be the guitar, which was true only while the rig
     had one channel. With a microphone on a second channel, "input 0" is a
     position, and positions move: put the vocal track on bus 0 and the guitar
     on bus 1 and the amp would be reprofiling the singer. Issue #18's whole
-    point is that the amp, the tuner and the recorder all key off the same
-    declared channel.
+    point is that the amp and the recorder both key off the same declared
+    channel.
 
     With no `guitar_port` the old positional rule still applies, because a rig
     with no machine file must keep working. `prepare` says so out loud when it
@@ -342,9 +342,9 @@ def amp_patchbay(
 
     def redirect(match: re.Match) -> str:
         _out_node, out_port, in_node, in_port = match.groups()
-        # The tuner tap leaves the same port and is deliberately not rewired:
-        # the tuner wants the dry string, and NAM's output is mono anyway. Only
-        # what reaches Sushi is redirected.
+        # Any other link leaving the same port (an old patchbay's tuner tap,
+        # say) is deliberately not rewired: it wants the dry string, and NAM's
+        # output is mono anyway. Only what reaches Sushi is redirected.
         if out_port == port and in_port.startswith(into_sushi):
             return _PATCHBAY_ITEM.format(
                 out_node=AMP_NODE, out_port=AMP_OUTPUT,

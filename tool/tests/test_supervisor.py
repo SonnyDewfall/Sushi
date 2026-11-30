@@ -10,7 +10,7 @@ that an exit is seen and a stop is not taken for one, that the state file
 mock's. Standing in: Sushi's gRPC, qpwgraph's retries, the patchbay check and
 the amp's knobs, which need the rig's own programs.
 
-NOT covered, and not claimed: starting real Sushi, qpwgraph, fmit or Carla
+NOT covered, and not claimed: starting real Sushi, qpwgraph or Carla
 this way, under PipeWire. That is the check MANIFEST.md
 describes.
 
@@ -97,11 +97,11 @@ def world(runtime, tmp_path, monkeypatch):
     config = root / "config" / "t.json"
     config.write_text("{}")
 
-    def launch(name="t", *, tuner=True, children=None, **over):
-        plan = children if children is not None else plan_children(root, config, tuner=tuner)
+    def launch(name="t", *, children=None, **over):
+        plan = children if children is not None else plan_children(root, config)
         fields = dict(
             root=root, config_name=name, config=config, children=plan,
-            amp_model=None, amp_values={}, tuner_requested=tuner, amp_requested=False,
+            amp_model=None, amp_values={}, amp_requested=False,
             amp_model_requested=None, rig_source=None, machine_file=None,
         )
         fields.update(over)
@@ -109,13 +109,12 @@ def world(runtime, tmp_path, monkeypatch):
 
     state = {"launch": launch}
 
-    def prepare(config_name, *, tuner, amp, amp_model, warn, visualiser_tap):
+    def prepare(config_name, *, amp, amp_model, warn, visualiser_tap):
         # The tap asked for is recorded as asked for; whether it is planned is
         # the test's (a plan of its own, through `launch(children=...)`).
-        asked.append(dict(config_name=config_name, tuner=tuner, amp=amp,
+        asked.append(dict(config_name=config_name, amp=amp,
                           amp_model=amp_model, visualiser_tap=visualiser_tap))
-        return state["launch"](config_name, tuner=tuner,
-                               visualiser_tap_requested=visualiser_tap)
+        return state["launch"](config_name, visualiser_tap_requested=visualiser_tap)
 
     def start_qpwgraph(child, root, env, logs, process_group=None):
         return spawner(child["command"], cwd=root, env=env, log=logs / "qpwgraph.log",
@@ -197,7 +196,6 @@ def test_the_steps_the_agent_plans_are_read_back_as_they_were_meant(body, comman
         body = body or {}
         assert options == {
             "config_name": body["config_name"],
-            "tuner": body.get("tuner", True),
             "amp": body.get("amp", True), "amp_model": body.get("amp_model"), "machine": None,
             "visualiser_tap": body.get("visualiser_tap", True),
         }
@@ -213,7 +211,7 @@ def test_a_machine_file_the_agent_carries_is_read_back_as_up_s_machine():
     agent = pytest.importorskip("sushi_rig.agent")
     args = agent.lifecycle_arguments("up", {"config_name": "x", "rig": True}, machine="/m/stage.yaml")
     assert args == ["up", "x", "--machine", "/m/stage.yaml"]
-    assert parse_lifecycle(args) == ("up", {"config_name": "x", "tuner": True,
+    assert parse_lifecycle(args) == ("up", {"config_name": "x",
                                             "amp": True, "amp_model": None, "machine": "/m/stage.yaml",
                                             "visualiser_tap": True})
     with pytest.raises(agent.AgentError, match="an absolute path"):
@@ -264,10 +262,10 @@ def test_up_starts_what_plan_children_plans_in_one_group_the_agent_holds(world, 
 
     outcome = run(go())
     planned = [c["command"][0] for c in plan_children(
-        world.root, world.root / "config" / "t.json", tuner=True)]
+        world.root, world.root / "config" / "t.json")]
     assert world.spawner.commands() == [sys.executable, *planned], "the holder, then the plan, in order"
     assert "Rig up: t\n" in outcome.stdout
-    assert world.asked == [dict(config_name="t", tuner=True, amp=True,
+    assert world.asked == [dict(config_name="t", amp=True,
                                 amp_model=None, visualiser_tap=True)]
 
 
@@ -277,7 +275,7 @@ def test_the_state_file_the_agent_writes_round_trips_through_status(world, capsy
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         recorded = state_file.read_state()
         described = rig.describe_rig()
         rig.status()
@@ -289,7 +287,7 @@ def test_the_state_file_the_agent_writes_round_trips_through_status(world, capsy
     assert set(recorded) == set(rig.state_record(
         world.state["launch"](), supervisor_pid=2, pgid=2, children={}, log_dir=Path("l"),
         started_at="s"))
-    assert "mode" not in recorded and recorded["tuner_requested"] is False
+    assert "mode" not in recorded and "tuner_requested" not in recorded
     assert described["verdict"] == "running"
     assert set(described["children"]) == {"qpwgraph", "sushi"}
     assert all(child["alive"] for child in described["children"].values())
@@ -297,9 +295,9 @@ def test_the_state_file_the_agent_writes_round_trips_through_status(world, capsy
     assert printed.startswith("t, up ")
     assert f"  group      {recorded['pgid']}" in printed
     assert "(DEAD)" not in printed
-    assert recorded["visualiser_tap_requested"] is True, "what was asked for, as the tuner's is"
+    assert recorded["visualiser_tap_requested"] is True, "what was asked for, as the amp's is"
     assert rig.restart_arguments(recorded) == ("t", {
-        "tuner": False, "amp": False, "amp_model": None, "machine": None,
+        "amp": False, "amp_model": None, "machine": None,
         "visualiser_tap": True})
 
 
@@ -312,8 +310,8 @@ def test_a_second_up_is_refused_by_the_state_file_the_agent_wrote(world, monkeyp
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        first = await supervisor.up("t", tuner=False, amp=False)
-        second = await supervisor.up("t", tuner=False, amp=False)
+        first = await supervisor.up("t", amp=False)
+        second = await supervisor.up("t", amp=False)
         await supervisor.down()
         return first, second
 
@@ -379,7 +377,7 @@ def test_an_up_through_the_agent_whose_plugins_are_not_all_in_plugins_is_refused
 # --------------------------------------------------------------------------- #
 
 def test_a_child_that_crashes_is_reported_and_not_restarted(world):
-    world.spawner.scripts["fmit"] = crash_when(world.root / "go", 3)
+    world.spawner.scripts["qpwgraph"] = crash_when(world.root / "go", 3)
     lines: list[str] = []
     supervisor = Supervisor(world.world, say=lines.append)
 
@@ -394,20 +392,20 @@ def test_a_child_that_crashes_is_reported_and_not_restarted(world):
 
     described = run(go())
     [crash] = described["crashed"]
-    assert (crash["name"], crash["returncode"], crash["phase"]) == ("fmit", 3, "running")
-    assert crash["log"].endswith("fmit.log")
-    assert described["holds"]["children"]["fmit"] == {
+    assert (crash["name"], crash["returncode"], crash["phase"]) == ("qpwgraph", 3, "running")
+    assert crash["log"].endswith("qpwgraph.log")
+    assert described["holds"]["children"]["qpwgraph"] == {
         "pid": crash["pid"], "running": False, "returncode": 3}
     assert described["holds"]["children"]["sushi"]["running"] is True
-    assert world.spawner.commands().count("fmit") == 1, "principle 9: nothing restarted it"
-    assert any("fmit" in line and "Not restarted" in line for line in lines), "and it was said"
+    assert world.spawner.commands().count("qpwgraph") == 1, "principle 9: nothing restarted it"
+    assert any("qpwgraph" in line and "Not restarted" in line for line in lines), "and it was said"
 
 
 def test_a_child_killed_from_outside_is_a_crash_named_by_its_signal(world):
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         os.kill(supervisor.held.children["sushi"].proc.pid, signal.SIGKILL)
         await settle_until(lambda: supervisor.crashed)
         crashed = list(supervisor.crashed)
@@ -425,7 +423,7 @@ def test_a_crash_shows_in_health(world):
 
     from sushi_rig.agent import Agent
 
-    world.spawner.scripts["fmit"] = crash_when(world.root / "go", 255)
+    world.spawner.scripts["qpwgraph"] = crash_when(world.root / "go", 255)
     supervisor = Supervisor(world.world, say=lambda m: None)
     agent = Agent(supervisor=supervisor)
 
@@ -444,22 +442,22 @@ def test_a_crash_shows_in_health(world):
 
     health, after = run(go())
     seen = health["agent"]["supervisor"]
-    assert [c["name"] for c in seen["crashed"]] == ["fmit"]
+    assert [c["name"] for c in seen["crashed"]] == ["qpwgraph"]
     assert seen["crashed"][0]["returncode"] == 255
     assert seen["holds"]["state"] == "up"
     assert health["rig"]["running"] is True
-    assert health["rig"]["children"]["fmit"]["alive"] is False, "describe_rig sees it too"
+    assert health["rig"]["children"]["qpwgraph"]["alive"] is False, "describe_rig sees it too"
     assert after["agent"]["supervisor"]["holds"] is None
-    assert [c["name"] for c in after["agent"]["supervisor"]["crashed"]] == ["fmit"], \
+    assert [c["name"] for c in after["agent"]["supervisor"]["crashed"]] == ["qpwgraph"], \
         "still readable after the down that followed it"
     assert after["rig"]["running"] is False
 
 
 def test_an_optional_child_that_dies_at_start_is_a_warning_and_a_crash(world):
-    world.spawner.scripts["fmit"] = crasher(1, after=0.0)
+    world.spawner.scripts["qpwgraph"] = crasher(1, after=0.0)
 
     def slow_ready(alive):
-        time.sleep(0.3)  # long enough for the tuner to have gone
+        time.sleep(0.3)  # long enough for qpwgraph to have gone
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -473,8 +471,8 @@ def test_an_optional_child_that_dies_at_start_is_a_warning_and_a_crash(world):
 
     outcome, crashed = run(go())
     assert outcome.ok
-    assert "warning: fmit exited during startup (status 1)" in outcome.stderr
-    assert [(c["name"], c["phase"]) for c in crashed] == [("fmit", "startup")]
+    assert "warning: qpwgraph exited during startup (status 1)" in outcome.stderr
+    assert [(c["name"], c["phase"]) for c in crashed] == [("qpwgraph", "startup")]
 
 
 # --------------------------------------------------------------------------- #
@@ -510,7 +508,7 @@ def test_a_down_abandoned_at_the_time_limit_leaves_the_rig_watched(world, monkey
         release.wait(30)
         return 1
 
-    world.spawner.scripts["fmit"] = crash_when(world.root / "go", 3)
+    world.spawner.scripts["qpwgraph"] = crash_when(world.root / "go", 3)
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
@@ -522,7 +520,7 @@ def test_a_down_abandoned_at_the_time_limit_leaves_the_rig_watched(world, monkey
             assert outcome.abandoned, outcome
             assert supervisor.held is not None and not supervisor.held.stopping
             (world.root / "go").touch()  # the crash, after the abandoned down
-            await settle_until(lambda: supervisor.crashed)  # fmit's, after the abandoned down
+            await settle_until(lambda: supervisor.crashed)  # qpwgraph's, after the abandoned down
             return supervisor.crashed
         finally:
             release.set()
@@ -531,7 +529,7 @@ def test_a_down_abandoned_at_the_time_limit_leaves_the_rig_watched(world, monkey
             await supervisor.down()
 
     [crash] = run(go())
-    assert crash["name"] == "fmit"
+    assert crash["name"] == "qpwgraph"
 
 
 def test_down_stops_the_held_rig_even_with_its_state_file_gone(world):
@@ -559,7 +557,7 @@ def test_restart_brings_back_what_was_asked_for_in_a_new_group(world):
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False, amp=False)).ok
+        assert (await supervisor.up("t", amp=False)).ok
         first = supervisor.held.pgid
         outcome = await supervisor.restart()
         second = supervisor.held.pgid
@@ -572,7 +570,7 @@ def test_restart_brings_back_what_was_asked_for_in_a_new_group(world):
     assert outcome.stdout.startswith("Restarting t...\nStopping t...\nRig offline.\n")
     assert "Rig up: t\n" in outcome.stdout
     assert world.asked[0] == world.asked[1] == dict(
-        config_name="t", tuner=False, amp=False, amp_model=None, visualiser_tap=True)
+        config_name="t", amp=False, amp_model=None, visualiser_tap=True)
 
 
 def test_a_muted_rig_restarts_muted(world):
@@ -589,7 +587,7 @@ def test_a_muted_rig_restarts_muted(world):
     supervisor = Supervisor(dataclasses.replace(world.world, prepare=prepare), say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False, amp=False)).ok
+        assert (await supervisor.up("t", amp=False)).ok
         state_file.write_state({**state_file.read_state(), "muted": True})  # as `Agent._mute_all` keeps it
         assert (await supervisor.restart()).ok
         after = state_file.read_state()
@@ -615,7 +613,7 @@ def test_a_muted_rig_restarts_muted_from_the_held_record_when_the_state_file_is_
     supervisor = Supervisor(dataclasses.replace(world.world, prepare=prepare), say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False, amp=False)).ok
+        assert (await supervisor.up("t", amp=False)).ok
         supervisor.keep_muted(True)
         assert supervisor.held.record["muted"] is True and supervisor.held.launch.muted is True
         state_file.clear_state()
@@ -644,7 +642,7 @@ def test_a_rig_following_a_setlist_restarts_following_it_at_its_song(world):
     supervisor = Supervisor(dataclasses.replace(world.world, prepare=prepare), say=lambda m: None)
 
     async def go():
-        assert (await supervisor.run(["up", "t", "--no-tuner", "--no-amp", "--setlist", "gig", "--song", "2"])).ok
+        assert (await supervisor.run(["up", "t", "--no-amp", "--setlist", "gig", "--song", "2"])).ok
         first = state_file.read_state()
         state_file.write_state({**first, "setlist": {"name": "gig", "song": 3}})  # as the agent keeps it
         assert (await supervisor.restart()).ok
@@ -669,7 +667,7 @@ def test_the_held_record_keeps_the_setlist_for_a_restart_without_a_state_file(wo
     supervisor = Supervisor(dataclasses.replace(world.world, prepare=prepare), say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False, amp=False)).ok
+        assert (await supervisor.up("t", amp=False)).ok
         supervisor.keep_setlist(("gig", 1))
         state_file.clear_state()
         assert (await supervisor.restart()).ok
@@ -701,7 +699,7 @@ def test_a_restart_by_an_agent_started_with_sigint_ignored_stops_its_children_at
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False, amp=False)).ok
+        assert (await supervisor.up("t", amp=False)).ok
         children = {name: child.proc for name, child in supervisor.held.children.items()}
         started = time.monotonic()
         outcome = await supervisor.restart()
@@ -724,7 +722,7 @@ def test_restart_with_the_amp_on_brings_the_amp_to_a_run_started_without_it(worl
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False, amp=False)).ok
+        assert (await supervisor.up("t", amp=False)).ok
         assert (await supervisor.restart()).ok
         outcome = await supervisor.run(["restart", "--amp"])
         await supervisor.down()
@@ -734,7 +732,7 @@ def test_restart_with_the_amp_on_brings_the_amp_to_a_run_started_without_it(worl
     assert outcome.ok, outcome
     assert [a["amp"] for a in world.asked] == [False, False, True]
     assert world.asked[2] == dict(
-        config_name="t", tuner=False, amp=True, amp_model=None, visualiser_tap=True)
+        config_name="t", amp=True, amp_model=None, visualiser_tap=True)
 
 
 def test_a_restart_whose_up_would_refuse_is_refused_before_down_and_the_rig_plays_on(world, monkeypatch, tmp_path):
@@ -757,7 +755,7 @@ def test_a_restart_whose_up_would_refuse_is_refused_before_down_and_the_rig_play
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False, amp=False)).ok
+        assert (await supervisor.up("t", amp=False)).ok
         held = supervisor.held
         shutil.rmtree(bundle)
         outcome = await supervisor.restart()
@@ -836,7 +834,7 @@ def test_a_holder_that_dies_alone_is_a_problem_and_the_children_are_still_judged
         os.kill(holder.pid, signal.SIGKILL)
         await settle_until(lambda: supervisor.problems)
         playing = supervisor.describe()
-        os.kill(supervisor.held.children["fmit"].proc.pid, signal.SIGTERM)
+        os.kill(supervisor.held.children["qpwgraph"].proc.pid, signal.SIGTERM)
         await settle_until(lambda: supervisor.crashed)
         later = supervisor.describe()
         verdict = rig.describe_rig()["verdict"]
@@ -849,7 +847,7 @@ def test_a_holder_that_dies_alone_is_a_problem_and_the_children_are_still_judged
     assert playing["holds"]["state"] == "up", "a playing rig is not 'stopping'"
     assert playing["holds"]["holder"]["running"] is False
     assert playing["crashed"] == []
-    assert [(c["name"], c["signal"]) for c in later["crashed"]] == [("fmit", "SIGTERM")]
+    assert [(c["name"], c["signal"]) for c in later["crashed"]] == [("qpwgraph", "SIGTERM")]
     assert verdict == "orphaned", "status says what the state file now amounts to"
     assert stopped.ok, "down still stops the group by its id"
     assert any("group holder" in line for line in lines)
@@ -918,7 +916,7 @@ def test_a_held_rig_is_held_in_a_group_the_holder_keeps_through_the_polite_signa
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         sushi = supervisor.held.children["sushi"].proc
         await settle_until(deaf.exists)
         outcome = await supervisor.down()
@@ -1050,10 +1048,10 @@ def test_a_start_whose_group_will_not_stop_keeps_it_held_and_says_which_pids_are
 
 
 def test_a_child_that_exits_during_a_failed_start_is_the_failures_not_a_crash(world):
-    world.spawner.scripts["fmit"] = crasher(1, after=0.0)
+    world.spawner.scripts["qpwgraph"] = crasher(1, after=0.0)
 
     def never(alive):
-        time.sleep(0.3)  # the tuner has gone by now
+        time.sleep(0.3)  # qpwgraph has gone by now
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
@@ -1062,7 +1060,7 @@ def test_a_child_that_exits_during_a_failed_start_is_the_failures_not_a_crash(wo
     outcome = run(supervisor.up("t"))
     assert not outcome.ok
     assert "Sushi's gRPC never came up" in outcome.reason
-    assert "fmit exited with status 1 while starting; see " in outcome.reason
+    assert "qpwgraph exited with status 1 while starting; see " in outcome.reason
     assert supervisor.crashed == []
     assert "restart" not in outcome.reason and not any("restart" in line for line in lines), \
         "there is no state file for a restart to bring back"
@@ -1141,12 +1139,12 @@ def amp_world(world, runtime):
             world.replay_fails -= 1
             raise RuntimeError("Carla's OSC server never came up")
 
-    def launch(name="t", *, tuner=False, **over):
-        plan = plan_children(world.root, world.root / "config" / "t.json", tuner=tuner, amp_project=project)
+    def launch(name="t", **over):
+        plan = plan_children(world.root, world.root / "config" / "t.json", amp_project=project)
         fields = dict(
             root=world.root, config_name=name, config=world.root / "config" / "t.json", children=plan,
             amp_model="amp/models/Old.nam", amp_values={"Output Lvl": 6.0},
-            tuner_requested=tuner, amp_requested=True, amp_model_requested=None, rig_source=None,
+            amp_requested=True, amp_model_requested=None, rig_source=None,
             machine_file=None)
         fields.update(over)
         return Launch(**fields)
@@ -1298,8 +1296,7 @@ def test_the_amp_is_restarted_only_in_a_rig_this_agent_holds_and_that_has_one(am
 
     no_amp = world.state["launch"]
     world.state["launch"] = lambda name="t", **kw: dataclasses.replace(
-        no_amp(name, **kw), children=plan_children(world.root, world.root / "config" / "t.json",
-                                                   tuner=False))
+        no_amp(name, **kw), children=plan_children(world.root, world.root / "config" / "t.json"))
 
     async def go():
         assert (await supervisor.up("t")).ok
@@ -1486,7 +1483,7 @@ def test_up_never_starts_a_tap(world):
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         await asyncio.sleep(0.2)
         report = supervisor.tap_report()
         await supervisor.down()
@@ -1502,7 +1499,7 @@ def test_a_tap_is_started_for_a_page_linked_checked_and_held_in_the_rigs_group(w
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         answer = await supervisor.tap("page-a")
         tap = supervisor.held.children["vistap"].proc
         group = os.getpgid(tap.pid) == supervisor.held.pgid
@@ -1527,7 +1524,7 @@ def test_two_pages_share_one_tap_and_it_stops_by_pid_after_the_linger_with_no_cr
     supervisor = Supervisor(world.world, say=lines.append)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         assert (await supervisor.tap("a")).ok and (await supervisor.tap("b")).ok
         tap = supervisor.held.children["vistap"].proc
         await supervisor.tap_release("a")
@@ -1558,7 +1555,7 @@ def test_a_lease_not_renewed_runs_out_and_the_tap_is_stopped(world):
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         assert (await supervisor.tap("a")).ok
         tap = supervisor.held.children["vistap"].proc
         ticks.now += 29
@@ -1578,7 +1575,7 @@ def test_a_trip_stops_the_tap_at_once_unless_another_page_holds_it(world):
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         assert (await supervisor.tap("a")).ok and (await supervisor.tap("b")).ok
         tap = supervisor.held.children["vistap"].proc
         first = await supervisor.tap_release("a", at_once=True)
@@ -1599,7 +1596,7 @@ def test_a_tap_that_cannot_be_linked_is_refused_stopped_and_no_crash(world):
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         answer = await supervisor.tap("a")
         await asyncio.sleep(0.3)  # several watches, to see an exit if one were taken for a crash
         children, crashed, report = set(supervisor.held.children), list(supervisor.crashed), supervisor.tap_report()
@@ -1620,7 +1617,7 @@ def test_a_tap_with_no_realtime_thread_is_refused_and_stopped_by_its_pid(world):
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         answer = await supervisor.tap("a")
         report = supervisor.tap_report()
         await supervisor.down()
@@ -1640,7 +1637,7 @@ def test_no_visualiser_tap_and_no_rig_held_are_refusals_that_start_nothing(world
 
     async def go():
         nothing = await supervisor.tap("a")
-        assert (await supervisor.up("t", tuner=False, visualiser_tap=False)).ok
+        assert (await supervisor.up("t", visualiser_tap=False)).ok
         off = await supervisor.tap("a")
         await supervisor.down()
         return nothing, off
@@ -1659,7 +1656,7 @@ def test_a_tap_that_stops_while_held_is_a_crash_with_the_sound_unaffected_and_is
     supervisor = Supervisor(world.world, say=lines.append)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         assert (await supervisor.tap("a")).ok
         go_file.touch()
         await settle_until(lambda: supervisor.crashed)
@@ -1684,7 +1681,7 @@ def test_an_exit_on_purpose_is_never_a_crash_whenever_the_sweep_sees_it(world):
 
     async def go():
         assert (await supervisor.up("t")).ok
-        child = supervisor.held.children["fmit"]
+        child = supervisor.held.children["qpwgraph"]
         child.on_purpose = True
         child.proc.kill()
         child.proc.wait()
@@ -1701,7 +1698,7 @@ def test_the_agents_end_stops_the_tap_by_its_pid_and_leaves_the_rig_playing(worl
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         assert (await supervisor.tap("a")).ok
         tap = supervisor.held.children["vistap"].proc
         sushi = supervisor.held.children["sushi"].proc
@@ -1722,7 +1719,7 @@ def test_restart_takes_the_tap_and_starts_none(world):
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         assert (await supervisor.tap("a")).ok
         tap = supervisor.held.children["vistap"].proc
         assert (await supervisor.restart()).ok
@@ -1771,7 +1768,7 @@ def test_a_tap_is_linked_by_pw_link_from_the_master_and_started_realtime(world, 
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         answer = await supervisor.tap("a")
         await supervisor.down()
         return answer
@@ -1839,7 +1836,7 @@ def test_the_load_counts_the_taps_nodes_only_while_it_runs(world):
     described = {"running": True, "children": {"sushi": {"pid": 1, "alive": True}}}
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         before = agent._load_children(described)
         assert (await supervisor.tap("a")).ok
         during = agent._load_children(described)
@@ -1874,7 +1871,7 @@ def test_a_lease_left_from_a_tap_that_crashed_does_not_hold_up_the_next(world):
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         assert (await supervisor.tap("a")).ok
         go_file.touch()
         await settle_until(lambda: supervisor.crashed)
@@ -1910,7 +1907,7 @@ def test_a_tap_that_exits_once_linked_is_refused_as_not_started_and_is_no_crash(
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         answer = await supervisor.tap("a")
         await asyncio.sleep(0.3)  # watches, which would take the exit for a crash
         crashed = list(supervisor.crashed)
@@ -1939,7 +1936,7 @@ def test_the_tap_reads_no_file_on_the_loop(world, monkeypatch):
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         monkeypatch.setattr(supervisor_module, "read_state", watched)
         assert (await supervisor.tap("a")).ok
         await supervisor.tap_release("a", at_once=True)
@@ -1957,7 +1954,7 @@ def test_a_tap_is_recorded_beside_the_state_file_while_it_runs(world):
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
-        assert (await supervisor.up("t", tuner=False)).ok
+        assert (await supervisor.up("t")).ok
         assert (await supervisor.tap("a")).ok
         pid, pgid = supervisor.held.children["vistap"].proc.pid, supervisor.held.pgid
         during = vistap.read_record()

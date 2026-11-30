@@ -34,7 +34,7 @@ phone.
   the octave's Rubber Band 4.0, by `scripts/build-rubberband4.sh`, and the
   string machine's ensemble, by `scripts/build-string-machine-chorus.sh`.
 - For the amp, Carla and the neural amp modeler's LV2 plugin; qpwgraph for the
-  connections; fmit for the tuner.
+  connections.
 - Python 3.11 or later.
 
 Setting all of that up from scratch is in

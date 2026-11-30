@@ -240,7 +240,7 @@ def test_play_switches_to_the_songs_rig_and_the_state_file_names_both(tmp_path):
         assert said["how"] == "restart" and said["rig"] == "lead" and said["previous"] == "guitar_vocal"
         assert (said["setlist"], said["song"], said["count"], said["title"], said["was"]) == ("gig", 1, 3, "lead",
                                                                                              None)
-        assert runner.calls == [["down"], ["up", "lead", "--no-tuner", "--setlist", "gig", "--song", "1"]]
+        assert runner.calls == [["down"], ["up", "lead", "--setlist", "gig", "--song", "1"]]
         assert world.state["setlist"] == {"name": "gig", "song": 1} and world.state["config_name"] == "lead"
         said = await band(client)
         rig_as_is = {k: said.pop(k) for k in ("kept_live_edits", "file_changed")}
@@ -412,7 +412,7 @@ def test_c_with_a_setlist_playing_steps_to_the_next_song(tmp_path):
         press(world.named[FBV_PORT], 22)
         await until(lambda: len(runner.calls) == 2)
         await settle(agent)
-        assert runner.calls == [["down"], ["up", "clean", "--no-tuner", "--setlist", "gig", "--song", "1"]]
+        assert runner.calls == [["down"], ["up", "clean", "--setlist", "gig", "--song", "1"]]
         (entry,) = await log(client)
         assert entry["source"] == "midi" and entry["control"] == "c"
         assert entry["args"]["setlist"] == "gig" and entry["args"]["song"] == 1
@@ -482,7 +482,7 @@ def test_c_with_no_setlist_playing_steps_the_rigs_as_before(tmp_path):
         press(world.named[FBV_PORT], 22)
         await until(lambda: len(runner.calls) == 2)
         await settle(agent)
-        assert runner.calls == [["down"], ["up", "lead", "--no-tuner"]]
+        assert runner.calls == [["down"], ["up", "lead"]]
 
     served(agent, test)
 
@@ -548,7 +548,7 @@ def test_a_switch_from_the_page_keeps_following_the_setlist_at_its_song(tmp_path
     async def test(client):
         r = await client.post("/rig/switch", json={"config_name": "lead"})
         assert r.status == 200
-        assert runner.calls[-1] == ["up", "lead", "--no-tuner", "--setlist", "gig", "--song", "2"]
+        assert runner.calls[-1] == ["up", "lead", "--setlist", "gig", "--song", "2"]
         said = await band(client)
         assert said["song"] == 2 and said["rig"] == "guitar_vocal" and said["on_song"] is False
         r = await client.post("/rig/setlist/next")
@@ -574,7 +574,7 @@ def test_a_song_change_by_restart_that_fails_brings_the_previous_rig_back_at_its
         r = await client.post("/rig/setlist/next")
         said = await r.json()
         assert r.status == 409 and said["ok"] is False, said
-        assert runner.calls[-1] == ["up", "guitar_vocal", "--no-tuner", "--setlist", "gig", "--song", "2"]
+        assert runner.calls[-1] == ["up", "guitar_vocal", "--setlist", "gig", "--song", "2"]
         assert world.state["setlist"] == {"name": "gig", "song": 2}
 
     served(agent, test)
@@ -616,7 +616,7 @@ def test_mute_all_holds_across_a_song_change_by_restart(tmp_path):
         assert (await client.post("/rig/mute", json={"muted": True})).status == 200
         r = await client.post("/rig/setlist/next")
         assert r.status == 200
-        assert runner.calls[-1] == ["up", "clean", "--no-tuner", "--muted", "--setlist", "gig", "--song", "0"]
+        assert runner.calls[-1] == ["up", "clean", "--muted", "--setlist", "gig", "--song", "0"]
         assert world.state["muted"] is True and world.state["setlist"]["song"] == 0
 
     served(agent, test)
@@ -889,7 +889,7 @@ def test_a_setlist_record_that_is_not_one_is_dropped_by_a_switch_not_fatal_to_it
         said = await r.json()
         assert r.status == 200, said
         assert "no longer followed" in said["setlist_dropped"]
-        assert runner.calls[-1] == ["up", "lead", "--no-tuner"]
+        assert runner.calls[-1] == ["up", "lead"]
         assert "setlist" not in world.state
         assert await band(client) is None
 

@@ -182,12 +182,13 @@ def describe_node(props: dict) -> str:
 def check_clock_driver(nodes: dict[int, dict], clients: set[str]) -> Check:
     """Is the rig clocked by its own interface, or by something else entirely?
 
-    The failure: `fmit` reaches PipeWire through the ALSA compatibility layer,
-    which auto-connects to the *default source* — on that machine a Logitech
-    BRIO webcam. The patchbay also wired fmit to the Audient, so the tuner
-    bridged the two devices into one driver group and every rig node, Sushi
-    included, ended up carrying the webcam's `node.driver-id`. A guitar rig
-    clocked by a webcam, resampled to its clock and inheriting its xruns.
+    The failure: the tuner the rig then ran (removed in #262) reached
+    PipeWire through the ALSA compatibility layer, which auto-connects to the
+    *default source* — on that machine a Logitech BRIO webcam. The patchbay
+    also wired it to the Audient, so the tuner bridged the two devices into
+    one driver group and every rig node, Sushi included, ended up carrying
+    the webcam's `node.driver-id`. A guitar rig clocked by a webcam,
+    resampled to its clock and inheriting its xruns.
 
     Followed through `node.driver-id` from Sushi, and **not** by looking for a
     node with `node.driver = True`. In the healthy capture the webcam carries
@@ -242,8 +243,9 @@ def check_clock_driver(nodes: dict[int, dict], clients: set[str]) -> Check:
         f"the machine file names ({', '.join(sorted(clients)) or 'it names none'}) "
         f"— the audio path is being resampled to that device's clock and inherits "
         f"its xruns",
-        "something has bridged another device into the rig's driver group. The "
-        "tuner is the usual culprit: it must carry "
+        "something has bridged another device into the rig's driver group: a "
+        "client wired to the rig that also auto-connects to the default source "
+        "is the usual culprit, and it must carry "
         "PIPEWIRE_PROPS='{ node.autoconnect = false }' so its routing comes from "
         "the patchbay. Bring the rig down and up again after fixing it — a driver "
         "group is settled at startup",
@@ -1445,7 +1447,10 @@ def run(root: Path, machine_file: Path | None = None,
         checks.append(not_compared(why))
     else:
         try:
-            links = patchbay.parse_patchbay(patchbay_file.read_text())
+            # Without the links of a child the rig no longer starts (the
+            # tuner, #262), which a patchbay saved before then still has:
+            # checked as nothing, and not counted.
+            links = patchbay.without_retired(patchbay.parse_patchbay(patchbay_file.read_text()))
             result = patchbay.check_nodes(links, patchbay.live_node_names(dump))
         except OSError as exc:
             checks.append(not_compared(str(exc)))

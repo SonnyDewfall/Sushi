@@ -34,24 +34,9 @@ PATCHBAY_VERSION = "0.9.9"
 
 SUSHI_NODE = "sushi"
 
-# The tuner, as PipeWire and qpwgraph name it. Both halves read off a real
-# pw-dump taken with the rig running (tests/fixtures/pw-dump-rig.json), not
-# inferred:
-#
-# - the node is `application.name` + "/" + `node.description`, which is exactly
-#   the string qpwgraph wrote for it in the hand-made patchbay;
-# - the port is `input_MONO`, singular. With `node.autoconnect` off (#52) fmit
-#   negotiates the one port it actually wants instead of the stereo pair the
-#   default source imposed on it -- so the hand-made patchbay's `input_FL` and
-#   `input_FR` links name ports that no longer exist, and the tuner on that
-#   machine has been fed by nothing at all since #52 landed.
-TUNER_NODE = "PipeWire ALSA [fmit]/ALSA Capture [fmit]"
-TUNER_PORT = "ALSA Capture [fmit]:input_MONO"
-
-# Which role the tuner listens to. Not a port and not a position: #18's whole
-# point is that the amp, the tuner and the recorder all key off the
-# same declared channel, so a third channel is a declaration rather than an edit
-# in five places.
+# The guitar's role. Not a port and not a position: #18's whole point is that
+# the amp and the recorder all key off the same declared channel, so a third
+# channel is a declaration rather than an edit in five places.
 GUITAR_ROLE = "guitar-in"
 # Where the monitor mix leaves the machine. Named once, beside the guitar's role,
 # because the converter of today's tones writes it as every rig's master output
@@ -231,7 +216,6 @@ def generate_patchbay(
     mono_to_stereo: Collection[str] = (),
     nodes: Mapping[str, str] | None = None,
     sushi_node: str = SUSHI_NODE,
-    tuner_role: str | None = None,
     name: str = "rig",
 ) -> str:
     """qpwgraph patchbay XML from role -> ports and role -> where on Sushi.
@@ -269,11 +253,6 @@ def generate_patchbay(
     back to the port's own client name, which is right for Sushi and not for a
     device.
 
-    `tuner_role` taps that role's port into the tuner as well as into Sushi.
-    Without it a generated patchbay is complete except for the tuner, and
-    replacing the hand-made file with one would leave `fmit` deaf — the kind of
-    quiet regression a generator is supposed to remove. The tuner follows a
-    *role*, so it moves with the guitar rather than sitting on a port index.
     """
     nodes = nodes or {}
     sinks = sinks or {}
@@ -329,14 +308,6 @@ def generate_patchbay(
             outs = ", ".join(f"{sushi_node}:audio_output_{i}" for i in sorted(indexes))
             problems.append(f"playback port {port!r} would be fed by {outs} — summed")
 
-    tuner_port: str | None = None
-    if tuner_role is not None:
-        refusal = tuner_problem(roles, tuner_role)
-        if refusal:
-            problems.append(refusal)
-        else:
-            tuner_port = roles[tuner_role][0]
-
     if problems:
         raise PatchbayError(problems)
 
@@ -354,8 +325,6 @@ def generate_patchbay(
             links.append(
                 Link(sushi_node, f"{sushi_node}:audio_output_{index}", node_of(port), port)
             )
-    if tuner_port is not None:
-        links.append(Link(node_of(tuner_port), tuner_port, TUNER_NODE, TUNER_PORT))
     return render_patchbay(links, name)
 
 
@@ -463,7 +432,6 @@ def patchbay_for(
     machine: Any,
     dump: str | None,
     *,
-    tuner: bool = True,
     rig_name: str = "rig",
     machine_name: str = "machine",
 ) -> tuple[str, list[str]]:
@@ -476,13 +444,10 @@ def patchbay_for(
     Pure given its arguments: every effect (reading the files, running
     pw-dump) is the caller's. Raises `PatchbayError` with every problem.
 
-    The tuner follows the guitar role rather than a port, so it moves with the
-    channel. Decided before the live graph is read, because the tuner's port
-    has to be resolved alongside the tracks': left out of `resolve_nodes`, the
-    tap was written with the port's client name instead of the live ALSA
-    profile, which qpwgraph never matches, giving a deaf tuner in a file that
-    generated cleanly. A guitar role the tuner cannot tap is a warning, not a
-    refusal: a reason to have no tuner tap, not a reason to have no patchbay.
+    The warnings are empty today: the one there was, a guitar role the tuner
+    (fmit) could not tap, went with the tuner (#262). Kept as a list so a
+    caller that prints them need not change when the next one arrives, and
+    `machine_name`, which a warning names the machine file by, with it.
     """
     feeds, sinks = routes_from_rig(rig)
     if not feeds and not sinks:
@@ -494,23 +459,13 @@ def patchbay_for(
         ])
     roles = machine.role_ports()
     warnings: list[str] = []
-    tuner_role = GUITAR_ROLE if tuner else None
-    refusal = tuner_problem(roles, tuner_role) if tuner_role else None
-    if refusal:
-        warnings.append(
-            f"{machine_name}: {refusal}. The generated patchbay has no tuner "
-            "tap, so fmit will hear nothing"
-        )
-        tuner_role = None
     nodes = None
     if dump is not None:
-        sources = set(feeds) | ({tuner_role} if tuner_role else set())
-        nodes, problems = resolve_nodes(roles, sources, set(sinks), live_port_nodes(dump))
+        nodes, problems = resolve_nodes(roles, set(feeds), set(sinks), live_port_nodes(dump))
         if problems:
             raise PatchbayError(problems)
     xml = generate_patchbay(
         roles, feeds, sinks, mono_to_stereo=machine.mono_roles(), nodes=nodes,
-        tuner_role=tuner_role,
     )
     return xml, warnings
 
@@ -632,10 +587,11 @@ def live_node_names(dump: str) -> set[str]:
       the committed patchbay, while `node.nick` is `'Audient iD14'` -- the *port
       alias* prefix, identical across every profile of the device, which is why
       a port alias alone cannot identify a node.
-    - **The slashed form is a composition**, not a mystery: `fmit` carries
-      `application.name = 'PipeWire ALSA [fmit]'` and
-      `node.description = 'ALSA Capture [fmit]'`, which join to give exactly the
-      `'PipeWire ALSA [fmit]/ALSA Capture [fmit]'` the patchbay names.
+    - **The slashed form is a composition**, not a mystery: a client through
+      PipeWire's ALSA layer carries `application.name = 'PipeWire ALSA [<it>]'`
+      and `node.description = 'ALSA Capture [<it>]'`, which join to give
+      exactly the `'PipeWire ALSA [<it>]/ALSA Capture [<it>]'` the hand-made
+      patchbay names (the capture's was the tuner the rig ran then).
 
     Deliberately generous: a saved name matching any of these counts as live.
     That errs towards missing a stale link rather than inventing one, which suits
@@ -876,6 +832,9 @@ def _names_child(child: str, node: str) -> bool:
       name bracketed, which is what PipeWire's ALSA layer does with it.
     - `alsa_capture.fmit` -- the name as the last dotted segment.
 
+    fmit, the tuner, is no longer started (#262), but these forms are still
+    how a patchbay saved before then names it (`without_retired`).
+
     Narrow on purpose. An earlier version matched on any non-alphanumeric
     boundary, which excused a dead interface called `NAM Keys` or `fmit-old` as
     "the rig is not running", and let an incidental mention in a live node name
@@ -898,26 +857,24 @@ def _rig_child(node: str, rig_nodes: Collection[str]) -> str | None:
     return None
 
 
-def tuner_problem(roles: Mapping[str, list[str]], tuner_role: str) -> str | None:
-    """Why the tuner cannot tap `tuner_role`, or None if it can.
+def without_retired(links: list[Link]) -> list[Link]:
+    """`links` without any to or from a child the rig no longer starts
+    (`state.RETIRED_CHILDREN`: the tuner, fmit, #262), in order.
 
-    Stated once and used twice: `generate_patchbay` turns it into a refusal,
-    because a library that guesses is worse than one that stops, and the command
-    turns it into a warning and leaves the tap out, because a stereo guitar is a
-    reason to have no tuner tap and not a reason to have no patchbay.
+    A patchbay saved while the rig still started one keeps its links: the
+    committed file did, and so does any hand-made one, and qpwgraph holds
+    them pending for ever, harmlessly. Every check of a patchbay's links
+    reads them through this, so such a file loads and checks as one without
+    them, with nothing said: not "missing" (nothing should make that node),
+    not "not running" (nothing should start it), and not "unmade". Matched
+    as a rig child's node is (`_names_child`), so the forms PipeWire's ALSA
+    layer gave it, `ALSA Capture [fmit]` and the slashed one, are caught.
     """
-    ports = roles.get(tuner_role)
-    if ports is None:
-        return _unknown_role(tuner_role, roles, "feeds the tuner")
-    if len(ports) != 1:
-        # The tuner has one input port, so two would be summed into it. Which of
-        # a stereo pair to tune is a judgement, and this module refuses those
-        # rather than picking -- see `_pair_source`.
-        return (
-            f"role {tuner_role!r} has {len(ports)} ports but the tuner has one "
-            f"input ({TUNER_PORT}); give the tuner a role with a single port"
-        )
-    return None
+    from .state import RETIRED_CHILDREN
+
+    return [link for link in links
+            if _rig_child(link.out_node, RETIRED_CHILDREN) is None
+            and _rig_child(link.in_node, RETIRED_CHILDREN) is None]
 
 
 def check_nodes(
@@ -936,10 +893,13 @@ def check_nodes(
       drowns the finding.
 
     "Rig process with no live node at all" is the careful part. A saved name is
-    only excused while the process it names is absent: with the rig up, the
-    committed patchbay's bare `fmit` matches nothing, because under PipeWire's
-    ALSA layer the tuner presents as `ALSA Capture [fmit]`. That link is dead
-    and gets reported, while the same name with the tuner stopped does not.
+    only excused while the process it names is absent: with the rig up, a
+    saved name for one of its processes that no live node answers to is dead
+    and gets reported, while the same name with that process stopped is not.
+
+    A link to or from a child the rig no longer starts (`without_retired`,
+    the tuner of an older patchbay) is in neither: it is left out quietly,
+    since nothing will ever make it and nothing is wrong for its absence.
 
     A link with both ends in a bad state appears under each. Keyed by node
     because that is what the user acts on: a missing node is one profile or one
@@ -953,7 +913,7 @@ def check_nodes(
     }
     missing: dict[str, list[Link]] = {}
     not_running: dict[str, list[Link]] = {}
-    for link in links:
+    for link in without_retired(links):
         for node in (link.out_node, link.in_node):
             if node in live:
                 continue
@@ -973,8 +933,7 @@ def check_nodes(
 def read_pw_dump(timeout: float = PW_DUMP_TIMEOUT) -> str:
     """The live graph as `pw-dump` prints it.
 
-    Not `pw-link -l`, which `qpwgraph.node_ports` parses for the tuner: that
-    names nodes by `node.name`, while the saved patchbay names them by the label
+    Not `pw-link -l`: that names nodes by `node.name`, while the saved patchbay names them by the label
     qpwgraph shows ("Audient iD14 Multichannel"). Those are different strings
     for an ALSA device, so a `pw-link` listing could not tell a stale profile
     from a live one — which is the whole question here.

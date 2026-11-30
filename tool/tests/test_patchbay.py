@@ -54,7 +54,8 @@ COMMITTED = checkout_root() / "Patchbay" / "rig.qpwgraph"
 # committed one is generated (#18). It is what the check was written against,
 # and the stale links in it are real ones rather than invented: a dead `Pro`
 # ALSA profile, and a bare `fmit` from before the tuner reached PipeWire
-# through the ALSA layer.
+# through the ALSA layer. The tuner is no longer started (#262), so its links
+# are now an old file's leftovers, passed over (`patchbay.without_retired`).
 HANDMADE = (Path(__file__).parent / "fixtures" / "patchbay-handmade.qpwgraph").read_text()
 CAPTURED = (Path(__file__).parent / "fixtures" / "pw-dump-rig.json").read_text()
 
@@ -252,17 +253,13 @@ def test_the_amp_rewrite_understands_a_generated_patchbay():
     `amp_patchbay` could not read, switching to generated patchbays would
     silently drop the amp. Both key off the same role now, so this reads the
     port out of the machine file's roles rather than off an input index."""
-    xml = _gen(
-        ROLES, {"guitar-in": [bus(0)]}, {"monitor-out": [bus(0)]},
-        tuner_role="guitar-in",
-    )
+    xml = _gen(ROLES, {"guitar-in": [bus(0)]}, {"monitor-out": [bus(0)]})
     (guitar,) = ROLES["guitar-in"]
     pairs = _pairs(amp_patchbay(xml, guitar))
     assert (guitar, "NAM:Input") in pairs
     assert ("NAM:Output", "sushi:audio_input_0") in pairs
     assert ("NAM:Output", "sushi:audio_input_1") in pairs
     assert not any(src == guitar and dst.startswith("sushi:") for src, dst in pairs)
-    assert (guitar, patchbay.TUNER_PORT) in pairs, "the tuner keeps the dry string"
 
 
 # --- reading routes off a rig -------------------------------------------------
@@ -601,15 +598,17 @@ def test_the_slashed_form_is_application_name_joined_to_node_description():
 
 
 def test_checking_the_handmade_patchbay_against_the_running_rig():
-    """With the rig up, two names in the hand-wired patchbay are genuinely dead:
-    the `Pro` ALSA profile, and the bare `fmit` — because under PipeWire's ALSA
-    layer the tuner is `ALSA Capture [fmit]` and never `fmit`. Both were real,
-    and generating the file is what fixed them."""
+    """With the rig up, one name in the hand-wired patchbay is genuinely dead:
+    the `Pro` ALSA profile, which was real, and generating the file is what
+    fixed it. Its links to the tuner, fmit, which the rig no longer starts
+    (#262), are passed over: the bare `fmit` is not reported, nor is the
+    slashed name, whatever the graph holds."""
     result = check_nodes(parse_patchbay(HANDMADE), live_node_names(CAPTURED))
-    assert set(result.missing) == {"Audient iD14 Pro", "fmit"}
+    assert set(result.missing) == {"Audient iD14 Pro"}
     assert result.not_running == {}
-    # Five links leave the dead Pro profile and four enter it.
-    assert len(result.missing["Audient iD14 Pro"]) == 9
+    # Five links leave the dead Pro profile and four enter it; the one of the
+    # five into fmit is passed over.
+    assert len(result.missing["Audient iD14 Pro"]) == 8
 
 
 def test_the_committed_patchbay_is_clean_against_the_capture():
@@ -628,21 +627,19 @@ def test_the_same_check_with_the_rig_down_does_not_report_the_rigs_own_nodes_as_
         live_node_names(_with_the_rig_stopped(CAPTURED)),
     )
     assert set(result.missing) == {"Audient iD14 Pro"}, "the finding is still the finding"
-    assert set(result.not_running) == {
-        "sushi", "fmit", "PipeWire ALSA [fmit]/ALSA Capture [fmit]"
-    }
+    assert set(result.not_running) == {"sushi"}, "the retired tuner's names are passed over (#262)"
 
 
 def test_a_rig_name_is_only_excused_while_that_process_has_no_live_node():
-    """Otherwise every stale name for a rig process would be excused for ever,
-    and `fmit` above would never be reported. The tuner running under a name the
-    patchbay does not know is a dead link, not a stopped process."""
-    link = Link("fmit", "fmit:in", "sushi", "sushi:audio_output_0")
-    running = check_nodes([link], {"sushi", "ALSA Capture [fmit]"})
-    assert set(running.missing) == {"fmit"} and running.not_running == {}
+    """Otherwise every stale name for a rig process would be excused for ever.
+    The amp running under a name the patchbay does not know is a dead link,
+    not a stopped process."""
+    link = Link("NAM", "NAM:in", "sushi", "sushi:audio_output_0")
+    running = check_nodes([link], {"sushi", "ALSA Capture [NAM]"})
+    assert set(running.missing) == {"NAM"} and running.not_running == {}
 
     stopped = check_nodes([link], {"Audient iD14 Multichannel"})
-    assert set(stopped.not_running) == {"fmit", "sushi"} and stopped.missing == {}
+    assert set(stopped.not_running) == {"NAM", "sushi"} and stopped.missing == {}
 
 
 @pytest.mark.parametrize("name", ["NAMM Keys", "NAM Keys", "fmit-old", "my sushi"])
@@ -666,17 +663,44 @@ def test_an_incidental_mention_in_a_live_name_does_not_declare_a_child_running(l
 
 
 @pytest.mark.parametrize(
-    "live_name", ["fmit", "ALSA Capture [fmit]", "alsa_capture.fmit"]
+    "live_name", ["NAM", "ALSA Capture [NAM]", "alsa_capture.NAM"]
 )
 def test_the_three_forms_a_rig_child_really_answers_to(live_name):
-    """Every one read off the committed patchbay or the capture: the name, the
-    name bracketed by PipeWire's ALSA layer, and the name as a dotted suffix.
-    Any of them in the graph means the tuner is up, which makes the *other*
-    saved name for it stale rather than excused."""
-    link = Link("PipeWire ALSA [fmit]/ALSA Capture [fmit]", "f:in", "X", "x:i")
+    """Every one read off the committed patchbay or the capture (where the
+    tuner the rig then ran showed all three): the name, the name bracketed by
+    PipeWire's ALSA layer, and the name as a dotted suffix. Any of them in the
+    graph means that process is up, which makes the *other* saved name for it
+    stale rather than excused."""
+    link = Link("PipeWire ALSA [NAM]/ALSA Capture [NAM]", "f:in", "X", "x:i")
     result = check_nodes([link], {live_name, "X"})
-    assert set(result.missing) == {"PipeWire ALSA [fmit]/ALSA Capture [fmit]"}
+    assert set(result.missing) == {"PipeWire ALSA [NAM]/ALSA Capture [NAM]"}
     assert result.not_running == {}
+
+
+@pytest.mark.parametrize("saved", [
+    "fmit", "ALSA Capture [fmit]", "alsa_capture.fmit", "PipeWire ALSA [fmit]/ALSA Capture [fmit]",
+])
+@pytest.mark.parametrize("live", [set(), {"fmit", "ALSA Capture [fmit]", "alsa_capture.fmit"}])
+def test_a_link_of_the_retired_tuner_is_passed_over_in_any_form(saved, live):
+    """Back-compat for #262: a patchbay saved while the rig started fmit
+    names it in any of the forms a rig child answers to. Each link to or
+    from it is left out of the check quietly, whether or not an fmit is in
+    the graph: not missing, not "rig down"."""
+    old = [Link("Audient iD14 Multichannel", "Audient iD14:capture_AUX0", saved, f"{saved}:input_MONO"),
+           Link(saved, f"{saved}:out", "sushi", "sushi:audio_input_0")]
+    assert patchbay.without_retired(old) == []
+    result = check_nodes(old, live | {"Audient iD14 Multichannel", "sushi"})
+    assert result.missing == {} and result.not_running == {}
+
+
+def test_without_retired_keeps_every_other_link_in_order():
+    """Only the retired child's links go; a device or rig node whose name
+    merely contains it stays, and the order is the file's."""
+    keep = [Link("fmit-old", "a:o", "sushi", "sushi:audio_input_0"),
+            Link("sushi", "sushi:audio_output_0", "Audient iD14 Analog Surround 4.0", "Audient iD14:playback_FL")]
+    gone = Link("Audient iD14 Multichannel", "Audient iD14:capture_AUX0",
+                "PipeWire ALSA [fmit]/ALSA Capture [fmit]", "ALSA Capture [fmit]:input_MONO")
+    assert patchbay.without_retired([keep[0], gone, keep[1]]) == keep
 
 
 def test_a_slashed_name_whose_client_has_gone_is_a_finding():
@@ -870,14 +894,14 @@ def test_generate_prints_to_stdout_by_default(files, capsys):
     assert code == 0
     out = capsys.readouterr().out
     assert out.startswith("<!DOCTYPE patchbay>\n")
-    assert len(parse_patchbay(out)) == 5, "two in, two out, and the tuner tap"
+    assert len(parse_patchbay(out)) == 4, "two in, two out, and no tuner tap (#262)"
 
 
 def test_generate_writes_only_where_told(files, capsys):
     target = files / "out.qpwgraph"
     cli.main(["patchbay", "generate", str(files / "rig.yaml"),
               "--machine", str(files / "m.yaml"), "--offline", "-o", str(target)])
-    assert len(parse_patchbay(target.read_text())) == 5
+    assert len(parse_patchbay(target.read_text())) == 4
     assert "<" not in capsys.readouterr().out
 
 
@@ -1002,7 +1026,8 @@ def test_check_run_before_the_rig_is_up_says_so_and_does_not_fail(
     """The run that exposed this: `patchbay check` with the rig down reported
     `sushi` and the tuner as "definitely not in the graph" alongside one real
     finding, and exited 1. The real finding still shows; the rig's own nodes are
-    reported as unchecked, and a check run at the wrong moment does not fail."""
+    reported as unchecked, and a check run at the wrong moment does not fail.
+    The tuner's links, fmit being no longer started (#262), are passed over."""
     stale = tmp_path / "handmade.qpwgraph"
     stale.write_text(HANDMADE)
     monkeypatch.setattr(
@@ -1017,7 +1042,8 @@ def test_check_run_before_the_rig_is_up_says_so_and_does_not_fail(
     # The skipped nodes are reported alongside the finding, not instead of it.
     # An `elif` here meant that in this very scenario -- a real finding and three
     # unchecked nodes -- the reader was never told anything had been skipped.
-    assert "3 node(s) could not be checked because the rig is not running" in captured.err
+    assert "1 node(s) could not be checked because the rig is not running" in captured.err
+    assert "fmit" not in captured.out + captured.err
 
 
 def test_only_the_rig_being_down_is_neither_a_pass_nor_a_failure(tmp_path, monkeypatch, capsys):
@@ -1039,7 +1065,8 @@ def test_only_the_rig_being_down_is_neither_a_pass_nor_a_failure(tmp_path, monke
 
 def test_check_exits_zero_when_everything_exists(tmp_path, monkeypatch, capsys):
     path = tmp_path / "p.qpwgraph"
-    path.write_text(render_patchbay([Link("sushi", "sushi:audio_output_0", "alsa_capture.fmit", "x:y")]))
+    path.write_text(render_patchbay([Link("sushi", "sushi:audio_output_0",
+                                          "Audient iD14 Analog Surround 4.0", "Audient iD14:playback_FL")]))
     monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: LIVE)
     assert cli.main(["patchbay", "check", str(path)]) == 0
     assert "all 1 link(s)" in capsys.readouterr().out
@@ -1073,36 +1100,20 @@ def test_check_that_cannot_ask_says_so_rather_than_passing(monkeypatch):
         cli.main(["patchbay", "check", str(COMMITTED)])
 
 
-# --- the tuner follows the guitar (#18) ---------------------------------------
+# --- no tuner tap (#262) --------------------------------------------------------
 
 
-def test_the_tuner_taps_the_role_rather_than_a_port():
-    """What makes a generated patchbay complete. Without the tap, replacing the
-    hand-wired file with a generated one would leave fmit hearing nothing — a
-    quiet regression, since nothing else in either file mentions the tuner."""
-    xml = _gen(ROLES, {"guitar-in": [bus(0)]}, tuner_role="guitar-in")
-    assert (
-        "Audient iD14:capture_AUX0",
-        patchbay.TUNER_PORT,
-    ) in _pairs(xml), _pairs(xml)
+def test_a_generated_patchbay_has_no_tuner_tap():
+    """fmit, the external tuner, was removed (#262): nothing is wired to it,
+    from the guitar or from anywhere."""
+    xml = _gen(ROLES, {"guitar-in": [bus(0)]}, {"monitor-out": [bus(0)]})
+    assert "fmit" not in xml
+    assert {l.in_node for l in parse_patchbay(xml)} <= {"sushi", "Audient iD14"}
 
 
-def test_the_tuner_taps_the_dry_input_not_sushis_output():
-    """A tuner wants the string, not the chain: reading a pitch through a reverb
-    and a delay is reading the tail as well as the note."""
-    links = parse_patchbay(
-        _gen(ROLES, {"guitar-in": [bus(0)]}, {"monitor-out": [bus(0)]},
-             tuner_role="guitar-in")
-    )
-    (tap,) = [l for l in links if l.in_port == patchbay.TUNER_PORT]
-    assert tap.out_port == "Audient iD14:capture_AUX0"
-
-
-def test_a_stereo_guitar_role_costs_the_tap_and_not_the_patchbay(files, capsys):
-    """`generate_patchbay` refuses a role the tuner cannot tap, because a library
-    that guesses is worse than one that stops. The command degrades instead: a
-    stereo guitar is a reason to have no tuner tap, not a reason to have no
-    patchbay at all."""
+def test_a_stereo_guitar_role_is_wired_with_nothing_said(files, capsys):
+    """A stereo guitar cost the tuner its tap, with a warning. With no tuner
+    it costs nothing: the tracks are wired and nothing is said."""
     (files / "m.yaml").write_text(MACHINE.replace(
         '    ports: ["Audient iD14:capture_AUX0"]\n    mono_to_stereo: true\n',
         '    ports: ["Audient iD14:capture_AUX0", "Audient iD14:capture_AUX1"]\n',
@@ -1110,64 +1121,30 @@ def test_a_stereo_guitar_role_costs_the_tap_and_not_the_patchbay(files, capsys):
     assert cli.main(["patchbay", "generate", str(files / "rig.yaml"),
                      "--machine", str(files / "m.yaml"), "--offline"]) == 0
     captured = capsys.readouterr()
-    assert patchbay.TUNER_PORT not in captured.out
-    assert "2 ports" in captured.err and "--no-tuner" in captured.err
+    assert captured.err == ""
     assert len(parse_patchbay(captured.out)) == 4, "the tracks are still wired"
 
 
-def test_the_tuner_tap_is_resolved_against_the_live_graph(files, monkeypatch, capsys):
-    """The tap was left out of `resolve_nodes`, so its node fell back to the
-    port's client name ("Audient iD14") instead of the live ALSA profile — which
-    qpwgraph never matches. A deaf tuner in a file that generated cleanly, and
-    invisible unless the tuner is tested by ear."""
-    (files / "m.yaml").write_text(
-        "schema_version: 1\nroles:\n  guitar-in:\n    ports: ['Audient iD14:capture_AUX0']\n"
-        "    mono_to_stereo: true\n"
-        "  monitor-out: ['Audient iD14:playback_FL', 'Audient iD14:playback_FR']\n"
-    )
-    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: LIVE)
-    assert cli.main(["patchbay", "generate", str(files / "rig.yaml"),
-                     "--machine", str(files / "m.yaml")]) == 0
-    (tap,) = [
-        l for l in parse_patchbay(capsys.readouterr().out)
-        if l.in_port == patchbay.TUNER_PORT
-    ]
-    assert tap.out_node == "Audient iD14 Multichannel"
-
-
-def test_the_tuner_has_one_input_so_a_two_port_role_is_refused():
-    """Which half of a stereo pair to tune is a judgement, and this module
-    refuses those rather than picking — the same rule as `_pair_source`."""
-    with pytest.raises(PatchbayError, match="one input"):
-        _gen(ROLES, {"stereo-in": [bus(0)]}, tuner_role="stereo-in")
-
-
-def test_a_tuner_role_the_machine_file_does_not_define_is_refused():
-    with pytest.raises(PatchbayError, match="feeds the tuner"):
-        _gen(ROLES, {"guitar-in": [bus(0)]}, tuner_role="nonexistent")
-
-
-def test_no_tuner_role_means_no_tap_at_all():
-    xml = _gen(ROLES, {"guitar-in": [bus(0)]})
-    assert patchbay.TUNER_PORT not in xml
-
-
-def test_generate_warns_rather_than_silently_omitting_the_tuner(files, capsys):
-    """A machine file with no guitar role gets a patchbay with no tap. That is
-    the right file and the wrong silence: a deaf tuner looks like a broken one."""
+def test_a_machine_file_with_no_guitar_role_is_wired_with_nothing_said(files, capsys):
+    """A machine file with no guitar role was warned about, for the tuner it
+    left deaf. With no tuner there is nothing to warn of."""
     (files / "m.yaml").write_text(MACHINE.replace("guitar-in", "lead-in"))
     (files / "rig.yaml").write_text(RIG.replace("guitar-in", "lead-in"))
     assert cli.main(["patchbay", "generate", str(files / "rig.yaml"),
                      "--machine", str(files / "m.yaml"), "--offline"]) == 0
     captured = capsys.readouterr()
-    assert patchbay.TUNER_PORT not in captured.out
-    assert "'guitar-in'" in captured.err and "fmit will hear nothing" in captured.err
+    assert captured.err == ""
+    assert len(parse_patchbay(captured.out)) == 4
 
 
-def test_no_tuner_leaves_the_tap_out_on_request(files, capsys):
-    cli.main(["patchbay", "generate", str(files / "rig.yaml"),
-              "--machine", str(files / "m.yaml"), "--offline", "--no-tuner"])
-    assert patchbay.TUNER_PORT not in capsys.readouterr().out
+def test_no_tuner_is_still_taken_and_changes_nothing(files, capsys):
+    """`patchbay generate --no-tuner`, in a command written before #262, still
+    runs, and writes what the command writes without it."""
+    args = ["patchbay", "generate", str(files / "rig.yaml"), "--machine", str(files / "m.yaml"), "--offline"]
+    assert cli.main(args) == 0
+    plain = capsys.readouterr()
+    assert cli.main([*args, "--no-tuner"]) == 0
+    assert capsys.readouterr() == plain
 
 
 # --- the committed patchbay is generated, not hand-wired ----------------------
@@ -1235,8 +1212,11 @@ def test_a_v2_rig_wires_each_input_once_and_only_the_master_to_the_monitors(caps
     }
 
 
-def test_a_v2_rig_keeps_the_tuner_on_the_guitar(capsys):
-    assert ("Audient iD14:capture_AUX0", "ALSA Capture [fmit]:input_MONO") in _links(capsys)
+def test_a_v2_rig_has_no_tuner_on_the_guitar(capsys):
+    """The tap was removed with the tuner (#262): what is generated is what
+    `--no-tuner` gave before."""
+    assert _links(capsys) == _links(capsys, "--no-tuner")
+    assert not any("fmit" in port for link in _links(capsys) for port in link)
 
 
 def test_the_amp_goes_in_front_of_a_v2_guitar_and_nothing_else(capsys):

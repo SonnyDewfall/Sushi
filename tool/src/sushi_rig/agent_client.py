@@ -179,8 +179,7 @@ def lifecycle_request(command: str, args: Any) -> tuple[str, dict[str, Any]]:
     agent is the `up --no-amp` the CLI would run itself."""
     if command == "up":
         body: dict[str, Any] = {
-            "config_name": args.config_name,
-            "tuner": args.tuner, "amp": args.amp,
+            "config_name": args.config_name, "amp": args.amp,
         }
         if args.amp_model is not None:
             body["amp_model"] = model_for_agent(args.amp_model)
@@ -245,12 +244,19 @@ def status_text(health: dict[str, Any]) -> str:
     """`status` from the agent's /health: what `status` prints from the state
     file, then each child the agent saw crash and each problem it found (a
     lost group holder, a start that left processes), which the state file
-    cannot say. Pure."""
+    cannot say. Pure.
+
+    A crash of a child the rig no longer starts (`state.RETIRED_CHILDREN`,
+    the tuner, #262) is left out: only an agent from before then could
+    report one, and this CLI can be asking it from an updated checkout."""
     from .rig import status_lines
+    from .state import RETIRED_CHILDREN
 
     lines = status_lines(health.get("rig") or {"message": "the agent did not say", "running": False})
     supervisor = (health.get("agent") or {}).get("supervisor") or {}
     for crash in supervisor.get("crashed") or []:
+        if isinstance(crash, dict) and crash.get("name") in RETIRED_CHILDREN:
+            continue
         how = f"killed by {crash['signal']}" if crash.get("signal") else f"exited {crash.get('returncode')}"
         lines.append(f"  CRASHED    {crash.get('name')} (pid {crash.get('pid')}) {how} at {crash.get('at')}"
                      f"{' — see ' + crash['log'] if crash.get('log') else ''}")

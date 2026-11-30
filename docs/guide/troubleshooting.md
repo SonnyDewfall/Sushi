@@ -90,8 +90,8 @@ rig.
 
 ## A part of the rig has stopped
 
-The rig is several programs working together: the effects engine, the amp, the
-tuner, the connections between them, and the recorder. If one stops, a box
+The rig is several programs working together: the effects engine, the amp,
+the connections between them, and the recorder. If one stops, a box
 appears beside the rig's name saying which one **exited**; hover over it for
 what that means for the sound, and where its log is. **Nothing restarts by itself.** That is on purpose: a rig that
 quietly patched itself up could be running wrong without you knowing.

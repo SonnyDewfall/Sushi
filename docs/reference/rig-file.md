@@ -312,10 +312,10 @@ one monitor pair.
 
 Adding a third is a declaration, not an edit in five places — which is the
 actual deliverable of issue #18. Give the track a `source:` role, put the role
-in the machine file, and regenerate the patchbay. In particular the amp and the
-tuner follow the **`guitar-in` role**, not an input index: both used to take
-whatever fed `sushi:audio_input_0` to be the guitar, which is a position, and
-positions move. Put the vocal channel on bus 0 and the amp would have been
+in the machine file, and regenerate the patchbay. In particular the amp follows
+the **`guitar-in` role**, not an input index (as the tuner did while the rig
+ran one): it used to take whatever fed `sushi:audio_input_0` to be the guitar,
+which is a position, and positions move. Put the vocal channel on bus 0 and the amp would have been
 reprofiling the singer.
 
 Plugin names carry their channel (`guitar_eq`, `vocal_eq`) because Sushi's

@@ -1354,7 +1354,7 @@ function settleDismissed() {
 }
 
 // The rig's problems, in the status zone (#245): each a box of a word or two
-// (its title: "No amp", "Amp not wired", "The tuner (fmit) exited"), the
+// (its title: "No amp", "Amp not wired", "The recorder exited"), the
 // whole of it on hover. They are states of the rig, not answers to a tap:
 // those are the activity zone's (`activityRegion`). Each has an × (#261)
 // that hides it in this browser until it happens again; with every one

@@ -80,15 +80,37 @@ def test_a_crash_of_an_earlier_run_is_not_this_rig_broken(blank):
 
 
 def test_the_worst_is_the_word_and_the_rest_are_counted_and_in_the_title(blank):
-    agent = {"supervisor": {"crashed": [crash("fmit", log=None), crash("amp")]},
+    agent = {"supervisor": {"crashed": [crash("recorder", log=None), crash("amp")]},
              "warnings": ["1 link(s) in electric_board.qpwgraph were not made"]}
     view = rigjs(blank, "return R.brokenView(arg, {ok: false, reason: 'connection refused'});", health(**agent))
     assert view["word"] == "Sushi unreachable" and view["more"] == 3
     words = [line.split(":")[0] for line in view["title"].split("\n\n")]
-    assert words == ["Sushi unreachable", "Amp exited", "Links not made", "Tuner exited", "Log"]
+    assert words == ["Sushi unreachable", "Amp exited", "Links not made", "Recorder exited", "Log"]
     assert view["log"] == "/run/user/1000/sushi-rig/logs/amp.log", "the first fault that has a log names it"
-    sushi = rigjs(blank, "return R.brokenView(arg, {ok: true}).word;", health(supervisor={"crashed": [crash("fmit"), crash("sushi")]}))
+    sushi = rigjs(blank, "return R.brokenView(arg, {ok: true}).word;", health(supervisor={"crashed": [crash("recorder"), crash("sushi")]}))
     assert sushi == "Sushi exited"
+
+
+def test_an_old_agents_tuner_crash_is_not_broken_and_no_problem_box(blank):
+    """Back-compat for #262: an agent still running the code from before can
+    report a crash of fmit, this run's, and list it dead among the rig's
+    children, while serving this page from the updated checkout. The page
+    says nothing of a tuner: no Broken band, no problem box; a real crash
+    beside it is said as ever."""
+    old = {**crash("fmit", log="/run/user/1000/sushi-rig/logs/fmit.log"),
+           "label": "the tuner (fmit)", "means": "sound is unaffected; there is no tuner"}
+    rig = {**RUN, "children": {"sushi": {"pid": 1, "alive": True}, "fmit": {"pid": 8302, "alive": False}}}
+    alone = health(rig=rig, supervisor={"crashed": [old]})
+    got = rigjs(blank, """
+      const [alone, beside] = arg;
+      return {view: R.brokenView(alone, {ok: true}), boxes: R.agentProblems(alone),
+              beside: R.brokenView(beside, {ok: true}).title, besideBoxes: R.agentProblems(beside).map((p) => p.title),
+              retired: R.retiredChild({name: "fmit"}), kept: R.retiredChild({name: "amp"})};""",
+        [alone, health(rig=rig, supervisor={"crashed": [old, crash("amp")]})])
+    assert got["view"] is None and got["boxes"] == []
+    assert "Amp exited" in got["beside"] and "uner" not in got["beside"] and "fmit" not in got["beside"]
+    assert got["besideBoxes"] == ["The amp (Carla) exited"]
+    assert got["retired"] is True and got["kept"] is False
 
 
 @pytest.mark.parametrize("agent, word", [

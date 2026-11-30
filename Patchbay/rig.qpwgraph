@@ -25,10 +25,6 @@
    <output node="sushi" port="sushi:audio_output_1"/>
    <input node="Audient iD14 Analog Surround 4.0" port="Audient iD14:playback_FR"/>
   </item>
-  <item node-type="pipewire" port-type="pipewire-audio">
-   <output node="Audient iD14 Multichannel" port="Audient iD14:capture_AUX0"/>
-   <input node="PipeWire ALSA [fmit]/ALSA Capture [fmit]" port="ALSA Capture [fmit]:input_MONO"/>
-  </item>
  </items>
 </patchbay>
 

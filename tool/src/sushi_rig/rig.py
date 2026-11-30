@@ -49,7 +49,7 @@ from .procs import (
     SHUTDOWN_STEPS, pgid_alive, pid_alive, port_is_open, stop_group, stop_signals_preexec, wait_for_grpc,
 )
 from .qpwgraph import QPWGRAPH_ATTEMPTS, start_qpwgraph
-from .state import clear_state, is_real_id, liveness, read_state, write_state
+from .state import RETIRED_CHILDREN, clear_state, is_real_id, liveness, read_state, write_state
 
 DEFAULT_CONFIG_NAME = "electric_board"
 GRPC_HOST = "127.0.0.1"
@@ -84,24 +84,20 @@ QUANTUM = 256
 # capture engine refuses a graph running at another.
 RATE = 48000
 
-# The PipeWire node `fmit` registers as, via the ALSA compatibility layer.
-TUNER_NODE = "alsa_capture.fmit"
-
-
 
 def child_environment(
     base: dict[str, str], child: dict[str, Any]
 ) -> dict[str, str]:
     """The environment one child is started with.
 
-    Scoped per child rather than set on the supervisor, because the tuner and
-    the patchbay have no business being dragged to the audio path's buffer size.
+    Scoped per child rather than set on the supervisor, because the patchbay
+    has no business being dragged to the audio path's buffer size.
 
     `env_set` is **assigned, not defaulted**: stating these values in the
     repository is the entire point, so an inherited one must not win. While
     this merged with `setdefault`, a `PIPEWIRE_QUANTUM` already in the
-    environment put the rig back on the desktop's buffer size and a
-    `PIPEWIRE_PROPS` replaced the tuner's autoconnect setting outright — each
+    environment put the rig back on the desktop's buffer size, and an
+    inherited `PIPEWIRE_PROPS` once replaced a child's own outright — each
     quietly undoing the fix it sits beside, which is why the precedence is now
     pinned by a test instead of trusted.
     """
@@ -215,7 +211,6 @@ def prepare_rig(
     root: Path,
     runtime: Path,
     *,
-    tuner: bool = True,
     machine_file: Path | None = None,
     dump: str | None = None,
     muted: bool = False,
@@ -256,7 +251,7 @@ def prepare_rig(
             raise RigError("cannot read the PipeWire graph to wire the rig: " + "; ".join(exc.problems)) from exc
     try:
         xml, warnings = patchbay_for(
-            spec, machine, dump, tuner=tuner, rig_name=path.name,
+            spec, machine, dump, rig_name=path.name,
             machine_name=machine_file.name,
         )
     except PatchbayError as exc:
@@ -431,8 +426,7 @@ def compile_rig_draft(raw: Any, root: Path, machine_file: Path | None = None) ->
     two-port role, and a master whose role is not a pair are all the
     patchbay's refusals, not the compiler's, so compiling alone would accept
     a rig `up` then refuses. Wired offline (`dump=None`): whether each port
-    is in the live graph is a question for the start, not for the file, and
-    the tuner's tap, a warning at the start, is left out.
+    is in the live graph is a question for the start, not for the file.
 
     Every failure is a `RigError`, as `_compile_named_rig` makes it, so a
     caller has one thing to catch."""
@@ -449,7 +443,7 @@ def compile_rig_draft(raw: Any, root: Path, machine_file: Path | None = None) ->
             raise RigError(f"{label}:\n  " + "\n  ".join(exc.problems)) from exc
         machine_file, machine, spec, compiled = _compile_loaded(loaded, label, root, machine_file)
         try:
-            patchbay_for(spec, machine, None, tuner=False, rig_name=label, machine_name=machine_file.name)
+            patchbay_for(spec, machine, None, rig_name=label, machine_name=machine_file.name)
         except PatchbayError as exc:
             raise RigError(f"{label} cannot be wired on this machine:\n  " + "\n  ".join(exc.problems)) from exc
     except RigError:
@@ -489,7 +483,6 @@ def plan_children(
     root: Path,
     config: Path,
     *,
-    tuner: bool,
     amp_project: Path | None = None,
     patchbay: Path | None = None,
     recorder_socket: Path | None = None,
@@ -507,34 +500,12 @@ def plan_children(
     Pure so what is planned can be asserted without launching anything.
     Each entry is `{name, command, optional}` — `optional` marks a
     child whose failure should be reported but not abort startup, which is the
-    tuner and the patchbay: neither is in the audio path.
+    patchbay: it is not in the audio path.
+
+    No tuner: the external one this started first was removed (#262), and a
+    tuner in the rig replaces it (#58).
     """
     children: list[dict[str, Any]] = []
-
-    if tuner:
-        children.append({
-            "name": "fmit",
-            "command": ["fmit"],
-            "optional": True,
-            # `fmit` reaches PipeWire through the ALSA compatibility layer,
-            # which auto-connects a capture stream to whatever the *default
-            # source* happens to be. On this machine that was a webcam, and
-            # because the patchbay also wires `fmit` to the interface, the
-            # tuner bridged the two devices into one driver group: `pw-dump`
-            # showed the interface and Sushi both carrying the webcam's
-            # `node.driver-id`. A guitar rig clocked by a webcam, resampling
-            # the audio path to it and inheriting its xruns.
-            #
-            # Turning autoconnect off puts the tuner's routing where every
-            # other connection in this rig already lives — the patchbay. It
-            # also makes `fmit` negotiate the single `input_MONO` port it
-            # actually wants, rather than the stereo pair the default source
-            # imposed on it.
-            #
-            # The cost is that an unwired tuner is silent rather than wrong,
-            # so `_supervise` checks for exactly that and says so.
-            "env_set": {"PIPEWIRE_PROPS": "{ node.autoconnect = false }"},
-        })
 
     children.append({
         "name": "qpwgraph",
@@ -561,7 +532,7 @@ def plan_children(
         # PipeWire-only machine (see capture.py). With the quantum Sushi runs
         # at, which a take is planned for: the capture engine refuses a graph
         # that grants another (`capture.check_granted`), and PipeWire applies
-        # this to a client only when it starts. Optional, as the tuner is: a
+        # this to a client only when it starts. Optional, as the patchbay is: a
         # rig that cannot record still plays, and GET /record says why it
         # cannot. It takes nothing about the run: each request names the
         # run's files, since a live switch or a save-as changes them while it
@@ -585,7 +556,7 @@ def plan_children(
 
     if amp_project is not None:
         # The neural amp, in Carla, because Sushi cannot set its model — see
-        # amp.py. Optional in the same sense the tuner is: the rig is perfectly
+        # amp.py. Optional in the same sense the recorder is: the rig is perfectly
         # playable without it, and a missing Carla should say so rather than
         # stop the rig coming up.
         children.append({
@@ -655,8 +626,9 @@ def state_record(
         "log_dir": str(log_dir),
         "amp_model": launch.amp_model,
         # What was asked for, which `children` cannot say once an optional
-        # child has failed to start. `restart` reads these.
-        "tuner_requested": launch.tuner_requested,
+        # child has failed to start. `restart` reads these. No
+        # `tuner_requested` since the tuner was removed (#262): one an older
+        # `up` wrote is ignored.
         "amp_requested": launch.amp_requested,
         # Whether the visualiser's tap may be offered (`--no-visualiser-tap`
         # says never). The agent starts it on demand (`vistap`), so it is
@@ -877,12 +849,10 @@ def start_children(
         if proc.poll() is not None:
             problems.append(startup_exit_problem(name, proc.returncode, logs))
 
-    # Every link the loaded patchbay asked for, the tuner's included: a
-    # channel whose source never reaches it is a rig that comes up healthy
-    # and silent, which is how the committed patchbay would have treated a
-    # v2 guitar_vocal (read off the files, 2026-11-01), and a tuner whose
-    # tap is missing is one that shows nothing. Non-fatal like its
-    # neighbours, and guarded: a `pw-dump` or `pw-link` that cannot run
+    # Every link the loaded patchbay asked for: a channel whose source never
+    # reaches it is a rig that comes up healthy and silent, which is how the
+    # committed patchbay would have treated a v2 guitar_vocal (read off the
+    # files, 2026-11-01). Non-fatal like its neighbours, and guarded: a `pw-dump` or `pw-link` that cannot run
     # must not cost a rig that is playing.
     running = {name for name, proc in procs.items() if proc.poll() is None}
     if "qpwgraph" in running:
@@ -1026,22 +996,24 @@ def _unmade_link_problems(
     patchbay: Path, running: set[str], *, rig_run: bool = False
 ) -> list[str]:
     """What to say about links the loaded patchbay asked for and the graph
-    lacks: one problem naming them all, one for a tuner the patchbay never
-    taps, or one saying the check could not be made. Never raises: this runs
-    inside the supervisor's try, where an exception would report FAIL and
-    tear down a playing rig.
+    lacks: one problem naming them all, or one saying the check could not be
+    made. Never raises: this runs inside the supervisor's try, where an
+    exception would report FAIL and tear down a playing rig.
 
     `running` is the rig's own children that are up. A link to or from a
-    child that is not running is left out: the committed patchbay carries
-    the tuner's tap, and `up --no-tuner` must not wait the settle and then
-    warn about a link that was never going to be made. The advice names the
+    child that is not running is left out: one that failed to start is
+    already reported as that, and `up` must not wait the settle and then
+    warn about a link that was never going to be made. So is a link to or
+    from a child the rig no longer starts (`patchbay.without_retired`): a
+    patchbay saved when it started the tuner still wires fmit, and that
+    link is nothing to wait for or to say. The advice names the
     file qpwgraph loaded; a rig run adds the machine file, which is where its
     patchbay's ports come from (`rig_run`, which every run is since the v1
     configs were retired, #218; False is the committed patchbay's advice).
     """
     from .patchbay import (
-        PatchbayError, TUNER_PORT, _rig_child, live_port_names, parse_patchbay,
-        read_pw_dump, rig_node_names,
+        PatchbayError, _rig_child, live_port_names, parse_patchbay,
+        read_pw_dump, rig_node_names, without_retired,
     )
     from .qpwgraph import wait_for_links
 
@@ -1056,22 +1028,15 @@ def _unmade_link_problems(
                     return False
             return True
 
-        wanted = [link for link in links if wanted_link(link)]
-        problems: list[str] = []
-        if "fmit" in running and not any(link.in_port == TUNER_PORT for link in links):
-            problems.append(
-                f"the tuner is running but {patchbay.name} has no link into "
-                f"{TUNER_PORT}, so it will show nothing — wire the guitar's input "
-                f"to it in qpwgraph and save {patchbay}"
-            )
+        wanted = [link for link in without_retired(links) if wanted_link(link)]
         missing = wait_for_links(wanted, lambda: live_port_names(read_pw_dump()))
     except (OSError, ValueError, subprocess.TimeoutExpired, PatchbayError) as exc:
         return [
             f"could not check whether {patchbay.name}'s links were made ({exc}) — "
-            "if a channel or the tuner is silent, look at the patchbay in qpwgraph"
+            "if a channel is silent, look at the patchbay in qpwgraph"
         ]
     if not missing:
-        return problems
+        return []
     shown = ", ".join(f"{a} -> {b}" for a, b in missing[:6])
     more = f" and {len(missing) - 6} more" if len(missing) > 6 else ""
     advice = (
@@ -1079,7 +1044,7 @@ def _unmade_link_problems(
         if rig_run else
         f"check the device is present, then wire it in qpwgraph and save {patchbay}"
     )
-    return problems + [
+    return [
         f"{len(missing)} link(s) in {patchbay.name} were not made: {shown}{more}. "
         f"A channel whose input is among them is silent while everything looks "
         f"healthy; {advice}"
@@ -1161,7 +1126,6 @@ class Launch:
     children: list[dict[str, Any]]
     amp_model: str | None
     amp_values: dict[str, float]
-    tuner_requested: bool
     amp_requested: bool
     amp_model_requested: str | None
     rig_source: str
@@ -1181,7 +1145,6 @@ class Launch:
 def prepare_launch(
     config_name: str = DEFAULT_CONFIG_NAME,
     *,
-    tuner: bool = True,
     amp: bool = True,
     amp_model: str | None = None,
     warn: Callable[[str], None] | None = None,
@@ -1266,7 +1229,7 @@ def prepare_launch(
     # After the running-rig and port guards, so a refusal compiles nothing.
     # Every run is a rig of channels, `config/rigs/<name>.yaml`, since the v1
     # configs were retired (#218).
-    prepared_rig = prepare_rig(config_name, root, runtime_dir(), tuner=tuner,
+    prepared_rig = prepare_rig(config_name, root, runtime_dir(),
                                machine_file=Path(machine) if machine else None, muted=muted)
     config = prepared_rig["config"]
     rig_patchbay = prepared_rig["patchbay"]
@@ -1299,14 +1262,14 @@ def prepare_launch(
     amp_model_stored = prepared.get("model")
 
     children_plan = plan_children(
-        root, config, tuner=tuner, amp_project=amp_project, patchbay=amp_patch,
+        root, config, amp_project=amp_project, patchbay=amp_patch,
         recorder_socket=recorder_socket(),
     )
 
     return Launch(
         root=root, config_name=config_name, config=config, children=children_plan,
         amp_model=amp_model_stored, amp_values=amp_values,
-        tuner_requested=tuner, amp_requested=amp, amp_model_requested=amp_model,
+        amp_requested=amp, amp_model_requested=amp_model,
         rig_source=rig_source, machine_file=rig_machine, visualiser_tap_requested=visualiser_tap,
         muted=muted, setlist=setlist, song=song if setlist else 0,
     )
@@ -1315,7 +1278,6 @@ def prepare_launch(
 def up(
     config_name: str = DEFAULT_CONFIG_NAME,
     *,
-    tuner: bool = True,
     amp: bool = True,
     amp_model: str | None = None,
     machine: str | None = None,
@@ -1352,7 +1314,7 @@ def up(
     switch by restart pass on as they pass Mute all.
     """
     launch = prepare_launch(
-        config_name, tuner=tuner, amp=amp, amp_model=amp_model,
+        config_name, amp=amp, amp_model=amp_model,
         machine=machine, visualiser_tap=visualiser_tap, muted=muted,
         **({"setlist": setlist, "song": song} if setlist else {}),
     )
@@ -1567,7 +1529,7 @@ def restart_arguments(state: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     """What `up` should be called with to bring back the rig `state` describes.
 
     The record of what to restore is what was *asked for*, not what survived.
-    The tuner and the amp are optional, so one that failed to start is absent
+    The amp is optional, so one that failed to start is absent
     from `children` -- and reading the children would make that failure silently
     permanent: the first restart would drop the amp for good, with nothing said,
     the exact "looks healthy, has no amp" state principle 8 forbids. So
@@ -1583,16 +1545,18 @@ def restart_arguments(state: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     A state file written before the request was recorded falls back to reading
     the children, which is the best that file can say. Pure, so "restart brings
     back the same rig" is a test rather than a claim.
+
+    A state file an older `up` wrote may say `tuner_requested` and list
+    `fmit` among its children: the tuner was removed (#262), so both are
+    ignored, and the rig comes back without one either way.
     """
     children = state.get("children") or {}
-    tuner = state.get("tuner_requested")
     amp = state.get("amp_requested")
     tap = state.get("visualiser_tap_requested")
     machine = state.get("machine")
     return state.get("config_name", DEFAULT_CONFIG_NAME), {
-        "tuner": tuner if isinstance(tuner, bool) else "fmit" in children,
         "amp": amp if isinstance(amp, bool) else "amp" in children,
-        # Not read from `children`, as the tuner falls back to: a state file
+        # Not read from `children`, as the amp falls back to: a state file
         # from before the tap was recorded is from before there was a tap,
         # so it never declined one, and gets `up`'s default, on.
         "visualiser_tap": tap if isinstance(tap, bool) else True,
@@ -1683,6 +1647,13 @@ def describe_rig(
     one, which is reported rather than raised because this is what you read
     when things are odd. Pure over its arguments so the shape is a test, not a
     claim; `status` and the agent both call it with the real state and probes.
+
+    A child the rig no longer starts (`state.RETIRED_CHILDREN`: the tuner,
+    fmit, #262) is left out of `children` even when the state file lists it,
+    alive or dead, so nothing that reads this (`status`, /rig, /health, the
+    page, `doctor`, `top` through the agent) shows a tuner as broken,
+    missing or running. It is still in the recorded process group, so
+    `down` stops it with the rest.
     """
     # The module's own probes, looked up now rather than bound at import, so
     # standing them in for a test works the same way it does for `status`.
@@ -1732,6 +1703,7 @@ def describe_rig(
                 "alive": alive(pid) if is_real_id(pid) else None,
             }
             for name, pid in (children.items() if isinstance(children, dict) else ())
+            if str(name) not in RETIRED_CHILDREN
         },
         "amp_model": state.get("amp_model") or None,
         "rig": state.get("rig") if isinstance(state.get("rig"), str) else None,
@@ -1771,7 +1743,9 @@ def describe_rig(
 def status_lines(described: dict[str, Any]) -> list[str]:
     """What `status` prints for a `describe_rig` answer, line by line. Pure,
     so the CLI prints the same thing whether it read the state file itself or
-    asked the agent (#29)."""
+    asked the agent (#29). A retired child (`state.RETIRED_CHILDREN`) is not
+    printed even when the answer lists one, as an agent from before #262
+    could."""
     lines = [described["message"]]
     if not described["running"]:
         return lines
@@ -1782,6 +1756,8 @@ def status_lines(described: dict[str, Any]) -> list[str]:
         lines.append(f"  machine    {described['machine']}")
     lines.append(f"  group      {described['pgid']}")
     for name, child in described["children"].items():
+        if name in RETIRED_CHILDREN:
+            continue
         if child["alive"] is None:
             # Read from a file, so not trusted to be a pid at all; said, not
             # raised, because `status` is what you run when things are odd.

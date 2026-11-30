@@ -267,8 +267,8 @@ class MachineSpec:
                     problems.append(f"role {role!r}: port {port!r} is listed twice")
                 seen.add(port)
             # The same port in two *different* roles is allowed, and not an
-            # oversight: the saved patchbay feeds one capture port to both Sushi
-            # and the tuner.
+            # oversight: the hand-made patchbay fed one capture port to both
+            # Sushi and the tuner the rig then ran.
 
         problems += self._controller_problems()
         return problems

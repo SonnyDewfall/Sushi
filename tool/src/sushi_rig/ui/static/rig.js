@@ -805,8 +805,8 @@ export function switchesSeen(seen, log, agent = null) {
 // what a closed tab must still say, and how big a row is, are decided here;
 // app.js draws them and holds what the player opened.
 
-// The role the amp is in front of (patchbay.GUITAR_ROLE): the amp, the tuner
-// and the recorder's dry tap all key off the channel that takes it.
+// The role the amp is in front of (patchbay.GUITAR_ROLE): the amp and the
+// recorder's dry tap both key off the channel that takes it.
 export const GUITAR_ROLE = "guitar-in";
 
 // The tabs: one per channel in the rig's order, then the master's, labelled
@@ -1431,6 +1431,17 @@ export function muteOutcome(muted, answer) {
 // nothing to restart (`kind: "page"`, the muted box).
 const capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : text;
 
+// A child the rig no longer starts (state.RETIRED_CHILDREN): the tuner,
+// removed in #262. Only an agent from before then could have a crash record
+// of one, and this page can be served to it from the checkout it runs from
+// (its files are read from disk, not held), so such a record is passed over
+// quietly: not a problem box, not Broken, never a tuner said to be broken.
+const RETIRED_CHILDREN = new Set(["fmit"]);
+
+export function retiredChild(record) {
+  return !!record && RETIRED_CHILDREN.has(record.name);
+}
+
 export function sameRun(record, rig) {
   return !!(rig && rig.running && record.pgid !== null && record.pgid !== undefined
     && record.pgid === rig.pgid && record.started_at === rig.started_at);
@@ -1518,7 +1529,8 @@ export function agentProblems(health, live = null) {
   const supervisor = agent.supervisor || {};
   const out = [];
   const crashes = (Array.isArray(supervisor.crashed) ? supervisor.crashed : [])
-    .filter((record) => record && typeof record === "object").map((record) => crashProblem(record, rig));
+    .filter((record) => record && typeof record === "object" && !retiredChild(record))
+    .map((record) => crashProblem(record, rig));
   // The running rig's first, as loudly as the last error; earlier runs' last.
   out.push(...crashes.filter((c) => !c.kind));
   for (const p of Array.isArray(supervisor.problems) ? supervisor.problems : []) {
@@ -2913,7 +2925,7 @@ export function takeChoices(answer, recording = null) {
 // could act on it), a command running.
 
 // A child's name in a word, for "<it> exited".
-const CHILD_WORD = { sushi: "Sushi", amp: "Amp", fmit: "Tuner", qpwgraph: "Patchbay", recorder: "Recorder",
+const CHILD_WORD = { sushi: "Sushi", amp: "Amp", qpwgraph: "Patchbay", recorder: "Recorder",
   "group holder": "Group holder", vistap: "Visualiser tap" };
 // The worse first: no sound at all, then a start that never came up, then
 // the amp, a channel's links, and what plays on without it.
@@ -2933,7 +2945,7 @@ export function brokenView(health, live, dismissed = null) {
   }
   const crashes = Array.isArray((agent.supervisor || {}).crashed) ? agent.supervisor.crashed : [];
   for (const record of crashes) {
-    if (!record || typeof record !== "object" || !sameRun(record, rig)) continue;
+    if (!record || typeof record !== "object" || retiredChild(record) || !sameRun(record, rig)) continue;
     const name = record.name || "?";
     const problem = crashProblem(record, rig);
     faults.push({ rank: CHILD_RANK[name] ?? 4, word: `${CHILD_WORD[name] || capital(name)} exited`,

@@ -25,6 +25,18 @@ def _read_umask() -> int:
 _UMASK = _read_umask()
 
 
+# Children the rig used to start and no longer does: the tuner, fmit, removed
+# in #262 (a tuner in the rig replaces it, #58). A state file an older `up`
+# wrote can still list one, and a saved patchbay can still wire one. Either
+# is ignored quietly, never reported as broken, missing or failed: the rig
+# does not start it, so its absence is not news, and its presence is a
+# leftover the group's stop takes with it (`rig.down` signals the recorded
+# process group, which such a child was started into). The one copy:
+# `rig.describe_rig` leaves these out of a run's children, and
+# `patchbay.without_retired` out of a patchbay's links.
+RETIRED_CHILDREN = frozenset({"fmit"})
+
+
 def read_state() -> dict[str, Any] | None:
     """The recorded rig, or None for no file, an unreadable one or a corrupt one.
 

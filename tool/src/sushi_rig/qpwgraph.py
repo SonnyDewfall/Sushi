@@ -36,11 +36,11 @@ QPWGRAPH_SETTLE = 1.5
 # How long `wait_for_links` waits for the patchbay's links to appear before
 # calling the rest unmade. It polls and returns the moment every link is
 # there, so a long limit costs nothing when all is well. 3.0 was too
-# short: on a cold start fmit (the tuner) took more than 3 s to register its
-# ALSA capture node with PipeWire on sonny-dewfall-XPS-9320 (2026-11-01), so
-# `up` warned that PipeWire listed no alsa_capture.fmit ports when the node was
-# merely late; the next `up` was fine. The cost lands only on the failure path:
-# a tuner that never appears now holds `up` for 10 s before READY, not 3.
+# short: on a cold start a child the rig then ran took more than 3 s to
+# register its node with PipeWire on sonny-dewfall-XPS-9320 (2026-11-01), so
+# `up` warned of links that were merely late; the next `up` was fine. The cost
+# lands only on the failure path: a node that never appears holds `up` for
+# 10 s before READY, not 3.
 PATCHBAY_SETTLE = 10.0
 
 # A bound on each `pw-link` call, so a hung one cannot hold up startup.
@@ -50,17 +50,6 @@ PATCHBAY_TIMEOUT = 2.0
 class GraphUnreadable(OSError):
     """`pw-link` could not answer: a non-zero exit, so its empty output means
     "unknown", never "nothing is linked"."""
-
-
-def ports_without_sources(listing: str, node: str) -> list[str]:
-    """Input ports of `node` that nothing is connected to, from `pw-link -l`.
-
-    Derived from `node_ports` and `listed_links`, so the listing is parsed in
-    one place. Pure, so the decision is pinned by tests while the shelling
-    out is verified by running it (quality principle 1).
-    """
-    sinks = {sink for _, sink in listed_links(listing)}
-    return [port for port in node_ports(listing, node) if port not in sinks]
 
 
 def listed_links(listing: str) -> set[tuple[str, str]]:
@@ -107,8 +96,7 @@ def unmade_links(
     Why this exists (2026-11-01): a rig can come up with every process healthy
     and a channel's source never reaching it -- the committed patchbay would
     have put guitar_vocal's guitar into the vocal channel and left the
-    microphone silent, and nothing checked. The tuner had this check; every
-    link does now.
+    microphone silent, and nothing checked. Every link has this check now.
     """
     made = listed_links(listing)
     missing: list[tuple[str, str]] = []
@@ -149,26 +137,6 @@ def wait_for_links(
         if not missing or time.monotonic() >= deadline:
             return missing
         time.sleep(1.0)
-
-
-def node_ports(listing: str, node: str) -> list[str]:
-    """Every input port of `node` the listing names, wired or not.
-
-    This exists because an empty `ports_without_sources` means two different
-    things — "every port has a source" and "this node is not in the listing at
-    all" — and treating the second as the first is a check reporting success
-    when it cannot tell. That is the failure this whole module's warning was
-    added to prevent, so it must not be the way the warning itself behaves.
-    """
-    prefix = f"{node}:"
-    ports: list[str] = []
-    for line in listing.splitlines():
-        if not line.strip() or line[0].isspace():
-            continue
-        text = line.strip()
-        if text.startswith(prefix):
-            ports.append(text)
-    return ports
 
 
 # How long to wait for Sushi's gRPC to start accepting connections.

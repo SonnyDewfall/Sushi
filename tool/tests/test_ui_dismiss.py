@@ -30,9 +30,9 @@ RUN = {"running": True, "pgid": 4242, "started_at": "2026-11-29T20:00:00+00:00",
 KEY = "sushi-rig.dismissed"
 
 
-def tuner(at="2026-11-29T21:08:22+00:00", pgid=4242, started_at="2026-11-29T20:00:00+00:00"):
-    return exit_record("fmit", 8302, -9, at=at, phase="running", config_name="lead",
-                       log=Path("/run/user/1000/sushi-rig/logs/fmit.log"), pgid=pgid, started_at=started_at)
+def recorder(at="2026-11-29T21:08:22+00:00", pgid=4242, started_at="2026-11-29T20:00:00+00:00"):
+    return exit_record("recorder", 8302, -9, at=at, phase="running", config_name="lead",
+                       log=Path("/run/user/1000/sushi-rig/logs/recorder.log"), pgid=pgid, started_at=started_at)
 
 
 def health(rig=RUN, **agent):
@@ -46,7 +46,7 @@ def health(rig=RUN, **agent):
 def test_a_problems_key_is_its_title_reason_and_when(blank):
     out = rigjs(blank, """
       const k = R.problemKey;
-      const crash = {title: 'The tuner (fmit) exited', reason: 'killed', at: '2026-11-29T21:08:22+00:00'};
+      const crash = {title: 'The recorder exited', reason: 'killed', at: '2026-11-29T21:08:22+00:00'};
       return {
         same: k(crash) === k({...crash}),
         again: k(crash) === k({...crash, at: '2026-11-29T22:00:00+00:00'}),
@@ -121,8 +121,8 @@ def test_the_band_and_the_status_box_of_one_fault_share_its_key(blank):
     out = rigjs(blank, """
       const h = arg;
       const view = R.brokenView(h, {ok: true});
-      const box = R.agentProblems(h).find((p) => p.title === 'The tuner (fmit) exited');
-      return [view.keys, R.problemKey(box)];""", health(supervisor={"crashed": [tuner()], "problems": []}))
+      const box = R.agentProblems(h).find((p) => p.title === 'The recorder exited');
+      return [view.keys, R.problemKey(box)];""", health(supervisor={"crashed": [recorder()], "problems": []}))
     assert out[0] == [out[1]]
 
 
@@ -145,21 +145,21 @@ def test_a_dismissed_fault_leaves_the_band_but_never_the_broken_state(blank):
     out = rigjs(blank, """
       const [h] = arg;
       const all = R.brokenView(h, {ok: true});
-      const tunerKey = all.keys[1];
+      const recorderKey = all.keys[1];
       const ampKey = all.keys[0];
       const one = R.brokenView(h, {ok: true}, {[ampKey]: 'agent'});
-      const both = R.brokenView(h, {ok: true}, {[ampKey]: 'agent', [tunerKey]: 'agent'});
+      const both = R.brokenView(h, {ok: true}, {[ampKey]: 'agent', [recorderKey]: 'agent'});
       return {all: [all.word, all.more, all.shownKeys.length, all.hidden],
               one: [one.word, one.more, one.shownKeys, one.hidden, one.actions.map((a) => a.label), /Amp exited/.test(one.title)],
-              both: [both.word, both.more, both.shownKeys, both.hidden, both.actions, both.keys.length, /Tuner exited/.test(both.title)],
-              tunerKey};""", [health(supervisor={"crashed": [tuner(), exit_record(
+              both: [both.word, both.more, both.shownKeys, both.hidden, both.actions, both.keys.length, /Recorder exited/.test(both.title)],
+              recorderKey};""", [health(supervisor={"crashed": [recorder(), exit_record(
         "amp", 8303, -11, at="2026-11-29T21:09:00+00:00", phase="running", config_name="lead", log=None,
         pgid=4242, started_at="2026-11-29T20:00:00+00:00")], "problems": []})])
     assert out["all"] == ["Amp exited", 1, 2, []]
-    # The amp dismissed: the band says the tuner, and the amp is not in its title.
-    assert out["one"] == ["Tuner exited", 0, [out["tunerKey"]], ["Amp exited"], ["Restart", "Stop"], False]
+    # The amp dismissed: the band says the recorder, and the amp is not in its title.
+    assert out["one"] == ["Recorder exited", 0, [out["recorderKey"]], ["Amp exited"], ["Restart", "Stop"], False]
     # Both: no band, but a view still, so the header keeps its red.
-    assert out["both"] == [None, 0, [], ["Amp exited", "Tuner exited"], [], 2, True]
+    assert out["both"] == [None, 0, [], ["Amp exited", "Recorder exited"], [], 2, True]
 
 
 def test_sushi_unreachable_is_keyed_steadily_and_read_from_live(blank):
@@ -244,7 +244,7 @@ def test_each_band_fault_says_where_it_was_read_from(blank):
       const froms = (v) => v.keys.map((k) => v.from[k]);
       return [froms(R.brokenView(crashed, {ok: true})), froms(R.brokenView(warned, {ok: true})),
               froms(R.brokenView(down, null))];""",
-        [health(supervisor={"crashed": [tuner()], "problems": []}),
+        [health(supervisor={"crashed": [recorder()], "problems": []}),
          health(warnings=["NO AMP in the signal path: the amp exited (test)"]),
          health(rig={"running": False}, last_error={"kind": "lifecycle", "command": ["up", "lead"],
                                                     "message": "no machine file (test)", "at": "t"})])
@@ -267,9 +267,9 @@ def page_at(browser, served, screen, width=None, height=None):
     return page
 
 
-def crash_the_tuner(served, at="2026-11-29T21:08:22+00:00"):
+def crash_the_recorder(served, at="2026-11-29T21:08:22+00:00"):
     up = served.state["describe"]()
-    served.agent.supervisor.crashed[:] = [tuner(at=at, pgid=up["pgid"], started_at=up["started_at"])]
+    served.agent.supervisor.crashed[:] = [recorder(at=at, pgid=up["pgid"], started_at=up["started_at"])]
 
 
 def stored(p):
@@ -283,17 +283,17 @@ def test_a_box_dismissed_on_the_rack_stays_hidden_over_a_reload_until_it_happens
     with Served() as served:
         page = page_at(browser, served, "rack")
         p = page.page
-        crash_the_tuner(served)
-        box = p.locator("header .problem.agent", has_text="The tuner (fmit) exited")
+        crash_the_recorder(served)
+        box = p.locator("header .problem.agent", has_text="The recorder exited")
         expect(box).to_have_count(1)
         band = p.locator("section.broken")
-        expect(band.locator(".broken-word")).to_have_text("Tuner exited")
+        expect(band.locator(".broken-word")).to_have_text("Recorder exited")
         # Locked, as the page starts: the × is not behind the lock.
         expect(p.locator("button.lock")).to_have_text("Locked")
-        x = p.get_by_role("button", name="Dismiss The tuner (fmit) exited")
+        x = p.get_by_role("button", name="Dismiss The recorder exited")
         expect(x).to_have_attribute("title", "Hide this until it happens again")
         # The box's words are still its words alone: the × is drawn, not text.
-        expect(box).to_have_text(re.compile(r"^The tuner \(fmit\) exited\s*\S+"))
+        expect(box).to_have_text(re.compile(r"^The recorder exited\s*\S+"))
         assert "×" not in box.text_content()
         x.click()
         expect(box).to_have_count(0)
@@ -303,21 +303,21 @@ def test_a_box_dismissed_on_the_rack_stays_hidden_over_a_reload_until_it_happens
         expect(p.locator(".screen")).to_have_class(BROKEN)
         link = p.locator("header .problems-hidden")
         expect(link).to_have_text("Show 1 hidden")
-        expect(link).to_have_attribute("title", re.compile(r"still broken.*The tuner \(fmit\) exited"))
+        expect(link).to_have_attribute("title", re.compile(r"still broken.*The recorder exited"))
         assert served.lifecycle.calls == [], "hiding a message changes nothing on the rig"
         assert len(stored(p)) == 1
         # A reload keeps it hidden.
         p.reload()
         p.wait_for_selector(".unit")
         expect(p.locator("header .problems-hidden")).to_have_text("Show 1 hidden")
-        expect(p.locator("header .problem.agent", has_text="The tuner (fmit) exited")).to_have_count(0)
+        expect(p.locator("header .problem.agent", has_text="The recorder exited")).to_have_count(0)
         expect(p.locator("section.broken")).to_be_hidden()
         expect(p.locator(".screen")).to_have_class(BROKEN)
-        # The tuner exits again, a new `at`: it shows again, box and band, and
+        # The recorder exits again, a new `at`: it shows again, box and band, and
         # the old one, cleared, is forgotten.
-        crash_the_tuner(served, at="2026-11-29T22:15:00+00:00")
-        expect(p.locator("header .problem.agent", has_text="The tuner (fmit) exited")).to_have_count(1)
-        expect(p.locator("section.broken .broken-word")).to_have_text("Tuner exited")
+        crash_the_recorder(served, at="2026-11-29T22:15:00+00:00")
+        expect(p.locator("header .problem.agent", has_text="The recorder exited")).to_have_count(1)
+        expect(p.locator("section.broken .broken-word")).to_have_text("Recorder exited")
         expect(p.locator("header .problems-hidden")).to_have_count(0)
         p.wait_for_function(f"() => (localStorage.getItem('{KEY}') || '{{}}') === '{{}}'")
         page.close()
@@ -327,12 +327,12 @@ def test_show_hidden_brings_the_band_and_its_fix_back(browser):
     with Served() as served:
         page = page_at(browser, served, "rack")
         p = page.page
-        crash_the_tuner(served)
-        p.get_by_role("button", name="Dismiss The tuner (fmit) exited").click()
+        crash_the_recorder(served)
+        p.get_by_role("button", name="Dismiss The recorder exited").click()
         p.locator("header .problems-hidden").click()
-        expect(p.locator("section.broken .broken-word")).to_have_text("Tuner exited")
+        expect(p.locator("section.broken .broken-word")).to_have_text("Recorder exited")
         expect(p.locator("section.broken").get_by_role("button", name="Restart")).to_be_visible()
-        expect(p.locator("header .problem.agent", has_text="The tuner (fmit) exited")).to_have_count(1)
+        expect(p.locator("header .problem.agent", has_text="The recorder exited")).to_have_count(1)
         assert stored(p) == {}
         page.close()
 
@@ -341,11 +341,11 @@ def test_the_band_dismissed_on_a_phones_stage_locked_and_its_box_with_it(browser
     with Served() as served:
         page = page_at(browser, served, "stage", width=390)
         p = page.page
-        crash_the_tuner(served)
+        crash_the_recorder(served)
         band = p.locator("section.broken")
-        expect(band.locator(".broken-word")).to_have_text("Tuner exited")
+        expect(band.locator(".broken-word")).to_have_text("Recorder exited")
         expect(p.locator("button.lock")).to_have_text("Locked")
-        x = band.get_by_role("button", name="Dismiss Tuner exited")
+        x = band.get_by_role("button", name="Dismiss Recorder exited")
         expect(x).to_have_attribute("title", "Hide this until it happens again")
         # On a phone the × is beside the word, above Restart and Stop, and
         # big enough for a thumb.
@@ -355,7 +355,7 @@ def test_the_band_dismissed_on_a_phones_stage_locked_and_its_box_with_it(browser
         assert xb["width"] >= 44 and xb["height"] >= 44
         x.click()
         expect(band).to_be_hidden()
-        expect(p.locator("header .problem.agent", has_text="The tuner (fmit) exited")).to_have_count(0)
+        expect(p.locator("header .problem.agent", has_text="The recorder exited")).to_have_count(0)
         expect(p.locator(".screen")).to_have_class(BROKEN)
         expect(p.locator("header .problems-hidden")).to_have_text("Show 1 hidden")
         width = p.evaluate("() => [document.documentElement.scrollWidth, innerWidth]")
@@ -418,10 +418,10 @@ def test_storage_that_refuses_still_hides_the_box_for_the_pages_life(browser):
         p.add_init_script("Object.defineProperty(window, 'localStorage', {get() { throw new Error('denied (test)'); }});")
         p.goto(f"{served.url}/#rack")
         p.wait_for_selector(".unit")
-        crash_the_tuner(served)
-        x = p.get_by_role("button", name="Dismiss The tuner (fmit) exited")
+        crash_the_recorder(served)
+        x = p.get_by_role("button", name="Dismiss The recorder exited")
         x.click()
-        expect(p.locator("header .problem.agent", has_text="The tuner (fmit) exited")).to_have_count(0)
+        expect(p.locator("header .problem.agent", has_text="The recorder exited")).to_have_count(0)
         expect(p.locator("section.broken")).to_be_hidden()
         expect(p.locator(".screen")).to_have_class(BROKEN)
         page.close()
@@ -436,11 +436,11 @@ def test_another_tabs_dismissal_is_seen(browser):
             tab.on("pageerror", lambda e: errors.append(str(e)))
             tab.goto(f"{served.url}/#rack")
             tab.wait_for_selector(".unit")
-        crash_the_tuner(served)
+        crash_the_recorder(served)
         for tab in (one, two):
-            expect(tab.locator("header .problem.agent", has_text="The tuner (fmit) exited")).to_have_count(1)
-        one.get_by_role("button", name="Dismiss The tuner (fmit) exited").click()
-        expect(two.locator("header .problem.agent", has_text="The tuner (fmit) exited")).to_have_count(0)
+            expect(tab.locator("header .problem.agent", has_text="The recorder exited")).to_have_count(1)
+        one.get_by_role("button", name="Dismiss The recorder exited").click()
+        expect(two.locator("header .problem.agent", has_text="The recorder exited")).to_have_count(0)
         expect(two.locator("section.broken")).to_be_hidden()
         context.close()
         assert errors == []

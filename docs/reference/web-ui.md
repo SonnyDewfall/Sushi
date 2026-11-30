@@ -1040,8 +1040,8 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   its own**: the canvas reached it by a "Health" tab in a bottom bar the
   page does not have; a page that jumped to a screen of its own would take
   the player off the one they chose, mid-song, and a tab would have to be
-  found; and a broken rig often still plays (a tuner gone, the amp gone and
-  the rest on), so the master, the record bar and Stop belong in reach. So,
+  found; and a broken rig often still plays (the recorder gone, the amp gone
+  and the rest on), so the master, the record bar and Stop belong in reach. So,
   on both screens, a red band held at the foot (sticky, over the page and
   just above the screens' bar where one shows; in the flow only at the
   page's end, so nothing on the page moves when it comes: a fader under a
@@ -1049,7 +1049,7 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   `R.brokenView`): what is wrong in a word or two, the worst first and how
   many more beside it (**Sushi unreachable**, **Sushi exited**, **Start
   failed**, **Restart failed**, **Amp exited**, **No amp**, **Amp not
-  wired**, **Links not made**, then the children that play on, **Tuner
+  wired**, **Links not made**, then the children that play on, **Patchbay
   exited**, **Recorder exited**); every fault and the log in its title; the
   log's path under it (the crash record's, else the run's `log_dir`); and the
   fix. For a rig up: **Restart** (the agent's restart from the rig's file,
@@ -1065,14 +1065,21 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   band is the fix, they are the record. Of S9, the measured tone test
   ("0.00 % THD") and the list "everything else · measured" are not built,
   since nothing measures the sound (#49), nor is "Play on without the amp".
-- **A child of the rig that exits** (the tuner, the amp, Sushi, qpwgraph, the
+- **A child of the rig that exits** (the amp, Sushi, qpwgraph, the
   recorder) is on both screens, in the status zone (#245), in the same box and colour as the agent's last
   error, from `agent.supervisor.crashed`: which process, how it ended, what it
-  means for the sound ("the tuner (fmit) ... sound is unaffected; there is no
-  tuner"), and that restarting the rig brings it back, since nothing restarts it
-  on its own. The supervisor's own problems (a group that would not stop, its
+  means for the sound ("the recorder ... sound is unaffected, but Record
+  cannot start a take"), and that restarting the rig brings it back, since
+  nothing restarts it on its own. The supervisor's own problems (a group that would not stop, its
   holder lost) are shown the same way. A crash outlives its rig in the record,
   and once that rig is down the box says so instead of telling you to restart.
+- **No tuner (#262, 2026-11-30).** The rig no longer starts fmit, the
+  external tuner, so the page has no **Tuner** word for a child. An agent
+  from before then, serving this page from an updated checkout, can still
+  report fmit's crash or list it among the rig's children: the page passes
+  over both quietly (`R.retiredChild`), with no box and no Broken band, and
+  never says a tuner is broken or missing. A tuner in the rig replaces it
+  (#58).
 - **Dismissing a problem (#261, 2026-11-29).** The owner: "Is there a way I
   can get rid of an error message on the bottom bar once it appears? e.g.
   the 'Tuner exited' error." The bar at the foot on a laptop is Broken's
@@ -1340,7 +1347,7 @@ What is and is not kept apart from Sushi (review of PR #183):
   every cycle in pipewire-pulse's data thread (`pw-top` shows it, BUSY about
   17 to 22 µs at the rig's 256 frames). If that thread is late (no realtime
   priority, or preempted), the cycle is late, and Sushi can xrun. This is the
-  same exposure as any other client of the graph, the tuner included. A
+  same exposure as any other client of the graph. A
   `pw-record` or JACK tap would be a node in the cycle in the same way, with
   its own process doing the work (and `pw-record` writing a file from it),
   so it would not be safer, only not via pipewire-pulse.

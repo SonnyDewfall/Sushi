@@ -249,7 +249,7 @@ def test_d_while_a_lifecycle_command_runs_is_refused_and_said():
 
 def test_a_switch_by_restart_and_a_restart_bring_a_muted_rig_back_muted():
     muted = {**STATE, "muted": True}
-    assert switch_steps(muted, "lead") == [["down"], ["up", "lead", "--no-tuner", "--muted"]]
+    assert switch_steps(muted, "lead") == [["down"], ["up", "lead", "--muted"]]
     assert "--muted" not in switch_steps(STATE, "lead")[1]
     assert restart_arguments(muted)[1]["muted"] is True
     assert "muted" not in restart_arguments(STATE)[1], "an unmuted restart asks what it always asked"
@@ -266,7 +266,7 @@ def test_the_state_file_and_status_say_muted():
     from sushi_rig.rig import Launch
 
     launch = Launch(root=None, config_name="x", config="/run/x.json", children=[], amp_model=None,
-                    amp_values={}, tuner_requested=True, amp_requested=True, amp_model_requested=None,
+                    amp_values={}, amp_requested=True, amp_model_requested=None,
                     rig_source="config/rigs/x.yaml", machine_file=None, muted=True)
     record = state_record(launch, supervisor_pid=1234, pgid=1234, children={"sushi": 1235},
                           log_dir="/logs", started_at="2026-11-28T00:00:00+00:00")
@@ -359,8 +359,8 @@ def test_up_muted_from_the_command_line_through_the_agent():
 
     from sushi_rig.agent_client import lifecycle_request
 
-    args = SimpleNamespace(config_name="x", tuner=True, amp=True, amp_model=None, visualiser_tap=True, muted=True)
-    assert lifecycle_request("up", args) == ("/rig/up", {"config_name": "x", "tuner": True, "amp": True,
+    args = SimpleNamespace(config_name="x", amp=True, amp_model=None, visualiser_tap=True, muted=True)
+    assert lifecycle_request("up", args) == ("/rig/up", {"config_name": "x", "amp": True,
                                                          "muted": True})
     assert "muted" not in lifecycle_request("up", SimpleNamespace(**{**vars(args), "muted": False}))[1]
 
