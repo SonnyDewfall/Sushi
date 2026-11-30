@@ -48,7 +48,10 @@ a `controller` the machine file describes, and its `controls`, each binding
 one control to a `bypass`, a `mute`, a channel's `volume` (#191: silent at
 the heel, the channel's `level` at the toe, never the master's), a
 `parameter` or a `blend` (#267: an equal-power crossfade of two channels,
-which the agent plays, [MIDI](midi.md#a-pedal-blending-two-channels-267)). A typed device's control may take only what its
+which the agent plays, [MIDI](midi.md#a-pedal-blending-two-channels-267)),
+with an optional `fades: {channel: [from, to]}` (#222: where each of its
+channels fades, in whole percent of the pedal's travel,
+[MIDI](midi.md#where-each-channel-fades-the-cuffs-222)). A typed device's control may take only what its
 kind can (a switch an on or off, a pedal a sweep), and anything else is
 refused when the rig compiles. A switch with a job in the machine file (#224:
 the FBV's C, Next, and D, Mute all) is not a rig's to assign: **a job beats a
@@ -70,7 +73,9 @@ It is the send's gain: the stem is unaffected, which is why it is not a strip
 (a strip acts after the send and would change the stem). This is where the
 expression pedal's blend between two channels lives (#34): one CC driving two
 channels' sends in opposite directions, each from its `level` (its loudest)
-on an equal-power crossfade, both 3 dB down at the middle (#267). The agent
+on an equal-power crossfade, both 3 dB down at the middle (#267), each over
+its own span of the pedal's travel where the blend's `fades:` sets one
+(#222). The agent
 sets the two sends' gain at each CC; with no agent running, a blend does
 nothing. SAVE writes a level moved live back as dB to a thousandth, but never
 a blended channel's, whose gain is the pedal's position.

@@ -39,6 +39,7 @@ midi:
   controller: mpd218
   controls:
   - {control: knob1, blend: [clean, lead]}        # one pedal fades clean out as lead comes in: the agent's
+#   {control: knob1, blend: [clean, lead], fades: {clean: [0, 60], lead: [30, 100]}}   # where each fades (#222)
   - {control: knob2, parameter: lead/hall/Mix}     # a sweep, 0 to 1 normalised, or range: [a, b]
   - {control: knob3, mute: lead}                   # a whole channel, native
   - {control: pad1, bypass: lead/drive}            # one plugin: the agent's, Sushi has no CC-to-bypass; a CC here is a switch
@@ -420,10 +421,11 @@ into `_midi_agent` and no longer as cc_mappings,
 ```
 
 with each channel's level as its send's normalised gain, and the curve's ends
-(the pedal's travel).
-The curve and its ends are set in one place (`midi_listener.BLEND_CURVE`,
-`BLEND_HEEL`, `BLEND_TOE`, `blend_gains`), for the heel and toe cuffs to come
-(#222), which will set where each channel fades.
+(the pedal's travel), and, where either channel's cuffs are not the whole
+travel, `"fades": [[0, 60], [30, 100]]`, the heel channel's first
+([below](#where-each-channel-fades-the-cuffs-222)).
+The curve, its ends and its cuffs are set in one place (`midi_listener.BLEND_CURVE`,
+`BLEND_HEEL`, `BLEND_TOE`, `BLEND_FADES`, `blend_db`, `blend_gains`).
 
 - **Each CC sets both sends' `gain`**, over the agent's Sushi connection, the
   heel channel's send first and then the toe channel's, always in that order.
@@ -468,6 +470,53 @@ The curve and its ends are set in one place (`midi_listener.BLEND_CURVE`,
 
 Measured against the old mapping: [tool/spikes/blend_curve/](../../tool/spikes/blend_curve/README.md).
 Not yet heard on the rig.
+
+### Where each channel fades: the cuffs (#222)
+
+Each channel of a blend fades over its own span of the pedal's travel, its
+two **cuffs**, in whole percent: 0 the pedal's heel (its typed `range`'s
+first value), 100 its toe. With y running from 0 at a channel's first cuff
+to 1 at its second:
+
+- the heel channel is at its level up to its first cuff, at its level +
+  20·log10(cos(y·π/2)) between, and silent from its second;
+- the toe channel is silent up to its first cuff, at its level +
+  20·log10(sin(y·π/2)) between, and at its level from its second.
+
+```yaml
+- {control: pedal, blend: [clean, lead], fades: {clean: [0, 60], lead: [30, 100]}}
+```
+
+`fades:` is keyed by channel, so **Swap** turns the blend round and each
+channel keeps its own cuffs. Each channel's cuffs are its own: the two spans
+may overlap (both heard between the toe channel's first cuff and the heel
+channel's second: above, 30% to 60%) or leave a gap where neither plays. A
+channel not in `fades:` fades over the whole travel, `[0, 100]`, and both at
+`[0, 100]` is the even crossfade above, exactly: such a blend is written with
+no `fades:`, and compiles with no `fades` in its binding, so a file or a
+compiled config from before the cuffs is as it was. Equal spans meet 3 dB
+down each at their middle.
+
+Refused when the file is read, naming the line: `fades:` on anything but a
+blend, a channel not one of the blend's two, or a span that is not two whole
+numbers from 0 to 100, the first below the second.
+
+- **Set from the rack, it plays at once**: `POST /rig/midi/assign` with the
+  blend and `fades` ([assigning](#assigning-from-the-rack-192)), the agent's
+  bindings alone, live with no restart, behind the lock, one Undo step, the
+  file written in place with its comments. The rack sets them by dragging
+  each blended channel's cuffs on its volume fader ([the
+  guide](../guide/playing-live.md#assign-a-pedal-on-the-rack)).
+- **Edited in the file by hand**, they play when the rig restarts: `GET
+  /midi`'s `behind` says `ranges` and `restart`, and **PEDALS** says **Ranges
+  changed**, with **Restart**, as for a blended channel's `level:`
+  (`agent.BLEND_SCALE`).
+- Set from the rack only by dragging; setting a cuff from where the pedal is
+  now is not there.
+- **Upgrading**: an agent from before this change refuses a binding with
+  `fades` (and with it the config's whole `_midi_agent`, as for the blend
+  itself, [above](#a-pedal-blending-two-channels-267)); restart the agent.
+  Not yet heard on the rig.
 
 ## What the page uses (#192)
 
@@ -576,7 +625,8 @@ config with a compile of the rig file as it is now: `{"midi": true, ...}`
 when Sushi's mappings differ, `"ranges"` when they are the same mappings and
 only their ranges differ (a Save that moved a channel's `level:` moves its
 volume's range, and a blended channel's `level:` the blend's levels, which
-are the agent's), `"agent"` when the agent's bindings do, `"curve"` when Sushi still plays a blend as its old straight-line
+are the agent's), `"agent"` when the agent's bindings do (a blend's `fades:` edited by hand
+is `ranges` too, #222), `"curve"` when Sushi still plays a blend as its old straight-line
 mappings (#267, [above](#a-pedal-blending-two-channels-267)),
 `"unconfirmed"` (why, or null) when a live change left Sushi's mappings not
 known, and `"restart": true` when only a restart brings the file's map in

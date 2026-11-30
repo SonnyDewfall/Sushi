@@ -4082,13 +4082,17 @@ export function pedalBoard(answer, chosen = null) {
   const assignments = [];
   for (const entry of (map && map.controls) || []) {
     const binding = Object.keys(PEDAL_WORDS).find((k) => k in entry);
-    if (binding && !ignored.some((i) => i.control === entry.control)) assignments.push({ control: entry.control, binding, target: entry[binding] });
+    if (binding && !ignored.some((i) => i.control === entry.control)) {
+      // A blend's cuffs (#222), as the file writes them: `blendCuffs` reads them.
+      assignments.push({ control: entry.control, binding, target: entry[binding], ...(binding === "blend" && entry.fades ? { fades: entry.fades } : {}) });
+    }
   }
   return {
     ok: true, rig: body.rig || null, problem: body.machine_problem || body.rig_problem || null,
     controller: device ? device.name : null, mapController: map ? map.controller || null : null,
     choose: ask ? typed.map((c) => c.name) : [], ask,
-    controls: device ? device.controls.map((c) => ({ name: c.name, kind: c.kind, takes: c.takes || [], job: c.job || null })) : [],
+    controls: device ? device.controls.map((c) => ({ name: c.name, kind: c.kind, takes: c.takes || [], job: c.job || null,
+      range: Array.isArray(c.range) && c.range.length === 2 ? c.range : null })) : [],
     assignments, ignored, machine: body.machine || null,
     // The running rig's Sushi mappings are behind its file (#210): only a
     // restart loads them, so the Pedals section offers it.
@@ -4318,6 +4322,126 @@ export function blendSwap(board, channel, controller = null) {
   if (!now) return null;
   const target = [now.toe, now.heel];
   return { call: pedalCall(now.control, "blend", target, controller), confirm: null, what: `${pedalName(now.control)}: ${pedalSaid("blend", target)}` };
+}
+
+// ---------------------------------------------------------------- a blend's cuffs (#222)
+// Each blended channel fades over its own span of the pedal's travel, its
+// two cuffs, in whole percent: 0 the pedal's heel, 100 its toe
+// (midi_listener.blend_db). The heel channel is full before its span and
+// silent after it; the toe channel silent before its own and full after.
+// [0, 100] for both is the even crossfade, which the file writes as no
+// `fades` at all. The cuffs sit on the blended channel's own volume fader,
+// whose track is then the pedal's travel, heel at the left.
+
+export const BLEND_FADE = [0, 100];
+
+function isFade(f) {
+  return Array.isArray(f) && f.length === 2 && f.every((v) => Number.isInteger(v) && v >= 0 && v <= 100) && f[0] < f[1];
+}
+
+function sameFade(a, b) {
+  return !!a && !!b && a[0] === b[0] && a[1] === b[1];
+}
+
+// The pedal's position on its travel, in percent (0 at its `range`'s heel,
+// 100 at its toe, clamped as the listener clamps it), from /health's last
+// value of it (`pedalLights`); null when it has not been heard.
+export function pedalTravel(value, range = null) {
+  if (!isNumber(value)) return null;
+  const [heel, toe] = Array.isArray(range) && range.length === 2 && range[1] > range[0] ? range : [0, 127];
+  return clampTo(((value - heel) / (toe - heel)) * 100, 0, 100);
+}
+
+// The blend `channel` is in, with its cuffs: `fade` this channel's span,
+// `fades` both channels' by name, `even` whether both are the whole travel,
+// `pedal` where the pedal is now (`pedalTravel`, from `lights`), and the
+// fader's `title`. Null when the channel is in no blend.
+export function blendCuffs(board, channel, lights = null) {
+  const now = pedalBlend(board, channel);
+  if (!now) return null;
+  const found = board.assignments.find((a) => a.binding === "blend" && a.control === now.control);
+  const file = found && found.fades && typeof found.fades === "object" ? found.fades : {};
+  const fadeOf = (c) => (isFade(file[c]) ? [file[c][0], file[c][1]] : [...BLEND_FADE]);
+  const fades = { [now.heel]: fadeOf(now.heel), [now.toe]: fadeOf(now.toe) };
+  const fade = fades[channel];
+  const control = board.controls.find((c) => c.name === now.control);
+  const seen = lights && lights[now.control] ? lights[now.control].value : null;
+  const way = now.heelHere ? "out" : "in";
+  return {
+    ...now, channel, fade, fades, way,
+    even: sameFade(fades[now.heel], BLEND_FADE) && sameFade(fades[now.toe], BLEND_FADE),
+    pedal: pedalTravel(seen, control ? control.range : null),
+    title: `Driven by ${pedalName(now.control)}, a blend: drag the cuffs to set where ${channel} fades ${way} `
+      + `(${fade[0]}% to ${fade[1]}% of the pedal's travel, heel at the left).`,
+  };
+}
+
+// A cuff's own words: its label, and its `title` with where it is.
+export function cuffSaid(cuffs, which, fade = null) {
+  const at = (fade || cuffs.fade)[which];
+  const end = which === 0 ? "start" : "end";
+  return { label: `${cuffs.channel} fade ${end}`, text: `${at}%`,
+    title: `Where ${cuffs.channel}'s fade ${cuffs.way} ${which === 0 ? "starts" : "ends"}: ${at}% of the pedal's travel. Drag, or the arrow keys.` };
+}
+
+// Where a pointer at `clientX` is on a track whose box is `rect`, in
+// percent, not rounded or clamped (`cuffMoved` does both).
+export function cuffPercent(clientX, rect) {
+  return rect && rect.width > 0 ? ((clientX - rect.left) / rect.width) * 100 : null;
+}
+
+// `fade` with its cuff `which` (0 the start, 1 the end) moved to `pct`:
+// whole percent, 0 to 100, and never onto or past the other cuff.
+export function cuffMoved(fade, which, pct) {
+  if (!isNumber(pct)) return [...fade];
+  const v = Math.round(pct);
+  return which === 0 ? [clampTo(v, 0, fade[1] - 1), fade[1]] : [fade[0], clampTo(v, fade[0] + 1, 100)];
+}
+
+// A key on a cuff: the arrows move it 1%, Page Up and Down 10%, Home and
+// End to as far as it goes. Null for any other key.
+export function cuffKey(fade, which, key) {
+  const steps = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10 };
+  if (key in steps) return cuffMoved(fade, which, fade[which] + steps[key]);
+  if (key === "Home") return cuffMoved(fade, which, 0);
+  if (key === "End") return cuffMoved(fade, which, 100);
+  return null;
+}
+
+// The call setting `channel`'s cuffs to `fade`: the blend as it is, with
+// both channels' fades (the other's as it was). Null when nothing changes.
+export function cuffCall(board, channel, fade, controller = null) {
+  const cuffs = blendCuffs(board, channel);
+  if (!cuffs || !isFade(fade) || sameFade(cuffs.fade, fade)) return null;
+  const call = pedalCall(cuffs.control, "blend", cuffs.target, controller);
+  call.json.fades = { ...cuffs.fades, [channel]: [...fade] };
+  return { call, confirm: null, what: `${pedalName(cuffs.control)}: ${channel} fades ${cuffs.way} ${fade[0]}–${fade[1]}%` };
+}
+
+// Where the two lanes meet, in a line: both heard where they overlap,
+// neither in a gap. The heel channel is heard below its fade's end, the
+// toe channel above its fade's start.
+export function blendNote(fades, heel, toe) {
+  const heelEnd = fades[heel][1], toeStart = fades[toe][0];
+  if (toeStart < heelEnd) return `Both play between ${toeStart}% and ${heelEnd}%.`;
+  if (toeStart > heelEnd) return `A gap: neither plays between ${heelEnd}% and ${toeStart}%.`;
+  return `No overlap: ${heel} hands over to ${toe} at ${heelEnd}%.`;
+}
+
+// The Blend row's Even: both channels back to the whole travel, one call;
+// `disabled` when they are already even. Its title says where the two
+// meet now (`blendNote`). Null with no blend on this channel.
+export function blendEven(board, channel, controller = null) {
+  const cuffs = blendCuffs(board, channel);
+  if (!cuffs) return null;
+  const note = blendNote(cuffs.fades, cuffs.heel, cuffs.toe);
+  const call = pedalCall(cuffs.control, "blend", cuffs.target, controller);
+  call.json.fades = { [cuffs.heel]: [...BLEND_FADE], [cuffs.toe]: [...BLEND_FADE] };
+  return {
+    label: "Even", disabled: cuffs.even,
+    title: `${note} ${cuffs.even ? "Even already: each fades over the whole travel." : "Even: each fades over the whole travel again."} Drag the cuffs on ${cuffs.heel}'s and ${cuffs.toe}'s volume to change it.`,
+    choice: cuffs.even ? null : { call, confirm: null, what: `${pedalName(cuffs.control)}: ${cuffs.heel} and ${cuffs.toe} fade evenly` },
+  };
 }
 
 // A refusal of an assignment in a few words, beside "Not assigned", for the

@@ -828,7 +828,33 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   order), and a new other channel is said as "pedal now blends board and
   keys, not board and vocal", not as a move; **Swap** sends the same control on
   `[toe, heel]`, which the agent answers as `swapped`, not a move ("Heel and
-  toe swapped" in the result's title); **none** takes the control off. One
+  toe swapped" in the result's title); **Even** (#222), beside it, sends the
+  blend with both channels' `fades` at `[0, 100]`, disabled when they are
+  already, its `title` saying where the two lanes meet (`R.blendEven`,
+  `R.blendNote`: "Both play between 30% and 60%." or "A gap: neither plays
+  between 40% and 60%."); **none** takes the control off. A blended
+  channel's cuffs are on its strip's volume fader, not in the panel
+  (`cuffTrack`, `R.blendCuffs`): while the running rig's file blends the
+  channel, the fader's track is the pedal's travel, heel at the left, its
+  thumb put away (`.has-cuffs`), and two `role="slider"` cuffs sit on it in
+  the channel's colour (`--accent` for the heel's channel, `--toe` for the
+  toe's), each 44 px high to grab, the visible mark 4 px wide, with a thin
+  fade between them; their percent shows on hover, focus or drag only. A
+  drag (pointer events, so a touch too) or the arrow keys (1%; Page Up and
+  Down 10%; Home and End) move one, never onto the other (`R.cuffMoved`,
+  `R.cuffKey`), and it is sent when let go, one POST /rig/midi/assign
+  (`R.cuffCall`: the blend with both channels' `fades`), one Undo step; one
+  let go while another assignment is on its way waits for it, the latest
+  only. Off while locked (`aria-disabled`, the lock's reason in the cuff's
+  `title`). A refusal opens the strip's pedal panel, where refusals are
+  said. The pedal's position is a line on the track, from `/health`'s
+  `agent.midi.seen` value for the blend's control over the pedal's typed
+  `range` (`R.pedalTravel`), and the fader's value stays the channel's
+  volume as `/live` has it. A cuff is named, as a fader is, so the strips
+  rebuilt give it the focus back; a list rebuilt empty and then whole again
+  (a `/live` read refused while `/health` said the agent was free, which an
+  assignment's re-plan can bring) gives it back on the second rebuild. Not
+  on the stage. One
   driver per channel is the compiler's to refuse; the row says it ahead only
   in a **with** option's `title` ("vocal (has Volume): …" for a pedal on
   its volume, "vocal (already driven): …" for another blend), and a refusal of

@@ -8583,3 +8583,40 @@ heel's first set (sent again), or never holds it (`LiveError`). Measured
 again against the stand-in: the same latency, the rate past 100 CCs a
 second down from about 185 pairs a second to 145. *(2026-11-30)*
 
+
+**A blend's cuffs (#222).** Each channel of a blend fades over its own span
+of the pedal's travel, in whole percent: `fades: {clean: [0, 60], lead: [30,
+100]}` on the blend's line. The heel channel is full before its span, on cos
+over it and silent after; the toe channel silent before its own, on sin over
+it and full after. Free lanes: the spans may overlap or leave a gap. Both at
+`[0, 100]` is #267's curve exactly (a fast test checks it at every CC) and
+writes nothing, neither in the file nor in the binding, so old files and old
+compiled configs are as they were. Refused when the file is read: fades on
+anything but a blend, a channel not the blend's, a span not two whole
+percents from 0 to 100 with the first below. `compile_midi` puts them in the
+blend binding heel channel first, as `sends` and `levels`;
+`midi_listener.blend_db`, `blend_gains` and `Binding.blend_at` take them, so
+the curve stays in one place; `parse_bindings` takes a binding with or
+without them. `POST /rig/midi/assign` takes `fades` beside `blend`: the
+agent's bindings alone, so live with no restart, behind the lock, one Undo
+step, written in place; Swap keeps each channel's own, a blend of other
+channels drops them. A hand edit is `BLEND_SCALE`'s: **Ranges changed** with
+Restart. The rack: a blended channel's volume fader on its strip becomes the
+pedal's travel, its thumb put away, with two cuffs on it (`role="slider"`,
+44 px high, arrow keys 1%, sent when let go), the percent on hover, focus or
+drag, and a line where `/health` last heard the pedal (`agent.midi.seen`,
+already there for PEDALS' lights, so nothing new in the agent). **Even**
+beside Swap, with where the lanes meet in its title. Not on the stage.
+Setting a cuff from the pedal's position is not there. Tests:
+`test_midi_listener` (the curve, the binding), `test_rigfile` (compile,
+refusals, a write keeping comments), `test_agent_midi_assign` (live, the
+pedal on the cuffed curve through the fake Sushi, Undo, Swap, Even, the
+lock, refusals, `map_behind`), `test_ui_blend_cuffs` (rig.js, and the rack
+in Chromium: drag, keys, Even, locked, the pedal line, phone width). Two
+locators in `test_ui_knobs` name the fader's slider, since a blended strip's
+fader now holds its cuffs too. Found on the way: after an assignment the
+strips were sometimes rebuilt empty and then whole (a `/live` read refused
+while `/health` said the agent was free, during the re-plan), which dropped
+the focus from whatever was in them; the list now keeps what had the focus
+across that and gives it back. Not heard on the rig, and not tried on a
+touch screen. *(2026-11-30)*

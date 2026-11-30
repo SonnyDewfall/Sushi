@@ -236,6 +236,23 @@ If the control you pick is already doing something else on this rig, it moves
 at once: a control does one thing on a rig, so moving it takes it off the
 other. **Undo**, at the top of the page, puts it back where it was.
 
+**Where each channel fades.** While a channel is in a blend, its volume
+fader's track is the pedal's travel, heel at the left, and carries two small
+handles in the channel's colour (amber for the heel's channel, blue for the
+toe's): its **cuffs**. The heel's channel plays at its level up to its first
+cuff, fades out between the two and is silent past the second; the toe's
+channel is silent up to its first, fades in between and is at its level past
+the second. Drag a cuff (a finger works too), or tab to it and use the arrow
+keys, 1% a press; its percent shows while you hover, focus or drag it. Let go
+and it plays at once, with no restart, and **Undo** puts it back, one drag at a
+time. Each channel's cuffs are its own: the two fades can overlap, or leave a
+gap where neither plays. A line on the track is where the pedal is, and the
+fader's value is the channel's volume now. **Even**, beside **Swap**, puts
+both back to the whole travel (it is greyed when they are), and its tip says
+where the two meet: "Both play between 30% and 60%", or "A gap: neither plays
+between 40% and 60%". **Swap** keeps each channel's own cuffs. Locked, the
+cuffs do not move. In the rig file they are `fades:` on the blend's line.
+
 What you assign is written into the running rig's file, keeping the file's
 comments, and not committed. A footswitch on an effect or a channel works at
 once. The pedal on a volume or a knob is tried at once too; where it cannot be,
