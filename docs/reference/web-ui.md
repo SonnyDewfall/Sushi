@@ -650,14 +650,28 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   nothing in it is a button. **Unlocked**, the song is a button with a
   chevron that opens the setlist's songs over the page (3d), read from `GET
   /setlists/<name>` when it opens and again when the song, the count or the
-  Undo's next step moves: any song is played by `POST /rig/setlist/play` (as
-  the rack's Go); the one playing ("now") and a missing one are there, off,
-  with why in the title; **Leave <setlist>** is at its foot. Escape (the
+  Undo's next step moves, every time it opens; until that read is in, it
+  says "Reading…" and nothing in it can be tapped. A song is played by `POST
+  /rig/setlist/song` with `base` (`R.jumpCall`): the setlist and song the
+  band showed playing and the songs as read, so a Leave, a Play or a press
+  of C elsewhere, or a reorder or hand edit of the file, is refused `409
+  changed` and nothing switches; the page says **Changed elsewhere**, keeps
+  the list open and reads it again, and never sends the tap again (#224's
+  part 4 review: a play with no base had started a setlist just left, or
+  played whatever now sat at that number). The one playing ("now") and a
+  missing one are there, off, with why in the title; **Leave <setlist>** is
+  at its foot. Escape (the
   focus back on the song), a tap outside, a song played or the Lock close
   it. **Back** and **Leave** join Stop in the slim row under the tiles (3e):
   Back is the page's alone, `POST /rig/setlist/back` with `round`, the song
   before, round from the first song to the last as C goes round the other
-  way, missing songs skipped, its target the agent's `back` in its title.
+  way, missing songs skipped, its target the agent's `back` in its title
+  (an older machine file's `previous-rig` pedal also goes back, stopping at
+  the first song). The row is drawn again while a change runs; the focus
+  stays on the button that had it, Back after Back, and Stop after Leave
+  takes Back and Leave away. A current song past the end (the file
+  shortened by hand) is counted as the last, as the agent steps from it:
+  "3 / 3", never "6 / 3", and Back from it is a step back, not round.
   None is an Undo step; what each said goes to the activity zone, as the
   rack's ("Playing · song 5", "Back · song 1", "Left"). **Muted**, the band
   stays, between the MUTED band and the big tuner, slimmer (44 px, NEXT

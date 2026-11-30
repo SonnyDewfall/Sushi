@@ -169,6 +169,18 @@ def test_back_wrapping_goes_round_from_the_first_to_the_last_song_there():
         assert raised.value.code == code
 
 
+def test_a_jump_is_changed_when_what_it_was_chosen_from_is_not_so():
+    shown = songs("clean", "lead")
+    base = ("gig", 1, shown)
+    assert S.jump_changed(base, ("gig", 1)) is None
+    assert S.jump_changed(base, ("gig", 1), shown) is None
+    assert "no setlist is playing now, not gig" in S.jump_changed(base, None)
+    assert "other is playing now, not gig" in S.jump_changed(base, ("other", 1))
+    assert "song 1 of gig is playing now, not song 2" in S.jump_changed(base, ("gig", 0))
+    assert "songs have changed" in S.jump_changed(base, ("gig", 1), songs("lead", "clean"))
+    assert "songs have changed" in S.jump_changed(base, ("gig", 1), (Song("clean"), Song("lead", "Solo")))
+
+
 def test_play_starts_at_the_first_song_there_and_go_to_is_that_song_or_refused():
     given = songs("gone", "lead", "clean")
     assert S.first_song("gig", given, RIGS) == 1

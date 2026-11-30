@@ -5210,11 +5210,10 @@ export function nextControl(board) {
   return c ? pedalName(c.name) : null;
 }
 
-// How many songs a step from `from` to `to` passes over, going `way` (1
-// forward, -1 back) round a list of `count`: the missing songs the agent
-// skipped, since it never stops on one.
-function songsPassed(from, to, count, way) {
-  const steps = ((to - from) * way + count) % count;
+// How many songs C's step from `from` to `to` passes over, round a list of
+// `count`: the missing songs the agent skipped, since it never stops on one.
+function songsPassed(from, to, count) {
+  const steps = ((to - from) + count) % count;
   return Math.max(0, steps - 1);
 }
 
@@ -5238,12 +5237,17 @@ export function songBand(health, { control = null, locked = false, pending = fal
         : `Leave ${name}: ${up || "the rig that is up"} stays up, and C goes back to stepping through every rig.` } };
   }
   const count = band.count;
+  // A current song past the end (the file shortened by hand, #224's part 4
+  // review) is counted as the last, as the agent steps from it
+  // (`setlist.next_song`): "3 / 3", never "6 / 3".
+  const past = band.song >= count;
   const at = Math.min(band.song, Math.max(0, count - 1));
-  const n = band.song + 1;
+  const n = count ? at + 1 : 0;
   const title = band.title || band.rig || "—";
   const busy = pending ? "Wait: a song change is under way." : null;
   const canOpen = !locked;
-  const here = [`Song ${n} of ${count} of ${name}: ${title}${band.rig && band.rig !== title ? `, on ${band.rig}` : ""}.`];
+  const here = [past ? `${name} has ${count} song${count === 1 ? "" : "s"}, and the song playing was song ${band.song + 1}: `
+    + "C counts it as the last." : `Song ${n} of ${count} of ${name}: ${title}${band.rig && band.rig !== title ? `, on ${band.rig}` : ""}.`];
   if (band.missing) here.push(`Its rig, ${band.rig}, is not in config/rigs/: the rig up stays, and C goes on.`);
   else if (band.on_song === false && up) here.push(`The rig up is ${up}, not this song's: C goes on to the song after.`);
   if (canOpen) here.push(`Tap for the songs: go to any of them, or leave ${name}.`);
@@ -5254,7 +5258,7 @@ export function songBand(health, { control = null, locked = false, pending = fal
   } else {
     const to = band.next;
     const round = to.song <= at;
-    const passed = songsPassed(at, to.song, count, 1);
+    const passed = songsPassed(at, to.song, count);
     const said = `${to.title}${to.rig !== to.title ? ` (on ${to.rig})` : ""}`;
     let words = round ? `${who} goes round to song ${to.song + 1} of ${name}, ${said}. This is the last song${passed ? " whose rig is there" : ""}.`
       : `${who} goes on to song ${to.song + 1} of ${count}, ${said}.`;
@@ -5268,8 +5272,10 @@ export function songBand(health, { control = null, locked = false, pending = fal
       title: `No song to go back to: ${band.back_why || "none of the other songs can be played"}` };
   } else {
     const to = band.back;
-    const round = to.song >= at;
-    const passed = songsPassed(at, to.song, count, -1);
+    // From past the end (one after the last song) Back is a step back, not round.
+    const from = Math.min(band.song, count);
+    const round = to.song >= from;
+    const passed = (round ? from + count - to.song : from - to.song) - 1;
     back = { label: "Back", disabled: false, song: to.song,
       title: `Back to song ${to.song + 1} of ${count}, ${to.title}${round ? ", round from the first song to the last" : ""}`
         + `${passed ? `, skipping ${passed} missing song${passed === 1 ? "" : "s"}` : ""}: switches to ${to.rig} where it is not up. Not an Undo step.` };
@@ -5280,7 +5286,17 @@ export function songBand(health, { control = null, locked = false, pending = fal
     canOpen, hereTitle: here.join(" "), next, back, leave };
 }
 
-// The band's list of songs (`setlistRows`), each to jump to by the play
+// A jump from the band's list to song `index`: `POST /rig/setlist/song` with
+// what it was chosen from (`base`: the setlist and song the band showed
+// playing, and the songs as read), which the agent refuses `changed` when
+// any of it is no longer so (#224's part 4 review): a Leave, a Play, a
+// press of C or an edit elsewhere never turns a tap into another song.
+export function jumpCall(view, index, songs) {
+  return { path: "/rig/setlist/song",
+    json: { song: index, base: { setlist: view.name, song: view.song, songs: songsBody(songs) } } };
+}
+
+// The band's list of songs (`setlistRows`), each to jump to by the song
 // route: `{index, n, title, tag, disabled, why}`. The song playing and a
 // missing one are there, off, with why; all are off while a change runs.
 export function bandSongs(rows, { name, pending = false } = {}) {

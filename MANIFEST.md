@@ -8960,3 +8960,35 @@ from the row and from the list, the Lock closing it all, 320, 390 and
 on a phone). **Not run on the rig**, on its touch screen or on a real
 phone, and no C pressed on the real FBV with a setlist playing.
 *(2026-11-30)*
+
+**The stage's song band, PR #281's review (#224).** Four findings. **A
+song tapped in the list was sent with no check of what the list showed**:
+`POST /rig/setlist/play {setlist, song}` takes anything, so a tap after a
+Leave or another setlist's Play elsewhere started the old setlist again,
+and after a reorder elsewhere or a hand edit of the file (which moves
+nothing the band's key holds) played whatever now sat at that number; and a
+reopened list showed its old answer, tappable, until the new read came
+back. `POST /rig/setlist/song` now takes `base`, `{setlist, song, songs}`,
+the setlist believed playing, its current song and the songs as read, and
+refuses `409 changed`, switching nothing, when any of it is no longer so
+(`setlist.jump_changed`, checked under the agent's lock); without `base`
+it is as before. The page sends it with every tap (`R.jumpCall`), says
+**Changed elsewhere**, keeps the list open, reads it again and never
+resends; and only an answer read for the band as it is now can be tapped
+(the list says "Reading…" until then, every time it opens). **A current
+song past the end** (the file shortened by hand) read "6 / 3", and Back's
+title said "round" for a step back: it is counted as the last song, as the
+agent steps from it, and Back's round and skipped songs are worked out
+from the real step. **The focus fell to the page after Back or Leave** in
+the slim row, which is drawn again while the change runs and again when the
+switch lands: the button that had it has it again, Back after Back, and
+Stop after a Leave takes Back and Leave away. **The guide said no pedal
+goes back a song**; an older machine file's `previous-rig` does, stopping
+at the first song, and only going round is the page's. Tests:
+`test_setlist.py` and `test_agent_setlists.py` (the jump's base matched,
+and refused for a Leave, another setlist, C, a reorder and a renamed song;
+a base that is not one), `test_ui_song_band.py` (a tap after a Leave and
+after another Play elsewhere, after a hand reorder then the second tap, the
+reopened list while its read is held, the focus after Back, Enter and
+Leave, a song past the end, the jump's call), each browser one seen to fail
+without its fix. Not run on the rig. *(2026-11-30)*

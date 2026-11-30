@@ -333,6 +333,28 @@ def previous_song(name: str, songs: Sequence[Song], current: int, rigs: Sequence
     return before[-1]
 
 
+def jump_changed(base: tuple[str, int, Sequence[Song]], held: tuple[str, int] | None,
+                 songs: Sequence[Song] | None = None) -> str | None:
+    """Why a jump to a song chosen from `base`, `(setlist, song, songs)` as
+    the page showed them, must not be made now, or None: no setlist plays
+    (`held` None), another does, its current song is not `base`'s, or (once
+    read) its `songs` are not `base`'s, so the number tapped may now name
+    another song. The agent refuses it `changed` (#224's part 4 review)."""
+    name, song, shown = base
+    if held is None:
+        return (f"no setlist is playing now, not {name} (a Leave, or the rig stopped, since the songs were "
+                "read): nothing was switched; read it again")
+    if held[0] != name:
+        return f"{held[0]} is playing now, not {name}: nothing was switched; read it again"
+    if held[1] != song:
+        return (f"song {held[1] + 1} of {name} is playing now, not song {song + 1} (a press of C or a song change "
+                "since the songs were read): nothing was switched; read it again")
+    if songs is not None and tuple(songs) != tuple(shown):
+        return (f"{name}'s songs have changed since they were read (another page, an Undo or a hand edit): "
+                "nothing was switched; read it again")
+    return None
+
+
 def first_song(name: str, songs: Sequence[Song], rigs: Sequence[str]) -> int:
     """Where Play starts with no song asked for: the first song whose rig is
     there. `empty` and `all_missing` as Next."""

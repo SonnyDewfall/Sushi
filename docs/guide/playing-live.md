@@ -172,10 +172,15 @@ Locked, the band only shows. Unlocked:
 
 - **Tap the song** for the list of songs, and tap any of them to go to it.
   The song playing says **now**; a missing one is greyed out. **Leave …** is
-  at the foot of the list.
+  at the foot of the list. If the setlist changed meanwhile (left, another
+  played, C pressed, or its songs edited elsewhere), nothing switches: the
+  page says **Changed elsewhere** and shows the songs as they are now, for
+  you to tap again.
 - **Back**, beside **Leave** and **Stop** under the tiles, goes to the song
   before; from song 1 it goes round to the last, as C goes round the other
-  way. Back is only on the page: no pedal does it.
+  way. Going round is only on the page. An older machine file whose pedal has
+  the `previous-rig` job also goes back a song while a setlist plays, but
+  stops at song 1.
 - **Leave** stops following the setlist: the rig you are on stays up, the
   band goes, and C steps through all your rigs again.
 

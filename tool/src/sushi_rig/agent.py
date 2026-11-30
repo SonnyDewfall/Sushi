@@ -24,8 +24,8 @@ its listener are retired (#139, #218); the page is the control surface.
     POST /setlists/new  {"name"} -- an empty setlist; POST /setlists/{name}/songs {"songs", "song"?} the whole
                         list; /setlists/{name}/rename {"name"}; /setlists/{name}/delete -- each one Undo step
     POST /rig/setlist/play  {"setlist", "song"?} -- follow it, switching to the song's rig; /rig/setlist/next
-                        (C's), /rig/setlist/back {"round"?}, /rig/setlist/song {"song"}, /rig/setlist/leave
-                        (no switch)
+                        (C's), /rig/setlist/back {"round"?}, /rig/setlist/song {"song", "base"?},
+                        /rig/setlist/leave (no switch)
     POST /rig/midi/assign  {"control", <binding>: <target>} or {"control", "none": true}, "controller"? --
                         a pedal control in the running rig's file's midi: (#192); live where only the agent's
                         bindings change, else at the next restart; written, never committed; a blend may
@@ -8642,10 +8642,41 @@ class Agent:
         return await self._song_route(request, "back", wrap=body.get("round", False))
 
     async def setlist_song_route(self, request):
-        """`POST /rig/setlist/song {"song"}`: go to song `song` (from 0) of
-        the playing setlist."""
-        body = await self._setlist_body(request, {"song": (int,)}, required=("song",))
-        return await self._song_route(request, "song", song=body["song"])
+        """`POST /rig/setlist/song {"song", "base"?}`: go to song `song`
+        (from 0) of the playing setlist.
+
+        `base` (#224's part 4 review), optional: `{"setlist", "song",
+        "songs"}`, what the jump was chosen from: the setlist believed
+        playing, its current song (from 0), and its songs as read. Refused,
+        409 `changed`, with nothing switched, when no setlist plays now,
+        another does, its current song is another, or its songs are not
+        `base.songs` (a Leave, a Play, a press of C, an edit or a hand edit
+        came between the read and the tap, and the number would now name
+        another song). Without `base`, as before."""
+        body = await self._setlist_body(request, {"song": (int,), "base": (dict,)}, required=("song",))
+        base = None
+        if "base" in body:
+            raw = body["base"]
+            unknown = sorted(set(raw) - {"setlist", "song", "songs"})
+            if unknown:
+                raise web.HTTPBadRequest(
+                    reason=f"nobody reads base.{', base.'.join(unknown)}: base is {{setlist, song, songs}}")
+            missing = [k for k in ("setlist", "song", "songs") if k not in raw]
+            if missing:
+                raise web.HTTPBadRequest(reason=f"base.{', base.'.join(missing)} required: what the jump was chosen from")
+            if not setlist_module.plain_name(raw["setlist"]):
+                raise web.HTTPBadRequest(reason=f"base.setlist must be a setlist's name, not {raw['setlist']!r}")
+            believed = raw["song"]
+            if not isinstance(believed, int) or isinstance(believed, bool) or believed < 0:
+                raise web.HTTPBadRequest(reason=f"base.song is the song believed current, from 0; not {believed!r}")
+            problems: list[str] = []
+            songs = setlist_module.parse_songs(raw["songs"], problems, where="base.songs")
+            if problems:
+                error = web.HTTPBadRequest(reason="base cannot be read: " + "; ".join(problems))
+                error.agent_extra = {"problems": problems}
+                raise error
+            base = (raw["setlist"], believed, songs)
+        return await self._song_route(request, "song", song=body["song"], base=base)
 
     async def _song_route(self, request, how: str, **kwargs: Any):
         try:
@@ -8658,7 +8689,8 @@ class Agent:
         return web.json_response({**answer, **_dip_answer(request)}, status=status)
 
     async def _song_change(self, origin, how: str, *, setlist: str | None = None, song: int | None = None,
-                           control: str | None = None, wrap: bool = False) -> dict[str, Any]:
+                           control: str | None = None, wrap: bool = False,
+                           base: tuple | None = None) -> dict[str, Any]:
         """A song change: `how` is `play` (setlist `setlist`, from `song` or
         its first song there), `next` (C's), `back`, or `song` (go to
         `song`). Decided under the lifecycle lock, from the state file and the
@@ -8673,7 +8705,10 @@ class Agent:
         plays), `empty`, `all_missing`, `missing`, `range`, `only`, `first`,
         `invalid` (a file that will not read); `SwitchRefused` as a switch's.
         `control` is the pedal pressed, for the switch's log entry; `wrap`,
-        for `back`, goes round from the first song to the last."""
+        for `back`, goes round from the first song to the last; `base`, for
+        `song`, is `(setlist, song, songs)` the jump was chosen from, refused
+        `changed` when the state file or the setlist no longer says that
+        (`setlist_module.jump_changed`)."""
         self._refuse_while_busy()
         switched = False
         async with self._lock:
@@ -8693,6 +8728,8 @@ class Agent:
                     if name not in await asyncio.to_thread(setlist_module.names, self._midi_root()):
                         raise setlist_module.SetlistRefused(
                             f"there is no setlist called {name!r} in config/setlists/", "gone")
+                elif base is not None and (why := setlist_module.jump_changed(base, held)):
+                    raise setlist_module.SetlistRefused(why, "changed")
                 elif held is None:
                     raise setlist_module.SetlistRefused(
                         "no setlist is playing: play one first (POST /rig/setlist/play)", "none")
@@ -8700,6 +8737,8 @@ class Agent:
                     name = held[0]
                 songs, rigs = await asyncio.to_thread(self._setlist_and_rigs, name)
                 current = held[1] if held is not None and held[0] == name else None
+                if base is not None and (why := setlist_module.jump_changed(base, held, songs)):
+                    raise setlist_module.SetlistRefused(why, "changed")
                 if how == "play":
                     index = (setlist_module.first_song(name, songs, rigs) if song is None
                              else setlist_module.song_at(name, songs, song, rigs))

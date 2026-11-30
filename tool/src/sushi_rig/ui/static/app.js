@@ -243,10 +243,13 @@ const state = {
   setlistUi: { open: null, answer: null, chosen: null, pending: null, said: null, newOpen: false, newName: "",
     more: false, drag: null, added: null, place: "end", focus: null, version: 0, form: null },
   // The stage's song band (#224, part 4): its list of songs open (unlocked
-  // only), the playing setlist's GET /setlists/<name> for it and what that
-  // read was for (`bandSongsKey`), a read's version, and where the focus
-  // goes after a rebuild. Song changes share `setlistUi`'s pending and said.
-  songBand: { open: false, answer: null, for: null, version: 0, focus: null },
+  // only), the playing setlist's GET /setlists/<name> for it, the read asked
+  // for (`for`, a `bandSongsKey`) and the one the answer is (`answerFor`:
+  // only an answer for the band as it is now can be tapped), a read's
+  // version, and where the focus goes after a rebuild, in the band (`focus`)
+  // and in the slim row (`rowFocus`). Song changes share `setlistUi`'s
+  // pending and said.
+  songBand: { open: false, answer: null, for: null, answerFor: null, version: 0, focus: null, rowFocus: null },
   pollSeq: 0, seq: 0, timer: null, polling: false,
   pollAgain: false,          // a push or a kick came while a poll was in flight: poll again when it ends
   stream: null, streamed: false,  // the EventSource (#139), and whether it has opened once
@@ -2055,7 +2058,7 @@ function rigsRegion(el, { newRig = false, deletes = false, dropdown = null, titl
       no: () => { clearTimeout(state.confirmTimer); state.confirming = false; render(); } });
   }
   const acts = (actions, short = false) => h("div", { class: "rig-actions" }, actions.map((a) => h("button", {
-    class: `rig-act${a.primary ? " primary" : ""}`, disabled: a.disabled || (a.op === "stop" && confirming),
+    class: `rig-act${a.primary ? " primary" : ""}`, "data-focus": `act-${a.op}`, disabled: a.disabled || (a.op === "stop" && confirming),
     "aria-label": short ? a.label : null,
     title: short ? (a.op === "stop" ? `${a.label}: the sound stops.` : a.label) : null,
     onclick: () => (a.op === "stop" ? armStop() : lifecycle(a.op, a.name)),
@@ -2081,19 +2084,22 @@ function rigsRegion(el, { newRig = false, deletes = false, dropdown = null, titl
     // A setlist playing (#224, part 4): Back and Leave before Stop, as the
     // mock-up has them; the page's own, never a pedal's.
     const songActs = song && !locked ? [song.back, song.leave] : null;
-    patch(el, JSON.stringify(["dropdown", sel.actions, view.problem, confirming && !locked, locked, songActs]), () => [
+    const active = document.activeElement;
+    const held = active && el.contains(active) ? active.dataset.focus || null : null;
+    const rowBuilt = patch(el, JSON.stringify(["dropdown", sel.actions, view.problem, confirming && !locked, locked, songActs]), () => [
       view.problem ? h("p", { class: "rig-problem", title: view.problem }, R.shortSaid(view.problem)) : null,
       // Start and Stop only unlocked, in one slim row with the guide's
       // link: on stage a Stop within reach of a thumb is the mistake the
       // lock is there to prevent.
       locked ? null : h("div", { class: "rig-row-stage" },
         songActs ? h("div", { class: "song-acts" },
-          h("button", { type: "button", class: "rig-act song-back", disabled: song.back.disabled, title: song.back.title,
-            onclick: () => bandSong("back") }, song.back.label),
-          h("button", { type: "button", class: "rig-act song-leave", disabled: song.leave.disabled, title: song.leave.title,
-            onclick: () => bandSong("leave") }, song.leave.label)) : null,
+          h("button", { type: "button", class: "rig-act song-back", "data-focus": "song-back", disabled: song.back.disabled,
+            title: song.back.title, onclick: () => bandSong("back", null, { row: true }) }, song.back.label),
+          h("button", { type: "button", class: "rig-act song-leave", "data-focus": "song-leave", disabled: song.leave.disabled,
+            title: song.leave.title, onclick: () => bandSong("leave", null, { row: true }) }, song.leave.label)) : null,
         acts(sel.actions), helpAnchor("stageRigs")),
     ]);
+    rowFocus(el, rowBuilt, held);
     return;
   }
   // The rack's picker (the files panel) has a Delete on each row (#129); the
@@ -2135,6 +2141,30 @@ function rigsRegion(el, { newRig = false, deletes = false, dropdown = null, titl
     const target = el.querySelector(state.bin.focus);
     if (target) { state.bin.focus = null; target.focus(); }
   }
+}
+
+// The stage's slim row keeps the focus through being drawn again (#224's
+// part 4 review): the button that had it (`held`) has it again. Back or
+// Leave pressed there (`rowFocus`): the row is drawn while the song change
+// runs, its buttons off, which dropped the focus to the page; it goes back
+// to the button pressed once it can take it, or, after a Leave, which takes
+// Back and Leave away, to Stop. Given up once the focus is somewhere else on
+// the page (a tap elsewhere meanwhile) or the row is gone (locked).
+function rowFocus(el, rebuilt, held) {
+  const ui = state.songBand;
+  const want = ui.rowFocus || (rebuilt ? held : null);
+  if (!want) return;
+  const active = document.activeElement;
+  // Locked (no row), or the focus taken elsewhere: given up.
+  if (!el.querySelector(".rig-row-stage") || (active && active !== document.body && !el.contains(active))) {
+    ui.rowFocus = null;
+    return;
+  }
+  if (!rebuilt && active && el.contains(active)) return;
+  const to = el.querySelector(`[data-focus="${want}"]`) || (want === "song-leave" ? el.querySelector('[data-focus="act-stop"]') : null);
+  if (!to || to.disabled) return;
+  ui.rowFocus = null;
+  to.focus({ preventScroll: true });
 }
 
 // ---------------------------------------------------------------- deleting a rig (#129)
@@ -4291,6 +4321,7 @@ async function songRequest(kind, [path, json]) {
   kick();
   refreshSetlists(true).then(render);
   refreshRigs(true).then(render);
+  return answer;
 }
 
 // New setlist…: just a name (the mock-up's 2c), checked as it is typed
@@ -5627,15 +5658,27 @@ async function readBandSongs(view) {
   const answer = await request("GET", `/setlists/${encodeURIComponent(view.name)}`);
   if (ui.version !== version) return false;
   ui.answer = answer;
+  ui.answerFor = key;
   return true;
 }
 
-// The list's songs, as last read for the setlist playing.
+// The list read for the band as it is now, or null: an answer from before
+// a song change, an edit, or the list's reopening is never tapped.
+function freshBandSongs(view) {
+  const ui = state.songBand;
+  const a = ui.answer;
+  return a && a.ok && a.body.name === view.name && ui.answerFor === bandSongsKey(view) ? a.body.songs : null;
+}
+
+// The list's songs, as read for the band as it is now; "Reading…" until
+// then, so nothing stale can be tapped.
 function bandList(view) {
-  const a = state.songBand.answer;
-  if (!a || (a.ok && a.body.name !== view.name)) return { reading: true };
-  if (!a.ok) return { refused: a.reason || "not read" };
-  const rows = R.setlistRows(a.body.songs, view.song);
+  const ui = state.songBand;
+  const a = ui.answer;
+  if (a && !a.ok && ui.answerFor === bandSongsKey(view)) return { refused: a.reason || "not read" };
+  const songs = freshBandSongs(view);
+  if (!songs) return { reading: true };
+  const rows = R.setlistRows(songs, view.song);
   return { items: R.bandSongs(rows, { name: view.name, pending: !!state.setlistUi.pending || !!state.pending }) };
 }
 
@@ -5670,7 +5713,7 @@ function bandParts(view, list) {
   const here = view.canOpen
     ? h("button", { type: "button", class: "song-here", "data-focus": "here", "aria-expanded": String(ui.open),
       "aria-controls": "song-list", title: view.hereTitle,
-      onclick: () => { ui.open = !ui.open; if (ui.open) ui.for = null; render(); } }, ...parts, chevronIcon())
+      onclick: () => { ui.open = !ui.open; if (ui.open) { ui.for = null; ui.answerFor = null; } render(); } }, ...parts, chevronIcon())
     : h("span", { class: "song-here", title: view.hereTitle }, ...parts);
   const next = h("span", { class: `song-next${view.next.song === null ? " none" : ""}`, title: view.next.title },
     view.next.key ? h("span", { class: "song-key" }, view.next.key) : null,
@@ -5697,15 +5740,35 @@ function bandParts(view, list) {
 
 // A song played from the list, Back or Leave: the agent's song routes, not
 // Undo steps, and only unlocked (the band offers none locked). Back goes
-// round from the first song to the last (`round`), as C goes round.
-async function bandSong(kind, song = null) {
+// round from the first song to the last (`round`), as C goes round. A song
+// from the list goes with what the list showed (`R.jumpCall`): refused
+// `changed`, the list stays open and is read again, and the tap is never
+// sent again. `row`: pressed in the slim row, where the focus is put back.
+async function bandSong(kind, song = null, { row = false } = {}) {
   const view = songBandView();
   if (!view || state.locked || state.setlistUi.pending || state.pending) return;
   const ui = state.songBand;
-  if (ui.open) { ui.open = false; ui.focus = "here"; }
-  await songRequest(kind, kind === "leave" ? ["/rig/setlist/leave", {}]
-    : kind === "back" ? ["/rig/setlist/back", { round: true }]
-      : ["/rig/setlist/play", { setlist: view.name, song }]);
+  let call;
+  if (kind === "play") {
+    const songs = freshBandSongs(view);
+    if (!songs) return;
+    const jump = R.jumpCall(view, song, songs);
+    call = [jump.path, jump.json];
+  } else {
+    call = kind === "leave" ? ["/rig/setlist/leave", {}] : ["/rig/setlist/back", { round: true }];
+    if (ui.open) { ui.open = false; ui.focus = "here"; }
+  }
+  if (row) ui.rowFocus = `song-${kind}`;
+  const answer = await songRequest(kind, call);
+  if (kind !== "play") return;
+  if (answer.ok) {
+    ui.open = false;
+    ui.focus = "here";
+  } else if (answer.code === "changed") {
+    ui.for = null;
+    ui.answerFor = null;
+  }
+  render();
 }
 
 // The list closes with Escape, the focus back on the song, and with a tap

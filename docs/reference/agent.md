@@ -40,7 +40,7 @@ curl -X POST localhost:8029/rig/setlist/play -d '{"setlist": "friday", "song": 0
 curl -X POST localhost:8029/rig/setlist/next     # what C does while it plays: the next song, round from the last
 curl -X POST localhost:8029/rig/setlist/back     # the song before, stopping at the first
 curl -X POST localhost:8029/rig/setlist/back -d '{"round": true}'   # the stage's Back: round from the first song to the last
-curl -X POST localhost:8029/rig/setlist/song -d '{"song": 3}'   # go to song 3 (from 0)
+curl -X POST localhost:8029/rig/setlist/song -d '{"song": 3}'   # go to song 3 (from 0); "base" refuses it if the list changed
 curl -X POST localhost:8029/rig/setlist/leave    # stop following it; the rig stays up
 curl localhost:8029/live             # the running rig's parameters, bypass and chains, with ranges
 curl localhost:8029/tuner            # the guitar's tuner (#58): note, octave and cents, A4 = 440 Hz
@@ -1454,7 +1454,15 @@ the song it was on (null for a Play of another setlist):
   other song's rig is there. The page's: no pedal has it as a job (an older
   machine file's `previous-rig` does the same as no body while a setlist
   plays).
-- `POST /rig/setlist/song {"song"}`: go to song `song`.
+- `POST /rig/setlist/song {"song", "base"?}`: go to song `song`. `base`,
+  optional (#224's part 4 review), is `{"setlist", "song", "songs"}`: what
+  the jump was chosen from, the setlist believed playing, its current song
+  (from 0) and its songs as read. Refused `409 changed`, with nothing
+  switched, when no setlist plays now, another does, its current song is
+  another, or its songs are not `base.songs` (`setlist.jump_changed`): a
+  Leave, a Play, a press of C, an edit or a hand edit came between. The
+  stage's list sends it with every tap. Without `base`, as before (`409
+  none` with none playing).
 - `POST /rig/setlist/leave`: stop following the setlist, the rig left up: no
   switch. `{how: "left", was: {name, song}}`, or `{how: "none", was: null}`
   when none was playing, which is not refused.
