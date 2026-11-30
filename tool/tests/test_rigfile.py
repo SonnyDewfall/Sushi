@@ -695,6 +695,79 @@ def test_a_blend_is_the_agents_crossfade_and_not_a_cc_mapping():
     assert [a["control"] for a in agent] == ["knob1"]
 
 
+def test_a_blends_fades_are_each_channels_own_and_compile_heel_first():
+    """#222: `fades:` on a blend line, keyed by channel, in whole percent of
+    the pedal's travel. The binding carries them as `sends` and `levels`
+    are, the heel channel's first, whichever order the file names them in;
+    a channel not named fades over the whole travel. Turned round, each
+    channel keeps its own."""
+    from sushi_rig import midi_listener
+
+    line = {"control": "knob1", "blend": ["clean", "lead"], "fades": {"lead": [30, 100], "clean": [0, 60]}}
+    rig = parse_rig(_midi_rig([line]))
+    (control,) = rig.midi.controls
+    assert control.fade_of("clean") == (0, 60) and control.fade_of("lead") == (30, 100)
+    _, agent = compile_midi(rig, MPD218)
+    assert agent[0]["fades"] == [[0, 60], [30, 100]]
+    (binding,) = midi_listener.parse_bindings(agent).controls
+    assert binding.fades == ((0, 60), (30, 100))
+    swapped = dict(line, blend=["lead", "clean"])
+    _, agent = compile_midi(parse_rig(_midi_rig([swapped])), MPD218)
+    assert agent[0]["sends"] == ["lead_send", "clean_send"] and agent[0]["fades"] == [[30, 100], [0, 60]]
+    _, agent = compile_midi(parse_rig(_midi_rig([dict(line, fades={"lead": [30, 100]})])), MPD218)
+    assert agent[0]["fades"] == [[0, 100], [30, 100]]
+    # The file says them back as it wrote them, for the page.
+    assert rigfile.control_line(control) == {"control": "knob1", "blend": ["clean", "lead"],
+                                     "fades": {"lead": [30, 100], "clean": [0, 60]}}
+
+
+def test_a_blend_at_the_default_compiles_as_before_with_no_fades():
+    """Old files and old compiled configs: a blend with no `fades:`, or with
+    both channels over the whole travel, compiles to #267's binding exactly,
+    so a config compiled before the cuffs is not behind its file."""
+    plain = compile_midi(parse_rig(_midi_rig([{"control": "knob1", "blend": ["clean", "lead"]}])), MPD218)
+    even = compile_midi(parse_rig(_midi_rig([{"control": "knob1", "blend": ["clean", "lead"],
+                                              "fades": {"clean": [0, 100], "lead": [0, 100]}}])), MPD218)
+    assert plain == even and "fades" not in plain[1][0]
+
+
+@pytest.mark.parametrize("fades, said", [
+    ({"clean": [60, 0]}, "clean's fade must be \\[from, to\\]"),
+    ({"clean": [50, 50]}, "from below to"),
+    ({"clean": [0, 101]}, "from 0 to 100"),
+    ({"clean": [-5, 50]}, "from 0 to 100"),
+    ({"clean": [0, 60.5]}, "whole percents"),
+    ({"clean": [0, True]}, "whole percents"),
+    ({"clean": [0]}, "clean's fade must be"),
+    ({"vocal": [0, 60]}, "fades names 'vocal', which is not one of the blend's two channels"),
+    ([[0, 60], [30, 100]], "fades must be each blended channel's span"),
+    ({}, "fades must be each blended channel's span"),
+])
+def test_a_blends_bad_fades_are_refused_naming_what_is_wrong(fades, said):
+    with pytest.raises(RigFileError, match=said):
+        parse_rig(_midi_rig([{"control": "knob1", "blend": ["clean", "lead"], "fades": fades}]))
+
+
+def test_fades_on_anything_but_a_blend_are_refused():
+    with pytest.raises(RigFileError, match="fades applies to a blend only"):
+        parse_rig(_midi_rig([{"control": "knob1", "mute": "lead", "fades": {"lead": [0, 50]}}]))
+
+
+def test_a_blend_with_fades_written_in_place_keeps_the_files_comments(tmp_path):
+    raw = _midi_rig([{"control": "knob1", "blend": ["clean", "lead"]}])
+    path = tmp_path / "two.yaml"
+    rigfile.write_rig(path, raw)
+    path.write_text("# the two\n" + path.read_text().replace("- control: knob1", "- control: knob1  # the pedal"))
+    edited = yaml.safe_load(path.read_text())
+    edited["midi"]["controls"][0]["fades"] = {"clean": [0, 60], "lead": [30, 100]}
+    rigfile.write_rig(path, edited)
+    text = path.read_text()
+    assert "# the two" in text and "# the pedal" in text
+    assert yaml.safe_load(text)["midi"]["controls"][0]["fades"] == {"clean": [0, 60], "lead": [30, 100]}
+    (control,) = rigfile.load_rig(path).midi.controls
+    assert control.fades == (("clean", (0, 60)), ("lead", (30, 100)))
+
+
 def test_a_parameter_compiles_natively_and_a_mute_and_a_bypass_go_to_the_agent():
     """#210: a mute is the agent's, a knob's CC too. Sushi's own mapping of
     one drove the track's `mute`, which acts after the send and was not

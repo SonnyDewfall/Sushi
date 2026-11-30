@@ -1029,6 +1029,7 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "b", "mute": "vocal"
 curl -X POST localhost:8029/rig/midi/assign -d '{"control": "pedal", "volume": "lead"}'      # the pedal rides lead's volume
 curl -X POST localhost:8029/rig/midi/assign -d '{"control": "pedal", "parameter": "lead/hall/Mix"}'
 curl -X POST localhost:8029/rig/midi/assign -d '{"control": "pedal", "blend": ["clean", "lead"]}'
+curl -X POST localhost:8029/rig/midi/assign -d '{"control": "pedal", "blend": ["clean", "lead"], "fades": {"clean": [0, 60], "lead": [30, 100]}}'   # its cuffs (#222)
 curl -X POST localhost:8029/rig/midi/assign -d '{"control": "a", "none": true}'              # A does nothing on this rig
 curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}'              # a stale line on C dropped (#266)
 ```
@@ -1038,7 +1039,20 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
   control that did something else is moved (the answer's `change.moved` says
   from what); a blend turned round, the same control on the same two
   channels with heel and toe the other way (the page's **Swap**, #222), is
-  not a move but `change.swapped`. Another control with the same binding on the same target
+  not a move but `change.swapped`. A blend may carry `fades`, its channels'
+  cuffs ([MIDI](midi.md#where-each-channel-fades-the-cuffs-222)): written
+  as given (both channels, in the blend's order, or no key when both are
+  `[0, 100]`), a channel the request does not name keeping its own; kept as
+  they were when a blend of the same two channels comes without them, and
+  mirrored by a Swap, each channel's span to `[100 - to, 100 - from]`;
+  dropped for any other target. `change.fades` and `change.fades_was` say
+  them after and before, and the note says "fading clean 0-60%, lead
+  30-100%" when they moved. Another control taken off the same blend loses
+  its cuffs: its `change.replaced` entry carries them as `fades`, and the
+  note says they were dropped. `fades` beside anything but a blend, or
+  beside `"none": true`, is a `400`. A change of a blend's curve played live
+  sets the pedal's sends again at its last value
+  ([MIDI](midi.md#where-each-channel-fades-the-cuffs-222)). Another control with the same binding on the same target
   is taken off it (`change.replaced`): choosing A for an effect B switched
   means A instead of B. A blend's pair is the same target in either order
   (`rigedit.same_target`): the wah on `[vocal, board]` takes the pedal off

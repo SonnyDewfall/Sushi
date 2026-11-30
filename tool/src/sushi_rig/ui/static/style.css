@@ -32,6 +32,8 @@
   --accent: #F5A524;
   --accent-soft: #FFD38A;
   --accent-ground: #2A2416;
+  /* A blend's toe channel (#222), beside the accent's heel channel. */
+  --toe: #7FB2E5;
   /* Green is for a rig whose sound was measured (#49), and nothing measures
      it yet; it is defined so that, when something does, it has one meaning. */
   --measured: #7FB24A;
@@ -753,6 +755,30 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 .volume-strip .value-field { grid-area: field; font-size: 15px; font-weight: 600; }
 .volume-strip input[type=range] { grid-area: fader; width: 100%; min-height: 44px; }
 .volume-strip .driven { grid-area: driven; }
+/* A blended channel's cuffs (#222), on its fader's own track: while it is
+   blended the track is the pedal's travel (heel at the left), the thumb is
+   put away, and the two cuffs are slim marks a thumb high to grab. */
+.vol-track { grid-area: fader; position: relative; display: block; min-width: 0; }
+.vol-track > input[type=range] { display: block; margin: 0; }
+.has-cuffs .vol-track > input[type=range] { -webkit-appearance: none; appearance: none; opacity: 1;
+  background: linear-gradient(var(--well), var(--well)) center / 100% 4px no-repeat; }
+.has-cuffs .vol-track > input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 0; height: 0; }
+.has-cuffs .vol-track > input[type=range]::-moz-range-thumb { width: 0; height: 0; border: 0; background: transparent; }
+.has-cuffs .vol-track > input[type=range]::-moz-range-progress { background: transparent; }
+.cuff-span { position: absolute; top: 50%; height: 4px; margin-top: -2px; pointer-events: none;
+  background: linear-gradient(to right, transparent, var(--toe)); }
+.cuff-span.heel { background: linear-gradient(to right, var(--accent), transparent); }
+.cuff-pedal { position: absolute; top: 12px; bottom: 12px; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; }
+.cuff { position: absolute; top: 0; width: 28px; height: 44px; margin-left: -14px; cursor: ew-resize; touch-action: none; }
+.cuff::before { content: ""; position: absolute; left: 12px; top: 12px; width: 4px; height: 20px; border-radius: 2px; background: var(--toe); }
+.cuff.heel::before { background: var(--accent); }
+.cuff:focus-visible { outline: none; }
+.cuff:focus-visible::before { box-shadow: 0 0 0 2px var(--text); }
+.cuff[aria-disabled=true] { cursor: default; opacity: .5; }
+.cuff[hidden], .cuff-span[hidden], .cuff-pedal[hidden] { display: none; }
+.cuff-pct { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); padding: 1px 4px; border-radius: 4px;
+  font: 11px var(--mono); background: var(--card); color: var(--text); white-space: nowrap; pointer-events: none; visibility: hidden; }
+.cuff:hover .cuff-pct, .cuff:focus .cuff-pct, .cuff.dragging .cuff-pct, .cuff.keyed .cuff-pct { visibility: visible; }
 
 /* A plugin the compiler copies to stereo after: "mono", small, in its name's
    line; amber where it follows a stereo plugin and collapses its width. */

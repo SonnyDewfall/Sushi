@@ -181,7 +181,7 @@ _KEYS = ("kind", "schema_version", "name", "description", "meta", "host", "amp",
 # Not `schema_version`, which is the format's own and is checked.
 RETIRED_META = ("version",)
 _MIDI_KEYS = ("controller", "port", "programs", "controls")
-_CONTROL_KEYS = ("control", "blend", "parameter", "mute", "bypass", "volume", "range")
+_CONTROL_KEYS = ("control", "blend", "parameter", "mute", "bypass", "volume", "range", "fades")
 _BINDINGS = ("blend", "parameter", "mute", "bypass", "volume")
 # What a typed control (`machine.KINDS`, #191) may be bound to in a rig's map:
 # a footswitch turns something on or off, an expression pedal sweeps. A
@@ -255,12 +255,23 @@ class MidiControl:
     controller, and what it does. `binding` is one of `_BINDINGS`; `target` is
     the channel pair for a blend, `channel/plugin/parameter` for a parameter,
     a channel for mute, `channel/plugin` for bypass. `range` is the normalised
-    span a sweep covers, (0, 1) unless the file narrows it."""
+    span a sweep covers, (0, 1) unless the file narrows it. `fades` is a
+    blend's cuffs (#222), `((channel, (from, to)), ...)` in the order the
+    file writes them, each channel's span of the pedal's travel in whole
+    percent; a channel not in it fades over the whole travel (`fade_of`)."""
 
     control: str
     binding: str
     target: Any
     range: tuple[float, float] = (0.0, 1.0)
+    fades: tuple[tuple[str, tuple[int, int]], ...] = ()
+
+    def fade_of(self, channel: str) -> tuple[int, int]:
+        """A blended `channel`'s span of the travel, in percent: its cuffs,
+        or the whole travel (`midi_listener.BLEND_FADE`) without them."""
+        from .midi_listener import BLEND_FADE
+
+        return dict(self.fades).get(channel, BLEND_FADE)
 
 
 @dataclass(frozen=True)
@@ -857,6 +868,7 @@ def _parse_midi(raw: Any, problems: list[str]) -> MidiMap | None:
                 problems.append(f"{at} ({name}): range applies to a parameter only")
             else:
                 span = (float(value[0]), float(value[1]))
+        fades = _fades(f"{at} ({name})", entry, binding, target, problems)
         shapes = {
             "blend": isinstance(target, list) and len(target) == 2 and all(isinstance(t, str) for t in target),
             # The parameter is everything after the plugin: Sushi's own names
@@ -869,8 +881,45 @@ def _parse_midi(raw: Any, problems: list[str]) -> MidiMap | None:
         if not shapes[binding]:
             problems.append(f"{at} ({name}): {binding} must be {shapes_said[binding]}")
             continue
-        controls.append(MidiControl(name, binding, tuple(target) if isinstance(target, list) else target, span))
+        controls.append(MidiControl(name, binding, tuple(target) if isinstance(target, list) else target, span,
+                                    fades))
     return MidiMap(controller, tuple(controls), port, programs)
+
+
+def _fades(at: str, entry: dict[str, Any], binding: str, target: Any,
+           problems: list[str]) -> tuple[tuple[str, tuple[int, int]], ...]:
+    """A blend's `fades:` (#222), `{channel: [from, to]}`: where each of
+    its channels fades over the pedal's travel, in whole percent, 0 the
+    pedal's heel and 100 its toe, `from` below `to`. Only on a blend, and
+    only naming its two channels. `()` when there is none, or it is
+    refused (with the problem said)."""
+    if "fades" not in entry:
+        return ()
+    value = entry["fades"]
+    if binding != "blend":
+        problems.append(f"{at}: fades applies to a blend only")
+        return ()
+    if not (isinstance(target, list) and len(target) == 2):
+        return ()  # the blend's own shape is refused, and its fades with it
+    pair = list(target)
+    if not isinstance(value, dict) or not value:
+        problems.append(f"{at}: fades must be each blended channel's span of the pedal's travel, as "
+                        f"{{channel: [from, to]}} in percent (got {value!r})")
+        return ()
+    out = []
+    for channel, span in value.items():
+        if channel not in pair:
+            problems.append(f"{at}: fades names {channel!r}, which is not one of the blend's two channels "
+                            f"({', '.join(map(str, pair))})")
+            continue
+        whole = (isinstance(span, list) and len(span) == 2
+                 and all(type(v) is int and 0 <= v <= 100 for v in span))
+        if not whole or span[0] >= span[1]:
+            problems.append(f"{at}: {channel}'s fade must be [from, to], whole percents of the pedal's travel "
+                            f"from 0 to 100, from below to (got {span!r})")
+            continue
+        out.append((channel, (span[0], span[1])))
+    return tuple(out)
 
 
 def _level(where: str, entry: dict, problems: list[str], what: str) -> float:
@@ -1203,10 +1252,12 @@ def flow(value: Any) -> str:
 
 def control_line(control: MidiControl) -> dict[str, Any]:
     """One control of a rig's map as the rig file writes it:
-    `{"control", <binding>: <target>}`, with its `range` when narrowed."""
+    `{"control", <binding>: <target>}`, with its `range` when narrowed and
+    a blend's `fades` when it has them."""
     target = list(control.target) if isinstance(control.target, tuple) else control.target
     return {"control": control.control, control.binding: target,
-            **({"range": list(control.range)} if control.range != (0.0, 1.0) else {})}
+            **({"range": list(control.range)} if control.range != (0.0, 1.0) else {}),
+            **({"fades": {name: list(span) for name, span in control.fades}} if control.fades else {})}
 
 
 def ignored_controls(rig: Rig, controller: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -1286,8 +1337,12 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
       and the curve with its heel and toe ends: the pedal's `range` where
       the controller is typed, as for a volume's heel (a value past an end
       is that end), else `midi_listener.BLEND_HEEL` and `BLEND_TOE`, 0 and
-      127 (`BLEND_CURVE` and those are the one place the curve is set, for
-      the cuffs to come, #222). Nothing is written for Sushi.
+      127 (`BLEND_CURVE` and those are the one place the curve is set), and
+      each channel's cuffs (#222): its span of the travel in percent, the
+      heel channel full before its span and silent after it, the toe
+      channel silent before its own and full after it, as `fades`, the
+      heel channel's first, only where either is not the whole travel.
+      Nothing is written for Sushi.
     - **bypass**: Sushi has no CC-to-bypass connection, so nothing is
       written whether the control is a note or a CC; the binding is returned
       for the agent to serve over gRPC (a CC as a switch: on at 64 and above).
@@ -1387,17 +1442,22 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
                           "snap": control.target, "heel": heel,
                           "low": round(low, 6), "high": round(high, 6)})
         else:
-            from .midi_listener import BLEND_CURVE, BLEND_HEEL, BLEND_TOE
+            from .midi_listener import BLEND_CURVE, BLEND_FADES, BLEND_HEEL, BLEND_TOE
 
             first, second = control.target
             # The pedal's travel, as for a volume's heel (#267's review): an
             # FBV whose heel rests at 8 to 13 with `range: [20, 127]` has the
             # toe channel silent there, not 12 to 20 dB down.
             heel, toe = (typed.get("range") or [BLEND_HEEL, BLEND_TOE]) if typed else (BLEND_HEEL, BLEND_TOE)
+            # Each channel's cuffs (#222), the heel channel's first, as
+            # `sends` and `levels` are: written only where they are not the
+            # whole travel, so a blend without them compiles as before.
+            fades = (control.fade_of(first), control.fade_of(second))
             agent.append({"control": control.control, "cc": number, "channel": channel,
                           "blend": [first, second], "sends": [first + SEND_SUFFIX, second + SEND_SUFFIX],
                           "levels": [round(level_to_gain(levels[first]), 6), round(level_to_gain(levels[second]), 6)],
-                          "curve": BLEND_CURVE, "heel": heel, "toe": toe})
+                          "curve": BLEND_CURVE, "heel": heel, "toe": toe,
+                          **({"fades": [list(f) for f in fades]} if fades != BLEND_FADES else {})})
     if rig.midi.programs:
         agent.append({"programs": rig.midi.programs, "port": port, "channel": channel})
     if problems:

@@ -27,7 +27,8 @@ its listener are retired (#139, #218); the page is the control surface.
                         (C's), /rig/setlist/back, /rig/setlist/song {"song"}, /rig/setlist/leave (no switch)
     POST /rig/midi/assign  {"control", <binding>: <target>} or {"control", "none": true}, "controller"? --
                         a pedal control in the running rig's file's midi: (#192); live where only the agent's
-                        bindings change, else at the next restart; written, never committed
+                        bindings change, else at the next restart; written, never committed; a blend may
+                        carry "fades": {channel: [from, to]}, its cuffs (#222)
     GET  /live          the running rig's parameters, bypass and chains, with each parameter's range
     POST /live/parameter  {"processor", "parameter", "value"}   value is normalised, 0 to 1
     POST /live/parameters {"processor", "parameters": {name: value, ...}} -- several of one
@@ -4515,9 +4516,16 @@ class Agent:
         as it was. What is kept of each control (a switch's last state, the
         pedal's last value, a silencing) is kept only where its binding did
         not change. `required` follows the plan, a pedal not plugged in going
-        from not connected to waiting, or back."""
+        from not connected to waiting, or back.
+
+        A blend whose curve changed on the same control and the same two
+        sends (#222: its cuffs moved, a Swap, Even) is set again at once, at
+        the pedal's last value, through the pedal's own task (`_midi_snap`,
+        heel channel first, read back), so a pedal at rest plays the new
+        curve without being moved. One never heard sends nothing."""
         old, self._midi_plan = self._midi_plan, plan
         generation = self._midi_generation
+        recurved: list[tuple[int, midi_listener.Binding]] = []
         for index, (was, now) in enumerate(zip(old.feeds, plan.feeds)):
             before = {b.control: b for b in was.bindings.controls}
             after = {b.control: b for b in now.bindings.controls}
@@ -4526,7 +4534,10 @@ class Agent:
             if switches:
                 self._midi_switches[index] = {c: v for c, v in switches.items() if c not in changed}
             for control in changed:
-                self._midi_pedal.pop((index, control), None)
+                if same_blend_pedal(before.get(control), after.get(control)) and (index, control) in self._midi_pedal:
+                    recurved.append((index, after[control]))
+                else:
+                    self._midi_pedal.pop((index, control), None)
                 self._midi_silenced.discard((generation, index, control))
                 # A pedal's task on the old binding (#267's review): its
                 # action is forgotten, and one waiting for the next value
@@ -4549,6 +4560,13 @@ class Agent:
             rig_problem=plan.rig_problem,
         )
         self._midi_feed_state()
+        for index, binding in recurved:
+            # A new count, so a task of the old curve waiting for the next
+            # value takes this as one and sets it on the new curve.
+            value = self._midi_pedal[(index, binding.control)][0]
+            self._midi_pedal_seq += 1
+            self._midi_pedal[(index, binding.control)] = (value, self._midi_pedal_seq)
+            self._midi_snap_start(generation, index, midi_listener.Blend(binding.control, binding))
 
     def _midi_start(self, plan: midi_listener.Plan) -> None:
         loop = asyncio.get_running_loop()
@@ -5395,15 +5413,19 @@ class Agent:
         """`POST /rig/midi/assign {"control", <binding>: <target>}` (a binding
         of `rigfile.TARGET_SHAPES`: `bypass`, `mute`, `volume`, `parameter`,
         `blend`), or `{"control", "none": true}`, with `"controller"` when
-        the rig's map names none and the machine has several devices.
+        the rig's map names none and the machine has several devices. A
+        blend may carry `"fades": {channel: [from, to]}`, its channels' cuffs
+        (#222): the same blend with new fades is a change of the agent's
+        bindings alone, live, and one Undo step, as a Swap is.
 
         200 with `how`: `live` (the listener serves it now), or `restart`
         (`offer: "restart"`, `why`, as a channel edit's); `change` says what
         was written (`was`, `moved`: the control's previous assignment,
         `replaced`: another control taken off the same target,
         `controller_set`, `swapped`: a blend turned round, heel and toe the
-        other way, which is not a move), and `assignments`, the file's
-        `midi:` after it.
+        other way, which is not a move, `fades` and `fades_was`: a blend's
+        cuffs after and before), and `assignments`, the file's `midi:`
+        after it.
         409 with nothing written: `no_rig`, `machine`, `controller` or
         `which_controller` (with `controllers` to choose from), `job` (#266:
         the control is a switch with a job, which it does on every rig; only
@@ -5541,6 +5563,12 @@ class Agent:
         shown = self._save_shown(path)
         change = done["change"]
         what = f"{change['control']}: {rigedit.said_assignment(change['binding'], change['target'])}"
+        if change.get("binding") == "blend" and change.get("fades") != change.get("fades_was"):
+            what += f", fading {rigedit.said_fades(change.get('fades'))}"  # the cuffs moved (#222)
+        for gone in change.get("replaced") or []:
+            if gone.get("fades"):  # another control's blend taken over: its cuffs are not kept (#222)
+                what += (f" ({gone['control']} came off it, and its cuffs, {rigedit.said_fades(gone['fades'])}, "
+                         "were dropped)")
         answer = {"ok": True, "rig": path.stem, "file": shown, "how": "updated", "committed": False,
                   "change": change, "running": True, "path": path, "assignments": done["assignments"]}
         if done.get("unchanged"):
@@ -12024,6 +12052,16 @@ def running_with_map(running: dict[str, Any], compiled: dict[str, Any], *, midi:
     return updated
 
 
+def same_blend_pedal(before: Any, after: Any) -> bool:
+    """Whether two bindings are a blend of the same pedal (its message) on
+    the same two sends, in either order, whatever their curve: its cuffs
+    moved, a Swap or Even (#222), which the pedal's last value plays at
+    once (`Agent._midi_swap`). Pure."""
+    return (before is not None and after is not None and before.action == after.action == "blend"
+            and (before.kind, before.number, before.channel) == (after.kind, after.number, after.channel)
+            and sorted(before.sends) == sorted(after.sends))
+
+
 def map_behind(running: dict[str, Any] | None, compiled: dict[str, Any] | None) -> dict[str, Any] | None:
     """Whether the running rig's pedal mappings are behind its file (#210):
     `{"midi": bool, "agent": bool, "ranges": bool, "curve": bool}` saying
@@ -12054,16 +12092,18 @@ def map_behind(running: dict[str, Any] | None, compiled: dict[str, Any] | None) 
             "curve": midi and old_blend_mapping(running, compiled)}
 
 
-# What of a blend's binding scales its curve, and not which pedal or sends.
-BLEND_SCALE = ("levels", "heel", "toe")
+# What of a blend's binding scales its curve, and not which pedal or sends:
+# its levels, its ends, and its channels' cuffs (#222), which an assignment
+# from the rack plays at once and a hand edit at the restart.
+BLEND_SCALE = ("levels", "heel", "toe", "fades")
 
 
 def blend_scale_only(running: dict[str, Any], compiled: dict[str, Any]) -> bool:
     """Whether the two configs' agent bindings are the same but for a
-    blend's `levels`, `heel` or `toe` (#267's reviews): a blended channel's
-    `level:` moved in the file, or the pedal's `range:` in the machine
-    file, which plays when the rig restarts, as a volume's range does.
-    Pure."""
+    blend's `levels`, `heel`, `toe` or `fades` (#267's reviews, #222): a
+    blended channel's `level:` moved in the file, the pedal's `range:` in
+    the machine file, or a blend's `fades:` edited by hand, which plays
+    when the rig restarts, as a volume's range does. Pure."""
     from .rigfile import AGENT_BINDINGS
 
     def without(config: dict[str, Any]) -> list[Any]:

@@ -120,16 +120,23 @@ SUSHI_CLIENT = "Sushi"
 CHANNELS = 16
 MIDI_MAX = 127
 
-# A blend's crossfade (#267), in one place, so the heel and toe cuffs (#222)
-# can feed it later: equal power, from `BLEND_HEEL` (the heel channel alone)
-# to `BLEND_TOE` (the toe channel alone), the CC values each end is at. The
-# send's gain is linear in dB over `SEND_DB` (rigfile.LEVEL_RANGE, which this
-# must not import; test_midi_listener.py checks they agree), and a gain below
-# its floor is its minimum, 0.0: what the volume pedal's heel snap silences a
+# A blend's crossfade (#267), in one place: equal power, over the pedal's
+# travel from `BLEND_HEEL` to `BLEND_TOE`, the CC values each end is at. Each
+# channel fades over its own span of that travel, its two cuffs (#222), in
+# whole percent of the travel: the heel channel is full up to its first cuff,
+# falls on cos to silence at its second, and is silent past it; the toe
+# channel is silent up to its first, rises on sin to full at its second, and
+# is full past it. `BLEND_FADE` is a channel's span when it has none, the
+# whole travel, which is the curve as #267 played it. The send's gain is
+# linear in dB over `SEND_DB` (rigfile.LEVEL_RANGE, which this must not
+# import; test_midi_listener.py checks they agree), and a gain below its
+# floor is its minimum, 0.0: what the volume pedal's heel snap silences a
 # send to. A blend never touches a send's bypass, which is the mute's (#210).
 BLEND_CURVE = "equal-power"
 BLEND_HEEL = 0
 BLEND_TOE = MIDI_MAX
+BLEND_FADE = (0, 100)
+BLEND_FADES = (BLEND_FADE, BLEND_FADE)
 SEND_DB = (-120.0, 24.0)
 
 # The alsa-midi names `AlsaPort` uses; test_midi_alsa.py checks each exists in
@@ -258,19 +265,32 @@ def blend_position(value: float, heel: float = BLEND_HEEL, toe: float = BLEND_TO
     return min(1.0, max(0.0, (float(value) - heel) / (toe - heel)))
 
 
-def blend_db(x: float) -> tuple[float, float]:
+def blend_db(x: float, fades: Sequence[Sequence[float]] = BLEND_FADES) -> tuple[float, float]:
     """The equal-power crossfade at position `x` (0 at the heel, 1 at the
-    toe), as each channel's dB below its own level: the heel channel's
-    20*log10(cos(x*pi/2)) and the toe channel's 20*log10(sin(x*pi/2)), both
-    about -3.01 at the middle, and -inf (silent) at the far end. Pure."""
+    toe), as each channel's dB below its own level, `(heel channel's, toe
+    channel's)`, -inf being silent. `fades` is each channel's span of the
+    travel, `(from, to)` in percent, the heel channel's first (#222): over
+    its span, with y running from 0 at its start to 1 at its end, the heel
+    channel is 20*log10(cos(y*pi/2)) and the toe channel 20*log10(sin(y*pi/2));
+    before its span the heel channel is full and the toe channel silent,
+    and after it the heel channel is silent and the toe channel full. With
+    both spans the whole travel (`BLEND_FADES`) y is x, #267's curve: both
+    about -3.01 at the middle. Pure."""
     x = min(1.0, max(0.0, float(x)))
 
     def db(amplitude: float) -> float:
         return 20.0 * math.log10(amplitude) if amplitude > 0.0 else -math.inf
 
+    def across(span: Sequence[float]) -> float:
+        start, end = float(span[0]) / 100.0, float(span[1]) / 100.0
+        if end <= start:
+            raise ValueError(f"a blend's fade must end after it starts (got {list(span)!r})")
+        return min(1.0, max(0.0, (x - start) / (end - start)))
+
+    y_heel, y_toe = across(fades[0]), across(fades[1])
     # The ends exactly: cos(pi/2) in floating point is 6e-17, not 0.
-    heel = -math.inf if x >= 1.0 else db(math.cos(x * math.pi / 2))
-    toe = -math.inf if x <= 0.0 else db(math.sin(x * math.pi / 2))
+    heel = -math.inf if y_heel >= 1.0 else db(math.cos(y_heel * math.pi / 2))
+    toe = -math.inf if y_toe <= 0.0 else db(math.sin(y_toe * math.pi / 2))
     return heel, toe
 
 
@@ -285,19 +305,20 @@ def level_gain(level_db: float) -> float:
 
 
 def blend_gains(value: float, levels: Sequence[float], heel: float = BLEND_HEEL,
-                toe: float = BLEND_TOE) -> tuple[float, float]:
+                toe: float = BLEND_TOE, fades: Sequence[Sequence[float]] = BLEND_FADES) -> tuple[float, float]:
     """The two send gains, normalised, of a blend whose pedal is at CC
     `value`: `(heel channel's, toe channel's)`. `levels` is each channel's
     level as its send's normalised gain, which is its loudest: the heel
-    channel is at it at the heel and the toe channel at the toe, each its
-    level plus `blend_db`, and silent (0.0) at its far end. Pure."""
+    channel is at it before its fade and the toe channel after its own,
+    each its level plus `blend_db` (over `fades`, #222), and silent (0.0)
+    at its far end. Pure."""
     low, high = SEND_DB
 
     def gain(level: float, offset: float) -> float:
         # At its own end a channel is its level exactly, not a round trip through dB.
         return float(level) if offset == 0.0 else level_gain(low + float(level) * (high - low) + offset)
 
-    off_heel, off_toe = blend_db(blend_position(value, heel, toe))
+    off_heel, off_toe = blend_db(blend_position(value, heel, toe), fades)
     return gain(levels[0], off_heel), gain(levels[1], off_toe)
 
 
@@ -334,12 +355,16 @@ class Binding:
     # A pedal blending two channels (#267, action "blend"): `sends` the heel
     # channel's send and the toe channel's, `levels` each channel's level as
     # its send's normalised gain (its loudest), `curve` the crossfade
-    # (`BLEND_CURVE`), and `heel` and `toe` the CC values at which each
-    # channel is alone (`BLEND_HEEL`, `BLEND_TOE` as compiled now).
+    # (`BLEND_CURVE`), `heel` and `toe` the CC values of the pedal's travel
+    # (`BLEND_HEEL`, `BLEND_TOE` where the pedal has no range), and `fades`
+    # each channel's span of that travel in percent, the heel channel's
+    # first (#222's cuffs; `BLEND_FADES`, the whole travel, where the
+    # binding has none).
     sends: tuple[str, ...] = ()
     levels: tuple[float, ...] = ()
     curve: str | None = None
     toe: int = MIDI_MAX
+    fades: tuple[tuple[int, int], ...] = BLEND_FADES
 
     def describe(self) -> str:
         on = "all channels" if self.channel is None else f"channel {self.channel}"
@@ -354,7 +379,7 @@ class Binding:
         """The two sets a blend binding's pedal at `value` makes, in the
         order they are sent: the heel channel's send, then the toe
         channel's, each with its normalised gain (`blend_gains`)."""
-        heel_gain, toe_gain = blend_gains(value, self.levels, self.heel, self.toe)
+        heel_gain, toe_gain = blend_gains(value, self.levels, self.heel, self.toe, self.fades)
         return (self.sends[0], heel_gain), (self.sends[1], toe_gain)
 
     def gain_at(self, value: int) -> float:
@@ -383,7 +408,7 @@ class Bindings:
 
 _CONTROL_KEYS = ("control", "note", "cc", "channel", "bypass", "mute", "switch")
 _SNAP_KEYS = ("control", "cc", "channel", "snap", "heel", "low", "high")
-_BLEND_KEYS = ("control", "cc", "channel", "blend", "sends", "levels", "curve", "heel", "toe")
+_BLEND_KEYS = ("control", "cc", "channel", "blend", "sends", "levels", "curve", "heel", "toe", "fades")
 SWITCH_BEHAVIOURS = ("momentary", "single", "latching")  # machine.BEHAVIOURS, which this must not import
 PRESSED = ("momentary", "single")  # the behaviours whose press toggles
 _PROGRAM_KEYS = ("programs", "port", "channel")
@@ -521,7 +546,9 @@ def _blend(entry: dict[str, Any], at: str, problems: list[str]) -> Binding | Non
     """A pedal blending two channels (#267): `compile_midi`'s `{"control",
     "cc", "channel", "blend": [heel channel, toe channel], "sends": [their
     sends], "levels": [their levels as normalised gain], "curve", "heel",
-    "toe"}`."""
+    "toe"}`, and `"fades": [[from, to], [from, to]]` (#222), each channel's
+    span in whole percent of the travel, the heel channel's first, where
+    either is not the whole travel; without it, `BLEND_FADES`."""
     problems += [f"{at}: unknown key {k!r}" for k in entry if k not in _BLEND_KEYS]
     name, number = entry.get("control"), entry.get("cc")
     pair, sends, levels = entry.get("blend"), entry.get("sends"), entry.get("levels")
@@ -535,6 +562,9 @@ def _blend(entry: dict[str, Any], at: str, problems: list[str]) -> Binding | Non
 
     def gain(value: Any) -> bool:
         return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1
+
+    def fade(value: Any) -> bool:
+        return two(value, lambda v: type(v) is int and 0 <= v <= 100) and value[0] < value[1]
 
     if not isinstance(name, str) or not name:
         problems.append(f"{at}: control must name the control")
@@ -557,9 +587,15 @@ def _blend(entry: dict[str, Any], at: str, problems: list[str]) -> Binding | Non
     if not (type(heel) is int and type(toe) is int and 0 <= heel < toe <= MIDI_MAX):
         problems.append(f"{at}: heel and toe must be 0 to 127, the heel below the toe (got {heel!r}, {toe!r})")
         return None
+    fades = entry.get("fades", [list(BLEND_FADE), list(BLEND_FADE)])
+    if not two(fades, fade):
+        problems.append(f"{at}: fades must be each channel's span of the travel, two whole percents "
+                        f"from 0 to 100, the first below the second (got {fades!r})")
+        return None
     channel = _channel(entry.get("channel", "all"), at, problems)
     return Binding(name, "cc", number, channel, "blend", sends[0], f"{pair[0]} and {pair[1]}",
-                   heel=heel, toe=toe, sends=tuple(sends), levels=tuple(float(v) for v in levels), curve=curve)
+                   heel=heel, toe=toe, sends=tuple(sends), levels=tuple(float(v) for v in levels), curve=curve,
+                   fades=tuple((f[0], f[1]) for f in fades))
 
 
 # The master track, whose own mute Mute all sets (#224): rigfile.MASTER and

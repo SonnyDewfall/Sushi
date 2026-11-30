@@ -8600,3 +8600,65 @@ are unchanged; guitarix 0.47.0's `detune.cc` still reads one past `fpb` and
 runs it rather than the 0.46.0 the spike records; qpwgraph 1.0.5 recovers
 from the stale single-instance key that is #14's first cause. Carla 2.5.10
 is 26.04's, so likely the rig's. *(2026-11-30)*
+
+**A blend's cuffs (#222).** Each channel of a blend fades over its own span
+of the pedal's travel, in whole percent: `fades: {clean: [0, 60], lead: [30,
+100]}` on the blend's line. The heel channel is full before its span, on cos
+over it and silent after; the toe channel silent before its own, on sin over
+it and full after. Free lanes: the spans may overlap or leave a gap. Both at
+`[0, 100]` is #267's curve exactly (a fast test checks it at every CC) and
+writes nothing, neither in the file nor in the binding, so old files and old
+compiled configs are as they were. Refused when the file is read: fades on
+anything but a blend, a channel not the blend's, a span not two whole
+percents from 0 to 100 with the first below. `compile_midi` puts them in the
+blend binding heel channel first, as `sends` and `levels`;
+`midi_listener.blend_db`, `blend_gains` and `Binding.blend_at` take them, so
+the curve stays in one place; `parse_bindings` takes a binding with or
+without them. `POST /rig/midi/assign` takes `fades` beside `blend`: the
+agent's bindings alone, so live with no restart, behind the lock, one Undo
+step, written in place; Swap keeps each channel's own, a blend of other
+channels drops them. A hand edit is `BLEND_SCALE`'s: **Ranges changed** with
+Restart. The rack: a blended channel's volume fader on its strip becomes the
+pedal's travel, its thumb put away, with two cuffs on it (`role="slider"`,
+44 px high, arrow keys 1%, sent when let go), the percent on hover, focus or
+drag, and a line where `/health` last heard the pedal (`agent.midi.seen`,
+already there for PEDALS' lights, so nothing new in the agent). **Even**
+beside Swap, with where the lanes meet in its title. Not on the stage.
+Setting a cuff from the pedal's position is not there. Tests:
+`test_midi_listener` (the curve, the binding), `test_rigfile` (compile,
+refusals, a write keeping comments), `test_agent_midi_assign` (live, the
+pedal on the cuffed curve through the fake Sushi, Undo, Swap, Even, the
+lock, refusals, `map_behind`), `test_ui_blend_cuffs` (rig.js, and the rack
+in Chromium: drag, keys, Even, locked, the pedal line, phone width). Two
+locators in `test_ui_knobs` name the fader's slider, since a blended strip's
+fader now holds its cuffs too. Found on the way: after an assignment the
+strips were sometimes rebuilt empty and then whole (a `/live` read refused
+while `/health` said the agent was free, during the re-plan), which dropped
+the focus from whatever was in them; the list now keeps what had the focus
+across that and gives it back. Not heard on the rig, and not tried on a
+touch screen. *(2026-11-30)*
+
+**The cuffs' review (PR #272, #222).** Seven findings, each fixed. **A
+pedal at rest** stayed on the old curve after its cuffs moved: `_midi_swap`
+dropped the pedal's value with its binding. A blend rebound on the same
+control and the same two sends (cuffs moved, Swap, Even) now keeps the
+value and sets the new curve at once through the pedal's own task
+(`_midi_snap`: heel first, read back), and sends nothing for a pedal not
+heard. **Swap mirrors the spans**, `[100 - to, 100 - from]`, so the
+crossfade is the mirror image and a gap stays a gap; it kept the numbers,
+which turned a gap into an overlap. `test_swap_keeps_each_channels_cuffs`
+became `test_swap_mirrors_each_channels_cuffs`, its expectation changed
+with the behaviour. **Stacked cuffs** at [99, 100] could not be pulled
+apart with the pointer (the end, on top, could not move); closer than a
+cuff's grab width, the first move picks the cuff (`R.cuffPick`). **A
+request naming one channel** no longer resets the other's span. **`fades`
+with `"none": true`** is a 400. **Another control taking a cuffed blend**
+says its cuffs were dropped (`replaced`'s `fades`, the note, the page's
+result). **The strips' kept focus** lasted any number of renders; it is
+now dropped by the first rebuild with live strips. Tests: the pedal at rest
+through the fake Sushi, and never heard; the mirror, and on `blend_db` the
+swapped blend at x equal to the original at 100 - x; one channel named;
+`none` with fades; the dropped cuffs said (`test_agent_midi_assign`);
+`cuffPick` and the stacked pair in Chromium (`test_ui_blend_cuffs`). The
+kept focus is not tested in Chromium: bringing a removed channel back live
+is not something the fake rig does. *(2026-11-30)*

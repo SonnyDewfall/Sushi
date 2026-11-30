@@ -938,6 +938,103 @@ def test_a_blend_binding_compile_midi_does_not_write_is_refused(raw, said):
         parse_bindings(raw)
 
 
+# --------------------------------------------------------------------------- #
+# A blend's cuffs (#222): each channel's own span of the travel
+# --------------------------------------------------------------------------- #
+
+def test_even_cuffs_are_todays_curve_exactly():
+    """Both lanes at [0, 100] are #267's curve, bit for bit, at every CC
+    and on a pedal with a narrowed travel."""
+    gains = (level_to_gain(0.0), level_to_gain(-6.0))
+    assert ml.BLEND_FADES == ((0, 100), (0, 100))
+    for value in range(128):
+        x = value / 127
+        assert ml.blend_db(x, ((0, 100), (0, 100))) == ml.blend_db(x)
+        heel = -math.inf if x >= 1.0 else 20 * math.log10(math.cos(x * math.pi / 2))
+        toe = -math.inf if x <= 0.0 else 20 * math.log10(math.sin(x * math.pi / 2))
+        assert ml.blend_db(x) == (heel, toe)
+        assert ml.blend_gains(value, gains, fades=((0, 100), (0, 100))) == ml.blend_gains(value, gains)
+    assert ml.blend_gains(70, gains, 20, 127, ((0, 100), (0, 100))) == ml.blend_gains(70, gains, 20, 127)
+
+
+def test_a_channel_is_full_before_its_fade_silent_after_and_on_the_curve_between():
+    """The heel channel: full to its first cuff, cos over its span, silent
+    from its second. The toe channel: silent to its first cuff, sin over its
+    span, full from its second. Each cuff's own point is that end."""
+    fades = ((20, 60), (40, 90))
+    at = lambda x: ml.blend_db(x, fades)  # noqa: E731
+    for x in (0.0, 0.1, 0.2):
+        assert at(x)[0] == 0.0, f"the heel channel full at {x}"
+    for x in (0.6, 0.8, 1.0):
+        assert at(x)[0] == -math.inf, f"the heel channel silent at {x}"
+    for x in (0.0, 0.3, 0.4):
+        assert at(x)[1] == -math.inf, f"the toe channel silent at {x}"
+    for x in (0.9, 0.95, 1.0):
+        assert at(x)[1] == 0.0, f"the toe channel full at {x}"
+    y = (0.5 - 0.2) / 0.4
+    assert at(0.5)[0] == pytest.approx(20 * math.log10(math.cos(y * math.pi / 2)))
+    y = (0.5 - 0.4) / 0.5
+    assert at(0.5)[1] == pytest.approx(20 * math.log10(math.sin(y * math.pi / 2)))
+    # As send gains: the level itself, not a round trip through dB, where full.
+    gains = (level_to_gain(0.0), level_to_gain(-6.0))
+    assert ml.blend_gains(0, gains, fades=fades) == (gains[0], 0.0)
+    assert ml.blend_gains(127, gains, fades=fades) == (0.0, gains[1])
+
+
+def test_equal_spans_are_3_db_down_each_at_their_middle():
+    for span in ((0, 100), (20, 80), (30, 50), (0, 40)):
+        heel, toe = ml.blend_db((span[0] + span[1]) / 200, (span, span))
+        assert heel == pytest.approx(-3.0103, abs=1e-3) and toe == pytest.approx(-3.0103, abs=1e-3), span
+        # And on the pedal, a [20, 127] travel's matching CC.
+        value = 20 + (127 - 20) * (span[0] + span[1]) / 200
+        gains = ml.blend_gains(value, (level_to_gain(0.0), level_to_gain(-6.0)), 20, 127, (span, span))
+        assert db_below(gains[0], 0.0) == pytest.approx(-3.0, abs=0.01)
+        assert db_below(gains[1], -6.0) == pytest.approx(-3.0, abs=0.01)
+
+
+def test_overlapping_lanes_both_play_between_and_a_gap_plays_neither():
+    """Free lanes: an overlap has both channels heard between the toe's
+    first cuff and the heel's second; a gap has neither between the heel's
+    second and the toe's first."""
+    overlap = ((0, 60), (30, 100))
+    for x in (0.35, 0.45, 0.55):
+        heel, toe = ml.blend_db(x, overlap)
+        assert heel > -math.inf and toe > -math.inf, x
+    assert ml.blend_db(0.25, overlap)[1] == -math.inf and ml.blend_db(0.65, overlap)[0] == -math.inf
+    gap = ((0, 40), (60, 100))
+    for x in (0.4, 0.5, 0.6):
+        assert ml.blend_db(x, gap) == (-math.inf, -math.inf), x
+    gains = (level_to_gain(0.0), level_to_gain(0.0))
+    assert ml.blend_gains(127 / 2, gains, fades=gap) == (0.0, 0.0), "silence, as the send's minimum"
+
+
+def test_a_fade_that_does_not_end_after_it_starts_is_refused():
+    with pytest.raises(ValueError, match="must end after it starts"):
+        ml.blend_db(0.5, ((50, 50), (0, 100)))
+
+
+def test_a_blend_binding_carries_its_fades_and_one_without_is_even():
+    (without,) = parse_bindings([BLEND]).controls
+    assert without.fades == ml.BLEND_FADES
+    (cuffed,) = parse_bindings([dict(BLEND, fades=[[0, 60], [30, 100]])]).controls
+    assert cuffed.fades == ((0, 60), (30, 100))
+    assert cuffed != without, "a change of cuffs is a changed binding, which the agent re-plans"
+    (_, heel), (_, toe) = cuffed.blend_at(127 * 0.2)
+    assert toe == 0.0 and 0.0 < heel < cuffed.levels[0], "before the toe channel's first cuff: the heel alone, fading"
+    assert cuffed.blend_at(80) == tuple(zip(cuffed.sends, ml.blend_gains(80, cuffed.levels, 0, 127,
+                                                                         ((0, 60), (30, 100)))))
+
+
+@pytest.mark.parametrize("fades", [
+    [[0, 60]], [[0, 60], [30, 100], [0, 1]], [[60, 0], [0, 100]], [[0, 0], [0, 100]],
+    [[0, 101], [0, 100]], [[-1, 50], [0, 100]], [[0, 60.5], [0, 100]], [[0, True], [0, 100]],
+    {"clean": [0, 60]}, "even",
+])
+def test_a_blend_bindings_fades_of_another_shape_are_refused(fades):
+    with pytest.raises(BindingError, match="fades must be each channel's span"):
+        parse_bindings([dict(BLEND, fades=fades)])
+
+
 def test_only_a_file_of_config_rigs_is_in_the_order(tmp_path):
     assert ml.rig_in_order("config/rigs/electric_board.yaml", tmp_path) == "electric_board"
     assert ml.rig_in_order(str(tmp_path / "config" / "rigs" / "lead.yaml"), tmp_path) == "lead"

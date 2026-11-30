@@ -632,11 +632,12 @@ def test_a_channel_a_blend_drives_says_so_and_does_not_fight_the_pedal(browser):
             p = page.page
             volume = p.locator(".strips, .levels").get_by_role("group", name="board volume")
             expect(volume).to_contain_text("driven by expression")
-            expect(volume.get_by_role("slider")).to_be_disabled()
+            # By name: a blended strip's fader also holds its cuffs (#222), sliders of their own.
+            expect(volume.get_by_role("slider", name="board volume")).to_be_disabled()
             field = volume.get_by_role("textbox")
             expect(field).to_have_attribute("readonly", "")
             writes = len(served.rig.writes())
-            rest_on(p, volume.get_by_role("slider").bounding_box())
+            rest_on(p, volume.get_by_role("slider", name="board volume").bounding_box())
             p.mouse.wheel(0, -100)
             time.sleep(0.3)
             assert len(served.rig.writes()) == writes, "the pedal's, not the page's"
@@ -921,7 +922,7 @@ def test_a_blended_faders_wheel_is_the_pages(browser):
         expect(volume).to_contain_text("driven by expression")
         p.evaluate("""() => { window.prevented = []; window.addEventListener('wheel',
           (e) => window.prevented.push(e.defaultPrevented), {passive: true}); }""")
-        rest_on(p, volume.get_by_role("slider").bounding_box())
+        rest_on(p, volume.get_by_role("slider", name="board volume").bounding_box())  # not a cuff (#222)
         p.mouse.wheel(0, -100)
         time.sleep(0.3)
         assert p.evaluate("() => window.prevented") == [False], "not settable: never taken"

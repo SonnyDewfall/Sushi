@@ -2387,7 +2387,7 @@ function stageAmpRegion(el) {
 // it, and it shows the lock's icon. And it has −0.5 dB and +0.5 dB buttons
 // either side of the fader (`R.volumeNudged`), the value above them; `name`
 // is the channel's, put before its label. The rack's is as it was.
-function volumeFader({ where, processor, label, aria, control, updaters, blended = () => null, maxDb = R.VOLUME_MAX_DB, name = null }) {
+function volumeFader({ where, processor, label, aria, control, updaters, blended = () => null, maxDb = R.VOLUME_MAX_DB, name = null, cuffs = null }) {
   const key = `p\u0000${processor}\u0000gain`;
   const input = h("input", {
     type: "range", min: R.VOLUME_OFF_SLIDER, max: maxDb, step: 0.1, "aria-label": aria,
@@ -2429,6 +2429,9 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
   // fader greyed; it still moves the master's level, which Unmute keeps.
   const mutedSaid = processor === R.MASTER ? h("span", { class: "vol-muted", hidden: true }, "Muted") : null;
   const steps = where === "stage" ? [stepButton(-1), stepButton(1)] : null;
+  // A blended channel's cuffs (#222), on the rack's strip only: its track
+  // is the pedal's travel while it is blended (`cuffTrack`).
+  const cuffPart = cuffs && where !== "stage" ? cuffTrack(input, cuffs) : null;
   // On the stage, one row a thumb high (review of PR #184: two rows pushed
   // the channels off a small phone): the name over the value, the value
   // field the whole cell so it is 44 px to tap, then −0.5, the fader, +0.5.
@@ -2440,7 +2443,7 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
         mutedSaid, field.input),
       steps[0], input, steps[1], note)
     : h("div", { class: `volume volume-${where}`, role: "group", "aria-label": aria, "data-control": key },
-      h("span", { class: "k" }, label), mutedSaid, input, field.input, note);
+      h("span", { class: "k" }, label), mutedSaid, cuffPart ? cuffPart.track : input, field.input, note);
   // A step button: a tap is one step; held, the step repeats at a steady
   // rate (R.VOLUME_REPEAT_MS) once held R.VOLUME_HOLD_MS, at most
   // R.VOLUME_REPEAT_MAX steps a hold. It stops when the press ends however
@@ -2518,10 +2521,16 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     }
     const over = live && !driven ? R.overTopNote(db, maxDb) : null;
     note.textContent = driven ? `driven by ${driven}` : over ? "over the top" : "";
+    const cuffed = cuffPart && live ? cuffPart.draw() : null;
+    if (cuffPart) {
+      if (!live) cuffPart.draw(true);
+      el.classList.toggle("has-cuffs", !!cuffed);
+    }
     el.title = failed ? `refused: ${failed}`
       : muted ? `Muted: Mute all holds the master silent. Its level is kept for Unmute.`
       : locked() ? locked()
       : over ? `${over[0].toUpperCase()}${over.slice(1)}.`
+      : cuffed ? `${cuffed.title} Its volume follows the pedal, so it is not set from here (and a save does not write it).`
       : driven ? `Driven by ${driven}, a MIDI blend: it follows the pedal, so it is not set from here (and a save does not write it).`
         : live ? `-∞, then -60 to ${maxDb > 0 ? "+" + maxDb : maxDb} dB: drag, scroll or type. Saved as its level.${maxDb < R.VOLUME_MAX_DB ? " The master stops at 0 dB: its gain comes after the limiter." : ""}` : "No rig is up.";
   };
@@ -2576,7 +2585,152 @@ function blendOf(channel) {
 function channelVolume(track, where, updaters) {
   return volumeFader({ where, processor: track.send.name, label: "VOLUME", aria: `${track.name} volume`,
     control: (live) => R.gainControl(live, track.send.name), updaters, blended: () => blendOf(track.name),
-    name: where === "stage" ? track.name : null });
+    name: where === "stage" ? track.name : null, cuffs: where === "stage" ? null : () => cuffsOf(track.name) });
+}
+
+// A channel's blend and its cuffs (#222, R.blendCuffs), where the running
+// rig's file blends it; else null.
+function cuffsOf(channel) {
+  if (!blendOf(channel)) return null;
+  const board = pedalBoard();
+  return board.ok ? R.blendCuffs(board, channel, state.pedalUi.lights) : null;
+}
+
+// A blended channel's cuffs on its volume fader's own track (#222): the
+// track is the pedal's travel, heel at the left, and the fader's thumb is
+// put away (CSS, `.has-cuffs`): the pedal's position is a line on it, where
+// /health last heard the pedal, and the fader's value stays the channel's
+// level now. Two cuffs, each a slider a thumb high: dragged (pointer, so a
+// touch too) or moved by the arrow keys, and sent once let go, one change
+// and one Undo step (R.cuffCall, through `sendPedal`). Off while locked.
+// While an assignment is on its way (busy) a cuff let go waits for it, and
+// only the latest of those is sent, so keys pressed faster than the agent
+// answers are not lost. `draw()` gives the cuffs drawn, or null when the
+// channel is not blended; `draw(true)` hides them.
+function cuffTrack(input, cuffsNow) {
+  const span = h("span", { class: "cuff-span", "aria-hidden": "true" });
+  const pedal = h("span", { class: "cuff-pedal", "aria-hidden": "true" });
+  let draft = null;   // {which, fade, from, id}: a cuff being moved
+  let sent = null;    // the fade sent, shown until the answer is in
+  let queued = null;  // a fade let go while busy, sent once free
+  let flushing = false;
+  let shown = null;   // R.blendCuffs as last drawn
+  const stopped = () => pedalLockRefusal();
+  const handles = [0, 1].map((which) => {
+    const text = h("span", { class: "cuff-pct" });
+    const cuff = h("span", { class: `cuff cuff-${which ? "end" : "start"}`, role: "slider", tabindex: "0",
+      "aria-valuemin": "0", "aria-valuemax": "100", "aria-orientation": "horizontal" }, text);
+    // Named, as the fader is, so a strip rebuilt around it gives it the focus back (`giveBack`).
+    cuff.name = `${input.name}-cuff-${which ? "end" : "start"}`;
+    cuff.setAttribute("name", cuff.name);
+    // A drag is the pressed cuff's (it holds the pointer), or, where the
+    // two are stacked closer than a cuff's width, whichever the first move
+    // goes towards (`R.cuffPick`): the start leftwards, the end rightwards,
+    // so a pair at [99, 100] can always be pulled apart.
+    const finish = (send) => {
+      const d = draft;
+      if (!d || d.el !== cuff) return;
+      draft = null;
+      for (const x of handles) x.cuff.classList.remove("dragging");
+      if (send && (d.fade[0] !== d.from[0] || d.fade[1] !== d.from[1])) commit(d.fade);
+      draw();
+    };
+    cuff.addEventListener("pointerdown", (event) => {
+      if ((event.button !== undefined && event.button > 0) || !shown || stopped()) return;
+      event.preventDefault();
+      try { cuff.setPointerCapture(event.pointerId); } catch { /* gone */ }
+      const fade = queued || sent || shown.fade;
+      const picked = R.cuffPick(fade, which, 0, input.getBoundingClientRect().width);
+      draft = { which: picked, fade: [...fade], from: [...fade], id: event.pointerId, el: cuff, x: event.clientX };
+      if (picked !== null) handles[picked].cuff.classList.add("dragging");
+      cuff.focus({ preventScroll: true });
+    });
+    cuff.addEventListener("pointermove", (event) => {
+      if (!draft || draft.el !== cuff || draft.id !== event.pointerId) return;
+      const rect = input.getBoundingClientRect();
+      if (draft.which === null) {
+        draft.which = R.cuffPick(draft.fade, which, event.clientX - draft.x, rect.width);
+        if (draft.which === null) return;
+        handles[draft.which].cuff.classList.add("dragging");
+        if (draft.which !== which) handles[draft.which].cuff.focus({ preventScroll: true });
+      }
+      draft.fade = R.cuffMoved(draft.fade, draft.which, R.cuffPercent(event.clientX, rect));
+      draw();
+    });
+    cuff.addEventListener("pointerup", () => finish(true));
+    for (const type of ["pointercancel", "lostpointercapture"]) {
+      cuff.addEventListener(type, () => { if (draft && draft.el === cuff && draft.id !== null) { draft.fade = draft.from; finish(false); } });
+    }
+    // The keys move it at once and send once let go, so a key held is one change.
+    cuff.addEventListener("keydown", (event) => {
+      if (!shown || stopped() || (draft && draft.id !== null)) return;  // not while a drag holds it
+      const base = draft && draft.which === which ? draft.fade : queued || sent || shown.fade;
+      const next = R.cuffKey(base, which, event.key);
+      if (!next) return;
+      event.preventDefault();
+      draft = { which, fade: next, from: draft && draft.which === which ? draft.from : [...base], id: null, el: cuff };
+      cuff.classList.add("keyed");  // its percent shown, as while dragged, until the focus goes
+      draw();
+    });
+    cuff.addEventListener("keyup", () => { if (draft && draft.id === null) finish(true); });
+    cuff.addEventListener("blur", () => {
+      cuff.classList.remove("keyed");
+      if (draft && draft.id === null) finish(true);
+    });
+    return { cuff, text };
+  });
+  function commit(fade) {
+    queued = fade;
+    if (!flushing) flush(shown.channel);
+  }
+  async function flush(channel) {
+    flushing = true;
+    try {
+      while (queued) {
+        if (state.pedalUi.pending) { await new Promise((done) => setTimeout(done, 50)); continue; }
+        const fade = queued;
+        queued = null;
+        const board = pedalBoard();
+        const choice = R.cuffCall(board, channel, fade, board.ask ? board.controller : null);
+        if (!choice) continue;
+        sent = fade;
+        await sendPedal(stripPedalTarget(channel), choice, { keep: true });
+        sent = null;
+      }
+    } finally {
+      flushing = false;
+      sent = queued = null;
+      render();
+    }
+  }
+  function draw(hide = false) {
+    shown = hide ? null : cuffsNow();
+    track.classList.toggle("cuffed", !!shown);
+    for (const part of [span, pedal, ...handles.map((x) => x.cuff)]) part.hidden = !shown;
+    if (!shown) { draft = null; return null; }
+    const fade = (draft && draft.fade) || queued || sent || shown.fade;
+    const off = stopped();
+    track.classList.toggle("busy", !!state.pedalUi.pending);
+    span.className = `cuff-span ${shown.heelHere ? "heel" : "toe"}`;
+    span.style.left = `${fade[0]}%`;
+    span.style.width = `${fade[1] - fade[0]}%`;
+    pedal.hidden = shown.pedal === null;
+    if (shown.pedal !== null) pedal.style.left = `${shown.pedal}%`;
+    handles.forEach(({ cuff, text }, which) => {
+      const said = R.cuffSaid(shown, which, fade);
+      cuff.classList.toggle("heel", shown.heelHere);
+      cuff.style.left = `${fade[which]}%`;
+      cuff.setAttribute("aria-valuenow", String(fade[which]));
+      cuff.setAttribute("aria-valuetext", said.text);
+      cuff.setAttribute("aria-label", said.label);
+      cuff.setAttribute("aria-disabled", String(!!off));
+      cuff.title = off || said.title;
+      text.textContent = said.text;
+    });
+    return shown;
+  }
+  const track = h("span", { class: "vol-track" }, input, span, pedal, ...handles.map((x) => x.cuff));
+  return { track, draw };
 }
 
 // ---------------------------------------------------------------- the rack (S1)
@@ -4669,6 +4823,7 @@ function blendPicks(board, t, pick, { locked, busy }) {
   const draft = pu.blendDraft && pu.blendDraft.key === t.key ? pu.blendDraft : null;
   const row = R.blendRow(board, t.path, t.blend.playing, draft);
   const controller = board.ask ? board.controller : null;
+  const even = row.now ? R.blendEven(board, t.path, controller) : null;
   const chosen = (other, control) => {
     const choice = R.blendChoice(board, t.path, other, control, controller);
     if (choice) { pu.blendDraft = null; choosePedal(t, choice); return; }
@@ -4679,7 +4834,11 @@ function blendPicks(board, t, pick, { locked, busy }) {
     pick(`pedal-blend-${t.path}`, `${t.what} blend`, row.controlOptions, row.control, (value) => chosen(row.other, value), "blend"),
     pick(`pedal-blend-with-${t.path}`, `${t.what} blend with`, row.withOptions, row.other, (value) => chosen(value, row.control), "with"),
     row.swap ? h("button", { type: "button", class: "rig-act small pedal-swap", disabled: busy || !!locked,
-      title: locked || row.swap.title, onclick: () => choosePedal(t, R.blendSwap(board, t.path, controller)) }, row.swap.label) : null);
+      title: locked || row.swap.title, onclick: () => choosePedal(t, R.blendSwap(board, t.path, controller)) }, row.swap.label) : null,
+    // Even (#222): both channels' cuffs back to the whole travel; where the
+    // two lanes meet now is said in its title.
+    even ? h("button", { type: "button", class: "rig-act small pedal-even", disabled: busy || !!locked || even.disabled,
+      title: locked || even.title, onclick: () => choosePedal(t, even.choice) }, even.label) : null);
 }
 
 function pedalLockRefusal() {
@@ -4705,7 +4864,10 @@ function choosePedal(t, choice) {
   sendPedal(t, choice);
 }
 
-async function sendPedal(t, choice) {
+// `keep`: a blend's cuffs (#222), moved on a fader rather than in a panel:
+// a panel open stays open and the focus stays on the cuff; a refusal opens
+// the strip's panel, where a refusal is said.
+async function sendPedal(t, choice, { keep = false } = {}) {
   const pu = state.pedalUi;
   if (pu.pending) return;
   const fromPanel = !!(document.activeElement && document.activeElement.closest(".pedal-panel-slot"));
@@ -4723,7 +4885,7 @@ async function sendPedal(t, choice) {
   pu.result = R.pedalOutcome(choice.what, answer);
   pu.restartConfirm = false;
   if (answer.ok) {
-    pu.open = null;
+    if (!keep) pu.open = null;
     pu.blendDraft = null;
     await refreshMidi(true);
     const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
@@ -4733,9 +4895,10 @@ async function sendPedal(t, choice) {
     // restart, which would drop it. Offered as one step, save then assign,
     // so the restart that plays it is offered after the save.
     pu.refused = { key: t.key, reason: `Not assigned: ${answer.reason}`, saveThen: answer.code === "unsaved" ? choice : null };
+    if (keep) pu.open = t.key;
   }
   render();
-  if (answer.ok) {
+  if (answer.ok && !keep) {
     const offer = document.querySelector(".activity .pedal-result .offer");
     if (pu.result.offer && offer) {
       // A restart plays it: the offer, in the activity zone, is where the
@@ -5280,7 +5443,18 @@ function stripsRegion(el, model, unsaved) {
         h("p", { class: "sub master-says" })), R.MASTER) : null,
     ];
   });
-  if (listRebuilt) giveBack(parts.list, typing);
+  // A list rebuilt with no live strip and then whole again (a /live read
+  // refused while /health said the agent was free, as an assignment's
+  // re-plan can make it) gives the focus back on the second rebuild. It is
+  // kept only across that: the first rebuild with live strips gives it back
+  // or drops it, and so does anything else taking the focus meanwhile, so a
+  // channel removed and brought back later is never handed a stale focus.
+  const nowhere = !document.activeElement || document.activeElement === document.body;
+  const held = typing || (nowhere ? parts.focusLost || null : null);
+  if (listRebuilt) {
+    giveBack(parts.list, held);
+    parts.focusLost = held && !live.length ? held : null;
+  } else if (!nowhere) parts.focusLost = null;
   const playing = [...(parts.pedals || new Map()).keys()];
   for (const [name, [pedal, panel]] of parts.pedals || []) pedalSlots(pedal, panel, stripPedalTarget(name, playing));
   // The open tab's strip is marked, in place: choosing a tab rebuilds no strip.
