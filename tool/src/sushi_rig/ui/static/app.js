@@ -2606,7 +2606,12 @@ function cuffsOf(channel) {
 // While an assignment is on its way (busy) a cuff let go waits for it, and
 // only the latest of those is sent, so keys pressed faster than the agent
 // answers are not lost. `draw()` gives the cuffs drawn, or null when the
-// channel is not blended; `draw(true)` hides them.
+// channel is not blended; `draw(true)` hides them. A move starts from the
+// file as read now, not as last drawn: while a command runs (an
+// assignment's own re-plan among them) the page reads no /live and draws
+// no strip, so an answer that comes then would leave the drawn cuffs a call
+// behind, and a key pressed next moved from there and was lost (#275). For
+// the same reason the track draws itself once its calls are done.
 function cuffTrack(input, cuffsNow) {
   const span = h("span", { class: "cuff-span", "aria-hidden": "true" });
   const pedal = h("span", { class: "cuff-pedal", "aria-hidden": "true" });
@@ -2636,7 +2641,7 @@ function cuffTrack(input, cuffsNow) {
       draw();
     };
     cuff.addEventListener("pointerdown", (event) => {
-      if ((event.button !== undefined && event.button > 0) || !shown || stopped()) return;
+      if ((event.button !== undefined && event.button > 0) || stopped() || !draw()) return;
       event.preventDefault();
       try { cuff.setPointerCapture(event.pointerId); } catch { /* gone */ }
       const fade = queued || sent || shown.fade;
@@ -2663,7 +2668,7 @@ function cuffTrack(input, cuffsNow) {
     }
     // The keys move it at once and send once let go, so a key held is one change.
     cuff.addEventListener("keydown", (event) => {
-      if (!shown || stopped() || (draft && draft.id !== null)) return;  // not while a drag holds it
+      if (stopped() || (draft && draft.id !== null) || !draw()) return;  // not while a drag holds it
       const base = draft && draft.which === which ? draft.fade : queued || sent || shown.fade;
       const next = R.cuffKey(base, which, event.key);
       if (!next) return;
@@ -2701,6 +2706,7 @@ function cuffTrack(input, cuffsNow) {
       flushing = false;
       sent = queued = null;
       render();
+      draw();  // render draws no strip while a command runs (no /live)
     }
   }
   function draw(hide = false) {
