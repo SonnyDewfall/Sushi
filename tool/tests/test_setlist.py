@@ -207,6 +207,18 @@ def test_the_current_song_removed_is_the_song_that_followed_it_or_the_last():
     assert S.follow(old, (), 1) == (None, "emptied")
 
 
+def test_the_current_song_removed_from_a_run_of_one_rig_is_followed_by_the_song_after_it():
+    """#224's part 3 review: matched by kind alone, [A, B, A] less its first
+    A matched the first A to the second, "kept", and B was skipped."""
+    a, b = Song("clean"), Song("lead")
+    assert S.follow((a, b, a), (b, a), 0) == (0, "removed")
+    assert S.follow((a, b, a), (b, a), 2) == (1, "kept"), "the second A is the one that stayed"
+    assert S.follow((a, b, a), (a, b), 2) == (1, "removed"), "the last A removed: the last song"
+    assert S.follow((a, a, b), (a, b), 0) == (0, "removed"), \
+        "of two alike in a row, the first removed: the second, which followed it, is first now"
+    assert S.follow((a, b, a, b), (a, b, b), 2) == (2, "removed")
+
+
 def test_the_current_song_retitled_or_put_on_another_rig_in_place_is_an_edit_not_a_removal():
     """PR #260's review: matched by rig and name, a song whose title or rig
     changed was "removed", and current moved on, so C skipped a song."""

@@ -1018,3 +1018,113 @@ def test_the_remaining_refusals_only_invalid_and_gone(tmp_path, monkeypatch):
         assert runner.calls == []
 
     served(agent, test)
+
+
+# --------------------------------------------------------------------------- #
+# #224's part 3 review: an edit says what it was made on (`base`)
+# --------------------------------------------------------------------------- #
+
+def songs_json(*rigs):
+    return [{"rig": r} for r in rigs]
+
+
+def test_an_edit_made_on_the_list_and_song_that_are_there_is_written(tmp_path):
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 1), gig=GIG)
+
+    async def test(client):
+        r = await client.post("/setlists/gig/songs", json={
+            "songs": songs_json("lead", "clean", "guitar_vocal"), "song": 0,
+            "base": {"songs": songs_json(*GIG), "song": 1}})
+        said = await r.json()
+        assert r.status == 200 and said["how"] == "saved", said
+        assert [s.rig for s in S.read(tmp_path, "gig")[1]] == ["lead", "clean", "guitar_vocal"]
+        assert world.state["setlist"] == {"name": "gig", "song": 0}
+        # Not playing: the song believed is none, and that matches too.
+        r = await client.post("/setlists/other/songs", json={"songs": songs_json("lead"), "base": {"songs": [], "song": None}})
+        assert r.status == 200 and (await r.json())["how"] == "saved"
+
+    rigs_and(tmp_path, other=[])
+    served(agent, test)
+
+
+def test_an_edit_made_on_a_list_that_has_changed_since_is_refused_and_writes_nothing(tmp_path):
+    agent, fake, world, runner = setlist_agent(tmp_path, gig=GIG)
+    before = S.path_of(tmp_path, "gig").read_bytes()
+
+    async def test(client):
+        # Made on the list as it was before another page took lead out.
+        r = await client.post("/setlists/gig/songs", json={
+            "songs": songs_json("clean", "guitar_vocal", "lead", "x"), "base": {"songs": songs_json("clean", "guitar_vocal", "lead")}})
+        said = await r.json()
+        assert r.status == 409 and said["code"] == "changed", said
+        assert "has changed since this edit's songs were read" in said["reason"]
+        assert S.path_of(tmp_path, "gig").read_bytes() == before
+        assert (await (await client.get("/undo")).json())["next"] is None, "no Undo step"
+        # A name told apart: a song retitled since is a change too.
+        r = await client.post("/setlists/gig/songs", json={
+            "songs": songs_json(*GIG), "base": {"songs": [{"rig": "clean", "name": "Opener"}, {"rig": "lead"}, {"rig": "guitar_vocal"}]}})
+        assert r.status == 409 and (await r.json())["code"] == "changed"
+
+    served(agent, test)
+
+
+def test_an_edit_made_on_a_song_since_moved_by_c_is_refused_and_writes_nothing(tmp_path):
+    """The page believed song 1 current; C has since moved to song 2: its
+    edit's `song` would put the state file back on song 1 while song 2's rig
+    plays."""
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 2), gig=GIG)
+    before = S.path_of(tmp_path, "gig").read_bytes()
+
+    async def test(client):
+        r = await client.post("/setlists/gig/songs", json={
+            "songs": songs_json("lead", "clean", "guitar_vocal"), "song": 0,
+            "base": {"songs": songs_json(*GIG), "song": 1}})
+        said = await r.json()
+        assert r.status == 409 and said["code"] == "changed", said
+        assert "song 3 is playing, not song 2" in said["reason"]
+        assert S.path_of(tmp_path, "gig").read_bytes() == before
+        assert world.state["setlist"] == {"name": "gig", "song": 2}
+        # Believed playing, and none is.
+        world.state.pop("setlist")
+        r = await client.post("/setlists/gig/songs", json={
+            "songs": songs_json("lead"), "base": {"songs": songs_json(*GIG), "song": 0}})
+        assert r.status == 409 and "no song of it is playing, not song 1" in (await r.json())["reason"]
+        # The song not said: the list alone is checked.
+        r = await client.post("/setlists/gig/songs", json={"songs": songs_json("lead"), "base": {"songs": songs_json(*GIG)}})
+        assert r.status == 200
+
+    served(agent, test)
+
+
+def test_an_edit_with_no_base_is_written_as_before_and_a_base_that_is_not_one_is_400(tmp_path):
+    agent, fake, world, runner = setlist_agent(tmp_path, gig=GIG)
+
+    async def test(client):
+        # Changed by hand since anyone read it: with no base, nothing is checked.
+        S.write(tmp_path, "gig", S.dump((S.Song("lead"),)).encode())
+        r = await client.post("/setlists/gig/songs", json={"songs": songs_json("clean")})
+        assert r.status == 200 and (await r.json())["how"] == "saved"
+        for base, said in (([], "base must be"), ({"song": 0}, "base.songs is required"),
+                           ({"songs": [{"rog": "x"}]}, "base cannot be read"),
+                           ({"songs": [], "song": -1}, "base.song is the song"),
+                           ({"songs": [], "song": True}, "base.song is the song"),
+                           ({"songs": [], "when": 1}, "nobody reads base.when")):
+            r = await client.post("/setlists/gig/songs", json={"songs": songs_json("clean"), "base": base})
+            assert r.status == 400 and said in (await r.json())["reason"], (base, await r.json())
+
+    served(agent, test)
+
+
+def test_the_playing_song_removed_from_a_run_of_one_rig_makes_the_song_after_it_current(tmp_path):
+    """[A, B, A] with song 1 (the first A) playing, less that song, is [B, A]:
+    B, which followed it, is current, not the second A."""
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0), gig=["guitar_vocal", "lead", "guitar_vocal"])
+
+    async def test(client):
+        r = await client.post("/setlists/gig/songs", json={"songs": songs_json("lead", "guitar_vocal")})
+        said = await r.json()
+        assert said["current"] == {"how": "removed", "song": 0, "was": 0}, said
+        assert world.state["setlist"] == {"name": "gig", "song": 0}
+        assert runner.calls == []
+
+    served(agent, test)

@@ -4960,11 +4960,14 @@ export function songsBody(songs) {
 // after it, for the playing setlist: the page knows where a song it moved
 // went better than a match by rig and name, which two songs on one rig
 // would confuse. Left out for a setlist that is not playing (the agent
-// refuses it there) and for a removed current song (the agent's rule
-// then: the song that followed it is current, no switch).
-export function setlistSongsCall(name, songs, song = null) {
+// refuses it there) and for one the edit empties. `base` is what the edit
+// was made on, `{songs, current}` as the page read them: the agent refuses
+// the save (409 `changed`) when the file's songs, or the song playing, are
+// no longer those (an Undo, another page, a press of C since).
+export function setlistSongsCall(name, songs, song = null, base = null) {
   return { path: `/setlists/${encodeURIComponent(name)}/songs`,
-    json: { songs: songsBody(songs), ...(Number.isInteger(song) ? { song } : {}) } };
+    json: { songs: songsBody(songs), ...(Number.isInteger(song) ? { song } : {}),
+      ...(base ? { base: { songs: songsBody(base.songs), song: Number.isInteger(base.current) ? base.current : null } } : {}) } };
 }
 
 // One edit of the list, pure: `{op: "add", rig, at}` (a new song at `at`,
@@ -4974,7 +4977,9 @@ export function setlistSongsCall(name, songs, song = null) {
 // this setlist is not playing. `{songs, at, rig, title, said, current}`:
 // the list after, where the edited song is, the words for the activity bar
 // ("Added" · "song 4"), and the current song after (null: not playing, or
-// the current song itself removed). Null for an edit that changes nothing.
+// no songs left). The current song removed, the song that followed it is
+// current, at the same place (the last song when none followed), as the
+// agent's own rule has it. Null for an edit that changes nothing.
 export function setlistEdit(songs, edit, current = null) {
   const list = (songs || []).map((s) => ({ rig: s.rig, name: typeof s.name === "string" && s.name ? s.name : null }));
   const n = list.length;
@@ -4990,7 +4995,8 @@ export function setlistEdit(songs, edit, current = null) {
     if (!(Number.isInteger(edit.index) && edit.index >= 0 && edit.index < n)) return null;
     const [gone] = list.splice(edit.index, 1);
     return { songs: list, at: edit.index, rig: gone.rig, title: "Removed", said: `song ${edit.index + 1}`,
-      current: !playing || current === edit.index ? null : edit.index < current ? current - 1 : current };
+      current: !playing || !list.length ? null : current === edit.index ? Math.min(edit.index, list.length - 1)
+        : edit.index < current ? current - 1 : current };
   }
   if (edit.op === "move") {
     const from = edit.from;
@@ -5092,7 +5098,7 @@ export function setlistRows(songs, current = null) {
 
 // What an edit is refused for before it is sent, or null.
 export function setlistEditBlocked({ locked = false, pending = false } = {}) {
-  if (locked) return SETLIST_LOCKED;
+  if (locked) return lockRefusal(true, "setlist");
   if (pending) return "One setlist change at a time: the last is still being written.";
   return null;
 }
@@ -5166,6 +5172,9 @@ export function setlistChoices(listAnswer, playing = null) {
 // said, detail}`. `title` is the page's ("Not added", "Not played").
 export function setlistRefused(title, answer) {
   const reason = answer.reason || "no reason given";
+  // Made on a list or a song that has changed since (409 `changed`): said
+  // as that, and the page reads the setlist again rather than send it again.
+  if (answer.code === "changed") return { ok: false, title: "Changed elsewhere", said: "Read again", detail: `${title}: ${reason}` };
   return { ok: false, title, said: answer.code === "busy" ? "Busy" : shortSaid(reason, 40, title), detail: reason };
 }
 

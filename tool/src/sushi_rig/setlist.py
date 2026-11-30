@@ -370,28 +370,37 @@ def band(name: str, songs: Sequence[Song], current: int, rigs: Sequence[str]) ->
 # --------------------------------------------------------------------------- #
 
 def _matched(old: Sequence[Song], new: Sequence[Song]) -> dict[int, int]:
-    """Old index -> new index for each song the edit kept: songs are matched
-    by what they are (rig and name), the k-th of a kind before to the k-th
-    after, so a song moved is found where it went, and of two songs alike,
-    which is which matters only for their order, which this keeps."""
-    seen_new: dict[Song, list[int]] = {}
-    for i, song in enumerate(new):
-        seen_new.setdefault(song, []).append(i)
-    taken: dict[Song, int] = {}
-    out = {}
+    """Old index -> new index for each song the edit kept. First by order:
+    the longest runs the two lists share, in place (`difflib`'s matching
+    blocks), so a song taken out of a run of rigs that repeat is the one
+    gone, and the songs after it keep their entries ([A, B, A] less its first
+    A is [B, A]: B and the second A kept, the first A removed; matched by kind
+    alone, the first A was "kept" as the second and B was skipped, #224's
+    part 3 review). Then by what they are (rig and name), the k-th left of a
+    kind before to the k-th left after, so a song moved out of its run is
+    found where it went."""
+    from difflib import SequenceMatcher
+
+    out: dict[int, int] = {}
+    for block in SequenceMatcher(None, list(old), list(new), autojunk=False).get_matching_blocks():
+        for k in range(block.size):
+            out[block.a + k] = block.b + k
+    taken = set(out.values())
+    free: dict[Song, list[int]] = {}
+    for j, song in enumerate(new):
+        if j not in taken:
+            free.setdefault(song, []).append(j)
     for i, song in enumerate(old):
-        k = taken.get(song, 0)
-        places = seen_new.get(song, [])
-        if k < len(places):
-            out[i] = places[k]
-        taken[song] = k + 1
+        if i not in out and free.get(song):
+            out[i] = free[song].pop(0)
     return out
 
 
 def follow(old: Sequence[Song], new: Sequence[Song], current: int) -> tuple[int | None, str]:
     """The current song's index after the songs `old` became `new`, and how:
 
-    - `kept`: the same song, wherever it went (`_matched`);
+    - `kept`: the same song, wherever it went (`_matched`: by order first,
+      then by rig and name);
     - `edited`: no song is the same, but the new list has a song nothing
       was matched to at the current song's place: the same entry, its name
       or its rig changed in place. It stays current, and its rig is not

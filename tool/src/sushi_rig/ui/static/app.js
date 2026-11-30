@@ -1574,6 +1574,7 @@ async function undo(opts = {}) {
     // A setlist's edit undone (#224): its songs read again, and the rig
     // "just added" is no longer that.
     state.setlistUi.added = null;
+    state.setlistUi.version += 1;  // a read from before the Undo is dropped
     if (setlistsShown()) refreshSetlists(true).then(render);
   }
 }
@@ -3651,6 +3652,9 @@ function drawerHome(parts) {
 document.addEventListener("keydown", (event) => {
   if (!state.drawer || !state.drawerParts) return;
   if (event.key === "Escape") {
+    // Taken already by what had the focus (the New setlist name closes its
+    // own form): not the drawer's too.
+    if (event.defaultPrevented) return;
     event.preventDefault();
     if (state.setlistUi.drag) { dragEnd(false); return; }
     closeDrawer();
@@ -3973,7 +3977,13 @@ async function refreshSetlists(force = false) {
   const name = ui.open;
   if (!name) { ui.answer = null; return true; }
   const answer = await request("GET", `/setlists/${encodeURIComponent(name)}`);
-  if (ui.version === version && ui.open === name) ui.answer = answer;
+  if (ui.version === version && ui.open === name) {
+    // A list changed under the page (another page, an Undo): the rig "just
+    // added" is no longer known to be where it was.
+    const rigsOf = (a) => JSON.stringify(a && a.ok ? a.body.songs.map((x) => [x.rig, x.name ?? null]) : null);
+    if (rigsOf(answer) !== rigsOf(ui.answer)) ui.added = null;
+    ui.answer = answer;
+  }
   return true;
 }
 
@@ -4093,7 +4103,7 @@ function setlistParts({ list, choices, open, rows, acts, blocked, playing, added
   }
   if (open) {
     const songs = h("ol", { class: "setlist-songs", "aria-label": `Songs of ${open.name}`, "aria-busy": String(!!ui.pending) },
-      rows.map((r) => songRow(r, rows.length, blocked, added)));
+      rows.map((r) => songRow(r, rows.length, blocked, added, open)));
     out.push(songs);
     if (!rows.length) out.push(h("p", { class: "setlist-none" }, "No songs yet"));
     out.push(h("button", { type: "button", class: "setlist-add", "data-focus": "add-rigs", "aria-haspopup": "dialog",
@@ -4128,10 +4138,12 @@ function setlistParts({ list, choices, open, rows, acts, blocked, playing, added
 
 // One song: its grip (a drag moves it), its number, its name (a tap chooses
 // it for Play or Go), what it is ("now", "missing", "added"), ↑ ↓ and ×.
-function songRow(r, count, blocked, added) {
+// Each edit is made on `open`, the setlist as read when the row was drawn,
+// and says so (`setlistApply`'s base).
+function songRow(r, count, blocked, added, open) {
   const ui = state.setlistUi;
   const chosen = ui.chosen === r.index;
-  const just = !!added && added.at === r.index;
+  const just = !!added && added.at === r.index && added.rig === r.rig;
   const tag = r.current ? ["now", "The song playing"] : r.missing ? ["missing", r.why] : just ? ["added", "Just added"] : null;
   const step = (dir) => {
     const to = dir === "up" ? r.index - 1 : r.index + 1;
@@ -4139,7 +4151,7 @@ function songRow(r, count, blocked, added) {
     return h("button", { type: "button", class: "song-step", "data-focus": `${dir}:${r.index}`,
       "aria-label": `Move song ${r.n} ${dir}`, disabled: !!blocked || end,
       title: blocked || (end ? null : `Move ${r.title} ${dir}, to song ${to + 1}`),
-      onclick: () => setlistApply({ op: "move", from: r.index, to, focus: dir }) }, dir === "up" ? "↑" : "↓");
+      onclick: () => setlistApply({ op: "move", from: r.index, to, focus: dir }, open) }, dir === "up" ? "↑" : "↓");
   };
   const grip = h("span", { class: `song-grip${blocked ? " off" : ""}`, "aria-hidden": "true",
     title: blocked || "Drag to move it; ↑ and ↓ do the same" }, "⠿");
@@ -4154,21 +4166,25 @@ function songRow(r, count, blocked, added) {
   step("up"), step("down"),
   h("button", { type: "button", class: "song-del", "data-focus": `del:${r.index}`, "aria-label": `Remove song ${r.n}, ${r.title}`,
     disabled: !!blocked, title: blocked || `Remove song ${r.n}, ${r.title}: Undo puts it back`,
-    onclick: () => setlistApply({ op: "remove", index: r.index }) }, "×"));
+    onclick: () => setlistApply({ op: "remove", index: r.index }, open) }, "×"));
   grip.addEventListener("pointerdown", (event) => {
     if (R.setlistEditBlocked({ locked: state.locked })) return;
-    dragStart(event, row, { from: r.index, rig: r.rig, label: r.title });
+    dragStart(event, row, { from: r.index, rig: r.rig, label: r.title, base: open });
   });
   return row;
 }
 
-// An edit of the setlist open (R.setlistEdit), sent as the whole list. The
-// playing setlist's current song is sent with it (`song`) when the page and
-// /health agree on it; otherwise the agent follows it by its entry.
-async function setlistApply(edit) {
+// An edit of the setlist open (R.setlistEdit), sent as the whole list, with
+// what it was made on (`base`: the songs and the current song as read, the
+// snapshot a row or a drag was drawn from), so the agent refuses it (409
+// `changed`) when either has changed since: an Undo, another page, a press
+// of C. Refused so, it is said as "Changed elsewhere" and the setlist is
+// read again; it is never sent again by itself. For the playing setlist the
+// current song after it is sent too (`song`), checked by the same base.
+async function setlistApply(edit, base = openSetlist()) {
   const ui = state.setlistUi;
-  const open = openSetlist();
-  if (!open || ui.pending) return;
+  const open = base;
+  if (!open || open.name !== ui.open || ui.pending) return;
   const verb = { add: "added", remove: "removed", move: "moved" }[edit.op];
   const refusal = R.setlistEditBlocked({ locked: state.locked });
   if (refusal) {
@@ -4176,14 +4192,12 @@ async function setlistApply(edit) {
     render();
     return;
   }
-  const band = R.setlistPlaying(state.health);
-  const sure = open.current !== null && !!band && band.name === open.name && band.song === open.current;
   const done = R.setlistEdit(open.songs, edit, open.current);
   if (!done) return;
   ui.pending = "edit";
   ui.version += 1;
   render();
-  const call = R.setlistSongsCall(open.name, done.songs, sure ? done.current : null);
+  const call = R.setlistSongsCall(open.name, done.songs, done.current, open);
   let answer;
   try {
     answer = await request("POST", call.path, call.json);
@@ -4208,6 +4222,7 @@ async function setlistApply(edit) {
     armNotices();
   } else {
     ui.said = { ...R.setlistRefused(`Not ${verb}`, answer), rig: done.rig };
+    if (answer.code === "changed") ui.added = null;
   }
   render();
   kick();
@@ -4221,6 +4236,7 @@ async function setlistSong(kind, song = null) {
   const open = openSetlist();
   if (ui.pending || state.pending || (kind !== "leave" && !open)) return;
   ui.pending = "song";
+  ui.version += 1;
   render();
   let answer;
   try {
@@ -4228,6 +4244,7 @@ async function setlistSong(kind, song = null) {
       : await request("POST", "/rig/setlist/play", Number.isInteger(song) ? { setlist: open.name, song } : { setlist: open.name });
   } finally {
     ui.pending = null;
+    ui.version += 1;
   }
   if (answer.ok) {
     ui.chosen = null;
@@ -4302,12 +4319,16 @@ async function createSetlist() {
   const taken = state.setlists && state.setlists.ok ? state.setlists.body.setlists.map((s) => s.name) : [];
   if (ui.pending || state.locked || R.checkSetlistName(name, taken)) return;
   ui.pending = "edit";
+  // A read of the setlists in flight from before is dropped (`refreshSetlists`):
+  // it would open what it saw, not the setlist made.
+  ui.version += 1;
   drawNewSetlist();
   let answer;
   try {
     answer = await request("POST", "/setlists/new", { name });
   } finally {
     ui.pending = null;
+    ui.version += 1;
   }
   if (answer.ok) {
     Object.assign(ui, { newOpen: false, newName: "", form: null, focus: "add-rigs" });
@@ -4332,12 +4353,15 @@ async function deleteSetlist(name) {
   if (ui.pending) return;
   if (state.locked) { ui.said = { ok: false, title: "Not deleted", said: "Locked", detail: R.SETLIST_LOCKED }; render(); return; }
   ui.pending = "edit";
+  // As a new setlist's: a read from before would open the setlist deleted.
+  ui.version += 1;
   render();
   let answer;
   try {
     answer = await request("POST", `/setlists/${encodeURIComponent(name)}/delete`, {});
   } finally {
     ui.pending = null;
+    ui.version += 1;
   }
   if (answer.ok) {
     if (ui.open === name) Object.assign(ui, { open: null, answer: null, chosen: null, added: null, more: false, focus: "pick" });
@@ -4457,8 +4481,12 @@ function dragStart(event, source, what) {
   const ui = state.setlistUi;
   if ((event.button !== undefined && event.button > 0) || ui.drag || ui.pending) return;
   const handle = event.currentTarget;
+  // The setlist as it is now, which the drop is an edit of (not the list a
+  // poll may have read by the time it lands): `setlistApply`'s base.
+  const base = what.base || openSetlist();
+  if (!base) return;
   try { handle.setPointerCapture(event.pointerId); } catch { return; }
-  const d = { id: event.pointerId, handle, source, ...what, x: event.clientX, y: event.clientY, started: false, gap: null,
+  const d = { id: event.pointerId, handle, source, ...what, base, x: event.clientX, y: event.clientY, started: false, gap: null,
     ghost: null, gapEl: null };
   const mine = (e) => ui.drag === d && e.pointerId === d.id;
   const listeners = {
@@ -4516,8 +4544,8 @@ function dragEnd(drop) {
   d.source.classList.remove("drag-source", "drag-moving", "drag-over");
   const gap = drop && d.started ? d.gap : null;
   if (gap !== null) {
-    if (d.from === null) setlistApply({ op: "add", rig: d.rig, at: gap });
-    else if (gap !== d.from) setlistApply({ op: "move", from: d.from, to: gap, how: "drag" });
+    if (d.from === null) setlistApply({ op: "add", rig: d.rig, at: gap }, d.base);
+    else if (gap !== d.from) setlistApply({ op: "move", from: d.from, to: gap, how: "drag" }, d.base);
   }
   // Outside the event that ended it, as a knob's drag is: what was held
   // unchanged under it takes its changes then.

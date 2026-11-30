@@ -1390,7 +1390,17 @@ edit"`), as a rig file edit is:
   answered `missing: true`; a list that is not one is `400` with every problem
   (`problems`). Answers `{name, file, count, how: "saved" | "unchanged",
   playing, song, songs}`; a list that changes nothing is `unchanged`, and no
-  Undo step.
+  Undo step. `"base": {"songs": [...], "song"?}`, optional (#224's part 3
+  review), is what the edit was made on: the songs as the sender read them,
+  and the current song it believed (an index from 0, or null for none
+  playing). When the file's songs are not `base.songs`, or `base.song` is
+  given and this setlist's playing song now is not it, the save is refused,
+  `409 changed`, and nothing is written: an Undo, another page's edit or a
+  press of C came between the read and the edit, which would otherwise put
+  back what was undone, lose the other edit, or put the state file on a song
+  whose rig is not the one up. The page sends it with every edit, reads the
+  setlist again on a 409 and says "Changed elsewhere"; it never sends the
+  edit again by itself. Without `base`, nothing is checked, as before.
 - `POST /setlists/<name>/rename {"name"}`: by a link that never moves over a
   file of the new name (`409 taken`). The playing setlist may be renamed: the
   state file follows. Answers `{name, was, file, how: "renamed", playing}`.
@@ -1402,9 +1412,11 @@ edit"`), as a rig file edit is:
 **Editing the playing setlist** is allowed. The agent holds no lock of the
 page's: the page's Lock decides what it lets a player change, as it does for a
 rig file. When a save of its songs moves or removes the current song, the
-current song follows its entry (`setlist.follow`): songs are matched by what
-they are (rig and name), the k-th of a kind before to the k-th after, so a
-song moved is found where it went. The answer's `current` says how:
+current song follows its entry (`setlist.follow`): songs are matched first
+by order, the longest runs the two lists share (so of [A, B, A] less its
+first A, B and the second A are the ones kept, and B follows the song
+removed), then by what they are (rig and name), the k-th of a kind left
+before to the k-th left after, so a song moved is found where it went. The answer's `current` says how:
 
 - `kept`: the same song, wherever it went;
 - `edited`: the song at its place is new to the list, its title or its rig
@@ -1503,8 +1515,8 @@ switched, and the answer's `current` (`{song, was}`) says where it is left:
   is no longer followed.
 
 The page's Lock holds a setlist edit's Undo (`rig.js`'s `UNDO_LOCKED_ACTS`),
-as it holds the edits themselves (`lockRefusal(…, "setlist")`); Play and
-Leave are not held, as the rack's picker is not.
+as it holds the edits themselves (`setlistEditBlocked`, whose words are
+`SETLIST_LOCKED`); Play and Leave are not held, as the rack's picker is not.
 
 **A rig deleted** (`POST /rigs/<name>/delete`, below) names the setlists with a
 song on it, `setlists` in its answer and a sentence in its `note`, and is not

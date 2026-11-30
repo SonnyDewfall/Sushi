@@ -583,9 +583,15 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   rig's rule, then **Create** (`POST /setlists/new`). Every edit sends the
   whole list (`POST /setlists/<name>/songs`) and is one step of the one
   Undo, whose title says it ("Undo songs of friday"); for the playing
-  setlist the page sends which song is current after it (`song`) when it
-  and `/health` agree, so a song moved is followed exactly, two on the same
-  rig included. A song change is not an Undo step. What each did is said in
+  setlist the page sends which song is current after it (`song`), so a song
+  moved is followed exactly, two on the same rig included, and the current
+  song removed hands on to the song that followed it. Each edit also sends
+  what it was made on (`base`: the songs as the page read them, the row or
+  the drag's own, and the song it believed current); the agent refuses it
+  (`409 changed`) when either has changed since, an Undo, another page or a
+  press of C between two reads, and the page says **Changed elsewhere**
+  (the agent's words on hover), reads the setlist again, and does not send
+  the edit again. A song change is not an Undo step. What each did is said in
   the activity zone, the rig in its chip's place: "fuzz-lead · Added · song
   2", "Moved up · song 5", "Removed", "Playing · song 3", "Left", and a
   refusal kept until dismissed, the agent's words on hover. **Adding a
@@ -603,11 +609,13 @@ no Node and the UI has to run from a checkout. Two screens from the mockups
   with a mouse or a pen into the setlist: a gap opens between the songs
   where it would land ("2 fuzz-lead"), and the drop is one edit; let go
   elsewhere, nothing is added. On a phone the drawer is the sheet, and Add
-  with Place is the way in: a finger scrolls the list and is never a drag.
+  with Place is the way in: a finger on a rig's card scrolls the list and
+  never drags it (a song's grip, below, does drag by touch).
   A song moves by its grip the same way (pointer events, captured, a move
-  of 5 px before it is a drag, Escape or a lost pointer cancelling it), or
+  of 5 px before it is a drag, by a mouse, a pen or a finger, Escape or a
+  lost pointer cancelling it), or
   by ↑ and ↓, the focus staying on the song moved. A song may repeat a rig.
-  **The lock** holds every edit (`lockRefusal(…, "setlist")`: ↑ ↓ ×, the
+  **The lock** holds every edit (`setlistEditBlocked`, `SETLIST_LOCKED`: ↑ ↓ ×, the
   grips, Add, New setlist…, Delete, and their Undo), each off with the
   reason as its title; Play, Go and Leave are allowed locked, as the rack's
   picker switches rigs locked. The playing setlist can be edited unlocked.

@@ -132,18 +132,27 @@ def test_an_edit_is_the_whole_list_and_the_playing_song_follows_it(blank):
       return {
         add: e({op: 'add', rig: 'x', at: 1}, 2), addEnd: e({op: 'add', rig: 'b', at: 99}), addAfter: e({op: 'add', rig: 'x', at: 3}, 2),
         rmBefore: e({op: 'remove', index: 0}, 2), rmCurrent: e({op: 'remove', index: 2}, 2), rmAfter: e({op: 'remove', index: 3}, 2),
+        rmLast: e({op: 'remove', index: 3}, 3),
+        rmOnly: R.setlistEdit([{rig: 'a'}], {op: 'remove', index: 0}, 0).current,
         up: e({op: 'move', from: 3, to: 2}, 2), down: e({op: 'move', from: 0, to: 1}),
         dragCurrent: e({op: 'move', from: 2, to: 0, how: 'drag'}, 2), dragPast: e({op: 'move', from: 0, to: 3, how: 'drag'}, 2),
         same: e({op: 'move', from: 1, to: 1}), bad: e({op: 'remove', index: 7}),
         call: R.setlistSongsCall('fri day', [{rig: 'a', name: 'Opener', title: 'Opener'}, {rig: 'b', name: null}], 1),
         callNone: R.setlistSongsCall('f', [], null),
+        callBase: R.setlistSongsCall('f', [{rig: 'b'}], 0, {songs: [{rig: 'a', name: 'Opener'}, {rig: 'b', name: null}], current: 1}),
+        callBaseIdle: R.setlistSongsCall('f', [{rig: 'b'}], null, {songs: [], current: null}).json.base,
+        changed: R.setlistRefused('Not moved', {ok: false, status: 409, code: 'changed', reason: 'friday has changed since'}),
       };""")
     assert out["add"] == {"rigs": ["a", "x", "b", "c", "d"], "at": 1, "title": "Added", "said": "song 2", "current": 3}
     assert out["addEnd"]["rigs"] == ["a", "b", "c", "d", "b"] and out["addEnd"]["said"] == "song 5", "a rig may repeat"
     assert out["addEnd"]["current"] is None, "not playing: no song is sent"
     assert out["addAfter"]["current"] == 2
     assert out["rmBefore"]["current"] == 1 and out["rmAfter"]["current"] == 2
-    assert out["rmCurrent"]["current"] is None, "the current song removed: the agent's rule decides"
+    # #224's part 3 review: the current song removed, the song that followed
+    # it is current, at its place, sent as the agent's own rule has it.
+    assert out["rmCurrent"]["current"] == 2 and out["rmCurrent"]["rigs"] == ["a", "b", "d"]
+    assert out["rmLast"]["current"] == 2, "none followed: the last song"
+    assert out["rmOnly"] is None, "no songs left: none is current"
     assert out["rmCurrent"]["title"] == "Removed" and out["rmCurrent"]["said"] == "song 3"
     assert out["up"] == {"rigs": ["a", "b", "d", "c"], "at": 2, "title": "Moved up", "said": "song 3", "current": 3}
     assert out["down"]["title"] == "Moved down" and out["down"]["rigs"] == ["b", "a", "c", "d"]
@@ -153,6 +162,12 @@ def test_an_edit_is_the_whole_list_and_the_playing_song_follows_it(blank):
     assert out["call"] == {"path": "/setlists/fri%20day/songs",
                            "json": {"songs": [{"rig": "a", "name": "Opener"}, {"rig": "b"}], "song": 1}}
     assert out["callNone"] == {"path": "/setlists/f/songs", "json": {"songs": []}}
+    # What the edit was made on, for the agent to refuse it if that changed.
+    assert out["callBase"]["json"] == {"songs": [{"rig": "b"}], "song": 0,
+                                       "base": {"songs": [{"rig": "a", "name": "Opener"}, {"rig": "b"}], "song": 1}}
+    assert out["callBaseIdle"] == {"songs": [], "song": None}
+    assert out["changed"] == {"ok": False, "title": "Changed elsewhere", "said": "Read again",
+                              "detail": "Not moved: friday has changed since"}
 
 
 def test_the_gap_place_and_the_rigs_shelf(blank):
@@ -567,4 +582,174 @@ def test_the_library_from_a_chain_has_its_plugins_and_a_rigs_tab_beside_them(bro
     p.keyboard.press("Escape")
     expect(sheet).to_be_hidden()
     expect(p.get_by_role("button", name="Add after overdrive…", exact=True)).to_be_focused()
+    page.close()
+
+
+# --------------------------------------------------------------------------- #
+# #224's part 3 review
+# --------------------------------------------------------------------------- #
+
+class Hold:
+    """Every GET of `glob` held unanswered until `release`d: the page's read
+    of the setlists stays what it was, as between two polls. A held route is
+    seen only while Playwright is called (`pump`), never in a bare sleep.
+    `answered`: the agent is asked at once and its answer held back, so what
+    comes when released is what it said then (a read in flight across a
+    change); otherwise the request itself waits."""
+
+    def __init__(self, p, glob, answered=False):
+        self.p, self.held, self.on, self.answered = p, [], True, answered
+        p.route(glob, self._route)
+
+    def _route(self, route):
+        if self.on and route.request.method == "GET":
+            self.held.append((route, route.fetch() if self.answered else None))
+        else:
+            route.continue_()
+
+    def pump(self, ms=50):
+        self.p.wait_for_timeout(ms)
+
+    def release(self, count=None):
+        """The first `count` held answered now, or every one and no more held."""
+        if count is None:
+            self.on = False
+        take = self.held[:count] if count is not None else list(self.held)
+        del self.held[:len(take)]
+        for route, answer in take:
+            if answer is None:
+                route.continue_()
+            else:
+                route.fulfill(response=answer)
+
+
+ORIGINAL = ["electric_board", "clean", "electric-delay"]
+
+
+def test_an_edit_right_after_an_undo_is_refused_not_made_on_the_list_undone(browser, served):
+    page = open_page(browser, served)
+    p = page.page
+    expect(names(p)).to_have_count(3)
+    panel(p).get_by_role("button", name="Move song 3 up").click()
+    until(lambda: songs_of(served) == ["electric_board", "electric-delay", "clean"])
+    expect(names(p)).to_have_text(["Opener", "electric-delay", "clean"])
+    held = Hold(p, "**/setlists/friday")
+    undo_button(p).click()
+    until(lambda: songs_of(served) == ORIGINAL)
+    expect(p.locator(".activity .undo-said strong")).to_have_text("Undone: songs of friday")
+    # Not read again yet: the page still shows the move the Undo took back,
+    # and an edit made on it would have put the move back.
+    expect(names(p)).to_have_text(["Opener", "electric-delay", "clean"])
+    panel(p).get_by_role("button", name="Remove song 1, Opener").click()
+    expect(said(p).locator("strong")).to_have_text("Changed elsewhere")
+    expect(said(p)).to_have_attribute("title", re.compile(r"^Not removed: config/setlists/friday\.yaml has changed since"))
+    assert songs_of(served) == ORIGINAL
+    held.release()
+    expect(names(p)).to_have_text(["Opener", "clean", "electric-delay"])
+    p.wait_for_timeout(500)
+    assert songs_of(served) == ORIGINAL, "not sent again by itself"
+    page.close()
+
+
+def test_an_edit_made_before_c_moved_on_is_refused_and_the_song_stays_where_c_put_it(browser, served):
+    served.save.keep_setlist(("friday", 0))
+    page = open_page(browser, served)
+    p = page.page
+    expect(rows(p).nth(0)).to_have_class(re.compile("current"))
+    held = Hold(p, "**/setlists/friday")
+    # C, between two of the page's reads: song 3 is playing now.
+    served.save.keep_setlist(("friday", 2))
+    expect(rows(p).nth(0)).to_have_class(re.compile("current"))
+    panel(p).get_by_role("button", name="Move song 2 up").click()
+    expect(said(p).locator("strong")).to_have_text("Changed elsewhere")
+    expect(said(p)).to_have_attribute("title", re.compile("song 3 is playing, not song 1"))
+    assert served.save.state["setlist"] == {"name": "friday", "song": 2}
+    assert songs_of(served) == ORIGINAL
+    held.release()
+    expect(rows(p).nth(2)).to_have_class(re.compile("current"))
+    # Read again, the same edit goes through, and song 3 stays current.
+    panel(p).get_by_role("button", name="Move song 2 up").click()
+    until(lambda: songs_of(served) == ["clean", "electric_board", "electric-delay"])
+    assert served.save.state["setlist"] == {"name": "friday", "song": 2}
+    page.close()
+
+
+def test_the_playing_song_removed_from_a_run_of_one_rig_makes_the_next_song_current(browser, served):
+    (served.save.root / "config" / "setlists" / "encore.yaml").write_text(
+        "kind: setlist\nschema_version: 1\nsongs:\n- rig: electric_board\n- rig: clean\n- rig: electric_board\n")
+    served.save.keep_setlist(("encore", 0))
+    page = open_page(browser, served)
+    p = page.page
+    expect(panel(p).locator("select.setlist-pick")).to_have_value("encore")
+    expect(rows(p).nth(0)).to_have_class(re.compile("current"))
+    panel(p).get_by_role("button", name="Remove song 1, electric_board").click()
+    until(lambda: songs_of(served, "encore") == ["clean", "electric_board"])
+    until(lambda: served.save.state.get("setlist") == {"name": "encore", "song": 0})
+    expect(rows(p).nth(0)).to_have_class(re.compile("current"))
+    expect(rows(p).nth(1)).not_to_have_class(re.compile("current"))
+    page.close()
+
+
+def test_a_read_from_before_a_delete_does_not_open_the_setlist_deleted(browser, served):
+    lists = served.save.root / "config" / "setlists"
+    (lists / "aaa.yaml").write_text(FRIDAY)
+    page = open_page(browser, served)
+    p = page.page
+    expect(panel(p).locator("select.setlist-pick")).to_have_value("aaa")
+    expect(names(p)).to_have_count(3)
+    asked = []
+    p.on("request", lambda r: asked.append(r.url) if r.url.endswith("/setlists/aaa") else None)
+    held = Hold(p, "**/setlists", answered=True)
+    for _ in range(100):  # the next poll's read of the list, in flight
+        if held.held:
+            break
+        held.pump(100)
+    assert held.held
+    panel(p).get_by_role("button", name="More…").click()
+    panel(p).get_by_role("button", name="Delete aaa").click()
+    until(lambda: not (lists / "aaa.yaml").exists())
+    expect(said(p).locator("strong")).to_have_text("Deleted")
+    asked.clear()
+    held.release(count=1)  # the read from before the delete answers now
+    p.wait_for_timeout(800)
+    assert asked == [], "the list read before the delete is dropped, and aaa not opened again"
+    expect(panel(p).locator(".setlist-none.refused")).to_have_count(0)
+    held.release()
+    expect(panel(p).locator("select.setlist-pick")).to_have_value("friday")
+    expect(panel(p).locator("select.setlist-pick option")).to_have_count(1)
+    page.close()
+
+
+def test_escape_in_the_new_setlist_name_closes_the_form_not_the_docked_library(browser, served):
+    page = open_page(browser, served, width=1440, height=900)
+    p = page.page
+    panel(p).get_by_role("button", name="Add rigs…").click()
+    sheet = p.locator(".drawer-sheet")
+    expect(p.locator(".drawer")).to_have_class(re.compile("docked"))
+    panel(p).get_by_role("button", name="New setlist…").click()
+    name = panel(p).get_by_role("textbox", name="Name")
+    expect(name).to_be_focused()
+    p.keyboard.press("Escape")
+    expect(name).to_have_count(0)
+    expect(sheet).to_be_visible()
+    expect(panel(p).get_by_role("button", name="New setlist…")).to_be_focused()
+    p.keyboard.press("Escape")
+    expect(sheet).to_be_hidden()
+    page.close()
+
+
+def test_the_added_tag_leaves_a_song_the_list_changed_under(browser, served):
+    from test_ui import post
+
+    page = open_page(browser, served)
+    p = page.page
+    panel(p).get_by_role("button", name="Add rigs…").click()
+    p.locator(".drawer-sheet").get_by_role("button", name="Add fuzz-lead").click()
+    until(lambda: songs_of(served) == ORIGINAL + ["fuzz-lead"])
+    p.locator(".drawer-sheet").get_by_role("button", name="Close the library").click()
+    expect(rows(p).nth(3).locator(".song-tag")).to_have_text("added")
+    # Another page puts clean where fuzz-lead was.
+    post(served, "/setlists/friday/songs", {"songs": [{"rig": r} for r in ORIGINAL + ["clean"]]})
+    expect(names(p).nth(3)).to_have_text("clean")
+    expect(rows(p).locator(".song-tag")).to_have_count(0)
     page.close()
