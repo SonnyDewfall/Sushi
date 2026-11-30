@@ -34,7 +34,8 @@ see [what was not measured](#what-was-not-measured), first.
 The real agent (`agent.Agent`: its listener thread, its loop, its Sushi
 pool, `Live.at` and elkpy 1.3.0 over gRPC on localhost) serving the blend
 the real compiler writes (`rigfile.compile_midi`: `clean` at 0 dB and `lead`
-at -6 dB on the pedal's CC 7), against the stand-in in a process of its own.
+at -6 dB on the pedal's CC 7, the pedal given no `range`, so its travel is 0
+to 127; a range moves only which gains each CC gives, not the path), against the stand-in in a process of its own.
 Times are `time.monotonic()` (CLOCK_MONOTONIC) in both processes: from the
 CC written into the listener's queue to the stand-in applying each send's
 gain. Two ways of setting, each a run of its own agent:

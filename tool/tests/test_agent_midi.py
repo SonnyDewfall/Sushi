@@ -1665,6 +1665,130 @@ def test_a_blend_waits_out_a_lifecycle_command_and_sets_where_the_pedal_is_then(
     served(agent, test)
 
 
+class SlowClose(FakeLive):
+    """A Sushi whose connection takes its time to close: `closing` is set as
+    a close starts, which waits for `let_close`."""
+
+    def __init__(self):
+        super().__init__()
+        self.closing = threading.Event()
+        self.let_close = threading.Event()
+
+    def disconnect(self, connection):
+        self.closing.set()
+        self.let_close.wait(5)
+        super().disconnect(connection)
+
+
+def test_a_pedal_value_that_comes_while_the_connection_closes_is_still_set(quick_linger):
+    """#267's review, reproduced: the linger over, the task closes its
+    connection, and the pedal moves meanwhile. The message finds the task
+    still running, so only that task can set it: it looks again once the
+    close is done, and sets it."""
+    agent, fake, world = blend_agent(SlowClose())
+
+    async def test(client):
+        await agent.midi_adopt()
+        await until(lambda: agent._midi["state"] == "listening")
+        fbv = world.named[FBV_PORT]
+        fbv.send(0xB0, 7, 0)
+        await until(lambda: len(sends(fake)) == 2)
+        await asyncio.get_running_loop().run_in_executor(None, fake.closing.wait, 3)
+        fbv.send(0xB0, 7, 127)  # the pedal moves while the connection closes
+        await until(lambda: agent._midi_pedal.get((0, "pedal"), (None,))[0] == 127)
+        fake.let_close.set()
+        await until(lambda: len(sends(fake)) == 4)
+        await settle(agent)
+        assert sends(fake) == curve(0) + curve(127)
+
+    served(agent, test)
+
+
+def test_a_heel_snap_value_that_comes_while_the_connection_closes_is_still_set():
+    """The same for a volume's heel: silenced, the connection closing, the
+    pedal comes up off the heel; Sushi's value is set again once it has
+    closed, as before the blend shared the task."""
+    world = PedalboardWorld(raw=[], fbv_raw=[SNAP], fbv_required=True)
+    agent, _, _, runner, rig = midi_agent(world)
+    fake = agent.live = SlowClose()
+    fake.chain.append("main_send")
+    fake.bypassed["main_send"] = False
+    fake.info["main_send"] = {"gain": {"automatable": True, "value": 0.8,
+                                       "min_domain_value": 0.0, "max_domain_value": 1.0}}
+
+    async def test(client):
+        await agent.midi_adopt()
+        await until(lambda: agent._midi["state"] == "listening")
+        fbv = world.named[FBV_PORT]
+        fbv.send(0xB0, 7, 0)
+        await until(lambda: gains(fake) == [0.0])
+        await asyncio.get_running_loop().run_in_executor(None, fake.closing.wait, 3)
+        fbv.send(0xB0, 7, 100)
+        await until(lambda: agent._midi_pedal.get((0, "pedal"), (None,))[0] == 100)
+        fake.let_close.set()
+        await until(lambda: len(gains(fake)) == 2)
+        await settle(agent)
+        assert gains(fake) == [0.0, pytest.approx(0.5 + 0.3 * 100 / 127)]
+
+    served(agent, test)
+
+
+def test_a_blend_swapped_while_it_waited_for_the_agent_is_set_as_swapped(quick_linger):
+    """#267's review: a busy wait, then a Swap applied live (the plan
+    changed in place). The newer value's action is the swapped blend, which
+    the task serves once the agent is free, not drops."""
+    agent, fake, world = blend_agent()
+    swapped = dict(BLEND, blend=["vocal", "main"], sends=["vocal_send", "main_send"], levels=[0.75, 0.8])
+
+    async def test(client):
+        await agent.midi_adopt()
+        await until(lambda: agent._midi["state"] == "listening")
+        fbv = world.named[FBV_PORT]
+        async with agent._lock:
+            agent.busy = "rig file edit"
+            fbv.send(0xB0, 7, 20)
+            await until(lambda: agent._midi_snapping)
+            plan = agent._midi_plan
+            fbv_feed = plan.feeds[0]
+            controls = tuple(b for b in fbv_feed.bindings.controls if b.control != "pedal")
+            new = Bindings(parse_bindings([swapped]).controls + controls, fbv_feed.bindings.programs)
+            agent._midi_swap(midi_listener.Plan(plan.rig, feeds=(dataclasses.replace(fbv_feed, bindings=new),)))
+            fbv.send(0xB0, 7, 90)
+            await until(lambda: agent._midi_pedal.get((0, "pedal"), (None,))[0] == 90)
+            agent.busy = None
+        await until(lambda: len(sends(fake)) == 2)
+        await settle(agent)
+        heel, toe = midi_listener.blend_gains(90, swapped["levels"])
+        assert sends(fake) == [("vocal_send", heel), ("main_send", toe)]
+
+    import dataclasses
+
+    served(agent, test)
+
+
+def test_a_stop_while_a_blend_sets_lets_go_of_sushi_at_once(monkeypatch):
+    """#267's review: a `_midi_stop` (a down, a switch) landing while a set
+    is in Sushi must not leave the task lingering, connected, while Sushi
+    goes down."""
+    monkeypatch.setattr(agent_module, "MIDI_PEDAL_LINGER", 5.0)
+    agent, fake, world = blend_agent()
+    fake.hang_on = "set_parameter"
+
+    async def test(client):
+        await agent.midi_adopt()
+        await until(lambda: agent._midi["state"] == "listening")
+        world.named[FBV_PORT].send(0xB0, 7, 40)
+        await asyncio.get_running_loop().run_in_executor(None, fake.reached.wait, 3)
+        await agent._midi_stop("a switch")
+        fake.release.set()
+        started = time.monotonic()
+        await until(lambda: not agent._midi_snapping, timeout=2.0)
+        assert time.monotonic() - started < 1.0, "it ended, not lingered"
+        await until(lambda: fake.one_connection_per_request_all_closed())
+
+    served(agent, test)
+
+
 def test_an_unreadable_rig_file_is_said_in_health():
     class Unread(PedalboardWorld):
         def plan(self, described, root):

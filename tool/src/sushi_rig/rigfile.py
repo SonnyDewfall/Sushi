@@ -1283,9 +1283,11 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
       the two mappings this used to write put the fading channel 60 dB down
       at the pedal's middle. The binding carries what the listener needs:
       the pair as written, their sends, their levels as normalised gain,
-      and the curve with its heel and toe ends (`midi_listener.BLEND_CURVE`,
-      `BLEND_HEEL`, `BLEND_TOE`: the one place they are set, for the cuffs
-      to come, #222). Nothing is written for Sushi.
+      and the curve with its heel and toe ends: the pedal's `range` where
+      the controller is typed, as for a volume's heel (a value past an end
+      is that end), else `midi_listener.BLEND_HEEL` and `BLEND_TOE`, 0 and
+      127 (`BLEND_CURVE` and those are the one place the curve is set, for
+      the cuffs to come, #222). Nothing is written for Sushi.
     - **bypass**: Sushi has no CC-to-bypass connection, so nothing is
       written whether the control is a note or a CC; the binding is returned
       for the agent to serve over gRPC (a CC as a switch: on at 64 and above).
@@ -1388,10 +1390,14 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
             from .midi_listener import BLEND_CURVE, BLEND_HEEL, BLEND_TOE
 
             first, second = control.target
+            # The pedal's travel, as for a volume's heel (#267's review): an
+            # FBV whose heel rests at 8 to 13 with `range: [20, 127]` has the
+            # toe channel silent there, not 12 to 20 dB down.
+            heel, toe = (typed.get("range") or [BLEND_HEEL, BLEND_TOE]) if typed else (BLEND_HEEL, BLEND_TOE)
             agent.append({"control": control.control, "cc": number, "channel": channel,
                           "blend": [first, second], "sends": [first + SEND_SUFFIX, second + SEND_SUFFIX],
                           "levels": [round(level_to_gain(levels[first]), 6), round(level_to_gain(levels[second]), 6)],
-                          "curve": BLEND_CURVE, "heel": BLEND_HEEL, "toe": BLEND_TOE})
+                          "curve": BLEND_CURVE, "heel": heel, "toe": toe})
     if rig.midi.programs:
         agent.append({"programs": rig.midi.programs, "port": port, "channel": channel})
     if problems:

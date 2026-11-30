@@ -4331,6 +4331,10 @@ class Agent:
         # messages, by (port, control), and the silencings running, so a
         # burst at the heel is one task that ends on the pedal's last value.
         self._midi_pedal: dict[tuple[int, str], tuple[int, int]] = {}
+        # The count is the agent's, never a pedal's own: a re-plan that
+        # forgets a pedal's value (`_midi_swap`) cannot bring back a count a
+        # task waiting on it has already seen.
+        self._midi_pedal_seq = 0
         # Keyed by (generation, port, control), so a silencing still waiting
         # on Sushi for the rig before a switch never holds up the next rig's.
         # A blend's sets (#267) are the same task, a pedal.
@@ -4722,7 +4726,8 @@ class Agent:
                     if pedal.action == "snap":
                         self.events.publish("live")  # a heel's snap writes the send's gain, logging nothing
                     key = (feed, pedal.control)
-                    self._midi_pedal[key] = (message.value, self._midi_pedal.get(key, (0, 0))[1] + 1)
+                    self._midi_pedal_seq += 1
+                    self._midi_pedal[key] = (message.value, self._midi_pedal_seq)
                     if (pedal.action == "snap" and message.value > pedal.heel
                             and (generation, *key) in self._midi_silenced):
                         # Above the heel after the agent silenced it: Sushi has
@@ -4848,6 +4853,7 @@ class Agent:
         key, binding = (feed, action.control), action.binding
         mine = (generation, feed, action.control)
         origin = _MidiOrigin("MIDI", action.control)
+        handled = None  # the count of the pedal's messages last set
         try:
             while generation == self._midi_generation:
                 try:
@@ -4865,6 +4871,7 @@ class Agent:
                             async with self._live_lock:
                                 self._refuse_while_busy()
                                 await self._midi_set_pedal(origin, controller, changes)
+                            handled = count
                             if generation == self._midi_generation:
                                 if blend:
                                     self.events.publish("live")  # the agent's own write: /live has it now
@@ -4875,8 +4882,14 @@ class Agent:
                             if self._midi_pedal.get(key, (value, count))[1] != count:
                                 continue  # values came while it was setting: the latest, once
                             if not blend or not await self._midi_pedal_waits(mine, key, count):
-                                return
-                    return
+                                break
+                    # Closing the connection awaits Sushi: a value that came
+                    # meanwhile found this task still running, so only this
+                    # task can set it (#267's review). Looked at once more,
+                    # with no await between here and the task's end.
+                    if (generation != self._midi_generation
+                            or self._midi_pedal.get(key, (None, handled))[1] == handled):
+                        return
                 except web.HTTPConflict as exc:
                     # Refused while a lifecycle command or a rig file edit (a
                     # pedal's assignment, #192) holds the agent: the pedal is
@@ -4886,6 +4899,11 @@ class Agent:
                     if getattr(exc, "agent_code", None) != "busy" or generation != self._midi_generation:
                         raise
                     await self._midi_until_free(generation)
+                    # What the plan has the pedal do now: a Swap or an
+                    # assignment applied live while this waited decided a
+                    # newer action, which this task serves.
+                    action = self._midi_acting.get(mine, action)
+                    binding = action.binding
                     if not self._midi_still_bound(feed, binding):
                         # The plan swapped while it waited (an assignment
                         # applied live): this pedal is not this binding's
@@ -4908,6 +4926,8 @@ class Agent:
         """Wait, connected, up to `MIDI_PEDAL_LINGER` for the pedal's next
         value (#267): True when one came, False when none did or the
         listener was stopped meanwhile."""
+        if mine[0] != self._midi_generation:
+            return False  # stopped while it set: let go of Sushi now
         waking = self._midi_waking.setdefault(mine, asyncio.Event())
         waking.clear()
         if self._midi_pedal.get(key, (0, count))[1] != count:
@@ -5311,7 +5331,8 @@ class Agent:
         """Whether the running rig's pedal mappings are behind its file
         (#210): `map_behind` of the running config and a compile of the file
         as it is now, with `restart` true when Sushi's half is behind (only a
-        restart loads cc_mappings, where they could not be made live). None
+        restart loads cc_mappings, where they could not be made live), or a
+        blend's levels moved in the file (#267's review). None
         where either cannot be read: a file that will not compile is
         `rig_problem`'s, said beside it. Off the loop (`midi_route`)."""
         import yaml
@@ -5328,7 +5349,7 @@ class Agent:
             # A live change that could not be confirmed (#210's review):
             # what Sushi maps is not known, and a restart is what makes it so.
             behind["unconfirmed"] = running.get(rigfile.MIDI_UNCONFIRMED) or None
-            behind["restart"] = behind["midi"] or bool(behind["unconfirmed"])
+            behind["restart"] = behind["midi"] or bool(behind["unconfirmed"]) or behind["ranges"]
         return behind
 
     # ------------------------------------------------- assigning a pedal (#192)
@@ -11995,7 +12016,8 @@ def map_behind(running: dict[str, Any] | None, compiled: dict[str, Any] | None) 
     their ranges, `cc_ranges_only`), and the agent's bindings (`agent`,
     which an assignment applies at once, so it differs only after an edit
     by hand, or in a volume's heel binding's gains, or a blend's levels,
-    when the level moved).
+    when the level moved). `ranges` is also a blend's levels alone moved,
+    the agent's half (`blend_levels_only`): either plays at a restart.
 
     `curve` (#267): the running rig was compiled before a blend became the
     agent's, so Sushi still plays one of the file's blends as its two old
@@ -12008,22 +12030,59 @@ def map_behind(running: dict[str, Any] | None, compiled: dict[str, Any] | None) 
     if not isinstance(running, dict) or not isinstance(compiled, dict):
         return None
     midi = (running.get("midi") or {}) != (compiled.get("midi") or {})
-    return {"midi": midi,
-            "agent": (running.get(AGENT_BINDINGS) or []) != (compiled.get(AGENT_BINDINGS) or []),
-            "ranges": midi and cc_ranges_only(running, compiled),
+    agent = (running.get(AGENT_BINDINGS) or []) != (compiled.get(AGENT_BINDINGS) or [])
+    return {"midi": midi, "agent": agent,
+            "ranges": (midi and cc_ranges_only(running, compiled))
+                      or (not midi and agent and blend_levels_only(running, compiled)),
             "curve": midi and old_blend_mapping(running, compiled)}
 
 
-def old_blend_mapping(running: dict[str, Any], compiled: dict[str, Any]) -> bool:
-    """Whether the running config's cc_mappings drive the `gain` of a send
-    that `compiled`'s agent bindings blend (#267): a blend compiled before
-    the agent served blends, which Sushi plays as a straight line. Pure."""
+def blend_levels_only(running: dict[str, Any], compiled: dict[str, Any]) -> bool:
+    """Whether the two configs' agent bindings are the same but for a
+    blend's `levels` (#267's review): a blended channel's `level:` moved in
+    the file, which plays when the rig restarts, as a volume's range does.
+    Pure."""
     from .rigfile import AGENT_BINDINGS
 
-    blended = {name for binding in compiled.get(AGENT_BINDINGS) or [] if isinstance(binding, dict)
-               and isinstance(binding.get("sends"), list) for name in binding["sends"]}
-    return any(isinstance(m, dict) and m.get("plugin_name") in blended and m.get("parameter_name") == "gain"
-               for m in ((running.get("midi") or {}).get("cc_mappings") or []))
+    def without(config: dict[str, Any]) -> list[Any]:
+        return [{k: v for k, v in b.items() if k != "levels"} if isinstance(b, dict) and "blend" in b else b
+                for b in config.get(AGENT_BINDINGS) or []]
+
+    return without(running) == without(compiled)
+
+
+def old_blend_mapping(running: dict[str, Any], compiled: dict[str, Any]) -> bool:
+    """Whether the running config's cc_mappings hold a blend as it compiled
+    before the agent served blends (#267), on two sends `compiled`'s agent
+    bindings blend: one CC on both sends' `gain`, on one input and channel,
+    one mapping falling from the channel's level to 0 and the other rising
+    from 0 to its level, which Sushi plays as a straight line. Exactly that
+    shape, so a volume pedal's mapping on a blended send is not taken for
+    one (#267's review). Pure."""
+    from .rigfile import AGENT_BINDINGS
+
+    pairs = [set(b["sends"]) for b in compiled.get(AGENT_BINDINGS) or [] if isinstance(b, dict)
+             and isinstance(b.get("sends"), list) and len(b["sends"]) == 2]
+    gains = [m for m in ((running.get("midi") or {}).get("cc_mappings") or [])
+             if isinstance(m, dict) and m.get("parameter_name") == "gain"]
+
+    def ranges(m: dict[str, Any]) -> tuple[float, float] | None:
+        try:
+            return float(m["min_range"]), float(m["max_range"])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    for falling in gains:
+        down = ranges(falling)
+        if down is None or not (down[0] > down[1] == 0.0):
+            continue
+        for rising in gains:
+            up = ranges(rising)
+            if (up is not None and up[0] == 0.0 < up[1] and rising is not falling
+                    and {falling.get("plugin_name"), rising.get("plugin_name")} in pairs
+                    and cc_identity(dict(falling, plugin_name=None)) == cc_identity(dict(rising, plugin_name=None))):
+                return True
+    return False
 
 
 def cc_ranges_only(running: dict[str, Any], compiled: dict[str, Any]) -> bool:

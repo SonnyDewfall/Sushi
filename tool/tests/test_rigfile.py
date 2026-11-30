@@ -1151,3 +1151,35 @@ def test_the_agent_reads_what_the_compiler_writes_for_a_volume_pedal():
     (snap,) = parse_bindings(agent).controls
     assert (snap.action, snap.target, snap.heel) == ("snap", "lead_send", 0)
     assert snap.gain_at(127) == round(level_to_gain(-6.0), 6) and snap.gain_at(0) == 0.0
+
+
+def test_a_blend_follows_the_pedals_travel_so_the_toe_channel_is_silent_at_a_resting_heel():
+    """#267's review: the owner's FBV is `range: [20, 127]` and its heel
+    rests at 8 to 13. The blend's ends are the pedal's travel, as a
+    volume's heel is, and a value below the heel is the heel end: the toe
+    channel silent at 8, 13 and 20 (with 0 to 127 it was 12 to 20 dB down
+    there, clearly heard), and both 3 dB down at the travel's middle."""
+    import copy
+    import math
+
+    from sushi_rig import midi_listener
+
+    controller = copy.deepcopy(FBV)
+    controller["model"]["pedal"]["range"] = [20, 127]
+    rig = parse_rig(_midi_rig([{"control": "pedal", "blend": ["clean", "lead"]}]))
+    _, agent = compile_midi(rig, controller)
+    (raw,) = [b for b in agent if "blend" in b]
+    assert (raw["heel"], raw["toe"]) == (20, 127)
+    (blend,) = midi_listener.parse_bindings([raw]).controls
+    for value in (8, 13, 20):
+        (_, heel), (_, toe) = blend.blend_at(value)
+        assert toe == 0.0, f"the toe channel is silent at {value}"
+        assert heel == blend.levels[0], f"the heel channel at its level at {value}"
+    middle = (20 + 127) / 2
+    heel, toe = midi_listener.blend_gains(middle, blend.levels, blend.heel, blend.toe)
+    assert gain_to_level(heel) - 0.0 == pytest.approx(-3.0, abs=0.1)
+    assert gain_to_level(toe) - (-6.0) == pytest.approx(-3.0, abs=0.1)
+    assert midi_listener.blend_db(0.5)[0] == pytest.approx(20 * math.log10(math.cos(math.pi / 4)))
+    # An untyped control (the MPD218's knob) keeps the full travel.
+    _, agent = compile_midi(parse_rig(_midi_rig([{"control": "knob1", "blend": ["clean", "lead"]}])), MPD218)
+    assert (agent[0]["heel"], agent[0]["toe"]) == (0, 127)

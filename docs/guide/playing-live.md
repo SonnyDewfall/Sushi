@@ -218,7 +218,10 @@ silence only at the far end. It plays through the agent, which sets both
 channels' volumes as the pedal moves; with the agent not running a blend does
 nothing. A rig brought up before this crossfade arrived still plays its blend
 the old way, the quieter channel all but silent half way down, until it
-restarts: **PEDALS** says **New blend curve** and offers **Restart**. Hold the pointer on
+restarts, or until a pedal assignment plays at once: **PEDALS** says **New
+blend curve** and offers **Restart**. The crossfade follows the pedal's
+travel as the machine's file gives it, so at a heel resting below that
+travel the other channel is silent. Hold the pointer on
 the row to see which end is which. **Swap** turns it round, the other channel
 at the heel. Both channels' pedal buttons then show **pedal**, both open to
 the same blend, and both volume faders say **driven by pedal**: the pedal sets

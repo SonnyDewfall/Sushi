@@ -1599,3 +1599,76 @@ def test_a_blends_two_sends_must_be_on_the_running_rig_to_be_live():
     assert reason["code"] == "not_running" and reason["detail"].startswith("keys_send is in the file"), reason
     running["tracks"].append({"name": "keys", "plugins": [{"name": "keys_send"}]})
     assert assignment_not_live(running, compiled, {}) == []
+
+
+OLD_BLEND_MAPPINGS = [
+    {"port": 0, "channel": 0, "cc_number": 7, "plugin_name": "board_send", "parameter_name": "gain",
+     "min_range": 0.833333, "max_range": 0.0, "mode": "absolute"},
+    {"port": 0, "channel": 0, "cc_number": 7, "plugin_name": "vocal_send", "parameter_name": "gain",
+     "min_range": 0.0, "max_range": 0.791667, "mode": "absolute"}]
+BLEND_BINDING = {"control": "pedal", "cc": 7, "channel": 0, "blend": ["board", "vocal"],
+                 "sends": ["board_send", "vocal_send"], "levels": [0.833333, 0.791667], "curve": "equal-power",
+                 "heel": 0, "toe": 127}
+
+
+def test_only_an_old_blends_own_shape_is_the_old_curve():
+    """#267's review: a volume pedal's mapping on a blended send, or two
+    mappings that are not one CC falling on one send and rising on the
+    other, is not "New blend curve"."""
+    from sushi_rig.agent import old_blend_mapping
+
+    compiled = {AGENT_BINDINGS: [BLEND_BINDING]}
+
+    def old(mappings):
+        return old_blend_mapping({"midi": {"cc_mappings": mappings}}, compiled)
+
+    assert old(OLD_BLEND_MAPPINGS) and old(list(reversed(OLD_BLEND_MAPPINGS)))
+    falling, rising = OLD_BLEND_MAPPINGS
+    volume = dict(rising, min_range=0.5)
+    assert not old([volume]), "a volume pedal on a blended send"
+    assert not old([falling]) and not old([rising]), "half of one"
+    assert not old([falling, dict(rising, cc_number=11)]), "two CCs"
+    assert not old([falling, dict(rising, channel=1)]), "two channels"
+    assert not old([falling, dict(rising, plugin_name="keys_send")]), "a send the file does not blend"
+    assert not old([falling, dict(falling, plugin_name="vocal_send")]), "both falling"
+
+
+def test_a_blended_channels_level_moved_in_the_file_says_ranges_changed_and_offers_the_restart(served):
+    """#267's review: a blend's levels are the agent's binding now, so a
+    hand edit of a blended channel's `level:` leaves Sushi's half alone and
+    moves only the agent's. PEDALS still says so, **Ranges changed**, with
+    the restart that plays it, as it did when the levels were Sushi's."""
+    from sushi_rig.agent import map_behind
+
+    listening(served)
+    assert assign(served, control="pedal", blend=["board", "vocal"])[1]["how"] == "live"
+    assert midi_of_midi_route(served)["behind"]["restart"] is False
+    path = served.save.root / "config" / "rigs" / f"{RIG}.yaml"
+    path.write_text(path.read_text().replace("level: -6.0", "level: -3.0"))
+    behind = midi_of_midi_route(served)["behind"]
+    assert behind == {"midi": False, "agent": True, "ranges": True, "curve": False, "unconfirmed": None,
+                      "restart": True}, behind
+    other = {AGENT_BINDINGS: [dict(BLEND_BINDING, control="wah", cc=11)]}
+    assert map_behind({AGENT_BINDINGS: [BLEND_BINDING]}, other)["ranges"] is False, "another control is not a level"
+
+
+def test_an_assignment_sushi_takes_live_moves_an_old_blend_onto_the_curve_too(served):
+    """A rig running a blend as Sushi's old mappings: any assignment Sushi
+    takes live takes them off with it, and the agent serves the blend from
+    then on, with no restart (as midi.md says)."""
+    listening(served)
+    assert assign(served, control="pedal", blend=["board", "vocal"])[1]["how"] == "live"
+    config = json.loads(json.dumps(served.save.config))
+    config["_midi_agent"] = [b for b in config["_midi_agent"] if "blend" not in b]
+    config["midi"] = {"cc_mappings": json.loads(json.dumps(OLD_BLEND_MAPPINGS))}
+    served.save.config.clear()
+    served.save.config.update(config)
+    sushi = LiveCC(served.rig, start=OLD_BLEND_MAPPINGS)
+    assert midi_of_midi_route(served)["behind"]["curve"] is True
+    status, body = assign(served, control="a", mute="board")
+    assert status == 200 and body["how"] == "live", body
+    assert sorted(sushi.calls) == [("disconnect", "board_send", 7), ("disconnect", "vocal_send", 7)]
+    assert sushi.held == [] and not (served.save.config.get("midi") or {}).get("cc_mappings")
+    assert [b["sends"] for b in served.save.config["_midi_agent"] if "blend" in b] == [["board_send", "vocal_send"]]
+    assert midi_of_midi_route(served)["behind"]["curve"] is False
+    until(lambda: any("blend board and vocal" in b for b in midi_health(served)["bindings"]), what="the blend served")

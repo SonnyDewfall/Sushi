@@ -8512,3 +8512,34 @@ restart, a blend's sends on the running rig (`test_agent_midi_assign`);
 (`test_ui_midi_assign`). **Not run on a real Sushi or the rig**, and nothing
 heard: the crossfade's evenness, its latency against the old mapping, and
 `set_live_parameters` on Sushi 1.3.0. *(2026-11-30)*
+
+**The blend's review (PR #269, #267).** Eight findings. **The pedal's
+travel**: a blend's heel and toe are now the machine file's typed `range`,
+as a volume's heel is (0 and 127 for an untyped control), and a value below
+the heel is the heel end: on the owner's FBV (`range: [20, 127]`, the heel
+resting at 8 to 13) the toe channel was 12 to 20 dB down at rest, heard; it
+is silent there now. The machine file is unchanged. **A value lost while
+the connection closed** (reproduced): the pedal task checked for a new
+value and returned inside its connection, whose close awaits Sushi; a value
+arriving then found the task still running and was dropped. The task looks
+once more after the close, with no await before it ends, and goes on with a
+new connection, as the heel snap's loop did before the blend shared it. The
+pedal's message count is the agent's own now, so a re-plan that forgets a
+pedal's value cannot bring back a count a waiting task has seen. **After a
+busy wait** the task carries on with the newest action (a Swap applied live)
+rather than drop it; **a stop mid-set** ends the linger at once. **"New blend
+curve"** only for the old blend's exact shape (one CC, falling on one
+blended send and rising on the other), not a volume's mapping. **A blended
+channel's level moved in the file** says **Ranges changed** with Restart
+again (`map_behind`'s `ranges`, `blend_levels_only`). Docs: a live
+assignment moves an old rig onto the curve too, and after upgrading the
+agent must be restarted (an older one refuses the `blend` binding and turns
+every pedal off). **A slow test on a real Sushi** (`test_blend_sushi.py`):
+the compiled blend through the real agent and `set_live_parameters`, both
+sends read back at the curve's values, timings said in a warning for CI's
+log, nothing asserted of them; run here only against the spike's stand-in,
+since no Sushi could be fetched. Tests added: the travel (`test_rigfile`),
+the close race for a blend and for the heel snap, a Swap during a busy
+wait, a stop mid-set (`test_agent_midi`, each failing on the commit before),
+the old shape, a level moved, a live assignment on an old rig
+(`test_agent_midi_assign`). *(2026-11-30)*

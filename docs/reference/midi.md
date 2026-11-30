@@ -382,7 +382,13 @@ change `level:` in the rig file and bring the rig up again, or switch to it.
 
 `blend: [heel channel, toe channel]` fades one channel out as the other comes
 in, on one pedal. It is an **equal-power crossfade**, with x the pedal's
-position, CC/127, 0 at the heel and 1 at the toe:
+position in its travel, 0 at the heel and 1 at the toe: (CC − heel) / (toe −
+heel), the heel and toe being the pedal's `range` in the machine file
+(`[0, 127]` if left out, and for an untyped control, so CC/127), as for
+[a volume's heel](#a-pedal-on-a-channels-volume). A value below the heel is
+the heel end: the owner's FBV is `range: [20, 127]` and its heel comes to
+rest at 8 to 13, where the toe channel is silent (with the full 0 to 127 it
+would be 12 to 20 dB down there, and heard).
 
 - the heel channel (the first) is at its `level` + 20·log10(cos(x·π/2));
 - the toe channel (the second) is at its `level` + 20·log10(sin(x·π/2));
@@ -393,7 +399,7 @@ position, CC/127, 0 at the heel and 1 at the toe:
   send's bypass, which is a mute's, so a mute and a blend on one channel do not
   fight.
 
-| CC | 0 | 16 | 32 | 48 | 64 | 80 | 96 | 112 | 126 | 127 |
+| CC, a pedal of `range: [0, 127]` | 0 | 16 | 32 | 48 | 64 | 80 | 96 | 112 | 126 | 127 |
 |---|---|---|---|---|---|---|---|---|---|---|
 | heel channel, dB below its level | 0 | 0.2 | 0.7 | 1.6 | 3.1 | 5.2 | 8.5 | 14.7 | 38.2 | silent |
 | toe channel, dB below its level | silent | 14.1 | 8.3 | 5.0 | 3.0 | 1.6 | 0.7 | 0.2 | 0 | 0 |
@@ -410,10 +416,11 @@ into `_midi_agent` and no longer as cc_mappings,
 ```json
 {"control": "pedal", "cc": 7, "channel": 0, "blend": ["clean", "lead"],
  "sends": ["clean_send", "lead_send"], "levels": [0.833333, 0.791667],
- "curve": "equal-power", "heel": 0, "toe": 127}
+ "curve": "equal-power", "heel": 20, "toe": 127}
 ```
 
-with each channel's level as its send's normalised gain, and the curve's ends.
+with each channel's level as its send's normalised gain, and the curve's ends
+(the pedal's travel).
 The curve and its ends are set in one place (`midi_listener.BLEND_CURVE`,
 `BLEND_HEEL`, `BLEND_TOE`, `blend_gains`), for the heel and toe cuffs to come
 (#222), which will set where each channel fades.
@@ -440,13 +447,23 @@ The curve and its ends are set in one place (`midi_listener.BLEND_CURVE`,
   mute or a bypass does nothing without the agent: both channels play at
   their levels. Run the rig through the agent (`sushi-rig agent`, which `up`
   asks) to have it.
+- **A blended channel's `level:` moved in the file** plays when the rig
+  restarts, as a volume's range does: `GET /midi`'s `behind` says `ranges`
+  and `restart`, and **PEDALS** says **Ranges changed**, with **Restart**.
+- **Upgrading: restart the agent too.** An agent from before this change
+  does not know the `blend` binding: it refuses the compiled config's whole
+  `_midi_agent`, and every pedal of the rig (its switches, its jobs, its
+  volume's heel) is off until an agent that knows it is started.
 - **A rig brought up before this change** still has its blend in Sushi's
   `cc_mappings`, and nothing of it in `_midi_agent`. It keeps playing as it
   was, the old straight line, alone: the listener serves no blend for it and
   the pedal stays linked to Sushi for it. `GET /midi`'s `behind` says `curve:
-  true` (with `midi` and `restart`), and **PEDALS** says **New blend curve**,
-  with **Restart**: a restart, or any switch into the rig, compiles it anew
-  with the curve.
+  true` (with `midi` and `restart`, and only for that exact shape: one CC
+  falling on one blended send and rising on the other), and **PEDALS** says
+  **New blend curve**, with **Restart**. A restart, any switch into the rig,
+  or any assignment from the rack that Sushi takes live (which takes the old
+  mappings off with it, [below](#assigning-from-the-rack-192)) moves it onto
+  the curve.
 
 Measured against the old mapping: [tool/spikes/blend_curve/](../../tool/spikes/blend_curve/README.md).
 Not yet heard on the rig.
@@ -557,8 +574,8 @@ back, the restart it offers asks for the save itself.
 config with a compile of the rig file as it is now: `{"midi": true, ...}`
 when Sushi's mappings differ, `"ranges"` when they are the same mappings and
 only their ranges differ (a Save that moved a channel's `level:` moves its
-volume's range), `"agent"` when the agent's bindings do (a blend's levels
-too), `"curve"` when Sushi still plays a blend as its old straight-line
+volume's range, and a blended channel's `level:` the blend's levels, which
+are the agent's), `"agent"` when the agent's bindings do, `"curve"` when Sushi still plays a blend as its old straight-line
 mappings (#267, [above](#a-pedal-blending-two-channels-267)),
 `"unconfirmed"` (why, or null) when a live change left Sushi's mappings not
 known, and `"restart": true` when only a restart brings the file's map in
