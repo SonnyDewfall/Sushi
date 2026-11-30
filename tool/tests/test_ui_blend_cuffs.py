@@ -256,6 +256,46 @@ def test_the_arrow_keys_move_a_cuff_and_a_key_let_go_is_one_change(browser, blen
     page.close()
 
 
+def test_a_key_after_an_answer_that_came_while_the_agent_was_busy_moves_from_that_answer(browser, blended):
+    # #275: an assignment holds the agent busy for its re-plan, and a poll
+    # that lands then reads no /live, so the page draws no strip; an answer
+    # that came in that window left the cuffs drawn a call behind, and the
+    # next key moved from there (97 -> 98, onto the file's own value) and
+    # sent nothing. Forced here: the page is told the agent is busy (its
+    # /health, the agent itself is free and writes), from before the first
+    # key until the end.
+    s = blended
+    page = rack(browser, s)
+    p = page.page
+    unlock(p)
+    even = blend_row(open_panel(p, "board")).get_by_role("button", name="Even")  # its title says the file's fades
+    end = cuff(p, "board", "end")
+
+    def busy(route):
+        answer = route.fetch()
+        body = answer.json()
+        body["agent"]["busy"] = "rig file edit"
+        route.fulfill(response=answer, json=body)
+
+    p.route("**/health", busy)
+    expect(p.locator(".status-slot .status")).to_have_class(re.compile(r"\btone-busy\b"))
+    p.bring_to_front()  # as above
+    end.focus()
+    p.keyboard.press("ArrowLeft")
+    # Drawn from the answer: the panel is the page's, kept while busy, and
+    # drawn after the GET /midi that follows the answer, as the flush ends.
+    expect(even).to_have_attribute("title", re.compile(r"^Both play between 0% and 99%\."))
+    assert midi_of(s)["controls"][0]["fades"]["board"] == [0, 99]
+    expect(end).to_have_attribute("aria-valuenow", "99")
+    expect(end).to_be_focused()
+    p.keyboard.press("ArrowLeft")
+    expect(even).to_have_attribute("title", re.compile(r"^Both play between 0% and 98%\."))
+    assert midi_of(s)["controls"][0]["fades"]["board"] == [0, 98]
+    expect(end).to_have_attribute("aria-valuenow", "98")
+    p.unroute("**/health", busy)
+    page.close()
+
+
 def test_even_puts_both_lanes_back_and_says_the_gap(browser, blended):
     from sushi_rig import agent_client
 
