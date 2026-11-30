@@ -8583,3 +8583,20 @@ heel's first set (sent again), or never holds it (`LiveError`). Measured
 again against the stand-in: the same latency, the rate past 100 CCs a
 second down from about 185 pairs a second to 145. *(2026-11-30)*
 
+**The weekly dependency check (#143).** `docs/reference/dependencies.md`
+checked again; nothing was upgraded and no pinned version changed. New
+upstream since 2026-11-26: PipeWire 1.6.12 (nothing in its NEWS, or 1.6.3's
+to 1.6.11's, on how several links into one port are mixed) and, on Ubuntu
+26.04, pipewire 1.6.2-1ubuntu1.3 (Bluetooth fixes only; the rig has
+1.6.2-1ubuntu1.2). Reached for the first time: gitlab.freedesktop.org,
+gitlab.com, Launchpad's API and x42-plugins.com (which names no release).
+Still unreadable: GitHub's release pages and REST API outside this
+repository, and gareus.org (403). Read from the sources: Sushi's `master`
+and `develop` are 1.4.0, whose `jack_frontend.cpp` still gets each port's
+buffer for 64 frames once per chunk (the two-links fault), whose gRPC API is
+1.3.0's submodule commit, and whose `delete_track` path and offline frontend
+are unchanged; guitarix 0.47.0's `detune.cc` still reads one past `fpb` and
+`expect` (the NaN fault), while Ubuntu 26.04 ships 0.47.0, so the rig likely
+runs it rather than the 0.46.0 the spike records; qpwgraph 1.0.5 recovers
+from the stale single-instance key that is #14's first cause. Carla 2.5.10
+is 26.04's, so likely the rig's. *(2026-11-30)*
