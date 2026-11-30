@@ -1,0 +1,10325 @@
+{
+ "laptop-rack-locked": {
+  "W": 1280,
+  "scrollWidth": 1280,
+  "over": [],
+  "clipped": [
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "input \"Master volume\"",
+    120,
+    32,
+    ""
+   ],
+   [
+    "input.value-field \"Master volume value\"",
+    78,
+    21,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change board's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move board up\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move board down\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto board\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove board\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"board volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.strip-name \"vocal\"",
+    38,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change vocal's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move vocal up\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move vocal down\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto vocal\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove vocal\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"vocal volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.add \"Add at the start\u2026\"",
+    129,
+    32,
+    ""
+   ],
+   [
+    "button.step.locked \"Move overdrive up (locked)\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "button.step.locked \"Move overdrive down (locked)\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Drive\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Drive value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Level\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Level value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after overdrive\u2026\"",
+    151,
+    32,
+    ""
+   ],
+   [
+    "button.step.locked \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step.locked \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after board_x42_compo_cynamic_compre\"",
+    379,
+    32,
+    ""
+   ],
+   [
+    "button.add \"Add after octave\u2026\"",
+    135,
+    32,
+    ""
+   ],
+   [
+    "button.step.locked \"Move delay up (locked)\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step.locked \"Move delay down (locked)\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "span.dial \"delay L Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay L Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay R Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay R Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Feedback\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Feedback value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Fb Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Fb Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay FX Mix\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay FX Mix value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Output\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Output value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after delay\u2026\"",
+    126,
+    32,
+    ""
+   ],
+   [
+    "button.column-side \"Rigs\"",
+    57,
+    30,
+    ""
+   ],
+   [
+    "button.column-side \"Setlists\"",
+    96,
+    30,
+    ""
+   ],
+   [
+    "button.rig-act \"Stop electric_board\"",
+    119,
+    34,
+    ""
+   ],
+   [
+    "a.rig-act.new-rig-open \"New rig\u2026\"",
+    145,
+    34,
+    ""
+   ],
+   [
+    "button.save-act.primary.save-main \"Save to electric_board\"",
+    88,
+    34,
+    ""
+   ],
+   [
+    "button.save-act.save-as-open \"Save as\u2026\"",
+    87,
+    34,
+    ""
+   ],
+   [
+    "button.save-act.revert-open \"Revert\u2026\"",
+    82,
+    34,
+    ""
+   ],
+   [
+    "a.help-link \"About saving, in the user guide\"",
+    72,
+    24,
+    ""
+   ],
+   [
+    "button.rig \"ambient-swell\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete ambient-swell\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"clean\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete clean\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-chorus\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-chorus\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-delay\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-delay\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig.up.chosen \"electric_boardup now\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric_board: not while it is t\"",
+    60,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig \"fuzz-lead\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete fuzz-lead\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"slapback\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete slapback\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"vocal-only\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete vocal-only\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "input",
+    20,
+    20,
+    ""
+   ],
+   [
+    "input",
+    67,
+    36,
+    ""
+   ],
+   [
+    "select \"automatic\"",
+    100,
+    36,
+    ""
+   ],
+   [
+    "select \"both channelsleft channelright channel\"",
+    124,
+    36,
+    "disabled"
+   ],
+   [
+    "button.visualiser-now \"Show now\"",
+    89,
+    36,
+    ""
+   ],
+   [
+    "select \"randomrandom, monochromerandom, equalise\"",
+    174,
+    36,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "2.45",
+    "size": 12,
+    "fg": [
+     83,
+     85,
+     92
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "button.rig-del \"Delete electric_board: not while it is t\" (disabled)"
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "laptop-rack-unlocked": {
+  "W": 1280,
+  "scrollWidth": 1280,
+  "over": [],
+  "clipped": [
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "input \"Master volume\"",
+    120,
+    32,
+    ""
+   ],
+   [
+    "input.value-field \"Master volume value\"",
+    78,
+    21,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change board's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move board up\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move board down\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto board\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove board\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"board volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.strip-name \"vocal\"",
+    38,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change vocal's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move vocal up\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move vocal down\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto vocal\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove vocal\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"vocal volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.add \"Add at the start\u2026\"",
+    129,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move overdrive up\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "button.step \"Move overdrive down\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Drive\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Drive value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Level\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Level value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after overdrive\u2026\"",
+    151,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after board_x42_compo_cynamic_compre\"",
+    379,
+    32,
+    ""
+   ],
+   [
+    "button.add \"Add after octave\u2026\"",
+    135,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move delay up\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move delay down\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "span.dial \"delay L Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay L Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay R Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay R Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Feedback\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Feedback value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Fb Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Fb Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay FX Mix\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay FX Mix value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Output\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Output value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after delay\u2026\"",
+    126,
+    32,
+    ""
+   ],
+   [
+    "button.column-side \"Rigs\"",
+    57,
+    30,
+    ""
+   ],
+   [
+    "button.column-side \"Setlists\"",
+    96,
+    30,
+    ""
+   ],
+   [
+    "button.rig-act \"Stop electric_board\"",
+    119,
+    34,
+    ""
+   ],
+   [
+    "a.rig-act.new-rig-open \"New rig\u2026\"",
+    145,
+    34,
+    ""
+   ],
+   [
+    "button.save-act.primary.save-main \"Save to electric_board\"",
+    88,
+    34,
+    ""
+   ],
+   [
+    "button.save-act.save-as-open \"Save as\u2026\"",
+    87,
+    34,
+    ""
+   ],
+   [
+    "button.save-act.revert-open \"Revert\u2026\"",
+    82,
+    34,
+    ""
+   ],
+   [
+    "a.help-link \"About saving, in the user guide\"",
+    72,
+    24,
+    ""
+   ],
+   [
+    "button.rig \"ambient-swell\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete ambient-swell\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"clean\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete clean\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-chorus\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-chorus\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-delay\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-delay\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig.up.chosen \"electric_boardup now\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric_board: not while it is t\"",
+    60,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig \"fuzz-lead\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete fuzz-lead\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"slapback\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete slapback\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"vocal-only\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete vocal-only\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "input",
+    20,
+    20,
+    ""
+   ],
+   [
+    "input",
+    67,
+    36,
+    ""
+   ],
+   [
+    "select \"automatic\"",
+    100,
+    36,
+    ""
+   ],
+   [
+    "select \"both channelsleft channelright channel\"",
+    124,
+    36,
+    "disabled"
+   ],
+   [
+    "button.visualiser-now \"Show now\"",
+    89,
+    36,
+    ""
+   ],
+   [
+    "select \"randomrandom, monochromerandom, equalise\"",
+    174,
+    36,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "1.32",
+    "size": 11,
+    "fg": [
+     49,
+     50,
+     57
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move overdrive up\" (disabled)",
+     "button.step \"Move delay down\" (disabled)"
+    ],
+    "n": 2
+   },
+   {
+    "ratio": "3.46",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move overdrive down\"",
+     "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+     "button.step \"Move delay up\""
+    ],
+    "n": 4
+   },
+   {
+    "ratio": "2.45",
+    "size": 12,
+    "fg": [
+     83,
+     85,
+     92
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "button.rig-del \"Delete electric_board: not while it is t\" (disabled)"
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "laptop-rack-expanded": {
+  "W": 1280,
+  "scrollWidth": 1280,
+  "over": [],
+  "clipped": [
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "input \"Master volume\"",
+    120,
+    32,
+    ""
+   ],
+   [
+    "input.value-field \"Master volume value\"",
+    78,
+    21,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change board's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move board up\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move board down\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto board\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove board\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"board volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.strip-name \"vocal\"",
+    38,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change vocal's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move vocal up\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move vocal down\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto vocal\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove vocal\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"vocal volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.add \"Add at the start\u2026\"",
+    129,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move overdrive up\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "button.step \"Move overdrive down\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Drive value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Tone value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Level value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "button.row-act.remove \"Remove overdrive\"",
+    83,
+    40,
+    ""
+   ],
+   [
+    "button.add \"Add after overdrive\u2026\"",
+    151,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after board_x42_compo_cynamic_compre\"",
+    379,
+    32,
+    ""
+   ],
+   [
+    "button.add \"Add after octave\u2026\"",
+    135,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move delay up\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move delay down\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "span.dial \"delay L Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay L Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay R Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay R Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Feedback\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Feedback value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Fb Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Fb Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay FX Mix\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay FX Mix value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Output\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Output value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after delay\u2026\"",
+    126,
+    32,
+    ""
+   ],
+   [
+    "button.column-side \"Rigs\"",
+    57,
+    30,
+    ""
+   ],
+   [
+    "button.column-side \"Setlists\"",
+    96,
+    30,
+    ""
+   ],
+   [
+    "button.rig-act \"Stop electric_board\"",
+    119,
+    34,
+    ""
+   ],
+   [
+    "a.rig-act.new-rig-open \"New rig\u2026\"",
+    145,
+    34,
+    ""
+   ],
+   [
+    "button.save-act.primary.save-main \"Save to electric_board\"",
+    88,
+    34,
+    ""
+   ],
+   [
+    "button.save-act.save-as-open \"Save as\u2026\"",
+    87,
+    34,
+    ""
+   ],
+   [
+    "button.save-act.revert-open \"Revert\u2026\"",
+    82,
+    34,
+    ""
+   ],
+   [
+    "a.help-link \"About saving, in the user guide\"",
+    72,
+    24,
+    ""
+   ],
+   [
+    "button.rig \"ambient-swell\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete ambient-swell\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"clean\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete clean\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-chorus\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-chorus\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-delay\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-delay\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig.up.chosen \"electric_boardup now\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric_board: not while it is t\"",
+    60,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig \"fuzz-lead\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete fuzz-lead\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"slapback\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete slapback\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"vocal-only\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete vocal-only\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "input",
+    20,
+    20,
+    ""
+   ],
+   [
+    "input",
+    67,
+    36,
+    ""
+   ],
+   [
+    "select \"automatic\"",
+    100,
+    36,
+    ""
+   ],
+   [
+    "select \"both channelsleft channelright channel\"",
+    124,
+    36,
+    "disabled"
+   ],
+   [
+    "button.visualiser-now \"Show now\"",
+    89,
+    36,
+    ""
+   ],
+   [
+    "select \"randomrandom, monochromerandom, equalise\"",
+    174,
+    36,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "1.31",
+    "size": 11,
+    "fg": [
+     51,
+     52,
+     60
+    ],
+    "bg": [
+     31,
+     32,
+     38
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move overdrive up\" (disabled)"
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "3.34",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     31,
+     32,
+     38
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move overdrive down\""
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "3.46",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+     "button.step \"Move delay up\""
+    ],
+    "n": 3
+   },
+   {
+    "ratio": "1.32",
+    "size": 11,
+    "fg": [
+     49,
+     50,
+     57
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move delay down\" (disabled)"
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "2.45",
+    "size": 12,
+    "fg": [
+     83,
+     85,
+     92
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "button.rig-del \"Delete electric_board: not while it is t\" (disabled)"
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "laptop-pedal-panel": {
+  "W": 1280,
+  "scrollWidth": 1280,
+  "over": [],
+  "clipped": [
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "input \"Master volume\"",
+    120,
+    32,
+    ""
+   ],
+   [
+    "input.value-field \"Master volume value\"",
+    78,
+    21,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change board's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move board up\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move board down\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto board\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove board\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"board volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.strip-name \"vocal\"",
+    38,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change vocal's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move vocal up\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move vocal down\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto vocal\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove vocal\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"vocal volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.add \"Add at the start\u2026\"",
+    129,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move overdrive up\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "button.step \"Move overdrive down\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Drive value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Tone value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Level value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "button.row-act.remove \"Remove overdrive\"",
+    83,
+    40,
+    ""
+   ],
+   [
+    "button.add \"Add after overdrive\u2026\"",
+    151,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after board_x42_compo_cynamic_compre\"",
+    379,
+    32,
+    ""
+   ],
+   [
+    "button.add \"Add after octave\u2026\"",
+    135,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move delay up\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move delay down\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "span.dial \"delay L Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay L Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay R Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay R Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Feedback\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Feedback value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Fb Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Fb Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay FX Mix\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay FX Mix value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Output\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Output value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after delay\u2026\"",
+    126,
+    32,
+    ""
+   ],
+   [
+    "button.column-side \"Rigs\"",
+    57,
+    30,
+    ""
+   ],
+   [
+    "button.column-side \"Setlists\"",
+    96,
+    30,
+    ""
+   ],
+   [
+    "button.rig-act \"Stop electric_board\"",
+    119,
+    34,
+    ""
+   ],
+   [
+    "a.rig-act.new-rig-open \"New rig\u2026\"",
+    145,
+    34,
+    ""
+   ],
+   [
+    "button.save-act.primary.save-main \"Save to electric_board\"",
+    88,
+    34,
+    ""
+   ],
+   [
+    "button.save-act.save-as-open \"Save as\u2026\"",
+    87,
+    34,
+    ""
+   ],
+   [
+    "button.save-act.revert-open \"Revert\u2026\"",
+    82,
+    34,
+    ""
+   ],
+   [
+    "a.help-link \"About saving, in the user guide\"",
+    72,
+    24,
+    ""
+   ],
+   [
+    "button.rig \"ambient-swell\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete ambient-swell\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"clean\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete clean\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-chorus\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-chorus\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-delay\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-delay\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig.up.chosen \"electric_boardup now\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric_board: not while it is t\"",
+    60,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig \"fuzz-lead\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete fuzz-lead\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"slapback\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete slapback\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"vocal-only\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete vocal-only\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "input",
+    20,
+    20,
+    ""
+   ],
+   [
+    "input",
+    67,
+    36,
+    ""
+   ],
+   [
+    "select \"automatic\"",
+    100,
+    36,
+    ""
+   ],
+   [
+    "select \"both channelsleft channelright channel\"",
+    124,
+    36,
+    "disabled"
+   ],
+   [
+    "button.visualiser-now \"Show now\"",
+    89,
+    36,
+    ""
+   ],
+   [
+    "select \"randomrandom, monochromerandom, equalise\"",
+    174,
+    36,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "1.31",
+    "size": 11,
+    "fg": [
+     51,
+     52,
+     60
+    ],
+    "bg": [
+     31,
+     32,
+     38
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move overdrive up\" (disabled)"
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "3.34",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     31,
+     32,
+     38
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move overdrive down\""
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "3.46",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+     "button.step \"Move delay up\""
+    ],
+    "n": 3
+   },
+   {
+    "ratio": "1.32",
+    "size": 11,
+    "fg": [
+     49,
+     50,
+     57
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move delay down\" (disabled)"
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "2.45",
+    "size": 12,
+    "fg": [
+     83,
+     85,
+     92
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "button.rig-del \"Delete electric_board: not while it is t\" (disabled)"
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "laptop-library": {
+  "W": 1280,
+  "scrollWidth": 1280,
+  "over": [],
+  "clipped": [
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "input \"Master volume\"",
+    120,
+    32,
+    ""
+   ],
+   [
+    "input.value-field \"Master volume value\"",
+    78,
+    21,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change board's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move board up\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move board down\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto board\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove board\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"board volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.strip-name \"vocal\"",
+    38,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change vocal's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move vocal up\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move vocal down\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto vocal\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove vocal\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"vocal volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.add \"Add at the start\u2026\"",
+    129,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move overdrive up\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "button.step \"Move overdrive down\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Drive value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Tone value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Level value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "button.row-act.remove \"Remove overdrive\"",
+    83,
+    40,
+    ""
+   ],
+   [
+    "button.add \"Add after overdrive\u2026\"",
+    151,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after board_x42_compo_cynamic_compre\"",
+    379,
+    32,
+    ""
+   ],
+   [
+    "button.add \"Add after octave\u2026\"",
+    135,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move delay up\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move delay down\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "span.dial \"delay L Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay L Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay R Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay R Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Feedback\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Feedback value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Fb Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Fb Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay FX Mix\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay FX Mix value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Output\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Output value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after delay\u2026\"",
+    126,
+    32,
+    ""
+   ],
+   [
+    "button.column-side \"Rigs\"",
+    57,
+    30,
+    ""
+   ],
+   [
+    "button.column-side \"Setlists\"",
+    96,
+    30,
+    ""
+   ],
+   [
+    "button.rig-act \"Stop electric_board\"",
+    119,
+    34,
+    ""
+   ],
+   [
+    "a.rig-act.new-rig-open \"New rig\u2026\"",
+    145,
+    34,
+    ""
+   ],
+   [
+    "button.save-act.primary.save-main \"Save to electric_board\"",
+    88,
+    34,
+    ""
+   ],
+   [
+    "button.save-act.save-as-open \"Save as\u2026\"",
+    87,
+    34,
+    ""
+   ],
+   [
+    "button.save-act.revert-open \"Revert\u2026\"",
+    82,
+    34,
+    ""
+   ],
+   [
+    "a.help-link \"About saving, in the user guide\"",
+    72,
+    24,
+    ""
+   ],
+   [
+    "button.rig \"ambient-swell\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete ambient-swell\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"clean\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete clean\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-chorus\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-chorus\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-delay\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-delay\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig.up.chosen \"electric_boardup now\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric_board: not while it is t\"",
+    60,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig \"fuzz-lead\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete fuzz-lead\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"slapback\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete slapback\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"vocal-only\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete vocal-only\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.drawer-tab \"Plugins\"",
+    78,
+    40,
+    ""
+   ],
+   [
+    "button.drawer-tab \"Rigs\"",
+    56,
+    40,
+    ""
+   ],
+   [
+    "input",
+    20,
+    20,
+    ""
+   ],
+   [
+    "input",
+    67,
+    36,
+    ""
+   ],
+   [
+    "select \"automatic\"",
+    100,
+    36,
+    ""
+   ],
+   [
+    "select \"both channelsleft channelright channel\"",
+    124,
+    36,
+    "disabled"
+   ],
+   [
+    "button.visualiser-now \"Show now\"",
+    89,
+    36,
+    ""
+   ],
+   [
+    "select \"randomrandom, monochromerandom, equalise\"",
+    174,
+    36,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "1.31",
+    "size": 11,
+    "fg": [
+     51,
+     52,
+     60
+    ],
+    "bg": [
+     31,
+     32,
+     38
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move overdrive up\" (disabled)"
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "3.34",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     31,
+     32,
+     38
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move overdrive down\""
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "3.46",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+     "button.step \"Move delay up\""
+    ],
+    "n": 3
+   },
+   {
+    "ratio": "1.32",
+    "size": 11,
+    "fg": [
+     49,
+     50,
+     57
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move delay down\" (disabled)"
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "2.45",
+    "size": 12,
+    "fg": [
+     83,
+     85,
+     92
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "button.rig-del \"Delete electric_board: not while it is t\" (disabled)"
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "laptop-setlists": {
+  "W": 1280,
+  "scrollWidth": 1280,
+  "over": [],
+  "clipped": [
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "input \"Master volume\"",
+    120,
+    32,
+    ""
+   ],
+   [
+    "input.value-field \"Master volume value\"",
+    78,
+    21,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change board's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move board up\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move board down\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto board\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove board\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"board volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.strip-name \"vocal\"",
+    38,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change vocal's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move vocal up\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move vocal down\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto vocal\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove vocal\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"vocal volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.add \"Add at the start\u2026\"",
+    129,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move overdrive up\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "button.step \"Move overdrive down\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Drive\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Drive value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Level\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Level value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after overdrive\u2026\"",
+    151,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after board_x42_compo_cynamic_compre\"",
+    379,
+    32,
+    ""
+   ],
+   [
+    "button.add \"Add after octave\u2026\"",
+    135,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move delay up\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move delay down\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "span.dial \"delay L Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay L Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay R Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay R Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Feedback\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Feedback value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Fb Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Fb Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay FX Mix\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay FX Mix value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Output\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Output value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after delay\u2026\"",
+    126,
+    32,
+    ""
+   ],
+   [
+    "button.column-side \"Rigs\"",
+    57,
+    30,
+    ""
+   ],
+   [
+    "button.column-side \"Setlists\"",
+    96,
+    30,
+    ""
+   ],
+   [
+    "button.song-name \"clean\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 1 up\"",
+    36,
+    36,
+    "disabled"
+   ],
+   [
+    "button.song-step \"Move song 1 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 1, clean\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric-chorus\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 2 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 2 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 2, electric-chorus\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric_board\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 3 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 3 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 3, electric_board\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric-delay\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 4 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 4 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 4, electric-delay\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"fuzz-lead\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 5 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 5 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 5, fuzz-lead\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"slapback\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 6 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 6 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 6, slapback\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"gone-rig\"",
+    54,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 7 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 7 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 7, gone-rig\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"ambient-swell\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 8 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 8 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 8, ambient-swell\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric_board\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 9 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 9 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 9, electric_board\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"clean\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 10 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 10 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 10, clean\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric-delay\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 11 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 11 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 11, electric-delay\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"vocal-only\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 12 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 12 down\"",
+    36,
+    36,
+    "disabled"
+   ],
+   [
+    "button.song-del \"Remove song 12, vocal-only\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.setlist-add \"Add rigs\u2026\"",
+    287,
+    40,
+    ""
+   ],
+   [
+    "button.rig-act.primary.setlist-play \"Play friday-crown from song 1, clean\"",
+    141,
+    38,
+    ""
+   ],
+   [
+    "button.rig-act.setlist-more \"More\u2026\"",
+    141,
+    38,
+    ""
+   ],
+   [
+    "button.rig-act.setlist-new-open \"New setlist\u2026\"",
+    287,
+    38,
+    ""
+   ],
+   [
+    "input",
+    20,
+    20,
+    ""
+   ],
+   [
+    "input",
+    67,
+    36,
+    ""
+   ],
+   [
+    "select \"automatic\"",
+    100,
+    36,
+    ""
+   ],
+   [
+    "select \"both channelsleft channelright channel\"",
+    124,
+    36,
+    "disabled"
+   ],
+   [
+    "button.visualiser-now \"Show now\"",
+    89,
+    36,
+    ""
+   ],
+   [
+    "select \"randomrandom, monochromerandom, equalise\"",
+    174,
+    36,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "1.32",
+    "size": 11,
+    "fg": [
+     49,
+     50,
+     57
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move overdrive up\" (disabled)",
+     "button.step \"Move delay down\" (disabled)"
+    ],
+    "n": 2
+   },
+   {
+    "ratio": "3.46",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move overdrive down\"",
+     "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+     "button.step \"Move delay up\""
+    ],
+    "n": 4
+   },
+   {
+    "ratio": "2.92",
+    "size": 16,
+    "fg": [
+     96,
+     96,
+     100
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.35",
+    "els": [
+     "button.song-step \"Move song 1 up\" (disabled)",
+     "button.song-step \"Move song 12 down\" (disabled)"
+    ],
+    "n": 2
+   }
+  ]
+ },
+ "laptop-library-rigs": {
+  "W": 1280,
+  "scrollWidth": 1280,
+  "over": [],
+  "clipped": [
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "input \"Master volume\"",
+    120,
+    32,
+    ""
+   ],
+   [
+    "input.value-field \"Master volume value\"",
+    78,
+    21,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change board's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move board up\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move board down\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto board\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove board\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"board volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.strip-name \"vocal\"",
+    38,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change vocal's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move vocal up\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move vocal down\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto vocal\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove vocal\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"vocal volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.add \"Add at the start\u2026\"",
+    129,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move overdrive up\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "button.step \"Move overdrive down\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Drive\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Drive value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Level\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Level value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after overdrive\u2026\"",
+    151,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after board_x42_compo_cynamic_compre\"",
+    379,
+    32,
+    ""
+   ],
+   [
+    "button.add \"Add after octave\u2026\"",
+    135,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move delay up\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move delay down\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "span.dial \"delay L Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay L Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay R Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay R Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Feedback\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Feedback value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Fb Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Fb Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay FX Mix\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay FX Mix value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Output\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Output value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after delay\u2026\"",
+    126,
+    32,
+    ""
+   ],
+   [
+    "button.column-side \"Rigs\"",
+    57,
+    30,
+    ""
+   ],
+   [
+    "button.column-side \"Setlists\"",
+    96,
+    30,
+    ""
+   ],
+   [
+    "button.song-name \"clean\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 1 up\"",
+    36,
+    36,
+    "disabled"
+   ],
+   [
+    "button.song-step \"Move song 1 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 1, clean\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric-chorus\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 2 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 2 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 2, electric-chorus\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric_board\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 3 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 3 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 3, electric_board\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric-delay\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 4 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 4 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 4, electric-delay\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"fuzz-lead\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 5 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 5 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 5, fuzz-lead\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"slapback\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 6 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 6 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 6, slapback\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"gone-rig\"",
+    54,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 7 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 7 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 7, gone-rig\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"ambient-swell\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 8 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 8 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 8, ambient-swell\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric_board\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 9 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 9 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 9, electric_board\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"clean\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 10 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 10 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 10, clean\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric-delay\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 11 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 11 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 11, electric-delay\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"vocal-only\"",
+    107,
+    34,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 12 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 12 down\"",
+    36,
+    36,
+    "disabled"
+   ],
+   [
+    "button.song-del \"Remove song 12, vocal-only\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.setlist-add \"Add rigs\u2026\"",
+    287,
+    40,
+    ""
+   ],
+   [
+    "button.rig-act.primary.setlist-play \"Play friday-crown from song 1, clean\"",
+    141,
+    38,
+    ""
+   ],
+   [
+    "button.rig-act.setlist-more \"More\u2026\"",
+    141,
+    38,
+    ""
+   ],
+   [
+    "button.rig-act.setlist-new-open \"New setlist\u2026\"",
+    287,
+    38,
+    ""
+   ],
+   [
+    "button.drawer-tab \"Plugins\"",
+    78,
+    40,
+    ""
+   ],
+   [
+    "button.drawer-tab \"Rigs\"",
+    56,
+    40,
+    ""
+   ],
+   [
+    "input",
+    20,
+    20,
+    ""
+   ],
+   [
+    "input",
+    67,
+    36,
+    ""
+   ],
+   [
+    "select \"automatic\"",
+    100,
+    36,
+    ""
+   ],
+   [
+    "select \"both channelsleft channelright channel\"",
+    124,
+    36,
+    "disabled"
+   ],
+   [
+    "button.visualiser-now \"Show now\"",
+    89,
+    36,
+    ""
+   ],
+   [
+    "select \"randomrandom, monochromerandom, equalise\"",
+    174,
+    36,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "2.45",
+    "size": 14,
+    "fg": [
+     83,
+     85,
+     92
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "h2 \"CHANNELS\"",
+     "h2 \"PEDALS\""
+    ],
+    "n": 2
+   },
+   {
+    "ratio": "3.94",
+    "size": 18,
+    "fg": [
+     122,
+     122,
+     126
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.45",
+    "els": [
+     "button.strip-name \"board\"",
+     "button.strip-name \"vocal\"",
+     "button.strip-name \"master\""
+    ],
+    "n": 3
+   },
+   {
+    "ratio": "2.42",
+    "size": 11,
+    "fg": [
+     88,
+     89,
+     97
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.45",
+    "els": [
+     "span.s \"guitar-in \u00b7 mono\"",
+     "span.s \"vocal-in \u00b7 mono\"",
+     "span.label \"Drive\"",
+     "span.label \"Tone\"",
+     "span.label \"Level\"",
+     "span.label \"L Delay\""
+    ],
+    "n": 17
+   },
+   {
+    "ratio": "3.01",
+    "size": 12,
+    "fg": [
+     103,
+     104,
+     108
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.36",
+    "els": [
+     "button.rig-act.small \"Change board's input\"",
+     "button.rig-act.small.channel-move.move-up \"Move board up\" (disabled)",
+     "button.rig-act.small.channel-move.move-down \"Move board down\"",
+     "button.rig-act.small.load-toggle \"Load a channel onto board\"",
+     "button.rig-act.small.remove-channel \"Remove board\"",
+     "button.rig-act.small \"Change vocal's input\""
+    ],
+    "n": 10
+   },
+   {
+    "ratio": "2.42",
+    "size": 12,
+    "fg": [
+     88,
+     89,
+     97
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.45",
+    "els": [
+     "span.k \"VOLUME\"",
+     "span.sub \"GxTubeScreamer \u00b7 profile\"",
+     "span.sub \"x42-comp - Dynamic Compressor Stereo \u00b7 n\"",
+     "span.sub \"MDA Delay \u00b7 no profile\""
+    ],
+    "n": 5
+   },
+   {
+    "ratio": "2.42",
+    "size": 13,
+    "fg": [
+     88,
+     89,
+     97
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.45",
+    "els": [
+     "p.sub.master-says \"0 plugins\"",
+     "p.amp-none \"the running rig has no amp\""
+    ],
+    "n": 2
+   },
+   {
+    "ratio": "4.01",
+    "size": 16,
+    "fg": [
+     117,
+     118,
+     121
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "button.save-act.add-channel \"Add channel\""
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "4.01",
+    "size": 13,
+    "fg": [
+     117,
+     118,
+     121
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "p.pedal-device.state-listening \"fbv \u00b7 listening\"",
+     "strong \"fbv\"",
+     "strong.pedal-name \"A\"",
+     "span.sr-only.heard-said \"not heard yet\"",
+     "strong.pedal-name \"B\"",
+     "strong.pedal-name \"C\""
+    ],
+    "n": 12
+   },
+   {
+    "ratio": "2.45",
+    "size": 13,
+    "fg": [
+     83,
+     85,
+     92
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "span.does \"nothing on this rig\"",
+     "span.does \"Nextevery rig\"",
+     "span.does \"Mute allevery rig\""
+    ],
+    "n": 5
+   },
+   {
+    "ratio": "2.45",
+    "size": 10,
+    "fg": [
+     83,
+     85,
+     92
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "span.tag.fixed \"every rig\""
+    ],
+    "n": 2
+   },
+   {
+    "ratio": "2.45",
+    "size": 12,
+    "fg": [
+     83,
+     85,
+     92
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "a.help-link \"About pedals, in the user guide\""
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "3.94",
+    "size": 17,
+    "fg": [
+     122,
+     122,
+     126
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.45",
+    "els": [
+     "span.tab-label \"board\""
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "2.45",
+    "size": 17,
+    "fg": [
+     81,
+     82,
+     88
+    ],
+    "bg": [
+     15,
+     16,
+     18
+    ],
+    "opacity": "0.45",
+    "els": [
+     "span.tab-label \"vocal\"",
+     "span.tab-label \"Master\""
+    ],
+    "n": 2
+   },
+   {
+    "ratio": "2.42",
+    "size": 14,
+    "fg": [
+     88,
+     89,
+     97
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.45",
+    "els": [
+     "h2 \"AMP\""
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "1.95",
+    "size": 13,
+    "fg": [
+     75,
+     76,
+     80
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.23",
+    "els": [
+     "button.rig-act.small.amp-add \"Add amp\" (disabled)"
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "2.45",
+    "size": 12,
+    "fg": [
+     81,
+     82,
+     88
+    ],
+    "bg": [
+     15,
+     16,
+     18
+    ],
+    "opacity": "0.45",
+    "els": [
+     "span.hint \"4 plugins\""
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "2.45",
+    "size": 13,
+    "fg": [
+     81,
+     82,
+     88
+    ],
+    "bg": [
+     15,
+     16,
+     18
+    ],
+    "opacity": "0.45",
+    "els": [
+     "button.add \"Add at the start\u2026\"",
+     "button.add \"Add after overdrive\u2026\"",
+     "button.add \"Add after board_x42_compo_cynamic_compre\"",
+     "button.add \"Add after octave\u2026\"",
+     "button.add \"Add after delay\u2026\""
+    ],
+    "n": 5
+   },
+   {
+    "ratio": "1.12",
+    "size": 11,
+    "fg": [
+     37,
+     38,
+     44
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.11",
+    "els": [
+     "button.step \"Move overdrive up\" (disabled)",
+     "button.step \"Move delay down\" (disabled)"
+    ],
+    "n": 2
+   },
+   {
+    "ratio": "1.70",
+    "size": 11,
+    "fg": [
+     65,
+     67,
+     75
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.45",
+    "els": [
+     "button.step \"Move overdrive down\"",
+     "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+     "button.step \"Move delay up\""
+    ],
+    "n": 4
+   },
+   {
+    "ratio": "3.94",
+    "size": 20,
+    "fg": [
+     122,
+     122,
+     126
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.45",
+    "els": [
+     "button.name \"overdrive\"",
+     "button.name \"board_x42_compo_cynamic_compressor_stere\"",
+     "button.name \"delay\""
+    ],
+    "n": 3
+   },
+   {
+    "ratio": "2.10",
+    "size": 17,
+    "fg": [
+     79,
+     80,
+     85
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.name \"octave\""
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "2.92",
+    "size": 16,
+    "fg": [
+     96,
+     96,
+     100
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.35",
+    "els": [
+     "button.song-step \"Move song 1 up\" (disabled)",
+     "button.song-step \"Move song 12 down\" (disabled)"
+    ],
+    "n": 2
+   }
+  ]
+ },
+ "laptop-stage-locked": {
+  "W": 1280,
+  "scrollWidth": 1280,
+  "over": [],
+  "clipped": [
+   [
+    "h1.rig-name.sr-only \"electric_board\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "input",
+    20,
+    20,
+    ""
+   ],
+   [
+    "input",
+    67,
+    36,
+    ""
+   ],
+   [
+    "select \"automatic\"",
+    100,
+    36,
+    ""
+   ],
+   [
+    "select \"both channelsleft channelright channel\"",
+    124,
+    36,
+    "disabled"
+   ],
+   [
+    "button.visualiser-now \"Show now\"",
+    89,
+    36,
+    ""
+   ],
+   [
+    "select \"randomrandom, monochromerandom, equalise\"",
+    174,
+    36,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "2.89",
+    "size": 13,
+    "fg": [
+     92,
+     93,
+     95
+    ],
+    "bg": [
+     15,
+     16,
+     18
+    ],
+    "opacity": "0.35",
+    "els": [
+     "button.vol-step.down \"Master volume down 0.5 dB\" (disabled)",
+     "button.vol-step.up \"Master volume up 0.5 dB\" (disabled)",
+     "button.vol-step.down \"board volume down 0.5 dB\" (disabled)",
+     "button.vol-step.up \"board volume up 0.5 dB\" (disabled)",
+     "button.vol-step.down \"vocal volume down 0.5 dB\" (disabled)",
+     "button.vol-step.up \"vocal volume up 0.5 dB\" (disabled)"
+    ],
+    "n": 6
+   },
+   {
+    "ratio": "2.97",
+    "size": 12,
+    "fg": [
+     101,
+     103,
+     110
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.55",
+    "els": [
+     "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\""
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "laptop-stage-unlocked": {
+  "W": 1280,
+  "scrollWidth": 1280,
+  "over": [],
+  "clipped": [
+   [
+    "h1.rig-name.sr-only \"electric_board\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "input",
+    20,
+    20,
+    ""
+   ],
+   [
+    "input",
+    67,
+    36,
+    ""
+   ],
+   [
+    "select \"automatic\"",
+    100,
+    36,
+    ""
+   ],
+   [
+    "select \"both channelsleft channelright channel\"",
+    124,
+    36,
+    "disabled"
+   ],
+   [
+    "button.visualiser-now \"Show now\"",
+    89,
+    36,
+    ""
+   ],
+   [
+    "select \"randomrandom, monochromerandom, equalise\"",
+    174,
+    36,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "2.97",
+    "size": 12,
+    "fg": [
+     101,
+     103,
+     110
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.55",
+    "els": [
+     "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\""
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "laptop-stage-song-list": {
+  "W": 1280,
+  "scrollWidth": 1280,
+  "over": [],
+  "clipped": [
+   [
+    "h1.rig-name.sr-only \"electric_board\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "input",
+    20,
+    20,
+    ""
+   ],
+   [
+    "input",
+    67,
+    36,
+    ""
+   ],
+   [
+    "select \"automatic\"",
+    100,
+    36,
+    ""
+   ],
+   [
+    "select \"both channelsleft channelright channel\"",
+    124,
+    36,
+    "disabled"
+   ],
+   [
+    "button.visualiser-now \"Show now\"",
+    89,
+    36,
+    ""
+   ],
+   [
+    "select \"randomrandom, monochromerandom, equalise\"",
+    174,
+    36,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "2.97",
+    "size": 12,
+    "fg": [
+     101,
+     103,
+     110
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.55",
+    "els": [
+     "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\""
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "laptop-stage-muted": {
+  "W": 1280,
+  "scrollWidth": 1280,
+  "over": [],
+  "clipped": [
+   [
+    "h1.rig-name.sr-only \"electric_board\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "input",
+    20,
+    20,
+    ""
+   ],
+   [
+    "input",
+    67,
+    36,
+    ""
+   ],
+   [
+    "select \"automatic\"",
+    100,
+    36,
+    ""
+   ],
+   [
+    "select \"both channelsleft channelright channel\"",
+    124,
+    36,
+    "disabled"
+   ],
+   [
+    "button.visualiser-now \"Show now\"",
+    89,
+    36,
+    ""
+   ],
+   [
+    "select \"randomrandom, monochromerandom, equalise\"",
+    174,
+    36,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "2.97",
+    "size": 12,
+    "fg": [
+     101,
+     103,
+     110
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.55",
+    "els": [
+     "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\""
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "laptop-stage-record-idle": {
+  "W": 1280,
+  "scrollWidth": 1280,
+  "over": [],
+  "clipped": [
+   [
+    "h1.rig-name.sr-only \"electric_board\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "input",
+    20,
+    20,
+    ""
+   ],
+   [
+    "input",
+    67,
+    36,
+    ""
+   ],
+   [
+    "select \"automatic\"",
+    100,
+    36,
+    ""
+   ],
+   [
+    "select \"both channelsleft channelright channel\"",
+    124,
+    36,
+    "disabled"
+   ],
+   [
+    "button.visualiser-now \"Show now\"",
+    89,
+    36,
+    ""
+   ],
+   [
+    "select \"randomrandom, monochromerandom, equalise\"",
+    174,
+    36,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "2.97",
+    "size": 12,
+    "fg": [
+     101,
+     103,
+     110
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.55",
+    "els": [
+     "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\""
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "laptop-stage-recording": {
+  "W": 1280,
+  "scrollWidth": 1280,
+  "over": [],
+  "clipped": [
+   [
+    "h1.rig-name.sr-only \"electric_board\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "input",
+    20,
+    20,
+    ""
+   ],
+   [
+    "input",
+    67,
+    36,
+    ""
+   ],
+   [
+    "select \"automatic\"",
+    100,
+    36,
+    ""
+   ],
+   [
+    "select \"both channelsleft channelright channel\"",
+    124,
+    36,
+    "disabled"
+   ],
+   [
+    "button.visualiser-now \"Show now\"",
+    89,
+    36,
+    ""
+   ],
+   [
+    "select \"randomrandom, monochromerandom, equalise\"",
+    174,
+    36,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "2.97",
+    "size": 12,
+    "fg": [
+     101,
+     103,
+     110
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.55",
+    "els": [
+     "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\""
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "laptop-no-rig-rack": {
+  "W": 1280,
+  "scrollWidth": 1280,
+  "over": [],
+  "clipped": [],
+  "small": [
+   [
+    "input \"Master volume\"",
+    120,
+    32,
+    "disabled"
+   ],
+   [
+    "input.value-field \"Master volume value\"",
+    78,
+    21,
+    ""
+   ],
+   [
+    "button.add.browse-library \"Browse the library\u2026\"",
+    142,
+    32,
+    ""
+   ],
+   [
+    "button.column-side \"Rigs\"",
+    57,
+    30,
+    ""
+   ],
+   [
+    "button.column-side \"Setlists\"",
+    96,
+    30,
+    ""
+   ],
+   [
+    "button.rig-act.primary \"Choose a rig to start\"",
+    119,
+    34,
+    "disabled"
+   ],
+   [
+    "a.rig-act.new-rig-open \"New rig\u2026\"",
+    144,
+    34,
+    ""
+   ],
+   [
+    "button.save-act.primary.save-main \"Save\"",
+    88,
+    34,
+    "disabled"
+   ],
+   [
+    "button.save-act.save-as-open \"Save as\u2026\"",
+    87,
+    34,
+    "disabled"
+   ],
+   [
+    "button.save-act.revert-open \"Revert\u2026\"",
+    82,
+    34,
+    "disabled"
+   ],
+   [
+    "a.help-link \"About saving, in the user guide\"",
+    72,
+    24,
+    ""
+   ],
+   [
+    "button.rig \"accustomed\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete accustomed\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-chorus-2\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-chorus-2\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-chorus-hall\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-chorus-hall\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-chorus\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-chorus\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-clean\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-clean\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-delay\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-delay\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-octave-up\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-octave-up\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric-spacey-delay\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric-spacey-delay\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"electric_board\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete electric_board\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"guitar_vocal\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete guitar_vocal\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "button.rig \"hard-feelings\"",
+    223,
+    36,
+    ""
+   ],
+   [
+    "button.rig-del \"Delete hard-feelings\"",
+    60,
+    36,
+    ""
+   ],
+   [
+    "input",
+    20,
+    20,
+    ""
+   ],
+   [
+    "input",
+    67,
+    36,
+    ""
+   ],
+   [
+    "select \"automatic\"",
+    100,
+    36,
+    ""
+   ],
+   [
+    "select \"both channelsleft channelright channel\"",
+    124,
+    36,
+    "disabled"
+   ],
+   [
+    "button.visualiser-now \"Show now\"",
+    89,
+    36,
+    ""
+   ],
+   [
+    "select \"randomrandom, monochromerandom, equalise\"",
+    174,
+    36,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "4.01",
+    "size": 14,
+    "fg": [
+     117,
+     118,
+     121
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "span.mute-word \"Mute all\" (disabled)"
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "2.89",
+    "size": 13,
+    "fg": [
+     136,
+     92,
+     21
+    ],
+    "bg": [
+     245,
+     165,
+     36
+    ],
+    "opacity": "0.50",
+    "els": [
+     "button.rig-act.primary \"Choose a rig to start\" (disabled)"
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "laptop-no-rig-stage": {
+  "W": 1280,
+  "scrollWidth": 1280,
+  "over": [],
+  "clipped": [
+   [
+    "h1.rig-name.sr-only \"Rig down\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "input",
+    20,
+    20,
+    ""
+   ],
+   [
+    "input",
+    67,
+    36,
+    ""
+   ],
+   [
+    "select \"automatic\"",
+    100,
+    36,
+    ""
+   ],
+   [
+    "select \"both channelsleft channelright channel\"",
+    124,
+    36,
+    "disabled"
+   ],
+   [
+    "button.visualiser-now \"Show now\"",
+    89,
+    36,
+    ""
+   ],
+   [
+    "select \"randomrandom, monochromerandom, equalise\"",
+    174,
+    36,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "4.01",
+    "size": 14,
+    "fg": [
+     117,
+     118,
+     121
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "span.mute-word \"Mute all\" (disabled)"
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "2.89",
+    "size": 13,
+    "fg": [
+     92,
+     93,
+     95
+    ],
+    "bg": [
+     15,
+     16,
+     18
+    ],
+    "opacity": "0.35",
+    "els": [
+     "button.vol-step.down \"Master volume down 0.5 dB\" (disabled)",
+     "button.vol-step.up \"Master volume up 0.5 dB\" (disabled)"
+    ],
+    "n": 2
+   },
+   {
+    "ratio": "2.89",
+    "size": 16,
+    "fg": [
+     136,
+     92,
+     21
+    ],
+    "bg": [
+     245,
+     165,
+     36
+    ],
+    "opacity": "0.50",
+    "els": [
+     "button.rig-act.primary \"Choose a rig to start\" (disabled)"
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "phone-rack-locked": {
+  "W": 390,
+  "scrollWidth": 419,
+  "over": [
+   [
+    "div.who \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "span.name-line \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "button.name \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "span.sub \"x42-comp - Dynamic Compressor Stereo \u00b7 n\"",
+    17,
+    419
+   ]
+  ],
+  "clipped": [
+   [
+    "h1.rig-name \"electric_board\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "span.status-slot \"Up 12 min \u00b7 sound not measured\"",
+    32,
+    44,
+    ""
+   ],
+   [
+    "input \"Master volume\"",
+    72,
+    32,
+    ""
+   ],
+   [
+    "input.value-field \"Master volume value\"",
+    60,
+    21,
+    ""
+   ],
+   [
+    "button.lock.locked \"Performance lock is on. Tap twice to unl\"",
+    40,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change board's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move board up\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move board down\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto board\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove board\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"board volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.strip-name \"vocal\"",
+    38,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change vocal's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move vocal up\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move vocal down\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto vocal\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove vocal\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"vocal volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.add \"Add at the start\u2026\"",
+    129,
+    32,
+    ""
+   ],
+   [
+    "button.step.locked \"Move overdrive up (locked)\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "button.step.locked \"Move overdrive down (locked)\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Drive\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Drive value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Level\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Level value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after overdrive\u2026\"",
+    151,
+    32,
+    ""
+   ],
+   [
+    "button.step.locked \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step.locked \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after board_x42_compo_cynamic_compre\"",
+    358,
+    34,
+    ""
+   ],
+   [
+    "button.add \"Add after octave\u2026\"",
+    135,
+    32,
+    ""
+   ],
+   [
+    "button.step.locked \"Move delay up (locked)\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step.locked \"Move delay down (locked)\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "span.dial \"delay L Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay L Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay R Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay R Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Feedback\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Feedback value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Fb Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Fb Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay FX Mix\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay FX Mix value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Output\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Output value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after delay\u2026\"",
+    126,
+    32,
+    ""
+   ],
+   [
+    "button.column-side \"Rigs\"",
+    65,
+    40,
+    ""
+   ],
+   [
+    "button.column-side \"Setlists\"",
+    104,
+    40,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "2.45",
+    "size": 12,
+    "fg": [
+     83,
+     85,
+     92
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "button.rig-del \"Delete electric_board: not while it is t\" (disabled)"
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "phone-rack-unlocked": {
+  "W": 390,
+  "scrollWidth": 419,
+  "over": [
+   [
+    "div.who \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "span.name-line \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "button.name \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "span.sub \"x42-comp - Dynamic Compressor Stereo \u00b7 n\"",
+    17,
+    419
+   ]
+  ],
+  "clipped": [
+   [
+    "h1.rig-name \"electric_board\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "span.status-slot \"Up 12 min \u00b7 sound not measured\"",
+    32,
+    44,
+    ""
+   ],
+   [
+    "input \"Master volume\"",
+    72,
+    32,
+    ""
+   ],
+   [
+    "input.value-field \"Master volume value\"",
+    60,
+    21,
+    ""
+   ],
+   [
+    "button.lock \"Performance lock is off. Tap to lock\"",
+    40,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change board's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move board up\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move board down\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto board\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove board\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"board volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.strip-name \"vocal\"",
+    38,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change vocal's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move vocal up\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move vocal down\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto vocal\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove vocal\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"vocal volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.add \"Add at the start\u2026\"",
+    129,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move overdrive up\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "button.step \"Move overdrive down\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Drive\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Drive value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Level\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Level value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after overdrive\u2026\"",
+    151,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after board_x42_compo_cynamic_compre\"",
+    358,
+    34,
+    ""
+   ],
+   [
+    "button.add \"Add after octave\u2026\"",
+    135,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move delay up\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move delay down\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "span.dial \"delay L Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay L Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay R Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay R Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Feedback\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Feedback value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Fb Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Fb Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay FX Mix\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay FX Mix value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Output\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Output value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after delay\u2026\"",
+    126,
+    32,
+    ""
+   ],
+   [
+    "button.column-side \"Rigs\"",
+    65,
+    40,
+    ""
+   ],
+   [
+    "button.column-side \"Setlists\"",
+    104,
+    40,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "1.32",
+    "size": 11,
+    "fg": [
+     49,
+     50,
+     57
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move overdrive up\" (disabled)",
+     "button.step \"Move delay down\" (disabled)"
+    ],
+    "n": 2
+   },
+   {
+    "ratio": "3.46",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move overdrive down\"",
+     "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+     "button.step \"Move delay up\""
+    ],
+    "n": 4
+   },
+   {
+    "ratio": "2.45",
+    "size": 12,
+    "fg": [
+     83,
+     85,
+     92
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "button.rig-del \"Delete electric_board: not while it is t\" (disabled)"
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "phone-rack-expanded": {
+  "W": 390,
+  "scrollWidth": 419,
+  "over": [
+   [
+    "div.who \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "span.name-line \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "button.name \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "span.sub \"x42-comp - Dynamic Compressor Stereo \u00b7 n\"",
+    17,
+    419
+   ]
+  ],
+  "clipped": [
+   [
+    "h1.rig-name \"electric_board\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "span.status-slot \"Up 12 min \u00b7 sound not measured\"",
+    32,
+    44,
+    ""
+   ],
+   [
+    "input \"Master volume\"",
+    72,
+    32,
+    ""
+   ],
+   [
+    "input.value-field \"Master volume value\"",
+    60,
+    21,
+    ""
+   ],
+   [
+    "button.lock \"Performance lock is off. Tap to lock\"",
+    40,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change board's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move board up\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move board down\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto board\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove board\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"board volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.strip-name \"vocal\"",
+    38,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change vocal's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move vocal up\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move vocal down\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto vocal\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove vocal\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"vocal volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.add \"Add at the start\u2026\"",
+    129,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move overdrive up\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "button.step \"Move overdrive down\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Drive value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Tone value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Level value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "button.row-act.remove \"Remove overdrive\"",
+    83,
+    40,
+    ""
+   ],
+   [
+    "button.add \"Add after overdrive\u2026\"",
+    151,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after board_x42_compo_cynamic_compre\"",
+    358,
+    34,
+    ""
+   ],
+   [
+    "button.add \"Add after octave\u2026\"",
+    135,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move delay up\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move delay down\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "span.dial \"delay L Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay L Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay R Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay R Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Feedback\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Feedback value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Fb Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Fb Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay FX Mix\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay FX Mix value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Output\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Output value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after delay\u2026\"",
+    126,
+    32,
+    ""
+   ],
+   [
+    "button.column-side \"Rigs\"",
+    65,
+    40,
+    ""
+   ],
+   [
+    "button.column-side \"Setlists\"",
+    104,
+    40,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "1.31",
+    "size": 11,
+    "fg": [
+     51,
+     52,
+     60
+    ],
+    "bg": [
+     31,
+     32,
+     38
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move overdrive up\" (disabled)"
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "3.34",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     31,
+     32,
+     38
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move overdrive down\""
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "3.46",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+     "button.step \"Move delay up\""
+    ],
+    "n": 3
+   },
+   {
+    "ratio": "1.32",
+    "size": 11,
+    "fg": [
+     49,
+     50,
+     57
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move delay down\" (disabled)"
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "2.45",
+    "size": 12,
+    "fg": [
+     83,
+     85,
+     92
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "button.rig-del \"Delete electric_board: not while it is t\" (disabled)"
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "phone-pedal-panel": {
+  "W": 390,
+  "scrollWidth": 419,
+  "over": [
+   [
+    "div.who \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "span.name-line \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "button.name \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "span.sub \"x42-comp - Dynamic Compressor Stereo \u00b7 n\"",
+    17,
+    419
+   ]
+  ],
+  "clipped": [
+   [
+    "h1.rig-name \"electric_board\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "span.status-slot \"Up 12 min \u00b7 sound not measured\"",
+    32,
+    44,
+    ""
+   ],
+   [
+    "input \"Master volume\"",
+    72,
+    32,
+    ""
+   ],
+   [
+    "input.value-field \"Master volume value\"",
+    60,
+    21,
+    ""
+   ],
+   [
+    "button.lock \"Performance lock is off. Tap to lock\"",
+    40,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change board's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move board up\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move board down\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto board\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove board\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"board volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.strip-name \"vocal\"",
+    38,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change vocal's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move vocal up\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move vocal down\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto vocal\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove vocal\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"vocal volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.add \"Add at the start\u2026\"",
+    129,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move overdrive up\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "button.step \"Move overdrive down\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Drive value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Tone value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Level value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "button.row-act.remove \"Remove overdrive\"",
+    83,
+    40,
+    ""
+   ],
+   [
+    "button.add \"Add after overdrive\u2026\"",
+    151,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after board_x42_compo_cynamic_compre\"",
+    358,
+    34,
+    ""
+   ],
+   [
+    "button.add \"Add after octave\u2026\"",
+    135,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move delay up\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move delay down\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "span.dial \"delay L Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay L Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay R Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay R Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Feedback\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Feedback value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Fb Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Fb Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay FX Mix\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay FX Mix value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Output\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Output value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after delay\u2026\"",
+    126,
+    32,
+    ""
+   ],
+   [
+    "button.column-side \"Rigs\"",
+    65,
+    40,
+    ""
+   ],
+   [
+    "button.column-side \"Setlists\"",
+    104,
+    40,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "1.31",
+    "size": 11,
+    "fg": [
+     51,
+     52,
+     60
+    ],
+    "bg": [
+     31,
+     32,
+     38
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move overdrive up\" (disabled)"
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "3.34",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     31,
+     32,
+     38
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move overdrive down\""
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "3.46",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+     "button.step \"Move delay up\""
+    ],
+    "n": 3
+   },
+   {
+    "ratio": "1.32",
+    "size": 11,
+    "fg": [
+     49,
+     50,
+     57
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move delay down\" (disabled)"
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "2.45",
+    "size": 12,
+    "fg": [
+     83,
+     85,
+     92
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "button.rig-del \"Delete electric_board: not while it is t\" (disabled)"
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "phone-library": {
+  "W": 390,
+  "scrollWidth": 419,
+  "over": [
+   [
+    "div.who \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "span.name-line \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "button.name \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "span.sub \"x42-comp - Dynamic Compressor Stereo \u00b7 n\"",
+    17,
+    419
+   ]
+  ],
+  "clipped": [
+   [
+    "h1.rig-name \"electric_board\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "span.status-slot \"Up 12 min \u00b7 sound not measured\"",
+    32,
+    44,
+    ""
+   ],
+   [
+    "input \"Master volume\"",
+    72,
+    32,
+    ""
+   ],
+   [
+    "input.value-field \"Master volume value\"",
+    60,
+    21,
+    ""
+   ],
+   [
+    "button.lock \"Performance lock is off. Tap to lock\"",
+    40,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change board's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move board up\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move board down\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto board\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove board\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"board volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.strip-name \"vocal\"",
+    38,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change vocal's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move vocal up\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move vocal down\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto vocal\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove vocal\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"vocal volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.add \"Add at the start\u2026\"",
+    129,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move overdrive up\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "button.step \"Move overdrive down\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Drive value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Tone value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Level value\"",
+    112,
+    23,
+    ""
+   ],
+   [
+    "button.row-act.remove \"Remove overdrive\"",
+    83,
+    40,
+    ""
+   ],
+   [
+    "button.add \"Add after overdrive\u2026\"",
+    151,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after board_x42_compo_cynamic_compre\"",
+    358,
+    34,
+    ""
+   ],
+   [
+    "button.add \"Add after octave\u2026\"",
+    135,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move delay up\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move delay down\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "span.dial \"delay L Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay L Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay R Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay R Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Feedback\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Feedback value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Fb Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Fb Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay FX Mix\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay FX Mix value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Output\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Output value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after delay\u2026\"",
+    126,
+    32,
+    ""
+   ],
+   [
+    "button.column-side \"Rigs\"",
+    65,
+    40,
+    ""
+   ],
+   [
+    "button.column-side \"Setlists\"",
+    104,
+    40,
+    ""
+   ],
+   [
+    "button.drawer-tab \"Plugins\"",
+    70,
+    40,
+    ""
+   ],
+   [
+    "button.drawer-tab \"Rigs\"",
+    48,
+    40,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "1.31",
+    "size": 11,
+    "fg": [
+     51,
+     52,
+     60
+    ],
+    "bg": [
+     31,
+     32,
+     38
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move overdrive up\" (disabled)"
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "3.34",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     31,
+     32,
+     38
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move overdrive down\""
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "3.46",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+     "button.step \"Move delay up\""
+    ],
+    "n": 3
+   },
+   {
+    "ratio": "1.32",
+    "size": 11,
+    "fg": [
+     49,
+     50,
+     57
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move delay down\" (disabled)"
+    ],
+    "n": 1
+   },
+   {
+    "ratio": "2.45",
+    "size": 12,
+    "fg": [
+     83,
+     85,
+     92
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.45",
+    "els": [
+     "button.rig-del \"Delete electric_board: not while it is t\" (disabled)"
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "phone-setlists": {
+  "W": 390,
+  "scrollWidth": 419,
+  "over": [
+   [
+    "div.who \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "span.name-line \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "button.name \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "span.sub \"x42-comp - Dynamic Compressor Stereo \u00b7 n\"",
+    17,
+    419
+   ]
+  ],
+  "clipped": [
+   [
+    "h1.rig-name \"electric_board\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "span.status-slot \"Up 12 min \u00b7 sound not measured\"",
+    32,
+    44,
+    ""
+   ],
+   [
+    "input \"Master volume\"",
+    72,
+    32,
+    ""
+   ],
+   [
+    "input.value-field \"Master volume value\"",
+    60,
+    21,
+    ""
+   ],
+   [
+    "button.lock \"Performance lock is off. Tap to lock\"",
+    40,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change board's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move board up\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move board down\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto board\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove board\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"board volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.strip-name \"vocal\"",
+    38,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change vocal's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move vocal up\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move vocal down\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto vocal\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove vocal\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"vocal volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.add \"Add at the start\u2026\"",
+    129,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move overdrive up\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "button.step \"Move overdrive down\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Drive\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Drive value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Level\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Level value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after overdrive\u2026\"",
+    151,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after board_x42_compo_cynamic_compre\"",
+    358,
+    34,
+    ""
+   ],
+   [
+    "button.add \"Add after octave\u2026\"",
+    135,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move delay up\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move delay down\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "span.dial \"delay L Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay L Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay R Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay R Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Feedback\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Feedback value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Fb Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Fb Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay FX Mix\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay FX Mix value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Output\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Output value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after delay\u2026\"",
+    126,
+    32,
+    ""
+   ],
+   [
+    "button.column-side \"Rigs\"",
+    65,
+    40,
+    ""
+   ],
+   [
+    "button.column-side \"Setlists\"",
+    104,
+    40,
+    ""
+   ],
+   [
+    "button.song-name \"clean\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 1 up\"",
+    36,
+    36,
+    "disabled"
+   ],
+   [
+    "button.song-step \"Move song 1 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 1, clean\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric-chorus\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 2 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 2 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 2, electric-chorus\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric_board\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 3 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 3 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 3, electric_board\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric-delay\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 4 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 4 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 4, electric-delay\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"fuzz-lead\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 5 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 5 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 5, fuzz-lead\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"slapback\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 6 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 6 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 6, slapback\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"gone-rig\"",
+    125,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 7 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 7 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 7, gone-rig\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"ambient-swell\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 8 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 8 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 8, ambient-swell\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric_board\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 9 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 9 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 9, electric_board\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"clean\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 10 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 10 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 10, clean\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric-delay\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 11 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 11 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 11, electric-delay\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"vocal-only\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 12 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 12 down\"",
+    36,
+    36,
+    "disabled"
+   ],
+   [
+    "button.song-del \"Remove song 12, vocal-only\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.setlist-add \"Add rigs\u2026\"",
+    358,
+    40,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "1.32",
+    "size": 11,
+    "fg": [
+     49,
+     50,
+     57
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move overdrive up\" (disabled)",
+     "button.step \"Move delay down\" (disabled)"
+    ],
+    "n": 2
+   },
+   {
+    "ratio": "3.46",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move overdrive down\"",
+     "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+     "button.step \"Move delay up\""
+    ],
+    "n": 4
+   },
+   {
+    "ratio": "2.92",
+    "size": 16,
+    "fg": [
+     96,
+     96,
+     100
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.35",
+    "els": [
+     "button.song-step \"Move song 1 up\" (disabled)",
+     "button.song-step \"Move song 12 down\" (disabled)"
+    ],
+    "n": 2
+   }
+  ]
+ },
+ "phone-library-rigs": {
+  "W": 390,
+  "scrollWidth": 419,
+  "over": [
+   [
+    "div.who \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "span.name-line \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "button.name \"board_x42_compo_cynamic_compressor_stere\"",
+    17,
+    419
+   ],
+   [
+    "span.sub \"x42-comp - Dynamic Compressor Stereo \u00b7 n\"",
+    17,
+    419
+   ]
+  ],
+  "clipped": [
+   [
+    "h1.rig-name \"electric_board\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ],
+   [
+    "span.sr-only.heard-said \"not heard yet\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "span.status-slot \"Up 12 min \u00b7 sound not measured\"",
+    32,
+    44,
+    ""
+   ],
+   [
+    "input \"Master volume\"",
+    72,
+    32,
+    ""
+   ],
+   [
+    "input.value-field \"Master volume value\"",
+    60,
+    21,
+    ""
+   ],
+   [
+    "button.lock \"Performance lock is off. Tap to lock\"",
+    40,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change board's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move board up\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move board down\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto board\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove board\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"board volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.strip-name \"vocal\"",
+    38,
+    44,
+    ""
+   ],
+   [
+    "button.rig-act.small \"Change vocal's input\"",
+    96,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-up \"Move vocal up\"",
+    32,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.channel-move.move-down \"Move vocal down\"",
+    32,
+    36,
+    "disabled"
+   ],
+   [
+    "button.rig-act.small.load-toggle \"Load a channel onto vocal\"",
+    56,
+    36,
+    ""
+   ],
+   [
+    "button.rig-act.small.remove-channel \"Remove vocal\"",
+    68,
+    36,
+    ""
+   ],
+   [
+    "input.value-field \"vocal volume value\"",
+    90,
+    23,
+    ""
+   ],
+   [
+    "button.add \"Add at the start\u2026\"",
+    129,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move overdrive up\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "button.step \"Move overdrive down\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Drive\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Drive value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"overdrive Level\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"overdrive Level value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after overdrive\u2026\"",
+    151,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"board_x42_compo_cynamic_compressor_stere\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"board_x42_compo_cynamic_compressor_stere\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after board_x42_compo_cynamic_compre\"",
+    358,
+    34,
+    ""
+   ],
+   [
+    "button.add \"Add after octave\u2026\"",
+    135,
+    32,
+    ""
+   ],
+   [
+    "button.step \"Move delay up\"",
+    44,
+    30,
+    ""
+   ],
+   [
+    "button.step \"Move delay down\"",
+    44,
+    30,
+    "disabled"
+   ],
+   [
+    "span.dial \"delay L Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay L Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay R Delay\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay R Delay value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Feedback\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Feedback value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Fb Tone\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Fb Tone value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay FX Mix\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay FX Mix value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "span.dial \"delay Output\"",
+    34,
+    34,
+    ""
+   ],
+   [
+    "input.value-field \"delay Output value\"",
+    84,
+    20,
+    ""
+   ],
+   [
+    "button.add \"Add after delay\u2026\"",
+    126,
+    32,
+    ""
+   ],
+   [
+    "button.column-side \"Rigs\"",
+    65,
+    40,
+    ""
+   ],
+   [
+    "button.column-side \"Setlists\"",
+    104,
+    40,
+    ""
+   ],
+   [
+    "button.song-name \"clean\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 1 up\"",
+    36,
+    36,
+    "disabled"
+   ],
+   [
+    "button.song-step \"Move song 1 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 1, clean\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric-chorus\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 2 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 2 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 2, electric-chorus\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric_board\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 3 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 3 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 3, electric_board\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric-delay\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 4 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 4 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 4, electric-delay\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"fuzz-lead\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 5 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 5 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 5, fuzz-lead\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"slapback\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 6 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 6 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 6, slapback\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"gone-rig\"",
+    125,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 7 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 7 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 7, gone-rig\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"ambient-swell\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 8 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 8 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 8, ambient-swell\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric_board\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 9 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 9 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 9, electric_board\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"clean\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 10 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 10 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 10, clean\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"electric-delay\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 11 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 11 down\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-del \"Remove song 11, electric-delay\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-name \"vocal-only\"",
+    178,
+    40,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 12 up\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.song-step \"Move song 12 down\"",
+    36,
+    36,
+    "disabled"
+   ],
+   [
+    "button.song-del \"Remove song 12, vocal-only\"",
+    36,
+    36,
+    ""
+   ],
+   [
+    "button.setlist-add \"Add rigs\u2026\"",
+    358,
+    40,
+    ""
+   ],
+   [
+    "button.drawer-tab \"Plugins\"",
+    70,
+    40,
+    ""
+   ],
+   [
+    "button.drawer-tab \"Rigs\"",
+    48,
+    40,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "1.32",
+    "size": 11,
+    "fg": [
+     49,
+     50,
+     57
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.25",
+    "els": [
+     "button.step \"Move overdrive up\" (disabled)",
+     "button.step \"Move delay down\" (disabled)"
+    ],
+    "n": 2
+   },
+   {
+    "ratio": "3.46",
+    "size": 11,
+    "fg": [
+     110,
+     113,
+     124
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "1.00",
+    "els": [
+     "button.step \"Move overdrive down\"",
+     "button.step \"Move board_x42_compo_cynamic_compressor_\"",
+     "button.step \"Move delay up\""
+    ],
+    "n": 4
+   },
+   {
+    "ratio": "2.92",
+    "size": 16,
+    "fg": [
+     96,
+     96,
+     100
+    ],
+    "bg": [
+     20,
+     21,
+     25
+    ],
+    "opacity": "0.35",
+    "els": [
+     "button.song-step \"Move song 1 up\" (disabled)",
+     "button.song-step \"Move song 12 down\" (disabled)"
+    ],
+    "n": 2
+   }
+  ]
+ },
+ "phone-stage-locked": {
+  "W": 390,
+  "scrollWidth": 446,
+  "over": [],
+  "clipped": [
+   [
+    "h1.rig-name.sr-only \"electric_board\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ]
+  ],
+  "small": [],
+  "low": [
+   {
+    "ratio": "2.89",
+    "size": 13,
+    "fg": [
+     92,
+     93,
+     95
+    ],
+    "bg": [
+     15,
+     16,
+     18
+    ],
+    "opacity": "0.35",
+    "els": [
+     "button.vol-step.down \"Master volume down 0.5 dB\" (disabled)",
+     "button.vol-step.up \"Master volume up 0.5 dB\" (disabled)",
+     "button.vol-step.down \"board volume down 0.5 dB\" (disabled)",
+     "button.vol-step.up \"board volume up 0.5 dB\" (disabled)",
+     "button.vol-step.down \"vocal volume down 0.5 dB\" (disabled)",
+     "button.vol-step.up \"vocal volume up 0.5 dB\" (disabled)"
+    ],
+    "n": 6
+   },
+   {
+    "ratio": "2.97",
+    "size": 12,
+    "fg": [
+     101,
+     103,
+     110
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.55",
+    "els": [
+     "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\""
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "phone-stage-unlocked": {
+  "W": 390,
+  "scrollWidth": 446,
+  "over": [],
+  "clipped": [
+   [
+    "h1.rig-name.sr-only \"electric_board\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ]
+  ],
+  "small": [],
+  "low": [
+   {
+    "ratio": "2.97",
+    "size": 12,
+    "fg": [
+     101,
+     103,
+     110
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.55",
+    "els": [
+     "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\""
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "phone-stage-song-list": {
+  "W": 390,
+  "scrollWidth": 446,
+  "over": [],
+  "clipped": [
+   [
+    "h1.rig-name.sr-only \"electric_board\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ]
+  ],
+  "small": [],
+  "low": [
+   {
+    "ratio": "2.97",
+    "size": 12,
+    "fg": [
+     101,
+     103,
+     110
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.55",
+    "els": [
+     "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\""
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "phone-stage-muted": {
+  "W": 390,
+  "scrollWidth": 446,
+  "over": [],
+  "clipped": [
+   [
+    "h1.rig-name.sr-only \"electric_board\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ]
+  ],
+  "small": [],
+  "low": [
+   {
+    "ratio": "2.97",
+    "size": 12,
+    "fg": [
+     101,
+     103,
+     110
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.55",
+    "els": [
+     "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\""
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "phone-stage-record-idle": {
+  "W": 390,
+  "scrollWidth": 446,
+  "over": [],
+  "clipped": [
+   [
+    "h1.rig-name.sr-only \"electric_board\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ]
+  ],
+  "small": [],
+  "low": [
+   {
+    "ratio": "2.97",
+    "size": 12,
+    "fg": [
+     101,
+     103,
+     110
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.55",
+    "els": [
+     "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\""
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "phone-stage-recording": {
+  "W": 390,
+  "scrollWidth": 446,
+  "over": [
+   [
+    "span.meter-hold",
+    348,
+    406
+   ]
+  ],
+  "clipped": [
+   [
+    "h1.rig-name.sr-only \"electric_board\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ],
+   [
+    "span.vals \"L Delay 0.50 \u00b7 R Delay 0.27 \u00b7 Feedback 0\"",
+    "NO title"
+   ]
+  ],
+  "small": [],
+  "low": [
+   {
+    "ratio": "2.97",
+    "size": 12,
+    "fg": [
+     101,
+     103,
+     110
+    ],
+    "bg": [
+     28,
+     29,
+     34
+    ],
+    "opacity": "0.55",
+    "els": [
+     "span.vals \"Cents 0 \u00b7 Semitones 0.0 \u00b7 Octaves \u22121.00\""
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "phone-no-rig-rack": {
+  "W": 390,
+  "scrollWidth": 390,
+  "over": [],
+  "clipped": [
+   [
+    "h1.rig-name \"Rig down\"",
+    "NO title"
+   ]
+  ],
+  "small": [
+   [
+    "span.status-slot \"No rig is running.\"",
+    32,
+    44,
+    ""
+   ],
+   [
+    "input \"Master volume\"",
+    72,
+    32,
+    "disabled"
+   ],
+   [
+    "input.value-field \"Master volume value\"",
+    60,
+    21,
+    ""
+   ],
+   [
+    "button.lock \"Performance lock is off. Tap to lock\"",
+    40,
+    44,
+    ""
+   ],
+   [
+    "button.add.browse-library \"Browse the library\u2026\"",
+    142,
+    32,
+    ""
+   ],
+   [
+    "button.column-side \"Rigs\"",
+    65,
+    40,
+    ""
+   ],
+   [
+    "button.column-side \"Setlists\"",
+    104,
+    40,
+    ""
+   ]
+  ],
+  "low": [
+   {
+    "ratio": "2.89",
+    "size": 16,
+    "fg": [
+     136,
+     92,
+     21
+    ],
+    "bg": [
+     245,
+     165,
+     36
+    ],
+    "opacity": "0.50",
+    "els": [
+     "button.rig-act.primary \"Choose a rig to start\" (disabled)"
+    ],
+    "n": 1
+   }
+  ]
+ },
+ "phone-no-rig-stage": {
+  "W": 390,
+  "scrollWidth": 390,
+  "over": [],
+  "clipped": [
+   [
+    "h1.rig-name.sr-only \"Rig down\"",
+    "NO title"
+   ]
+  ],
+  "small": [],
+  "low": [
+   {
+    "ratio": "2.89",
+    "size": 13,
+    "fg": [
+     92,
+     93,
+     95
+    ],
+    "bg": [
+     15,
+     16,
+     18
+    ],
+    "opacity": "0.35",
+    "els": [
+     "button.vol-step.down \"Master volume down 0.5 dB\" (disabled)",
+     "button.vol-step.up \"Master volume up 0.5 dB\" (disabled)"
+    ],
+    "n": 2
+   },
+   {
+    "ratio": "2.89",
+    "size": 16,
+    "fg": [
+     136,
+     92,
+     21
+    ],
+    "bg": [
+     245,
+     165,
+     36
+    ],
+    "opacity": "0.50",
+    "els": [
+     "button.rig-act.primary \"Choose a rig to start\" (disabled)"
+    ],
+    "n": 1
+   }
+  ]
+ }
+}
