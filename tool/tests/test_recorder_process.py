@@ -349,7 +349,7 @@ def test_a_rig_of_channels_plans_a_recorder_under_pw_jack(tmp_path):
     from sushi_rig.rig import QUANTUM, RATE, plan_children
 
     socket_path = tmp_path / "run" / "recorder.sock"
-    plan = plan_children(tmp_path, tmp_path / "run" / "duo.json", tuner=False, recorder_socket=socket_path)
+    plan = plan_children(tmp_path, tmp_path / "run" / "duo.json", recorder_socket=socket_path)
     names = [c["name"] for c in plan]
     assert names == ["qpwgraph", "recorder", "sushi"]
     recorder = plan[1]
@@ -357,7 +357,7 @@ def test_a_rig_of_channels_plans_a_recorder_under_pw_jack(tmp_path):
     assert recorder["env_set"] == {"PIPEWIRE_QUANTUM": f"{QUANTUM}/{RATE}"}, "the quantum Sushi runs at"
     assert recorder["optional"] is True, "a rig that cannot record still plays"
     assert "recorder" not in [c["name"] for c in plan_children(
-        tmp_path, tmp_path / "run" / "duo.json", tuner=False)]
+        tmp_path, tmp_path / "run" / "duo.json")]
 
 
 def test_up_plans_a_recorder_for_every_rig(monkeypatch, tmp_path, runtime):
@@ -372,7 +372,7 @@ def test_up_plans_a_recorder_for_every_rig(monkeypatch, tmp_path, runtime):
     monkeypatch.setattr(rig, "prepare_rig", lambda *a, **k: {
         "config": tmp_path / "c.json", "patchbay": None, "source": "config/rigs/x.yaml", "warnings": [],
         "machine": None})
-    rig.prepare_launch("x", amp=False, tuner=False)
+    rig.prepare_launch("x", amp=False)
     assert seen == [runtime / "recorder.sock"], "every run is a rig of channels since #218, and has one"
 
 
@@ -568,7 +568,7 @@ def test_the_planned_recorder_crashing_is_a_crash_in_health_and_is_not_restarted
     (root / "config").mkdir(parents=True)
     config = root / "config" / "t.json"
     config.write_text("{}")
-    plan = plan_children(root, config, tuner=False, recorder_socket=runtime / "recorder.sock")
+    plan = plan_children(root, config, recorder_socket=runtime / "recorder.sock")
     started = []
 
     def spawn(command, *, cwd, env, log, process_group):
@@ -583,7 +583,7 @@ def test_the_planned_recorder_crashing_is_a_crash_in_health_and_is_not_restarted
         return proc
 
     launch = Launch(root=root, config_name="t", config=config, children=plan, amp_model=None,
-                    amp_values={}, tuner_requested=False, amp_requested=False, amp_model_requested=None,
+                    amp_values={}, amp_requested=False, amp_model_requested=None,
                     rig_source="config/rigs/t.yaml", machine_file=None)
     world = World(prepare=lambda *a, **k: launch, spawn=spawn,
                   start_qpwgraph=lambda child, root, env, logs, process_group=None: spawn(

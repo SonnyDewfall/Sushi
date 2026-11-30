@@ -164,7 +164,7 @@ def _patchbay(args: argparse.Namespace) -> int:
     from .machine import MachineError, MachineSpec, machine_path
     from .patchbay import (
         PatchbayError, check_nodes, live_node_names, parse_patchbay, patchbay_for,
-        read_pw_dump,
+        read_pw_dump, without_retired,
     )
     from .paths import checkout_root
 
@@ -181,7 +181,10 @@ def _patchbay(args: argparse.Namespace) -> int:
         except OSError as exc:
             sys.exit(f"cannot read {path}: {exc}")
         try:
-            links = parse_patchbay(text)
+            # A link of a child the rig no longer starts (the tuner, #262),
+            # which a patchbay saved before then still has, is checked as
+            # nothing and not counted.
+            links = without_retired(parse_patchbay(text))
             result = check_nodes(links, live_node_names(read_pw_dump()))
         except PatchbayError as exc:
             sys.exit(f"{path.name}: cannot check\n" + "\n".join(f"  {p}" for p in exc.problems))
@@ -241,15 +244,13 @@ def _patchbay(args: argparse.Namespace) -> int:
     try:
         dump = None if args.offline else read_pw_dump()
         xml, warnings = patchbay_for(
-            rig, machine, dump, tuner=not args.no_tuner,
-            rig_name=args.rig.name, machine_name=machine_file.name,
+            rig, machine, dump,
+            rig_name=args.rig.name,
         )
     except PatchbayError as exc:
         sys.exit("\n".join(exc.problems))
     for warning in warnings:
-        # Silence is the one thing a missing tap must not be: nothing else in
-        # either file mentions fmit, so it would look like a broken tuner.
-        print(f"warning: {warning}. Pass --no-tuner to stop saying so", file=sys.stderr)
+        print(f"warning: {warning}", file=sys.stderr)
 
     if args.out:
         args.out.write_text(xml)
@@ -1014,7 +1015,7 @@ def _main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser(
         "up",
-        help="start the whole rig — patchbay, tuner, Sushi, the amp and the recorder "
+        help="start the whole rig — patchbay, Sushi, the amp and the recorder "
         "— then return to the prompt; the web page (sushi-rig agent) is its control surface",
     )
     p.add_argument(
@@ -1032,9 +1033,9 @@ def _main(argv: list[str] | None = None) -> int:
     # (#139): the flag is taken, so a command written before still runs, and
     # changes nothing.
     p.add_argument("--headless", action="store_true", help=argparse.SUPPRESS)
-    p.add_argument(
-        "--no-tuner", dest="tuner", action="store_false", help="skip fmit"
-    )
+    # The tuner, fmit, is no longer started (#262): `--no-tuner` is taken, so
+    # a command written before still runs, and changes nothing.
+    p.add_argument("--no-tuner", action="store_true", help=argparse.SUPPRESS)
     p.add_argument(
         "--no-amp",
         dest="amp",
@@ -1235,10 +1236,9 @@ def _main(argv: list[str] | None = None) -> int:
         "client instead. Approximate for an ALSA device, whose node is its "
         "profile, so qpwgraph will not match it — for diffing, not for use",
     )
-    q.add_argument(
-        "--no-tuner", action="store_true",
-        help="leave out the tuner tap, which otherwise follows the guitar role",
-    )
+    # No tuner tap is generated since the tuner was removed (#262): taken, so
+    # a command written before still runs, and changes nothing.
+    q.add_argument("--no-tuner", action="store_true", help=argparse.SUPPRESS)
 
     p = sub.add_parser("machine", help="the machine file: which physical ports play which role")
     machine_sub = p.add_subparsers(dest="machine_command", required=True)
@@ -1361,7 +1361,7 @@ def _main(argv: list[str] | None = None) -> int:
     )
     p = sub.add_parser(
         "restart",
-        help="stop the running rig and bring the same one back — same config, same mode, same amp, tuner and visualiser tap choices",
+        help="stop the running rig and bring the same one back — same config, same mode, same amp and visualiser tap choices",
     )
     p.add_argument(
         "--discard", action="store_true",
@@ -1648,7 +1648,7 @@ def _main(argv: list[str] | None = None) -> int:
             if args.command == "up":
                 return up(
                     args.config_name,
-                    tuner=args.tuner, amp=args.amp,
+                    amp=args.amp,
                     amp_model=args.amp_model, visualiser_tap=args.visualiser_tap,
                     machine=str(args.machine.resolve()) if args.machine is not None else None,
                     # `--muted` (#224), said only when asked for.

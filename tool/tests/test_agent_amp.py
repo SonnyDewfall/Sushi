@@ -813,9 +813,9 @@ def test_the_amps_project_is_read_off_the_plan_as_plan_children_builds_it(tmp_pa
     from sushi_rig.rig import amp_project_of, plan_children
 
     config = tmp_path / "c.json"
-    with_amp = plan_children(tmp_path, config, tuner=False, amp_project=tmp_path / "amp.carxp")
+    with_amp = plan_children(tmp_path, config, amp_project=tmp_path / "amp.carxp")
     assert amp_project_of(with_amp) == tmp_path / "amp.carxp"
-    assert amp_project_of(plan_children(tmp_path, config, tuner=False)) is None
+    assert amp_project_of(plan_children(tmp_path, config)) is None
 
 
 def test_the_state_after_a_model_change_is_what_restart_brings_back(tmp_path):
@@ -826,7 +826,7 @@ def test_the_state_after_a_model_change_is_what_restart_brings_back(tmp_path):
     after = amp_restarted_state(state, model="amp/models/B.nam", override="B.nam", pid=7)
     assert after["children"] == {"sushi": 1, "amp": 7} and state["children"]["amp"] == 2, "a copy"
     assert (after["amp_model"], after["amp_model_requested"]) == ("amp/models/B.nam", "B.nam")
-    assert restart_arguments(after) == ("board", {"tuner": False, "amp": True,
+    assert restart_arguments(after) == ("board", {"amp": True,
                                                   "amp_model": "B.nam", "machine": None,
                                                   "visualiser_tap": True})
 

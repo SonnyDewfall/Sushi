@@ -25,7 +25,7 @@ import pytest
 pytest.importorskip("aiohttp")
 
 from rig_fixtures import frozen  # noqa: E402
-from test_ui import Page, blank, browser, expect, fmit_crash, post, rigjs, served, slider, unsaved_count, until  # noqa: E402,F401
+from test_ui import Page, blank, browser, expect, post, recorder_crash, rigjs, served, slider, unsaved_count, until  # noqa: E402,F401
 from test_ui_knobs import boxes, copies_rig  # noqa: E402
 from test_ui_knobs import rack_page as drawn_rack  # noqa: E402
 from ui_fake import Served, UiLifecycle, UiRig, describe_up, rig_of, strip  # noqa: E402
@@ -854,8 +854,8 @@ def test_a_refusal_and_a_crash_are_seen_whatever_tab_is_open(rack, served):
     expect(tab(rack, "vocal")).not_to_have_class(MARKED)
     # A child of the rig that exits, with the board's tab closed.
     up = served.state["describe"]()
-    served.agent.supervisor.crashed.append(fmit_crash(pgid=up["pgid"], started_at=up["started_at"]))
-    expect(rack.locator("header .problem.agent", has_text="The tuner (fmit) exited")).to_be_visible()
+    served.agent.supervisor.crashed.append(recorder_crash(pgid=up["pgid"], started_at=up["started_at"]))
+    expect(rack.locator("header .problem.agent", has_text="The recorder exited")).to_be_visible()
     # A change that goes through takes the mark off.
     del served.rig.refuse[("delay", "Feedback")]
     tab(rack, "board").click()

@@ -93,7 +93,7 @@ curl localhost:8029/health | jq .agent.midi   # the pedals: listening, or why no
 
 The control plane every v2 feature needs: one process that owns the rig.
 **The agent is the supervisor.** `POST /rig/up` starts Sushi, the patchbay,
-the tuner, the amp and the recorder, as one process group the agent holds; it plans them with the same `plan_children`
+the amp and the recorder, as one process group the agent holds; it plans them with the same `plan_children`
 and writes the same state file as `up` always has, so `status`, `restart` and
 `describe_rig` cannot tell which started a rig. `down` and `restart` act on
 what the agent holds. A child that exits with no `down` asking it to is
@@ -177,7 +177,7 @@ checkout's path filled in, enables it for `graphical-session.target` (by the
 link `systemctl --user enable` would make), and prints the `systemctl --user
 daemon-reload` and `start` to run; it never runs systemctl itself. The unit's
 comments say why each line is what it is: the graphical session because the
-patchbay and tuner are desktop programs that inherit the agent's
+patchbay is a desktop program that inherits the agent's
 `DISPLAY`; `KillMode=process` so a service restart does not take the rig with
 it. `curl localhost:8029/doctor` checks the machine as the service sees it.
 **The unit has not yet been installed on a real machine** (its own header says

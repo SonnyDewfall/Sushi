@@ -27,7 +27,7 @@ from sushi_rig.agent_client import Absent, Unusable
 
 
 def namespace(**over):
-    values = dict(config_name="guitar_vocal", rig=False, headless=False, tuner=True,
+    values = dict(config_name="guitar_vocal", rig=False, headless=False,
                   amp=True, amp_model=None, force=False)
     values.update(over)
     return argparse.Namespace(**values)
@@ -49,11 +49,11 @@ HEALTH = {"ok": True, "agent": {"supervisor": {"holds": None, "crashed": [], "no
 
 def test_each_command_becomes_the_route_and_body_the_cli_would_have_run():
     assert agent_client.lifecycle_request("up", namespace()) == ("/rig/up", {
-        "config_name": "guitar_vocal", "tuner": True, "amp": True})
+        "config_name": "guitar_vocal", "amp": True})
     assert agent_client.lifecycle_request(
-        "up", namespace(rig=True, headless=True, tuner=False, amp=False, amp_model="M.nam"),
+        "up", namespace(rig=True, headless=True, amp=False, amp_model="M.nam"),
     ) == ("/rig/up", {"config_name": "guitar_vocal",
-                      "tuner": False, "amp": False, "amp_model": "M.nam"}), \
+                      "amp": False, "amp_model": "M.nam"}), \
         "every run is headless and a rig of channels: neither is sent"
     assert agent_client.lifecycle_request("down", namespace(force=True)) == ("/rig/down", {"force": True})
     assert agent_client.lifecycle_request("restart", namespace()) == ("/rig/restart", {})
@@ -97,16 +97,47 @@ def test_status_through_the_agent_says_what_status_says_and_the_crashes_too():
         "verdict": "running", "running": True, "message": "board, up 5s",
         "config": "/c/board.json", "rig": None, "pgid": 4000, "amp_model": None,
         "log_dir": "/logs", "children": {"sushi": {"pid": 4002, "alive": True},
+                                         "amp": {"pid": 4001, "alive": False}},
+    }
+    health = {"rig": running, "agent": {"supervisor": {"crashed": [
+        {"name": "amp", "pid": 4001, "returncode": 3, "signal": None, "at": "T",
+         "log": "/logs/amp.log"}], "note": None}}}
+    health["agent"]["supervisor"]["problems"] = [{"kind": "holder_lost", "message": "the group holder died"}]
+    text = agent_client.status_text(health)
+    assert text.splitlines()[: len(rig.status_lines(running))] == rig.status_lines(running)
+    assert "  CRASHED    amp (pid 4001) exited 3 at T — see /logs/amp.log" in text
+    assert "  PROBLEM    the group holder died" in text
+
+
+def test_status_through_an_agent_from_before_262_says_nothing_of_its_tuner():
+    """Back-compat for #262: an agent still running the code from before can
+    hold a rig with fmit and a crash of it. `status` asked of it from an
+    updated checkout says nothing of a tuner, and the rest as it was."""
+    running = {
+        "verdict": "running", "running": True, "message": "board, up 5s",
+        "config": "/c/board.json", "rig": None, "pgid": 4000, "amp_model": None,
+        "log_dir": "/logs", "children": {"sushi": {"pid": 4002, "alive": True},
                                          "fmit": {"pid": 4001, "alive": False}},
     }
     health = {"rig": running, "agent": {"supervisor": {"crashed": [
         {"name": "fmit", "pid": 4001, "returncode": 3, "signal": None, "at": "T",
-         "log": "/logs/fmit.log"}], "note": None}}}
-    health["agent"]["supervisor"]["problems"] = [{"kind": "holder_lost", "message": "the group holder died"}]
+         "log": "/logs/fmit.log", "label": "the tuner (fmit)", "means": "sound is unaffected; there is no tuner"}],
+        "note": None}}}
     text = agent_client.status_text(health)
-    assert text.splitlines()[: len(rig.status_lines(running))] == rig.status_lines(running)
-    assert "  CRASHED    fmit (pid 4001) exited 3 at T — see /logs/fmit.log" in text
-    assert "  PROBLEM    the group holder died" in text
+    assert "fmit" not in text and "tuner" not in text and "CRASHED" not in text and "DEAD" not in text
+    assert "  sushi      pid 4002" in text
+
+
+@pytest.mark.parametrize("name", [["fmit"], {"fmit": 1}, 7, None])
+def test_a_crash_whose_name_is_not_a_string_is_printed_as_before(name):
+    """The retired-child check takes only a str: a malformed record's name
+    (a list or a dict, which a set's `in` would raise on) is printed as it
+    always was, never raised and never mistaken for the retired tuner."""
+    running = {"verdict": "running", "running": True, "message": "board, up 5s", "config": "/c/board.json",
+               "rig": None, "pgid": 4000, "amp_model": None, "log_dir": "/logs", "children": {}}
+    health = {"rig": running, "agent": {"supervisor": {"crashed": [
+        {"name": name, "pid": 4001, "returncode": 3, "signal": None, "at": "T", "log": None}], "note": None}}}
+    assert f"  CRASHED    {name} (pid 4001) exited 3 at T" in agent_client.status_text(health)
 
 
 # --------------------------------------------------------------------------- #
@@ -160,7 +191,7 @@ def test_with_no_agent_running_each_command_acts_directly_and_says_so(direct, mo
     assert cli._main(["restart"]) == 0
     assert cli._main(["status"]) == 0
     assert direct == [
-        ("up", "guitar_vocal", {"tuner": True, "amp": False, "amp_model": None,
+        ("up", "guitar_vocal", {"amp": False, "amp_model": None,
                                 "machine": None, "visualiser_tap": True}),
         ("down", True), ("restart",), ("status",),
     ]
@@ -186,8 +217,7 @@ def test_with_the_agent_running_each_command_asks_it_and_says_so(direct, monkeyp
     assert cli._main(["status"]) == 0
     assert direct == [], "nothing was done directly"
     assert asked == [
-        ("POST", "/rig/up", {"config_name": "guitar_vocal",
-                             "tuner": False, "amp": True}),
+        ("POST", "/rig/up", {"config_name": "guitar_vocal", "amp": True}),
         ("POST", "/rig/down", {"force": False}),
         ("POST", "/rig/restart", {}),
     ], "status reads the /health the probe already fetched"
@@ -430,5 +460,5 @@ def test_up_takes_a_machine_file_directly_and_never_through_the_agent(direct, mo
     assert "--machine is taken with --direct only" in str(refused.value.code) and direct == []
     monkeypatch.chdir(tmp_path)
     assert cli._main(["up", "board", "--machine", "m.yaml", "--direct"]) == 0
-    assert direct == [("up", "board", {"tuner": True, "amp": True, "amp_model": None,
+    assert direct == [("up", "board", {"amp": True, "amp_model": None,
                                        "machine": str(tmp_path / "m.yaml"), "visualiser_tap": True})]

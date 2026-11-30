@@ -891,80 +891,153 @@ def test_run_reports_the_recorders_ports(tmp_path, monkeypatch):
 # A node of the rig's own, absent while the rig is up (2026-11-02)
 # --------------------------------------------------------------------------- #
 
-FMIT_LINKS = {"PipeWire ALSA [fmit]/ALSA Capture [fmit]": ["a"]}
+AMP_LINKS = {"NAM": ["a"]}
 # The state file of the run that is up: which run a crash record must name.
 RUN = {"pgid": 8301, "started_at": "2026-11-02T20:30:00+00:00"}
 
 
-def fmit_crash(**run):
-    """The supervisor's record of the tuner killed on the rig, of the run `run`
+def amp_crash(**run):
+    """The supervisor's record of the amp killed on the rig, of the run `run`
     (the running one by default)."""
     from sushi_rig.supervisor import exit_record
 
-    return exit_record("fmit", 8302, -15, at="2026-11-02T21:08:22+00:00", phase="running",
+    return exit_record("amp", 8302, -15, at="2026-11-02T21:08:22+00:00", phase="running",
                        config_name="electric-chorus-2", log=None, **{**RUN, **run})
 
 
-def test_an_absent_tuner_with_the_rig_down_is_the_rig_being_down():
-    checks = doctor.patchbay_checks({}, FMIT_LINKS, file_name="rig.qpwgraph", links=20,
+def test_an_absent_amp_with_the_rig_down_is_the_rig_being_down():
+    checks = doctor.patchbay_checks({}, AMP_LINKS, file_name="rig.qpwgraph", links=20,
                                     rig={"running": False})
     assert "while the rig is down" in checks[0].message and "sushi-rig up" in checks[0].remedy
 
 
-def test_a_tuner_the_agent_saw_killed_is_said_as_a_crash_not_a_rig_that_is_down():
-    """What doctor said on the rig after `kill` of fmit: "while the rig is down
-    -> run `sushi-rig up`", of a rig that was up."""
-    checks = doctor.patchbay_checks({}, FMIT_LINKS, file_name="rig.qpwgraph", links=20,
-                                    rig={"running": True, "children": {"fmit": {"pid": 8302, "alive": False}}},
-                                    crashed=[fmit_crash()], state=RUN)
+def test_an_amp_the_agent_saw_killed_is_said_as_a_crash_not_a_rig_that_is_down():
+    """What doctor said on the rig after a `kill` of one of its children:
+    "while the rig is down -> run `sushi-rig up`", of a rig that was up."""
+    checks = doctor.patchbay_checks({}, AMP_LINKS, file_name="rig.qpwgraph", links=20,
+                                    rig={"running": True, "children": {"amp": {"pid": 8302, "alive": False}}},
+                                    crashed=[amp_crash()], state=RUN)
     check = checks[0]
     assert check.state == UNCHECKED
     assert "the rig is up" in check.message and "rig is down" not in check.message
-    assert "the tuner (fmit) was killed by SIGTERM at 2026-11-02T21:08:22+00:00" in check.message
+    assert "the amp (Carla) was killed by SIGTERM at 2026-11-02T21:08:22+00:00" in check.message
     assert "sushi-rig restart" in check.remedy and "sushi-rig up" not in check.remedy
 
 
 def test_without_an_agent_a_dead_child_is_read_from_the_state_files_pid():
-    checks = doctor.patchbay_checks({}, FMIT_LINKS, file_name="rig.qpwgraph", links=20,
-                                    rig={"running": True, "children": {"fmit": {"pid": 8302, "alive": False}}})
-    assert "the tuner (fmit) (pid 8302) is no longer running" in checks[0].message
+    checks = doctor.patchbay_checks({}, AMP_LINKS, file_name="rig.qpwgraph", links=20,
+                                    rig={"running": True, "children": {"amp": {"pid": 8302, "alive": False}}})
+    assert "the amp (Carla) (pid 8302) is no longer running" in checks[0].message
     assert "sushi-rig restart" in checks[0].remedy
 
 
-def test_a_rig_started_without_the_tuner_is_said_so_with_nothing_to_fix():
-    checks = doctor.patchbay_checks({}, FMIT_LINKS, file_name="rig.qpwgraph", links=20,
+def test_a_rig_started_without_the_amp_is_said_so_with_nothing_to_fix():
+    checks = doctor.patchbay_checks({}, AMP_LINKS, file_name="rig.qpwgraph", links=20,
                                     rig={"running": True, "children": {"sushi": {"pid": 9, "alive": True}}})
-    assert "the rig was started without the tuner (fmit)" in checks[0].message
+    assert "the rig was started without the amp (Carla)" in checks[0].message
     assert "restart" not in checks[0].remedy
 
 
 def test_a_crash_of_an_earlier_run_is_not_told_as_the_running_rigs():
-    """The agent keeps crash records after their rig is gone. A tuner that died
-    in an earlier run said nothing about this one, whose tuner is alive here
+    """The agent keeps crash records after their rig is gone. An amp that died
+    in an earlier run said nothing about this one, whose amp is alive here
     by its pid, and must not be blamed on it."""
-    earlier = fmit_crash(pgid=7001, started_at="2026-11-02T19:00:00+00:00")
-    checks = doctor.patchbay_checks({}, FMIT_LINKS, file_name="rig.qpwgraph", links=20,
-                                    rig={"running": True, "children": {"fmit": {"pid": 9302, "alive": True}}},
+    earlier = amp_crash(pgid=7001, started_at="2026-11-02T19:00:00+00:00")
+    checks = doctor.patchbay_checks({}, AMP_LINKS, file_name="rig.qpwgraph", links=20,
+                                    rig={"running": True, "children": {"amp": {"pid": 9302, "alive": True}}},
                                     crashed=[earlier], state=RUN)
     assert "the agent saw it" not in checks[0].message
-    assert "the tuner (fmit) (pid 9302) is running but has no node in the graph" in checks[0].message
-    same_group_new_start = fmit_crash(started_at="2026-11-02T22:00:00+00:00")
+    assert "the amp (Carla) (pid 9302) is running but has no node in the graph" in checks[0].message
+    same_group_new_start = amp_crash(started_at="2026-11-02T22:00:00+00:00")
     assert "the agent saw it" not in doctor.patchbay_checks(
-        {}, FMIT_LINKS, file_name="p", links=1, rig={"running": True, "children": {}},
+        {}, AMP_LINKS, file_name="p", links=1, rig={"running": True, "children": {}},
         crashed=[same_group_new_start], state=RUN)[0].message
 
 
 def test_doctor_says_a_child_in_the_supervisors_own_words():
     """One copy of what a child is and how it ended: `supervisor.CHILD_ROLES`
     and `how_it_ended`, which the crash line and the web UI use too."""
-    from sushi_rig.supervisor import child_label, crash_message, how_it_ended
+    from sushi_rig.supervisor import CHILD_ROLES, child_label, crash_message, how_it_ended
 
-    record = fmit_crash()
-    message = doctor.patchbay_checks({}, FMIT_LINKS, file_name="p", links=1,
+    record = amp_crash()
+    message = doctor.patchbay_checks({}, AMP_LINKS, file_name="p", links=1,
                                      rig={"running": True, "children": {}}, crashed=[record], state=RUN)[0].message
-    assert f"{child_label('fmit')} {how_it_ended(record)}" in message
+    assert f"{child_label('amp')} {how_it_ended(record)}" in message
     assert how_it_ended(record) in crash_message(record)
-    assert record["label"] == child_label("fmit") and record["means"] == "sound is unaffected; there is no tuner"
+    assert record["label"] == child_label("amp") and record["means"] == CHILD_ROLES["amp"][1]
+
+
+@pytest.mark.parametrize("node, child", [
+    ("NAM", "amp"), ("ALSA Capture [NAM]", "amp"), ("PipeWire ALSA [NAM]/ALSA Capture [NAM]", "amp"),
+    ("alsa_capture.NAM", "amp"), ("Carla", "amp"), ("PipeWire ALSA [sushi]/ALSA Capture [sushi]", "sushi"),
+    ("Audient iD14 Multichannel", None), ("NAM Keys", None),
+])
+def test_a_saved_node_in_any_of_pipewires_forms_is_traced_to_its_child(node, child):
+    """`child_of_node` goes through the patchbay's own matcher, so a saved
+    name in the bracketed or slashed form PipeWire's ALSA layer gives a
+    client (the forms the hand-made patchbay used) is the same child as the
+    bare one, and a device is none."""
+    assert doctor.child_of_node(node) == child
+
+
+def test_an_absent_node_saved_in_the_slashed_form_is_said_as_its_child():
+    """The check names the process, not the form it was saved in: a
+    slashed name for the amp, absent with the rig up and the amp dead, is
+    the amp (Carla) no longer running."""
+    slashed = "PipeWire ALSA [NAM]/ALSA Capture [NAM]"
+    checks = doctor.patchbay_checks({}, {slashed: ["a"]}, file_name="rig.qpwgraph", links=20,
+                                    rig={"running": True, "children": {"amp": {"pid": 8302, "alive": False}}})
+    assert "the amp (Carla) (pid 8302) is no longer running" in checks[0].message
+    assert f"since the rig started, so {slashed!r} is not in the graph" in checks[0].message
+    assert "sushi-rig restart" in checks[0].remedy
+
+
+def _without_fmit(dump: str) -> str:
+    """The capture with the tuner's nodes and ports gone, as the graph is
+    once fmit is no longer started (#262)."""
+    objects = json.loads(dump)
+    gone = {o.get("id") for o in objects
+            if o.get("type") == "PipeWire:Interface:Node" and "fmit" in json.dumps(o)}
+    return json.dumps([o for o in objects if o.get("id") not in gone and "fmit" not in json.dumps(o)])
+
+
+@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.parametrize("fmit_in_graph", [True, False])
+def test_an_old_patchbay_and_state_file_with_the_tuner_show_no_tuner_anywhere(tmp_path, monkeypatch, fmit_in_graph):
+    """Back-compat for #262: doctor on a rig an older `up` started, with the
+    old committed patchbay (the tuner's tap in it), a state file that lists
+    fmit dead and the agent's record of it being killed. Nothing doctor says
+    is about a tuner: no stale node, no "rig down", no crash, no restart to
+    bring it back; the patchbay's other links check as they always did."""
+    from sushi_rig import patchbay, rig as rig_module, state as state_module
+    from sushi_rig.supervisor import exit_record
+
+    old = tmp_path / "rig.qpwgraph"
+    committed = (ROOT / "Patchbay" / "rig.qpwgraph").read_text()
+    old.write_text(committed.replace(" </items>", (
+        '  <item node-type="pipewire" port-type="pipewire-audio">\n'
+        '   <output node="Audient iD14 Multichannel" port="Audient iD14:capture_AUX0"/>\n'
+        '   <input node="PipeWire ALSA [fmit]/ALSA Capture [fmit]" port="ALSA Capture [fmit]:input_MONO"/>\n'
+        '  </item>\n </items>')))
+    state, _ = running_rig(tmp_path, supervisor_pid=8301, children={"sushi": 8303, "fmit": 8302},
+                           tuner_requested=True, amp_requested=False)
+    described = rig_module.describe_rig(state, alive=lambda pid: pid != 8302, group_alive=lambda pgid: True)
+    assert described["running"] is True and "fmit" not in described["children"]
+    killed = exit_record("fmit", 8302, -15, at="2026-11-02T21:08:22+00:00", phase="running",
+                         config_name="guitar_vocal", log=None, **RUN)
+    dump = CAPTURED if fmit_in_graph else _without_fmit(CAPTURED)
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: dump)
+    monkeypatch.setattr(state_module, "read_state", lambda: state)
+    monkeypatch.setattr(rig_module, "describe_rig", lambda recorded=None: described)
+    checks = doctor.run(ROOT, machine_file=THIS_MACHINE, patchbay_file=old, crashed=[killed],
+                        list_ports=jack_listing)
+    by_name = {c.name: c for c in checks}
+    assert by_name["patchbay-nodes"].state == OK
+    assert "all 6 link(s)" in by_name["patchbay-nodes"].message, "the tuner's is not counted"
+    assert "patchbay-stale" not in by_name and "patchbay-unchecked" not in by_name
+    for check in checks:
+        said = f"{check.message} {check.remedy or ''}".lower()
+        assert "fmit" not in said and "tuner" not in said, check
 
 
 # --------------------------------------------------------------------------- #

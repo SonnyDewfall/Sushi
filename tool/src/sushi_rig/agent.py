@@ -11,7 +11,7 @@ its listener are retired (#139, #218); the page is the control surface.
     GET  /rig           what is running, if anything (`describe_rig`), and which
                         Program Change selects which rig when the rig's map switches rigs
     GET  /doctor        `doctor`'s checks, as data
-    POST /rig/up        {"config_name" (required), "rig", "tuner", "amp", "amp_model",
+    POST /rig/up        {"config_name" (required), "rig", "amp", "amp_model",
                         "visualiser_tap"}
     POST /rig/down      {"force"}
     POST /rig/restart   {"discard"?} -- refused (409 unsaved) if it would drop changes no save wrote
@@ -960,8 +960,10 @@ def lifecycle_arguments(
             # there is no longer any of.
             raise AgentError("'headless': false asks for the Open Stage Control panel, which is retired: "
                              "every rig runs headless, and the web page is its control surface")
-        if not flag("tuner", True):
-            args.append("--no-tuner")
+        # The tuner, fmit, is no longer started (#262): "tuner", which the
+        # page and the CLI sent, is taken either way and changes nothing, so
+        # a client written before still starts a rig.
+        flag("tuner", True)
         if not flag("amp", True):
             args.append("--no-amp")
         if not flag("visualiser_tap", True):
@@ -10936,7 +10938,7 @@ def plugin_width(plugin: dict[str, Any], ports: dict[str, Any]) -> str | None:
 def switch_steps(state: dict[str, Any], rig: str) -> list[list[str]]:
     """The lifecycle commands that switch the running rig (`state`, the state
     file) to rig `rig` of config/rigs: `down`, then `up --rig` with the
-    tuner, amp and visualiser tap choices `restart` would bring back
+    amp and visualiser tap choices `restart` would bring back
     (`rig.restart_arguments`), so a switch keeps how the rig is being run.
     Not the amp model override: that was chosen for the rig being left, and
     the next one's own `_amp` says its model. `AgentError` for a rig name that
@@ -10962,7 +10964,7 @@ def switch_steps(state: dict[str, Any], rig: str) -> list[list[str]]:
     _, options = restart_arguments(state)
     machine = options.get("machine") or state.get("machine")
     up = lifecycle_arguments("up", {
-        "config_name": rig, "tuner": options["tuner"],
+        "config_name": rig,
         "amp": options["amp"] or not keeps_no_amp(state, rig),
         "visualiser_tap": options["visualiser_tap"],
     }, machine=_absolute_machine(machine), muted=options.get("muted") is True,

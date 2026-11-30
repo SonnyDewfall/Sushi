@@ -241,7 +241,7 @@ def test_up_restart_and_a_switch_by_restart_carry_the_setlist_as_they_carry_mute
     from test_agent_midi import STATE
 
     playing = {**STATE, "setlist": {"name": "gig", "song": 2}}
-    assert switch_steps(playing, "lead") == [["down"], ["up", "lead", "--no-tuner", "--setlist", "gig", "--song", "2"]]
+    assert switch_steps(playing, "lead") == [["down"], ["up", "lead", "--setlist", "gig", "--song", "2"]]
     assert "--setlist" not in switch_steps(STATE, "lead")[1]
     assert restart_arguments(playing)[1]["setlist"] == "gig" and restart_arguments(playing)[1]["song"] == 2
     assert "setlist" not in restart_arguments(STATE)[1], "a restart with none asks what it always asked"
@@ -267,7 +267,7 @@ def test_the_state_record_describe_and_status_say_the_setlist():
     from sushi_rig.rig import Launch, describe_rig, state_record, status_lines
 
     launch = Launch(root=None, config_name="x", config="/run/x.json", children=[], amp_model=None,
-                    amp_values={}, tuner_requested=True, amp_requested=True, amp_model_requested=None,
+                    amp_values={}, amp_requested=True, amp_model_requested=None,
                     rig_source="config/rigs/x.yaml", machine_file=None, setlist="gig", song=2)
     record = state_record(launch, supervisor_pid=1234, pgid=1234, children={"sushi": 1235},
                           log_dir="/logs", started_at="2026-11-28T00:00:00+00:00")
@@ -287,7 +287,7 @@ def test_the_supervisors_own_record_keeps_the_setlist():
     from sushi_rig.supervisor import Supervisor
 
     launch = Launch(root=None, config_name="x", config="/run/x.json", children=[], amp_model=None,
-                    amp_values={}, tuner_requested=True, amp_requested=True, amp_model_requested=None,
+                    amp_values={}, amp_requested=True, amp_model_requested=None,
                     rig_source="config/rigs/x.yaml", machine_file=None)
     supervisor = Supervisor()
     supervisor.keep_setlist(("gig", 1))  # nothing held: nothing to keep, and no error
@@ -304,9 +304,9 @@ def test_up_setlist_from_the_command_line_directly_and_through_the_agent(tmp_pat
     from sushi_rig.cli import _setlist_args
 
     S.write_new(tmp_path, "gig", S.dump(()).encode())
-    args = SimpleNamespace(config_name="x", tuner=True, amp=True, amp_model=None, visualiser_tap=True,
+    args = SimpleNamespace(config_name="x", amp=True, amp_model=None, visualiser_tap=True,
                            setlist="gig", song=2)
-    assert lifecycle_request("up", args)[1] == {"config_name": "x", "tuner": True, "amp": True,
+    assert lifecycle_request("up", args)[1] == {"config_name": "x", "amp": True,
                                                 "setlist": "gig", "song": 2}
     assert "setlist" not in lifecycle_request("up", SimpleNamespace(**{**vars(args), "setlist": None}))[1]
     assert _setlist_args(args, tmp_path) == {"setlist": "gig", "song": 2}

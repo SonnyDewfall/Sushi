@@ -84,12 +84,12 @@ def test_only_the_rigs_own_nodes_are_shown():
 
 
 def test_nodes_are_listed_in_signal_order():
-    """The amp is in front of Sushi and the tuner only taps the input, so
-    reading top to bottom should follow the guitar rather than the order the
-    supervisor happened to start things in."""
-    children = {"fmit": 1, "qpwgraph": 2, "recorder": 3, "sushi": 4, "amp": 5}
+    """The amp is in front of Sushi, so reading top to bottom should follow
+    the guitar rather than the order the supervisor happened to start things
+    in."""
+    children = {"qpwgraph": 2, "recorder": 3, "sushi": 4, "amp": 5}
     names = [n["name"] for n in rig_nodes(parse_pw_top(PW_TOP), children)]
-    assert names.index("NAM") < names.index("sushi") < names.index("fmit")
+    assert names == ["NAM", "Carla", "sushi"]
 
 
 def test_children_that_do_no_dsp_contribute_nothing():
@@ -118,15 +118,32 @@ def test_the_visualiser_taps_nodes_are_the_rigs_so_its_load_and_xruns_are_counte
 
 
 def test_a_rig_with_no_amp_shows_no_amp():
-    names = [n["name"] for n in rig_nodes(parse_pw_top(PW_TOP), {"sushi": 1, "fmit": 2})]
+    names = [n["name"] for n in rig_nodes(parse_pw_top(PW_TOP), {"sushi": 1})]
     assert "NAM" not in names and "Carla" not in names
-    assert names == ["sushi", "fmit"]
+    assert names == ["sushi"]
 
 
 def test_without_a_state_file_everything_known_is_shown():
     """Still useful against a rig someone started by hand."""
     names = [n["name"] for n in rig_nodes(parse_pw_top(PW_TOP), None)]
-    assert {"sushi", "NAM", "fmit"} <= set(names)
+    assert {"sushi", "NAM"} <= set(names)
+    assert "fmit" not in names, "the tuner is no longer the rig's (#262)"
+
+
+def test_an_old_state_files_tuner_has_no_row_and_is_not_missing():
+    """Back-compat for #262: a state file an older `up` wrote lists fmit,
+    which may still be running (this capture has its node) or may be gone.
+    Either way it has no row, is in no total and is never called missing."""
+    from sushi_rig.top import format_sample, load_report
+
+    old = {"fmit": 1, "qpwgraph": 2, "sushi": 4, "amp": 5}
+    for sample in (PW_TOP, "\n".join(l for l in PW_TOP.splitlines() if not l.endswith("+ fmit"))):
+        report = load_report(parse_pw_top(sample), old)
+        assert [n["name"] for n in report["nodes"]] == ["NAM", "Carla", "sushi"]
+        assert report["missing"] == []
+        assert report["total_load"] == pytest.approx(0.26)
+        nodes = rig_nodes(parse_pw_top(sample), old)
+        assert "fmit" not in format_sample(nodes, {}, "guitar_vocal")
 
 
 # --- the display ------------------------------------------------------------
@@ -304,15 +321,15 @@ def test_the_load_report_is_the_rigs_nodes_their_budget_and_what_is_missing():
 
 def test_a_running_child_pw_top_does_not_list_is_named():
     without_sushi = "\n".join(line for line in PW_TOP.splitlines() if not line.endswith("+ sushi"))
-    report = load_report(parse_pw_top(without_sushi), {"sushi": 1, "fmit": 2})
+    report = load_report(parse_pw_top(without_sushi), {"sushi": 1, "amp": 2})
     assert report["missing"] == ["sushi"]
-    assert [n["name"] for n in report["nodes"]] == ["fmit"]
+    assert [n["name"] for n in report["nodes"]] == ["NAM", "Carla"]
 
 
 def test_with_no_children_known_nothing_is_called_missing():
     report = load_report(parse_pw_top(PW_TOP), {})
     assert report["missing"] == []
-    assert {n["name"] for n in report["nodes"]} == {"NAM", "Carla", "sushi", "fmit"}
+    assert {n["name"] for n in report["nodes"]} == {"NAM", "Carla", "sushi"}
 
 
 def test_nothing_measured_is_no_total_rather_than_zero():

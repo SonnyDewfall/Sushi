@@ -35,8 +35,11 @@ sushi-rig restart           # stop and bring the same rig straight back
 sushi-rig down              # stop everything, and verify it stopped
 ```
 
-`up` also takes `--no-amp`, `--no-tuner`, and `--amp-model "Some Model.nam"` to
+`up` also takes `--no-amp`, and `--amp-model "Some Model.nam"` to
 audition a different amp capture without editing the config. It starts no
+tuner: fmit, the external one it used to start, was removed (#262), and
+`--no-tuner` is still taken, so a command written before runs, and changes
+nothing. It starts no
 control panel: the web page, served by `sushi-rig agent`, is the rig's control
 surface, and every run is what used to be called headless (`--headless` is
 still taken, and changes nothing).
@@ -108,7 +111,7 @@ through it, and say so in one line; see
 **Recovery is the answer to failure, not self-healing**
 ([principle 9](../design/principles.md)). `restart` stops the rig and brings
 back the same one — same config, same mode, and the same `--no-amp` /
-`--no-tuner` / `--no-visualiser-tap` choices, Mute all (`--muted`) and the playing setlist at its song (`--setlist`), read from the state file rather than from you, since
+`--no-visualiser-tap` choices, Mute all (`--muted`) and the playing setlist at its song (`--setlist`), read from the state file rather than from you, since
 after a crash you may not remember them, and for a rig of channels the machine
 file it was started against. Measured end to end at around five seconds.
 Through the agent, a restart that would drop changes it saw and no save has

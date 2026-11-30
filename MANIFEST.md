@@ -8689,3 +8689,42 @@ drawn after the GET /midi that follows the answer, says when to press
 again. Without the fix it failed five runs in five; the old test then
 passed 60 runs in a row. Not tried on the rig, and a drag started in that
 window is fixed by the same line but not tested. *(2026-11-30)*
+
+**fmit removed (#262).** The owner: "Can we get rid of fmit and then build
+a tuner in the rig please?" This is the first half: the rig no longer starts
+fmit, the external tuner, and a tuner in the rig replaces it later (#58).
+Gone: the child `plan_children` started first, and with it `tuner` from
+`up`, `prepare_launch`, `prepare_rig`, `Launch`, the agent's supervisor and
+the state file (`tuner_requested` is no longer written); the generated
+patchbay's tap off the guitar role, `tuner_problem` and its warning, and the
+tap in the committed `Patchbay/rig.qpwgraph`; `_unmade_link_problems`'
+"the tuner is running but has no link" problem; `qpwgraph.ports_without_sources`
+and `node_ports`, which nothing called once that check had moved; fmit's
+row in `top` and its words in `supervisor.CHILD_ROLES` and the page's
+`CHILD_WORD`, so doctor's account of an absent rig node has nothing to say
+of a tuner; the advice in doctor's clock check that named it. `--no-tuner`
+on `up` and on `patchbay generate`, and `"tuner"` in `POST /rig/up`, are
+still taken and change nothing, as `--rig` and `--headless` are, so a
+command or a client written before still runs (`machines/loopback-test.yaml`
+gives one). **Old files keep working and show no tuner.** One list,
+`state.RETIRED_CHILDREN`, names fmit: `describe_rig` and `status_lines`
+leave it out of a run's children, alive or dead, so `status`, /rig, /health,
+the page, doctor and the agent's load reading never show it;
+`patchbay.without_retired` drops a saved patchbay's links to or from it in
+any of the forms a rig child answers to, before `patchbay check`, doctor and
+`up`'s link check read them, so none is stale, "rig down" or unmade; a
+restart ignores `tuner_requested`; and the CLI's `status` through an agent
+and the page (`R.retiredChild`) pass over a crash record of it, which only
+an agent still running the old code could send, since the page's files are
+read from disk. **`down` still stops an fmit an older `up` started**: it
+was started into the rig's process group, and `down` signals the recorded
+group, never a list of children, so nothing is left orphaned and no code
+was needed for it. Tests: deleted, those whose subject was the tuner (its
+planning, environment and autoconnect, its tap, its refusals and warning,
+the unwired-tuner problem, the unwired-port helpers); changed, those that
+used fmit as their example of an optional child, now the amp, the recorder
+or qpwgraph, and those that passed or expected the tuner option; added, an
+old state file, an old patchbay and an old agent's /health, each showing
+nothing of a tuner, and `down` taking an old fmit with the group. Not run on
+the rig: a state file and a patchbay from a real older run were not tried,
+only built to match. *(2026-11-30)*

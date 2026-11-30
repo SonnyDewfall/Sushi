@@ -14,11 +14,7 @@ import pytest
 from types import SimpleNamespace
 
 from sushi_rig import qpwgraph
-from sushi_rig.qpwgraph import (
-    node_ports,
-    ports_without_sources,
-    stale_qpwgraph_sockets,
-)
+from sushi_rig.qpwgraph import stale_qpwgraph_sockets
 from sushi_rig.rig import plan_children
 
 
@@ -69,7 +65,7 @@ def test_qpwgraph_is_detached_from_the_desktop_session_manager():
     This is the second, independent half of issue #14 — the stale lock socket
     is the first, and fixing either alone still leaves it broken."""
     children = plan_children(
-        Path("/rig"), Path("/rig/config/x.json"), tuner=True,
+        Path("/rig"), Path("/rig/config/x.json"),
         amp_project=Path("/rig/amp.carxp"), recorder_socket=Path("/run/recorder.sock"),
     )
     qpwgraph = next(c for c in children if c["name"] == "qpwgraph")
@@ -80,7 +76,7 @@ def test_nothing_else_has_its_environment_stripped():
     """Sushi, Carla and the recorder have no business losing environment; keep the
     workaround aimed at the one thing that needs it."""
     children = plan_children(
-        Path("/rig"), Path("/rig/config/x.json"), tuner=True,
+        Path("/rig"), Path("/rig/config/x.json"),
         amp_project=Path("/rig/amp.carxp"), recorder_socket=Path("/run/recorder.sock"),
     )
     for child in children:
@@ -177,66 +173,6 @@ def test_giving_up_is_reported_rather_than_retried_forever(fake_launch, tmp_path
 
 
 # --- the neural amp ----------------------------------------------------------
-
-
-# --- is the patchbay actually wiring things? --------------------------------
-
-PW_LINK_INPUTS = """alsa_capture.fmit:input_MONO
-sushi:audio_input_0
-  |<- NAM:Output
-sushi:audio_input_1
-  |<- alsa_input.usb-Audient:capture_AUX1
-NAM:Input
-  |<- alsa_input.usb-Audient:capture_AUX0
-"""
-
-
-def test_a_port_with_no_sources_is_reported():
-    """The tuner no longer auto-connects, so a patchbay that does not name its
-    port leaves it running and deaf — which looks exactly like a tuner that
-    cannot hear the guitar."""
-    assert ports_without_sources(PW_LINK_INPUTS, "alsa_capture.fmit") == [
-        "alsa_capture.fmit:input_MONO"
-    ]
-
-
-def test_a_wired_port_is_not_reported():
-    listing = PW_LINK_INPUTS.replace(
-        "alsa_capture.fmit:input_MONO\n",
-        "alsa_capture.fmit:input_MONO\n  |<- alsa_input.usb-Audient:capture_AUX0\n",
-    )
-    assert ports_without_sources(listing, "alsa_capture.fmit") == []
-
-
-def test_only_the_named_nodes_ports_are_considered():
-    """`sushi:audio_input_*` and `NAM:Input` are all wired here, but the point
-    is that another node's unwired port must never be reported as this one's."""
-    assert ports_without_sources("other:in\nalsa_capture.fmit:input_MONO\n",
-                                 "alsa_capture.fmit") == [
-        "alsa_capture.fmit:input_MONO"
-    ]
-
-
-def test_a_node_with_no_ports_at_all_reports_nothing():
-    """A tuner that is not running is not an unwired tuner — the caller checks
-    the process separately, and this must not invent a port for it."""
-    assert ports_without_sources(PW_LINK_INPUTS, "alsa_capture.nosuch") == []
-
-
-# --- is the node even there? -------------------------------------------------
-
-
-def test_node_ports_lists_a_nodes_ports_whether_wired_or_not():
-    """`ports_without_sources` answers "which are unwired", which cannot
-    distinguish a fully wired node from one that is absent. This answers "is it
-    here at all", and the two together can."""
-    assert node_ports(PW_LINK_INPUTS, "alsa_capture.fmit") == [
-        "alsa_capture.fmit:input_MONO"
-    ]
-
-
-def test_node_ports_finds_nothing_for_a_node_that_is_not_listed():
-    assert node_ports(PW_LINK_INPUTS, "alsa_capture.nosuch") == []
 
 
 def test_a_missing_pw_link_is_raised_not_reported_as_wired(monkeypatch):

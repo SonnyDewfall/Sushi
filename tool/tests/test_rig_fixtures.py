@@ -110,7 +110,7 @@ def test_every_committed_rig_parses_compiles_and_wires(path):
     as_up = rig.compile_named_rig(path.stem, ROOT, COMMITTED_MACHINE)
     assert [t["name"] for t in as_up["tracks"]] == channels + [rigfile.MASTER]
     xml, _ = patchbay_for(rigfile.spec_of(path, routing_only=True), MachineSpec.load(COMMITTED_MACHINE), None,
-                          rig_name=path.name, machine_name=COMMITTED_MACHINE.name)
+                          rig_name=path.name)
     _wired(xml, channels, path.name)
 
 

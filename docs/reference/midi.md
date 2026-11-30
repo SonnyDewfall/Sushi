@@ -862,7 +862,7 @@ volumes itself; the blends are the agent's (#267).
 
 A switch, by Program Change or step, is
 [`POST /rig/switch`'s](agent.md#switching-rigs-live): live where it can be,
-otherwise `down` then `up` with the tuner, amp and visualiser tap choices `restart`
+otherwise `down` then `up` with the amp and visualiser tap choices `restart`
 would keep (not an `--amp-model` override, which belonged to the rig being
 left), about five seconds of silence. Switched by Program Change, the next rig
 switches on only if its own map says `programs: rigs`; Next works on every rig

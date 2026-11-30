@@ -9,8 +9,7 @@ that the fakes were called:
   Carla and the recorder with it;
 - that SIGINT is what lets Sushi release its JACK ports cleanly;
 - that `up` leaves nothing holding the caller's stdout (the `| grep` hang);
-- the real children themselves: Sushi's gRPC coming up, Carla's OSC replay,
-  fmit's wiring and the tuner's PipeWire node.
+- the real children themselves: Sushi's gRPC coming up and Carla's OSC replay.
 
 What is testable offline is the logic that decides *what* to start, *whether*
 to start it, *how far* to escalate when stopping and *what to say* -- plus one
@@ -347,9 +346,10 @@ def test_unmade_links_are_one_loud_problem_and_an_unaskable_graph_is_said(tmp_pa
 
 
 def test_a_link_to_a_child_that_is_not_running_is_not_waited_for(tmp_path, monkeypatch):
-    """The committed patchbay carries the tuner's tap. `up --no-tuner` must
-    not wait the settle and then warn about a link that was never going to be
-    made; a tuner that failed to start is already reported as that."""
+    """A link to or from one of the rig's own processes that is not running
+    was never going to be made: `up` must not wait the settle and then warn
+    about it, since a child that failed to start is already reported as
+    that. Every link of the committed patchbay touches Sushi."""
     patchbay = tmp_path / "p.qpwgraph"
     patchbay.write_text((ROOT / "Patchbay" / "rig.qpwgraph").read_text())
     monkeypatch.setattr("sushi_rig.patchbay.read_pw_dump", lambda *a, **k: "[]")
@@ -360,26 +360,53 @@ def test_a_link_to_a_child_that_is_not_running_is_not_waited_for(tmp_path, monke
         return []
 
     monkeypatch.setattr("sushi_rig.qpwgraph.wait_for_links", record)
-    assert rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph"}) == []
-    assert "ALSA Capture [fmit]:input_MONO" not in asked["sinks"]
-    assert "sushi:audio_input_0" in asked["sinks"]
-    rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph", "fmit"})
-    assert "ALSA Capture [fmit]:input_MONO" in asked["sinks"], "wanted once the tuner runs"
+    assert rig._unmade_link_problems(patchbay, {"qpwgraph"}) == []
+    assert asked["sinks"] == set()
+    rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph"})
+    assert "sushi:audio_input_0" in asked["sinks"], "wanted once Sushi runs"
 
 
-def test_a_running_tuner_the_patchbay_never_taps_is_said(tmp_path, monkeypatch):
-    """A patchbay with no tuner link leaves fmit running and deaf, which looks
-    exactly like a tuner that cannot hear the guitar."""
-    patchbay = tmp_path / "p.qpwgraph"
+OLD_TUNER_LINK = (
+    '  <item node-type="pipewire" port-type="pipewire-audio">\n'
+    '   <output node="Audient iD14 Multichannel" port="Audient iD14:capture_AUX0"/>\n'
+    '   <input node="PipeWire ALSA [fmit]/ALSA Capture [fmit]" port="ALSA Capture [fmit]:input_MONO"/>\n'
+    '  </item>\n'
+)
+
+
+def old_patchbay_with_the_tuner() -> str:
+    """The committed patchbay as it was before the tuner was removed (#262):
+    the same links and the tuner's tap after them."""
     text = (ROOT / "Patchbay" / "rig.qpwgraph").read_text()
-    from sushi_rig.patchbay import TUNER_PORT, parse_patchbay, render_patchbay
-    links = [l for l in parse_patchbay(text) if l.in_port != TUNER_PORT]
-    patchbay.write_text(render_patchbay(links))
+    return text.replace(" </items>", OLD_TUNER_LINK + " </items>")
+
+
+def test_an_old_patchbays_tuner_link_is_never_waited_for_or_said(tmp_path, monkeypatch):
+    """Back-compat for #262: a patchbay saved while the rig started fmit
+    still wires it. Its link is not waited for and nothing is said about it,
+    even with a state file from then that lists fmit as running, and the
+    rest of the file is checked as before."""
+    patchbay = tmp_path / "p.qpwgraph"
+    patchbay.write_text(old_patchbay_with_the_tuner())
     monkeypatch.setattr("sushi_rig.patchbay.read_pw_dump", lambda *a, **k: "[]")
-    monkeypatch.setattr("sushi_rig.qpwgraph.wait_for_links", lambda wanted, read_names, settle=0: [])
-    (problem,) = rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph", "fmit"})
-    assert "the tuner is running but p.qpwgraph has no link into" in problem
-    assert rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph"}) == []
+    asked = {}
+
+    def record(wanted, read_names, settle=0):
+        asked["sinks"] = {link.in_port for link in wanted}
+        return []
+
+    monkeypatch.setattr("sushi_rig.qpwgraph.wait_for_links", record)
+    for running in ({"sushi", "qpwgraph"}, {"sushi", "qpwgraph", "fmit"}):
+        assert rig._unmade_link_problems(patchbay, running) == []
+        assert not any("fmit" in sink for sink in asked["sinks"])
+        assert "sushi:audio_input_0" in asked["sinks"]
+    # And when the rest is unmade, what is said names none of the tuner's.
+    monkeypatch.setattr("sushi_rig.qpwgraph.wait_for_links",
+                        lambda wanted, read_names, settle=0: [(w.out_port, w.in_port) for w in wanted][:1])
+    (problem,) = rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph", "fmit"}, rig_run=True)
+    assert problem.startswith("1 link(s) in p.qpwgraph were not made: "
+                              "Audient iD14:capture_AUX0 -> sushi:audio_input_0. ")
+    assert "fmit" not in problem and "tuner" not in problem
 
 
 def test_restart_brings_back_a_rig_of_channels_whatever_the_state_file_says():
@@ -485,14 +512,17 @@ def test_a_run_starts_no_save_listener(plan_args):
     """The listener served the Open Stage Control panel's save and reorder
     buttons. The panel is retired (#139), so nothing would ever talk to it."""
     root, config = plan_args
-    names = _names(plan_children(root, config, tuner=True))
+    names = _names(plan_children(root, config))
     assert "listen" not in names
-    assert names == ["fmit", "qpwgraph", "sushi"]
+    assert names == ["qpwgraph", "sushi"]
 
 
-def test_the_tuner_can_be_skipped(plan_args):
+def test_no_tuner_is_started(plan_args):
+    """fmit, the external tuner, was removed (#262): nothing plans it, with
+    or without an amp and a recorder."""
     root, config = plan_args
-    names = _names(plan_children(root, config, tuner=False))
+    names = _names(plan_children(root, config, amp_project=root / "amp.carxp",
+                                 recorder_socket=root / "recorder.sock"))
     assert "fmit" not in names
 
 
@@ -500,18 +530,18 @@ def test_sushi_starts_last(plan_args):
     """The patchbay has to be up before Sushi appears, or its ports arrive with
     nothing ready to connect them."""
     root, config = plan_args
-    names = _names(plan_children(root, config, tuner=True))
+    names = _names(plan_children(root, config))
     assert names[-1] == "sushi"
     assert names.index("qpwgraph") < names.index("sushi")
 
 
 def test_only_the_audio_path_is_mandatory(plan_args):
-    """fmit and qpwgraph failing should be reported, not abort the start —
-    neither is in the audio path. Sushi is."""
+    """qpwgraph failing should be reported, not abort the start — it is not
+    in the audio path. Sushi is."""
     root, config = plan_args
-    children = plan_children(root, config, tuner=True)
+    children = plan_children(root, config)
     optional = {c["name"] for c in children if c["optional"]}
-    assert optional == {"fmit", "qpwgraph"}
+    assert optional == {"qpwgraph"}
 
 
 def test_commands_carry_no_shell_metacharacters(plan_args):
@@ -519,7 +549,7 @@ def test_commands_carry_no_shell_metacharacters(plan_args):
     so a config or path containing a space or a quote cannot turn into
     something else on the way."""
     root, config = plan_args
-    for child in plan_children(root, config, tuner=True):
+    for child in plan_children(root, config):
         assert isinstance(child["command"], list)
         assert all(isinstance(part, str) for part in child["command"])
 
@@ -567,23 +597,23 @@ def test_the_amp_is_planned_only_when_a_project_exists(plan_args):
     """A config with no `_amp` section describes a rig with no amp, and should
     start one no more than --no-amp does."""
     root, config = plan_args
-    without = _names(plan_children(root, config, tuner=True))
+    without = _names(plan_children(root, config))
     assert "amp" not in without
 
     with_amp = _names(plan_children(
-        root, config, tuner=True,
+        root, config,
         amp_project=root / "amp.carxp",
     ))
     assert "amp" in with_amp
 
 
 def test_a_missing_carla_does_not_stop_the_rig(plan_args):
-    """Optional in the same sense the tuner is: the rig is perfectly playable
+    """Optional in the same sense the patchbay is: the rig is perfectly playable
     without an amp, so Carla failing should be reported, not fatal."""
     root, config = plan_args
     amp = next(
         c for c in plan_children(
-            root, config, tuner=True,
+            root, config,
             amp_project=root / "amp.carxp",
         ) if c["name"] == "amp"
     )
@@ -600,7 +630,7 @@ def test_the_amp_runs_under_pw_jack(plan_args):
     root, config = plan_args
     amp = next(
         c for c in plan_children(
-            root, config, tuner=True,
+            root, config,
             amp_project=root / "amp.carxp",
         ) if c["name"] == "amp"
     )
@@ -615,7 +645,7 @@ def test_the_dsp_children_ask_for_the_rigs_own_quantum(plan_args):
     root, config = plan_args
     children = {
         c["name"]: c for c in plan_children(
-            root, config, tuner=True,
+            root, config,
             amp_project=root / "amp.carxp",
         )
     }
@@ -626,40 +656,12 @@ def test_the_dsp_children_ask_for_the_rigs_own_quantum(plan_args):
     assert children["amp"]["env_set"]["PIPEWIRE_QUANTUM"] == expected
 
 
-def test_the_tuner_is_not_dragged_to_the_audio_quantum(plan_args):
-    """It taps the input and does no DSP; it has no business being pinned to
-    the audio path's buffer size. It does carry other environment of its own
-    (see the autoconnect test below), so this is about the quantum alone."""
-    root, config = plan_args
-    fmit = next(
-        c for c in plan_children(
-            root, config, tuner=True,
-        ) if c["name"] == "fmit"
-    )
-    assert "PIPEWIRE_QUANTUM" not in fmit.get("env_set", {})
-
-
-def test_the_tuner_does_not_auto_connect(plan_args):
-    """`fmit` reaches PipeWire through the ALSA compatibility layer, which
-    auto-connects to the default source — a webcam on this machine. Since the
-    patchbay also wires it to the interface, the tuner bridged the two into one
-    driver group and the whole rig ended up clocked by the webcam. Its routing
-    belongs in the patchbay, where every other connection in this rig lives."""
-    root, config = plan_args
-    fmit = next(
-        c for c in plan_children(
-            root, config, tuner=True,
-        ) if c["name"] == "fmit"
-    )
-    assert fmit["env_set"]["PIPEWIRE_PROPS"] == "{ node.autoconnect = false }"
-
-
 def test_the_amp_starts_after_sushi(plan_args):
     """Nothing depends on the ordering for correctness, but Sushi is the part
     worth getting up first if anything is slow."""
     root, config = plan_args
     names = _names(plan_children(
-        root, config, tuner=True,
+        root, config,
         amp_project=root / "amp.carxp",
     ))
     assert names.index("sushi") < names.index("amp")
@@ -670,7 +672,7 @@ def test_a_run_with_an_amp_has_no_listener_to_tell(plan_args):
     amp's values for its SAVE): the agent is the amp's one writer."""
     root, config = plan_args
     names = _names(plan_children(
-        root, config, tuner=True, amp_project=root / "amp.carxp",
+        root, config, amp_project=root / "amp.carxp",
     ))
     assert "listen" not in names
     assert "amp" in names
@@ -690,14 +692,14 @@ def test_restart_brings_back_the_same_rig():
     })
     assert name == "electric-chorus-2"
     assert options == {
-        "tuner": True, "amp": True, "amp_model": None, "machine": None,
+        "amp": True, "amp_model": None, "machine": None,
         "visualiser_tap": True,
     }
 
 
 def test_restart_preserves_the_choices_the_rig_was_started_with():
-    """A rig started --no-amp --no-tuner --no-visualiser-tap must not quietly
-    gain an amp, a tuner and a tap on the way back."""
+    """A rig started --no-amp --no-visualiser-tap must not quietly gain an
+    amp and a tap on the way back."""
     from sushi_rig.rig import restart_arguments
 
     _, options = restart_arguments({
@@ -705,7 +707,7 @@ def test_restart_preserves_the_choices_the_rig_was_started_with():
         "children": {"sushi": 1},
     })
     assert options == {
-        "tuner": False, "amp": False, "amp_model": None, "machine": None,
+        "amp": False, "amp_model": None, "machine": None,
         "visualiser_tap": False,
     }
 
@@ -780,10 +782,9 @@ def test_an_amp_that_was_asked_for_but_failed_comes_back_asked_for():
     _, options = restart_arguments({
         "config_name": "x", "tuner_requested": True, "amp_requested": True,
         "amp_model": "amp/models/M.nam", "amp_model_requested": "amp/models/M.nam",
-        "children": {"sushi": 1, "recorder": 3},  # no fmit, no amp: both failed
+        "children": {"sushi": 1, "recorder": 3},  # no amp: it failed
     })
     assert options["amp"] is True
-    assert options["tuner"] is True
     assert options["amp_model"] == "amp/models/M.nam"
 
 
@@ -796,7 +797,6 @@ def test_a_state_file_from_before_requests_were_recorded_falls_back_to_children(
         "config_name": "x", "children": {"sushi": 1, "amp": 2},
     })
     assert options["amp"] is True
-    assert options["tuner"] is False
 
 
 def test_restart_falls_back_to_the_default_config_rather_than_failing():
@@ -1116,21 +1116,80 @@ def test_kill_group_of_gives_up_quietly_on_a_group_it_may_not_signal(clock, kill
 
 def test_status_marks_a_dead_child(world, monkeypatch, capsys):
     world()
+    state_file.write_state(running_state(children={"sushi": 4002, "recorder": 4003}))
     monkeypatch.setattr(rig, "pid_alive", lambda pid: pid != 4003)
     assert rig.status() == 0
     out = capsys.readouterr().out
     assert "electric_board, up " in out
     sushi = next(l for l in out.splitlines() if "sushi" in l)
-    fmit = next(l for l in out.splitlines() if "fmit" in l)
+    recorder = next(l for l in out.splitlines() if "recorder" in l)
     assert "(DEAD)" not in sushi
-    assert "(DEAD)" in fmit
+    assert "(DEAD)" in recorder
+
+
+@pytest.mark.parametrize("fmit_alive", [True, False])
+def test_an_old_state_files_tuner_is_not_in_status_alive_or_dead(world, monkeypatch, capsys, fmit_alive):
+    """Back-compat for #262: a state file an older `up` wrote lists fmit
+    (`running_state` is one, with `tuner_requested` too). `status` and
+    `describe_rig` read it as a running rig and say nothing of a tuner,
+    whether that fmit is still running or long dead, and the rest of its
+    children are reported as ever."""
+    world()
+    monkeypatch.setattr(rig, "pid_alive", lambda pid: fmit_alive or pid != 4003)
+    described = rig.describe_rig()
+    assert described["running"] is True
+    assert described["children"] == {"sushi": {"pid": 4002, "alive": True}}
+    assert rig.status() == 0
+    out = capsys.readouterr().out
+    assert "electric_board, up " in out and "  sushi      pid 4002" in out
+    assert "fmit" not in out and "4003" not in out and "DEAD" not in out and "tuner" not in out.lower()
+
+
+def test_down_still_stops_an_old_state_files_tuner_with_its_group(runtime, capsys):
+    """Back-compat for #262, with real processes: an fmit an older `up`
+    started was put into the rig's process group, so a stand-in for it is
+    started into a real group led by a stand-in supervisor, and the state
+    file names it among the children as an older `up` wrote it. `down`,
+    which nothing here stands in for, takes it with the group: it signals
+    the recorded group and nothing else, with no step for fmit, so it is
+    not orphaned. Each process is reaped as it exits, as the rig's are by
+    whoever started them, so a zombie does not count as a member left."""
+    import subprocess
+    import sys
+    import threading
+
+    sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
+    # A group of its own in this session (as the agent's holder leads one),
+    # since a group in another session cannot be joined.
+    leader = subprocess.Popen(sleeper, process_group=0)
+    started = [leader]
+    try:
+        fmit = subprocess.Popen(sleeper, process_group=leader.pid)
+        started.append(fmit)
+        for proc in started:
+            threading.Thread(target=proc.wait, daemon=True).start()
+        assert os.getpgid(fmit.pid) == leader.pid != os.getpgrp()
+        state_file.write_state(running_state(
+            supervisor_pid=leader.pid, pgid=leader.pid, started_at="2026-11-29T20:00:00+00:00",
+            children={"sushi": leader.pid, "fmit": fmit.pid}, tuner_requested=True))
+        assert rig.down() == 0
+        assert "Rig offline." in capsys.readouterr().out
+        fmit.wait(timeout=5)
+        leader.wait(timeout=5)
+        assert fmit.returncode is not None, "the old fmit went with the group"
+        assert state_file.read_state() is None
+    finally:
+        for proc in started:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
 
 
 def test_status_survives_a_child_pid_that_is_not_a_pid(world, capsys):
     """Child pids come straight from the file. A null was a TypeError out of
     `os.kill`, in the command people run when things are already odd."""
     world()
-    state_file.write_state(running_state(children={"sushi": None, "fmit": 0, "amp": "x"}))
+    state_file.write_state(running_state(children={"sushi": None, "recorder": 0, "amp": "x"}))
     assert rig.status() == 0
     out = capsys.readouterr().out
     assert out.count("(INVALID)") == 3
@@ -1179,6 +1238,7 @@ def test_describe_rig_is_status_as_data(world, monkeypatch):
     from datetime import datetime, timedelta
 
     world()
+    state_file.write_state(running_state(children={"sushi": 4002, "recorder": 4003}))
     monkeypatch.setattr(rig, "pid_alive", lambda pid: pid != 4003)
     state = state_file.read_state()
     now = datetime.fromisoformat(state["started_at"]) + timedelta(minutes=2)
@@ -1189,7 +1249,7 @@ def test_describe_rig_is_status_as_data(world, monkeypatch):
     assert described["uptime_seconds"] == 120.0
     assert described["message"] == f"electric_board, up {format_uptime(120)}"
     assert described["children"]["sushi"]["alive"] is True
-    assert described["children"]["fmit"] == {"pid": 4003, "alive": False}
+    assert described["children"]["recorder"] == {"pid": 4003, "alive": False}
     assert described["log_dir"] == state["log_dir"]
     assert "supervisor_pid" not in described, "the group is the handle, as for down"
     assert "machine" not in described, "a v1 run records none, and none is shown"
@@ -1266,7 +1326,7 @@ def test_restart_hands_up_what_the_state_says_was_asked_for(runtime, monkeypatch
     monkeypatch.setattr(rig, "up", lambda name, **kw: calls.append((name, kw)) or 0)
     assert rig.restart() == 0
     assert calls == [("electric_board", {
-        "tuner": True, "amp": True,
+        "amp": True,
         "amp_model": "amp/models/Other.nam", "machine": None, "visualiser_tap": False,
     })]
 
@@ -1370,7 +1430,7 @@ def test_up_refuses_when_a_live_rig_is_recorded(up_world, monkeypatch):
 def test_up_clears_a_stale_state_file_and_carries_on(up_world, capsys):
     state_file.write_state(running_state(supervisor_pid=4001))  # pid_alive: False
     up_world.say("READY", then_write=running_state(supervisor_pid=4242, pgid=4242))
-    assert rig.up(tuner=False, amp=False) == 0
+    assert rig.up(amp=False) == 0
     assert up_world.forked == 1
     assert state_file.read_state()["supervisor_pid"] == 4242, "the stale file was replaced"
     assert "Rig up: electric_board\n" in capsys.readouterr().out
@@ -1384,7 +1444,7 @@ def test_up_refuses_on_a_crashed_rigs_leftovers_and_points_at_down(up_world, mon
     monkeypatch.setattr(rig, "pgid_alive", lambda pgid: True)  # pid_alive: False
     up_world.say("READY")
     with pytest.raises(rig.RigError, match="sushi-rig down"):
-        rig.up(tuner=False, amp=False)
+        rig.up(amp=False)
     assert up_world.forked == 0
     assert state_file.read_state() is not None
 
@@ -1401,7 +1461,7 @@ def test_up_refuses_a_state_file_that_describes_no_rig_of_ours(up_world, monkeyp
     monkeypatch.setattr(rig, "pgid_alive", lambda pgid: True)
     up_world.say("READY")
     with pytest.raises(rig.RigError, match="does not describe a rig"):
-        rig.up(tuner=False, amp=False)
+        rig.up(amp=False)
     assert up_world.forked == 0
     assert state_file.read_state() is not None
 
@@ -1524,7 +1584,7 @@ def test_up_reports_a_fail_line_as_an_error_and_kills_the_group(up_world):
         then_write=running_state(supervisor_pid=4242, pgid=4242),
     )
     with pytest.raises(rig.RigError, match="Sushi exited during startup"):
-        rig.up(tuner=False, amp=False)
+        rig.up(amp=False)
     assert up_world.killed == [4242], "whatever did start must not be left running"
     assert state_file.read_state() is None, "a failed start leaves no state"
 
@@ -1534,14 +1594,14 @@ def test_up_reports_a_supervisor_that_went_silent_as_a_failure(up_world):
     or crashed -- is still a failed start, not a cheerful prompt."""
     up_world.say()
     with pytest.raises(rig.RigError, match="failed to start"):
-        rig.up(tuner=False, amp=False)
+        rig.up(amp=False)
     assert up_world.killed == [4242]
 
 
 def test_up_prints_warnings_and_returns_zero_on_ready(up_world, capsys):
     up_world.say("WARN amp exited during startup (status 1)", "WARN the tuner is deaf", "READY",
                  then_write=running_state(supervisor_pid=4242, pgid=4242))
-    assert rig.up(tuner=False, amp=False) == 0
+    assert rig.up(amp=False) == 0
     printed = capsys.readouterr()
     assert "warning: amp exited during startup (status 1)" in printed.err
     assert "warning: the tuner is deaf" in printed.err
@@ -1553,7 +1613,7 @@ def test_up_does_not_wait_for_lines_after_ready(up_world):
     """READY ends the wait. The supervisor keeps the pipe's write end only until
     it closes it, but `up` must not depend on that."""
     up_world.say("READY", "FAIL too late to matter")
-    assert rig.up(tuner=False, amp=False) == 0
+    assert rig.up(amp=False) == 0
 
 
 def test_up_tells_the_supervisor_what_was_asked_for(runtime, monkeypatch, tmp_path):
@@ -1576,8 +1636,8 @@ def test_up_tells_the_supervisor_what_was_asked_for(runtime, monkeypatch, tmp_pa
 
     monkeypatch.setattr(rig, "_supervise", supervise)
     monkeypatch.setattr(rig, "_fork_supervisor", fork)
-    assert rig.up(tuner=False, amp=False, amp_model="M.nam") == 0
-    assert got["tuner_requested"] is False
+    assert rig.up(amp=False, amp_model="M.nam") == 0
+    assert "tuner_requested" not in got, "the tuner was removed (#262): nothing to ask for"
     assert got["amp_requested"] is False
     assert got["amp_model_requested"] == "M.nam", "the override as given, not as resolved"
 
@@ -1636,7 +1696,7 @@ def test_a_patchbay_that_will_not_stay_up_is_a_warning_not_a_failed_rig(
     }])
     monkeypatch.setattr(rig, "start_qpwgraph", lambda *a, **k: None)
 
-    assert rig.up(tuner=False, amp=False) == 0
+    assert rig.up(amp=False) == 0
 
     printed = capsys.readouterr()
     assert "warning:" in printed.err and "patchbay" in printed.err
@@ -1645,7 +1705,7 @@ def test_a_patchbay_that_will_not_stay_up_is_a_warning_not_a_failed_rig(
     recorded = state_file.read_state()
     assert recorded is not None and recorded["supervisor_pid"] == real_supervisor[0]
     assert recorded["pgid"] == real_supervisor[0], "the supervisor leads its own group"
-    assert recorded["tuner_requested"] is False and recorded["amp_requested"] is False
+    assert "tuner_requested" not in recorded and recorded["amp_requested"] is False
 
 
 def test_a_child_that_cannot_start_fails_up_and_takes_the_group_down_promptly(
@@ -1662,6 +1722,6 @@ def test_a_child_that_cannot_start_fails_up_and_takes_the_group_down_promptly(
     }])
     started = time.monotonic()
     with pytest.raises(rig.RigError, match="sushi did not start"):
-        rig.up(tuner=False, amp=False)
+        rig.up(amp=False)
     assert time.monotonic() - started < 3.0
     assert state_file.read_state() is None
