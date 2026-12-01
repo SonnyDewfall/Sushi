@@ -126,26 +126,38 @@ chips, the band at the foot) with one fixed status panel.
 
 ---
 
-## 4. The look: a piece of 70s or 80s equipment
+## 4. The look: the original, as a rack
+
+The owner's steer, after a first mock-up that went too far: keep the
+original's colours, and make each plugin feel like the panel of a
+rack-mounted effect.
 
 A working mock-up is at
 **https://claude.ai/artifact/H5U7ZaXMZkiWt59WKMaTvd**. Press things: the
-mode switch, the footswitches, Mute, Stop, the dials in Edit. Its Tweaks
+mode switch, each panel's light, Mute, Stop, and drag the dials. Its Tweaks
 panel can show three faults and turn the click sound off. I have not seen it
 rendered, so treat its proportions as a first draft.
 
-What makes it feel physical, all in plain CSS and JavaScript:
+What it keeps from the page today: every colour, the serif for names, the
+sans for labels and buttons, the mono for numbers, and the amber.
 
-| Idea | From the real thing | Why it helps here |
-|---|---|---|
-| **Separate plates** | Rack modules, each with its own screws and engraved title | The separation between entities the owner asked for |
-| **A lamp panel** | The warning lamps on a tape machine or desk | Status in one fixed place: green is fine, red is wrong, dark is off |
-| **A backlit display line** | An 80s rack unit's LCD | One fixed line that tells. It never asks and never grows |
-| **Keys with travel** | Latching push buttons | A button moves down 3 px when pressed and lights when on |
-| **Footswitches** | A pedalboard | Play shows each plugin as a pedal: one lamp, one switch |
-| **Label tape** | Dymo tape on a pedal | A plugin's name, in the colour the page already gives it |
-| **A needle** | A VU meter | The tuner, always the same size, always in the same place |
-| **Dials with a pointer and detents** | Any knob | A dial ticks as it turns |
+What it adds, all in plain CSS and JavaScript:
+
+| Idea | Why it helps here |
+|---|---|
+| **A plugin is one rack unit**: a panel with ears and screws, one fixed height | It is the #280 row. A unit cannot change size, which is the "nothing moves" rule made physical |
+| **The rack always has eight units.** Empty ones are blank plates | The rack is the same size whatever is in it. Eight is your longest chain today |
+| **Separate plates** for Rig, Status, Load, Master, Mute and Mode | The separation between entities the owner asked for |
+| **A lamp panel** | Status in one fixed place: green is fine, red is wrong, dark is off |
+| **One display line** | It tells. It never asks and never grows |
+| **Keys with travel** | A button moves down 3 px when pressed and lights when on |
+| **Dials with a pointer and detents** | A dial ticks as it turns |
+
+**Play and Edit are the same screen.** Nothing appears or disappears between
+them. In Play the structural controls (Add, move, Remove, pedal, More) stay
+where they are, unlit, and say why in their `title`. Dials, lights and Mute
+work in both. This is stricter than the earlier idea of hiding them, and it
+follows from the owner's rule: the same thing in the same place every time.
 
 **Sound and touch.** The mock-up clicks. On the rig, a click from the browser
 may come out of the monitors with the guitar, so sound should be **off unless
@@ -153,9 +165,8 @@ switched on**. A phone can buzz instead, on Android only: iPhones do not
 allow it. The press travel and the lamps work everywhere and are most of the
 feel.
 
-**This is #232 (retro skins), brought forward.** It is cheap to do once the
-named sizes and colours from `DESIGN-REVIEW.md` are in place, and wasteful
-before.
+**This is #232 (retro skins), brought forward** in a milder form. It is cheap
+once the named sizes and colours from `DESIGN-REVIEW.md` are in place.
 
 ---
 
@@ -176,19 +187,16 @@ before.
 
 ## 6. Questions only the owner can answer
 
-1. **A fixed number of slots a channel?** The mock-up's Play mode has six
-   pedals a row, so nothing ever scrolls or moves. That is too few: your
-   longest chains today are eight (`electric-clean` and `electric-chorus`),
-   and six rigs have seven or more. Recommend: eight slots a row, fixed,
-   with smaller pedals than the mock-up draws. A ninth plugin would be
-   refused with a reason. The alternative is a row that scrolls, which
-   breaks the rule.
-2. **Black panel, or silver?** The mock-up is black, close to today's
-   colours. A silver hi-fi face with dark legends is the other 70s look.
-   Recommend: black. It suits a dark stage and keeps the lamps readable.
-3. **Click sound on the rig: off by default?** Recommend: yes, for the
-   reason above.
-4. **Label tape for names, or keep today's serif?** Recommend: tape in Play,
-   where a name is a label on a pedal. Decide for Edit after seeing it.
-5. **Volumes in Play: shown, or adjustable?** The mock-up shows only the
-   master there. Recommend: master only, channels in Edit.
+1. **Eight units a rack, fixed?** Your longest chains today are eight
+   (`electric-clean`, `electric-chorus`). A ninth plugin would be refused
+   with a reason. The alternative is a rack that scrolls, which breaks the
+   rule. Recommend: eight, fixed.
+2. **In Play, are the structural controls unlit in place, or hidden?** The
+   mock-up leaves them in place, unlit. Recommend: in place. Hidden is
+   calmer, but then Edit moves things.
+3. **Three dials a panel?** That is what fits one unit at this width with
+   the buttons at 44 px. The rest open below, as #280.3 asks. Recommend:
+   three, chosen by the plugin's profile.
+4. **Click sound on the rig: off by default?** Recommend: yes.
+5. **Channel volumes in Play: held, as the mock-up has them?** Recommend:
+   held, with the master and Mute always live.
