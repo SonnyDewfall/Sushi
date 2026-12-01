@@ -177,9 +177,12 @@ before.
 ## 6. Questions only the owner can answer
 
 1. **A fixed number of slots a channel?** The mock-up's Play mode has six
-   pedals a row, so nothing ever scrolls or moves. Your biggest chain today
-   is six. Recommend: six, fixed. A seventh plugin would be refused with a
-   reason, or the row would need to scroll, which breaks the rule.
+   pedals a row, so nothing ever scrolls or moves. That is too few: your
+   longest chains today are eight (`electric-clean` and `electric-chorus`),
+   and six rigs have seven or more. Recommend: eight slots a row, fixed,
+   with smaller pedals than the mock-up draws. A ninth plugin would be
+   refused with a reason. The alternative is a row that scrolls, which
+   breaks the rule.
 2. **Black panel, or silver?** The mock-up is black, close to today's
    colours. A silver hi-fi face with dark legends is the other 70s look.
    Recommend: black. It suits a dark stage and keeps the lamps readable.
