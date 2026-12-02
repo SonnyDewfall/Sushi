@@ -9016,3 +9016,40 @@ after another Play elsewhere, after a hand reorder then the second tap, the
 reopened list while its read is held, the focus after Back, Enter and
 Leave, a song past the end, the jump's call), each browser one seen to fail
 without its fix. Not run on the rig. *(2026-11-30)*
+
+**Nothing moves: a test that holds the page to it, and a harder stand-in
+rig.** The UI review of 1 Dec measured the rack on the real rig moving under
+the player: Mute all in three places depending on the state, a row that
+shrinks when its plugin is switched off. Its rule is that nothing moves, and
+that a test holds it. This is that test, before the new screen it is for:
+tests only, no change to the page. `tool/tests/layout_hold.py` takes a page,
+a list of named controls (a CSS selector each) and a list of states (a
+function each that puts the page there, or a pair that also puts it back);
+it measures every control's box at rest and in each state, with the window
+scrolled back to where it was at rest and once the layout has stopped
+changing, and reports each control that moved or changed size by more than
+a pixel, or came or went, as which control, in which state, and dx, dy, dw,
+dh. `walk` returns that; `assert_holds` fails with it, one change a line. A
+control found nowhere is a wrong selector, and fails too. `ui_fake.harder_rig`
+is the stand-in made harder, for a test that asks for it (every other test
+keeps the rig it had): nine plugins on the board, one of them #280's
+`board_x42_compo_cynamic_compressor_stereo`, and a tuner reading 438 Hz.
+`test_ui_layout_hold.py` tests the helper on pages written for it (nothing
+moves; a control pushed down, grown, hidden, shown, removed; a scroll and a
+control stuck to the window; a selector that matches nothing; the pixel's
+tolerance; a state that does not put the page back), and then walks today's
+rack on the harder rig at 1280x800 and asserts that it finds what the review
+measured, by direction, not by pixel. Found on the stand-in: **unlocked**,
+the lock 100 to 152 px and Mute all and the master 52 px left (the rig: 156,
+56); **muted**, the header's controls down 82 px and the tabs, strips and rig
+list 458 px, and Mute all 5 px wider as Unmute (the rig: 82 and 458);
+**two problems** in the status zone, the header down 13 px and the rest 26
+(the rig: 13 to 26), where one alone moved nothing; **Stop's question**, all
+under the activity zone down 10 px; **the delay switched off**, its row 183
+to 46 px, its light up 68 and the rows below it 137 (the rig: the same);
+**a rig switching** (the agent held busy), every plugin row gone from the
+page; **the engine down** (Sushi's exit recorded, every connection refused),
+the header down 13 and the rest 26, and the board's volume and every plugin
+row gone. When the new screen comes, the helper is pointed at it and must
+find nothing. Not here: the stage, a phone's width, and the real rig.
+*(2026-12-02)*
