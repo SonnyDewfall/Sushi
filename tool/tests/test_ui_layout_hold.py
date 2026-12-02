@@ -4,7 +4,14 @@ today's rack.
 
 Two parts. First the helper itself, on small pages written here, where every
 number is known: a page where nothing moves passes, and one where a control
-moves, grows, or comes and goes is reported as that, by how much. Then the
+moves, grows, or comes and goes is reported as that, by how much; and one
+page for each way the review of PR #295 found a change passing unseen (a
+control covered, faded or clipped away; the second of two elements sliding
+into the first's place; a change after a delay; a page that never settles;
+the window scrolling, and a scroll clamped by a shorter page; an edge that
+moved by less than the tolerance in place and in size; a state named as the
+report names its own lines). Each of those failed on the helper as it was.
+Then the
 rack as it is today, in Chromium at 1280x800 against a real agent over the
 harder stand-in rig (`ui_fake.harder_rig`: nine plugins on the board, one of
 them #280's long name, and a tuner), walked through the states the plan
@@ -21,6 +28,13 @@ numbers each walk found are in its docstring. When the new screen (`#desk`)
 arrives in the pull requests after this one, the helper is pointed at it
 with its own controls, and there it must find nothing: `assert_holds`, not
 `walk`.
+
+The rack's walks take the helper's strict defaults but one, by name: the
+rack is taller than the window and a click scrolls it, so the window is put
+back where it was at rest before each measurement (`RACK_WALK`,
+`restore_scroll`), and its scroll is not compared. And the visualiser is
+turned off in the browser's settings (`rack_at_rest` says why). Every
+selector on the rack matches one element.
 
 Not here: the stage screen, a phone's width, and the real rig. What a state
 is on the stand-in is said with each state below.
@@ -49,20 +63,21 @@ from sushi_rig.supervisor import exit_record
 
 # A header row whose buttons sit against its right edge, as the rack's do
 # (Mute all, then the lock), and two buttons under it, in a page taller than
-# the window so that it can scroll. A third button is hidden at the start.
+# the window, of a height that does not change when something in it moves. A
+# third button is hidden at the start.
 HAND = """<!doctype html><html><head><style>
   body { margin: 0; font: 14px sans-serif; }
+  main { height: 3200px; }
   .row { display: flex; justify-content: flex-end; gap: 10px; padding: 10px; }
   button { width: 100px; height: 44px; margin: 0; padding: 0; border: 0; }
   .under button { display: block; margin: 8px 10px; }
   #lift { height: 40px; }
-</style></head><body>
+</style></head><body><main>
   <div id="lift" hidden></div>
   <div class="row"><button id="mute">Mute all</button><button id="lock">Locked</button></div>
   <div class="under"><button id="stop">Stop</button><button id="save">Save</button>
     <button id="late" style="visibility: hidden">Late</button></div>
-  <div style="height: 3000px"></div>
-</body></html>"""
+</main></body></html>"""
 
 HAND_CONTROLS = {"Mute all": "#mute", "Lock": "#lock", "Stop": "#stop", "Save": "#save"}
 
@@ -84,38 +99,18 @@ def run(script):
 
 
 def test_a_page_where_nothing_moves_holds(hand):
-    """A label changes, a colour changes, the page scrolls: nothing moved,
-    nothing came or went, and `assert_holds` passes with each state measured."""
+    """A label changes, a colour changes: nothing moved, nothing came or
+    went, and `assert_holds` passes with each state measured."""
     states = {
         "a label changes": run("document.querySelector('#stop').textContent = 'Stop?'"),
         "a colour changes": run("document.querySelector('#mute').style.background = 'red'"),
-        "scrolled": run("window.scrollTo(0, 600)"),
     }
     hold = assert_holds(hand, HAND_CONTROLS, states)
     assert hold.ok and hold.changes == [] and hold.never_seen == []
     assert hold.report() == "nothing moved"
-    assert set(hold.boxes) == set(states)
-    # Scrolled 600 px, the controls are where they were.
-    assert hold.boxes["scrolled"] == hold.baseline
-    assert hold.baseline["Lock"] == Box(1170, 10, 100, 44)
-
-
-def test_a_control_stuck_to_the_window_is_measured_at_the_baselines_scroll(hand):
-    """A click scrolls the page to what it clicks; the rack's activity zone,
-    with its Undo, sticks to the top of the window. Measured with the window
-    back where it was for the baseline, the stuck control held, and one that
-    did move is still found to."""
-    hand.set_content("""<!doctype html><body style="margin: 0">
-      <div style="position: sticky; top: 0; height: 60px"><button id="undo" style="width: 68px; height: 44px">Undo</button></div>
-      <div style="height: 1200px"></div><button id="far" style="width: 44px; height: 44px">On</button>
-      <div style="height: 1200px"></div></body>""")
-    controls = {"Undo": "#undo", "far switch": "#far"}
-    hold = walk(hand, controls, {
-        "clicked far down": run("window.scrollTo(0, 900)"),
-        "clicked far down, and it moved": run("window.scrollTo(0, 900); document.querySelector('#far').style.marginLeft = '30px'"),
-    })
-    assert hold.in_state("clicked far down") == []
-    assert [(c.control, c.dx, c.dy) for c in hold.in_state("clicked far down, and it moved")] == [("far switch", 30, 0)]
+    assert set(hold.seen) == set(states)
+    assert hold.boxes["a colour changes"] == hold.baseline_boxes
+    assert hold.baseline_boxes["Lock"] == Box(1170, 10, 100, 44)
 
 
 def test_a_control_pushed_down_is_reported_moved_by_how_much(hand):
@@ -156,18 +151,22 @@ def test_a_control_that_disappears_or_appears_is_a_change(hand):
         "Stop removed": run("document.querySelector('#stop').remove()"),
     })
     save = hold.of("Save", "Save hidden")
-    assert save.disappeared and save.after is None and save.before == Box(10, 124, 100, 44)
+    assert save.disappeared and save.after.gone == "hidden" and save.before.box == Box(10, 124, 100, 44)
     assert (save.dx, save.dy, save.dw, save.dh) == (0, 0, 0, 0)
     late = hold.of("Late", "Late shown")
-    assert late.appeared and late.before is None and late.after == Box(10, 176, 100, 44)
-    assert hold.of("Stop", "Stop removed").disappeared
+    assert late.appeared and late.before.gone == "hidden" and late.after.box == Box(10, 176, 100, 44)
+    stop = hold.of("Stop", "Stop removed")
+    assert stop.disappeared and stop.after.gone == "none" and stop.recounted
     # Stop gone, Save moved up into its place. Late, hidden again by then,
     # is not there in the baseline nor in that state: no change.
     assert hold.of("Save", "Stop removed").dy == -52
     assert [(c.control, c.state) for c in hold.changes] == [
         ("Save", "Save hidden"), ("Late", "Late shown"), ("Stop", "Stop removed"), ("Save", "Stop removed")]
-    assert "Save, Save hidden: disappeared from (10, 124) 100x44" in hold.report()
-    assert "Late, Late shown: appeared at (10, 176) 100x44" in hold.report()
+    report = hold.report().splitlines()
+    assert "Save, Save hidden: disappeared from (10, 124) 100x44 (not drawn (display, visibility or opacity))" in report
+    assert "Late, Late shown: appeared at (10, 176) 100x44 (was not drawn (display, visibility or opacity))" in report
+    assert ("Stop, Stop removed: disappeared from (10, 72) 100x44 (no element matches); "
+            "its selector matches 0 elements, not 1") in report
 
 
 def test_assert_holds_fails_with_every_change_one_a_line(hand):
@@ -191,22 +190,22 @@ def test_assert_holds_fails_with_every_change_one_a_line(hand):
 def test_a_selector_that_matches_nothing_is_said_not_passed(hand):
     """A control found nowhere held nothing: its selector is wrong, and a
     list of them would pass any page."""
-    hold = walk(hand, {**HAND_CONTROLS, "Typo": "#mutee"}, {"scrolled": run("window.scrollTo(0, 100)")})
+    hold = walk(hand, {**HAND_CONTROLS, "Typo": "#mutee"}, {"a label changes": run("document.querySelector('#stop').textContent = 'Stop?'")})
     assert hold.changes == [] and hold.never_seen == ["Typo"] and not hold.ok
     with pytest.raises(AssertionError, match=r"Typo: not found in the baseline nor in any state \(is its selector right\?\)"):
         assert_holds(hand, {"Typo": "#mutee"}, {})
 
 
-def test_about_a_pixel_is_held_and_more_is_not(hand):
-    """Within the tolerance (`TOLERANCE`, a pixel) a control is held; past it
-    it moved."""
-    assert TOLERANCE == 1.0
+def test_within_half_a_pixel_is_held_and_more_is_not(hand):
+    """Within the tolerance (`TOLERANCE`, half a pixel) a control is held;
+    past it it moved."""
+    assert TOLERANCE == 0.5
     hold = walk(hand, HAND_CONTROLS, {
-        "half a pixel": (run("document.querySelector('#stop').style.marginTop = '8.5px'"),
-                         run("document.querySelector('#stop').style.marginTop = ''")),
+        "a quarter of a pixel": (run("document.querySelector('#stop').style.marginTop = '8.25px'"),
+                                 run("document.querySelector('#stop').style.marginTop = ''")),
         "two pixels": run("document.querySelector('#stop').style.marginTop = '10px'"),
     })
-    assert hold.in_state("half a pixel") == []
+    assert hold.in_state("a quarter of a pixel") == []
     assert {c.control: c.dy for c in hold.in_state("two pixels")} == {"Stop": 2, "Save": 2}
 
 
@@ -225,6 +224,200 @@ def test_a_state_that_does_not_leave_cleanly_is_reported_after_it(hand):
     assert {c.dy for c in hold.in_state("a label changes")} == {10}
 
 
+# -- the review of PR #295: each way a change passed unseen, on a page of its
+# own. Each test failed on the helper before the fix (the first commit of
+# this file) and passes on it now.
+
+UNDER_COVER = """<!doctype html><body style="margin: 0">
+  <div id="clip" style="height: 100px; overflow: hidden"><div style="height: 40px"></div>
+    <button id="clipped" style="width: 100px; height: 44px">B</button></div>
+  <div style="height: 50px"><button id="faded" style="width: 100px; height: 44px">O</button></div>
+  <div style="height: 50px"><button id="covered" style="width: 100px; height: 44px"><span>C</span></button></div>
+  </body>"""
+
+
+UNDER_COVER_CONTROLS = {"clipped": "#clipped", "faded": "#faded", "covered": "#covered"}
+OVERLAY = run("const d = document.createElement('div'); d.style.cssText = "
+              "'position: fixed; inset: 0; background: #000; z-index: 9'; document.body.append(d)")
+
+
+def test_a_control_clipped_away_by_a_parent_is_gone_and_one_clipped_in_part_is_not(hand):
+    """A parent that clips its overflow, shrinking until none of the control
+    shows: it is gone. Clipped only in part, it is still there, and held."""
+    hand.set_content(UNDER_COVER)
+    hold = walk(hand, UNDER_COVER_CONTROLS, {
+        "partly clipped": (run("document.querySelector('#clip').style.height = '60px'"),
+                           run("document.querySelector('#clip').style.height = '100px'")),
+        "clipped away": run("document.querySelector('#clip').style.height = '20px'"),
+    })
+    assert [str(c) for c in hold.in_state("partly clipped")] == [
+        "faded, partly clipped: moved dx=+0 dy=-40 ((0, 100) 100x44 to (0, 60) 100x44)",
+        "covered, partly clipped: moved dx=+0 dy=-40 ((0, 150) 100x44 to (0, 110) 100x44)"]
+    assert str(hold.of("clipped", "clipped away")) == \
+        "clipped, clipped away: disappeared from (0, 40) 100x44 (clipped away by a parent)"
+
+
+def test_a_control_at_opacity_0_is_gone(hand):
+    hand.set_content(UNDER_COVER)
+    hold = walk(hand, UNDER_COVER_CONTROLS, {"opacity 0": run("document.querySelector('#faded').style.opacity = '0'")})
+    assert [str(c) for c in hold.changes] == [
+        "faded, opacity 0: disappeared from (0, 100) 100x44 (not drawn (display, visibility or opacity))"]
+
+
+def test_a_control_covered_by_an_overlay_is_gone(hand):
+    """An overlay over the whole window covers every control: the element
+    drawn at each one's centre is the overlay. (The covered button's centre
+    is its own <span>, inside it, and counts as it, at rest.)"""
+    hand.set_content(UNDER_COVER)
+    with pytest.raises(AssertionError) as failed:
+        assert_holds(hand, UNDER_COVER_CONTROLS, {"an overlay": OVERLAY})
+    assert str(failed.value).splitlines()[1:] == [
+        f"{name}, an overlay: disappeared from {box} (covered by another element at its centre)"
+        for name, box in (("clipped", "(0, 40) 100x44"), ("faded", "(0, 100) 100x44"), ("covered", "(0, 150) 100x44"))]
+
+
+def test_a_selector_that_matches_several_is_refused_unless_named_and_its_count_is_compared(hand):
+    """The first of several elements stood in for the control: the first
+    taken away, the second slid into its place and the control "held". A
+    selector that matches more than one is refused; named in `several`, it
+    is walked, and a change in how many it matches is a change."""
+    hand.set_content("""<!doctype html><body style="margin: 0">
+      <button class="item" id="first" style="display: block; width: 100px; height: 44px">A</button>
+      <button class="item" style="display: block; width: 100px; height: 44px">B</button>
+      <div style="height: 44px"></div></body>""")
+    first_removed = {"first removed": run("document.querySelector('#first').remove()")}
+    with pytest.raises(ValueError, match=r"each selector must match one control; these match more .*: first item \(2\)"):
+        walk(hand, {"first item": ".item"}, first_removed)
+    hold = walk(hand, {"first item": ".item"}, first_removed, several=["first item"])
+    change = hold.of("first item", "first removed")
+    assert change.recounted and not change.moved and not change.disappeared
+    assert str(change) == "first item, first removed: its selector matches 1 element, not 2"
+
+
+LATER = """<!doctype html><body style="margin: 0">
+  <div><button id="eased" style="width: 100px; height: 44px; transition: margin-left 0.3s 0.2s">T</button></div>
+  <div><button id="later" style="width: 100px; height: 44px">L</button></div></body>"""
+LATER_CONTROLS = {"eased": "#eased", "later": "#later"}
+
+
+def test_a_transition_still_in_its_delay_is_waited_for(hand):
+    """A transition with a 0.2 s delay: measured where it ends, 200 px over."""
+    hand.set_content(LATER)
+    hold = walk(hand, LATER_CONTROLS, {"a delayed transition": run("document.querySelector('#eased').style.marginLeft = '200px'")})
+    assert [(c.control, c.dx) for c in hold.changes] == [("eased", 200)]
+
+
+@pytest.mark.parametrize("ms", [200, 900])
+def test_a_move_made_after_the_state_is_entered_is_waited_for(hand, ms):
+    """A move 200 ms after the state's function returns, and one 900 ms after
+    (a poll later: the page redraws on its next poll, a second apart): the
+    layout must hold still a little longer than a poll before it is taken."""
+    hand.set_content(LATER)
+    hold = walk(hand, LATER_CONTROLS, {
+        "later": run(f"setTimeout(() => document.querySelector('#later').style.marginLeft = '50px', {ms})")})
+    assert [(c.control, c.dx) for c in hold.changes] == [("later", 50)]
+
+
+OSCILLATING = """<!doctype html><style>
+  @keyframes sway { 0% { margin-left: 0; } 50% { margin-left: 300px; } 100% { margin-left: 0; } }
+  .sway { animation: sway 1s steps(2) infinite; }
+</style><body style="margin: 0"><button id="x" style="width: 100px; height: 44px">x</button></body>"""
+
+
+def test_a_page_that_never_settles_fails_whether_at_rest_or_in_a_state(hand):
+    """Past the timeout the walk does not take whatever it saw last: the
+    baseline, or the state, is reported as not settled."""
+    hand.set_content(OSCILLATING)
+    hand.evaluate("() => document.querySelector('#x').classList.add('sway')")
+    hold = walk(hand, {"x": "#x"}, {}, timeout=3)
+    assert [str(c) for c in hold.changes] == [
+        "not settled, at rest: the page was still changing when the walk gave up waiting"]
+    with pytest.raises(AssertionError, match="not settled, at rest"):
+        assert_holds(hand, {"x": "#x"}, {}, timeout=3)
+    hand.set_content(OSCILLATING)
+    hold = walk(hand, {"x": "#x"}, {"swaying": run("document.querySelector('#x').classList.add('sway')")}, timeout=3)
+    assert hold.of("not settled", "swaying") is not None
+    assert hold.of("not settled", "at rest") is None
+
+
+TALL = """<!doctype html><body style="margin: 0">
+  <div style="position: sticky; top: 0; height: 60px; background: #fff"><button id="undo" style="width: 68px; height: 44px">Undo</button></div>
+  <div id="filler" style="height: 3000px"></div><button id="far" style="width: 44px; height: 44px">On</button>
+  <div style="height: 1200px"></div></body>"""
+TALL_CONTROLS = {"Undo": "#undo", "far switch": "#far"}
+
+
+def test_a_state_that_scrolls_the_window_is_reported(hand):
+    """The page scrolling itself (`scrollIntoView`) jumps the screen under
+    the player: by default it is reported, and nothing is put back."""
+    hand.set_content(TALL)
+    hold = walk(hand, TALL_CONTROLS, {"jumped": run("document.querySelector('#far').scrollIntoView()")})
+    window = hold.of("the window", "jumped")
+    assert window is not None and str(window).startswith("the window, jumped: scrolled from (0, 0) to (0, ")
+    hand.evaluate("() => window.scrollTo(0, 0)")
+    with pytest.raises(AssertionError, match="the window, jumped: scrolled"):
+        assert_holds(hand, TALL_CONTROLS, {"jumped": run("document.querySelector('#far').scrollIntoView()")})
+
+
+SHORTER = {"page shorter": run("document.querySelector('#filler').style.height = '800px'")}
+
+
+def test_a_scroll_clamped_by_a_shorter_page_is_not_blamed_on_a_control_stuck_to_the_window(hand):
+    """Scrolled down at rest, a state that makes the page shorter clamps the
+    scroll. The page's size and the window's scroll are reported; the sticky
+    Undo, still at the top of the screen, held (it was reported moved 1196 px
+    before); the far switch, which did move up the page, moved."""
+    hand.set_content(TALL)
+    hand.evaluate("() => window.scrollTo(0, 2500)")
+    hold = walk(hand, TALL_CONTROLS, SHORTER)
+    assert hold.of("Undo", "page shorter") is None, hold.report()
+    assert hold.of("far switch", "page shorter").dy == -2200
+    assert str(hold.of("the page", "page shorter")) == \
+        "the page, page shorter: its scroll size changed from 1280x4304 to 1280x2104"
+    assert str(hold.of("the window", "page shorter")) == "the window, page shorter: scrolled from (0, 2500) to (0, 1304)"
+
+
+def test_a_clamped_scroll_with_restore_scroll_is_not_blamed_on_a_stuck_control_either(hand):
+    """The same with the window put back (`restore_scroll`): it cannot go
+    back past the end of the shorter page. The page's size is still
+    reported; the window's scroll is not compared."""
+    hand.set_content(TALL)
+    hand.evaluate("() => window.scrollTo(0, 2500)")
+    hold = walk(hand, TALL_CONTROLS, SHORTER, restore_scroll=True)
+    assert [c.control for c in hold.changes] == ["the page", "far switch"], hold.report()
+
+
+def test_restore_scroll_puts_the_window_back_for_a_page_a_click_scrolls(hand):
+    """Opted out by name (`restore_scroll=True`), for a page taller than the
+    window where a click scrolls to what it clicks: the window is put back
+    where it was at rest before each measurement and its scroll is not
+    compared, so the sticky Undo held, and a control that did move is still
+    found to."""
+    hand.set_content(TALL)
+    hold = walk(hand, TALL_CONTROLS, {
+        "clicked far down": run("window.scrollTo(0, 2700)"),
+        "clicked far down, and it moved": run("window.scrollTo(0, 2700); document.querySelector('#far').style.marginLeft = '30px'"),
+    }, restore_scroll=True)
+    assert hold.in_state("clicked far down") == []
+    assert [(c.control, c.dx, c.dy) for c in hold.in_state("clicked far down, and it moved")] == [("far switch", 30, 0)]
+
+
+def test_an_edge_that_moves_is_a_change_though_neither_place_nor_size_did_by_enough(hand):
+    """Left edge 0.375 px over, width 0.375 px more: neither past half a
+    pixel, but the right edge moved 0.75 px."""
+    hold = walk(hand, HAND_CONTROLS, {"nudged": run(
+        "const s = document.querySelector('#stop').style; s.marginLeft = '10.375px'; s.width = '100.375px'")})
+    stop = hold.of("Stop", "nudged")
+    assert stop is not None and not stop.moved and not stop.resized
+    assert str(stop) == "Stop, nudged: an edge moved: right +0.75 ((10, 72) 100x44 to (10, 72) 100x44)"
+
+
+@pytest.mark.parametrize("name", ["after a band above", "at rest"])
+def test_a_state_may_not_take_a_name_the_report_uses(hand, name):
+    with pytest.raises(ValueError, match="a state may not be called"):
+        walk(hand, HAND_CONTROLS, {name: run("")})
+
+
 # --------------------------------------------------------------------------- #
 # Today's rack, on the harder rig, at 1280x800
 # --------------------------------------------------------------------------- #
@@ -234,7 +427,8 @@ def test_a_state_that_does_not_leave_cleanly_is_reported_after_it(hand):
 # volume, four plugins' switches down the board (two above the one switched
 # off, that one, and one below it), the first plugin's name, the row switched
 # off itself (rule 4: a row keeps its height), the rig box's Stop and Save,
-# and the first rig in the list.
+# and the first rig in the list. Each selector matches one element (the
+# helper refuses one that matches more).
 RACK = {
     "Master volume": ".zone-controls input[type=range]",
     "Mute all": "button.mute-all",
@@ -242,7 +436,7 @@ RACK = {
     "Stage": ".zone-controls a.go[href='#stage']",
     "Help": ".zone-controls a.go.help",
     "Undo": "button.undo",
-    "board tab": ".tabs [role=tab]",
+    "board tab": ".tabs [role=tab][data-tab=board]",
     "board volume": ".strip[data-channel=board] input[type=range]",
     "overdrive switch": "article.unit[data-unit=overdrive] .bypass",
     "overdrive name": "article.unit[data-unit=overdrive] button.name",
@@ -252,8 +446,14 @@ RACK = {
     "echo switch": "article.unit[data-unit=echo] .bypass",
     "Stop": ".rig-box-acts button[aria-label^='Stop']",
     "Save": "button.save-main",
-    "first rig": ".rig-list-slot button",
+    "first rig": ".rig-list-slot .rig-row[data-rig=accustomed] button.rig",
 }
+# The rack is taller than the window (2143 px at rest, here), and a click
+# scrolls the page to what it clicks: the plugin switched off is below the
+# fold. So these walks opt out of comparing the window's scroll, by name:
+# the window is put back where it was at rest before each measurement. The
+# page's scroll size is still compared.
+RACK_WALK = {"restore_scroll": True}
 HEADER = ("Master volume", "Mute all", "Lock", "Stage", "Help")
 SWITCHES = ("overdrive switch", "long name switch", "delay switch", "echo switch")
 # Under the header, and above the board's plugins or beside them.
@@ -264,16 +464,27 @@ UNDER = ("Undo", "board tab", "board volume", "Stop", "Save", "first rig")
 def rack_at_rest(browser):
     """The rack on the harder rig, locked, as it opens at 1280x800, drawn
     whole: nine rows, the rigs listed, the tuner reading and the load tiles
-    in. The page's JavaScript errors fail the test (`Page.close`)."""
+    in. The page's JavaScript errors fail the test (`Page.close`).
+
+    With the visualiser (the screensaver, #176) turned off in this browser's
+    settings, by name: it is not a state under test, and left on, ten seconds
+    without a touch makes it try to start, and in this headless browser it
+    then says at the foot of the page that it would draw WebGL in software,
+    a line that makes the page 18 px taller in whichever state those ten
+    seconds end (seen in the whole walk). Off, it says "Off." at the foot
+    from the start."""
     with Served(harder_rig()) as s:
         page = Page(browser, s.url + "/#rack", width=1280, height=800)
-        p = page.page
-        expect(p.locator("article.unit .bypass")).to_have_count(9)
-        expect(p.locator(".rig-list-slot button").first).to_be_visible()
-        expect(p.locator(".tuner-slot .tuner-name")).to_have_text("A")
-        expect(p.locator(".tile-row .tile").first).to_be_visible()
-        expect(p.locator("button.lock")).to_have_text("Locked")
         try:
+            p = page.page
+            p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
+            p.reload()
+            expect(p.locator("footer.visualiser-settings")).to_contain_text("Off.")
+            expect(p.locator("article.unit .bypass")).to_have_count(9)
+            expect(p.locator(".rig-list-slot button").first).to_be_visible()
+            expect(p.locator(".tuner-slot .tuner-name")).to_have_text("A")
+            expect(p.locator(".tile-row .tile").first).to_be_visible()
+            expect(p.locator("button.lock")).to_have_text("Locked")
             yield s, p
         finally:
             page.close()
@@ -321,8 +532,8 @@ def test_unlocking_grows_the_lock_and_moves_mute_all_and_the_master_left(browser
     it, naming Mute all."""
     with rack_at_rest(browser) as (s, p):
         with pytest.raises(AssertionError, match=r"(?m)^Mute all, unlocked: moved dx=-\d+ dy=\+0 "):
-            assert_holds(p, RACK, UNLOCKED)
-        hold = walk(p, RACK, UNLOCKED)
+            assert_holds(p, RACK, UNLOCKED, **RACK_WALK)
+        hold = walk(p, RACK, UNLOCKED, **RACK_WALK)
         came_back(hold, "unlocked")
         changed = found(hold, "unlocked", ("Lock", "Mute all", "Master volume"))
         lock_, mute, master = changed["Lock"], changed["Mute all"], changed["Master volume"]
@@ -354,7 +565,7 @@ def test_muting_drops_the_header_and_drops_everything_under_it_further(browser):
     +84; the board's tab, its volume, every plugin switch, Stop, Save and the
     first rig dy +458 (the tuner, big under the band while muted)."""
     with rack_at_rest(browser) as (s, p):
-        hold = walk(p, RACK, {"muted": (mute, unmute)})
+        hold = walk(p, RACK, {"muted": (mute, unmute)}, **RACK_WALK)
         came_back(hold, "muted")
         changed = found(hold, "muted", HEADER + UNDER + SWITCHES)
         for name in HEADER:
@@ -394,7 +605,7 @@ def test_a_problem_in_the_header_drops_everything(browser):
     to a second line. One box alone moved nothing at this width: the status
     zone has room for it here."""
     with rack_at_rest(browser) as (s, p):
-        hold = walk(p, RACK, two_problems(s))
+        hold = walk(p, RACK, two_problems(s), **RACK_WALK)
         came_back(hold, "a problem")
         changed = found(hold, "a problem", HEADER + UNDER + SWITCHES)
         for name in HEADER:
@@ -421,7 +632,7 @@ def test_a_question_in_the_activity_zone_drops_everything_under_it(browser):
     the activity zone, the board's tab, volume and switches, Stop, Save and
     the first rig, dy +10, as the question is taller than the zone's line."""
     with rack_at_rest(browser) as (s, p):
-        hold = walk(p, RACK, {"a question": (ask_to_stop, answer_no)})
+        hold = walk(p, RACK, {"a question": (ask_to_stop, answer_no)}, **RACK_WALK)
         came_back(hold, "a question")
         changed = found(hold, "a question", ("board tab", "board volume", "Stop", "Save", "first rig") + SWITCHES)
         for change in changed.values():
@@ -452,7 +663,7 @@ def test_switching_a_plugin_off_shrinks_its_row_and_moves_its_light_and_those_be
     fraction); the echo's switch, below, dy -137. The switches above it
     held."""
     with rack_at_rest(browser) as (s, p):
-        hold = walk(p, RACK, {"a plugin off": (switch("delay", on=False), switch("delay", on=True))})
+        hold = walk(p, RACK, {"a plugin off": (switch("delay", on=False), switch("delay", on=True))}, **RACK_WALK)
         came_back(hold, "a plugin off")
         changed = found(hold, "a plugin off", ("delay row", "delay switch", "echo switch"))
         row, light, below = changed["delay row"], changed["delay switch"], changed["echo switch"]
@@ -498,7 +709,7 @@ def test_a_rig_switching_takes_the_plugins_away(browser):
     of the page, but every plugin's row is taken off the page while the agent
     is busy (rule 1): each switch and name disappeared."""
     with rack_at_rest(browser) as (s, p):
-        hold = walk(p, RACK, switching(s))
+        hold = walk(p, RACK, switching(s), **RACK_WALK)
         came_back(hold, "a rig switching")
         changed = found(hold, "a rig switching", SWITCHES + ("overdrive name", "delay row"))
         assert all(change.disappeared for change in changed.values())
@@ -544,9 +755,11 @@ def test_the_engine_down_drops_the_header_and_takes_the_plugins_and_volume_away(
     exited, and GET /live's failure) wrap the header: its controls dy +13,
     the Undo, the board's tab, Stop, Save and the first rig dy +26. And the
     board's volume and every plugin's row are taken off the page (rule 1):
-    disappeared. The Broken band comes up over the foot of the window."""
+    disappeared. The Broken band comes up over the foot of the window; at
+    this size no watched control that is still on the page has its centre
+    under it, so none is reported covered."""
     with rack_at_rest(browser) as (s, p):
-        hold = walk(p, RACK, engine_down(s))
+        hold = walk(p, RACK, engine_down(s), **RACK_WALK)
         came_back(hold, "the engine down")
         changed = found(hold, "the engine down", HEADER + UNDER + SWITCHES)
         for name in HEADER:
@@ -565,7 +778,7 @@ def test_the_whole_walk_on_todays_rack_reports_every_state(browser):
         states = {**UNLOCKED, "muted": (mute, unmute), **two_problems(s), "a question": (ask_to_stop, answer_no),
                   "a plugin off": (switch("delay", on=False), switch("delay", on=True)), **switching(s),
                   **engine_down(s)}
-        hold = walk(p, RACK, states)
+        hold = walk(p, RACK, states, **RACK_WALK)
         assert hold.never_seen == []
         for state in states:
             assert hold.in_state(state), f"nothing changed in {state!r}"
