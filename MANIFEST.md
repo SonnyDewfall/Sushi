@@ -9147,8 +9147,11 @@ answer, marks the agent busy and fulfils it. At its end it unrouted that
 handler while a poll could be inside it, between the fetch and the fulfil; the
 unroute handed the request on, and the handler's fulfil then failed with
 "Route is already handled!". It showed when other test files ran first, about
-one run in three, on master as on any branch. The test now waits for the
+one run in three, before any change of ours. The test now waits for the
 handler to finish before removing it (`unroute_all(behavior="wait")`; the
-handler is the page's only route). The test asserts what it did before. The
+handler is the page's only route). The test asserts what it did before. Its
+review found the same race, narrower, where `test_ui_library.py` (four
+times) and `test_ui_song_band.py` take away a `/health` route the page is
+polling; they now wait in the same way. The
 batch that showed it (install, blend_cuffs, synth, push) passed twelve runs
 in a row afterwards, against two failures in six before. *(2026-12-02)*

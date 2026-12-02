@@ -394,8 +394,9 @@ def test_a_song_tapped_after_a_leave_or_a_play_elsewhere_is_refused_and_nothing_
     expect(p.locator(".activity .setlist-said strong")).to_have_text("Changed elsewhere")
     expect(p.locator(".activity .setlist-said")).to_have_attribute("title", re.compile("nothing was switched"))
     assert served.save.state == before, "nothing switched, the state file as it was"
-    # The poll back: the band follows what is so.
-    p.unroute(pattern)
+    # The poll back: the band follows what is so. The page's only route,
+    # taken away once its handler is done (see test_ui_blend_cuffs.py).
+    p.unroute_all(behavior="wait")
     if elsewhere == "left":
         expect(band(p)).to_have_count(0)
     else:

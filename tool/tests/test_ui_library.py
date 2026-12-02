@@ -945,7 +945,10 @@ HEALTH = re.compile(r"/health$")
 
 def outage(p):
     """/health refused from here on, as an agent not answering is, until
-    `p.unroute(HEALTH)`; returns once the page has said so."""
+    the route is taken away; returns once the page has said so. It is the
+    page's only route, and it is taken away with `unroute_all(behavior="wait")`:
+    a plain unroute while a poll is inside the handler hands that request on,
+    and the handler's fulfil then fails with "Route is already handled!"."""
     p.route(HEALTH, lambda route: route.fulfill(status=503, content_type="application/json", body="{}"))
     expect(p.locator(".rig-name")).to_have_text("Agent not answering")
 
@@ -969,7 +972,7 @@ def test_an_add_answered_while_health_does_not_answer_ends_on_its_own_rig(browse
     held.set()
     until(lambda: "mda_delay" in lib.rig.chains["board"])
     p.wait_for_timeout(500)  # the answer is in, the run still not known
-    p.unroute(HEALTH)
+    p.unroute_all(behavior="wait")  # see outage()
     expect(shown(p)).to_have_text(["overdrive", "mda_delay", "octave", "delay"])
     expect(slot(p, "Add after overdrive…")).to_have_attribute("aria-busy", "false")
     expect(slot(p, "Add after overdrive…")).to_have_attribute("aria-disabled", "false")
@@ -990,7 +993,7 @@ def test_an_add_refused_while_health_does_not_answer_says_so_and_frees_its_name(
     outage(p)
     held.set()
     p.wait_for_timeout(800)
-    p.unroute(HEALTH)
+    p.unroute_all(behavior="wait")  # see outage()
     # Its place was not on the page when the answer was placed (the chain is
     # not drawn while /health does not answer): said in the activity zone.
     refused = p.locator(".activity .problem.refused")
@@ -1021,7 +1024,7 @@ def test_a_remove_refused_while_health_does_not_answer_ends_and_can_be_tried_aga
     outage(p)
     held.set()
     p.wait_for_timeout(800)
-    p.unroute(HEALTH)
+    p.unroute_all(behavior="wait")  # see outage()
     # Its row was not on the page when the answer was placed (the chain is
     # not drawn while /health does not answer): said in the activity zone.
     expect(p.locator(".activity .problem.refused")).to_contain_text("Not removed: delay")
@@ -1048,7 +1051,7 @@ def test_a_drawer_opened_while_health_does_not_answer_says_why_and_takes_the_rig
     p.get_by_role("button", name="Browse the library…").click()
     expect(drawer(p).locator(".drawer-why")).to_have_attribute("title", "The agent is not answering, so nothing can be added.")
     expect(p.locator(".lib-entry:enabled")).to_have_count(0)
-    p.unroute(HEALTH)
+    p.unroute_all(behavior="wait")  # see outage()
     expect(drawer(p).locator(".drawer-why")).to_have_attribute("title", "To add a plugin, use an “Add after…” in a chain.")
     expect(p.locator(".lib-entry:enabled")).to_have_count(0)
     p.keyboard.press("Escape")
