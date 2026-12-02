@@ -9228,3 +9228,60 @@ the rest in its title, and the test reads the whole screen. With an amp,
 **Links is dark until its links were seen made**. The desk's walk watches
 30 parts, not the 31 said in the first report. `tests/test_ui_desk.py` has
 37 tests. Not run on the rig. *(2026-12-02)*
+
+**Play and Edit on the desk (`#desk`, the UI plan of 2 Dec, its fourth
+step).** The Mode plate works. Play is today's lock on and Edit the lock
+off: one flag under the lock's own key in this browser and one arming, so
+the rack's and the stage's Lock button and the desk always agree, and the
+rack's button is driven by the same decision (`modePress`), its behaviour
+unchanged. Into Edit takes two presses of Edit within four seconds (the
+first reads "Edit?", the line says "Press Edit again to edit", Play or the
+time lets it go); back to Play, one press. One rule for what Play holds,
+`PLAY_RULE` in rig.js, asked through `playRule` and `playHeld`: live in both
+a dial, a plugin's light, Mute, the master, Undo, Record, the tuner, Save,
+Start, Stop, dismissing, leaving a setlist; picking a song allowed with a
+second press when it switches rig; everything else held, an unknown action
+too. It holds all `lockRefusal` refuses on either screen, and what the rack
+let through locked (channel volumes, switching rig, a plugin's other
+controls, a channel's input, the rigs' management), which is the design
+review's 4.1 asymmetry gone on the desk; `lockRefusal` stays for the old
+screens until the switch-over. A held control stays in place, unlit and
+`aria-disabled` but pressable; a press sends nothing and the line says
+"Edit first", the why in its title. On the desk so far that is Undo, whose
+step is held as what it takes back is (`undoAction`, `deskUndoHeld`: a
+superset of what `undoButton` holds locked). Closes, on the desk, the
+review's observation 21 and DESIGN-REVIEW.md 4.1. `tests/test_ui_desk.py`:
+five decision tests (the presses, the rule and the owner's lists, Play
+holding all the lock refuses, Undo steps), three on the screen (two presses
+and one, kept across a reload, let go by Play and by time; the rack, the
+stage and the desk agreeing whichever sets it; a held press said and not
+sent), and the strict walk extended with Edit's first press, Edit, and a
+press held in Play, on both stand-ins: nothing moved. Made sure it can
+fail: the armed Edit key and the held Undo made narrower, and it said so.
+Two assertions of #297's that pinned the placeholder Mode plate ("Play and
+Edit come next", `aria-disabled`) now assert the working plate. Not run on
+the rig, nor on a touch screen. *(2026-12-02)*
+
+**Play and Edit: the review of PR #298.** No bugs found; six things put
+right. The cross-check that Play holds all the lock refuses could not see
+a missing row, since an action not in `PLAY_RULE` is held anyway: rig.js
+now exports `LOCK_OPS`, every op `lockRefusal` refuses, which `lockRefusal`
+reads first, and the test builds its list from it and asserts each has a
+row of its own that says held (it failed with the `amp_on`, `switch` or
+`move` row deleted from a copy, and with an op added to `LOCK_OPS` and no
+mapping). The desk's tests no longer race the four seconds Edit's first
+press stays armed: `window.SUSHI_TEST_UNLOCK_MS`, set by an init script
+before the page runs, can only lengthen `UNLOCK_MS`, and the page never
+sets it; the tests of the four seconds themselves leave it, and one checks
+the first press really is let go by the time. The walk holds the first
+press for its settle and asserts it was still armed when measured (it
+failed with `UNLOCK_MS` cut to 300 ms in a copy). The time beside "Press
+Edit again to edit" is the press's, set when it arms on any screen, not
+when the desk was next drawn. The held Undo's title is the desk's words,
+"move delay: held in Play, since …", not the lock's "Locked: …"; the rack's
+Undo is unchanged, and the desk test from #297 that pinned "Locked: move"
+on the desk now asserts the desk's words. "Edit first" goes when the
+screen changes (it stayed, when the desk was shown again, in a copy
+without the fix). `lockRefusal` of a name every object has, such as
+`toString`, returned "Locked: undefined …"; it is null now, as it always
+was for any other op it does not know. *(2026-12-02)*

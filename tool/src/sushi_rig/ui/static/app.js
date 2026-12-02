@@ -47,7 +47,11 @@ const CONFIRM_MS = 8000;
 const SOUND_NOTE = "Nothing measures the rig's sound yet (#49). Load and xruns say whether the rig keeps up with its blocks, not whether it sounds right.";
 // How long the first tap on "Locked" stays armed: unlocking takes two taps
 // inside this, so a pocket or a stray palm cannot do it (S6: deliberate).
-const UNLOCK_MS = 4000;
+// A test may lengthen it, never shorten it, by setting
+// `window.SUSHI_TEST_UNLOCK_MS` before the page's scripts run (an init
+// script: test_ui_desk.py's `desk_page`), so a slow machine cannot let a
+// first press go between a test's two presses. The page never sets it.
+const UNLOCK_MS = Math.max(4000, Number(globalThis.SUSHI_TEST_UNLOCK_MS) || 0);
 const LOCK_KEY = "sushi-rig.locked";
 // The rack's open tab, kept in this browser (#135): `R.tabToRemember`'s record.
 const TAB_KEY = "sushi-rig.tab";
@@ -1270,19 +1274,37 @@ function lockButton() {
     "aria-label": state.locked
       ? (state.armed ? "Tap again to unlock structural edits" : "Performance lock is on. Tap twice to unlock structural edits")
       : "Performance lock is off. Tap to lock",
-    onclick: () => {
-      if (!state.locked) { state.locked = true; writeLocked(true); }
-      else if (!state.armed) {
-        state.armed = true;
-        state.armTimer = setTimeout(() => { state.armed = false; render(); }, UNLOCK_MS);
-      } else {
-        clearTimeout(state.armTimer);
-        state.armed = false; state.locked = false; writeLocked(false);
-        forgetLockRefusals();
-      }
-      render();
-    },
+    onclick: () => modeDo(R.modePress(state.locked, state.armed, "lock")),
   }, lockIcon(), label);
+}
+
+// The lock, and the desk's Play and Edit, which are the same thing (locked
+// is Play): what a press decided (`R.modePress`) done to the one flag and
+// its one arming, whichever screen it was pressed on. "lock": on, at once.
+// "arm": the first of the two presses that take it off, let go after
+// UNLOCK_MS. "unlock": off, and every "Locked:" refusal said goes with it.
+// "disarm": the first press let go.
+// `armedAt`: when the first press was, for the desk's message line, set
+// here whichever screen armed it and cleared whenever the arming ends.
+let armedAt = null;
+function modeDo(act) {
+  if (act === "lock") { state.locked = true; writeLocked(true); }
+  else if (act === "arm") {
+    state.armed = true;
+    armedAt = Date.now();
+    state.armTimer = setTimeout(() => { state.armed = false; armedAt = null; render(); }, UNLOCK_MS);
+  } else if (act === "unlock") {
+    clearTimeout(state.armTimer);
+    state.armed = false; state.locked = false; writeLocked(false);
+    armedAt = null;
+    forgetLockRefusals();
+    deskHeldForget();
+  } else if (act === "disarm") {
+    clearTimeout(state.armTimer);
+    state.armed = false;
+    armedAt = null;
+  }
+  render();
 }
 
 function statusLine(status) {
@@ -7114,9 +7136,12 @@ function deskFrame() {
   // Mute all (#224), the rack's call: not behind the lock, one press either way.
   regions.mute = deskKey("desk-mute", "Mute", { "aria-pressed": "false",
     onclick: () => setMuted(!R.muteView(state.health, state.live).muted) });
-  // Play and Edit, held in place until they are built: they show the lock.
-  regions.play = deskKey("desk-play", "Play", { "aria-disabled": "true" });
-  regions.edit = deskKey("desk-edit", "Edit", { "aria-disabled": "true" });
+  // Play and Edit: the lock, on and off (R.modePress). Two presses of Edit
+  // to edit, one of Play to play; each key at its final size whatever the mode.
+  regions.play = deskKey("desk-play", "Play", { "aria-pressed": "false",
+    onclick: () => modeDo(R.modePress(state.locked, state.armed, "play")) });
+  regions.edit = deskKey("desk-edit", "Edit", { "aria-pressed": "false",
+    onclick: () => modeDo(R.modePress(state.locked, state.armed, "edit")) });
   regions.msgTime = h("span", { class: "desk-msg-time" });
   regions.msgText = h("span", { class: "desk-msg-text" });
   regions.msg = h("div", { class: "desk-well desk-msg", role: "status" }, regions.msgTime, regions.msgText);
@@ -7147,8 +7172,11 @@ function deskText(el, text) {
 
 // Undo on the desk: the rack's, and where the agent held a press for an
 // answer the key asks itself (`R.deskUndo`), so a second press answers yes.
+// In Play, a step Play holds is not sent: the line says so (`deskRefuse`).
 function deskUndoPress() {
   const ask = state.undo.ask;
+  const held = state.undo.pending || ask ? null : R.deskUndoHeld(state.undo.answer, state.locked);
+  if (held) { deskRefuse(held); return; }
   if (!ask) { undo(); return; }
   // The step held, by its number: if the agent has moved on since, it
   // refuses `changed`, never undoing another step in its place.
@@ -7162,6 +7190,33 @@ function deskAskStop() {
   clearTimeout(deskAskTimer);
   deskAskTimer = null;
 }
+
+// A press Play holds (R.playHeld's `{text, title}`), said on the message
+// line for R.NOTICE_MS: two words there, the why in its title. Each press a
+// new saying, timed afresh. Gone once Edit is on, as the lock's refusals go,
+// and when the screen changes: it was about a press on this one.
+let deskHeldSaid = null, deskHeldTimer = null;
+function deskRefuse(held) {
+  deskHeldSaid = { ...held };
+  clearTimeout(deskHeldTimer);
+  deskHeldTimer = setTimeout(() => { deskHeldTimer = null; deskHeldSaid = null; render(); }, R.NOTICE_MS);
+  render();
+}
+function deskHeldForget() {
+  clearTimeout(deskHeldTimer);
+  deskHeldTimer = null;
+  deskHeldSaid = null;
+}
+
+// A control Play holds, drawn where it is, unlit (`held`, R.playHeld's or
+// null): pressable, so a press can be told why on the line, but marked
+// aria-disabled, faded, and its title the why.
+function deskHold(el, held) {
+  el.classList.toggle("held", !!held);
+  if (held) el.setAttribute("aria-disabled", "true");
+  else el.removeAttribute("aria-disabled");
+}
+
 
 // What is said once on the message line (`R.deskPast`): each by its id,
 // when this page first saw it, shown for R.NOTICE_MS from then.
@@ -7225,25 +7280,32 @@ function renderDesk(regions) {
   }
   if (ui.said) actResult({ id: actId(ui.said, "m"), ok: ui.said.ok, title: ui.said.title, detail: ui.said.detail });
 
-  const mode = R.deskMode(state.locked);
+  const mode = R.deskMode(state.locked, state.armed);
   for (const [el, m] of [[regions.play, mode.play], [regions.edit, mode.edit]]) {
+    deskText(el, m.label);
     el.classList.toggle("lit", m.lit);
+    el.classList.toggle("armed", m.armed);
     el.setAttribute("aria-pressed", String(m.lit));
     el.title = m.title;
   }
 
   const u = state.undo;
+  // In Play, a step Play holds: the key stays, unlit, and says why.
+  const undoHeld = u.pending ? null : R.deskUndoHeld(u.answer, state.locked);
   // A held Undo stands only for the step it held, and while Undo can be
   // pressed at all (R.deskAskStands); else it is let go, not answered.
-  if (u.ask && !u.pending && !R.deskAskStands(u.ask, u.answer, R.undoButton(u.answer, { locked: state.locked, screen: "rack" }))) {
+  const pressable = R.undoButton(u.answer, { locked: state.locked, screen: "rack" });
+  if (u.ask && !u.pending && !R.deskAskStands(u.ask, u.answer, undoHeld ? { ...pressable, disabled: true } : pressable)) {
     u.ask = null;
   }
   const key = R.deskUndo(R.undoButton(u.answer, { locked: state.locked, screen: "rack", pending: u.pending }),
     u.ask ? u.ask.what : null);
+  const heldNow = key.armed ? null : undoHeld;
   deskText(regions.undo, key.label);
-  regions.undo.disabled = key.disabled;
-  regions.undo.title = key.title;
-  regions.undo.setAttribute("aria-label", key.title);
+  regions.undo.disabled = heldNow ? false : key.disabled;
+  deskHold(regions.undo, heldNow);
+  regions.undo.title = heldNow ? heldNow.title : key.title;
+  regions.undo.setAttribute("aria-label", heldNow ? heldNow.title : key.title);
   regions.undo.classList.toggle("armed", key.armed);
   if (u.ask && !deskAskTimer) {
     deskAskAt = Date.now();
@@ -7256,6 +7318,7 @@ function renderDesk(regions) {
   }
   if (u.said) actResult({ id: actId(u.said, "u"), ...R.deskUndoWords(u.said) });
 
+  if (deskHeldSaid) actResult({ id: actId(deskHeldSaid, "h"), ok: false, title: deskHeldSaid.text, detail: deskHeldSaid.title });
   for (const item of R.deskLampItems(lamps)) actResult(item);
   for (const item of deskPastItems(R.deskPast(health, live, record))) actResult(item);
   sayFailuresAndNotice();
@@ -7265,7 +7328,10 @@ function renderDesk(regions) {
   const items = act.items.map((i) => ({ ...i, ...tracked.seen.items.get(i.id) }));
   const busy = R.activityBusy({ pending: state.pending, undoing: u.pending })
     || (agent.busy ? `${R.busyWord(agent.busy)}…` : null);
-  const said = R.deskMessage(items, { ask: key.armed ? { tell: key.tell, at: deskAskAt } : null, busy });
+  // What waits for a second press: Undo's (the agent holds it), else Edit's.
+  const ask = key.armed ? { tell: key.tell, at: deskAskAt }
+    : mode.tell ? { tell: mode.tell, at: armedAt, tone: "ask" } : null;
+  const said = R.deskMessage(items, { ask, busy });
   deskText(regions.msgTime, said.at ? clock(said.at) : "");
   deskText(regions.msgText, said.text);
   regions.msg.title = said.title;
@@ -7303,6 +7369,7 @@ function renderOnce() {
     if (state.screen !== screen) {
       state.screen = screen;
       deskAskStop();
+      deskHeldForget();
       state.updaters = [];
       state.ampUpdaters = [];
       state.levelUpdaters = [];

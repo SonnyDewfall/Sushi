@@ -1726,10 +1726,16 @@ html.on-desk .visualiser-settings { display: none; }
 .desk-mute { width: 100%; }
 .desk-mute.lit { background: var(--recording); color: var(--on-muted); box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red); }
 
-/* Mode: Play and Edit, held in place, showing the lock: faded, as anything
-   that cannot be used now is, and never pressed. */
+/* Mode: Play and Edit, the lock on and off. The mode's key is lit. Edit's
+   first press arms it: it reads "Edit?" in the accent's outline until the
+   second press, or until it is let go. */
 .desk-mode-keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); }
-.desk-mode-keys .desk-key { width: 100%; padding: 0; opacity: var(--fade); cursor: default; }
+.desk-mode-keys .desk-key { width: 100%; padding: 0; }
+.desk-edit.armed { background: var(--accent-ground); border-color: var(--accent); color: var(--accent); }
+
+/* What Play holds: in its place, unlit and faded, as anything that cannot
+   be used now is. It can still be pressed, and the line says why. */
+.desk-key.held { opacity: var(--fade); cursor: default; }
 
 /* The message line: one line that tells, of fixed height. What does not
    fit is cut, and its title holds all of it. */
@@ -1741,5 +1747,7 @@ html.on-desk .visualiser-settings { display: none; }
 .desk-msg[data-tone="bad"] { background: var(--refused-ground); border-color: var(--refused-edge); }
 .desk-msg[data-tone="bad"] .desk-msg-text, .desk-msg[data-tone="bad"] .desk-msg-time { color: var(--refused); }
 .desk-msg[data-tone="busy"] .desk-msg-text { color: var(--muted); }
+/* Edit waiting for its second press: in the accent, as its key is. */
+.desk-msg[data-tone="ask"] .desk-msg-text { color: var(--accent); }
 .desk-undo { width: 104px; height: var(--control); }
 .desk-undo.armed { background: var(--recording); color: var(--on-muted); box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red); }

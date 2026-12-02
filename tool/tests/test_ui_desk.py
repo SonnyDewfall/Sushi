@@ -4,7 +4,8 @@ stage (the UI plan of 2 Dec 2026, its pull request 3).
 Three parts, as the other UI tests are laid out. First rig.js's decisions
 for it (`R.desk*`), imported into a bare page and called: the Status plate's
 six lamps from /health and /live, the Rig plate's name and word, the Load
-plate, the Mode plate held in place, Undo's key, and the message line. Then
+plate, the Mode plate (Play and Edit, pull request 4) and the one rule for
+what Play holds (`R.PLAY_RULE`), Undo's key, and the message line. Then
 the screen in Chromium at 1280x800 against a real agent over the stand-in
 rig (`ui_fake`): its plates and what they say, Master, Mute, Undo and its
 second press, the message line cut and never grown, and the old screens
@@ -334,12 +335,174 @@ def test_the_load_plate_shows_the_racks_load_and_xruns_and_says_when_they_are_ba
     assert got["none"] == got["down"]
 
 
-def test_the_mode_plate_shows_the_lock_and_says_why_it_is_held(blank):
-    got = rigjs(blank, "return [R.deskMode(true), R.deskMode(false)];")
-    assert [(m["play"]["lit"], m["edit"]["lit"]) for m in got] == [(True, False), (False, True)]
-    for m in got:
+def test_the_mode_plate_is_play_and_edit_the_lock_on_and_off(blank):
+    """Pull request 4: the plate that #297 held in place, showing the lock,
+    now works. Locked is Play, unlocked is Edit; Edit's first press arms it
+    ("Edit?"), and the line tells what a second press does."""
+    got = rigjs(blank, "return {play: R.deskMode(true), armed: R.deskMode(true, true), edit: R.deskMode(false), "
+                       "editArmed: R.deskMode(false, true)};")
+    lights = {k: (m["play"]["lit"], m["edit"]["lit"], m["edit"]["armed"]) for k, m in got.items()}
+    assert lights == {"play": (True, False, False), "armed": (True, False, True), "edit": (False, True, False),
+                      "editArmed": (False, True, False)}
+    assert [(m["play"]["label"], m["edit"]["label"]) for m in got.values()] == [
+        ("Play", "Edit"), ("Play", "Edit?"), ("Play", "Edit"), ("Play", "Edit")]
+    assert [m["tell"] for m in got.values()] == [None, "Press Edit again to edit", None, None]
+    for m in got.values():
         for key in ("play", "edit"):
-            assert m[key]["title"].startswith("Play and Edit come next. Until then this shows the lock")
+            assert 1 <= len(m[key]["label"].split()) <= 2 and m[key]["title"], m
+        assert m["play"]["armed"] is False
+    assert got["play"]["play"]["title"].startswith("Play: dials, a plugin's light, Mute, the master and Undo work")
+    assert got["play"]["edit"]["title"].startswith("Edit: two presses")
+    assert got["edit"]["play"]["title"].startswith("Back to Play: one press")
+    assert not got["armed"]["tell"].endswith("?"), "the line tells; the key asks"
+
+
+def test_edit_takes_two_presses_of_its_key_and_play_one_and_the_racks_lock_is_as_it_was(blank):
+    got = rigjs(blank, """
+      const out = {};
+      for (const key of ['lock', 'play', 'edit'])
+        for (const [locked, armed] of [[true, false], [true, true], [false, false]])
+          out[`${key} ${locked ? (armed ? 'armed' : 'play') : 'edit'}`] = R.modePress(locked, armed, key);
+      out.other = R.modePress(true, false, 'stage');
+      return out;""")
+    assert got == {
+        # The rack's one button, as it always was: on, a tap arms and a
+        # second unlocks; off, a tap locks.
+        "lock play": "arm", "lock armed": "unlock", "lock edit": "lock",
+        # Play: one press from Edit; between Edit's two presses, it lets go.
+        "play play": None, "play armed": "disarm", "play edit": "lock",
+        # Edit: two presses of the same key.
+        "edit play": "arm", "edit armed": "unlock", "edit edit": None,
+        "other": None}
+
+
+# What the plan holds in Play, and lets through (section 2 and REAL-RIG.md
+# section 6, questions 2 and 5): the owner's.
+HELD_IN_PLAY = ["add", "remove", "move", "pedal", "amp_model", "channel_volume", "panel"]
+LIVE_IN_BOTH = ["dial", "bypass", "mute", "master", "undo"]
+
+
+def test_one_rule_for_what_play_holds(blank):
+    got = rigjs(blank, """
+      const rows = Object.entries(R.PLAY_RULE).map(([a, r]) => [a, r.play, r.why || null]);
+      const rule = (a, o) => R.playRule(a, o);
+      return {rows, has: [...arg.held, ...arg.live, 'song'].filter((a) => !Object.hasOwn(R.PLAY_RULE, a)),
+        held: arg.held.map((a) => rule(a)), live: arg.live.map((a) => rule(a)),
+        songSwitches: rule('song', {switches: true}), songStays: rule('song'), unknown: rule('rename everything'),
+        proto: rule('toString'),
+        heldWords: R.playHeld(true, 'add'), heldEdit: R.playHeld(false, 'add'), liveWords: R.playHeld(true, 'dial'),
+        songWords: R.playHeld(true, 'song', {switches: true}), unknownWords: R.playHeld(true, 'nothing known')};""",
+        {"held": HELD_IN_PLAY, "live": LIVE_IN_BOTH})
+    # Each a row of its own: an action missing from the table is held too,
+    # so "held" alone would not show the row was there.
+    assert got["has"] == [], "not in PLAY_RULE"
+    assert got["held"] == ["held"] * len(HELD_IN_PLAY)
+    assert got["live"] == ["live"] * len(LIVE_IN_BOTH)
+    # Picking a song: allowed, with a second press only when it switches rig.
+    assert (got["songSwitches"], got["songStays"]) == ("second", "live")
+    # Not in the table: held, the side to err on; a name the table's object
+    # has of its own, too.
+    assert got["unknown"] == "held" and got["proto"] == "held"
+    for action, play, why in got["rows"]:
+        assert play in ("live", "held", "second"), action
+        assert (why is not None) == (play == "held"), action
+    # A held press says so in two words; why is in its title.
+    assert got["heldWords"] == {"text": "Edit first",
+                                "title": "Held in Play: adding a plugin changes the rig's shape. Edit to change it."}
+    assert len(got["heldWords"]["text"].split()) <= 2
+    assert got["heldEdit"] is None and got["liveWords"] is None and got["songWords"] is None
+    assert got["unknownWords"]["title"] == "Held in Play: it changes the rig. Edit to change it."
+
+
+# What the desk's rule calls each op the lock refuses (`R.LOCK_OPS`): the
+# stage's volume is a channel's, its rig picker is a switch. An op added to
+# the lock with no line here fails the test below.
+LOCK_TO_PLAY = {"move": "move", "add": "add", "remove": "remove", "load_channel": "load_channel",
+                "remove_channel": "remove_channel", "move_channel": "move_channel", "amp_model": "amp_model",
+                "amp_on": "amp_on", "add_amp": "add_amp", "pedal": "pedal", "reload": "reload", "setlist": "setlist",
+                "stage_volume": "channel_volume", "stage_switch": "switch"}
+
+
+def test_play_holds_everything_the_lock_refuses_and_what_the_rack_let_through(blank):
+    """Play is the lock on, with one rule where the lock had two
+    (DESIGN-REVIEW.md 4.1): whatever `lockRefusal` refuses, on either screen,
+    Play holds, each by a row of its own; what it lets through on the rack
+    and Play holds is listed."""
+    ops = rigjs(blank, "return R.LOCK_OPS;")
+    assert len(ops) == len(set(ops)) >= 14
+    unmapped = [op for op in ops if op not in LOCK_TO_PLAY]
+    assert unmapped == [], "ops the lock refuses that the desk's rule does not name"
+    got = rigjs(blank, """return arg.ops.map((op) => {
+        const action = arg.map[op];
+        return [op, R.lockRefusal(true, op), R.lockRefusal(false, op), Object.hasOwn(R.PLAY_RULE, action),
+                R.playRule(action), R.playHeld(false, action)];});""", {"ops": ops, "map": LOCK_TO_PLAY})
+    for op, refusal, unlocked, row, rule, edit in got:
+        assert refusal and refusal.startswith("Locked: "), op
+        assert unlocked is None and edit is None, op
+        assert row, f"{op}: no row for {LOCK_TO_PLAY[op]} in PLAY_RULE"
+        assert rule == "held", op
+    # What the lock lets through, sound, is not among them, and is live.
+    through = rigjs(blank, """return ['parameter', 'bypass', 'toString'].map((op) => [R.LOCK_OPS.includes(op), R.lockRefusal(true, op)])
+        .concat([[R.playRule('dial'), R.playRule('bypass')]]);""")
+    assert through == [[False, None], [False, None], [False, None], ["live", "live"]]
+    # The rack's volumes, its rig picker and a plugin's other controls on the
+    # stage were not behind the lock; in Play they are held. A song is not.
+    rack = rigjs(blank, """return ['volume', 'switch', 'panel', 'song', 'input', 'revert'].map((op) => R.lockRefusal(true, op));""")
+    assert rack == [None] * 6
+    held = rigjs(blank, "return ['channel_volume', 'switch', 'panel', 'input', 'revert', 'song'].map((a) => R.playRule(a));")
+    assert held == ["held"] * 5 + ["live"]
+
+
+# Undo steps (GET /undo's `next`), as the agent writes them: a live step by
+# its `op`, a file's by its `act`.
+UNDO_STEPS = [
+    ({"kind": "live", "op": "parameter", "label": "overdrive · drive"}, None),
+    ({"kind": "live", "op": "bypass", "label": "bypass delay"}, None),
+    ({"kind": "live", "op": "amp", "label": "amp · gain"}, None),
+    ({"kind": "live", "op": "move", "label": "move delay"}, "moving a plugin"),
+    ({"kind": "live", "op": "add", "label": "add delay"}, "adding a plugin"),
+    ({"kind": "live", "op": "remove", "label": "remove delay"}, "removing a plugin"),
+    ({"kind": "live", "op": "amp_model", "label": "amp model"}, "changing the amp's model"),
+    ({"kind": "file", "act": "pedal", "label": "pedal B"}, "assigning a pedal"),
+    ({"kind": "file", "act": "load", "label": "load vocal"}, "loading a channel"),
+    ({"kind": "file", "act": "revert", "label": "revert x"}, "a revert"),
+    ({"kind": "file", "act": "remove_channel", "label": "remove vocal"}, "removing a channel"),
+    ({"kind": "file", "act": "add_amp", "label": "add amp"}, "adding an amp"),
+    ({"kind": "file", "act": "reload", "label": "reload x"}, "a reload"),
+    ({"kind": "file", "act": "move_channel", "label": "move vocal"}, "moving a channel"),
+    ({"kind": "setlist", "act": "setlist_songs", "label": "songs of gig"}, "editing a setlist"),
+    ({"kind": "file", "act": "channel", "label": "add channel"}, "adding a channel"),
+    ({"kind": "file", "act": "input", "label": "input of vocal"}, "changing a channel's input"),
+    ({"kind": "file", "act": "save", "label": "save x"}, None),
+    ({"kind": "none", "act": "save_as", "label": "save as y"}, "the rigs are made"),
+    ({"kind": "file", "act": "new_rig", "label": "new rig y"}, "the rigs are made"),
+    ({"kind": "bin", "act": "delete", "label": "delete y"}, "the rigs are made"),
+    ({"kind": "file", "label": "an older step"}, "it changes the rig"),
+]
+
+
+def test_undo_works_in_play_and_the_step_it_would_take_back_is_held_as_what_it_takes_back(blank):
+    got = rigjs(blank, """return arg.steps.map(([next]) => {
+        const answer = {ok: true, body: {next: {seq: 4, ...next}}};
+        return {play: R.deskUndoHeld(answer, true), edit: R.deskUndoHeld(answer, false),
+                lock: R.undoButton(answer, {locked: true}).disabled};});""", {"steps": UNDO_STEPS})
+    for (step, why), g in zip(UNDO_STEPS, got):
+        assert g["edit"] is None, step
+        if why is None:
+            assert g["play"] is None, step
+            continue
+        held = g["play"]
+        assert held["text"] == "Edit first", step
+        assert held["title"].startswith(f"{step['label']}: held in Play, since {why}"), held
+        assert "Locked" not in held["title"], "the desk's words, not the lock's"
+        assert held["title"].endswith("Edit to undo it."), held
+    # Play holds every step the lock held on the rack, and more.
+    for (step, why), g in zip(UNDO_STEPS, got):
+        if g["lock"]:
+            assert g["play"] is not None, step
+    nothing = rigjs(blank, "return [R.deskUndoHeld({ok: true, body: {next: null}}, true), R.deskUndoHeld(null, true), "
+                           "R.deskUndoHeld({ok: false, status: 0}, true)];")
+    assert nothing == [None, None, None]
 
 
 def test_undo_asks_on_its_own_key_and_the_line_only_tells(blank):
@@ -434,12 +597,21 @@ def until(check, timeout=10.0):
         time.sleep(0.05)
 
 
-def desk_page(browser, s, width=1280, height=800, unlocked=False):
+# Edit's first press held this long (ms) where a test asks: longer than any
+# test takes between its two presses, or the walk's settle, so none races
+# the page's four seconds. The tests of the four seconds themselves leave it.
+LONG_ARM_MS = 120000
+
+
+def desk_page(browser, s, width=1280, height=800, unlocked=False, unlock_ms=None):
     """`#desk` over `s`, drawn, with the visualiser off in this browser (as
     the rack's layout tests turn it off: it is not a state under test), and
-    the lock off where `unlocked`."""
+    the lock off where `unlocked`. `unlock_ms` lengthens how long a first
+    press of Edit (or the lock) stays armed (app.js, UNLOCK_MS's hook)."""
     page = Page(browser, s.url + "/#desk", width=width, height=height)
     p = page.page
+    if unlock_ms is not None:
+        p.add_init_script(f"window.SUSHI_TEST_UNLOCK_MS = {int(unlock_ms)};")
     p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
     if unlocked:
         p.evaluate("() => localStorage.setItem('sushi-rig.locked', 'off')")
@@ -483,11 +655,12 @@ def test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions(brow
         # The lamps never show the agent's words, only their names.
         assert p.locator(".desk-lamps").inner_text().split() == ["Agent", "Engine", "Amp", "Links", "Pedals", "Record"]
         expect(lamp(p, "engine")).to_have_attribute("title", "Engine: Sushi is running and answers.")
-        # Mode: the lock, locked as a page opens, is Play; held, and says why.
+        # Mode: the lock, locked as a page opens, is Play; both keys work.
         expect(p.locator(".desk-play")).to_have_class(re.compile(r"\blit\b"))
         expect(p.locator(".desk-edit")).not_to_have_class(re.compile(r"\blit\b"))
-        expect(p.locator(".desk-play")).to_have_attribute("aria-disabled", "true")
-        expect(p.locator(".desk-play")).to_have_attribute("title", re.compile(r"^Play and Edit come next"))
+        expect(p.locator(".desk-play")).to_have_attribute("aria-pressed", "true")
+        expect(p.locator(".desk-play")).to_have_attribute("title", re.compile(r"^Play: "))
+        expect(p.locator(".desk-edit")).to_be_enabled()
         # The visualiser's settings line is the old screens', not the desk's.
         expect(p.locator("footer.visualiser-settings")).to_be_hidden()
         page.close()
@@ -762,9 +935,199 @@ def test_a_held_undo_is_let_go_when_undo_cannot_be_pressed(browser):
         p.evaluate("() => { location.hash = '#desk'; }")
         expect(undo).to_have_text("Undo", timeout=3000)
         expect(undo).to_be_disabled()
-        expect(undo).to_have_attribute("title", re.compile(r"^Locked: move"))
+        expect(undo).to_have_attribute("title", re.compile(r"^move .*: held in Play, since moving a plugin"))
         assert agent_client.ask(s.url, "GET", "/undo")[1]["next"]["seq"] == seq and len(sent) == 1
         p.unroute_all(behavior="wait")
+        page.close()
+
+
+LIT = re.compile(r"\blit\b")
+ARMED = re.compile(r"\barmed\b")
+HELD = re.compile(r"\bheld\b")
+
+
+def stored_lock(p):
+    return p.evaluate("() => localStorage.getItem('sushi-rig.locked')")
+
+
+def test_edit_takes_two_presses_play_one_and_the_mode_is_kept_in_this_browser(browser):
+    """The presses, with a first press held long (`LONG_ARM_MS`), so no
+    pair of them races the page's four seconds; the next test has those."""
+    with Served() as s:
+        page = desk_page(browser, s, unlock_ms=LONG_ARM_MS)
+        p = page.page
+        play, edit, line = p.locator(".desk-play"), p.locator(".desk-edit"), p.locator(".desk-msg")
+        boxes = [play.bounding_box(), edit.bounding_box()]
+        expect(play).to_have_class(LIT)
+        # The first press arms Edit: still Play, the key asks, the line tells.
+        edit.click()
+        expect(edit).to_have_text("Edit?")
+        expect(edit).to_have_class(ARMED)
+        expect(play).to_have_class(LIT)
+        expect(edit).not_to_have_class(LIT)
+        expect(p.locator(".desk-msg-text")).to_have_text("Press Edit again to edit")
+        expect(line).to_have_attribute("data-tone", "ask")
+        expect(p.locator(".desk-msg-time")).to_have_text(re.compile(r"\d"))
+        assert stored_lock(p) != "off"
+        assert [play.bounding_box(), edit.bounding_box()] == boxes
+        # The second: Edit, kept in this browser under the lock's key.
+        edit.click()
+        expect(edit).to_have_class(LIT)
+        expect(edit).to_have_text("Edit")
+        expect(edit).to_have_attribute("aria-pressed", "true")
+        expect(play).not_to_have_class(LIT)
+        expect(play).to_have_attribute("title", re.compile(r"^Back to Play: one press"))
+        expect(line).not_to_have_attribute("data-tone", "ask")
+        assert stored_lock(p) == "off"
+        assert [play.bounding_box(), edit.bounding_box()] == boxes
+        edit.click()
+        expect(edit).to_have_class(LIT)
+        p.reload()
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        expect(edit).to_have_class(LIT)
+        # One press back to Play.
+        play.click()
+        expect(play).to_have_class(LIT)
+        expect(edit).not_to_have_class(LIT)
+        assert stored_lock(p) == "on"
+        # Play between Edit's two presses lets go of the first: the next
+        # press of Edit is a first again.
+        edit.click()
+        expect(edit).to_have_text("Edit?")
+        play.click()
+        expect(edit).to_have_text("Edit")
+        expect(edit).not_to_have_class(ARMED)
+        expect(line).not_to_have_attribute("data-tone", "ask")
+        edit.click()
+        expect(edit).to_have_text("Edit?")
+        edit.click()
+        expect(edit).to_have_class(LIT)
+        assert stored_lock(p) == "off"
+        assert [play.bounding_box(), edit.bounding_box()] == boxes
+        page.close()
+
+
+def test_a_first_press_of_edit_left_alone_is_let_go_after_four_seconds(browser):
+    """The page's own four seconds, not lengthened: armed, and let go by
+    the time, still in Play, the line no longer telling."""
+    with Served() as s:
+        page = desk_page(browser, s)
+        p = page.page
+        play, edit, line = p.locator(".desk-play"), p.locator(".desk-edit"), p.locator(".desk-msg")
+        assert p.evaluate("() => window.SUSHI_TEST_UNLOCK_MS") is None
+        armed = time.monotonic()
+        edit.click()
+        expect(edit).to_have_text("Edit?")
+        expect(line).to_have_attribute("data-tone", "ask")
+        expect(edit).to_have_text("Edit", timeout=8000)
+        assert time.monotonic() - armed >= 3.9, "let go by the four seconds"
+        expect(edit).not_to_have_class(ARMED)
+        expect(play).to_have_class(LIT)
+        expect(line).not_to_have_attribute("data-tone", "ask")
+        assert stored_lock(p) != "off"
+        page.close()
+
+
+def test_play_and_edit_are_the_racks_lock_whichever_sets_it(browser):
+    """Locked is Play, unlocked is Edit: one flag and one arming. The
+    rack's Lock button and the stage's show what the desk set, and the
+    desk what they set; a first press on one is the first tap on the other
+    (held long, so the change of screen between them cannot race it)."""
+    with Served() as s:
+        page = desk_page(browser, s, unlock_ms=LONG_ARM_MS)
+        p = page.page
+        play, edit = p.locator(".desk-play"), p.locator(".desk-edit")
+        lock = p.locator("button.lock")
+
+        def go(where):
+            p.evaluate(f"() => {{ location.hash = '{where}'; }}")
+
+        edit.click()
+        edit.click()
+        expect(edit).to_have_class(LIT)
+        go("#rack")
+        expect(lock).to_have_text("Lock off · editing")
+        lock.click()
+        expect(lock).to_have_text("Locked")
+        go("#desk")
+        expect(play).to_have_class(LIT)
+        edit.click()
+        expect(edit).to_have_text("Edit?")
+        go("#rack")
+        expect(lock).to_have_text("Tap again to unlock")
+        lock.click()
+        expect(lock).to_have_text("Lock off · editing")
+        go("#stage")
+        expect(lock).to_have_text("Lock off · editing")
+        go("#desk")
+        expect(edit).to_have_class(LIT)
+        play.click()
+        go("#stage")
+        expect(lock).to_have_text("Locked")
+        page.close()
+
+
+def test_a_press_play_holds_stays_in_place_unlit_and_the_line_says_so(browser):
+    """The desk's one control Play holds so far: Undo, when the step it
+    would take back is one Play holds (a plugin moved). Its key stays, unlit,
+    its title saying why; a press sends nothing and the line says "Edit
+    first", the why in its title. In Edit the same key undoes it."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        undo, line = p.locator(".desk-undo"), p.locator(".desk-msg")
+        box = undo.bounding_box()
+        before = list(s.rig.chains["board"])
+        agent_client.ask(s.url, "POST", "/live/move", {"processor": "delay", "direction": "up"})
+        why = r": held in Play, since moving a plugin changes the rig's shape\. Edit to undo it\.$"
+        expect(undo).to_have_attribute("title", re.compile(r"^move .*" + why))
+        expect(undo).to_have_class(HELD)
+        expect(undo).to_have_attribute("aria-disabled", "true")
+        expect(undo).to_be_disabled()
+        assert undo.evaluate("(e) => e.disabled") is False, "pressable, so it can say why"
+        assert undo.evaluate("(e) => Number(getComputedStyle(e).opacity)") < 1
+        expect(undo).to_have_text("Undo")
+        seq = agent_client.ask(s.url, "GET", "/undo")[1]["next"]["seq"]
+        sent = []
+        p.on("request", lambda r: sent.append(r.url) if r.method == "POST" and r.url.endswith("/undo") else None)
+        undo.click(force=True)
+        expect(p.locator(".desk-msg-text")).to_have_text("Edit first")
+        expect(line).to_have_attribute("data-tone", "bad")
+        expect(line).to_have_attribute("title", re.compile(r"^Edit first\nmove .*" + why))
+        p.wait_for_timeout(1500)
+        assert sent == [] and agent_client.ask(s.url, "GET", "/undo")[1]["next"]["seq"] == seq
+        assert s.rig.chains["board"] != before, "not undone"
+        assert undo.bounding_box() == box and line.bounding_box()["height"] == 48
+        # Edit: the same key, in the same place, lit up; the refusal goes.
+        p.locator(".desk-edit").click()
+        p.locator(".desk-edit").click()
+        expect(undo).to_have_attribute("title", re.compile(r"^Undo move"))
+        expect(undo).not_to_have_class(HELD)
+        expect(undo).to_be_enabled()
+        expect(p.locator(".desk-msg-text")).not_to_have_text("Edit first")
+        assert undo.bounding_box() == box
+        undo.click()
+        until(lambda: s.rig.chains["board"] == before)
+        page.close()
+
+
+def test_edit_first_is_not_kept_across_a_change_of_screen(browser):
+    """What a press Play held said is about that press on this screen: gone
+    once the screen changes, and not back when the desk is shown again."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        agent_client.ask(s.url, "POST", "/live/move", {"processor": "delay", "direction": "up"})
+        expect(p.locator(".desk-undo")).to_have_class(HELD)
+        p.locator(".desk-undo").click(force=True)
+        expect(p.locator(".desk-msg-text")).to_have_text("Edit first")
+        p.evaluate("() => { location.hash = '#rack'; }")
+        p.wait_for_selector("article.unit")
+        p.evaluate("() => { location.hash = '#desk'; }")
+        expect(p.locator(".desk-screen")).to_have_count(1)
+        expect(p.locator(".desk-undo")).to_have_class(HELD)
+        p.wait_for_timeout(1500)  # a poll or two
+        expect(p.locator(".desk-msg-text")).not_to_have_text("Edit first")
         page.close()
 
 
@@ -1112,6 +1475,53 @@ def unlocked():
     return {"unlocked": (enter, leave)}
 
 
+def modes():
+    """Play to Edit on the desk's own Mode plate: its first press (let go by
+    a press of Play), and both presses (back to Play in one). For a page
+    whose first press is held long (`LONG_ARM_MS`), so that the first press
+    is still armed when it is measured, which `let_go` checks."""
+    def first(p):
+        p.locator(".desk-edit").click()
+        expect(p.locator(".desk-edit")).to_have_text("Edit?")
+
+    def let_go(p):
+        # Measured armed: the walk's settle is over, and the key still asks.
+        expect(p.locator(".desk-edit")).to_have_class(re.compile(r"\barmed\b"), timeout=100)
+        expect(p.locator(".desk-edit")).to_have_text("Edit?", timeout=100)
+        p.locator(".desk-play").click()
+        expect(p.locator(".desk-edit")).to_have_text("Edit")
+        expect(p.locator(".desk-play")).to_have_class(re.compile(r"\blit\b"))
+
+    def edit(p):
+        first(p)
+        p.locator(".desk-edit").click()
+        expect(p.locator(".desk-edit")).to_have_class(re.compile(r"\blit\b"))
+
+    def play(p):
+        p.locator(".desk-play").click()
+        expect(p.locator(".desk-play")).to_have_class(re.compile(r"\blit\b"))
+
+    return {"Edit, first press": (first, let_go), "Edit": (edit, play)}
+
+
+def held_in_play(s):
+    """A press Play holds: a plugin moved, and Undo pressed in Play."""
+    before = []
+
+    def enter(p):
+        before[:] = s.rig.chains["board"]
+        agent_client.ask(s.url, "POST", "/live/move", {"processor": "delay", "direction": "up"})
+        expect(p.locator(".desk-undo")).to_have_class(re.compile(r"\bheld\b"))
+        p.locator(".desk-undo").click(force=True)
+        expect(p.locator(".desk-msg-text")).to_have_text("Edit first")
+
+    def leave(p):
+        agent_client.ask(s.url, "POST", "/live/move", {"processor": "delay", "direction": "down"})
+        until(lambda: s.rig.chains["board"] == before)
+
+    return {"a press held in Play": (enter, leave)}
+
+
 @pytest.mark.parametrize("rig", ["harder", "plain"])
 def test_nothing_moves_on_the_desk_in_any_state(browser, rig):
     """REAL-RIG.md section 3, held: every part of the desk, in every state
@@ -1119,10 +1529,10 @@ def test_nothing_moves_on_the_desk_in_any_state(browser, rig):
     stand-in and the plain one. `assert_holds`, its strict defaults: the
     window's scroll and the page's size compared too."""
     with Served(harder_rig() if rig == "harder" else None) as s:
-        page = desk_page(browser, s)
+        page = desk_page(browser, s, unlock_ms=LONG_ARM_MS)
         p = page.page
         states = {**muted(), **problems(s, 1), **problems(s, 2), **plugin_off(s), **question(), **switching(s),
-                  "the engine down": engine_down(s), **agent_silent(), **unlocked()}
+                  "the engine down": engine_down(s), **agent_silent(), **unlocked(), **modes(), **held_in_play(s)}
         assert len(DESK) == 30
         hold = assert_holds(p, DESK, states)
         assert hold.never_seen == [] and set(hold.seen) == {*states, *(f"after {name}" for name in states)}
