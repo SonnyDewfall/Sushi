@@ -117,6 +117,10 @@ and its return), so the page can be driven against a frozen rig's channels
 and plugin names. Invented: every value (a plugin with captured ports is at
 their defaults, any other has no parameters at all, a send is at 0 dB) and
 that nothing is bypassed.
+
+A harder rig (`harder_rig`), only for a test that asks for it: a board of
+nine plugins, one of them under #280's long name, and a tuner. Every other
+test keeps the rig above. Invented, all of it (its docstring says what).
 """
 
 from __future__ import annotations
@@ -507,6 +511,56 @@ def rig_of(path: Path) -> UiRig:
             out.bypassed[name] = False
             out.classes[name] = {"uri": uri, "uid": uid, "type": plugin["type"]}
     return out
+
+
+# The harder rig (`harder_rig`): #280's long plugin name, and the plugins it
+# puts on the board, nine in all, in order. The real rig had six on the
+# guitar and five on the vocal (review of 1 Dec 2026, REAL-RIG.md).
+LONG_NAME = "board_x42_compo_cynamic_compressor_stereo"
+X42_DARC = "http://gareus.org/oss/lv2/darc#stereo"
+HARDER_BOARD = ["overdrive", LONG_NAME, "octave", "delay", "hall", "boost", "echo", "shift", "space"]
+
+
+def harder_rig() -> UiRig:
+    """`UiRig` with a busier board, for a test that asks for it (the "nothing
+    moves" tests, test_ui_layout_hold.py); every other test keeps `UiRig`'s
+    own rig. The board holds nine plugins:
+
+    - the three it has, as they are (the octave still bypassed);
+    - `board_x42_compo_cynamic_compressor_stereo`, #280's long name, second:
+      MDA Delay's captured ports under the x42 compressor's URI, as the
+      review's screenshots made it (no profile names that URI, so its row
+      shows every port plainly, as an unprofiled plugin's does on the rig);
+    - five more, each a plugin the fake has captured ports for, at its port
+      defaults and on: a hall and a space (MaGigaverb), a boost (the TS9),
+      an echo (MDA Delay) and a shift (the Rubber Band octave).
+
+    And a tuner reading 438 Hz, as the rig has a tuner and `UiRig` by default
+    does not (the review's screenshots gave it the same): the tuner is what
+    grows under the MUTED band.
+
+    Invented, as the rest of `UiRig`'s rig is: which plugins, in which order,
+    their values, that only the octave is bypassed, and the reading. No rig
+    file describes it, so it is for `Served(rig=harder_rig())` without
+    `save`."""
+    rig = UiRig()
+    gxts9 = probe_ports(FIXTURES / "probe_gxts9.json")
+    giga = probe_ports(FIXTURES / "probe_MaGigaverb.json")
+    delay = ttl_ports(FIXTURES / "lv2" / "mda.lv2" / "Delay.ttl", MDA_DELAY)
+    octave = ttl_ports(FIXTURES / "lv2" / "rubberband.lv2" / "lv2-rubberband.ttl", RUBBERBAND)
+    added = {
+        LONG_NAME: (delay, X42_DARC),
+        "hall": (giga, MAGIGAVERB), "boost": (gxts9, GXTS9), "echo": (delay, MDA_DELAY),
+        "shift": (octave, RUBBERBAND), "space": (giga, MAGIGAVERB),
+    }
+    with rig.lock:
+        rig.chains["board"] = HARDER_BOARD + ["board_send"]
+        for name, (ports, uri) in added.items():
+            rig.info[name] = info_of(ports)
+            rig.bypassed[name] = False
+            rig.classes[name] = {"uri": uri, "uid": None, "type": "lv2"}
+    rig.tuner = 438.0
+    return rig
 
 
 def describe_up(started: datetime, name: str = "electric_board", amp_model: str | None = None,

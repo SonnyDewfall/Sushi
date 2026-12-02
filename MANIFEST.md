@@ -9061,3 +9061,81 @@ takes a colour), no value under two names however it is spelt (`#000` and
 values; a fifth shows the pattern what it must catch and leave (`#add` is a
 selector, `white-space` no colour). Three of the five fail on the sheet as it
 was. Not run on the rig: there is nothing to see. *(2026-12-02)*
+
+**Nothing moves: a test that holds the page to it, and a harder stand-in
+rig.** The UI review of 1 Dec measured the rack on the real rig moving under
+the player: Mute all in three places depending on the state, a row that
+shrinks when its plugin is switched off. Its rule is that nothing moves, and
+that a test holds it. This is that test, before the new screen it is for:
+tests only, no change to the page. `tool/tests/layout_hold.py` takes a page,
+a list of named controls (a CSS selector each) and a list of states (a
+function each that puts the page there, or a pair that also puts it back);
+it measures every control's box at rest and in each state, once the page
+has settled, and reports each control that moved or changed size (any edge
+more than half a pixel), or came or went (not drawn, faded out, clipped away,
+covered), or whose selector matches a different number of elements, as which
+control, in which state, and dx, dy, dw, dh; and the window scrolling, the
+page's size changing, and a state that never settles. `walk` returns that;
+`assert_holds` fails with it, one change a line. A control found nowhere is
+a wrong selector, and fails too; so does a selector that matches more than
+one element, unless the caller names it. `ui_fake.harder_rig`
+is the stand-in made harder, for a test that asks for it (every other test
+keeps the rig it had): nine plugins on the board, one of them #280's
+`board_x42_compo_cynamic_compressor_stereo`, and a tuner reading 438 Hz.
+`test_ui_layout_hold.py` tests the helper on pages written for it (nothing
+moves; a control pushed down, grown, hidden, shown, removed; a selector that
+matches nothing; the tolerance; a state that does not put the page back; and
+the review's cases, below), and then walks today's rack on the harder rig at
+1280x800 and asserts that it finds what the review measured, by direction,
+not by pixel. The rack's walks put the window back where it was at rest
+before each measurement (a click scrolls the tall page), by name, and turn
+the visualiser off. Found on the stand-in: **unlocked**,
+the lock 100 to 152 px and Mute all and the master 52 px left (the rig: 156,
+56); **muted**, the header's controls down 82 px and the tabs, strips and rig
+list 458 px, and Mute all 5 px wider as Unmute (the rig: 82 and 458);
+**two problems** in the status zone, the header down 13 px and the rest 26
+(the rig: 13 to 26), where one alone moved nothing; **Stop's question**, all
+under the activity zone down 10 px; **the delay switched off**, its row 183
+to 46 px, its light up 68 and the rows below it 137 (the rig: the same);
+**a rig switching** (the agent held busy), every plugin row gone from the
+page; **the engine down** (Sushi's exit recorded, every connection refused),
+the header down 13 and the rest 26, and the board's volume and every plugin
+row gone. When the new screen comes, the helper is pointed at it and must
+find nothing. Not here: the stage, a phone's width, and the real rig.
+*(2026-12-02)*
+
+**Nothing moves, PR #295's review.** Seven ways `assert_holds` passed a page
+that had changed, each now a page in `test_ui_layout_hold.py` that failed on
+the helper as it was. **A hidden or covered control counted as there**: a
+full-window overlay, `opacity: 0`, a parent that clips its overflow shrinking
+to nothing. A control is now there only if drawn at some opacity, of some
+size, not clipped away by any ancestor that clips, and, where its centre is
+in the window, the element drawn there is it or inside it. **The first of
+several matching elements stood in for the control**, so the second slid
+into the first's place unseen ("board tab" matched 3 on the rack, "first
+rig" 22): a selector that matches more than one is refused unless named in
+`several`, and a change in how many it matches is a change; the rack's
+selectors now match one each. **The walk stopped waiting too soon**: it
+missed a transition still in its delay and a move 200 ms after a state was
+entered. It now waits for every finite animation and transition to end, then
+for the layout to hold still 1.2 s, a little over the page's one-second
+poll. **At its timeout it took whatever it saw last**, the baseline too: the
+state, or "at rest", is now reported as not settled. **Putting the window
+back where it was at rest hid any scroll the page made itself**, and where a
+shorter page clamped the scroll, a control stuck to the window was reported
+moved (by 1720 px in a probe): the window's scroll and the page's scroll
+size are now compared, and the old putting-back is an opt-out,
+`restore_scroll`, which the rack takes, by name, since a click scrolls it; a
+control fixed or stuck to the window is compared where it is on the screen
+when the scroll could not be the same. **The tolerance** is now half a pixel
+on each edge, so a right edge that moved with neither place nor width past
+it is caught. A state may not be called "at rest" or start with "after ",
+which the report uses, and the rack's page is closed if it fails to open.
+On today's rack the findings are as before; no assertion changed, the
+Broken band covering no watched control that is still on the page. Two
+things on the rack showed up only under the stricter walk: every state
+changes the page's height (2161 px at rest, 1174 to 2619 in the states),
+and the visualiser, ten seconds untouched, adds a line at the page's foot in
+this headless browser ("draws WebGL in software"), which the rack's tests now
+avoid by turning it off in the browser. The 31 tests take 157 s, the eight
+on the rack 70 s of it (21 s before). *(2026-12-02)*
