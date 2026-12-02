@@ -9196,3 +9196,35 @@ desk: Start, Stop and Save (their places are kept), the restart Undo offers
 after an undo that needs one, File changed and its Reload, dismissing a
 problem, the visualiser's settings, a phone's width. Not run on the rig.
 *(2026-12-02)*
+
+**The desk's frame, PR #297's review.** Four faults and four smaller
+things, each fixed with a test that failed before. **The Rig plate read
+"Up 12 min" while Sushi did not answer /live**, where the rack says "Up,
+but Sushi did not answer": it reads "No sound", red. **It was green while
+muted**: a silent rig is never shown as healthy, so it is red then, as the
+Mute key (the nothing-moves walk still finds nothing). **The Record lamp
+was green whenever a rig was up**: it now reads GET /record, green only
+when a take can be recorded, red for `no_recorder`, `recorder_timeout`, a
+take that cannot be planned or GET /record refused, dark for `no_rig` and
+an old run (`v1`, `panel`). **Any last error lit Agent red, and so the Rig
+plate, for good**: the kinds are now read as `agent.py` records them. Those
+it clears once over light a lamp while they hold (`lifecycle` the Agent's;
+`live` the Engine's, or Record's for /record and /takes, a failed read of
+/live only while /live fails; `master` and /health's `master_down` the
+Engine's); the rest (`mute`, `request`, any other) are past: in the Agent
+lamp's title, and on the message line once, for NOTICE_MS. **The group
+holder's and the visualiser tap's exits lit Engine and Agent red**, though
+the sound is as it was: now in their lamp's title and once on the line,
+lighting nothing; the unit test that held the vistap's red was holding the
+fault, and says the opposite now. **A held "Undo?" could act on another
+step**: the second press sends the step held, by its number (the agent
+refuses `changed`), and the key lets go when the next step changes or Undo
+cannot be pressed; `undo()` takes that step, and keeps it when the agent
+holds a press. **The held Undo's timer outlived leaving the desk** and
+answered the rack's "Drop changes?": stopped on any change of screen, and
+looked at again when it fires. **The line could show the agent's words**
+("Not muted · 500 Internal Server Error"): it shows the page's own words,
+the rest in its title, and the test reads the whole screen. With an amp,
+**Links is dark until its links were seen made**. The desk's walk watches
+30 parts, not the 31 said in the first report. `tests/test_ui_desk.py` has
+37 tests. Not run on the rig. *(2026-12-02)*

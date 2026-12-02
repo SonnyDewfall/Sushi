@@ -1547,15 +1547,16 @@ async function move(unit, direction) {
 // The one Undo (#209): POST /undo, and what it said beside the button for
 // R.NOTICE_MS. Whatever it put back may be a rig file, the bin or the
 // pedals, so everything they show is read again.
-async function undo(opts = {}) {
+async function undo(opts = {}, step = null) {
   const u = state.undo;
   if (u.pending) return;
   u.pending = true;
   u.ask = null;
   render();
   // The step the button shows, by its number: another page's, or a change
-  // landing since, is refused as `changed` rather than undone instead.
-  const next = u.answer && u.answer.ok ? u.answer.body.next : null;
+  // landing since, is refused as `changed` rather than undone instead. The
+  // desk's second press sends the step it held (`step`), not the newest.
+  const next = step || (u.answer && u.answer.ok ? u.answer.body.next : null);
   const call = R.undoCall(next, opts);
   let answer;
   try {
@@ -1566,7 +1567,7 @@ async function undo(opts = {}) {
   const said = R.undoOutcome(answer);
   // Held (#235's review): "Drop changes?" or "Restart?", then the same press
   // again with the answer, and what was answered before kept.
-  u.ask = said.ask ? { what: said.ask, opts } : null;
+  u.ask = said.ask ? { what: said.ask, opts, seq: next && Number.isInteger(next.seq) ? next.seq : null } : null;
   u.said = said.ask ? null : { ...said, at: noticeClock() };
   u.restartConfirm = false;
   if (answer.body && "next" in answer.body) u.answer = { ok: true, status: 200, body: { next: answer.body.next ?? null } };
@@ -7149,7 +7150,36 @@ function deskText(el, text) {
 function deskUndoPress() {
   const ask = state.undo.ask;
   if (!ask) { undo(); return; }
-  undo({ ...ask.opts, ...(ask.what === "drop" ? { discard: true } : { restart: true }) });
+  // The step held, by its number: if the agent has moved on since, it
+  // refuses `changed`, never undoing another step in its place.
+  undo({ ...ask.opts, ...(ask.what === "drop" ? { discard: true } : { restart: true }) },
+    Number.isInteger(ask.seq) ? { seq: ask.seq } : null);
+}
+
+// The held Undo's timer, stopped: on leaving the desk, so the rack's own
+// question for the same step ("Drop changes?") is not answered from here.
+function deskAskStop() {
+  clearTimeout(deskAskTimer);
+  deskAskTimer = null;
+}
+
+// What is said once on the message line (`R.deskPast`): each by its id,
+// when this page first saw it, shown for R.NOTICE_MS from then.
+const deskPastSeen = new Map();
+let deskPastTimer = null;
+function deskPastItems(past) {
+  const now = noticeClock();
+  const shown = [];
+  for (const item of past) {
+    if (!deskPastSeen.has(item.id)) deskPastSeen.set(item.id, now);
+    const left = R.NOTICE_MS - (now - deskPastSeen.get(item.id));
+    if (left > 0) {
+      shown.push(item);
+      if (!deskPastTimer) deskPastTimer = setTimeout(() => { deskPastTimer = null; render(); }, left + 50);
+    }
+  }
+  while (deskPastSeen.size > 100) deskPastSeen.delete(deskPastSeen.keys().next().value);
+  return shown;
 }
 
 function renderDesk(regions) {
@@ -7158,14 +7188,15 @@ function renderDesk(regions) {
   const rigBody = health && health.ok ? health.body.rig || {} : {};
   const agent = health && health.ok ? health.body.agent || {} : {};
 
-  const rig = R.deskRig(health, live, { last: deskLastName, pending: state.pending });
+  const record = R.readsLive(health) ? state.record : null;
+  const rig = R.deskRig(health, live, { last: deskLastName, pending: state.pending, record });
   if (rigBody.config_name) deskLastName = rigBody.config_name;
   deskText(regions.rigName, rig.name);
   deskText(regions.rigWord, rig.word);
   regions.rigWell.title = rig.title;
   regions.rigWell.dataset.tone = rig.tone;
 
-  const lamps = R.deskLamps(health, live);
+  const lamps = R.deskLamps(health, live, record);
   for (const l of lamps) {
     const el = regions.lamps.get(l.key);
     el.dataset.state = l.state;
@@ -7202,6 +7233,11 @@ function renderDesk(regions) {
   }
 
   const u = state.undo;
+  // A held Undo stands only for the step it held, and while Undo can be
+  // pressed at all (R.deskAskStands); else it is let go, not answered.
+  if (u.ask && !u.pending && !R.deskAskStands(u.ask, u.answer, R.undoButton(u.answer, { locked: state.locked, screen: "rack" }))) {
+    u.ask = null;
+  }
   const key = R.deskUndo(R.undoButton(u.answer, { locked: state.locked, screen: "rack", pending: u.pending }),
     u.ask ? u.ask.what : null);
   deskText(regions.undo, key.label);
@@ -7213,15 +7249,15 @@ function renderDesk(regions) {
     deskAskAt = Date.now();
     deskAskTimer = setTimeout(() => {
       deskAskTimer = null;
-      if (state.undo.ask && !state.undo.pending) { state.undo.ask = null; render(); }
+      if (state.screen === "desk" && state.undo.ask && !state.undo.pending) { state.undo.ask = null; render(); }
     }, CONFIRM_MS);
   } else if (!u.ask && deskAskTimer) {
-    clearTimeout(deskAskTimer);
-    deskAskTimer = null;
+    deskAskStop();
   }
-  if (u.said) actResult({ id: actId(u.said, "u"), ok: u.said.ok, title: u.said.text, detail: u.said.title || null });
+  if (u.said) actResult({ id: actId(u.said, "u"), ...R.deskUndoWords(u.said) });
 
   for (const item of R.deskLampItems(lamps)) actResult(item);
+  for (const item of deskPastItems(R.deskPast(health, live, record))) actResult(item);
   sayFailuresAndNotice();
   const act = state.activity;
   const tracked = R.activitySeen(act.seen, act.items, act.asks, Date.now(), act.counter, act.times);
@@ -7266,6 +7302,7 @@ function renderOnce() {
     const screen = currentScreen();
     if (state.screen !== screen) {
       state.screen = screen;
+      deskAskStop();
       state.updaters = [];
       state.ampUpdaters = [];
       state.levelUpdaters = [];

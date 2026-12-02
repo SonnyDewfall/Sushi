@@ -49,13 +49,27 @@ def crash(name, **more):
             "started_at": UP["started_at"], **more}
 
 
-def lamps(page, h, live=None):
+# GET /record's answers (agent.py `record_route`): a recorder ready, and
+# each `unavailable` with its code.
+READY = {"ok": True, "status": 200, "body": {"state": "idle", "stems": []}}
+
+
+def unavailable(code=None, reason="why (test)"):
+    return {"ok": True, "status": 200, "body": {"state": "unavailable", "reason": reason, **({"code": code} if code else {})}}
+
+
+def lamps(page, h, live=None, record=READY):
     """{key: (state, word)} and the lamps in order, for `h`."""
-    got = rigjs(page, "return R.deskLamps(arg.h, arg.live);", {"h": h, "live": live})
+    got = rigjs(page, "return R.deskLamps(arg.h, arg.live, arg.record);", {"h": h, "live": live, "record": record})
     return {lamp["key"]: (lamp["state"], lamp["word"]) for lamp in got}, got
 
 
+def past(page, h, live=None, record=READY):
+    return rigjs(page, "return R.deskPast(arg.h, arg.live, arg.record);", {"h": h, "live": live, "record": record})
+
+
 LIVE_OK = {"ok": True, "status": 200, "body": {}}
+RIG_AMP = {**UP, "amp_model": "amp/models/neve2.nam", "children": {"amp": {"pid": 9, "alive": True}}}
 
 
 # --------------------------------------------------------------------------- #
@@ -81,9 +95,16 @@ def test_green_when_the_rig_is_up_and_nothing_is_wrong(blank):
     by, _ = lamps(blank, health(midi={"state": "listening"}), LIVE_OK)
     assert by == {"agent": ("ok", "answering"), "engine": ("ok", "running"), "amp": ("off", "none"),
                   "links": ("ok", "made"), "pedals": ("ok", "heard"), "record": ("ok", "ready")}
-    with_amp, _ = lamps(blank, health(rig={**UP, "amp_model": "amp/models/neve2.nam",
-                                            "children": {"amp": {"pid": 9, "alive": True}}}), LIVE_OK)
-    assert with_amp["amp"] == ("ok", "running")
+    with_amp, _ = lamps(blank, health(rig=RIG_AMP, amp_wiring={"wired": True, "problems": []}), LIVE_OK)
+    assert with_amp["amp"] == ("ok", "running") and with_amp["links"] == ("ok", "made")
+    # With an amp, links not looked at (no look yet, or no way to tell) are
+    # dark, not green: nothing has seen them made.
+    for wiring in (None, {"wired": None, "problems": []}):
+        unseen, _ = lamps(blank, health(rig=RIG_AMP, amp_wiring=wiring), LIVE_OK)
+        assert unseen["links"] == ("off", "not looked at"), wiring
+    # A take running is the recorder working: green.
+    taking, _ = lamps(blank, health(), LIVE_OK, {"ok": True, "status": 200, "body": {"state": "recording"}})
+    assert taking["record"] == ("ok", "recording")
     # Pedals not plugged in, or no pedals at all, are dark, not red.
     absent, _ = lamps(blank, health(midi={"state": "absent", "reason": "no pedal is connected: FBV"}), LIVE_OK)
     assert absent["pedals"] == ("off", "not connected")
@@ -101,14 +122,12 @@ def test_dark_when_off_and_the_agent_red_when_it_does_not_answer(blank):
 
 
 def test_each_fault_lights_its_own_lamp_red_with_its_words_in_the_title(blank):
-    rig_amp = {**UP, "amp_model": "amp/models/neve2.nam", "children": {"amp": {"pid": 9, "alive": True}}}
+    rig_amp = RIG_AMP
     cases = [
         (health(supervisor={"crashed": [crash("sushi")]}), "engine", "exited"),
-        (health(supervisor={"crashed": [crash("group holder")]}), "engine", "exited"),
         (health(supervisor={"crashed": [crash("amp")]}), "amp", "exited"),
         (health(supervisor={"crashed": [crash("qpwgraph")]}), "links", "exited"),
         (health(supervisor={"crashed": [crash("recorder")]}), "record", "exited"),
-        (health(supervisor={"crashed": [crash("vistap")]}), "agent", "exited"),
         (health(supervisor={"problems": [{"kind": "stuck", "message": "the holder of x exited"}]}), "agent", "a problem"),
         (health(last_error={"kind": "lifecycle", "command": ["up", "x"], "message": "Sushi exited during startup"}),
          "agent", "last error"),
@@ -116,8 +135,25 @@ def test_each_fault_lights_its_own_lamp_red_with_its_words_in_the_title(blank):
         (health(last_error={"kind": "live", "command": ["GET", "/live"],
                             "message": "the rig is up but Sushi is not reachable: gone"}), "engine", "not answering",
          {"ok": False, "status": 503, "reason": "Sushi is not reachable"}),
+        # A call to Sushi or the recorder that failed, which the agent
+        # clears when a live change works: the engine's, or the recorder's.
         (health(last_error={"kind": "live", "command": ["POST", "/live/parameter"], "message": "refused"}),
-         "agent", "last error"),
+         "engine", "last error"),
+        (health(last_error={"kind": "live", "command": ["POST", "/record/start"], "message": "refused"}),
+         "record", "last error"),
+        # The master left down after an edit, until it is put right: its
+        # record and /health's `master_down`, one fault.
+        (health(last_error={"kind": "master", "command": ["POST", "/live/move"], "message": "could not be put back"}),
+         "engine", "master down"),
+        (health(master_down={"at": "t", "message": "could not be put back", "level": -6},
+                last_error={"kind": "master", "command": ["POST", "/live/move"], "message": "could not be put back"}),
+         "engine", "master down"),
+        # GET /record: the recorder gone, or not answering, or no take can
+        # be planned; and a refusal of the question itself.
+        (health(), "record", "no recorder", LIVE_OK, unavailable("no_recorder")),
+        (health(), "record", "not answering", LIVE_OK, unavailable("recorder_timeout")),
+        (health(), "record", "can't record", LIVE_OK, unavailable(None, "no take can be planned")),
+        (health(), "record", "not answering", LIVE_OK, {"ok": False, "status": 502, "reason": "502 Bad Gateway"}),
         (health(stuck_live_calls=2), "engine", "stuck"),
         (health(amp_wiring={"wired": False, "problems": ["NAM:Input is not linked"]}), "amp", "not wired"),
         (health(warnings=["2 link(s) in x.qpwgraph were not made"]), "links", "not made"),
@@ -127,8 +163,9 @@ def test_each_fault_lights_its_own_lamp_red_with_its_words_in_the_title(blank):
         # started. Here a model named and "No amp" warned: red, not running.
         (health(rig=rig_amp, warnings=["NO AMP: amp did not start: carla exited"]), "amp", "not started"),
     ]
-    for h, key, word, *live in cases:
-        by, got = lamps(blank, h, live[0] if live else LIVE_OK)
+    for h, key, word, *more in cases:
+        live = more[:1]
+        by, got = lamps(blank, h, live[0] if live else LIVE_OK, more[1] if len(more) > 1 else READY)
         assert by[key] == ("bad", word), (key, by)
         assert [k for k, (state, _) in by.items() if state == "bad"] == [key], by
         lamp = next(l for l in got if l["key"] == key)
@@ -148,7 +185,8 @@ def test_two_faults_on_one_lamp_are_counted_and_an_earlier_runs_crash_is_not_red
     earlier = health(supervisor={"crashed": [crash("recorder", pgid=7001)]})
     by, got = lamps(blank, earlier, LIVE_OK)
     assert by["record"] == ("ok", "ready") and by["agent"] == ("ok", "answering")
-    assert "Over now:" in got[0]["title"] and "earlier run" in got[0]["title"]
+    assert "Also:" in got[0]["title"] and "earlier run" in got[0]["title"]
+    assert past(blank, earlier, LIVE_OK) == []
     # A failed read the agent still keeps once Sushi answers again (found
     # making the owner's screenshots: the engine lamp stayed red through a
     # switch after the engine came back), or while busy and /live unread:
@@ -157,10 +195,60 @@ def test_two_faults_on_one_lamp_are_counted_and_an_earlier_runs_crash_is_not_red
     for h, live in ((health(last_error=stale), LIVE_OK), (health(last_error=stale, busy="switch"), None)):
         by, got = lamps(blank, h, live)
         assert all(state != "bad" for state, _ in by.values()), by
-        assert "Over now:\nPast: Last error (GET /live)" in got[0]["title"]
+        assert "Also:\nPast: Last error (GET /live)" in got[0]["title"]
+    assert past(blank, health(last_error=stale), LIVE_OK) == [], "an outage over was said while it held"
     # The retired tuner's record is passed over, as on the rack.
     by, _ = lamps(blank, health(supervisor={"crashed": [crash("fmit")]}), LIVE_OK)
     assert all(state != "bad" for state, _ in by.values())
+
+
+def test_a_quiet_childs_exit_is_in_its_lamps_title_and_once_on_the_line_and_lights_nothing(blank):
+    """The visualiser tap (the sound is unaffected) and the group holder (the
+    children play on) exiting lit Agent and Engine red in the first version
+    of this, and the line said "Agent: exited": wrong, and the test that
+    held it so was wrong with it (PR #297's review). Neither is red now."""
+    for child, key, word in (("vistap", "agent", "Visualiser tap exited"), ("group holder", "engine", "Group holder exited")):
+        h = health(supervisor={"crashed": [crash(child)]})
+        by, got = lamps(blank, h, LIVE_OK)
+        assert all(state != "bad" for state, _ in by.values()), (child, by)
+        lamp = next(l for l in got if l["key"] == key)
+        assert f"Also:\n{child.capitalize()} exited: " in lamp["title"], lamp["title"]
+        said = past(blank, h, LIVE_OK)
+        assert [(i["title"], i["ok"]) for i in said] == [(word, False)] and said[0]["id"] == past(blank, h, LIVE_OK)[0]["id"]
+
+
+def test_a_last_error_the_agent_never_clears_is_past_and_said_once(blank):
+    """`mute`, `request` (an error the agent did not expect, the library's)
+    and a kind not known here: the agent keeps them until another error
+    replaces them, so they are never a standing red lamp, and so never turn
+    the Rig plate red for good. They are in the Agent's title as past, and
+    on the line once (`deskPast`; the page shows each for NOTICE_MS)."""
+    for e in ({"kind": "mute", "command": ["mute"], "message": "the master could not be checked"},
+              {"kind": "request", "command": ["GET", "/library"], "message": "ValueError: no"},
+              {"kind": "request", "command": ["library"], "message": "the manifest is unreadable"},
+              {"kind": "something new", "command": None, "message": "x"}):
+        h = health(last_error={**e, "at": "2026-12-02T21:00:00+00:00"})
+        by, got = lamps(blank, h, LIVE_OK)
+        assert all(state != "bad" for state, _ in by.values()), (e, by)
+        assert "Also:\nPast: Last error" in got[0]["title"] and e["message"] in got[0]["title"]
+        said = past(blank, h, LIVE_OK)
+        assert [i["title"] for i in said] == ["Agent: an error"] and e["message"] in said[0]["detail"]
+        rig = rigjs(blank, "return R.deskRig(arg, {ok: true, status: 200, body: {}}, {record: arg.r});", {**h, "r": READY})
+        assert rig["tone"] == "ok", rig
+
+
+def test_the_record_lamp_reads_get_record(blank):
+    """Green only when GET /record says a take can be recorded; red when the
+    recorder is gone or not answering; dark for a run this agent does not
+    record from (no rig; an old run, v1 or the retired panel's), and before
+    it is read."""
+    got = {name: lamps(blank, health(), LIVE_OK, record)[0]["record"] for name, record in {
+        "ready": READY, "not read": None, "v1": unavailable("v1"), "panel": unavailable("panel"),
+        "no rig": unavailable("no_rig"), "gone": unavailable("no_recorder"), "slow": unavailable("recorder_timeout"),
+    }.items()}
+    assert got == {"ready": ("ok", "ready"), "not read": ("off", "not read"), "v1": ("off", "old run"),
+                   "panel": ("off", "old run"), "no rig": ("off", "off"), "gone": ("bad", "no recorder"),
+                   "slow": ("bad", "not answering")}
 
 
 def test_while_the_agent_is_busy_what_it_cannot_read_is_dark_and_a_crash_still_red(blank):
@@ -187,6 +275,9 @@ def test_the_rig_plate_never_reads_rig(blank):
         first: R.deskRig(null, null),
         down: named({ok: true, status: 200, body: {rig: {running: false, message: 'No rig is running.'}, agent: {}}}, {last: 'clean'}),
         problem: named({...arg.h, body: {...arg.h.body, agent: {supervisor: {problems: [{message: 'x'}]}}}}),
+        noSound: R.deskRig(arg.h, {ok: false, status: 503, reason: "SushiUnavailableError: ('failed')"}),
+        muted: named({...arg.h, body: {...arg.h.body, rig: {...arg.h.body.rig, muted: true}}}),
+        mutedBad: named({...arg.h, body: {rig: {...arg.h.body.rig, muted: true}, agent: {supervisor: {problems: [{message: 'x'}]}}}}),
       };""", {"h": health()})
     assert (got["up"]["name"], got["up"]["word"], got["up"]["tone"]) == ("electric_board", "Up 12 min", "ok")
     # Switched from this page: the rig it goes to, and from where, in the title.
@@ -200,6 +291,12 @@ def test_the_rig_plate_never_reads_rig(blank):
     assert (got["first"]["name"], got["first"]["tone"]) == ("—", "off")
     assert (got["down"]["name"], got["down"]["word"], got["down"]["tone"]) == ("clean", "Off", "off")
     assert (got["problem"]["word"], got["problem"]["tone"]) == ("Up 12 min", "bad")
+    # Up, but Sushi does not answer: not its uptime, as if all were well.
+    assert (got["noSound"]["word"], got["noSound"]["tone"]) == ("No sound", "bad")
+    assert "Up, but Sushi did not answer" in got["noSound"]["title"] and "Sushi" not in got["noSound"]["word"]
+    # Muted: never the green of a healthy rig; a fault is still the louder.
+    assert (got["muted"]["word"], got["muted"]["tone"]) == ("Up 12 min", "muted")
+    assert got["mutedBad"]["tone"] == "bad"
     assert all(view["name"] != "rig" for view in got.values())
 
 
@@ -258,6 +355,31 @@ def test_undo_asks_on_its_own_key_and_the_line_only_tells(blank):
     assert not got["drop"]["tell"].endswith("?") and not got["restart"]["tell"].endswith("?")
 
 
+def test_a_held_undo_stands_only_for_its_step_and_while_undo_can_be_pressed(blank):
+    got = rigjs(blank, """
+      const answer = (seq) => ({ok: true, body: {next: seq === null ? null : {seq, kind: 'live', label: 'bypass delay', op: 'bypass'}}});
+      const view = (a, locked = false) => R.undoButton(a, {locked});
+      const ask = {what: 'drop', seq: 3};
+      const move = {ok: true, body: {next: {seq: 3, kind: 'live', label: 'move delay', op: 'move'}}};
+      return {same: R.deskAskStands(ask, answer(3), view(answer(3))),
+              moved: R.deskAskStands(ask, answer(4), view(answer(4))),
+              none: R.deskAskStands(ask, answer(null), view(answer(null))),
+              locked: R.deskAskStands(ask, move, view(move, true)),
+              unlocked: R.deskAskStands(ask, move, view(move, false)),
+              noAsk: R.deskAskStands(null, answer(3), view(answer(3)))};""")
+    assert got == {"same": True, "moved": False, "none": False, "locked": False, "unlocked": True, "noAsk": False}
+
+
+def test_undos_words_on_the_line_are_the_pages_own(blank):
+    got = rigjs(blank, """return [
+      R.deskUndoWords(R.undoOutcome({ok: true, body: {said: 'Undone: bypass delay', how: 'live'}})),
+      R.deskUndoWords(R.undoOutcome({ok: false, status: 500, reason: '500 Internal Server Error'})),
+      R.deskUndoWords(R.undoOutcome({ok: false, status: 409, code: 'changed', reason: 'the newest step is another'}))];""")
+    assert (got[0]["title"], got[0]["ok"]) == ("Undone: bypass delay", True)
+    assert (got[1]["title"], got[1]["ok"]) == ("Not undone", False) and "500 Internal Server Error" in got[1]["detail"]
+    assert got[2]["title"] == "Changed: press again" and got[2]["detail"] == "the newest step is another"
+
+
 def test_the_message_line_says_the_newest_thing_and_keeps_all_of_it_for_its_title(blank):
     got = rigjs(blank, """
       const items = [{id: 'a', ok: true, title: 'Unmuted', n: 1, at: 10},
@@ -271,8 +393,9 @@ def test_the_message_line_says_the_newest_thing_and_keeps_all_of_it_for_its_titl
         ask: R.deskMessage(items, {busy: 'Undoing…', ask: {tell: 'Undo again restarts the rig', at: 40}}),
         rest: R.deskMessage([]),
       };""")
-    assert got["newest"] == {"text": "Not changed: master · gain · the agent did not answer",
-                             "title": "Not changed: master · gain · the agent did not answer\nthe agent did not answer (Failed to fetch)",
+    # The page's own words on the line; the agent's only in the title.
+    assert got["newest"] == {"text": "Not changed: master · gain",
+                             "title": "Not changed: master · gain\nthe agent did not answer\nthe agent did not answer (Failed to fetch)",
                              "tone": "bad", "at": 30}
     assert (got["muted"]["text"], got["muted"]["tone"]) == ("Muted", "bad")
     assert (got["busy"]["text"], got["busy"]["tone"]) == ("Undoing…", "busy")
@@ -311,12 +434,15 @@ def until(check, timeout=10.0):
         time.sleep(0.05)
 
 
-def desk_page(browser, s, width=1280, height=800):
+def desk_page(browser, s, width=1280, height=800, unlocked=False):
     """`#desk` over `s`, drawn, with the visualiser off in this browser (as
-    the rack's layout tests turn it off: it is not a state under test)."""
+    the rack's layout tests turn it off: it is not a state under test), and
+    the lock off where `unlocked`."""
     page = Page(browser, s.url + "/#desk", width=width, height=height)
     p = page.page
     p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
+    if unlocked:
+        p.evaluate("() => localStorage.setItem('sushi-rig.locked', 'off')")
     p.reload()
     expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
     expect(p.locator(".desk-load-value")).to_have_text(re.compile(r"^\d+%$"))
@@ -350,7 +476,10 @@ def test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions(brow
         expect(p.locator(".desk-rig-well")).to_have_attribute("data-tone", "ok")
         assert p.evaluate("() => getComputedStyle(document.querySelector('.desk-rig-word')).color") == "rgb(127, 178, 74)"
         states = {k: lamp(p, k).get_attribute("data-state") for k in ("agent", "engine", "amp", "links", "pedals", "record")}
-        assert states == {"agent": "ok", "engine": "ok", "amp": "off", "links": "ok", "pedals": "off", "record": "ok"}
+        # The stand-in's run is an old one to the recorder (GET /record: v1),
+        # so Record is dark, as it would be on such a run on the rig.
+        assert states == {"agent": "ok", "engine": "ok", "amp": "off", "links": "ok", "pedals": "off", "record": "off"}
+        expect(lamp(p, "record")).to_have_attribute("aria-label", "Record: old run")
         # The lamps never show the agent's words, only their names.
         assert p.locator(".desk-lamps").inner_text().split() == ["Agent", "Engine", "Amp", "Links", "Pedals", "Record"]
         expect(lamp(p, "engine")).to_have_attribute("title", "Engine: Sushi is running and answers.")
@@ -445,6 +574,11 @@ def test_mute_mutes_the_master_and_lights_red_and_unmute_brings_it_back(browser)
     with Served(save=True) as s:
         page = desk_page(browser, s)
         p = page.page
+        # A recorder ready (this stand-in has none, which is red, and louder
+        # than muted on the Rig plate): so the plate is green until muted.
+        p.route("**/record", lambda route: route.fulfill(json={"ok": True, "state": "idle", "stems": []})
+                if route.request.method == "GET" else route.continue_())
+        expect(p.locator(".desk-rig-well")).to_have_attribute("data-tone", "ok")
         key = p.locator(".desk-mute")
         expect(key).to_have_text("Mute")
         expect(key).to_have_attribute("aria-pressed", "false")
@@ -456,15 +590,20 @@ def test_mute_mutes_the_master_and_lights_red_and_unmute_brings_it_back(browser)
         expect(key).to_have_attribute("aria-label", "Unmute")
         expect(p.locator(".desk-msg-text")).to_have_text("Muted")
         expect(p.locator(".desk-msg")).to_have_attribute("data-tone", "bad")
+        # The Rig plate: never the green of a healthy rig while silent.
+        expect(p.locator(".desk-rig-well")).to_have_attribute("data-tone", "muted")
+        assert p.evaluate("() => getComputedStyle(document.querySelector('.desk-rig-word')).color") == "rgb(224, 81, 75)"
         expect(p.locator(".desk-master .volume")).to_have_class(re.compile(r"\bis-muted\b"))
         key.click()
         until(lambda: s.rig.info["master"]["mute"]["value"] == 0.0)
         expect(key).to_have_attribute("aria-pressed", "false")
+        expect(p.locator(".desk-rig-well")).not_to_have_attribute("data-tone", "muted")
         expect(p.locator(".desk-msg-text")).to_have_text("Unmuted")
         expect(p.locator(".desk-msg")).to_have_attribute("data-tone", "ok")
         # A pedal's mute (D), seen from the agent: the key follows.
         agent_client.ask(s.url, "POST", "/rig/mute", {"muted": True})
         expect(key).to_have_attribute("aria-pressed", "true")
+        p.unroute_all(behavior="wait")
         page.close()
 
 
@@ -533,6 +672,127 @@ def test_where_undo_must_ask_its_key_asks_and_a_second_press_answers(browser):
         page.close()
 
 
+def hold_undo(p, sent):
+    """Route POST /undo: the first held by the agent for unsaved changes
+    (409 `unsaved`), the rest on to the agent; what each sent, in `sent`."""
+    def held(route):
+        if route.request.method != "POST":
+            route.fallback()  # to a route set before this one, or the agent
+            return
+        sent.append(route.request.post_data_json)
+        if len(sent) == 1:
+            route.fulfill(status=409, json={"ok": False, "code": "unsaved", "reason": "unsaved changes (test)"})
+        else:
+            route.continue_()
+
+    p.route("**/undo", held)
+
+
+def test_a_held_undo_answers_for_the_step_it_held_never_a_newer_one(browser):
+    """PR #297's review: the second press sent the newest step's number, so
+    a change made between the two presses could be undone in its place. It
+    sends the step held; the agent, which has moved on, refuses `changed`.
+    The page's own read of the next step is held still here, so the key is
+    not let go first (`deskAskStands`, the test after this one)."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        undo = p.locator(".desk-undo")
+        agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+        expect(undo).to_have_attribute("title", "Undo bypass delay")
+        sent, frozen = [], agent_client.ask(s.url, "GET", "/undo")[1]
+        assert frozen["next"]["seq"] == 1
+        p.route("**/undo", lambda route: route.fulfill(json=frozen) if route.request.method == "GET" else route.fallback())
+        hold_undo(p, sent)
+        undo.click()
+        expect(undo).to_have_text("Undo?")
+        agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "overdrive", "bypassed": True})
+        p.wait_for_timeout(1500)  # a poll or two, with the next step held still
+        expect(undo).to_have_text("Undo?")
+        undo.click()
+        until(lambda: len(sent) == 2)
+        assert sent[1] == {"restart": False, "seq": 1, "discard": True}
+        expect(p.locator(".desk-msg-text")).to_have_text("Changed: press again")
+        assert s.rig.bypassed["overdrive"] is True and s.rig.bypassed["delay"] is True, "nothing undone"
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def test_a_held_undo_is_let_go_when_the_next_step_changes(browser):
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        undo = p.locator(".desk-undo")
+        agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+        expect(undo).to_have_attribute("title", "Undo bypass delay")
+        sent = []
+        hold_undo(p, sent)
+        undo.click()
+        expect(undo).to_have_text("Undo?")
+        armed = time.monotonic()
+        agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "overdrive", "bypassed": True})
+        expect(undo).to_have_text("Undo")
+        assert time.monotonic() - armed < 6, "let go for the change, not by its 8 s timer"
+        expect(undo).to_have_attribute("title", "Undo bypass overdrive")
+        assert len(sent) == 1
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def test_a_held_undo_is_let_go_when_undo_cannot_be_pressed(browser):
+    """Held for a move (a structural step), unlocked; then the lock put on
+    (on the rack, where it is set today): Undo cannot be pressed for that
+    step now, so the held press is let go, the step's number unchanged."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s, unlocked=True)
+        p = page.page
+        undo = p.locator(".desk-undo")
+        expect(p.locator(".desk-edit")).to_have_class(re.compile(r"\blit\b"))
+        agent_client.ask(s.url, "POST", "/live/move", {"processor": "delay", "direction": "up"})
+        expect(undo).to_have_attribute("title", re.compile(r"^Undo move"))
+        expect(undo).to_be_enabled()
+        sent = []
+        hold_undo(p, sent)
+        undo.click()
+        expect(undo).to_have_text("Undo?")
+        seq = agent_client.ask(s.url, "GET", "/undo")[1]["next"]["seq"]
+        p.evaluate("() => { location.hash = '#rack'; }")
+        p.locator("button.lock").click()
+        expect(p.locator("button.lock")).to_have_text("Locked")
+        p.evaluate("() => { location.hash = '#desk'; }")
+        expect(undo).to_have_text("Undo", timeout=3000)
+        expect(undo).to_be_disabled()
+        expect(undo).to_have_attribute("title", re.compile(r"^Locked: move"))
+        assert agent_client.ask(s.url, "GET", "/undo")[1]["next"]["seq"] == seq and len(sent) == 1
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def test_leaving_the_desk_does_not_answer_the_racks_question(browser):
+    """PR #297's review: the desk's eight-second timer outlived a change of
+    screen, and cleared the rack's "Drop changes?" for the same step. Held
+    on the desk, then on the rack past eight seconds: the rack still asks."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+        expect(p.locator(".desk-undo")).to_be_enabled()
+        sent = []
+        hold_undo(p, sent)
+        p.locator(".desk-undo").click()
+        expect(p.locator(".desk-undo")).to_have_text("Undo?")
+        p.evaluate("() => { location.hash = '#rack'; }")
+        question = p.locator(".activity .confirm")
+        expect(question).to_contain_text("Drop changes?")
+        p.wait_for_timeout(10000)
+        expect(question).to_contain_text("Drop changes?")
+        question.get_by_role("button", name="No").click()
+        expect(question).to_have_count(0)
+        assert len(sent) == 1
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
 def test_the_line_cuts_what_is_long_keeps_all_of_it_in_its_title_and_never_grows(browser):
     with Served(save=True) as s:
         page = desk_page(browser, s)
@@ -581,9 +841,75 @@ def test_a_problem_lights_its_lamp_and_the_line_says_it_in_a_few_words(browser):
         down = engine_down(s)
         down[0](p)
         expect(p.locator(".desk-msg-text")).to_have_text(re.compile(r"^Engine: "))
-        assert "SushiUnavailableError" not in p.locator(".desk-top").inner_text()
+        # Up, but no Sushi: the Rig plate says so, not its uptime.
+        expect(p.locator(".desk-rig-word")).to_have_text("No sound")
+        assert "SushiUnavailableError" not in p.locator(".desk-screen").inner_text()
         assert "SushiUnavailableError" in lamp(p, "engine").get_attribute("title")
         down[1](p)
+        page.close()
+
+
+def test_no_raw_error_text_anywhere_on_the_desk(browser):
+    """PR #297's review: the line showed a refusal's title and the agent's
+    reason cut short, which can be "500 Internal Server Error". Now the
+    page's own words on the screen, the reason only in a title."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        screen = p.locator(".desk-screen")
+        p.route("**/rig/mute", lambda route: route.fulfill(status=500, body="Internal Server Error",
+                                                          content_type="text/plain"))
+        p.locator(".desk-mute").click()
+        expect(p.locator(".desk-msg-text")).to_have_text("Not muted")
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile("500 Internal Server Error"))
+        text = screen.inner_text()
+        assert "500" not in text and "Internal" not in text, text
+        agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+        expect(p.locator(".desk-undo")).to_be_enabled()
+        p.route("**/undo", lambda route: route.fulfill(status=500, body="Internal Server Error", content_type="text/plain")
+                if route.request.method == "POST" else route.continue_())
+        p.locator(".desk-undo").click()
+        expect(p.locator(".desk-msg-text")).to_have_text("Not undone")
+        text = screen.inner_text()
+        assert "500" not in text and "Internal" not in text, text
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def test_the_record_lamp_follows_get_record(browser):
+    """No recorder for this run (the stand-in with a rig file has none):
+    red, and said on the line. A recorder ready: green."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        expect(lamp(p, "record")).to_have_attribute("data-state", "bad")
+        expect(lamp(p, "record")).to_have_attribute("aria-label", "Record: no recorder")
+        expect(lamp(p, "record")).to_have_attribute("title", re.compile(r"this run has no recorder"))
+        expect(p.locator(".desk-msg-text")).to_have_text("Record: no recorder")
+        p.route("**/record", lambda route: route.fulfill(json={"ok": True, "state": "idle", "stems": []})
+                if route.request.method == "GET" else route.continue_())
+        expect(lamp(p, "record")).to_have_attribute("data-state", "ok")
+        expect(p.locator(".desk-rig-well")).to_have_attribute("data-tone", "ok")
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def test_a_last_error_the_agent_keeps_is_said_once_and_lights_nothing(browser):
+    """An error of a kind the agent never clears (here `request`, an error it
+    did not expect): on the line for NOTICE_MS (15 s), then gone; the Agent
+    lamp and the Rig plate stay as they were."""
+    with Served(harder_rig()) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        s.agent.last_error = {"kind": "request", "command": ["GET", "/library"], "at": "2026-12-02T21:00:00+00:00",
+                              "message": "ValueError: the test's"}
+        expect(p.locator(".desk-msg-text")).to_have_text("Agent: an error")
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile("ValueError: the test's"))
+        expect(lamp(p, "agent")).to_have_attribute("data-state", "ok")
+        expect(lamp(p, "agent")).to_have_attribute("title", re.compile(r"Also:\nPast: Last error \(GET /library\)"))
+        expect(p.locator(".desk-rig-well")).to_have_attribute("data-tone", "ok")
+        expect(p.locator(".desk-msg-text")).to_have_text("", timeout=20000)
+        expect(lamp(p, "agent")).to_have_attribute("data-state", "ok")
         page.close()
 
 
@@ -797,6 +1123,7 @@ def test_nothing_moves_on_the_desk_in_any_state(browser, rig):
         p = page.page
         states = {**muted(), **problems(s, 1), **problems(s, 2), **plugin_off(s), **question(), **switching(s),
                   "the engine down": engine_down(s), **agent_silent(), **unlocked()}
+        assert len(DESK) == 30
         hold = assert_holds(p, DESK, states)
         assert hold.never_seen == [] and set(hold.seen) == {*states, *(f"after {name}" for name in states)}
         page.close()
