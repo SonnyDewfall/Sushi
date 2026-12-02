@@ -16,8 +16,8 @@ through a plugin off, a long name added, Edit's first press, Edit, the
 engine down and the agent not answering, on both stand-ins, and finds
 nothing moved.
 
-Not here: the real rig, a phone, and the unit's keys (Move, Remove, the
-pedal), which are the plan's next pull request.
+Not here: the real rig, a phone, and what the unit's keys (Move, Remove, the
+pedal) do, which is test_ui_desk_keys.py's; the walk here watches them too.
 """
 
 from __future__ import annotations
@@ -113,6 +113,16 @@ def test_eight_places_blank_plates_fill_them_and_past_eight_one_place_each(blank
     assert got[3] == [None] * 8 and got[4] == [None] * 8
     assert got[5] == list(range(1, 10))
     assert got[6] == ["a", None]
+
+
+def test_past_eight_the_rack_counts_the_plugins_out_of_sight(blank):
+    got = rigjs(blank, """return [[], null, [1, 2, 3], [1, 2, 3, 4, 5, 6, 7, 8], [1, 2, 3, 4, 5, 6, 7, 8, 9],
+        Array.from({length: 12}, (_, i) => i)].map((u) => R.deskRackCount(u)).concat([R.deskRackCount([1, 2, 3], 2)]);""")
+    for empty in got[:4]:
+        assert empty == {"label": "", "title": ""}
+    assert got[4] == {"label": "+1 more", "title": "9 plugins on this chain, 8 in sight: the rack scrolls to show the rest."}
+    assert got[5] == {"label": "+4 more", "title": "12 plugins on this chain, 8 in sight: the rack scrolls to show the rest."}
+    assert got[6]["label"] == "+1 more"
 
 
 def test_a_dials_pointer_sweeps_as_the_racks_arcs(blank):
@@ -362,6 +372,50 @@ def test_nine_plugins_scroll_inside_the_frame_and_the_frame_does_not_grow(browse
     assert plain["page"] == harder["page"] == [1280, 800]
 
 
+def test_past_eight_the_tab_row_counts_the_plugins_out_of_sight(browser):
+    """The owner, 2 Dec 2026: a chain of more than eight says so, at the tab
+    row's right, in a place kept whether it says anything or not."""
+    with Served(harder_rig(), library=fixture_library) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        expect(p.locator(".desk-unit .desk-light")).to_have_count(9)
+        count = p.locator(".desk-rack-count")
+        expect(count).to_have_text("+1 more")
+        expect(count).to_have_attribute("title", "9 plugins on this chain, 8 in sight: the rack scrolls to show the rest.")
+        at = box(count)
+        head, tabs = box(p.locator(".desk-rack-head")), box(p.locator(".desk-rack-tabs"))
+        # At the row's right, past the tabs.
+        assert at["x"] + at["width"] == pytest.approx(head["x"] + head["width"], abs=0.5)
+        assert tabs["x"] + tabs["width"] <= at["x"]
+        # A tenth: "+2 more"; taken away again, and one more: "+1 more", then
+        # none past eight, the place kept.
+        status, answer = agent_client.ask(s.url, "POST", "/live/add",
+                                          {"track": "board", "uri": MDA_DELAY, "name": ADDED, "after": "delay"})
+        assert status == 200 and answer["ok"], answer
+        expect(count).to_have_text("+2 more")
+        expect(count).to_have_attribute("title", re.compile("^10 plugins on this chain"))
+        assert box(count) == at
+        for name, left in ((ADDED, "+1 more"), ("delay", "")):
+            status, answer = agent_client.ask(s.url, "POST", "/live/remove", {"processor": name})
+            assert status == 200 and answer["ok"], answer
+            expect(count).to_have_text(left)
+            assert box(count) == at
+        expect(count).not_to_have_attribute("title", re.compile("."))
+        # Another tab of eight or fewer: empty, in the same place.
+        p.locator('.desk-tab[data-tab="vocal"]').click()
+        rack_drawn(p, ["vocal_delay"])
+        expect(count).to_have_text("")
+        assert box(count) == at
+        page.close()
+    with Served() as s:
+        page = desk_page(browser, s)
+        p = page.page
+        rack_drawn(p, ["overdrive", "octave", "delay"])
+        expect(p.locator(".desk-rack-count")).to_have_text("")
+        assert box(p.locator(".desk-rack-count")) == at
+        page.close()
+
+
 def posts(p):
     """The bodies of every POST to /live the page makes, in order."""
     sent = []
@@ -440,7 +494,14 @@ def test_dials_and_lights_work_in_play_and_in_edit(browser, mode):
         expect(p.locator('.desk-unit[data-unit="octave"] .desk-light')).to_have_attribute("aria-pressed", "true")
         expect(p.locator('.desk-unit[data-unit="octave"]')).to_have_attribute("data-on", "true")
         expect(p.locator(".desk-msg-text")).not_to_have_text("Edit first")
-        assert p.locator(".desk-rack .held").count() == 0
+        # No dial or light is held, in either mode; in Play the unit's keys
+        # are, and nothing else (test_ui_desk_keys.py).
+        assert p.locator(".desk-rack .desk-dial-pair.held, .desk-rack .desk-dial.held, .desk-rack .desk-light.held").count() == 0
+        # (This stand-in has no pedal board: the pedal keys are off, not held.)
+        keys = p.locator(".desk-rack .desk-unit-key:not(.desk-pedal)").count()
+        assert keys == 9 and p.locator(".desk-rack .desk-pedal.end").count() == 3
+        assert p.locator(".desk-rack .held").count() == (keys if mode == "Play" else 0)
+        assert p.locator(".desk-rack .held:not(.desk-unit-key)").count() == 0
         page.close()
 
 
@@ -621,6 +682,7 @@ RACK = {
     "Rack plate": '.desk-plate[aria-label="Rack"]',
     "rack frame": ".desk-rack-frame",
     "rack tabs": ".desk-rack-tabs",
+    "rack count": ".desk-rack-count",
     **{f"{t} tab": f'.desk-tab[data-tab="{t}"]' for t in ("board", "vocal", "master")},
     **{f"place {i}": f'.desk-unit[data-slot="{i}"]' for i in range(8)},
     **{f"first unit's dial {i}": f'.desk-unit[data-slot="0"] .desk-dial-pair:nth-child({i + 1}) .desk-dial'
@@ -630,13 +692,18 @@ RACK = {
 }
 
 
+KEYS = {"up": ".desk-move-up", "down": ".desk-move-down", "remove": ".desk-remove", "pedal": ".desk-pedal"}
+
+
 def held(n):
-    """The light and name of each of the first `n` places, which a plugin
-    holds at rest."""
+    """The light, the name and the four keys (Move up and down, Remove, the
+    pedal) of each of the first `n` places, which a plugin holds at rest."""
     out = {}
     for i in range(n):
         out[f"light {i}"] = f'.desk-unit[data-slot="{i}"] .desk-light'
         out[f"name {i}"] = f'.desk-unit[data-slot="{i}"] .desk-unit-name'
+        for key, selector in KEYS.items():
+            out[f"{key} key {i}"] = f'.desk-unit[data-slot="{i}"] {selector}'
     return out
 
 

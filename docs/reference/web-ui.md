@@ -1507,9 +1507,9 @@ What works in it so far:
   is: in Play, Undo of a plugin moved is held ("move delay: held in Play,
   since moving a plugin changes the rig's shape. Edit to undo it."; the
   rack's Undo still says "Locked: move delay"), Undo of a dial or a light
-  is not. That Undo is the only control on the desk Play
-  holds so far (the rack's dials and lights are live in both); the unit's
-  keys, the mix and the panels bring the rest.
+  is not. Play also holds a rack unit's Move, Remove and pedal keys (below);
+  the rack's dials and lights are live in both; the mix and the panels
+  bring the rest.
 - **The rack** (#280's points 1, 5 and 6). A tab per channel and a third,
   **Master**, for the master's own plugins (its limiter is not shown there
   yet); the open tab is the rack's, kept in this browser. Under them a frame
@@ -1526,9 +1526,10 @@ What works in it so far:
   plugin's own BYPASS or Enable (the light does that job), nor a control
   that cannot be set (`deskDials`). A dial takes a drag, the wheel and the
   keys as a knob does and sends the same call; the light sends what the
-  rack's bypass button sends. Both work in Play and in Edit. The room
-  between the dials and the light is kept for the unit's keys (Move,
-  Remove, the pedal), which come next. While the agent or Sushi does not
+  rack's bypass button sends. Both work in Play and in Edit. Past eight
+  plugins the tab row says how many more, at its right ("+1 more", all of
+  them and that the rack scrolls in its `title`), in a place kept empty at
+  eight or fewer (`deskRackCount`). While the agent or Sushi does not
   answer, the chain last read for this run stays. The chain waits where the
   rack's does, for the profiles' first answer and while another rig's
   plugins are read, so dials are drawn once, never plain and then
@@ -1536,6 +1537,26 @@ What works in it so far:
   and never passes to another. `tests/test_ui_desk_rack.py`
   holds it, and walks it with `assert_holds` through a plugin off, a long
   name added, Edit, the engine down and the agent not answering.
+- **A unit's keys** (#280's points 2 and 4), between its dials and its
+  light, in the room kept for them: **Move** up and down, stacked; **Remove**,
+  on every unit, the plugin on or off; and the **pedal**, a round key the
+  light's size, edge and shadow, beside it, its treadle grey while no pedal
+  control is on the plugin and lit in the light's colour, with its glow,
+  while one is. Each is the old rack's own: Move and Remove send what the
+  old row's steps and Remove send (one Undo step each; a channel's last
+  plugin removed leaves blank plates), and the pedal key opens the old
+  row's pedal panel, the same selects and call, in a **popover over the
+  rack** under the unit, its right edge at the key's, so nothing moves (above
+  the unit where there is no room below; Escape, a press outside, the key
+  again or the frame scrolled close it). At a chain's end the impossible
+  Move is off in place, its reason in its `title`; the focus follows a
+  moved plugin. In Play all three are held, in place: unlit,
+  `aria-disabled`, and a press says "Edit first" (`deskUnitKeys`, asking
+  `playHeld`). A refusal marks the key as a refused dial is. Move's two
+  keys are 44 px wide and 24 px tall: two 44 px keys do not fit in a
+  unit's height. `tests/test_ui_desk_keys.py` holds them, and walks the rack
+  through Play and Edit, a plugin moved, one removed and undone, the
+  popover open and a pedal assigned.
 - **Under them, two empty frames**: Tuner, Song and Record; the mix. The
   pull requests that follow fill them in place.
 

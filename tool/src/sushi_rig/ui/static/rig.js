@@ -5859,3 +5859,63 @@ export function deskLight(name, bypassed) {
     ? { on: false, known: true, label: `${name}: off`, title: `${name} is off. Press to switch it on.` }
     : { on: true, known: true, label: `${name}: on`, title: `${name} is on. Press to switch it off.` };
 }
+
+// A unit's own keys (the plan's pull request 6; #280's points 2 and 4):
+// Move up and down, Remove, and the pedal, between its dials and its light.
+// Each is the old rack's own control and call (`move`, `removeUnit`, the
+// pedal badge and its panel); these decide how each key reads. `track` and
+// `index`: the unit's chain and its place in it. `opts`: `locked` (Play),
+// `removing` (its Remove sent and not yet answered), `removable`
+// (`removable`'s, the old rack's), and `pedal`, `{shown, on}`: whether this
+// rig has a pedal board at all (`pedalsShown`) and the controls on this
+// unit (`pedalOnTarget`).
+//
+// Each key: `held` (`playHeld`'s `{text, title}` in Play, else null: drawn
+// in place, unlit, aria-disabled, a press says "Edit first"), `off` (there
+// is nothing a press could do: Move at the chain's end, the pedal on a rig
+// with no board; drawn in place, unlit, its reason in `title`), `label`
+// for a screen reader, `title` the detail. Remove is on every unit, the
+// plugin on or off (#280.4). The pedal is `lit` while a control is on it,
+// as the light is lit while the plugin is on (#280.2).
+export function deskUnitKeys(track, index, opts = {}) {
+  const { locked = false, removing = false, removable: canRemove = true, pedal = {} } = opts;
+  const units = track && Array.isArray(track.units) ? track.units : [];
+  const name = units[index] ? units[index].name : "";
+  const chain = track ? track.name : "";
+  const step = (direction) => {
+    const held = playHeld(locked, "move");
+    const end = !canMove({ units }, index, direction);
+    const why = direction === "up" ? `${name} is first in ${chain}: it cannot go up.`
+      : `${name} is last in ${chain}: it cannot go down.`;
+    return { held, off: end, label: `Move ${name} ${direction}`,
+      title: held ? held.title : end ? why : `Move ${name} ${direction} one place in ${chain}. Undo puts it back.` };
+  };
+  const removeHeld = playHeld(locked, "remove");
+  const on = Array.isArray(pedal.on) ? pedal.on : [];
+  const shown = !!pedal.shown;
+  const pedalHeld = shown ? playHeld(locked, "pedal") : null;
+  const said = on.map(pedalName).join(", ");
+  const now = !shown ? "No pedal board on this rig." : on.length ? `${said} on ${name}.` : `No pedal on ${name}.`;
+  const does = !shown ? null : on.length ? "Press to change it." : "Press to assign one.";
+  return {
+    up: step("up"),
+    down: step("down"),
+    remove: { held: removeHeld, off: !canRemove, busy: !!removing, label: `Remove ${name}`,
+      title: removeHeld ? removeHeld.title : !canRemove ? `${name} is the rig's own: it cannot be removed here.`
+        : removing ? `Removing ${name}…` : `Remove ${name} from ${chain}, on or off. Undo puts it back.` },
+    pedal: { held: pedalHeld, off: !shown, lit: shown && on.length > 0,
+      label: `Pedal for ${name}: ${on.length ? said : "none"}`,
+      title: pedalHeld ? `${now}\n${pedalHeld.title}` : [now, does].filter(Boolean).join(" ") },
+  };
+}
+
+// How many plugins the open chain has past the eight that show (the owner,
+// 2 Dec 2026): `{label, title}` for a place of its own in the rack's tab
+// row, kept whether it says anything or not. "+1 more" past eight, and the
+// title how many in all and that the rack scrolls; empty at eight or fewer.
+export function deskRackCount(units, shown = DESK_UNITS) {
+  const all = Array.isArray(units) ? units.length : 0;
+  const past = Math.max(0, all - shown);
+  if (!past) return { label: "", title: "" };
+  return { label: `+${past} more`, title: `${all} plugins on this chain, ${shown} in sight: the rack scrolls to show the rest.` };
+}

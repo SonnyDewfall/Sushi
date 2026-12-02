@@ -1763,6 +1763,11 @@ html.on-desk .visualiser-settings { display: none; }
    the far right, at the same place on every unit. */
 .desk-rack-head { display: flex; align-items: center; gap: var(--space-2); height: 40px; flex: none; min-width: 0; }
 .desk-rack-head .desk-legend { flex: none; margin-right: var(--space-2); }
+/* Past eight plugins, how many more: its width always kept, empty or not. */
+.desk-rack-count {
+  flex: none; width: 88px; height: 20px; align-self: center; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: var(--size-body); font-weight: 600; line-height: 20px; color: var(--accent-soft);
+}
 .desk-rack-tabs { display: flex; gap: var(--space-2); flex: 1; min-width: 0; height: 100%; align-items: flex-start; overflow-x: auto; scrollbar-width: none; }
 .desk-tab {
   flex: none; width: 96px; height: 36px; margin: 0; padding: 0 var(--space-2); border: 1px solid var(--rack-shadow);
@@ -1821,8 +1826,45 @@ html.on-desk .visualiser-settings { display: none; }
 .desk-dial-name { font-size: var(--size-small); color: var(--muted); }
 .desk-dial-pair.failed .desk-dial { border-color: var(--refused); }
 .desk-dial-pair.failed .desk-dial-value { color: var(--refused); }
-/* Kept for the unit's keys to come: Move, Remove and the pedal. */
-.desk-unit-keys { flex: none; width: 152px; align-self: stretch; }
+/* The unit's keys, in the room kept for them (152 px): Move up and down,
+   stacked; Remove; and the pedal beside the light, in its family. Each is
+   44 px across; Move's two are half a unit's height each, as only two fit
+   in it. Their sizes never change: held, at an end, or refused, they
+   only fade or mark their edge. */
+.desk-unit-keys { flex: none; width: 152px; align-self: stretch; display: flex; align-items: center; gap: var(--space-2); }
+.desk-moves { flex: none; display: flex; flex-direction: column; gap: var(--space-1); }
+.desk-unit-key {
+  flex: none; margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  border: 1px solid var(--rack-shadow); background: var(--edge); color: var(--text);
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow); transition: transform 40ms, box-shadow 40ms;
+}
+.desk-unit-key:active:not([aria-disabled="true"]) { transform: translateY(3px); box-shadow: inset 0 1px 0 var(--key-highlight), 0 1px 0 var(--rack-shadow); }
+.desk-unit-key:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.desk-unit-key[aria-disabled="true"] { opacity: var(--fade); cursor: default; }
+.desk-unit-key.failed { border-color: var(--refused); }
+.desk-key-icon { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.desk-move { width: var(--control); height: 24px; border-radius: var(--radius-box); box-shadow: inset 0 1px 0 var(--key-highlight), 0 2px 0 var(--rack-shadow); }
+.desk-move:active:not([aria-disabled="true"]) { transform: translateY(1px); box-shadow: inset 0 1px 0 var(--key-highlight), 0 1px 0 var(--rack-shadow); }
+/* Round keys, the light's size and edge. */
+.desk-round { width: var(--control); height: var(--control); border-radius: var(--radius-round); }
+.desk-remove { color: var(--refused); }
+/* The pedal: beside the light, its treadle grey while nothing is on it and
+   lit in the light's colour, with its glow, while a control is. */
+.desk-pedal { margin-left: auto; color: var(--dim); }
+.desk-pedal .desk-key-icon { overflow: visible; }
+.desk-pedal.lit { color: var(--accent); }
+.desk-pedal.lit .desk-key-icon { filter: drop-shadow(0 0 4px var(--glow-accent)); }
+.desk-pedal[aria-expanded="true"] { border-color: var(--accent); }
+/* The pedal's popover: the old row's panel, over the rack at its key. */
+.desk-pedal-pop {
+  position: absolute; z-index: 2; width: 260px; padding: var(--space-3);
+  border: 1px solid var(--accent-edge); border-radius: var(--radius-box); background: var(--card-open);
+  box-shadow: 0 8px 24px var(--shadow-deep);
+}
+.desk-pedal-pop[hidden] { display: none; }
+.desk-pedal-pop .pedal-panel { margin: 0; padding: 0; border: none; background: none; }
+.desk-pedal-pop .pedal-pick { flex: 1 1 100%; min-width: 0; }
+.desk-pedal-pop .pedal-pick select { width: 100%; }
 /* The light: a round key at the far right, lit while the plugin is on. */
 .desk-light {
   flex: none; width: var(--control); height: var(--control); margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center;
