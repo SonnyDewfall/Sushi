@@ -5847,6 +5847,17 @@ export function deskDialAngle(p) {
   return Math.round((-135 + clamp01(isNumber(p) ? p : 0) * 270) * 10) / 10;
 }
 
+// The marks round a desk dial (the owner's, 2 Dec 2026), so a setting is
+// read at a glance: eleven, at 0, 10, ... 100 % of the pointer's own sweep
+// (`deskDialAngle`), those at 0, 50 and 100 % long. `{at, angle, long}`.
+export const DESK_DIAL_TICKS = 11;
+export function deskDialTicks(count = DESK_DIAL_TICKS) {
+  return Array.from({ length: count }, (_, i) => {
+    const at = i / (count - 1);
+    return { at, angle: deskDialAngle(at), long: i === 0 || i === (count - 1) / 2 || i === count - 1 };
+  });
+}
+
 // A unit's light: lit when the plugin is on (`bypassed` false), dark when
 // it is bypassed, and dark and not pressable when Sushi did not say (which
 // way a press would go would be a guess). Its words: `label` for a screen
@@ -5861,35 +5872,36 @@ export function deskLight(name, bypassed) {
 }
 
 // A unit's own keys (the plan's pull request 6; #280's points 2 and 4):
-// Move up and down, Remove, and the pedal, between its dials and its light.
-// Each is the old rack's own control and call (`move`, `removeUnit`, the
-// pedal badge and its panel); these decide how each key reads. `track` and
-// `index`: the unit's chain and its place in it. `opts`: `locked` (Play),
-// `removing` (its Remove sent and not yet answered), `removable`
-// (`removable`'s, the old rack's), and `pedal`, `{shown, on}`: whether this
-// rig has a pedal board at all (`pedalsShown`) and the controls on this
-// unit (`pedalOnTarget`).
+// its ears, which move it (dragged, or ArrowUp and ArrowDown on the left
+// one: the owner, 2 Dec 2026, in place of Move keys), Remove, and the
+// pedal, between its dials and its light. Each is the old rack's own control
+// and call (`move`, `removeUnit`, the pedal badge and its panel); these
+// decide how each reads. `track` and `index`: the unit's chain and its place
+// in it. `opts`: `locked` (Play), `removing` (its Remove sent and not yet
+// answered), `removable` (`removable`'s, the old rack's), and `pedal`,
+// `{shown, on}`: whether this rig has a pedal board at all (`pedalsShown`)
+// and the controls on this unit (`pedalOnTarget`).
 //
-// Each key: `held` (`playHeld`'s `{text, title}` in Play, else null: drawn
-// in place, unlit, aria-disabled, a press says "Edit first"), `off` (there
-// is nothing a press could do: Move at the chain's end, the pedal on a rig
-// with no board; drawn in place, unlit, its reason in `title`), `label`
-// for a screen reader, `title` the detail. Remove is on every unit, the
-// plugin on or off (#280.4). The pedal is `lit` while a control is on it,
-// as the light is lit while the plugin is on (#280.2).
+// Each: `held` (`playHeld`'s `{text, title}` in Play, else null: drawn in
+// place, unlit, aria-disabled, a press says "Edit first"), `label` for a
+// screen reader, `title` the detail. The ear: `up` and `down`, whether a
+// step that way is possible (`canMove`), the title saying which is not at
+// a chain's end. Remove: `off` when there is nothing a press could do (a
+// unit that is the rig's own), `busy` while one is in flight; it is on every
+// unit, the plugin on or off (#280.4). The pedal: `off` on a rig with no
+// board, `lit` while a control is on it, as the light is lit while the
+// plugin is on (#280.2).
+export const DESK_DRAG_WORDS = "Drag to move";
 export function deskUnitKeys(track, index, opts = {}) {
   const { locked = false, removing = false, removable: canRemove = true, pedal = {} } = opts;
   const units = track && Array.isArray(track.units) ? track.units : [];
   const name = units[index] ? units[index].name : "";
   const chain = track ? track.name : "";
-  const step = (direction) => {
-    const held = playHeld(locked, "move");
-    const end = !canMove({ units }, index, direction);
-    const why = direction === "up" ? `${name} is first in ${chain}: it cannot go up.`
-      : `${name} is last in ${chain}: it cannot go down.`;
-    return { held, off: end, label: `Move ${name} ${direction}`,
-      title: held ? held.title : end ? why : `Move ${name} ${direction} one place in ${chain}. Undo puts it back.` };
-  };
+  const moveHeld = playHeld(locked, "move");
+  const up = canMove({ units }, index, "up"), down = canMove({ units }, index, "down");
+  const end = !up && !down ? `${name} is alone in ${chain}: there is nowhere to move it.`
+    : !up ? `${name} is first in ${chain}: it cannot go up.`
+      : !down ? `${name} is last in ${chain}: it cannot go down.` : null;
   const removeHeld = playHeld(locked, "remove");
   const on = Array.isArray(pedal.on) ? pedal.on : [];
   const shown = !!pedal.shown;
@@ -5898,8 +5910,9 @@ export function deskUnitKeys(track, index, opts = {}) {
   const now = !shown ? "No pedal board on this rig." : on.length ? `${said} on ${name}.` : `No pedal on ${name}.`;
   const does = !shown ? null : on.length ? "Press to change it." : "Press to assign one.";
   return {
-    up: step("up"),
-    down: step("down"),
+    ear: { held: moveHeld, up, down, label: `Move ${name}`,
+      title: moveHeld ? `${DESK_DRAG_WORDS}.\n${moveHeld.title}`
+        : [`${DESK_DRAG_WORDS}, or ArrowUp and ArrowDown. Undo puts it back.`, end].filter(Boolean).join("\n") },
     remove: { held: removeHeld, off: !canRemove, busy: !!removing, label: `Remove ${name}`,
       title: removeHeld ? removeHeld.title : !canRemove ? `${name} is the rig's own: it cannot be removed here.`
         : removing ? `Removing ${name}…` : `Remove ${name} from ${chain}, on or off. Undo puts it back.` },
@@ -5907,6 +5920,61 @@ export function deskUnitKeys(track, index, opts = {}) {
       label: `Pedal for ${name}: ${on.length ? said : "none"}`,
       title: pedalHeld ? `${now}\n${pedalHeld.title}` : [now, does].filter(Boolean).join(" ") },
   };
+}
+
+// A unit dragged by its ears (the owner, 2 Dec 2026): where it would land.
+// `from`, its place; `dy`, how far the pointer has gone down (negative up)
+// since the press, in pixels, the frame's own scroll counted in; `pitch`,
+// one unit and the gap under it; `count`, the plugins on the chain (never a
+// blank plate: a drop below the last plugin puts it last). The place it is
+// nearest, from the first to the last.
+export function deskDropIndex(from, dy, pitch, count) {
+  if (!(count > 0) || !(pitch > 0)) return from;
+  const places = (isNumber(dy) ? dy : 0) / pitch;
+  // Half a place or more is a place, up as down.
+  const to = from + Math.sign(places) * Math.round(Math.abs(places));
+  return Math.min(count - 1, Math.max(0, to));
+}
+
+// Where each other unit sits while one is dragged from `from` towards `to`:
+// shifted by a place (`pitch`, up negative) to make room, or not at all.
+export function deskMakeRoom(i, from, to, pitch) {
+  if (i === from || from === to) return 0;
+  if (from < to && i > from && i <= to) return -pitch;
+  if (to < from && i >= to && i < from) return pitch;
+  return 0;
+}
+
+// The steps a drop sends: the old rack's own move, one place at a time
+// (POST /live/move has no "to"), `count` of them `direction`. The agent
+// keeps a run of moves of one plugin as one Undo step (history.py).
+export function deskMoveSteps(from, to) {
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from === to) return { direction: null, count: 0 };
+  return { direction: to < from ? "up" : "down", count: Math.abs(to - from) };
+}
+
+// The chain's plugins, in order, once the one at `from` is dropped at `to`:
+// what the rack shows when the drop's moves have landed.
+export function chainAfterDrop(order, from, to) {
+  const out = Array.isArray(order) ? [...order] : [];
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from >= out.length) return out;
+  const [moved] = out.splice(from, 1);
+  out.splice(Math.min(out.length, Math.max(0, to)), 0, moved);
+  return out;
+}
+
+// While a unit is dragged past eight, how far the frame scrolls each frame:
+// the pointer within `edge` px of the frame's top (`top`) or bottom
+// (`bottom`), or past it, scrolls that way, faster the nearer the edge, up
+// to `most` px; elsewhere, not at all.
+export const DESK_SCROLL_EDGE = 40;
+export const DESK_SCROLL_MOST = 12;
+export function deskDragScroll(y, top, bottom, edge = DESK_SCROLL_EDGE, most = DESK_SCROLL_MOST) {
+  if (!isNumber(y) || !isNumber(top) || !isNumber(bottom)) return 0;
+  const near = (into) => Math.ceil(most * Math.min(1, Math.max(0, (edge - into) / edge)));
+  if (y < top + edge) return -near(y - top);
+  if (y > bottom - edge) return near(bottom - y);
+  return 0;
 }
 
 // How many plugins the open chain has past the eight that show (the owner,

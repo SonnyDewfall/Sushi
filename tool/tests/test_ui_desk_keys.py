@@ -1,21 +1,27 @@
-"""A rack unit's keys on the desk (`#desk`, the UI plan of 2 Dec 2026, its
-pull request 6; #280's points 2 and 4): Move up and down, Remove and the
-pedal, in the room PR 5 kept for them between the dials and the light.
+"""A rack unit's keys and ears on the desk (`#desk`, the UI plan of 2 Dec
+2026, its pull request 6; #280's points 2 and 4, and the owner's two
+changes of 2 Dec: the pedal key's icon a gear, and a plugin moved by
+dragging its unit's ears in place of Move keys).
 
-Three parts, as test_ui_desk_rack.py is laid out. First rig.js's decision
-for them (`R.deskUnitKeys`) and the Play rule's rows they ask, imported into
-a bare page. Then the keys in Chromium at 1280x800 against a real agent over
-the stand-in rig (`ui_fake`), with its pedals where a test needs them: where
-they sit and their sizes, the pedal key the light's size; each key sending
-what the old rack's own control sends (the same POST bodies and Sushi calls,
-the same rig file written); Remove on a plugin on and off, one Undo each;
-Move's ends; the focus following a move; the pedal's two states and its
-popover, which is the old row's panel; all three held in Play and live in
-Edit; and a refusal marked on its key. Last, `assert_holds`, strict
-defaults, through Play and Edit, a plugin moved, a plugin removed and put
-back by Undo, the pedal's popover open, and a pedal assigned.
+Three parts, as test_ui_desk_rack.py is laid out. First rig.js's decisions
+(`R.deskUnitKeys`, and the drag's: where a drop lands, how the others make
+room, the steps it sends, the chain it leaves, the frame's scroll) and the
+Play rule's rows they ask, imported into a bare page. Then the rack in
+Chromium at 1280x800 against a real agent over the stand-in rig
+(`ui_fake`), with its pedals where a test needs them: where the keys and
+ears sit, the pedal key the light's size, the freed room empty; a drag
+sending what the old rack's Move sends, and one Undo taking it back; the
+keyboard on an ear; a drag let go by Escape or dropped outside; a drop
+below the last plugin; scrolling past eight; the focus following; Remove on
+a plugin on and off, live again at once after Undo; the pedal's two states
+and its popover, which is the old row's panel, and how the keyboard leaves
+it; all held in Play and live in Edit; and a refusal marked on its key or
+ear. Last, `assert_holds`, strict defaults, through Play, a plugin moved by
+drag, a plugin removed and put back by Undo, the pedal's popover open, and
+a pedal assigned.
 
-Not here: the real rig, a pedal pressed on a real board, a touch screen.
+Not here: the real rig, a pedal pressed on a real board, a touch screen
+(the drag is pointer events, driven here by the mouse).
 """
 
 from __future__ import annotations
@@ -34,7 +40,7 @@ from test_ui_desk_rack import PROFILED, RACK, boxes, dial_names, held, rack_draw
 from ui_fake import Served, harder_rig  # noqa: E402
 
 # --------------------------------------------------------------------------- #
-# rig.js: the decision
+# rig.js: the decisions
 # --------------------------------------------------------------------------- #
 
 CHAIN = {"name": "board", "units": [{"name": "overdrive"}, {"name": "octave"}, {"name": "delay"}]}
@@ -45,27 +51,27 @@ def keys(page, index, track=CHAIN, **opts):
                  {"track": track, "index": index, "opts": opts})
 
 
-def test_the_keys_of_a_unit_in_edit(blank):
+def test_the_keys_and_ears_of_a_unit_in_edit(blank):
     k = keys(blank, 1, pedal={"shown": True, "on": []})
-    assert k["up"] == {"held": None, "off": False, "label": "Move octave up",
-                       "title": "Move octave up one place in board. Undo puts it back."}
-    assert k["down"] == {"held": None, "off": False, "label": "Move octave down",
-                         "title": "Move octave down one place in board. Undo puts it back."}
+    assert k["ear"] == {"held": None, "up": True, "down": True, "label": "Move octave",
+                        "title": "Drag to move, or ArrowUp and ArrowDown. Undo puts it back."}
     assert k["remove"] == {"held": None, "off": False, "busy": False, "label": "Remove octave",
                            "title": "Remove octave from board, on or off. Undo puts it back."}
     assert k["pedal"] == {"held": None, "off": False, "lit": False, "label": "Pedal for octave: none",
                           "title": "No pedal on octave. Press to assign one."}
+    assert "up" not in k and "down" not in k, "the Move keys are gone"
 
 
-def test_moves_ends_are_off_with_the_reason(blank):
-    first, last = keys(blank, 0), keys(blank, 2)
-    assert first["up"]["off"] and not first["down"]["off"]
-    assert first["up"]["title"] == "overdrive is first in board: it cannot go up."
-    assert last["down"]["off"] and not last["up"]["off"]
-    assert last["down"]["title"] == "delay is last in board: it cannot go down."
-    # One plugin alone: neither way.
-    alone = keys(blank, 0, {"name": "vocal", "units": [{"name": "vocal_delay"}]})
-    assert alone["up"]["off"] and alone["down"]["off"]
+def test_an_ears_title_says_why_at_a_chains_end(blank):
+    first, last = keys(blank, 0)["ear"], keys(blank, 2)["ear"]
+    assert not first["up"] and first["down"]
+    assert first["title"] == "Drag to move, or ArrowUp and ArrowDown. Undo puts it back.\n" \
+                             "overdrive is first in board: it cannot go up."
+    assert last["up"] and not last["down"]
+    assert last["title"].endswith("\ndelay is last in board: it cannot go down.")
+    alone = keys(blank, 0, {"name": "vocal", "units": [{"name": "vocal_delay"}]})["ear"]
+    assert not alone["up"] and not alone["down"]
+    assert alone["title"].endswith("\nvocal_delay is alone in vocal: there is nowhere to move it.")
 
 
 def test_remove_is_on_every_unit_and_says_what_it_does(blank):
@@ -89,14 +95,13 @@ def test_the_pedal_is_lit_while_a_control_is_on_it(blank):
     assert keys(blank, 0)["pedal"]["off"]
 
 
-def test_in_play_all_three_are_held_by_the_one_rule(blank):
+def test_in_play_the_ears_remove_and_the_pedal_are_held_by_the_one_rule(blank):
     k = keys(blank, 1, locked=True, pedal={"shown": True, "on": ["a"]})
-    for which, why in (("up", "moving a plugin"), ("down", "moving a plugin"), ("remove", "removing a plugin"),
-                       ("pedal", "assigning a pedal")):
+    for which, why in (("ear", "moving a plugin"), ("remove", "removing a plugin"), ("pedal", "assigning a pedal")):
         assert k[which]["held"]["text"] == "Edit first", which
         assert k[which]["held"]["title"].startswith(f"Held in Play: {why}"), which
-    for which in ("up", "down", "remove"):
-        assert k[which]["title"] == k[which]["held"]["title"]
+    assert k["ear"]["title"] == "Drag to move.\n" + k["ear"]["held"]["title"]
+    assert k["remove"]["title"] == k["remove"]["held"]["title"]
     # The pedal still says what is on it, then why it is held; and it is
     # still lit, so assigned and not are told apart in Play too.
     assert k["pedal"]["title"].startswith("A on octave.\nHeld in Play: assigning a pedal")
@@ -107,18 +112,70 @@ def test_in_play_all_three_are_held_by_the_one_rule(blank):
     assert rule == [["held", None, True, True]] * 3
 
 
+def test_where_a_drop_lands(blank):
+    # From the third of three, 64 px a place: half a place or more is a place.
+    got = rigjs(blank, """return [[2, 0], [2, -31], [2, -32], [2, -64], [2, -128], [2, -500], [0, 200], [0, 500],
+        [1, 40], [2, null]].map(([from, dy]) => R.deskDropIndex(from, dy, 64, 3));""")
+    assert got == [2, 2, 1, 1, 0, 0, 2, 2, 2, 2]
+    # Below the last plugin, among blank plates: last (count is the plugins).
+    assert rigjs(blank, "return R.deskDropIndex(0, 64 * 6, 64, 3);") == 2
+    assert rigjs(blank, "return [R.deskDropIndex(0, 99, 64, 0), R.deskDropIndex(1, 99, 0, 3)];") == [0, 1]
+
+
+def test_the_others_make_room_for_the_one_dragged(blank):
+    # Dragged from 1 to 3: 2 and 3 go up a place; dragged from 3 to 1, 1 and
+    # 2 go down one; the rest stay, and so do all when it is where it was.
+    down = rigjs(blank, "return [0, 1, 2, 3, 4].map((i) => R.deskMakeRoom(i, 1, 3, 64));")
+    up = rigjs(blank, "return [0, 1, 2, 3, 4].map((i) => R.deskMakeRoom(i, 3, 1, 64));")
+    still = rigjs(blank, "return [0, 1, 2].map((i) => R.deskMakeRoom(i, 1, 1, 64));")
+    assert down == [0, 0, -64, -64, 0]
+    assert up == [0, 64, 64, 0, 0]
+    assert still == [0, 0, 0]
+
+
+def test_a_drop_sends_the_old_racks_steps_and_leaves_the_chain_it_asked_for(blank):
+    got = rigjs(blank, """return [R.deskMoveSteps(2, 0), R.deskMoveSteps(0, 2), R.deskMoveSteps(1, 1), R.deskMoveSteps(null, 1),
+        R.chainAfterDrop(['a', 'b', 'c'], 2, 0), R.chainAfterDrop(['a', 'b', 'c'], 0, 2), R.chainAfterDrop(['a', 'b', 'c'], 1, 1),
+        R.chainAfterDrop(['a', 'b'], 5, 0)];""")
+    assert got[:4] == [{"direction": "up", "count": 2}, {"direction": "down", "count": 2},
+                       {"direction": None, "count": 0}, {"direction": None, "count": 0}]
+    assert got[4:] == [["c", "a", "b"], ["b", "c", "a"], ["a", "b", "c"], ["a", "b"]]
+
+
+def test_near_the_frames_edges_a_drag_scrolls_it(blank):
+    # A frame from 100 to 600: within 40 px of an edge, or past it, faster
+    # the nearer, up to 12 px a frame; elsewhere, nothing.
+    got = rigjs(blank, "return [350, 141, 140, 120, 100, 50, 459, 460, 580, 600, 700, null].map((y) => R.deskDragScroll(y, 100, 600));")
+    assert got == [0, 0, 0, -6, -12, -12, 0, 0, 6, 12, 12, 0]
+
+
 # --------------------------------------------------------------------------- #
-# The keys on the screen
+# The keys and ears on the screen
 # --------------------------------------------------------------------------- #
+
+KEY = {"remove": ".desk-remove", "pedal": ".desk-pedal"}
+PITCH = 64  # a unit and the gap under it
+
 
 def key(p, unit, which):
-    selector = {"up": ".desk-move-up", "down": ".desk-move-down", "remove": ".desk-remove", "pedal": ".desk-pedal"}[which]
-    return p.locator(f'.desk-unit[data-unit="{unit}"] {selector}')
+    return p.locator(f'.desk-unit[data-unit="{unit}"] {KEY[which]}')
 
 
-def slot_key(p, slot, which):
-    selector = {"up": ".desk-move-up", "down": ".desk-move-down", "remove": ".desk-remove", "pedal": ".desk-pedal"}[which]
-    return p.locator(f'.desk-unit[data-slot="{slot}"] {selector}')
+def ear(p, unit, side="left"):
+    return p.locator(f'.desk-unit[data-unit="{unit}"] .desk-handle-{side}')
+
+
+def drag(p, handle, dy, dx=0, release=True, steps=12):
+    """Press `handle`'s middle, go `dy` down (up negative) and `dx` across,
+    and let go where `release`."""
+    b = handle.bounding_box()
+    x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+    p.mouse.move(x, y)
+    p.mouse.down()
+    p.mouse.move(x + dx, y + dy, steps=steps)
+    if release:
+        p.mouse.up()
+    return x, y
 
 
 def calls(p):
@@ -166,7 +223,20 @@ def css(locator, prop):
     return locator.evaluate(f"(e) => getComputedStyle(e).{prop}")
 
 
-def test_the_keys_sit_in_the_room_kept_for_them_the_pedal_the_lights_size(browser):
+def hit(p, x, y):
+    """What a press at (x, y) lands on: its class, and its unit's plugin."""
+    return p.evaluate("""([x, y]) => { const e = document.elementFromPoint(x, y); const u = e && e.closest('.desk-unit');
+        return [e ? e.getAttribute('class') : null, u ? u.dataset.unit || null : null]; }""", [x, y])
+
+
+def undo_on_desk(p, label):
+    button = p.locator(".desk-undo")
+    expect(button).to_have_attribute("title", f"Undo {label}")
+    button.click()
+    expect(p.locator(".desk-msg-text")).to_have_text(f"Undone: {label}")
+
+
+def test_the_keys_and_ears_sit_where_they_are_kept_the_pedal_the_lights_size(browser):
     with Served(harder_rig()) as s:
         page = desk_page(browser, s)
         p = page.page
@@ -174,15 +244,15 @@ def test_the_keys_sit_in_the_room_kept_for_them_the_pedal_the_lights_size(browse
         rooms = boxes(p, ".desk-unit .desk-unit-keys")
         assert {(r["x"], r["width"]) for r in rooms} == {(rooms[0]["x"], 152)}
         lights = boxes(p, ".desk-unit .desk-light")
-        for which, size in (("up", (44, 24)), ("down", (44, 24)), ("remove", (44, 44)), ("pedal", (44, 44))):
-            selector = {"up": ".desk-move-up", "down": ".desk-move-down", "remove": ".desk-remove", "pedal": ".desk-pedal"}[which]
-            got = boxes(p, f".desk-unit {selector}")
+        # Remove and the pedal where they were beside the Move keys: 52 px and
+        # 108 px into the room; the Move keys gone, and their room empty.
+        assert p.locator(".desk-move, .desk-move-up, .desk-move-down").count() == 0
+        for which, at in (("remove", 52), ("pedal", 108)):
+            got = boxes(p, f".desk-unit {KEY[which]}")
             assert len(got) == 9, which
-            # The same place and size on every unit, inside the room kept.
-            assert {(g["x"], g["width"], g["height"]) for g in got} == {(got[0]["x"], *size)}, which
-            for g, room in zip(got, rooms):
-                assert room["x"] <= g["x"] and g["x"] + g["width"] <= room["x"] + room["width"], which
-                assert room["y"] <= g["y"] and g["y"] + g["height"] <= room["y"] + room["height"], which
+            assert {(g["x"], g["width"], g["height"]) for g in got} == {(rooms[0]["x"] + at, 44, 44)}, which
+        for room in rooms[:8]:
+            assert hit(p, room["x"] + 26, room["y"] + room["height"] / 2)[0] == "desk-unit-keys"
         # The pedal key: the light's diameter, its edge and its shape, beside it.
         pedals = boxes(p, ".desk-unit .desk-pedal")
         for pedal, light in zip(pedals, lights):
@@ -192,7 +262,32 @@ def test_the_keys_sit_in_the_room_kept_for_them_the_pedal_the_lights_size(browse
         pedal, light = p.locator(".desk-unit .desk-pedal").first, p.locator(".desk-unit .desk-light").first
         for prop in ("borderTopWidth", "borderTopColor", "borderTopLeftRadius", "boxShadow", "backgroundColor"):
             assert css(pedal, prop) == css(light, prop), prop
-        assert css(pedal.locator("path"), "strokeWidth") == "2px"
+        # Its icon a gear, a ring of teeth and a hub, in the 2 px stroke.
+        gear = pedal.locator("svg.desk-gear")
+        expect(gear.locator("path")).to_have_count(1)
+        expect(gear.locator("circle")).to_have_count(1)
+        assert gear.locator("path").get_attribute("d").count("L") == 31
+        assert css(gear.locator("path"), "strokeWidth") == "2px" and css(gear.locator("circle"), "strokeWidth") == "2px"
+        # The ears: 54 px tall, at both ends of every unit, the left one in
+        # the tab order; a press lands on them in the gap beside them too.
+        for side in ("left", "right"):
+            got = boxes(p, f".desk-unit .desk-handle-{side}")
+            assert len(got) == 9 and {(g["width"], g["height"]) for g in got} == {(20, 54)}, side
+        left, right = ear(p, "overdrive").bounding_box(), ear(p, "overdrive", "right").bounding_box()
+        mid = left["y"] + left["height"] / 2
+        on = lambda x, side: hit(p, x, mid)[1] == "overdrive" and f"desk-handle-{side}" in hit(p, x, mid)[0].split()  # noqa: E731
+        for dx in (1, 19, 20 + 11):
+            assert on(left["x"] + dx, "left"), dx
+        assert not on(left["x"] + 20 + 13, "left")
+        for dx in (19, 0, -5):
+            assert on(right["x"] + dx, "right"), dx
+        assert not on(right["x"] - 8, "right")
+        expect(ear(p, "overdrive")).to_have_attribute("tabindex", "0")
+        assert ear(p, "overdrive", "right").get_attribute("tabindex") is None
+        expect(ear(p, "overdrive")).to_have_attribute("title", re.compile("^Drag to move"))
+        expect(ear(p, "overdrive", "right")).to_have_attribute("title", re.compile("^Drag to move"))
+        # (In Play, as this page is, an ear is not grabbed; Edit's is below.)
+        assert css(ear(p, "overdrive"), "cursor") == "default"
         # Labels are icons; the words are in each key's label and title.
         for k in p.locator(".desk-unit-key").all():
             assert k.inner_text().strip() == ""
@@ -201,37 +296,156 @@ def test_the_keys_sit_in_the_room_kept_for_them_the_pedal_the_lights_size(browse
     with Served() as s:
         page = desk(browser, s)
         p = page.page
-        # A blank plate has no keys.
+        # A blank plate has no keys, and its ears are not handles.
         expect(p.locator(".desk-unit.desk-blank")).to_have_count(5)
-        assert p.locator(".desk-unit.desk-blank .desk-unit-key").count() == 0
-        expect(p.locator(".desk-unit .desk-unit-key")).to_have_count(12)
+        assert p.locator(".desk-unit.desk-blank .desk-unit-key, .desk-unit.desk-blank .desk-handle").count() == 0
+        assert p.locator(".desk-unit.desk-blank [tabindex]").count() == 0
+        expect(p.locator(".desk-unit .desk-unit-key")).to_have_count(6)
+        expect(p.locator(".desk-unit .desk-handle")).to_have_count(6)
         page.close()
 
 
-def test_move_sends_what_the_old_racks_steps_send(browser):
+def test_a_drag_sends_what_the_old_racks_move_sends_and_one_undo_puts_it_back(browser):
+    """The delay dragged two places up by its ear, against the old rack's
+    Move pressed twice: the same POSTs and Sushi calls. The agent keeps the
+    run as one step: one Undo puts the chain back."""
     got = {}
     for screen in ("rack", "desk"):
         with Served() as s:
             page = rack(browser, s) if screen == "rack" else desk(browser, s)
             p = page.page
             sent = calls(p)
-            # Plugins that are on: the old rack minimises a row that is off,
-            # its steps with it.
-            for name, direction, after in (("delay", "up", ["overdrive", "delay", "octave"]),
-                                           ("overdrive", "down", ["delay", "overdrive", "octave"])):
-                if screen == "rack":
-                    p.get_by_role("button", name=f"Move {name} {direction}", exact=True).click()
-                else:
-                    key(p, name, direction).click()
-                until(lambda after=after: plugins(s) == after)
-                if screen == "desk":
-                    rack_drawn(p, after)
-            got[screen] = (list(sent), chain_writes(s))
+            if screen == "rack":
+                for after in (["overdrive", "delay", "octave"], ["delay", "overdrive", "octave"]):
+                    p.get_by_role("button", name="Move delay up", exact=True).click()
+                    until(lambda after=after: plugins(s) == after)
+            else:
+                drag(p, ear(p, "delay"), -2 * PITCH)
+                until(lambda: plugins(s) == ["delay", "overdrive", "octave"])
+                rack_drawn(p, ["delay", "overdrive", "octave"])
+                expect(p.locator(".desk-unit.lifted")).to_have_count(0)
+                assert p.locator(".desk-unit").evaluate_all("(us) => us.map((u) => u.style.transform)") == [""] * 8
+                expect(ear(p, "delay")).to_be_focused()
+                undo_on_desk(p, "move delay")
+                until(lambda: plugins(s) == ["overdrive", "octave", "delay"])
+                rack_drawn(p, ["overdrive", "octave", "delay"])
+            got[screen] = ([c for c in sent if c[0] == "live/move"], [w for w in chain_writes(s)][:2])
             page.close()
     assert got["desk"] == got["rack"]
-    assert got["desk"][0] == [("live/move", {"processor": "delay", "direction": "up"}),
-                              ("live/move", {"processor": "overdrive", "direction": "down"})]
-    assert got["desk"][1] == [("move", "delay", -1), ("move", "overdrive", 1)]
+    assert got["desk"][0] == [("live/move", {"processor": "delay", "direction": "up"})] * 2
+    assert got["desk"][1] == [("move", "delay", -1), ("move", "delay", -1)]
+
+
+def test_a_drop_below_the_last_plugin_puts_it_last(browser):
+    with Served() as s:
+        page = desk(browser, s)
+        p = page.page
+        sent = calls(p)
+        drag(p, ear(p, "overdrive"), 5 * PITCH)
+        until(lambda: plugins(s) == ["octave", "delay", "overdrive"])
+        rack_drawn(p, ["octave", "delay", "overdrive"])
+        assert sent == [("live/move", {"processor": "overdrive", "direction": "down"})] * 2
+        page.close()
+
+
+def test_while_dragged_the_unit_lifts_and_the_others_make_room(browser):
+    with Served() as s:
+        page = desk(browser, s)
+        p = page.page
+        sent = calls(p)
+        drag(p, ear(p, "overdrive", "right"), 2 * PITCH, release=False)
+        unit = p.locator('.desk-unit[data-unit="overdrive"]')
+        expect(unit).to_have_class(re.compile(r"\blifted\b"))
+        p.wait_for_timeout(300)
+        shifts = p.locator(".desk-unit").evaluate_all("(us) => us.map((u) => u.style.transform)")
+        assert shifts[:3] == [f"translateY({2 * PITCH}px)", f"translateY(-{PITCH}px)", f"translateY(-{PITCH}px)"]
+        assert shifts[3:] == [""] * 5
+        p.mouse.up()
+        until(lambda: plugins(s) == ["octave", "delay", "overdrive"])
+        rack_drawn(p, ["octave", "delay", "overdrive"])
+        assert [b for _, b in sent] == [{"processor": "overdrive", "direction": "down"}] * 2
+        page.close()
+
+
+def test_escape_or_a_drop_outside_the_rack_sends_nothing(browser):
+    with Served() as s:
+        page = desk(browser, s)
+        p = page.page
+        sent = calls(p)
+        drag(p, ear(p, "delay"), -2 * PITCH, release=False)
+        expect(p.locator('.desk-unit[data-unit="delay"]')).to_have_class(re.compile(r"\blifted\b"))
+        p.keyboard.press("Escape")
+        expect(p.locator(".desk-unit.lifted")).to_have_count(0)
+        p.mouse.up()
+        # Dropped over the mix, outside the rack's frame.
+        frame = p.locator(".desk-rack-frame").bounding_box()
+        x, _ = drag(p, ear(p, "delay"), -2 * PITCH, release=False)
+        p.mouse.move(frame["x"] + frame["width"] + 60, frame["y"] + 40, steps=6)
+        p.mouse.up()
+        expect(p.locator(".desk-unit.lifted")).to_have_count(0)
+        # A press with no drag moves nothing either.
+        e = ear(p, "delay").bounding_box()
+        p.mouse.click(e["x"] + e["width"] / 2, e["y"] + e["height"] / 2)
+        p.wait_for_timeout(800)
+        assert sent == [] and plugins(s) == ["overdrive", "octave", "delay"]
+        assert p.locator(".desk-unit").evaluate_all("(us) => us.map((u) => u.style.transform)") == [""] * 8
+        rack_drawn(p, ["overdrive", "octave", "delay"])
+        page.close()
+
+
+def test_the_keyboard_on_an_ear_moves_it_and_the_focus_follows(browser):
+    """ArrowUp and ArrowDown on a focused ear: a place each, the focus going
+    with the plugin, so the next press moves it again; at the top, a press
+    sends nothing, and the ear's title says why."""
+    with Served() as s:
+        page = desk(browser, s)
+        p = page.page
+        sent = calls(p)
+        ear(p, "delay").focus()
+        p.keyboard.press("ArrowUp")
+        until(lambda: plugins(s) == ["overdrive", "delay", "octave"])
+        rack_drawn(p, ["overdrive", "delay", "octave"])
+        expect(p.locator('.desk-unit[data-slot="1"][data-unit="delay"] .desk-handle-left')).to_be_focused()
+        p.keyboard.press("ArrowUp")
+        until(lambda: plugins(s) == ["delay", "overdrive", "octave"])
+        rack_drawn(p, ["delay", "overdrive", "octave"])
+        first = p.locator('.desk-unit[data-slot="0"][data-unit="delay"] .desk-handle-left')
+        expect(first).to_be_focused()
+        expect(first).to_have_attribute("title", re.compile(r"\ndelay is first in board: it cannot go up\.$"))
+        p.keyboard.press("ArrowUp")
+        p.wait_for_timeout(800)
+        assert [b for _, b in sent] == [{"processor": "delay", "direction": "up"}] * 2
+        assert plugins(s) == ["delay", "overdrive", "octave"]
+        p.keyboard.press("ArrowDown")
+        until(lambda: plugins(s) == ["overdrive", "delay", "octave"])
+        expect(p.locator('.desk-unit[data-slot="1"][data-unit="delay"] .desk-handle-left')).to_be_focused()
+        page.close()
+
+
+def test_past_eight_a_drag_near_the_frames_foot_scrolls_it(browser):
+    """Nine plugins: the first dragged down to the frame's foot and held
+    there scrolls the frame; dropped there, it goes last, and one Undo puts
+    it back."""
+    with Served(harder_rig()) as s:
+        page = desk_page(browser, s, unlocked=True, unlock_ms=LONG_ARM_MS)
+        p = page.page
+        expect(p.locator(".desk-unit .desk-light")).to_have_count(9)
+        before = plugins(s)
+        first = before[0]
+        frame = p.locator(".desk-rack-frame")
+        f = frame.bounding_box()
+        assert frame.evaluate("(e) => e.scrollTop") == 0
+        x, y = drag(p, ear(p, first), 0, release=False, steps=1)
+        p.mouse.move(x, y + 20, steps=4)
+        p.mouse.move(x, f["y"] + f["height"] - 6, steps=12)
+        until(lambda: frame.evaluate("(e) => e.scrollTop") >= frame.evaluate("(e) => e.scrollHeight - e.clientHeight") - 1)
+        assert frame.evaluate("(e) => e.scrollTop") > 0
+        p.mouse.up()
+        until(lambda: plugins(s) == before[1:] + [first])
+        expect(p.locator(".desk-unit").nth(8)).to_have_attribute("data-unit", first)
+        undo_on_desk(p, f"move {first}")
+        until(lambda: plugins(s) == before)
+        page.close()
 
 
 def test_remove_sends_what_the_old_racks_remove_sends(browser):
@@ -255,17 +469,11 @@ def test_remove_sends_what_the_old_racks_remove_sends(browser):
     assert got["desk"][1] == [("remove", "delay")]
 
 
-def undo_on_desk(p, label):
-    button = p.locator(".desk-undo")
-    expect(button).to_have_attribute("title", f"Undo {label}")
-    button.click()
-    expect(p.locator(".desk-msg-text")).to_have_text(f"Undone: {label}")
-
-
 @pytest.mark.parametrize("name, bypassed", [("delay", False), ("octave", True)])
 def test_remove_works_on_a_plugin_on_or_off_and_one_undo_puts_it_back(browser, served, name, bypassed):
     """#280.4: Remove is there whether the plugin is on or off, sends at one
-    press, and the one Undo brings it back as it was."""
+    press, and the one Undo brings it back as it was, its Remove live again
+    at once (the review of #300: it was dead for five seconds)."""
     s = served
     page = desk(browser, s)
     p = page.page
@@ -283,9 +491,11 @@ def test_remove_works_on_a_plugin_on_or_off_and_one_undo_puts_it_back(browser, s
     rack_drawn(p, ["overdrive", "octave", "delay"])
     assert s.rig.bypassed[name] is bypassed
     expect(p.locator(f'.desk-unit[data-unit="{name}"]')).to_have_attribute("data-on", str(not bypassed).lower())
-    # And it can be removed again at once: nothing of the first is held.
+    # Live again at once, not after a wait: Playwright's click would wait
+    # out an aria-disabled key, so it is looked at first, briefly.
+    expect(key(p, name, "remove")).not_to_have_attribute("aria-disabled", "true", timeout=800)
     key(p, name, "remove").click()
-    until(lambda: name not in plugins(s))
+    until(lambda: name not in plugins(s), timeout=1.5)
     page.close()
 
 
@@ -295,6 +505,7 @@ def test_removing_a_channels_last_plugin_leaves_blank_plates_and_undo_puts_it_ba
         p = page.page
         p.locator('.desk-tab[data-tab="vocal"]').click()
         rack_drawn(p, ["vocal_delay"])
+        expect(ear(p, "vocal_delay")).to_have_attribute("title", re.compile("there is nowhere to move it"))
         key(p, "vocal_delay", "remove").click()
         until(lambda: plugins(s, "vocal") == [])
         expect(p.locator(".desk-unit.desk-blank")).to_have_count(8)
@@ -306,70 +517,14 @@ def test_removing_a_channels_last_plugin_leaves_blank_plates_and_undo_puts_it_ba
         page.close()
 
 
-def test_moves_ends_are_off_in_place_and_send_nothing(browser):
-    with Served() as s:
-        page = desk(browser, s)
-        p = page.page
-        sent = calls(p)
-        for name, which, title in (("overdrive", "up", "overdrive is first in board: it cannot go up."),
-                                   ("delay", "down", "delay is last in board: it cannot go down.")):
-            k = key(p, name, which)
-            expect(k).to_have_attribute("aria-disabled", "true")
-            expect(k).to_have_class(re.compile(r"\bend\b"))
-            expect(k).to_have_attribute("title", title)
-            assert css(k, "opacity") == "0.45"
-            k.click(force=True)
-        for name, which in (("overdrive", "down"), ("octave", "up"), ("octave", "down"), ("delay", "up")):
-            expect(key(p, name, which)).not_to_have_attribute("aria-disabled", "true")
-            assert css(key(p, name, which), "opacity") == "1"
-        p.wait_for_timeout(800)
-        assert sent == [] and plugins(s) == ["overdrive", "octave", "delay"]
-        # The same size at the end as off it.
-        sizes = {(b["width"], b["height"]) for b in boxes(p, ".desk-unit .desk-move-up, .desk-unit .desk-move-down")}
-        assert sizes == {(44, 24)}
-        page.close()
-
-
-def test_the_focus_follows_the_plugin_it_moved(browser):
-    """Moved by its own key, from the keyboard: the focus goes with the
-    plugin to its new place, on the same key, so the next press moves it
-    again; at the top that key is off and a press sends nothing."""
-    with Served() as s:
-        page = desk(browser, s)
-        p = page.page
-        sent = calls(p)
-        key(p, "delay", "up").focus()
-        p.keyboard.press("Enter")
-        until(lambda: plugins(s) == ["overdrive", "delay", "octave"])
-        rack_drawn(p, ["overdrive", "delay", "octave"])
-        expect(p.locator('.desk-unit[data-slot="1"][data-unit="delay"] .desk-move-up')).to_be_focused()
-        p.keyboard.press("Enter")
-        until(lambda: plugins(s) == ["delay", "overdrive", "octave"])
-        rack_drawn(p, ["delay", "overdrive", "octave"])
-        first = p.locator('.desk-unit[data-slot="0"][data-unit="delay"] .desk-move-up')
-        expect(first).to_be_focused()
-        expect(first).to_have_attribute("aria-disabled", "true")
-        p.keyboard.press("Enter")
-        p.wait_for_timeout(800)
-        assert [path for path, _ in sent] == ["live/move", "live/move"]
-        assert plugins(s) == ["delay", "overdrive", "octave"]
-        # Down, from the top: it follows that way too.
-        p.keyboard.press("Tab")
-        expect(p.locator('.desk-unit[data-slot="0"] .desk-move-down')).to_be_focused()
-        p.keyboard.press("Enter")
-        until(lambda: plugins(s) == ["overdrive", "delay", "octave"])
-        expect(p.locator('.desk-unit[data-slot="1"][data-unit="delay"] .desk-move-down')).to_be_focused()
-        page.close()
-
-
 def pedal_lit_colour(p):
-    """The colour of a lit light's LED, which a lit pedal's treadle shares."""
+    """The colour of a lit light's LED, which a lit pedal key's gear shares."""
     return p.evaluate("""() => { const led = [...document.querySelectorAll('.desk-light.on .desk-light-led')][0];
         return getComputedStyle(led).backgroundColor; }""")
 
 
 def test_the_pedal_key_opens_the_old_rows_panel_and_assigns_as_it_does(browser):
-    """#280.2: unassigned, the treadle is grey and unlit; assigned, lit in the
+    """#280.2: unassigned, the gear is grey and unlit; assigned, lit in the
     light's colour, its control in the label and title. A press opens the old
     row's panel in a popover over the rack; a choice there sends what the old
     row's select sends, writes the same rig file, and the popover closes
@@ -385,6 +540,9 @@ def test_the_pedal_key_opens_the_old_rows_panel_and_assigns_as_it_does(browser):
                 panel = p.get_by_role("group", name="Pedal for overdrive")
                 panel.get_by_label("overdrive on/off").select_option("a")
                 until(lambda: midi_of(s) is not None)
+                # The agent's answer, before the board is pressed: the file is
+                # written before the bindings follow it.
+                expect(p.locator(".activity .pedal-result")).to_contain_text("Assigned A: board/overdrive on/off")
             else:
                 pedal = key(p, "overdrive", "pedal")
                 expect(pedal).to_have_attribute("aria-label", "Pedal for overdrive: none")
@@ -461,17 +619,82 @@ def test_the_popover_closes_by_its_key_escape_and_a_press_outside(browser):
         page.close()
 
 
-def test_all_three_are_held_in_play_and_live_in_edit(browser):
-    """In Play each key stays where it is, unlit, aria-disabled and still
-    pressable: a press sends nothing and the line says "Edit first", the why
-    in the key's title. In Edit, the same keys work."""
+def test_the_keyboard_never_leaves_the_popover_open_behind_it(browser):
+    """The review of #300: the popover is drawn after the rack's frame, and
+    closed only by a press or Escape, so Tab took the focus out of it with
+    the popover left open, and Shift+Tab from its first control landed on
+    the last unit's keys. Shift+Tab from its first control goes back to its
+    key, the popover still open; Tab from its last goes on to the unit's
+    light, and closes it; the focus going anywhere else closes it too."""
+    with Served(save=True, pedals=True) as s:
+        page = desk(browser, s)
+        p = page.page
+        pedal, pop = key(p, "octave", "pedal"), p.locator(".desk-pedal-pop")
+        pedal.click()
+        first = pop.get_by_label("octave on/off")
+        expect(first).to_be_focused()
+        p.keyboard.press("Shift+Tab")
+        expect(pedal).to_be_focused()
+        expect(pop).to_be_visible()
+        p.keyboard.press("Tab")
+        expect(pop).to_be_hidden()
+        expect(p.locator('.desk-unit[data-unit="octave"] .desk-light')).to_be_focused()
+        # Tab through it: its last control, then on to the light, closed.
+        pedal.click()
+        expect(first).to_be_focused()
+        p.keyboard.press("Tab")
+        expect(pop.get_by_label("octave pedal sweeps")).to_be_focused()
+        expect(pop).to_be_visible()
+        p.keyboard.press("Tab")
+        expect(p.locator('.desk-unit[data-unit="octave"] .desk-light')).to_be_focused()
+        expect(pop).to_be_hidden()
+        # The focus sent elsewhere (here, the board's tab): it closes.
+        pedal.click()
+        expect(first).to_be_focused()
+        p.locator('.desk-tab[data-tab="board"]').focus()
+        expect(pop).to_be_hidden()
+        expect(pedal).to_have_attribute("aria-expanded", "false")
+        assert midi_of(s) is None
+        page.close()
+
+
+def test_a_panel_opened_on_one_screen_does_not_open_on_the_next(browser):
+    """The review of #300: which panel is open is shared by the desk and the
+    rack, so one opened on the desk was open on the rack, and back."""
+    with Served(save=True, pedals=True) as s:
+        page = desk(browser, s)
+        p = page.page
+        key(p, "overdrive", "pedal").click()
+        expect(p.locator(".desk-pedal-pop")).to_be_visible()
+        p.evaluate("() => { location.hash = '#rack'; }")
+        p.wait_for_selector(".pedal-badge")
+        expect(p.locator(".pedal-panel")).to_have_count(0)
+        p.evaluate("() => { location.hash = '#desk'; }")
+        rack_drawn(p, ["overdrive", "octave", "delay"])
+        expect(p.locator(".desk-pedal-pop")).to_be_hidden()
+        expect(key(p, "overdrive", "pedal")).to_have_attribute("aria-expanded", "false")
+        # And the rack's own, the other way.
+        p.evaluate("() => { location.hash = '#rack'; }")
+        p.locator('.pedal-badge[aria-label^="Pedal for overdrive:"]').click()
+        expect(p.get_by_role("group", name="Pedal for overdrive")).to_be_visible()
+        p.evaluate("() => { location.hash = '#desk'; }")
+        rack_drawn(p, ["overdrive", "octave", "delay"])
+        p.wait_for_timeout(1200)
+        expect(p.locator(".desk-pedal-pop")).to_be_hidden()
+        page.close()
+
+
+def test_in_play_the_ears_remove_and_the_pedal_are_held_and_in_edit_they_work(browser):
+    """In Play each stays where it is, unlit, aria-disabled and still
+    pressable: a press, a drag or an arrow key sends nothing and the line
+    says "Edit first", the why in its title; an ear is not grabbed. In Edit
+    the same work."""
     with Served(save=True, pedals=True) as s:
         page = desk(browser, s, edit=False)
         p = page.page
         expect(p.locator(".desk-play")).to_have_class(re.compile(r"\blit\b"))
         sent = calls(p)
-        whys = {"up": "moving a plugin", "down": "moving a plugin", "remove": "removing a plugin",
-                "pedal": "assigning a pedal"}
+        whys = {"remove": "removing a plugin", "pedal": "assigning a pedal"}
         for which, why in whys.items():
             k = key(p, "octave", which)
             expect(k).to_have_class(re.compile(r"\bheld\b"))
@@ -481,17 +704,33 @@ def test_all_three_are_held_in_play_and_live_in_edit(browser):
             k.click(force=True)
             expect(p.locator(".desk-msg-text")).to_have_text("Edit first")
             expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(f"Held in Play: {why}"))
+        for side in ("left", "right"):
+            e = ear(p, "octave", side)
+            expect(e).to_have_class(re.compile(r"\bheld\b"))
+            expect(e).to_have_attribute("aria-disabled", "true")
+            expect(e).to_have_attribute("title", re.compile("^Drag to move.\nHeld in Play: moving a plugin"))
+            assert css(e, "cursor") == "default"
+        p.locator(".desk-msg-text").evaluate("(e) => { e.textContent = ''; }")
+        drag(p, ear(p, "octave"), -PITCH, release=False)
+        expect(p.locator(".desk-msg-text")).to_have_text("Edit first")
+        assert p.locator(".desk-unit.lifted").count() == 0
+        assert p.locator(".desk-unit").evaluate_all("(us) => us.map((u) => u.style.transform)") == [""] * 8
+        p.mouse.up()
+        ear(p, "delay").focus()
+        p.keyboard.press("ArrowUp")
+        expect(p.locator(".desk-msg-text")).to_have_text("Edit first")
         expect(p.locator(".desk-pedal-pop")).to_be_hidden()
         p.wait_for_timeout(800)
         assert sent == [] and plugins(s) == ["overdrive", "octave", "delay"] and midi_of(s) is None
-        # Every unit's keys, held alike.
-        expect(p.locator(".desk-unit .desk-unit-key.held")).to_have_count(12)
-        # Edit: the same keys, live.
+        # Every unit's, held alike: two ears and Remove and the pedal each.
+        expect(p.locator(".desk-unit .held")).to_have_count(12)
+        # Edit: the same, live.
         p.locator(".desk-edit").click()
         p.locator(".desk-edit").click()
         expect(p.locator(".desk-edit")).to_have_class(re.compile(r"\blit\b"))
-        expect(p.locator(".desk-unit .desk-unit-key.held")).to_have_count(0)
-        key(p, "octave", "up").click()
+        expect(p.locator(".desk-unit .held")).to_have_count(0)
+        assert css(ear(p, "octave"), "cursor") == "grab"
+        drag(p, ear(p, "octave"), -PITCH)
         until(lambda: plugins(s) == ["octave", "overdrive", "delay"])
         key(p, "octave", "pedal").click()
         expect(p.locator(".desk-pedal-pop").get_by_role("group", name="Pedal for octave")).to_be_visible()
@@ -511,10 +750,10 @@ def refuse(path, reason):
     return path, handler
 
 
-def test_a_refused_key_is_marked_failed_with_the_reason_until_a_press_goes_through(browser):
-    """As a dial is: the key's edge marked `failed`, "Refused: " and the
-    agent's reason in its title, the line saying it in a few words; the next
-    press of that key that goes through clears it."""
+def test_a_refused_key_or_ear_is_marked_failed_with_the_reason_until_one_goes_through(browser):
+    """As a dial is: the key's or ear's edge marked `failed`, "Refused: " and
+    the agent's reason in its title; the next press of it that goes through
+    clears it."""
     with Served(save=True, pedals=True) as s:
         page = desk(browser, s)
         p = page.page
@@ -526,14 +765,18 @@ def test_a_refused_key_is_marked_failed_with_the_reason_until_a_press_goes_throu
         expect(remove).to_have_attribute("title", re.compile(r"\nRefused: .*remove refused \(test\)"))
         assert "delay" in plugins(s)
         del s.rig.refuse["delay"]
-        # Move, refused by the agent.
-        up = key(p, "octave", "up")
+        # A move, refused by the agent: by the keyboard, then by a drag.
         p.route(*refuse("**/live/move", "move refused (test)"))
-        up.click()
-        expect(up).to_have_class(re.compile(r"\bfailed\b"))
-        expect(up).to_have_attribute("title", re.compile(r"\nRefused: move refused \(test\)$"))
+        ear(p, "octave").focus()
+        p.keyboard.press("ArrowUp")
+        for side in ("left", "right"):
+            expect(ear(p, "octave", side)).to_have_class(re.compile(r"\bfailed\b"))
+            expect(ear(p, "octave", side)).to_have_attribute("title", re.compile(r"\nRefused: move refused \(test\)$"))
         expect(p.locator(".desk-msg-text")).to_have_text("Not moved: octave up")
-        expect(key(p, "octave", "down")).not_to_have_class(re.compile(r"\bfailed\b"))
+        drag(p, ear(p, "delay"), -PITCH)
+        expect(ear(p, "delay")).to_have_class(re.compile(r"\bfailed\b"))
+        expect(p.locator(".desk-unit.lifted")).to_have_count(0)
+        rack_drawn(p, ["overdrive", "octave", "delay"])
         p.unroute_all(behavior="wait")
         # The pedal, refused by the agent: its key marked, the popover open.
         pedal = key(p, "overdrive", "pedal")
@@ -544,14 +787,18 @@ def test_a_refused_key_is_marked_failed_with_the_reason_until_a_press_goes_throu
         expect(pedal).to_have_attribute("title", re.compile(r"\nRefused: Not assigned: assign refused \(test\)$"))
         expect(p.locator(".desk-msg-text")).to_have_text(re.compile("^Not assigned"))
         p.unroute_all(behavior="wait")
-        # Each cleared by its next press that goes through.
+        # Each cleared by its next that goes through.
         p.locator(".desk-pedal-pop").get_by_label("overdrive on/off").select_option("b")
         until(lambda: midi_of(s) is not None)
         expect(pedal).not_to_have_class(re.compile(r"\bfailed\b"))
         expect(pedal).to_have_attribute("title", "B on overdrive. Press to change it.")
-        up.click()
+        ear(p, "octave").focus()
+        p.keyboard.press("ArrowUp")
         until(lambda: plugins(s) == ["octave", "overdrive", "delay"])
-        expect(key(p, "octave", "up")).not_to_have_class(re.compile(r"\bfailed\b"))
+        expect(ear(p, "octave")).not_to_have_class(re.compile(r"\bfailed\b"))
+        drag(p, ear(p, "delay"), -PITCH)
+        until(lambda: plugins(s) == ["octave", "delay", "overdrive"])
+        expect(ear(p, "delay")).not_to_have_class(re.compile(r"\bfailed\b"))
         key(p, "delay", "remove").click()
         until(lambda: "delay" not in plugins(s))
         page.close()
@@ -571,26 +818,29 @@ def play_state():
         p.locator(".desk-edit").click()
         p.locator(".desk-edit").click()
         expect(p.locator(".desk-edit")).to_have_class(re.compile(r"\blit\b"))
-        expect(p.locator(".desk-unit .desk-unit-key.held")).to_have_count(0)
+        expect(p.locator(".desk-unit .held")).to_have_count(0)
 
     return {"Play": (enter, leave)}
 
 
-def moved(s, track, name, after):
-    """`name` moved up one place by its own key, and back down by its own."""
+def moved_by_drag(s, track, name, after):
+    """`name` dragged up one place by its ear, measured once dropped, and
+    put back by an arrow key on its ear."""
     before = plugins(s, track)
 
     def enter(p):
-        key(p, name, "up").click()
+        drag(p, ear(p, name), -PITCH)
         until(lambda: plugins(s, track) == after)
         expect(p.locator(".desk-unit").nth(after.index(name))).to_have_attribute("data-unit", name)
+        expect(p.locator(".desk-unit.lifted")).to_have_count(0)
 
     def leave(p):
-        key(p, name, "down").click()
+        ear(p, name).focus()
+        p.keyboard.press("ArrowDown")
         until(lambda: plugins(s, track) == before)
         expect(p.locator(".desk-unit").nth(before.index(name))).to_have_attribute("data-unit", name)
 
-    return {"a plugin moved": (enter, leave)}
+    return {"a plugin moved by drag": (enter, leave)}
 
 
 def removed_and_undone(s, track, name):
@@ -639,10 +889,11 @@ def assigned(s, name):
 
 
 @pytest.mark.parametrize("rig", ["harder", "plain"])
-def test_nothing_moves_as_the_keys_are_pressed(browser, rig):
-    """REAL-RIG.md section 3 with the keys: every place, its light, name and
-    four keys, the first unit's dials, the tabs and the frame, where they
-    were and the size they were, through Play and Edit, a plugin moved, one
+def test_nothing_moves_as_the_keys_and_ears_are_used(browser, rig):
+    """REAL-RIG.md section 3 with the keys and ears: every place, its light,
+    name, ears, Remove and pedal, the first unit's dials and their ticks,
+    the tabs, the count and the frame, where they were and the size they
+    were, through Play, a plugin moved by drag (measured once dropped), one
     removed and put back by Undo, and (with the stand-in's pedals) the
     pedal's popover open and a pedal assigned. `assert_holds`, strict
     defaults. In every state measured, the same plugin in each place but
@@ -660,18 +911,20 @@ def test_nothing_moves_as_the_keys_are_pressed(browser, rig):
         # (the last on the plain rig, so the places after it are blank).
         second, third = chain[1], chain[2]
         swapped = [chain[1], chain[0], *chain[2:]]
-        states = {**play_state(), **moved(s, "board", second, swapped)}
+        states = {**play_state(), **moved_by_drag(s, "board", second, swapped)}
         states.update(removed_and_undone(s, "board", third))
         if not harder:
             states.update({**popover_open(third), **assigned(s, third)})
         seen = []
         walked = {name: (state if isinstance(state, tuple) else (state, lambda page: None))
                   for name, state in states.items()}
-        hold = assert_holds(p, {**RACK, **held(min(n, 8))}, watched(walked, p, seen))
+        controls = {**RACK, **held(min(n, 8))}
+        assert any(name.startswith("left ear") for name in controls) and "rack count" in controls
+        hold = assert_holds(p, controls, watched(walked, p, seen))
         assert hold.never_seen == []
         seen.append((f"after {list(states)[-1]}", who(p)))
-        at_move = [r for r in rest]
+        at_move = list(rest)
         at_move[0], at_move[1] = rest[1], rest[0]
         for name, places in seen:
-            assert places == (at_move if name == "a plugin moved" else rest), name
+            assert places == (at_move if name == "a plugin moved by drag" else rest), name
         page.close()

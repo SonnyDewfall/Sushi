@@ -9390,3 +9390,63 @@ popover's above-the-unit placing and its closing on a scroll of the frame
 are not tested; a refusal for unsaved work offers Save & assign on the
 rack's activity zone, which the desk's line cannot, so on the desk it only
 says it. *(2026-12-02)*
+
+**A rack unit's keys: the owner's changes and PR #300's review.** **The
+pedal key's icon is a gear**, eight teeth round a ring and a hub, in the
+same 2 px stroke, grey while no control is on the plugin and lit as the
+light while one is; the key is the light's size, edge and shadow as before.
+**A plugin is moved by dragging its unit's ears** ("Drag should be on the
+ends of the pedals as they fit in the rack"); the Move keys are gone, and
+the 52 px they had are left empty, so Remove, the pedal, the dials and the
+light are where they were. The ears have a grip between their screws, a
+hit area 54 px tall reaching past each into the gap beside it (32 px wide
+on the left, 26 px on the right; the light and the name are not covered),
+`cursor: grab` in Edit and not in Play, and "Drag to move" in their title.
+Dragged (pointer events), the unit lifts and follows the pointer and the
+others make room (transforms only, so no box moves); dropped inside the
+frame, the plugin goes to that place by the old rack's own call, POST
+/live/move, a step at a time, since the agent has no move to an index.
+**One drop is one Undo step**: `history.py` now keeps a run of one
+plugin's moves within two seconds as one entry, as it keeps a fader's
+drag, undone step by step, newest first (`test_agent_undo.py`: the merge,
+and one Undo taking back a plugin moved two places; both fail without the
+change). Two quick moves of one plugin on the old rack are now one Undo
+step too. Escape, a drop outside the frame or a press with no drag sends
+nothing; past eight, the pointer near the frame's top or bottom scrolls
+it; a drop below the last plugin puts it last; the places stay as drawn
+until the chain is the one the drop asked for, so nothing is drawn halfway.
+The left ear is focusable: ArrowUp and ArrowDown move a place and the focus
+follows; at a chain's end its title says why. In Play a press, drag or
+arrow on an ear says "Edit first" and moves nothing. Decisions in rig.js
+with their tests: `deskUnitKeys` (its `ear`), `deskDropIndex`,
+`deskMakeRoom`, `deskMoveSteps`, `chainAfterDrop`, `deskDragScroll`.
+**Ticks round each dial** (the owner's): eleven, at 0, 10 … 100 % of the
+pointer's 270° (`deskDialTicks`), those at 0, 50 and 100 % longer and in a
+lighter grey (`--dim` over `--lamp-off`); inside the dial's 36 px box, its
+face shrunk from 36 to 26 px, so the box, the text beside it and the unit
+are as they were; they fade with the dial when the plugin is off. The
+review's findings, each with a test that failed before: **Remove was dead
+for five seconds after Remove and a quick Undo** (a done remove was kept
+until it expired): it is forgotten once its plugin is gone from the
+chains, as the rack's row does; **the test meant to catch it could not
+fail** (a click waits out `aria-disabled`): it now looks at the key first,
+briefly, and failed on the code before; **the keyboard could leave the
+pedal popover open, and Shift+Tab from it landed on the last unit**: the
+focus leaving the popover or its key for anything else closes it,
+Shift+Tab from its first control goes to its key and Tab from its last to
+the unit's light; **a pedal panel opened on one screen opened on the
+other**: a change of screen closes it. **The CI failure** at 93406c3
+(`test_the_pedal_key_opens_the_old_rows_panel_and_assigns_as_it_does`):
+the wait that timed out was the stand-in board's press turning the
+overdrive off, on the old rack's side, which pressed as soon as the rig
+file was written; the agent writes the file and only then follows it with
+its bindings (`_midi_sync`), so a press in between is not heard. A probe
+that slows `_midi_sync` by half a second loses the press every time in
+that order, and hears it when the test first waits for the agent's answer,
+as `test_ui_midi_assign.py` does; the test now waits for it. That test
+passed 20 runs alone; `test_ui_desk_keys.py`, 28 tests, five whole runs.
+Made sure the drag, the held drag and the quick-Undo Remove tests can
+fail: with nothing sent on a drop, with Play's check taken out of a press
+on an ear, and with the fix for the review's bug taken out. Not run on
+the rig, nor on a touch screen; the drag is pointer events and was driven
+here by the mouse only. *(2026-12-02)*

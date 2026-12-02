@@ -130,6 +130,17 @@ def test_a_dials_pointer_sweeps_as_the_racks_arcs(blank):
     assert got == [-135, 0, 135, -135, 135, -135, -67.5]
 
 
+def test_a_dials_ticks_mark_its_sweep_the_ends_and_middle_long(blank):
+    got = rigjs(blank, "return [R.DESK_DIAL_TICKS, R.deskDialTicks(), R.deskDialAngle(0), R.deskDialAngle(1)];")
+    count, ticks, zero, one = got
+    assert count == 11 and len(ticks) == 11
+    assert [t["at"] for t in ticks] == pytest.approx([i / 10 for i in range(11)])
+    assert [t["long"] for t in ticks] == [i in (0, 5, 10) for i in range(11)]
+    # At the pointer's own angles: the first where it points at 0, the last at 1.
+    assert ticks[0]["angle"] == zero == -135 and ticks[10]["angle"] == one == 135 and ticks[5]["angle"] == 0
+    assert [t["angle"] for t in ticks] == [-135 + 27 * i for i in range(11)]
+
+
 def test_a_units_light_is_lit_when_the_plugin_is_on(blank):
     got = rigjs(blank, "return [false, true, null, undefined].map((b) => R.deskLight('delay', b));")
     assert got[0] == {"on": True, "known": True, "label": "delay: on", "title": "delay is on. Press to switch it off."}
@@ -286,6 +297,48 @@ def test_each_dials_value_and_name_sit_beside_it_as_tall_as_it_and_centred(brows
             assert vl == nl == tl and tt <= vt < vb <= nt < nb <= tt + th, g
             assert (vt - tt) == pytest.approx(tt + th - nb, abs=1), g
             assert g["value"] and g["name"], g
+        page.close()
+
+
+def test_each_dial_has_eleven_ticks_round_its_face_inside_its_box(browser):
+    """The owner, 2 Dec 2026: marks round each dial, so a setting is read
+    at a glance. Eleven, the 1st, 6th and 11th longer and lighter; the 1st
+    and 11th where the pointer points at 0 and at 1; all inside the dial's
+    box, which is the size it was, outside its face."""
+    with Served() as s:
+        page = desk_page(browser, s)
+        p = page.page
+        expect(dial_names(p, "overdrive")).to_have_text(PROFILED)
+        got = p.evaluate("""() => [...document.querySelectorAll('.desk-dial')].map((dial) => {
+            const box = dial.getBoundingClientRect(), face = dial.querySelector('.desk-dial-face').getBoundingClientRect();
+            const cx = box.left + box.width / 2, cy = box.top + box.height / 2;
+            const ticks = [...dial.querySelectorAll('.desk-tick')].map((t) => {
+              const r = t.getBoundingClientRect(), len = t.getTotalLength(), a = t.getPointAtLength(0), b = t.getPointAtLength(len);
+              return {long: t.classList.contains('desk-tick-long'), len, angle: Math.atan2(b.x - a.x, -(b.y - a.y)) * 180 / Math.PI,
+                      colour: getComputedStyle(t).stroke, inside: r.left >= box.left - 0.5 && r.right <= box.right + 0.5
+                        && r.top >= box.top - 0.5 && r.bottom <= box.bottom + 0.5,
+                      out: Math.hypot((r.left + r.right) / 2 - cx, (r.top + r.bottom) / 2 - cy)};
+            });
+            return {box: [box.width, box.height], face: face.width, ticks};})""")
+        assert len(got) == 9
+        for dial in got:
+            assert dial["box"] == [36, 36] and dial["face"] == 26
+            ticks = dial["ticks"]
+            assert len(ticks) == 11
+            assert [t["long"] for t in ticks] == [i in (0, 5, 10) for i in range(11)]
+            short = [t for t in ticks if not t["long"]]
+            assert min(t["len"] for t in ticks if t["long"]) > max(t["len"] for t in short)
+            assert len({t["colour"] for t in short}) == 1 and ticks[0]["colour"] not in {t["colour"] for t in short}
+            assert all(t["inside"] for t in ticks)
+            # Outside the face (its radius 13), each along the pointer's angle.
+            assert all(t["out"] > 13 for t in ticks)
+            assert [round(t["angle"]) for t in ticks] == [-135 + 27 * i for i in range(11)]
+        # The pointer's angles at 0 and 1 are the first's and the last's.
+        assert rigjs(p, "return [R.deskDialAngle(0), R.deskDialAngle(1)];") == [-135, 135]
+        # A plugin off fades its ticks with its dials.
+        octave = p.locator('.desk-unit[data-unit="octave"] .desk-dials')
+        assert octave.evaluate("(e) => getComputedStyle(e).opacity") == "0.45"
+        assert octave.locator(".desk-dial-ticks").count() == 3
         page.close()
 
 
@@ -498,10 +551,10 @@ def test_dials_and_lights_work_in_play_and_in_edit(browser, mode):
         # are, and nothing else (test_ui_desk_keys.py).
         assert p.locator(".desk-rack .desk-dial-pair.held, .desk-rack .desk-dial.held, .desk-rack .desk-light.held").count() == 0
         # (This stand-in has no pedal board: the pedal keys are off, not held.)
-        keys = p.locator(".desk-rack .desk-unit-key:not(.desk-pedal)").count()
+        keys = p.locator(".desk-rack .desk-remove, .desk-rack .desk-handle").count()
         assert keys == 9 and p.locator(".desk-rack .desk-pedal.end").count() == 3
         assert p.locator(".desk-rack .held").count() == (keys if mode == "Play" else 0)
-        assert p.locator(".desk-rack .held:not(.desk-unit-key)").count() == 0
+        assert p.locator(".desk-rack .held:not(.desk-remove):not(.desk-handle)").count() == 0
         page.close()
 
 
@@ -692,18 +745,18 @@ RACK = {
 }
 
 
-KEYS = {"up": ".desk-move-up", "down": ".desk-move-down", "remove": ".desk-remove", "pedal": ".desk-pedal"}
+KEYS = {"left ear": ".desk-handle-left", "right ear": ".desk-handle-right", "remove": ".desk-remove", "pedal": ".desk-pedal"}
 
 
 def held(n):
-    """The light, the name and the four keys (Move up and down, Remove, the
-    pedal) of each of the first `n` places, which a plugin holds at rest."""
+    """The light, the name, the ears that move it, and its Remove and pedal
+    keys, of each of the first `n` places, which a plugin holds at rest."""
     out = {}
     for i in range(n):
         out[f"light {i}"] = f'.desk-unit[data-slot="{i}"] .desk-light'
         out[f"name {i}"] = f'.desk-unit[data-slot="{i}"] .desk-unit-name'
         for key, selector in KEYS.items():
-            out[f"{key} key {i}"] = f'.desk-unit[data-slot="{i}"] {selector}'
+            out[f"{key} {i}"] = f'.desk-unit[data-slot="{i}"] {selector}'
     return out
 
 

@@ -7223,9 +7223,10 @@ function deskFrame() {
 // Move, Remove and the pedal. Past eight units the frame scrolls inside
 // itself; it never grows. The calls are the rack's own: a dial sends what a
 // knob sends (`parameterIo`, `mixIo`), the light what the bypass button
-// does, Move and Remove what the old row's steps and Remove send (`move`,
-// `removeUnit`), and the pedal key opens the old row's pedal panel
-// (`pedalPanelIn`), in a popover laid over the rack, so nothing moves.
+// does, a unit dragged by its ears what the old row's steps send (`move`,
+// a step at a time), Remove what the old row's Remove sends (`removeUnit`),
+// and the pedal key opens the old row's pedal panel (`pedalPanelIn`), in a
+// popover laid over the rack, so nothing moves.
 
 function deskRackPlate(regions) {
   regions.rackTabs = h("div", { class: "desk-rack-tabs", role: "tablist", "aria-label": "Chains" });
@@ -7238,9 +7239,33 @@ function deskRackPlate(regions) {
   regions.rackPopPanel = h("div", { class: "pedal-panel-slot" });
   regions.rackPop = h("div", { class: "desk-pedal-pop", hidden: true,
     onkeydown: (event) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      deskPopClose(true);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        deskPopClose(true);
+        return;
+      }
+      // The popover is drawn after the frame, so the page's own order would
+      // take Shift+Tab out of it to the last unit's keys, and Tab to the
+      // plate after the rack: it goes from its first control back to its
+      // key, and from its last on to what follows the key on its unit.
+      if (event.key !== "Tab") return;
+      const controls = [...regions.rackPop.querySelectorAll("select, button, input")].filter((c) => !c.disabled);
+      const key = deskPopKey();
+      if (!key || !controls.length) return;
+      if (event.shiftKey && event.target === controls[0]) {
+        event.preventDefault();
+        key.focus({ preventScroll: true });
+      } else if (!event.shiftKey && event.target === controls[controls.length - 1]) {
+        const after = key.closest(".desk-unit").querySelector(".desk-light");
+        if (after) { event.preventDefault(); after.focus({ preventScroll: true }); }
+      }
+    },
+    // The focus gone from the popover to anything but its key: it closes,
+    // so the keyboard never leaves it open behind.
+    onfocusout: (event) => {
+      const to = event.relatedTarget;
+      if (!to || regions.rackPop.contains(to) || to === deskPopKey()) return;
+      deskPopClose(false);
     } }, regions.rackPopPanel);
   regions.rackFrame.addEventListener("scroll", () => { if (!regions.rackPop.hidden) deskPopClose(false); });
   // Past eight plugins, how many more (`R.deskRackCount`), at the tab
@@ -7253,15 +7278,19 @@ function deskRackPlate(regions) {
   return regions.rackPlate;
 }
 
+// The pedal key of the open popover, or null.
+function deskPopKey() {
+  const key = state.pedalUi.open;
+  return key === null ? null : [...document.querySelectorAll(".desk-unit [data-pedal]")].find((b) => b.dataset.pedal === key) || null;
+}
+
 // The desk's pedal popover closed, the focus back on its key where asked.
 function deskPopClose(refocusKey) {
-  const pu = state.pedalUi;
-  const key = pu.open;
+  const button = deskPopKey();
+  const key = state.pedalUi.open;
   if (key === null) return;
   pedalToggle(key, true);
-  if (!refocusKey) return;
-  const button = [...document.querySelectorAll(".desk-unit [data-pedal]")].find((b) => b.dataset.pedal === key);
-  if (button) button.focus({ preventScroll: true });
+  if (refocusKey && button) button.focus({ preventScroll: true });
 }
 
 // A press outside the open popover, and outside the key that opened it, closes it.
@@ -7293,8 +7322,14 @@ function renderDeskRack(regions, model) {
   const rig = known ? state.health.body.rig || {} : {};
   const run = runKey();
   const held = !!model && (chainReading() || profilesDue());
-  if (model && !held) { kept.model = model; kept.run = run; }
-  else if (known && (!rig.running || kept.run !== run)) { kept.model = null; kept.run = null; }
+  if (model && !held) {
+    kept.model = model; kept.run = run;
+    // A Remove that went through, forgotten once its plugin is gone from the
+    // chains, as the rack's row does when it goes: one put back by Undo is
+    // then a plugin like any other, its Remove live at once.
+    const names = new Set(model.tracks.flatMap((t) => t.units.map((u) => u.name)));
+    for (const [name, now] of [...state.removing]) if (now.done && !names.has(name)) state.removing.delete(name);
+  } else if (known && (!rig.running || kept.run !== run)) { kept.model = null; kept.run = null; }
   const tabs = R.rackTabs(kept.model);
   if (model && !held) {
     const name = rig.config_name ?? null;
@@ -7344,6 +7379,10 @@ function renderDeskRack(regions, model) {
   const active = document.activeElement;
   const from = active && regions.rackFrame.contains(active) ? active.closest(".desk-unit") : null;
   const keep = from && from.dataset.unit ? { unit: from.dataset.unit, focus: active.dataset.focus || null } : null;
+  // A unit dragged, or dropped and its moves on their way: the places stay
+  // as they are drawn (lifted, and the rest making room) until the chain is
+  // what the drop asked for, so nothing is drawn halfway and shuffled.
+  if (deskDragHolds(track)) { deskPedalPop(regions, all); return; }
   while (all.length > slots.length) {
     const slot = all.pop();
     slot.el.remove();
@@ -7420,22 +7459,223 @@ function deskUnitSlot(slot, unit, i, track) {
     if (!unit) delete slot.el.dataset.on;
   }
   if (!unit) slot.keys = null;
-  // Its keys, drawn in place every time: a neighbour moved or added from
-  // elsewhere changes Move's ends, and must not rebuild the unit.
+  // Its keys and ears, drawn in place every time: a neighbour moved or
+  // added from elsewhere changes where it can go, and must not rebuild it.
   else if (slot.keys) drawDeskKeys(slot, unit, track, i);
 }
 
 function deskUnitParts(slot, unit, dials) {
-  return [
-    deskEar(),
+  const left = deskHandle(slot, "left"), right = deskHandle(slot, "right");
+  const parts = [
+    left,
     h("span", { class: "desk-unit-tape", style: `background:${swatch(unit)}`, "aria-hidden": "true" }),
     h("span", { class: "desk-unit-name", title: unit.name }, unit.name),
     h("div", { class: "desk-dials" }, dials.map((c) => deskDial(unit, c))),
     deskUnitKeys(slot, unit),
     deskLight(unit, slot),
-    deskEar(),
+    right,
   ];
+  slot.keys.ears = [left, right];
+  return parts;
 }
+
+// A unit's ear: its handle (the owner, 2 Dec 2026: "Drag should be on the
+// ends of the pedals as they fit in the rack"). Pressed and dragged, the
+// unit lifts and follows the pointer, and the others make room; dropped, it
+// is moved there (`deskDrop`). The left one also takes the keyboard:
+// ArrowUp and ArrowDown move it a place. A grip between its screws; its
+// hit area reaches past it into the gap beside it (style.css), the same in
+// Play and in Edit.
+function deskHandle(slot, side) {
+  const el = h("span", { class: `desk-ear desk-handle desk-handle-${side}`,
+    ...(side === "left" ? { tabindex: 0, role: "button", "data-focus": "ear", "aria-keyshortcuts": "ArrowUp ArrowDown" }
+      : { "aria-hidden": "true" }) },
+  h("span", { class: "desk-screw" }), h("span", { class: "desk-grip", "aria-hidden": "true" }, h("span"), h("span"), h("span")),
+  h("span", { class: "desk-screw" }));
+  el.addEventListener("pointerdown", (event) => deskDragStart(slot, el, event));
+  el.addEventListener("pointermove", (event) => deskDragMove(event));
+  el.addEventListener("pointerup", (event) => deskDragEnd(event));
+  el.addEventListener("pointercancel", () => deskDragCancel());
+  el.addEventListener("lostpointercapture", () => { if (deskDrag && deskDrag.phase === "drag") deskDragCancel(); });
+  if (side === "left") el.addEventListener("keydown", (event) => deskEarKey(slot, event));
+  return el;
+}
+
+// ArrowUp or ArrowDown on a unit's ear: a place that way, as a drop one
+// place away; the focus follows the plugin (`renderDeskRack`). Held in Play;
+// at a chain's end, nothing (the ear's title says why).
+function deskEarKey(slot, event) {
+  if (event.key === "Escape" && deskDrag) { event.preventDefault(); deskDragCancel(); return; }
+  const direction = event.key === "ArrowUp" ? "up" : event.key === "ArrowDown" ? "down" : null;
+  if (!direction) return;
+  event.preventDefault();
+  const ear = slot.keys && slot.keys.view ? slot.keys.view.ear : null;
+  if (!ear || deskDrag) return;
+  if (ear.held) { deskRefuse(ear.held); return; }
+  if (!ear[direction]) return;
+  deskMove(slot, slot.el.dataset.unit, direction);
+}
+
+// The drag (one at a time): `phase` "drag" while the pointer holds it,
+// "sending" while its moves go, "settling" until the chain shows them.
+let deskDrag = null;
+const DESK_DRAG_START = 4;   // px the pointer goes before a press is a drag
+const DESK_DRAG_SETTLE_MS = 3000;
+
+function deskDragStart(slot, ear, event) {
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  const view = slot.keys && slot.keys.view ? slot.keys.view.ear : null;
+  if (!view) return;
+  event.preventDefault();  // no text selected, no page scrolled by a finger
+  const handle = slot.el.querySelector('[data-focus="ear"]');
+  if (handle) handle.focus({ preventScroll: true });
+  if (view.held) { deskRefuse(view.held); return; }
+  if (deskDrag) return;
+  const regions = state.regions;
+  const all = regions.rackSlots;
+  const from = all.indexOf(slot);
+  const order = all.map((s) => s.el.dataset.unit || null).filter(Boolean);
+  const pitch = all.length > 1 ? all[1].el.offsetTop - all[0].el.offsetTop : slot.el.offsetHeight;
+  ear.setPointerCapture(event.pointerId);
+  ear.dataset.dragging = String(event.pointerId);
+  deskDrag = { phase: "drag", slot, ear, pointer: event.pointerId, name: slot.el.dataset.unit, from, to: from,
+    order, count: order.length, pitch, startY: event.clientY, startScroll: regions.rackFrame.scrollTop,
+    x: event.clientX, y: event.clientY, moved: false, frame: null, until: 0 };
+}
+
+function deskDragMove(event) {
+  const d = deskDrag;
+  if (!d || d.phase !== "drag" || event.pointerId !== d.pointer) return;
+  d.x = event.clientX;
+  d.y = event.clientY;
+  if (!d.moved && Math.abs(d.y - d.startY) < DESK_DRAG_START) return;
+  if (!d.moved) {
+    d.moved = true;
+    d.slot.el.classList.add("lifted");
+    state.regions.rackFrame.classList.add("dragging");
+    deskDragScrolling();
+  }
+  deskDragDraw();
+}
+
+// The lifted unit where the pointer has it (kept between the first place
+// and the last plugin's), and the others making room for where it would land.
+function deskDragDraw() {
+  const d = deskDrag;
+  const frame = state.regions.rackFrame;
+  const dy = d.y - d.startY + (frame.scrollTop - d.startScroll);
+  d.to = R.deskDropIndex(d.from, dy, d.pitch, d.count);
+  const lift = Math.min((d.count - 1 - d.from) * d.pitch, Math.max(-d.from * d.pitch, dy));
+  state.regions.rackSlots.forEach((s, i) => {
+    const y = i === d.from ? lift : i < d.count ? R.deskMakeRoom(i, d.from, d.to, d.pitch) : 0;
+    s.el.style.transform = y ? `translateY(${y}px)` : "";
+  });
+}
+
+// Past eight, the pointer near the frame's top or bottom scrolls it, a
+// little each frame, for as long as the drag lasts.
+function deskDragScrolling() {
+  const d = deskDrag;
+  if (!d || d.phase !== "drag") return;
+  const frame = state.regions.rackFrame;
+  const box = frame.getBoundingClientRect();
+  const by = R.deskDragScroll(d.y, box.top, box.bottom);
+  if (by) {
+    const was = frame.scrollTop;
+    frame.scrollTop = was + by;
+    if (frame.scrollTop !== was) deskDragDraw();
+  }
+  d.frame = requestAnimationFrame(deskDragScrolling);
+}
+
+// Let go: inside the frame, the plugin goes where it was dropped; outside
+// it, nothing is sent.
+function deskDragEnd(event) {
+  const d = deskDrag;
+  if (!d || d.phase !== "drag" || event.pointerId !== d.pointer) return;
+  if (!d.moved) { deskDragCancel(); return; }
+  const box = state.regions.rackFrame.getBoundingClientRect();
+  const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+  if (!inside) { deskDragCancel(); return; }
+  deskDrop(d);
+}
+
+// The drop: the old rack's move, a step at a time (POST /live/move has no
+// "to"), stopping at the first refused, which marks the ear as a refused
+// dial is. The agent keeps the run as one Undo step (history.py).
+async function deskDrop(d) {
+  d.phase = "sending";
+  d.until = Date.now() + 3 * DESK_DRAG_SETTLE_MS;
+  deskDragRelease(d);
+  const steps = R.deskMoveSteps(d.from, d.to);
+  if (!steps.count) { deskDragClear(); render(); return; }
+  let answer = null;
+  for (let n = 0; n < steps.count; n += 1) {
+    answer = await move({ name: d.name }, steps.direction);
+    if (!answer || !answer.ok) break;
+  }
+  if (deskDrag !== d) return;
+  deskKeyAnswer("ear", d.name, answer);
+  if (!answer || !answer.ok) { deskDragClear(); render(); return; }
+  d.phase = "settling";
+  d.until = Date.now() + DESK_DRAG_SETTLE_MS;
+  d.want = R.chainAfterDrop(d.order, d.from, d.to);
+  setTimeout(render, DESK_DRAG_SETTLE_MS + 50);
+  render();
+}
+
+function deskDragRelease(d) {
+  cancelAnimationFrame(d.frame);
+  delete d.ear.dataset.dragging;
+  try { if (d.ear.hasPointerCapture(d.pointer)) d.ear.releasePointerCapture(d.pointer); } catch { /* gone with its unit */ }
+}
+
+// Escape, a drop outside the frame, or the pointer lost: everything back
+// where it was, and nothing sent.
+function deskDragCancel() {
+  const d = deskDrag;
+  if (!d || d.phase !== "drag") return;
+  deskDragRelease(d);
+  deskDragClear();
+  render();
+}
+
+function deskDragClear() {
+  if (!deskDrag) return;
+  deskDrag = null;
+  const regions = state.regions;
+  if (!regions || !regions.rackSlots) return;
+  for (const s of regions.rackSlots) { s.el.style.transform = ""; s.el.classList.remove("lifted"); }
+  if (regions.rackFrame) regions.rackFrame.classList.remove("dragging");
+}
+
+// Whether the places stay as the drag drew them this render. While the
+// pointer holds a unit, yes, unless the chain changed under it from
+// elsewhere (the drag is let go: its places would be wrong). Once dropped,
+// until the chain is the one the drop asked for, or a while has passed.
+function deskDragHolds(track) {
+  const d = deskDrag;
+  if (!d) return false;
+  const now = track ? track.units.map((u) => u.name) : [];
+  const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  if (d.phase === "drag") {
+    if (same(now, d.order)) return true;
+    deskDragRelease(d);
+    deskDragClear();
+    return false;
+  }
+  if (d.phase === "sending" && Date.now() < d.until) return true;
+  if (d.phase === "settling" && !same(now, d.want) && Date.now() < d.until) return true;
+  deskDragClear();
+  return false;
+}
+
+// Escape lets a drag go, wherever the focus is.
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !deskDrag || deskDrag.phase !== "drag" || event.defaultPrevented) return;
+  event.preventDefault();
+  deskDragCancel();
+});
 
 // A dial: a knob's gestures and calls (`bindGestures`; `parameterIo` or
 // `mixIo`), drawn as the mock-up's dial with a pointer, its value over its
@@ -7446,7 +7686,8 @@ function deskDial(unit, ctrl) {
   const io = ctrl.kind === "mix" ? mixIo(unit, ctrl) : parameterIo(unit, ctrl);
   const pointer = h("span", { class: "desk-dial-pointer", "aria-hidden": "true" });
   const dial = h("span", { class: "desk-dial", role: "slider", tabindex: 0, "data-focus": `dial ${ctrl.name}`,
-    "aria-label": `${unit.name} ${ctrl.label}`, "aria-valuemin": 0, "aria-valuemax": 100 }, pointer);
+    "aria-label": `${unit.name} ${ctrl.label}`, "aria-valuemin": 0, "aria-valuemax": 100 },
+  deskDialTicks(), h("span", { class: "desk-dial-face", "aria-hidden": "true" }), pointer);
   const value = h("span", { class: "desk-dial-value" });
   const name = h("span", { class: "desk-dial-name" }, ctrl.label);
   const el = h("div", { class: "desk-dial-pair", "data-control": key }, dial, h("span", { class: "desk-dial-text" }, value, name));
@@ -7473,6 +7714,20 @@ function deskDial(unit, ctrl) {
   bindGestures(dial, ctrl, () => current, set);
   state.updaters.push((ctx) => draw(io.read(ctx).v));
   return el;
+}
+
+// The marks round a dial (`R.deskDialTicks`), in the ring between its face
+// and the edge of its box: eleven, the long ones at 0, 50 and 100 %. Each
+// a stroke out from the face along the pointer's angle for that place.
+const DESK_TICK_FROM = 14.5, DESK_TICK_SHORT = 16.3, DESK_TICK_LONG = 17.6;
+function deskDialTicks() {
+  const at = (r, deg) => {
+    const a = (deg * Math.PI) / 180;
+    return `${(r * Math.sin(a)).toFixed(2)} ${(-r * Math.cos(a)).toFixed(2)}`;
+  };
+  return h("svg", { class: "desk-dial-ticks", width: 36, height: 36, viewBox: "-18 -18 36 36", "aria-hidden": "true" },
+    R.deskDialTicks().map((t) => h("path", { class: `desk-tick${t.long ? " desk-tick-long" : ""}`, "data-angle": t.angle,
+      d: `M${at(DESK_TICK_FROM, t.angle)}L${at(t.long ? DESK_TICK_LONG : DESK_TICK_SHORT, t.angle)}` })));
 }
 
 // The unit's light (#280.1): the bypass button's call, on the mock-up's
@@ -7505,12 +7760,13 @@ function deskLight(unit, slot) {
   return el;
 }
 
-// The unit's keys (#280.2, #280.4): Move up and down, stacked; Remove, on
-// every unit, on or off; the pedal, a round key in the light's family,
-// beside it. Built with the unit; how each reads is drawn in place
+// The unit's keys (#280.2, #280.4): Remove, on every unit, on or off; the
+// pedal, a round key in the light's family, beside it. Moving is the ears'
+// (`deskHandle`); the room the Move keys had is left empty, so nothing
+// else moved. Built with the unit; how each reads is drawn in place
 // (`drawDeskKeys`, from `R.deskUnitKeys`). Each press is the old row's own
-// (`move`, `removeUnit`, `pedalToggle`), asked of the Play rule first: a
-// held press stays where it is and the line says "Edit first".
+// (`removeUnit`, `pedalToggle`), asked of the Play rule first: a held press
+// stays where it is and the line says "Edit first".
 function deskUnitKeys(slot, unit) {
   const name = unit.name;
   const press = (which, run) => () => {
@@ -7520,16 +7776,19 @@ function deskUnitKeys(slot, unit) {
     if (k.off || k.busy) return;
     run();
   };
-  const step = (direction) => h("button", { type: "button", class: `desk-unit-key desk-move desk-move-${direction}`,
-    "data-focus": `move ${direction}`, onclick: press(direction, () => deskMove(slot, name, direction)) },
-  h("svg", { width: 12, height: 8, viewBox: "0 0 12 8", "aria-hidden": "true", class: "desk-key-icon" },
-    h("path", { d: direction === "up" ? "M1 7l5-5 5 5" : "M1 1l5 5 5-5" })));
-  const up = step("up"), down = step("down");
   const remove = h("button", { type: "button", class: "desk-unit-key desk-round desk-remove", "data-focus": "remove",
     onclick: press("remove", () => deskRemove(slot, name)) },
   h("svg", { width: 14, height: 14, viewBox: "0 0 16 16", "aria-hidden": "true", class: "desk-key-icon" },
     h("path", { d: "M3 3l10 10M13 3L3 13" })));
   const pedal = h("button", { type: "button", class: "desk-unit-key desk-round desk-pedal", "data-focus": "pedal",
+    // Its popover open and the focus gone from the key to anything but the
+    // popover: it closes, as it does when the focus leaves the popover.
+    onfocusout: (event) => {
+      const t = slot.keys && slot.keys.target;
+      const to = event.relatedTarget;
+      if (!t || state.pedalUi.open !== t.key || !to || state.regions.rackPop.contains(to)) return;
+      deskPopClose(false);
+    },
     onclick: press("pedal", () => {
       const t = slot.keys.target;
       const opening = state.pedalUi.open !== t.key;
@@ -7539,12 +7798,27 @@ function deskUnitKeys(slot, unit) {
         if (first) first.focus({ preventScroll: true });
       }
     }) },
-  // A treadle, in the light's way: grey while no control is on the plugin,
-  // lit in the light's colour, with its glow, while one is.
-  h("svg", { width: 18, height: 14, viewBox: "0 0 18 14", "aria-hidden": "true", class: "desk-key-icon" },
-    h("path", { d: "M2 12h14M3 10l11-7" })));
-  slot.keys = { up, down, remove, pedal, view: null, target: null };
-  return h("span", { class: "desk-unit-keys" }, h("span", { class: "desk-moves" }, up, down), remove, pedal);
+  // A gear (the owner's, 2 Dec 2026), in the light's way: grey while no
+  // control is on the plugin, lit in the light's colour, with its glow,
+  // while one is.
+  gearIcon());
+  slot.keys = { remove, pedal, ears: [], view: null, target: null };
+  return h("span", { class: "desk-unit-keys" }, remove, pedal);
+}
+
+// A gear: eight teeth round a ring, and its hub, in the keys' 2 px stroke.
+function gearIcon() {
+  const at = (r, deg) => {
+    const a = (deg * Math.PI) / 180;
+    return `${(9 + r * Math.cos(a)).toFixed(2)} ${(9 + r * Math.sin(a)).toFixed(2)}`;
+  };
+  const points = [];
+  for (let i = 0; i < 8; i += 1) {
+    const a = i * 45;
+    points.push(at(5.6, a - 15), at(7.8, a - 8), at(7.8, a + 8), at(5.6, a + 15));
+  }
+  return h("svg", { width: 18, height: 18, viewBox: "0 0 18 18", "aria-hidden": "true", class: "desk-key-icon desk-gear" },
+    h("path", { d: `M${points.join("L")}Z` }), h("circle", { cx: 9, cy: 9, r: 2.2 }));
 }
 
 // How the unit's keys read now (`R.deskUnitKeys`): held in Play, at a
@@ -7566,7 +7840,7 @@ function drawDeskKeys(slot, unit, track, index) {
     const failed = deskKeyFailed.get(`${which}\u0000${unit.name}`);
     return failed && failed.run === runKey() ? failed.reason : null;
   };
-  for (const which of ["up", "down", "remove", "pedal"]) {
+  for (const which of ["remove", "pedal"]) {
     const el = keys[which], k = view[which];
     const why = refused(which);
     deskHold(el, k.held);
@@ -7575,6 +7849,13 @@ function drawDeskKeys(slot, unit, track, index) {
     el.classList.toggle("failed", !!why);
     el.setAttribute("aria-label", k.label);
     el.title = why ? `${k.title}\nRefused: ${why}` : k.title;
+  }
+  const why = refused("ear");
+  for (const ear of keys.ears) {
+    deskHold(ear, view.ear.held);
+    if (ear.dataset.focus) ear.setAttribute("aria-label", view.ear.label);
+    ear.classList.toggle("failed", !!why);
+    ear.title = why ? `${view.ear.title}\nRefused: ${why}` : view.ear.title;
   }
   const open = pu.open === t.key && !view.pedal.held && !view.pedal.off;
   keys.pedal.classList.toggle("lit", view.pedal.lit);
@@ -7594,7 +7875,7 @@ function deskKeyAnswer(which, name, answer) {
 }
 
 async function deskMove(slot, name, direction) {
-  deskKeyAnswer(direction, name, await move({ name }, direction));
+  deskKeyAnswer("ear", name, await move({ name }, direction));
 }
 
 async function deskRemove(slot, name) {
@@ -7873,7 +8154,11 @@ window.addEventListener("storage", (event) => {
 
 // Only a change of screen closes what was open.
 window.addEventListener("hashchange", () => {
-  if (currentScreen() !== state.screen) { state.open.clear(); state.peeked.clear(); state.drawer = null; state.songBand.open = false; }
+  if (currentScreen() !== state.screen) {
+    state.open.clear(); state.peeked.clear(); state.drawer = null; state.songBand.open = false;
+    // A pedal's panel, opened on one screen, does not open on the next.
+    state.pedalUi.open = null;
+  }
   render();
 });
 setInterval(tickElapsed, TICK_MS);
