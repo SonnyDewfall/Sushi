@@ -635,9 +635,15 @@ def test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions(brow
         assert [top.nth(i).locator(".desk-legend").inner_text() for i in range(6)] == [w.upper() for w in PLATES]
         under = p.locator(".desk-body .desk-plate")
         assert [under.nth(i).get_attribute("aria-label") for i in range(5)] == REGIONS
-        # The regions are frames and nothing else: a legend of one word.
+        # The regions still to come are frames and nothing else: a legend of
+        # one word. The rack is filled (pull request 5, test_ui_desk_rack.py):
+        # its legend first, then its tabs.
         for i in range(5):
-            assert under.nth(i).inner_text().strip().lower() == REGIONS[i].lower()
+            text = under.nth(i).inner_text().strip().lower()
+            if REGIONS[i] == "Rack":
+                assert text.split("\n")[:2] == ["rack", "board"]
+            else:
+                assert text == REGIONS[i].lower()
         # The mock-up's widths, and one screen: nothing scrolls.
         widths = p.evaluate("() => [...document.querySelectorAll('.desk-top > .desk-plate')].map((e) => e.getBoundingClientRect().width)")
         assert widths == [372, 270, 126, 180, 104, 136]

@@ -5799,3 +5799,63 @@ export function deskMessage(items, { ask = null, busy = null } = {}) {
   return { text, title: [text, newest.said, newest.detail].filter(Boolean).join("\n"),
     tone: newest.tone || (newest.ok ? "ok" : "bad"), at: newest.at ?? null };
 }
+
+// ---------------------------------------------------------------- the desk's rack (#desk)
+// The rack on the desk (the UI plan of 2 Dec 2026, its pull request 5;
+// #280's points 1, 5 and 6): a plugin is one rack unit of fixed height, its
+// name at the left, up to three dials, its light at the far right. Eight
+// units always show; fewer plugins leave blank plates, more scroll inside
+// the rack's own frame. Which chain it shows is the rack's tabs
+// (`rackTabs`): one per channel, then Master. app.js draws; these decide.
+
+// Units showing, and dials a unit.
+export const DESK_UNITS = 8;
+export const DESK_DIALS = 3;
+
+// A unit's dials: what can be turned, its own bypass or on switch left out
+// (`ownSwitch`: the unit's light does that job, and two switches on one
+// unit are one a player can leave off and not find). With a profile, its
+// own choice of the most important, by its phone priorities (`summaryOf`'s
+// rule), where it gives any; else, and with no profile, the first of what
+// the rack's row shows (`primaryControls`, in its order). Up to `count`.
+// A control the running plugin lacks or that Sushi will not set is not a
+// dial: it could not be turned.
+export function deskDials(unit, count = DESK_DIALS) {
+  const panel = unit && unit.panel;
+  if (!panel) return [];
+  const turnable = (c) => !c.missing && !c.readOnly && !ownSwitch({ name: c.name });
+  const primary = primaryControls(panel).filter(turnable);
+  if (panel.mode === "profile") {
+    const ranked = primary.filter((c) => c.phone !== null && c.visibility === "primary");
+    if (ranked.length) return [...ranked].sort((a, b) => a.phone - b.phone).slice(0, count);
+  }
+  return primary.slice(0, count);
+}
+
+// The rack's places: the chain's units in order, then a blank plate (null)
+// for each place left of the eight. Past eight, one place each, and the
+// frame scrolls.
+export function deskRackSlots(units, shown = DESK_UNITS) {
+  const list = Array.isArray(units) ? units : [];
+  return Array.from({ length: Math.max(shown, list.length) }, (_, i) => list[i] ?? null);
+}
+
+// A dial's pointer, in degrees from straight up, for a knob's travel `p`
+// (0 to 1, `positionOf`): from 135° left of up to 135° right, as the
+// rack's arcs sweep.
+export function deskDialAngle(p) {
+  return Math.round((-135 + clamp01(isNumber(p) ? p : 0) * 270) * 10) / 10;
+}
+
+// A unit's light: lit when the plugin is on (`bypassed` false), dark when
+// it is bypassed, and dark and not pressable when Sushi did not say (which
+// way a press would go would be a guess). Its words: `label` for a screen
+// reader, `title` what a press does.
+export function deskLight(name, bypassed) {
+  if (bypassed !== true && bypassed !== false) {
+    return { on: false, known: false, label: `${name}: not known`, title: `Sushi did not say whether ${name} is on` };
+  }
+  return bypassed
+    ? { on: false, known: true, label: `${name}: off`, title: `${name} is off. Press to switch it on.` }
+    : { on: true, known: true, label: `${name}: on`, title: `${name} is on. Press to switch it off.` };
+}

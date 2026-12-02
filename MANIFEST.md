@@ -9285,3 +9285,37 @@ screen changes (it stayed, when the desk was shown again, in a copy
 without the fix). `lockRefusal` of a name every object has, such as
 `toString`, returned "Locked: undefined …"; it is null now, as it always
 was for any other op it does not know. *(2026-12-02)*
+
+**The rack on the desk (`#desk`, the UI plan of 2 Dec, its fifth step;
+#280's points 1, 5 and 6).** The Rack region is filled. A tab per channel
+and a third, Master, for the master's own plugins (the plan's item 12 puts
+the master's chain there; its limiter is not shown yet); the open tab is the
+rack's own, kept in this browser. Under the tabs a frame of fixed size holds
+the open chain as rack units, eight showing: fewer plugins leave blank
+plates, more scroll inside the frame, which never grows, and whose
+scrollbar's room is always kept so a ninth plugin narrows nothing. A unit
+is one fixed height with ears and screws: the name at the left, cut with an
+ellipsis, all of it in its `title` (#280.5); up to three dials, each with
+its value over its name beside it, as tall as the dial and centred on it
+(#280.6); the light at the far right, at the same x on every unit (#280.1);
+between the dials and the light, the room kept for the unit's keys (Move,
+Remove, the pedal: the next step). Decisions in rig.js with their tests:
+`deskDials` (the profile's phone priorities, else the first three of what
+the rack's row shows, never the plugin's own BYPASS or Enable, which the
+unit's light does, nor a control that cannot be set), `deskRackSlots`,
+`deskDialAngle`, `deskLight`. A dial is a knob's gestures and calls
+(`bindGestures`, `parameterIo`, `mixIo`), the light the bypass button's
+call; both live in Play by the rule as it was (`playHeld` asked, nothing new
+held). While the agent or Sushi does not answer, the chain last read for
+the run stays. `tests/test_ui_desk_rack.py`, new, 20 tests: the decisions;
+the light's x on all nine units of the harder rig and on the plain rig; the
+long name cut; every dial's text centred on it; BYPASS not drawn on an
+unprofiled plugin that has one first; eight with blank plates; nine
+scrolling with the plate, the frame and the mix the plain rig's size; the
+same POSTs and Sushi calls as the old rack's for a dial and a light; both in
+Play and in Edit; and `assert_holds`, strict defaults, through a plugin off
+from elsewhere and by its light, a long name added, Edit's first press,
+Edit, the engine down and the agent not answering, on both stand-ins (made
+sure it fails: names 12 px narrower while off, and it said so).
+`test_ui_desk.py`'s check that every region is an empty frame now leaves the
+Rack out, which is filled. Not run on the rig. *(2026-12-02)*

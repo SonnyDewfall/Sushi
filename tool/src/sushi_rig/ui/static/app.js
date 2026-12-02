@@ -7100,9 +7100,10 @@ async function restartForEdit() {
 // its words, lights and titles change after (REAL-RIG.md section 3: nothing
 // moves): the top row's six plates (Rig, Status, Load, Master, Mute, Mode),
 // the message line with Undo, and under them the three regions the next
-// pull requests fill, empty for now (Tuner, Song and Record; the rack; the
-// mix). What each part shows is rig.js's (`R.desk*`); the calls are the
-// rack's own (`setMuted`, `undo`, the master's fader).
+// pull requests fill (Tuner, Song and Record, empty for now; the rack, from
+// pull request 5; the mix, empty for now). What each part shows is rig.js's
+// (`R.desk*`); the calls are the rack's own (`setMuted`, `undo`, the
+// master's fader, a knob's and a bypass's).
 
 // The last rig name /health gave, for the Rig plate while it gives none (a
 // switch under way, the agent not answering): never the word "rig".
@@ -7160,10 +7161,207 @@ function deskFrame() {
   const line = h("div", { class: "desk-line" }, regions.msg, regions.undo);
   const body = h("div", { class: "desk-body" },
     h("div", { class: "desk-left" }, deskPlate("desk-tuner", "Tuner"), deskPlate("desk-song", "Song"), deskPlate("desk-record", "Record")),
-    deskPlate("desk-rack", "Rack"), deskPlate("desk-mix", "Mix"));
+    deskRackPlate(regions), deskPlate("desk-mix", "Mix"));
   const frame = h("div", { class: "desk-screen" }, top, line, body);
   regions.frame = frame;
   return { frame, regions };
+}
+
+// ---------------------------------------------------------------- the desk's rack
+// The rack (the plan's pull request 5; #280's points 1, 5 and 6): a tab per
+// channel and Master (`R.rackTabs`, the rack's own, the open one kept as
+// the rack keeps it), and under them a frame of fixed size holding the open
+// chain as rack units, eight showing (`R.deskRackSlots`). A unit is a fixed
+// height: its name at the left, cut, the whole of it in its title; up to
+// three dials (`R.deskDials`), each with its value and name beside it; its
+// light at the far right, at the same place on every unit. The room between
+// the dials and the light is kept for the unit's own keys, which come next
+// (Move, Remove, the pedal). Past eight units the frame scrolls inside
+// itself; it never grows. The calls are the rack's own: a dial sends what a
+// knob sends (`parameterIo`, `mixIo`), the light what the bypass button does.
+
+function deskRackPlate(regions) {
+  regions.rackTabs = h("div", { class: "desk-rack-tabs", role: "tablist", "aria-label": "Chains" });
+  regions.rackFrame = h("div", { class: "desk-rack-frame", role: "tabpanel", "aria-label": "Chain" });
+  regions.rackSlots = [];
+  regions.rackKept = { model: null, run: null, tabsKey: null };
+  return h("section", { class: "desk-plate desk-rack", "aria-label": "Rack" },
+    h("div", { class: "desk-rack-head" }, h("span", { class: "desk-legend", "aria-hidden": "true" }, "Rack"), regions.rackTabs),
+    regions.rackFrame);
+}
+
+const deskEar = () => h("span", { class: "desk-ear", "aria-hidden": "true" },
+  h("span", { class: "desk-screw" }), h("span", { class: "desk-screw" }));
+
+// The open chain, drawn. While the rig is up and /live is not read (a
+// command running, Sushi not answering), the chain last read for this run
+// stays, as the rack's tabs do (`tabsRegion`), so nothing comes or goes
+// under a hand; and while the agent does not answer, which says nothing of
+// the rig. Another run's is never shown for this one.
+function renderDeskRack(regions, model) {
+  const kept = regions.rackKept;
+  const known = !!(state.health && state.health.ok);
+  const rig = known ? state.health.body.rig || {} : {};
+  const run = runKey();
+  if (model) { kept.model = model; kept.run = run; }
+  else if (known && (!rig.running || kept.run !== run)) { kept.model = null; kept.run = null; }
+  const tabs = R.rackTabs(kept.model);
+  if (model) {
+    const name = rig.config_name ?? null;
+    if (state.tab.rig !== name) state.tab = { rig: name, id: R.rememberedTab(readTab(), name) };
+  }
+  const open = R.openTab(tabs, state.tab.id);
+  const tabsKey = JSON.stringify(tabs);
+  if (kept.tabsKey !== tabsKey) {
+    kept.tabsKey = tabsKey;
+    regions.rackTabs.replaceChildren(...tabs.map((t) => h("button", {
+      type: "button", role: "tab", class: "desk-tab", "data-tab": t.id, title: t.label,
+      onclick: () => chooseTab(t.id),
+      onkeydown: (event) => {
+        const to = R.tabKey(tabs, R.openTab(tabs, state.tab.id), event.key);
+        if (to === null) return;
+        event.preventDefault();
+        chooseTab(to);
+        const el = regions.rackTabs.querySelector(`[data-tab="${CSS.escape(to)}"]`);
+        if (el) el.focus();
+      },
+    }, t.label)));
+  }
+  for (const el of regions.rackTabs.children) {
+    const on = el.dataset.tab === open;
+    el.setAttribute("aria-selected", String(on));
+    el.tabIndex = on ? 0 : -1;
+  }
+  const tab = tabs.find((t) => t.id === open);
+  regions.rackFrame.setAttribute("aria-label", tab ? tab.label : "Chain");
+  const track = kept.model && open ? kept.model.tracks.find((t) => t.name === open) || null : null;
+  const slots = R.deskRackSlots(track ? track.units : []);
+  const all = regions.rackSlots;
+  while (all.length < slots.length) {
+    const slot = { el: h("div", { class: "desk-unit", "data-slot": String(all.length) }) };
+    all.push(slot);
+    regions.rackFrame.append(slot.el);
+  }
+  while (all.length > slots.length) {
+    const slot = all.pop();
+    slot.el.remove();
+    state.unitUpdaters.delete(`desk ${all.length}`);
+  }
+  slots.forEach((unit, i) => deskUnitSlot(all[i], unit, i));
+}
+
+// One place of the rack: a unit, or a blank plate. Rebuilt only when what
+// it holds changes (another plugin there, its dials chosen again as its
+// profile arrives), never under a drag; its values and light are drawn in
+// place by its updaters, its own list (`state.unitUpdaters`).
+function deskUnitSlot(slot, unit, i) {
+  const dials = unit ? R.deskDials(unit) : [];
+  const key = unit ? JSON.stringify([unit.name, unit.uri, dials]) : "blank";
+  if (state.keys.has(slot.el) && state.keys.get(slot.el) !== key && dragging(slot.el)) return;
+  const active = document.activeElement;
+  const focused = active && slot.el.contains(active) ? active.dataset.focus || null : null;
+  const rebuilt = patch(slot.el, key, () => {
+    const outer = state.updaters;
+    state.updaters = [];
+    try {
+      return unit ? deskUnitParts(slot, unit, dials) : [deskEar(), h("span", { class: "desk-blank-face", "aria-hidden": "true" },
+        [0, 1, 2, 3, 4].map(() => h("span", { class: "desk-blank-slot" }))), deskEar()];
+    } finally {
+      state.unitUpdaters.set(`desk ${i}`, state.updaters);
+      state.updaters = outer;
+    }
+  });
+  if (rebuilt) {
+    slot.el.classList.toggle("desk-blank", !unit);
+    slot.el.dataset.unit = unit ? unit.name : "";
+    if (unit) slot.el.setAttribute("aria-label", unit.name); else slot.el.removeAttribute("aria-label");
+    slot.el.setAttribute("role", unit ? "group" : "presentation");
+    if (!unit) delete slot.el.dataset.on;
+    const again = focused ? slot.el.querySelector(`[data-focus="${CSS.escape(focused)}"]`) : null;
+    if (again) again.focus({ preventScroll: true });
+  }
+}
+
+function deskUnitParts(slot, unit, dials) {
+  return [
+    deskEar(),
+    h("span", { class: "desk-unit-tape", style: `background:${swatch(unit)}`, "aria-hidden": "true" }),
+    h("span", { class: "desk-unit-name", title: unit.name }, unit.name),
+    h("div", { class: "desk-dials" }, dials.map((c) => deskDial(unit, c))),
+    // The unit's own keys (Move, Remove, the pedal) come here next: their
+    // room is kept, so the dials and the light never move for them.
+    h("span", { class: "desk-unit-keys", "aria-hidden": "true" }),
+    deskLight(unit, slot),
+    deskEar(),
+  ];
+}
+
+// A dial: a knob's gestures and calls (`bindGestures`; `parameterIo` or
+// `mixIo`), drawn as the mock-up's dial with a pointer, its value over its
+// name beside it, as tall as the dial and centred on it (#280.6). What Play
+// does with a dial is the rule's (`R.playHeld`): live, today.
+function deskDial(unit, ctrl) {
+  const key = ctrl.kind === "mix" ? `m\u0000${unit.name}\u0000${ctrl.name}` : `p\u0000${unit.name}\u0000${ctrl.name}`;
+  const io = ctrl.kind === "mix" ? mixIo(unit, ctrl) : parameterIo(unit, ctrl);
+  const pointer = h("span", { class: "desk-dial-pointer", "aria-hidden": "true" });
+  const dial = h("span", { class: "desk-dial", role: "slider", tabindex: 0, "data-focus": `dial ${ctrl.name}`,
+    "aria-label": `${unit.name} ${ctrl.label}`, "aria-valuemin": 0, "aria-valuemax": 100 }, pointer);
+  const value = h("span", { class: "desk-dial-value" });
+  const name = h("span", { class: "desk-dial-name" }, ctrl.label);
+  const el = h("div", { class: "desk-dial-pair", "data-control": key }, dial, h("span", { class: "desk-dial-text" }, value, name));
+  let current = null;
+  const draw = (v) => {
+    current = v;
+    const p = v === null ? 0 : R.positionOf(ctrl, v);
+    pointer.style.transform = `rotate(${R.deskDialAngle(p)}deg)`;
+    const text = R.formatValue(ctrl, v);
+    if (value.textContent !== text) value.textContent = text;
+    dial.setAttribute("aria-valuenow", Math.round(p * 100));
+    dial.setAttribute("aria-valuetext", text);
+    const failed = io.failed();
+    el.classList.toggle("failed", !!failed);
+    el.title = [`${ctrl.label}: ${text}`, ctrl.description, failed ? `Refused: ${failed}` : null].filter(Boolean).join("\n");
+  };
+  const set = (v) => {
+    const held = R.playHeld(state.locked, "dial");
+    if (held) { deskRefuse(held); return; }
+    v = Math.min(1, Math.max(0, v));
+    io.send(v);
+    draw(v);
+  };
+  bindGestures(dial, ctrl, () => current, set);
+  state.updaters.push((ctx) => draw(io.read(ctx).v));
+  return el;
+}
+
+// The unit's light (#280.1): the bypass button's call, on the mock-up's
+// round key at the unit's far right. Lit, the plugin is on; dark, off, and
+// the unit's name and dials fade.
+function deskLight(unit, slot) {
+  const key = `b\u0000${unit.name}`;
+  const el = h("button", { type: "button", class: "desk-light", "data-focus": "light" },
+    h("span", { class: "desk-light-led", "aria-hidden": "true" }));
+  let current = null;
+  el.addEventListener("click", () => {
+    const held = R.playHeld(state.locked, "bypass");
+    if (held) { deskRefuse(held); return; }
+    if (current === null) return; // unknown: which way would be a guess
+    sender.change(key, !current, (x) => ({ path: "/live/bypass", json: { processor: unit.name, bypassed: x } }));
+    render();
+  });
+  state.updaters.push((ctx) => {
+    const live = ctx.live.processors[unit.name];
+    current = sender.displayed(key, live ? live.bypassed ?? null : null, ctx.seq);
+    const view = R.deskLight(unit.name, current);
+    el.disabled = !view.known;
+    el.classList.toggle("on", view.on);
+    el.classList.toggle("failed", state.failed.has(key));
+    el.setAttribute("aria-pressed", String(view.on));
+    el.setAttribute("aria-label", view.label);
+    el.title = state.failed.has(key) ? `${view.title}\nRefused: ${state.failed.get(key)}` : view.title;
+    slot.el.dataset.on = String(view.on || !view.known);
+  });
+  return el;
 }
 
 function deskText(el, text) {
@@ -7237,11 +7435,13 @@ function deskPastItems(past) {
   return shown;
 }
 
-function renderDesk(regions) {
+function renderDesk(regions, model = null) {
   const health = state.health;
   const live = state.live;
   const rigBody = health && health.ok ? health.body.rig || {} : {};
   const agent = health && health.ok ? health.body.agent || {} : {};
+
+  renderDeskRack(regions, model);
 
   const record = R.readsLive(health) ? state.record : null;
   const rig = R.deskRig(health, live, { last: deskLastName, pending: state.pending, record });
@@ -7402,7 +7602,7 @@ function renderOnce() {
     document.title = `${status.title} · sushi-rig`;
     if (screen === "stage") renderStage(state.regions, model, status);
     else if (screen === "newrig") renderNewRig(state.regions, status);
-    else if (screen === "desk") renderDesk(state.regions);
+    else if (screen === "desk") renderDesk(state.regions, model);
     else renderRack(state.regions, model, unsaved, status);
     const ctx = { live, seq: state.seq };
     if (live) {
