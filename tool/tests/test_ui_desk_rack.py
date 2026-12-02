@@ -155,6 +155,15 @@ def rack_drawn(p, names):
     expect(p.locator(".desk-unit .desk-unit-name")).to_have_text(names)
 
 
+def dial_names(p, unit):
+    return p.locator(f'.desk-unit[data-unit="{unit}"] .desk-dial-name')
+
+
+# The overdrive's dials as its profile chooses them (gxts9.yaml's phone
+# priorities): what a test waits for before it aims at one.
+PROFILED = ["Drive", "Level", "Tone"]
+
+
 def test_the_rack_shows_the_open_chain_as_units_and_a_tab_per_channel_and_master(browser):
     with Served() as s:
         page = desk_page(browser, s)
@@ -386,6 +395,8 @@ def test_a_dial_and_a_light_send_what_the_old_rack_sends(browser):
                 p = page.page
                 dial = p.locator('.desk-dial[aria-label="overdrive Drive"]')
                 light = p.locator('.desk-unit[data-unit="delay"] .desk-light')
+            if screen == "desk":
+                expect(dial_names(p, "overdrive")).to_have_text(PROFILED)
             expect(dial).to_have_attribute("aria-valuetext", "0.62")
             sent = posts(p)
             turn_and_switch(p, dial, light, s, 0)
@@ -407,6 +418,9 @@ def test_dials_and_lights_work_in_play_and_in_edit(browser, mode):
         p = page.page
         expect(p.locator(f".desk-{mode.lower()}")).to_have_class(re.compile(r"\blit\b"))
         dial = p.locator('.desk-dial[aria-label="overdrive Drive"]')
+        # The profile's dials, not plain ones a profile would reorder: the
+        # Drive dial is the first, and stays the Drive dial.
+        expect(dial_names(p, "overdrive")).to_have_text(PROFILED)
         expect(dial).to_have_attribute("aria-valuetext", "0.62")
         pointer = p.locator('.desk-unit[data-unit="overdrive"] .desk-dial-pointer').first
         before = pointer.evaluate("(e) => e.style.transform")
@@ -441,6 +455,158 @@ def test_a_light_switched_elsewhere_is_shown_and_the_unit_fades(browser):
         expect(unit.locator(".desk-light")).to_have_attribute("aria-label", "delay: off")
         assert unit.locator(".desk-unit-name").evaluate("(e) => getComputedStyle(e).opacity") == "0.45"
         assert unit.locator(".desk-light").evaluate("(e) => getComputedStyle(e).opacity") == "1"
+        page.close()
+
+
+def test_a_refused_dial_and_light_say_so_and_the_next_good_send_clears_it(browser):
+    """A change Sushi refuses: the dial's pair, or the light, marked failed,
+    the agent's reason in its title after "Refused: "; the next change that
+    goes through clears both."""
+    with Served() as s:
+        page = desk_page(browser, s)
+        p = page.page
+        expect(dial_names(p, "overdrive")).to_have_text(PROFILED)
+        pair = p.locator('.desk-unit[data-unit="overdrive"] .desk-dial-pair').first
+        dial = pair.locator(".desk-dial")
+        s.rig.refuse[("overdrive", "Drive")] = "drive refused (test)"
+        dial.focus()
+        dial.press("ArrowUp")
+        expect(pair).to_have_class(re.compile(r"\bfailed\b"))
+        expect(pair).to_have_attribute("title", re.compile(r"\nRefused: .*drive refused \(test\)"))
+        del s.rig.refuse[("overdrive", "Drive")]
+        writes = len(s.rig.writes())
+        dial.press("ArrowUp")
+        until(lambda: len(s.rig.writes()) > writes and s.rig.writes()[-1][:3] == ("set_parameter", "overdrive", "Drive"))
+        expect(pair).not_to_have_class(re.compile(r"\bfailed\b"))
+        expect(pair).not_to_have_attribute("title", re.compile("Refused"))
+
+        light = p.locator('.desk-unit[data-unit="delay"] .desk-light')
+        s.rig.refuse["delay"] = "bypass refused (test)"
+        light.click()
+        expect(light).to_have_class(re.compile(r"\bfailed\b"))
+        expect(light).to_have_attribute("title", re.compile(r"\nRefused: .*bypass refused \(test\)"))
+        assert s.rig.bypassed["delay"] is False
+        del s.rig.refuse["delay"]
+        expect(light).to_have_attribute("aria-pressed", "true")
+        light.click()
+        until(lambda: s.rig.bypassed["delay"] is True)
+        expect(light).not_to_have_class(re.compile(r"\bfailed\b"))
+        expect(light).to_have_attribute("title", "delay is off. Press to switch it on.")
+        page.close()
+
+
+def focused(p):
+    """What has the focus: its aria-label, and the unit it is on (or None)."""
+    return p.evaluate("""() => { const a = document.activeElement; const u = a && a.closest('.desk-unit');
+        return [a.getAttribute('aria-label'), u ? u.dataset.unit || null : null]; }""")
+
+
+def test_the_focus_follows_its_plugin_and_never_lands_on_another(browser):
+    """A place is a position, and the plugin in it can change. The focus
+    stays with its plugin: moved, it follows it to its new place; removed,
+    it goes with it, and a key pressed then switches nothing."""
+    with Served() as s:
+        page = desk_page(browser, s)
+        p = page.page
+        rack_drawn(p, ["overdrive", "octave", "delay"])
+        expect(dial_names(p, "overdrive")).to_have_text(PROFILED)
+        # Moved: octave up past the overdrive, from elsewhere.
+        p.locator('.desk-dial[aria-label="overdrive Drive"]').focus()
+        status, answer = agent_client.ask(s.url, "POST", "/live/move", {"processor": "octave", "direction": "up"})
+        assert status == 200, answer
+        rack_drawn(p, ["octave", "overdrive", "delay"])
+        expect(p.locator('.desk-unit[data-slot="1"] .desk-dial[aria-label="overdrive Drive"]')).to_be_focused()
+        writes = len(s.rig.writes())
+        p.keyboard.press("ArrowUp")
+        until(lambda: len(s.rig.writes()) > writes)
+        assert s.rig.writes()[-1][:3] == ("set_parameter", "overdrive", "Drive")
+        # Removed: the overdrive's light had the focus; the octave, now in
+        # its place, is not given it, and Space switches nothing.
+        p.locator('.desk-unit[data-unit="overdrive"] .desk-light').focus()
+        status, answer = agent_client.ask(s.url, "POST", "/live/remove", {"processor": "overdrive"})
+        assert status == 200, answer
+        rack_drawn(p, ["octave", "delay"])
+        assert focused(p)[1] is None
+        bypassed, writes = dict(s.rig.bypassed), len(s.rig.writes())
+        p.keyboard.press("Space")
+        p.keyboard.press("Enter")
+        p.wait_for_timeout(800)
+        assert s.rig.writes()[writes:] == [] and s.rig.bypassed == bypassed
+        page.close()
+
+
+def dials_over_time(p, unit, seconds):
+    """The unit's dial names, each time they changed, for `seconds`."""
+    seen = []
+    end = p.evaluate("() => performance.now()") + seconds * 1000
+    while p.evaluate("() => performance.now()") < end:
+        names = p.evaluate("(u) => [...document.querySelectorAll(`.desk-unit[data-unit=\"${u}\"] .desk-dial-name`)]"
+                           ".map((e) => e.textContent)", unit)
+        if not seen or seen[-1] != names:
+            seen.append(names)
+        p.wait_for_timeout(40)
+    return seen
+
+
+def test_the_dials_wait_for_the_profiles_and_are_drawn_once(browser):
+    """The profiles answering late: the rack holds the chain back as the
+    rack's own does (`profilesDue`), so the overdrive's dials are drawn once,
+    by its profile, never plain first and then reordered under a hand (the
+    review of #299: a drag aimed at Drive turned Tone)."""
+    with Served() as s:
+        page = Page(browser, s.url + "/#desk", width=1280, height=800)
+        p = page.page
+        p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
+
+        def late(route):
+            p.wait_for_timeout(1000)
+            route.continue_()
+
+        p.route("**/profiles", late)
+        p.reload()
+        seen = dials_over_time(p, "overdrive", 2.5)
+        assert [names for names in seen if names] == [PROFILED], seen
+        # Meanwhile, eight blank plates in their places.
+        assert seen[0] == []
+        expect(p.locator(".desk-unit")).to_have_count(8)
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def test_a_switch_to_another_rig_draws_its_chain_once_with_its_plugins(browser):
+    """Another rig whose plugins are slow to read: the chain of the rig
+    switched from goes (blank plates), a key pressed on its dial then
+    reaches neither rig, and the new chain is drawn once, by its profiles,
+    never with plain dials first."""
+    with Served() as s:
+        page = desk_page(browser, s)
+        p = page.page
+        expect(dial_names(p, "overdrive")).to_have_text(PROFILED)
+        p.locator('.desk-dial[aria-label="overdrive Drive"]').focus()
+        s.rig.plugins_delay = 1.5
+        writes = len(s.rig.writes())
+        status, answer = agent_client.ask(s.url, "POST", "/rig/switch", {"config_name": "accustomed"})
+        assert status == 200, answer
+        seen = []
+        end = p.evaluate("() => performance.now()") + 4000
+        pressed = False
+        while p.evaluate("() => performance.now()") < end:
+            names = p.evaluate("() => [...document.querySelectorAll('.desk-unit[data-unit=\"overdrive\"] .desk-dial-name')]"
+                               ".map((e) => e.textContent)")
+            if not seen or seen[-1] != names:
+                seen.append(names)
+            if names == [] and not pressed:
+                for _ in range(3):
+                    p.keyboard.press("ArrowDown")
+                pressed = True
+            p.wait_for_timeout(40)
+        s.rig.plugins_delay = 0.0
+        assert pressed, seen
+        assert seen[0] == PROFILED and [] in seen, seen
+        assert [names for names in seen if names] in ([PROFILED, PROFILED], [PROFILED]), seen
+        assert seen[-1] == PROFILED, seen
+        assert s.rig.writes()[writes:] == [], "nothing sent, to the rig switched to or any other"
+        expect(p.locator(".desk-rig-name")).to_have_text("accustomed")
         page.close()
 
 
@@ -508,21 +674,62 @@ def light_off_here():
     return {"a light pressed": (enter, leave)}
 
 
+def who(p):
+    """Which plugin is in each of the eight places, and its dials' names:
+    what `assert_holds`, which compares boxes, cannot see."""
+    return p.evaluate("""() => [...document.querySelectorAll('.desk-unit')].slice(0, 8).map((u) =>
+        [u.dataset.unit || null, [...u.querySelectorAll('.desk-dial-name')].map((e) => e.textContent)])""")
+
+
+def watched(states, p, seen):
+    """`states`, each `(enter, leave)`, wrapped so that what is in each place
+    is read in every state the walk measures: before a state is entered (so
+    at rest, or after the state before it was left) and before it is left."""
+    out = {}
+    names = list(states)
+    for i, name in enumerate(names):
+        enter, leave = states[name]
+        before = "at rest" if i == 0 else f"after {names[i - 1]}"
+
+        def wrapped_enter(page, enter=enter, before=before):
+            seen.append((before, who(page)))
+            enter(page)
+
+        def wrapped_leave(page, leave=leave, name=name):
+            seen.append((name, who(page)))
+            leave(page)
+
+        out[name] = (wrapped_enter, wrapped_leave)
+    return out
+
+
 @pytest.mark.parametrize("rig", ["harder", "plain"])
 def test_nothing_moves_on_the_rack_in_any_state(browser, rig):
     """REAL-RIG.md section 3 on the rack: a plugin off (from elsewhere, and by
     its own light), a long name added, Edit's first press and Edit, the engine
     down, the agent not answering; on the harder stand-in (nine plugins, one
-    of the long name) and the plain one. `assert_holds`, strict defaults."""
+    of the long name) and the plain one. `assert_holds`, strict defaults; and
+    in every state measured, the same plugin in each place with the same
+    dials, but where the state itself changes the chain (the plugin added
+    takes its place after the delay, and the rest move down one)."""
     # The library is the fixtures' own, so the add names a plugin it knows.
     with Served(harder_rig() if rig == "harder" else None, library=fixture_library) as s:
         page = desk_page(browser, s, unlock_ms=LONG_ARM_MS)
         p = page.page
         n = 9 if rig == "harder" else 3
         expect(p.locator(".desk-unit .desk-light")).to_have_count(n)
+        expect(dial_names(p, "overdrive")).to_have_text(PROFILED)
+        rest = who(p)
         controls = {**RACK, **held(min(n, 8))}
         states = {**plugin_off(s), **light_off_here(), **long_name_added(s), **modes(),
                   "the engine down": engine_down(s), **agent_silent()}
-        hold = assert_holds(p, controls, states)
+        seen = []
+        hold = assert_holds(p, controls, watched(states, p, seen))
         assert hold.never_seen == [] and set(hold.seen) == {*states, *(f"after {name}" for name in states)}
+        seen.append((f"after {list(states)[-1]}", who(p)))
+        assert [name for name, _ in seen] == ["at rest", *[x for name in states for x in (name, f"after {name}")]]
+        at = [name for name, _ in rest].index("delay") + 1
+        added = (rest[:at] + [[ADDED, ["L Delay", "R Delay", "Feedback"]]] + rest[at:] + [[None, []]])[:8]
+        for name, places in seen:
+            assert places == (added if name == "a long name added" else rest), name
         page.close()

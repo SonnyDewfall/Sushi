@@ -1529,7 +1529,11 @@ What works in it so far:
   rack's bypass button sends. Both work in Play and in Edit. The room
   between the dials and the light is kept for the unit's keys (Move,
   Remove, the pedal), which come next. While the agent or Sushi does not
-  answer, the chain last read for this run stays. `tests/test_ui_desk_rack.py`
+  answer, the chain last read for this run stays. The chain waits where the
+  rack's does, for the profiles' first answer and while another rig's
+  plugins are read, so dials are drawn once, never plain and then
+  reordered. The keyboard's focus follows its plugin when the chain changes,
+  and never passes to another. `tests/test_ui_desk_rack.py`
   holds it, and walks it with `assert_holds` through a plugin off, a long
   name added, Edit, the engine down and the agent not answering.
 - **Under them, two empty frames**: Tuner, Song and Record; the mix. The

@@ -9319,3 +9319,23 @@ Edit, the engine down and the agent not answering, on both stand-ins (made
 sure it fails: names 12 px narrower while off, and it said so).
 `test_ui_desk.py`'s check that every region is an empty frame now leaves the
 Rack out, which is filled. Not run on the rig. *(2026-12-02)*
+
+**The desk's rack: PR #299's review.** Two faults, a flaky test and a gap.
+The focus was put back by place, so a plugin removed from elsewhere left
+it on the plugin that took its place (Space then switched the octave), and
+one moved dropped it; it now follows its plugin by name to its new place,
+and goes with a plugin removed. The rack drew its chain before the profiles
+answered and while another rig's plugins were read, so every load drew
+plain dials and then reordered them (a drag aimed at Drive turned Tone);
+it now holds the chain back where the rack's chain does (`profilesDue`, and
+`chainReading`, the rack's own condition, now one function both ask),
+showing the chain last drawn for the run or blank plates meanwhile.
+`test_dials_and_lights_work_in_play_and_in_edit`, which that made flaky,
+waits for the profile's dials too. New tests: a refused dial and light
+marked failed with "Refused: " and the reason in the title, cleared by the
+next good send; the focus following a plugin moved and leaving one
+removed; the dials drawn once with /profiles answering a second late, and
+on a switch to a rig whose plugins are slow to read (each of the three
+fails on the code before); and the rack's walk now also checks which plugin
+and which dials are in each place in every state it measures. 24 tests;
+the file passed six runs in a row. *(2026-12-02)*

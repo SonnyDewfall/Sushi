@@ -3464,6 +3464,14 @@ function profilesDue() {
   return Date.now() - state.profilesWaitSince < HOLD_MS;
 }
 
+// Whether another rig's plugins are being read (`poll` sets `state.reading`),
+// at most HOLD_MS: its chain is held back meanwhile, so that its rows are
+// drawn once, with them, not plain and then again. The rack's chain and the
+// desk's rack both ask it.
+function chainReading() {
+  return !!state.reading && Date.now() - state.reading.since < HOLD_MS;
+}
+
 // The open tab's chain: a slot per plugin, in the chain's order. The chain
 // is rebuilt whole only when the tab changes; a plugin added, removed or
 // moved, here or from elsewhere, adds, drops or moves its slot and leaves
@@ -3473,8 +3481,7 @@ function chainRegion(regions, model, status, open) {
   // Held back, with the amp's card, until the card's tab is known
   // (`placeAmp`); and while another rig's plugins are read (`poll`), so
   // that its rows are drawn once, with them, not plain and then again.
-  const reading = !!state.reading && Date.now() - state.reading.since < HOLD_MS;
-  const waiting = (parts.ampWaiting || reading || profilesDue()) && !!model;
+  const waiting = (parts.ampWaiting || chainReading() || profilesDue()) && !!model;
   const track = model && open !== null && !waiting ? model.tracks.find((t) => t.name === open) || null : null;
   // With no rig, the message depends on the tone (changing, or down), so
   // the tone is in the key, or it would never be redrawn (found by review).
@@ -7197,16 +7204,22 @@ const deskEar = () => h("span", { class: "desk-ear", "aria-hidden": "true" },
 // command running, Sushi not answering), the chain last read for this run
 // stays, as the rack's tabs do (`tabsRegion`), so nothing comes or goes
 // under a hand; and while the agent does not answer, which says nothing of
-// the rig. Another run's is never shown for this one.
+// the rig. A chain is held back where the rack's is (`chainRegion`): until
+// the profiles first answer (`profilesDue`), and while another rig's
+// plugins are read (`chainReading`), so a unit's dials are drawn once, by
+// its profile, never plain and then shuffled under a hand; meanwhile the
+// chain last drawn for this run stays, or the places are blank plates.
+// Another run's is never shown for this one.
 function renderDeskRack(regions, model) {
   const kept = regions.rackKept;
   const known = !!(state.health && state.health.ok);
   const rig = known ? state.health.body.rig || {} : {};
   const run = runKey();
-  if (model) { kept.model = model; kept.run = run; }
+  const held = !!model && (chainReading() || profilesDue());
+  if (model && !held) { kept.model = model; kept.run = run; }
   else if (known && (!rig.running || kept.run !== run)) { kept.model = null; kept.run = null; }
   const tabs = R.rackTabs(kept.model);
-  if (model) {
+  if (model && !held) {
     const name = rig.config_name ?? null;
     if (state.tab.rig !== name) state.tab = { rig: name, id: R.rememberedTab(readTab(), name) };
   }
@@ -7242,12 +7255,26 @@ function renderDeskRack(regions, model) {
     all.push(slot);
     regions.rackFrame.append(slot.el);
   }
+  // The focus follows its plugin, by name, as the rack's rows are its
+  // plugins' (`unitSlot`): a place is a position, and the plugin in it can
+  // change (one removed or moved, here or elsewhere). A control rebuilt
+  // under the focus is focused again on the same plugin's unit, wherever
+  // that is now; on another plugin's, never: a key meant for one must not
+  // switch or turn another. A plugin gone takes the focus with it.
+  const active = document.activeElement;
+  const from = active && regions.rackFrame.contains(active) ? active.closest(".desk-unit") : null;
+  const keep = from && from.dataset.unit ? { unit: from.dataset.unit, focus: active.dataset.focus || null } : null;
   while (all.length > slots.length) {
     const slot = all.pop();
     slot.el.remove();
     state.unitUpdaters.delete(`desk ${all.length}`);
   }
   slots.forEach((unit, i) => deskUnitSlot(all[i], unit, i));
+  if (keep && keep.focus && !active.isConnected) {
+    const slot = all.find((s) => s.el.dataset.unit === keep.unit);
+    const again = slot ? slot.el.querySelector(`[data-focus="${CSS.escape(keep.focus)}"]`) : null;
+    if (again) again.focus({ preventScroll: true });
+  }
 }
 
 // One place of the rack: a unit, or a blank plate. Rebuilt only when what
@@ -7258,8 +7285,6 @@ function deskUnitSlot(slot, unit, i) {
   const dials = unit ? R.deskDials(unit) : [];
   const key = unit ? JSON.stringify([unit.name, unit.uri, dials]) : "blank";
   if (state.keys.has(slot.el) && state.keys.get(slot.el) !== key && dragging(slot.el)) return;
-  const active = document.activeElement;
-  const focused = active && slot.el.contains(active) ? active.dataset.focus || null : null;
   const rebuilt = patch(slot.el, key, () => {
     const outer = state.updaters;
     state.updaters = [];
@@ -7277,8 +7302,6 @@ function deskUnitSlot(slot, unit, i) {
     if (unit) slot.el.setAttribute("aria-label", unit.name); else slot.el.removeAttribute("aria-label");
     slot.el.setAttribute("role", unit ? "group" : "presentation");
     if (!unit) delete slot.el.dataset.on;
-    const again = focused ? slot.el.querySelector(`[data-focus="${CSS.escape(focused)}"]`) : null;
-    if (again) again.focus({ preventScroll: true });
   }
 }
 
