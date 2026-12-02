@@ -292,7 +292,13 @@ def test_a_key_after_an_answer_that_came_while_the_agent_was_busy_moves_from_tha
     expect(even).to_have_attribute("title", re.compile(r"^Both play between 0% and 98%\."))
     assert midi_of(s)["controls"][0]["fades"]["board"] == [0, 98]
     expect(end).to_have_attribute("aria-valuenow", "98")
-    p.unroute("**/health", busy)
+    # The page polls /health every second, so a poll may be inside `busy`
+    # (between its fetch and its fulfill) at this moment. A plain unroute
+    # hands that request on while the handler still holds it, and the
+    # handler's fulfill then fails with "Route is already handled!" (one run
+    # in three, when other test files ran first). Waiting for the handler to
+    # finish removes the race; `busy` is the only route on this page.
+    p.unroute_all(behavior="wait")
     page.close()
 
 
