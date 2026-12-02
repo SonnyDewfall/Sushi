@@ -1508,9 +1508,36 @@ What works in it so far:
   since moving a plugin changes the rig's shape. Edit to undo it."; the
   rack's Undo still says "Locked: move delay"), Undo of a dial or a light
   is not. That Undo is the only control on the desk Play
-  holds so far; the rack, the mix and the panels bring the rest.
-- **Under them, three empty frames**: Tuner, Song and Record; the rack; the
-  mix. The pull requests that follow fill them in place.
+  holds so far (the rack's dials and lights are live in both); the unit's
+  keys, the mix and the panels bring the rest.
+- **The rack** (#280's points 1, 5 and 6). A tab per channel and a third,
+  **Master**, for the master's own plugins (its limiter is not shown there
+  yet); the open tab is the rack's, kept in this browser. Under them a frame
+  of fixed size with the open chain as **rack units**, eight showing: fewer
+  plugins leave **blank plates**, more **scroll inside the frame**, which
+  never grows (its scrollbar's room is always kept, so a ninth plugin
+  narrows nothing). A unit is one fixed height, with ears and screws: the
+  plugin's name at the left, **cut with an ellipsis, all of it in its
+  `title`**; **up to three dials**, each with its **value over its name
+  beside it, as tall as the dial and centred on it**; and its **light at the
+  far right, at the same place on every unit**, lit while the plugin is on
+  (off, the name and dials fade). Which dials: the profile's choice by its
+  phone priorities, else the first of what the rack's row shows, never the
+  plugin's own BYPASS or Enable (the light does that job), nor a control
+  that cannot be set (`deskDials`). A dial takes a drag, the wheel and the
+  keys as a knob does and sends the same call; the light sends what the
+  rack's bypass button sends. Both work in Play and in Edit. The room
+  between the dials and the light is kept for the unit's keys (Move,
+  Remove, the pedal), which come next. While the agent or Sushi does not
+  answer, the chain last read for this run stays. The chain waits where the
+  rack's does, for the profiles' first answer and while another rig's
+  plugins are read, so dials are drawn once, never plain and then
+  reordered. The keyboard's focus follows its plugin when the chain changes,
+  and never passes to another. `tests/test_ui_desk_rack.py`
+  holds it, and walks it with `assert_holds` through a plugin off, a long
+  name added, Edit, the engine down and the agent not answering.
+- **Under them, two empty frames**: Tuner, Song and Record; the mix. The
+  pull requests that follow fill them in place.
 
 ## The fonts, and the home screen
 

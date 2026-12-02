@@ -126,6 +126,8 @@
   --glow-ok: rgba(127, 178, 74, .45);
   --glow-red: rgba(224, 81, 75, .45);
   --glow-accent: rgba(245, 165, 36, .45);
+  /* The face of a blank plate in the desk's rack: a shade under a unit's. */
+  --blank-plate: #17181C;
 
   /* The scale (the design review's section 3). The rules below were written
      before it and use 22 type sizes, ten control heights and fourteen
@@ -1751,3 +1753,88 @@ html.on-desk .visualiser-settings { display: none; }
 .desk-msg[data-tone="ask"] .desk-msg-text { color: var(--accent); }
 .desk-undo { width: 104px; height: var(--control); }
 .desk-undo.armed { background: var(--recording); color: var(--on-muted); box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red); }
+
+/* The rack: a tab per channel and Master, and under them a frame of fixed
+   size with the open chain as rack units (the plan's pull request 5; #280's
+   points 1, 5 and 6). Eight units show; past eight the frame scrolls inside
+   itself, its scrollbar's room always kept, so a ninth plugin narrows
+   nothing. A unit is one fixed height: ears with screws, the plugin's tape
+   and name, three dial places, the room kept for its keys, and its light at
+   the far right, at the same place on every unit. */
+.desk-rack-head { display: flex; align-items: center; gap: var(--space-2); height: 40px; flex: none; min-width: 0; }
+.desk-rack-head .desk-legend { flex: none; margin-right: var(--space-2); }
+.desk-rack-tabs { display: flex; gap: var(--space-2); flex: 1; min-width: 0; height: 100%; align-items: flex-start; overflow-x: auto; scrollbar-width: none; }
+.desk-tab {
+  flex: none; width: 96px; height: 36px; margin: 0; padding: 0 var(--space-2); border: 1px solid var(--rack-shadow);
+  border-radius: var(--radius-box); background: var(--edge); color: var(--muted); cursor: pointer;
+  font-family: var(--display); font-weight: 600; font-size: var(--size-strong); line-height: 1;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow);
+}
+.desk-tab[aria-selected="true"] { background: var(--card); color: var(--text); box-shadow: inset 0 2px 0 var(--accent), 0 4px 0 var(--rack-shadow); }
+.desk-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.desk-rack-frame {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2);
+  overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin;
+  scrollbar-color: var(--dim) var(--card-low);
+}
+.desk-unit {
+  flex: none; height: 56px; display: flex; align-items: center; gap: var(--space-2); min-width: 0;
+  border: 1px solid var(--rack-shadow); border-radius: var(--radius-box); background: var(--card);
+  box-shadow: inset 0 1px 0 var(--edge); overflow: hidden;
+}
+.desk-unit.desk-blank { background: var(--blank-plate); }
+.desk-ear {
+  flex: none; align-self: stretch; width: 20px; display: flex; flex-direction: column; align-items: center;
+  justify-content: space-between; padding: 7px 0; background: var(--line);
+}
+.desk-ear:first-child { border-right: 1px solid var(--rack-shadow); }
+.desk-ear:last-child { border-left: 1px solid var(--rack-shadow); }
+.desk-screw {
+  width: 8px; height: 8px; flex: none; border-radius: var(--radius-round); background: var(--ground);
+  box-shadow: inset 0 1px 1px var(--black), 0 1px 0 var(--edge);
+}
+.desk-blank-face { flex: 1; display: flex; align-items: center; justify-content: center; gap: var(--space-1); }
+.desk-blank-slot { width: 34px; height: 3px; border-radius: var(--radius-round); background: var(--rack-shadow); }
+.desk-unit-tape { flex: none; align-self: stretch; width: 4px; margin: var(--space-2) 0; border-radius: var(--radius-round); }
+/* The name, cut where it does not fit; its title holds all of it (#280.5). */
+.desk-unit-name {
+  flex: none; width: 132px; font-family: var(--display); font-weight: 600; font-size: var(--size-strong); line-height: 1.2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* Three places for dials, whether a unit has three or fewer. */
+.desk-dials { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-1); }
+.desk-dial-pair { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.desk-dial {
+  position: relative; flex: none; width: 36px; height: 36px; border-radius: var(--radius-round); cursor: ns-resize; touch-action: none;
+  background: var(--ground); border: 1px solid var(--rack-shadow); box-shadow: inset 0 1px 0 var(--edge), 0 3px 0 var(--rack-shadow);
+}
+.desk-dial:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.desk-dial-pointer {
+  position: absolute; left: 50%; top: 3px; width: 3px; height: 12px; margin-left: -1.5px; border-radius: var(--radius-round);
+  background: var(--accent); transform-origin: 50% 14px;
+}
+/* The value over the name, beside the dial: as tall as it, centred on it (#280.6). */
+.desk-dial-text { flex: 1; min-width: 0; height: 36px; display: flex; flex-direction: column; justify-content: center; gap: var(--space-1); }
+.desk-dial-value, .desk-dial-name { display: block; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.desk-dial-value { font-family: var(--mono); font-size: var(--size-body); }
+.desk-dial-name { font-size: var(--size-small); color: var(--muted); }
+.desk-dial-pair.failed .desk-dial { border-color: var(--refused); }
+.desk-dial-pair.failed .desk-dial-value { color: var(--refused); }
+/* Kept for the unit's keys to come: Move, Remove and the pedal. */
+.desk-unit-keys { flex: none; width: 152px; align-self: stretch; }
+/* The light: a round key at the far right, lit while the plugin is on. */
+.desk-light {
+  flex: none; width: var(--control); height: var(--control); margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-round); border: 1px solid var(--rack-shadow); background: var(--edge); cursor: pointer;
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow); transition: transform 40ms, box-shadow 40ms;
+}
+.desk-light:active:not(:disabled) { transform: translateY(3px); box-shadow: inset 0 1px 0 var(--key-highlight), 0 1px 0 var(--rack-shadow); }
+.desk-light:disabled { opacity: var(--fade); cursor: default; }
+.desk-light:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.desk-light-led { width: 14px; height: 14px; border-radius: var(--radius-round); border: 1px solid var(--rack-shadow); background: var(--led-off); }
+.desk-light.on .desk-light-led { background: var(--accent); box-shadow: 0 0 10px var(--glow-accent); }
+.desk-light.failed { border-color: var(--refused); }
+/* A plugin switched off: its tape, name and dials fade; the light says it. */
+.desk-unit[data-on="false"] .desk-unit-tape, .desk-unit[data-on="false"] .desk-unit-name,
+.desk-unit[data-on="false"] .desk-dials { opacity: var(--fade); }
