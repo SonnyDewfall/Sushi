@@ -1411,6 +1411,53 @@ scale's values. It reads declarations only, so an ID selector such as
 `#add` is not taken for a colour. `guide.css`, the Help pages' sheet, has a
 palette of its own and is not held to it, nor are the scripts.
 
+## The desk (`#desk`)
+
+**A new screen is being built beside the old one**, at its own address,
+`/#desk`, reading the same agent (the UI plan of 2 Dec 2026, from the design
+review of 1 Dec; the mock-up is "Rack", Option 1). The rack at `/` and
+`#rack`, the stage at `#stage` and New rig are untouched, and stay the page
+until the desk can do everything they do; then one change makes it the page.
+Nothing links to it yet: type the address.
+
+It is one screen at 1280x800, and **nothing on it moves**: every part has a
+fixed place and size, built once, and only its words, lights and titles
+change (REAL-RIG.md's rule, which `tests/test_ui_desk.py` holds with
+`assert_holds`, through muted, a problem, two, Undo asking, a plugin off, a
+rig switching, the engine down, the agent not answering, and the lock off).
+Wider windows show it centred at that size; narrower ones scroll until the
+phone's layout comes. The visualiser's settings line is not shown under it.
+
+What works in it so far:
+
+- **The top row, six plates.** **Rig**: the rig's name and its state in a
+  word or two ("Up 12 min" in green, "Switching", "Off", "Not answering");
+  while a switch runs or the agent is silent it keeps the last name seen,
+  never "rig". Start or Stop and Save come later; their places are kept,
+  empty. **Status**: six lamps (Agent, Engine, Amp, Links, Pedals, Record),
+  green when that part is up and nothing is wrong, red when something is,
+  dark when it is off or not known. They are drawn from what the rack's
+  problem boxes are drawn from, and from /health and /live; the agent's own
+  words are in each lamp's `title`, never on the plate. A red lamp ignores
+  a dismissal on the rack, which hides what is said, not that it is so.
+  **Load**: the rack's LOAD and XRUNS, on a plate of their own, never cut
+  (past 999% and 9999 xruns, ">999%" and ">9999", the count in the title).
+  **Master**: the rack's master fader and its value. **Mute**: Mute all,
+  lit red while muted. **Mode**: Play and Edit are not built yet; the plate
+  shows the lock as it is set on the rack (locked is Play), faded, and says
+  so in its `title`.
+- **The message line, with Undo.** One line of fixed height that tells:
+  the newest of what the rack's activity zone would say (a refusal, Muted,
+  what Undo did), and each red lamp in a word or two ("Engine: not
+  answering"). What does not fit is cut, and its `title` holds all of it.
+  It never asks: where the agent holds an Undo for an answer (it would drop
+  unsaved changes, or restart the rig), the Undo key itself turns red and
+  reads "Undo?", the line says what a second press does, and left alone for
+  eight seconds it goes back. Undo's offer to restart after an undo that
+  needs one is not on the desk yet.
+- **Under them, three empty frames**: Tuner, Song and Record; the rack; the
+  mix. The pull requests that follow fill them in place.
+
 ## The fonts, and the home screen
 
 **The three fonts are the page's own (#139).** Newsreader (display),

@@ -9155,3 +9155,44 @@ times) and `test_ui_song_band.py` take away a `/health` route the page is
 polling; they now wait in the same way. The
 batch that showed it (install, blend_cuffs, synth, push) passed twelve runs
 in a row afterwards, against two failures in six before. *(2026-12-02)*
+
+**The desk's frame (`#desk`, the UI plan of 2 Dec, its third step).** The
+new screen, at its own address beside the rack and the stage, which are
+untouched and stay the page until it can do all they do. One screen at
+1280x800 in the mock-up's proportions ("Rack", Option 1): a top row of six
+plates (Rig, Status, Load, Master, Mute, Mode), one message line with Undo,
+and under them three empty frames the next steps fill (Tuner, Song and
+Record; the rack; the mix). Every part is built once at its final place and
+size; only words, lights and titles change. What it shows is rig.js's, as
+pure functions with their tests: `deskLamps` (six lamps, green when the
+part is up and nothing is wrong, red when something is, dark when off or not
+known, from the same sources as the rack's problem boxes and from /health
+and /live, the agent's words only in a lamp's `title`), `deskRig` (the
+name and a word or two, never "rig": while a switch runs or the agent is
+silent, the last name seen), `deskLoad` (the LOAD and XRUNS tiles, on a
+plate of their own, never cut), `deskMode` (the lock, shown and held until
+Play and Edit are built), `deskUndo` and `deskMessage` (the line tells,
+never asks: an Undo the agent holds for an answer is asked on the Undo key
+itself, "Undo?", a second press answering yes, eight seconds left alone
+answering no). Master, Mute all and Undo are the rack's own calls. Closes,
+on the desk, the review's observations 19 and 20 (the tiles crushed to "LO"
+and "XR"), 22 (the rig's name has a `title` when cut), 24 (Muted said once,
+on its key, and once on the line) and the raw program error in the header.
+`tests/test_ui_desk.py`, new, 25 tests: the decisions, the screen (its
+plates, Load never cut at 1280 and 1920 px, Master, Mute, Undo and its
+second press, the line cut and never grown, a problem and the engine down
+said without the raw text, a switch with /health naming no rig, the old
+screens as they were), and `assert_holds` with its strict defaults through
+muted, a problem, two problems, a plugin off, a question, a rig switching,
+the engine down, the agent not answering, and unlocked then locked, on the
+harder stand-in and the plain one: nothing moved, nothing scrolled, the
+page the window's size throughout. Made sure the walk can fail: the Mute key
+made 8 px narrower while lit, and it said so. Found while taking the
+owner's screenshots and fixed: the agent keeps its record of a failed read
+of Sushi after Sushi answers again, so the Engine lamp stayed red through a
+switch that followed an outage; a failed read is now red only while /live
+is failing, and past otherwise, in the Agent lamp's title. Not yet on the
+desk: Start, Stop and Save (their places are kept), the restart Undo offers
+after an undo that needs one, File changed and its Reload, dismissing a
+problem, the visualiser's settings, a phone's width. Not run on the rig.
+*(2026-12-02)*
