@@ -52,6 +52,92 @@
   --in-tune-edge: #3D5226;
   /* The tuner hearing no note: greyed, never hidden. */
   --tuner-none: #5C5F69;
+  /* Every colour in this sheet has a name here; a rule below never writes
+     one of its own, as a hex, rgb(), rgba(), hsl() or hsla() or a colour's
+     CSS name (tests/test_ui_tokens.py holds it). The page's scripts set a
+     few of their own, which are not named here: app.js a unit's swatch,
+     visualiser-eq.js its drawing. These twenty, and the seven with a
+     transparency of their own below them, were written by hand in the rules
+     that use them until the design review of 1 Dec 2026 (#232), each with
+     the value it had there: naming them changed no pixel. */
+  --white: #FFFFFF;
+  --black: #000;
+  /* Text and marks on the accent, and on recording's red. */
+  --on-accent: #1A1206;
+  --on-recording: #2A0C09;
+  /* The accent's darker edge: a tag on the accent's ground. */
+  --accent-edge: #5A4A22;
+  /* A card set into a card; a border a shade above --edge; text a shade
+     below --muted, for a glyph that is not a word. */
+  --card-low: #1A1B20;
+  --edge-strong: #34363F;
+  --dim: #6E717C;
+  /* A light that is off, in two greys. --led-off: a plugin's light, and a
+     pedal's in the Pedals list while it is not heard; also the dashed
+     border of a pedal badge with no pedal on it. --lamp-off: the status dot
+     of a rig that is down or a pedal board that is not there; also the
+     record bar's dot while nothing is recording. A skin that changes one
+     changes all of its uses. */
+  --led-off: #3A3C46;
+  --lamp-off: #4A4C57;
+  /* A refusal's softer tone: struck-out text, a meter's fill. */
+  --refused-soft: #E9A58F;
+  /* A note that is neither a fault nor the accent: a mono badge, a change
+     made elsewhere. */
+  --note: #9CCBFA;
+  --note-ground: #16283A;
+  /* Recording's meter track, and the edge of a screen that is broken. */
+  --recording-track: #3A2222;
+  --recording-edge: #7A3B3B;
+  /* Muted (#224): the band, its Unmute, and the text on them. */
+  --muted-ground: #5A1E19;
+  --muted-well: #2A0F0C;
+  --muted-edge: #E8806F;
+  --on-muted: #FFF1EE;
+  --on-muted-soft: #FFE3DE;
+  /* Colours with a transparency of their own, over whatever is under
+     them. A shadow under what is lifted over the page: the Library's sheet
+     and a song being dragged; deeper under the broken band and the song
+     list; lighter under the activity's list. */
+  --shadow: rgba(0, 0, 0, .5);
+  --shadow-deep: rgba(0, 0, 0, .55);
+  --shadow-soft: rgba(0, 0, 0, .45);
+  /* The page dimmed behind the Library's sheet. */
+  --backdrop: rgba(5, 6, 8, .66);
+  /* --text at 55%: the visualiser's hint, over its black. */
+  --text-faint: rgba(236, 236, 239, 0.55);
+  /* A light wash under a box's × while it is pointed at or focused. */
+  --hover-wash: rgba(255, 255, 255, .08);
+  /* --accent at 20%: the ring round the activity's busy pulse. */
+  --accent-halo: rgba(245, 165, 36, .2);
+  /* Green for a rig that is up with nothing wrong (the owner, 2 Dec 2026:
+     "I like green meaning everything is okay"). Not used yet: today's rules
+     still show an up rig in the accent, since --measured was kept for a
+     sound nothing measures (#49). The new screen uses this one. */
+  --ok: #7FB24A;
+
+  /* The scale (the design review's section 3). The rules below were written
+     before it and use 22 type sizes, ten control heights and fourteen
+     corner sizes between them; they are left as they are, and move onto
+     these as each screen is rebuilt. A new rule uses these and nothing
+     else. Type: small print, body and buttons, emphasis, a name, the rig's
+     name. Space: four steps. Corners: a box, and fully round. A control is
+     a thumb high; the stage's largest is --control-large. One fade for
+     anything that cannot be used now. */
+  --size-small: 12px;
+  --size-body: 14px;
+  --size-strong: 16px;
+  --size-name: 20px;
+  --size-title: 28px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --radius-box: 10px;
+  --radius-round: 999px;
+  --control: 44px;
+  --control-large: 64px;
+  --fade: .45;
   --display: Newsreader, Georgia, "Times New Roman", serif;
   --body: "Instrument Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
@@ -84,7 +170,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 /* Mute all (#224): the master is silent, so the state is red, not amber. */
 .tone-muted .dot, .dot.tone-muted { background: var(--recording); box-shadow: 0 0 8px var(--recording); }
 .tone-muted { color: var(--refused); }
-.tone-off .dot, .dot.tone-off { background: #4A4C57; }
+.tone-off .dot, .dot.tone-off { background: var(--lamp-off); }
 .tone-off { color: var(--muted); }
 
 .tile { display: inline-flex; align-items: baseline; gap: 8px; min-height: 36px; padding: 6px 12px; border-radius: 18px; background: var(--card); }
@@ -121,7 +207,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .rig-actions, .confirm { display: flex; flex-wrap: wrap; gap: 8px; }
 .confirm p { flex: 1 0 100%; margin: 0; font-size: 14px; color: var(--refused); }
 .rig-act { min-height: 48px; flex: 1 1 auto; padding: 0 14px; border-radius: 12px; background: transparent; border: 1px solid var(--edge); cursor: pointer; }
-.rig-act.primary { background: var(--accent); border-color: var(--accent); color: #1A1206; font-weight: 600; }
+.rig-act.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .rig-act.danger { background: var(--refused-ground); border-color: var(--refused); color: var(--refused); font-weight: 600; }
 .rig-act:disabled { opacity: .5; cursor: default; }
 .rig-busy { margin: 0; font-size: 13px; color: var(--accent-soft); }
@@ -166,7 +252,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
   border-radius: 22px; background: transparent; border: 1px solid var(--edge); cursor: pointer; font-size: 14px;
 }
 .lock.locked { background: var(--accent-ground); border-color: var(--accent); color: var(--accent-soft); font-weight: 600; }
-.lock.armed { background: var(--accent); color: #1A1206; }
+.lock.armed { background: var(--accent); color: var(--on-accent); }
 .go { min-height: 44px; display: inline-flex; align-items: center; padding: 0 14px; border-radius: 10px; border: 1px solid var(--edge); color: var(--text); text-decoration: none; }
 
 .problems { display: flex; flex-direction: column; gap: 8px; padding: 0 20px; }
@@ -237,11 +323,11 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .selector select { min-height: 44px; border-radius: 10px; background: var(--card); border: 1px solid var(--edge); padding: 0 10px; }
 
 .bypass {
-  flex: none; width: 44px; height: 44px; border-radius: 50%; border: 1px solid #34363F; background: var(--line);
+  flex: none; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--edge-strong); background: var(--line);
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0;
 }
 .bypass.b-big { width: 56px; height: 56px; }
-.bypass .led { width: 12px; height: 12px; border-radius: 50%; background: #3A3C46; }
+.bypass .led { width: 12px; height: 12px; border-radius: 50%; background: var(--led-off); }
 .bypass.b-big .led { width: 16px; height: 16px; }
 .bypass.on .led { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
 .bypass.failed { border-color: var(--refused); }
@@ -332,7 +418,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .unit.minimised .who { flex: 1 1 auto; width: auto; min-width: 0; }
 .unit.minimised .name { font-size: 17px; }
 .unit .steps { display: flex; flex-direction: column; margin-left: 4px; }
-.step { width: 44px; height: 30px; border: none; background: transparent; color: #6E717C; cursor: pointer; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; }
+.step { width: 44px; height: 30px; border: none; background: transparent; color: var(--dim); cursor: pointer; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; }
 .step:disabled { opacity: .25; cursor: default; }
 .step.locked { color: var(--muted); }
 .unit .who { width: 190px; display: flex; flex-direction: column; gap: 2px; }
@@ -350,12 +436,12 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 
 /* The right column: the rigs, with the rig box (#257), then the takes folder (S8). */
 .side { flex: 0 1 320px; border-left: 1px solid var(--line); background: var(--panel); padding: 18px 16px; display: flex; flex-direction: column; gap: 12px; }
-.change { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: #1A1B20; }
+.change { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: var(--card-low); }
 .change .where { font-size: 13px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
 .change .diff { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
-.change s { color: #E9A58F; }
+.change s { color: var(--refused-soft); }
 .change b { color: var(--accent-soft); font-weight: 500; }
-.badge { font-family: var(--mono); font-size: 11px; color: #9CCBFA; background: #16283A; border-radius: 6px; padding: 2px 6px; }
+.badge { font-family: var(--mono); font-size: 11px; color: var(--note); background: var(--note-ground); border-radius: 6px; padding: 2px 6px; }
 .warn { margin: 0; font-size: 13px; color: var(--accent-soft); }
 /* The one Undo (#209), in each screen's header beside the Lock: the
    button, then what its last press said in a few words. */
@@ -477,7 +563,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .save { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
 .save-acts { display: flex; gap: 8px; flex-wrap: wrap; }
 .save-act { min-height: 48px; flex: 1 1 auto; padding: 0 14px; border-radius: 12px; background: transparent; border: 1px solid var(--edge); cursor: pointer; }
-.save-act.primary { background: var(--accent); border-color: var(--accent); color: #1A1206; font-weight: 600; }
+.save-act.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .save-act:disabled { background: transparent; border-color: var(--edge); color: var(--muted); cursor: default; font-weight: 400; }
 .save-as { display: flex; flex-direction: column; gap: 8px; }
 .save-as label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
@@ -496,7 +582,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .record-bar.recording { background: var(--recording-ground); border: 2px solid var(--recording); }
 .record-head { display: flex; align-items: center; gap: 10px; }
 .record-head h2 { font-family: var(--display); font-size: 22px; }
-.rec-dot { width: 14px; height: 14px; border-radius: 50%; background: #4A4C57; flex: none; }
+.rec-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--lamp-off); flex: none; }
 .record-bar.recording .rec-dot { background: var(--recording); box-shadow: 0 0 12px var(--recording); }
 .record-elapsed { font-family: var(--mono); font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .take-now { display: flex; flex-direction: column; gap: 2px; }
@@ -520,7 +606,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .record-stems { margin: 0; font-size: 12px; color: var(--muted); font-family: var(--mono); overflow-wrap: anywhere; }
 .record-acts { display: flex; gap: 10px; }
 .record-act { flex: 1; min-height: 64px; border-radius: 14px; font-family: var(--display); font-size: 22px; font-weight: 700; cursor: pointer; border: 1px solid var(--edge); background: transparent; }
-.record-act.rec:not(:disabled) { background: var(--recording); border-color: var(--recording); color: #FFFFFF; }
+.record-act.rec:not(:disabled) { background: var(--recording); border-color: var(--recording); color: var(--white); }
 .record-act.stop:not(:disabled) { background: var(--text); border-color: var(--text); color: var(--ground); }
 .record-act:disabled { color: var(--muted); cursor: default; opacity: .6; }
 .record-result { display: flex; flex-direction: column; gap: 4px; padding: 10px 52px 10px 12px; border-radius: 10px; font-size: 13px; line-height: 1.5; position: relative; background: var(--ground); border: 1px solid var(--edge); }
@@ -545,8 +631,8 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .meters { display: flex; gap: 8px; }
 .meters.stale { opacity: .45; }
 .meter { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.meter-track { position: relative; height: 8px; border-radius: 4px; background: #3A2222; overflow: hidden; }
-.meter-fill { position: absolute; inset: 0; border-radius: 4px; background: #E9A58F; transform: scaleX(0); transform-origin: left; }
+.meter-track { position: relative; height: 8px; border-radius: 4px; background: var(--recording-track); overflow: hidden; }
+.meter-fill { position: absolute; inset: 0; border-radius: 4px; background: var(--refused-soft); transform: scaleX(0); transform-origin: left; }
 /* The hold: a full-width layer moved along (translateX of its own width),
    its tick at its left edge. */
 .meter-hold { position: absolute; inset: 0; transform: translateX(0); }
@@ -554,7 +640,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .meter-label { font-size: 11px; color: var(--recording-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meter.clip .meter-fill, .meter.clip .meter-hold::before { background: var(--recording); }
 .meter.clip .meter-track { box-shadow: 0 0 0 1px var(--recording); }
-.meter.clip .meter-label { color: #FFFFFF; font-weight: 600; }
+.meter.clip .meter-label { color: var(--white); font-weight: 600; }
 .record-foot { display: flex; align-items: center; gap: 10px; }
 .record-foot .takes-open { flex: 0 0 auto; min-height: 44px; margin-left: auto; }
 .record-space { font-family: var(--mono); font-size: 13px; color: var(--muted); }
@@ -582,7 +668,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
    page's end, so nothing above it moves when it comes. The header takes the
    red too, as S9's does, so the screen reads as broken from across the room. */
 .broken { position: sticky; z-index: 25; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 12px 16px 8px; padding: 14px 16px;
-  border-radius: 16px; background: var(--recording-ground); border: 2px solid var(--recording); box-shadow: 0 -6px 24px rgba(0, 0, 0, .55); }
+  border-radius: 16px; background: var(--recording-ground); border: 2px solid var(--recording); box-shadow: 0 -6px 24px var(--shadow-deep); }
 .broken[hidden] { display: none; }
 .broken-dot { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--recording); box-shadow: 0 0 12px var(--recording); }
 .broken-what { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -592,7 +678,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .broken-acts { display: flex; gap: 10px; flex: 1 1 220px; }
 .broken-act { flex: 1; min-height: 56px; padding: 0 16px; border-radius: 14px; font-family: var(--display); font-size: 20px; font-weight: 700; cursor: pointer;
   background: transparent; border: 1px solid var(--edge); }
-.broken-act.primary { background: var(--accent); border-color: var(--accent); color: #1A1206; }
+.broken-act.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .broken-act:disabled { opacity: .5; cursor: default; }
 /* The band's × (#261), last: after the fix on the rack at a laptop's width;
    beside the word on a phone and on the stage, whose column is narrow. */
@@ -608,7 +694,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
   .broken-dismiss { order: 2; }
   .broken-acts { order: 3; }
 }
-.is-broken .stage-head, .is-broken .bar.zones { background: var(--recording-ground); border-bottom-color: #7A3B3B; }
+.is-broken .stage-head, .is-broken .bar.zones { background: var(--recording-ground); border-bottom-color: var(--recording-edge); }
 .rack-screen .broken { margin: 12px 20px 8px; }
 
 /* ---------------------------------------------------------------- rig files (the New rig screen) */
@@ -697,7 +783,7 @@ a.rig-act { display: inline-flex; align-items: center; justify-content: center; 
 /* The count of unsaved changes on Save: a box of fixed width, always there. */
 .save-main { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 .save-dot { display: inline-block; min-width: 1.6em; height: 1.6em; line-height: 1.6em; border-radius: .8em; font-family: var(--mono); font-size: 11px; text-align: center; visibility: hidden; }
-.save-dot.has { visibility: visible; background: #1A1206; color: var(--accent-soft); }
+.save-dot.has { visibility: visible; background: var(--on-accent); color: var(--accent-soft); }
 .save-act:disabled .save-dot.has { background: var(--well); color: var(--muted); }
 .spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
@@ -828,11 +914,11 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
    it; nothing in it is wider than the screen. */
 .drawer[hidden] { display: none; }
 .drawer { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding: 56px 16px 16px; }
-.drawer-back { position: absolute; inset: 0; background: rgba(5, 6, 8, .66); }
+.drawer-back { position: absolute; inset: 0; background: var(--backdrop); }
 .drawer-sheet:focus { outline: none; }
 .drawer-sheet {
   position: relative; width: min(560px, 100%); max-height: calc(100vh - 72px); display: flex; flex-direction: column;
-  background: var(--panel); border: 1px solid var(--edge); border-radius: 14px; overflow: hidden; box-shadow: 0 18px 48px rgba(0, 0, 0, .5);
+  background: var(--panel); border: 1px solid var(--edge); border-radius: 14px; overflow: hidden; box-shadow: 0 18px 48px var(--shadow);
 }
 .drawer-head { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
 .drawer-title { display: flex; align-items: center; gap: 12px; }
@@ -896,7 +982,7 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
    screensaver.js lets go of it: nothing under it is given the press that
    puts the page back. Black at once, so the page is gone before the first
    frame; the drawing fades in over it. */
-.visualiser { position: fixed; inset: 0; z-index: 2147483000; background: #000; opacity: 0; transition: opacity 600ms ease; cursor: none; touch-action: none; user-select: none; }
+.visualiser { position: fixed; inset: 0; z-index: 2147483000; background: var(--black); opacity: 0; transition: opacity 600ms ease; cursor: none; touch-action: none; user-select: none; }
 .visualiser.showing, .visualiser.in { opacity: 1; }
 .visualiser.closing { opacity: 0; transition-duration: 150ms; }
 .visualiser canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; opacity: 0; transition: opacity 600ms ease; }
@@ -904,7 +990,7 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 /* Two canvases, one over the other (#196): butterchurn's and the equaliser
    looks'. The one not showing a look fades out and is not drawn. */
 .visualiser.in canvas.off { opacity: 0; }
-.visualiser-hint { position: absolute; left: 0; right: 0; bottom: 28px; margin: 0; text-align: center; font-size: 14px; color: rgba(236, 236, 239, 0.55); animation: visualiser-hint 5s ease forwards; }
+.visualiser-hint { position: absolute; left: 0; right: 0; bottom: 28px; margin: 0; text-align: center; font-size: 14px; color: var(--text-faint); animation: visualiser-hint 5s ease forwards; }
 @keyframes visualiser-hint { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .visualiser, .visualiser canvas { transition: none; } .visualiser-hint { animation: none; } }
 
@@ -926,7 +1012,7 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
    panel is; and the Pedals section under the strips, each control with its
    light. */
 .pedal-slot { display: contents; }
-.pedal-badge { flex: none; min-width: 44px; height: 44px; padding: 0 8px; border-radius: 22px; border: 1px dashed #3A3C46;
+.pedal-badge { flex: none; min-width: 44px; height: 44px; padding: 0 8px; border-radius: 22px; border: 1px dashed var(--led-off);
   background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   cursor: pointer; font-family: var(--mono); font-size: 12px; }
 .pedal-badge.assigned { border-style: solid; border-color: var(--edge); color: var(--accent-soft); background: var(--accent-ground); }
@@ -950,12 +1036,12 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 .pedals .sub { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
 .pedal-device { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .pedal-device.state-listening .dot { background: var(--accent); }
-.pedal-device.state-absent .dot, .pedal-device.state-off .dot { background: #4A4C57; }
+.pedal-device.state-absent .dot, .pedal-device.state-off .dot { background: var(--lamp-off); }
 .pedal-device.state-waiting, .pedal-device.state-failed { color: var(--refused); }
 .pedal-device.state-waiting .dot, .pedal-device.state-failed .dot { background: var(--refused); }
 .pedal-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .pedal-row { display: grid; grid-template-columns: 10px 3.2em minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 30px; font-size: 13px; }
-.pedal-row .heard { width: 10px; height: 10px; border-radius: 50%; background: #3A3C46; }
+.pedal-row .heard { width: 10px; height: 10px; border-radius: 50%; background: var(--led-off); }
 .pedal-row.lit .heard { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 .pedal-row .pedal-name { font-family: var(--mono); font-weight: 600; }
 .pedal-row .does { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
@@ -1010,7 +1096,7 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 .problem-dismiss { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
   margin: 0 -6px 0 auto; padding: 0 0 0 0; border: none; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; opacity: .75; }
 .problem-dismiss::before { content: "\00D7"; font-size: 18px; line-height: 1; }
-.problem-dismiss:hover, .problem-dismiss:focus-visible { opacity: 1; background: rgba(255, 255, 255, .08); }
+.problem-dismiss:hover, .problem-dismiss:focus-visible { opacity: 1; background: var(--hover-wash); }
 .problem-dismiss:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* "Show N hidden": only while the rig is broken and all of it is hidden. */
 .problems-hidden { flex: none; min-height: 32px; padding: 0 6px; border: none; background: none; color: var(--refused); font-size: 13px;
@@ -1029,7 +1115,7 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 .act-msg { position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 14px; }
 .activity .undo-slot { flex: none; margin-left: auto; align-self: flex-start; }
 .act-busy { display: inline-flex; align-items: center; gap: 8px; color: var(--accent-soft); font-size: 14px; }
-.act-busy .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(245, 165, 36, .2); flex: none; }
+.act-busy .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-halo); flex: none; }
 /* A question: in the refused colours, as a confirm has always been. */
 .act-ask { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 12px;
   background: var(--refused-ground); border: 1px solid var(--refused-edge); }
@@ -1056,7 +1142,7 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 .act-more[aria-expanded="true"] { border-color: var(--accent); color: var(--accent-soft); }
 /* The rest, "+n": a list dropped down over the page, newest first. */
 .act-list { position: absolute; left: -20px; right: -20px; top: calc(100% + 7px); z-index: 31; display: flex; flex-direction: column;
-  max-height: 60vh; overflow-y: auto; background: var(--panel); border-bottom: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0, 0, 0, .45); }
+  max-height: 60vh; overflow-y: auto; background: var(--panel); border-bottom: 1px solid var(--line); box-shadow: 0 8px 24px var(--shadow-soft); }
 .act-list[hidden] { display: none; }
 .act-list > * { padding: 6px 20px; min-height: 44px; border-top: 1px solid var(--line); }
 .act-list > .act-ask { border-radius: 0; border-width: 1px 0 0; }
@@ -1064,7 +1150,7 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 .act-list .act-item.past strong { font-weight: 400; color: var(--muted); }
 .act-list .rchan { font-family: var(--display); font-weight: 600; font-size: 15px; }
 /* A change this page did not make (#242's pushes), tagged as such. */
-.activity .from { flex: none; font-size: 12px; color: #9CCBFA; background: #16283A; border-radius: 6px; padding: 2px 6px; }
+.activity .from { flex: none; font-size: 12px; color: var(--note); background: var(--note-ground); border-radius: 6px; padding: 2px 6px; }
 /* The strip a question came from, marked in place (#245). */
 .strip.asking { border-color: var(--refused-edge); box-shadow: inset 3px 0 0 var(--refused); }
 /* A chip's strip, shown below the pinned zone, not under it. */
@@ -1123,15 +1209,15 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
    reading "Muted" with its fader greyed, and "Muted" in the status. */
 .muted-band-slot:empty { display: none; }
 .muted-band { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px;
-  background: #5A1E19; border: 2px solid var(--recording); color: #FFE3DE; }
+  background: var(--muted-ground); border: 2px solid var(--recording); color: var(--on-muted-soft); }
 .rack-screen > .muted-band-slot { padding: 10px 20px 0; }
 .muted-band .muted-by { flex: none; width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
-  background: var(--recording); color: #2A0C09; font-family: var(--mono); font-weight: 700; box-shadow: 0 0 12px var(--recording); }
+  background: var(--recording); color: var(--on-recording); font-family: var(--mono); font-weight: 700; box-shadow: 0 0 12px var(--recording); }
 .muted-band .muted-word { flex: none; font-family: var(--display); font-size: 34px; line-height: 1; letter-spacing: .08em; font-weight: 700; }
-.muted-band .unmute { flex: 1 1 auto; max-width: 20em; margin-left: auto; min-height: 48px; min-width: 7em; border-radius: 12px; background: #2A0F0C; border: 1px solid #E8806F;
-  color: #FFF1EE; font-weight: 600; font-size: 17px; cursor: pointer; }
+.muted-band .unmute { flex: 1 1 auto; max-width: 20em; margin-left: auto; min-height: 48px; min-width: 7em; border-radius: 12px; background: var(--muted-well); border: 1px solid var(--muted-edge);
+  color: var(--on-muted); font-weight: 600; font-size: 17px; cursor: pointer; }
 .muted-band .unmute:disabled { opacity: .5; cursor: default; }
-.muted-band .unmute:focus-visible { outline: 2px solid #FFF1EE; outline-offset: 2px; }
+.muted-band .unmute:focus-visible { outline: 2px solid var(--on-muted); outline-offset: 2px; }
 .is-muted .stage-head, .is-muted .bar.zones { border-bottom: 3px solid var(--recording); }
 .volume .vol-muted { font-size: 13px; font-weight: 700; color: var(--refused); font-family: var(--mono); }
 .volume .vol-muted[hidden] { display: none; }
@@ -1143,7 +1229,7 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 .mute-all { min-height: 44px; min-width: 44px; padding: 0 14px; border-radius: 22px; background: transparent; border: 1px solid var(--edge);
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 14px; cursor: pointer; white-space: nowrap; }
 .mute-all:hover:not(:disabled) { border-color: var(--recording); }
-.mute-all.on { background: var(--recording); border-color: var(--recording); color: #2A0C09; font-weight: 700; }
+.mute-all.on { background: var(--recording); border-color: var(--recording); color: var(--on-recording); font-weight: 700; }
 .mute-all:disabled { opacity: .45; cursor: default; }
 /* On a phone's rack the band's Unmute is the one: the header keeps its room. */
 @media (max-width: 640px) {
@@ -1152,7 +1238,7 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
   .zone-controls .mute-all .mute-word, .stage-head .mute-all .mute-word { display: none; }
 }
 .act-item.muted-said strong { color: var(--refused); }
-.muted-band .muted-tuning { flex: none; font-size: 17px; font-weight: 600; color: #FFE3DE; }
+.muted-band .muted-tuning { flex: none; font-size: 17px; font-weight: 600; color: var(--on-muted-soft); }
 /* A phone muted by D with the tuner shown (#58): the pedal's disc, MUTED,
    Tuning and Unmute were 400 px in a band of 260 to 330, and Unmute went
    past the screen's edge (found with #224's part 4). Smaller there, and on
@@ -1340,7 +1426,7 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 }
 .drag-ghost {
   position: fixed; left: 0; top: 0; z-index: 2000; pointer-events: none; display: flex; flex-direction: column; gap: 2px; padding: 8px 14px;
-  border-radius: 10px; background: var(--card); border: 1px solid var(--accent); box-shadow: 0 12px 32px rgba(0, 0, 0, .5); max-width: 320px;
+  border-radius: 10px; background: var(--card); border: 1px solid var(--accent); box-shadow: 0 12px 32px var(--shadow); max-width: 320px;
 }
 .setlist-add {
   min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px dashed var(--edge); background: transparent; color: var(--muted);
@@ -1434,7 +1520,7 @@ button.song-here:hover, button.song-here[aria-expanded="true"] { border-color: v
 button.song-here[aria-expanded="true"] .song-chevron { transform: rotate(180deg); }
 button.song-here:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .song-count {
-  flex: none; padding: 2px 8px; border-radius: 8px; background: var(--accent-ground); border: 1px solid #5A4A22; color: var(--accent-soft);
+  flex: none; padding: 2px 8px; border-radius: 8px; background: var(--accent-ground); border: 1px solid var(--accent-edge); color: var(--accent-soft);
   font-family: var(--mono); font-size: 14px; font-weight: 600; line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .song-title {
@@ -1445,7 +1531,7 @@ button.song-here:focus-visible { outline: 2px solid var(--accent); outline-offse
 .song-next { flex: 0 1 auto; min-width: 0; max-width: 50%; display: flex; align-items: center; gap: 8px; }
 .song-key {
   flex: none; width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
-  background: var(--accent); color: #1A1206; font-family: var(--mono); font-size: 15px; font-weight: 700;
+  background: var(--accent); color: var(--on-accent); font-family: var(--mono); font-size: 15px; font-weight: 700;
 }
 .song-next-words { display: flex; flex-direction: column; min-width: 0; }
 .song-next-k { font-size: 11px; line-height: 14px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
@@ -1483,7 +1569,7 @@ button.song-here:focus-visible { outline: 2px solid var(--accent); outline-offse
    off, and Leave at the foot. */
 .song-list {
   position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 60; display: flex; flex-direction: column; gap: 8px;
-  padding: 8px; border-radius: 14px; background: var(--card); border: 1px solid var(--edge); box-shadow: 0 16px 40px rgba(0, 0, 0, .55);
+  padding: 8px; border-radius: 14px; background: var(--card); border: 1px solid var(--edge); box-shadow: 0 16px 40px var(--shadow-deep);
   max-height: min(70vh, 640px);
 }
 /* The songs scroll, Leave stays in view at the foot. */
