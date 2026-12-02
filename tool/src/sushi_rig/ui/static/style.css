@@ -52,11 +52,14 @@
   --in-tune-edge: #3D5226;
   /* The tuner hearing no note: greyed, never hidden. */
   --tuner-none: #5C5F69;
-  /* Every colour the page uses has a name here; a rule below never writes a
-     hex of its own (tests/test_ui_tokens.py holds it). These twenty were
-     written by hand in the rules that use them until the design review of
-     1 Dec 2026 (#232), each with the value it had there: naming them
-     changed no pixel. */
+  /* Every colour in this sheet has a name here; a rule below never writes
+     one of its own, as a hex, rgb(), rgba(), hsl() or hsla() or a colour's
+     CSS name (tests/test_ui_tokens.py holds it). The page's scripts set a
+     few of their own, which are not named here: app.js a unit's swatch,
+     visualiser-eq.js its drawing. These twenty, and the seven with a
+     transparency of their own below them, were written by hand in the rules
+     that use them until the design review of 1 Dec 2026 (#232), each with
+     the value it had there: naming them changed no pixel. */
   --white: #FFFFFF;
   --black: #000;
   /* Text and marks on the accent, and on recording's red. */
@@ -69,8 +72,12 @@
   --card-low: #1A1B20;
   --edge-strong: #34363F;
   --dim: #6E717C;
-  /* A light that is off: a plugin's, and the status dot of a rig that is
-     down or a pedal board that is not there. */
+  /* A light that is off, in two greys. --led-off: a plugin's light, and a
+     pedal's in the Pedals list while it is not heard; also the dashed
+     border of a pedal badge with no pedal on it. --lamp-off: the status dot
+     of a rig that is down or a pedal board that is not there; also the
+     record bar's dot while nothing is recording. A skin that changes one
+     changes all of its uses. */
   --led-off: #3A3C46;
   --lamp-off: #4A4C57;
   /* A refusal's softer tone: struck-out text, a meter's fill. */
@@ -88,6 +95,21 @@
   --muted-edge: #E8806F;
   --on-muted: #FFF1EE;
   --on-muted-soft: #FFE3DE;
+  /* Colours with a transparency of their own, over whatever is under
+     them. A shadow under what is lifted over the page: the Library's sheet
+     and a song being dragged; deeper under the broken band and the song
+     list; lighter under the activity's list. */
+  --shadow: rgba(0, 0, 0, .5);
+  --shadow-deep: rgba(0, 0, 0, .55);
+  --shadow-soft: rgba(0, 0, 0, .45);
+  /* The page dimmed behind the Library's sheet. */
+  --backdrop: rgba(5, 6, 8, .66);
+  /* --text at 55%: the visualiser's hint, over its black. */
+  --text-faint: rgba(236, 236, 239, 0.55);
+  /* A light wash under a box's × while it is pointed at or focused. */
+  --hover-wash: rgba(255, 255, 255, .08);
+  /* --accent at 20%: the ring round the activity's busy pulse. */
+  --accent-halo: rgba(245, 165, 36, .2);
   /* Green for a rig that is up with nothing wrong (the owner, 2 Dec 2026:
      "I like green meaning everything is okay"). Not used yet: today's rules
      still show an up rig in the accent, since --measured was kept for a
@@ -646,7 +668,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
    page's end, so nothing above it moves when it comes. The header takes the
    red too, as S9's does, so the screen reads as broken from across the room. */
 .broken { position: sticky; z-index: 25; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 12px 16px 8px; padding: 14px 16px;
-  border-radius: 16px; background: var(--recording-ground); border: 2px solid var(--recording); box-shadow: 0 -6px 24px rgba(0, 0, 0, .55); }
+  border-radius: 16px; background: var(--recording-ground); border: 2px solid var(--recording); box-shadow: 0 -6px 24px var(--shadow-deep); }
 .broken[hidden] { display: none; }
 .broken-dot { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--recording); box-shadow: 0 0 12px var(--recording); }
 .broken-what { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -892,11 +914,11 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
    it; nothing in it is wider than the screen. */
 .drawer[hidden] { display: none; }
 .drawer { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding: 56px 16px 16px; }
-.drawer-back { position: absolute; inset: 0; background: rgba(5, 6, 8, .66); }
+.drawer-back { position: absolute; inset: 0; background: var(--backdrop); }
 .drawer-sheet:focus { outline: none; }
 .drawer-sheet {
   position: relative; width: min(560px, 100%); max-height: calc(100vh - 72px); display: flex; flex-direction: column;
-  background: var(--panel); border: 1px solid var(--edge); border-radius: 14px; overflow: hidden; box-shadow: 0 18px 48px rgba(0, 0, 0, .5);
+  background: var(--panel); border: 1px solid var(--edge); border-radius: 14px; overflow: hidden; box-shadow: 0 18px 48px var(--shadow);
 }
 .drawer-head { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
 .drawer-title { display: flex; align-items: center; gap: 12px; }
@@ -968,7 +990,7 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 /* Two canvases, one over the other (#196): butterchurn's and the equaliser
    looks'. The one not showing a look fades out and is not drawn. */
 .visualiser.in canvas.off { opacity: 0; }
-.visualiser-hint { position: absolute; left: 0; right: 0; bottom: 28px; margin: 0; text-align: center; font-size: 14px; color: rgba(236, 236, 239, 0.55); animation: visualiser-hint 5s ease forwards; }
+.visualiser-hint { position: absolute; left: 0; right: 0; bottom: 28px; margin: 0; text-align: center; font-size: 14px; color: var(--text-faint); animation: visualiser-hint 5s ease forwards; }
 @keyframes visualiser-hint { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .visualiser, .visualiser canvas { transition: none; } .visualiser-hint { animation: none; } }
 
@@ -1074,7 +1096,7 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 .problem-dismiss { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
   margin: 0 -6px 0 auto; padding: 0 0 0 0; border: none; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; opacity: .75; }
 .problem-dismiss::before { content: "\00D7"; font-size: 18px; line-height: 1; }
-.problem-dismiss:hover, .problem-dismiss:focus-visible { opacity: 1; background: rgba(255, 255, 255, .08); }
+.problem-dismiss:hover, .problem-dismiss:focus-visible { opacity: 1; background: var(--hover-wash); }
 .problem-dismiss:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* "Show N hidden": only while the rig is broken and all of it is hidden. */
 .problems-hidden { flex: none; min-height: 32px; padding: 0 6px; border: none; background: none; color: var(--refused); font-size: 13px;
@@ -1093,7 +1115,7 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 .act-msg { position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 14px; }
 .activity .undo-slot { flex: none; margin-left: auto; align-self: flex-start; }
 .act-busy { display: inline-flex; align-items: center; gap: 8px; color: var(--accent-soft); font-size: 14px; }
-.act-busy .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(245, 165, 36, .2); flex: none; }
+.act-busy .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-halo); flex: none; }
 /* A question: in the refused colours, as a confirm has always been. */
 .act-ask { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 12px;
   background: var(--refused-ground); border: 1px solid var(--refused-edge); }
@@ -1120,7 +1142,7 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 .act-more[aria-expanded="true"] { border-color: var(--accent); color: var(--accent-soft); }
 /* The rest, "+n": a list dropped down over the page, newest first. */
 .act-list { position: absolute; left: -20px; right: -20px; top: calc(100% + 7px); z-index: 31; display: flex; flex-direction: column;
-  max-height: 60vh; overflow-y: auto; background: var(--panel); border-bottom: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0, 0, 0, .45); }
+  max-height: 60vh; overflow-y: auto; background: var(--panel); border-bottom: 1px solid var(--line); box-shadow: 0 8px 24px var(--shadow-soft); }
 .act-list[hidden] { display: none; }
 .act-list > * { padding: 6px 20px; min-height: 44px; border-top: 1px solid var(--line); }
 .act-list > .act-ask { border-radius: 0; border-width: 1px 0 0; }
@@ -1404,7 +1426,7 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 }
 .drag-ghost {
   position: fixed; left: 0; top: 0; z-index: 2000; pointer-events: none; display: flex; flex-direction: column; gap: 2px; padding: 8px 14px;
-  border-radius: 10px; background: var(--card); border: 1px solid var(--accent); box-shadow: 0 12px 32px rgba(0, 0, 0, .5); max-width: 320px;
+  border-radius: 10px; background: var(--card); border: 1px solid var(--accent); box-shadow: 0 12px 32px var(--shadow); max-width: 320px;
 }
 .setlist-add {
   min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px dashed var(--edge); background: transparent; color: var(--muted);
@@ -1547,7 +1569,7 @@ button.song-here:focus-visible { outline: 2px solid var(--accent); outline-offse
    off, and Leave at the foot. */
 .song-list {
   position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 60; display: flex; flex-direction: column; gap: 8px;
-  padding: 8px; border-radius: 14px; background: var(--card); border: 1px solid var(--edge); box-shadow: 0 16px 40px rgba(0, 0, 0, .55);
+  padding: 8px; border-radius: 14px; background: var(--card); border: 1px solid var(--edge); box-shadow: 0 16px 40px var(--shadow-deep);
   max-height: min(70vh, 640px);
 }
 /* The songs scroll, Leave stays in view at the foot. */

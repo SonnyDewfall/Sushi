@@ -1,27 +1,73 @@
-"""The page's named values (#232): style.css's colours and its scale.
+"""The named values (#232): style.css's colours and its scale.
 
-A rule in style.css names a colour, never writes one: every hex is in
-`:root`, once, under a name that says what it is for. That is what lets a
-skin be a second list of values, and what stops the same grey being written
-three ways in three features (the design review of 1 Dec 2026 counted 20
-colours written by hand beside 24 named ones). These are checks of the file
-as text, with no browser: the page looking the same after the 20 were named
-was checked in a browser once, by comparing every element's computed colours
-before and after, and is not something a test here can hold.
+A rule in style.css names a colour, never writes one: every colour in the
+sheet is in `:root`, once, under a name that says what it is for, and a
+declaration anywhere else writes none of its own -- no hex, no `rgb()`,
+`rgba()`, `hsl()` or `hsla()` (nor the newer colour functions), and no colour
+by its CSS name (`white`, `red`, `Canvas`). `transparent`, `currentColor`,
+`inherit` and `none` are not colours of the sheet's own and are allowed.
+That is what lets a skin be a second list of values, and what stops the same
+grey being written three ways in three features (the design review of 1 Dec
+2026 counted 20 colours written by hand beside 24 named ones, and nine more
+written as `rgba()`). These are checks of the file as text, with no browser:
+the page looking the same after they were named was checked in a browser
+once, by comparing every element's computed colours before and after, and is
+not something a test here can hold.
 
-`guide.css` (the Help pages) is not held to this: it is a page of its own
-with a palette of its own.
+Only style.css is held to it. The page's scripts set colours of their own
+(app.js a unit's swatch, visualiser-eq.js its drawing), and `guide.css` (the
+Help pages) is a page of its own with a palette of its own.
 """
 
 from __future__ import annotations
 
 import re
+import textwrap
+from decimal import Decimal
 from pathlib import Path
 
 import sushi_rig.ui
 
 STATIC = Path(sushi_rig.ui.__file__).parent / "static"
-HEX = re.compile(r"#[0-9A-Fa-f]{3,8}\b")
+HEX = re.compile(r"#(?:[0-9A-Fa-f]{8}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{3,4})\b")
+FUNCTION = re.compile(r"(?<![\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color-mix|color)\(", re.I)
+WORD = re.compile(r"(?<![\w-])([A-Za-z]+)(?![\w-])")
+# The properties a colour's name is read in: those that take a colour, and a
+# custom property, which takes anything. Elsewhere a word is a name of the
+# sheet's own (`grid-area: field`, `animation: red 1s`), not a colour.
+TAKES_A_COLOUR = re.compile(r"^--|color|background|border|outline|shadow|fill|stroke|filter|caret|column-rule"
+                            r"|text-decoration|text-emphasis|scrollbar|mask")
+# A declaration: a property, its value, and the `;` or `}` that ends it. A
+# selector (`#add`, `a:hover {`) or a media query (`(max-width: 640px) {`)
+# ends in `{` and is never one.
+DECLARATION = re.compile(r"([\w-]+)\s*:\s*([^;{}]+?)\s*(?=[;}])")
+# The colours CSS knows by name (CSS Color 4: the named colours and the
+# system colours). Lower case; CSS reads them in any case.
+NAMED = set("""
+aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond
+blue blueviolet brown burlywood cadetblue chartreuse chocolate coral
+cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray
+darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid
+darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey
+darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue
+firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod
+gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki
+lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan
+lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon
+lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue
+lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue
+mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen
+mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin
+navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod
+palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum
+powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon
+sandybrown seagreen seashell sienna silver skyblue slateblue slategray
+slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet
+wheat white whitesmoke yellow yellowgreen
+accentcolor accentcolortext activetext buttonborder buttonface buttontext
+canvas canvastext field fieldtext graytext highlight highlighttext linktext
+mark marktext selecteditem selecteditemtext visitedtext
+""".split())
 
 
 def sheet() -> str:
@@ -39,21 +85,96 @@ def declared(css: str) -> dict[str, str]:
     return dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", root_block(css)))
 
 
+def colours_written(prop: str, value: str) -> list[str]:
+    """Each colour a declaration's value writes for itself, as written. A
+    quoted string or a `url()` is not read: `content: "Red"` writes none."""
+    value = re.sub(r"\"[^\"]*\"|'[^']*'|url\([^)]*\)", " ", value)
+    named = [word for word in WORD.findall(value) if word.lower() in NAMED] if TAKES_A_COLOUR.search(prop) else []
+    return HEX.findall(value) + [m.group(0) + "…" for m in FUNCTION.finditer(value)] + named
+
+
+def written_outside_root(css: str) -> list[str]:
+    outside = css.replace(root_block(css), "", 1)
+    return [f"{prop}: {value}" for prop, value in DECLARATION.findall(outside) if colours_written(prop, value)]
+
+
+def canonical(value: str) -> str | None:
+    """A colour as a value, the same however it is spelt: `#000` and
+    `#000000`, `rgba(0,0,0,.2)` and `rgba(0, 0, 0, 0.2)`. Opaque, `#RRGGBB`;
+    otherwise `rgba(r, g, b, a)`. None for a value that is no colour."""
+    value = value.strip()
+    if HEX.fullmatch(value):
+        digits = value[1:].upper()
+        if len(digits) in (3, 4):
+            digits = "".join(d * 2 for d in digits)
+        r, g, b = (int(digits[i:i + 2], 16) for i in (0, 2, 4))
+        alpha = Decimal(int(digits[6:], 16)) / 255 if len(digits) == 8 else Decimal(1)
+        alpha = alpha.quantize(Decimal("0.0001"))  # a hex's alpha is in 255ths
+    else:
+        found = re.fullmatch(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*(\d*\.?\d+)\s*)?\)", value, re.I)
+        if not found:
+            return None
+        r, g, b = (int(found.group(i)) for i in (1, 2, 3))
+        alpha = Decimal(found.group(4) or "1")
+    if alpha == 1:
+        return f"#{r:02X}{g:02X}{b:02X}"
+    return f"rgba({r}, {g}, {b}, {alpha.normalize()})"
+
+
+def test_the_check_sees_each_way_of_writing_a_colour_and_nothing_else():
+    """The check below is a pattern over text, so it is shown what it must
+    catch and what it must leave, here, before it is trusted with the sheet."""
+    css = textwrap.dedent("""
+    :root {
+      --ok: #7FB24A;
+    }
+    #add, a:hover { background: var(--ok); }
+    @media (max-width: 640px) { .a { color: currentColor; border: 1px solid transparent; } }
+    .b { white-space: nowrap; font-family: var(--mono); content: "Red"; background: url(x.svg#red); }
+    .c { color: #fff; }
+    .d { border-color: #ABCD }
+    .e { box-shadow: 0 0 4px rgba(0, 0, 0, .5); }
+    .f { background-image: linear-gradient(hsl(0 0% 0%), transparent); }
+    .g { color: white; outline-color: Red; }
+    .h { --mine: #123456; }
+    .i { fill: Canvas; stroke: inherit; text-decoration-color: none; }
+    .j { filter: drop-shadow(0 0 2px black); }
+    .k { grid-area: field; animation: red 1s; }
+    """)
+    assert written_outside_root(css) == [
+        "color: #fff",
+        "border-color: #ABCD",
+        "box-shadow: 0 0 4px rgba(0, 0, 0, .5)",
+        "background-image: linear-gradient(hsl(0 0% 0%), transparent)",
+        "color: white",
+        "outline-color: Red",
+        "--mine: #123456",
+        "fill: Canvas",
+        "filter: drop-shadow(0 0 2px black)",
+    ]
+    assert [canonical(v) for v in ("#000", "#000000", "#fff8", "#FFFFFF88", "rgba(0,0,0,.2)",
+                                   "rgba(0, 0, 0, 0.20)", "rgb(127, 178, 74)", "12px", "var(--x)")] == \
+        ["#000000", "#000000", "rgba(255, 255, 255, 0.5333)", "rgba(255, 255, 255, 0.5333)",
+         "rgba(0, 0, 0, 0.2)", "rgba(0, 0, 0, 0.2)",
+         "#7FB24A", None, None]
+
+
 def test_no_rule_writes_a_colour_of_its_own():
-    css = sheet()
-    outside = css.replace(root_block(css), "")
-    assert HEX.findall(outside) == [], "a hex outside :root: name it there and use the name"
+    assert written_outside_root(sheet()) == [], "a colour written outside :root: name it there and use the name"
 
 
 def test_a_colour_is_named_once():
     """Two names for one value are two things to keep in step, unless they
     mean different things. One green has three names that do, each said in
     the sheet: a sound that was measured, a string in tune, and a rig that is
-    up with nothing wrong."""
+    up with nothing wrong. A colour in `:root` is written as a hex, `rgb()`
+    or `rgba()`, the forms compared here."""
     colours: dict[str, list[str]] = {}
     for name, value in declared(sheet()).items():
-        if HEX.fullmatch(value.strip()):
-            colours.setdefault(value.strip().upper(), []).append(name)
+        if colours_written(name, value):
+            key = canonical(value)
+            assert key, f"{name}: {value} is a colour this test cannot compare: write it as a hex or rgba()"
+            colours.setdefault(key, []).append(name)
     twice = {value: names for value, names in colours.items() if len(names) > 1}
     assert twice == {"#7FB24A": ["--measured", "--in-tune", "--ok"]}
 
