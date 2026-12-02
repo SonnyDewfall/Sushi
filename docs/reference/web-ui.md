@@ -1357,6 +1357,41 @@ takes it again when shown: a stream is one of the six connections a browser
 keeps to the agent over HTTP/1.1, which all its tabs of the page share. A
 page of another site cannot open one (the cross-site guard, 403).
 
+## The named values
+
+Every colour the page uses is named in `style.css`'s `:root`, once, and a
+rule names a colour, never writes one (#232). Until the design review of
+1 Dec 2026 twenty colours were written by hand in the rules that used them,
+beside the 24 that had names: the same dark amber as the text on a primary
+button in six places, the grey of a light that is off in three. Each now has
+a name that says what it is for (`--on-accent`, `--led-off`, `--lamp-off`,
+`--note`, the muted band's five, and the rest), with the value it had, so
+naming them changed no pixel: every element's computed colours, box shadows
+and opacity were read in a browser before and after, over 26 states of the
+rack, the stage, the Library, the New rig screen and a rig that is down, at
+1280 and at 390 px, and none of 9,596 differed. `--ok` is new and not used
+yet: green for a rig that is up with nothing wrong, the owner's decision of
+2 Dec, which the screen being built will show (today's rules keep green for
+a sound that was measured, #49, and show an up rig in the accent).
+
+`:root` also holds **the scale** the review set, for rules written from now
+on: five type sizes (`--size-small` 12 px, `--size-body` 14, `--size-strong`
+16, `--size-name` 20, `--size-title` 28), four steps of space (`--space-1`
+to `--space-4`: 4, 8, 12, 16 px), two corners (`--radius-box` 10 px,
+`--radius-round`), a control's height (`--control` 44 px, a thumb, and
+`--control-large` 64) and one fade for anything that cannot be used now
+(`--fade`). The rules that were there before it are left as they are, with
+their 22 type sizes and ten control heights, and move onto the scale as each
+screen is rebuilt; rewriting them in place would have changed how the page
+looks, which this change set out not to do.
+
+`tests/test_ui_tokens.py` holds it, reading the sheet as text: no hex
+outside `:root`, no value under two names (but the one green, whose three
+names mean three things), every `var(--name)` a rule uses declared (a
+browser drops a property whose name is a typo and says nothing), and the
+scale's values. `guide.css`, the Help pages' sheet, has a palette of its own
+and is not held to it.
+
 ## The fonts, and the home screen
 
 **The three fonts are the page's own (#139).** Newsreader (display),

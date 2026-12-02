@@ -9016,3 +9016,28 @@ after another Play elsewhere, after a hand reorder then the second tap, the
 reopened list while its read is held, the focus after Back, Enter and
 Leave, a song past the end, the jump's call), each browser one seen to fail
 without its fix. Not run on the rig. *(2026-11-30)*
+
+**The page's colours named, and a scale for what is built next (#232, the
+first step of the UI plan of 2 Dec).** The design review of 1 Dec counted
+what `style.css` had grown into: 24 named colours and 20 more written by
+hand in the rules that used them, about 22 type sizes, ten control heights,
+fourteen corner sizes, six different fades for "disabled". Nothing was wrong
+with any one of them; together they are why the same job looks a little
+different in different places, and why a skin (#232) could not be a list of
+values. **The 20 colours are named** in `:root`, each with the value it had
+(36 uses), and a rule now names a colour and never writes one. **No pixel
+changed**, and that was measured, not assumed: every element's computed
+colour, background, borders, outline, fill, stroke, shadow and opacity, and
+its `::before` and `::after`, read in Chromium before and after over 26
+states of the page (the rack locked, open, unlocked, a pedal panel, muted,
+the Library, Stop's ask; the stage locked and unlocked; the amp card; a rig
+that is down; the New rig screen; each at 1280 and 390 px): 9,596 elements,
+no difference. **A scale is declared** for rules written from now on (five
+type sizes, four steps of space, two corners, a control's height, one fade)
+and `--ok`, green for a rig that is up with nothing wrong, which the owner
+chose on 2 Dec; none is used yet. The rules already there keep their sizes:
+moving them onto the scale changes how the page looks, and belongs with the
+screen that replaces them. `tests/test_ui_tokens.py`, new, holds the sheet
+to it as text (no hex outside `:root`, no value under two names, every name
+a rule uses declared, the scale's values); three of its four fail on the
+sheet as it was. Not run on the rig: there is nothing to see. *(2026-12-02)*
