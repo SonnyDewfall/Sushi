@@ -9228,3 +9228,36 @@ the rest in its title, and the test reads the whole screen. With an amp,
 **Links is dark until its links were seen made**. The desk's walk watches
 30 parts, not the 31 said in the first report. `tests/test_ui_desk.py` has
 37 tests. Not run on the rig. *(2026-12-02)*
+
+**Play and Edit on the desk (`#desk`, the UI plan of 2 Dec, its fourth
+step).** The Mode plate works. Play is today's lock on and Edit the lock
+off: one flag under the lock's own key in this browser and one arming, so
+the rack's and the stage's Lock button and the desk always agree, and the
+rack's button is driven by the same decision (`modePress`), its behaviour
+unchanged. Into Edit takes two presses of Edit within four seconds (the
+first reads "Edit?", the line says "Press Edit again to edit", Play or the
+time lets it go); back to Play, one press. One rule for what Play holds,
+`PLAY_RULE` in rig.js, asked through `playRule` and `playHeld`: live in both
+a dial, a plugin's light, Mute, the master, Undo, Record, the tuner, Save,
+Start, Stop, dismissing, leaving a setlist; picking a song allowed with a
+second press when it switches rig; everything else held, an unknown action
+too. It holds all `lockRefusal` refuses on either screen, and what the rack
+let through locked (channel volumes, switching rig, a plugin's other
+controls, a channel's input, the rigs' management), which is the design
+review's 4.1 asymmetry gone on the desk; `lockRefusal` stays for the old
+screens until the switch-over. A held control stays in place, unlit and
+`aria-disabled` but pressable; a press sends nothing and the line says
+"Edit first", the why in its title. On the desk so far that is Undo, whose
+step is held as what it takes back is (`undoAction`, `deskUndoHeld`: a
+superset of what `undoButton` holds locked). Closes, on the desk, the
+review's observation 21 and DESIGN-REVIEW.md 4.1. `tests/test_ui_desk.py`:
+five decision tests (the presses, the rule and the owner's lists, Play
+holding all the lock refuses, Undo steps), three on the screen (two presses
+and one, kept across a reload, let go by Play and by time; the rack, the
+stage and the desk agreeing whichever sets it; a held press said and not
+sent), and the strict walk extended with Edit's first press, Edit, and a
+press held in Play, on both stand-ins: nothing moved. Made sure it can
+fail: the armed Edit key and the held Undo made narrower, and it said so.
+Two assertions of #297's that pinned the placeholder Mode plate ("Play and
+Edit come next", `aria-disabled`) now assert the working plate. Not run on
+the rig, nor on a touch screen. *(2026-12-02)*

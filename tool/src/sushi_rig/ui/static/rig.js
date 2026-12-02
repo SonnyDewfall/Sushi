@@ -2371,7 +2371,9 @@ export function volumeNudged(db, direction, max = VOLUME_MAX_DB, hard = false) {
 // Sound changes (a knob, a bypass) are allowed locked; structure (add, remove,
 // move) is refused, with the reason (the UX doc's rule 4). This is the page's
 // lock: the agent has no performance lock yet (#29), so another client is
-// not held by it.
+// not held by it. The desk (#desk) asks PLAY_RULE instead (`playRule`,
+// `playHeld`): the same flag, Play being the lock on, and a wider rule
+// that holds everything this one refuses, on either screen.
 const STRUCTURAL = { move: "reordering", add: "adding a plugin", remove: "removing a plugin",
   load_channel: "loading a channel", remove_channel: "removing a channel", move_channel: "moving a channel" };
 
@@ -5584,15 +5586,155 @@ export function deskLoad(tiles) {
     title: `${line(load, "Load")}\n${line(xrun, "Xruns")}` };
 }
 
-// The Mode plate, held in place until Play and Edit are built (the plan's
-// pull request 4): it shows today's lock, which is set on the rack and the
-// stage, and changes nothing. Locked is Play; unlocked is Edit.
-export function deskMode(locked) {
-  const why = "Play and Edit come next. Until then this shows the lock, which is set on the rack";
+// ---------------------------------------------------------------- Play and Edit
+// The desk's two modes (the plan's pull request 4; DESIGN-REVIEW.md 4.1: two
+// modes, not two screens and a lock). **Play is today's lock, on; Edit is
+// the lock off.** One flag, `locked`, kept in this browser under the lock's
+// own key (app.js, LOCK_KEY), and one arming, so the rack, the stage and
+// the desk agree whichever of them sets it.
+//
+// What a press on the Mode plate's keys, or on the rack's Lock button, does
+// (`key` "play", "edit", or "lock" for the rack's one button): "lock" (to
+// Play), "arm" (the first of Edit's two presses), "unlock" (the second, to
+// Edit), "disarm" (Play pressed between Edit's two presses), or null
+// (nothing). Into Edit takes two presses of the same button, as unlocking
+// always has; back to Play takes one. The rack's button keeps its old
+// behaviour exactly: off, a tap locks; on, a tap arms and a second unlocks.
+export function modePress(locked, armed, key) {
+  if (key === "lock") return !locked ? "lock" : armed ? "unlock" : "arm";
+  if (key === "play") return !locked ? "lock" : armed ? "disarm" : null;
+  if (key === "edit") return !locked ? null : armed ? "unlock" : "arm";
+  return null;
+}
+
+// The Mode plate: its two keys, each in its place at its size whatever the
+// mode, and only their words and lights change. `{play, edit, tell}`: each
+// key's `{label, lit, armed, title}`, and `tell`, what the message line says
+// while Edit waits for its second press (it tells; it never asks).
+export function deskMode(locked, armed = false) {
+  const play = !!locked;
+  const waiting = play && !!armed;
   return {
-    play: { lit: !!locked, title: `${why}: it is on, so the rig's shape is held.` },
-    edit: { lit: !locked, title: `${why}: it is off, so the rig's shape can be edited there.` },
+    play: { label: "Play", lit: play, armed: false,
+      title: play ? (waiting ? "Play: a press stays in Play and lets go of Edit's first press." : `Play: ${PLAY_SUMMARY}`)
+        : `Back to Play: one press. ${PLAY_SUMMARY}` },
+    edit: { label: waiting ? "Edit?" : "Edit", lit: !play, armed: waiting,
+      title: !play ? "Edit: the rig's shape can be changed. Play holds it again."
+        : waiting ? "Press Edit again to edit. Left alone, it stays in Play."
+          : "Edit: two presses, so a stray hand cannot. Then the rig's shape can be changed." },
+    tell: waiting ? "Press Edit again to edit" : null,
   };
+}
+const PLAY_SUMMARY = "dials, a plugin's light, Mute, the master and Undo work; the rig's shape is held.";
+
+// What Play holds: one rule, one row an action, and the one place the desk
+// asks (`playRule`, `playHeld`). "live": works in both modes. "held": held in
+// Play; its control stays where it is, unlit, its `title` saying why, and a
+// press says so on the message line. "second": allowed in Play, with a
+// second press on the same button when it switches rig (picking a song; the
+// owner, 2 Dec 2026). An action not in the table is held: the side to err on.
+//
+// How it stands to `lockRefusal`, the rack's and the stage's rule, which it
+// does not replace while they are the page (the plan's pull request 14
+// retires that one):
+//  - everything `lockRefusal` refuses, on either screen, Play holds
+//    (test_ui_desk.py holds that);
+//  - Play also holds what the rack let through locked, which DESIGN-REVIEW.md
+//    4.1's table found two rules for: channel volumes (the stage held them,
+//    the rack did not), switching rig from the rigs (likewise), a plugin's
+//    other controls (#280.3; the stage opened them locked), a pedal's blend,
+//    a channel added or its input changed, and the rigs' own management
+//    (Revert, Save as, New rig, Delete), which the rack let through;
+//  - picking a song, which the stage held and the rack did not, is allowed,
+//    with a second press when it switches rig.
+//  - its words are the desk's ("Held in Play", "Edit"), not the lock's.
+// Undo works in both, and the step it would take back is held as what it
+// takes back is (`undoAction`, `deskUndoHeld`): a superset of what
+// `undoButton` holds locked.
+export const PLAY_RULE = {
+  // Live in both: what is played, not what the rig is built of.
+  dial: { play: "live" },
+  bypass: { play: "live" },
+  mute: { play: "live" },
+  master: { play: "live" },
+  undo: { play: "live" },
+  record: { play: "live" },
+  tuner: { play: "live" },
+  save: { play: "live" },
+  start: { play: "live" },
+  stop: { play: "live" },
+  dismiss: { play: "live" },
+  leave: { play: "live" },
+  // Allowed in Play, with a second press when it switches rig.
+  song: { play: "second" },
+  // Held in Play.
+  add: { play: "held", why: "adding a plugin changes the rig's shape" },
+  remove: { play: "held", why: "removing a plugin changes the rig's shape" },
+  move: { play: "held", why: "moving a plugin changes the rig's shape" },
+  pedal: { play: "held", why: "assigning a pedal changes what the board does" },
+  amp_model: { play: "held", why: "changing the amp's model cuts the sound while it restarts" },
+  amp_on: { play: "held", why: "turning the amp on restarts the rig" },
+  add_amp: { play: "held", why: "adding an amp restarts the rig" },
+  channel_volume: { play: "held", why: "a channel's volume is set in Edit, so a stray hand cannot move it" },
+  panel: { play: "held", why: "a plugin's other controls open in Edit" },
+  blend: { play: "held", why: "a pedal's blend is set in Edit" },
+  channel: { play: "held", why: "adding a channel changes the rig's shape" },
+  input: { play: "held", why: "changing a channel's input changes the rig's shape" },
+  load_channel: { play: "held", why: "loading a channel changes the rig's shape" },
+  remove_channel: { play: "held", why: "removing a channel changes the rig's shape" },
+  move_channel: { play: "held", why: "moving a channel changes the rig's shape" },
+  reload: { play: "held", why: "a reload plays the rig's file as it is, which can change its shape" },
+  setlist: { play: "held", why: "editing a setlist changes what C steps through" },
+  switch: { play: "held", why: "switching rig changes the whole rig; a song can still be picked" },
+  revert: { play: "held", why: "a revert switches the rig back to its file" },
+  rig_file: { play: "held", why: "the rigs are made, saved as, renamed and deleted in Edit" },
+};
+
+// What Play does with `action`: "live", "held" or "second" (only when
+// `switches`, the song's rig not the one up; else a song is "live").
+export function playRule(action, { switches = false } = {}) {
+  const row = Object.hasOwn(PLAY_RULE, action) ? PLAY_RULE[action] : null;
+  const rule = row ? row.play : "held";
+  return rule === "second" ? (switches ? "second" : "live") : rule;
+}
+
+// What the desk asks before it acts: null when the action goes ahead now
+// (Edit, or live in Play, or one wanting a second press), else what a held
+// press says: `{text, title}`, `text` for the message line in two words,
+// `title` the why, for the line's title and the held control's own.
+export const PLAY_HELD_WORDS = "Edit first";
+export function playHeld(locked, action, opts = {}) {
+  if (!locked || playRule(action, opts) !== "held") return null;
+  const row = Object.hasOwn(PLAY_RULE, action) ? PLAY_RULE[action] : null;
+  const why = row && row.why ? row.why : "it changes the rig";
+  return { text: PLAY_HELD_WORDS, title: `Held in Play: ${why}. Edit to change it.` };
+}
+
+// The action an Undo step (GET /undo's `next`) would take back, by the
+// rule's names: a live step by its `op`, the rest by their `act`. One not
+// known is null, which the rule holds.
+const UNDO_LIVE_ACTIONS = { parameter: "dial", parameters: "dial", amp: "dial", bypass: "bypass",
+  move: "move", add: "add", remove: "remove", amp_model: "amp_model" };
+const UNDO_FILE_ACTIONS = { pedal: "pedal", add_amp: "add_amp", load: "load_channel", revert: "revert",
+  remove_channel: "remove_channel", reload: "reload", move_channel: "move_channel", channel: "channel",
+  input: "input", save: "save", save_as: "rig_file", new_rig: "rig_file", delete: "rig_file" };
+export function undoAction(next) {
+  if (!next) return null;
+  if (next.kind === "live") return UNDO_LIVE_ACTIONS[next.op] ?? null;
+  if (typeof next.act === "string" && next.act.startsWith("setlist_")) return "setlist";
+  return UNDO_FILE_ACTIONS[next.act] ?? null;
+}
+
+// The desk's Undo in Play, where the step it would take back is held:
+// `{text, title}` as `playHeld`'s, the title naming the step first (as the
+// lock named it, "Locked: move delay"), or null (Edit, nothing to undo, or
+// a step Play lets through).
+export function deskUndoHeld(answer, locked) {
+  const next = answer && answer.ok && answer.body ? answer.body.next : null;
+  if (!locked || !next) return null;
+  const held = playHeld(true, undoAction(next));
+  if (!held) return null;
+  return { text: held.text, title: `Locked: ${next.label}. ${held.title.replace(/Edit to change it\.$/, "Edit to undo it.")}` };
 }
 
 // The desk's Undo: the rack's Undo (`undoButton`'s view) on one key of
@@ -5630,7 +5772,7 @@ export function deskUndo(view, ask = null) {
 
 // The message line: one line that tells, of fixed height (REAL-RIG.md rule
 // 3). The newest of what was said: the key that asks (`ask`, `{tell, n,
-// at}`), then what is running (`busy`, a few words), then the newest result
+// at, tone}`: Undo's, red, or Edit's first press, `tone` "ask"), then what is running (`busy`, a few words), then the newest result
 // (`items`, numbered and timed by `activitySeen`, as the activity zone's).
 // `{text, title, tone, at}`: `text` is cut on the page, so `title` holds
 // all of it; tone is "bad" (a refusal, a fault, a key asking), "busy", "ok"
@@ -5640,7 +5782,7 @@ export function deskUndo(view, ask = null) {
 // the agent said (`said`, `detail`: "500 Internal Server Error") is in the
 // title only, never on the line.
 export function deskMessage(items, { ask = null, busy = null } = {}) {
-  if (ask) return { text: ask.tell, title: ask.tell, tone: "bad", at: ask.at ?? null };
+  if (ask) return { text: ask.tell, title: ask.tell, tone: ask.tone || "bad", at: ask.at ?? null };
   if (busy) return { text: busy, title: busy, tone: "busy", at: null };
   const newest = [...items].sort(newestFirst)[0];
   if (!newest) return { text: "", title: "", tone: "rest", at: null };

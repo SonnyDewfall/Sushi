@@ -1425,7 +1425,8 @@ fixed place and size, built once, and only its words, lights and titles
 change (REAL-RIG.md's rule, which `tests/test_ui_desk.py` holds with
 `assert_holds`, watching 30 parts, through muted, a problem, two, Undo
 asking, a plugin off, a rig switching, the engine down, the agent not
-answering, and the lock off).
+answering, the lock off on the rack, Edit's first press, Edit, and a press
+Play holds).
 Wider windows show it centred at that size; narrower ones scroll until the
 phone's layout comes. The visualiser's settings line is not shown under it.
 
@@ -1456,9 +1457,7 @@ What works in it so far:
   **Load**: the rack's LOAD and XRUNS, on a plate of their own, never cut
   (past 999% and 9999 xruns, ">999%" and ">9999", the count in the title).
   **Master**: the rack's master fader and its value. **Mute**: Mute all,
-  lit red while muted. **Mode**: Play and Edit are not built yet; the plate
-  shows the lock as it is set on the rack (locked is Play), faded, and says
-  so in its `title`.
+  lit red while muted. **Mode**: Play and Edit (below).
 - **The message line, with Undo.** One line of fixed height that tells:
   the newest of what the rack's activity zone would say (a refusal, Muted,
   what Undo did), and each red lamp in a word or two ("Engine: not
@@ -1474,6 +1473,38 @@ What works in it so far:
   (the lock on, nothing left), or the screen is left, where the rack's own
   question for the step stands. Undo's offer to restart after an undo that
   needs one is not on the desk yet.
+- **Play and Edit.** The Mode plate's two keys; the lit one is the mode.
+  **Play is the lock on, Edit the lock off**: one flag, kept in this browser
+  under the lock's own key, so the rack's and the stage's Lock button show
+  what the desk set, and the desk what they set, and a first press on one is
+  the first tap on the other. Into Edit takes two presses of Edit inside
+  four seconds, as unlocking always has: the first turns the key to "Edit?"
+  in the accent's outline and the line says "Press Edit again to edit";
+  left alone, or with Play pressed, it is let go. Back to Play is one press.
+  A page opens in Play unless this browser was left in Edit. Neither key
+  changes place or size.
+  **What Play holds is one rule** in `rig.js` (`PLAY_RULE`, asked through
+  `playRule` and `playHeld`), the only one the desk asks:
+
+  | In Play | Actions |
+  |---|---|
+  | Live, as in Edit | a dial (a plugin's or the amp's levels), a plugin's light, Mute, the master, Undo, Record, the tuner, Save, Start, Stop (which asks on its own key), dismissing a problem, leaving a setlist |
+  | Allowed, a second press when it switches rig | picking a song (for the Song region, to come) |
+  | Held | adding, removing or moving a plugin; a pedal's assignment; the amp's model, turning it on, adding one; a channel's volume; a plugin's other controls (#280.3); a pedal's blend; adding, loading, removing or moving a channel, or changing its input; a reload; a setlist's edits; switching rig from the rigs; Revert; New rig, Save as, rename and Delete |
+
+  An action not in the table is held. Play holds everything the rack's and
+  the stage's lock refuses (`lockRefusal`, which the old screens keep), and
+  also what the rack let through locked: channel volumes, switching rig, a
+  plugin's other controls and the rigs' management, so the two rules of
+  today's lock (the design review's 4.1) are one. A control Play holds
+  **stays where it is, unlit** (faded, `aria-disabled`), its `title` saying
+  why ("Held in Play: … Edit to change it."); a press sends nothing, and the
+  message line says **"Edit first"** in red, the why in its `title`, for
+  fifteen seconds or until Edit is on. Undo works in Play, and the step it
+  would take back is held as what it takes back is: in Play, Undo of a
+  plugin moved is held ("Locked: move delay. Held in Play: …"), Undo of a
+  dial or a light is not. That Undo is the only control on the desk Play
+  holds so far; the rack, the mix and the panels bring the rest.
 - **Under them, three empty frames**: Tuner, Song and Record; the rack; the
   mix. The pull requests that follow fill them in place.
 
