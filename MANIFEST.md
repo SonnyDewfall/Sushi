@@ -9017,6 +9017,51 @@ reopened list while its read is held, the focus after Back, Enter and
 Leave, a song past the end, the jump's call), each browser one seen to fail
 without its fix. Not run on the rig. *(2026-11-30)*
 
+**The page's colours named, and a scale for what is built next (#232, the
+first step of the UI plan of 2 Dec).** The design review of 1 Dec counted
+what `style.css` had grown into: 24 named colours and 20 more written by
+hand in the rules that used them, seven shadows and washes written by hand
+as `rgba()`, about 22 type sizes, ten control heights,
+fourteen corner sizes, six different fades for "disabled". Nothing was wrong
+with any one of them; together they are why the same job looks a little
+different in different places, and why a skin (#232) could not be a list of
+values. **The 27 colours are named** in `:root`, each with the value it had
+(45 uses): the 20, and the seven with a transparency of their own (three
+shadows, the Library's backdrop, a hover wash, the busy pulse's ring, the
+visualiser's hint). A rule in `style.css` now names a colour and never
+writes one, as a hex, `rgb()`, `rgba()`, `hsl()`, `hsla()` or a colour's CSS
+name. The page's scripts still set a few of their own (app.js a unit's
+swatch, visualiser-eq.js its drawing), which are not named. **No pixel
+changed**, and that was measured, not assumed: every element's computed
+colour, background, borders, outline, fill, stroke, shadow and opacity, and
+its `::before` and `::after`, read in Chromium before and after over 26
+states of the page (the rack locked, open, unlocked, a pedal panel, muted,
+the Library, Stop's ask; the stage locked and unlocked; the amp card; a rig
+that is down; the New rig screen; each at 1280 and 390 px): 9,596 elements,
+no difference. The seven `rgba()` names were measured the same way, the
+sheet before them and after swapped in place in each state: 54 states (the
+rack locked, unlocked, plugins open with one off, a pedal panel, Stop's ask,
+the Library's two tabs, a blend, the Setlists column; the stage locked,
+unlocked, a setlist playing, its song list open, muted; the rack muted; a
+crashed amp on both screens, locked and unlocked, with a problem's × pointed
+at; a rig that is down; the New rig screen; each at 1280 and 390 px), 23,024
+elements, no difference. The busy pulse, a dragged song and the activity's
+list are in none of those states, so each of the nine declarations that
+changed was also computed on its own, written before and after: the same.
+**A scale is declared** for rules written from now on (five
+type sizes, four steps of space, two corners, a control's height, one fade)
+and `--ok`, green for a rig that is up with nothing wrong, which the owner
+chose on 2 Dec; none is used yet. The rules already there keep their sizes:
+moving them onto the scale changes how the page looks, and belongs with the
+screen that replaces them. `tests/test_ui_tokens.py`, new, holds the sheet
+to it as text: no colour written in a declaration outside `:root` (a hex,
+`rgb()`, `rgba()`, `hsl()`, `hsla()`, or a colour's name in a property that
+takes a colour), no value under two names however it is spelt (`#000` and
+`#000000`, `.2` and `0.2`), every name a rule uses declared, and the scale's
+values; a fifth shows the pattern what it must catch and leave (`#add` is a
+selector, `white-space` no colour). Three of the five fail on the sheet as it
+was. Not run on the rig: there is nothing to see. *(2026-12-02)*
+
 **Nothing moves: a test that holds the page to it, and a harder stand-in
 rig.** The UI review of 1 Dec measured the rack on the real rig moving under
 the player: Mute all in three places depending on the state, a row that

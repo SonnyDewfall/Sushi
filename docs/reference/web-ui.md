@@ -1357,6 +1357,60 @@ takes it again when shown: a stream is one of the six connections a browser
 keeps to the agent over HTTP/1.1, which all its tabs of the page share. A
 page of another site cannot open one (the cross-site guard, 403).
 
+## The named values
+
+Every colour in `style.css` is named in its `:root`, once, and a rule names
+a colour, never writes one (#232): no hex, `rgb()`, `rgba()`, `hsl()` or
+`hsla()`, and no colour by its CSS name, outside `:root`. The page's scripts
+are not held to it and set a few colours of their own: app.js a unit's
+swatch (`SWATCHES`, and the amp card's), visualiser-eq.js its drawing. Until
+the design review of 1 Dec 2026 twenty colours were written by hand in the
+rules that used them, beside the 24 that had names: the same dark amber as
+the text on a primary button in six places, the grey of a light that is off
+in three. Seven more, with a transparency of their own, were written as
+`rgba()`: three shadows under what is lifted over the page, the Library's
+backdrop, a hover wash under a box's ×, the busy pulse's ring and the
+visualiser's hint. Each now has a name that says what it is for
+(`--on-accent`, `--led-off`, `--lamp-off`, `--note`, the muted band's five,
+`--shadow`, `--backdrop`, `--accent-halo` and the rest), with the value it
+had. Two greys have more than one use, said beside them in the sheet, so a
+skin that changes one knows what else changes: `--led-off` is also the
+dashed edge of a pedal badge with no pedal, and `--lamp-off` also the record
+bar's dot while nothing records. Naming them changed no pixel: every
+element's computed colours, box shadows and opacity were read in a browser
+before and after, over 26 states of the rack, the stage, the Library, the
+New rig screen and a rig that is down, at 1280 and at 390 px, and none of
+9,596 differed; for the seven `rgba()` names, over 54 states (a crashed amp
+and a problem's × pointed at among them), none of 23,024, and each of the
+nine declarations that changed computed the same on its own. `--ok` is new
+and not used yet: green for a rig that is up with nothing wrong, the owner's
+decision of 2 Dec, which the screen being built will show (today's rules
+keep green for a sound that was measured, #49, and show an up rig in the
+accent).
+
+`:root` also holds **the scale** the review set, for rules written from now
+on: five type sizes (`--size-small` 12 px, `--size-body` 14, `--size-strong`
+16, `--size-name` 20, `--size-title` 28), four steps of space (`--space-1`
+to `--space-4`: 4, 8, 12, 16 px), two corners (`--radius-box` 10 px,
+`--radius-round`), a control's height (`--control` 44 px, a thumb, and
+`--control-large` 64) and one fade for anything that cannot be used now
+(`--fade`). The rules that were there before it are left as they are, with
+their 22 type sizes and ten control heights, and move onto the scale as each
+screen is rebuilt; rewriting them in place would have changed how the page
+looks, which this change set out not to do.
+
+`tests/test_ui_tokens.py` holds it, reading the sheet as text: no colour
+written in a declaration outside `:root` (a hex, `rgb()`, `rgba()`, `hsl()`,
+`hsla()` or a newer colour function, or a colour's CSS name in a property
+that takes a colour; `transparent`, `currentColor`, `inherit` and `none` are
+not colours of the sheet's own), no value under two names however it is
+spelt (`#000` is `#000000`, `.2` is `0.2`; but the one green, whose three
+names mean three things), every `var(--name)` a rule uses declared (a
+browser drops a property whose name is a typo and says nothing), and the
+scale's values. It reads declarations only, so an ID selector such as
+`#add` is not taken for a colour. `guide.css`, the Help pages' sheet, has a
+palette of its own and is not held to it, nor are the scripts.
+
 ## The fonts, and the home screen
 
 **The three fonts are the page's own (#139).** Newsreader (display),
