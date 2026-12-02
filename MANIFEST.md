@@ -9261,3 +9261,27 @@ fail: the armed Edit key and the held Undo made narrower, and it said so.
 Two assertions of #297's that pinned the placeholder Mode plate ("Play and
 Edit come next", `aria-disabled`) now assert the working plate. Not run on
 the rig, nor on a touch screen. *(2026-12-02)*
+
+**Play and Edit: the review of PR #298.** No bugs found; six things put
+right. The cross-check that Play holds all the lock refuses could not see
+a missing row, since an action not in `PLAY_RULE` is held anyway: rig.js
+now exports `LOCK_OPS`, every op `lockRefusal` refuses, which `lockRefusal`
+reads first, and the test builds its list from it and asserts each has a
+row of its own that says held (it failed with the `amp_on`, `switch` or
+`move` row deleted from a copy, and with an op added to `LOCK_OPS` and no
+mapping). The desk's tests no longer race the four seconds Edit's first
+press stays armed: `window.SUSHI_TEST_UNLOCK_MS`, set by an init script
+before the page runs, can only lengthen `UNLOCK_MS`, and the page never
+sets it; the tests of the four seconds themselves leave it, and one checks
+the first press really is let go by the time. The walk holds the first
+press for its settle and asserts it was still armed when measured (it
+failed with `UNLOCK_MS` cut to 300 ms in a copy). The time beside "Press
+Edit again to edit" is the press's, set when it arms on any screen, not
+when the desk was next drawn. The held Undo's title is the desk's words,
+"move delay: held in Play, since …", not the lock's "Locked: …"; the rack's
+Undo is unchanged, and the desk test from #297 that pinned "Locked: move"
+on the desk now asserts the desk's words. "Edit first" goes when the
+screen changes (it stayed, when the desk was shown again, in a copy
+without the fix). `lockRefusal` of a name every object has, such as
+`toString`, returned "Locked: undefined …"; it is null now, as it always
+was for any other op it does not know. *(2026-12-02)*

@@ -2376,8 +2376,14 @@ export function volumeNudged(db, direction, max = VOLUME_MAX_DB, hard = false) {
 // that holds everything this one refuses, on either screen.
 const STRUCTURAL = { move: "reordering", add: "adding a plugin", remove: "removing a plugin",
   load_channel: "loading a channel", remove_channel: "removing a channel", move_channel: "moving a channel" };
+// Every op the lock refuses, on the rack or the stage: what `lockRefusal`
+// reads first, so an op refused below and missing here is refused nowhere.
+// test_ui_desk.py reads it to hold that Play holds each of them.
+export const LOCK_OPS = [...Object.keys(STRUCTURAL), "amp_model", "amp_on", "add_amp", "stage_volume", "stage_switch",
+  "pedal", "reload", "setlist"];
 
 export function lockRefusal(locked, op) {
+  if (!locked || !LOCK_OPS.includes(op)) return null;
   if (locked && op === "amp_model") {
     return "Locked: changing the amp's model cuts the sound while the amp restarts, which the lock refuses. Unlock to change it.";
   }
@@ -5705,9 +5711,11 @@ export function playRule(action, { switches = false } = {}) {
 export const PLAY_HELD_WORDS = "Edit first";
 export function playHeld(locked, action, opts = {}) {
   if (!locked || playRule(action, opts) !== "held") return null;
+  return { text: PLAY_HELD_WORDS, title: `Held in Play: ${playWhy(action)}. Edit to change it.` };
+}
+function playWhy(action) {
   const row = Object.hasOwn(PLAY_RULE, action) ? PLAY_RULE[action] : null;
-  const why = row && row.why ? row.why : "it changes the rig";
-  return { text: PLAY_HELD_WORDS, title: `Held in Play: ${why}. Edit to change it.` };
+  return row && row.why ? row.why : "it changes the rig";
 }
 
 // The action an Undo step (GET /undo's `next`) would take back, by the
@@ -5726,15 +5734,16 @@ export function undoAction(next) {
 }
 
 // The desk's Undo in Play, where the step it would take back is held:
-// `{text, title}` as `playHeld`'s, the title naming the step first (as the
-// lock named it, "Locked: move delay"), or null (Edit, nothing to undo, or
-// a step Play lets through).
+// `{text, title}` as `playHeld`'s, the title in the desk's words, naming the
+// step first ("move delay: held in Play, since moving a plugin changes the
+// rig's shape. Edit to undo it."), or null (Edit, nothing to undo, or a
+// step Play lets through). The rack's Undo keeps the lock's "Locked: …".
 export function deskUndoHeld(answer, locked) {
   const next = answer && answer.ok && answer.body ? answer.body.next : null;
   if (!locked || !next) return null;
-  const held = playHeld(true, undoAction(next));
-  if (!held) return null;
-  return { text: held.text, title: `Locked: ${next.label}. ${held.title.replace(/Edit to change it\.$/, "Edit to undo it.")}` };
+  const action = undoAction(next);
+  if (!playHeld(true, action)) return null;
+  return { text: PLAY_HELD_WORDS, title: `${next.label}: held in Play, since ${playWhy(action)}. Edit to undo it.` };
 }
 
 // The desk's Undo: the rack's Undo (`undoButton`'s view) on one key of

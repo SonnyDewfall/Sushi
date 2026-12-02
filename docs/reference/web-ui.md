@@ -1493,17 +1493,21 @@ What works in it so far:
   | Held | adding, removing or moving a plugin; a pedal's assignment; the amp's model, turning it on, adding one; a channel's volume; a plugin's other controls (#280.3); a pedal's blend; adding, loading, removing or moving a channel, or changing its input; a reload; a setlist's edits; switching rig from the rigs; Revert; New rig, Save as, rename and Delete |
 
   An action not in the table is held. Play holds everything the rack's and
-  the stage's lock refuses (`lockRefusal`, which the old screens keep), and
+  the stage's lock refuses (`lockRefusal`, which the old screens keep; the
+  ops it refuses are `LOCK_OPS`, and a test holds that each has a held row
+  of its own in `PLAY_RULE`), and
   also what the rack let through locked: channel volumes, switching rig, a
   plugin's other controls and the rigs' management, so the two rules of
   today's lock (the design review's 4.1) are one. A control Play holds
   **stays where it is, unlit** (faded, `aria-disabled`), its `title` saying
   why ("Held in Play: … Edit to change it."); a press sends nothing, and the
   message line says **"Edit first"** in red, the why in its `title`, for
-  fifteen seconds or until Edit is on. Undo works in Play, and the step it
-  would take back is held as what it takes back is: in Play, Undo of a
-  plugin moved is held ("Locked: move delay. Held in Play: …"), Undo of a
-  dial or a light is not. That Undo is the only control on the desk Play
+  fifteen seconds, until Edit is on, or until the screen changes. Undo works
+  in Play, and the step it would take back is held as what it takes back
+  is: in Play, Undo of a plugin moved is held ("move delay: held in Play,
+  since moving a plugin changes the rig's shape. Edit to undo it."; the
+  rack's Undo still says "Locked: move delay"), Undo of a dial or a light
+  is not. That Undo is the only control on the desk Play
   holds so far; the rack, the mix and the panels bring the rest.
 - **Under them, three empty frames**: Tuner, Song and Record; the rack; the
   mix. The pull requests that follow fill them in place.
