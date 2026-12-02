@@ -1411,6 +1411,72 @@ scale's values. It reads declarations only, so an ID selector such as
 `#add` is not taken for a colour. `guide.css`, the Help pages' sheet, has a
 palette of its own and is not held to it, nor are the scripts.
 
+## The desk (`#desk`)
+
+**A new screen is being built beside the old one**, at its own address,
+`/#desk`, reading the same agent (the UI plan of 2 Dec 2026, from the design
+review of 1 Dec; the mock-up is "Rack", Option 1). The rack at `/` and
+`#rack`, the stage at `#stage` and New rig are untouched, and stay the page
+until the desk can do everything they do; then one change makes it the page.
+Nothing links to it yet: type the address.
+
+It is one screen at 1280x800, and **nothing on it moves**: every part has a
+fixed place and size, built once, and only its words, lights and titles
+change (REAL-RIG.md's rule, which `tests/test_ui_desk.py` holds with
+`assert_holds`, watching 30 parts, through muted, a problem, two, Undo
+asking, a plugin off, a rig switching, the engine down, the agent not
+answering, and the lock off).
+Wider windows show it centred at that size; narrower ones scroll until the
+phone's layout comes. The visualiser's settings line is not shown under it.
+
+What works in it so far:
+
+- **The top row, six plates.** **Rig**: the rig's name and its state in a
+  word or two ("Up 12 min" in green, red while muted, "No sound" when the
+  rig is up but Sushi does not answer, "Switching", "Off", "Not
+  answering"); while a switch runs or the agent is silent it keeps the
+  last name seen, never "rig". Start or Stop and Save come later; their
+  places are kept, empty. **Status**: six lamps (Agent, Engine, Amp, Links,
+  Pedals, Record), green when that part is up and nothing is wrong, red when
+  something is, dark when it is off or not known. They are drawn from what
+  the rack's problem boxes are drawn from, from /health and /live, and for
+  Record from GET /record (green only when a take can be recorded; red with
+  no recorder or one not answering; dark for a run this agent does not
+  record from). The agent's last error lights a lamp only for a kind the
+  agent clears once it is over, while it holds: a failed start, stop or
+  switch (Agent), a failed call to Sushi (Engine) or the recorder (Record),
+  the master left down (Engine). One it keeps until another replaces it
+  (Mute all's check, an error it did not expect) is said once on the
+  message line and kept in the Agent lamp's title, as are the exits of the
+  group holder and the visualiser tap, which leave the sound as it was. With
+  an amp, Links is green only once its links were seen made. The agent's
+  own words are in each lamp's `title`, never on the screen. A red lamp
+  ignores a dismissal on the rack, which hides what is said, not that it is
+  so.
+  **Load**: the rack's LOAD and XRUNS, on a plate of their own, never cut
+  (past 999% and 9999 xruns, ">999%" and ">9999", the count in the title).
+  **Master**: the rack's master fader and its value. **Mute**: Mute all,
+  lit red while muted. **Mode**: Play and Edit are not built yet; the plate
+  shows the lock as it is set on the rack (locked is Play), faded, and says
+  so in its `title`.
+- **The message line, with Undo.** One line of fixed height that tells:
+  the newest of what the rack's activity zone would say (a refusal, Muted,
+  what Undo did), and each red lamp in a word or two ("Engine: not
+  answering"), always in the page's own words ("Not muted", never the
+  agent's "500 Internal Server Error", which is in the `title`). What does
+  not fit is cut, and its `title` holds all of it. It never asks: where the
+  agent holds an Undo for an answer (it would drop unsaved changes, or
+  restart the rig), the Undo key itself turns red and reads "Undo?", the
+  line says what a second press does, and left alone for eight seconds it
+  goes back. The second press answers for the step held, by its number, so
+  a change made since is refused (`changed`), not undone instead; and the
+  key lets go at once when the next step changes or Undo cannot be pressed
+  (the lock on, nothing left), or the screen is left, where the rack's own
+  question for the step stands. Undo's offer to restart after an undo that
+  needs one is not on the desk yet.
+- **Under them, three empty frames**: Tuner, Song and Record; the rack; the
+  mix. The pull requests that follow fill them in place.
+
 ## The fonts, and the home screen
 
 **The three fonts are the page's own (#139).** Newsreader (display),

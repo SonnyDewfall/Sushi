@@ -1547,15 +1547,16 @@ async function move(unit, direction) {
 // The one Undo (#209): POST /undo, and what it said beside the button for
 // R.NOTICE_MS. Whatever it put back may be a rig file, the bin or the
 // pedals, so everything they show is read again.
-async function undo(opts = {}) {
+async function undo(opts = {}, step = null) {
   const u = state.undo;
   if (u.pending) return;
   u.pending = true;
   u.ask = null;
   render();
   // The step the button shows, by its number: another page's, or a change
-  // landing since, is refused as `changed` rather than undone instead.
-  const next = u.answer && u.answer.ok ? u.answer.body.next : null;
+  // landing since, is refused as `changed` rather than undone instead. The
+  // desk's second press sends the step it held (`step`), not the newest.
+  const next = step || (u.answer && u.answer.ok ? u.answer.body.next : null);
   const call = R.undoCall(next, opts);
   let answer;
   try {
@@ -1566,7 +1567,7 @@ async function undo(opts = {}) {
   const said = R.undoOutcome(answer);
   // Held (#235's review): "Drop changes?" or "Restart?", then the same press
   // again with the answer, and what was answered before kept.
-  u.ask = said.ask ? { what: said.ask, opts } : null;
+  u.ask = said.ask ? { what: said.ask, opts, seq: next && Number.isInteger(next.seq) ? next.seq : null } : null;
   u.said = said.ask ? null : { ...said, at: noticeClock() };
   u.restartConfirm = false;
   if (answer.body && "next" in answer.body) u.answer = { ok: true, status: 200, body: { next: answer.body.next ?? null } };
@@ -7070,9 +7071,213 @@ async function restartForEdit() {
   render();
 }
 
+// ---------------------------------------------------------------- the desk (#desk)
+// The new screen (the UI plan of 2 Dec 2026, its pull request 3: the frame),
+// at its own address beside the rack and the stage, reading the same agent.
+// Every part is built once, in its final place at its final size, and only
+// its words, lights and titles change after (REAL-RIG.md section 3: nothing
+// moves): the top row's six plates (Rig, Status, Load, Master, Mute, Mode),
+// the message line with Undo, and under them the three regions the next
+// pull requests fill, empty for now (Tuner, Song and Record; the rack; the
+// mix). What each part shows is rig.js's (`R.desk*`); the calls are the
+// rack's own (`setMuted`, `undo`, the master's fader).
+
+// The last rig name /health gave, for the Rig plate while it gives none (a
+// switch under way, the agent not answering): never the word "rig".
+let deskLastName = null;
+// The armed Undo (`R.deskUndo`): left alone this long, it is not done.
+let deskAskTimer = null, deskAskAt = null;
+
+function deskPlate(cls, legend, ...children) {
+  return h("section", { class: `desk-plate ${cls}`, "aria-label": legend },
+    h("span", { class: "desk-legend", "aria-hidden": "true" }, legend), ...children);
+}
+
+function deskKey(cls, label, attrs = {}) {
+  return h("button", { type: "button", class: `desk-key ${cls}`, ...attrs }, label);
+}
+
+function deskFrame() {
+  const regions = { lamps: new Map() };
+  regions.rigName = h("span", { class: "desk-rig-name" });
+  regions.rigWord = h("span", { class: "desk-rig-word" });
+  regions.rigWell = h("div", { class: "desk-well desk-rig-well" }, regions.rigName, regions.rigWord);
+  const lamps = R.DESK_LAMPS.map(([key, label]) => {
+    const el = h("span", { class: "desk-lamp", role: "listitem", "data-lamp": key },
+      h("span", { class: "desk-led", "aria-hidden": "true" }), h("span", { class: "desk-lamp-label" }, label));
+    regions.lamps.set(key, el);
+    return el;
+  });
+  regions.loadValue = h("span", { class: "desk-load-value" });
+  regions.xruns = h("span", { class: "desk-xruns" });
+  regions.loadWell = h("div", { class: "desk-well desk-load-well" }, regions.loadValue, regions.xruns);
+  // Mute all (#224), the rack's call: not behind the lock, one press either way.
+  regions.mute = deskKey("desk-mute", "Mute", { "aria-pressed": "false",
+    onclick: () => setMuted(!R.muteView(state.health, state.live).muted) });
+  // Play and Edit, held in place until they are built: they show the lock.
+  regions.play = deskKey("desk-play", "Play", { "aria-disabled": "true" });
+  regions.edit = deskKey("desk-edit", "Edit", { "aria-disabled": "true" });
+  regions.msgTime = h("span", { class: "desk-msg-time" });
+  regions.msgText = h("span", { class: "desk-msg-text" });
+  regions.msg = h("div", { class: "desk-well desk-msg", role: "status" }, regions.msgTime, regions.msgText);
+  regions.undo = deskKey("desk-undo", "Undo", { onclick: deskUndoPress });
+  // The Rig plate's two keys, Start or Stop and Save, come with the rigs
+  // (the plan's pull requests 10 and 11): their places are kept, empty.
+  const top = h("div", { class: "desk-top" },
+    deskPlate("desk-rig", "Rig", h("div", { class: "desk-row" },
+      h("span", { class: "desk-socket desk-socket-power", "aria-hidden": "true" }), regions.rigWell,
+      h("span", { class: "desk-socket desk-socket-save", "aria-hidden": "true" }))),
+    deskPlate("desk-status", "Status", h("div", { class: "desk-row desk-lamps", role: "list" }, lamps)),
+    deskPlate("desk-load", "Load", h("div", { class: "desk-row" }, regions.loadWell)),
+    deskPlate("desk-master", "Master", h("div", { class: "desk-row" }, masterFader("desk"))),
+    deskPlate("desk-mute-plate", "Mute", h("div", { class: "desk-row" }, regions.mute)),
+    deskPlate("desk-mode", "Mode", h("div", { class: "desk-row desk-mode-keys" }, regions.play, regions.edit)));
+  const line = h("div", { class: "desk-line" }, regions.msg, regions.undo);
+  const body = h("div", { class: "desk-body" },
+    h("div", { class: "desk-left" }, deskPlate("desk-tuner", "Tuner"), deskPlate("desk-song", "Song"), deskPlate("desk-record", "Record")),
+    deskPlate("desk-rack", "Rack"), deskPlate("desk-mix", "Mix"));
+  const frame = h("div", { class: "desk-screen" }, top, line, body);
+  regions.frame = frame;
+  return { frame, regions };
+}
+
+function deskText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+// Undo on the desk: the rack's, and where the agent held a press for an
+// answer the key asks itself (`R.deskUndo`), so a second press answers yes.
+function deskUndoPress() {
+  const ask = state.undo.ask;
+  if (!ask) { undo(); return; }
+  // The step held, by its number: if the agent has moved on since, it
+  // refuses `changed`, never undoing another step in its place.
+  undo({ ...ask.opts, ...(ask.what === "drop" ? { discard: true } : { restart: true }) },
+    Number.isInteger(ask.seq) ? { seq: ask.seq } : null);
+}
+
+// The held Undo's timer, stopped: on leaving the desk, so the rack's own
+// question for the same step ("Drop changes?") is not answered from here.
+function deskAskStop() {
+  clearTimeout(deskAskTimer);
+  deskAskTimer = null;
+}
+
+// What is said once on the message line (`R.deskPast`): each by its id,
+// when this page first saw it, shown for R.NOTICE_MS from then.
+const deskPastSeen = new Map();
+let deskPastTimer = null;
+function deskPastItems(past) {
+  const now = noticeClock();
+  const shown = [];
+  for (const item of past) {
+    if (!deskPastSeen.has(item.id)) deskPastSeen.set(item.id, now);
+    const left = R.NOTICE_MS - (now - deskPastSeen.get(item.id));
+    if (left > 0) {
+      shown.push(item);
+      if (!deskPastTimer) deskPastTimer = setTimeout(() => { deskPastTimer = null; render(); }, left + 50);
+    }
+  }
+  while (deskPastSeen.size > 100) deskPastSeen.delete(deskPastSeen.keys().next().value);
+  return shown;
+}
+
+function renderDesk(regions) {
+  const health = state.health;
+  const live = state.live;
+  const rigBody = health && health.ok ? health.body.rig || {} : {};
+  const agent = health && health.ok ? health.body.agent || {} : {};
+
+  const record = R.readsLive(health) ? state.record : null;
+  const rig = R.deskRig(health, live, { last: deskLastName, pending: state.pending, record });
+  if (rigBody.config_name) deskLastName = rigBody.config_name;
+  deskText(regions.rigName, rig.name);
+  deskText(regions.rigWord, rig.word);
+  regions.rigWell.title = rig.title;
+  regions.rigWell.dataset.tone = rig.tone;
+
+  const lamps = R.deskLamps(health, live, record);
+  for (const l of lamps) {
+    const el = regions.lamps.get(l.key);
+    el.dataset.state = l.state;
+    el.title = l.title;
+    el.setAttribute("aria-label", `${l.label}: ${l.word}`);
+  }
+
+  const load = R.deskLoad(tileViews(health).slice(0, 2));
+  deskText(regions.loadValue, load.load);
+  deskText(regions.xruns, load.xruns);
+  regions.loadValue.dataset.tone = load.loadTone;
+  regions.xruns.dataset.tone = load.xrunsTone;
+  regions.loadWell.title = load.title;
+
+  const mute = R.muteView(health, live);
+  const ui = state.muteUi;
+  regions.mute.disabled = ui.pending || !mute.can;
+  regions.mute.setAttribute("aria-pressed", String(mute.muted));
+  regions.mute.setAttribute("aria-label", mute.label);
+  regions.mute.classList.toggle("lit", mute.muted);
+  regions.mute.title = mute.title;
+  // Said on the message line, as the rack's activity zone says it.
+  if (mute.muted) {
+    actResult({ id: actId(`muted ${mute.since || ""}`, "m"), ok: true, tone: "bad",
+      title: mute.by ? `Muted by ${mute.by}` : "Muted", detail: mute.title });
+  }
+  if (ui.said) actResult({ id: actId(ui.said, "m"), ok: ui.said.ok, title: ui.said.title, detail: ui.said.detail });
+
+  const mode = R.deskMode(state.locked);
+  for (const [el, m] of [[regions.play, mode.play], [regions.edit, mode.edit]]) {
+    el.classList.toggle("lit", m.lit);
+    el.setAttribute("aria-pressed", String(m.lit));
+    el.title = m.title;
+  }
+
+  const u = state.undo;
+  // A held Undo stands only for the step it held, and while Undo can be
+  // pressed at all (R.deskAskStands); else it is let go, not answered.
+  if (u.ask && !u.pending && !R.deskAskStands(u.ask, u.answer, R.undoButton(u.answer, { locked: state.locked, screen: "rack" }))) {
+    u.ask = null;
+  }
+  const key = R.deskUndo(R.undoButton(u.answer, { locked: state.locked, screen: "rack", pending: u.pending }),
+    u.ask ? u.ask.what : null);
+  deskText(regions.undo, key.label);
+  regions.undo.disabled = key.disabled;
+  regions.undo.title = key.title;
+  regions.undo.setAttribute("aria-label", key.title);
+  regions.undo.classList.toggle("armed", key.armed);
+  if (u.ask && !deskAskTimer) {
+    deskAskAt = Date.now();
+    deskAskTimer = setTimeout(() => {
+      deskAskTimer = null;
+      if (state.screen === "desk" && state.undo.ask && !state.undo.pending) { state.undo.ask = null; render(); }
+    }, CONFIRM_MS);
+  } else if (!u.ask && deskAskTimer) {
+    deskAskStop();
+  }
+  if (u.said) actResult({ id: actId(u.said, "u"), ...R.deskUndoWords(u.said) });
+
+  for (const item of R.deskLampItems(lamps)) actResult(item);
+  for (const item of deskPastItems(R.deskPast(health, live, record))) actResult(item);
+  sayFailuresAndNotice();
+  const act = state.activity;
+  const tracked = R.activitySeen(act.seen, act.items, act.asks, Date.now(), act.counter, act.times);
+  Object.assign(act, { seen: tracked.seen, times: tracked.times, counter: tracked.counter });
+  const items = act.items.map((i) => ({ ...i, ...tracked.seen.items.get(i.id) }));
+  const busy = R.activityBusy({ pending: state.pending, undoing: u.pending })
+    || (agent.busy ? `${R.busyWord(agent.busy)}…` : null);
+  const said = R.deskMessage(items, { ask: key.armed ? { tell: key.tell, at: deskAskAt } : null, busy });
+  deskText(regions.msgTime, said.at ? clock(said.at) : "");
+  deskText(regions.msgText, said.text);
+  regions.msg.title = said.title;
+  regions.msg.dataset.tone = said.tone;
+}
+
 // ---------------------------------------------------------------- render
 
 function currentScreen() {
+  // The desk (#desk), the new screen being built beside these three: only
+  // at its own address, until it can do all they do.
+  if (location.hash === "#desk") return "desk";
   if (location.hash === "#stage") return "stage";
   if (location.hash === "#new-rig") return "newrig";
   if (location.hash === "" && matchMedia("(max-width: 640px)").matches) return "stage";
@@ -7097,6 +7302,7 @@ function renderOnce() {
     const screen = currentScreen();
     if (state.screen !== screen) {
       state.screen = screen;
+      deskAskStop();
       state.updaters = [];
       state.ampUpdaters = [];
       state.levelUpdaters = [];
@@ -7105,8 +7311,11 @@ function renderOnce() {
       state.rackParts = null;
       state.unitUpdaters = new Map();
       state.masterUpdaters = [];
-      const built = screen === "stage" ? stageFrame() : screen === "newrig" ? newRigFrame() : rackFrame();
+      const built = screen === "stage" ? stageFrame() : screen === "newrig" ? newRigFrame() : screen === "desk" ? deskFrame() : rackFrame();
       app.replaceChildren(built.frame);
+      // The desk is one screen high, so the visualiser's settings line at the
+      // page's foot (screensaver.js) is not shown under it (style.css).
+      document.documentElement.classList.toggle("on-desk", screen === "desk");
       state.regions = built.regions;
       if (screen === "newrig") {
         inBackground("roles", refreshRoles);
@@ -7126,6 +7335,7 @@ function renderOnce() {
     document.title = `${status.title} · sushi-rig`;
     if (screen === "stage") renderStage(state.regions, model, status);
     else if (screen === "newrig") renderNewRig(state.regions, status);
+    else if (screen === "desk") renderDesk(state.regions);
     else renderRack(state.regions, model, unsaved, status);
     const ctx = { live, seq: state.seq };
     if (live) {

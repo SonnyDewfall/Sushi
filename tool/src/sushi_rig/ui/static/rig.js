@@ -5307,3 +5307,344 @@ export function bandSongs(rows, { name, pending = false } = {}) {
       why: why || `Go to song ${r.n} of ${name}, ${r.title}${r.rig !== r.title ? ` (on ${r.rig})` : ""}: switches to ${r.rig} where it is not up. Not an Undo step.` };
   });
 }
+
+// ---------------------------------------------------------------- the desk (#desk)
+// The new screen (the UI plan of 2 Dec 2026), built beside the rack and the
+// stage until it can do all they do. Its top row is six plates that never
+// change place or size: Rig, Status, Load, Master, Mute and Mode; under them
+// one message line of fixed height, with Undo. What each shows is decided
+// here, from the answers the rest of the page already reads: /health, GET
+// /live, GET /rig/load, GET /undo. Nothing here is new to the agent.
+
+// The Status plate's lamps, in their places on the panel: each is always
+// there, green when its part is up and nothing is wrong with it, red when
+// something is, dark when it is off or not known (REAL-RIG.md section 3,
+// rule 1: a thing that can happen has a lamp that is always there, lit or
+// dark). The owner's colours of 2 Dec: green means up and nothing wrong.
+export const DESK_LAMPS = [
+  ["agent", "Agent"], ["engine", "Engine"], ["amp", "Amp"],
+  ["links", "Links"], ["pedals", "Pedals"], ["record", "Record"],
+];
+// Which lamp each child of the rig is (supervisor.CHILD_ROLES's names).
+// One that exits lights its lamp red, but for two whose exit leaves the
+// sound as it was: the group holder (the children play on; `status` reads
+// the rig as orphaned) and the visualiser tap (only the page's visualiser
+// stops hearing the rig). Each of those is said in its lamp's title and once
+// on the message line (`deskPast`), and lights nothing. A child not named
+// here is the Agent's.
+const CHILD_LAMP = { sushi: "engine", "group holder": "engine", amp: "amp", qpwgraph: "links", recorder: "record", vistap: "agent" };
+const CHILD_QUIET = { "group holder": "Group holder exited", vistap: "Visualiser tap exited" };
+
+// What the agent is busy with, in a word, for the Rig plate and the lamps:
+// never the agent's own name for it ("switch is running").
+export function busyWord(busy) {
+  if (!busy) return null;
+  const words = { up: "Starting", down: "Stopping", restart: "Restarting", switch: "Switching", amp_model: "Amp loading" };
+  return words[busy] || "Busy";
+}
+
+// GET /record's `unavailable` codes (agent.py `record_route`,
+// `record_refusal`): which say the recorder is wrong, and which that this
+// run does not record from here, which is no fault of the recorder's.
+const RECORD_BAD = { no_recorder: "no recorder", recorder_timeout: "not answering" };
+const RECORD_OFF = { no_rig: "off", v1: "old run", panel: "old run" };
+
+// The agent's last error, by its kind (agent.py `_remember`). Those it
+// clears once they are over light a lamp while they hold: `lifecycle` (a
+// start, stop, switch, revert or a save's restart that failed; cleared by
+// the next that works) the Agent's; `live` (a call to Sushi or the recorder
+// that failed; cleared when a live change works, or an outage ends) the
+// Record lamp's for /record and /takes and the Engine's for the rest, and a
+// failed read of /live only while /live is failing now (the agent keeps that
+// record after Sushi answers again, and while it is busy /live is not read
+// at all); `master` (the master left down after an edit; cleared when it is
+// put right, with /health's `master_down`) the Engine's. The rest it keeps
+// until another error replaces it, so they are past, however old: `mute`,
+// `request` (an error the agent did not expect, the library's) and any kind
+// not named here. Returns `{key, word}` to light, or null for past.
+function lastErrorLamp(e, rig, live) {
+  const command = Array.isArray(e.command) ? e.command : [];
+  if (e.kind === "lifecycle") return { key: "agent", word: "last error" };
+  if (e.kind === "master") return { key: "engine", word: "master down" };
+  if (e.kind !== "live") return null;
+  if (liveReadKey(e, rig)) return rig.running && live && !live.ok ? { key: "engine", word: "not answering" } : null;
+  const path = typeof command[1] === "string" ? command[1] : "";
+  return { key: /^\/(record|takes)\b/.test(path) ? "record" : "engine", word: "last error" };
+}
+
+// The six lamps and what is past, `{lamps, past}`. Each lamp is `{key,
+// label, state, word, title}` in DESK_LAMPS's order: `state` "ok", "bad" or
+// "off"; `word` says it in a word or two (for the message line,
+// `deskLampItems`); `title` says the whole of it, the agent's own words
+// included. `past` is what is said once on the message line and lights
+// nothing (`deskPast`). Drawn from what the problem boxes are
+// (`agentProblems`'s sources: the crashes, the supervisor's problems, the
+// last error, `up`'s warnings, the amp's links, the pedals, stuck calls),
+// from /health and /live themselves, and from GET /record (`record`, the
+// page's answer, null when not read). A lamp is red whatever was dismissed
+// on the rack (#261 hides what is said there, never that it is so).
+function deskRead(health, live = null, record = null) {
+  const label = Object.fromEntries(DESK_LAMPS);
+  const lamp = (key, state, word, title) => ({ key, label: label[key], state, word, title });
+  if (!health || !health.ok) {
+    const why = health ? `The agent is not answering: ${health.reason || "no reason given"}` : "Asking the agent for the rig";
+    return { past: [], lamps: DESK_LAMPS.map(([key]) => key === "agent"
+      ? lamp(key, health ? "bad" : "off", health ? "not answering" : "asking", `Agent: ${health ? "not answering" : "asking"}. ${why}.`)
+      : lamp(key, "off", "not known", `${label[key]}: not known. ${why}.`)) };
+  }
+  const agent = health.body.agent || {};
+  const rig = health.body.rig || {};
+  const up = !!rig.running;
+  const busy = busyWord(agent.busy);
+  const faults = Object.fromEntries(DESK_LAMPS.map(([key]) => [key, []]));
+  const fault = (key, word, said) => faults[key].push({ word, said });
+  // What is past, or never lights a lamp: in a lamp's title, under "Also".
+  const over = Object.fromEntries(DESK_LAMPS.map(([key]) => [key, []]));
+  const past = [];
+  const crashes = Array.isArray((agent.supervisor || {}).crashed) ? agent.supervisor.crashed : [];
+  for (const record of crashes) {
+    if (!record || typeof record !== "object" || retiredChild(record)) continue;
+    const problem = crashProblem(record, rig);
+    const said = `${problem.title}: ${problem.reason}`;
+    const key = CHILD_LAMP[record.name] || "agent";
+    if (problem.kind) { over.agent.push(said); continue; }
+    if (CHILD_QUIET[record.name]) {
+      over[key].push(said);
+      past.push({ id: `past:crash:${problemKey(problem)}`, ok: false, title: CHILD_QUIET[record.name], detail: said });
+      continue;
+    }
+    fault(key, "exited", said);
+  }
+  // A child the state file says is not alive, where no crash record says so
+  // (a rig this agent did not start: `status` reads it from its pid).
+  const children = rig.children && typeof rig.children === "object" ? rig.children : {};
+  if (up) {
+    for (const [name, child] of Object.entries(children)) {
+      const key = CHILD_LAMP[name];
+      if (key && !CHILD_QUIET[name] && child && child.alive === false && !faults[key].length) {
+        fault(key, "not running", `${capital(name)} is not running (its process ${child.pid ?? "?"} is gone).`);
+      }
+    }
+  }
+  for (const p of Array.isArray((agent.supervisor || {}).problems) ? agent.supervisor.problems : []) {
+    if (p && typeof p === "object") fault("agent", "a problem", `The rig's supervisor: ${p.message || p.kind || "a problem with no message"}`);
+  }
+  if (up && live && !live.ok) fault("engine", "not answering", `The rig is up, but Sushi did not answer: ${live.reason}`);
+  if (agent.master_down) {
+    fault("engine", "master down", `The master was left down: ${agent.master_down.message || "set the master volume again"}`);
+  }
+  const e = agent.last_error;
+  if (e) {
+    const problem = lastErrorProblem(e, rig);
+    const said = `${problem.title}: ${[e.message, ...(Array.isArray(e.also) ? e.also : [])].filter(Boolean).join("; ")}`;
+    const lit = lastErrorLamp(e, rig, live);
+    // The same fault said once: /live's failure and the agent's record of
+    // it, or the master down and its record.
+    const same = lit && faults[lit.key].find((f) => f.word === lit.word);
+    if (same) same.said += `\n${said}`;
+    else if (lit) fault(lit.key, lit.word, said);
+    else {
+      over.agent.push(`Past: ${said}`);
+      // A failed read that is over was said while it held; the rest once.
+      if (!liveReadKey(e, rig)) past.push({ id: `past:error:${problemKey(problem)}`, ok: false, title: "Agent: an error", detail: said });
+    }
+  }
+  if (agent.stuck_live_calls) fault("engine", "stuck", `${agent.stuck_live_calls} call(s) to Sushi never returned`);
+  const unwired = wiringTag(agent.amp_wiring);
+  if (unwired) fault("amp", "not wired", unwired.title);
+  for (const line of boxedWarnings(agent.warnings)) {
+    if (NO_AMP.test(line)) fault("amp", "not started", line);
+    else if (UNWIRED.test(line)) { if (!unwired) fault("amp", "not wired", line); }
+    else if (UNLINKED.test(line)) fault("links", "not made", line);
+  }
+  const midi = agent.midi || {};
+  if (midi.state === "failed") fault("pedals", "failed", midi.problem || "the MIDI listener failed");
+  // The recorder, as GET /record says it, while a rig is up and still.
+  const rec = record && record.ok ? record.body || {} : null;
+  if (up && !busy && record && !record.ok) fault("record", "not answering", `GET /record failed: ${record.reason}`);
+  if (up && !busy && rec && rec.state === "unavailable" && !RECORD_OFF[rec.code]) {
+    fault("record", RECORD_BAD[rec.code] || "can't record", `Record: ${rec.reason || "no take can be recorded"}`);
+  }
+
+  const off = (key, word, title) => lamp(key, "off", word, title);
+  const held = (key) => off(key, busy.toLowerCase(), `${label[key]}: not read while the agent is ${busy.toLowerCase()}.`);
+  const down = (key) => off(key, "off", `${label[key]}: off. No rig is up.`);
+  const hasAmp = !!(rig.amp_model || children.amp);
+  const wiring = agent.amp_wiring || null;
+  const plain = {
+    agent: lamp("agent", "ok", "answering", "Agent: answering."),
+    engine: !up ? down("engine") : busy ? held("engine") : !live ? off("engine", "not read", "Engine: not read yet.")
+      : lamp("engine", "ok", "running", "Engine: Sushi is running and answers."),
+    amp: !up ? down("amp") : busy ? held("amp")
+      : hasAmp ? lamp("amp", "ok", "running", `Amp: running${rig.amp_model ? `, ${modelName(rig.amp_model)}` : ""}.`)
+        : off("amp", "none", "Amp: this rig has none."),
+    // With an amp, its links are looked at (`amp_wiring`): green only once
+    // they were seen made; not looked at, or no way to tell, is dark.
+    links: !up ? down("links") : busy ? held("links")
+      : hasAmp && !(wiring && wiring.wired === true) ? off("links", "not looked at", "Links: the amp's links have not been looked at yet.")
+        : lamp("links", "ok", "made", hasAmp ? "Links: made, the amp's looked at." : "Links: none reported missing."),
+    pedals: midi.state === "listening" ? lamp("pedals", "ok", "heard", "Pedals: listening.")
+      : off("pedals", midi.state === "absent" ? "not connected" : "off", `Pedals: ${midi.reason || midi.state || "off"}.`),
+    record: !up ? down("record") : busy ? held("record") : !rec ? off("record", "not read", "Record: not read yet.")
+      : rec.state === "unavailable" ? off("record", RECORD_OFF[rec.code] || "off", `Record: ${rec.reason || "not here"}.`)
+        : lamp("record", "ok", rec.state === "recording" ? "recording" : "ready",
+          rec.state === "recording" ? "Record: a take is recording." : "Record: ready to record."),
+  };
+  const lamps = DESK_LAMPS.map(([key]) => {
+    const list = faults[key];
+    const after = over[key].length ? `\n\nAlso:\n${over[key].join("\n")}` : "";
+    if (!list.length) return { ...plain[key], title: plain[key].title + after };
+    const word = list.length === 1 ? list[0].word : `${list.length} problems`;
+    return lamp(key, "bad", word, [`${label[key]}: ${word}.`, ...list.map((f) => f.said)].join("\n") + after);
+  });
+  return { lamps, past };
+}
+
+export function deskLamps(health, live = null, record = null) {
+  return deskRead(health, live, record).lamps;
+}
+
+// What is said once on the message line and lights nothing, `[{id, ok,
+// title, detail}]` as the line takes results: a last error the agent never
+// clears (its kind says so: `lastErrorLamp`), and a quiet child's exit (the
+// group holder, the visualiser tap). The page shows each for NOTICE_MS from
+// when it first sees it; its id is the record, so the same one is not said
+// again.
+export function deskPast(health, live = null, record = null) {
+  return deskRead(health, live, record).past;
+}
+
+// The message line's result for each red lamp: `{id, ok, title, detail}`, as
+// the rack's activity zone takes results (`activityView`). Its id is the
+// lamp and what it says, so the same fault keeps its place and its time,
+// and a new one is the newest thing said.
+export function deskLampItems(lamps) {
+  return lamps.filter((l) => l.state === "bad").map((l) => ({
+    id: `lamp:${l.key}:${l.title}`, ok: false, title: `${l.label}: ${l.word}`, detail: l.title,
+  }));
+}
+
+// The Rig plate: the rig's name and its state in a word or two, `{name,
+// word, tone, title}`. `tone` is "ok" (green: up, every lamp that is lit
+// green), "bad" (a lamp red, or the agent not answering), "muted" (Mute all
+// holds: a silent rig is never shown as a healthy one, as the rack's status
+// has it), "busy" or "off". A rig up whose Sushi does not answer /live is
+// "No sound", not its uptime (the rack says "Up, but Sushi did not answer").
+// The name is never "rig": while a rig is switching, starting or stopping,
+// or the agent does not answer, it is the rig switched to when this page
+// asked for it (`pending`), else the last one seen (`last`), else a dash.
+// `record` is GET /record's answer, for the lamps (`deskLamps`).
+export function deskRig(health, live = null, { last = null, pending = null, record = null } = {}) {
+  const lamps = deskLamps(health, live, record);
+  const bad = lamps.some((l) => l.state === "bad");
+  const known = (name) => (typeof name === "string" && name ? name : null);
+  if (!health) return { name: known(last) || "—", word: "Asking", tone: "off", title: "Asking the agent for the rig" };
+  if (!health.ok) {
+    return { name: known(last) || "—", word: "Not answering", tone: "bad",
+      title: `The agent is not answering: ${health.reason || "no reason given"}` };
+  }
+  const rig = health.body.rig || {};
+  const agent = health.body.agent || {};
+  const status = rigStatus(health, live);
+  if (agent.busy) {
+    const to = pending && (pending.op === "switch" || pending.op === "start") ? known(pending.name) : null;
+    const from = known(rig.config_name) || known(last);
+    const name = to || from || "—";
+    const word = busyWord(agent.busy);
+    return { name, word, tone: bad ? "bad" : "busy",
+      title: to && from && to !== from ? `${word} from ${from} to ${to}` : `${name}: ${word.toLowerCase()}` };
+  }
+  if (!rig.running) {
+    return { name: known(rig.config_name) || known(last) || "—", word: "Off", tone: bad ? "bad" : "off",
+      title: `No rig is up: ${status.detail}` };
+  }
+  const name = known(rig.config_name) || "—";
+  const title = `${known(rig.config_name) || "The rig"}: ${status.detail}`;
+  if (live && !live.ok) return { name, word: "No sound", tone: "bad", title };
+  const up = duration(rig.uptime_seconds);
+  return { name, word: up ? `Up ${up}` : "Up", tone: bad ? "bad" : mutedNow(health, live) ? "muted" : "ok", title };
+}
+
+// The Load plate: what the rack's LOAD and XRUNS tiles show (`loadTiles`'s
+// two), `{load, xruns, loadTone, xrunsTone, title}`. A tone is "bad" over
+// the budget, near it, or with xruns rising; "off" when nothing is
+// measured; "" otherwise. Its plate is a fixed width, and its widest values
+// fit it whole (REVIEW.md 19: the tiles were crushed to "LO" and "XR"):
+// past 999% and 9999 xruns it says ">999%" and ">9999", the count itself in
+// its title.
+export const DESK_LOAD_MAX = { load: 999, xruns: 9999 };
+export function deskLoad(tiles) {
+  const [load, xrun] = Array.isArray(tiles) && tiles.length >= 2 ? tiles : loadTiles(null, false, null);
+  const tone = (t) => (t.tone === "over" || t.tone === "warn" ? "bad" : t.v === "—" ? "off" : "");
+  const line = (t, k) => [`${k} ${t.v}`, t.s, t.title].filter(Boolean).join(" · ");
+  const percent = /^(\d+)%$/.exec(load.v);
+  const shownLoad = percent && Number(percent[1]) > DESK_LOAD_MAX.load ? `>${DESK_LOAD_MAX.load}%` : load.v;
+  const shownXruns = /^\d+$/.test(xrun.v) && Number(xrun.v) > DESK_LOAD_MAX.xruns ? `>${DESK_LOAD_MAX.xruns}` : xrun.v;
+  return { load: shownLoad, xruns: `${shownXruns} xruns`, loadTone: tone(load), xrunsTone: tone(xrun),
+    title: `${line(load, "Load")}\n${line(xrun, "Xruns")}` };
+}
+
+// The Mode plate, held in place until Play and Edit are built (the plan's
+// pull request 4): it shows today's lock, which is set on the rack and the
+// stage, and changes nothing. Locked is Play; unlocked is Edit.
+export function deskMode(locked) {
+  const why = "Play and Edit come next. Until then this shows the lock, which is set on the rack";
+  return {
+    play: { lit: !!locked, title: `${why}: it is on, so the rig's shape is held.` },
+    edit: { lit: !locked, title: `${why}: it is off, so the rig's shape can be edited there.` },
+  };
+}
+
+// The desk's Undo: the rack's Undo (`undoButton`'s view) on one key of
+// fixed width. Where the agent holds a press for an answer (`ask`: "drop",
+// unsaved changes; "restart", Sushi restarts), the key itself asks, as Stop
+// will (DESIGN-REVIEW.md 4.2): it reads "Undo?" and a second press sends
+// the answer. The message line tells why (`tell`); it never asks.
+// Whether a held Undo (`ask`, `{what, seq}`: the step pressed, by its
+// number) still stands: not once the next step is another (a change made
+// since, here or elsewhere, or none left), nor once Undo cannot be pressed
+// at all (`view`, `undoButton`'s, not pending: the lock on, nothing to
+// undo). A second press then would answer for a step nobody was asked about.
+export function deskAskStands(ask, answer, view) {
+  if (!ask) return false;
+  const next = answer && answer.ok && answer.body ? answer.body.next : null;
+  return !view.disabled && !!next && next.seq === ask.seq;
+}
+
+// What Undo's last press said, for the message line (`undoOutcome`'s
+// `{ok, text, title}`): `{ok, title, detail}`, the title in the page's own
+// words. A refusal it could not name ("Not undone: " and the agent's reason
+// cut short) is "Not undone", the reason in the detail.
+export function deskUndoWords(said) {
+  const title = !said.ok && /^Not undone: /.test(said.text) ? "Not undone" : said.text;
+  return { ok: !!said.ok, title, detail: [title === said.text ? null : said.text, said.title].filter(Boolean).join("\n") || null };
+}
+
+export function deskUndo(view, ask = null) {
+  if (ask) {
+    const tell = ask === "drop" ? "Undo again drops the unsaved changes" : "Undo again restarts the rig";
+    return { label: "Undo?", disabled: false, armed: true, tell, title: `${tell}. Press again to do it; left alone, it is not done.` };
+  }
+  return { label: "Undo", disabled: !!view.disabled, armed: false, tell: null, title: view.title };
+}
+
+// The message line: one line that tells, of fixed height (REAL-RIG.md rule
+// 3). The newest of what was said: the key that asks (`ask`, `{tell, n,
+// at}`), then what is running (`busy`, a few words), then the newest result
+// (`items`, numbered and timed by `activitySeen`, as the activity zone's).
+// `{text, title, tone, at}`: `text` is cut on the page, so `title` holds
+// all of it; tone is "bad" (a refusal, a fault, a key asking), "busy", "ok"
+// or "rest" (nothing to say), or the item's own `tone` where it has one
+// (Muted: red, as the Mute key, though nothing was refused). The text is
+// the result's title alone, the page's own few words ("Not muted"); what
+// the agent said (`said`, `detail`: "500 Internal Server Error") is in the
+// title only, never on the line.
+export function deskMessage(items, { ask = null, busy = null } = {}) {
+  if (ask) return { text: ask.tell, title: ask.tell, tone: "bad", at: ask.at ?? null };
+  if (busy) return { text: busy, title: busy, tone: "busy", at: null };
+  const newest = [...items].sort(newestFirst)[0];
+  if (!newest) return { text: "", title: "", tone: "rest", at: null };
+  const text = newest.title;
+  return { text, title: [text, newest.said, newest.detail].filter(Boolean).join("\n"),
+    tone: newest.tone || (newest.ok ? "ok" : "bad"), at: newest.at ?? null };
+}

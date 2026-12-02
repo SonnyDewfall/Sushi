@@ -74,7 +74,8 @@
   --dim: #6E717C;
   /* A light that is off, in two greys. --led-off: a plugin's light, and a
      pedal's in the Pedals list while it is not heard; also the dashed
-     border of a pedal badge with no pedal on it. --lamp-off: the status dot
+     border of a pedal badge with no pedal on it, and a lamp of the desk's
+     Status plate that is dark. --lamp-off: the status dot
      of a rig that is down or a pedal board that is not there; also the
      record bar's dot while nothing is recording. A skin that changes one
      changes all of its uses. */
@@ -115,6 +116,16 @@
      still show an up rig in the accent, since --measured was kept for a
      sound nothing measures (#49). The new screen uses this one. */
   --ok: #7FB24A;
+  /* The desk (#desk), a rack of plates: the near-black under a plate and
+     a key (a key's travel), the light along a key's top edge, the shade
+     inside a well, and the glow round a lamp or key that is lit, green,
+     red or the accent. */
+  --rack-shadow: #08090A;
+  --key-highlight: #454853;
+  --well-shade: rgba(0, 0, 0, .6);
+  --glow-ok: rgba(127, 178, 74, .45);
+  --glow-red: rgba(224, 81, 75, .45);
+  --glow-accent: rgba(245, 165, 36, .45);
 
   /* The scale (the design review's section 3). The rules below were written
      before it and use 22 type sizes, ten control heights and fourteen
@@ -1592,3 +1603,143 @@ button.song-here:focus-visible { outline: 2px solid var(--accent); outline-offse
 /* Back and Leave before Stop in the slim row, unlocked (3e). */
 .rig-row-stage .song-acts { display: flex; gap: 8px; flex: 1 1 auto; }
 .rig-row-stage .song-acts .rig-act { flex: 1 1 0; }
+
+/* ---------------------------------------------------------------- the desk (#desk)
+   The new screen, built beside the rack and the stage (the UI plan of 2 Dec
+   2026; the mock-up "Rack", Option 1). One screen at 1280x800: a top row of
+   six plates, the message line with Undo, and the three regions under them.
+   Every box has a fixed size, so nothing in it moves whatever the rig does
+   (tests/test_ui_desk.py walks it); only words, lights and titles change.
+   Written on the scale in :root and nothing else, but for the layout's own
+   widths and heights, which are the mock-up's. Wider than 1280 px the
+   frame stays this size, centred; narrower, the page scrolls until the
+   phone's layout comes (the plan's pull request 13). */
+html.on-desk .visualiser-settings { display: none; }
+.desk-screen {
+  width: 1280px; height: 800px; margin: 0 auto; padding: var(--space-4);
+  display: flex; flex-direction: column; gap: var(--space-3);
+  font-family: var(--body); font-size: var(--size-body); color: var(--text); user-select: none;
+}
+.desk-top { display: flex; gap: var(--space-3); height: 112px; flex: none; }
+.desk-line { display: flex; gap: var(--space-3); align-items: center; height: 48px; flex: none; }
+.desk-body { display: flex; gap: var(--space-3); height: 584px; flex: none; }
+.desk-left { display: flex; flex-direction: column; gap: var(--space-3); width: 320px; flex: none; }
+
+/* A plate: a panel of the rack, its legend at the top left. */
+.desk-plate {
+  position: relative; flex: none; display: flex; flex-direction: column; gap: var(--space-2);
+  padding: var(--space-3); border-radius: var(--radius-box); background: var(--panel); border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--edge), 0 2px 0 var(--rack-shadow); overflow: hidden;
+}
+.desk-legend {
+  font-family: var(--display); font-weight: 600; font-size: var(--size-small); line-height: 1;
+  letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+}
+.desk-rig { width: 372px; }
+.desk-status { width: 270px; }
+.desk-load { width: 126px; }
+.desk-master { width: 180px; }
+.desk-mute-plate { width: 104px; }
+.desk-mode { width: 136px; }
+.desk-tuner { height: 230px; }
+.desk-song { height: 150px; }
+.desk-record { height: 180px; }
+.desk-rack { width: 760px; }
+.desk-mix { width: 144px; }
+/* A plate's one row, under its legend: the same height on every plate. */
+.desk-row { display: flex; gap: var(--space-2); align-items: stretch; height: var(--control-large); flex: none; min-width: 0; }
+
+/* A well: a display set into the plate. */
+.desk-well {
+  min-width: 0; background: var(--ground); border: 1px solid var(--rack-shadow); border-radius: var(--radius-box);
+  box-shadow: inset 0 2px 5px var(--well-shade);
+}
+/* Where a key will go, kept empty until it comes. */
+.desk-socket {
+  flex: none; border-radius: var(--radius-box); background: var(--card-low); border: 1px solid var(--rack-shadow);
+  box-shadow: inset 0 2px 5px var(--well-shade);
+}
+.desk-socket-power { width: 84px; }
+.desk-socket-save { width: 72px; }
+
+/* A key: a button with travel. It goes down as it is pressed, and lights
+   when it is on. Its size never changes; only its word and its light. */
+.desk-key {
+  flex: none; margin: 0; padding: 0 var(--space-2); border: 1px solid var(--rack-shadow); border-radius: var(--radius-box);
+  background: var(--edge); color: var(--text); font-family: var(--body); font-weight: 600; font-size: var(--size-body); line-height: 1;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow);
+  transition: transform 40ms, box-shadow 40ms;
+}
+.desk-key:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: translateY(3px); box-shadow: inset 0 1px 0 var(--key-highlight), 0 1px 0 var(--rack-shadow);
+}
+.desk-key:disabled { opacity: var(--fade); cursor: default; }
+.desk-key:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.desk-key.lit { background: var(--accent); color: var(--on-accent); box-shadow: inset 0 1px 0 var(--accent-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-accent); }
+
+/* Rig: the rig's name and its state, between the places of its keys. */
+.desk-rig-well { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: var(--space-1); padding: 0 var(--space-3); }
+.desk-rig-name {
+  font-family: var(--display); font-weight: 600; font-size: var(--size-name); line-height: 1.2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.desk-rig-word { font-size: var(--size-small); line-height: 1.2; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.desk-rig-well[data-tone="ok"] .desk-rig-word { color: var(--ok); }
+.desk-rig-well[data-tone="bad"] .desk-rig-word { color: var(--refused); }
+/* Muted: red, as the Mute key is, never the green of a healthy rig. */
+.desk-rig-well[data-tone="muted"] .desk-rig-word { color: var(--recording); }
+
+/* Status: six lamps in their places, green, red or dark. */
+.desk-lamps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: var(--space-1); }
+.desk-lamp {
+  display: flex; align-items: center; gap: var(--space-1); min-width: 0; padding: 0 var(--space-2);
+  border-radius: var(--radius-box); background: var(--card); border: 1px solid var(--rack-shadow);
+}
+.desk-led { width: 10px; height: 10px; flex: none; border-radius: var(--radius-round); border: 1px solid var(--rack-shadow); background: var(--led-off); }
+.desk-lamp-label { font-size: var(--size-small); font-weight: 600; line-height: 1; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.desk-lamp[data-state="ok"] .desk-led { background: var(--ok); box-shadow: 0 0 8px var(--glow-ok); }
+.desk-lamp[data-state="ok"] .desk-lamp-label { color: var(--text); }
+.desk-lamp[data-state="bad"] { background: var(--refused-ground); border-color: var(--refused-edge); }
+.desk-lamp[data-state="bad"] .desk-led { background: var(--recording); box-shadow: 0 0 8px var(--glow-red); }
+.desk-lamp[data-state="bad"] .desk-lamp-label { color: var(--refused); }
+
+/* Load: the load over the xruns, in the mono face, never cut. */
+.desk-load-well { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: var(--space-1); padding: 0 var(--space-2); font-family: var(--mono); }
+.desk-load-value { font-size: var(--size-name); line-height: 1.2; white-space: nowrap; }
+.desk-xruns { font-size: var(--size-small); line-height: 1.2; color: var(--muted); white-space: nowrap; }
+.desk-load-value[data-tone="bad"], .desk-xruns[data-tone="bad"] { color: var(--refused); }
+.desk-load-value[data-tone="off"] { color: var(--muted); }
+
+/* Master: the rack's master fader, its value under it. Its own label is the
+   plate's legend, and what it says beside itself (Muted, over the top) is
+   in its title here, so the plate never changes. */
+.desk-screen .volume-desk {
+  flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr auto; align-items: center;
+  gap: var(--space-1); min-height: 0; height: var(--control-large); padding: 0; border: none; border-radius: 0; background: none;
+}
+.desk-screen .volume-desk .k, .desk-screen .volume-desk .vol-muted, .desk-screen .volume-desk .driven { display: none; }
+.desk-screen .volume-desk input[type=range] { width: 100%; min-height: 32px; margin: 0; }
+.desk-screen .volume-desk .value-field { justify-self: end; width: 8em; font-size: var(--size-body); text-align: right; }
+
+/* Mute: one key the plate's width, red while muted. */
+.desk-mute { width: 100%; }
+.desk-mute.lit { background: var(--recording); color: var(--on-muted); box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red); }
+
+/* Mode: Play and Edit, held in place, showing the lock: faded, as anything
+   that cannot be used now is, and never pressed. */
+.desk-mode-keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); }
+.desk-mode-keys .desk-key { width: 100%; padding: 0; opacity: var(--fade); cursor: default; }
+
+/* The message line: one line that tells, of fixed height. What does not
+   fit is cut, and its title holds all of it. */
+.desk-msg { flex: 1; height: 48px; display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-4); }
+/* Each of its two parts a line high whether it says anything or not. */
+.desk-msg-time, .desk-msg-text { display: block; height: 20px; line-height: 20px; white-space: nowrap; overflow: hidden; }
+.desk-msg-time { flex: none; width: 9ch; font-family: var(--mono); font-size: var(--size-small); color: var(--muted); }
+.desk-msg-text { flex: 1; min-width: 0; font-weight: 600; font-size: var(--size-strong); text-overflow: ellipsis; }
+.desk-msg[data-tone="bad"] { background: var(--refused-ground); border-color: var(--refused-edge); }
+.desk-msg[data-tone="bad"] .desk-msg-text, .desk-msg[data-tone="bad"] .desk-msg-time { color: var(--refused); }
+.desk-msg[data-tone="busy"] .desk-msg-text { color: var(--muted); }
+.desk-undo { width: 104px; height: var(--control); }
+.desk-undo.armed { background: var(--recording); color: var(--on-muted); box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red); }
