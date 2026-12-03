@@ -1,0 +1,827 @@
+"""The desk's library (`#desk`): Rigs, Setlists and Plugins, three tabs of
+the panel over the rack (the UI plan of 2 Dec 2026, its pull request 10;
+the review's observations 14, 38 to 42, 43 and 45).
+
+Three parts, as the other desk tests are laid out. First rig.js's decisions
+(`R.deskOpener`, `R.deskRigRows`, `R.deskRigFile`, `R.deskRevertKey`,
+`R.deskSongKeys`, `R.deskSetlistKeys`, `R.deskSetlistChoices`,
+`R.deskSongChoices`, `R.deskAddPlaces`, `R.deskPluginKey`), imported into a
+bare page and called. Then the screen in Chromium at 1280x800 against a
+real agent over the stand-in rig (`ui_fake`), on a fresh stand-in each:
+what opens each tab, where the focus goes and the keyboard's order; what
+Play holds, each held press refused and nothing sent; a song on the rig up
+going at once and one that switches rig asking on its key; and the same
+calls the old page's rig column, setlist side and Library make, Undo
+taking back what it takes back there. Last, `assert_holds` with its strict
+defaults through Play, an armed key and a setlist playing.
+
+Not here: the real rig; New rig's form filled in (it is the New rig
+screen's own, `newRigRegion`, tested there); Stop and Save, which stay on
+the Rig plate until the plan's pull request 11.
+"""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+
+pytest.importorskip("aiohttp")
+
+from layout_hold import assert_holds  # noqa: E402
+from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
+from test_ui_desk import LONG_ARM_MS, until  # noqa: E402
+from test_ui_desk_left import posts, press_held, settled  # noqa: E402
+from ui_fake import MDA_DELAY, RIG_FILE, Served, fixture_library  # noqa: E402
+
+from sushi_rig import agent_client  # noqa: E402
+
+OTHER_RIGS = ("clean", "electric-delay", "fuzz-lead")
+FRIDAY = """\
+kind: setlist
+schema_version: 1
+songs:
+- rig: electric_board
+  name: Opener
+- rig: clean
+- rig: electric-delay
+"""
+
+
+def checked_out(s):
+    rigs = s.save.root / "config" / "rigs"
+    for name in OTHER_RIGS:
+        (rigs / f"{name}.yaml").write_text(RIG_FILE)
+    lists = s.save.root / "config" / "setlists"
+    lists.mkdir(parents=True, exist_ok=True)
+    (lists / "friday.yaml").write_text(FRIDAY)
+    return s
+
+
+def lib_served(**more):
+    """A fresh stand-in with the rigs and the setlist above, to be entered."""
+    s = Served(save=True, **more)
+    s.__enter__()
+    return checked_out(s)
+
+
+def songs_of(s, name="friday"):
+    import yaml
+
+    path = s.save.root / "config" / "setlists" / f"{name}.yaml"
+    return [x["rig"] for x in yaml.safe_load(path.read_text())["songs"]] if path.exists() else None
+
+
+def rig_path(s, name):
+    return s.save.root / "config" / "rigs" / f"{name}.yaml"
+
+
+def lib_page(browser, s, edit=False):
+    """`#desk` over `s` at 1280x800, in Edit where asked, Edit's first press
+    and an armed key held long (no test races the page's four seconds)."""
+    page = Page(browser, s.url + "/#desk", width=1280, height=800)
+    p = page.page
+    p.add_init_script(f"window.SUSHI_TEST_UNLOCK_MS = {LONG_ARM_MS};")
+    p.add_init_script(f"window.SUSHI_TEST_ARM_MS = {LONG_ARM_MS};")
+    p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
+    p.evaluate(f"() => localStorage.setItem('sushi-rig.locked', '{'off' if edit else 'on'}')")
+    p.reload()
+    expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+    expect(p.locator(".desk-rack .desk-tab").first).to_have_text("board")
+    return page
+
+
+def panel(p):
+    return p.locator("#desk-panel")
+
+
+def tab(p, name):
+    return p.locator(f'.desk-panel-tab[data-tab="{name}"]')
+
+
+def key(p, id_):
+    return p.locator(f'#desk-panel [data-key="{id_}"]')
+
+
+def line(p):
+    return p.locator(".desk-msg-text")
+
+
+def open_tab(p, opener, name):
+    p.locator(f'[data-opener="{opener}"]').click()
+    expect(panel(p)).to_be_visible()
+    expect(tab(p, name)).to_have_attribute("aria-selected", "true")
+
+
+def to_edit(p):
+    p.locator(".desk-edit").click()
+    p.locator(".desk-edit").click()
+    expect(p.locator(".desk-edit")).to_have_class(re.compile(r"\blit\b"))
+
+
+def to_play(p):
+    p.locator(".desk-play").click()
+    expect(p.locator(".desk-play")).to_have_class(re.compile(r"\blit\b"))
+
+
+# --------------------------------------------------------------------------- #
+# rig.js: the decisions
+# --------------------------------------------------------------------------- #
+
+def test_the_openers_open_their_tabs_and_only_add_is_held_in_play(blank):
+    got = rigjs(blank, """
+      const lib = {kind: 'library', name: 'rigs', from: 'rig'};
+      return {
+        tabs: R.DESK_LIBRARY_TABS.map((t) => t.label),
+        rule: [R.playRule('library'), R.playRule('song', {switches: true}), R.playRule('song'), R.playRule('add'), R.playRule('switch'), R.playRule('start'),
+               R.playRule('rig_file'), R.playRule('setlist'), R.playRule('revert'), R.playRule('leave')],
+        rig: R.deskOpener('rig', {locked: true}), song: R.deskOpener('song', {locked: true}),
+        add: R.deskOpener('add', {locked: true}), addEdit: R.deskOpener('add', {locked: false}),
+        shown: R.deskOpener('rig', {open: lib}), other: R.deskOpener('song', {open: lib}),
+        kept: [R.deskPanelKept(lib, {locked: true, run: 'x', tab: 'vocal'}), R.deskPanelKept({kind: 'library', name: 'nope'}, {}),
+               R.deskPanelKind(lib)],
+      };
+    """)
+    assert got["tabs"] == ["Rigs", "Setlists", "Plugins"]
+    # Looking is live; a song is a second press where it switches rig; what
+    # changes files or the rig's shape is held. Start and Leave stay live,
+    # Switch and Revert held, as the old page's lock has them.
+    assert got["rule"] == ["live", "second", "live", "held", "held", "live", "held", "held", "held", "live"]
+    assert (got["rig"]["tab"], got["rig"]["held"], got["song"]["tab"], got["song"]["held"]) == ("rigs", None, "setlists", None)
+    assert got["add"]["tab"] == "plugins" and got["add"]["held"]["text"] == "Edit first"
+    assert got["add"]["title"] == ("Add a plugin to the open chain.\n"
+                                   "Held in Play: adding a plugin changes the rig's shape. Edit to change it.")
+    assert got["addEdit"]["held"] is None and got["addEdit"]["title"] == "Add a plugin to the open chain."
+    assert got["shown"]["open"] is True and got["shown"]["title"].endswith("Open: press to close.")
+    assert got["other"]["open"] is False
+    # The library stays open in Play and across runs and rack tabs; a tab
+    # not the library's is no panel.
+    assert got["kept"] == [{"kind": "library", "name": "rigs", "from": "rig"}, None, "library"]
+
+
+HEALTH_UP = {"ok": True, "status": 200, "body": {"rig": {"running": True, "config_name": "electric_board"}, "agent": {}}}
+HEALTH_DOWN = {"ok": True, "status": 200, "body": {"rig": {"running": False}, "agent": {}}}
+RIGS = {"ok": True, "status": 200, "body": {"rigs": ["clean", "electric_board"], "running": "electric_board"}}
+
+
+def test_a_rigs_row_starts_or_switches_and_only_switch_asks(blank):
+    got = rigjs(blank, """
+      const rows = (h, o) => R.deskRigRows(h, arg.rigs, o).rows;
+      const armKey = R.deskArmKey('switch', 'clean');
+      return {
+        edit: rows(arg.up, {}), play: rows(arg.up, {locked: true}),
+        armed: rows(arg.up, {arm: {key: armKey, what: 'switch'}})[0].go,
+        other: rows(arg.up, {arm: {key: R.deskArmKey('switch', 'electric_board'), what: 'switch'}})[0].go,
+        down: rows(arg.down, {locked: true}), gone: R.deskRigRows(null, arg.rigs, {}).rows[0].go,
+        deleting: rows(arg.up, {deleting: true})[0].del, armKey,
+        none: R.deskRigRows(arg.up, {ok: true, body: {rigs: []}}, {}).none,
+      };
+    """, {"up": HEALTH_UP, "down": HEALTH_DOWN, "rigs": RIGS})
+    clean, board = got["edit"]
+    assert (clean["name"], clean["op"], clean["go"]["label"], clean["go"]["asks"], clean["go"]["armKey"]) == (
+        "clean", "switch", "Switch", "switch", got["armKey"])
+    assert clean["go"]["title"].startswith("Switch to clean: electric_board stops") and "Press twice" in clean["go"]["title"]
+    # Delete acts at once: Undo puts the file back.
+    assert clean["del"]["asks"] is None and clean["del"]["off"] is None
+    assert clean["del"]["title"] == "Delete clean: config/rigs/clean.yaml goes to the bin, and Undo puts it back."
+    # The rig up: its Switch off, its Delete too (the agent refuses it).
+    assert board["up"] and board["word"] == "Up now" and board["go"]["off"]["text"] == "Up now"
+    assert board["del"]["off"]["text"] == "Up now" and "running rig" in board["del"]["off"]["title"]
+    # Play holds Switch and Delete, the reason in the title.
+    pclean = got["play"][0]
+    assert pclean["go"]["held"]["text"] == "Edit first" and pclean["del"]["held"]["text"] == "Edit first"
+    assert pclean["go"]["title"] == ("Switch to clean\nHeld in Play: switching rig changes the whole rig; "
+                                     "a song can still be picked. Edit to change it.")
+    assert pclean["del"]["title"] == ("Delete clean\nHeld in Play: the rigs are made, saved as, renamed and deleted "
+                                      "in Edit. Edit to change it.")
+    # Armed: its own key says so, red, and the line's words; another's key is not armed.
+    assert (got["armed"]["armed"], got["armed"]["label"]) == (True, "Switch?")
+    assert got["armed"]["tell"] == "Press Switch again to switch to clean"
+    assert got["armed"]["title"] == "Press Switch again to switch to clean.\nLeft alone, it is not done."
+    assert (got["other"]["armed"], got["other"]["label"]) == (False, "Switch")
+    # No rig up: Start, live in Play, asking nothing.
+    dclean = got["down"][0]
+    assert (dclean["op"], dclean["go"]["label"], dclean["go"]["held"], dclean["go"]["asks"]) == ("start", "Start", None, None)
+    assert got["gone"]["off"]["text"] == "No agent"
+    assert got["deleting"]["busy"] is True
+    assert got["none"] == "No rigs in config/rigs/ yet: make one with New rig."
+
+
+def test_save_as_new_rig_and_revert_act_at_once_and_revert_arms_on_the_agents_question(blank):
+    got = rigjs(blank, """
+      const save = {running: 'electric_board', blocked: null, note: null, saveAs: {disabled: false}};
+      const f = (o) => R.deskRigFile(save, o);
+      const row = {id: 'abc', title: 'Saved 20:00', sub: 'kept'};
+      const rk = (o) => R.deskRevertKey(row, {rig: 'electric_board', ...o});
+      const armKey = R.deskArmKey('revert', 'electric_board\\u0000abc');
+      return {
+        empty: f({}).saveAs.off, same: f({name: 'electric_board'}).saveAs.off, good: f({name: 'fresh'}).saveAs,
+        play: f({name: 'fresh', locked: true}), newOpen: f({newOpen: true}).newRig.label,
+        noRig: R.deskRigFile({running: null, blocked: 'No rig is up.', saveAs: {disabled: true}}, {name: 'x'}),
+        asks: [R.deskRevertAsk({ok: false, code: 'unsaved'}), R.deskRevertAsk({ok: false, code: 'restarts'}),
+               R.deskRevertAsk({ok: false, code: 'other'}), R.deskRevertAsk({ok: true}), R.deskRevertAsk(null)],
+        rev: rk({}), revPlay: rk({locked: true}),
+        drop: rk({arm: {key: armKey, what: 'discard'}}), restart: rk({arm: {key: armKey, what: 'restart'}}),
+        pending: rk({pending: true}),
+      };
+    """)
+    assert got["empty"]["text"] == "Name first"
+    assert got["same"]["text"] == "Check name"
+    good = got["good"]
+    assert (good["label"], good["off"], good["held"], good["asks"]) == ("Save as", None, None, None)
+    assert good["aria"] == "Save electric_board as fresh"
+    assert got["play"]["saveAs"]["held"]["text"] == "Edit first" and got["play"]["newRig"]["held"]["text"] == "Edit first"
+    assert got["newOpen"] == "Close form"
+    assert got["noRig"]["saveAs"]["off"]["text"] == "No rig" and got["noRig"]["revertOff"]["text"] == "No rig"
+    assert got["asks"] == ["discard", "restart", None, None, None]
+    rev = got["rev"]
+    assert (rev["label"], rev["asks"], rev["held"]) == ("Revert", None, None)
+    assert rev["title"] == "Revert electric_board to Saved 20:00 (kept): its file as it was then. Undo puts it back."
+    assert got["revPlay"]["held"]["text"] == "Edit first"
+    assert (got["drop"]["label"], got["drop"]["armed"]) == ("Drop?", True)
+    assert got["drop"]["tell"].startswith("Unsaved changes: press Revert again")
+    assert (got["restart"]["label"], got["restart"]["armed"]) == ("Restart?", True)
+    assert got["pending"]["busy"] is True
+
+
+def test_a_song_asks_only_where_it_switches_rig_in_play_and_in_edit(blank):
+    got = rigjs(blank, """
+      const rows = R.setlistRows([{rig: 'electric_board', name: 'Opener'}, {rig: 'clean'}, {rig: 'gone', missing: true}]);
+      const k = (i, o) => R.deskSongKeys(rows[i], {setlist: 'friday', count: 3, running: 'electric_board', ...o});
+      const armKey = R.deskArmKey('go', 'friday\\u00001\\u0000clean');
+      return {
+        here: [k(0, {locked: true}), k(0, {})], there: [k(1, {locked: true}), k(1, {})],
+        armed: k(1, {locked: true, arm: {key: armKey, what: 'switch'}}).go,
+        moved: k(1, {arm: {key: R.deskArmKey('go', 'friday\\u00001\\u0000fuzz-lead'), what: 'switch'}}).go,
+        missing: k(2, {}), noRig: k(0, {running: null}).go,
+        now: k(0, {playing: {name: 'friday', song: 0}}), elsewhere: k(0, {playing: {name: 'saturday', song: 0}}).go,
+        busy: k(0, {pending: true}).go, editing: k(0, {editing: true}).down,
+      };
+    """)
+    for view in got["here"]:
+        go = view["go"]
+        assert (go["label"], go["asks"], go["held"], go["off"]) == ("Go", None, None, None)
+        assert go["title"] == ("Play friday from song 1, Opener, on electric_board, the rig up now: nothing switches. "
+                               "Not an Undo step.")
+    for view in got["there"]:
+        go = view["go"]
+        assert (go["label"], go["asks"], go["held"]) == ("Go", "switch", None)
+        assert "switches to clean. Undo cannot switch back. Press twice" in go["title"]
+    armed = got["armed"]
+    assert (armed["label"], armed["armed"], armed["tell"]) == ("Switch?", True, "Press Go again to switch to clean for song 2")
+    # The arm is the song's, by its rig: a list changed under it lets it go.
+    assert got["moved"]["armed"] is False
+    # Edits: held in Play, never asking (Undo puts them back); the ends off.
+    play, edit = got["here"]
+    assert [play[x]["held"]["text"] for x in ("up", "down", "remove")] == ["Edit first"] * 3
+    assert [edit[x]["held"] for x in ("up", "down", "remove")] == [None] * 3
+    assert [edit[x]["asks"] for x in ("up", "down", "remove")] == [None] * 3
+    assert edit["up"]["off"]["text"] == "First" and edit["down"]["off"] is None
+    assert got["missing"]["down"]["off"]["text"] == "Last"
+    assert got["missing"]["go"]["off"]["text"] == "Missing" and got["missing"]["tag"] == "Missing"
+    assert got["noRig"]["off"]["text"] == "No rig"
+    assert got["now"]["go"]["off"]["text"] == "Playing" and got["now"]["tag"] == "Now"
+    assert got["elsewhere"]["off"] is None and got["elsewhere"]["title"].startswith("Play friday from song 1")
+    assert got["busy"]["busy"] is True and got["editing"]["busy"] is True
+
+
+def test_a_setlists_own_keys_and_its_choices_in_words(blank):
+    got = rigjs(blank, """
+      const k = (o) => R.deskSetlistKeys(o);
+      return {
+        none: k({}), noRig: k({open: 'friday'}), ready: k({open: 'friday', rig: 'clean', name: 'saturday', taken: ['friday']}),
+        play: k({open: 'friday', rig: 'clean', name: 'saturday', locked: true, playing: {name: 'friday', song: 0}}),
+        taken: k({open: 'friday', name: 'friday', taken: ['friday']}).create.off,
+        playing: k({open: 'friday', playing: {name: 'friday', song: 1}}).del.off,
+        choices: R.deskSetlistChoices({ok: true, body: {setlists: [
+          {name: 'friday', file: 'config/setlists/friday.yaml', count: 3, missing: 1},
+          {name: 'saturday', file: 'config/setlists/saturday.yaml', count: 1}]}}, {name: 'saturday'}),
+        songs: R.deskSongChoices({ok: true, body: {rigs: ['clean', 'fuzz-lead', 'slapback']}},
+          [{rig: 'clean'}, {rig: 'fuzz-lead'}, {rig: 'clean'}]),
+      };
+    """)
+    assert got["none"]["add"]["off"]["text"] == "No setlist" and got["none"]["del"]["off"]["text"] == "No setlist"
+    assert got["none"]["leave"]["off"]["text"] == "Not playing" and got["none"]["create"]["off"]["text"] == "Name first"
+    assert got["noRig"]["add"]["off"]["text"] == "Choose first"
+    ready = got["ready"]
+    assert [ready[x]["off"] for x in ("add", "create", "del")] == [None] * 3
+    assert [ready[x]["asks"] for x in ("leave", "add", "create", "del")] == [None] * 4
+    assert ready["add"]["aria"] == "Add clean to friday" and ready["create"]["aria"] == "Make the setlist saturday"
+    assert ready["del"]["title"] == "Delete friday: config/setlists/friday.yaml goes to the bin, and Undo puts it back."
+    play = got["play"]
+    assert [play[x]["held"]["text"] for x in ("add", "create", "del")] == ["Edit first"] * 3
+    # Leave is live in Play: the rig up stays up.
+    assert play["leave"]["held"] is None and play["leave"]["off"] is None
+    assert got["taken"]["text"] == "Check name"
+    assert got["playing"]["text"] == "Playing"
+    # The setlists by name alone, their state in the title (observation 40).
+    assert [c["label"] for c in got["choices"]] == ["friday", "saturday"]
+    assert got["choices"][0]["title"] == "config/setlists/friday.yaml: 3 songs. 1 missing."
+    assert got["choices"][1]["title"] == "config/setlists/saturday.yaml: 1 song. Playing now."
+    # A rig's songs in words (observation 42).
+    assert [c["label"] for c in got["songs"]] == ["clean · songs 1, 3", "fuzz-lead · song 2", "slapback"]
+    assert got["songs"][2]["title"] == "slapback is not in the setlist yet"
+
+
+def test_a_plugins_place_and_its_add(blank):
+    got = rigjs(blank, """
+      const track = {name: 'board', units: [{name: 'overdrive'}, {name: 'delay'}]};
+      const entry = {uri: 'urn:x', name: 'MDA Delay', bundle: 'mda.lv2'};
+      return {
+        end: R.deskAddPlaces(track, null), kept: R.deskAddPlaces(track, 'overdrive').value,
+        gone: R.deskAddPlaces(track, 'octave').value, none: R.deskAddPlaces(null, null),
+        key: R.deskPluginKey(entry, {chain: 'board', place: 'After delay'}),
+        play: R.deskPluginKey(entry, {locked: true}).held,
+        blocked: R.deskPluginKey(entry, {blocked: 'No rig is up.'}).off,
+        cannot: R.deskPluginKey({...entry, addable: false, why_not: 'no ports'}, {}).off,
+        adding: R.deskPluginKey(entry, {adding: 'mda_delay'}),
+      };
+    """)
+    assert [c["label"] for c in got["end"]["choices"]] == ["At the start", "After overdrive", "After delay"]
+    assert got["end"]["value"] == "delay" and got["end"]["slot"]["index"] == 2
+    assert got["kept"] == "overdrive" and got["gone"] == "delay"
+    assert got["none"] == {"choices": [], "value": None, "slot": None}
+    k = got["key"]
+    assert (k["label"], k["asks"], k["held"], k["aria"]) == ("Add", None, None, "Add MDA Delay")
+    assert k["title"] == "Add MDA Delay to board after delay"
+    assert got["play"]["text"] == "Edit first"
+    assert got["blocked"] == {"text": "Can't add", "title": "No rig is up."}
+    assert got["cannot"] == {"text": "Can't add", "title": "Cannot be added: no ports"}
+    assert got["adding"]["busy"] is True and got["adding"]["title"].endswith("Adding mda_delay…")
+
+
+# --------------------------------------------------------------------------- #
+# The screen: openers, focus and the keyboard's order
+# --------------------------------------------------------------------------- #
+
+def test_each_opener_opens_its_tab_with_the_focus_on_it_and_the_panel_after_it_in_tab_order(browser):
+    s = lib_served()
+    try:
+        page = lib_page(browser, s)
+        p = page.page
+        rig_well, song_well, add = (p.locator(f'[data-opener="{x}"]') for x in ("rig", "song", "add"))
+        expect(panel(p)).to_be_hidden()
+        expect(rig_well).to_have_attribute("aria-expanded", "false")
+        # In Play: the Rig plate's name, by the keyboard.
+        rig_well.focus()
+        p.keyboard.press("Enter")
+        expect(panel(p)).to_be_visible()
+        expect(panel(p)).to_have_attribute("aria-label", "Rigs")
+        expect(tab(p, "rigs")).to_be_focused()
+        expect(rig_well).to_have_attribute("aria-expanded", "true")
+        expect(rig_well).to_have_class(re.compile(r"\bopen\b"))
+        expect(key(p, "r:go:clean")).to_have_text("Switch")
+        # The arrows move along the tabs, the focus with them.
+        p.keyboard.press("ArrowRight")
+        expect(tab(p, "setlists")).to_be_focused()
+        expect(tab(p, "setlists")).to_have_attribute("aria-selected", "true")
+        expect(tab(p, "rigs")).to_have_attribute("aria-selected", "false")
+        expect(panel(p)).to_have_attribute("aria-label", "Setlists")
+        expect(key(p, "s:go:1")).to_be_visible()
+        expect(key(p, "r:go:clean")).to_be_hidden()
+        # One tab stop for the tabs; the panel comes right after its opener.
+        p.keyboard.press("Shift+Tab")
+        expect(rig_well).to_be_focused()
+        p.keyboard.press("Tab")
+        expect(tab(p, "setlists")).to_be_focused()
+        p.keyboard.press("Tab")
+        expect(p.locator("#desk-panel .desk-panel-close")).to_be_focused()
+        p.keyboard.press("Tab")
+        expect(p.locator('#desk-panel select[name="desk-setlist"]')).to_be_focused()
+        # Escape closes it, the focus back on its opener.
+        p.keyboard.press("Escape")
+        expect(panel(p)).to_be_hidden()
+        expect(rig_well).to_be_focused()
+        expect(rig_well).to_have_attribute("aria-expanded", "false")
+        # The Song plate: Setlists; pressed again, it closes.
+        song_well.click()
+        expect(panel(p)).to_have_attribute("aria-label", "Setlists")
+        expect(tab(p, "setlists")).to_be_focused()
+        expect(song_well).to_have_attribute("title", re.compile(r"The setlists: pick one, play a song, edit its songs\.\nOpen: press to close\.$"))
+        song_well.click()
+        expect(panel(p)).to_be_hidden()
+        # Add is held in Play: refused, nothing opened.
+        expect(add).to_have_attribute("aria-disabled", "true")
+        expect(add).to_have_attribute("title", re.compile(r"Held in Play: adding a plugin changes the rig's shape"))
+        press_held(p, add)
+        expect(line(p)).to_have_text("Edit first")
+        expect(panel(p)).to_be_hidden()
+        # In Edit it opens Plugins, the focus on that tab, the panel after it.
+        to_edit(p)
+        expect(add).not_to_have_attribute("aria-disabled", "true")
+        add.click()
+        expect(panel(p)).to_have_attribute("aria-label", "Plugins")
+        expect(tab(p, "plugins")).to_be_focused()
+        p.keyboard.press("Shift+Tab")
+        expect(add).to_be_focused()
+        # Another opener: its tab, in one press.
+        rig_well.click()
+        expect(panel(p)).to_have_attribute("aria-label", "Rigs")
+        expect(add).to_have_attribute("aria-expanded", "false")
+        expect(rig_well).to_have_attribute("aria-expanded", "true")
+        # Play keeps the library open (looking changes nothing).
+        to_play(p)
+        expect(panel(p)).to_be_visible()
+        expect(key(p, "r:del:clean")).to_have_attribute("aria-disabled", "true")
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+# --------------------------------------------------------------------------- #
+# Play's holds
+# --------------------------------------------------------------------------- #
+
+HELD_RIGS = ["r:go:clean", "r:del:clean", "r:newrig", "r:saveas"]
+HELD_SETLISTS = ["s:up:1", "s:down:1", "s:rm:1", "s:add", "s:create", "s:delete"]
+
+
+def test_play_holds_what_changes_files_or_the_rig_each_press_refused_and_nothing_sent(browser):
+    s = lib_served(library=fixture_library)
+    try:
+        page = lib_page(browser, s)
+        p = page.page
+        sent = posts(p, "/")
+        open_tab(p, "rig", "rigs")
+        p.locator('#desk-panel input[name="desk-save-as"]').fill("fresh")
+        expect(key(p, "r:saveas")).to_have_attribute("aria-label", "Save electric_board as fresh")
+        for id_ in HELD_RIGS:
+            k = key(p, id_)
+            expect(k).to_have_attribute("aria-disabled", "true")
+            expect(k).to_have_class(re.compile(r"\bheld\b"))
+            expect(k).to_have_attribute("title", re.compile(r"\nHeld in Play: .+ Edit to change it\.$"))
+            p.evaluate("() => { document.querySelector('.desk-msg-text').textContent = ''; }")
+            press_held(p, k)
+            expect(line(p)).to_have_text("Edit first")
+        # The running rig's row is held too: Play's reason comes before its own.
+        expect(key(p, "r:go:electric_board")).to_have_class(re.compile(r"\bheld\b"))
+        tab(p, "setlists").click()
+        p.locator('#desk-panel select[name="desk-song-rig"]').select_option("fuzz-lead")
+        p.locator('#desk-panel input[name="desk-setlist-name"]').fill("saturday")
+        for id_ in HELD_SETLISTS:
+            k = key(p, id_)
+            expect(k).to_have_attribute("aria-disabled", "true")
+            expect(k).to_have_attribute("title", re.compile(r"\nHeld in Play: .+ Edit to change it\.$"))
+            p.evaluate("() => { document.querySelector('.desk-msg-text').textContent = ''; }")
+            press_held(p, k)
+            expect(line(p)).to_have_text("Edit first")
+        # Go and Leave are not held.
+        expect(key(p, "s:go:0")).not_to_have_attribute("aria-disabled", "true")
+        expect(key(p, "s:leave")).not_to_have_class(re.compile(r"\bheld\b"))
+        tab(p, "plugins").click()
+        add = p.locator(f'#desk-panel .desk-lib-plugin[data-uri="{MDA_DELAY}"] .desk-lib-key')
+        expect(add).to_have_attribute("aria-disabled", "true")
+        expect(add).to_have_attribute("title", re.compile(r"\nHeld in Play: adding a plugin changes the rig's shape"))
+        press_held(p, add)
+        expect(line(p)).to_have_text("Edit first")
+        settled(p)
+        assert sent == []
+        assert songs_of(s) == ["electric_board", "clean", "electric-delay"]
+        assert not rig_path(s, "fresh").exists()
+        assert [n for n, _ in s.lifecycle.calls] == []
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+# --------------------------------------------------------------------------- #
+# A song picked: at once on the rig up, a second press where it switches
+# --------------------------------------------------------------------------- #
+
+def test_a_song_on_the_rig_up_goes_at_once_and_one_that_switches_rig_asks_on_its_key(browser):
+    s = lib_served()
+    try:
+        page = lib_page(browser, s)
+        p = page.page
+        sent = posts(p, "/rig/setlist/")
+        open_tab(p, "song", "setlists")
+        opener, second, third = key(p, "s:go:0"), key(p, "s:go:1"), key(p, "s:go:2")
+        # Song 1 is on electric_board, the rig up: one press.
+        opener.click()
+        until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 0})
+        assert sent == [("rig/setlist/play", {"setlist": "friday", "song": 0})]
+        assert s.save.state["config_name"] == "electric_board"
+        expect(opener).to_have_text("Go")
+        expect(opener).to_have_attribute("title", re.compile(r"Song 1 is playing now"))
+        expect(p.locator('#desk-panel .desk-lib-song[data-index="0"] .desk-lib-tag')).to_have_text("Now")
+        # Song 2 switches to clean: the first press arms its key, and sends nothing.
+        width = second.bounding_box()["width"]
+        second.click()
+        expect(second).to_have_text("Switch?")
+        expect(second).to_have_class(re.compile(r"\barmed\b"))
+        expect(line(p)).to_have_text("Press Go again to switch to clean for song 2")
+        assert second.bounding_box()["width"] == width
+        settled(p)
+        assert len(sent) == 1
+        # Escape lets it go.
+        p.keyboard.press("Escape")
+        expect(second).to_have_text("Go")
+        expect(second).not_to_have_class(re.compile(r"\barmed\b"))
+        expect(panel(p)).to_be_visible()
+        # Armed again; another song's press does not act on this one's arm.
+        second.click()
+        expect(second).to_have_text("Switch?")
+        third.click()
+        expect(third).to_have_text("Switch?")
+        expect(second).to_have_text("Go")
+        settled(p)
+        assert len(sent) == 1
+        # The second press of the one armed: played, and the rig switched.
+        second.click()
+        second.click()
+        until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 1})
+        assert sent[1:] == [("rig/setlist/play", {"setlist": "friday", "song": 1})]
+        until(lambda: s.save.state["config_name"] == "clean")
+        expect(second).to_have_text("Go")
+        # Now song 1 is the one that switches.
+        expect(opener).to_have_attribute("title", re.compile(r"switches to electric_board"))
+        # The Song plate's Next stays one press.
+        next_key = p.locator(".desk-next")
+        next_key.click()
+        until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 2})
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_in_edit_a_song_that_switches_rig_asks_as_well(browser):
+    s = lib_served()
+    try:
+        page = lib_page(browser, s, edit=True)
+        p = page.page
+        sent = posts(p, "/rig/setlist/")
+        open_tab(p, "song", "setlists")
+        second = key(p, "s:go:1")
+        second.click()
+        expect(second).to_have_text("Switch?")
+        settled(p)
+        assert sent == []
+        second.click()
+        until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 1})
+        until(lambda: s.save.state["config_name"] == "clean")
+        # Leave: live, at once; the rig up stays.
+        key(p, "s:leave").click()
+        until(lambda: "setlist" not in s.save.state)
+        assert s.save.state["config_name"] == "clean"
+        assert [x[0] for x in sent] == ["rig/setlist/play", "rig/setlist/leave"]
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+# --------------------------------------------------------------------------- #
+# The same calls as the old page, Undo where it is there
+# --------------------------------------------------------------------------- #
+
+def test_rigs_switch_on_a_second_press_and_delete_save_as_and_revert_act_at_once(browser):
+    s = lib_served()
+    try:
+        page = lib_page(browser, s, edit=True)
+        p = page.page
+        sent = posts(p, "/rig")
+        open_tab(p, "rig", "rigs")
+        # Delete: at once, the file in the bin; Undo puts it back.
+        key(p, "r:del:fuzz-lead").click()
+        until(lambda: not rig_path(s, "fuzz-lead").exists())
+        assert sent[-1] == ("rigs/fuzz-lead/delete", {})
+        expect(line(p)).to_have_text("Deleted fuzz-lead")
+        expect(p.locator('#desk-panel [data-rig="fuzz-lead"]')).to_have_count(0)
+        expect(p.locator(".desk-undo")).to_have_attribute("title", re.compile(r"fuzz-lead"))
+        p.locator(".desk-undo").click()
+        until(lambda: rig_path(s, "fuzz-lead").exists())
+        expect(key(p, "r:go:fuzz-lead")).to_have_text("Switch")
+        # Save as: at once, a new rig of what plays, which is then the rig up.
+        field = p.locator('#desk-panel input[name="desk-save-as"]')
+        field.fill("fresh")
+        key(p, "r:saveas").click()
+        until(lambda: rig_path(s, "fresh").exists())
+        assert ("rig/save", {"name": "fresh"}) in sent
+        expect(field).to_have_value("")
+        expect(key(p, "r:go:fresh")).to_have_text(re.compile(r"Switch"))
+        # Switch: the first press asks, the second switches.
+        before = len(s.lifecycle.calls)
+        go = key(p, "r:go:clean")
+        go.click()
+        expect(go).to_have_text("Switch?")
+        expect(line(p)).to_have_text("Press Switch again to switch to clean")
+        settled(p)
+        assert len(s.lifecycle.calls) == before and not any(x[0] == "rig/switch" for x in sent)
+        go.click()
+        until(lambda: any(c[0] == "switch" for c in s.lifecycle.calls[before:]))
+        assert ("rig/switch", {"config_name": "clean"}) in sent
+        expect(key(p, "r:go:clean")).to_have_attribute("aria-disabled", "true")
+        expect(p.locator(".desk-rig-name")).to_have_text("clean")
+        # New rig: its form in the panel, closed again by its key.
+        key(p, "r:newrig").click()
+        expect(p.locator("#desk-panel .desk-newrig")).to_be_visible()
+        expect(key(p, "r:newrig")).to_have_text("Close form")
+        key(p, "r:newrig").click()
+        expect(p.locator("#desk-panel .desk-newrig")).to_be_hidden()
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_revert_acts_at_once_and_the_agents_question_over_unsaved_work_arms_its_key(browser):
+    s = lib_served()
+    try:
+        page = lib_page(browser, s, edit=True)
+        p = page.page
+        sent = posts(p, "/revert")
+        path = rig_path(s, "electric_board")
+        status, answer = agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+        assert status == 200 and answer["ok"], answer
+        status, answer = agent_client.ask(s.url, "POST", "/rig/save", {})
+        assert status == 200 and answer["ok"], answer
+        saved = path.read_bytes()
+        open_tab(p, "rig", "rigs")
+        points = p.locator("#desk-panel [data-point]")
+        expect(points.first).to_be_visible()
+        commit = p.locator("#desk-panel [data-point]", has_text="Commit").first.locator(".desk-lib-key")
+        expect(commit).to_have_text("Revert")
+        commit.click()
+        until(lambda: path.read_bytes() != saved)
+        assert len(sent) == 1
+        p.locator(".desk-undo").click()
+        until(lambda: path.read_bytes() == saved)
+        # Unsaved work: the agent asks, and the key asks it; a second press drops it.
+        status, answer = agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": False})
+        assert status == 200 and answer["ok"], answer
+        commit = p.locator("#desk-panel [data-point]", has_text="Commit").first.locator(".desk-lib-key")
+        commit.click()
+        expect(commit).to_have_text("Drop?")
+        expect(commit).to_have_class(re.compile(r"\barmed\b"))
+        assert path.read_bytes() == saved
+        commit.click()
+        until(lambda: path.read_bytes() != saved)
+        assert sent[-1][1].get("discard") is True
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_setlist_edits_new_and_delete_act_at_once_and_undo_takes_them_back(browser):
+    s = lib_served()
+    try:
+        page = lib_page(browser, s, edit=True)
+        p = page.page
+        open_tab(p, "song", "setlists")
+        # Down on song 1: the focus follows the song.
+        key(p, "s:down:0").click()
+        until(lambda: songs_of(s) == ["clean", "electric_board", "electric-delay"])
+        expect(key(p, "s:down:1")).to_be_focused()
+        expect(p.locator("#desk-panel .desk-lib-song .desk-lib-name")).to_have_text(["clean", "Opener", "electric-delay"])
+        key(p, "s:up:2").click()
+        until(lambda: songs_of(s) == ["clean", "electric-delay", "electric_board"])
+        key(p, "s:rm:0").click()
+        until(lambda: songs_of(s) == ["electric-delay", "electric_board"])
+        # A song added: the rig chosen, at the end.
+        rig = p.locator('#desk-panel select[name="desk-song-rig"]')
+        expect(rig.locator('option[value="electric-delay"]')).to_have_text("electric-delay · song 1")
+        rig.select_option("fuzz-lead")
+        key(p, "s:add").click()
+        until(lambda: songs_of(s) == ["electric-delay", "electric_board", "fuzz-lead"])
+        # Each one Undo.
+        for want in (["electric-delay", "electric_board"], ["clean", "electric-delay", "electric_board"],
+                     ["clean", "electric_board", "electric-delay"], ["electric_board", "clean", "electric-delay"]):
+            expect(p.locator(".desk-undo")).to_have_attribute("title", "Undo songs of friday")
+            p.locator(".desk-undo").click()
+            until(lambda: songs_of(s) == want)
+        # A new setlist, by its name; then deleted, and back by Undo.
+        p.locator('#desk-panel input[name="desk-setlist-name"]').fill("saturday")
+        key(p, "s:create").click()
+        until(lambda: songs_of(s, "saturday") == [])
+        pick = p.locator('#desk-panel select[name="desk-setlist"]')
+        expect(pick).to_have_value("saturday")
+        key(p, "s:delete").click()
+        until(lambda: songs_of(s, "saturday") is None)
+        p.locator(".desk-undo").click()
+        until(lambda: songs_of(s, "saturday") == [])
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_a_plugin_added_from_the_library_at_the_place_chosen_and_undo_takes_it_out(browser):
+    s = lib_served(library=fixture_library)
+    try:
+        page = lib_page(browser, s, edit=True)
+        p = page.page
+        sent = posts(p, "/live/add")
+        open_tab(p, "add", "plugins")
+        expect(p.locator("#desk-panel .desk-lib-target h3")).to_have_text("Add to board")
+        place = p.locator('#desk-panel select[name="desk-add-place"]')
+        expect(place.locator("option")).to_have_text(["At the start", "After overdrive", "After octave", "After delay"])
+        expect(place).to_have_value("delay")
+        place.select_option(label="After overdrive")
+        add = p.locator(f'#desk-panel .desk-lib-plugin[data-uri="{MDA_DELAY}"] .desk-lib-key')
+        expect(add).to_have_attribute("title", "Add MDA Delay to board after overdrive")
+        add.click()
+        until(lambda: len(sent) == 1)
+        assert sent[0][1]["uri"] == MDA_DELAY and sent[0][1]["track"] == "board" and sent[0][1]["after"] == "overdrive"
+        expect(line(p)).to_have_text(re.compile(r"^Added "))
+        expect(p.locator(".desk-rack .desk-unit .desk-light")).to_have_count(4)
+        # The search narrows the list in place.
+        p.locator('#desk-panel input[name="desk-library-search"]').fill("dubdelay")
+        expect(p.locator("#desk-panel .desk-lib-plugin:visible .desk-lib-name")).to_have_text(["DubDelay"])
+        expect(p.locator("#desk-panel .desk-lib-group:visible")).to_have_count(1)
+        p.locator(".desk-undo").click()
+        expect(p.locator(".desk-rack .desk-unit .desk-light")).to_have_count(3)
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+# --------------------------------------------------------------------------- #
+# Nothing moves
+# --------------------------------------------------------------------------- #
+
+OPENERS = {"rig well": ".desk-rig-well", "song well": ".desk-song-well", "add": ".desk-rack-add", "rack count": ".desk-rack-count"}
+PANEL = {"panel": "#desk-panel", "rigs tab": '.desk-panel-tab[data-tab="rigs"]',
+         "setlists tab": '.desk-panel-tab[data-tab="setlists"]', "plugins tab": '.desk-panel-tab[data-tab="plugins"]',
+         "close": "#desk-panel .desk-panel-close"}
+RIG_KEYS = {f"{w} {n}": f'#desk-panel [data-key="r:{k}:{n}"]' for n in ("clean", "electric-delay", "electric_board")
+            for w, k in (("go", "go"), ("delete", "del"))}
+SONG_KEYS = {f"{w} {i}": f'#desk-panel [data-key="s:{k}:{i}"]' for i in (0, 1, 2)
+             for w, k in (("go", "go"), ("up", "up"), ("down", "down"), ("remove", "rm"))}
+SONG_PARTS = {f"name {i}": f'#desk-panel .desk-lib-song[data-index="{i}"] .desk-lib-name' for i in (0, 1, 2)}
+SONG_PARTS.update({f"tag {i}": f'#desk-panel .desk-lib-song[data-index="{i}"] .desk-lib-tag' for i in (0, 1, 2)})
+
+
+def test_nothing_moves_through_play_an_armed_key_and_a_song_playing(browser):
+    """REAL-RIG.md section 3 in the library: its tabs, openers and keys,
+    where they were and the size they were, through Play, Switch armed and
+    let go, Save as named; and in Setlists through Play, a song armed and a
+    song playing. `assert_holds`, strict defaults."""
+    s = lib_served()
+    try:
+        page = lib_page(browser, s, edit=True)
+        p = page.page
+        open_tab(p, "rig", "rigs")
+        expect(key(p, "r:go:clean")).to_have_text("Switch")
+
+        def play(p):
+            to_play(p)
+            expect(key(p, "r:del:clean")).to_have_class(re.compile(r"\bheld\b"))
+
+        def edit(p):
+            to_edit(p)
+            expect(key(p, "r:del:clean")).not_to_have_class(re.compile(r"\bheld\b"))
+
+        def arm(p):
+            key(p, "r:go:clean").click()
+            expect(key(p, "r:go:clean")).to_have_text("Switch?")
+
+        def let_go(p):
+            p.keyboard.press("Escape")
+            expect(key(p, "r:go:clean")).to_have_text("Switch")
+
+        def named(p):
+            p.locator('#desk-panel input[name="desk-save-as"]').fill("fresh")
+            expect(key(p, "r:saveas")).to_have_attribute("aria-label", "Save electric_board as fresh")
+
+        def unnamed(p):
+            p.locator('#desk-panel input[name="desk-save-as"]').fill("")
+            expect(key(p, "r:saveas")).to_have_attribute("aria-label", "Save electric_board as a new rig")
+
+        rigs = {**OPENERS, **PANEL, **RIG_KEYS, "new rig": '#desk-panel [data-key="r:newrig"]',
+                "save as": '#desk-panel [data-key="r:saveas"]', "name": '#desk-panel input[name="desk-save-as"]'}
+        assert_holds(p, rigs, {"Play": (play, edit), "Switch armed": (arm, let_go), "Save as named": (named, unnamed)})
+
+        tab(p, "setlists").click()
+        expect(key(p, "s:go:1")).to_have_text("Go")
+
+        def song_armed(p):
+            key(p, "s:go:1").click()
+            expect(key(p, "s:go:1")).to_have_text("Switch?")
+
+        def song_let_go(p):
+            p.keyboard.press("Escape")
+            expect(key(p, "s:go:1")).to_have_text("Go")
+
+        def playing(p):
+            key(p, "s:go:0").click()
+            until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 0})
+            expect(p.locator('#desk-panel .desk-lib-song[data-index="0"] .desk-lib-tag')).to_have_text("Now")
+            expect(key(p, "s:leave")).not_to_have_attribute("aria-disabled", "true")
+
+        def left(p):
+            key(p, "s:leave").click()
+            until(lambda: "setlist" not in s.save.state)
+            expect(p.locator('#desk-panel .desk-lib-song[data-index="0"] .desk-lib-tag')).to_have_text("")
+
+        def songs_play(p):
+            to_play(p)
+            expect(key(p, "s:up:1")).to_have_class(re.compile(r"\bheld\b"))
+
+        def songs_edit(p):
+            to_edit(p)
+            expect(key(p, "s:up:1")).not_to_have_class(re.compile(r"\bheld\b"))
+
+        setlists = {**OPENERS, **PANEL, **SONG_KEYS, **SONG_PARTS, "setlist": '#desk-panel select[name="desk-setlist"]',
+                    "leave": '#desk-panel [data-key="s:leave"]', "delete setlist": '#desk-panel [data-key="s:delete"]'}
+        assert_holds(p, setlists, {"Play": (songs_play, songs_edit), "Song armed": (song_armed, song_let_go),
+                                   "Song playing": (playing, left)})
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
