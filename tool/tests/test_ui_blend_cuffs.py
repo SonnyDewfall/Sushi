@@ -225,6 +225,9 @@ def test_a_drag_is_one_change_live_and_one_undo_takes_it_back(browser, blended):
     (line,) = midi_of(s)["controls"]
     at = line["fades"]["vocal"][0]
     assert line == {"control": "pedal", "blend": ["board", "vocal"], "fades": {"board": [0, 100], "vocal": [at, 100]}}
+    # The rig file is written first, and the running rig's config follows
+    # it: waited for, not read at once (CI, #301).
+    until(lambda: "fades" in ((s.save.config.get("_midi_agent") or [{}])[0]))
     assert s.save.config["_midi_agent"][0]["fades"] == [[0, 100], [at, 100]], "the running rig plays it"
     expect(cuff(p, "vocal", "start")).to_have_attribute("aria-valuenow", str(at))
     expect(p.locator(".activity .pedal-result")).to_contain_text(f"Assigned pedal: vocal fades in {at}–100%")

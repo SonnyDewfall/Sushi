@@ -700,14 +700,18 @@ def test_a_switch_to_another_rig_draws_its_chain_once_with_its_plugins(browser):
         p.locator('.desk-dial[aria-label="overdrive Drive"]').focus()
         s.rig.plugins_delay = 1.5
         writes = len(s.rig.writes())
+        read = ("() => [...document.querySelectorAll('.desk-unit[data-unit=\"overdrive\"] .desk-dial-name')]"
+                ".map((e) => e.textContent)")
+        # Read before the switch is asked, not after: the page may see it
+        # (its poll) before the POST's answer is back here, and the chain
+        # it switched from is gone by the first read after (CI, #301).
+        seen = [p.evaluate(read)]
         status, answer = agent_client.ask(s.url, "POST", "/rig/switch", {"config_name": "accustomed"})
         assert status == 200, answer
-        seen = []
         end = p.evaluate("() => performance.now()") + 4000
         pressed = False
         while p.evaluate("() => performance.now()") < end:
-            names = p.evaluate("() => [...document.querySelectorAll('.desk-unit[data-unit=\"overdrive\"] .desk-dial-name')]"
-                               ".map((e) => e.textContent)")
+            names = p.evaluate(read)
             if not seen or seen[-1] != names:
                 seen.append(names)
             if names == [] and not pressed:
