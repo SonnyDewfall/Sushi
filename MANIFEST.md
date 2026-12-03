@@ -9659,3 +9659,24 @@ the first strip's name; `test_ui_desk_panel.py`'s Tab test clicked the Mix
 plate's centre, "which has no control yet", and now clicks its legend,
 since the centre is a strip. Neither was loosened. Not run on the rig, a
 touch screen or a real MIDI blend. *(2026-12-03)*
+
+**The desk's mix, after its review** (#303). Six findings. **A drag sent
+the same level again**: whether the level had changed was asked with `===`
+against the level worked back from Sushi's gain, which most tenths of a dB
+do not give back exactly (−58.4 is −58.39999999999999), so a pointer moved
+across at −12.3 sent −12.3 at every move. A drag now sends where the
+well's tenth changes (`deskFaderMoved`). **The Input picker kept an undone
+choice**: the draft was taken once an opening, so after Apply and Undo the
+picker still held keys-in and Apply would redo it; the draft now follows
+the file's input whenever that changes, and is kept while it does not
+(`deskInputDraft`). **The focus test passed without the refocus**: it now
+moves vocal's strip before board's, so the strip is taken out and put in
+again. **The focus after a removal went to the oldest strip**, not the
+first shown, and could stay out of sight: it goes to the first strip on
+the screen, scrolled into the plate's sight. **Load, With amp and Remove
+did not wait for a rig starting, stopping, switching or restarting**, as
+the old strip's do: they are held, busy, their `title` saying what is
+under way. **An armed key that could no longer act** (the file read again
+making it the last channel, a restart) kept the line asking for its
+second press: it lets go (`deskArmKept`). Each has a test that fails with
+its fix taken out. *(2026-12-03)*

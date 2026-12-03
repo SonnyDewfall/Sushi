@@ -7893,10 +7893,13 @@ function renderDeskRack(regions) {
     // Its More where it still is; else (the plugin or channel removed, or
     // another tab) the rack's open tab for a plugin, the first strip's More
     // for a channel: never the page's body.
-    const first = regions.mixStrips.values().next().value;
-    const back = deskMoreOf(panelWas) || (R.deskPanelKind(panelWas) === "channel" && first ? first.more
+    const first = regions.mixFrame.querySelector(".desk-strip:not(.desk-strip-blank)");
+    const firstMore = first ? first.querySelector(".desk-strip-more") : null;
+    const back = deskMoreOf(panelWas) || (R.deskPanelKind(panelWas) === "channel" && firstMore ? firstMore
       : regions.rackTabs.querySelector('[aria-selected="true"]'));
-    if (back) back.focus({ preventScroll: true });
+    if (!back) return;
+    back.focus({ preventScroll: true });
+    if (back === firstMore) deskStripInSight(regions, first);
   };
   const slots = R.deskRackSlots(track ? track.units : []);
   const count = R.deskRackCount(track ? track.units : []);
@@ -8669,7 +8672,7 @@ function deskFaderBind(s) {
   const set = (db, { moved = false } = {}) => {
     if (refusal()) return;
     const kept = R.volumeClamp(db, max);
-    if (kept === null || (moved && kept === dbNow())) return;
+    if (kept === null || (moved && !R.deskFaderMoved(kept, dbNow()))) return;
     const v = R.volumeValueOf(ctrl, kept);
     sender.change(key, v, (x) => ({ path: "/live/parameter", json: { processor: s.send, parameter: "gain", value: x } }));
     draw(v);
@@ -8783,6 +8786,15 @@ function renderDeskMix(regions) {
   for (const s of strips.values()) s.redraw();
 }
 
+// A strip scrolled into the Mix plate's sight, the plate only (never the
+// page): the focus is given with `preventScroll`, so nothing else moves.
+function deskStripInSight(regions, el) {
+  const frame = regions.mixFrame;
+  const left = el.getBoundingClientRect().left - frame.getBoundingClientRect().left - frame.clientLeft + frame.scrollLeft;
+  if (left < frame.scrollLeft) frame.scrollLeft = left;
+  else if (left + el.offsetWidth > frame.scrollLeft + frame.clientWidth) frame.scrollLeft = left + el.offsetWidth - frame.clientWidth;
+}
+
 // Each strip's More, once the panel is settled: held in Play, open while
 // the panel shows its channel (`R.deskChannelMore`).
 function drawDeskMixKeys(regions) {
@@ -8845,7 +8857,7 @@ function deskChannelBody() {
 // drawn from read now (the rigs, every rig's channels, the roles).
 function deskChannelOpened(name) {
   deskArmClear();
-  state.deskChannel = { name, draft: null, choice: null };
+  state.deskChannel = { name, draft: null, base: null, choice: null };
   inBackground("roles", refreshRoles);
   inBackground("rig channels", async () => [await refreshRigs(), await refreshAllRigChannels(true)].some(Boolean));
 }
@@ -8866,7 +8878,7 @@ function deskChannelDraw(regions, name) {
     return;
   }
   const d = state.deskChannel;
-  if (d.name !== name) state.deskChannel = { name, draft: null, choice: null };
+  if (d.name !== name) state.deskChannel = { name, draft: null, base: null, choice: null };
   const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
   const view = R.wiringView(state.health, rig.running ? state.rigChannels[rig.config_name] || null : null, null);
   const ready = !view.blocked && filesReady({ sources: false }) && !!state.rigChannels[view.rig];
@@ -8874,15 +8886,19 @@ function deskChannelDraw(regions, name) {
   const ch = filed ? filed.find((x) => x.name === name) || null : null;
   const choices = R.roleChoices(state.roles);
   const dc = state.deskChannel;
-  if (ch && !dc.draft) dc.draft = { input: ch.input, width: ch.width };
+  Object.assign(dc, R.deskInputDraft(dc, ch));
   const lu = state.loadUi, ru = state.removeUi;
   const keys = R.deskChannelKeys(name, { locked: state.locked, rig: view.rig || null, blocked: view.blocked || null,
     filed, draft: dc.draft, widths: dc.draft ? R.widthOptions(choices, dc.draft.input) : [],
     writing: !!state.wiring.pending, loading: lu.pending ? lu.pending.channel : null, removing: ru.pending ? ru.pending.channel : null,
     choice: dc.choice, withAmp: R.loadWithAmp(state.rigChannels, dc.choice, view.rig), arm: state.deskArm,
     loadResult: lu.result && lu.result.rig === view.rig ? lu.result : null,
-    removeResult: ru.result && ru.result.rig === view.rig ? ru.result : null, midi: midiControls() });
+    removeResult: ru.result && ru.result.rig === view.rig ? ru.result : null, midi: midiControls(),
+    lifecycle: state.pending });
   regions.chanView = { name, rig: view.rig || null, keys };
+  // An armed key that can no longer act (held, off, busy) lets go, and the
+  // line stops asking for its second press.
+  if (state.deskArm && !R.deskArmKept(state.deskArm, keys, name)) deskArmClear();
 
   deskText(c.now, ch ? `${ch.input} · ${ch.width}` : "—");
   c.now.title = ch ? `${name}'s input, as ${view.rig}'s file has it` : (keys.apply.off || {}).title || "";

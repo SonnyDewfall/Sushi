@@ -6303,6 +6303,15 @@ export function deskDbText(db) {
   return text.startsWith("-") ? minus(text) : `+${text}`;
 }
 
+// Whether a drag to `db` changes the level from `now` as the well shows it
+// (a tenth of a dB), as the old slider's `input` fires only where its value
+// changes. Never `===`: the level now is worked back from Sushi's gain, and
+// most tenths do not come back exactly (-58.4 is -58.39999999999999), so a
+// pointer moved across at one height would send the same level again.
+export function deskFaderMoved(db, now) {
+  return deskDbText(db) !== deskDbText(now);
+}
+
 // A strip's fader: `{held, off, at, text, valuetext, title, aria}`. Held in
 // Play by the one rule (`held`, `playHeld`'s "channel_volume": the stage
 // held them, the rack did not, DESIGN-REVIEW.md 4.1); `off` where it cannot
@@ -6397,7 +6406,7 @@ export function deskArmKey(which, name) {
 export function deskChannelKeys(name, opts = {}) {
   const { locked = false, rig = null, blocked = null, filed = null, draft = null, widths = [], writing = false,
     loading = null, removing = null, choice = null, withAmp = false, arm = null, loadResult = null,
-    removeResult = null, midi = null } = opts;
+    removeResult = null, midi = null, lifecycle = null } = opts;
   const c = Array.isArray(filed) ? filed.find((x) => x.name === name) || null : undefined;
   const all = Array.isArray(filed) ? filed : [];
   // Why none of them can act now, in the line's two words and the title's
@@ -6420,6 +6429,12 @@ export function deskChannelKeys(name, opts = {}) {
   const filedBusy = writing || !!loading || !!removing;
   const busyTitle = writing ? "Waiting for the file to be written…" : loading ? `Loading onto ${loading}…`
     : removing ? `Removing ${removing}…` : null;
+  // Load, With amp and Remove are held too while this page starts, stops,
+  // switches or restarts a rig (`lifecycle`, app.js's `state.pending`), as
+  // the old strip's Load… and Remove are; Apply, Left and Right are not, as
+  // the old strip's are not.
+  const rigBusy = filedBusy || !!lifecycle;
+  const rigBusyTitle = busyTitle || (lifecycle ? `${VERBS[lifecycle.op] || "Busy with"} ${lifecycle.name || "the rig"}…` : null);
 
   // Apply: the input and width chosen, where either differs from the file's.
   const change = {};
@@ -6452,7 +6467,7 @@ export function deskChannelKeys(name, opts = {}) {
   const loadAsk = loadResult && loadResult.channel === name ? deskAskOf(loadResult) : null;
   const load = key("load", "load_channel", "Load", from ? `Load ${from} onto ${name}` : `Load a channel onto ${name}`, {
     off: !choice ? { text: "Choose first", title: `Choose a channel to load onto ${name} first.` } : null,
-    busy: filedBusy, busyTitle,
+    busy: rigBusy, busyTitle: rigBusyTitle,
     tells: (asked) => (asked === "midi" ? `MIDI names what the load replaces: press Load again to drop it and load ${from}`
       : asked === "discard" ? `Unsaved changes: press Load again to drop them and load ${from}` : `Press Load again to load ${from}`),
     title: from ? `Load ${from} onto ${name}: its chain replaces ${name}'s, played live where it can be. Undo puts it back.` : null });
@@ -6461,7 +6476,7 @@ export function deskChannelKeys(name, opts = {}) {
   const amp = key("amp", "load_channel", "With amp", from ? `Load ${from} onto ${name} with ${choice.rig}'s amp` : `Load with amp onto ${name}`, {
     off: !choice ? { text: "Choose first", title: `Choose a channel to load onto ${name} first.` }
       : !withAmp ? { text: "No amp", title: `${choice.rig} has no amp to bring, or ${rig} has one already.` } : null,
-    busy: filedBusy, busyTitle,
+    busy: rigBusy, busyTitle: rigBusyTitle,
     tells: (asked) => (asked === "midi" ? `MIDI names what the load replaces: press With amp again to drop it and load ${from}`
       : asked === "discard" ? `Unsaved changes: press With amp again to drop them and load ${from}`
         : `${rig} gains ${choice.rig}'s amp and restarts: press With amp again to load`),
@@ -6473,11 +6488,40 @@ export function deskChannelKeys(name, opts = {}) {
   const removeAsk = removeResult && removeResult.channel === name ? deskAskOf(removeResult) : null;
   const remove = key("remove", "remove_channel", "Remove", `Remove ${name}`, {
     off: all.length === 1 && c ? { text: "Last channel", title: "A rig needs one channel: add another first, or delete the rig." } : null,
-    busy: filedBusy, busyTitle,
+    busy: rigBusy, busyTitle: rigBusyTitle,
     tells: (asked) => (asked === "restart" ? `Removing ${name} restarts the rig: press Remove again`
       : asked === "midi" ? `MIDI ${removeResult.midi ? `${removeResult.midi} ` : ""}names ${name}: press Remove again to drop it and remove`
         : asked === "discard" ? `Unsaved changes: press Remove again to drop them and remove ${name}`
           : `Press Remove again to remove ${name} and its chain`),
     title: goes ? `${goes.title} Press twice: a first press asks.` : null });
   return { apply, left, right, load, amp, remove, goes, change, ask: { load: loadAsk, remove: removeAsk } };
+}
+
+// The arm kept while its key can still act on it: null where the armed key
+// (of channel `name`, `keys` its `deskChannelKeys`) now draws unarmed, held,
+// off or busy (the other channel gone, so Remove is "Last channel"; a
+// restart under way), so the line stops asking for a press that would do
+// nothing. An arm of another channel's key is not this one's to keep.
+export function deskArmKept(arm, keys, name) {
+  if (!arm || typeof arm.key !== "string") return null;
+  const [which, of] = arm.key.split("\u0000");
+  if (of !== name) return arm;
+  const k = keys ? keys[which] : null;
+  return k && k.armed ? arm : null;
+}
+
+// The Input picker's draft: what is chosen, and the file's input it was
+// chosen over (`base`). Kept while the file's input is still `base`, so a
+// choice part made survives a redraw; started again from the file's
+// wherever the file's changes under it (an Undo, another page, the agent),
+// so Apply never offers to put back what was just undone. `file` is the
+// channel as the file has it, `{input, width}`, or null while the file is
+// not read (being read again, say), which keeps what there was.
+export function deskInputDraft(was, file) {
+  if (!file) return { draft: was ? was.draft || null : null, base: was ? was.base || null : null };
+  const base = { input: file.input, width: file.width };
+  if (was && was.draft && was.base && was.base.input === base.input && was.base.width === base.width) {
+    return { draft: was.draft, base: was.base };
+  }
+  return { draft: { ...base }, base };
 }

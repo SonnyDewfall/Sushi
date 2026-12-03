@@ -217,6 +217,90 @@ def test_the_channels_keys_say_what_they_do_and_remove_asks_on_its_own_key(blank
     assert out["asks"] == ["restart", "midi", "discard", None, None, None]
 
 
+def test_a_drag_sends_where_the_shown_tenth_changes_never_a_float_again(blank):
+    """Review of #303: the level now is worked back from Sushi's gain, and
+    most tenths of a dB do not come back exactly, so `===` sent the same
+    level again as a pointer moved across at one height. A drag sends only
+    where the well's tenth changes, as the old slider's `input` fires."""
+    out = rigjs(blank, """
+      const tenths = [];
+      for (let i = -610; i <= 60; i++) tenths.push(i / 10);
+      const back = (db) => R.volumeDb(R.gainControl(null, 'vocal_send'), R.volumeValueOf(R.gainControl(null, 'vocal_send'), db));
+      return {
+        inexact: tenths.filter((db) => back(db) !== db).length,
+        again: tenths.filter((db) => R.deskFaderMoved(db, back(db))).map(String),
+        moved: [R.deskFaderMoved(-12.3, -12.2), R.deskFaderMoved(-12.3, -12.29999999999), R.deskFaderMoved(-Infinity, -Infinity),
+          R.deskFaderMoved(-60, -Infinity), R.deskFaderMoved(-6, null)],
+      };""")
+    assert out["inexact"] > 0, "the case the review found: tenths that do not come back exactly"
+    assert out["again"] == [], "no tenth is sent again from its own gain"
+    assert out["moved"] == [True, False, False, True, True]
+
+
+def test_the_panels_keys_wait_for_a_rig_starting_stopping_or_restarting(blank):
+    """Review of #303: the old strip's Load… and Remove wait while this page
+    starts, stops, switches or restarts a rig (`state.pending`); the panel's
+    Load, With amp and Remove do too, saying why. Apply, Left and Right do
+    not, as the old strip's do not."""
+    out = rigjs(blank, """
+      const filed = [{name: 'board', input: 'guitar-in', width: 'mono', plugins: ['a']},
+                     {name: 'vocal', input: 'vocal-in', width: 'mono', plugins: ['vocal_delay']}];
+      const keys = (o) => R.deskChannelKeys('vocal', {rig: 'r', filed, choice: {rig: 'spare', channel: 'lead'}, withAmp: true,
+        draft: {input: 'keys-in', width: 'mono'}, ...o});
+      const pick = (k) => Object.fromEntries(['apply', 'left', 'load', 'amp', 'remove'].map((w) => [w, [k[w].busy, k[w].title]]));
+      return {restart: pick(keys({lifecycle: {op: 'restart', name: 'r'}})), switching: pick(keys({lifecycle: {op: 'switch', name: 'spare'}})),
+        idle: pick(keys({lifecycle: null})),
+        armed: keys({lifecycle: {op: 'restart', name: 'r'}, arm: {key: R.deskArmKey('remove', 'vocal'), what: 'sure'}}).remove};""")
+    for which in ("load", "amp", "remove"):
+        assert out["restart"][which] == [True, "Restarting r…"], which
+        assert out["switching"][which] == [True, "Switching to spare…"], which
+        assert out["idle"][which][0] is False, which
+    for which in ("apply", "left"):
+        assert out["restart"][which][0] is False, which
+    assert out["armed"]["armed"] is False and out["armed"]["label"] == "Remove", "busy, it is not armed"
+
+
+def test_an_arm_is_let_go_when_its_key_can_no_longer_act(blank):
+    """Review of #303: an armed Remove that turns "Last channel", held or
+    busy lets go, so the line stops asking for a press that does nothing.
+    Another channel's arm is not this panel's to let go."""
+    out = rigjs(blank, """
+      const two = [{name: 'board', input: 'g', width: 'mono', plugins: []}, {name: 'vocal', input: 'v', width: 'mono', plugins: []}];
+      const arm = {key: R.deskArmKey('remove', 'vocal'), what: 'sure'};
+      const kept = (o) => R.deskArmKept(arm, R.deskChannelKeys('vocal', {rig: 'r', filed: two, arm, ...o}), 'vocal');
+      return {
+        armed: kept({}), last: kept({filed: two.slice(1)}), play: kept({locked: true}), busy: kept({removing: 'vocal'}),
+        restarting: kept({lifecycle: {op: 'restart', name: 'r'}}), reading: kept({filed: null}),
+        other: R.deskArmKept({key: R.deskArmKey('remove', 'board'), what: 'sure'}, R.deskChannelKeys('vocal', {rig: 'r', filed: two}), 'vocal'),
+        none: R.deskArmKept(null, {}, 'vocal'),
+      };""")
+    assert out["armed"] == {"key": "remove\u0000vocal", "what": "sure"}
+    for why in ("last", "play", "busy", "restarting", "reading"):
+        assert out[why] is None, why
+    assert out["other"]["key"] == "remove\u0000board" and out["none"] is None
+
+
+def test_the_input_draft_follows_the_file_when_it_changes_under_it(blank):
+    """Review of #303: the draft was taken once a panel's opening, so after
+    Apply and Undo the picker still held the undone input and Apply would
+    put it back. A draft follows the file's input wherever that changes, and
+    is kept, mid-way, while it does not."""
+    out = rigjs(blank, """
+      const vocal = {input: 'vocal-in', width: 'mono'}, keys = {input: 'keys-in', width: 'mono'};
+      const first = R.deskInputDraft(null, vocal);
+      const chosen = {draft: {input: 'keys-in', width: 'mono'}, base: first.base};
+      const applied = R.deskInputDraft(chosen, keys);
+      const undone = R.deskInputDraft({...applied, draft: {...applied.draft}}, vocal);
+      const reading = R.deskInputDraft(chosen, null);
+      return {first, kept: R.deskInputDraft(chosen, vocal).draft === chosen.draft, applied: applied.draft, undone: undone.draft,
+        reading: reading.draft === chosen.draft, none: R.deskInputDraft(null, null)};""")
+    assert out["first"] == {"draft": {"input": "vocal-in", "width": "mono"}, "base": {"input": "vocal-in", "width": "mono"}}
+    assert out["kept"] is True, "a choice part made is kept while the file is as it was"
+    assert out["applied"] == {"input": "keys-in", "width": "mono"}
+    assert out["undone"] == {"input": "vocal-in", "width": "mono"}, "an Undo under it: the file's again"
+    assert out["reading"] is True and out["none"] == {"draft": None, "base": None}
+
+
 # --------------------------------------------------------------------------- #
 # In Chromium
 # --------------------------------------------------------------------------- #
@@ -307,6 +391,21 @@ def tracks(s, *names):
     restart brings up a channel the file gained."""
     for name in names:
         s.rig.add_track(name)
+
+
+def reorder(s, *names):
+    """The stand-in's tracks put in another order, `names` first, as a rig
+    file's order played after a restart puts them."""
+    with s.rig.lock:
+        items = list(s.rig.chains.items())
+        first = dict(items)
+        s.rig.chains = dict([(n, first[n]) for n in names] + [(n, c) for n, c in items if n not in names])
+
+
+def in_sight(p, name):
+    frame = p.locator(".desk-mix-frame").bounding_box()
+    box = strip(p, name).bounding_box()
+    return box["x"] >= frame["x"] - 0.5 and box["x"] + box["width"] <= frame["x"] + frame["width"] + 0.5
 
 
 def boxes(p, selector):
@@ -455,6 +554,36 @@ def test_a_drag_sends_as_it_goes_and_is_one_undo_step(browser):
         p.mouse.move(fb["x"] + 20, fb["y"] + 20)
         p.mouse.wheel(0, -100)
         until(lambda: gain_db(s, "vocal_send") == pytest.approx(-5.5, abs=1e-4))
+        page.close()
+
+
+def test_a_drag_across_at_one_height_sends_nothing_again(browser):
+    """Review of #303: held at a level such as -12.3, whose gain does not
+    give the same float back, and moved across at that height, the fader
+    sent the same level again at each move. Pressed on its track at -12.3
+    (the cap jumps there), -13.4 and -58.4 and moved across five times,
+    each fader sends its level once: a drag sends only where the well's
+    tenth changes."""
+    with Served() as s:
+        page = mix_page(browser, s)
+        p = page.page
+        sent = calls(p)
+        for name, db in (("vocal", -12.3), ("board", -13.4), ("vocal", -58.4)):
+            f = fader(p, name).bounding_box()
+            x = f["x"] + f["width"] / 2
+            y = f["y"] + 12 + (1 - (db + 61) / 67) * (f["height"] - 24)
+            before = len(gain_posts(sent, f"{name}_send"))
+            p.mouse.move(x, y)
+            p.mouse.down()
+            settled(p)
+            for dx in (-5, 4, -3, 5, -2):
+                p.mouse.move(x + dx, y)
+                settled(p)
+            p.mouse.up()
+            settled(p)
+            expect(well(p, name)).to_have_text(f"−{-db:.1f}")
+            levels = [round(gain_to_level(x["value"]), 6) for x in gain_posts(sent, f"{name}_send")[before:]]
+            assert levels == [db], f"{name} at {db}: sent {levels}"
         page.close()
 
 
@@ -663,6 +792,32 @@ def test_change_input_and_left_make_the_old_strips_calls(browser):
         page.close()
 
 
+def test_the_input_picker_follows_the_file_when_an_undo_puts_it_back(browser):
+    """Review of #303: after Apply and Undo the file's line said vocal-in
+    again while the picker still held keys-in, and Apply was live to redo
+    what was undone. The picker follows the file; a choice part made is
+    kept while the file is as it was."""
+    with Served(save=True) as s:
+        page = mix_page(browser, s)
+        p = page.page
+        opened(p, "vocal")
+        picker = p.get_by_label("vocal input")
+        picker.select_option("keys-in")
+        settled(p)
+        expect(picker).to_have_value("keys-in")
+        expect(chan_key(p, "apply")).not_to_have_attribute("aria-disabled", "true")
+        chan_key(p, "apply").click()
+        expect(p.locator(".desk-chan-now")).to_have_text("keys-in · mono")
+        expect(chan_key(p, "apply")).to_have_attribute("aria-disabled", "true")
+        expect(p.locator(".desk-undo")).to_have_attribute("title", re.compile("input"))
+        p.locator(".desk-undo").click()
+        until(lambda: settled(p) or rig_file(s)["channels"][1]["input"] == "vocal-in")
+        expect(p.locator(".desk-chan-now")).to_have_text("vocal-in · mono")
+        expect(picker).to_have_value("vocal-in")
+        expect(chan_key(p, "apply")).to_have_attribute("aria-disabled", "true")
+        page.close()
+
+
 def test_load_makes_the_old_strips_call(browser):
     with Served(save=True) as s:
         (s.save.root / "config" / "rigs" / "spare.yaml").write_text(SPARE)
@@ -715,6 +870,70 @@ def test_remove_asks_on_its_own_key_and_a_second_press_removes(browser):
         assert [c["name"] for c in rig_file(s)["channels"]] == ["board"]
         # Undo puts it back (#209), asking for the restart on its own key.
         expect(p.locator(".desk-undo")).to_have_attribute("title", "Undo remove channel vocal")
+        page.close()
+
+
+def test_a_removed_channels_panel_gives_the_focus_to_the_first_strip_shown_in_sight(browser):
+    """Review of #303: the focus went to the oldest strip, not the first on
+    the screen, and stayed out of sight. keys added and moved first, so
+    board's strip is the oldest; vocal's panel open, the focus in it and the
+    plate scrolled to its end, and vocal goes: the focus on keys' More,
+    keys brought into sight."""
+    with Served() as s:
+        tracks(s, "keys", "pair")
+        page = mix_page(browser, s, channels=("board", "vocal", "keys", "pair"))
+        p = page.page
+        reorder(s, "keys")
+        expect(p.locator(".desk-mix-frame > .desk-strip").first).to_have_attribute("data-channel", "keys")
+        opened(p, "vocal")
+        expect(p.locator(".desk-panel-close")).to_be_focused()
+        p.locator(".desk-mix-frame").evaluate("(f) => { f.scrollLeft = f.scrollWidth; }")
+        assert not in_sight(p, "keys")
+        s.rig.remove_track(None, "vocal")
+        expect(strip(p, "vocal")).to_have_count(0)
+        closed(p)
+        expect(p.locator(".desk-mix-frame > .desk-strip").first).to_have_attribute("data-channel", "keys")
+        expect(more(p, "keys")).to_be_focused()
+        assert in_sight(p, "keys")
+        page.close()
+
+
+def test_an_armed_remove_that_can_no_longer_act_lets_go_and_the_line_stops_asking(browser):
+    """Review of #303: Remove armed on a file read before the other channel
+    went elsewhere; the panel's own read of the file lands after the first
+    press and makes this the last channel. The key read Remove but the line
+    kept asking for its second press. It lets go, and a press says why."""
+    with Served(save=True) as s:
+        page = mix_page(browser, s)
+        p = page.page
+        sent = []
+        p.on("request", lambda r: sent.append(r.url) if r.method == "POST" and "/remove" in r.url else None)
+        opened(p, "board")
+        expect(p.locator(".desk-chan-goes")).to_have_text(re.compile("^board"))
+        p.locator(".desk-panel-close").click()
+        closed(p)
+        status, answer = agent_client.ask(s.url, "POST", "/rig/channels/vocal/remove", {"restart": False, "rig": "electric_board"})
+        assert status == 200, answer
+        expect(strip(p, "vocal")).to_have_count(0)
+        held = []
+        p.route("**/rigs/electric_board/channels", lambda route: held.append(route))
+        opened(p, "board")
+        until(lambda: settled(p) or held)
+        remove = chan_key(p, "remove")
+        remove.click()
+        expect(remove).to_have_text("Sure?")
+        expect(line(p)).to_have_text("Press Remove again to remove board and its chain")
+        for route in held:
+            route.continue_()
+        p.unroute_all(behavior="wait")
+        expect(remove).to_have_text("Remove")
+        expect(remove).to_have_attribute("aria-disabled", "true")
+        expect(remove).not_to_have_class(re.compile(r"\barmed\b"))
+        expect(line(p)).not_to_have_text(re.compile("Press Remove again"))
+        remove.click(force=True)
+        expect(line(p)).to_have_text("Last channel")
+        settled(p)
+        assert sent == []
         page.close()
 
 
@@ -822,14 +1041,24 @@ def test_midi_on_the_channel_is_named_and_dropped_on_the_armed_press(browser):
 
 
 def test_the_focus_stays_on_its_strip_through_redraws(browser):
-    """Kept by name: a channel coming, and one going before it (its strip
-    moving to the first place), leave the focus where it was."""
+    """Kept by name: a channel coming, its strip moved before another's (put
+    in again: review of #303), and one going before it, leave the focus
+    where it was."""
     with Served() as s:
         page = mix_page(browser, s)
         p = page.page
         fader(p, "vocal").focus()
         tracks(s, "keys")
         expect(strip(p, "keys")).to_have_count(1)
+        expect(fader(p, "vocal")).to_be_focused()
+        # vocal before board: its strip is the one taken out and put in again.
+        reorder(s, "vocal")
+        expect(p.locator(".desk-mix-frame > .desk-strip").first).to_have_attribute("data-channel", "vocal")
+        expect(fader(p, "vocal")).to_be_focused()
+        settled(p)
+        expect(fader(p, "vocal")).to_be_focused()
+        reorder(s, "board", "vocal")
+        expect(p.locator(".desk-mix-frame > .desk-strip").first).to_have_attribute("data-channel", "board")
         expect(fader(p, "vocal")).to_be_focused()
         more(p, "vocal").focus()
         s.rig.remove_track(None, "board")

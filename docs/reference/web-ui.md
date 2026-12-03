@@ -1675,8 +1675,10 @@ What works in it so far:
   +6 dB, sticky at whole dB), keys (arrows half a dB, with Shift a twentieth
   of a dB, PageUp and PageDown 5 dB, Home −∞, End the top, never down to it from
   over the top; `volumeKey`, which the old fader now uses too), wheel and
-  call (POST /live/parameter, the send's `gain`), sent as it is dragged,
-  the newest value winning, so a drag is one Undo step (`history.py`
+  call (POST /live/parameter, the send's `gain`), sent as it is dragged
+  where the well's tenth of a dB changes (`deskFaderMoved`; never by
+  comparing floats, which most tenths do not give back), the newest value
+  winning, so a drag is one Undo step (`history.py`
   merges a parameter's changes). Taken by its cap it follows by the
   distance moved; pressed elsewhere on it the cap jumps there. It is a
   `slider` (vertical) to the keyboard and a screen reader, its value said
@@ -1702,7 +1704,8 @@ What works in it so far:
   (`deskPanelKept`'s `{kind: "channel", name}`: a plugin and a channel may
   share one), stays open as the rack's tab changes, and closes as a
   plugin's does: More again, Close, Escape, Play, another rig, and its
-  channel removed (the focus then on the first strip's More). Its focus
+  channel removed (the focus then on the More of the first strip shown,
+  brought into sight). Its focus
   goes in on Close and comes back to More, Tab from its last control going
   on to the next strip. **Remove asks on its own key**, the one rule for
   "are you sure?" (only what cannot simply be undone asks): a first press
@@ -1712,7 +1715,14 @@ What works in it so far:
   (`deskArmPress`). Where the agent asks a second question (the removal
   restarts the rig, unsaved changes, MIDI that names the channel) the key
   arms again, "Restart?" or "Drop?", and the next press sends the old
-  strip's second call. With amp asks the same way, since it restarts the
+  strip's second call. An armed key that can no longer act (the file read
+  again says it is the last channel; a rig starting or restarting) lets
+  go, and the line stops asking (`deskArmKept`). Load, With amp and Remove
+  also wait while this page starts, stops, switches or restarts a rig, as
+  the old strip's do. The Input picker follows the file: an Undo, another
+  page or the agent changing the input puts the picker back to the file's,
+  and a choice part made is kept while the file is as it was
+  (`deskInputDraft`). With amp asks the same way, since it restarts the
   rig; Load acts at once, Undo taking it back. There is no Reload on the
   desk yet: an input changed or a channel moved plays once the rack's
   Reload is pressed. `tests/test_ui_desk_mix.py` holds it, and walks the
