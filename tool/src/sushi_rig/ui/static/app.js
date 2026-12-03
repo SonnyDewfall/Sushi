@@ -9090,6 +9090,8 @@ function deskAmpOfferDraw(regions, name, filed) {
   if (!offer) { patch(o.pickSlot, "null", () => null); return null; }
   deskText(o.says, offer.words.text);
   o.says.title = offer.words.title;
+  // A picker only for Add amp: for Amp on, the well takes its room.
+  o.pickSlot.hidden = offer.which !== "ampadd";
   const focus = focusedName(o.pickSlot);
   if (patch(o.pickSlot, JSON.stringify([offer.which, offer.options, offer.value]), () => (offer.which !== "ampadd" ? null : (() => {
     const select = h("select", { name: "desk-amp-add", "aria-label": "Amp to add",

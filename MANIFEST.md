@@ -9863,3 +9863,33 @@ the file, reported against the test after the two-tab one; a script
 repeating that test's steps 30 times saw it once, with or without a yield
 after the runner's cleanup, so the fixture is not changed. Not fixed.
 *(2026-12-03)*
+
+**The desk's amp and the master's limiter** (the plan's pull request 12,
+its first part: the rack side; the review's observation 29). **The amp**,
+where the running rig has one, is a unit pinned at the head of the chain
+the old rack puts its card on (`placeAmp`): "Amp" over its model's name,
+cut, its file and what the model calls itself in the `title`; its two
+levels as dials with the old fader's call and key (POST /amp/parameter),
+live in Play; a light that only shows, since the amp has no switch; and
+More, held in Play, which opens the panel on the model, the old card's
+notes, every level with its value to type, Quality shown, and the picker,
+whose Load makes the old picker's call (POST /amp/model) after
+"Restart?". A rig with no amp is offered **Amp on** or **Add amp** in the
+panel of the channel the amp would play in front of, each asking first,
+and asking again ("Drop?") after a refusal over unsaved changes. **The
+limiter** is pinned at the foot of Master, the old tab's read-only line
+short on it ("−1.0 dBFS ceiling · not set from here", "Bypassed · restart
+the rig", "None · restart to put it in") and whole in its `title`; the
+master's own plugins were already units there, the limiter left out
+(`rackModel`), so that much of #135 was complete. Each pinned unit takes
+one of the eight places, so the chain beside it has seven and scrolls past
+them, and the frame never grows. Calls are the old page's; none is new.
+`tests/test_ui_desk_amp.py` (20 tests) holds it, with an `assert_holds`
+walk over the amp's unit and the Master tab; each new behaviour fails a
+test on a build broken for it. **One old test changed**:
+`test_ui_desk_rack.py`'s
+`test_the_rack_shows_the_open_chain_as_units_and_a_tab_per_channel_and_master`
+expected eight blanks on Master; it now expects seven and the limiter,
+which is what this change puts there. Not run on the rig: what a model
+change sounds like, how long the amp is silent, Carla's own refusals,
+and the "Drop?" path, which no stand-in refuses. *(2026-12-03)*

@@ -339,9 +339,17 @@ def test_the_amps_levels_turn_on_its_dials_with_the_old_faders_call_in_edit_and_
         sent = []
         p.on("request", lambda r: sent.append((r.url.split("/", 3)[3], r.post_data_json)) if r.method == "POST" else None)
         dial.focus()
+        dial.evaluate("(e) => { e.dataset.marked = 'yes'; }")
         p.keyboard.press("ArrowUp")
         until(lambda: abs(s.amp.carla.values().get("Output Lvl", 0) - -2.8) < 1e-6)
         expect(unit(p).locator(".desk-dial-value").nth(1)).to_have_text("−2.8 dB")
+        # Drawn in place, never rebuilt while its levels are the same: the
+        # same dial after the rack is drawn again (another tab and back).
+        p.locator('.desk-tab[data-tab="vocal"]').click()
+        expect(unit(p)).to_be_hidden()
+        p.locator('.desk-tab[data-tab="board"]').click()
+        expect(unit(p)).to_be_visible()
+        expect(unit(p).locator('.desk-dial[data-marked="yes"]')).to_have_count(1)
         assert ("amp/parameter", {"name": "Output Lvl", "value": -2.8}) in sent
         # Play: the dial is live, as the old fader was under the lock.
         p.locator(".desk-play").click()
