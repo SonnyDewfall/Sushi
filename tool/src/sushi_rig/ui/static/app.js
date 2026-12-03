@@ -7387,26 +7387,27 @@ function deskPanelPlate(regions) {
   regions.panelPedalSlot = h("div", { class: "pedal-panel-slot" });
   regions.panelPedal = h("section", { class: "desk-panel-pedal", hidden: true },
     h("h3", {}, "Pedal"), regions.panelPedalSlot);
-  regions.panel = h("section", { class: "desk-panel", id: "desk-panel", role: "region", hidden: true,
-    // Shift+Tab from its first control back to its More key, and Tab from
-    // its last on to what follows that key, as the pedal's popover does: no
-    // trap, and no dead end at a control that cannot take the focus.
-    onkeydown: (event) => {
-      if (event.key !== "Tab" || !state.deskPanel.open) return;
-      const more = deskMoreOf(state.deskPanel.open.name);
-      const inside = deskTabbables(regions.panel);
-      if (!more || !inside.length) return;
-      if (event.shiftKey && event.target === inside[0]) {
-        event.preventDefault();
-        more.focus({ preventScroll: true });
-      } else if (!event.shiftKey && event.target === inside[inside.length - 1]) {
-        const after = tabbableAfter(more, regions.panel);
-        if (after) { event.preventDefault(); after.focus({ preventScroll: true }); }
-      }
-    } },
+  regions.panel = h("section", { class: "desk-panel", id: "desk-panel", role: "region", hidden: true },
   h("div", { class: "desk-panel-head" }, regions.panelTabs, regions.panelTape, regions.panelName, regions.panelLight,
     regions.panelClose),
   h("div", { class: "desk-panel-scroll" }, regions.panelBody, regions.panelPedal));
+  // Shift+Tab from its first control back to its More key, and Tab from its
+  // last on to what follows that key, as the pedal's popover does: no trap,
+  // and no dead end at a control that cannot take the focus. Caught on the
+  // way down, since a value field keeps its keys from the rest of the page.
+  regions.panel.addEventListener("keydown", (event) => {
+    if (event.key !== "Tab" || !state.deskPanel.open) return;
+    const more = deskMoreOf(state.deskPanel.open.name);
+    const inside = deskTabbables(regions.panel);
+    if (!more || !inside.length) return;
+    if (event.shiftKey && event.target === inside[0]) {
+      event.preventDefault();
+      more.focus({ preventScroll: true });
+    } else if (!event.shiftKey && event.target === inside[inside.length - 1]) {
+      const after = tabbableAfter(more, regions.panel);
+      if (after) { event.preventDefault(); after.focus({ preventScroll: true }); }
+    }
+  }, true);
   return regions.panel;
 }
 
