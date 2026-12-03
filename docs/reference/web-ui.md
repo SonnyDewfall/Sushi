@@ -1513,15 +1513,18 @@ What works in it so far:
   the rack's dials and lights are live in both; the mix holds its faders
   and its More (below), and the panels bring the rest.
 - **The rack** (#280's points 1, 5 and 6). A tab per channel and a third,
-  **Master**, for the master's own plugins (its limiter is not shown there
-  yet); the open tab is the rack's, kept in this browser. Under them a frame
+  **Master**, for the master's own plugins and, pinned at its foot, its
+  limiter (below); the open tab is the rack's, kept in this browser. Under them a frame
   of fixed size with the open chain as **rack units**, eight showing: fewer
   plugins leave **blank plates**, more **scroll inside the frame**, which
   never grows (its scrollbar's room is always kept, so a ninth plugin
   narrows nothing). A unit is one fixed height, with ears and screws: the
   plugin's name at the left, **cut with an ellipsis, all of it in its
   `title`**; **up to three dials**, each with its **value over its name
-  beside it, as tall as the dial and centred on it**; and its **light at the
+  beside it, as tall as the dial and centred on it**, the value its number
+  alone ("23", not "23 %"; `deskDialText`), all of it in the pair's
+  `title` and the dial's `aria-valuetext`, and in full in a panel's typed
+  field; and its **light at the
   far right, at the same place on every unit**, lit while the plugin is on
   (off, the name and dials fade). Round each dial's face, inside its 36 px
   box (the face 26 px across), **eleven ticks** at 0, 10 … 100 % of the
@@ -1539,6 +1542,58 @@ What works in it so far:
   and never passes to another. `tests/test_ui_desk_rack.py`
   holds it, and walks it with `assert_holds` through a plugin off, a long
   name added, Edit, the engine down and the agent not answering.
+- **The amp and the limiter** (the plan's pull request 12, its rack side).
+  Two **pinned units**, each with a unit's plate, ears, height, name width
+  and light place, and neither with grips, Remove or a pedal key: what puts
+  them there is the rig, so nothing on the desk moves or removes them.
+  Each takes **one of the eight places** (`deskRackPins`): the chain beside
+  it shows seven and scrolls past them, the frame never grows, and "+N
+  more" counts against seven. Both are built once with the rack and shown
+  or hidden by tab; only their words, lights and the amp's dials change.
+  **The amp**, where the running rig has one (`deskHasAmp`: /health's
+  model or a Carla child), is pinned at the head of the chain it plays in
+  front of, the old rack's own tab for its card (`placeAmp`, decided once a
+  run, kept while the agent is busy or silent). The unit shows "Amp" over
+  the model's name, cut, its file and what the model calls itself in the
+  `title`; its levels (the old card's faders, Input Lvl and Output Lvl) as
+  dials named "Input" and "Output" (`deskAmpLevelName`), each value and
+  name beside it, all of both in the pair's `title`,
+  sent with the old fader's call (POST /amp/parameter, keyed as the old
+  fader is, so a refusal marks it the same way) and **live in Play**, as
+  the lock left them. Its light only shows (lit while the amp plays its
+  model; dark with Carla down, its links not made or the model faulty, the
+  why in its `title`): the amp has no switch, and none is invented. Its
+  **More** (held in Play, by the "panel" row) opens the panel on the amp:
+  **Model** (its name in a well, the old card's notes, each cut with all of
+  it in its `title`, the model's description, the picker and **Load**) and
+  **Levels** (each level a dial with its value to type, and Quality shown,
+  not set). Load makes the old picker's call (POST /amp/model) and asks on
+  its own key, as the old card asked "Restart amp?": a first press arms it
+  ("Restart?", the line saying what a second press does), a second loads;
+  Escape, the focus leaving, Play or time let it go, and so does a model
+  loaded underneath it (from another tab, say: `arm.over`, the model
+  playing when it was asked). In Play, the model,
+  Amp on and Add amp are held, as `PLAY_RULE` holds them
+  (`amp_model`, `amp_on`, `add_amp`). **A rig with no amp** has no amp
+  unit; what the old card offered it is in the panel of the channel the
+  amp would play in front of (`deskAmpChannel`: the first fed from the
+  guitar's input, else the first), under **Amp**: **Amp on** (a run
+  started with no amp whose file has one: the old restart with the amp) or
+  **Add amp** with a model picker (a file with none: the old POST
+  /amp/add). Each asks "Restart?" first; refused over unsaved changes, it
+  asks again "Drop?", and a press then drops them, as the old "Restart
+  anyway" and "Add anyway" did. **The limiter** is pinned at the foot of
+  Master: "Master" over "Limiter", and where a unit's dials are, the old
+  Master tab's read-only line made short (`deskLimiter`: "−1.0 dBFS
+  ceiling · not set from here", "Bypassed · restart the rig" or "None ·
+  restart to put it in", the last two in the warning colour), the old line
+  whole in its `title`; where Sushi has not given its threshold, "Ceiling
+  not read · not set from here", the rig's own −1.0 dBFS in the `title`,
+  not stated as read (the old line's fallback, which the old page keeps). Its light only shows, lit while the limiter is in
+  and not bypassed; it has nothing to press. `tests/test_ui_desk_amp.py`
+  holds both, and walks them with `assert_holds` through a level turned, a
+  model loaded, the amp down, More pressed in Play, a bypassed limiter,
+  Play and Edit, the engine down and the agent not answering.
 - **A unit's keys and ears** (#280's points 2 and 4, and the owner's
   changes of 2 Dec). **Moving is by the ears**, the handles at both ends of
   a unit, with a grip between their screws and a hit area past them into

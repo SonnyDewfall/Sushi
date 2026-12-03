@@ -241,6 +241,10 @@ const state = {
   // what, offer, at}`, its question's words `what` ("sure", "restart",
   // "midi", "discard"), what the second press sends (`offer`), and when.
   deskArm: null,
+  // The amp in the panel (the plan's pull request 12): the model chosen in
+  // its picker (`choice`), and, for a rig with no amp, the model chosen to
+  // add in its channel's panel (`add`). Reset as the panels open.
+  deskAmp: { choice: null, add: null },
   // The library in the panel (the plan's pull request 10): what is typed in
   // Save as's name, whether New rig's form is open, the rig chosen to add
   // as a song, the place on the chain a plugin is added at (the plugin it
@@ -3516,7 +3520,7 @@ function placeAmp(parts, tabs, rig, ampView) {
     else if (left <= 0) amp.on = first;
     else if (!amp.timer) amp.timer = setTimeout(() => { amp.timer = null; render(); }, left + 20);
     // What places it is asked for now, not on the next poll.
-    if (decided === null && filed && state.screen === "rack") {
+    if (decided === null && filed && (state.screen === "rack" || state.screen === "desk")) {
       inBackground("roles", refreshRoles);
       inBackground("running channels", refreshRunningChannels);
     }
@@ -7529,6 +7533,12 @@ function deskRackPlate(regions) {
   regions.rackFrame = h("div", { class: "desk-rack-frame", role: "tabpanel", "aria-label": "Chain" });
   regions.rackSlots = [];
   regions.rackKept = { model: null, run: null, tabsKey: null };
+  // The amp at the head of its chain, the limiter at Master's foot (the
+  // plan's pull request 12): built once, the chain's places between them.
+  regions.amp = deskAmpParts();
+  regions.limiter = deskLimiterParts();
+  regions.ampKept = new Map();
+  regions.rackFrame.append(regions.amp.el, regions.limiter.el);
   // The pedal's popover: one for the rack, over it, at the pedal key that
   // opened it. Closed by its key, Escape, a press outside, or the frame
   // scrolled (it would leave its key behind).
@@ -7672,13 +7682,15 @@ function deskPanelPlate(regions) {
   regions.chan = deskChannelBody();
   // The library's three tabs (the plan's pull request 10), likewise.
   regions.lib = deskLibraryBody();
+  // The amp's model and levels (the plan's pull request 12), likewise.
+  regions.ampPanel = deskAmpBody();
   regions.panelPedalSlot = h("div", { class: "pedal-panel-slot" });
   regions.panelPedal = h("section", { class: "desk-panel-pedal", hidden: true },
     h("h3", {}, "Pedal"), regions.panelPedalSlot);
   regions.panel = h("section", { class: "desk-panel", id: "desk-panel", role: "region", hidden: true },
   h("div", { class: "desk-panel-head" }, regions.panelTabs, regions.panelTape, regions.panelName, regions.panelLight,
     regions.panelClose),
-  h("div", { class: "desk-panel-scroll" }, regions.panelBody, regions.chan.el, regions.lib.el, regions.panelPedal));
+  h("div", { class: "desk-panel-scroll" }, regions.panelBody, regions.chan.el, regions.lib.el, regions.ampPanel.el, regions.panelPedal));
   return regions.panel;
 }
 
@@ -7695,6 +7707,7 @@ function deskMoreOf(open) {
     const strip = regions && regions.mixStrips ? regions.mixStrips.get(open.name) : null;
     return strip ? strip.more : null;
   }
+  if (R.deskPanelKind(open) === "amp") return regions && regions.amp && !regions.amp.el.hidden ? regions.amp.more : null;
   const slots = regions && regions.rackSlots ? regions.rackSlots : [];
   const slot = slots.find((s) => s.keys && s.el.dataset.unit === open.name);
   return slot ? slot.keys.more : null;
@@ -7740,7 +7753,8 @@ document.addEventListener("keydown", (event) => {
 // or this channel ("channel", a strip's), and the focus goes into it, on
 // Close. A plugin and a channel may share a name: the kind tells them apart.
 function deskMorePress(name, kind = "plugin") {
-  const held = R.playHeld(state.locked, kind === "channel" ? "channel_panel" : "panel");
+  const held = kind === "amp" ? R.deskAmpMore({ locked: state.locked }).held
+    : R.playHeld(state.locked, kind === "channel" ? "channel_panel" : "panel");
   if (held) { deskRefuse(held); return; }
   const p = state.deskPanel;
   if (R.deskPanelShows(p.open, kind, name)) { deskPanelClose(true); return; }
@@ -7748,6 +7762,10 @@ function deskMorePress(name, kind = "plugin") {
   if (kind === "channel") {
     p.open = { kind, name, run: kept.run };
     deskChannelOpened(name);
+  } else if (kind === "amp") {
+    deskArmClear();
+    state.deskAmp.choice = null;
+    p.open = { kind, name, tab: state.regions.rackOpen ?? null, run: kept.run };
   } else {
     p.open = { kind, name, tab: state.regions.rackOpen ?? null, run: kept.run };
   }
@@ -7825,8 +7843,9 @@ function deskPanelDraw(regions, all, track) {
   const panel = regions.panel;
   const library = p.open && R.deskPanelKind(p.open) === "library" ? p.open.name : null;
   const channel = p.open && R.deskPanelKind(p.open) === "channel" ? p.open.name : null;
-  const unit = !channel && !library && p.open && track ? track.units.find((u) => u.name === p.open.name) || null : null;
-  const shown = !!unit || !!channel || !!library;
+  const amp = !!p.open && R.deskPanelKind(p.open) === "amp";
+  const unit = !channel && !library && !amp && p.open && track ? track.units.find((u) => u.name === p.open.name) || null : null;
+  const shown = !!unit || !!channel || !!library || amp;
   // What it covers is out of the keyboard's way while it is open: a plugin's
   // or a channel's panel covers the units' dials and left ears; the library,
   // the frame's whole width, every unit, its keys too, so Tab from the
@@ -7836,6 +7855,9 @@ function deskPanelDraw(regions, all, track) {
     if (slot.el.inert !== whole) slot.el.inert = whole;
     for (const el of slot.el.querySelectorAll(".desk-dials, .desk-handle-left")) if (el.inert !== shown) el.inert = shown;
   }
+  // The amp's unit likewise: its dials under any panel, all of it under the library's.
+  if (regions.amp.el.inert !== !!library) regions.amp.el.inert = !!library;
+  if (regions.amp.dials.inert !== shown) regions.amp.dials.inert = shown;
   if (!unit) {
     patch(regions.panelLight, "null", () => null);
     patch(regions.panelBody, "null", () => null);
@@ -7845,6 +7867,8 @@ function deskPanelDraw(regions, all, track) {
   regions.panelBody.hidden = !unit;
   regions.chan.el.hidden = !channel;
   regions.lib.el.hidden = !library;
+  regions.ampPanel.el.hidden = !amp;
+  if (!amp) deskAmpDraw(regions, false);
   regions.panelTabs.hidden = !library;
   regions.panelTape.hidden = !!library;
   if (!library) deskLibraryDraw(regions, null, null);
@@ -7871,6 +7895,21 @@ function deskPanelDraw(regions, all, track) {
     }
     deskLibraryDraw(regions, library, track);
     deskPanelPlace(regions, all, null, true);
+    return;
+  }
+  if (amp) {
+    const view = regions.amp.last;
+    const name = view ? view.name : "Amp";
+    panel.setAttribute("aria-label", "Amp: model and levels");
+    deskText(regions.panelName, `Amp · ${name}`);
+    regions.panelName.title = view ? view.title : "Amp";
+    regions.panelTape.style.background = AMP_SWATCH;
+    deskChannelDraw(regions, null);
+    patch(regions.panelLight, "amp", () => regions.ampPanel.light);
+    patch(regions.panelPedalSlot, "null", () => null);
+    regions.panelPedal.hidden = true;
+    deskAmpDraw(regions, true);
+    deskPanelPlace(regions, all, null, false, regions.amp.more);
     return;
   }
   if (channel) {
@@ -7919,13 +7958,15 @@ function deskPanelDraw(regions, all, track) {
 // full height: the same place whatever plugin or channel it shows. The
 // library (`wide`) takes the frame's whole width, the same whatever the
 // chain or none: its rows want the room, and nothing in it is a unit's.
-function deskPanelPlace(regions, all, name, wide = false) {
+function deskPanelPlace(regions, all, name, wide = false, more = null) {
   const panel = regions.panel;
   const plate = regions.rackPlate.getBoundingClientRect();
   const frame = regions.rackFrame.getBoundingClientRect();
   const slot = (name !== null && all.find((s) => s.keys && s.el.dataset.unit === name)) || all.find((s) => s.keys);
+  // The amp's More is where every unit's is (`more`, its own).
+  const key = more || (slot ? slot.keys.more : null);
   const edge = wide ? frame.left + regions.rackFrame.clientWidth
-    : slot ? slot.keys.more.getBoundingClientRect().left - DESK_PANEL_GAP : frame.right;
+    : key ? key.getBoundingClientRect().left - DESK_PANEL_GAP : frame.right;
   const at = {
     left: `${frame.left - plate.left - regions.rackPlate.clientLeft}px`,
     top: `${frame.top - plate.top - regions.rackPlate.clientTop}px`,
@@ -7954,7 +7995,10 @@ function deskKeep(regions, model) {
   const known = !!(state.health && state.health.ok);
   const rig = known ? state.health.body.rig || {} : {};
   const run = runKey();
-  const held = !!model && (chainReading() || profilesDue());
+  // And, with an amp, until its tab is decided (`placeAmp`, a bounded
+  // while), so the amp is pinned once, never drawn on one tab and moved.
+  const ampWaits = !!model && R.deskHasAmp(state.health) && deskAmpPlace(regions, R.rackTabs(model), run).waiting;
+  const held = !!model && (chainReading() || profilesDue() || ampWaits);
   kept.fresh = !!model && !held;
   if (kept.fresh) {
     kept.model = model; kept.run = run;
@@ -8009,7 +8053,8 @@ function renderDeskRack(regions) {
   const panelWas = state.deskPanel.open;
   const panelFocus = !!panelWas && regions.panel.contains(document.activeElement);
   state.deskPanel.open = R.deskPanelKept(panelWas, { locked: state.locked, run: known ? run : null, tab: open,
-    names: track ? track.units.map((u) => u.name) : [], channels: R.deskMixChannels(kept.model).map((c) => c.name) });
+    names: track ? track.units.map((u) => u.name) : [], channels: R.deskMixChannels(kept.model).map((c) => c.name),
+    amp: deskPins(regions, tab).amp });
   const panelBack = () => {
     if (!panelFocus || state.deskPanel.open) return;
     // Its More where it still is; else (the plugin or channel removed, or
@@ -8023,15 +8068,19 @@ function renderDeskRack(regions) {
     back.focus({ preventScroll: true });
     if (back === firstMore) deskStripInSight(regions, first);
   };
-  const slots = R.deskRackSlots(track ? track.units : []);
-  const count = R.deskRackCount(track ? track.units : []);
+  // What the tab pins (the amp, the limiter), each taking one of the eight.
+  const pins = deskPins(regions, tab);
+  drawDeskAmp(regions, pins.amp);
+  drawDeskLimiter(regions, pins.limiter ? track : null);
+  const slots = R.deskRackSlots(track ? track.units : [], pins.places);
+  const count = R.deskRackCount(track ? track.units : [], pins.places);
   deskText(regions.rackCount, count.label);
   regions.rackCount.title = count.title;
   const all = regions.rackSlots;
   while (all.length < slots.length) {
     const slot = { el: h("div", { class: "desk-unit", "data-slot": String(all.length) }) };
     all.push(slot);
-    regions.rackFrame.append(slot.el);
+    regions.rackFrame.insertBefore(slot.el, regions.limiter.el);
   }
   // The focus follows its plugin, by name, as the rack's rows are its
   // plugins' (`unitSlot`): a place is a position, and the plugin in it can
@@ -8381,9 +8430,10 @@ document.addEventListener("keydown", (event) => {
 // be set (read-only, or not on the running plugin) is drawn, faded, and
 // takes nothing, as the knob does. What the knob says under it (read-only,
 // not in the profile, off Mix's curve, refused) is in the pair's title.
-function deskDial(unit, ctrl, { typed = false } = {}) {
-  const key = ctrl.kind === "mix" ? `m\u0000${unit.name}\u0000${ctrl.name}` : `p\u0000${unit.name}\u0000${ctrl.name}`;
-  const io = ctrl.kind === "mix" ? mixIo(unit, ctrl) : parameterIo(unit, ctrl);
+function deskDial(unit, ctrl, { typed = false, io: given = null, format = null, shown = null } = {}) {
+  // The amp's levels (`deskAmpDial`) bring their own call and words.
+  const key = given ? given.key : ctrl.kind === "mix" ? `m\u0000${unit.name}\u0000${ctrl.name}` : `p\u0000${unit.name}\u0000${ctrl.name}`;
+  const io = given || (ctrl.kind === "mix" ? mixIo(unit, ctrl) : parameterIo(unit, ctrl));
   const inert = ctrl.readOnly || ctrl.missing;
   const pointer = h("span", { class: "desk-dial-pointer", "aria-hidden": "true" });
   const dial = h("span", { class: "desk-dial", role: "slider", tabindex: inert ? -1 : 0, "data-focus": `dial ${ctrl.name}`,
@@ -8399,25 +8449,30 @@ function deskDial(unit, ctrl, { typed = false } = {}) {
     readNotes = [];
     draw(v);
   };
-  const field = typed ? valueField(`${unit.name} ${ctrl.label} value`, typedInto(ctrl, set), `desk-${unit.name}-${ctrl.name}`) : null;
+  const field = typed ? valueField(`${unit.name} ${ctrl.label} value`, typedInto(ctrl, set, format || undefined), `desk-${unit.name}-${ctrl.name}`) : null;
   if (field) {
     field.input.dataset.focus = `field ${ctrl.name}`;
     field.input.classList.add("desk-dial-value");
     if (inert) field.input.readOnly = true;
   }
   const value = field ? field.input : h("span", { class: "desk-dial-value" });
-  const name = h("span", { class: "desk-dial-name" }, ctrl.label);
+  // The name as the unit has room for it (`shown`: the amp's "Output"),
+  // all of it in the pair's title.
+  const name = h("span", { class: "desk-dial-name" }, shown || ctrl.label);
   const el = h("div", { class: `desk-dial-pair${inert ? " inert" : ""}`, "data-control": key }, dial,
     h("span", { class: "desk-dial-text" }, value, name));
   const draw = (v) => {
     current = v;
     const p = v === null ? 0 : R.positionOf(ctrl, v);
     pointer.style.transform = `rotate(${R.deskDialAngle(p)}deg)`;
-    const text = R.formatValue(ctrl, v);
-    if (field) field.show(text);
-    else if (value.textContent !== text) value.textContent = text;
+    const text = format ? format(v) : R.formatValue(ctrl, v);
+    // On a unit, the number without its unit, so it fits; in full in the
+    // pair's title, to a screen reader, and in the panel's typed field.
+    const words = R.deskDialText(text);
+    if (field) field.show(words.full);
+    else if (value.textContent !== words.short) value.textContent = words.short;
     dial.setAttribute("aria-valuenow", Math.round(p * 100));
-    dial.setAttribute("aria-valuetext", text);
+    dial.setAttribute("aria-valuetext", words.full);
     const failed = io.failed();
     el.classList.toggle("failed", !!failed);
     const said = [ctrl.missing ? "not on the running plugin" : ctrl.readOnly ? "read-only" : null, ...ctrl.notes, ...readNotes];
@@ -8674,6 +8729,436 @@ function deskHold(el, held) {
   else el.removeAttribute("aria-disabled");
 }
 
+
+// ---------------------------------------------------------------- the desk's amp and limiter
+// The plan's pull request 12, its first part (the rack side). The amp,
+// where the running rig has one (`R.deskHasAmp`), is a unit pinned at the
+// head of the chain it plays in front of: the old rack's own tab for its
+// card (`placeAmp`, decided once a run and kept by the page), so both
+// screens put it in the same place. The master's limiter (#137) is a unit
+// pinned at the foot of Master. Each is built once with the rack, in its
+// place in the frame (the amp before the chain's places, the limiter after
+// them), shown on its tab and hidden on the others, and each takes one of
+// the eight places (`R.deskRackPins`): the chain beside it has seven in
+// sight and scrolls past them, and the frame never grows. Only their
+// words, lights and the amp's dials change.
+//
+// The amp's dials are its levels, the old card's faders, through the old
+// fader's call and key (`R.ampParameterCall`, "a" and the parameter: so a
+// refusal is marked as the old card marks it); live in Play, as the lock
+// left them. Its More opens the panel on the amp (`deskAmpDraw`): the
+// model and what the old card says of it, every level with its value to
+// type, Quality shown, and the model picker with Load, which makes the old
+// picker's call (`changeAmpModel`) and asks on its own key. Its light, and
+// the limiter's, only show: there is no switch for either, and none is
+// invented. Neither has ears that move it, nor a Remove: what puts them
+// there is the rig. For a rig with no amp, what the old card offered (Amp
+// on, Add amp) is in the panel of the channel the amp would play in front
+// of (`deskAmpOfferDraw`).
+
+// The old card's swatch, the amp's tape on the desk too.
+const AMP_SWATCH = SWATCHES[SWATCHES.length - 1];
+// The amp's unit before GET /amp has said anything this page can show.
+const DESK_AMP_READING = { state: "reading", kind: "Amp", name: "Reading", title: "Reading the amp…", dials: [],
+  light: { on: false, label: "Amp: reading", title: "Reading the amp…" } };
+
+// A light that only shows: the unit light's look, not a key.
+function deskShownLight() {
+  return h("span", { class: "desk-light desk-light-shown", role: "img" }, h("span", { class: "desk-light-led", "aria-hidden": "true" }));
+}
+function drawShownLight(el, view) {
+  el.classList.toggle("on", !!view.on);
+  el.setAttribute("aria-label", view.label);
+  el.title = view.title;
+}
+
+// A pinned unit's parts: its tape, its name over a word of what it is, and
+// its light. The name is cut, its title all of it.
+function deskPinnedParts(cls, kind) {
+  const p = {};
+  p.tape = h("span", { class: "desk-unit-tape", "aria-hidden": "true" });
+  p.kind = h("span", { class: "desk-pinned-kind" }, kind);
+  p.name = h("span", { class: "desk-pinned-name" });
+  p.label = h("span", { class: "desk-pinned-label" }, p.kind, p.name);
+  p.light = deskShownLight();
+  p.el = h("div", { class: `desk-pinned ${cls}`, role: "group", hidden: true });
+  return p;
+}
+
+// The amp's unit: the ears (screws, no grip: it does not move), its tape,
+// "Amp" over the model's name, its dials in the three places, More where
+// every unit's is (the places of Remove and the pedal kept empty, so More
+// and the light line up with every unit's), and its light.
+function deskAmpParts() {
+  const a = deskPinnedParts("desk-amp-unit", "Amp");
+  a.el.dataset.pinned = "amp";
+  a.tape.style.background = AMP_SWATCH;
+  a.dials = h("div", { class: "desk-dials" });
+  a.more = deskKey("desk-amp-more", R.DESK_MORE_WORDS, { "data-focus": "more", "aria-controls": "desk-panel",
+    onclick: () => deskMorePress(R.DESK_AMP, "amp") });
+  const gap = () => h("span", { class: "desk-key-gap", "aria-hidden": "true" });
+  a.el.append(deskEar(), a.tape, a.label, a.dials, h("span", { class: "desk-unit-keys" }, a.more, gap(), gap()), a.light, deskEar());
+  a.last = null;
+  return a;
+}
+
+// The limiter's unit: the old Master tab's read-only line, cut, all of it
+// in its title, where a unit's dials are; nothing to press.
+function deskLimiterParts() {
+  const l = deskPinnedParts("desk-limiter-unit", "Master");
+  l.el.dataset.pinned = "limiter";
+  l.tape.classList.add("desk-limiter-tape");
+  l.line = h("span", { class: "desk-pinned-line" });
+  l.name.textContent = "Limiter";
+  l.label.title = "Limiter";
+  l.el.append(deskEar(), l.tape, l.label, h("div", { class: "desk-pinned-face" }, l.line),
+    h("span", { class: "desk-unit-keys", "aria-hidden": "true" }), l.light, deskEar());
+  l.last = null;
+  return l;
+}
+
+// Where the amp is pinned, for the chain of run `run` whose tabs are
+// `tabs`: `{run, on, waiting, has}`, `has` whether the rig has an amp (from
+// /health), `on` its tab and `waiting` while that is still to be decided.
+// Decided as the old rack decides it (`placeAmp`: the run's roles, else its
+// file, a bounded while, once a run in `state.ampPlace`), but from /health's
+// word that the rig has an amp, not from GET /amp: a busy agent (the card
+// hidden) leaves the tab to be decided, never the first channel for want of
+// the card. Kept by run (`regions.ampKept`, the last few), so what is
+// decided for a new run never stands for the chain still drawn of the last:
+// while the agent does not answer, or /health names another run than the
+// chain drawn, what was decided for that chain's run stays, as the chain
+// does.
+const DESK_AMP_RUNS = 4;
+function deskAmpPlace(regions, tabs, run) {
+  const kept = regions.ampKept;
+  const was = kept.get(run) || null;
+  const known = !!(state.health && state.health.ok);
+  if (!known || run !== runKey()) return was || { run, on: null, waiting: false, has: false };
+  const has = R.deskHasAmp(state.health);
+  const decided = state.ampPlace && state.ampPlace.run === run ? state.ampPlace.on : null;
+  let on = decided !== null && tabs.some((t) => t.id === decided) ? decided : null;
+  let waiting = false;
+  if (on === null && has) {
+    const parts = { modelRun: run, ampOn: null, ampWaiting: false };
+    placeAmp(parts, tabs, state.health.body.rig || {}, { state: "up" });
+    on = parts.ampOn;
+    waiting = parts.ampWaiting;
+  }
+  const place = { run, on, waiting, has };
+  kept.delete(run);
+  kept.set(run, place);
+  while (kept.size > DESK_AMP_RUNS) kept.delete(kept.keys().next().value);
+  return place;
+}
+
+// What the rack's open `tab` pins (`R.deskRackPins`), for the chain drawn.
+function deskPins(regions, tab) {
+  const kept = regions.rackKept;
+  if (!kept.model || !tab) return R.deskRackPins(null);
+  const place = deskAmpPlace(regions, R.rackTabs(kept.model), kept.run);
+  return R.deskRackPins(tab, { ampOn: place.on, amp: place.has });
+}
+
+// The amp's card as the desk reads it: the old card's view, with no lock
+// in it (Play is the rule's: `R.playHeld`).
+function deskAmpCard() {
+  return R.ampCard(state.amp, state.ampModels, { pending: state.ampPending });
+}
+
+// The amp's unit drawn, or hidden off its tab. While GET /amp says nothing
+// it can show (the agent busy), what it last showed stays. Its dials are
+// rebuilt only when the levels on them change (another model's, Carla
+// down), never under a drag.
+function drawDeskAmp(regions, show) {
+  const a = regions.amp;
+  if (a.el.hidden !== !show) a.el.hidden = !show;
+  if (!show) return;
+  const view = R.deskAmpUnit(deskAmpCard()) || a.last || DESK_AMP_READING;
+  a.last = view;
+  deskText(a.name, view.name);
+  if (a.label.title !== view.title) a.label.title = view.title;
+  a.el.setAttribute("aria-label", `Amp: ${view.name}`);
+  a.el.dataset.state = view.state;
+  a.el.dataset.on = String(view.light.on);
+  const key = JSON.stringify(view.dials);
+  if (!(state.keys.has(a.dials) && state.keys.get(a.dials) !== key && dragging(a.dials))) {
+    patch(a.dials, key, () => deskUpdaters("desk amp", () => view.dials.map((f) => deskAmpDial(f))));
+  }
+  drawShownLight(a.light, view.light);
+  const more = R.deskAmpMore({ locked: state.locked, open: R.deskPanelShows(state.deskPanel.open, "amp", R.DESK_AMP) });
+  deskHold(a.more, more.held);
+  a.more.classList.toggle("open", more.open);
+  a.more.setAttribute("aria-expanded", String(more.open));
+  a.more.setAttribute("aria-label", more.aria);
+  a.more.title = more.title;
+}
+
+// The limiter's unit on Master (`track`, the master's chain), or hidden.
+// Read from the chain as last read for this run, as the units are.
+function drawDeskLimiter(regions, track) {
+  const l = regions.limiter;
+  const view = track ? (regions.rackKept.fresh || !l.last ? R.deskLimiter(track, liveBody()) : l.last) : null;
+  if (l.el.hidden !== !view) l.el.hidden = !view;
+  if (!view) return;
+  l.last = view;
+  deskText(l.line, view.line);
+  if (l.line.title !== view.title) l.line.title = view.title;
+  l.line.classList.toggle("warn", view.warn);
+  l.el.setAttribute("aria-label", view.label);
+  l.el.dataset.on = String(view.on);
+  drawShownLight(l.light, { on: view.on, label: view.label, title: view.title });
+}
+
+// One of the amp's levels as a desk dial: the old fader's control over the
+// level's range (`R.makeControl`, its real values sent as they are), its
+// words the old fader's (`R.ampText`: "−3.0 dB", "not sent"). `typed` in
+// the panel, its value a field to type into.
+function deskAmpDial(f, typed = false) {
+  const ctrl = R.makeControl(f.name, { automatable: !f.disabled, value: null, min_domain_value: f.min, max_domain_value: f.max },
+    { label: f.label, unit: f.unit, scale: "linear" });
+  return deskDial({ name: R.DESK_AMP }, ctrl, { typed, io: ampIo(f, ctrl), shown: typed ? null : f.short || null,
+    format: (v) => R.ampText(f, v === null ? null : R.realOf(ctrl, v)) });
+}
+
+// An amp level's calls, as a dial's (`parameterIo`): sent as the old fader
+// sends it (POST /amp/parameter, its real value to a nanounit), shown as
+// GET /amp says it was last sent, or what a send in flight will leave.
+function ampIo(f, ctrl) {
+  const key = `a\u0000${f.name}`;
+  return {
+    key,
+    send: (v) => {
+      const x = Number(Math.min(f.max, Math.max(f.min, R.realOf(ctrl, v))).toFixed(9));
+      sender.change(key, x, (y) => R.ampParameterCall(f.name, y));
+    },
+    read: (ctx) => {
+      const body = state.amp && state.amp.ok ? state.amp.body : null;
+      const x = sender.displayed(key, R.ampValueOf(body, f.name), ctx.seq);
+      const notes = [];
+      if (x === null) notes.push("never sent: at the plugin's own default, which is not known here");
+      if (f.disabled) notes.push("the amp cannot be changed from here now");
+      return { v: x === null ? null : R.normalisedOf(ctrl, x), notes };
+    },
+    failed: () => state.failed.get(key),
+  };
+}
+
+// The amp's panel: Model (the model's name in a well, what the old card
+// says of it, its notes, and the picker with Load) and Levels (every
+// level, its value typed, and Quality shown). Built once and drawn in place.
+function deskAmpBody() {
+  const a = {};
+  a.light = deskShownLight();
+  a.model = h("span", { class: "desk-well desk-amp-model" });
+  a.notes = h("div", { class: "desk-amp-notes" });
+  a.aboutText = h("pre", {});
+  a.about = h("details", { class: "desk-amp-about" }, h("summary", {}, "Model notes"), a.aboutText);
+  a.pickSlot = h("div", { class: "desk-amp-pick" });
+  a.load = deskKey("desk-amp-key desk-amp-load", "Load", { "data-focus": "load", onclick: deskAmpLoadPress,
+    // Armed: Escape lets it go (and not the panel), and so does the focus leaving it.
+    onkeydown: (event) => {
+      if (event.key !== "Escape" || !deskAmpArmed()) return;
+      event.preventDefault();
+      deskArmLetGo();
+    },
+    onblur: () => { if (deskAmpArmed()) deskArmLetGo(); } });
+  a.levels = h("div", { class: "knobs desk-amp-levels" });
+  a.shown = h("div", { class: "desk-amp-shown" });
+  const section = (title, ...parts) => h("section", { class: "desk-amp-section", "aria-label": title }, h("h3", {}, title), ...parts);
+  a.el = h("div", { class: "desk-amp", hidden: true },
+    section("Model", h("div", { class: "desk-amp-row" }, a.model), a.notes, a.about, h("div", { class: "desk-amp-row" }, a.pickSlot, a.load)),
+    section("Levels", a.levels, a.shown));
+  return a;
+}
+
+function deskAmpArmed() {
+  const v = state.regions && state.regions.ampView;
+  return !!v && !!state.deskArm && state.deskArm.key === v.load.armKey;
+}
+
+// The amp's panel drawn (`show`), or emptied. What it says is
+// `R.deskAmpPanel`'s; the dials are rebuilt only when the levels change,
+// never under a drag, and the picker only when what it offers or holds
+// does, the focus given back by its name.
+function deskAmpDraw(regions, show) {
+  const a = regions.ampPanel;
+  const view = show ? R.deskAmpPanel(deskAmpCard(), { locked: state.locked, choice: state.deskAmp.choice,
+    pending: state.ampPending, arm: state.deskArm }) : null;
+  regions.ampView = view;
+  if (!view) {
+    patch(a.levels, "null", () => null);
+    patch(a.pickSlot, "null", () => null);
+    patch(a.notes, "null", () => null);
+    state.unitUpdaters.delete("desk amp panel");
+    if (show) {
+      // No amp up to show (it went, or the agent is busy): the unit's words.
+      const unit = regions.amp.last || DESK_AMP_READING;
+      deskText(a.model, unit.name);
+      a.model.title = unit.title;
+      a.about.hidden = true;
+      a.load.hidden = true;
+      drawShownLight(a.light, unit.light);
+    }
+    return;
+  }
+  a.load.hidden = false;
+  deskText(a.model, view.model.text);
+  a.model.title = view.model.title;
+  const unit = regions.amp.last;
+  if (unit) drawShownLight(a.light, unit.light);
+  patch(a.notes, JSON.stringify(view.notes), () => view.notes.map((n) =>
+    h("p", { class: `desk-amp-note${n.bad ? " bad" : ""}`, title: n.title }, n.text)));
+  const card = deskAmpCard();
+  const about = card.model && card.model.description ? card.model.description : "";
+  a.about.hidden = !about;
+  if (a.aboutText.textContent !== about) a.aboutText.textContent = about;
+  const key = JSON.stringify(view.faders);
+  if (!(state.keys.has(a.levels) && state.keys.get(a.levels) !== key && dragging(a.levels))) {
+    const typing = typedIn(a.levels);
+    if (patch(a.levels, key, () => deskUpdaters("desk amp panel", () => view.faders.map((f) => deskAmpDial(f, true))))) {
+      giveBack(a.levels, typing);
+    }
+  }
+  patch(a.shown, JSON.stringify(view.shown), () => view.shown.map((s) =>
+    h("div", { class: "desk-amp-fixed", title: [s.name, s.note].filter(Boolean).join(": ") },
+      h("span", { class: "desk-dial-value" }, s.text), h("span", { class: "desk-dial-name" }, s.name))));
+  const focus = focusedName(a.pickSlot);
+  if (patch(a.pickSlot, JSON.stringify(view.picker), () => {
+    const select = h("select", { name: "desk-amp-model", "aria-label": "Amp model", disabled: view.picker.disabled,
+      title: view.picker.title },
+    h("option", { value: "" }, "Choose…"),
+    view.picker.options.map((o) => h("option", { value: o.model, disabled: !o.usable,
+      title: o.why || (o.declared ? `It calls itself ${o.declared}` : null) }, o.label)));
+    select.value = view.picker.value;
+    select.addEventListener("change", () => {
+      state.deskAmp.choice = select.value || null;
+      if (deskAmpArmed()) deskArmClear();
+      render();
+    });
+    return h("label", { class: "selector" }, h("span", { class: "label" }, "Model"), select);
+  })) {
+    refocus(a.pickSlot, focus);
+  }
+  const k = view.load;
+  deskText(a.load, k.label);
+  deskHold(a.load, k.held);
+  if (!k.held && (k.off || k.busy)) a.load.setAttribute("aria-disabled", "true");
+  a.load.classList.toggle("armed", k.armed);
+  a.load.setAttribute("aria-label", k.armed ? `${k.label} ${k.aria}` : k.aria);
+  a.load.title = k.title;
+  if (k.armed && state.deskArm) state.deskArm.tell = k.tell;
+  // An armed Load that can no longer act lets go, and the line stops asking.
+  else if (deskAmpArmed()) deskArmClear();
+}
+
+// Load pressed: held or off, said on the line; a first press asks on the
+// key ("Restart?"); a second loads the model chosen (`changeAmpModel`, the
+// old picker's call), which the line says as the old card's notice does.
+async function deskAmpLoadPress() {
+  const v = state.regions && state.regions.ampView;
+  if (!v) return;
+  const k = v.load;
+  if (k.held) { deskRefuse(k.held); return; }
+  if (k.off) { deskRefuse(k.off); return; }
+  if (k.busy) return;
+  if (!k.armed || R.deskArmPress(state.deskArm, k.armKey) === "arm") { deskArmSet({ key: k.armKey, what: "restart", panel: "amp", over: k.playing }); return; }
+  deskArmClear();
+  const model = state.deskAmp.choice;
+  state.deskAmp.choice = null;
+  await changeAmpModel(model);
+}
+
+// A rig with no amp, in the panel of the channel the amp would play in
+// front of (`R.deskAmpChannel`): what the old card offered (`R.deskAmpOffer`:
+// Amp on, or Add amp with a model), its section shown only where one is.
+function deskAmpOfferParts() {
+  const o = {};
+  o.says = h("span", { class: "desk-well desk-amp-model desk-amp-offer-says" });
+  o.pickSlot = h("div", { class: "desk-amp-pick" });
+  o.key = deskKey("desk-amp-key desk-amp-offer", "Add amp", { "data-focus": "ampoffer", onclick: deskAmpOfferPress,
+    onkeydown: (event) => {
+      if (event.key !== "Escape" || !deskAmpOfferArmed()) return;
+      event.preventDefault();
+      deskArmLetGo();
+    },
+    onblur: () => { if (deskAmpOfferArmed()) deskArmLetGo(); } });
+  o.el = h("section", { class: "desk-amp-section desk-amp-offer-section", "aria-label": "Amp", hidden: true },
+    h("h3", {}, "Amp"), h("div", { class: "desk-amp-row" }, o.says, o.pickSlot, o.key));
+  return o;
+}
+
+function deskAmpOfferArmed() {
+  const v = state.regions && state.regions.chanView;
+  return !!v && !!v.amp && !!state.deskArm && state.deskArm.key === v.amp.key.armKey;
+}
+
+// The offer for channel `name` (`filed`, the running rig's file's
+// channels), drawn; null where there is none.
+function deskAmpOfferDraw(regions, name, filed) {
+  const o = regions.chan.ampOffer;
+  const offer = filed && name === R.deskAmpChannel(filed) ? R.deskAmpOffer(R.ampCard(state.amp, state.ampModels), {
+    locked: state.locked, choice: state.deskAmp.add, arm: state.deskArm, channel: name,
+    busy: !!state.ampAdd.pending || !!state.pending }) : null;
+  o.el.hidden = !offer;
+  if (!offer) { patch(o.pickSlot, "null", () => null); return null; }
+  deskText(o.says, offer.words.text);
+  o.says.title = offer.words.title;
+  // A picker only for Add amp: for Amp on, the well takes its room.
+  o.pickSlot.hidden = offer.which !== "ampadd";
+  const focus = focusedName(o.pickSlot);
+  if (patch(o.pickSlot, JSON.stringify([offer.which, offer.options, offer.value]), () => (offer.which !== "ampadd" ? null : (() => {
+    const select = h("select", { name: "desk-amp-add", "aria-label": "Amp to add",
+      title: offer.value ? offer.options.find((x) => x.model === offer.value).label : null },
+    h("option", { value: "" }, "Choose…"),
+    offer.options.map((x) => h("option", { value: x.model, disabled: !x.usable,
+      title: x.why || (x.declared ? `It calls itself ${x.declared}` : null) }, x.label)));
+    select.value = offer.value;
+    select.addEventListener("change", () => {
+      state.deskAmp.add = select.value || null;
+      if (deskAmpOfferArmed()) deskArmClear();
+      render();
+    });
+    return h("label", { class: "selector" }, h("span", { class: "label" }, "Model"), select);
+  })()))) {
+    refocus(o.pickSlot, focus);
+  }
+  const k = offer.key;
+  deskText(o.key, k.label);
+  deskHold(o.key, k.held);
+  if (!k.held && (k.off || k.busy)) o.key.setAttribute("aria-disabled", "true");
+  o.key.classList.toggle("armed", k.armed);
+  o.key.setAttribute("aria-label", k.armed ? `${k.label} ${k.aria}` : k.aria);
+  o.key.title = k.title;
+  if (k.armed && state.deskArm) state.deskArm.tell = k.tell;
+  return offer;
+}
+
+// Amp on or Add amp pressed: a first press asks ("Restart?"); a second
+// makes the old card's call (the restart with the amp, `lifecycle`'s; Add
+// amp's, `addAmp`). A refusal over unsaved changes asks again on the key
+// ("Drop?"), and a press then drops them, as the old card's "Restart
+// anyway" and "Add anyway" did.
+async function deskAmpOfferPress() {
+  const v = state.regions && state.regions.chanView;
+  const offer = v && v.amp;
+  if (!offer) return;
+  const k = offer.key;
+  if (k.held) { deskRefuse(k.held); return; }
+  if (k.off) { deskRefuse(k.off); return; }
+  if (k.busy) return;
+  const armed = state.deskArm && state.deskArm.key === k.armKey ? state.deskArm : null;
+  if (!armed) { deskArmSet({ key: k.armKey, what: "restart" }); return; }
+  deskArmClear();
+  const discard = armed.what === "discard" ? { discard: true } : {};
+  const channel = v.name;
+  const before = state.failures[0];
+  if (offer.which === "ampon") await lifecycle("restart", offer.rig, { amp: true, ...discard });
+  else await addAmp(offer.rig, offer.value, discard);
+  const said = state.failures[0];
+  if (said && said !== before && said.code === "unsaved" && !discard.discard
+    && R.deskPanelShows(state.deskPanel.open, "channel", channel)) deskArmSet({ key: k.armKey, what: "discard" });
+}
 
 // ---------------------------------------------------------------- the desk's mix
 // The Mix plate (the plan's pull request 9; the review's observations 15,
@@ -8967,10 +9452,12 @@ function deskChannelBody() {
   c.amp = key("amp", "With amp");
   c.goes = h("span", { class: "desk-well desk-chan-goes" });
   c.remove = key("remove", "Remove");
+  c.ampOffer = deskAmpOfferParts();
   c.el = h("div", { class: "desk-chan", hidden: true },
     section("Input", [c.now, c.apply], [c.inputSlot]),
     section("Order", [c.left, c.right]),
     section("Load", [c.fromSlot, c.load, c.amp]),
+    c.ampOffer.el,
     section("Remove", [c.goes, c.remove]));
   return c;
 }
@@ -8997,6 +9484,7 @@ function deskChannelDraw(regions, name) {
     regions.chanView = null;
     patch(c.inputSlot, "null", () => null);
     patch(c.fromSlot, "null", () => null);
+    deskAmpOfferDraw(regions, null, null);
     return;
   }
   const d = state.deskChannel;
@@ -9017,10 +9505,11 @@ function deskChannelDraw(regions, name) {
     loadResult: lu.result && lu.result.rig === view.rig ? lu.result : null,
     removeResult: ru.result && ru.result.rig === view.rig ? ru.result : null, midi: midiControls(),
     lifecycle: state.pending });
-  regions.chanView = { name, rig: view.rig || null, keys };
+  const amp = deskAmpOfferDraw(regions, name, filed);
+  regions.chanView = { name, rig: view.rig || null, keys, amp };
   // An armed key that can no longer act (held, off, busy) lets go, and the
-  // line stops asking for its second press.
-  if (state.deskArm && !R.deskArmKept(state.deskArm, keys, name)) deskArmClear();
+  // line stops asking for its second press: the amp's offer among them.
+  if (state.deskArm && !R.deskArmKept(state.deskArm, amp ? { ...keys, [amp.which]: amp.key } : keys, name)) deskArmClear();
 
   deskText(c.now, ch ? `${ch.input} · ${ch.width}` : "—");
   c.now.title = ch ? `${name}'s input, as ${view.rig}'s file has it` : (keys.apply.off || {}).title || "";
@@ -9826,6 +10315,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   const chan = regions.chanView;
   const arm = state.deskArm;
   if (arm && !(arm.panel === "plate" ? deskPowerView().armed
+    : arm.panel === "amp" ? R.deskPanelShows(state.deskPanel.open, "amp", R.DESK_AMP) && !!regions.ampView && regions.ampView.load.armed
     : arm.panel === "library" ? R.deskPanelShows(state.deskPanel.open, "library", arm.tab) && regions.libArmed
       : chan && arm.key.endsWith(`\u0000${chan.name}`))) deskArmClear();
   renderDeskLeft(regions);

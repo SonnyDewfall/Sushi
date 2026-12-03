@@ -749,7 +749,7 @@ export function limiterLine(track, live) {
   const at = isNumber(thresh) ? 20 * (2 * thresh - 2) : null;
   const where = at === null ? `${LIMITER_CEILING_DBFS} dBFS` : `${minus(at.toFixed(1))} dBFS`;
   return {
-    present: true, bypassed,
+    present: true, bypassed, ceiling: where, read: at !== null,
     text: bypassed
       ? `Limiter: bypassed in Sushi, which the rig never does. Restart the rig to put it right.`
       : `Limiter: mda Limiter at ${where}, last on the master. A safety net the rig always has: it does not change the sound below ${where}, and is not set from here.`,
@@ -6096,9 +6096,15 @@ export function deskMoreKey(name, { locked = false, open = false } = {}) {
 // Play, across runs and whichever of the rack's tabs is open: only Close,
 // Escape, its opener again, another use of the panel or another screen
 // closes it.
-export const DESK_PANEL_KINDS = ["plugin", "channel", "library"];
+//
+// And "amp" (the plan's pull request 12): the amp's model and levels,
+// opened by the amp's pinned unit (`DESK_AMP`, its only name). Kept as a
+// plugin's is, but by whether the amp's unit is on the open tab
+// (`now.amp`) rather than by the chain's names: it closes in Play, on
+// another run, and on another tab.
+export const DESK_PANEL_KINDS = ["plugin", "channel", "library", "amp"];
 export function deskPanelKind(open) {
-  return open && (open.kind === "channel" || open.kind === "library") ? open.kind : "plugin";
+  return open && (open.kind === "channel" || open.kind === "library" || open.kind === "amp") ? open.kind : "plugin";
 }
 export function deskPanelShows(open, kind, name) {
   return !!open && deskPanelKind(open) === kind && open.name === name;
@@ -6111,8 +6117,261 @@ export function deskPanelKept(open, now = {}) {
   if (now.run !== null && now.run !== undefined && now.run !== open.run) return null;
   if (deskPanelKind(open) === "channel") return (Array.isArray(now.channels) ? now.channels : []).includes(open.name) ? open : null;
   if (now.tab !== open.tab) return null;
+  if (deskPanelKind(open) === "amp") return open.name === DESK_AMP && now.amp === true ? open : null;
   const names = Array.isArray(now.names) ? now.names : [];
   return names.includes(open.name) ? open : null;
+}
+
+// ---------------------------------------------------------------- the desk's amp and limiter (#desk)
+// The plan's pull request 12, its first part (the rack side): two things
+// the mock-ups never showed, given a home on the rack. The amp, where the
+// running rig has one, is a unit pinned at the head of the chain it plays
+// in front of (the old rack's own choice of tab, `ampTab`); the master's
+// limiter (#137) a unit pinned at the foot of the Master tab. Each looks as
+// a plugin's unit does (one fixed height, its name cut with all of it in
+// its title, its light at the far right, at the same place) and each takes
+// one of the eight places, so the frame never grows: the chain beside it
+// has seven in sight, and scrolls past them. Neither has ears that move it
+// or a Remove, since what puts them there is the rig, not the player. The
+// amp's More opens its panel: the old amp card's model, notes, levels,
+// Quality and model picker. The limiter has nothing to set, as on the old
+// Master tab. Every call is the old card's (`ampParameterCall`,
+// `ampModelCall`, `addAmpCall`, the restart with the amp); app.js draws,
+// these decide.
+
+// The amp's name as the panel keeps it (`deskPanelKept`'s `{kind: "amp"}`).
+export const DESK_AMP = "amp";
+
+// Whether the running rig has an amp: /health's rig names the model it was
+// started with, or a Carla among its children (as the Status plate's Amp
+// lamp asks). It changes only with the run: a rig gains or loses its amp by
+// a restart.
+export function deskHasAmp(health) {
+  const rig = health && health.ok ? health.body.rig || {} : {};
+  return !!rig.running && !!(rig.amp_model || (rig.children || {}).amp);
+}
+
+// What the rack's open `tab` (`rackTabs`') pins: the amp at its head where
+// it is the amp's tab (`ampOn`, the old rack's `placeAmp`) and the rig has
+// an amp (`amp`), the limiter at the foot of Master. `places`: the chain's
+// places in sight beside them, each pinned unit taking one of the eight.
+export function deskRackPins(tab, { ampOn = null, amp = false } = {}) {
+  const pinAmp = !!tab && !tab.master && !!amp && tab.id === ampOn;
+  const limiter = !!tab && !!tab.master;
+  return { amp: pinAmp, limiter, places: DESK_UNITS - (pinAmp ? 1 : 0) - (limiter ? 1 : 0) };
+}
+
+// A desk dial's value, as its unit shows it and in full (the review of
+// pull request 12): `short` the number alone, its unit dropped ("−3.0" for
+// "−3.0 dB", "23" for "23 %"), so the value fits the room a unit's dial has
+// beside it; `full` all of it, for the pair's title and the dial's
+// `aria-valuetext`. Words ("on", "not sent", a choice's label) are shown as
+// they are. `text` is what the control's own formatting says
+// (`formatValue`, `ampText`). The panel's typed fields show `full`.
+export function deskDialText(text) {
+  const full = typeof text === "string" ? text : String(text ?? "");
+  const m = /^([−-]?(?:\d+(?:\.\d+)?|∞)) (\S+)$/.exec(full);
+  return { short: m ? m[1] : full, full };
+}
+
+// An amp level's name on its unit: the word before "Lvl" or "Level"
+// ("Input", "Output"), all of it in the pair's title and the panel.
+export function deskAmpLevelName(label) {
+  const name = typeof label === "string" ? label : "";
+  return name.replace(/\s+(?:Lvl|Level)$/i, "") || name;
+}
+
+// The amp's unit, from the old card's view (`card`, `ampCard`'s): `{state,
+// kind, name, title, dials, light}`. `name` is the model's, as the old card
+// and the stage name it (by its file), cut on the unit, all of it in
+// `title` with what the file calls itself. `dials` are the levels the old
+// card puts on faders, up to three, in its order. The light only shows: lit
+// while the amp plays its model (Carla running, its links made, the model
+// read), dark otherwise, the why in its title; the amp has no switch of its
+// own here, and nothing is invented for one. Null while the card is hidden
+// (no rig, the agent busy): the unit keeps what it last showed.
+export function deskAmpUnit(card) {
+  if (!card || card.state === "hidden") return null;
+  const dark = (label, title) => ({ on: false, label, title });
+  if (card.state === "failed") {
+    const why = `The amp could not be read: ${card.why}`;
+    return { state: "failed", kind: "Amp", name: "Not read", title: why, dials: [], light: dark("Amp: not known", why) };
+  }
+  if (card.state !== "up") {
+    const why = card.why || "This rig has no amp.";
+    return { state: card.state, kind: "Amp", name: "No amp", title: why, dials: [], light: dark("Amp: none", why) };
+  }
+  const m = card.model;
+  const name = m ? m.name : "No model";
+  const title = m ? [`Amp: ${m.name}`, m.stored, m.declared ? `It calls itself ${m.declared}` : null].filter(Boolean).join("\n")
+    : "Amp: no model named.";
+  const fault = card.down ? "Carla is not running: restart the rig to bring the amp back."
+    : card.unwired ? card.unwired.title : m && m.problem ? m.problem : !m ? "The amp names no model." : null;
+  return {
+    state: "up", kind: "Amp", name, title,
+    dials: card.faders.slice(0, DESK_DIALS).map((f) => ({ ...f, short: deskAmpLevelName(f.label) })),
+    light: fault ? dark("Amp: not playing", `Amp: ${fault}`)
+      : { on: true, label: "Amp: playing", title: `Amp: playing ${name}.\nIts light only shows: the amp is not switched off from here.` },
+  };
+}
+
+// The amp's More: as a plugin's (`deskMoreKey`), held in Play by the same
+// row ("panel": the panel opens in Edit), in the amp's own words.
+export function deskAmpMore({ locked = false, open = false } = {}) {
+  const held = playHeld(locked, "panel") ? { text: PLAY_HELD_WORDS,
+    title: "Held in Play: the amp's model is changed in Edit; its levels are on its unit. Edit to change it." } : null;
+  const shown = !held && !!open;
+  return {
+    label: DESK_MORE_WORDS, held, open: shown, aria: "The amp's model and levels",
+    title: held ? `The amp's model and levels.\n${held.title}`
+      : shown ? "The amp's model and levels are open. Press to close them."
+        : "The amp's model, its levels and the model picker.",
+  };
+}
+
+// The amp's panel, from the old card's view (`card`, `ampCard`'s, read
+// with no lock: Play is the rule's, here): `{model, notes, faders, shown,
+// picker, load}`, or null where there is no amp up. `model` and each of
+// `notes` are `{text, title}`, the text a word or a few (cut on the page),
+// all of it in the title (the review's observation 29). `picker`: the old
+// picker's models, the one chosen (`value`), and why it cannot be used.
+// `load`, the key that loads the model chosen: `{label, held, off, busy,
+// armed, armKey, title, aria, tell}` as a channel's keys are. Held in Play
+// ("amp_model", as the lock refused it); off with nothing chosen, or where
+// the old picker was off (the retired panel, Carla down, a run this agent
+// did not start, the models unreadable); busy while a change is in
+// flight (`pending`). A model change restarts the amp and cuts its sound,
+// so it asks on its own key, as the old card asked "Restart amp?": a first
+// press arms it ("Restart?", `arm`, the desk's armed key), a second loads.
+// `opts`: `locked`, `choice` (the model chosen), `pending`, `arm`.
+export function deskAmpPanel(card, opts = {}) {
+  const { locked = false, choice = null, pending = null, arm = null } = opts;
+  if (!card || card.state !== "up") return null;
+  const m = card.model;
+  const model = m
+    ? { text: m.name, title: [`Amp: ${m.name}`, m.stored, m.declared ? `It calls itself ${m.declared}` : null].filter(Boolean).join("\n") }
+    : { text: "No model", title: "The amp names no model." };
+  const notes = [];
+  const note = (title, bad, text = shortSaid(title)) => notes.push({ text, title, bad });
+  if (card.panel) note(card.note || "The rig was started with the retired panel.", false, "Started with the panel");
+  if (card.down) note("Carla is not running: restart the rig to bring the amp back.", true, "Carla down");
+  if (card.unwired) note(card.unwired.title, true, card.unwired.text);
+  if (m && m.problem) note(m.problem, true);
+  if (m && m.warning) note(m.warning, false);
+  const options = card.picker.options;
+  const chosen = choice ? options.find((o) => o.model === choice && o.usable) || null : null;
+  const armKey = deskArmKey("model", DESK_AMP);
+  const held = playHeld(locked, "amp_model");
+  const busy = !held && !!pending;
+  const why = card.picker.why;
+  const off = held || busy ? null
+    : why ? { text: "Can't change", title: why }
+      : !chosen ? { text: "Choose first", title: "Choose a model to load first." } : null;
+  // Asked over the model playing then (`arm.over`): a model loaded
+  // underneath it, from another tab say, lets it go, since the question
+  // was asked of another amp.
+  const playing = m ? m.stored : null;
+  const armed = !held && !busy && !off && !!arm && arm.key === armKey && (arm.over === undefined || arm.over === playing);
+  const base = chosen ? `Load ${chosen.label}` : "Load a model";
+  const tell = armed ? `Press Load again to load ${chosen.label}: the amp restarts` : null;
+  const load = {
+    label: armed ? DESK_ARM_WORDS.restart : "Load", held, off, busy, armed, armKey, aria: base, tell, playing,
+    title: held ? `${base}.\n${held.title}`
+      : busy ? `Loading ${modelName(pending)}…`
+        : off ? `${base}.\n${off.title}`
+          : armed ? `${tell}.\nLeft alone, it is not done.`
+            : `${base}: the amp restarts on it, and its sound cuts out meanwhile. Press twice: a first press asks. Undo puts the model back.`,
+  };
+  return {
+    model, notes, faders: card.faders, shown: card.shown,
+    picker: { options, value: chosen ? chosen.model : "", disabled: !!held || !!why, title: held ? held.title : why || null },
+    load,
+  };
+}
+
+// The channel the amp plays in front of, by the running rig's file
+// (`filed`, its channels): the first fed from the guitar's input, else the
+// first. Where a rig with no amp is offered one (`deskAmpOffer`), it is
+// offered in that channel's panel. Null with no file read.
+export function deskAmpChannel(filed) {
+  const all = Array.isArray(filed) ? filed : [];
+  const c = all.find((x) => x && x.input === GUITAR_ROLE) || all[0] || null;
+  return c ? c.name : null;
+}
+
+// What the old card offered a rig with no amp (`card`, `ampCard`'s
+// "none"), in the panel of the channel the amp would play in front of
+// (`deskAmpChannel`, `channel`): **Amp on**, for a run started with no amp
+// whose file has one (the rig restarted with it), or **Add amp**, for a
+// file with none (a model of amp/models written into it, and the rig
+// restarted with it). Each restarts the rig, so each asks on its own key,
+// as With amp does: a first press arms it ("Restart?"), a second acts. A
+// refusal over unsaved changes arms it again (`arm.what` "discard",
+// "Drop?"), and a press then drops them, as the old card's "Restart anyway"
+// and "Add anyway" did. Held in Play ("amp_on", "add_amp"). Null where
+// neither is offered. `{which, rig, options, value, words, key}`; `key` as
+// a channel's keys. `opts`: `locked`, `choice` (the model chosen to add),
+// `arm`, `busy` (an add or a start, stop or restart in flight).
+export function deskAmpOffer(card, opts = {}) {
+  const { locked = false, choice = null, arm = null, busy: running = false, channel = "" } = opts;
+  if (!card || card.state !== "none" || (!card.ampOn && !card.addAmp)) return null;
+  const add = !!card.addAmp;
+  const rig = add ? card.addAmp.rig : card.ampOn.rig;
+  const which = add ? "ampadd" : "ampon";
+  const word = add ? "Add amp" : "Amp on";
+  const armKey = deskArmKey(which, channel);
+  const held = playHeld(locked, add ? "add_amp" : "amp_on");
+  const options = add ? card.addAmp.options : [];
+  const chosen = add && choice ? options.find((o) => o.model === choice && o.usable) || null : null;
+  const why = add ? card.addAmp.why : card.ampOn.why;
+  const busy = !held && !!running;
+  const off = held || busy ? null
+    : why ? { text: "Can't now", title: why }
+      : add && !chosen ? { text: "Choose first", title: `Choose a model to add to ${rig} first.` } : null;
+  const asked = !held && !busy && !off && !!arm && arm.key === armKey ? arm.what || "restart" : null;
+  const base = add ? (chosen ? `Add ${chosen.label} to ${rig}` : `Add an amp to ${rig}`) : `Restart ${rig} with its amp`;
+  const tell = !asked ? null
+    : asked === "discard" ? `Unsaved changes: press ${word} again to drop them and restart ${rig}`
+      : add ? `${rig} gains ${chosen.label} and restarts: press Add amp again` : `${rig} restarts with its amp: press Amp on again`;
+  return {
+    which, rig, options, value: chosen ? chosen.model : "",
+    words: { text: "No amp", title: card.why || `${rig} has no amp.` },
+    key: {
+      label: asked ? DESK_ARM_WORDS[asked] : word, held, off, busy, armed: !!asked, armKey, aria: base, tell,
+      title: held ? `${base}.\n${held.title}`
+        : busy ? "Waiting for the rig…"
+          : off ? `${base}.\n${off.title}`
+            : asked ? `${tell}.\nLeft alone, it is not done.`
+              : add ? `${base}: its file gains the amp, and the rig restarts with it, the sound cut meanwhile. Press twice: a first press asks.`
+                : `${base}: the sound cuts out while it restarts. Press twice: a first press asks.`,
+    },
+  };
+}
+
+// The limiter's unit on the Master tab (#137): the old Master tab's
+// read-only line (`limiterLine`), as a unit pinned at its foot. `{name,
+// line, title, on, warn}`: `line` is short and cut on the page, `title`
+// the old line whole (the review's observation 29). Its light only shows:
+// lit while the limiter is in and not bypassed. Null off the master.
+export function deskLimiter(track, live) {
+  const said = limiterLine(track, live);
+  if (!said) return null;
+  if (!said.present) {
+    return { name: "Limiter", line: "None · restart to put it in", title: said.text, on: false, warn: true,
+      label: "Limiter: none" };
+  }
+  if (said.bypassed) {
+    return { name: "Limiter", line: "Bypassed · restart the rig", title: said.text, on: false, warn: true,
+      label: "Limiter: bypassed" };
+  }
+  // Its threshold not read from Sushi: the ceiling is not stated as fact
+  // (the old line's fallback says the rig's own −1 as if read).
+  if (!said.read) {
+    return { name: "Limiter", line: "Ceiling not read · not set from here", on: true, warn: false, label: "Limiter: in",
+      title: `Limiter: mda Limiter, last on the master. Its ceiling was not read from Sushi; the rig sets it at ${minus(LIMITER_CEILING_DBFS.toFixed(1))} dBFS. A safety net the rig always has, not set from here.` };
+  }
+  return { name: "Limiter", line: `${said.ceiling} ceiling · not set from here`, title: said.text, on: true, warn: false,
+    label: "Limiter: in" };
 }
 
 // ---------------------------------------------------------------- the desk's left column (#desk)

@@ -202,13 +202,16 @@ def test_the_rack_shows_the_open_chain_as_units_and_a_tab_per_channel_and_master
         expect(p.locator('.desk-unit[data-unit="octave"] .desk-light')).to_have_attribute("aria-pressed", "false")
         expect(p.locator('.desk-unit[data-unit="octave"]')).to_have_attribute("data-on", "false")
         expect(p.locator('.desk-unit[data-unit="delay"] .desk-light')).to_have_attribute("aria-label", "delay: on")
-        # The vocal's chain, then the master's: no plugins of its own, eight blanks.
+        # The vocal's chain, then the master's: no plugins of its own, seven
+        # blanks and its limiter pinned in the eighth place
+        # (test_ui_desk_amp.py, the plan's pull request 12).
         p.locator('.desk-tab[data-tab="vocal"]').click()
         rack_drawn(p, ["vocal_delay"])
         expect(p.locator('.desk-tab[data-tab="vocal"]')).to_have_attribute("aria-selected", "true")
         p.locator('.desk-tab[data-tab="master"]').click()
-        expect(p.locator(".desk-unit.desk-blank")).to_have_count(8)
-        assert units(p) == [None] * 8
+        expect(p.locator(".desk-unit.desk-blank")).to_have_count(7)
+        expect(p.locator(".desk-limiter-unit")).to_be_visible()
+        assert units(p) == [None] * 7
         # A tablist's keys: the arrows go round.
         p.locator('.desk-tab[data-tab="master"]').press("ArrowRight")
         expect(p.locator('.desk-tab[data-tab="board"]')).to_have_attribute("aria-selected", "true")
