@@ -5352,10 +5352,14 @@ export function busyWord(busy) {
 }
 
 // GET /record's `unavailable` codes (agent.py `record_route`,
-// `record_refusal`): which say the recorder is wrong, and which that this
-// run does not record from here, which is no fault of the recorder's.
-const RECORD_BAD = { no_recorder: "no recorder", recorder_timeout: "not answering" };
-const RECORD_OFF = { no_rig: "off", v1: "old run", panel: "old run" };
+// `record_refusal`), with a rig up: the word each lights the Record lamp
+// red with. The owner's decision of 2 Dec 2026: the lamp is red whenever
+// the recorder cannot record, whatever the reason, an old run (`v1`, the
+// retired panel's) as much as a recorder gone; it was dark for an old run.
+// Dark only where there is no rig to record (`no_rig`: the rig went down
+// between /health and GET /record), as with no rig up at all.
+const RECORD_BAD = { no_recorder: "no recorder", recorder_timeout: "not answering", v1: "old run", panel: "old run" };
+const RECORD_OFF = { no_rig: "off" };
 
 // The agent's last error, by its kind (agent.py `_remember`). Those it
 // clears once they are over light a lamp while they hold: `lifecycle` (a
@@ -5660,6 +5664,9 @@ const PLAY_SUMMARY = "dials, a plugin's light, Mute, the master and Undo work; t
 export const PLAY_RULE = {
   // Live in both: what is played, not what the rig is built of.
   dial: { play: "live" },
+  // The Song plate's Next (the plan's pull request 8): pedal C's job, which
+  // never asks twice, so neither does the key that makes the same call.
+  next: { play: "live" },
   bypass: { play: "live" },
   mute: { play: "live" },
   master: { play: "live" },
@@ -6038,4 +6045,134 @@ export function deskPanelKept(open, now = {}) {
   if (now.tab !== open.tab) return null;
   const names = Array.isArray(now.names) ? now.names : [];
   return names.includes(open.name) ? open : null;
+}
+
+// ---------------------------------------------------------------- the desk's left column (#desk)
+// Tuner, Song and Record (the plan's pull request 8; the review's
+// observations 31, 33, 34 and 35). Three plates of fixed size whose parts
+// never move: only words, lights, the tuner's needle and the meters change.
+// Each reads what the stage already reads (GET /tuner, /health's setlist,
+// GET /record and its levels) through the stage's own decisions
+// (`tunerView`, `songBand`, `recordBar`, `spaceView`), and its keys make the
+// stage's calls. Nothing here is new to the agent.
+
+// The Tuner plate: `{note, octave, cents, word, tone, needle, has, title}`.
+// `tunerView`'s reading, always shown: a rig with no tuner says "No tuner",
+// one hearing nothing "No note", both greyed with the needle at the centre,
+// so the plate is the same whatever it hears. `needle` is 0 to 100 along
+// the scale, −50 cents at 0. `tone` "in", "off" or "none".
+export function deskTuner(answer) {
+  const body = answer && answer.ok ? answer.body : null;
+  const said = body && typeof body.state === "string" ? body.state : null;
+  if (said && TUNER_ABSENT.includes(said)) {
+    const why = body.reason ? ` ${body.reason[0].toUpperCase()}${body.reason.slice(1)}.` : "";
+    return { note: "—", octave: "", cents: "—", word: "No tuner", tone: "none", needle: 50, has: false,
+      title: `Tuner: none.${why} ${TUNER_WHERE}` };
+  }
+  const view = tunerView(answer, true);
+  return { note: view.note, octave: view.octave, cents: view.centsText, word: view.verdict, tone: view.tone,
+    needle: view.has ? view.needle : 50, has: view.has, title: view.title };
+}
+
+// The Song plate: `{count, now, next, title, key}`, the stage's song band
+// (`songBand`, as locked: nothing here opens the list) laid out one way
+// at every width (the review's observation 31). Its key is Next: what pedal
+// C does with a setlist playing, `POST /rig/setlist/next`, one press in
+// Play or Edit, as C (`PLAY_RULE`'s "next"). `key`: `{label, held, busy,
+// title}`; `held` (`{text, title}`, for the message line) where there is
+// no next song to go to, `busy` while a song change from this page runs.
+// With no setlist the plate keeps its size and says so ("No setlist"),
+// and Next is held, why in its title. `control` is `nextControl`'s ("C").
+export const DESK_NEXT_WORDS = "Next";
+export function deskSong(health, { control = null, pending = false, locked = false } = {}) {
+  const pedal = control ? ` Pedal ${control} does the same.` : "";
+  const band = songBand(health, { control, locked: true, pending });
+  const play = playHeld(locked, "next");
+  const key = (title, held = null, busy = false) => ({ label: DESK_NEXT_WORDS, held: play || held, busy,
+    title: [`Next song.${pedal}`, title, play ? play.title : null].filter(Boolean).join("\n") });
+  if (!band) {
+    const rig = health && health.ok ? health.body.rig || {} : {};
+    const why = !health || !health.ok ? "The agent is not answering, so no setlist is known."
+      : !rig.running ? "No rig is up: start one, then play a setlist."
+        : "No setlist is playing: play one, and Next steps through its songs.";
+    return { count: "No setlist", now: "—", next: "Next · —", title: why, key: key(why, { text: "No setlist", title: why }) };
+  }
+  const count = `${band.countText} · ${band.name}`;
+  if (band.problem) {
+    return { count, now: "Unreadable", next: "Next · —", title: band.hereTitle,
+      key: key(band.next.title, { text: "Unreadable", title: band.next.title }) };
+  }
+  const next = `Next · ${band.next.value}`;
+  if (pending) return { count, now: band.title, next, title: band.hereTitle, key: key("Wait: a song change is under way.", null, true) };
+  if (band.next.song === null) {
+    return { count, now: band.title, next, title: band.hereTitle, key: key(band.next.title, { text: "No next song", title: band.next.title }) };
+  }
+  return { count, now: band.title, next, title: band.hereTitle, key: key(`${band.next.title} Not an Undo step.`) };
+}
+
+// A take's short name for the Record plate: "take 02" for the agent's own
+// names (`<rig>-<date>-take-<nn>`), else the name as it is.
+export function takeShort(name) {
+  if (typeof name !== "string" || !name) return null;
+  const m = /-take-(\d+)$/.exec(name);
+  return m ? `take ${m[1]}` : name;
+}
+
+// The Record plate: `{state, word, tone, title, recording, foot, footTone,
+// footTitle, key}`, the stage's record bar (`recordBar`) in a key and a
+// well. The key is Record, or Stop while a take runs (the review's
+// observation 33: the rig's Stop is the Rig plate's, never here), in the
+// page's sans (34), red while recording. The well says the state once, in
+// a word or two with the take ("Ready · take 02", "Recording · take 02",
+// "No recorder"), and why it cannot record is in the titles, never said
+// twice (35). Where nothing can be recorded the key stays, unlit and held,
+// its title the reason. Record and Stop work in Play, as on the stage
+// (`PLAY_RULE`'s "record"). `key`: `{label, op ("start", "stop" or null),
+// lit, held, busy, title}`. `foot`: the stems a take records and how long
+// one fits ("5 stems · 11 h left").
+export function deskRecord(health, answer, { pending = null, locked = false } = {}) {
+  const bar = recordBar(health, answer, "", pending);
+  const body = answer && answer.ok ? answer.body : null;
+  const agentUp = !!(health && health.ok);
+  const rig = agentUp ? health.body.rig || {} : {};
+  const play = playHeld(locked, "record");
+  const stems = body && Array.isArray(body.stems) ? body.stems.length : 0;
+  const space = bar.state === "idle" || bar.state === "recording" ? spaceView(body.space) : null;
+  const foot = bar.state === "idle" || bar.state === "recording"
+    ? [stems ? `${stems} stem${stems === 1 ? "" : "s"}` : null, space ? space.text : null].filter(Boolean).join(" · ") : "";
+  const footTitle = [bar.stems || null, space ? space.title : null].filter(Boolean).join("\n");
+  const out = (state, word, tone, title, key) => ({ state, word, tone, title, recording: state === "recording",
+    foot, footTone: space && space.tone ? space.tone : "", footTitle,
+    key: { held: null, busy: false, lit: false, op: null, ...key, held: play || key.held || null,
+      title: play ? `${key.title}\n${play.title}` : key.title } });
+  if (bar.state === "recording") {
+    const stopping = bar.stop.disabled;
+    const take = takeShort(bar.name);
+    return out("recording", stopping ? "Stopping…" : `Recording${take ? ` · ${take}` : ""}`, "rec",
+      `Recording ${bar.name}${bar.stems ? `: ${bar.stems}` : ""}`,
+      { label: stopping ? "Stopping…" : "Stop", op: "stop", lit: true, busy: stopping,
+        title: `Stop the take, ${bar.name}. Nothing is lost.` });
+  }
+  if (bar.state === "idle") {
+    const starting = bar.record.disabled;
+    const take = takeShort(bar.default);
+    return out("idle", starting ? "Starting…" : `Ready${take ? ` · ${take}` : ""}`, "",
+      bar.default ? `The next take is ${bar.default}.` : "A take can be recorded.",
+      { label: starting ? "Starting…" : "Record", op: "start", busy: starting,
+        title: `Record a take${bar.default ? `, ${bar.default}` : ""}.` });
+  }
+  // Nothing can be recorded now: one word in the well, the reason in the
+  // titles, and the key held in its place.
+  let word;
+  if (!agentUp) word = "Off";
+  else if (!rig.running) word = "No rig";
+  else if (bar.state === "busy") word = "Waiting";
+  else if (bar.state === "unknown") word = "Asking";
+  else if (answer && !answer.ok) word = "Not answering";
+  else word = { no_rig: "No rig", no_recorder: "No recorder", recorder_timeout: "Not answering", v1: "Old run",
+    panel: "Old run" }[body.code] || "Can't record";
+  const reason = bar.reason || "Nothing can be recorded now.";
+  const bad = agentUp && rig.running && bar.state === "unavailable" && !(body && RECORD_OFF[body.code]);
+  return out(bar.state, word, bad ? "bad" : "", reason,
+    { label: "Record", held: { text: word, title: reason }, title: `Record: ${reason}` });
 }
