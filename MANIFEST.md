@@ -9713,8 +9713,34 @@ eleventh step), Save as's restart offer, dragging songs and rigs.
 openers, focus and Tab order; Play's holds, each press refused and nothing
 sent; a song's second press only where it switches rig; the old page's
 calls, with Undo; and an `assert_holds` walk. Each failed on a build
-broken for it. Two old tests changed: `test_ui_desk_rack.py` counts the
+broken for it; the rows' rebuild (drawn in place) had no such test until
+the review below. Two old tests changed: `test_ui_desk_rack.py` counts the
 rack's held keys in Play with Add, and asserts Add held; the pedal
 popover's "press outside" in `test_ui_desk_keys.py` moves from the Rig
 plate's name, now a key, to the Load plate's figure. Neither was loosened.
 Not run on the rig or a touch screen. *(2026-12-03)*
+
+**The desk's library, after its review** (#304). Seven findings. **Tab
+reached the rack's keys under the library**: only the dials and left ears
+were made inert, so Tab from the panel's last control landed on a hidden
+unit's Remove; every unit is now inert while the library shows.
+**The Song plate opened the setlist last looked at**, not the one a pedal
+or another page had started, and Go on its song acted at once, changing
+setlist mid-set: the plate opens on the setlist playing, and Go on a song
+of another setlist asks on its key ("Change?"), in Play and in Edit, rig
+switched or not. **A revert's question was lost** when another tab was
+opened before the agent answered: the line says "Not reverted", and the
+key asks it on the Rigs tab's return. **An opener closing the library**
+gave the focus to the opener that had opened it; it goes to the one
+pressed. **Add could not close its Plugins in Play**: closing wins over
+the hold (`deskOpener`). **The desk's saves stayed "Reading…"** where the
+rack's Revert… was left open for another rig; and, found by its test, a
+rig with no saves stayed "Reading…" for ever: the saves' key, cut down
+when the rows came to be drawn in place, told loading from empty by
+neither. The seventh point, that rows are rebuilt only when what they
+list changes, now has a test: a rig's channels read and a song becoming
+the one playing keep the key and the focus on it. A save's age, drawn in
+place too, has none (it changes by the minute). Eight tests, each failing
+with its fix taken out; the revert test also waits for Undo to hold the
+revert before pressing it, which one run in five did not.
+*(2026-12-03)*

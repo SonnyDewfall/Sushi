@@ -1491,7 +1491,7 @@ What works in it so far:
   | In Play | Actions |
   |---|---|
   | Live, as in Edit | a dial (a plugin's or the amp's levels), a plugin's light, Mute, the master, Undo, Record and Stop the take, the tuner, Next (pedal C's job, which never asks twice), Save, Start, Stop (which asks on its own key), dismissing a problem, leaving a setlist, opening the library (looking changes nothing) |
-  | Allowed, a second press when it switches rig | picking a song from a setlist (the library's Go) |
+  | Allowed, a second press when it switches rig or changes setlist | picking a song from a setlist (the library's Go) |
   | Held | adding, removing or moving a plugin; a pedal's assignment; the amp's model, turning it on, adding one; a channel's volume; a plugin's other controls (#280.3); a pedal's blend; adding, loading, removing or moving a channel, or changing its input; a reload; a setlist's edits; switching rig from the rigs; Revert; New rig, Save as, rename and Delete |
 
   An action not in the table is held. Play holds everything the rack's and
@@ -1737,11 +1737,15 @@ What works in it so far:
   and the count) Plugins; each is a key, its edge lit while its tab shows,
   pressed again it closes, and the panel follows it in the keyboard's
   order. The focus goes to the tab shown; the arrows move along the tabs
-  (one tab stop for the three); Close, Escape and the opener close it, the
-  focus back on the opener. The Rig plate and the Song plate open it in
-  Play too (looking changes nothing), and it stays open as Play comes on,
-  across a rig switched and the rack's tabs; Add is held in Play, as every
-  key that adds a plugin is.
+  (one tab stop for the three); Close, Escape and an opener close it, the
+  focus back on the opener pressed (or, for Close and Escape, the one that
+  opened it). While it shows, every unit under it is out of the keyboard's
+  way (`inert`), so Tab from its last control leaves the rack. The Rig
+  plate and the Song plate open it in Play too (looking changes nothing),
+  and it stays open as Play comes on, across a rig switched and the rack's
+  tabs; Add is held in Play, as every key that adds a plugin is, except on
+  its Plugins tab shown, where it closes it (closing wins). The Song plate
+  opens on the setlist playing, whichever was last looked at.
   **Rigs**: every rig of config/rigs/, its name in the serif, its channels
   in a word ("2 channels", the detail in its `title`), with **Start** (no
   rig up) or **Switch**, and **Delete**; the rig up says "Up now", its keys
@@ -1773,12 +1777,18 @@ What works in it so far:
   whose rig is not the one up, in Play and in Edit: a first press arms the
   key in place, red, "Switch?", the line saying "Press Go again to switch
   to clean for song 2"; a second acts; Escape, the focus leaving or 8 s
-  lets it go (`deskArmPress`). A song on the rig up goes at once. Delete,
+  lets it go (`deskArmPress`). Go on a song of a setlist other than the one
+  playing asks the same way, "Change?", rig switched or not: it changes the
+  setlist mid-set. A song of the setlist playing, on the rig up, goes at
+  once. Delete,
   Revert, New rig, the setlist edits and Add act at once, Undo taking them
   back; Save as acts at once too (Undo cannot take it back, but it changes
   no sound and loses nothing). A revert the agent refuses over unsaved
   work or a restart arms its key with that question ("Drop?",
-  "Restart?"). Rows are rebuilt only when what they list changes; a rig's
+  "Restart?"); where the agent answers after another tab was opened, the
+  line says "Not reverted", the question in its `title`, and the key asks
+  it on the Rigs tab's return. The saves listed are the running rig's,
+  whatever the rack's Revert… was left showing. Rows are rebuilt only when what they list changes; a rig's
   channels, a save's age and the song playing are drawn in place, so no
   key is rebuilt under a finger. Not on the desk yet: Stop and Save stay
   for the Rig plate (the plan's eleventh step); Save as's offer to restart
