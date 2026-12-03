@@ -9330,7 +9330,9 @@ function deskRigsDraw(lib, views) {
   const dl = state.deskLib;
   const list = R.deskRigRows(state.health, state.rigs, { byRig: state.rigChannels, locked: state.locked, pending: state.pending,
     arm: state.deskArm, deleting: state.bin.pending });
-  deskLibPatch(r.list, JSON.stringify([list.rows.map((x) => [x.name, x.word, x.title, x.up]), list.problem, list.none, !!state.rigs]), () => {
+  // Rebuilt only when the rigs listed change; their words drawn in place, so
+  // no key is rebuilt under a finger as each rig's channels are read.
+  deskLibPatch(r.list, JSON.stringify([list.rows.map((x) => [x.name, x.up]), list.problem, list.none, !!state.rigs]), () => {
     if (!state.rigs) return h("p", { class: "desk-lib-says" }, "Reading…");
     if (!list.rows.length) {
       const why = list.none || list.problem || "";
@@ -9338,10 +9340,15 @@ function deskRigsDraw(lib, views) {
     }
     return list.rows.map((x) => h("div", { class: `desk-lib-item${x.up ? " up" : ""}`, role: "listitem", "data-rig": x.name },
       h("span", { class: "desk-lib-name", title: x.name }, x.name),
-      h("span", { class: "desk-lib-word", title: x.title }, x.word),
+      h("span", { class: "desk-lib-word" }),
       key(`r:go:${x.name}`, "desk-lib-mid"), key(`r:del:${x.name}`, "desk-lib-mid")));
   });
   for (const x of list.rows) {
+    const word = r.list.querySelector(`[data-rig="${CSS.escape(x.name)}"] .desk-lib-word`);
+    if (word) {
+      deskText(word, x.word);
+      word.title = x.title;
+    }
     views.set(`r:go:${x.name}`, { view: x.go, run: () => lifecycle(x.op, x.name) });
     views.set(`r:del:${x.name}`, { view: x.del, run: () => deskDeleteRig(x.name) });
   }
@@ -9371,17 +9378,20 @@ function deskRigsDraw(lib, views) {
   deskSavesRead(false);
   const rig = save.running;
   const rows = rig && state.revert.rig === rig ? R.revertRows(state.revert.list, Date.now(), clockDay) : null;
-  deskLibPatch(r.points, JSON.stringify([rig, rows]), () => {
+  // Rebuilt only when the points change; how long ago each was, in place.
+  deskLibPatch(r.points, JSON.stringify([rig, rows && rows.rows ? rows.rows.map((x) => [x.id, x.title, x.sub, x.current]) : rows]), () => {
     if (!rig) return h("p", { class: "desk-lib-says" }, "—");
     if (!rows || rows.loading) return h("p", { class: "desk-lib-says" }, "Reading…");
     if (rows.problem) return h("p", { class: "desk-lib-says", title: rows.problem }, "Unreadable");
     if (rows.empty) return h("p", { class: "desk-lib-says", title: rows.notes.join(" ") }, "No saves yet");
     return rows.rows.map((row) => h("div", { class: `desk-lib-item${row.current ? " up" : ""}`, role: "listitem", "data-point": row.id },
       h("span", { class: "desk-lib-name desk-lib-point", title: [row.title, row.sub].filter(Boolean).join(" · ") }, row.title),
-      h("span", { class: "desk-lib-word", title: row.current ? "The file is this save now." : row.sub }, row.current ? "Now" : row.ago || ""),
+      h("span", { class: "desk-lib-word", title: row.current ? "The file is this save now." : row.sub }),
       key(`r:rev:${row.id}`, "desk-lib-mid")));
   });
   for (const row of rows ? rows.rows : []) {
+    const word = r.points.querySelector(`[data-point="${CSS.escape(row.id)}"] .desk-lib-word`);
+    if (word) deskText(word, row.current ? "Now" : row.ago || "");
     views.set(`r:rev:${row.id}`, { view: R.deskRevertKey(row, { rig, locked: state.locked, arm: state.deskArm,
       pending: state.revert.pending, off: file.revertOff }), run: (armed) => deskRevert(rig, row, armed) });
   }
@@ -9413,7 +9423,8 @@ function deskSetlistsDraw(lib, views) {
 
   const pending = ui.pending === "song" || !!state.pending;
   const editing = ui.pending === "edit";
-  deskLibPatch(s.songs, JSON.stringify([open ? open.name : null, rows]), () => rows.map((row) => h("li", {
+  // Rebuilt only when the songs change, not as one becomes the current one.
+  deskLibPatch(s.songs, JSON.stringify([open ? open.name : null, rows.map((x) => [x.rig, x.title, x.missing])]), () => rows.map((row) => h("li", {
     class: `desk-lib-song${row.missing ? " missing" : ""}`, "data-index": row.index, "data-rig": row.rig },
   h("span", { class: "desk-lib-n" }, String(row.n)),
   h("span", { class: "desk-lib-name", title: row.missing ? row.why : `Song ${row.n}: ${row.rig}` }, row.title),
