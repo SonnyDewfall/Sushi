@@ -9680,3 +9680,41 @@ under way. **An armed key that could no longer act** (the file read again
 making it the last channel, a restart) kept the line asking for its
 second press: it lets go (`deskArmKept`). Each has a test that fails with
 its fix taken out. *(2026-12-03)*
+
+**The desk's library** (the plan's tenth step; the review's observations
+14, 38 to 42, 43 and 45). Rigs, Setlists and Plugins, three tabs of the
+panel over the rack, which for them takes the rack's whole frame. The Rig
+plate's name opens Rigs, the Song plate's well Setlists, and a new **Add**
+in the rack's head (between the tabs and the count, the head now 44 px)
+Plugins (`deskOpener`); the panel follows its opener in the keyboard's
+order, the focus on its tab, the arrows along the tabs, Escape back to the
+opener. Each tab makes the old page's calls through the old functions:
+Start, Switch, Delete, New rig (the New rig screen's form, its width's
+reasons in its title), Save as and Revert (`deskRigRows`, `deskRigFile`,
+`deskRevertKey`); a setlist picked, Go, Up, Down, Remove, a song added at a
+place, Leave, a new setlist and Delete (`deskSongKeys`,
+`deskSetlistKeys`; the setlists named alone, observation 40; a rig's songs
+in words, observation 42); the Library's plugins by kind, searchable, Add
+at the place chosen (`deskAddPlaces`, `deskPluginKey`; `addFrom` split so
+the drawer and the desk share `addPlugin`). **Play** holds every key that
+changes a file or the rig's shape, the reason in its title; Start, Leave
+and Go are live, and the openers but Add (a new "library" row in
+`PLAY_RULE`, live). **The one rule for "are you sure?"** is checked
+against history.py: Switch and a song that switches rig are no Undo step,
+so they ask on their own key (`deskArmPress`, "Switch?"), in Play and in
+Edit; a song on the rig up goes at once. Delete (a `bin` step: the design
+review's 4.2 listed it as not undoable, and it is), Revert, New rig, the
+setlist edits and an add act at once; Save as too, which Undo cannot take
+back but which loses nothing. A revert the agent refuses arms its key with
+the question. Rows are rebuilt only when what they list changes, the rest
+drawn in place. Not built: Stop and Save in Rigs (the Rig plate's, the
+eleventh step), Save as's restart offer, dragging songs and rigs.
+`tests/test_ui_desk_library.py`, new, 15 tests: rig.js's decisions; the
+openers, focus and Tab order; Play's holds, each press refused and nothing
+sent; a song's second press only where it switches rig; the old page's
+calls, with Undo; and an `assert_holds` walk. Each failed on a build
+broken for it. Two old tests changed: `test_ui_desk_rack.py` counts the
+rack's held keys in Play with Add, and asserts Add held; the pedal
+popover's "press outside" in `test_ui_desk_keys.py` moves from the Rig
+plate's name, now a key, to the Load plate's figure. Neither was loosened.
+Not run on the rig or a touch screen. *(2026-12-03)*
