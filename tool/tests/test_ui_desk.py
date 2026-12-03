@@ -648,22 +648,25 @@ def test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions(brow
         assert [top.nth(i).locator(".desk-legend").inner_text() for i in range(6)] == [w.upper() for w in PLATES]
         under = p.locator(".desk-body .desk-plate")
         assert [under.nth(i).get_attribute("aria-label") for i in range(5)] == REGIONS
-        # The region still to come is a frame and nothing else: a legend of
-        # one word. The rack is filled (pull request 5, test_ui_desk_rack.py):
-        # its legend first, then its tabs. Those are held, as the chain is,
-        # until /profiles first answers (`profilesDue`), which `desk_page`
-        # does not wait for: read once they are there. Tuner, Song and
-        # Record are filled (pull request 8, test_ui_desk_left.py): each its
-        # legend first.
+        # Every region is filled. The rack (pull request 5,
+        # test_ui_desk_rack.py): its legend first, then its tabs. Those are
+        # held, as the chain is, until /profiles first answers
+        # (`profilesDue`), which `desk_page` does not wait for: read once
+        # they are there. The mix (pull request 9, test_ui_desk_mix.py): its
+        # legend first, then its strips, drawn from the same chain, so held
+        # with it. Tuner, Song and Record (pull request 8,
+        # test_ui_desk_left.py): each its legend first.
         expect(p.locator(".desk-rack .desk-tab").first).to_have_text("board")
+        expect(p.locator(".desk-mix .desk-strip-name").first).to_have_text("board")
         for i in range(5):
             text = under.nth(i).inner_text().strip().lower()
             if REGIONS[i] == "Rack":
                 assert text.split("\n")[:2] == ["rack", "board"]
-            elif REGIONS[i] in ("Tuner", "Song", "Record"):
-                assert text.split("\n")[0] == REGIONS[i].lower()
+            elif REGIONS[i] == "Mix":
+                assert text.split("\n")[:2] == ["mix", "board"]
             else:
-                assert text == REGIONS[i].lower()
+                assert REGIONS[i] in ("Tuner", "Song", "Record"), REGIONS[i]
+                assert text.split("\n")[0] == REGIONS[i].lower()
         # The mock-up's widths, and one screen: nothing scrolls.
         widths = p.evaluate("() => [...document.querySelectorAll('.desk-top > .desk-plate')].map((e) => e.getBoundingClientRect().width)")
         assert widths == [372, 270, 126, 180, 104, 136]

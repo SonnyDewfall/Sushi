@@ -9608,3 +9608,54 @@ decisions. Each failed with its fix taken out. The Play and Edit test of
 Record waits for Record not held, as asked, but passes on the old build
 too, the held moment being short; the quick-press test is what holds it.
 *(2026-12-03)*
+
+**The desk's mix** (the plan's ninth step; the review's observations 15,
+16, 18 and 50). The Mix plate, right of the rack, is a strip per channel,
+two in sight, each a fixed 55 px: the name in the serif, cut, all of it in
+its `title`; a vertical fader (a 6 px track, the accent's fill from the
+bottom, a 24 px cap); its level in a well; and More, a 44 px key. One
+channel leaves a blank strip in the second place; three or more scroll
+sideways inside the plate (a strip a wheel notch, no scroll-snap, which had
+moved the frame as a channel came), "+N more" in the plate's head. Strips
+are kept by their channel's name and reordered by moving only what is out
+of place, so nothing else moves and the focus stays. Left of each fader a
+6 px lane the fader's height is kept empty for the blend's cuffs (the
+twelfth step). **The fader is the old strip's**: the same scale, sticky
+whole dB and keys (`volumeKey`, which the old fader now uses too), and the
+same call, POST /live/parameter for the send's gain through the same
+sender, the newest value winning, sent as it is dragged, so a drag is one
+Undo step. **Play holds the faders and More** (the Play rule's
+"channel_volume" and new "channel_panel" rows), in place, faded, a press
+saying "Edit first"; a fader a MIDI blend drives is off in both modes
+(`deskFader`). **More opens the panel over the rack for the channel**:
+input (Change input's pickers, Apply), order (Left, Right: the old move up
+and down), Load (and With amp), Remove, and the channel's pedal settings,
+each key making the old strip's call and saying its words on the message
+line; a key that can do nothing now stays, `aria-disabled`, and says why
+(`deskChannelKeys`). The panel is kept by its kind and name
+(`{kind: "channel", name}`; a key with no kind is a plugin's), so a plugin
+and a channel may share a name. **Remove asks on its own key**: a first
+press arms it in place, red, "Sure?", the line saying what goes; a second
+removes; it lets go after 8 s, on Escape, or as the focus leaves
+(`deskArmPress`, new: neither page had an arm-then-act rule). Where the
+agent asks again (a restart, unsaved changes, MIDI naming the channel) the
+key arms again, "Restart?" or "Drop?" (`deskAskOf`); With amp asks the same
+way. Pedal labels are in sentence case, in the panel and the gear's popover
+(observation 16). The desk now reads roles and every rig's channels while a
+rig is up, as the old rack did, for Load's choices. Not built on the desk:
+Reload. `tests/test_ui_desk_mix.py`, new: the scale, keys and wheel against
+the old fader's POSTs; a drag sending as it goes and undone in one step;
+Play holding the faders and More, mute and the master live; the panel's
+focus, Escape and closing for Play, a rig switched and the channel removed;
+a plugin's panel and a channel's told apart; Change input, Left, Load and
+Remove against the old strip's calls; Remove armed, let go by time, Escape
+and blur, and armed again by the agent's question; MIDI dropped on the
+armed press; 1, 2, 3 and 6 channels; and an `assert_holds` walk, strict
+defaults, over the plate and all the desk but the rack, through a fader
+moved, −60 and +6, Play, a channel's panel, Remove armed, a long name and
+six channels. Two old tests changed: `test_ui_desk.py`'s screen test
+expected the Mix plate to say only "mix" and now expects its legend and
+the first strip's name; `test_ui_desk_panel.py`'s Tab test clicked the Mix
+plate's centre, "which has no control yet", and now clicks its legend,
+since the centre is a strip. Neither was loosened. Not run on the rig, a
+touch screen or a real MIDI blend. *(2026-12-03)*

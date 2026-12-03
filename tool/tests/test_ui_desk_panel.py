@@ -518,10 +518,11 @@ def test_tab_leaves_the_rack_past_the_panel_and_shift_tab_comes_back_by_the_unit
         assert "panel" not in [w for w, _, _ in rack[first_unit:]], rack
         assert rack[first_unit] == ["rack", "octave", "Remove octave"], rack
         assert [u for w, u, _ in rack[first_unit:] if w == "rack"][-1] == "delay", rack
-        # Back from after the rack (a press on the Mix plate, which has no
-        # control yet, puts the keyboard's place there): delay's keys,
-        # octave's after More, then the panel, last control first, then More.
-        p.locator('.desk-plate[aria-label="Mix"]').click()
+        # Back from after the rack (a press on the Mix plate's legend, which
+        # is no control, puts the keyboard's place there, before the mix's
+        # strips): delay's keys, octave's after More, then the panel, last
+        # control first, then More.
+        p.locator('.desk-plate[aria-label="Mix"] .desk-legend').click()
         back = []
         for _ in range(40):
             p.keyboard.press("Shift+Tab")

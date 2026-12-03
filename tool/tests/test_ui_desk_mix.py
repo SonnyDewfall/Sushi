@@ -586,6 +586,44 @@ def test_a_channels_panel_and_a_plugins_are_told_apart(browser):
         page.close()
 
 
+def removed_elsewhere(s, p):
+    status, answer = agent_client.ask(s.url, "POST", "/rig/channels/vocal/remove", {"restart": False, "rig": "electric_board"})
+    assert status == 200 and answer.get("ok", True), answer
+    expect(strip(p, "vocal")).to_have_count(0)
+
+
+def another_rig(s, p):
+    status, answer = agent_client.ask(s.url, "POST", "/rig/switch", {"config_name": "spare"})
+    assert status == 200, answer
+    expect(p.locator(".desk-rig-name")).to_have_text("spare")
+
+
+def another_screen(s, p):
+    p.evaluate("() => { location.hash = '#rack'; }")
+    p.wait_for_selector('input[name="volume-vocal_send"]')
+    p.evaluate("() => { location.hash = '#desk'; }")
+    expect(strip(p, "vocal")).to_have_count(1)
+
+
+@pytest.mark.parametrize("cause", [removed_elsewhere, another_rig, another_screen], ids=lambda f: f.__name__)
+def test_a_channels_panel_closes_when_its_channel_goes_or_the_rig_or_screen_changes(browser, cause):
+    """As a plugin's panel closes when its plugin goes, the rig switches or
+    the screen changes; vocal is in both rigs, so the rig's switch is what
+    closes it, not the name. An armed Remove is let go with it."""
+    with Served(save=True) as s:
+        (s.save.root / "config" / "rigs" / "spare.yaml").write_text(SPARE)
+        page = mix_page(browser, s)
+        p = page.page
+        opened(p, "vocal")
+        chan_key(p, "remove").click()
+        expect(chan_key(p, "remove")).to_have_text("Sure?")
+        cause(s, p)
+        closed(p)
+        expect(line(p)).not_to_have_text(re.compile("Press Remove again"))
+        expect(p.locator(".desk-strip-more").first).to_be_visible()
+        page.close()
+
+
 def test_change_input_and_left_make_the_old_strips_calls(browser):
     with Served(save=True) as s:
         page = mix_page(browser, s)
