@@ -477,6 +477,142 @@ def test_the_focus_goes_in_comes_back_and_is_never_trapped(browser):
         page.close()
 
 
+def where_focus(p):
+    """Where the focus is: in the panel, in the rack (which unit), in
+    another plate, or nowhere (the page's body)."""
+    return p.evaluate("""() => { const a = document.activeElement;
+        if (!a || a === document.body) return ['body', null, null];
+        const u = a.closest('.desk-unit');
+        const where = a.closest('#desk-panel') ? 'panel' : a.closest('.desk-rack') ? 'rack'
+          : a.closest('.desk-plate') ? 'plate' : 'page';
+        return [where, u ? u.dataset.unit || null : null, a.getAttribute('aria-label') || a.textContent.trim()]; }""")
+
+
+def test_tab_leaves_the_rack_past_the_panel_and_shift_tab_comes_back_by_the_units(browser):
+    """The review of #301: the panel came after the frame in the page, so
+    Tab from the rack's last key went back into the panel, round and round,
+    and Shift+Tab from after the rack went into the panel before the units
+    after the open one. Tab from Close goes through the panel once, the
+    keys after More, the units below, and out of the rack, on round the
+    page to the plates before it; Shift+Tab from outside comes back by the
+    last unit's keys, then the panel, then More."""
+    with Served() as s:
+        page = desk(browser, s)
+        p = page.page
+        opened(p, "octave")
+        expect(p.locator(".desk-panel-close")).to_be_focused()
+        seen = []
+        for _ in range(40):
+            p.keyboard.press("Tab")
+            seen.append(where_focus(p))
+            if seen[-1][0] == "plate":
+                break
+        places = [w for w, _, _ in seen]
+        assert "plate" in places, seen
+        out = places.index("plate")
+        # Out of the rack once: the panel, then octave's and delay's keys,
+        # never the panel again, nor the covered dials or left ears.
+        rack = seen[:out]
+        first_unit = next(i for i, (w, _, _) in enumerate(rack) if w == "rack")
+        assert all(w == "panel" for w, _, _ in rack[:first_unit]), rack
+        assert "panel" not in [w for w, _, _ in rack[first_unit:]], rack
+        assert rack[first_unit] == ["rack", "octave", "Remove octave"], rack
+        assert [u for w, u, _ in rack[first_unit:] if w == "rack"][-1] == "delay", rack
+        # Back from after the rack (a press on the Mix plate, which has no
+        # control yet, puts the keyboard's place there): delay's keys,
+        # octave's after More, then the panel, last control first, then More.
+        p.locator('.desk-plate[aria-label="Mix"]').click()
+        back = []
+        for _ in range(40):
+            p.keyboard.press("Shift+Tab")
+            back.append(where_focus(p))
+            if back[-1][2] == "All of octave's controls":
+                break
+        assert back[0][:2] == ["rack", "delay"], back
+        in_panel = [i for i, (w, _, _) in enumerate(back) if w == "panel"]
+        assert in_panel, back
+        assert all(back[i][0] == "rack" for i in range(in_panel[0])), back
+        assert "octave" in [u for w, u, _ in back[:in_panel[0]]], back
+        assert back[in_panel[0]][2] == "octave Wet-Dry Mix value", back
+        assert back[-1] == ["rack", "octave", "All of octave's controls"], back
+        page.close()
+
+
+def test_escape_during_a_drag_lets_the_drag_go_and_leaves_the_panel_open(browser):
+    """The review of #301: with the panel open, Escape in a drag closed the
+    panel and left the drag on, and letting go moved the plugin. Escape is
+    the drag's: nothing is sent, the chain is as it was, the panel stays;
+    a second Escape closes it."""
+    with Served() as s:
+        page = desk(browser, s)
+        p = page.page
+        sent = calls(p)
+        opened(p, "delay")
+        drag(p, p.locator('.desk-unit[data-unit="delay"] .desk-handle-right'), -PITCH, release=False)
+        expect(p.locator('.desk-unit[data-unit="delay"]')).to_have_class(re.compile(r"\blifted\b"))
+        p.keyboard.press("Escape")
+        expect(p.locator(".desk-unit.lifted")).to_have_count(0)
+        expect(panel(p)).to_be_visible()
+        p.mouse.up()
+        p.wait_for_timeout(1200)
+        assert plugins(s) == CHAIN
+        assert [c for c in sent if c[0] == "live/move"] == []
+        expect(panel(p)).to_be_visible()
+        expect(p.locator(".desk-panel-name")).to_have_text("delay")
+        p.keyboard.press("Escape")
+        closed(p)
+        page.close()
+
+
+def test_escape_on_another_units_more_leaves_the_focus_there(browser):
+    """Escape closes the panel wherever the focus is, and takes the focus
+    back to More only from the panel or from the open plugin's own More."""
+    with Served() as s:
+        page = desk(browser, s)
+        p = page.page
+        opened(p, "delay")
+        more(p, "overdrive").focus()
+        p.keyboard.press("Escape")
+        closed(p)
+        expect(more(p, "overdrive")).to_be_focused()
+        page.close()
+
+
+def test_the_focus_in_a_panel_whose_plugin_goes_lands_on_the_racks_tab(browser):
+    """Its plugin removed elsewhere with the focus in the panel: the focus
+    goes to the rack's open tab, not to the page's body."""
+    with Served() as s:
+        page = desk(browser, s)
+        p = page.page
+        opened(p, "delay")
+        p.locator('#desk-panel [role=slider][aria-label="delay L Delay"]').focus()
+        remove_elsewhere(s, p)
+        closed(p)
+        expect(p.locator('.desk-tab[data-tab="board"]')).to_be_focused()
+        page.close()
+
+
+def test_more_says_play_at_once_while_a_unit_is_held_by_the_pointer(browser):
+    """While a unit is dragged the places are not redrawn; each More still
+    is: Play pressed meanwhile holds every More and unlights the open one
+    at once, not when the drag ends."""
+    with Served() as s:
+        page = desk(browser, s)
+        p = page.page
+        opened(p, "delay")
+        drag(p, p.locator('.desk-unit[data-unit="overdrive"] .desk-handle-right'), 20, release=False)
+        expect(p.locator('.desk-unit[data-unit="overdrive"]')).to_have_class(re.compile(r"\blifted\b"))
+        p.locator(".desk-play").evaluate("(e) => e.click()")
+        expect(panel(p)).to_be_hidden(timeout=1500)
+        expect(p.locator(".desk-more.open")).to_have_count(0, timeout=1500)
+        expect(p.locator(".desk-unit .desk-more.held")).to_have_count(3, timeout=1500)
+        p.keyboard.press("Escape")
+        p.mouse.up()
+        expect(p.locator(".desk-unit.lifted")).to_have_count(0)
+        assert plugins(s) == CHAIN
+        page.close()
+
+
 def geometry(p):
     """The panel's box, and the More key's of the plugin it shows."""
     name = p.locator(".desk-panel-name").text_content()

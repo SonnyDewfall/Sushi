@@ -7285,29 +7285,17 @@ function deskRackPlate(regions) {
       deskPopClose(false);
     } }, regions.rackPopPanel);
   regions.rackFrame.addEventListener("scroll", () => { if (!regions.rackPop.hidden) deskPopClose(false); });
-  // The panel sits after its More key in the keyboard's order, though it is
-  // drawn after the frame: Tab from the open plugin's More goes into it,
-  // and Shift+Tab from what follows that More (`tabbableAfter`) to its last.
-  regions.rackFrame.addEventListener("keydown", (event) => {
-    if (event.key !== "Tab" || !state.deskPanel.open) return;
-    const more = deskMoreOf(state.deskPanel.open.name);
-    const inside = deskTabbables(regions.panel);
-    if (!more || !inside.length) return;
-    if (!event.shiftKey && event.target === more) {
-      event.preventDefault();
-      inside[0].focus({ preventScroll: true });
-    } else if (event.shiftKey && event.target === tabbableAfter(more, regions.panel)) {
-      event.preventDefault();
-      inside[inside.length - 1].focus({ preventScroll: true });
-    }
-  });
   // Past eight plugins, how many more (`R.deskRackCount`), at the tab
   // row's right, in a place kept whether it says anything or not.
   regions.rackCount = h("span", { class: "desk-rack-count", role: "status" });
   regions.rackPlate = h("section", { class: "desk-plate desk-rack", "aria-label": "Rack" },
     h("div", { class: "desk-rack-head" }, h("span", { class: "desk-legend", "aria-hidden": "true" }, "Rack"), regions.rackTabs,
       regions.rackCount),
-    regions.rackFrame, deskPanelPlate(regions), regions.rackPop);
+    // The panel before the frame in the page, though drawn over it: what
+    // follows the rack is reached from the rack's last key, and Shift+Tab
+    // into the rack from after it lands on that key, not in the panel.
+    // Where the panel goes in the keyboard's order is `deskTabOrder`'s.
+    deskPanelPlate(regions), regions.rackFrame, regions.rackPop);
   return regions.rackPlate;
 }
 
@@ -7391,23 +7379,6 @@ function deskPanelPlate(regions) {
   h("div", { class: "desk-panel-head" }, regions.panelTabs, regions.panelTape, regions.panelName, regions.panelLight,
     regions.panelClose),
   h("div", { class: "desk-panel-scroll" }, regions.panelBody, regions.panelPedal));
-  // Shift+Tab from its first control back to its More key, and Tab from its
-  // last on to what follows that key, as the pedal's popover does: no trap,
-  // and no dead end at a control that cannot take the focus. Caught on the
-  // way down, since a value field keeps its keys from the rest of the page.
-  regions.panel.addEventListener("keydown", (event) => {
-    if (event.key !== "Tab" || !state.deskPanel.open) return;
-    const more = deskMoreOf(state.deskPanel.open.name);
-    const inside = deskTabbables(regions.panel);
-    if (!more || !inside.length) return;
-    if (event.shiftKey && event.target === inside[0]) {
-      event.preventDefault();
-      more.focus({ preventScroll: true });
-    } else if (!event.shiftKey && event.target === inside[inside.length - 1]) {
-      const after = tabbableAfter(more, regions.panel);
-      if (after) { event.preventDefault(); after.focus({ preventScroll: true }); }
-    }
-  }, true);
   return regions.panel;
 }
 
@@ -7417,6 +7388,40 @@ function deskMoreOf(name) {
   const slot = slots.find((s) => s.keys && s.el.dataset.unit === name);
   return slot ? slot.keys.more : null;
 }
+
+// The keyboard's order while the panel is open: the page's own, with the
+// panel's controls taken from where they are in the page (before the
+// frame) and put straight after the open plugin's More. So Tab from More goes into
+// the panel, from its last control on to the key after More, and from the
+// rack's last key on past the panel out of the rack; Shift+Tab the same
+// way back. Tab is moved only where that order and the page's differ, and
+// never inside the pedal's popover, which keeps its own. Caught on the way
+// down, since a value field keeps its keys from the rest of the page.
+function deskTabOrder() {
+  const regions = state.regions;
+  const more = deskMoreOf(state.deskPanel.open.name);
+  const page = [...document.querySelectorAll(TABBABLE)].filter(canTab);
+  const inside = page.filter((c) => regions.panel.contains(c));
+  if (!more || !inside.length) return null;
+  const order = page.filter((c) => !regions.panel.contains(c));
+  order.splice(order.indexOf(more) + 1, 0, ...inside);
+  return { page, order };
+}
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Tab" || state.screen !== "desk" || !state.deskPanel.open) return;
+  const regions = state.regions;
+  if (!regions || !regions.panel || regions.panel.hidden || regions.rackPop.contains(event.target)) return;
+  const orders = deskTabOrder();
+  if (!orders) return;
+  const step = event.shiftKey ? -1 : 1;
+  const i = orders.order.indexOf(event.target);
+  if (i < 0) return;
+  const want = orders.order[i + step];
+  const natural = orders.page[orders.page.indexOf(event.target) + step];
+  if (!want || want === natural) return;
+  event.preventDefault();
+  want.focus({ preventScroll: true });
+}, true);
 
 // More, pressed: held in Play ("Edit first"); on the plugin the panel
 // shows, it closes; else the panel shows this plugin, and the focus goes
@@ -7448,11 +7453,13 @@ function deskPanelClose(refocus) {
 // value back). The focus goes back to More from the panel, More, or nowhere.
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.defaultPrevented || state.screen !== "desk" || !state.deskPanel.open) return;
+  // A unit being dragged: Escape is the drag's, which lets it go.
+  if (deskDrag && deskDrag.phase === "drag") return;
   event.preventDefault();
   const active = document.activeElement;
   const regions = state.regions;
   const back = !active || active === document.body || (regions.panel && regions.panel.contains(active))
-    || (active.dataset && active.dataset.focus === "more");
+    || active === deskMoreOf(state.deskPanel.open.name);
   deskPanelClose(back);
 });
 
@@ -7617,8 +7624,10 @@ function renderDeskRack(regions, model) {
     names: track ? track.units.map((u) => u.name) : [] });
   const panelBack = () => {
     if (!panelFocus || state.deskPanel.open) return;
-    const more = deskMoreOf(panelWas.name);
-    if (more) more.focus({ preventScroll: true });
+    // Its plugin's More where it still is; else (the plugin removed, or
+    // another tab) the rack's open tab, not the page's body.
+    const back = deskMoreOf(panelWas.name) || regions.rackTabs.querySelector('[aria-selected="true"]');
+    if (back) back.focus({ preventScroll: true });
   };
   const slots = R.deskRackSlots(track ? track.units : []);
   const count = R.deskRackCount(track ? track.units : []);
@@ -7643,6 +7652,9 @@ function renderDeskRack(regions, model) {
   // as they are drawn (lifted, and the rest making room) until the chain is
   // what the drop asked for, so nothing is drawn halfway and shuffled.
   if (deskDragHolds(track)) {
+    // The places stay, but each More says what it does now (Play pressed,
+    // the panel opened or closed meanwhile): it hangs on no place.
+    for (const slot of all) if (slot.keys && slot.el.dataset.unit) drawDeskMore(slot, slot.el.dataset.unit);
     deskPanelDraw(regions, all, track);
     panelBack();
     deskPedalPop(regions, all);
@@ -8172,17 +8184,23 @@ function drawDeskKeys(slot, unit, track, index) {
     ear.classList.toggle("failed", !!why);
     ear.title = why ? `${view.ear.title}\nRefused: ${why}` : view.ear.title;
   }
-  const more = R.deskMoreKey(unit.name, { locked: state.locked, open: !!state.deskPanel.open && state.deskPanel.open.name === unit.name });
-  deskHold(keys.more, more.held);
-  keys.more.classList.toggle("open", more.open);
-  keys.more.setAttribute("aria-expanded", String(more.open));
-  keys.more.setAttribute("aria-label", more.aria);
-  keys.more.title = more.title;
+  drawDeskMore(slot, unit.name);
   const open = pu.open === t.key && !view.pedal.held && !view.pedal.off;
   keys.pedal.classList.toggle("lit", view.pedal.lit);
   keys.pedal.dataset.pedal = t.key;
   keys.pedal.setAttribute("aria-expanded", String(open));
   keys.pedal.setAttribute("aria-controls", pedalPanelId(t.key));
+}
+
+// A unit's More: its words, and whether it is held or its panel open.
+function drawDeskMore(slot, name) {
+  const el = slot.keys.more;
+  const more = R.deskMoreKey(name, { locked: state.locked, open: !!state.deskPanel.open && state.deskPanel.open.name === name });
+  deskHold(el, more.held);
+  el.classList.toggle("open", more.open);
+  el.setAttribute("aria-expanded", String(more.open));
+  el.setAttribute("aria-label", more.aria);
+  el.title = more.title;
 }
 
 // A key's refusal by the agent, by the key and its plugin, for this run.
