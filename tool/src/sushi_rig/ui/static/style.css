@@ -1766,20 +1766,22 @@ html.on-desk .visualiser-settings { display: none; }
 .desk-tuner-well { position: relative; flex: 1; min-height: 0; overflow: hidden; --tune: var(--tuner-none); }
 .desk-tuner-well[data-tone="in"] { --tune: var(--in-tune); }
 .desk-tuner-well[data-tone="off"] { --tune: var(--accent); }
+/* The note's box holds the widest name the agent sends (tuner.py's
+   NOTE_NAMES, "#" for a sharp): D# is 121 px at 84 px. */
 .desk-tuner-note {
-  position: absolute; left: var(--space-3); top: var(--space-1); width: 104px; height: 84px; overflow: hidden;
+  position: absolute; left: var(--space-3); top: var(--space-1); width: 124px; height: 84px; overflow: hidden;
   text-align: right; white-space: nowrap; font-family: var(--display); font-weight: 600; font-size: 84px; line-height: 1; color: var(--tune);
 }
 .desk-tuner-octave {
-  position: absolute; left: 120px; top: 60px; width: 32px; height: 20px; overflow: hidden;
+  position: absolute; left: 140px; top: 60px; width: 28px; height: 20px; overflow: hidden;
   font-family: var(--mono); font-size: var(--size-name); line-height: 1; color: var(--muted);
 }
 .desk-tuner-cents {
-  position: absolute; right: var(--space-4); top: var(--space-4); width: 112px; height: 32px; overflow: hidden; text-align: right;
+  position: absolute; right: var(--space-4); top: var(--space-4); width: 96px; height: 32px; overflow: hidden; text-align: right;
   font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 30px; line-height: 1; white-space: nowrap; color: var(--tune);
 }
 .desk-tuner-word {
-  position: absolute; right: var(--space-4); top: 56px; width: 112px; height: 16px; overflow: hidden; text-align: right;
+  position: absolute; right: var(--space-4); top: 56px; width: 96px; height: 16px; overflow: hidden; text-align: right;
   font-weight: 600; font-size: var(--size-body); line-height: 1; white-space: nowrap; color: var(--tune);
 }
 .desk-tuner-scale { position: absolute; left: 20px; right: 20px; bottom: 22px; height: 44px; }

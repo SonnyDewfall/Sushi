@@ -1950,7 +1950,10 @@ async function recordStop() {
   }
   state.recordResult = { ...R.recordOutcome("stop", answer), at: noticeClock() };
   armNotices();
-  if (answer.body && answer.body.name) noteRecord(null);
+  // Accepted: ready until GET /record says more (R.recordStopped), so
+  // Record is never held "Asking" between the stop and the next read.
+  if (answer.ok) noteRecord(R.recordStopped(state.record, answer));
+  else if (answer.body && answer.body.name) noteRecord(null);
   render();
   kick();
   // The take just stopped is the newest in Takes.
@@ -4136,12 +4139,12 @@ function columnRegion(regions) {
 // rig it was about in its chip's place ("electric-clean · Added · song 4"),
 // beside the Undo that would take an edit back; gone after R.NOTICE_MS when
 // it worked, kept until dismissed when it did not.
-function setlistActivity() {
+function setlistActivity(onDesk = false) {
   const ui = state.setlistUi;
   const said = ui.said;
   if (!said) return;
   actResult({ id: actId(said, "s"), cls: `setlist-said${said.ok ? "" : " refused"}`, ok: said.ok, what: said.rig || null,
-    title: said.title, said: said.said || null, detail: said.detail || null,
+    title: onDesk && said.desk ? said.desk : said.title, said: said.said || null, detail: said.detail || null,
     dismiss: () => { ui.said = null; render(); } });
 }
 
@@ -4367,8 +4370,9 @@ async function songRequest(kind, [path, json]) {
           : "No setlist was playing." };
     } else {
       // The desk's Next (the stage has none): the song it went to, on its line.
-      const next = kind === "next" ? { title: `Song ${(answer.body.song ?? 0) + 1} · ${answer.body.title}` } : {};
-      ui.said = { ...R.songChangeSaid(answer), ...(kind === "back" ? { title: "Back" } : next), rig: answer.body.rig || null,
+      // In its own words, kept apart: the rack's zone says the old page's.
+      const desk = kind === "next" ? `Song ${(answer.body.song ?? 0) + 1} · ${answer.body.title}` : null;
+      ui.said = { ...R.songChangeSaid(answer), ...(kind === "back" ? { title: "Back" } : {}), desk, rig: answer.body.rig || null,
         at: noticeClock() };
     }
     armNotices();
@@ -7270,7 +7274,8 @@ function deskLeftPlates(regions) {
     regions.songCount, regions.songNow, regions.songNext);
   regions.next = deskKey("desk-next", R.DESK_NEXT_WORDS, { "data-focus": "next", onclick: deskNextPress });
 
-  regions.rec = deskKey("desk-rec", "Record", { "data-focus": "record", "aria-pressed": "false", onclick: deskRecordPress });
+  // No aria-pressed: its word changes (Record, Stop), which says it.
+  regions.rec = deskKey("desk-rec", "Record", { "data-focus": "record", onclick: deskRecordPress });
   regions.recState = box("desk-rec-state");
   regions.recTime = box("desk-rec-time", { role: "timer", "aria-label": "Elapsed" });
   // The meters (#139), one a stem, drawn in place (`drawDeskMeters`).
@@ -7301,7 +7306,7 @@ function deskRecordView() {
 // the setlists read again as the stage's Back is. One press, Play or Edit.
 function deskNextPress() {
   const k = deskSongView().key;
-  if (k.held) { deskRefuse(k.held); return; }
+  if (k.held) { deskHeldPress(k.held); return; }
   if (k.busy) return;
   songRequest("next", ["/rig/setlist/next", {}]);
 }
@@ -7310,7 +7315,7 @@ function deskNextPress() {
 // agent's, as the bar's untouched field sends), in Play or Edit.
 function deskRecordPress() {
   const k = deskRecordView().key;
-  if (k.held) { deskRefuse(k.held); return; }
+  if (k.held) { deskHeldPress(k.held); return; }
   if (k.busy) return;
   if (k.op === "start") recordStart("");
   else if (k.op === "stop") recordStop();
@@ -7339,8 +7344,9 @@ function renderDeskLeft(regions) {
   regions.songWell.dataset.playing = String(!!R.setlistPlaying(state.health));
   regions.songNow.title = song.now;
   deskLeftKey(regions.next, song.key);
-  // What a song change said, as the stage's activity zone says it.
-  setlistActivity();
+  // What a song change said, as the stage's activity zone says it; the
+  // desk's Next in its own words ("Song 4 · electric-delay").
+  setlistActivity(true);
 
   const rec = deskRecordView();
   deskText(regions.recState, rec.word);
@@ -7350,7 +7356,6 @@ function renderDeskLeft(regions) {
   regions.recFoot.dataset.tone = rec.footTone;
   regions.recFoot.title = rec.footTitle;
   deskLeftKey(regions.rec, rec.key);
-  regions.rec.setAttribute("aria-pressed", String(rec.recording));
   regions.rec.classList.toggle("recording", rec.recording);
   const result = state.recordResult;
   if (result) {
@@ -8436,6 +8441,13 @@ function deskAskStop() {
 // new saying, timed afresh. Gone once Edit is on, as the lock's refusals go,
 // and when the screen changes: it was about a press on this one.
 let deskHeldSaid = null, deskHeldTimer = null;
+// A press on a left-column key held: said on the line, unless it is held
+// because the agent is busy ("Waiting"), which the line says already
+// ("Busy…", over anything said) and a refusal would only repeat after.
+function deskHeldPress(held) {
+  if (held.text !== "Waiting") deskRefuse(held);
+}
+
 function deskRefuse(held) {
   deskHeldSaid = { ...held };
   clearTimeout(deskHeldTimer);

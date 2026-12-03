@@ -2681,6 +2681,20 @@ export function recordCall(name) {
 
 export const STOP_CALL = { path: "/record/stop", json: {} };
 
+// What the page holds of GET /record after a stop: the agent accepted it,
+// so the recorder is ready, and the bar stays ready (its stems, space and
+// names as last read, the take stopped among the names) until GET /record
+// answers, never "Asking" between. A stop refused keeps what was read.
+export function recordStopped(record, answer) {
+  if (!answer || !answer.ok) return record;
+  const was = record && record.ok && record.body ? record.body : {};
+  const { name, elapsed, started_at: _s, doing, said, default_name: _d, levels: _l, ...kept } = was;
+  const names = Array.isArray(was.names) ? was.names : [];
+  const stopped = (answer.body && answer.body.name) || name;
+  return { ok: true, status: 200,
+    body: { ...kept, state: "idle", names: stopped && !names.includes(stopped) ? [...names, stopped] : names } };
+}
+
 // Why a take name will not do, or null. Empty is fine: the agent names the
 // take (`default_name` below). The rule is a config's (take.check_name,
 // NAME_PATTERN).
@@ -6080,7 +6094,8 @@ export function deskTuner(answer) {
 // C does with a setlist playing, `POST /rig/setlist/next`, one press in
 // Play or Edit, as C (`PLAY_RULE`'s "next"). `key`: `{label, held, busy,
 // title}`; `held` (`{text, title}`, for the message line) where there is
-// no next song to go to, `busy` while a song change from this page runs.
+// no next song to go to or while the agent is busy (another page's switch,
+// pedal C's), `busy` while a song change from this page runs.
 // With no setlist the plate keeps its size and says so ("No setlist"),
 // and Next is held, why in its title. `control` is `nextControl`'s ("C").
 export const DESK_NEXT_WORDS = "Next";
@@ -6104,6 +6119,13 @@ export function deskSong(health, { control = null, pending = false, locked = fal
   }
   const next = `Next · ${band.next.value}`;
   if (pending) return { count, now: band.title, next, title: band.hereTitle, key: key("Wait: a song change is under way.", null, true) };
+  // Another page, or pedal C, mid-switch: the agent would refuse (409), so
+  // Next waits, held, as Record does.
+  const busy = (health.body.agent || {}).busy;
+  if (busy) {
+    const why = `${busy} is running: Next waits for it.`;
+    return { count, now: band.title, next, title: band.hereTitle, key: key(why, { text: "Waiting", title: why }) };
+  }
   if (band.next.song === null) {
     return { count, now: band.title, next, title: band.hereTitle, key: key(band.next.title, { text: "No next song", title: band.next.title }) };
   }
@@ -6128,7 +6150,9 @@ export function takeShort(name) {
 // twice (35). Where nothing can be recorded the key stays, unlit and held,
 // its title the reason. Record and Stop work in Play, as on the stage
 // (`PLAY_RULE`'s "record"). `key`: `{label, op ("start", "stop" or null),
-// lit, held, busy, title}`. `foot`: the stems a take records and how long
+// lit, held, busy, title}`; its label is one word, Record or Stop, in
+// the key's 84 px, even while a start or stop runs (busy: the well says
+// "Starting…", the title the rest). `foot`: the stems a take records and how long
 // one fits ("5 stems · 11 h left").
 export function deskRecord(health, answer, { pending = null, locked = false } = {}) {
   const bar = recordBar(health, answer, "", pending);
@@ -6150,16 +6174,16 @@ export function deskRecord(health, answer, { pending = null, locked = false } = 
     const take = takeShort(bar.name);
     return out("recording", stopping ? "Stopping…" : `Recording${take ? ` · ${take}` : ""}`, "rec",
       `Recording ${bar.name}${bar.stems ? `: ${bar.stems}` : ""}`,
-      { label: stopping ? "Stopping…" : "Stop", op: "stop", lit: true, busy: stopping,
-        title: `Stop the take, ${bar.name}. Nothing is lost.` });
+      { label: "Stop", op: "stop", lit: true, busy: stopping,
+        title: stopping ? `Stopping the take, ${bar.name}…` : `Stop the take, ${bar.name}. Nothing is lost.` });
   }
   if (bar.state === "idle") {
     const starting = bar.record.disabled;
     const take = takeShort(bar.default);
     return out("idle", starting ? "Starting…" : `Ready${take ? ` · ${take}` : ""}`, "",
       bar.default ? `The next take is ${bar.default}.` : "A take can be recorded.",
-      { label: starting ? "Starting…" : "Record", op: "start", busy: starting,
-        title: `Record a take${bar.default ? `, ${bar.default}` : ""}.` });
+      { label: "Record", op: "start", busy: starting,
+        title: starting ? "Starting the take…" : `Record a take${bar.default ? `, ${bar.default}` : ""}.` });
   }
   // Nothing can be recorded now: one word in the well, the reason in the
   // titles, and the key held in its place.

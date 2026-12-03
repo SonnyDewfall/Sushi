@@ -42,7 +42,10 @@ from test_ui_song_band import SONGS, checkout  # noqa: E402
 from test_ui_song_band import health as band_health  # noqa: E402
 from ui_fake import Playing, Served  # noqa: E402
 
+from sushi_rig.tuner import NOTE_NAMES  # noqa: E402
+
 A2 = 110.0
+DS3 = 440.0 * 2 ** (-18 / 12)  # D#3, the widest of the notes in the serif
 FIRST = "electric_board-2026-11-12-take-01"
 SECOND = "electric_board-2026-11-12-take-02"
 RED = "rgb(224, 81, 75)"
@@ -160,9 +163,12 @@ def test_the_record_plate_says_its_state_once_and_its_key_is_record_or_stop(blan
     named = record(blank, UP, rec({"state": "recording", "name": "riff-idea", "stems": STEMS}))
     assert named["word"] == "Recording · riff-idea" and named["foot"] == "5 stems"
     starting = record(blank, UP, rec({"state": "idle", "stems": STEMS, "default_name": FIRST}), pending="start")
-    assert (starting["word"], starting["key"]["label"], starting["key"]["busy"]) == ("Starting…", "Starting…", True)
+    # The key keeps its one word, which fits its 84 px; the well says the rest.
+    assert (starting["word"], starting["key"]["label"], starting["key"]["busy"]) == ("Starting…", "Record", True)
+    assert starting["key"]["title"] == "Starting the take…"
     stopping = record(blank, UP, rec({"state": "recording", "name": FIRST, "stems": STEMS, "doing": "stopping"}))
-    assert (stopping["word"], stopping["key"]["label"], stopping["key"]["busy"]) == ("Stopping…", "Stopping…", True)
+    assert (stopping["word"], stopping["key"]["label"], stopping["key"]["busy"]) == ("Stopping…", "Stop", True)
+    assert stopping["key"]["title"] == f"Stopping the take, {FIRST}…"
     # In Play, the same.
     assert record(blank, UP, rec({"state": "idle", "stems": STEMS, "default_name": FIRST, "space": SPACE}), locked=True) == idle
 
@@ -202,6 +208,37 @@ def test_a_takes_short_name(blank):
     got = rigjs(blank, "return [R.takeShort(arg[0]), R.takeShort(arg[1]), R.takeShort(''), R.takeShort(null)];",
                 [SECOND, "riff-idea"])
     assert got == ["take 02", "riff-idea", None, None]
+
+
+def test_after_a_stop_the_recorder_is_ready_until_get_record_says_more(blank):
+    """A stop the agent accepted leaves the bar ready, its stems, space and
+    names as last read, the take stopped among the names: never "Asking"
+    (unknown) until the next GET /record."""
+    was = rec({"state": "recording", "name": FIRST, "elapsed": 12.5, "started_at": "x", "stems": STEMS,
+               "space": SPACE, "names": ["older"], "said": f"recording {FIRST}"})
+    stopped = {"ok": True, "status": 200, "body": {"ok": True, "name": FIRST, "folder": "/takes/x", "seconds": 12.5}}
+    after = rigjs(blank, "return R.recordStopped(arg[0], arg[1]);", [was, stopped])
+    assert after == rec({"state": "idle", "stems": STEMS, "space": SPACE, "names": ["older", FIRST]})
+    v = record(blank, UP, after)
+    assert (v["word"], v["key"]["label"], v["key"]["op"], v["key"]["held"], v["key"]["busy"]) == (
+        "Ready", "Record", "start", None, False)
+    assert v["foot"] == "5 stems · 41 h left"
+    # Refused: what was read stands.
+    refused = {"ok": False, "status": 409, "reason": "not recording", "body": {"ok": False}}
+    assert rigjs(blank, "return R.recordStopped(arg[0], arg[1]);", [was, refused]) == was
+    # Nothing read before: ready all the same.
+    assert rigjs(blank, "return R.recordStopped(null, arg);", stopped)["body"] == {"state": "idle", "names": [FIRST]}
+
+
+def test_next_waits_while_the_agent_is_busy(blank):
+    h = band_health(2)
+    h["body"]["agent"] = {"busy": "switch"}
+    v = song(blank, h, control="C")
+    assert (v["count"], v["now"], v["next"]) == ("3 / 12 · friday-crown", "electric_board", "Next · electric-delay")
+    assert v["key"]["held"] == {"text": "Waiting", "title": "switch is running: Next waits for it."}
+    assert v["key"]["busy"] is False
+    # This page's own song change under way: busy, not held.
+    assert song(blank, h, pending=True)["key"]["busy"] is True
 
 
 def test_the_record_lamp_is_red_whenever_the_recorder_cannot_record(blank):
@@ -257,6 +294,12 @@ def posts(p, part):
 
 def playing(s):
     return s.save.state.get("setlist")
+
+
+def settled(p):
+    """A round trip from the page to the agent: a request the page sent
+    before it has been seen (its `request` event) by the time it returns."""
+    assert p.evaluate("() => fetch('/health', {cache: 'no-store'}).then((r) => r.ok)")
 
 
 def press_held(p, locator):
@@ -336,6 +379,126 @@ def test_the_tuner_follows_the_guitar(browser):
         s.rig.tuner = None
         expect(p.locator(".desk-tuner-word")).to_have_text("No tuner")
         page.close()
+
+
+def clipped(locator):
+    """Whether its words are wider than its box (cut, or ellipsed)."""
+    return locator.evaluate("(e) => e.scrollWidth > e.clientWidth")
+
+
+def test_every_note_fits_its_box_a_sharp_included(browser):
+    """The agent names a sharp with "#" (tuner.py's NOTE_NAMES); the widest,
+    D#, fits the note's box whole, beside the octave and clear of the cents."""
+    with Served() as s:
+        s.rig.tuner = cents(DS3, -20)
+        page = left_page(browser, s)
+        p = page.page
+        note = p.locator(".desk-tuner-note")
+        expect(note).to_have_text("D#")
+        expect(p.locator(".desk-tuner-octave")).to_have_text("3")
+        p.wait_for_function("() => document.fonts.status === 'loaded'")
+        assert not clipped(note)
+        # Every name the agent sends, in the box's own font, narrower than it.
+        widths = note.evaluate("""(e, names) => {
+          const cs = getComputedStyle(e), c = document.createElement('canvas').getContext('2d');
+          c.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+          return [e.clientWidth, names.map((n) => c.measureText(n).width)]; }""", list(NOTE_NAMES))
+        assert "#" in "".join(NOTE_NAMES) and max(widths[1]) <= widths[0], widths
+        n, o, c = (box(p.locator(x)) for x in (".desk-tuner-note", ".desk-tuner-octave", ".desk-tuner-cents"))
+        well = box(p.locator(".desk-tuner-well"))
+        assert n["x"] + n["width"] <= o["x"] and o["x"] + o["width"] <= c["x"] <= c["x"] + c["width"] <= well["x"] + well["width"]
+        assert not clipped(p.locator(".desk-tuner-cents"))
+        page.close()
+
+
+def test_no_key_in_the_column_is_cut_in_any_state(browser):
+    """Next, Record and Stop say their one word whole: idle, with a take
+    starting and stopping (each answer held back), recording, and held."""
+    s = setlist_served(record=True)
+    try:
+        s.save.keep_setlist(("friday-crown", 2))
+        page = left_page(browser, s)
+        p = page.page
+        keys = [p.locator(".desk-next"), p.locator(".desk-rec")]
+        assert not any(clipped(k) for k in keys)
+        waiting = []
+        p.route("**/record/start", lambda route: waiting.append(route))
+        p.route("**/record/stop", lambda route: waiting.append(route))
+        p.locator(".desk-rec").click()
+        expect(p.locator(".desk-rec-state")).to_have_text("Starting…")
+        expect(p.locator(".desk-rec")).to_have_attribute("aria-disabled", "true")
+        expect(p.locator(".desk-rec")).to_have_attribute("title", "Starting the take…")
+        assert not clipped(p.locator(".desk-rec")), p.locator(".desk-rec").inner_text()
+        waiting.pop().continue_()
+        expect(p.locator(".desk-rec")).to_have_text("Stop")
+        assert not clipped(p.locator(".desk-rec"))
+        p.locator(".desk-rec").click()
+        expect(p.locator(".desk-rec-state")).to_have_text("Stopping…")
+        assert not clipped(p.locator(".desk-rec")), p.locator(".desk-rec").inner_text()
+        waiting.pop().continue_()
+        expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Ready"))
+        s.save.keep_setlist(None)
+        expect(p.locator(".desk-next")).to_have_attribute("aria-disabled", "true")
+        assert not any(clipped(k) for k in keys)
+        p.unroute_all(behavior="wait")
+        page.close()
+    finally:
+        s.close()
+
+
+def test_next_is_held_while_the_agent_is_busy_and_says_so(browser):
+    """Pedal C mid-switch (the stand-in's switch held four seconds): Next
+    is held in place, "Waiting" and why in its title, the line saying the
+    agent is busy; a press sends nothing, where it used to post and be
+    refused (409, "Not played"). After it, Next is live again."""
+    s = setlist_served(pedals=True)
+    try:
+        s.save.keep_setlist(("friday-crown", 2))
+        page = left_page(browser, s)
+        p = page.page
+        next_key = p.locator(".desk-next")
+        expect(next_key).not_to_have_attribute("aria-disabled", "true")
+        s.lifecycle.delay = 4.0
+        sent = posts(p, "/rig/")
+        s.pedals.press("c")
+        expect(next_key).to_have_attribute("aria-disabled", "true")
+        expect(next_key).to_have_class(re.compile(r"\bheld\b"))
+        expect(next_key).to_have_attribute(
+            "title", re.compile(r"^Next song\. Pedal C does the same\.\n[a-z ]+ is running: Next waits for it\.$"))
+        # The line says the agent is busy, over anything a press would say.
+        expect(p.locator(".desk-msg-text")).to_have_text("Busy…")
+        press_held(p, next_key)
+        settled(p)
+        expect(p.locator(".desk-msg-text")).to_have_text("Busy…")
+        assert sent == []
+        until(lambda: playing(s) == {"name": "friday-crown", "song": 3})
+        s.lifecycle.delay = 0.0
+        expect(next_key).not_to_have_attribute("aria-disabled", "true", timeout=10000)
+        expect(p.locator(".desk-song-count")).to_have_text("4 / 12 · friday-crown")
+        next_key.click()
+        until(lambda: playing(s) == {"name": "friday-crown", "song": 4})
+        assert sent == [("rig/setlist/next", {})]
+        page.close()
+    finally:
+        s.close()
+
+
+def test_the_rack_says_a_desk_next_in_its_own_words(browser):
+    """The desk's line says "Song 4 · electric-delay"; the old rack's zone,
+    which adds the rig and the song, keeps its "Playing", "song 4"."""
+    s = setlist_served()
+    try:
+        s.save.keep_setlist(("friday-crown", 2))
+        page = left_page(browser, s)
+        p = page.page
+        p.locator(".desk-next").click()
+        expect(p.locator(".desk-msg-text")).to_have_text("Song 4 · electric-delay")
+        p.evaluate("() => { location.hash = '#rack'; }")
+        expect(p.locator(".activity .setlist-said strong")).to_have_text("Playing")
+        expect(p.locator(".activity .setlist-said .said")).to_have_text("song 4")
+        page.close()
+    finally:
+        s.close()
 
 
 def test_next_makes_the_call_pedal_c_makes_and_lands_where_c_does(browser):
@@ -504,9 +667,66 @@ def test_record_and_stop_work_in_play_and_in_edit(browser, mode):
         key.click()
         expect(key).to_have_text("Stop")
         key.click()
+        expect(p.locator(".desk-msg-text")).to_have_text(f"Recorded {FIRST}")
         expect(key).to_have_text("Record")
+        expect(key).not_to_have_class(re.compile(r"\bheld\b"))
+        expect(key).not_to_have_attribute("aria-disabled", "true")
         until(lambda: (s.recorder.takes / FIRST / "take.yaml").is_file())
         expect(p.locator(".desk-msg-text")).not_to_have_text("Edit first")
+        page.close()
+    finally:
+        s.close()
+
+
+def test_after_stop_record_is_ready_at_once_and_a_quick_press_records(browser):
+    """Bug 2 of the review: a stop the agent accepted turned the bar to
+    "Asking", Record held, until GET /record answered again, so a quick
+    press said "Asking" and recorded nothing. With GET /record held back
+    after the stop, the key is never held nor the well "Asking", and Record
+    pressed at once starts the next take."""
+    s = setlist_served(record=True)
+    try:
+        page = left_page(browser, s)
+        p = page.page
+        key = p.locator(".desk-rec")
+        late = []
+        hold = {"on": False}
+
+        def gets(route):
+            if route.request.method == "GET" and hold["on"]:
+                late.append(route)
+            else:
+                route.continue_()
+
+        p.route("**/record", gets)
+        key.click()
+        expect(key).to_have_text("Stop")
+        p.evaluate("""() => {
+          window.seen = [];
+          const k = document.querySelector('.desk-rec'), w = document.querySelector('.desk-rec-state');
+          const look = () => { if (k.classList.contains('held') || w.textContent === 'Asking')
+            window.seen.push([k.className, w.textContent]); };
+          new MutationObserver(look).observe(document.querySelector('.desk-record'),
+            { subtree: true, attributes: true, childList: true, characterData: true });
+        }""")
+        hold["on"] = True
+        with p.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/record/stop")):
+            key.click()
+        expect(p.locator(".desk-msg-text")).to_have_text(f"Recorded {FIRST}")
+        expect(key).to_have_text("Record")
+        expect(p.locator(".desk-rec-state")).to_have_text("Ready")
+        with p.expect_request(lambda r: r.method == "POST" and r.url.endswith("/record/start")):
+            press_held(p, key)
+        expect(key).to_have_text("Stop")
+        expect(p.locator(".desk-rec-state")).to_have_text("Recording · take 02")
+        assert p.evaluate("() => window.seen") == []
+        hold["on"] = False
+        while late:
+            late.pop().continue_()
+        expect(p.locator(".desk-rec-state")).to_have_text("Recording · take 02")
+        key.click()
+        until(lambda: (s.recorder.takes / SECOND / "take.yaml").is_file())
+        p.unroute_all(behavior="wait")
         page.close()
     finally:
         s.close()
@@ -518,11 +738,12 @@ def test_recording_lights_the_key_red_and_the_well_says_it_once(browser):
         page = left_page(browser, s)
         p = page.page
         key = p.locator(".desk-rec")
-        expect(key).to_have_attribute("aria-pressed", "false")
+        # No aria-pressed: the word changes, which says it ("Stop, pressed" would not).
+        assert key.get_attribute("aria-pressed") is None
         expect(key).to_have_attribute("title", f"Record a take, {FIRST}.")
         key.click()
         expect(key).to_have_text("Stop")
-        expect(key).to_have_attribute("aria-pressed", "true")
+        assert key.get_attribute("aria-pressed") is None
         expect(key).to_have_class(re.compile(r"\blit\b"))
         expect(key).to_have_attribute("title", f"Stop the take, {FIRST}. Nothing is lost.")
         assert key.evaluate("(e) => getComputedStyle(e).backgroundColor") == RED
@@ -594,12 +815,14 @@ def test_with_no_recorder_record_is_held_with_why_and_the_record_lamp_is_red(bro
         expect(lamp(p, "record")).to_have_attribute("data-state", "bad")
         assert lamp(p, "record").locator(".desk-led").evaluate("(e) => getComputedStyle(e).backgroundColor") == RED
         sent = posts(p, "/record/")
-        press_held(p, key)
-        expect(p.locator(".desk-msg-text")).to_have_text("No recorder")
-        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(r"this run has no recorder"))
         key.focus()
         p.keyboard.press("Enter")
+        expect(p.locator(".desk-msg-text")).to_have_text("No recorder")
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(r"this run has no recorder"))
         expect(key).to_be_focused()
+        press_held(p, key)
+        expect(p.locator(".desk-msg-text")).to_have_text("No recorder")
+        settled(p)
         assert sent == []
         page.close()
     finally:
@@ -673,15 +896,18 @@ LEFT = {
 def tuner_states(s):
     """The tuner's values: in tune, flat, sharp past the scale, nothing heard,
     no tuner; each left with the reading it started at."""
-    def at(hz, word):
+    def at(hz, word, note=None):
         def enter(p):
             s.rig.tuner = hz
             expect(p.locator(".desk-tuner-word")).to_have_text(word)
+            if note:
+                expect(p.locator(".desk-tuner-note")).to_have_text(note)
 
         return enter
 
-    back = at(cents(A2, -14), "Flat")
+    back = at(cents(A2, -14), "Flat", "A")
     return {"in tune": (at(cents(A2, 1), "In tune"), back), "sharp past the scale": (at(cents(A2, 49), "Sharp"), back),
+            "the widest note, D#": (at(cents(DS3, -20), "Flat", "D#"), back),
             "nothing heard": (at(0.0, "No note"), back), "no tuner": (at(None, "No tuner"), back)}
 
 
