@@ -1783,16 +1783,17 @@ html.on-desk .visualiser-settings { display: none; }
   font-weight: 600; font-size: var(--size-body); line-height: 1; white-space: nowrap; color: var(--tune);
 }
 .desk-tuner-scale { position: absolute; left: 20px; right: 20px; bottom: 22px; height: 44px; }
-.desk-tuner-rail { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--led-off); }
+.desk-tuner-rail { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--led-off); pointer-events: none; }
 /* In tune: ±3 cents of the scale's 100 (R.TUNER.inTuneCents). */
 .desk-tuner-zone {
   position: absolute; left: 47%; width: 6%; top: 8px; bottom: 8px; border-radius: var(--space-1);
   background: var(--in-tune-ground); border: 1px solid var(--in-tune-edge);
 }
-.desk-tuner-centre { position: absolute; left: 50%; top: 4px; bottom: 4px; width: 1px; margin-left: -0.5px; background: var(--dim); }
+.desk-tuner-centre { position: absolute; left: 50%; top: 4px; bottom: 4px; width: 1px; margin-left: -0.5px; background: var(--dim);
+  pointer-events: none; }
 .desk-tuner-needle {
   position: absolute; left: 50%; top: 0; width: 6px; height: 44px; margin-left: -3px; border-radius: var(--space-1);
-  background: var(--tune); transition: left 180ms ease-out;
+  background: var(--tune); transition: left 180ms ease-out; pointer-events: none;
 }
 .desk-tuner-label {
   position: absolute; bottom: 6px; width: 40px; height: 12px; font-family: var(--mono); font-variant-numeric: tabular-nums;
