@@ -7389,12 +7389,14 @@ export function deskMessageRows(items = [], history = []) {
   for (const r of all) {
     if (!r || seen.has(r.id)) continue;
     seen.add(r.id);
-    const lines = [];
-    for (const part of [r.said, r.detail]) {
-      // A line that only says the title again, its full stop added, is not said twice.
-      const bare = typeof part === "string" ? part.trim().replace(/\.$/, "") : "";
-      if (bare && bare !== (r.title || "").replace(/\.$/, "") && !lines.includes(part)) lines.push(part);
-    }
+    // Each line said once: not one that only says the title again (its full
+    // stop added), nor one a later line begins with (the few words, then
+    // the whole: "nothing here opens a folder", then "nothing here opens a
+    // folder: neither …").
+    const bare = (x) => x.trim().replace(/\.$/, "");
+    const all = [r.said, r.detail].filter((x) => typeof x === "string").flatMap((x) => x.split("\n")).filter((x) => bare(x));
+    const lines = all.filter((x, i) => bare(x) !== bare(r.title || "") && all.indexOf(x) === i
+      && !all.some((y) => y !== x && y.length > x.length && y.startsWith(bare(x))));
     rows.push({
       id: r.id, at: r.at ?? null, ok: r.ok !== false, tone: r.tone || (r.ok === false ? "bad" : "ok"),
       title: r.title || "", text: lines.join("\n"), standing: r.standing, elsewhere: !!r.elsewhere,

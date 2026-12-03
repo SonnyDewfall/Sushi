@@ -10283,8 +10283,9 @@ function deskMessagesDraw(regions, items) {
   m.hidden.title = pv.show.title;
   views.set("m:show", { view: pv.show, run: () => showAgain(pv.hidden) });
   const when = (at) => (at ? clock(at) : "");
-  deskLibPatch(m.problems, JSON.stringify(pv.rows.map((r) => [r.key, r.title, r.text, when(r.at)])), () => (!pv.rows.length
-    ? h("li", { class: "desk-lib-says desk-msg-none" }, "Nothing wrong")
+  // None shown: nothing wrong, or (the lamps still say it) all of it hidden.
+  deskLibPatch(m.problems, JSON.stringify([pv.count > 0, pv.rows.map((r) => [r.key, r.title, r.text, when(r.at)])]), () => (!pv.rows.length
+    ? h("li", { class: "desk-lib-says desk-msg-none" }, pv.count ? "All hidden" : "Nothing wrong")
     : pv.rows.map((r) => h("li", { class: "desk-msg-row bad", "data-problem": r.key },
       h("span", { class: "desk-msg-at" }, when(r.at)),
       h("span", { class: "desk-msg-words" }, h("strong", {}, r.title), r.text ? h("span", { class: "desk-msg-whole" }, r.text) : null),

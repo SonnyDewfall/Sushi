@@ -1899,6 +1899,61 @@ What works in it so far:
   made by the real code (`prepare_rig` over the rig machine's PipeWire
   graph with the interface taken out), and walks the plate through Stop
   asking, Save lit, no rig, a refused start, and Play and Edit.
+- **The panel's Takes, Pedals, Messages and Help** (the plan's twelfth
+  step, its second part; the review's observation 26). Four more tabs in
+  the panel over the rack, after Rigs, Setlists and Plugins: seven in the
+  head's one row, 80 px each, a word each, the panel's name and light
+  hidden while the library shows (it never showed them). Each is opened
+  by a part already on the desk, which keeps its place, size, words and
+  roles: a key with no words of its own lies over it (`deskHitKey`), the
+  keyboard's and the reader's, while the pointer presses the part itself;
+  the part's edge is in the accent while its tab shows, and pressed again
+  it closes the panel. **The message line** opens Messages; **the Record
+  plate's well** (its state, time and meters) opens Takes; **the Status
+  plate's Pedals lamp** opens Pedals, its key a thumb high from the lamp's
+  top into the plate's margin, over no other lamp. Help has no opener of
+  its own: it is the tab row's last tab (the arrows reach it). Escape gives
+  the focus back to the part's key; the panel follows it in tab order.
+  **Messages**: the rig's problems (the old status zone's boxes,
+  `problems`), each with **Dismiss**, which hides it in this browser until
+  it happens again, by the old x's rule and storage (#261: `dismissKeys`,
+  `sushi-rig.dismissed`), so the old rack hides it too; **Show hidden**
+  (`showAgain`) with "n hidden" beside it, off in its place while none is
+  hidden; "All hidden" where every one is. The lamps still say what is
+  dismissed, as before. Then every message the page keeps, newest first:
+  those on the line now and those gone from it (the old activity zone's
+  "+n" past, `activityRemember`, now kept by the desk too), each with its
+  time, its few words and **the whole of what it said, wrapped, never cut**,
+  so a phone reads it without hovering; a line that only repeats the title
+  or begins a later one is said once. A message its region can take back
+  (the old zone's x) has Dismiss, which takes it off the line; it stays in
+  the list, with the earlier ones. **Takes**: the takes folder (the old
+  rack's line) and **Open folder** (POST /takes/open), which works on the
+  rig's own machine only: from a phone it stays in its place, off, "Not
+  here", its `title` saying why. Then the old player's takes (GET /takes,
+  read when the tab opens, with Read again and after a take stops while it
+  shows; nothing asks for the takes otherwise): a take to choose, and each
+  stem in the browser's own audio element with **Save**. **Pedals**: the
+  old rack's PEDALS: the device and its state, each control with its light
+  (lit while heard), what it does on this rig, "Every rig" where its job
+  is the machine's, an expression pedal's value; a rig file's line that is
+  not used says "Old line" under its row, with **Drop** (POST
+  /rig/midi/assign, the old Drop's call; Undo puts the line back). Where
+  the machine has no pedals it says "No pedals". Assigning a pedal stays
+  the rack's badge, as before. **Help**: the old page's links into the
+  guide, eleven keys of a word or two, each `?from=desk`, so the guide's
+  "Back to the rig" comes back to the desk (`guide.BACK`). **In Play**
+  every tab opens, as looking is live; Dismiss, Show hidden, Open folder
+  and the takes are live, as the old page has them (the x was never behind
+  the lock; the takes have a `PLAY_RULE` row of their own, "live", and are
+  not in `LOCK_OPS`); Drop is held, "Edit first", as the old lock holds
+  every pedal edit. None of these asks: Drop is taken back by Undo, and
+  the others change nothing on the rig. Not on the desk yet: the old
+  pedal result's offer to restart (as Undo's restart is not), and the old
+  Broken band's fixes. `tests/test_ui_desk_tabs.py` holds it, and walks
+  the message line, the Record plate and the Status plate through each tab
+  opening, and the tabs and keys through Play, a problem dismissed and
+  shown again, each tab in turn and a pedal heard.
 
 ## The fonts, and the home screen
 
