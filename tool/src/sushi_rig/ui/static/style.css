@@ -2071,6 +2071,9 @@ button.desk-well.open { border-color: var(--accent); }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .desk-panel-light { flex: none; display: flex; }
+/* The library's seven tabs fill the head's row: its name and light, which
+   the library never shows, give their room up. */
+.desk-panel-name[hidden], .desk-panel-light[hidden] { display: none; }
 .desk-panel-close { width: 72px; height: var(--control); }
 .desk-panel-scroll {
   flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin;
@@ -2259,7 +2262,7 @@ button.desk-well.open { border-color: var(--accent); }
    width, their keys the desk's, each one size whatever it says, held,
    off or armed. Nothing in a row moves as its keys change. */
 .desk-panel-tab {
-  flex: none; width: 96px; height: var(--control); margin: 0; padding: 0 var(--space-2); border: 1px solid var(--rack-shadow);
+  flex: none; width: 80px; height: var(--control); margin: 0; padding: 0 var(--space-1); border: 1px solid var(--rack-shadow);
   border-radius: var(--radius-box); background: var(--edge); color: var(--muted); cursor: pointer;
   font-family: var(--body); font-weight: 600; font-size: var(--size-body); line-height: 1;
   box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow);
@@ -2337,3 +2340,68 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-newrig button { min-height: var(--control); padding: 0 var(--space-3); border-radius: var(--radius-box); }
 .desk-newrig .save-check { margin: 0; font-size: var(--size-small); color: var(--muted); }
 .desk-newrig .save-check.bad { color: var(--refused); }
+
+/* The panel's Takes, Pedals, Messages and Help (the plan's pull request 12).
+   Their openers are keys laid over the parts that open them, the message
+   line, the Record well and the Pedals lamp, so those keep their places,
+   their sizes and what they say: each its host's size, clear, a ring as
+   it has the focus, and its host's edge in the accent while its tab shows.
+   The Pedals lamp's is a thumb high, from its top into the plate's margin
+   under it, over no other lamp. */
+.desk-hit-host { position: relative; cursor: pointer; }
+.desk-hit {
+  position: absolute; inset: 0; z-index: 1; margin: 0; padding: 0; border: none; border-radius: var(--radius-box);
+  background: transparent; color: transparent; font: inherit; cursor: pointer; pointer-events: none;
+}
+.desk-hit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The lamp is less than a thumb high: its key takes the pointer, a thumb
+   high from the lamp's top, its lower part in the plate's margin. */
+.desk-lamp > .desk-hit { bottom: auto; height: 44px; pointer-events: auto; }
+.desk-hit-host.open { border-color: var(--accent); }
+/* Takes: the folder in a well, in the mono face, cut at its start's end. */
+.desk-takes-well { flex: 1; height: var(--control); display: flex; align-items: center; padding: 0 var(--space-2); overflow: hidden; }
+.desk-takes-dir { display: block; min-width: 0; font-family: var(--mono); font-size: var(--size-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.desk-stem .desk-stem-name { flex: none; width: 120px; }
+.desk-stem-audio { flex: 1; min-width: 0; height: var(--control); }
+a.desk-key { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+/* Pedals: a control a row: its light, its name, what it does (cut, all of
+   it in its title), "Every rig" where its job is the machine's, its value;
+   a stale line under it with its Drop. */
+.desk-pedal-row {
+  display: grid; grid-template-columns: 12px 56px minmax(0, 1fr) 72px 40px; align-items: center; column-gap: var(--space-2);
+  min-height: var(--control); padding: 0 var(--space-2); border-radius: var(--radius-box); background: var(--card-low);
+  border: 1px solid var(--rack-shadow);
+}
+.desk-pedal-heard { width: 10px; height: 10px; border-radius: var(--radius-round); border: 1px solid var(--rack-shadow); background: var(--led-off); }
+.desk-pedal-row.heard-once .desk-pedal-heard { background: var(--dim); }
+.desk-pedal-row.lit .desk-pedal-heard { background: var(--ok); box-shadow: 0 0 8px var(--glow-ok); }
+.desk-pedal-name { font-family: var(--mono); font-size: var(--size-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.desk-pedal-does { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.desk-pedal-row:not(.assigned):not(.job) .desk-pedal-does { color: var(--muted); }
+.desk-pedal-tag { font-size: var(--size-small); color: var(--muted); white-space: nowrap; overflow: hidden; }
+.desk-pedal-value { font-family: var(--mono); font-size: var(--size-small); text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.desk-pedal-stale { grid-column: 2 / -1; display: flex; align-items: center; gap: var(--space-2); height: var(--control); margin-bottom: var(--space-2); }
+.desk-pedal-old { flex: 1; min-width: 0; font-size: var(--size-small); color: var(--accent-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Messages: a row a message, its time, its few words, then all it said,
+   wrapped and never cut (the review's observation 26), its Dismiss at the
+   end in a place of its own whether it has one or not. */
+.desk-msg-head { justify-content: flex-start; }
+.desk-msg-head h3 { flex: 1; }
+.desk-msg-row {
+  display: grid; grid-template-columns: 7ch minmax(0, 1fr) 80px; align-items: start; column-gap: var(--space-2);
+  min-height: var(--control); padding: var(--space-2); border-radius: var(--radius-box); background: var(--card-low);
+  border: 1px solid var(--rack-shadow);
+}
+.desk-msg-row.bad { background: var(--refused-ground); border-color: var(--refused-edge); }
+.desk-msg-row:not(.standing) { opacity: .85; }
+.desk-msg-at { font-family: var(--mono); font-size: var(--size-small); line-height: 20px; color: var(--muted); }
+.desk-msg-words { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 1px; }
+.desk-msg-words strong { font-weight: 600; font-size: var(--size-body); line-height: 18px; overflow-wrap: anywhere; }
+.desk-msg-row.bad .desk-msg-words strong { color: var(--refused); }
+.desk-msg-whole { font-size: var(--size-small); line-height: 16px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.desk-msg-from { font-size: var(--size-small); line-height: 16px; color: var(--dim); }
+.desk-msg-gap { width: 80px; height: var(--control); }
+.desk-msg-none { padding: 0 var(--space-2); }
+/* Help: the guide's pages, keys in a grid of three. */
+.desk-help-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
+.desk-help-link { width: 100%; height: var(--control); }

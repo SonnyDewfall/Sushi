@@ -48,7 +48,7 @@ that, and a picture with no usable `src`, is listed in `Renderer.missing`,
 which test_guide.py requires empty for every page.
 
 Every link to a page carries `?from=`, the screen the guide was opened from
-(`stage`, `rack` or `new-rig`), so "Back to the rig" goes back to that
+(`stage`, `rack`, `new-rig` or `desk`), so "Back to the rig" goes back to that
 screen however many pages were read in between.
 
 ## What can be served
@@ -81,7 +81,7 @@ PAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 IMAGE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*\.(png|jpe?g|gif|webp)$")
 
 # The screens "Back to the rig" can go back to, by `from`, and where each is.
-BACK = {"stage": "/#stage", "rack": "/#rack", "new-rig": "/#new-rig"}
+BACK = {"stage": "/#stage", "rack": "/#rack", "new-rig": "/#new-rig", "desk": "/#desk"}
 
 
 def canonical(name: str) -> str | None:
