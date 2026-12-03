@@ -5668,9 +5668,8 @@ const PLAY_SUMMARY = "dials, a plugin's light, Mute, the master and Undo work; t
 // What Play holds: one rule, one row an action, and the one place the desk
 // asks (`playRule`, `playHeld`). "live": works in both modes. "held": held in
 // Play; its control stays where it is, unlit, its `title` saying why, and a
-// press says so on the message line. "second": allowed in Play, with a
-// second press on the same button when it switches rig (picking a song; the
-// owner, 2 Dec 2026). An action not in the table is held: the side to err on.
+// press says so on the message line. Nothing in Play asks a second press
+// of its own: an action not in the table is held, the side to err on.
 //
 // How it stands to `lockRefusal`, the rack's and the stage's rule, which it
 // does not replace while they are the page (the plan's pull request 14
@@ -5684,7 +5683,7 @@ const PLAY_SUMMARY = "dials, a plugin's light, Mute, the master and Undo work; t
 //    a channel added or its input changed, and the rigs' own management
 //    (Revert, Save as, New rig, Delete), which the rack let through;
 //  - picking a song, which the stage held and the rack did not, is allowed,
-//    with a second press when it switches rig.
+//    at once, even where it switches rig (the owner, 3 Dec 2026).
 //  - its words are the desk's ("Held in Play", "Edit"), not the lock's.
 // Undo works in both, and the step it would take back is held as what it
 // takes back is (`undoAction`, `deskUndoHeld`): a superset of what
@@ -5706,8 +5705,13 @@ export const PLAY_RULE = {
   stop: { play: "live" },
   dismiss: { play: "live" },
   leave: { play: "live" },
-  // Allowed in Play, with a second press when it switches rig.
-  song: { play: "second" },
+  // The panel's Rigs and Setlists (the plan's pull request 10), opened by
+  // the Rig plate's name and the Song plate: looking, which changes
+  // nothing. What is in them is held or not by its own row.
+  library: { play: "live" },
+  // Picking a song from a setlist (the library's Go): live in both, one
+  // press, even where it switches rig (the owner, 3 Dec 2026).
+  song: { play: "live" },
   // Held in Play.
   add: { play: "held", why: "adding a plugin changes the rig's shape" },
   remove: { play: "held", why: "removing a plugin changes the rig's shape" },
@@ -5735,21 +5739,19 @@ export const PLAY_RULE = {
   rig_file: { play: "held", why: "the rigs are made, saved as, renamed and deleted in Edit" },
 };
 
-// What Play does with `action`: "live", "held" or "second" (only when
-// `switches`, the song's rig not the one up; else a song is "live").
-export function playRule(action, { switches = false } = {}) {
+// What Play does with `action`: "live" or "held".
+export function playRule(action) {
   const row = Object.hasOwn(PLAY_RULE, action) ? PLAY_RULE[action] : null;
-  const rule = row ? row.play : "held";
-  return rule === "second" ? (switches ? "second" : "live") : rule;
+  return row ? row.play : "held";
 }
 
 // What the desk asks before it acts: null when the action goes ahead now
-// (Edit, or live in Play, or one wanting a second press), else what a held
-// press says: `{text, title}`, `text` for the message line in two words,
-// `title` the why, for the line's title and the held control's own.
+// (Edit, or live in Play), else what a held press says: `{text, title}`,
+// `text` for the message line in two words, `title` the why, for the
+// line's title and the held control's own.
 export const PLAY_HELD_WORDS = "Edit first";
-export function playHeld(locked, action, opts = {}) {
-  if (!locked || playRule(action, opts) !== "held") return null;
+export function playHeld(locked, action) {
+  if (!locked || playRule(action) !== "held") return null;
   return { text: PLAY_HELD_WORDS, title: `Held in Play: ${playWhy(action)}. Edit to change it.` };
 }
 function playWhy(action) {
@@ -6078,9 +6080,17 @@ export function deskMoreKey(name, { locked = false, open = false } = {}) {
 // is kept by its name among the running rig's channels (`now.channels`),
 // whichever of the rack's tabs is open, and closes as a plugin's does in
 // Play, on another run, and when its channel is gone.
-export const DESK_PANEL_KINDS = ["plugin", "channel"];
+//
+// And "library" (the plan's pull request 10): its `name` is the tab shown,
+// one of DESK_LIBRARY_TABS, and `from` the key that opened it. Rigs and
+// Setlists are for Play as much as Edit (a song picked, a rig started), and
+// a switch made from them is what they are for, so the library is kept in
+// Play, across runs and whichever of the rack's tabs is open: only Close,
+// Escape, its opener again, another use of the panel or another screen
+// closes it.
+export const DESK_PANEL_KINDS = ["plugin", "channel", "library"];
 export function deskPanelKind(open) {
-  return open && open.kind === "channel" ? "channel" : "plugin";
+  return open && (open.kind === "channel" || open.kind === "library") ? open.kind : "plugin";
 }
 export function deskPanelShows(open, kind, name) {
   return !!open && deskPanelKind(open) === kind && open.name === name;
@@ -6088,6 +6098,7 @@ export function deskPanelShows(open, kind, name) {
 export function deskPanelKept(open, now = {}) {
   if (!open || typeof open.name !== "string") return null;
   if (open.kind !== undefined && !DESK_PANEL_KINDS.includes(open.kind)) return null;
+  if (deskPanelKind(open) === "library") return DESK_LIBRARY_TABS.some((t) => t.id === open.name) ? open : null;
   if (now.locked) return null;
   if (now.run !== null && now.run !== undefined && now.run !== open.run) return null;
   if (deskPanelKind(open) === "channel") return (Array.isArray(now.channels) ? now.channels : []).includes(open.name) ? open : null;
@@ -6365,7 +6376,7 @@ export function deskArmPress(arm, key) {
 // The words a key armed for a question says, by what it asks: a first press
 // ("sure"), a restart the agent asks for ("restart"), and dropping what the
 // agent refused over, unsaved changes ("discard") or MIDI controls ("midi").
-export const DESK_ARM_WORDS = { sure: "Sure?", restart: "Restart?", discard: "Drop?", midi: "Drop?" };
+export const DESK_ARM_WORDS = { sure: "Sure?", restart: "Restart?", discard: "Drop?", midi: "Drop?", switch: "Switch?" };
 // What a refusal's second press asks (`removeOutcome`'s and `loadOutcome`'s
 // `ask` and `offer`), or null.
 export function deskAskOf(result) {
@@ -6524,4 +6535,247 @@ export function deskInputDraft(was, file) {
     return { draft: was.draft, base: was.base };
   }
   return { draft: { ...base }, base };
+}
+
+// ---------------------------------------------------------------- the desk's library (#desk)
+// Rigs, setlists and plugins in the panel (the plan's pull request 10; the
+// review's observations 14, 38 to 42, 43 and 45). Three tabs of the one
+// panel over the rack, each doing what the old page's rig column, setlist
+// side and Library drawer do, through the same calls; these decide how each
+// key reads. A key: `{label, held, off, busy, armed, asks, armKey, title,
+// aria, tell}`, as a channel's (`deskChannelKeys`): `held` in Play
+// (`playHeld`), `off` (`{text, title}`) where a press can do nothing now,
+// `busy` while a call runs, `asks` what a first press arms it with (null:
+// it acts at once), `armed` while it waits for its second press.
+//
+// The one rule for "are you sure?" (DESIGN-REVIEW.md 4.2), against what the
+// agent's Undo really holds (history.py): a rig deleted is a `bin` entry
+// and a revert a `file` entry, both put back by Undo, so both act at once;
+// a revert the agent refuses over unsaved work or a restart arms its key
+// with that question, as a channel's Remove does. A switch is no Undo step
+// at all, and it ends the run's live steps (`drop_live`) and drops what was
+// not saved: Switch asks on its key. A song picked from a setlist (Go) is
+// no Undo step either, and switches rig where its rig is not the one up,
+// but it never asks, in Play or in Edit, from the setlist playing or
+// another (the owner, 3 Dec 2026): it is played, as pedal C's step is, and
+// its title says what it switches. A Start replaces nothing, and is one
+// press. A Save as is recorded as a step Undo cannot take back (`none`),
+// but it changes no sound and loses nothing (the rig's own file stays as
+// it was, and the new one can be deleted, which Undo takes back): it acts
+// at once. Setlist edits, a new setlist and its delete are `setlist`
+// entries; a plugin added is a live one; a new rig a `file` one: all at once.
+
+export const DESK_LIBRARY_TABS = [
+  { id: "rigs", label: "Rigs", title: "The rigs of config/rigs/: start, switch, save as, revert, a new rig, delete" },
+  { id: "setlists", label: "Setlists", title: "The setlists of config/setlists/: pick one, play a song, its order" },
+  { id: "plugins", label: "Plugins", title: "The plugin library: add one to the open chain" },
+];
+
+// What opens the library, and on which tab (the plan left it open; these
+// are the desk's): the Rig plate's name opens Rigs, the Song plate's well
+// Setlists, and the rack's Add key Plugins. `{tab, held, open, aria,
+// title}`; the Rig plate and the Song plate are never held (looking changes
+// nothing; Play's "library" row), Add is (Play's "add" row), as every key
+// that adds a plugin is.
+export const DESK_OPENERS = { rig: "rigs", song: "setlists", add: "plugins" };
+export function deskOpener(from, { locked = false, open = null } = {}) {
+  const tab = DESK_OPENERS[from] || null;
+  // Closing wins: an opener on its tab shown closes it, in Play too (Add's
+  // Plugins, opened in Edit, stays open as Play comes on, its Adds held).
+  const shown = !!open && deskPanelKind(open) === "library" && open.name === tab;
+  const held = shown ? null : playHeld(locked, from === "add" ? "add" : "library");
+  const what = { rigs: "The rigs: start, switch, save as, revert, new rig, delete",
+    setlists: "The setlists: pick one, play a song, edit its songs", plugins: "Add a plugin to the open chain" }[tab] || "";
+  return { tab, held, open: shown, aria: what.split(":")[0],
+    title: held ? `${what}.\n${held.title}` : shown ? `${what}.\nOpen: press to close.` : `${what}.` };
+}
+
+// A key's view, built the one way for every key of the library: its words
+// by what holds, stops or arms it.
+function libKey(label, base, { action = null, locked = false, off = null, busy = null, asks = null,
+  armKey = null, arm = null, tells = null, title = null, aria = null } = {}) {
+  const held = action ? playHeld(locked, action) : null;
+  const stop = held ? null : off || null;
+  const working = !held && !stop && !!busy;
+  const armed = !held && !stop && !working && !!arm && !!armKey && arm.key === armKey;
+  const what = armed ? arm.what || asks || "sure" : null;
+  const tell = armed && tells ? tells(what) : null;
+  return {
+    label: armed ? DESK_ARM_WORDS[what] || label : label, held, off: stop, busy: working, armed, asks, armKey,
+    aria: aria || base, tell,
+    title: held ? `${base}\n${held.title}` : stop ? `${base}\n${stop.title}` : working ? `${base}\n${busy}`
+      : armed ? `${tell}.\nLeft alone, it is not done.` : title || base,
+  };
+}
+
+// The Rigs tab's list: every rig of config/rigs/ (GET /rigs) with its
+// channels in a word, and its two keys. Start where no rig is up, Switch
+// where another is (asking on its key), the running rig's held off ("Up
+// now"); Delete (into config/rigs/.deleted/, Undo puts it back; never the
+// running rig's, which the agent refuses). `byRig` is every rig's GET
+// /rigs/<rig>/channels, for the words; `pending` this page's lifecycle
+// command, `deleting` a delete in flight.
+export function deskRigRows(health, rigsAnswer, { byRig = null, locked = false, pending = null, arm = null, deleting = false } = {}) {
+  const view = rigPicker(health, rigsAnswer, null, pending);
+  const agentUp = !!(health && health.ok);
+  const rig = agentUp ? health.body.rig || {} : {};
+  const running = rig.running ? rig.config_name || null : null;
+  const listed = runningListed(rigsAnswer);
+  const shelf = rigShelf(rigsAnswer, byRig, []);
+  const rows = view.rows.map((r) => {
+    const name = r.name;
+    const words = shelf.find((x) => x.name === name) || { count: "", title: name };
+    const op = rig.running ? "switch" : "start";
+    const base = op === "start" ? `Start ${name}` : `Switch to ${name}`;
+    const go = libKey(op === "start" ? "Start" : "Switch", base, {
+      action: op, locked, arm, armKey: deskArmKey("switch", name), asks: op === "switch" ? "switch" : null,
+      off: !agentUp ? { text: "No agent", title: view.problem } : r.up ? { text: "Up now", title: `${name} is the rig up now.` } : null,
+      busy: view.busy ? `${view.busy}: wait for it to finish.` : null,
+      tells: () => `Press Switch again to switch to ${name}`,
+      title: op === "start" ? `Start ${name}.` : `Switch to ${name}: ${running} stops, live where it can. Undo cannot switch back, `
+        + `and what ${running} has unsaved goes. Press twice: a first press asks.` });
+    const del = deleteAction(name, listed, deleting);
+    const remove = libKey("Delete", `Delete ${name}`, {
+      action: "rig_file", locked, off: del.disabled && !deleting ? { text: "Up now", title: del.why } : null,
+      busy: deleting ? "Deleting…" : null,
+      title: `Delete ${name}: config/rigs/${name}.yaml goes to the bin, and Undo puts it back.` });
+    return { name, op, up: r.up, word: r.up ? "Up now" : words.count, title: words.title, go, del: remove };
+  });
+  return { rows, problem: view.problem, busy: view.busy, running,
+    none: !!rigsAnswer && rigsAnswer.ok && !rows.length ? "No rigs in config/rigs/ yet: make one with New rig." : null };
+}
+
+// The running rig's own keys in the Rigs tab: Save as (a new rig of what
+// plays, named in the field beside it), Revert (each point of its saves, a
+// key a point) and New rig. `save` is `saveView`'s; `name` what is typed.
+export function deskRigFile(save, { locked = false, name = "", newOpen = false } = {}) {
+  const running = save.running;
+  const problem = checkRigName(name, running);
+  const busy = save.note && !save.blocked && save.saveAs.disabled ? save.note : null;
+  const blocked = save.blocked ? { text: running ? "No file" : "No rig", title: save.blocked } : null;
+  const saveAs = libKey("Save as", name && !problem ? `Save ${running} as ${name}` : `Save ${running || "the rig"} as a new rig`, {
+    action: "rig_file", locked, busy,
+    off: blocked || (problem ? { text: name ? "Check name" : "Name first", title: problem } : null),
+    title: `Save ${running} as ${name}: a new rig of what plays, which is then the rig up. ${running}'s own file is left as it is.` });
+  const newRig = libKey(newOpen ? "Close form" : "New rig", newOpen ? "Close the new rig's form" : "Make a new rig", {
+    action: "rig_file", locked,
+    title: newOpen ? "Close the new rig's form: what is typed in it is kept." : "Make a new rig: a name and its channels." });
+  return { running, saveAs, newRig, problem, revertOff: blocked };
+}
+
+// What a revert's refusal arms its key with (`revertOutcome`'s `code`), or null.
+export function deskRevertAsk(said) {
+  if (!said || said.ok) return null;
+  return said.code === "unsaved" ? "discard" : said.code === "restarts" ? "restart" : null;
+}
+
+// A point of the running rig's saves (`revertRows`'s row): its Revert, at
+// once (Undo puts the file back), armed only by the agent's question.
+export function deskRevertKey(row, { rig, locked = false, arm = null, pending = false, off = null } = {}) {
+  const armKey = deskArmKey("revert", `${rig}\u0000${row.id}`);
+  return libKey("Revert", `Revert ${rig} to ${row.title}`, {
+    action: "revert", locked, arm, armKey, off, busy: pending ? "Reverting…" : null,
+    tells: (what) => (what === "discard" ? `Unsaved changes: press Revert again to drop them and revert ${rig} to ${row.title}`
+      : `Reverting ${rig} to ${row.title} restarts Sushi: press Revert again`),
+    title: `Revert ${rig} to ${row.title}${row.sub ? ` (${row.sub})` : ""}: its file as it was then. Undo puts it back.` });
+}
+
+// The setlists' select on the desk: each by its name alone, in the sans, its
+// state in its title (the review's observation 40).
+export function deskSetlistChoices(listAnswer, playing = null) {
+  return setlistChoices(listAnswer, playing).map((c) => {
+    const marks = c.label.slice(c.value.length + 3);
+    return { value: c.value, label: c.value, title: marks ? `${c.title} ${marks[0].toUpperCase()}${marks.slice(1)}.` : c.title };
+  });
+}
+
+// The rigs a song can be added from, each said with where it is already in
+// the setlist, in words (the review's observation 42: "in ×2" with no
+// heading): "clean · songs 2, 10".
+export function deskSongChoices(rigsAnswer, songs) {
+  return rigShelf(rigsAnswer, null, songs).map((r) => ({ value: r.name,
+    label: r.uses.length ? `${r.name} · song${r.uses.length > 1 ? "s" : ""} ${r.uses.map((i) => i + 1).join(", ")}` : r.name,
+    title: r.uses.length ? r.noteTitle : `${r.name} is not in the setlist yet` }));
+}
+
+// One song's keys: Go (play the setlist from this song: one press, in Play
+// and in Edit, whatever it switches; the owner's, 3 Dec 2026), Up, Down
+// and Remove (edits, held in Play). `row` is `setlistRows`'s; `running` the
+// rig up; `playing` the setlist playing (`{name, song}`) or null;
+// `pending` a song change in flight, `editing` an edit.
+export function deskSongKeys(row, { setlist, count, locked = false, running = null, playing = null,
+  pending = false, editing = false } = {}) {
+  const here = !!playing && playing.name === setlist;
+  const switches = !!running && row.rig !== running;
+  // Go never asks (the owner, 3 Dec 2026): its title says what happens,
+  // the rig it switches to and, another setlist playing, that this one
+  // plays instead.
+  const other = !!playing && !here ? ` ${playing.name} is playing: this plays ${setlist} instead.` : "";
+  const now = here && playing.song === row.index;
+  const verb = here ? `Go to song ${row.n}, ${row.title}` : `Play ${setlist} from song ${row.n}, ${row.title}`;
+  const go = libKey("Go", verb, {
+    action: "song", locked,
+    off: !running ? { text: "No rig", title: "Start a rig first: a song switches from the rig that is up." }
+      : row.missing ? { text: "Missing", title: row.why } : now ? { text: "Playing", title: `Song ${row.n} is playing now.` } : null,
+    busy: pending ? "Wait: a song change is under way." : null,
+    title: `${verb}, on ${row.rig}${switches ? `: switches rig from ${running}.` : ", the rig up now: nothing switches."}${other}`
+      + " Not an Undo step." });
+  const edit = (label, base, off) => libKey(label, base, { action: "setlist", locked, off,
+    busy: editing ? "One setlist change at a time: the last is still being written." : null, title: `${base}. Undo puts it back.` });
+  const up = edit("Up", `Move song ${row.n}, ${row.title}, up`, row.index === 0 ? { text: "First", title: `Song ${row.n} is first.` } : null);
+  const down = edit("Down", `Move song ${row.n}, ${row.title}, down`,
+    row.index === count - 1 ? { text: "Last", title: `Song ${row.n} is last.` } : null);
+  const remove = edit("Remove", `Remove song ${row.n}, ${row.title}, from ${setlist}`, null);
+  return { go, up, down, remove, tag: now ? "Now" : row.missing ? "Missing" : "",
+    tagTitle: now ? "The song playing" : row.missing ? row.why : "" };
+}
+
+// The setlist's own keys: Leave (live: the rig stays up), Add (a song, the
+// rig chosen at the place chosen), New setlist (named in its field),
+// Delete. `open` is the setlist shown, or null; `rig` the rig chosen to add.
+export function deskSetlistKeys({ open = null, locked = false, playing = null, pending = false, editing = false,
+  rig = null, name = "", taken = [] } = {}) {
+  const here = !!open && !!playing && playing.name === open;
+  const busyEdit = editing ? "One setlist change at a time: the last is still being written." : null;
+  const noList = !open ? { text: "No setlist", title: "Pick a setlist first, or make one." } : null;
+  const leave = libKey("Leave", playing ? `Leave ${playing.name}` : "Leave the setlist", {
+    action: "leave", locked, busy: pending ? "Wait: a song change is under way." : null,
+    off: !playing ? { text: "Not playing", title: "No setlist is playing." } : null,
+    title: playing ? `Leave ${playing.name}: the rig up stays up, and C steps through every rig again.` : null });
+  const add = libKey("Add", rig && open ? `Add ${rig} to ${open}` : "Add a song", {
+    action: "setlist", locked, busy: busyEdit,
+    off: noList || (!rig ? { text: "Choose first", title: "Choose a rig to add as a song first." } : null),
+    title: rig && open ? `Add ${rig} to ${open} at the place chosen. Undo takes it out.` : null });
+  const check = checkSetlistName(name, taken);
+  const create = libKey("New setlist", name && !check ? `Make the setlist ${name}` : "Make a new setlist", {
+    action: "setlist", locked, busy: busyEdit,
+    off: check ? { text: name ? "Check name" : "Name first", title: check } : null,
+    title: `Make config/setlists/${name}.yaml, with no songs. Undo removes it.` });
+  const del = libKey("Delete", open ? `Delete ${open}` : "Delete the setlist", {
+    action: "setlist", locked, busy: busyEdit,
+    off: noList || (here ? { text: "Playing", title: `${open} is playing: Leave it first.` } : null),
+    title: open ? `Delete ${open}: config/setlists/${open}.yaml goes to the bin, and Undo puts it back.` : null });
+  return { leave, add, create, del };
+}
+
+// The Plugins tab's places on the open chain (`addSlots`), the start and
+// after each plugin, as a select's choices, the one chosen kept by the
+// plugin it follows; at the end when none is chosen or it has gone.
+export function deskAddPlaces(track, chosen = null) {
+  const slots = addSlots(track);
+  const choices = slots.map((s) => ({ value: s.key, label: s.first ? "At the start" : `After ${s.after}` }));
+  const value = choices.some((c) => c.value === chosen) ? chosen : choices.length ? choices[choices.length - 1].value : null;
+  return { choices, value, slot: slots.find((s) => s.key === value) || null };
+}
+
+// A plugin of the library's Add, at the place chosen: held in Play, off
+// where nothing can be added now (`addBlocked`'s reason) or the library
+// says it cannot be, busy while an add from this place is in flight.
+export function deskPluginKey(entry, { locked = false, blocked = null, adding = null, chain = null, place = null } = {}) {
+  const view = libraryEntry(entry);
+  const where = place ? ` ${place.toLowerCase()}` : "";
+  return libKey("Add", `Add ${view.name}${chain ? ` to ${chain}` : ""}${where}`, {
+    action: "add", locked, busy: adding ? `Adding ${adding}…` : null,
+    off: blocked ? { text: "Can't add", title: blocked } : !view.addable ? { text: "Can't add", title: `Cannot be added: ${view.why}` } : null,
+    aria: `Add ${view.name}` });
 }

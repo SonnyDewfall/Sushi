@@ -9680,3 +9680,109 @@ under way. **An armed key that could no longer act** (the file read again
 making it the last channel, a restart) kept the line asking for its
 second press: it lets go (`deskArmKept`). Each has a test that fails with
 its fix taken out. *(2026-12-03)*
+
+**The desk's library** (the plan's tenth step; the review's observations
+14, 38 to 42, 43 and 45). Rigs, Setlists and Plugins, three tabs of the
+panel over the rack, which for them takes the rack's whole frame. The Rig
+plate's name opens Rigs, the Song plate's well Setlists, and a new **Add**
+in the rack's head (between the tabs and the count, the head now 44 px)
+Plugins (`deskOpener`); the panel follows its opener in the keyboard's
+order, the focus on its tab, the arrows along the tabs, Escape back to the
+opener. Each tab makes the old page's calls through the old functions:
+Start, Switch, Delete, New rig (the New rig screen's form, its width's
+reasons in its title), Save as and Revert (`deskRigRows`, `deskRigFile`,
+`deskRevertKey`); a setlist picked, Go, Up, Down, Remove, a song added at a
+place, Leave, a new setlist and Delete (`deskSongKeys`,
+`deskSetlistKeys`; the setlists named alone, observation 40; a rig's songs
+in words, observation 42); the Library's plugins by kind, searchable, Add
+at the place chosen (`deskAddPlaces`, `deskPluginKey`; `addFrom` split so
+the drawer and the desk share `addPlugin`). **Play** holds every key that
+changes a file or the rig's shape, the reason in its title; Start, Leave
+and Go are live, and the openers but Add (a new "library" row in
+`PLAY_RULE`, live). **The one rule for "are you sure?"** is checked
+against history.py: Switch is no Undo step, so it asks on its own key
+(`deskArmPress`, "Switch?"), in Play and in Edit. Go on a song is no Undo
+step either, but never asks (the owner's decision after #304's review,
+below): one press, switching rig where it must. Delete (a `bin` step: the design
+review's 4.2 listed it as not undoable, and it is), Revert, New rig, the
+setlist edits and an add act at once; Save as too, which Undo cannot take
+back but which loses nothing. A revert the agent refuses arms its key with
+the question. Rows are rebuilt only when what they list changes, the rest
+drawn in place. Not built: Stop and Save in Rigs (the Rig plate's, the
+eleventh step), Save as's restart offer, dragging songs and rigs.
+`tests/test_ui_desk_library.py`, new, 15 tests: rig.js's decisions; the
+openers, focus and Tab order; Play's holds, each press refused and nothing
+sent; a song going at its first press (a second press where it switched
+rig, until the owner's decision below); the old page's
+calls, with Undo; and an `assert_holds` walk. Each failed on a build
+broken for it; the rows' rebuild (drawn in place) had no such test until
+the review below. Two old tests changed: `test_ui_desk_rack.py` counts the
+rack's held keys in Play with Add, and asserts Add held; the pedal
+popover's "press outside" in `test_ui_desk_keys.py` moves from the Rig
+plate's name, now a key, to the Load plate's figure. Neither was loosened.
+Not run on the rig or a touch screen. *(2026-12-03)*
+
+**The desk's library, after its review** (#304). Seven findings. **Tab
+reached the rack's keys under the library**: only the dials and left ears
+were made inert, so Tab from the panel's last control landed on a hidden
+unit's Remove; every unit is now inert while the library shows.
+**The Song plate opened the setlist last looked at**, not the one a pedal
+or another page had started, and Go on its song acted at once, changing
+setlist mid-set: the plate opens on the setlist playing. Go on a song of
+another setlist asked on its key ("Change?") for a while, and a song on
+another rig "Switch?"; **the owner then decided Go on a song never asks**,
+in Play or in Edit, whatever it switches: its first press plays, and its
+title says what happens ("… on clean: switches rig from electric_board.
+saturday is playing: this plays friday instead. Not an Undo step."). The
+Play rule's "second" (a second press for a song that switches rig, in the
+fourth and eighth steps' entries above) went with it: a song is "live", and
+`playRule` takes no `switches`. Switch on the Rigs tab still asks
+"Switch?". **A revert's question was lost** when another tab was
+opened before the agent answered: the line says "Not reverted", and the
+key asks it on the Rigs tab's return. **An opener closing the library**
+gave the focus to the opener that had opened it; it goes to the one
+pressed. **Add could not close its Plugins in Play**: closing wins over
+the hold (`deskOpener`). **The desk's saves stayed "Reading…"** where the
+rack's Revert… was left open for another rig; and, found by its test, a
+rig with no saves stayed "Reading…" for ever: the saves' key, cut down
+when the rows came to be drawn in place, told loading from empty by
+neither. The seventh point, that rows are rebuilt only when what they
+list changes, now has a test: a rig's channels read and a song becoming
+the one playing keep the key and the focus on it. A save's age, drawn in
+place too, has none (it changes by the minute). Eight tests, each failing
+with its fix taken out; the revert test also waits for Undo to hold the
+revert before pressing it, which one run in five did not.
+**Tests changed for the owner's decision that Go never asks**, each
+asserting the arm before and each now asserting the first press sends
+POST /rig/setlist/play with the setlist and song, and the rig switching:
+`test_a_song_asks_only_where_it_switches_rig_in_play_and_in_edit` became
+`test_a_songs_go_never_asks_in_play_or_in_edit_and_its_title_says_what_it_switches`
+(no `asks`, no `armKey`, an old-shaped arm not arming Go, the titles);
+`test_a_song_on_the_rig_up_goes_at_once_and_one_that_switches_rig_asks_on_its_key`
+became `test_a_song_goes_on_its_first_press_on_the_rig_up_and_on_another_in_play`
+(Play: songs 1, 2 and back to 1 by one press each, the rig switching;
+Next kept one press); `test_in_edit_a_song_that_switches_rig_asks_as_well`
+became `test_in_edit_a_song_that_switches_rig_goes_on_its_first_press_as_well`;
+`test_closing_wins_over_play_and_go_on_another_setlist_asks_only_to_switch_rig`
+became `test_closing_wins_over_play_and_go_on_another_setlist_never_asks`
+(the arm words are Switch's and the rest, no "change");
+`test_the_song_plate_opens_the_setlist_playing_and_go_on_another_asks_only_to_switch_rig`
+became `test_the_song_plate_opens_the_setlist_playing_and_go_on_another_plays_it_at_once`
+(friday's song 2, on clean, while saturday plays: one press);
+`test_nothing_moves_through_play_an_armed_key_and_a_song_playing` walks
+"a song switching rig" where it walked "a song armed" (Switch armed is
+still walked on Rigs). Three old tests asserted the Play rule's "second"
+for a song: `test_one_rule_for_what_play_holds` (test_ui_desk.py),
+`test_next_and_record_are_live_in_play` (test_ui_desk_left.py) and
+`test_the_openers_open_their_tabs_and_only_add_is_held_in_play` now
+assert a song "live", and that no row of `PLAY_RULE` is anything but
+"live" or "held". The six first-press tests fail on this build with Go's
+arm put back. Switch's and Revert's arm tests are unchanged. Two waits
+found by running the file three at a time: the setlist test pressed Undo
+the moment the deleted file was gone, when Undo still held "new setlist
+saturday" half the time (it now waits for "Undo delete setlist
+saturday"), and read a new setlist made but not yet written
+(`write_new` creates, then writes: `songs_of` says "being written"); the
+revert test's next bypass met the agent still busy with the Undo, and
+asks again while the answer is "busy".
+*(2026-12-03)*

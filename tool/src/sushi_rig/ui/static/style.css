@@ -1682,6 +1682,14 @@ html.on-desk .visualiser-settings { display: none; }
 
 /* Rig: the rig's name and its state, between the places of its keys. */
 .desk-rig-well { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: var(--space-1); padding: 0 var(--space-3); }
+/* The Rig plate's well and the Song plate's are keys too (the plan's pull
+   request 10): each opens the panel on its tab, the well as it was, its
+   edge in the accent while that tab shows. */
+button.desk-well {
+  margin: 0; font: inherit; color: inherit; text-align: left; align-items: stretch; cursor: pointer; user-select: none;
+}
+button.desk-well:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.desk-well.open { border-color: var(--accent); }
 .desk-rig-name {
   font-family: var(--display); font-weight: 600; font-size: var(--size-name); line-height: 1.2;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -1859,7 +1867,7 @@ html.on-desk .visualiser-settings { display: none; }
    nothing. A unit is one fixed height: ears with screws, the plugin's tape
    and name, three dial places, the room kept for its keys, and its light at
    the far right, at the same place on every unit. */
-.desk-rack-head { display: flex; align-items: center; gap: var(--space-2); height: 40px; flex: none; min-width: 0; }
+.desk-rack-head { display: flex; align-items: center; gap: var(--space-2); height: var(--control); flex: none; min-width: 0; }
 .desk-rack-head .desk-legend { flex: none; margin-right: var(--space-2); }
 /* Past eight plugins, how many more: its width always kept, empty or not. */
 .desk-rack-count {
@@ -2174,3 +2182,89 @@ html.on-desk .visualiser-settings { display: none; }
   opacity: 1; background: var(--recording); color: var(--on-muted);
   box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red);
 }
+
+/* The library in the panel (the plan's pull request 10): Rigs, Setlists
+   and Plugins, a tab each in the panel's head, 44 px, one style. Each tab a
+   column of sections; a section's rows a thumb high, their names in the
+   serif and cut, all of a name in its title, their words in wells of fixed
+   width, their keys the desk's, each one size whatever it says, held,
+   off or armed. Nothing in a row moves as its keys change. */
+.desk-panel-tab {
+  flex: none; width: 96px; height: var(--control); margin: 0; padding: 0 var(--space-2); border: 1px solid var(--rack-shadow);
+  border-radius: var(--radius-box); background: var(--edge); color: var(--muted); cursor: pointer;
+  font-family: var(--body); font-weight: 600; font-size: var(--size-body); line-height: 1;
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow);
+}
+.desk-panel-tab[aria-selected="true"] { background: var(--card); color: var(--text); box-shadow: inset 0 2px 0 var(--accent), 0 4px 0 var(--rack-shadow); }
+.desk-panel-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.desk-panel-tape[hidden] { display: none; }
+.desk-rack-add { width: 64px; height: var(--control); }
+.desk-rack-add.open { background: var(--accent-ground); border-color: var(--accent); color: var(--accent); }
+.desk-lib[hidden], .desk-lib-tab[hidden], .desk-newrig[hidden], .desk-lib-says[hidden], .desk-lib-plugin[hidden],
+.desk-lib-group[hidden] { display: none; }
+.desk-lib-tab { display: flex; flex-direction: column; gap: var(--space-4); }
+.desk-lib-section { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.desk-lib-section h3, .desk-lib-group h3 {
+  margin: 0; font-family: var(--display); font-weight: 600; font-size: var(--size-small); line-height: 1;
+  letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+}
+.desk-lib-list { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.desk-lib-row, .desk-lib-item, .desk-lib-song {
+  display: flex; align-items: center; gap: var(--space-2); height: var(--control); min-width: 0; flex: none;
+}
+.desk-lib-item.up .desk-lib-name, .desk-lib-song.current .desk-lib-name { color: var(--accent); }
+.desk-lib-name {
+  flex: 1; min-width: 0; font-family: var(--display); font-weight: 600; font-size: var(--size-strong); line-height: 1.2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.desk-lib-word {
+  flex: none; width: 88px; height: 20px; line-height: 20px; font-size: var(--size-small); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.desk-lib-word.warn { color: var(--accent-soft); }
+.desk-lib-says { margin: 0; min-height: 20px; line-height: 20px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.desk-lib-key { height: var(--control); }
+.desk-lib-key[aria-disabled="true"] { opacity: var(--fade); cursor: default; }
+.desk-lib-key.armed {
+  opacity: 1; background: var(--recording); color: var(--on-muted);
+  box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red);
+}
+.desk-lib-mid { width: 80px; }
+.desk-lib-wide { width: 120px; }
+.desk-lib-go { width: 72px; }
+.desk-lib-step { width: 64px; }
+.desk-lib-pick { flex: 1; min-width: 0; display: flex; }
+.desk-lib-place { flex: none; width: 140px; }
+.desk-lib-select, .desk-lib-field {
+  width: 100%; min-width: 0; height: var(--control); padding: 0 var(--space-2); border-radius: var(--radius-box);
+  background: var(--ground); border: 1px solid var(--rack-shadow); box-shadow: inset 0 2px 5px var(--well-shade);
+  font-family: var(--body); font-size: var(--size-body); color: var(--text);
+}
+.desk-lib-field { flex: 1; user-select: text; }
+.desk-lib-select:focus-visible, .desk-lib-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.desk-lib-none { line-height: var(--control); }
+/* A song: its number, its name (cut, never wrapped: the review's 38), what
+   it is ("Now", "Missing") in a box of its own, and its four keys. */
+.desk-lib-n { flex: none; width: 24px; text-align: right; font-family: var(--mono); font-size: var(--size-small); color: var(--muted); }
+.desk-lib-tag { flex: none; width: 56px; height: 20px; line-height: 20px; font-size: var(--size-small); font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.desk-lib-song.current .desk-lib-tag { color: var(--accent); }
+.desk-lib-song.missing .desk-lib-tag, .desk-lib-song.missing .desk-lib-name { color: var(--refused); }
+/* Plugins: a kind a section, a plugin a row, its bundle under its name. */
+.desk-lib-groups { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-4); }
+.desk-lib-group { display: flex; flex-direction: column; gap: var(--space-2); }
+.desk-lib-who { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.desk-lib-bundle { font-size: var(--size-small); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* New rig: the New rig screen's form in the panel, its parts the desk's
+   sizes, the width's reasons in its title (the review's observation 45). */
+.desk-newrig .new-rig-form { display: flex; flex-direction: column; gap: var(--space-2); }
+.desk-newrig .draft-head h2 { font-family: var(--display); font-size: var(--size-small); letter-spacing: .1em; color: var(--muted); }
+.desk-newrig .channel-draft { margin: 0; padding: var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-box); display: flex; flex-direction: column; gap: var(--space-2); }
+.desk-newrig .text-field, .desk-newrig .selector { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.desk-newrig .text-field > span, .desk-newrig .selector .label { flex: none; width: 80px; font-size: var(--size-small); color: var(--muted); }
+.desk-newrig input, .desk-newrig select {
+  flex: 1; min-width: 0; height: var(--control); padding: 0 var(--space-2); border-radius: var(--radius-box);
+  background: var(--ground); border: 1px solid var(--rack-shadow); color: var(--text); font: inherit;
+}
+.desk-newrig .save-acts { display: flex; gap: var(--space-2); }
+.desk-newrig button { min-height: var(--control); padding: 0 var(--space-3); border-radius: var(--radius-box); }
+.desk-newrig .save-check { margin: 0; font-size: var(--size-small); color: var(--muted); }
+.desk-newrig .save-check.bad { color: var(--refused); }

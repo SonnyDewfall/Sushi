@@ -1490,8 +1490,7 @@ What works in it so far:
 
   | In Play | Actions |
   |---|---|
-  | Live, as in Edit | a dial (a plugin's or the amp's levels), a plugin's light, Mute, the master, Undo, Record and Stop the take, the tuner, Next (pedal C's job, which never asks twice), Save, Start, Stop (which asks on its own key), dismissing a problem, leaving a setlist |
-  | Allowed, a second press when it switches rig | picking a song from the list (to come) |
+  | Live, as in Edit | a dial (a plugin's or the amp's levels), a plugin's light, Mute, the master, Undo, Record and Stop the take, the tuner, Next (pedal C's job, which never asks twice), picking a song from a setlist (the library's Go: one press, even where it switches rig, the owner's of 3 Dec 2026), Save, Start, Stop (which asks on its own key), dismissing a problem, leaving a setlist, opening the library (looking changes nothing) |
   | Held | adding, removing or moving a plugin; a pedal's assignment; the amp's model, turning it on, adding one; a channel's volume; a plugin's other controls (#280.3); a pedal's blend; adding, loading, removing or moving a channel, or changing its input; a reload; a setlist's edits; switching rig from the rigs; Revert; New rig, Save as, rename and Delete |
 
   An action not in the table is held. Play holds everything the rack's and
@@ -1729,6 +1728,75 @@ What works in it so far:
   plate through a fader moved, a level from −60 to +6, Play and Edit, a
   channel's panel, Remove armed, a long-named channel, and one, three and
   six channels.
+- **The library: Rigs, Setlists and Plugins** (the plan's tenth step; the
+  review's observations 14, 38 to 42, 43 and 45). Three tabs of the one
+  panel over the rack, which for them takes the rack's whole frame. **What
+  opens it**: the Rig plate's name opens Rigs, the Song plate's well
+  Setlists, and the rack's **Add** (in the rack's head, between the tabs
+  and the count) Plugins; each is a key, its edge lit while its tab shows,
+  pressed again it closes, and the panel follows it in the keyboard's
+  order. The focus goes to the tab shown; the arrows move along the tabs
+  (one tab stop for the three); Close, Escape and an opener close it, the
+  focus back on the opener pressed (or, for Close and Escape, the one that
+  opened it). While it shows, every unit under it is out of the keyboard's
+  way (`inert`), so Tab from its last control leaves the rack. The Rig
+  plate and the Song plate open it in Play too (looking changes nothing),
+  and it stays open as Play comes on, across a rig switched and the rack's
+  tabs; Add is held in Play, as every key that adds a plugin is, except on
+  its Plugins tab shown, where it closes it (closing wins). The Song plate
+  opens on the setlist playing, whichever was last looked at.
+  **Rigs**: every rig of config/rigs/, its name in the serif, its channels
+  in a word ("2 channels", the detail in its `title`), with **Start** (no
+  rig up) or **Switch**, and **Delete**; the rig up says "Up now", its keys
+  off. **New rig** opens the New rig screen's own form in the panel, its
+  width picker's reasons in its `title` (observation 45). **Save as** takes
+  a name in the field beside it. **Revert**: the running rig's saves, a
+  key a point, how long ago in a word. Each makes the old page's call
+  (`lifecycle`, `deleteRig`, `save`, `revertTo`, the New rig form's).
+  **Setlists**: a select of the setlists by name alone, their state in the
+  `title` (observation 40); **Leave** and **Delete**; its songs, a row
+  each, the name cut and never wrapped, "Now" or "Missing" in a box of its
+  own, and **Go**, **Up**, **Down** and **Remove**; **Add**, a rig chosen
+  from a select that says where each is already ("clean · songs 2, 10",
+  observation 42) at the place chosen; and a new setlist by its name. The
+  calls are the old setlist side's (`openSetlistNamed`, `setlistSong`,
+  `setlistApply`, `createSetlist`, `deleteSetlist`); the focus follows a
+  song moved. Up and Down stand in for the old drag.
+  **Plugins**: the old Library's list by kind, searchable, a plugin's
+  bundle under its name and "Narrows" or "Mono" beside it, each with
+  **Add**, onto the rack's open chain at the place chosen ("After delay",
+  the end unless another is chosen), through the drawer's own add
+  (`addPlugin`), said on the line ("Added mda_delay").
+  **Play holds** Switch, Delete, New rig, Save as, Revert, every setlist
+  edit (Up, Down, Remove, Add, a new setlist, Delete) and every plugin's
+  Add, in place, the reason in the `title`, a press saying "Edit first".
+  Start, Leave and Go are live. **"Are you sure?" is asked on the key only
+  for what Undo cannot take back** (history.py): Switch (not an Undo step,
+  and it ends the run's live steps and what was unsaved): a first press
+  arms the key in place, red, "Switch?", the line saying "Press Switch
+  again to switch to clean"; a second acts; Escape, the focus leaving or
+  8 s lets it go (`deskArmPress`). **Go on a song never asks** (the
+  owner's decision of 3 Dec 2026), in Play or in Edit, on the rig up or
+  another, from the setlist playing or another: its first press plays the
+  song, switching rig where its rig is not the one up, and the line says
+  what happened, as for any song changed. Its `title` says what it does
+  ("Play friday from song 2, clean, on clean: switches rig from
+  electric_board. saturday is playing: this plays friday instead. Not an
+  Undo step."). Delete,
+  Revert, New rig, the setlist edits and Add act at once, Undo taking them
+  back; Save as acts at once too (Undo cannot take it back, but it changes
+  no sound and loses nothing). A revert the agent refuses over unsaved
+  work or a restart arms its key with that question ("Drop?",
+  "Restart?"); where the agent answers after another tab was opened, the
+  line says "Not reverted", the question in its `title`, and the key asks
+  it on the Rigs tab's return. The saves listed are the running rig's,
+  whatever the rack's Revert… was left showing. Rows are rebuilt only when what they list changes; a rig's
+  channels, a save's age and the song playing are drawn in place, so no
+  key is rebuilt under a finger. Not on the desk yet: Stop and Save stay
+  for the Rig plate (the plan's eleventh step); Save as's offer to restart
+  into the new rig; dragging songs and rigs. `tests/test_ui_desk_library.py`
+  holds it, and walks it through Play, a key armed, a name typed, a
+  setlist playing and a song played that switches rig.
 
 ## The fonts, and the home screen
 
