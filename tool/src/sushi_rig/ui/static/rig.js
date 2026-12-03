@@ -6378,7 +6378,8 @@ export function deskArmPress(arm, key) {
 // The words a key armed for a question says, by what it asks: a first press
 // ("sure"), a restart the agent asks for ("restart"), and dropping what the
 // agent refused over, unsaved changes ("discard") or MIDI controls ("midi").
-export const DESK_ARM_WORDS = { sure: "Sure?", restart: "Restart?", discard: "Drop?", midi: "Drop?", switch: "Switch?" };
+export const DESK_ARM_WORDS = { sure: "Sure?", restart: "Restart?", discard: "Drop?", midi: "Drop?", switch: "Switch?",
+  change: "Change?" };
 // What a refusal's second press asks (`removeOutcome`'s and `loadOutcome`'s
 // `ask` and `offer`), or null.
 export function deskAskOf(result) {
@@ -6580,8 +6581,10 @@ export const DESK_LIBRARY_TABS = [
 export const DESK_OPENERS = { rig: "rigs", song: "setlists", add: "plugins" };
 export function deskOpener(from, { locked = false, open = null } = {}) {
   const tab = DESK_OPENERS[from] || null;
-  const held = playHeld(locked, from === "add" ? "add" : "library");
-  const shown = !held && !!open && deskPanelKind(open) === "library" && open.name === tab;
+  // Closing wins: an opener on its tab shown closes it, in Play too (Add's
+  // Plugins, opened in Edit, stays open as Play comes on, its Adds held).
+  const shown = !!open && deskPanelKind(open) === "library" && open.name === tab;
+  const held = shown ? null : playHeld(locked, from === "add" ? "add" : "library");
   const what = { rigs: "The rigs: start, switch, save as, revert, new rig, delete",
     setlists: "The setlists: pick one, play a song, edit its songs", plugins: "Add a plugin to the open chain" }[tab] || "";
   return { tab, held, open: shown, aria: what.split(":")[0],
@@ -6705,17 +6708,24 @@ export function deskSongKeys(row, { setlist, count, locked = false, running = nu
   pending = false, editing = false } = {}) {
   const here = !!playing && playing.name === setlist;
   const switches = !!running && row.rig !== running;
+  // Another setlist playing: Go changes setlist mid-set, which no Undo
+  // takes back, so it asks too, rig switched or not ("Change?").
+  const changes = !!playing && !here;
   const now = here && playing.song === row.index;
   const verb = here ? `Go to song ${row.n}, ${row.title}` : `Play ${setlist} from song ${row.n}, ${row.title}`;
+  const change = changes ? `${playing.name} is playing: this changes to ${setlist}${switches ? ` and switches to ${row.rig}` : ""}` : "";
   const go = libKey("Go", verb, {
-    action: "song", switches, locked, arm, asks: switches ? "switch" : null,
+    action: "song", switches, locked, arm, asks: changes ? "change" : switches ? "switch" : null,
     armKey: deskArmKey("go", `${setlist}\u0000${row.index}\u0000${row.rig}`),
     off: !running ? { text: "No rig", title: "Start a rig first: a song switches from the rig that is up." }
       : row.missing ? { text: "Missing", title: row.why } : now ? { text: "Playing", title: `Song ${row.n} is playing now.` } : null,
     busy: pending ? "Wait: a song change is under way." : null,
-    tells: () => `Press Go again to switch to ${row.rig} for song ${row.n}`,
-    title: switches ? `${verb}: switches to ${row.rig}. Undo cannot switch back. Press twice: a first press asks.`
-      : `${verb}, on ${row.rig}, the rig up now: nothing switches. Not an Undo step.` });
+    tells: (what) => (what === "change"
+      ? `Press Go again to change to ${setlist}, song ${row.n}${switches ? `, on ${row.rig}` : ""}`
+      : `Press Go again to switch to ${row.rig} for song ${row.n}`),
+    title: changes ? `${verb}: ${change}. Undo cannot change back. Press twice: a first press asks.`
+      : switches ? `${verb}: switches to ${row.rig}. Undo cannot switch back. Press twice: a first press asks.`
+        : `${verb}, on ${row.rig}, the rig up now: nothing switches. Not an Undo step.` });
   const edit = (label, base, off) => libKey(label, base, { action: "setlist", locked, off,
     busy: editing ? "One setlist change at a time: the last is still being written." : null, title: `${base}. Undo puts it back.` });
   const up = edit("Up", `Move song ${row.n}, ${row.title}, up`, row.index === 0 ? { text: "First", title: `Song ${row.n} is first.` } : null);

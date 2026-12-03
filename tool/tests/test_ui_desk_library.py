@@ -825,3 +825,275 @@ def test_nothing_moves_through_play_an_armed_key_and_a_song_playing(browser):
         page.close()
     finally:
         s.__exit__(None, None, None)
+
+
+# --------------------------------------------------------------------------- #
+# The review of #304
+# --------------------------------------------------------------------------- #
+
+SATURDAY = """\
+kind: setlist
+schema_version: 1
+songs:
+- rig: electric_board
+- rig: clean
+"""
+
+
+def test_closing_wins_over_play_and_another_setlist_playing_asks_on_go(blank):
+    """#304's 5 and 2b, the decisions: an opener on its tab shown closes it
+    in Play too; Go on a song of a setlist other than the one playing asks
+    ("Change?"), on the rig up as well, in Play and in Edit."""
+    got = rigjs(blank, """
+      const shown = {kind: 'library', name: 'plugins', from: 'add'};
+      const rows = R.setlistRows([{rig: 'electric_board', name: 'Opener'}, {rig: 'clean'}]);
+      const k = (i, o) => R.deskSongKeys(rows[i], {setlist: 'friday', count: 2, running: 'electric_board',
+        playing: {name: 'saturday', song: 0}, ...o}).go;
+      const armKey = R.deskArmKey('go', 'friday\\u00000\\u0000electric_board');
+      return {
+        addOpen: R.deskOpener('add', {locked: true, open: shown}),
+        addOther: R.deskOpener('add', {locked: true, open: {...shown, name: 'rigs'}}),
+        same: [k(0, {locked: true}), k(0, {})], both: k(1, {locked: true}),
+        armed: k(0, {locked: true, arm: {key: armKey, what: 'change'}}),
+        word: R.DESK_ARM_WORDS.change,
+      };
+    """)
+    assert got["addOpen"]["held"] is None and got["addOpen"]["open"] is True
+    assert got["addOpen"]["title"] == "Add a plugin to the open chain.\nOpen: press to close."
+    assert got["addOther"]["held"]["text"] == "Edit first"
+    for go in got["same"]:
+        assert (go["label"], go["asks"], go["held"], go["off"]) == ("Go", "change", None, None)
+        assert go["title"] == ("Play friday from song 1, Opener: saturday is playing: this changes to friday. "
+                               "Undo cannot change back. Press twice: a first press asks.")
+    assert got["both"]["asks"] == "change" and "and switches to clean" in got["both"]["title"]
+    armed = got["armed"]
+    assert (armed["label"], armed["armed"]) == ("Change?", True) and got["word"] == "Change?"
+    assert armed["tell"] == "Press Go again to change to friday, song 1"
+
+
+def test_tab_from_the_librarys_end_leaves_the_rack_and_reaches_nothing_under_it(browser):
+    """#304's 1: the library covers the rack's whole frame, so every unit,
+    its More, Remove and pedal keys too, is out of the keyboard's way while
+    it shows; Tab from its last control goes on past the rack, and Enter
+    there removes nothing."""
+    from test_ui_desk_keys import calls
+
+    s = lib_served(library=fixture_library)
+    try:
+        page = lib_page(browser, s, edit=True)
+        p = page.page
+        sent = calls(p)
+        expect(p.locator(".desk-unit .desk-light")).to_have_count(3)
+        open_tab(p, "add", "plugins")
+        units = p.locator(".desk-rack .desk-unit")
+        assert units.count() == 8
+        for i in range(8):
+            expect(units.nth(i)).to_have_attribute("inert", "")
+        last = p.locator("#desk-panel .desk-lib-plugin .desk-lib-key").last
+        last.focus()
+        p.keyboard.press("Tab")
+        assert p.evaluate("() => !document.activeElement.closest('.desk-rack') && document.activeElement !== document.body")
+        p.keyboard.press("Enter")
+        settled(p)
+        assert sent == []
+        p.locator("#desk-panel .desk-panel-close").click()
+        expect(panel(p)).to_be_hidden()
+        for i in range(8):
+            expect(units.nth(i)).not_to_have_attribute("inert", "")
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_the_song_plate_opens_the_setlist_playing_and_go_on_another_asks_first(browser):
+    """#304's 2: friday was looked at; saturday starts from another page (or
+    a pedal). The Song plate opens on saturday; friday picked, Go on its song
+    1 (on the rig up) asks "Change?" and sends nothing; the second press plays
+    friday."""
+    s = lib_served()
+    try:
+        (s.save.root / "config" / "setlists" / "saturday.yaml").write_text(SATURDAY)
+        page = lib_page(browser, s)
+        p = page.page
+        sent = posts(p, "/rig/setlist/")
+        song_well = p.locator('[data-opener="song"]')
+        song_well.click()
+        pick = p.locator('#desk-panel select[name="desk-setlist"]')
+        expect(pick).to_have_value("friday")
+        expect(key(p, "s:go:2")).to_be_visible()
+        song_well.click()
+        expect(panel(p)).to_be_hidden()
+        status, answer = agent_client.ask(s.url, "POST", "/rig/setlist/play", {"setlist": "saturday", "song": 0})
+        assert status == 200 and answer["ok"], answer
+        expect(p.locator(".desk-song-count")).to_have_text("1 / 2 · saturday")
+        song_well.click()
+        expect(pick).to_have_value("saturday")
+        expect(p.locator('#desk-panel .desk-lib-song[data-index="0"] .desk-lib-tag')).to_have_text("Now")
+        # Friday picked by hand: its song 1, on the rig up, asks first.
+        pick.select_option("friday")
+        expect(key(p, "s:go:2")).to_be_visible()
+        go = key(p, "s:go:0")
+        expect(go).to_have_attribute("title", re.compile(r"saturday is playing: this changes to friday"))
+        go.click()
+        expect(go).to_have_text("Change?")
+        expect(go).to_have_class(re.compile(r"\barmed\b"))
+        expect(line(p)).to_have_text("Press Go again to change to friday, song 1")
+        settled(p)
+        assert sent == []
+        assert s.save.state.get("setlist") == {"name": "saturday", "song": 0}
+        go.click()
+        until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 0})
+        assert sent == [("rig/setlist/play", {"setlist": "friday", "song": 0})]
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_a_revert_question_asked_while_another_tab_shows_is_said_and_kept(browser):
+    """#304's 3: Revert pressed over unsaved work, the Setlists tab opened
+    before the agent answers: the line says "Not reverted", the question in
+    its title; back on Rigs the key asks it, and its press drops the work."""
+    s = lib_served()
+    try:
+        page = lib_page(browser, s, edit=True)
+        p = page.page
+        path = rig_path(s, "electric_board")
+        status, answer = agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+        assert status == 200 and answer["ok"], answer
+        status, answer = agent_client.ask(s.url, "POST", "/rig/save", {})
+        assert status == 200 and answer["ok"], answer
+        status, answer = agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": False})
+        assert status == 200 and answer["ok"], answer
+        saved = path.read_bytes()
+        open_tab(p, "rig", "rigs")
+        commit = p.locator("#desk-panel [data-point]", has_text="Commit").first.locator(".desk-lib-key")
+        expect(commit).to_have_text("Revert")
+        held = []
+        p.route("**/revert", lambda route: held.append(route))
+        with p.expect_request("**/revert"):
+            commit.click()
+        tab(p, "setlists").click()
+        expect(panel(p)).to_have_attribute("aria-label", "Setlists")
+        p.wait_for_timeout(50)
+        assert len(held) == 1
+        held[0].continue_()
+        expect(line(p)).to_have_text("Not reverted")
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(r"Unsaved changes: press Revert again"))
+        assert path.read_bytes() == saved
+        p.unroute_all(behavior="wait")
+        tab(p, "rigs").click()
+        commit = p.locator("#desk-panel [data-point]", has_text="Commit").first.locator(".desk-lib-key")
+        expect(commit).to_have_text("Drop?")
+        commit.click()
+        until(lambda: path.read_bytes() != saved)
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_an_opener_closing_the_library_gives_the_focus_back_to_itself(browser):
+    """#304's 4: opened from the Rig plate, moved to Setlists by its tab,
+    closed by the Song plate: the focus is on the Song plate."""
+    s = lib_served()
+    try:
+        page = lib_page(browser, s)
+        p = page.page
+        p.locator('[data-opener="rig"]').click()
+        tab(p, "setlists").click()
+        song_well = p.locator('[data-opener="song"]')
+        expect(song_well).to_have_attribute("aria-expanded", "true")
+        song_well.click()
+        expect(panel(p)).to_be_hidden()
+        expect(song_well).to_be_focused()
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_add_closes_its_plugins_in_play_and_is_held_again_once_closed(browser):
+    """#304's 5: Plugins opened in Edit stays open as Play comes on, its Adds
+    held; the rack's Add, on its tab, is not held and closes it; closed, it
+    is held again."""
+    s = lib_served(library=fixture_library)
+    try:
+        page = lib_page(browser, s, edit=True)
+        p = page.page
+        add = p.locator('[data-opener="add"]')
+        open_tab(p, "add", "plugins")
+        to_play(p)
+        expect(panel(p)).to_have_attribute("aria-label", "Plugins")
+        plugin = p.locator(f'#desk-panel .desk-lib-plugin[data-uri="{MDA_DELAY}"] .desk-lib-key')
+        expect(plugin).to_have_class(re.compile(r"\bheld\b"))
+        expect(add).to_have_attribute("aria-expanded", "true")
+        expect(add).not_to_have_attribute("aria-disabled", "true")
+        expect(add).to_have_attribute("title", re.compile(r"Open: press to close\.$"))
+        add.click()
+        expect(panel(p)).to_be_hidden()
+        expect(add).to_be_focused()
+        expect(add).to_have_attribute("aria-disabled", "true")
+        expect(add).to_have_attribute("aria-expanded", "false")
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_the_desks_revert_list_reads_the_running_rig_whatever_the_rack_left_open(browser):
+    """#304's 6: the rack's Revert… left open for electric_board, the rig
+    switched to clean, then the desk: its Revert list is clean's, read, not
+    "Reading…" for ever."""
+    s = lib_served()
+    try:
+        page = lib_page(browser, s, edit=True)
+        p = page.page
+        p.evaluate("() => { location.hash = '#rack'; }")
+        p.locator("button.revert-open").click()
+        expect(p.locator("button.revert-point").first).to_be_visible()
+        status, answer = agent_client.ask(s.url, "POST", "/rig/switch", {"config_name": "clean"})
+        assert status == 200 and answer["ok"], answer
+        until(lambda: s.save.state["config_name"] == "clean")
+        p.evaluate("() => { location.hash = '#desk'; }")
+        expect(p.locator(".desk-rig-name")).to_have_text("clean")
+        open_tab(p, "rig", "rigs")
+        expect(p.locator("#desk-panel .desk-lib-revert")).to_have_text(re.compile(r"Commit|No saves yet"), timeout=10000)
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_a_row_and_the_focus_on_it_are_kept_as_its_words_and_the_song_playing_change(browser):
+    """#304's 7 (7bce1e7): a row is rebuilt only when what is listed
+    changes. A rig's channels read after the tab opened, and a song becoming
+    the one playing, change its words in place: the same key, the focus
+    still on it."""
+    s = lib_served()
+    try:
+        page = lib_page(browser, s, edit=True)
+        p = page.page
+        held = []
+        p.route("**/rigs/*/channels", lambda route: held.append(route))
+        p.reload()
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        open_tab(p, "rig", "rigs")
+        word = p.locator('#desk-panel [data-rig="clean"] .desk-lib-word')
+        expect(key(p, "r:go:clean")).to_have_text("Switch")
+        expect(word).to_have_text("")
+        key(p, "r:go:clean").evaluate("(el) => { el.dataset.kept = 'yes'; el.focus(); }")
+        p.wait_for_timeout(50)
+        for route in held:
+            route.continue_()
+        p.unroute_all(behavior="wait")
+        expect(word).to_have_text("2 channels")
+        expect(key(p, "r:go:clean")).to_have_attribute("data-kept", "yes")
+        expect(key(p, "r:go:clean")).to_be_focused()
+        # A song becoming the one playing, from another page.
+        tab(p, "setlists").click()
+        down = key(p, "s:down:1")
+        down.evaluate("(el) => { el.dataset.kept = 'yes'; el.focus(); }")
+        status, answer = agent_client.ask(s.url, "POST", "/rig/setlist/play", {"setlist": "friday", "song": 0})
+        assert status == 200 and answer["ok"], answer
+        expect(p.locator('#desk-panel .desk-lib-song[data-index="0"] .desk-lib-tag')).to_have_text("Now")
+        expect(down).to_have_attribute("data-kept", "yes")
+        expect(down).to_be_focused()
+        page.close()
+    finally:
+        s.__exit__(None, None, None)

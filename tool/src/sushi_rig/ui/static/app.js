@@ -229,8 +229,9 @@ const state = {
   // The library in the panel (the plan's pull request 10): what is typed in
   // Save as's name, whether New rig's form is open, the rig chosen to add
   // as a song, the place on the chain a plugin is added at (the plugin it
-  // follows, or null for the end), and the plugins' search.
-  deskLib: { saveAs: "", newOpen: false, addRig: "", place: null, query: "" },
+  // follows, or null for the end), the plugins' search, and a revert's
+  // question the agent asked while another tab showed (`deskRevert`).
+  deskLib: { saveAs: "", newOpen: false, addRig: "", place: null, query: "", revertAsk: null },
   // The rack's tabs and rows (#135):
   tab: { rig: null, id: null },  // the tab the player chose (or the one remembered), and the rig it is for
   peeked: new Set(),         // bypassed units opened without switching them on, by name (R.unitRow)
@@ -7788,9 +7789,6 @@ function deskUpdaters(key, build) {
 // typed and the focus are given back after. Laid over the frame, from its
 // left to just short of the More keys, its full height.
 const DESK_PANEL_GAP = 8;
-// A unit's More, from the unit's right edge (style.css: its border, the
-// right ear, the light, the keys' room and the gaps between them).
-const DESK_MORE_IN = 233;
 function deskPanelDraw(regions, all, track) {
   const p = state.deskPanel;
   const panel = regions.panel;
@@ -7798,8 +7796,13 @@ function deskPanelDraw(regions, all, track) {
   const channel = p.open && R.deskPanelKind(p.open) === "channel" ? p.open.name : null;
   const unit = !channel && !library && p.open && track ? track.units.find((u) => u.name === p.open.name) || null : null;
   const shown = !!unit || !!channel || !!library;
-  // What it covers is out of the keyboard's way while it is open.
+  // What it covers is out of the keyboard's way while it is open: a plugin's
+  // or a channel's panel covers the units' dials and left ears; the library,
+  // the frame's whole width, every unit, its keys too, so Tab from the
+  // panel's end leaves the rack.
   for (const slot of all) {
+    const whole = !!library;
+    if (slot.el.inert !== whole) slot.el.inert = whole;
     for (const el of slot.el.querySelectorAll(".desk-dials, .desk-handle-left")) if (el.inert !== shown) el.inert = shown;
   }
   if (!unit) {
@@ -9136,8 +9139,12 @@ function deskLibTab() {
 function deskLibraryPress(from) {
   const v = R.deskOpener(from, { locked: state.locked, open: state.deskPanel.open });
   if (v.held) { deskRefuse(v.held); return; }
-  if (v.open) { deskPanelClose(true); return; }
+  // Closed by an opener: the focus back on the one pressed.
+  if (v.open) { state.deskPanel.open = { ...state.deskPanel.open, from }; deskPanelClose(true); return; }
   deskArmClear();
+  // The Song plate shows the setlist playing, whichever was last looked at.
+  const band = from === "song" ? R.setlistPlaying(state.health) : null;
+  if (band) openSetlistNamed(band.name, { read: false });
   state.deskPanel.open = { kind: "library", name: v.tab, from };
   deskLibraryOpened(v.tab);
   render();
@@ -9166,6 +9173,9 @@ function deskLibraryFocusTab() {
 
 // What a tab is drawn from, read afresh as it opens.
 function deskLibraryOpened(tab) {
+  const ask = state.deskLib.revertAsk;
+  state.deskLib.revertAsk = null;
+  if (tab === "rigs" && ask && Date.now() - ask.at < DESK_ARM_MS) deskArmSet(ask.arm);
   if (tab === "rigs") {
     inBackground("rigs", () => refreshRigs(true));
     inBackground("rig channels", refreshAllRigChannels);
@@ -9184,7 +9194,9 @@ function deskSavesRead(force = false) {
   const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
   const name = rig.running ? rig.config_name || null : null;
   const r = state.revert;
-  if (!name || r.open) return;
+  // (The rack's Revert… flag, `r.open`, is not asked: the desk lists the
+  // running rig's saves whatever the rack was left showing.)
+  if (!name) return;
   if (!force && r.rig === name && r.list) return;
   if (r.rig !== name) Object.assign(r, { rig: name, list: null, choice: null, drop: null, restart: null });
   inBackground("saves", async () => { await refreshSaves(); return false; });
@@ -9379,7 +9391,9 @@ function deskRigsDraw(lib, views) {
   const rig = save.running;
   const rows = rig && state.revert.rig === rig ? R.revertRows(state.revert.list, Date.now(), clockDay) : null;
   // Rebuilt only when the points change; how long ago each was, in place.
-  deskLibPatch(r.points, JSON.stringify([rig, rows && rows.rows ? rows.rows.map((x) => [x.id, x.title, x.sub, x.current]) : rows]), () => {
+  // (Loading, unreadable and empty all list no rows: each is in the key.)
+  deskLibPatch(r.points, JSON.stringify([rig, rows ? [rows.loading, rows.problem, rows.empty, rows.notes,
+    rows.rows.map((x) => [x.id, x.title, x.sub, x.current])] : null]), () => {
     if (!rig) return h("p", { class: "desk-lib-says" }, "—");
     if (!rows || rows.loading) return h("p", { class: "desk-lib-says" }, "Reading…");
     if (rows.problem) return h("p", { class: "desk-lib-says", title: rows.problem }, "Unreadable");
@@ -9609,9 +9623,17 @@ async function deskRevert(rig, row, armed) {
   const what = R.deskRevertAsk(r.drop ? { ok: false, code: "unsaved" } : r.restart ? { ok: false, code: "restarts" } : null);
   const kept = r.restart ? !!r.restart.discard : discard;
   Object.assign(r, { drop: null, restart: null });
-  if (what && deskLibTab() === "rigs") {
-    deskArmSet({ key: R.deskArmKey("revert", `${rig}\u0000${row.id}`), what, discard: kept, panel: "library", tab: "rigs" });
+  const arm = what ? { key: R.deskArmKey("revert", `${rig}\u0000${row.id}`), what, discard: kept, panel: "library", tab: "rigs" } : null;
+  if (arm && deskLibTab() === "rigs") {
+    deskArmSet(arm);
   } else {
+    // Another tab, or the panel closed, before the agent answered: the
+    // question is said on the line, and kept for the Rigs tab's return.
+    if (arm) {
+      const tell = R.deskRevertKey(row, { rig, arm }).tell;
+      state.notice = { text: "Not reverted", title: `${tell}.` };
+      state.deskLib.revertAsk = { arm, at: Date.now() };
+    }
     render();
   }
   deskSavesRead(true);
