@@ -6974,9 +6974,9 @@ export function deskLifecycleWords(op, name, answer) {
 
 // The same words for the agent's own record of a refused start, stop,
 // switch or restart (/health's `last_error`, kind "lifecycle"), which
-// lights the Agent lamp: where a cause is known, the line says it in the
-// same words as the page's own refusal, whichever the line shows newest
-// (a pedal's switch, another page's start). Null where none is known.
+// lights the Agent lamp: the line says it in the same words as the page's
+// own refusal (`deskLifecycleWords`), whichever the line shows newest (a
+// pedal's switch, another page's start). Null where those are.
 const LIFECYCLE_OPS = { up: "start", down: "stop", switch: "switch", restart: "restart" };
 export function deskLastErrorWords(e, rig = null) {
   if (!e || e.kind !== "lifecycle") return null;
@@ -6985,6 +6985,5 @@ export function deskLastErrorWords(e, rig = null) {
   if (!op) return null;
   const name = (op === "start" || op === "switch") && typeof command[1] === "string" ? command[1]
     : (rig && rig.config_name) || null;
-  const words = deskRefusalWords(op, name, { ok: false, reason: e.message });
-  return words && words.cause !== "agent" ? words : null;
+  return deskLifecycleWords(op, name, { ok: false, reason: e.message });
 }
