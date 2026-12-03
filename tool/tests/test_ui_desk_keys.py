@@ -697,7 +697,10 @@ def test_the_popover_closes_by_its_key_escape_and_a_press_outside(browser):
         expect(pedal).to_be_focused()
         pedal.click()
         expect(pop).to_be_visible()
-        p.locator(".desk-rig-name").click()
+        # A press outside, on the Load plate's figure (the Rig plate's name
+        # was the place pressed until it became a key: it opens the library,
+        # pull request 10).
+        p.locator(".desk-load-value").click()
         expect(pop).to_be_hidden()
         # Another unit's key: that unit's panel, in one press.
         pedal.click()

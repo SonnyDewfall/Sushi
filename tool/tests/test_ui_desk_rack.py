@@ -551,11 +551,14 @@ def test_dials_and_lights_work_in_play_and_in_edit(browser, mode):
         # are, and nothing else (test_ui_desk_keys.py).
         assert p.locator(".desk-rack .desk-dial-pair.held, .desk-rack .desk-dial.held, .desk-rack .desk-light.held").count() == 0
         # (This stand-in has no pedal board: the pedal keys are off, not held.)
-        # More, which opens the panel, is held in Play too (#280.3).
+        # More, which opens the panel, is held in Play too (#280.3), and so
+        # is the rack's Add, which opens the library on its plugins to add
+        # one (pull request 10, test_ui_desk_library.py).
         keys = p.locator(".desk-rack .desk-remove, .desk-rack .desk-handle, .desk-rack .desk-more").count()
         assert keys == 12 and p.locator(".desk-rack .desk-pedal.end").count() == 3
-        assert p.locator(".desk-rack .held").count() == (keys if mode == "Play" else 0)
-        assert p.locator(".desk-rack .held:not(.desk-remove):not(.desk-handle):not(.desk-more)").count() == 0
+        assert p.locator(".desk-rack .held").count() == (keys + 1 if mode == "Play" else 0)
+        assert p.locator(".desk-rack .desk-rack-add.held").count() == (1 if mode == "Play" else 0)
+        assert p.locator(".desk-rack .held:not(.desk-remove):not(.desk-handle):not(.desk-more):not(.desk-rack-add)").count() == 0
         page.close()
 
 
