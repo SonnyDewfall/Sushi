@@ -1913,13 +1913,13 @@ async function save(name = null) {
 // stage action, and Stop takes no confirm, since stopping a take loses
 // nothing. What the recorder says is shown under the buttons, and the bar
 // follows GET /record, not this page's idea of whether a take runs.
-async function recordStart() {
+async function recordStart(name = state.takeName) {
   if (state.recordPending) return;
-  const problem = R.checkTakeName(state.takeName);
+  const problem = R.checkTakeName(name);
   if (problem) { state.recordResult = { ok: false, title: "Not recording", reason: problem }; render(); return; }
   state.recordPending = "start";
   render();
-  const call = R.recordCall(state.takeName);
+  const call = R.recordCall(name);
   let answer;
   try {
     answer = await request("POST", call.path, call.json);
@@ -1931,7 +1931,9 @@ async function recordStart() {
   // an earlier take, or was refused, needs a line under it.
   state.recordResult = said.ok && !said.text ? null : { ...said, at: noticeClock() };
   armNotices();
-  if (answer.ok) { noteRecord(answer); state.takeName = ""; }
+  // The name typed in the stage's field is spent by the take it named; the
+  // desk's Record names none, and leaves what was typed there as it was.
+  if (answer.ok) { noteRecord(answer); if (name === state.takeName) state.takeName = ""; }
   render();
   kick();
 }
@@ -1948,7 +1950,10 @@ async function recordStop() {
   }
   state.recordResult = { ...R.recordOutcome("stop", answer), at: noticeClock() };
   armNotices();
-  if (answer.body && answer.body.name) noteRecord(null);
+  // Accepted: ready until GET /record says more (R.recordStopped), so
+  // Record is never held "Asking" between the stop and the next read.
+  if (answer.ok) noteRecord(R.recordStopped(state.record, answer));
+  else if (answer.body && answer.body.name) noteRecord(null);
   render();
   kick();
   // The take just stopped is the newest in Takes.
@@ -1959,6 +1964,9 @@ async function recordStop() {
 function tickElapsed() {
   const shown = R.clockText(R.elapsedNow(state.recordBase, Date.now()));
   for (const el of document.querySelectorAll(".record-elapsed")) el.textContent = shown || "";
+  // The desk's clock: a box of its own, "0:00" while no take runs.
+  const desk = state.screen === "desk" && state.regions ? state.regions.recTime : null;
+  if (desk && desk.textContent !== (shown || "0:00")) desk.textContent = shown || "0:00";
 }
 
 // Start, stop and switch (#111). One at a time: while one runs, from this
@@ -4131,12 +4139,12 @@ function columnRegion(regions) {
 // rig it was about in its chip's place ("electric-clean · Added · song 4"),
 // beside the Undo that would take an edit back; gone after R.NOTICE_MS when
 // it worked, kept until dismissed when it did not.
-function setlistActivity() {
+function setlistActivity(onDesk = false) {
   const ui = state.setlistUi;
   const said = ui.said;
   if (!said) return;
   actResult({ id: actId(said, "s"), cls: `setlist-said${said.ok ? "" : " refused"}`, ok: said.ok, what: said.rig || null,
-    title: said.title, said: said.said || null, detail: said.detail || null,
+    title: onDesk && said.desk ? said.desk : said.title, said: said.said || null, detail: said.detail || null,
     dismiss: () => { ui.said = null; render(); } });
 }
 
@@ -4361,7 +4369,10 @@ async function songRequest(kind, [path, json]) {
         detail: was ? `${was.name} is no longer followed: ${rig || "the rig that is up"} stays up, and C steps through every rig again.`
           : "No setlist was playing." };
     } else {
-      ui.said = { ...R.songChangeSaid(answer), ...(kind === "back" ? { title: "Back" } : {}), rig: answer.body.rig || null,
+      // The desk's Next (the stage has none): the song it went to, on its line.
+      // In its own words, kept apart: the rack's zone says the old page's.
+      const desk = kind === "next" ? `Song ${(answer.body.song ?? 0) + 1} · ${answer.body.title}` : null;
+      ui.said = { ...R.songChangeSaid(answer), ...(kind === "back" ? { title: "Back" } : {}), desk, rig: answer.body.rig || null,
         at: noticeClock() };
     }
     armNotices();
@@ -5036,7 +5047,7 @@ function recordRegion(el) {
 
       view.stems ? h("p", { class: "record-stems" }, view.stems) : null,
       h("div", { class: "record-acts" },
-        h("button", { class: "record-act rec", disabled: view.record.disabled, onclick: recordStart }, view.record.label),
+        h("button", { class: "record-act rec", disabled: view.record.disabled, onclick: () => recordStart() }, view.record.label),
         h("button", { class: "record-act stop", disabled: view.stop.disabled, onclick: recordStop }, view.stop.label)),
       // How long a take fits in the space left (#139), drawn in place
       // (`drawSpace`), and Takes, to play or save one.
@@ -5337,7 +5348,7 @@ function brokenRegion(el, frame) {
 // record bar is rebuilt for them.
 function metersWanted() {
   const body = state.record && state.record.ok ? state.record.body : null;
-  return state.screen === "stage" && document.visibilityState !== "hidden" && !!body && body.state === "recording";
+  return (state.screen === "stage" || state.screen === "desk") && document.visibilityState !== "hidden" && !!body && body.state === "recording";
 }
 
 function meterTick() {
@@ -5370,6 +5381,7 @@ function metersFollow() {
 }
 
 function drawMeters() {
+  drawDeskMeters();
   const box = document.querySelector(".record-bar .meters");
   if (!box) return;
   const now = performance.now();
@@ -5412,7 +5424,7 @@ document.addEventListener("visibilitychange", () => metersFollow());
 
 function tunerWanted() {
   const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
-  return (state.screen === "rack" || state.screen === "stage") && document.visibilityState !== "hidden" && !!rig.running;
+  return (state.screen === "rack" || state.screen === "stage" || state.screen === "desk") && document.visibilityState !== "hidden" && !!rig.running;
 }
 
 function tunerTick() {
@@ -5480,6 +5492,7 @@ function tunerRegion(regions) {
 }
 
 function drawTuner() {
+  if (state.screen === "desk" && state.regions && state.regions.tunerWell) drawDeskTuner(state.regions);
   const view = R.tunerView(state.tuner.answer, state.tuner.shown);
   const set = (el, name, value) => { if (el && el.getAttribute(name) !== value) el.setAttribute(name, value); };
   const text = (el, value) => { if (el && el.textContent !== value) el.textContent = value; };
@@ -7219,11 +7232,187 @@ function deskFrame() {
     deskPlate("desk-mode", "Mode", h("div", { class: "desk-row desk-mode-keys" }, regions.play, regions.edit)));
   const line = h("div", { class: "desk-line" }, regions.msg, regions.undo);
   const body = h("div", { class: "desk-body" },
-    h("div", { class: "desk-left" }, deskPlate("desk-tuner", "Tuner"), deskPlate("desk-song", "Song"), deskPlate("desk-record", "Record")),
+    h("div", { class: "desk-left" }, ...deskLeftPlates(regions)),
     deskRackPlate(regions), deskPlate("desk-mix", "Mix"));
   const frame = h("div", { class: "desk-screen" }, top, line, body);
   regions.frame = frame;
   return { frame, regions };
+}
+
+// ---------------------------------------------------------------- the desk's left column
+// Tuner, Song and Record (the plan's pull request 8). Each plate is built
+// once with every part in a box of its own, fixed in place and size, and
+// only their words, lights, the tuner's needle and the meters change after:
+// what each says is rig.js's (`R.deskTuner`, `R.deskSong`, `R.deskRecord`)
+// from what the stage reads, and its keys make the stage's calls (Next is
+// pedal C's, `songRequest`; Record and Stop the record bar's, `recordStart`
+// and `recordStop`). A key that cannot act now stays where it is,
+// `aria-disabled`, never `disabled`, so a focus on it is never lost; a
+// press then says why on the message line (`deskRefuse`).
+function deskLeftPlates(regions) {
+  const box = (cls, attrs = {}) => h("span", { class: cls, ...attrs });
+  regions.tunerNote = box("desk-tuner-note");
+  regions.tunerOctave = box("desk-tuner-octave");
+  regions.tunerCents = box("desk-tuner-cents");
+  regions.tunerWord = box("desk-tuner-word");
+  regions.tunerNeedle = box("desk-tuner-needle", { "aria-hidden": "true" });
+  const labels = [-50, 0, 50].map((c) => box(`desk-tuner-label desk-tuner-label-${c < 0 ? "low" : c > 0 ? "high" : "mid"}`,
+    { "aria-hidden": "true" }));
+  labels[0].textContent = "−50";
+  labels[1].textContent = "0";
+  labels[2].textContent = "+50";
+  regions.tunerWell = h("div", { class: "desk-well desk-tuner-well", role: "group", "aria-label": "Tuner", "data-tone": "none" },
+    regions.tunerNote, regions.tunerOctave, regions.tunerCents, regions.tunerWord,
+    h("span", { class: "desk-tuner-scale", "aria-hidden": "true" },
+      box("desk-tuner-rail"), box("desk-tuner-zone"), box("desk-tuner-centre"), regions.tunerNeedle),
+    ...labels);
+
+  regions.songCount = box("desk-song-count");
+  regions.songNow = box("desk-song-now");
+  regions.songNext = box("desk-song-next");
+  regions.songWell = h("div", { class: "desk-well desk-song-well", role: "group", "aria-label": "Setlist" },
+    regions.songCount, regions.songNow, regions.songNext);
+  regions.next = deskKey("desk-next", R.DESK_NEXT_WORDS, { "data-focus": "next", onclick: deskNextPress });
+
+  // No aria-pressed: its word changes (Record, Stop), which says it.
+  regions.rec = deskKey("desk-rec", "Record", { "data-focus": "record", onclick: deskRecordPress });
+  regions.recState = box("desk-rec-state");
+  regions.recTime = box("desk-rec-time", { role: "timer", "aria-label": "Elapsed" });
+  // The meters (#139), one a stem, drawn in place (`drawDeskMeters`).
+  regions.recMeters = h("span", { class: "desk-rec-meters", role: "group", "aria-label": "Levels" });
+  regions.recFoot = box("desk-rec-foot");
+  regions.recWell = h("div", { class: "desk-well desk-rec-well", role: "group", "aria-label": "Take" },
+    regions.recState, h("span", { class: "desk-rec-mid" }, regions.recTime, regions.recMeters), regions.recFoot);
+  return [
+    deskPlate("desk-tuner", "Tuner", regions.tunerWell),
+    deskPlate("desk-song", "Song", h("div", { class: "desk-left-row" }, regions.songWell, regions.next)),
+    deskPlate("desk-record", "Record", h("div", { class: "desk-left-row" }, regions.rec, regions.recWell)),
+  ];
+}
+
+function deskSongView() {
+  return R.deskSong(state.health, { control: R.nextControl(pedalBoard()), locked: state.locked,
+    pending: !!state.setlistUi.pending || !!state.pending });
+}
+
+function deskRecordView() {
+  return R.deskRecord(state.health, R.readsLive(state.health) ? state.record : null,
+    { pending: state.recordPending, locked: state.locked });
+}
+
+// Next: what pedal C does with a setlist playing, by the same route
+// (`POST /rig/setlist/next`, the agent's `_song_change` "next", as C's
+// press is), through the stage's song request, so its answer is said and
+// the setlists read again as the stage's Back is. One press, Play or Edit.
+function deskNextPress() {
+  const k = deskSongView().key;
+  if (k.held) { deskHeldPress(k.held); return; }
+  if (k.busy) return;
+  songRequest("next", ["/rig/setlist/next", {}]);
+}
+
+// Record and Stop: the record bar's own calls, Record with no name (the
+// agent's, as the bar's untouched field sends), in Play or Edit.
+function deskRecordPress() {
+  const k = deskRecordView().key;
+  if (k.held) { deskHeldPress(k.held); return; }
+  if (k.busy) return;
+  if (k.op === "start") recordStart("");
+  else if (k.op === "stop") recordStop();
+}
+
+// A left-column key drawn from its view: its word, light and title, held in
+// place (aria-disabled, faded) where it cannot act, and aria-disabled
+// alone, unfaded, while its own press is under way.
+function deskLeftKey(el, k) {
+  deskText(el, k.label);
+  el.classList.toggle("lit", !!k.lit);
+  deskHold(el, k.held);
+  if (!k.held && k.busy) el.setAttribute("aria-disabled", "true");
+  if (el.title !== k.title) el.title = k.title;
+}
+
+function renderDeskLeft(regions) {
+  drawDeskTuner(regions);
+  tunerFollow();
+
+  const song = deskSongView();
+  deskText(regions.songCount, song.count);
+  deskText(regions.songNow, song.now);
+  deskText(regions.songNext, song.next);
+  regions.songWell.title = song.title;
+  regions.songWell.dataset.playing = String(!!R.setlistPlaying(state.health));
+  regions.songNow.title = song.now;
+  deskLeftKey(regions.next, song.key);
+  // What a song change said, as the stage's activity zone says it; the
+  // desk's Next in its own words ("Song 4 · electric-delay").
+  setlistActivity(true);
+
+  const rec = deskRecordView();
+  deskText(regions.recState, rec.word);
+  regions.recWell.dataset.tone = rec.tone;
+  regions.recWell.title = rec.title;
+  deskText(regions.recFoot, rec.foot);
+  regions.recFoot.dataset.tone = rec.footTone;
+  regions.recFoot.title = rec.footTitle;
+  deskLeftKey(regions.rec, rec.key);
+  regions.rec.classList.toggle("recording", rec.recording);
+  const result = state.recordResult;
+  if (result) {
+    actResult({ id: actId(result, "k"), ok: !!result.ok, title: result.title,
+      said: !result.ok && (result.text || result.reason) ? R.shortSaid(result.text || result.reason, 40, result.title) : null,
+      detail: [result.text, !result.ok ? result.reason : null, result.folder].filter(Boolean).join(" ") || null });
+  }
+  metersFollow();
+  drawDeskMeters();
+  tickElapsed();
+}
+
+// The Tuner plate, in place, ten times a second as the stage's is.
+function drawDeskTuner(regions) {
+  const t = R.deskTuner(state.tuner.answer);
+  deskText(regions.tunerNote, t.note);
+  deskText(regions.tunerOctave, t.octave);
+  deskText(regions.tunerCents, t.cents);
+  deskText(regions.tunerWord, t.word);
+  if (regions.tunerWell.dataset.tone !== t.tone) regions.tunerWell.dataset.tone = t.tone;
+  if (regions.tunerWell.title !== t.title) regions.tunerWell.title = t.title;
+  const left = `${t.needle}%`;
+  if (regions.tunerNeedle.style.left !== left) regions.tunerNeedle.style.left = left;
+}
+
+// The Record plate's meters: one bar a stem, standing, its peak and hold,
+// red at a clip (`R.meterView`, the stage's), in a box of its own that
+// never changes size. While no take runs, an empty track for each stem a
+// take would record.
+function drawDeskMeters() {
+  const box = state.screen === "desk" && state.regions ? state.regions.recMeters : null;
+  if (!box) return;
+  const now = performance.now();
+  const body = state.record && state.record.ok ? state.record.body : null;
+  const running = !!state.meter.steps && !!body && body.state === "recording";
+  const views = running ? state.meter.steps.map((step) => R.meterView(step, now))
+    : (body && Array.isArray(body.stems) ? body.stems : []).filter((s) => s && typeof s.file === "string")
+      .map((s) => ({ label: s.file.replace(/\.wav$/i, ""), fill: 0, hold: 0, clip: false, title: s.file }));
+  box.classList.toggle("stale", running && state.meter.stale);
+  box.classList.toggle("idle", !running);
+  const key = views.map((v) => v.label).join("\u0000");
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    box.replaceChildren(...views.map((v) => h("span", { class: "desk-meter", role: "meter", "aria-label": v.label,
+      "aria-valuemin": String(R.METER.floorDb), "aria-valuemax": "0" },
+    h("span", { class: "desk-meter-fill" }), h("span", { class: "desk-meter-hold" }))));
+  }
+  const set = (el, name, value) => { if (el.getAttribute(name) !== value) el.setAttribute(name, value); };
+  views.forEach((v, i) => {
+    const el = box.children[i];
+    el.classList.toggle("clip", v.clip);
+    set(el, "title", v.title);
+    const step = running ? state.meter.steps[i] : null;
+    set(el, "aria-valuenow", String(step && Number.isFinite(step.db) ? Math.round(step.db * 10) / 10 : R.METER.floorDb));
+    set(el.querySelector(".desk-meter-fill"), "style", `transform: scaleY(${v.fill / 100})`);
+    set(el.querySelector(".desk-meter-hold"), "style", `transform: translateY(${-v.hold}%)`);
+  });
 }
 
 // ---------------------------------------------------------------- the desk's rack
@@ -8252,6 +8441,13 @@ function deskAskStop() {
 // new saying, timed afresh. Gone once Edit is on, as the lock's refusals go,
 // and when the screen changes: it was about a press on this one.
 let deskHeldSaid = null, deskHeldTimer = null;
+// A press on a left-column key held: said on the line, unless it is held
+// because the agent is busy ("Waiting"), which the line says already
+// ("Busy…", over anything said) and a refusal would only repeat after.
+function deskHeldPress(held) {
+  if (held.text !== "Waiting") deskRefuse(held);
+}
+
 function deskRefuse(held) {
   deskHeldSaid = { ...held };
   clearTimeout(deskHeldTimer);
@@ -8300,6 +8496,7 @@ function renderDesk(regions, model = null) {
   const agent = health && health.ok ? health.body.agent || {} : {};
 
   renderDeskRack(regions, model);
+  renderDeskLeft(regions);
 
   const record = R.readsLive(health) ? state.record : null;
   const rig = R.deskRig(health, live, { last: deskLastName, pending: state.pending, record });

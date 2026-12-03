@@ -9526,3 +9526,85 @@ whole runs in a row. Not run on the rig, nor on a touch screen; the panel
 was not seen with a rig's pedals in a screenshot, only in its test; a header
 light Sushi says nothing of is skipped by Tab by the same rule as the rack's,
 but no test makes one. *(2026-12-03)*
+
+**The desk's left column: Tuner, Song and Record** (the UI plan's eighth
+pull request; the review's observations 31, 33, 34 and 35). The empty
+frame under the top row is three plates, each a fixed size, drawn from what
+the stage reads and making the stage's calls; the decisions are rig.js's,
+with their tests: `deskTuner` (over `tunerView`), `deskSong` (over
+`songBand`), `deskRecord` (over `recordBar`) and `takeShort`. **Tuner**:
+the note big in the serif, its octave, the cents signed and a word, and a
+needle over −50 to +50 cents with the ±3-cent box; only the needle moves.
+The stage reads GET /tuner whenever a rig is up and draws it big only while
+muted, which was drawing, not a reason to read less: the desk shows it while
+a rig is up. **Song**: "3 / 12 · friday-crown", the song in the serif,
+"Next · song" and **Next**, which posts what pedal C's press does (POST
+/rig/setlist/next, the agent's `_song_change` "next"), said on the line as
+the stage says a song change. The old page had no Next key, and C never
+asks twice, so Next is one press in Play and in Edit (the Play rule's new
+"next" row, live); picking from the list keeps its second press. With no
+setlist the plate keeps its size, says "No setlist", and Next is held in
+place with the reason in its title (observation 31). **Record**: one key,
+Record, and Stop while a take runs, red and lit, in the sans, its detail in
+the title ("Stop the take, NAME. Nothing is lost."); no rig Stop here
+(observations 33 and 34). The well says the state once ("Ready · take 02",
+"Recording · take 02"), the time, a standing meter a stem from the stage's
+GET /record/levels in a box of its own, and stems and space. Record and
+Stop post what the stage's record bar posts, with the agent's take name, in
+Play and in Edit, since the stage recorded locked. Where nothing can be
+recorded the well says it in a word or two and the reason is in the titles,
+once (observation 35), and Record is held in place. **The owner's decision
+of 2 Dec**: the Status plate's Record lamp is red whenever a rig is up and
+the recorder cannot record, an old run's (v1, the retired panel's) and one
+with no take that can be planned included, which were dark; dark only with
+no rig, or before GET /record is read (`deskLamps`, its tables in rig.js).
+The stage's Record button passed its click to `recordStart` as the take's
+name once `recordStart` took one; it passes nothing now.
+`tests/test_ui_desk_left.py`, new, 23 tests: the decisions and the lamp;
+the plates' places, fonts and tabular figures; the tuner following the
+stand-in's guitar; Next against C on the stand-in's FBV, the same switch and
+song after each, the same call; Next and Record in Play and in Edit;
+Record and Stop against the stage's record bar, the same POSTs and take,
+neither an Undo step; the meters; no setlist, no recorder and an old run,
+held with why, a press saying it and sending nothing; the focus kept on a
+key while it redraws; and an `assert_holds` walk, strict defaults, of 28
+parts through the tuner's values, recording on and off, no recorder, a song
+changed by Next, no setlist, and Edit's first press and Edit. Four tests in
+`test_ui_desk.py` changed for the lamp: the Record lamp's own test now
+expects red for an old run and for no plan; the screen test, whose
+stand-in run is an old one, expects Record red and the Rig plate's well
+"bad" before it routes GET /record to a ready recorder and checks the rest
+green; and the problem and last-error tests, which want only the lamp they
+light red, route GET /record to a ready recorder first. None was loosened.
+Made sure the tests fail with Next posting /rig/setlist/back, the old run's
+lamp dark again, Next or Record refused in Play, a key `disabled` while it
+works, Next or Record not held, the needle not drawn, and the cents or the
+take's well not fixed in width. Not run on the rig, a real FBV, a real
+string or a touch screen. *(2026-12-03)*
+
+**The desk's left column, after its review** (#302). Two faults and five
+nits. **A sharp note was cut**: the note's box (104 px) was narrower than
+"C#", "D#", "F#", "G#" and "A#" in the serif at 84 px; the agent names a
+sharp "#" (tuner.py's NOTE_NAMES), D# the widest at 121 px. The box is 124
+px, the octave beside it and the cents and word narrower (96 px), all
+still fixed. **A stop left Record held, "Asking"**: `recordStop` set the
+record read to nothing until GET /record answered, so the bar was
+"unknown" and a quick press of Record recorded nothing. A stop the agent
+accepted now keeps the bar ready, its stems, space and names as last read
+(`recordStopped`, rig.js); the stage's record bar shares the path, and its
+tests pass. Nits: Record and Stop keep their one word in the 84 px key while
+a take starts or stops ("Starting…" had been ellipsed), the well saying the
+rest; Next is held while the agent is busy ("Waiting", the line saying
+"Busy…"), where it had posted and been refused; the old rack's zone says a
+desk Next in its own words, the desk's line in the desk's; the Record key
+has no `aria-pressed` ("Stop, pressed"); and the no-recorder test waits for
+what a press says, and a round trip, before it finds nothing sent. Tests:
+a sharp fits (every name the agent sends, in the box's own font), a sharp
+added to the walk; after a stop with GET /record held back, the key is
+never held nor the well "Asking", and Record pressed at once starts the
+next take; no key cut in any state, a start and a stop held mid-way;
+Next held while busy; the rack's words; and the stop's and busy's
+decisions. Each failed with its fix taken out. The Play and Edit test of
+Record waits for Record not held, as asked, but passes on the old build
+too, the held moment being short; the quick-press test is what holds it.
+*(2026-12-03)*

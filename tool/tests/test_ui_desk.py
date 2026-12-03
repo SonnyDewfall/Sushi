@@ -239,17 +239,19 @@ def test_a_last_error_the_agent_never_clears_is_past_and_said_once(blank):
 
 
 def test_the_record_lamp_reads_get_record(blank):
-    """Green only when GET /record says a take can be recorded; red when the
-    recorder is gone or not answering; dark for a run this agent does not
-    record from (no rig; an old run, v1 or the retired panel's), and before
-    it is read."""
+    """Green only when GET /record says a take can be recorded; red whenever
+    the recorder cannot record with a rig up (the owner's decision of 2 Dec:
+    an old run, v1 or the retired panel's, as much as a recorder gone or not
+    answering, or one that cannot plan a take); dark with no rig to record
+    from, and before it is read."""
     got = {name: lamps(blank, health(), LIVE_OK, record)[0]["record"] for name, record in {
         "ready": READY, "not read": None, "v1": unavailable("v1"), "panel": unavailable("panel"),
         "no rig": unavailable("no_rig"), "gone": unavailable("no_recorder"), "slow": unavailable("recorder_timeout"),
+        "no plan": unavailable(None),
     }.items()}
-    assert got == {"ready": ("ok", "ready"), "not read": ("off", "not read"), "v1": ("off", "old run"),
-                   "panel": ("off", "old run"), "no rig": ("off", "off"), "gone": ("bad", "no recorder"),
-                   "slow": ("bad", "not answering")}
+    assert got == {"ready": ("ok", "ready"), "not read": ("off", "not read"), "v1": ("bad", "old run"),
+                   "panel": ("bad", "old run"), "no rig": ("off", "off"), "gone": ("bad", "no recorder"),
+                   "slow": ("bad", "not answering"), "no plan": ("bad", "can't record")}
 
 
 def test_while_the_agent_is_busy_what_it_cannot_read_is_dark_and_a_crash_still_red(blank):
@@ -625,6 +627,17 @@ def lamp(p, key):
     return p.locator(f'.desk-lamp[data-lamp="{key}"]')
 
 
+def recorder_ready(p):
+    """GET /record answered as a recorder ready to record, until the test
+    unroutes it. The stand-ins' runs are old ones to the recorder (v1), and
+    since the owner's decision of 2 Dec the Record lamp is red for a run the
+    recorder cannot record, so the Rig plate is too: a test of another lamp,
+    or of the plate's green, wants nothing else red."""
+    p.route("**/record", lambda route: route.fulfill(json={"ok": True, "state": "idle", "stems": []})
+            if route.request.method == "GET" else route.continue_())
+    expect(lamp(p, "record")).to_have_attribute("data-state", "ok")
+
+
 def test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions(browser):
     with Served(harder_rig()) as s:
         page = desk_page(browser, s)
@@ -635,32 +648,41 @@ def test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions(brow
         assert [top.nth(i).locator(".desk-legend").inner_text() for i in range(6)] == [w.upper() for w in PLATES]
         under = p.locator(".desk-body .desk-plate")
         assert [under.nth(i).get_attribute("aria-label") for i in range(5)] == REGIONS
-        # The regions still to come are frames and nothing else: a legend of
+        # The region still to come is a frame and nothing else: a legend of
         # one word. The rack is filled (pull request 5, test_ui_desk_rack.py):
         # its legend first, then its tabs. Those are held, as the chain is,
         # until /profiles first answers (`profilesDue`), which `desk_page`
-        # does not wait for: read once they are there.
+        # does not wait for: read once they are there. Tuner, Song and
+        # Record are filled (pull request 8, test_ui_desk_left.py): each its
+        # legend first.
         expect(p.locator(".desk-rack .desk-tab").first).to_have_text("board")
         for i in range(5):
             text = under.nth(i).inner_text().strip().lower()
             if REGIONS[i] == "Rack":
                 assert text.split("\n")[:2] == ["rack", "board"]
+            elif REGIONS[i] in ("Tuner", "Song", "Record"):
+                assert text.split("\n")[0] == REGIONS[i].lower()
             else:
                 assert text == REGIONS[i].lower()
         # The mock-up's widths, and one screen: nothing scrolls.
         widths = p.evaluate("() => [...document.querySelectorAll('.desk-top > .desk-plate')].map((e) => e.getBoundingClientRect().width)")
         assert widths == [372, 270, 126, 180, 104, 136]
         assert p.evaluate("() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]") == [1280, 800]
+        # The stand-in's run is an old one to the recorder (GET /record: v1):
+        # the Record lamp is red, as the owner decided on 2 Dec, and so the
+        # Rig plate; with a recorder ready, everything is green.
+        expect(lamp(p, "record")).to_have_attribute("data-state", "bad")
+        expect(lamp(p, "record")).to_have_attribute("aria-label", "Record: old run")
+        expect(p.locator(".desk-rig-well")).to_have_attribute("data-tone", "bad")
+        recorder_ready(p)
         # The Rig plate: the rig's name and state, green; the lamps lit.
         expect(p.locator(".desk-rig-name")).to_have_text("electric_board")
         expect(p.locator(".desk-rig-word")).to_have_text("Up 12 min")
         expect(p.locator(".desk-rig-well")).to_have_attribute("data-tone", "ok")
         assert p.evaluate("() => getComputedStyle(document.querySelector('.desk-rig-word')).color") == "rgb(127, 178, 74)"
         states = {k: lamp(p, k).get_attribute("data-state") for k in ("agent", "engine", "amp", "links", "pedals", "record")}
-        # The stand-in's run is an old one to the recorder (GET /record: v1),
-        # so Record is dark, as it would be on such a run on the rig.
-        assert states == {"agent": "ok", "engine": "ok", "amp": "off", "links": "ok", "pedals": "off", "record": "off"}
-        expect(lamp(p, "record")).to_have_attribute("aria-label", "Record: old run")
+        assert states == {"agent": "ok", "engine": "ok", "amp": "off", "links": "ok", "pedals": "off", "record": "ok"}
+        expect(lamp(p, "record")).to_have_attribute("aria-label", "Record: ready")
         # The lamps never show the agent's words, only their names.
         assert p.locator(".desk-lamps").inner_text().split() == ["Agent", "Engine", "Amp", "Links", "Pedals", "Record"]
         expect(lamp(p, "engine")).to_have_attribute("title", "Engine: Sushi is running and answers.")
@@ -672,6 +694,7 @@ def test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions(brow
         expect(p.locator(".desk-edit")).to_be_enabled()
         # The visualiser's settings line is the old screens', not the desk's.
         expect(p.locator("footer.visualiser-settings")).to_be_hidden()
+        p.unroute_all(behavior="wait")
         page.close()
 
 
@@ -1200,6 +1223,7 @@ def test_a_problem_lights_its_lamp_and_the_line_says_it_in_a_few_words(browser):
     with Served(harder_rig()) as s:
         page = desk_page(browser, s)
         p = page.page
+        recorder_ready(p)
         s.agent.supervisor.problems.append({"kind": "stuck", "at": "2026-12-02T21:09:00+00:00",
                                             "message": "a problem the test wrote"})
         expect(lamp(p, "agent")).to_have_attribute("data-state", "bad")
@@ -1218,6 +1242,7 @@ def test_a_problem_lights_its_lamp_and_the_line_says_it_in_a_few_words(browser):
         assert "SushiUnavailableError" not in p.locator(".desk-screen").inner_text()
         assert "SushiUnavailableError" in lamp(p, "engine").get_attribute("title")
         down[1](p)
+        p.unroute_all(behavior="wait")
         page.close()
 
 
@@ -1273,6 +1298,7 @@ def test_a_last_error_the_agent_keeps_is_said_once_and_lights_nothing(browser):
     with Served(harder_rig()) as s:
         page = desk_page(browser, s)
         p = page.page
+        recorder_ready(p)
         s.agent.last_error = {"kind": "request", "command": ["GET", "/library"], "at": "2026-12-02T21:00:00+00:00",
                               "message": "ValueError: the test's"}
         expect(p.locator(".desk-msg-text")).to_have_text("Agent: an error")
@@ -1282,6 +1308,7 @@ def test_a_last_error_the_agent_keeps_is_said_once_and_lights_nothing(browser):
         expect(p.locator(".desk-rig-well")).to_have_attribute("data-tone", "ok")
         expect(p.locator(".desk-msg-text")).to_have_text("", timeout=20000)
         expect(lamp(p, "agent")).to_have_attribute("data-state", "ok")
+        p.unroute_all(behavior="wait")
         page.close()
 
 

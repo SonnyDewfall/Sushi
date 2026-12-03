@@ -1441,9 +1441,11 @@ What works in it so far:
   Pedals, Record), green when that part is up and nothing is wrong, red when
   something is, dark when it is off or not known. They are drawn from what
   the rack's problem boxes are drawn from, from /health and /live, and for
-  Record from GET /record (green only when a take can be recorded; red with
-  no recorder or one not answering; dark for a run this agent does not
-  record from). The agent's last error lights a lamp only for a kind the
+  Record from GET /record (green only when a take can be recorded; red
+  whenever a rig is up and the recorder cannot record: no recorder, one not
+  answering, a run started before recording from the web UI existed (an old
+  run), or no take that can be planned, by the owner's decision of 2 Dec;
+  dark only with no rig, or before GET /record is read). The agent's last error lights a lamp only for a kind the
   agent clears once it is over, while it holds: a failed start, stop or
   switch (Agent), a failed call to Sushi (Engine) or the recorder (Record),
   the master left down (Engine). One it keeps until another replaces it
@@ -1488,8 +1490,8 @@ What works in it so far:
 
   | In Play | Actions |
   |---|---|
-  | Live, as in Edit | a dial (a plugin's or the amp's levels), a plugin's light, Mute, the master, Undo, Record, the tuner, Save, Start, Stop (which asks on its own key), dismissing a problem, leaving a setlist |
-  | Allowed, a second press when it switches rig | picking a song (for the Song region, to come) |
+  | Live, as in Edit | a dial (a plugin's or the amp's levels), a plugin's light, Mute, the master, Undo, Record and Stop the take, the tuner, Next (pedal C's job, which never asks twice), Save, Start, Stop (which asks on its own key), dismissing a problem, leaving a setlist |
+  | Allowed, a second press when it switches rig | picking a song from the list (to come) |
   | Held | adding, removing or moving a plugin; a pedal's assignment; the amp's model, turning it on, adding one; a channel's volume; a plugin's other controls (#280.3); a pedal's blend; adding, loading, removing or moving a channel, or changing its input; a reload; a setlist's edits; switching rig from the rigs; Revert; New rig, Save as, rename and Delete |
 
   An action not in the table is held. Play holds everything the rack's and
@@ -1608,8 +1610,55 @@ What works in it so far:
   switching, closing for Play and opening on a plugin that is off, and its
   own head while it is used; the rack's walk adds More pressed in Play and
   the panel opened and closed.
-- **Under them, two empty frames**: Tuner, Song and Record; the mix. The
-  pull requests that follow fill them in place.
+- **The left column: Tuner, Song and Record** (the review's observations
+  31, 33, 34 and 35). Three plates, one under another, each a fixed size,
+  their figures tabular in boxes of their own; the serif only for names
+  (the tuner's note, the song).
+  **Tuner**: GET /tuner's answer, read ten times a second whenever a rig
+  is up, as the stage reads it (the stage draws it big only while muted;
+  that was its drawing, not when it reads): the note big, its octave, the
+  cents signed ("−14¢") and a word ("In tune", "Flat", "Sharp"), and a
+  needle over −50 to +50 cents with the in-tune box (±3 cents) at its
+  centre; green in tune, amber out. Nothing heard, or nothing read yet:
+  "—", "No note", greyed, the needle at the centre; a rig with no tuner says
+  "No tuner" in the same place. The note's box holds the widest name the
+  agent sends whole (D#; a sharp is "#"). Only the needle moves (`deskTuner`).
+  **Song**: "3 / 12 · friday-crown", the song now, "Next · electric-delay",
+  and **Next**, which makes pedal C's call (POST /rig/setlist/next, the
+  agent's `_song_change` "next"), going round from the last song as C does,
+  said on the message line as the stage says a song change ("Song 4 ·
+  electric-delay"; not an Undo step). One press, in Play and in Edit: C
+  never asks twice. Its `title` is "Next song. Pedal C does the same." where
+  the pedal board gives C that job. With no setlist the plate keeps its size
+  and says "No setlist", and Next is held in place with the reason in its
+  `title` (no rig, no setlist playing, the agent not answering); held too
+  with no next song, or the setlist unreadable, and while the agent is busy
+  (another page's switch, or C's), "Waiting", the line saying it is busy
+  (`deskSong`). The old rack's activity zone says a desk Next in its own
+  words ("Playing", "song 4").
+  **Record**: one key, **Record**, and **Stop** while a take runs (red, lit;
+  the take's Stop, never the rig's, its detail in its `title`: "Stop the
+  take, NAME. Nothing is lost."), and a well saying the state once ("Ready ·
+  take 02", "Recording · take 02"), the take's time, a meter a stem (the
+  stage's record bar's, GET /record/levels, standing bars, red at a clip),
+  and "5 stems · 11 h left". The key keeps its one word while a take
+  starts or stops; the well says "Starting…" or "Stopping…". After a stop
+  the agent accepted, the plate is ready at once ("Ready", then "Ready ·
+  take 03" once GET /record answers), never "Asking" between
+  (`recordStopped`); the stage's record bar shares this. They send what the stage's record bar sends
+  (POST /record/start with the agent's name, POST /record/stop), in Play and
+  in Edit, as the stage recorded locked; a take is not an Undo step. Where
+  nothing can be recorded the well says why in a word or two ("No
+  recorder", "Old run", "Not answering", "No rig") and the reason is in the
+  `title`s; Record stays in place, held, and a press says it on the message
+  line and sends nothing (`deskRecord`).
+  Every key in the column is built once and drawn in place, `aria-disabled`
+  (never `disabled`) while it cannot act, so the keyboard's focus stays on
+  it. `tests/test_ui_desk_left.py` holds it, and walks the column through
+  the tuner's values, a song changed by Next, no setlist, recording on and
+  off, no recorder, and Play and Edit.
+- **Under the rack, an empty frame**: the mix. A pull request that follows
+  fills it in place.
 
 ## The fonts, and the home screen
 
