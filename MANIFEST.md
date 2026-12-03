@@ -9976,3 +9976,20 @@ Takes key (by class, `data-opener` and name, and that neither reads
 Stop). **Not built**: the old pedal result's offer to restart; the old
 Broken band's fixes. **Not run** on the real rig or with real FBV pedals.
 *(2026-12-03)*
+
+**The desk's Takes, Pedals, Messages and Help: the review's
+corrections.** A red lamp's message has one id while its fault lasts
+(the lamp and each fault's kind, not its whole title, which changed each
+poll with a stuck-call count and filled the 20-message past, pushing real
+messages out). Dismissing "Takes not read" takes it off the desk's line
+only; the old player's failure stays. A stem playing pauses once the
+Takes tab stops showing. `readTakes` asked while a read is out reads once
+more after it (the old page too; its tests pass unchanged). A drag, a
+click ending a selection, and a double click leave the panel as it was.
+The line's live region is its words alone, not the key over it.
+"No takes", "Nothing yet", "Elsewhere" replace this change's longer words.
+`tests/test_ui_desk_tabs.py` now holds 22; each fix's test fails without
+it. Not testable here: a click ending a selection on the line, since the
+desk's text cannot be selected (`.desk-screen`'s `user-select: none`);
+pausing on a change of screen beyond what the browser does for an element
+taken out of the page. *(2026-12-03)*
