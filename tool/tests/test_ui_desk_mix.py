@@ -332,6 +332,11 @@ def test_a_strip_per_channel_two_in_sight_and_the_rest_scrolled_to(browser, n):
         expect(p.locator(".desk-mix-count")).to_have_text("" if n <= 2 else f"+{n - 2} more")
         plate = p.locator('.desk-plate[aria-label="Mix"]').bounding_box()
         assert (plate["width"], plate["height"]) == (144, 584)
+        # Its legend where every plate's is, the count beside it not moving it.
+        legend = p.locator('.desk-plate[aria-label="Mix"] .desk-legend').bounding_box()
+        tuner = p.locator('.desk-plate[aria-label="Tuner"]').bounding_box()
+        tuner_legend = p.locator('.desk-plate[aria-label="Tuner"] .desk-legend').bounding_box()
+        assert legend["y"] - plate["y"] == tuner_legend["y"] - tuner["y"]
         frame = p.locator(".desk-mix-frame").bounding_box()
         every = boxes(p, ".desk-mix-frame > .desk-strip")
         assert len(every) == max(2, n)
