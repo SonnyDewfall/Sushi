@@ -419,6 +419,7 @@ def test_with_no_setlist_the_plate_keeps_its_size_and_next_is_held_with_why(brow
         p = page.page
         next_key = p.locator(".desk-next")
         expect(p.locator(".desk-song-count")).to_have_text("No setlist")
+        expect(p.locator(".desk-song-well")).to_have_attribute("data-playing", "false")
         expect(p.locator(".desk-song-now")).to_have_text("—")
         expect(p.locator(".desk-song-next")).to_have_text("Next · —")
         expect(next_key).to_have_attribute("aria-disabled", "true")

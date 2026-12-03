@@ -1811,6 +1811,8 @@ html.on-desk .visualiser-settings { display: none; }
 }
 .desk-song-count, .desk-song-now, .desk-song-next { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .desk-song-count { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: var(--size-small); line-height: 14px; color: var(--accent-soft); }
+/* No setlist: said, not lit. */
+.desk-song-well[data-playing="false"] .desk-song-count { color: var(--muted); }
 .desk-song-now { font-family: var(--display); font-weight: 600; font-size: var(--size-name); line-height: 24px; }
 .desk-song-next { font-size: var(--size-body); line-height: 16px; color: var(--muted); }
 .desk-next { width: 84px; height: 96px; font-size: var(--size-strong); }

@@ -7336,6 +7336,7 @@ function renderDeskLeft(regions) {
   deskText(regions.songNow, song.now);
   deskText(regions.songNext, song.next);
   regions.songWell.title = song.title;
+  regions.songWell.dataset.playing = String(!!R.setlistPlaying(state.health));
   regions.songNow.title = song.now;
   deskLeftKey(regions.next, song.key);
   // What a song change said, as the stage's activity zone says it.
