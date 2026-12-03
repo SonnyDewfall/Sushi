@@ -201,7 +201,9 @@ def test_the_limiter_is_the_old_master_tabs_line_short_on_its_unit_and_whole_in_
       const by = {...master, limiter: {...master.limiter, bypassed: true}};
       return {units: master.units.map((u) => u.name), in: R.deskLimiter(master, live), line: R.limiterLine(master, live),
               bypassed: R.deskLimiter(by, live), byLine: R.limiterLine(by, live), none: R.deskLimiter(old, null),
-              noneLine: R.limiterLine(old, null), board: R.deskLimiter(model.tracks[0], live)};""")
+              noneLine: R.limiterLine(old, null), board: R.deskLimiter(model.tracks[0], live),
+              unread: R.deskLimiter(master, {...live, parameter_info: {}}),
+              unreadLine: R.limiterLine(master, {...live, parameter_info: {}})};""")
     assert out["units"] == ["room"], "the master's own plugins are its units; the limiter is not one of them"
     assert out["in"] == {"name": "Limiter", "line": "−1.0 dBFS ceiling · not set from here", "title": out["line"]["text"],
                          "on": True, "warn": False, "label": "Limiter: in"}
@@ -210,6 +212,14 @@ def test_the_limiter_is_the_old_master_tabs_line_short_on_its_unit_and_whole_in_
     assert out["bypassed"]["on"] is False and out["bypassed"]["warn"] is True
     assert out["none"]["line"] == "None · restart to put it in" and out["none"]["title"] == out["noneLine"]["text"]
     assert out["board"] is None
+    # Its threshold not read: the ceiling is not stated as fact, and the
+    # minus is the real one. The old line's words are the old page's, kept.
+    assert out["unread"]["line"] == "Ceiling not read · not set from here"
+    assert out["unread"]["on"] is True and out["unread"]["warn"] is False
+    assert "not read from Sushi" in out["unread"]["title"] and "−1.0 dBFS" in out["unread"]["title"]
+    assert "-" not in out["unread"]["line"] + out["unread"]["title"]
+    assert out["unreadLine"]["read"] is False and out["line"]["read"] is True
+    assert out["unreadLine"]["ceiling"] == "-1 dBFS", "the old page's line, unchanged"
 
 
 def test_the_panel_stays_on_the_amp_while_its_tab_shows_it(blank):

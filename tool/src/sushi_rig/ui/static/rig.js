@@ -749,7 +749,7 @@ export function limiterLine(track, live) {
   const at = isNumber(thresh) ? 20 * (2 * thresh - 2) : null;
   const where = at === null ? `${LIMITER_CEILING_DBFS} dBFS` : `${minus(at.toFixed(1))} dBFS`;
   return {
-    present: true, bypassed, ceiling: where,
+    present: true, bypassed, ceiling: where, read: at !== null,
     text: bypassed
       ? `Limiter: bypassed in Sushi, which the rig never does. Restart the rig to put it right.`
       : `Limiter: mda Limiter at ${where}, last on the master. A safety net the rig always has: it does not change the sound below ${where}, and is not set from here.`,
@@ -6363,6 +6363,12 @@ export function deskLimiter(track, live) {
   if (said.bypassed) {
     return { name: "Limiter", line: "Bypassed · restart the rig", title: said.text, on: false, warn: true,
       label: "Limiter: bypassed" };
+  }
+  // Its threshold not read from Sushi: the ceiling is not stated as fact
+  // (the old line's fallback says the rig's own −1 as if read).
+  if (!said.read) {
+    return { name: "Limiter", line: "Ceiling not read · not set from here", on: true, warn: false, label: "Limiter: in",
+      title: `Limiter: mda Limiter, last on the master. Its ceiling was not read from Sushi; the rig sets it at ${minus(LIMITER_CEILING_DBFS.toFixed(1))} dBFS. A safety net the rig always has, not set from here.` };
   }
   return { name: "Limiter", line: `${said.ceiling} ceiling · not set from here`, title: said.text, on: true, warn: false,
     label: "Limiter: in" };

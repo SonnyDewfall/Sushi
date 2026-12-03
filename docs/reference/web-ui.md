@@ -1587,7 +1587,9 @@ What works in it so far:
   Master tab's read-only line made short (`deskLimiter`: "−1.0 dBFS
   ceiling · not set from here", "Bypassed · restart the rig" or "None ·
   restart to put it in", the last two in the warning colour), the old line
-  whole in its `title`. Its light only shows, lit while the limiter is in
+  whole in its `title`; where Sushi has not given its threshold, "Ceiling
+  not read · not set from here", the rig's own −1.0 dBFS in the `title`,
+  not stated as read (the old line's fallback, which the old page keeps). Its light only shows, lit while the limiter is in
   and not bypassed; it has nothing to press. `tests/test_ui_desk_amp.py`
   holds both, and walks them with `assert_holds` through a level turned, a
   model loaded, the amp down, More pressed in Play, a bypassed limiter,
