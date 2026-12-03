@@ -345,6 +345,19 @@ def test_each_part_opens_its_tab_by_pointer_and_keyboard_and_escape_gives_the_fo
         expect(hit(p, "pedals")).to_have_attribute("title", re.compile(
             r"\nThe pedals list: each control and what it does on this rig\.$"))
         assert hit(p, "pedals").get_attribute("title").startswith(lamp(p, "pedals").get_attribute("title"))
+        # The lamp's key a thumb high and as wide as the lamp, from its top
+        # into the plate's margin, over no other lamp and inside its plate.
+        key_box, lamp_box = hit(p, "pedals").bounding_box(), lamp(p, "pedals").bounding_box()
+        assert key_box["height"] >= 44 and key_box["width"] >= 44, key_box
+        # (inside the lamp's border, a pixel each side)
+        assert (key_box["x"], key_box["y"], key_box["width"]) == (lamp_box["x"] + 1, lamp_box["y"] + 1, lamp_box["width"] - 2)
+        plate = p.locator('.desk-plate[aria-label="Status"]').bounding_box()
+        assert key_box["y"] + key_box["height"] <= plate["y"] + plate["height"], (key_box, plate)
+        for other in ("agent", "engine", "amp", "links", "record"):
+            o = lamp(p, other).bounding_box()
+            apart = (o["x"] >= key_box["x"] + key_box["width"] or o["x"] + o["width"] <= key_box["x"]
+                     or o["y"] >= key_box["y"] + key_box["height"] or o["y"] + o["height"] <= key_box["y"])
+            assert apart, (other, o, key_box)
         expect(p.locator(".desk-msg")).to_have_attribute("role", "status")
         assert hit(p, "msg").get_attribute("aria-label") == "Messages"
         # Help: the tab row's last, by the arrows from Messages.
@@ -395,6 +408,8 @@ def test_the_seven_tabs_fit_the_panels_head_whole_each_a_thumb_and_none_cut(brow
             assert t["y"] == tabs[0]["y"], "one row"
         assert all(b["x"] >= a["right"] for a, b in zip(tabs, tabs[1:])), "none over another"
         assert got["close"][2] >= 44 and got["close"][3] >= 44
+        # Close too in the head, nothing pushed past the panel's edge.
+        assert got["close"][0] + got["close"][2] <= got["head"][1], got
         assert p.evaluate("() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]") == [1280, 800]
         page.close()
 
