@@ -5437,7 +5437,9 @@ function deskRead(health, live = null, record = null) {
   const up = !!rig.running;
   const busy = busyWord(agent.busy);
   const faults = Object.fromEntries(DESK_LAMPS.map(([key]) => [key, []]));
-  const fault = (key, word, said) => faults[key].push({ word, said });
+  // `tell`: the line's own words for it, where a refused start, stop,
+  // switch or restart has a known cause (`deskLastErrorWords`).
+  const fault = (key, word, said, tell = null) => faults[key].push({ word, said, tell });
   // What is past, or never lights a lamp: in a lamp's title, under "Also".
   const over = Object.fromEntries(DESK_LAMPS.map(([key]) => [key, []]));
   const past = [];
@@ -5482,7 +5484,7 @@ function deskRead(health, live = null, record = null) {
     // it, or the master down and its record.
     const same = lit && faults[lit.key].find((f) => f.word === lit.word);
     if (same) same.said += `\n${said}`;
-    else if (lit) fault(lit.key, lit.word, said);
+    else if (lit) fault(lit.key, lit.word, said, deskLastErrorWords(e, rig));
     else {
       over.agent.push(`Past: ${said}`);
       // A failed read that is over was said while it held; the rest once.
@@ -5535,7 +5537,8 @@ function deskRead(health, live = null, record = null) {
     const after = over[key].length ? `\n\nAlso:\n${over[key].join("\n")}` : "";
     if (!list.length) return { ...plain[key], title: plain[key].title + after };
     const word = list.length === 1 ? list[0].word : `${list.length} problems`;
-    return lamp(key, "bad", word, [`${label[key]}: ${word}.`, ...list.map((f) => f.said)].join("\n") + after);
+    const bad = lamp(key, "bad", word, [`${label[key]}: ${word}.`, ...list.map((f) => f.said)].join("\n") + after);
+    return list.length === 1 && list[0].tell ? { ...bad, tell: list[0].tell.text, tellTitle: list[0].tell.title } : bad;
   });
   return { lamps, past };
 }
@@ -5558,9 +5561,14 @@ export function deskPast(health, live = null, record = null) {
 // the rack's activity zone takes results (`activityView`). Its id is the
 // lamp and what it says, so the same fault keeps its place and its time,
 // and a new one is the newest thing said.
+// A lamp red for one refused start, stop, switch or restart whose cause
+// is known (its `tell`) says that cause in the words the page's own refusal
+// is said in, "Interface not connected · plug it in", not "Agent: last
+// error": the line shows whichever it saw last.
 export function deskLampItems(lamps) {
   return lamps.filter((l) => l.state === "bad").map((l) => ({
-    id: `lamp:${l.key}:${l.title}`, ok: false, title: `${l.label}: ${l.word}`, detail: l.title,
+    id: `lamp:${l.key}:${l.title}`, ok: false, title: l.tell || `${l.label}: ${l.word}`,
+    detail: l.tell ? l.tellTitle : l.title,
   }));
 }
 
@@ -6512,9 +6520,14 @@ export function deskChannelKeys(name, opts = {}) {
 // (of channel `name`, `keys` its `deskChannelKeys`) now draws unarmed, held,
 // off or busy (the other channel gone, so Remove is "Last channel"; a
 // restart under way), so the line stops asking for a press that would do
-// nothing. An arm of another channel's key is not this one's to keep.
+// nothing. An arm of another channel's key is not this one's to keep, nor
+// one another part of the desk set (its `panel`: the Rig plate's Stop, the
+// library's), whose key may end in the same name (a rig called as one of
+// its channels: Stop's key is "stop\0guitar", Remove's on channel guitar
+// "remove\0guitar").
 export function deskArmKept(arm, keys, name) {
   if (!arm || typeof arm.key !== "string") return null;
+  if (arm.panel) return arm;
   const [which, of] = arm.key.split("\u0000");
   if (of !== name) return arm;
   const k = keys ? keys[which] : null;
@@ -6778,4 +6791,243 @@ export function deskPluginKey(entry, { locked = false, blocked = null, adding = 
     action: "add", locked, busy: adding ? `Adding ${adding}…` : null,
     off: blocked ? { text: "Can't add", title: blocked } : !view.addable ? { text: "Can't add", title: `Cannot be added: ${view.why}` } : null,
     aria: `Add ${view.name}` });
+}
+
+// ---------------------------------------------------------------- the desk's Rig plate
+// The Rig plate's two keys (the plan's pull request 11; #280's point 7, the
+// review's observations 25, 32 and 44): Start or Stop, and Save, in the
+// places the frame kept for them either side of the rig's name. Each makes
+// the old page's own call (`lifecycle`, `save`); these decide how each
+// reads. Built once, drawn in place, held in place (aria-disabled, never
+// `disabled`) while it cannot act.
+
+// The last rig up in this browser: the agent does not remember it, so the
+// page does, per browser, as it does the lock. `deskLastRigRead` is what a
+// kept value may be (a rig's plain name, nothing else: one the agent's
+// POST /rig/up would take, its `CONFIG_NAME` and no ".."); `deskLastRig`
+// what to keep now, the rig up if one is, else what was kept.
+export const DESK_LAST_RIG_KEY = "sushi-rig.last-rig";
+export function deskLastRigRead(raw) {
+  return typeof raw === "string" && raw.length <= 128 && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(raw) && !raw.includes("..")
+    ? raw : null;
+}
+export function deskLastRig(prev, health) {
+  const rig = health && health.ok ? health.body.rig || {} : {};
+  return (rig.running ? deskLastRigRead(rig.config_name) : null) || deskLastRigRead(prev);
+}
+
+// Start or Stop: `{op, name, label, held, off, busy, armed, armKey, asks,
+// tell, title, aria, tone}`, as the library's keys are (`libKey`). `op`:
+//  - "stop" with a rig up: "Stop", the rig's name in its title and never
+//    its label (observation 32). It asks on its own key (#280.7: the one
+//    rule, `deskArmPress`): a first press arms it, "Sure?", a second stops.
+//    Undo cannot take a stop back, and it cuts the sound.
+//  - "start" with none up and a rig kept in this browser that config/rigs/
+//    still lists (or GET /rigs not read yet): "Start", lit green, one press
+//    starts it.
+//  - "pick" with none kept, or one config/rigs/ no longer lists: "Start"
+//    still, never a disabled "Choose a rig to start" (observation 44): a
+//    press opens the Rigs tab to choose one.
+//  - null while the agent is asked or does not answer: off, the reason in
+//    its title.
+// Busy while this page or another starts, stops or switches a rig
+// (`pending`, the agent's `busy`). Start and Stop are live in Play
+// (`PLAY_RULE`), Stop asking there as in Edit. `tone`: "go" (green) for a
+// Start that starts at once, "stop" while Stop is armed, else null.
+export function deskPowerKey(health, { last = null, rigs = null, pending = null, arm = null, locked = false } = {}) {
+  if (!health) {
+    return { ...libKey("Start", "Start", { off: { text: "Asking", title: "Asking the agent whether a rig is up." } }),
+      op: null, name: null, tone: null };
+  }
+  if (!health.ok) {
+    return { ...libKey("Start", "Start", { off: { text: "No agent",
+      title: `The agent is not answering, so no rig can be started or stopped: ${health.reason || "no reason given"}` } }),
+    op: null, name: null, tone: null };
+  }
+  const rig = health.body.rig || {};
+  const agentBusy = (health.body.agent || {}).busy || null;
+  const busy = pending ? `${VERBS[pending.op] || "Busy with"} ${pending.name || "the rig"}…`
+    : agentBusy ? `${busyWord(agentBusy)}: wait for it to finish.` : null;
+  if (rig.running) {
+    const name = rig.config_name || null;
+    const called = name || "the rig";
+    const k = libKey("Stop", `Stop ${called}`, {
+      action: "stop", locked, busy, asks: "sure", armKey: deskArmKey("stop", called), arm,
+      tells: () => `Press Stop again to stop ${called}: the sound stops`,
+      title: `Stop ${called}: the sound stops, and Undo cannot start it again. Press twice: a first press asks.` });
+    return { ...k, op: "stop", name, tone: k.armed ? "stop" : null };
+  }
+  const listed = rigs && rigs.ok && rigs.body && Array.isArray(rigs.body.rigs) ? rigs.body.rigs : null;
+  const kept = deskLastRigRead(last);
+  if (kept && (!listed || listed.includes(kept))) {
+    const k = libKey("Start", `Start ${kept}`, { action: "start", locked, busy,
+      title: `Start ${kept}, the last rig up in this browser. For another, press the rig's name.` });
+    return { ...k, op: "start", name: kept, tone: k.busy ? null : "go" };
+  }
+  const why = kept ? `${kept}, the last rig up in this browser, is no longer in config/rigs/`
+    : "No rig has been up in this browser yet";
+  const k = libKey("Start", "Choose a rig to start", { action: "library", locked,
+    title: `${why}: Start opens the rigs, to choose one.` });
+  return { ...k, op: "pick", name: null, tone: null };
+}
+
+// Stop's second press, asked afresh which rig is up (`answer`, GET /rig's,
+// the agent's `describe_rig` as /health's `rig` is): null while it is
+// still `armed`, the rig the first press armed it for, so it may be
+// stopped; else `{text, title}`, why it was not, for the message line. A
+// pedal or another page may have switched rig, or stopped it, since the
+// page's last poll.
+export function deskStopRecheck(armed, answer) {
+  const called = armed || "the rig";
+  if (!answer || !answer.ok) {
+    return { text: "No agent · try again",
+      title: `Not stopped: ${called}. The agent did not answer when asked which rig is up: ${(answer && answer.reason) || "no reason given"}` };
+  }
+  const rig = answer.body || {};
+  if (rig.running && (rig.config_name ?? null) === (armed ?? null)) return null;
+  if (!rig.running) {
+    return { text: "Already stopped", title: `Not stopped: ${called} is no longer up. It was stopped from elsewhere (a pedal, another page, the CLI).` };
+  }
+  const now = rig.config_name || "another rig";
+  return { text: "Rig changed · not stopped",
+    title: `Not stopped: ${now} is up now, not ${called}, which Stop was armed for. It was switched from elsewhere (a pedal, `
+      + `another page, the CLI). To stop ${now}, press Stop twice.` };
+}
+
+// Save: the old page's (`save`, POST /rig/save), lit while the agent has
+// seen changes no save has written (`saveView`'s count), and pressable
+// unlit too, as the old Save is always offered (the count is only what the
+// agent saw). Off, the reason in its title, with no rig or no rig file to
+// save into; busy while a save, start, stop or switch runs: the agent's
+// (`saveView`), or this page's own (`pending`, as Start and Stop take it),
+// which the agent's /health has not said yet. Live in Play.
+// `{label, held, off, busy, lit, count, title, aria}`.
+export function deskSaveKey(health, { unsaved = null, saving = null, log = null, locked = false, pending = null,
+  fmt = (iso) => iso } = {}) {
+  const view = saveView(health, unsaved, saving, log, fmt);
+  const count = view.dot.count;
+  const off = view.blocked ? { text: view.running ? "No file" : "No rig", title: view.blocked } : null;
+  const busy = off ? null : view.save.disabled ? view.note
+    : pending ? `${VERBS[pending.op] || "Busy with"} ${pending.name || "the rig"}…` : null;
+  const base = view.running ? `Save to ${view.running}` : "Save";
+  const first = count ? `Save ${count} unsaved change${count === 1 ? "" : "s"} into ${view.file}.`
+    : `Nothing unsaved seen: Save writes ${view.file} anyway.`;
+  const k = libKey("Save", base, { action: "save", locked, off, busy,
+    title: `${first}\n${view.dot.title}\nIt is not committed: that is yours to do.` });
+  return { ...k, lit: !k.held && !k.off && !k.busy && count > 0, count, aria: `${base}${view.dot.spoken}` };
+}
+
+// What a start, stop, switch or restart the agent refused says on the
+// desk's message line: `{cause, text, title}`, `text` a few words, what is
+// wrong and what to do ("Interface not connected · plug it in"), `title`
+// all of it with the agent's own words whole. `answer` is the page's
+// (`request`'s `{ok, status, code, reason}`), or `{reason}` alone for the
+// agent's record of it (/health's `last_error`). Null for an answer that
+// is not a refusal.
+//
+// A refused start carries no code (agent.py `lifecycle`: 409, `reason` the
+// supervisor's `Outcome.reason`, which is `str(RigError)` after any
+// warnings, "warning: …" a line each). The causes are read from its words,
+// those `rig.py`, `patchbay.py`, `plugins.py`, `amp.py` and
+// `supervisor.py` write; the switch's own refusals add a `code`. The one
+// the owner met on 2 Dec 2026: the interface not seen by PipeWire, which
+// `prepare_rig` refuses as "<rig>.yaml cannot be wired on this machine:"
+// and a line a port, "role 'guitar-in': no live port with alias 'Audient
+// iD14:capture_AUX0' — is the interface connected, and is this its
+// current name?" (`resolve_port`). Where none is known, `cause` is
+// "agent" and the line says the agent's own first words.
+const REFUSED_HEADS = { start: "Not started", stop: "Not stopped", switch: "Not switched", restart: "Not restarted" };
+const REFUSAL_CAUSES = [
+  { key: "interface", test: (s) => /no live port with alias ['"]/.test(s), text: "Interface not connected · plug it in",
+    why: (s, again) => {
+      // The alias as Python's repr writes it: in '…', or in "…" where it
+      // holds a "'" ("Kate's iD14:capture_AUX0").
+      const devices = [...new Set([...s.matchAll(/no live port with alias (?:'([^']+)'|"([^"]+)")/g)]
+        .map((m) => (m[1] || m[2]).split(":")[0]))];
+      return `The audio interface${devices.length ? ` (${devices.join(", ")})` : ""} is not connected, or PipeWire does not `
+        + `see it: plug it in, or unplug it and plug it in again, then ${again}. \`sushi-rig doctor\` names what it cannot find.`;
+    } },
+  { key: "pipewire", test: (s) => /cannot read the PipeWire graph/.test(s), text: "PipeWire not read · run doctor",
+    why: () => "The agent could not read PipeWire's graph to wire the rig: is PipeWire running? `sushi-rig doctor` checks it." },
+  { key: "wiring", test: (s) => /cannot be wired on this machine/.test(s), text: "Can't be wired · run doctor",
+    why: () => "The rig's channels do not fit the machine file and what PipeWire shows: `sushi-rig doctor` says where." },
+  { key: "running", test: (s) => /^a rig is already running/.test(s), text: "A rig is up already",
+    why: () => "A rig is up already, started from elsewhere: this page shows it as soon as it reads it." },
+  { key: "orphaned", test: (s) => /process group still has members/.test(s), text: "Old rig left · run sushi-rig down",
+    why: () => "A rig that crashed left processes behind: `sushi-rig down` stops them, then Start again." },
+  { key: "state", test: (s) => /does not describe a rig this tool started/.test(s), text: "State file unclear · check it",
+    why: () => "The rig's state file is not one sushi-rig wrote: look at it as the agent says below." },
+  { key: "sushi", test: (s) => /a Sushi is running that this supervisor did not start/.test(s), text: "Another Sushi up · stop it",
+    why: () => "A Sushi this agent did not start holds its port: stop it as the agent says below, then Start again." },
+  { key: "gone", test: (s) => /^no such rig: /.test(s), text: "Rig file gone · choose another",
+    why: () => "Its file is no longer in config/rigs/: choose another rig with the rig's name." },
+  { key: "plugins", test: (s, code) => code === "plugins_missing" || /plugin\(s\) it loads/.test(s), text: "Plugins missing · add them",
+    why: () => "Plugins the rig loads are not in plugins/, so Sushi would quit: the agent's words below say which, and how to add them." },
+  { key: "amp", test: (s) => /^amp model not found|not a NAM model|is not valid JSON, so it is not a \.nam model/.test(s),
+    text: "Amp model missing · fix the rig", why: () => "The rig's amp model cannot be loaded: point its amp at one amp/models/ holds." },
+  { key: "engine", test: (s) => /Sushi exited during startup|Sushi's gRPC never came up/.test(s), text: "Sushi did not start · see its log",
+    why: () => "Sushi itself did not come up: its log, named below, says why." },
+  { key: "machine", test: (s) => /needs the machine file to wire its inputs/.test(s), text: "Machine file unread · fix it",
+    why: () => "The machine file could not be read: the agent's words below say why." },
+  { key: "file", test: (s) => /^[^\s:/]+\.yaml:\n/.test(s), text: "Rig file has errors · fix it",
+    why: () => "The rig's file is not a rig the compiler accepts: the agent's words below say what to fix." },
+  { key: "timeout", test: (s, code, status) => status === 504 || /did not finish within/.test(s), text: "Took too long · try again",
+    why: () => "The agent stopped waiting for it, and stopped what it had started." },
+];
+export function deskRefusalWords(op, name, answer) {
+  if (!answer || answer.ok) return null;
+  const head = `${REFUSED_HEADS[op] || "Not done"}${name ? `: ${name}` : ""}`;
+  const again = { start: "press Start again", switch: "switch again", restart: "restart again" }[op] || "try again";
+  const reason = typeof answer.reason === "string" ? answer.reason : "";
+  const whole = reason || "the agent gave no reason";
+  // `up`'s warnings come first, a line each (`_with_warnings`); the CLI's
+  // runner starts its refusal "error: ".
+  const said = reason.split("\n").filter((l) => !/^warning: /.test(l)).join("\n").trim().replace(/^error: /, "");
+  const title = (why) => `${head}.\n${why ? `${why}\n` : ""}\nThe agent said:\n${whole}`;
+  if (answer.status === 0) {
+    return { cause: "no_agent", text: "No agent · try again", title: title("The page could not reach the agent, so nothing was done.") };
+  }
+  if (answer.code === "busy") {
+    return { cause: "busy", text: "Busy · try when it is done",
+      title: title(`Another start, stop or switch was running (this page's, another's or a pedal's): wait for it, then ${again}.`) };
+  }
+  if (answer.code === "gone") {
+    return { cause: "setlist", text: "Setlist gone · choose another", title: title("The setlist asked for is no longer in config/setlists/.") };
+  }
+  const found = REFUSAL_CAUSES.find((c) => c.test(said, answer.code, answer.status));
+  if (found) return { cause: found.key, text: found.text, title: title(found.why(said, again)) };
+  return { cause: "agent", text: `${REFUSED_HEADS[op] || "Not done"} · ${shortSaid(said) || "no reason given"}`, title: title(null) };
+}
+
+// What the desk's line says for a lifecycle refusal of this page's
+// (`lifecycle`): the words above where a cause is known, and for a start
+// or a stop where none is, the agent's own first words; null for a switch
+// or restart whose cause is not known, which the line says as before.
+export function deskLifecycleWords(op, name, answer) {
+  const words = deskRefusalWords(op, name, answer);
+  if (!words) return null;
+  return words.cause !== "agent" || op === "start" || op === "stop" ? words : null;
+}
+
+// The same words for the agent's own record of a refused start, stop,
+// switch or restart (/health's `last_error`, kind "lifecycle"), which
+// lights the Agent lamp: the line says it in the same words as the page's
+// own refusal (`deskLifecycleWords`), whichever the line shows newest (a
+// pedal's switch, another page's start). Null where those are, and, with
+// a rig up, for all but a stop: a start, switch or restart refused before
+// is over once a rig is up (started from the CLI, say), and its advice
+// ("plug it in") is no longer what to do; the lamp says its own words. A
+// refused stop's rig is still up, and so is its advice. Its `also` is
+// kept in the words' title, as the lamp's own title keeps it.
+const LIFECYCLE_OPS = { up: "start", down: "stop", switch: "switch", restart: "restart" };
+export function deskLastErrorWords(e, rig = null) {
+  if (!e || e.kind !== "lifecycle") return null;
+  const command = Array.isArray(e.command) ? e.command : [];
+  const op = LIFECYCLE_OPS[command[0]] || null;
+  if (!op) return null;
+  if (rig && rig.running && op !== "stop") return null;
+  const name = (op === "start" || op === "switch") && typeof command[1] === "string" ? command[1]
+    : (rig && rig.config_name) || null;
+  const reason = [e.message, ...(Array.isArray(e.also) ? e.also : [])].filter(Boolean).join("\n");
+  return deskLifecycleWords(op, name, { ok: false, reason });
 }

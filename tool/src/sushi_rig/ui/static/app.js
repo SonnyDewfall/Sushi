@@ -105,6 +105,21 @@ function writeColumn(side) {
   try { localStorage.setItem(COLUMN_KEY, side); } catch { /* the page still works */ }
 }
 
+// The last rig up in this browser, which the desk's Start starts (the plan's
+// pull request 11: the agent does not remember it, so the browser does).
+// Kept as the lock is, per browser, whatever screen saw the rig up; storage
+// absent or refusing keeps it for this page's life only.
+function readLastRig() {
+  try { return R.deskLastRigRead(localStorage.getItem(R.DESK_LAST_RIG_KEY)); } catch { return null; }
+}
+let lastRig = readLastRig();
+function noteLastRig(health) {
+  const next = R.deskLastRig(lastRig, health);
+  if (next === lastRig) return;
+  lastRig = next;
+  try { localStorage.setItem(R.DESK_LAST_RIG_KEY, next); } catch { /* kept for this page only */ }
+}
+
 // The problems dismissed in this browser (#261), as R.readDismissed reads
 // them: hidden until they happen again, kept across reloads, as the lock
 // is. Read afresh before each change, and on another tab's ("storage"), so
@@ -373,7 +388,9 @@ function noteElsewhere(log, agentStart) {
 }
 
 function fail(title, result, action = null) {
-  state.failures.unshift({ title, reason: result.reason, code: result.code || null, action, at: new Date(), lock: !!result.lock });
+  state.failures.unshift({ title, reason: result.reason, code: result.code || null, action, at: new Date(), lock: !!result.lock,
+    // The desk's own few words for it, where it has them (`R.deskLifecycleWords`).
+    words: result.words || null });
   state.failures.length = Math.min(state.failures.length, 4);
 }
 
@@ -669,6 +686,7 @@ async function poll() {
     const due = live && live.ok ? pluginsDue(live.body, rigIdentity(health, switches)) : null;
     const another = !!due && due.rig !== state.pluginsRig;
     state.health = health;
+    noteLastRig(health);
     // Each control's light, from /health's counts (#192): a count that moved since the last poll lights it.
     state.pedalUi.lights = R.pedalLights(state.pedalUi.lights, health, pedalBoard().controller, Date.now());
     state.live = live;
@@ -1573,8 +1591,12 @@ function muteRegion(regions) {
 function sayFailuresAndNotice() {
   const drop = (f) => { const i = state.failures.indexOf(f); if (i >= 0) state.failures.splice(i, 1); };
   for (const f of state.failures) {
-    actResult({ id: actId(f, "f"), cls: "problem refused", ok: false, title: f.title, said: R.shortSaid(f.reason, 40, f.title),
-      detail: f.reason, channel: f.channel || null,
+    // On the desk, a refusal it has words for says them, what is wrong and
+    // what to do, and all the agent said in the title (the plan's pull
+    // request 11); the rack's zone says it as it did.
+    const words = state.screen === "desk" ? f.words : null;
+    actResult({ id: actId(f, "f"), cls: "problem refused", ok: false, title: words ? words.text : f.title,
+      said: words ? null : R.shortSaid(f.reason, 40, f.title), detail: words ? words.title : f.reason, channel: f.channel || null,
       offer: f.action ? { label: f.action.label, cls: "act", run: () => { drop(f); f.action.run(); } } : null,
       dismiss: () => { drop(f); render(); } });
   }
@@ -2024,7 +2046,7 @@ async function lifecycle(op, name, opts = {}) {
     // dropping them is a second, deliberate tap, never the default.
     const discard = op === "restart" && answer.code === "unsaved"
       ? { label: "Restart anyway", run: () => lifecycle("restart", name, { ...opts, discard: true }) } : null;
-    fail(said.title, { reason: said.reason, code: answer.code }, discard);
+    fail(said.title, { reason: said.reason, code: answer.code, words: R.deskLifecycleWords(op, name, answer) }, discard);
   }
   render();
   kick();
@@ -7277,12 +7299,21 @@ function deskFrame() {
   regions.msgText = h("span", { class: "desk-msg-text" });
   regions.msg = h("div", { class: "desk-well desk-msg", role: "status" }, regions.msgTime, regions.msgText);
   regions.undo = deskKey("desk-undo", "Undo", { onclick: deskUndoPress });
-  // The Rig plate's two keys, Start or Stop and Save, come with the rigs
-  // (the plan's pull requests 10 and 11): their places are kept, empty.
+  // The Rig plate's two keys (the plan's pull request 11), in the places
+  // the frame kept for them: Start or Stop, and Save. Stop asks on its own
+  // key: armed, Escape or the focus leaving lets it go. Where Start opens
+  // the Rigs tab, the panel follows it in the keyboard's order and closes
+  // back to it, as an opener's does (`data-opener`).
+  regions.power = deskKey("desk-power", "Start", { "data-opener": "power", onclick: deskPowerPress,
+    onkeydown: (event) => {
+      if (event.key !== "Escape" || !deskPowerView().armed) return;
+      event.preventDefault();
+      deskArmLetGo();
+    },
+    onblur: () => { if (deskPowerView().armed) deskArmLetGo(); } });
+  regions.save = deskKey("desk-save", "Save", { onclick: deskSavePress });
   const top = h("div", { class: "desk-top" },
-    deskPlate("desk-rig", "Rig", h("div", { class: "desk-row" },
-      h("span", { class: "desk-socket desk-socket-power", "aria-hidden": "true" }), regions.rigWell,
-      h("span", { class: "desk-socket desk-socket-save", "aria-hidden": "true" }))),
+    deskPlate("desk-rig", "Rig", h("div", { class: "desk-row" }, regions.power, regions.rigWell, regions.save)),
     deskPlate("desk-status", "Status", h("div", { class: "desk-row desk-lamps", role: "list" }, lamps)),
     deskPlate("desk-load", "Load", h("div", { class: "desk-row" }, regions.loadWell)),
     deskPlate("desk-master", "Master", h("div", { class: "desk-row" }, masterFader("desk"))),
@@ -9655,6 +9686,110 @@ async function deskAddPlugin(entry, track, slot) {
   render();
 }
 
+// ---------------------------------------------------------------- the desk's Rig plate
+// Start or Stop, and Save (the plan's pull request 11; #280's point 7, the
+// review's observations 25, 32 and 44), either side of the rig's name. How
+// each reads is rig.js's (`R.deskPowerKey`, `R.deskSaveKey`); a press makes
+// the old page's own call, `lifecycle` and `save`, so the line, Undo and the
+// rigs see the same. Stop asks on its own key (`R.deskArmPress`), in Play
+// and in Edit: a first press arms it, "Sure?", and the line says what a
+// second does; left alone (DESK_ARM_MS), Escape, or the focus leaving lets
+// it go. Start starts the last rig up in this browser (`lastRig`), at once;
+// with none kept, it opens the Rigs tab to choose one.
+
+function deskPowerView() {
+  return R.deskPowerKey(state.health, { last: lastRig, rigs: state.rigs, pending: state.pending, arm: state.deskArm,
+    locked: state.locked });
+}
+
+function deskSaveView(unsaved = null) {
+  return R.deskSaveKey(state.health, { unsaved, saving: state.saving, log: state.log, locked: state.locked,
+    pending: state.pending, fmt: clock });
+}
+
+// While Stop's second press asks which rig is up, another press waits.
+let deskStopAsking = false;
+async function deskPowerPress() {
+  if (deskStopAsking) return;
+  const k = deskPowerView();
+  if (k.held) { deskRefuse(k.held); return; }
+  if (k.off) { deskRefuse(k.off); return; }
+  if (k.busy) return;
+  if (k.op === "pick") { deskPickRig(); return; }
+  if (k.op === "start") {
+    deskArmClear();
+    await lifecycle("start", k.name);
+    return;
+  }
+  if (k.op !== "stop") return;
+  if (R.deskArmPress(state.deskArm, k.armKey) === "arm") {
+    deskArmSet({ key: k.armKey, what: "sure", panel: "plate" });
+    return;
+  }
+  deskArmClear();
+  // The second press stops the rig it was armed for, not whatever is up by
+  // then: the page's /health is up to a poll old, and a pedal or another
+  // page may have switched rig since (POST /rig/down names no rig, so it
+  // would stop the other). Asked afresh first (GET /rig, what /health's
+  // `rig` says); a switch between this answer and the POST is not caught.
+  deskStopAsking = true;
+  render();
+  let now;
+  try {
+    now = await request("GET", "/rig");
+  } finally {
+    deskStopAsking = false;
+  }
+  const changed = R.deskStopRecheck(k.name, now);
+  if (changed) {
+    fail("Not stopped", { reason: changed.title, words: changed });
+    render();
+    kick();
+    return;
+  }
+  await lifecycle("stop", k.name);
+}
+
+// No rig kept to start: the Rigs tab, the focus on it, closing back to Start.
+function deskPickRig() {
+  if (deskLibTab() === "rigs") {
+    // Open from the rig's name: Escape now comes back here, the key pressed.
+    state.deskPanel.open.from = "power";
+    deskLibraryFocusTab();
+    return;
+  }
+  deskArmClear();
+  state.deskPanel.open = { kind: "library", name: "rigs", from: "power" };
+  deskLibraryOpened("rigs");
+  render();
+  deskLibraryFocusTab();
+}
+
+async function deskSavePress() {
+  const k = deskSaveView();
+  if (k.held) { deskRefuse(k.held); return; }
+  if (k.off) { deskRefuse(k.off); return; }
+  if (k.busy) return;
+  deskArmClear();
+  await save(null);
+}
+
+function renderDeskRigKeys(regions, unsaved) {
+  const power = deskPowerView();
+  deskLibKeyDraw(regions.power, power);
+  regions.power.classList.toggle("go", power.tone === "go");
+  if (power.op === "pick") {
+    regions.power.setAttribute("aria-controls", "desk-panel");
+    regions.power.setAttribute("aria-expanded", String(deskLibTab() === "rigs"));
+  } else {
+    regions.power.removeAttribute("aria-controls");
+    regions.power.removeAttribute("aria-expanded");
+  }
+  const save = deskSaveView(unsaved);
+  deskLibKeyDraw(regions.save, save);
+  regions.save.classList.toggle("lit", save.lit);
+}
+
 // What is said once on the message line (`R.deskPast`): each by its id,
 // when this page first saw it, shown for R.NOTICE_MS from then.
 const deskPastSeen = new Map();
@@ -9674,7 +9809,7 @@ function deskPastItems(past) {
   return shown;
 }
 
-function renderDesk(regions, model = null) {
+function renderDesk(regions, model = null, unsaved = null) {
   const health = state.health;
   const live = state.live;
   const rigBody = health && health.ok ? health.body.rig || {} : {};
@@ -9690,8 +9825,9 @@ function renderDesk(regions, model = null) {
   // library's, its tab, and while the key is still drawn armed.
   const chan = regions.chanView;
   const arm = state.deskArm;
-  if (arm && !(arm.panel === "library" ? R.deskPanelShows(state.deskPanel.open, "library", arm.tab) && regions.libArmed
-    : chan && arm.key.endsWith(`\u0000${chan.name}`))) deskArmClear();
+  if (arm && !(arm.panel === "plate" ? deskPowerView().armed
+    : arm.panel === "library" ? R.deskPanelShows(state.deskPanel.open, "library", arm.tab) && regions.libArmed
+      : chan && arm.key.endsWith(`\u0000${chan.name}`))) deskArmClear();
   renderDeskLeft(regions);
   // The keys that open the library: lit while their tab shows; Add held in Play.
   for (const [from, el] of [["rig", regions.rigWell], ["song", regions.songWell], ["add", regions.rackAdd]]) {
@@ -9708,12 +9844,14 @@ function renderDesk(regions, model = null) {
   }
 
   const record = R.readsLive(health) ? state.record : null;
-  const rig = R.deskRig(health, live, { last: deskLastName, pending: state.pending, record });
+  // With no rig up, the name the plate shows is the one Start starts.
+  const rig = R.deskRig(health, live, { last: deskLastName || lastRig, pending: state.pending, record });
   if (rigBody.config_name) deskLastName = rigBody.config_name;
   deskText(regions.rigName, rig.name);
   deskText(regions.rigWord, rig.word);
   regions.rigWell.title = `${rig.title}\n${regions.rigWell.dataset.opens}`;
   regions.rigWell.dataset.tone = rig.tone;
+  renderDeskRigKeys(regions, unsaved);
 
   const lamps = R.deskLamps(health, live, record);
   for (const l of lamps) {
@@ -9901,7 +10039,7 @@ function renderOnce() {
     document.title = `${status.title} · sushi-rig`;
     if (screen === "stage") renderStage(state.regions, model, status);
     else if (screen === "newrig") renderNewRig(state.regions, status);
-    else if (screen === "desk") renderDesk(state.regions, model);
+    else if (screen === "desk") renderDesk(state.regions, model, unsaved);
     else renderRack(state.regions, model, unsaved, status);
     const ctx = { live, seq: state.seq };
     if (live) {
@@ -9928,6 +10066,17 @@ window.sushiRigUpdaters = () => ({ rack: state.updaters.length + [...state.unitU
 window.addEventListener("storage", (event) => {
   if (event.key !== R.DISMISSED_KEY && event.key !== null) return;
   state.dismissed = readDismissedNow() || {};
+  render();
+});
+
+// Another tab saw a rig up: it is this browser's last rig too, so Start
+// here starts it. Cleared there (or the storage cleared), this tab keeps
+// what it had.
+window.addEventListener("storage", (event) => {
+  if (event.key !== R.DESK_LAST_RIG_KEY && event.key !== null) return;
+  const read = readLastRig();
+  if (!read || read === lastRig) return;
+  lastRig = read;
   render();
 });
 

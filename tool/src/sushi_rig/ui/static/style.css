@@ -1661,8 +1661,6 @@ html.on-desk .visualiser-settings { display: none; }
   flex: none; border-radius: var(--radius-box); background: var(--card-low); border: 1px solid var(--rack-shadow);
   box-shadow: inset 0 2px 5px var(--well-shade);
 }
-.desk-socket-power { width: 84px; }
-.desk-socket-save { width: 72px; }
 
 /* A key: a button with travel. It goes down as it is pressed, and lights
    when it is on. Its size never changes; only its word and its light. */
@@ -1699,6 +1697,20 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-rig-well[data-tone="bad"] .desk-rig-word { color: var(--refused); }
 /* Muted: red, as the Mute key is, never the green of a healthy rig. */
 .desk-rig-well[data-tone="muted"] .desk-rig-word { color: var(--recording); }
+
+/* The Rig plate's keys (the plan's pull request 11), either side of the
+   name, in the places the frame kept: Start or Stop, and Save. Start that
+   starts at once is lit green, as the mock-up has it; Stop armed is red,
+   "Sure?"; Save is lit while there is something to save. Off or busy,
+   faded in place. Neither changes size whatever it says. */
+.desk-power { width: 84px; }
+.desk-save { width: 72px; }
+.desk-power[aria-disabled="true"], .desk-save[aria-disabled="true"] { opacity: var(--fade); cursor: default; }
+.desk-power.go { background: var(--ok); color: var(--on-accent); box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-ok); }
+.desk-power.armed {
+  opacity: 1; background: var(--recording); color: var(--on-muted);
+  box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red);
+}
 
 /* Status: six lamps in their places, green, red or dark. */
 .desk-lamps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: var(--space-1); }

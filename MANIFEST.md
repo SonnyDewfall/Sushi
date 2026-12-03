@@ -9786,3 +9786,80 @@ saturday"), and read a new setlist made but not yet written
 revert test's next bypass met the agent still busy with the Undo, and
 asks again while the answer is "busy".
 *(2026-12-03)*
+
+**The desk's Rig plate** (the UI plan's eleventh step; #280.7,
+observations 25, 32 and 44). The plate's two empty places now hold keys:
+**Start or Stop** (84x64) left of the rig's name, **Save** (72x64) right
+of it; the name still opens Rigs. Both go through the old page's calls
+(`lifecycle`, `save`) and are live in Play, as they always were under the
+lock (`PLAY_RULE`; none is in `LOCK_OPS`). **Stop asks on its own key**
+through the desk's one arm rule (`deskArmPress`): "Sure?", red, the line
+saying what a second press does; Escape, blur, the screen changing,
+another key's question or 8 s let it go. Its label is "Stop", the rig's
+name in its title (observation 32). **Start is one press**: the browser
+keeps the last rig it saw up (`sushi-rig.last-rig`, localStorage in
+try/catch; a rig started from a pedal or another page counts; with storage
+refusing, kept for the page's life), and with no rig up the plate shows
+that name and Start starts it. With none kept, or one config/rigs/ no
+longer lists, Start is still "Start", never held (observation 44), and
+opens the Rigs tab. **Save is lit** while the agent counts unsaved
+changes; unlit it still saves; with no rig it is off. **A refused start
+says what to do** (`deskRefusalWords`, `deskLifecycleWords`): POST
+/rig/up's 409 carries no code, only `reason` (`up`'s warnings, then
+`str(RigError)`), so the causes are read from the words the agent's code
+writes: the interface missing (`no live port with alias '…'`, from
+`patchbay.resolve_port`) is "Interface not connected · plug it in", the
+title naming the device, what to press, and the agent's words whole; then
+PipeWire unread, wiring refused, a rig or an old rig's group still up, a
+state file unclear, another Sushi, the rig file gone, plugins or an amp
+model missing, Sushi not starting, the machine file or rig file
+unreadable, a timeout, busy, no agent; else "Not started ·" and the
+agent's first words. The Agent lamp, lit by the agent's record of the same
+refusal, says the same words on the line (`deskLastErrorWords`), so the
+line does not change words at the next poll.
+`tests/test_ui_desk_rig.py`, new, 22 tests: rig.js's decisions, the
+refusals made by the real code (`prepare_rig` over the rig machine's
+captured PipeWire graph with the interface's nodes taken out, and
+`plugins_refusal`); the same POSTs as the rack's Start, Stop and Save on
+fresh stand-ins; Stop arming and letting go; the kept rig, with storage
+refusing; Save lit and unlit; refused starts through the agent's real
+route; busy through the agent's real lock; Play; an `assert_holds` walk
+(Stop armed, Save lit, no rig, a refused start, Play and Edit). Each fails
+on a build broken for it. No old test changed; the library test's
+docstring now points here. Not run on the rig, with a real interface
+unplugged, or on a touch screen. *(2026-12-03)*
+
+**The desk's Rig plate, after its review** (#305). **Stop let go of its
+arm at once** where a channel's panel was open on a channel named as the
+rig: the panel's keep-check (`deskArmKept`) read Stop's key ("stop", then
+the rig's name) as one of its own; it now leaves an arm another part of
+the desk set (its `panel`) alone. **Stop's second press stopped whatever
+was up**: the page's /health is up to a poll old, and POST /rig/down names
+no rig, so a pedal's switch between the presses stopped the other rig and
+said the first one stopped. The press now asks GET /rig first and stops
+only the rig armed for, else "Rig changed · not stopped" (`deskStopRecheck`);
+a switch between that answer and the POST is still not caught. **Another
+tab's last rig** now reaches this one through a `storage` listener, as
+dismissed problems do. **The interface's alias in double quotes** (Python's
+repr of one holding "'") is read too. **The Agent lamp gave a refused
+start's advice ("plug it in") with a rig up** (started from the CLI, say):
+with a rig up it says its own words for all but a refused stop, and the
+agent's `also` is kept in its item's title. **Save counts this page's own
+start, stop or switch as busy**, as its comment said. **A kept rig is a
+name the agent's `CONFIG_NAME` takes.** **Start**, pressed while the rig's
+name had Rigs open, now takes the panel over, so Escape returns to it, and
+carries `aria-expanded` beside its `aria-controls`. New tests: the arm let
+go when the rig stops or switches elsewhere and when another key asks;
+the refused start's page item and the lamp's each seen alone (the polls
+held without the agent's record, then let through); Save's second press
+waits for its answer. Nine new tests in `test_ui_desk_rig.py` (31 in all),
+each failing on a build with its fix taken out; no old test changed. The
+intermittent "'NoneType' object is not iterable" warning is an
+`unraisable` one, not a test's: an agent-server socket transport left
+unclosed at a stand-in's teardown is collected later, and its `__del__`
+calls asyncio's `Server._detach`, whose `_wakeup` had already run (Python
+3.13's `base_events.py`). With these tests it is seen in most runs of
+the file, reported against the test after the two-tab one; a script
+repeating that test's steps 30 times saw it once, with or without a yield
+after the runner's cleanup, so the fixture is not changed. Not fixed.
+*(2026-12-03)*
