@@ -1907,6 +1907,39 @@ button.desk-well.open { border-color: var(--accent); }
   box-shadow: inset 0 1px 0 var(--edge); overflow: hidden;
 }
 .desk-unit.desk-blank { background: var(--blank-plate); }
+/* A unit pinned in its place (the amp at the head of its chain, the
+   limiter at the master's foot): a unit's plate, ears and size, and none
+   of its grips: it does not move, and nothing here removes it. */
+.desk-pinned {
+  flex: none; height: 56px; display: flex; align-items: center; gap: var(--space-2); min-width: 0;
+  border: 1px solid var(--rack-shadow); border-radius: var(--radius-box); background: var(--card);
+  box-shadow: inset 0 1px 0 var(--edge); overflow: hidden;
+}
+.desk-pinned[hidden] { display: none; }
+/* Its name in the unit's place, under a word of what it is; each cut,
+   all of it in the title. */
+.desk-pinned-label {
+  flex: none; width: 132px; display: flex; flex-direction: column; justify-content: center; gap: 2px;
+  font-family: var(--display); font-weight: 600; font-size: var(--size-strong); line-height: 1.2; overflow: hidden;
+}
+.desk-pinned-kind {
+  display: block; font-family: var(--body); font-weight: 600; font-size: var(--size-small); line-height: 1;
+  letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+}
+.desk-pinned-name { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The limiter's line where a unit's dials are: cut, all of it in its title. */
+.desk-pinned-face { flex: 1; min-width: 0; display: flex; align-items: center; }
+.desk-pinned-line {
+  flex: 1; display: block; min-width: 0; font-family: var(--mono); font-size: var(--size-body); color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.desk-pinned-line.warn { color: var(--refused); }
+.desk-limiter-tape { background: var(--dim); }
+/* The places of keys a pinned unit has not: kept, so More and the light
+   line up with every unit's. */
+.desk-key-gap { flex: none; width: 44px; height: 44px; }
+.desk-pinned[data-on="false"] .desk-unit-tape, .desk-pinned[data-on="false"] .desk-pinned-label,
+.desk-pinned[data-on="false"] .desk-dials { opacity: var(--fade); }
 .desk-ear {
   flex: none; align-self: stretch; width: 20px; display: flex; flex-direction: column; align-items: center;
   justify-content: space-between; padding: 7px 0; background: var(--line);
@@ -1974,8 +2007,8 @@ button.desk-well.open { border-color: var(--accent); }
 /* More: a key of the desk's, the design's word on it, a thumb high. Open
    (its plugin's controls in the panel), in the accent's outline, as Edit's
    first press is. */
-.desk-more { width: 40px; height: var(--control); padding: 0; font-size: var(--size-small); }
-.desk-more.open { background: var(--accent-ground); border-color: var(--accent); color: var(--accent); }
+.desk-more, .desk-amp-more { width: 40px; height: var(--control); padding: 0; font-size: var(--size-small); }
+.desk-more.open, .desk-amp-more.open { background: var(--accent-ground); border-color: var(--accent); color: var(--accent); }
 /* Round keys, the light's size and edge. */
 .desk-round { width: var(--control); height: var(--control); border-radius: var(--radius-round); }
 .desk-remove { color: var(--refused); }
@@ -2044,7 +2077,7 @@ button.desk-well.open { border-color: var(--accent); }
   scrollbar-color: var(--dim) var(--card-low); border-top: 1px solid var(--line); padding-top: var(--space-2);
 }
 .desk-panel-body .detail { display: flex; flex-direction: column; gap: var(--space-3); }
-.desk-panel .group h3, .desk-panel-pedal h3, .desk-chan-section h3 {
+.desk-panel .group h3, .desk-panel-pedal h3, .desk-chan-section h3, .desk-amp-section h3 {
   margin: 0 0 var(--space-2); font-family: var(--display); font-weight: 600; font-size: var(--size-small); line-height: 1;
   letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
 }
@@ -2092,6 +2125,8 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-light-led { width: 14px; height: 14px; border-radius: var(--radius-round); border: 1px solid var(--rack-shadow); background: var(--led-off); }
 .desk-light.on .desk-light-led { background: var(--accent); box-shadow: 0 0 10px var(--glow-accent); }
 .desk-light.failed { border-color: var(--refused); }
+/* A light that only shows (the amp's, the limiter's): no key to press. */
+.desk-light-shown, .desk-light-shown:active { cursor: default; transform: none; box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow); }
 /* A plugin switched off: its tape, name and dials fade; the light says it. */
 .desk-unit[data-on="false"] .desk-unit-tape, .desk-unit[data-on="false"] .desk-unit-name,
 .desk-unit[data-on="false"] .desk-dials { opacity: var(--fade); }
@@ -2173,8 +2208,8 @@ button.desk-well.open { border-color: var(--accent); }
    high, its words and wells at fixed widths, its keys the desk's, each
    one size whatever it says. A key armed for its second press is red,
    its word the question, as the desk's Undo is when it asks. */
-.desk-chan { display: flex; flex-direction: column; gap: var(--space-3); }
-.desk-chan[hidden], .desk-panel-body[hidden] { display: none; }
+.desk-chan, .desk-amp { display: flex; flex-direction: column; gap: var(--space-3); }
+.desk-chan[hidden], .desk-panel-body[hidden], .desk-amp[hidden], .desk-amp-offer-section[hidden], .desk-amp-about[hidden] { display: none; }
 .desk-chan-row { display: flex; align-items: center; gap: var(--space-2); height: var(--control); min-width: 0; }
 .desk-chan-now, .desk-chan-goes {
   flex: 1; min-width: 0; height: var(--control); padding: 0 var(--space-3); line-height: 42px;
@@ -2190,7 +2225,27 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-chan-key { width: 104px; height: var(--control); }
 .desk-chan-key[aria-disabled="true"] { opacity: var(--fade); cursor: default; }
 .desk-chan-key.failed { border-color: var(--refused); }
-.desk-chan-key.armed {
+/* The amp's panel: Model (its name in a well, what the old card says of
+   it, the picker and Load) and Levels (its dials, and Quality shown). */
+.desk-amp-row { display: flex; align-items: center; gap: var(--space-2); height: var(--control); min-width: 0; }
+.desk-amp-section > * + * { margin-top: var(--space-2); }
+.desk-amp-model {
+  flex: 1; min-width: 0; height: var(--control); padding: 0 var(--space-3); line-height: 42px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.desk-amp-note { margin: 0; font-size: var(--size-small); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.desk-amp-note.bad { color: var(--refused); }
+.desk-amp-about summary { min-height: var(--control); display: flex; align-items: center; cursor: pointer; color: var(--muted); }
+.desk-amp-about pre { margin: 0; white-space: pre-wrap; font-size: var(--size-small); }
+.desk-amp-pick { flex: 1; min-width: 0; display: flex; align-items: center; height: var(--control); }
+.desk-amp-pick .selector { flex: 1 1 0; min-width: 0; flex-direction: row; align-items: center; gap: var(--space-2); }
+.desk-amp-pick .selector .label { flex: none; }
+.desk-amp-pick .selector select { flex: 1; min-width: 0; }
+.desk-amp-key { width: 104px; height: var(--control); }
+.desk-amp-key[aria-disabled="true"] { opacity: var(--fade); cursor: default; }
+.desk-amp-shown { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2) var(--space-3); }
+.desk-amp-fixed { display: flex; flex-direction: column; justify-content: center; min-height: var(--control); min-width: 0; }
+.desk-chan-key.armed, .desk-amp-key.armed {
   opacity: 1; background: var(--recording); color: var(--on-muted);
   box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red);
 }

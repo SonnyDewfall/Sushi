@@ -1,0 +1,751 @@
+"""The desk's amp and the master's limiter (`#desk`, the UI plan of 2 Dec
+2026, its pull request 12, the first of its three parts: the rack side; the
+review's observation 29).
+
+Three parts, as test_ui_desk_rack.py is laid out. First rig.js's decisions,
+imported into a bare page and called: what a tab pins and how many places
+the chain keeps beside it (`R.deskRackPins`), the amp's unit, its More and
+its panel (`R.deskAmpUnit`, `R.deskAmpMore`, `R.deskAmpPanel`), what a rig
+with no amp is offered and in which channel's panel (`R.deskAmpOffer`,
+`R.deskAmpChannel`), the limiter's unit (`R.deskLimiter`), the panel kept on
+the amp (`R.deskPanelKept`), and Play's rule for each, which is the old
+lock's (`PLAY_RULE`, `LOCK_OPS`). Then the desk in Chromium at 1280x800
+against a real agent over the stand-ins (`ui_fake`: `Served(amp=True)`, its
+amp a FakeCarla and invented models; the plain one, whose master ends with
+the compiler's limiter; a checkout with a rig file for Add amp): the amp
+pinned at the head of the guitar's chain as a unit like the others, its
+levels turned on its dials in Edit and in Play, its panel with the model
+and levels, a model loaded after "Restart?", Play holding More and the
+model, Amp on and Add amp in the guitar channel's panel, the Master tab with
+the limiter's line at its foot, and every value or name cut with all of it
+in its title. Last, `assert_holds` with its strict defaults walks the amp's
+unit and the Master tab through Play and Edit, the panel, a model loaded, a
+level turned, the amp down, a bypassed limiter, the engine down and the
+agent not answering, and finds nothing moved.
+
+Not here: the real rig, Carla, what a model change sounds like (the amp's
+restart cuts its sound; nothing here hears it), and a touch screen.
+"""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+
+pytest.importorskip("aiohttp")
+
+from layout_hold import assert_holds  # noqa: E402
+from test_ui import MODELS, Page, amp_answer, blank, browser, expect, rig_file, rigjs, served  # noqa: E402,F401
+from test_ui_desk import LONG_ARM_MS, agent_silent, engine_down, modes, until  # noqa: E402
+from test_ui_desk_left import press_held, settled  # noqa: E402
+from ui_fake import Served, fixture_library, harder_rig, nam  # noqa: E402
+
+# --------------------------------------------------------------------------- #
+# rig.js: the decisions
+# --------------------------------------------------------------------------- #
+
+TABS = [{"id": "board", "label": "board"}, {"id": "vocal", "label": "vocal"},
+        {"id": "master", "label": "Master", "master": True}]
+
+
+def test_the_amp_and_the_limiter_each_take_one_of_the_eight_places(blank):
+    out = rigjs(blank, """const [b, v, m] = arg;
+      return [R.deskRackPins(b, {ampOn: 'board', amp: true}), R.deskRackPins(v, {ampOn: 'board', amp: true}),
+              R.deskRackPins(m, {ampOn: 'board', amp: true}), R.deskRackPins(b, {ampOn: 'board', amp: false}),
+              R.deskRackPins(b, {ampOn: null, amp: true}), R.deskRackPins(m, {ampOn: 'master', amp: true}),
+              R.deskRackPins(null), R.DESK_UNITS,
+              R.deskRackSlots(['a', 'b', 'c'], 7).length, R.deskRackCount([1, 2, 3, 4, 5, 6, 7, 8], 7),
+              R.deskRackCount([1, 2, 3, 4, 5, 6, 7], 7)];""", TABS)
+    assert out[0] == {"amp": True, "limiter": False, "places": 7}, "the amp's tab: the amp and seven"
+    assert out[1] == {"amp": False, "limiter": False, "places": 8}
+    assert out[2] == {"amp": False, "limiter": True, "places": 7}, "Master: seven and the limiter"
+    assert out[3] == out[1], "a rig with no amp pins none"
+    assert out[4] == out[1], "while the amp's tab is not decided, nothing is pinned"
+    assert out[5] == out[2], "the amp is never pinned on Master"
+    assert out[6]["places"] == out[7] == 8
+    # Beside a pinned unit, seven places, and what is past them counted.
+    assert out[8] == 7
+    assert out[9] == {"label": "+1 more", "title": "8 plugins on this chain, 7 in sight: the rack scrolls to show the rest."}
+    assert out[10]["label"] == ""
+
+
+def test_the_amps_unit_is_its_model_its_levels_and_a_light_that_only_shows(blank):
+    out = rigjs(blank, """const up = R.ampCard(arg.amp, arg.models);
+      const down = R.ampCard({...arg.amp, body: {...arg.amp.body, carla: {pid: 4244, alive: false}}}, arg.models);
+      const none = R.ampCard({ok: false, code: 'no_amp', reason: 'it was started with --no-amp', body: {amp_on: true, rig: 'board'}}, null);
+      return [R.deskAmpUnit(up), R.deskAmpUnit(down), R.deskAmpUnit(none),
+              R.deskAmpUnit({state: 'failed', why: 'Carla did not answer'}), R.deskAmpUnit({state: 'hidden'}), R.deskAmpUnit(null)];""",
+                {"amp": amp_answer(), "models": MODELS})
+    up, down, none, failed, hidden, nothing = out
+    assert up["state"] == "up" and up["kind"] == "Amp" and up["name"] == "Clean Room"
+    assert up["title"].startswith("Amp: Clean Room\namp/models/Clean Room.nam")
+    assert [d["name"] for d in up["dials"]] == ["Input Lvl", "Output Lvl"], "the old card's faders, Quality not one"
+    assert up["light"] == {"on": True, "label": "Amp: playing",
+                           "title": "Amp: playing Clean Room.\nIts light only shows: the amp is not switched off from here."}
+    assert down["light"]["on"] is False and "Carla is not running" in down["light"]["title"]
+    assert [d["name"] for d in down["dials"]] == ["Input Lvl", "Output Lvl"], "the levels stay where they are"
+    assert all(d["disabled"] for d in down["dials"]), "and cannot be turned while Carla is down, as the old faders"
+    assert none["name"] == "No amp" and none["dials"] == [] and none["light"]["on"] is False
+    assert failed["name"] == "Not read" and "Carla did not answer" in failed["title"]
+    assert hidden is None and nothing is None, "the unit keeps what it last showed"
+
+
+def test_play_follows_the_old_lock_dials_live_the_model_and_restarts_held(blank):
+    out = rigjs(blank, """return {
+        rows: ['dial', 'panel', 'amp_model', 'amp_on', 'add_amp'].map((a) => [a, R.playHeld(true, a), R.playHeld(false, a)]),
+        ops: ['amp_model', 'amp_on', 'add_amp'].map((a) => [a, R.LOCK_OPS.includes(a), R.PLAY_RULE[a]]),
+        more: [R.deskAmpMore({locked: true}), R.deskAmpMore({locked: false}), R.deskAmpMore({locked: false, open: true}),
+               R.deskAmpMore({locked: true, open: true})]};""")
+    rows = {a: (play, edit) for a, play, edit in out["rows"]}
+    assert rows["dial"] == (None, None), "a level is live in Play, as the old fader was under the lock"
+    for action in ("panel", "amp_model", "amp_on", "add_amp"):
+        assert rows[action][0]["text"] == "Edit first" and rows[action][1] is None, action
+    assert all(in_lock and rule["play"] == "held" for _, in_lock, rule in out["ops"]), out["ops"]
+    held, edit, opened, held_open = out["more"]
+    assert held["held"]["text"] == "Edit first" and held["title"].startswith("The amp's model and levels.\nHeld in Play")
+    assert edit["held"] is None and edit["open"] is False and edit["label"] == "More"
+    assert opened["open"] is True and "Press to close" in opened["title"]
+    assert held_open["open"] is False, "held, it is never shown open"
+
+
+def test_the_amps_panel_loads_a_model_on_its_second_press_and_holds_it_in_play(blank):
+    out = rigjs(blank, """const card = R.ampCard(arg.amp, arg.models);
+      const arm = {key: R.deskArmKey('model', R.DESK_AMP), what: 'restart'};
+      const p = (o) => R.deskAmpPanel(card, o);
+      return [p({}), p({choice: 'Edge.nam'}), p({choice: 'Edge.nam', arm}), p({choice: 'Edge.nam', locked: true, arm}),
+              p({choice: 'Edge.nam', pending: 'Edge.nam', arm}), p({choice: 'Slow Tape.nam'}),
+              R.deskAmpPanel(R.ampCard({...arg.amp, body: {...arg.amp.body, held: false}}, arg.models), {choice: 'Edge.nam'}),
+              R.deskAmpPanel({state: 'none'}), arm.key];""", {"amp": amp_answer(), "models": MODELS})
+    none_chosen, chosen, armed, held, busy, unusable, not_ours, no_amp, key = out
+    assert none_chosen["model"]["text"] == "Clean Room" and none_chosen["model"]["title"].startswith("Amp: Clean Room")
+    assert [f["name"] for f in none_chosen["faders"]] == ["Input Lvl", "Output Lvl"]
+    assert none_chosen["shown"][0]["name"] == "Quality"
+    assert [o["label"] for o in none_chosen["picker"]["options"]] == [
+        "Clean Room (playing)", "Edge", "Slow Tape (cannot be played here)"]
+    assert none_chosen["load"]["off"] == {"text": "Choose first", "title": "Choose a model to load first."}
+    assert chosen["load"]["off"] is None and chosen["load"]["label"] == "Load" and chosen["picker"]["value"] == "Edge.nam"
+    assert "Press twice: a first press asks" in chosen["load"]["title"]
+    assert armed["load"]["armed"] is True and armed["load"]["label"] == "Restart?" and key == "model\u0000amp"
+    assert armed["load"]["tell"] == "Press Load again to load Edge: the amp restarts"
+    assert held["load"]["held"]["text"] == "Edit first" and held["load"]["armed"] is False
+    assert held["picker"]["disabled"] is True
+    assert busy["load"]["busy"] is True and busy["load"]["armed"] is False and busy["load"]["title"] == "Loading Edge…"
+    assert unusable["picker"]["value"] == "" and unusable["load"]["off"]["text"] == "Choose first", "never an unusable one"
+    assert not_ours["load"]["off"]["text"] == "Can't change" and not_ours["picker"]["disabled"] is True
+    assert "did not start the running rig" in not_ours["load"]["off"]["title"]
+    assert no_amp is None
+
+
+def test_a_rig_with_no_amp_is_offered_one_in_the_guitar_channels_panel(blank):
+    out = rigjs(blank, """const no = (body) => ({ok: false, code: 'no_amp', reason: 'no amp', body});
+      const models = {ok: true, body: {models: [{model: 'Room.nam', usable: true}, {model: 'Slow.nam', usable: false, why: 'trained at 44100 Hz'}]}};
+      const on = R.ampCard(no({amp_on: true, rig: 'board'}), null);
+      const add = R.ampCard(no({add_amp: true, amp_on: false, rig: 'board'}), models);
+      const arm = (which, what) => ({key: R.deskArmKey(which, 'board'), what});
+      return [R.deskAmpOffer(on, {channel: 'board'}), R.deskAmpOffer(on, {channel: 'board', arm: arm('ampon', 'restart')}),
+              R.deskAmpOffer(on, {channel: 'board', arm: arm('ampon', 'discard')}), R.deskAmpOffer(on, {channel: 'board', locked: true}),
+              R.deskAmpOffer(add, {channel: 'board'}), R.deskAmpOffer(add, {channel: 'board', choice: 'Room.nam'}),
+              R.deskAmpOffer(add, {channel: 'board', choice: 'Room.nam', arm: arm('ampadd', 'restart')}),
+              R.deskAmpOffer(add, {channel: 'board', choice: 'Slow.nam'}), R.deskAmpOffer(add, {channel: 'board', choice: 'Room.nam', busy: true}),
+              R.deskAmpOffer(R.ampCard(arg.amp, null), {channel: 'board'}),
+              R.deskAmpOffer(R.ampCard(no({amp_on: false, add_amp: false}), null), {channel: 'board'}),
+              R.deskAmpChannel([{name: 'vocal', input: 'vocal-in'}, {name: 'lead', input: 'guitar-in'}]),
+              R.deskAmpChannel([{name: 'vocal', input: 'vocal-in'}]), R.deskAmpChannel(null)];""", amp_answer())
+    on, on_armed, on_discard, on_held, add, add_chosen, add_armed, add_unusable, add_busy, up, nothing = out[:11]
+    assert on["which"] == "ampon" and on["rig"] == "board" and on["key"]["label"] == "Amp on" and on["options"] == []
+    assert on["words"]["text"] == "No amp" and on["key"]["armKey"] == "ampon\u0000board"
+    assert on_armed["key"]["label"] == "Restart?" and on_armed["key"]["tell"] == "board restarts with its amp: press Amp on again"
+    assert on_discard["key"]["label"] == "Drop?" and "drop them and restart board" in on_discard["key"]["tell"]
+    assert on_held["key"]["held"]["text"] == "Edit first" and on_held["key"]["armed"] is False
+    assert add["which"] == "ampadd" and add["key"]["label"] == "Add amp" and add["key"]["off"]["text"] == "Choose first"
+    assert [o["label"] for o in add["options"]] == ["Room", "Slow (cannot be played here)"]
+    assert add_chosen["key"]["off"] is None and add_chosen["value"] == "Room.nam"
+    assert add_armed["key"]["label"] == "Restart?" and add_armed["key"]["tell"] == "board gains Room and restarts: press Add amp again"
+    assert add_unusable["value"] == "" and add_unusable["key"]["off"]["text"] == "Choose first"
+    assert add_busy["key"]["busy"] is True and add_busy["key"]["armed"] is False
+    assert up is None and nothing is None, "an amp up, or nothing to offer: no offer"
+    assert out[11:] == ["lead", "vocal", None], "the guitar's channel, else the first"
+
+
+def test_the_limiter_is_the_old_master_tabs_line_short_on_its_unit_and_whole_in_its_title(blank):
+    out = rigjs(blank, """
+      const live = {tracks: {board: ['comp', 'board_send'], master: ['master_return', 'room', 'master_limiter']},
+                    processors: {}, parameter_info: {master_limiter: {Thresh: {automatable: true, value: 0.975,
+                      min_domain_value: 0, max_domain_value: 1}}}};
+      const plugins = {master_limiter: {role: 'limiter', uri: 'http://drobilla.net/plugins/mda/Limiter'},
+                       master_return: {role: 'return'}, room: {role: null}, comp: {role: null}, board_send: {role: 'send'}};
+      const model = R.rackModel(live, plugins, {});
+      const master = model.tracks.find((t) => t.isMaster);
+      const old = R.rackModel({tracks: {master: ['master_return']}, processors: {}, parameter_info: {}}, null, null).tracks[0];
+      const by = {...master, limiter: {...master.limiter, bypassed: true}};
+      return {units: master.units.map((u) => u.name), in: R.deskLimiter(master, live), line: R.limiterLine(master, live),
+              bypassed: R.deskLimiter(by, live), byLine: R.limiterLine(by, live), none: R.deskLimiter(old, null),
+              noneLine: R.limiterLine(old, null), board: R.deskLimiter(model.tracks[0], live)};""")
+    assert out["units"] == ["room"], "the master's own plugins are its units; the limiter is not one of them"
+    assert out["in"] == {"name": "Limiter", "line": "−1.0 dBFS ceiling · not set from here", "title": out["line"]["text"],
+                         "on": True, "warn": False, "label": "Limiter: in"}
+    assert out["line"]["ceiling"] == "−1.0 dBFS"
+    assert out["bypassed"]["line"] == "Bypassed · restart the rig" and out["bypassed"]["title"] == out["byLine"]["text"]
+    assert out["bypassed"]["on"] is False and out["bypassed"]["warn"] is True
+    assert out["none"]["line"] == "None · restart to put it in" and out["none"]["title"] == out["noneLine"]["text"]
+    assert out["board"] is None
+
+
+def test_the_panel_stays_on_the_amp_while_its_tab_shows_it(blank):
+    out = rigjs(blank, """const open = {kind: 'amp', name: R.DESK_AMP, tab: 'board', run: 'r'};
+      const k = (now) => R.deskPanelKept(open, {run: 'r', tab: 'board', names: [], channels: [], amp: true, ...now});
+      return [k({}), k({amp: false}), k({tab: 'vocal'}), k({locked: true}), k({run: 's'}), R.deskPanelKind(open),
+              R.deskPanelShows(open, 'amp', R.DESK_AMP), R.deskPanelShows(open, 'plugin', R.DESK_AMP),
+              R.deskPanelKept({...open, name: 'delay'}, {run: 'r', tab: 'board', names: ['delay'], amp: true})];""")
+    assert out[0]["kind"] == "amp"
+    assert out[1:5] == [None] * 4, "the amp gone, another tab, Play, another run: closed"
+    assert out[5] == "amp" and out[6] is True and out[7] is False, "not a plugin's panel of the same name"
+    assert out[8] is None, "an amp's panel never stands for a plugin's"
+
+
+# --------------------------------------------------------------------------- #
+# The desk in Chromium
+# --------------------------------------------------------------------------- #
+
+
+def amp_desk(browser, s, edit=True):
+    """`#desk` over `s` at 1280x800, in Edit where asked, Edit's first press
+    and an armed key held long (no test races the page's four seconds)."""
+    page = Page(browser, s.url + "/#desk", width=1280, height=800)
+    p = page.page
+    p.add_init_script(f"window.SUSHI_TEST_UNLOCK_MS = {LONG_ARM_MS};")
+    p.add_init_script(f"window.SUSHI_TEST_ARM_MS = {LONG_ARM_MS};")
+    p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
+    p.evaluate(f"() => localStorage.setItem('sushi-rig.locked', '{'off' if edit else 'on'}')")
+    p.reload()
+    expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+    expect(p.locator(".desk-rack .desk-tab").first).to_have_text("board")
+    return page
+
+
+def unit(p):
+    return p.locator(".desk-amp-unit")
+
+
+def limiter(p):
+    return p.locator(".desk-limiter-unit")
+
+
+def line(p):
+    return p.locator(".desk-msg-text")
+
+
+def amp_panel(p):
+    return p.locator(".desk-amp")
+
+
+def box(locator):
+    b = locator.bounding_box()
+    return {k: round(v, 1) for k, v in b.items()}
+
+
+def boxes(p, selector):
+    return [box(p.locator(selector).nth(i)) for i in range(p.locator(selector).count())]
+
+
+def amp_drawn(p, name="Clean Room"):
+    expect(unit(p)).to_be_visible()
+    expect(unit(p).locator(".desk-pinned-name")).to_have_text(name)
+    expect(unit(p).locator(".desk-dial-name")).to_have_text(["Input Lvl", "Output Lvl"])
+    expect(unit(p).locator(".desk-dial-value")).to_have_text(["0.0 dB", "−3.0 dB"])
+
+
+def opened(p):
+    unit(p).locator(".desk-amp-more").click()
+    expect(p.locator("#desk-panel")).to_be_visible()
+    expect(p.locator(".desk-panel-name")).to_have_text("Amp · Clean Room")
+    expect(amp_panel(p)).to_be_visible()
+    expect(unit(p).locator(".desk-amp-more")).to_have_attribute("aria-expanded", "true")
+
+
+def cut(locator):
+    """Whether its text runs past its box, and how it is cut."""
+    return locator.evaluate("""(e) => ({cut: e.scrollWidth > e.clientWidth, overflow: getComputedStyle(e).textOverflow,
+        wrap: getComputedStyle(e).whiteSpace, text: e.textContent})""")
+
+
+def test_the_amp_is_pinned_at_the_head_of_the_guitars_chain_as_a_unit_like_the_others(browser):
+    with Served(amp=True) as s:
+        page = amp_desk(browser, s)
+        p = page.page
+        amp_drawn(p)
+        frame = p.locator(".desk-rack-frame > :not([hidden])")
+        assert frame.evaluate_all("(es) => es.map((e) => e.dataset.pinned || e.dataset.unit || null)") == [
+            "amp", "overdrive", "octave", "delay", None, None, None, None], "the amp first, then seven places"
+        expect(unit(p)).to_have_attribute("aria-label", "Amp: Clean Room")
+        expect(unit(p).locator(".desk-pinned-kind")).to_have_text("Amp")
+        expect(unit(p).locator(".desk-pinned-label")).to_have_attribute(
+            "title", "Amp: Clean Room\namp/models/Clean Room.nam\nIt calls itself Invented Twin Clean Room Mic")
+        # The same box as every unit's, its light and More where theirs are,
+        # its name as wide; and nothing that would move or remove it.
+        rows = boxes(p, ".desk-unit:not(.desk-blank)")
+        amp = box(unit(p))
+        assert (amp["x"], amp["width"], amp["height"]) == (rows[0]["x"], rows[0]["width"], 56)
+        light = box(unit(p).locator(".desk-light"))
+        lights = boxes(p, ".desk-unit .desk-light")
+        assert (light["x"], light["width"], light["height"]) == (lights[0]["x"], 44, 44)
+        assert box(unit(p).locator(".desk-amp-more"))["x"] == boxes(p, ".desk-unit .desk-more")[0]["x"]
+        assert box(unit(p).locator(".desk-pinned-label"))["width"] == 132
+        assert unit(p).locator(".desk-handle, .desk-remove, .desk-pedal, [draggable]").count() == 0
+        expect(unit(p).locator(".desk-light")).to_have_attribute("aria-label", "Amp: playing")
+        expect(unit(p).locator(".desk-light")).to_have_class(re.compile(r"\bon\b"))
+        assert unit(p).locator(".desk-light").evaluate("(e) => e.tagName") == "SPAN", "it only shows: not a key"
+        # Each dial's value and name beside it, all of it in the pair's title.
+        pairs = unit(p).locator(".desk-dial-pair")
+        expect(pairs.nth(1)).to_have_attribute("title", re.compile(r"^Output Lvl: −3\.0 dB"))
+        # Its tab only: on the vocal's chain and Master, eight and seven places.
+        p.locator('.desk-tab[data-tab="vocal"]').click()
+        expect(unit(p)).to_be_hidden()
+        expect(p.locator(".desk-unit")).to_have_count(8)
+        p.locator('.desk-tab[data-tab="master"]').click()
+        expect(limiter(p)).to_be_visible()
+        expect(unit(p)).to_be_hidden()
+        expect(p.locator(".desk-unit")).to_have_count(7)
+        p.locator('.desk-tab[data-tab="board"]').click()
+        amp_drawn(p)
+        expect(p.locator(".desk-unit")).to_have_count(7)
+        page.close()
+
+
+def test_beside_the_amp_the_chain_has_seven_places_and_the_rest_scroll_and_are_counted(browser):
+    with Served(harder_rig(), amp=True) as s:
+        page = amp_desk(browser, s)
+        p = page.page
+        expect(p.locator(".desk-unit .desk-light")).to_have_count(9)
+        expect(unit(p)).to_be_visible()
+        expect(p.locator(".desk-rack-count")).to_have_text("+2 more")
+        expect(p.locator(".desk-rack-count")).to_have_attribute(
+            "title", "9 plugins on this chain, 7 in sight: the rack scrolls to show the rest.")
+        frame = p.locator(".desk-rack-frame")
+        # The frame does not grow: eight rows of 56 and their gaps, the amp first.
+        assert frame.evaluate("(f) => f.clientHeight") == 8 * 56 + 7 * 8 + 2
+        assert frame.evaluate("(f) => f.scrollHeight > f.clientHeight")
+        assert box(unit(p))["y"] == box(frame)["y"]
+        page.close()
+
+
+def test_the_amps_levels_turn_on_its_dials_with_the_old_faders_call_in_edit_and_in_play(browser):
+    with Served(amp=True) as s:
+        page = amp_desk(browser, s)
+        p = page.page
+        amp_drawn(p)
+        dial = unit(p).get_by_role("slider", name="amp Output Lvl")
+        sent = []
+        p.on("request", lambda r: sent.append((r.url.split("/", 3)[3], r.post_data_json)) if r.method == "POST" else None)
+        dial.focus()
+        p.keyboard.press("ArrowUp")
+        until(lambda: abs(s.amp.carla.values().get("Output Lvl", 0) - -2.8) < 1e-6)
+        expect(unit(p).locator(".desk-dial-value").nth(1)).to_have_text("−2.8 dB")
+        assert ("amp/parameter", {"name": "Output Lvl", "value": -2.8}) in sent
+        # Play: the dial is live, as the old fader was under the lock.
+        p.locator(".desk-play").click()
+        expect(p.locator(".desk-play")).to_have_class(re.compile(r"\blit\b"))
+        dial.focus()
+        p.keyboard.press("ArrowDown")
+        until(lambda: abs(s.amp.carla.values()["Output Lvl"] - -3.0) < 1e-6)
+        expect(unit(p).locator(".desk-dial-value").nth(1)).to_have_text("−3.0 dB")
+        settled(p)
+        assert [x for x in sent if x[0] != "amp/parameter"] == [], "nothing else is sent for a level"
+        page.close()
+
+
+def test_more_opens_the_amps_panel_its_model_notes_levels_and_quality(browser):
+    with Served(amp=True) as s:
+        page = amp_desk(browser, s)
+        p = page.page
+        amp_drawn(p)
+        opened(p)
+        a = amp_panel(p)
+        expect(a.locator(".desk-amp-model")).to_have_text("Clean Room")
+        expect(a.locator(".desk-amp-model")).to_have_attribute("title", re.compile(r"^Amp: Clean Room\n"))
+        expect(a.locator(".desk-amp-levels .desk-dial-name")).to_have_text(["Input Lvl", "Output Lvl"])
+        expect(a.locator(".desk-amp-fixed")).to_have_text("1.00Quality")
+        expect(a.locator(".desk-amp-fixed")).to_have_attribute("title", re.compile(r"^Quality: not on a fader"))
+        picker = a.get_by_role("combobox", name="Amp model")
+        expect(picker.locator("option")).to_have_text(["Choose…", "Clean Room (playing)", "Edge",
+                                                       "Slow Tape (cannot be played here)"])
+        load = a.locator(".desk-amp-load")
+        expect(load).to_have_text("Load")
+        expect(load).to_have_attribute("aria-disabled", "true")
+        expect(load).to_have_attribute("title", "Load a model.\nChoose a model to load first.")
+        # A level typed in the panel: the old fader's call.
+        field = a.get_by_role("textbox", name="amp Output Lvl value")
+        field.fill("-6")
+        field.press("Enter")
+        until(lambda: abs(s.amp.carla.values().get("Output Lvl", 0) - -6.0) < 1e-6)
+        expect(unit(p).locator(".desk-dial-value").nth(1)).to_have_text("−6.0 dB")
+        # Every key in the panel a thumb high.
+        for k in [load, picker, p.locator(".desk-panel-close")]:
+            assert k.bounding_box()["height"] >= 44
+        # Close: back to the amp's More.
+        p.locator(".desk-panel-close").click()
+        expect(p.locator("#desk-panel")).to_be_hidden()
+        expect(unit(p).locator(".desk-amp-more")).to_be_focused()
+        page.close()
+
+
+def test_a_model_loads_on_loads_second_press_with_the_old_pickers_call(browser):
+    with Served(amp=True) as s:
+        page = amp_desk(browser, s)
+        p = page.page
+        amp_drawn(p)
+        opened(p)
+        a = amp_panel(p)
+        a.get_by_role("combobox", name="Amp model").select_option(label="Edge")
+        load = a.locator(".desk-amp-load")
+        expect(load).to_have_attribute("aria-label", "Load Edge")
+        load.click()
+        expect(load).to_have_text("Restart?")
+        expect(load).to_have_class(re.compile(r"\barmed\b"))
+        expect(line(p)).to_have_text("Press Load again to load Edge: the amp restarts")
+        settled(p)
+        assert s.amp.restarts == [], "nothing until the second press"
+        load.click()
+        until(lambda: s.amp.restarts)
+        (restart,) = s.amp.restarts
+        assert restart["model"] == "amp/models/Edge.nam"
+        expect(line(p)).to_have_text("Amp: Edge")
+        expect(unit(p).locator(".desk-pinned-name")).to_have_text("Edge")
+        expect(p.locator(".desk-panel-name")).to_have_text("Amp · Edge")
+        expect(load).to_have_text("Load")
+        # Armed, and let go by Escape: nothing sent, the panel still open.
+        a.get_by_role("combobox", name="Amp model").select_option(label="Clean Room")
+        load.click()
+        expect(load).to_have_text("Restart?")
+        load.press("Escape")
+        expect(load).to_have_text("Load")
+        expect(p.locator("#desk-panel")).to_be_visible()
+        settled(p)
+        assert len(s.amp.restarts) == 1
+        page.close()
+
+
+def test_play_holds_the_amps_more_and_closes_its_panel(browser):
+    with Served(amp=True) as s:
+        page = amp_desk(browser, s)
+        p = page.page
+        amp_drawn(p)
+        opened(p)
+        p.locator(".desk-play").click()
+        expect(p.locator("#desk-panel")).to_be_hidden()
+        more = unit(p).locator(".desk-amp-more")
+        expect(more).to_have_attribute("aria-disabled", "true")
+        expect(more).to_have_attribute("title", re.compile(r"Held in Play"))
+        press_held(p, more)
+        expect(line(p)).to_have_text("Edit first")
+        expect(p.locator("#desk-panel")).to_be_hidden()
+        settled(p)
+        assert s.amp.restarts == []
+        page.close()
+
+
+def test_the_master_tab_is_its_plugins_then_the_limiters_line_at_its_foot(browser):
+    with Served(library=fixture_library) as s:
+        page = amp_desk(browser, s)
+        p = page.page
+        p.locator('.desk-tab[data-tab="master"]').click()
+        expect(limiter(p)).to_be_visible()
+        frame = p.locator(".desk-rack-frame > :not([hidden])")
+        assert frame.evaluate_all("(es) => es.map((e) => e.dataset.pinned || e.dataset.unit || null)") == [None] * 7 + [
+            "limiter"], "seven places, then the limiter"
+        expect(limiter(p).locator(".desk-pinned-line")).to_have_text("−1.0 dBFS ceiling · not set from here")
+        # Its title the old Master tab's line, whole.
+        expect(limiter(p).locator(".desk-pinned-line")).to_have_attribute(
+            "title", re.compile(r"^Limiter: mda Limiter at −1\.0 dBFS.*not set from here"))
+        expect(limiter(p)).to_have_attribute("aria-label", "Limiter: in")
+        expect(limiter(p).locator(".desk-light")).to_have_class(re.compile(r"\bon\b"))
+        expect(p.locator('.desk-unit[data-unit="master_limiter"]')).to_have_count(0)
+        assert limiter(p).locator("button, [tabindex]").count() == 0, "nothing to set from here"
+        rows = boxes(p, ".desk-unit")
+        lim = box(limiter(p))
+        assert (lim["x"], lim["width"], lim["height"]) == (rows[0]["x"], rows[0]["width"], 56)
+        assert box(limiter(p).locator(".desk-light"))["x"] == box(p.locator(".desk-unit").first)["x"] + rows[0]["width"] - 1 - 20 - 8 - 44
+        # A plugin added to the master: a unit in the first place, the
+        # limiter still last, after it.
+        from sushi_rig import agent_client
+        from ui_fake import MDA_DELAY
+
+        status, answer = agent_client.ask(s.url, "POST", "/live/add", {"track": "master", "uri": MDA_DELAY, "name": "room"})
+        assert status == 200 and answer["ok"], answer
+        expect(p.locator('.desk-unit[data-unit="room"]')).to_be_visible()
+        assert frame.evaluate_all("(es) => es.map((e) => e.dataset.pinned || e.dataset.unit || null)") == [
+            "room"] + [None] * 6 + ["limiter"]
+        assert s.rig.chains["master"][-1] == "master_limiter", "added in front of the limiter, as the old tab adds"
+        # Bypassed: said, and its light dark.
+        s.rig.bypassed["master_limiter"] = True
+        expect(limiter(p).locator(".desk-pinned-line")).to_have_text("Bypassed · restart the rig")
+        expect(limiter(p).locator(".desk-pinned-line")).to_have_class(re.compile(r"\bwarn\b"))
+        expect(limiter(p).locator(".desk-light")).not_to_have_class(re.compile(r"\bon\b"))
+        page.close()
+
+
+def test_a_long_model_name_is_cut_with_all_of_it_in_its_title(browser):
+    """The review's observation 29, on the amp: the name on the unit, the
+    well in its panel and a value cut where they do not fit, never without
+    all of it in a title."""
+    long = "Invented Studio Twin Bright Channel Captured Loud"
+    with Served(amp=True) as s:
+        nam(s.amp.root / "amp" / "models" / f"{long}.nam", "Invented long capture")
+        page = amp_desk(browser, s)
+        p = page.page
+        amp_drawn(p)
+        opened(p)
+        a = amp_panel(p)
+        a.get_by_role("combobox", name="Amp model").select_option(label=long)
+        load = a.locator(".desk-amp-load")
+        load.click()
+        expect(load).to_have_text("Restart?")
+        load.click()
+        until(lambda: s.amp.restarts)
+        expect(unit(p).locator(".desk-pinned-name")).to_have_text(long)
+        got = cut(unit(p).locator(".desk-pinned-name"))
+        assert got["cut"] and got["overflow"] == "ellipsis" and got["wrap"] == "nowrap"
+        expect(unit(p).locator(".desk-pinned-label")).to_have_attribute("title", re.compile(rf"^Amp: {long}\n"))
+        p.locator(".desk-panel-close").click()
+        # Every cut text on the amp's unit and the Master tab's has all of
+        # itself in its own title or its pair's.
+        for where in (".desk-amp-unit", ".desk-limiter-unit"):
+            if where == ".desk-limiter-unit":
+                p.locator('.desk-tab[data-tab="master"]').click()
+                expect(limiter(p)).to_be_visible()
+            texts = p.locator(where).evaluate("""(u) => [...u.querySelectorAll('span')].filter((e) => !e.children.length
+                && e.textContent && e.scrollWidth > e.clientWidth).map((e) => [e.textContent,
+                (e.closest('[title]') || {}).title || ''])""")
+            for text, title in texts:
+                assert text in title, (where, text, title)
+        page.close()
+
+
+def test_amp_on_is_in_the_guitar_channels_panel_and_restarts_with_the_amp_on_its_second_press(browser):
+    with Served(amp=True) as s:
+        s.amp.requested = False
+        page = amp_desk(browser, s)
+        p = page.page
+        expect(p.locator(".desk-unit")).to_have_count(8)
+        expect(unit(p)).to_be_hidden()
+        p.locator('.desk-strip[data-channel="board"] .desk-strip-more').click()
+        expect(p.locator(".desk-chan")).to_be_visible()
+        offer = p.locator(".desk-amp-offer-section")
+        expect(offer).to_be_visible()
+        expect(offer.locator(".desk-amp-offer-says")).to_have_text("No amp")
+        key = offer.locator(".desk-amp-offer")
+        expect(key).to_have_text("Amp on")
+        assert key.bounding_box()["height"] >= 44
+        key.click()
+        expect(key).to_have_text("Restart?")
+        expect(line(p)).to_have_text("electric_board restarts with its amp: press Amp on again")
+        settled(p)
+        assert ["restart", "--amp"] not in s.lifecycle.calls, "nothing until the second press"
+        key.click()
+        until(lambda: ["restart", "--amp"] in s.lifecycle.calls)
+        page.close()
+        # The vocal channel's panel offers nothing; in Play the key is held.
+        s.amp.requested = False
+        page = amp_desk(browser, s, edit=False)
+        p = page.page
+        p.locator(".desk-edit").click()
+        p.locator(".desk-edit").click()
+        p.locator('.desk-strip[data-channel="vocal"] .desk-strip-more').click()
+        expect(p.locator(".desk-chan")).to_be_visible()
+        expect(p.locator(".desk-amp-offer-section")).to_be_hidden()
+        page.close()
+
+
+def test_add_amp_is_in_the_guitar_channels_panel_and_writes_the_amp_on_its_second_press(browser):
+    from sushi_rig.amp import DEFAULTS
+
+    with Served(save=True) as s:
+        models = s.save.root / "amp" / "models"
+        models.mkdir(parents=True)
+        nam(models / "Room.nam", "Invented Room")
+        nam(models / "Slow Tape.nam", "Invented Slow Tape", rate=44100)
+        s.lifecycle.how["electric_board"] = ("restart", [{"code": "amp", "detail": "the next rig has an amp"}])
+        page = amp_desk(browser, s)
+        p = page.page
+        p.locator('.desk-strip[data-channel="board"] .desk-strip-more').click()
+        offer = p.locator(".desk-amp-offer-section")
+        expect(offer).to_be_visible()
+        key = offer.locator(".desk-amp-offer")
+        expect(key).to_have_text("Add amp")
+        expect(key).to_have_attribute("aria-disabled", "true")
+        picker = offer.get_by_role("combobox", name="Amp to add")
+        expect(picker.locator("option")).to_have_text(["Choose…", "Room", "Slow Tape (cannot be played here)"])
+        picker.select_option(label="Room")
+        expect(key).not_to_have_attribute("aria-disabled", "true")
+        key.click()
+        expect(key).to_have_text("Restart?")
+        settled(p)
+        assert "amp" not in rig_file(s), "nothing until the second press"
+        key.click()
+        expect(line(p)).to_have_text("Amp: Room")
+        assert rig_file(s)["amp"] == {"plugin": "nam", "model": "amp/models/Room.nam", "parameters": DEFAULTS}
+        assert ["switch", "electric_board", {"amp_on": True}] in s.lifecycle.calls
+        page.close()
+
+
+def test_in_play_the_offer_is_held_and_says_edit_first(browser):
+    with Served(amp=True) as s:
+        s.amp.requested = False
+        page = amp_desk(browser, s)
+        p = page.page
+        p.locator('.desk-strip[data-channel="board"] .desk-strip-more').click()
+        key = p.locator(".desk-amp-offer")
+        expect(key).to_have_text("Amp on")
+        key.click()
+        expect(key).to_have_text("Restart?")
+        # Play closes the channel's panel; Edit again, it is open no more,
+        # and the arm went with it.
+        p.locator(".desk-play").click()
+        expect(p.locator("#desk-panel")).to_be_hidden()
+        settled(p)
+        assert ["restart", "--amp"] not in s.lifecycle.calls
+        expect(p.locator('.desk-strip[data-channel="board"] .desk-strip-more')).to_have_attribute("aria-disabled", "true")
+        page.close()
+
+
+# --------------------------------------------------------------------------- #
+# Nothing moves
+# --------------------------------------------------------------------------- #
+
+# The amp's unit and its parts, the rack's frame, tabs and count, and the
+# seven places beside it; the limiter and its parts on Master. Each selector
+# matches one.
+AMP = {
+    "Rack plate": '.desk-plate[aria-label="Rack"]',
+    "rack frame": ".desk-rack-frame",
+    "rack tabs": ".desk-rack-tabs",
+    "rack count": ".desk-rack-count",
+    **{f"{t} tab": f'.desk-tab[data-tab="{t}"]' for t in ("board", "vocal", "master")},
+    "amp unit": ".desk-amp-unit",
+    "amp name": ".desk-amp-unit .desk-pinned-label",
+    "amp More": ".desk-amp-unit .desk-amp-more",
+    "amp light": ".desk-amp-unit .desk-light",
+    **{f"amp dial {i}": f".desk-amp-unit .desk-dial-pair:nth-child({i + 1}) .desk-dial" for i in range(2)},
+    **{f"amp value {i}": f".desk-amp-unit .desk-dial-pair:nth-child({i + 1}) .desk-dial-text" for i in range(2)},
+    **{f"place {i}": f'.desk-unit[data-slot="{i}"]' for i in range(7)},
+    **{f"light {i}": f'.desk-unit[data-slot="{i}"] .desk-light' for i in range(3)},
+}
+
+MASTER = {
+    "Rack plate": '.desk-plate[aria-label="Rack"]',
+    "rack frame": ".desk-rack-frame",
+    "rack tabs": ".desk-rack-tabs",
+    **{f"{t} tab": f'.desk-tab[data-tab="{t}"]' for t in ("board", "vocal", "master")},
+    "limiter": ".desk-limiter-unit",
+    "limiter name": ".desk-limiter-unit .desk-pinned-label",
+    "limiter line": ".desk-limiter-unit .desk-pinned-line",
+    "limiter light": ".desk-limiter-unit .desk-light",
+    **{f"place {i}": f'.desk-unit[data-slot="{i}"]' for i in range(7)},
+}
+
+
+def level_turned(s):
+    def enter(p):
+        unit(p).get_by_role("slider", name="amp Output Lvl").focus()
+        p.keyboard.press("PageUp")
+        until(lambda: s.amp.carla.values().get("Output Lvl", -3.0) > -3.0)
+
+    def leave(p):
+        unit(p).get_by_role("slider", name="amp Output Lvl").focus()
+        p.keyboard.press("PageDown")
+        until(lambda: abs(s.amp.carla.values()["Output Lvl"] - -3.0) < 1e-6)
+        expect(unit(p).locator(".desk-dial-value").nth(1)).to_have_text("−3.0 dB")
+
+    return {"a level turned": (enter, leave)}
+
+
+def model_loaded(s):
+    """Edge loaded from the panel, after "Restart?", and Clean Room again,
+    each time the panel closed after: measured closed, as the rack's walk
+    measures its plugins' panel (the panel open lies over the rack, as it is
+    meant to; test_ui_desk_panel.py walks it open)."""
+    def load(p, label):
+        unit(p).locator(".desk-amp-more").click()
+        expect(amp_panel(p)).to_be_visible()
+        a = amp_panel(p)
+        a.get_by_role("combobox", name="Amp model").select_option(label=label)
+        a.locator(".desk-amp-load").click()
+        expect(a.locator(".desk-amp-load")).to_have_text("Restart?")
+        n = len(s.amp.restarts)
+        a.locator(".desk-amp-load").click()
+        until(lambda: len(s.amp.restarts) > n)
+        expect(unit(p).locator(".desk-pinned-name")).to_have_text(label)
+        p.locator(".desk-panel-close").click()
+        expect(p.locator("#desk-panel")).to_be_hidden()
+
+    def enter(p):
+        load(p, "Edge")
+
+    def leave(p):
+        load(p, "Clean Room")
+
+    return {"a model loaded": (enter, leave)}
+
+
+def amp_down(s):
+    """Carla gone: the amp's light dark, its levels where they are."""
+    def enter(p):
+        s.amp.alive = False
+        expect(unit(p).locator(".desk-light")).to_have_attribute("aria-label", "Amp: not playing")
+
+    def leave(p):
+        s.amp.alive = True
+        expect(unit(p).locator(".desk-light")).to_have_attribute("aria-label", "Amp: playing")
+
+    return {"the amp down": (enter, leave)}
+
+
+def more_held():
+    def enter(p):
+        p.locator(".desk-play").click()
+        press_held(p, unit(p).locator(".desk-amp-more"))
+        expect(line(p)).to_have_text("Edit first")
+
+    def leave(p):
+        p.locator(".desk-edit").click()
+        p.locator(".desk-edit").click()
+        expect(p.locator(".desk-edit")).to_have_class(re.compile(r"\blit\b"))
+
+    return {"More pressed in Play": (enter, leave)}
+
+
+def test_nothing_moves_on_the_amps_unit_in_any_state(browser):
+    with Served(amp=True) as s:
+        page = amp_desk(browser, s, edit=True)
+        p = page.page
+        amp_drawn(p)
+        expect(p.locator(".desk-unit .desk-light")).to_have_count(3)
+        states = {**level_turned(s), **model_loaded(s), **amp_down(s), **more_held(),
+                  "the engine down": engine_down(s), **agent_silent()}
+        hold = assert_holds(p, AMP, states)
+        assert hold.never_seen == []
+        amp_drawn(p)
+        page.close()
+
+
+def test_nothing_moves_on_the_master_tab_in_any_state(browser):
+    with Served() as s:
+        page = amp_desk(browser, s, edit=False)
+        p = page.page
+        p.locator('.desk-tab[data-tab="master"]').click()
+        expect(limiter(p)).to_be_visible()
+
+        def bypassed_enter(p):
+            s.rig.bypassed["master_limiter"] = True
+            expect(limiter(p).locator(".desk-pinned-line")).to_have_text("Bypassed · restart the rig")
+
+        def bypassed_leave(p):
+            s.rig.bypassed["master_limiter"] = False
+            expect(limiter(p).locator(".desk-pinned-line")).to_have_text("−1.0 dBFS ceiling · not set from here")
+
+        states = {"the limiter bypassed": (bypassed_enter, bypassed_leave), **modes(),
+                  "the engine down": engine_down(s), **agent_silent()}
+        hold = assert_holds(p, MASTER, states)
+        assert hold.never_seen == []
+        page.close()
