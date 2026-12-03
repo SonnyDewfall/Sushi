@@ -9858,5 +9858,8 @@ intermittent "'NoneType' object is not iterable" warning is an
 `unraisable` one, not a test's: an agent-server socket transport left
 unclosed at a stand-in's teardown is collected later, and its `__del__`
 calls asyncio's `Server._detach`, whose `_wakeup` had already run (Python
-3.13's `base_events.py`). Not reproduced on demand, so not fixed.
+3.13's `base_events.py`). With these tests it is seen in most runs of
+the file, reported against the test after the two-tab one; a script
+repeating that test's steps 30 times saw it once, with or without a yield
+after the runner's cleanup, so the fixture is not changed. Not fixed.
 *(2026-12-03)*
