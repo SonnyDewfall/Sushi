@@ -1621,7 +1621,8 @@ What works in it so far:
   needle over −50 to +50 cents with the in-tune box (±3 cents) at its
   centre; green in tune, amber out. Nothing heard, or nothing read yet:
   "—", "No note", greyed, the needle at the centre; a rig with no tuner says
-  "No tuner" in the same place. Only the needle moves (`deskTuner`).
+  "No tuner" in the same place. The note's box holds the widest name the
+  agent sends whole (D#; a sharp is "#"). Only the needle moves (`deskTuner`).
   **Song**: "3 / 12 · friday-crown", the song now, "Next · electric-delay",
   and **Next**, which makes pedal C's call (POST /rig/setlist/next, the
   agent's `_song_change` "next"), going round from the last song as C does,
@@ -1631,13 +1632,20 @@ What works in it so far:
   the pedal board gives C that job. With no setlist the plate keeps its size
   and says "No setlist", and Next is held in place with the reason in its
   `title` (no rig, no setlist playing, the agent not answering); held too
-  with no next song, or the setlist unreadable (`deskSong`).
+  with no next song, or the setlist unreadable, and while the agent is busy
+  (another page's switch, or C's), "Waiting", the line saying it is busy
+  (`deskSong`). The old rack's activity zone says a desk Next in its own
+  words ("Playing", "song 4").
   **Record**: one key, **Record**, and **Stop** while a take runs (red, lit;
   the take's Stop, never the rig's, its detail in its `title`: "Stop the
   take, NAME. Nothing is lost."), and a well saying the state once ("Ready ·
   take 02", "Recording · take 02"), the take's time, a meter a stem (the
   stage's record bar's, GET /record/levels, standing bars, red at a clip),
-  and "5 stems · 11 h left". They send what the stage's record bar sends
+  and "5 stems · 11 h left". The key keeps its one word while a take
+  starts or stops; the well says "Starting…" or "Stopping…". After a stop
+  the agent accepted, the plate is ready at once ("Ready", then "Ready ·
+  take 03" once GET /record answers), never "Asking" between
+  (`recordStopped`); the stage's record bar shares this. They send what the stage's record bar sends
   (POST /record/start with the agent's name, POST /record/stop), in Play and
   in Edit, as the stage recorded locked; a take is not an Undo step. Where
   nothing can be recorded the well says why in a word or two ("No
