@@ -1436,8 +1436,8 @@ What works in it so far:
   word or two ("Up 12 min" in green, red while muted, "No sound" when the
   rig is up but Sushi does not answer, "Switching", "Off", "Not
   answering"); while a switch runs or the agent is silent it keeps the
-  last name seen, never "rig". Start or Stop and Save come later; their
-  places are kept, empty. **Status**: six lamps (Agent, Engine, Amp, Links,
+  last name seen, never "rig"; with no rig up, the rig Start would start.
+  Either side of it, **Start or Stop** and **Save** (below). **Status**: six lamps (Agent, Engine, Amp, Links,
   Pedals, Record), green when that part is up and nothing is wrong, red when
   something is, dark when it is off or not known. They are drawn from what
   the rack's problem boxes are drawn from, from /health and /live, and for
@@ -1792,11 +1792,51 @@ What works in it so far:
   it on the Rigs tab's return. The saves listed are the running rig's,
   whatever the rack's Revert… was left showing. Rows are rebuilt only when what they list changes; a rig's
   channels, a save's age and the song playing are drawn in place, so no
-  key is rebuilt under a finger. Not on the desk yet: Stop and Save stay
-  for the Rig plate (the plan's eleventh step); Save as's offer to restart
+  key is rebuilt under a finger. Stop and Save are the Rig plate's (below).
+  Not on the desk yet: Save as's offer to restart
   into the new rig; dragging songs and rigs. `tests/test_ui_desk_library.py`
   holds it, and walks it through Play, a key armed, a name typed, a
   setlist playing and a song played that switches rig.
+- **The Rig plate's keys** (the plan's eleventh step; #280.7, observations
+  25, 32 and 44). Left of the rig's name, one key, 84x64, that is **Start**
+  with no rig up and **Stop** with one; right of it **Save**, 72x64. The
+  rig's name still opens the Rigs tab. Both go through the old page's
+  calls (`lifecycle`: POST /rig/up `{config_name, rig: true}` and /rig/down;
+  `save`: POST /rig/save), and both are live in Play, as Start, Stop and
+  Save always were under the lock (`PLAY_RULE`; none is in `LOCK_OPS`).
+  **Stop asks on its own key**: a first press turns it red, "Sure?", and
+  the line says "Press Stop again to stop electric_board: the sound
+  stops"; a second press stops; Escape, the focus leaving, the screen
+  changing, another key's question or eight seconds let it go
+  (`deskArmPress`, the desk's one arm rule). Its label is "Stop" alone,
+  the rig's name in its `title` and accessible name (observation 32).
+  **Start is one press**: this browser keeps the last rig it saw up
+  (`sushi-rig.last-rig` in localStorage; a rig started from a pedal or
+  another page counts), and with no rig up the plate shows that name and
+  Start, green, starts it. With none kept, or one config/rigs/ no longer
+  lists, Start is still "Start", never held (observation 44), and a press
+  opens the Rigs tab with the focus on it, closing back to Start. Where
+  storage refuses (a private window), the rig is kept for the page's life
+  only. The agent does not remember the last rig; the browser does.
+  **Save is lit** while the agent counts unsaved changes, the count in its
+  name and `title`; unlit it still saves, as the old Save does; with no rig
+  up it is off ("No rig"), a press saying so.
+  **A refused start says what to do** (`deskRefusalWords`), from the
+  agent's own words (POST /rig/up's 409 carries no code: its `reason` is
+  `up`'s warnings, then the supervisor's `RigError`). The audio interface
+  missing ("role 'guitar-in': no live port with alias 'Audient
+  iD14:capture_AUX0' — is the interface connected…") reads **"Interface
+  not connected · plug it in"**, the `title` naming the device and what to
+  press next, then the agent's words whole. The others it knows: the rig
+  file gone, plugins or an amp model missing, PipeWire not read, wiring
+  refused, a rig or an old rig's processes still up, another Sushi, Sushi
+  not starting, the machine file or the rig file unreadable, a timeout, the
+  agent busy or silent; anything else is "Not started ·" and the agent's
+  first words. The Agent lamp the agent's record of it lights says the same
+  words on the line. `tests/test_ui_desk_rig.py` holds it, the refusals
+  made by the real code (`prepare_rig` over the rig machine's PipeWire
+  graph with the interface taken out), and walks the plate through Stop
+  asking, Save lit, no rig, a refused start, and Play and Edit.
 
 ## The fonts, and the home screen
 

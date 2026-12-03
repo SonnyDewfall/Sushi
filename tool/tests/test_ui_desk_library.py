@@ -17,8 +17,8 @@ taking back what it takes back there. Last, `assert_holds` with its strict
 defaults through Play, an armed key and a setlist playing.
 
 Not here: the real rig; New rig's form filled in (it is the New rig
-screen's own, `newRigRegion`, tested there); Stop and Save, which stay on
-the Rig plate until the plan's pull request 11.
+screen's own, `newRigRegion`, tested there); Stop and Save, which are the
+Rig plate's (`test_ui_desk_rig.py`).
 """
 
 from __future__ import annotations
