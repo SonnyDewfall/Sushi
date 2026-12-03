@@ -130,8 +130,10 @@ def test_the_amps_panel_loads_a_model_on_its_second_press_and_holds_it_in_play(b
       return [p({}), p({choice: 'Edge.nam'}), p({choice: 'Edge.nam', arm}), p({choice: 'Edge.nam', locked: true, arm}),
               p({choice: 'Edge.nam', pending: 'Edge.nam', arm}), p({choice: 'Slow Tape.nam'}),
               R.deskAmpPanel(R.ampCard({...arg.amp, body: {...arg.amp.body, held: false}}, arg.models), {choice: 'Edge.nam'}),
-              R.deskAmpPanel({state: 'none'}), arm.key];""", {"amp": amp_answer(), "models": MODELS})
-    none_chosen, chosen, armed, held, busy, unusable, not_ours, no_amp, key = out
+              R.deskAmpPanel({state: 'none'}), arm.key,
+              p({choice: 'Edge.nam', arm: {...arm, over: card.model.stored}}),
+              p({choice: 'Edge.nam', arm: {...arm, over: 'amp/models/Edge.nam'}})];""", {"amp": amp_answer(), "models": MODELS})
+    none_chosen, chosen, armed, held, busy, unusable, not_ours, no_amp, key, over_it, under_it = out
     assert none_chosen["model"]["text"] == "Clean Room" and none_chosen["model"]["title"].startswith("Amp: Clean Room")
     assert [f["name"] for f in none_chosen["faders"]] == ["Input Lvl", "Output Lvl"]
     assert none_chosen["shown"][0]["name"] == "Quality"
@@ -149,6 +151,10 @@ def test_the_amps_panel_loads_a_model_on_its_second_press_and_holds_it_in_play(b
     assert not_ours["load"]["off"]["text"] == "Can't change" and not_ours["picker"]["disabled"] is True
     assert "did not start the running rig" in not_ours["load"]["off"]["title"]
     assert no_amp is None
+    # Armed over the model playing then: a model loaded underneath lets it go.
+    assert armed["load"]["playing"] == none_chosen["load"]["playing"] == "amp/models/Clean Room.nam"
+    assert over_it["load"]["armed"] is True
+    assert under_it["load"]["armed"] is False and under_it["load"]["label"] == "Load"
 
 
 def test_a_rig_with_no_amp_is_offered_one_in_the_guitar_channels_panel(blank):
@@ -223,13 +229,15 @@ def test_the_panel_stays_on_the_amp_while_its_tab_shows_it(blank):
 # --------------------------------------------------------------------------- #
 
 
-def amp_desk(browser, s, edit=True):
+def amp_desk(browser, s, edit=True, arm_ms=LONG_ARM_MS):
     """`#desk` over `s` at 1280x800, in Edit where asked, Edit's first press
-    and an armed key held long (no test races the page's four seconds)."""
+    and an armed key held long (no test races the page's four seconds),
+    unless the test is of the arm's own time (`arm_ms` None)."""
     page = Page(browser, s.url + "/#desk", width=1280, height=800)
     p = page.page
     p.add_init_script(f"window.SUSHI_TEST_UNLOCK_MS = {LONG_ARM_MS};")
-    p.add_init_script(f"window.SUSHI_TEST_ARM_MS = {LONG_ARM_MS};")
+    if arm_ms is not None:
+        p.add_init_script(f"window.SUSHI_TEST_ARM_MS = {int(arm_ms)};")
     p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
     p.evaluate(f"() => localStorage.setItem('sushi-rig.locked', '{'off' if edit else 'on'}')")
     p.reload()
@@ -476,6 +484,66 @@ def test_a_model_loads_on_loads_second_press_with_the_old_pickers_call(browser):
         page.close()
 
 
+def test_an_armed_load_is_let_go_by_the_focus_leaving_and_by_time(browser):
+    with Served(amp=True) as s:
+        page = amp_desk(browser, s, arm_ms=None)
+        p = page.page
+        amp_drawn(p)
+        opened(p)
+        a = amp_panel(p)
+        a.get_by_role("combobox", name="Amp model").select_option(label="Edge")
+        load = a.locator(".desk-amp-load")
+        # The focus leaving it.
+        load.click()
+        expect(load).to_have_text("Restart?")
+        p.keyboard.press("Shift+Tab")
+        expect(load).to_have_text("Load")
+        expect(load).not_to_have_class(re.compile(r"\barmed\b"))
+        expect(line(p)).not_to_have_text(re.compile("Press Load again"))
+        # Left alone: let go after CONFIRM_MS (8 s), as every desk key is.
+        load.click()
+        expect(load).to_have_text("Restart?")
+        expect(load).to_have_text("Load", timeout=12000)
+        expect(line(p)).not_to_have_text(re.compile("Press Load again"))
+        # A press after it was let go asks again: it does not load.
+        load.click()
+        expect(load).to_have_text("Restart?")
+        settled(p)
+        assert s.amp.restarts == []
+        page.close()
+
+
+def test_a_model_loaded_underneath_an_armed_load_lets_it_go(browser):
+    """Load armed for Edge, and Edge loaded from elsewhere (the old page's
+    picker in another tab, say): the question was asked of another amp, so
+    the key lets go, and a press asks again rather than restarting the amp
+    a second time."""
+    with Served(amp=True) as s:
+        page = amp_desk(browser, s)
+        p = page.page
+        amp_drawn(p)
+        opened(p)
+        a = amp_panel(p)
+        picker = a.get_by_role("combobox", name="Amp model")
+        picker.select_option(label="Edge")
+        edge = picker.input_value()
+        load = a.locator(".desk-amp-load")
+        load.click()
+        expect(load).to_have_text("Restart?")
+        expect(line(p)).to_have_text("Press Load again to load Edge: the amp restarts")
+        answer = p.request.post(s.url + "/amp/model", data={"model": edge})
+        assert answer.ok, answer.text()
+        expect(unit(p).locator(".desk-pinned-name")).to_have_text("Edge")
+        expect(load).to_have_text("Load")
+        expect(load).not_to_have_class(re.compile(r"\barmed\b"))
+        expect(line(p)).not_to_have_text(re.compile("Press Load again"))
+        load.click()
+        expect(load).to_have_text("Restart?")
+        settled(p)
+        assert len(s.amp.restarts) == 1, "only the one made elsewhere"
+        page.close()
+
+
 def test_play_holds_the_amps_more_and_closes_its_panel(browser):
     with Served(amp=True) as s:
         page = amp_desk(browser, s)
@@ -595,7 +663,9 @@ def test_amp_on_is_in_the_guitar_channels_panel_and_restarts_with_the_amp_on_its
         key.click()
         until(lambda: ["restart", "--amp"] in s.lifecycle.calls)
         page.close()
-        # The vocal channel's panel offers nothing; in Play the key is held.
+        # The vocal channel's panel offers nothing (a page opened in Play,
+        # then Edit). The key's hold in Play is the rig.js test's
+        # (`test_play_follows_the_old_lock_dials_live_the_model_and_restarts_held`).
         s.amp.requested = False
         page = amp_desk(browser, s, edit=False)
         p = page.page
@@ -639,7 +709,12 @@ def test_add_amp_is_in_the_guitar_channels_panel_and_writes_the_amp_on_its_secon
         page.close()
 
 
-def test_in_play_the_offer_is_held_and_says_edit_first(browser):
+def test_play_closes_the_channels_panel_with_amp_on_armed_and_sends_nothing(browser):
+    """Amp on armed, then Play: the channel's panel closes and nothing is
+    sent; the channel's More is held. That Amp on and Add amp are themselves
+    held in Play (`amp_on`, `add_amp`) is the rig.js test's
+    (`test_play_follows_the_old_lock_dials_live_the_model_and_restarts_held`):
+    in Play no panel is open to show them."""
     with Served(amp=True) as s:
         s.amp.requested = False
         page = amp_desk(browser, s)

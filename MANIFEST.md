@@ -9885,8 +9885,12 @@ master's own plugins were already units there, the limiter left out
 one of the eight places, so the chain beside it has seven and scrolls past
 them, and the frame never grows. Calls are the old page's; none is new.
 `tests/test_ui_desk_amp.py` (20 tests) holds it, with an `assert_holds`
-walk over the amp's unit and the Master tab; each new behaviour fails a
-test on a build broken for it. **One old test changed**:
+walk over the amp's unit and the Master tab. Not every behaviour fails a
+browser test when broken: that Amp on and Add amp are held in Play is
+checked only by the rig.js test (`playHeld`), since in Play no panel is
+open to show them; and "Drop?" after a refusal over unsaved changes is
+tested nowhere (see below). The review's corrections follow in the next
+entry. **One old test changed**:
 `test_ui_desk_rack.py`'s
 `test_the_rack_shows_the_open_chain_as_units_and_a_tab_per_channel_and_master`
 expected eight blanks on Master; it now expects seven and the limiter,

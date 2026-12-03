@@ -9062,7 +9062,7 @@ async function deskAmpLoadPress() {
   if (k.held) { deskRefuse(k.held); return; }
   if (k.off) { deskRefuse(k.off); return; }
   if (k.busy) return;
-  if (R.deskArmPress(state.deskArm, k.armKey) === "arm") { deskArmSet({ key: k.armKey, what: "restart", panel: "amp" }); return; }
+  if (!k.armed || R.deskArmPress(state.deskArm, k.armKey) === "arm") { deskArmSet({ key: k.armKey, what: "restart", panel: "amp", over: k.playing }); return; }
   deskArmClear();
   const model = state.deskAmp.choice;
   state.deskAmp.choice = null;

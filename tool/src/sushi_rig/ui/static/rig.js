@@ -6267,11 +6267,15 @@ export function deskAmpPanel(card, opts = {}) {
   const off = held || busy ? null
     : why ? { text: "Can't change", title: why }
       : !chosen ? { text: "Choose first", title: "Choose a model to load first." } : null;
-  const armed = !held && !busy && !off && !!arm && arm.key === armKey;
+  // Asked over the model playing then (`arm.over`): a model loaded
+  // underneath it, from another tab say, lets it go, since the question
+  // was asked of another amp.
+  const playing = m ? m.stored : null;
+  const armed = !held && !busy && !off && !!arm && arm.key === armKey && (arm.over === undefined || arm.over === playing);
   const base = chosen ? `Load ${chosen.label}` : "Load a model";
   const tell = armed ? `Press Load again to load ${chosen.label}: the amp restarts` : null;
   const load = {
-    label: armed ? DESK_ARM_WORDS.restart : "Load", held, off, busy, armed, armKey, aria: base, tell,
+    label: armed ? DESK_ARM_WORDS.restart : "Load", held, off, busy, armed, armKey, aria: base, tell, playing,
     title: held ? `${base}.\n${held.title}`
       : busy ? `Loading ${modelName(pending)}…`
         : off ? `${base}.\n${off.title}`

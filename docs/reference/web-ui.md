@@ -1570,7 +1570,9 @@ What works in it so far:
   not set). Load makes the old picker's call (POST /amp/model) and asks on
   its own key, as the old card asked "Restart amp?": a first press arms it
   ("Restart?", the line saying what a second press does), a second loads;
-  Escape, the focus leaving, Play or time let it go. In Play, the model,
+  Escape, the focus leaving, Play or time let it go, and so does a model
+  loaded underneath it (from another tab, say: `arm.over`, the model
+  playing when it was asked). In Play, the model,
   Amp on and Add amp are held, as `PLAY_RULE` holds them
   (`amp_model`, `amp_on`, `add_amp`). **A rig with no amp** has no amp
   unit; what the old card offered it is in the panel of the channel the
