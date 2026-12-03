@@ -9339,3 +9339,145 @@ on a switch to a rig whose plugins are slow to read (each of the three
 fails on the code before); and the rack's walk now also checks which plugin
 and which dials are in each place in every state it measures. 24 tests;
 the file passed six runs in a row. *(2026-12-02)*
+
+**A rack unit's keys on the desk (`#desk`, the UI plan of 2 Dec, its sixth
+step; #280's points 2 and 4).** In the 152 px PR 5 kept between a unit's
+dials and its light, nothing else moved: **Move** up and down, stacked;
+**Remove**, on every unit, the plugin on or off; and the **pedal**, a round
+key with the light's diameter, edge and shadow, beside it, its treadle (the
+same 2 px stroke as the design) grey while no pedal control is on the plugin
+and lit in the light's own colour, with its glow, while one is. Each is the
+old rack's own: Move sends the old row's step (`move`), Remove the old
+row's Remove (`removeUnit`, one Undo step each, the last plugin of a channel
+leaving eight blank plates), and the pedal key opens the old row's pedal
+panel (`pedalPanelIn`, split out of `pedalSlots` with `pedalToggle`, the
+rack unchanged) in a popover laid over the rack under its unit, its right
+edge at the key's so the lights stay in sight, above the unit where there
+is no room below; Escape, a press outside, the key again, Play, or the frame
+scrolled close it, and an assignment's answer is said on the message line.
+`move` and `removeUnit` now return the agent's answer, for the key to mark a
+refusal (`failed`, "Refused: " and the reason in its title, as a dial; the
+next press of that key that goes through clears it); the focus goes back to
+the pedal key after an assignment by `[data-pedal]`, the rack's badge or the
+desk's key. How each key reads is rig.js's, `deskUnitKeys`, with its tests:
+at a chain's end the impossible Move is off in place (`aria-disabled`, not
+`disabled`, so the focus that followed its plugin there stays), its reason
+in its title; on a rig with no pedal board the pedal key is off in place;
+in Play all three are held through `playHeld` (move, remove and pedal were
+already in `PLAY_RULE` and `LOCK_OPS`, a test now says so), pressable, a
+press saying "Edit first". The desk reads GET /midi as the rack does. Past
+eight plugins the tab row says "+N more" at its right, in an 88 px place
+kept empty at eight or fewer, its title how many in all (`deskRackCount`,
+the owner's, 2 Dec). Move's keys are 44 px wide but 24 px tall: two 44 px
+keys do not fit in a 56 px unit. `tests/test_ui_desk_keys.py`, new, 19
+tests: the decisions; the keys' places and sizes on all nine units, the
+pedal's equal to the light's; Move, Remove and an assignment sending the
+same POST bodies and Sushi calls (and writing the same rig file) as the old
+rack's; Remove on a plugin on and off with one Undo; a channel's last
+plugin; Move's ends; the focus following a move; the pedal's two states and
+its popover; the popover's closing; all held in Play and live in Edit; a
+refusal on each key; and `assert_holds`, strict defaults, through Play, a
+plugin moved, one removed and undone, and (with the stand-in's pedals) the
+popover open and a pedal assigned, on both stand-ins. The rack's walk in
+`test_ui_desk_rack.py` watches the four keys of every place and the count
+too, and two count tests are there. Made sure the focus and Play tests can
+fail: with the move keys' `data-focus` taken out, and with the Play check
+taken out of a press. `test_dials_and_lights_work_in_play_and_in_edit`
+asserted nothing in the rack was held in Play; it now asserts no dial or
+light is, and that in Play exactly the keys are. The new file passed five
+whole runs in a row. Not run on the rig, nor on a touch screen; the
+popover's above-the-unit placing and its closing on a scroll of the frame
+are not tested; a refusal for unsaved work offers Save & assign on the
+rack's activity zone, which the desk's line cannot, so on the desk it only
+says it. *(2026-12-02)*
+
+**A rack unit's keys: the owner's changes and PR #300's review.** **The
+pedal key's icon is a gear**, eight teeth round a ring and a hub, in the
+same 2 px stroke, grey while no control is on the plugin and lit as the
+light while one is; the key is the light's size, edge and shadow as before.
+**A plugin is moved by dragging its unit's ears** ("Drag should be on the
+ends of the pedals as they fit in the rack"); the Move keys are gone, and
+the 52 px they had are left empty, so Remove, the pedal, the dials and the
+light are where they were. The ears have a grip between their screws, a
+hit area 54 px tall reaching past each into the gap beside it (32 px wide
+on the left, 26 px on the right; the light and the name are not covered),
+`cursor: grab` in Edit and not in Play, and "Drag to move" in their title.
+Dragged (pointer events), the unit lifts and follows the pointer and the
+others make room (transforms only, so no box moves); dropped inside the
+frame, the plugin goes to that place by the old rack's own call, POST
+/live/move, a step at a time, since the agent has no move to an index.
+**One drop is one Undo step**: `history.py` now keeps a run of one
+plugin's moves within two seconds as one entry, as it keeps a fader's
+drag, undone step by step, newest first (`test_agent_undo.py`: the merge,
+and one Undo taking back a plugin moved two places; both fail without the
+change). Two quick moves of one plugin on the old rack are now one Undo
+step too. Escape, a drop outside the frame or a press with no drag sends
+nothing; past eight, the pointer near the frame's top or bottom scrolls
+it; a drop below the last plugin puts it last; the places stay as drawn
+until the chain is the one the drop asked for, so nothing is drawn halfway.
+The left ear is focusable: ArrowUp and ArrowDown move a place and the focus
+follows; at a chain's end its title says why. In Play a press, drag or
+arrow on an ear says "Edit first" and moves nothing. Decisions in rig.js
+with their tests: `deskUnitKeys` (its `ear`), `deskDropIndex`,
+`deskMakeRoom`, `deskMoveSteps`, `chainAfterDrop`, `deskDragScroll`.
+**Ticks round each dial** (the owner's): eleven, at 0, 10 … 100 % of the
+pointer's 270° (`deskDialTicks`), those at 0, 50 and 100 % longer and in a
+lighter grey (`--dim` over `--lamp-off`); inside the dial's 36 px box, its
+face shrunk from 36 to 26 px, so the box, the text beside it and the unit
+are as they were; they fade with the dial when the plugin is off. The
+review's findings, each with a test that failed before: **Remove was dead
+for five seconds after Remove and a quick Undo** (a done remove was kept
+until it expired): it is forgotten once its plugin is gone from the
+chains, as the rack's row does; **the test meant to catch it could not
+fail** (a click waits out `aria-disabled`): it now looks at the key first,
+briefly, and failed on the code before; **the keyboard could leave the
+pedal popover open, and Shift+Tab from it landed on the last unit**: the
+focus leaving the popover or its key for anything else closes it,
+Shift+Tab from its first control goes to its key and Tab from its last to
+the unit's light; **a pedal panel opened on one screen opened on the
+other**: a change of screen closes it. **The CI failure** at 93406c3
+(`test_the_pedal_key_opens_the_old_rows_panel_and_assigns_as_it_does`):
+the wait that timed out was the stand-in board's press turning the
+overdrive off, on the old rack's side, which pressed as soon as the rig
+file was written; the agent writes the file and only then follows it with
+its bindings (`_midi_sync`), so a press in between is not heard. A probe
+that slows `_midi_sync` by half a second loses the press every time in
+that order, and hears it when the test first waits for the agent's answer,
+as `test_ui_midi_assign.py` does; the test now waits for it. That test
+passed 20 runs alone; `test_ui_desk_keys.py`, 28 tests, five whole runs.
+Made sure the drag, the held drag and the quick-Undo Remove tests can
+fail: with nothing sent on a drop, with Play's check taken out of a press
+on an ear, and with the fix for the review's bug taken out. Not run on
+the rig, nor on a touch screen; the drag is pointer events and was driven
+here by the mouse only. *(2026-12-02)*
+
+**The desk's units, after the second review of their ears** (#300). Three
+fixes, each with a test that failed on the code before. **Tab from the pedal
+popover's last control did nothing where the unit's light was disabled**
+(Sushi not saying whether the plugin is on): the focus was sent to the
+light, which cannot take it, so the Tab was lost and the popover stayed
+open; it now goes to the next control that can take the focus after the
+key (the next unit's ear), and the popover closes. **An Undo pressed while a
+drop's steps were still going could take back part of the run**: the
+agent keeps one plugin's quick moves as one step, so Undo took back the
+steps landed and the next with them, and the last landed after it as a new
+step; while a drop sends, the desk's Undo is held, "Moving NAME…" in its
+title (`deskUndoMoving`), and a press sends nothing. **A drop's run could
+outlast the rack's nine-second hold**: the rack was then drawn afresh
+half-way through, and a refusal after that was not marked on the ear; the
+hold now lasts until the run ends, each step given nine seconds to answer
+(the safety net, should the agent stop answering), and the answer of the
+step the run stopped on is marked whether the hold lasted or not; tested
+with two steps each 5.5 s late, the second refused. Found while testing:
+an agent slower than two seconds between one drop's steps still splits it
+into more than one Undo step (`history.py`'s window), as said before; the
+Undo test keeps its steps under that. **The CI failure** at 367c242
+(`test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions`:
+the Rack region read as its legend alone, no tab): the rack's tabs are held,
+as its chain is, until /profiles first answers (pull request 5), and the
+test read the region as soon as the Rig and Load plates were drawn. A probe
+that makes /profiles answer 1.5 s late fails it every time as CI did, and
+one making /live late does not; the test now waits for the first tab, and
+checks what it did. That test passed 20 runs alone; `test_ui_desk.py`,
+three whole runs. No other desk test reads the rack before waiting for it.
+Not run on the rig. *(2026-12-02)*

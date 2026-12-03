@@ -637,7 +637,10 @@ def test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions(brow
         assert [under.nth(i).get_attribute("aria-label") for i in range(5)] == REGIONS
         # The regions still to come are frames and nothing else: a legend of
         # one word. The rack is filled (pull request 5, test_ui_desk_rack.py):
-        # its legend first, then its tabs.
+        # its legend first, then its tabs. Those are held, as the chain is,
+        # until /profiles first answers (`profilesDue`), which `desk_page`
+        # does not wait for: read once they are there.
+        expect(p.locator(".desk-rack .desk-tab").first).to_have_text("board")
         for i in range(5):
             text = under.nth(i).inner_text().strip().lower()
             if REGIONS[i] == "Rack":

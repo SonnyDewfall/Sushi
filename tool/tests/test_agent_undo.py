@@ -85,6 +85,25 @@ def test_a_drag_of_one_control_is_one_step_and_another_control_is_another():
         ("overdrive Drive", [0, 1, 2]), ("overdrive Tone", [3]), ("overdrive Drive", [4])]
 
 
+def test_a_run_of_moves_of_one_plugin_is_one_step_and_another_plugins_is_another():
+    """A plugin dragged three places on the desk's rack is three one-step
+    moves (POST /live/move takes a step), one after another: one Undo step."""
+    now = [0.0]
+    h = history_module.History(clock=lambda: now[0])
+
+    def moved(index, processor, direction, at):
+        now[0] = at
+        return h.push_live(index, {"op": "move", "args": {"processor": processor, "direction": direction}})
+
+    moved(0, "delay", "up", 0.0)
+    moved(1, "delay", "up", 0.05)
+    moved(2, "delay", "up", 0.1)
+    moved(3, "octave", "down", 0.2)
+    moved(4, "octave", "down", 9.0)  # long after: a step of its own
+    assert [(e["label"], e["indices"]) for e in h.entries] == [
+        ("move delay", [0, 1, 2]), ("move octave", [3]), ("move octave", [4])]
+
+
 def test_a_switch_drops_the_live_steps_and_keeps_the_files():
     h = history_module.History(clock=lambda: 0.0)
     h.push_live(0, {"op": "bypass", "args": {"processor": "delay", "bypassed": True}})
@@ -671,6 +690,23 @@ def test_a_lifecycle_command_that_changed_nothing_keeps_the_live_steps(served):
     status, body = undo(served)
     assert status == 200 and body["said"] == "Undone: bypass delay", body
     assert served.rig.bypassed["delay"] is False
+
+
+def test_one_undo_takes_back_a_plugin_moved_several_places(served):
+    """A drop two places away (the desk's drag): two moves of one plugin,
+    and one press of Undo puts the chain back as it was."""
+    before = list(served.rig.chains["board"])
+    for _ in range(2):
+        status, body = call(served, "POST", "/live/move", {"processor": "delay", "direction": "up"})
+        assert status == 200 and body["changed"], body
+    assert served.rig.chains["board"][:3] == ["delay", "overdrive", "octave"]
+    status, nxt = call(served, "GET", "/undo")
+    assert nxt["next"]["label"] == "move delay" and nxt["next"]["steps"] == 2 and nxt["depth"] == 1, nxt
+    status, body = undo(served)
+    assert status == 200 and body["said"] == "Undone: move delay", body
+    assert served.rig.chains["board"] == before
+    status, nxt = call(served, "GET", "/undo")
+    assert nxt["next"] is None, nxt
 
 
 # ------------------------------------------------------------- what an answer says it logged (#245's review)

@@ -44,7 +44,11 @@ happens and one method:
 tens of milliseconds while it moves, each its own live log entry. Changes
 to the same control that follow one another within `MERGE_S` are one
 history entry, undone together (newest first, each by the live undo), so
-one press puts back one gesture.
+one press puts back one gesture. **So is a plugin dragged to a new place**
+(the desk's rack, 2 Dec 2026): POST /live/move takes one step, so a drop
+three places away is three moves of that plugin, one after another, and
+moves of one plugin within `MERGE_S` are one entry, undone step by step,
+newest first, as a drag's are.
 
 **What cannot be undone** is said, not hidden: `Agent` answers an entry it
 cannot reverse (the file changed since, the bin entry gone, a knob turned
@@ -75,10 +79,11 @@ LIMIT = 50
 MERGE_S = 2.0
 
 # The live log's ops that are changes Undo reverses, and those of them a
-# drag sends many of. The rest (a save, a switch, a take, an undo, a skip's
-# marker) are not entries here.
+# drag sends many of (a plugin dragged to a new place is a run of moves).
+# The rest (a save, a switch, a take, an undo, a skip's marker) are not
+# entries here.
 LIVE_OPS = ("parameter", "parameters", "bypass", "move", "add", "remove", "amp", "amp_model")
-DRAGGED = ("parameter", "parameters", "amp")
+DRAGGED = ("parameter", "parameters", "amp", "move")
 
 
 def digest(data: bytes | None) -> str | None:
@@ -122,6 +127,8 @@ def _target(entry: dict[str, Any]) -> tuple | None:
         return (op, args.get("processor"), tuple(sorted(args.get("parameters") or {})))
     if op == "amp":
         return (op, args.get("name"))
+    if op == "move":
+        return (op, args.get("processor"))
     return None
 
 

@@ -690,6 +690,10 @@ async function poll() {
     // And the pedals while a setlist plays (#224, part 4): which switch the
     // band names as Next ("C"), once a run.
     if (state.screen === "stage" && R.setlistPlaying(health)) inBackground("midi", refreshMidi);
+    // The pedals on the desk: what each unit's pedal key shows and offers.
+    if (state.screen === "desk" && health.ok && (health.body.rig || {}).running && (health.body.rig || {}).rig) {
+      inBackground("midi", refreshMidi);
+    }
     // Whether the running rig's file differs from what plays (#142).
     if (state.screen !== "newrig") inBackground("reload", refreshReload);
     if (state.screen === "rack" && health.ok && (health.body.rig || {}).running && (health.body.rig || {}).rig) {
@@ -1557,13 +1561,15 @@ function sayFailuresAndNotice() {
 
 // ---------------------------------------------------------------- gestures
 
+// The agent's answer is returned, for the desk's key to mark a refusal.
 async function move(unit, direction) {
   const refusal = R.lockRefusal(state.locked, "move");
-  if (refusal) { fail(`Not moved: ${unit.name}`, { reason: refusal, lock: true }); render(); return; }
+  if (refusal) { fail(`Not moved: ${unit.name}`, { reason: refusal, lock: true }); render(); return null; }
   const answer = await request("POST", "/live/move", { processor: unit.name, direction });
   if (!answer.ok) fail(`Not moved: ${unit.name} ${direction}`, answer);
   render();
   kick();
+  return answer;
 }
 
 // The one Undo (#209): POST /undo, and what it said beside the button for
@@ -3097,8 +3103,7 @@ function removeParts(slot, unit) {
 function drawRemove(slot, name, track) {
   const parts = slot.remove;
   if (!parts || !parts.ask.isConnected) return;
-  let now = state.removing.get(name) || {};
-  if (now.done && Date.now() - now.at > 5000) { state.removing.delete(name); now = {}; }
+  const now = removingNow(name);
   const pending = !!now.pending;
   const label = pending ? "Removing…" : state.locked ? "Remove (locked)" : "Remove";
   if (parts.ask.textContent !== label) parts.ask.textContent = label;
@@ -3113,6 +3118,15 @@ function drawRemove(slot, name, track) {
   }
 }
 
+// A unit's Remove as it stands (`state.removing`'s, or {}): a remove that
+// went through is forgotten after a few seconds, whether or not its unit
+// has gone from the page by then, so the name is not held for good.
+function removingNow(name) {
+  const now = state.removing.get(name) || {};
+  if (now.done && Date.now() - now.at > 5000) { state.removing.delete(name); return {}; }
+  return now;
+}
+
 function removeFocus(name, which) {
   const slot = state.rackParts && state.rackParts.slots.get(name);
   if (slot && slot.remove) slot.remove[which].focus({ preventScroll: true });
@@ -3121,12 +3135,13 @@ function removeFocus(name, which) {
 // Remove, tapped: removed through the agent. Its answer is about the rig it
 // was sent to: if the page has come to show another since (a switch, a
 // restart, from anywhere), it is said as that rig's, in the boxes at the
-// top, and nothing on this rig's rows is touched (review of #130).
+// top, and nothing on this rig's rows is touched (review of #130). The
+// agent's answer is returned (null if nothing was sent), for the desk's key.
 async function removeUnit(name) {
   const was = state.removing.get(name);
-  if (was && was.pending) return;
+  if (was && was.pending) return null;
   const refusal = R.lockRefusal(state.locked, "remove");
-  if (refusal) { state.removing.set(name, { reason: refusal, lock: true }); render(); return; }
+  if (refusal) { state.removing.set(name, { reason: refusal, lock: true }); render(); return null; }
   const run = state.editsRun, rig = shownRigName();
   state.removing.set(name, { pending: true });
   render();
@@ -3153,6 +3168,7 @@ async function removeUnit(name) {
   });
   render();
   kick();
+  return answer;
 }
 
 // An answer to an add or a remove sent while the page showed rig `run`,
@@ -5885,10 +5901,30 @@ function pedalSlots(badgeEl, panelEl, t) {
     "aria-controls": panelId, "data-pedal": t.key,
     "aria-label": `Pedal for ${t.what}: ${on.length ? on.map(R.pedalName).join(", ") : "none"}`,
     title: on.length ? `${on.map(R.pedalName).join(", ")} on ${t.what}` : `Assign a pedal control to ${t.what}`,
-    onclick: () => { pu.open = open ? null : t.key; pu.confirm = null; pu.refused = null; pu.blendDraft = null; render(); },
+    onclick: () => pedalToggle(t.key, open),
   }, pedalIcon(), on.length ? h("span", { class: "on" }, on.map(R.pedalName).join(" ")) : null)));
   const button = badgeEl.querySelector(".pedal-badge");
   if (button) button.classList.toggle("lit", on.some((c) => (pu.lights[c] || {}).until > Date.now()));
+  pedalPanelIn(panelEl, t, board, open);
+}
+
+// A target's panel opened or closed, from its badge (or the desk's pedal
+// key): whatever was half asked in the one before is let go.
+function pedalToggle(key, open) {
+  const pu = state.pedalUi;
+  pu.open = open ? null : key;
+  pu.confirm = null;
+  pu.refused = null;
+  pu.blendDraft = null;
+  render();
+}
+
+// A target's panel, drawn in `panelEl` while it is open (its own key, so
+// nothing round it is rebuilt), and what its assignment was refused, in the
+// activity zone (or the desk's message line). The rack's row and the desk's
+// popover hold the same panel.
+function pedalPanelIn(panelEl, t, board, open) {
+  const pu = state.pedalUi;
   const focus = focusedName(panelEl);
   const rebuilt = patch(panelEl, JSON.stringify(open ? [board, t.rows, t.params, pu.confirm && pu.confirm.key === t.key ? [pu.confirm.what, pu.confirm.row, pu.confirm.value] : null,
     pu.pending, state.locked, t.blend || null, pu.blendDraft && pu.blendDraft.key === t.key ? pu.blendDraft : null] : null),
@@ -6053,7 +6089,8 @@ async function sendPedal(t, choice, { keep = false } = {}) {
       // opened it, not to the page's body.
       const active = document.activeElement;
       // Found by its key, not by a selector: CSS.escape writes the key's NULs as U+FFFD.
-      const badgeButton = [...document.querySelectorAll(".pedal-badge")].find((b) => b.dataset.pedal === t.key);
+      // The rack's badge, or the desk's pedal key: whichever opened it.
+      const badgeButton = [...document.querySelectorAll("[data-pedal]")].find((b) => b.dataset.pedal === t.key);
       if (badgeButton && (fromPanel || !active || active === document.body)) badgeButton.focus({ preventScroll: true });
     }
   }
@@ -7181,21 +7218,101 @@ function deskFrame() {
 // chain as rack units, eight showing (`R.deskRackSlots`). A unit is a fixed
 // height: its name at the left, cut, the whole of it in its title; up to
 // three dials (`R.deskDials`), each with its value and name beside it; its
-// light at the far right, at the same place on every unit. The room between
-// the dials and the light is kept for the unit's own keys, which come next
-// (Move, Remove, the pedal). Past eight units the frame scrolls inside
+// light at the far right, at the same place on every unit; between the
+// dials and the light, the unit's own keys (the plan's pull request 6):
+// Move, Remove and the pedal. Past eight units the frame scrolls inside
 // itself; it never grows. The calls are the rack's own: a dial sends what a
-// knob sends (`parameterIo`, `mixIo`), the light what the bypass button does.
+// knob sends (`parameterIo`, `mixIo`), the light what the bypass button
+// does, a unit dragged by its ears what the old row's steps send (`move`,
+// a step at a time), Remove what the old row's Remove sends (`removeUnit`),
+// and the pedal key opens the old row's pedal panel (`pedalPanelIn`), in a
+// popover laid over the rack, so nothing moves.
 
 function deskRackPlate(regions) {
   regions.rackTabs = h("div", { class: "desk-rack-tabs", role: "tablist", "aria-label": "Chains" });
   regions.rackFrame = h("div", { class: "desk-rack-frame", role: "tabpanel", "aria-label": "Chain" });
   regions.rackSlots = [];
   regions.rackKept = { model: null, run: null, tabsKey: null };
-  return h("section", { class: "desk-plate desk-rack", "aria-label": "Rack" },
-    h("div", { class: "desk-rack-head" }, h("span", { class: "desk-legend", "aria-hidden": "true" }, "Rack"), regions.rackTabs),
-    regions.rackFrame);
+  // The pedal's popover: one for the rack, over it, at the pedal key that
+  // opened it. Closed by its key, Escape, a press outside, or the frame
+  // scrolled (it would leave its key behind).
+  regions.rackPopPanel = h("div", { class: "pedal-panel-slot" });
+  regions.rackPop = h("div", { class: "desk-pedal-pop", hidden: true,
+    onkeydown: (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        deskPopClose(true);
+        return;
+      }
+      // The popover is drawn after the frame, so the page's own order would
+      // take Shift+Tab out of it to the last unit's keys, and Tab to the
+      // plate after the rack: it goes from its first control back to its
+      // key, and from its last on to what can take the focus after the key
+      // (the unit's light; past it where the light is disabled, its state
+      // unknown, as the review of #300 found).
+      if (event.key !== "Tab") return;
+      const controls = [...regions.rackPop.querySelectorAll("select, button, input")].filter((c) => !c.disabled);
+      const key = deskPopKey();
+      if (!key || !controls.length) return;
+      if (event.shiftKey && event.target === controls[0]) {
+        event.preventDefault();
+        key.focus({ preventScroll: true });
+      } else if (!event.shiftKey && event.target === controls[controls.length - 1]) {
+        const after = tabbableAfter(key, regions.rackPop);
+        if (after) { event.preventDefault(); after.focus({ preventScroll: true }); }
+      }
+    },
+    // The focus gone from the popover to anything but its key: it closes,
+    // so the keyboard never leaves it open behind.
+    onfocusout: (event) => {
+      const to = event.relatedTarget;
+      if (!to || regions.rackPop.contains(to) || to === deskPopKey()) return;
+      deskPopClose(false);
+    } }, regions.rackPopPanel);
+  regions.rackFrame.addEventListener("scroll", () => { if (!regions.rackPop.hidden) deskPopClose(false); });
+  // Past eight plugins, how many more (`R.deskRackCount`), at the tab
+  // row's right, in a place kept whether it says anything or not.
+  regions.rackCount = h("span", { class: "desk-rack-count", role: "status" });
+  regions.rackPlate = h("section", { class: "desk-plate desk-rack", "aria-label": "Rack" },
+    h("div", { class: "desk-rack-head" }, h("span", { class: "desk-legend", "aria-hidden": "true" }, "Rack"), regions.rackTabs,
+      regions.rackCount),
+    regions.rackFrame, regions.rackPop);
+  return regions.rackPlate;
 }
+
+// The first control after `el` in the page's order that can take the focus
+// by Tab, outside `skip`; null if none (the browser's own Tab then goes on).
+function tabbableAfter(el, skip) {
+  const all = [...document.querySelectorAll("button, select, input, textarea, a[href], [tabindex]")];
+  return all.find((c) => (el.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING)
+    && !skip.contains(c) && !c.disabled && c.tabIndex >= 0 && !c.closest("[hidden], [inert]")
+    && c.getClientRects().length > 0) || null;
+}
+
+// The pedal key of the open popover, or null.
+function deskPopKey() {
+  const key = state.pedalUi.open;
+  return key === null ? null : [...document.querySelectorAll(".desk-unit [data-pedal]")].find((b) => b.dataset.pedal === key) || null;
+}
+
+// The desk's pedal popover closed, the focus back on its key where asked.
+function deskPopClose(refocusKey) {
+  const button = deskPopKey();
+  const key = state.pedalUi.open;
+  if (key === null) return;
+  pedalToggle(key, true);
+  if (refocusKey && button) button.focus({ preventScroll: true });
+}
+
+// A press outside the open popover, and outside the key that opened it, closes it.
+document.addEventListener("pointerdown", (event) => {
+  const regions = state.regions;
+  if (state.screen !== "desk" || !regions || !regions.rackPop || regions.rackPop.hidden) return;
+  if (regions.rackPop.contains(event.target)) return;
+  const key = event.target.closest && event.target.closest(".desk-unit [data-pedal]");
+  if (key && key.dataset.pedal === state.pedalUi.open) return;
+  deskPopClose(false);
+});
 
 const deskEar = () => h("span", { class: "desk-ear", "aria-hidden": "true" },
   h("span", { class: "desk-screw" }), h("span", { class: "desk-screw" }));
@@ -7216,8 +7333,14 @@ function renderDeskRack(regions, model) {
   const rig = known ? state.health.body.rig || {} : {};
   const run = runKey();
   const held = !!model && (chainReading() || profilesDue());
-  if (model && !held) { kept.model = model; kept.run = run; }
-  else if (known && (!rig.running || kept.run !== run)) { kept.model = null; kept.run = null; }
+  if (model && !held) {
+    kept.model = model; kept.run = run;
+    // A Remove that went through, forgotten once its plugin is gone from the
+    // chains, as the rack's row does when it goes: one put back by Undo is
+    // then a plugin like any other, its Remove live at once.
+    const names = new Set(model.tracks.flatMap((t) => t.units.map((u) => u.name)));
+    for (const [name, now] of [...state.removing]) if (now.done && !names.has(name)) state.removing.delete(name);
+  } else if (known && (!rig.running || kept.run !== run)) { kept.model = null; kept.run = null; }
   const tabs = R.rackTabs(kept.model);
   if (model && !held) {
     const name = rig.config_name ?? null;
@@ -7249,6 +7372,9 @@ function renderDeskRack(regions, model) {
   regions.rackFrame.setAttribute("aria-label", tab ? tab.label : "Chain");
   const track = kept.model && open ? kept.model.tracks.find((t) => t.name === open) || null : null;
   const slots = R.deskRackSlots(track ? track.units : []);
+  const count = R.deskRackCount(track ? track.units : []);
+  deskText(regions.rackCount, count.label);
+  regions.rackCount.title = count.title;
   const all = regions.rackSlots;
   while (all.length < slots.length) {
     const slot = { el: h("div", { class: "desk-unit", "data-slot": String(all.length) }) };
@@ -7264,24 +7390,64 @@ function renderDeskRack(regions, model) {
   const active = document.activeElement;
   const from = active && regions.rackFrame.contains(active) ? active.closest(".desk-unit") : null;
   const keep = from && from.dataset.unit ? { unit: from.dataset.unit, focus: active.dataset.focus || null } : null;
+  // A unit dragged, or dropped and its moves on their way: the places stay
+  // as they are drawn (lifted, and the rest making room) until the chain is
+  // what the drop asked for, so nothing is drawn halfway and shuffled.
+  if (deskDragHolds(track)) { deskPedalPop(regions, all); return; }
   while (all.length > slots.length) {
     const slot = all.pop();
     slot.el.remove();
     state.unitUpdaters.delete(`desk ${all.length}`);
   }
-  slots.forEach((unit, i) => deskUnitSlot(all[i], unit, i));
+  slots.forEach((unit, i) => deskUnitSlot(all[i], unit, i, track));
   if (keep && keep.focus && !active.isConnected) {
     const slot = all.find((s) => s.el.dataset.unit === keep.unit);
     const again = slot ? slot.el.querySelector(`[data-focus="${CSS.escape(keep.focus)}"]`) : null;
     if (again) again.focus({ preventScroll: true });
   }
+  deskPedalPop(regions, all);
 }
+
+// The pedal's popover: the old row's panel (`pedalPanelIn`, the same selects
+// and calls), laid over the rack and anchored to the key that opened it, so
+// nothing on the page moves for it. Under the unit, its right edge at the
+// key's, so the lights stay in sight; above the unit where there is not
+// room below. Held in Play, it closes, as the key is held.
+function deskPedalPop(regions, all) {
+  const pu = state.pedalUi;
+  const pop = regions.rackPop;
+  const slot = pu.open === null ? null : all.find((s) => s.keys && s.keys.target && s.keys.target.key === pu.open) || null;
+  // A unit's popover whose unit is not in the rack now (another tab, the
+  // unit removed) is closed, not left to come back.
+  if (!slot && typeof pu.open === "string" && pu.open.startsWith("u\u0000")) pu.open = null;
+  const held = R.playHeld(state.locked, "pedal");
+  if (slot && held) pu.open = null;
+  const t = slot && !held ? slot.keys.target : null;
+  const board = pedalBoard();
+  const open = !!t && pedalsShown(board);
+  if (open) pedalPanelIn(regions.rackPopPanel, t, board, true);
+  else patch(regions.rackPopPanel, "null", () => null);
+  pop.hidden = !open;
+  if (!open) return;
+  const panelId = pedalPanelId(t.key);
+  if (regions.rackPopPanel.id !== panelId) regions.rackPopPanel.id = panelId;
+  const plate = regions.rackPlate.getBoundingClientRect();
+  const key = slot.keys.pedal.getBoundingClientRect();
+  const unit = slot.el.getBoundingClientRect();
+  const left = plate.left + regions.rackPlate.clientLeft, top = plate.top + regions.rackPlate.clientTop;
+  pop.style.right = `${left + regions.rackPlate.clientWidth - key.right}px`;
+  const tall = pop.offsetHeight;
+  const below = unit.bottom + DESK_POP_GAP + tall <= top + regions.rackPlate.clientHeight - DESK_POP_GAP;
+  pop.style.top = `${(below ? unit.bottom + DESK_POP_GAP : unit.top - DESK_POP_GAP - tall) - top}px`;
+  pop.dataset.side = below ? "below" : "above";
+}
+const DESK_POP_GAP = 4;
 
 // One place of the rack: a unit, or a blank plate. Rebuilt only when what
 // it holds changes (another plugin there, its dials chosen again as its
 // profile arrives), never under a drag; its values and light are drawn in
 // place by its updaters, its own list (`state.unitUpdaters`).
-function deskUnitSlot(slot, unit, i) {
+function deskUnitSlot(slot, unit, i, track) {
   const dials = unit ? R.deskDials(unit) : [];
   const key = unit ? JSON.stringify([unit.name, unit.uri, dials]) : "blank";
   if (state.keys.has(slot.el) && state.keys.get(slot.el) !== key && dragging(slot.el)) return;
@@ -7303,21 +7469,246 @@ function deskUnitSlot(slot, unit, i) {
     slot.el.setAttribute("role", unit ? "group" : "presentation");
     if (!unit) delete slot.el.dataset.on;
   }
+  if (!unit) slot.keys = null;
+  // Its keys and ears, drawn in place every time: a neighbour moved or
+  // added from elsewhere changes where it can go, and must not rebuild it.
+  else if (slot.keys) drawDeskKeys(slot, unit, track, i);
 }
 
 function deskUnitParts(slot, unit, dials) {
-  return [
-    deskEar(),
+  const left = deskHandle(slot, "left"), right = deskHandle(slot, "right");
+  const parts = [
+    left,
     h("span", { class: "desk-unit-tape", style: `background:${swatch(unit)}`, "aria-hidden": "true" }),
     h("span", { class: "desk-unit-name", title: unit.name }, unit.name),
     h("div", { class: "desk-dials" }, dials.map((c) => deskDial(unit, c))),
-    // The unit's own keys (Move, Remove, the pedal) come here next: their
-    // room is kept, so the dials and the light never move for them.
-    h("span", { class: "desk-unit-keys", "aria-hidden": "true" }),
+    deskUnitKeys(slot, unit),
     deskLight(unit, slot),
-    deskEar(),
+    right,
   ];
+  slot.keys.ears = [left, right];
+  return parts;
 }
+
+// A unit's ear: its handle (the owner, 2 Dec 2026: "Drag should be on the
+// ends of the pedals as they fit in the rack"). Pressed and dragged, the
+// unit lifts and follows the pointer, and the others make room; dropped, it
+// is moved there (`deskDrop`). The left one also takes the keyboard:
+// ArrowUp and ArrowDown move it a place. A grip between its screws; its
+// hit area reaches past it into the gap beside it (style.css), the same in
+// Play and in Edit.
+function deskHandle(slot, side) {
+  const el = h("span", { class: `desk-ear desk-handle desk-handle-${side}`,
+    ...(side === "left" ? { tabindex: 0, role: "button", "data-focus": "ear", "aria-keyshortcuts": "ArrowUp ArrowDown" }
+      : { "aria-hidden": "true" }) },
+  h("span", { class: "desk-screw" }), h("span", { class: "desk-grip", "aria-hidden": "true" }, h("span"), h("span"), h("span")),
+  h("span", { class: "desk-screw" }));
+  el.addEventListener("pointerdown", (event) => deskDragStart(slot, el, event));
+  el.addEventListener("pointermove", (event) => deskDragMove(event));
+  el.addEventListener("pointerup", (event) => deskDragEnd(event));
+  el.addEventListener("pointercancel", () => deskDragCancel());
+  el.addEventListener("lostpointercapture", () => { if (deskDrag && deskDrag.phase === "drag") deskDragCancel(); });
+  if (side === "left") el.addEventListener("keydown", (event) => deskEarKey(slot, event));
+  return el;
+}
+
+// ArrowUp or ArrowDown on a unit's ear: a place that way, as a drop one
+// place away; the focus follows the plugin (`renderDeskRack`). Held in Play;
+// at a chain's end, nothing (the ear's title says why).
+function deskEarKey(slot, event) {
+  if (event.key === "Escape" && deskDrag) { event.preventDefault(); deskDragCancel(); return; }
+  const direction = event.key === "ArrowUp" ? "up" : event.key === "ArrowDown" ? "down" : null;
+  if (!direction) return;
+  event.preventDefault();
+  const ear = slot.keys && slot.keys.view ? slot.keys.view.ear : null;
+  if (!ear || deskDrag) return;
+  if (ear.held) { deskRefuse(ear.held); return; }
+  if (!ear[direction]) return;
+  deskMove(slot, slot.el.dataset.unit, direction);
+}
+
+// The drag (one at a time): `phase` "drag" while the pointer holds it,
+// "sending" while its moves go, "settling" until the chain shows them.
+let deskDrag = null;
+const DESK_DRAG_START = 4;   // px the pointer goes before a press is a drag
+const DESK_DRAG_SETTLE_MS = 3000;
+// While a drop sends, the rack holds its places for as long as the run
+// lasts, however many steps (the review of #300); this long without an
+// answer to one step, the agent is taken as not answering, and the rack is
+// let go and drawn as it is.
+const DESK_DRAG_STEP_MS = 9000;
+// The plugin a drop is moving, while its steps go (`deskDrop`), or null:
+// the desk's Undo is held meanwhile (`R.deskUndoMoving`), so a press cannot
+// fall between two steps of one run and take part of it back.
+let deskDropping = null;
+
+function deskDragStart(slot, ear, event) {
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  const view = slot.keys && slot.keys.view ? slot.keys.view.ear : null;
+  if (!view) return;
+  event.preventDefault();  // no text selected, no page scrolled by a finger
+  const handle = slot.el.querySelector('[data-focus="ear"]');
+  if (handle) handle.focus({ preventScroll: true });
+  if (view.held) { deskRefuse(view.held); return; }
+  if (deskDrag) return;
+  const regions = state.regions;
+  const all = regions.rackSlots;
+  const from = all.indexOf(slot);
+  const order = all.map((s) => s.el.dataset.unit || null).filter(Boolean);
+  const pitch = all.length > 1 ? all[1].el.offsetTop - all[0].el.offsetTop : slot.el.offsetHeight;
+  ear.setPointerCapture(event.pointerId);
+  ear.dataset.dragging = String(event.pointerId);
+  deskDrag = { phase: "drag", slot, ear, pointer: event.pointerId, name: slot.el.dataset.unit, from, to: from,
+    order, count: order.length, pitch, startY: event.clientY, startScroll: regions.rackFrame.scrollTop,
+    x: event.clientX, y: event.clientY, moved: false, frame: null, until: 0 };
+}
+
+function deskDragMove(event) {
+  const d = deskDrag;
+  if (!d || d.phase !== "drag" || event.pointerId !== d.pointer) return;
+  d.x = event.clientX;
+  d.y = event.clientY;
+  if (!d.moved && Math.abs(d.y - d.startY) < DESK_DRAG_START) return;
+  if (!d.moved) {
+    d.moved = true;
+    d.slot.el.classList.add("lifted");
+    state.regions.rackFrame.classList.add("dragging");
+    deskDragScrolling();
+  }
+  deskDragDraw();
+}
+
+// The lifted unit where the pointer has it (kept between the first place
+// and the last plugin's), and the others making room for where it would land.
+function deskDragDraw() {
+  const d = deskDrag;
+  const frame = state.regions.rackFrame;
+  const dy = d.y - d.startY + (frame.scrollTop - d.startScroll);
+  d.to = R.deskDropIndex(d.from, dy, d.pitch, d.count);
+  const lift = Math.min((d.count - 1 - d.from) * d.pitch, Math.max(-d.from * d.pitch, dy));
+  state.regions.rackSlots.forEach((s, i) => {
+    const y = i === d.from ? lift : i < d.count ? R.deskMakeRoom(i, d.from, d.to, d.pitch) : 0;
+    s.el.style.transform = y ? `translateY(${y}px)` : "";
+  });
+}
+
+// Past eight, the pointer near the frame's top or bottom scrolls it, a
+// little each frame, for as long as the drag lasts.
+function deskDragScrolling() {
+  const d = deskDrag;
+  if (!d || d.phase !== "drag") return;
+  const frame = state.regions.rackFrame;
+  const box = frame.getBoundingClientRect();
+  const by = R.deskDragScroll(d.y, box.top, box.bottom);
+  if (by) {
+    const was = frame.scrollTop;
+    frame.scrollTop = was + by;
+    if (frame.scrollTop !== was) deskDragDraw();
+  }
+  d.frame = requestAnimationFrame(deskDragScrolling);
+}
+
+// Let go: inside the frame, the plugin goes where it was dropped; outside
+// it, nothing is sent.
+function deskDragEnd(event) {
+  const d = deskDrag;
+  if (!d || d.phase !== "drag" || event.pointerId !== d.pointer) return;
+  if (!d.moved) { deskDragCancel(); return; }
+  const box = state.regions.rackFrame.getBoundingClientRect();
+  const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+  if (!inside) { deskDragCancel(); return; }
+  deskDrop(d);
+}
+
+// The drop: the old rack's move, a step at a time (POST /live/move has no
+// "to"), stopping at the first refused, which marks the ear as a refused
+// dial is. The agent keeps the run as one Undo step (history.py). The rack
+// holds its places until the run ends, each step given DESK_DRAG_STEP_MS
+// to answer; let go before it ends (a step not answered in time), the run
+// stops after the step it is on, and that step's answer is still marked on
+// the ear.
+async function deskDrop(d) {
+  d.phase = "sending";
+  deskDragRelease(d);
+  const steps = R.deskMoveSteps(d.from, d.to);
+  if (!steps.count) { deskDragClear(); render(); return; }
+  deskDropping = d.name;
+  let answer = null;
+  try {
+    for (let n = 0; n < steps.count; n += 1) {
+      d.until = Date.now() + DESK_DRAG_STEP_MS;
+      clearTimeout(d.net);
+      d.net = setTimeout(render, DESK_DRAG_STEP_MS + 50);
+      if (n === 0) render();
+      answer = await move({ name: d.name }, steps.direction);
+      if (!answer || !answer.ok || deskDrag !== d) break;
+    }
+  } finally {
+    clearTimeout(d.net);
+    deskDropping = null;
+  }
+  deskKeyAnswer("ear", d.name, answer);
+  if (deskDrag !== d) { render(); return; }
+  if (!answer || !answer.ok) { deskDragClear(); render(); return; }
+  d.phase = "settling";
+  d.until = Date.now() + DESK_DRAG_SETTLE_MS;
+  d.want = R.chainAfterDrop(d.order, d.from, d.to);
+  setTimeout(render, DESK_DRAG_SETTLE_MS + 50);
+  render();
+}
+
+function deskDragRelease(d) {
+  cancelAnimationFrame(d.frame);
+  delete d.ear.dataset.dragging;
+  try { if (d.ear.hasPointerCapture(d.pointer)) d.ear.releasePointerCapture(d.pointer); } catch { /* gone with its unit */ }
+}
+
+// Escape, a drop outside the frame, or the pointer lost: everything back
+// where it was, and nothing sent.
+function deskDragCancel() {
+  const d = deskDrag;
+  if (!d || d.phase !== "drag") return;
+  deskDragRelease(d);
+  deskDragClear();
+  render();
+}
+
+function deskDragClear() {
+  if (!deskDrag) return;
+  deskDrag = null;
+  const regions = state.regions;
+  if (!regions || !regions.rackSlots) return;
+  for (const s of regions.rackSlots) { s.el.style.transform = ""; s.el.classList.remove("lifted"); }
+  if (regions.rackFrame) regions.rackFrame.classList.remove("dragging");
+}
+
+// Whether the places stay as the drag drew them this render. While the
+// pointer holds a unit, yes, unless the chain changed under it from
+// elsewhere (the drag is let go: its places would be wrong). Once dropped,
+// until the chain is the one the drop asked for, or a while has passed.
+function deskDragHolds(track) {
+  const d = deskDrag;
+  if (!d) return false;
+  const now = track ? track.units.map((u) => u.name) : [];
+  const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  if (d.phase === "drag") {
+    if (same(now, d.order)) return true;
+    deskDragRelease(d);
+    deskDragClear();
+    return false;
+  }
+  if (d.phase === "sending" && Date.now() < d.until) return true;
+  if (d.phase === "settling" && !same(now, d.want) && Date.now() < d.until) return true;
+  deskDragClear();
+  return false;
+}
+
+// Escape lets a drag go, wherever the focus is.
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !deskDrag || deskDrag.phase !== "drag" || event.defaultPrevented) return;
+  event.preventDefault();
+  deskDragCancel();
+});
 
 // A dial: a knob's gestures and calls (`bindGestures`; `parameterIo` or
 // `mixIo`), drawn as the mock-up's dial with a pointer, its value over its
@@ -7328,7 +7719,8 @@ function deskDial(unit, ctrl) {
   const io = ctrl.kind === "mix" ? mixIo(unit, ctrl) : parameterIo(unit, ctrl);
   const pointer = h("span", { class: "desk-dial-pointer", "aria-hidden": "true" });
   const dial = h("span", { class: "desk-dial", role: "slider", tabindex: 0, "data-focus": `dial ${ctrl.name}`,
-    "aria-label": `${unit.name} ${ctrl.label}`, "aria-valuemin": 0, "aria-valuemax": 100 }, pointer);
+    "aria-label": `${unit.name} ${ctrl.label}`, "aria-valuemin": 0, "aria-valuemax": 100 },
+  deskDialTicks(), h("span", { class: "desk-dial-face", "aria-hidden": "true" }), pointer);
   const value = h("span", { class: "desk-dial-value" });
   const name = h("span", { class: "desk-dial-name" }, ctrl.label);
   const el = h("div", { class: "desk-dial-pair", "data-control": key }, dial, h("span", { class: "desk-dial-text" }, value, name));
@@ -7355,6 +7747,20 @@ function deskDial(unit, ctrl) {
   bindGestures(dial, ctrl, () => current, set);
   state.updaters.push((ctx) => draw(io.read(ctx).v));
   return el;
+}
+
+// The marks round a dial (`R.deskDialTicks`), in the ring between its face
+// and the edge of its box: eleven, the long ones at 0, 50 and 100 %. Each
+// a stroke out from the face along the pointer's angle for that place.
+const DESK_TICK_FROM = 14.5, DESK_TICK_SHORT = 16.3, DESK_TICK_LONG = 17.6;
+function deskDialTicks() {
+  const at = (r, deg) => {
+    const a = (deg * Math.PI) / 180;
+    return `${(r * Math.sin(a)).toFixed(2)} ${(-r * Math.cos(a)).toFixed(2)}`;
+  };
+  return h("svg", { class: "desk-dial-ticks", width: 36, height: 36, viewBox: "-18 -18 36 36", "aria-hidden": "true" },
+    R.deskDialTicks().map((t) => h("path", { class: `desk-tick${t.long ? " desk-tick-long" : ""}`, "data-angle": t.angle,
+      d: `M${at(DESK_TICK_FROM, t.angle)}L${at(t.long ? DESK_TICK_LONG : DESK_TICK_SHORT, t.angle)}` })));
 }
 
 // The unit's light (#280.1): the bypass button's call, on the mock-up's
@@ -7387,6 +7793,128 @@ function deskLight(unit, slot) {
   return el;
 }
 
+// The unit's keys (#280.2, #280.4): Remove, on every unit, on or off; the
+// pedal, a round key in the light's family, beside it. Moving is the ears'
+// (`deskHandle`); the room the Move keys had is left empty, so nothing
+// else moved. Built with the unit; how each reads is drawn in place
+// (`drawDeskKeys`, from `R.deskUnitKeys`). Each press is the old row's own
+// (`removeUnit`, `pedalToggle`), asked of the Play rule first: a held press
+// stays where it is and the line says "Edit first".
+function deskUnitKeys(slot, unit) {
+  const name = unit.name;
+  const press = (which, run) => () => {
+    const k = slot.keys && slot.keys.view ? slot.keys.view[which] : null;
+    if (!k) return;
+    if (k.held) { deskRefuse(k.held); return; }
+    if (k.off || k.busy) return;
+    run();
+  };
+  const remove = h("button", { type: "button", class: "desk-unit-key desk-round desk-remove", "data-focus": "remove",
+    onclick: press("remove", () => deskRemove(slot, name)) },
+  h("svg", { width: 14, height: 14, viewBox: "0 0 16 16", "aria-hidden": "true", class: "desk-key-icon" },
+    h("path", { d: "M3 3l10 10M13 3L3 13" })));
+  const pedal = h("button", { type: "button", class: "desk-unit-key desk-round desk-pedal", "data-focus": "pedal",
+    // Its popover open and the focus gone from the key to anything but the
+    // popover: it closes, as it does when the focus leaves the popover.
+    onfocusout: (event) => {
+      const t = slot.keys && slot.keys.target;
+      const to = event.relatedTarget;
+      if (!t || state.pedalUi.open !== t.key || !to || state.regions.rackPop.contains(to)) return;
+      deskPopClose(false);
+    },
+    onclick: press("pedal", () => {
+      const t = slot.keys.target;
+      const opening = state.pedalUi.open !== t.key;
+      pedalToggle(t.key, !opening);
+      if (opening) {
+        const first = state.regions.rackPop.querySelector("select:not(:disabled), button:not(:disabled)");
+        if (first) first.focus({ preventScroll: true });
+      }
+    }) },
+  // A gear (the owner's, 2 Dec 2026), in the light's way: grey while no
+  // control is on the plugin, lit in the light's colour, with its glow,
+  // while one is.
+  gearIcon());
+  slot.keys = { remove, pedal, ears: [], view: null, target: null };
+  return h("span", { class: "desk-unit-keys" }, remove, pedal);
+}
+
+// A gear: eight teeth round a ring, and its hub, in the keys' 2 px stroke.
+function gearIcon() {
+  const at = (r, deg) => {
+    const a = (deg * Math.PI) / 180;
+    return `${(9 + r * Math.cos(a)).toFixed(2)} ${(9 + r * Math.sin(a)).toFixed(2)}`;
+  };
+  const points = [];
+  for (let i = 0; i < 8; i += 1) {
+    const a = i * 45;
+    points.push(at(5.6, a - 15), at(7.8, a - 8), at(7.8, a + 8), at(5.6, a + 15));
+  }
+  return h("svg", { width: 18, height: 18, viewBox: "0 0 18 18", "aria-hidden": "true", class: "desk-key-icon desk-gear" },
+    h("path", { d: `M${points.join("L")}Z` }), h("circle", { cx: 9, cy: 9, r: 2.2 }));
+}
+
+// How the unit's keys read now (`R.deskUnitKeys`): held in Play, at a
+// chain's end, removing, the pedal lit or not, and a refusal, marked
+// `failed` with "Refused: " and the agent's reason in the title, as a dial
+// is, until the next press of that key goes through.
+function drawDeskKeys(slot, unit, track, index) {
+  const keys = slot.keys;
+  const t = unitPedalTarget(track, unit);
+  const board = pedalBoard();
+  const shown = pedalsShown(board);
+  const pu = state.pedalUi;
+  const view = R.deskUnitKeys(track, index, { locked: state.locked, removing: !!removingNow(unit.name).pending,
+    removable: R.removable(unit), pedal: { shown, on: shown ? pedalOnTarget(board, t) : [] } });
+  keys.view = view;
+  keys.target = t;
+  const refused = (which) => {
+    if (which === "pedal") return pu.refused && pu.refused.key === t.key ? pu.refused.reason : null;
+    const failed = deskKeyFailed.get(`${which}\u0000${unit.name}`);
+    return failed && failed.run === runKey() ? failed.reason : null;
+  };
+  for (const which of ["remove", "pedal"]) {
+    const el = keys[which], k = view[which];
+    const why = refused(which);
+    deskHold(el, k.held);
+    if (!k.held && (k.off || k.busy)) el.setAttribute("aria-disabled", "true");
+    el.classList.toggle("end", !k.held && !!k.off);
+    el.classList.toggle("failed", !!why);
+    el.setAttribute("aria-label", k.label);
+    el.title = why ? `${k.title}\nRefused: ${why}` : k.title;
+  }
+  const why = refused("ear");
+  for (const ear of keys.ears) {
+    deskHold(ear, view.ear.held);
+    if (ear.dataset.focus) ear.setAttribute("aria-label", view.ear.label);
+    ear.classList.toggle("failed", !!why);
+    ear.title = why ? `${view.ear.title}\nRefused: ${why}` : view.ear.title;
+  }
+  const open = pu.open === t.key && !view.pedal.held && !view.pedal.off;
+  keys.pedal.classList.toggle("lit", view.pedal.lit);
+  keys.pedal.dataset.pedal = t.key;
+  keys.pedal.setAttribute("aria-expanded", String(open));
+  keys.pedal.setAttribute("aria-controls", pedalPanelId(t.key));
+}
+
+// A key's refusal by the agent, by the key and its plugin, for this run.
+const deskKeyFailed = new Map();
+function deskKeyAnswer(which, name, answer) {
+  if (!answer) return;
+  const key = `${which}\u0000${name}`;
+  if (answer.ok) deskKeyFailed.delete(key);
+  else deskKeyFailed.set(key, { reason: answer.reason, run: runKey() });
+  render();
+}
+
+async function deskMove(slot, name, direction) {
+  deskKeyAnswer("ear", name, await move({ name }, direction));
+}
+
+async function deskRemove(slot, name) {
+  deskKeyAnswer("remove", name, await removeUnit(name));
+}
+
 function deskText(el, text) {
   if (el.textContent !== text) el.textContent = text;
 }
@@ -7395,6 +7923,7 @@ function deskText(el, text) {
 // answer the key asks itself (`R.deskUndo`), so a second press answers yes.
 // In Play, a step Play holds is not sent: the line says so (`deskRefuse`).
 function deskUndoPress() {
+  if (deskDropping) return;
   const ask = state.undo.ask;
   const held = state.undo.pending || ask ? null : R.deskUndoHeld(state.undo.answer, state.locked);
   if (held) { deskRefuse(held); return; }
@@ -7518,12 +8047,16 @@ function renderDesk(regions, model = null) {
   // A held Undo stands only for the step it held, and while Undo can be
   // pressed at all (R.deskAskStands); else it is let go, not answered.
   const pressable = R.undoButton(u.answer, { locked: state.locked, screen: "rack" });
-  if (u.ask && !u.pending && !R.deskAskStands(u.ask, u.answer, undoHeld ? { ...pressable, disabled: true } : pressable)) {
+  if (u.ask && !u.pending && (deskDropping
+    || !R.deskAskStands(u.ask, u.answer, undoHeld ? { ...pressable, disabled: true } : pressable))) {
     u.ask = null;
   }
-  const key = R.deskUndo(R.undoButton(u.answer, { locked: state.locked, screen: "rack", pending: u.pending }),
-    u.ask ? u.ask.what : null);
-  const heldNow = key.armed ? null : undoHeld;
+  // While a drop's steps go, held (`R.deskUndoMoving`): a press between
+  // two steps would take part of the run back, and the rest land after it.
+  const key = deskDropping ? R.deskUndoMoving(deskDropping)
+    : R.deskUndo(R.undoButton(u.answer, { locked: state.locked, screen: "rack", pending: u.pending }),
+      u.ask ? u.ask.what : null);
+  const heldNow = key.armed || deskDropping ? null : undoHeld;
   deskText(regions.undo, key.label);
   regions.undo.disabled = heldNow ? false : key.disabled;
   deskHold(regions.undo, heldNow);
@@ -7542,6 +8075,8 @@ function renderDesk(regions, model = null) {
   if (u.said) actResult({ id: actId(u.said, "u"), ...R.deskUndoWords(u.said) });
 
   if (deskHeldSaid) actResult({ id: actId(deskHeldSaid, "h"), ok: false, title: deskHeldSaid.text, detail: deskHeldSaid.title });
+  // What a pedal's assignment said, as the Pedals section says it on the rack.
+  if (state.pedalUi.result) actResult({ id: actId(state.pedalUi.result, "q"), ...rigFileWords(state.pedalUi.result) });
   for (const item of R.deskLampItems(lamps)) actResult(item);
   for (const item of deskPastItems(R.deskPast(health, live, record))) actResult(item);
   sayFailuresAndNotice();
@@ -7657,7 +8192,11 @@ window.addEventListener("storage", (event) => {
 
 // Only a change of screen closes what was open.
 window.addEventListener("hashchange", () => {
-  if (currentScreen() !== state.screen) { state.open.clear(); state.peeked.clear(); state.drawer = null; state.songBand.open = false; }
+  if (currentScreen() !== state.screen) {
+    state.open.clear(); state.peeked.clear(); state.drawer = null; state.songBand.open = false;
+    // A pedal's panel, opened on one screen, does not open on the next.
+    state.pedalUi.open = null;
+  }
   render();
 });
 setInterval(tickElapsed, TICK_MS);
