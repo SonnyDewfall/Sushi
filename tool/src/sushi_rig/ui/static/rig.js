@@ -5997,3 +5997,45 @@ export function deskRackCount(units, shown = DESK_UNITS) {
   if (!past) return { label: "", title: "" };
   return { label: `+${past} more`, title: `${all} plugins on this chain, ${shown} in sight: the rack scrolls to show the rest.` };
 }
+
+// ---------------------------------------------------------------- the desk's panel (#desk)
+// The panel (the UI plan of 2 Dec 2026, its pull request 7; #280.3): one
+// panel that opens over the rack. Its first use is all of one plugin's
+// controls, on or off, opened by the unit's More key. Later pull requests
+// give it tabs of its own (rigs, setlists, plugins, pedals, takes, help).
+// app.js draws; these decide.
+
+// A unit's More key: `held` (`playHeld`'s, "panel": a plugin's other
+// controls open in Edit, #280.3) or null; `open`, whether the panel shows
+// this plugin now (never while held). `label` the key's one word, `aria`
+// for a screen reader, `title` the detail.
+export const DESK_MORE_WORDS = "More";
+export function deskMoreKey(name, { locked = false, open = false } = {}) {
+  const held = playHeld(locked, "panel");
+  const shown = !held && !!open;
+  return {
+    label: DESK_MORE_WORDS, held, open: shown,
+    aria: `All of ${name}'s controls`,
+    title: held ? `All of ${name}'s controls.\n${held.title}`
+      : shown ? `${name}'s controls are open. Press to close them.`
+        : `All of ${name}'s controls and its pedal, on or off.`,
+  };
+}
+
+// Whether the panel stays open on the plugin it shows. It is kept by the
+// plugin's name, never by its place, so a plugin moved keeps it. `open`:
+// `{name, tab, run}`, what was opened, on which of the rack's tabs, in which
+// run of the rig (`runKey`), or null. `now`: `locked` (Play), `run` (null
+// while /health does not answer, which says nothing of the rig), `tab` (the
+// rack's open tab) and `names` (the plugins on that tab's chain, as drawn).
+// The panel closes (null) in Play, on another run (a switch, a restart),
+// on another tab, and when its plugin is gone from the chain (removed, here
+// or elsewhere); else it stays (`open`).
+export function deskPanelKept(open, now = {}) {
+  if (!open || typeof open.name !== "string") return null;
+  if (now.locked) return null;
+  if (now.run !== null && now.run !== undefined && now.run !== open.run) return null;
+  if (now.tab !== open.tab) return null;
+  const names = Array.isArray(now.names) ? now.names : [];
+  return names.includes(open.name) ? open : null;
+}

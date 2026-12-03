@@ -251,14 +251,19 @@ def test_the_keys_and_ears_sit_where_they_are_kept_the_pedal_the_lights_size(bro
         assert {(r["x"], r["width"]) for r in rooms} == {(rooms[0]["x"], 152)}
         lights = boxes(p, ".desk-unit .desk-light")
         # Remove and the pedal where they were beside the Move keys: 52 px and
-        # 108 px into the room; the Move keys gone, and their room empty.
+        # 108 px into the room; the Move keys gone. Their room holds More now
+        # (the panel's step), 40 px of it and the gap to Remove: nothing else
+        # moved for it (test_ui_desk_panel.py has the key itself).
         assert p.locator(".desk-move, .desk-move-up, .desk-move-down").count() == 0
         for which, at in (("remove", 52), ("pedal", 108)):
             got = boxes(p, f".desk-unit {KEY[which]}")
             assert len(got) == 9, which
             assert {(g["x"], g["width"], g["height"]) for g in got} == {(rooms[0]["x"] + at, 44, 44)}, which
+        more = boxes(p, ".desk-unit .desk-more")
+        assert len(more) == 9 and {(m["x"], m["width"], m["height"]) for m in more} == {(rooms[0]["x"], 40, 44)}
         for room in rooms[:8]:
-            assert hit(p, room["x"] + 26, room["y"] + room["height"] / 2)[0] == "desk-unit-keys"
+            assert "desk-more" in hit(p, room["x"] + 20, room["y"] + room["height"] / 2)[0].split()
+            assert hit(p, room["x"] + 46, room["y"] + room["height"] / 2)[0] == "desk-unit-keys"
         # The pedal key: the light's diameter, its edge and its shape, beside it.
         pedals = boxes(p, ".desk-unit .desk-pedal")
         for pedal, light in zip(pedals, lights):
@@ -809,8 +814,9 @@ def test_in_play_the_ears_remove_and_the_pedal_are_held_and_in_edit_they_work(br
         expect(p.locator(".desk-pedal-pop")).to_be_hidden()
         p.wait_for_timeout(800)
         assert sent == [] and plugins(s) == ["overdrive", "octave", "delay"] and midi_of(s) is None
-        # Every unit's, held alike: two ears and Remove and the pedal each.
-        expect(p.locator(".desk-unit .held")).to_have_count(12)
+        # Every unit's, held alike: two ears, More, Remove and the pedal each.
+        expect(p.locator(".desk-unit .held")).to_have_count(15)
+        expect(p.locator(".desk-unit .desk-more.held")).to_have_count(3)
         # Edit: the same, live.
         p.locator(".desk-edit").click()
         p.locator(".desk-edit").click()

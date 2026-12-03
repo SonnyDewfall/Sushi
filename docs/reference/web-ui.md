@@ -1559,8 +1559,8 @@ What works in it so far:
   **Remove**, on every unit, the plugin on or off; and the **pedal key**,
   a round key the light's size, edge and shadow, beside it, its **gear**
   grey while no pedal control is on the plugin and lit in the light's
-  colour, with its glow, while one is. Where Move keys were, 52 px of the
-  room are left empty, so nothing else moved. Remove sends what the old
+  colour, with its glow, while one is. Where Move keys were, **More**
+  (40 px, and the 12 px gap), so nothing else moved. Remove sends what the old
   row's Remove sends (one Undo step; a channel's last plugin removed leaves
   blank plates), and the pedal key opens the old row's pedal panel, the
   same selects and call, in a **popover over the rack** under the unit, its
@@ -1578,6 +1578,36 @@ What works in it so far:
   or fewer (`deskRackCount`). `tests/test_ui_desk_keys.py` holds them, and
   walks the rack through Play, a plugin moved by drag, one removed and
   undone, the popover open and a pedal assigned.
+- **The panel** (#280's point 3). A unit's **More** opens one panel over
+  the rack's frame, from its left edge to 8 px short of the More keys, its
+  full height: the frame and units do not move or resize, and every unit's
+  More, Remove, pedal key, light and right ear stay in view and pressable.
+  Its head: the plugin's tape, its name (cut, all of it in its `title`),
+  its own light, which works as the unit's, and **Close**; a hidden tab
+  slot is kept for the panel's later uses. Its body scrolls inside it and
+  holds **all of the plugin's controls, on or off**, as the old rack's open
+  row has them: the profile's groups and labels, its advanced ones under
+  "More", the ones it hides behind an **All** of the desk's own, or every
+  port plainly where there is no profile; dials are the desk's, with ticks
+  and a value to type into; switches and selectors are the old row's,
+  styled for the desk; each sends what the old row's sends, and a refusal
+  is marked as on the rack's dials. Under them, where the rig has pedals,
+  the plugin's **pedal settings** (`pedalPanelIn`, the gear's popover's):
+  an assignment leaves the panel open and the focus on its select. More
+  again, Close or Escape closes it, the focus back on More; another unit's
+  More switches it to that plugin. It is kept by the plugin's name
+  (`deskPanelKept`): a plugin moved keeps it, and it closes when the plugin
+  is removed, the tab, the rig or the screen changes, or Play is pressed.
+  Its focus goes in on Close; Shift+Tab from its first control is More,
+  Tab from its last goes on to what follows More; what it covers (the
+  dials, the left ears) is `inert` while it is open. In Play More is held
+  in place, `aria-disabled` and unlit, and a press says "Edit first"
+  (`deskMoreKey`, the "panel" row of the Play rule). The old rack's open
+  rows are its own: neither opens the other. `tests/test_ui_desk_panel.py`
+  holds it, and walks what the panel does not cover through it opening,
+  switching, closing for Play and opening on a plugin that is off, and its
+  own head while it is used; the rack's walk adds More pressed in Play and
+  the panel opened and closed.
 - **Under them, two empty frames**: Tuner, Song and Record; the mix. The
   pull requests that follow fill them in place.
 

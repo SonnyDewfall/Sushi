@@ -9481,3 +9481,48 @@ one making /live late does not; the test now waits for the first tab, and
 checks what it did. That test passed 20 runs alone; `test_ui_desk.py`,
 three whole runs. No other desk test reads the rack before waiting for it.
 Not run on the rig. *(2026-12-02)*
+
+**The desk's panel** (#280's point 3). A unit's **More** key, in the 52 px
+the Move keys left (40 px and the 12 px gap, so the dials, Remove, the gear
+and the light did not move), opens **one panel over the rack**: from the
+frame's left edge to 8 px short of the More keys, the frame's full height,
+so every unit's More, Remove, gear, light and right ear stay in view and
+pressable, and More again or another unit's More works without closing
+first. Nothing outside it moves. Its head is the plugin's tape, its name
+(cut, all of it in the `title`), its own light and Close; a hidden tab slot
+waits for the later tabs. Its body scrolls inside it, with **all the
+plugin's controls, on or off**, drawn by the old row's `detail` with the
+desk's dial (ticks, and a value to type into) for a knob and the old row's
+switch and selector, styled for the desk; the profile's hidden ones are
+behind an All of the desk's own, never the old row's. The plugin's pedal
+settings follow, by `pedalPanelIn`; an assignment there leaves the panel
+open and the focus on the select. Closed by Close, Escape, More again,
+Play, the plugin removed, another tab, another rig or another screen; kept
+by the plugin's name, so a moved plugin keeps it (`deskPanelKept`, rig.js).
+The focus goes to Close on opening and back to More on closing; Shift+Tab
+from its first control is More, Tab from its last goes on to what follows
+More, and the dials and left ears it covers are `inert` while it is open.
+The panel's Tab handler listens on the way down, since a value field stops
+its keys from reaching the panel (found by the focus test). In Play, More is
+held through the Play rule's "panel" row (`deskMoreKey`), which was already
+there; `LOCK_OPS` is unchanged, since the old rack's row opens locked, and a
+test says so. `tests/test_ui_desk_panel.py`, new, 21 tests: the decisions;
+the old row's controls, headings and value fields matched one for one for
+three plugins on each stand-in, profiled and not, with All; a dial, a typed
+value, a switch, a selector and the light sending the same POSTs and Sushi
+calls as the old row's (over a test profile for MDA Delay with a switch and a
+selector, since no shipped one over the stand-ins has them); a bypassed
+plugin's panel; Play; the focus; following a move and closing on five
+causes; a refusal on a dial, a switch and a selector; the pedal; the
+scroll; and two `assert_holds` walks, strict defaults, of what the panel does
+not cover and of its own head. The rack's walk watches More on every place,
+and adds More pressed in Play and the panel opened and closed. A panel open
+cannot be in that walk: it covers names and dials, which is what it is for.
+Three keys tests were changed for More: the room the Move keys left is no
+longer empty, and in Play More is held too. Made sure the Play test fails
+with More's Play check taken out and with Play no longer closing the panel,
+and the follows test with the panel kept by place. The new file passed five
+whole runs in a row. Not run on the rig, nor on a touch screen; the panel
+was not seen with a rig's pedals in a screenshot, only in its test; a header
+light Sushi says nothing of is skipped by Tab by the same rule as the rack's,
+but no test makes one. *(2026-12-03)*

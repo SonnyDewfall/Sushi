@@ -551,10 +551,11 @@ def test_dials_and_lights_work_in_play_and_in_edit(browser, mode):
         # are, and nothing else (test_ui_desk_keys.py).
         assert p.locator(".desk-rack .desk-dial-pair.held, .desk-rack .desk-dial.held, .desk-rack .desk-light.held").count() == 0
         # (This stand-in has no pedal board: the pedal keys are off, not held.)
-        keys = p.locator(".desk-rack .desk-remove, .desk-rack .desk-handle").count()
-        assert keys == 9 and p.locator(".desk-rack .desk-pedal.end").count() == 3
+        # More, which opens the panel, is held in Play too (#280.3).
+        keys = p.locator(".desk-rack .desk-remove, .desk-rack .desk-handle, .desk-rack .desk-more").count()
+        assert keys == 12 and p.locator(".desk-rack .desk-pedal.end").count() == 3
         assert p.locator(".desk-rack .held").count() == (keys if mode == "Play" else 0)
-        assert p.locator(".desk-rack .held:not(.desk-remove):not(.desk-handle)").count() == 0
+        assert p.locator(".desk-rack .held:not(.desk-remove):not(.desk-handle):not(.desk-more)").count() == 0
         page.close()
 
 
@@ -699,14 +700,18 @@ def test_a_switch_to_another_rig_draws_its_chain_once_with_its_plugins(browser):
         p.locator('.desk-dial[aria-label="overdrive Drive"]').focus()
         s.rig.plugins_delay = 1.5
         writes = len(s.rig.writes())
+        read = ("() => [...document.querySelectorAll('.desk-unit[data-unit=\"overdrive\"] .desk-dial-name')]"
+                ".map((e) => e.textContent)")
+        # Read before the switch is asked, not after: the page may see it
+        # (its poll) before the POST's answer is back here, and the chain
+        # it switched from is gone by the first read after (CI, #301).
+        seen = [p.evaluate(read)]
         status, answer = agent_client.ask(s.url, "POST", "/rig/switch", {"config_name": "accustomed"})
         assert status == 200, answer
-        seen = []
         end = p.evaluate("() => performance.now()") + 4000
         pressed = False
         while p.evaluate("() => performance.now()") < end:
-            names = p.evaluate("() => [...document.querySelectorAll('.desk-unit[data-unit=\"overdrive\"] .desk-dial-name')]"
-                               ".map((e) => e.textContent)")
+            names = p.evaluate(read)
             if not seen or seen[-1] != names:
                 seen.append(names)
             if names == [] and not pressed:
@@ -745,12 +750,13 @@ RACK = {
 }
 
 
-KEYS = {"left ear": ".desk-handle-left", "right ear": ".desk-handle-right", "remove": ".desk-remove", "pedal": ".desk-pedal"}
+KEYS = {"left ear": ".desk-handle-left", "right ear": ".desk-handle-right", "more": ".desk-more", "remove": ".desk-remove",
+        "pedal": ".desk-pedal"}
 
 
 def held(n):
-    """The light, the name, the ears that move it, and its Remove and pedal
-    keys, of each of the first `n` places, which a plugin holds at rest."""
+    """The light, the name, the ears that move it, and its More, Remove and
+    pedal keys, of each of the first `n` places, which a plugin holds at rest."""
     out = {}
     for i in range(n):
         out[f"light {i}"] = f'.desk-unit[data-slot="{i}"] .desk-light'
@@ -794,6 +800,39 @@ def light_off_here():
     return {"a light pressed": (enter, leave)}
 
 
+def panel_states():
+    """More pressed in Play (held: it says "Edit first" and opens nothing);
+    and the panel opened by the first unit's More in Edit and closed by its
+    Close, measured closed, then Play again. The panel open is walked in
+    test_ui_desk_panel.py, on what it does not cover: here, the names and
+    dials it lies over would be reported covered, as they are meant to be."""
+    def held_press(p):
+        button = p.locator('.desk-unit[data-slot="0"] .desk-more')
+        b = button.bounding_box()
+        p.mouse.click(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+        expect(p.locator(".desk-msg-text")).to_have_text("Edit first")
+        expect(p.locator("#desk-panel")).to_be_hidden()
+
+    def opened_and_closed(p):
+        p.locator(".desk-edit").click()
+        p.locator(".desk-edit").click()
+        expect(p.locator(".desk-edit")).to_have_class(re.compile(r"\blit\b"))
+        p.locator('.desk-unit[data-slot="0"] .desk-more').click()
+        expect(p.locator("#desk-panel")).to_be_visible()
+        p.locator(".desk-panel-close").click()
+        expect(p.locator("#desk-panel")).to_be_hidden()
+        expect(p.locator('.desk-unit[data-slot="0"] .desk-more')).to_be_focused()
+
+    def play(p):
+        p.locator(".desk-play").click()
+        expect(p.locator(".desk-play")).to_have_class(re.compile(r"\blit\b"))
+
+    def still_closed(p):
+        expect(p.locator("#desk-panel")).to_be_hidden()
+
+    return {"More pressed in Play": (held_press, still_closed), "the panel opened and closed": (opened_and_closed, play)}
+
+
 def who(p):
     """Which plugin is in each of the eight places, and its dials' names:
     what `assert_holds`, which compares boxes, cannot see."""
@@ -826,8 +865,9 @@ def watched(states, p, seen):
 @pytest.mark.parametrize("rig", ["harder", "plain"])
 def test_nothing_moves_on_the_rack_in_any_state(browser, rig):
     """REAL-RIG.md section 3 on the rack: a plugin off (from elsewhere, and by
-    its own light), a long name added, Edit's first press and Edit, the engine
-    down, the agent not answering; on the harder stand-in (nine plugins, one
+    its own light), a long name added, Edit's first press and Edit, More
+    pressed in Play, the panel opened and closed, the engine down, the agent
+    not answering; on the harder stand-in (nine plugins, one
     of the long name) and the plain one. `assert_holds`, strict defaults; and
     in every state measured, the same plugin in each place with the same
     dials, but where the state itself changes the chain (the plugin added
@@ -841,7 +881,7 @@ def test_nothing_moves_on_the_rack_in_any_state(browser, rig):
         expect(dial_names(p, "overdrive")).to_have_text(PROFILED)
         rest = who(p)
         controls = {**RACK, **held(min(n, 8))}
-        states = {**plugin_off(s), **light_off_here(), **long_name_added(s), **modes(),
+        states = {**plugin_off(s), **light_off_here(), **long_name_added(s), **modes(), **panel_states(),
                   "the engine down": engine_down(s), **agent_silent()}
         seen = []
         hold = assert_holds(p, controls, watched(states, p, seen))

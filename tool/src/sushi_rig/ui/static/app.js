@@ -212,6 +212,11 @@ const state = {
   reloadUi: { look: null, lookAt: 0, pending: null, result: null, ask: null },
   open: new Set(),           // units opened, by name
   all: new Set(),            // units whose All is on, showing what their profile hides (R.unitPanel's `hidden`), by name
+  // The desk's panel over its rack (the plan's pull request 7): what it
+  // shows (`open`, `{name, tab, run}`: a plugin's controls, by its name,
+  // never its place; `R.deskPanelKept`), and the plugins whose All is on in
+  // it. The desk's own: never the rack's `open` or `all` above.
+  deskPanel: { open: null, all: new Set() },
   // The rack's tabs and rows (#135):
   tab: { rig: null, id: null },  // the tab the player chose (or the one remembered), and the rig it is for
   peeked: new Set(),         // bypassed units opened without switching them on, by name (R.unitRow)
@@ -4669,14 +4674,18 @@ function monoBadge(unit) {
   return h("span", { class: `mono-badge${note.warn ? " warn" : ""}`, title: note.title, "aria-label": note.title }, note.badge);
 }
 
-function detail(unit, size, acts = null) {
+// All of a unit's controls, as its profile groups and labels them: the
+// rack's open row, and the desk's panel (`deskPanelDraw`), which gives its
+// own drawing of a control (`draw(ctrl, size)`) and its own set of the
+// units whose All is on (`all`), never the rack's.
+function detail(unit, size, acts = null, { draw = (c, s) => control(unit, c, s), all = state.all } = {}) {
   const panel = unit.panel;
   return h("div", { class: "detail" },
     panel.groups.map((g) => h("section", { class: "group" }, g.label ? h("h3", {}, g.label) : null,
-      h("div", { class: "knobs" }, g.controls.map((c) => control(unit, c, size))))),
+      h("div", { class: "knobs" }, g.controls.map((c) => draw(c, size))))),
     panel.advanced.length ? h("section", { class: "group advanced" }, h("h3", {}, "More"),
-      h("div", { class: "knobs" }, panel.advanced.map((c) => control(unit, c, "small")))) : null,
-    hiddenParts(unit),
+      h("div", { class: "knobs" }, panel.advanced.map((c) => draw(c, "small")))) : null,
+    hiddenParts(unit, { draw, all }),
     panel.missing.length ? h("p", { class: "missing", title: "In the profile but not on the running plugin" },
       `Missing: ${panel.missing.map((c) => c.label).join(", ")}`) : null,
     acts);
@@ -4688,20 +4697,20 @@ function detail(unit, size, acts = null) {
 // unless pressed, so the card stays the profile's; allowed locked, since it
 // changes what is shown and not the rig. Only on a card whose profile hides
 // something the running plugin has.
-function hiddenParts(unit) {
+function hiddenParts(unit, { draw = (c, s) => control(unit, c, s), all = state.all } = {}) {
   const hidden = unit.panel.hidden || [];
   if (!hidden.length) return null;
-  const on = state.all.has(unit.name);
+  const on = all.has(unit.name);
   const count = `${hidden.length} parameter${hidden.length === 1 ? "" : "s"}`;
   const toggle = h("button", {
     class: "row-act all", "aria-pressed": String(on), "data-focus": "all",
     title: on ? `Hide the ${count} the profile hides` : `Show the ${count} the profile hides, as the plugin names them`,
-    onclick: () => { if (on) state.all.delete(unit.name); else state.all.add(unit.name); render(); },
+    onclick: () => { if (on) all.delete(unit.name); else all.add(unit.name); render(); },
   }, "All");
   return h("section", { class: "group hidden-params" },
     h("div", { class: "row-acts" }, toggle),
     on ? [h("h3", {}, "Hidden by the profile"),
-      h("div", { class: "knobs" }, hidden.map((c) => control(unit, c, "small")))] : null);
+      h("div", { class: "knobs" }, hidden.map((c) => draw(c, "small")))] : null);
 }
 
 function renderRack(regions, model, unsaved, status) {
@@ -6051,6 +6060,8 @@ async function sendPedal(t, choice, { keep = false } = {}) {
   const pu = state.pedalUi;
   if (pu.pending) return;
   const fromPanel = !!(document.activeElement && document.activeElement.closest(".pedal-panel-slot"));
+  // The desk's panel stays open after an assignment: the focus stays in it.
+  const fromDesk = fromPanel && document.activeElement.closest(".desk-panel") ? document.activeElement.name || null : null;
   const locked = pedalLockRefusal();
   if (locked) { pu.refused = { key: t.key, reason: locked, lock: true }; pu.confirm = null; render(); return; }
   pu.pending = choice.what;
@@ -6084,6 +6095,10 @@ async function sendPedal(t, choice, { keep = false } = {}) {
       // A restart plays it: the offer, in the activity zone, is where the
       // focus goes, so it is not missed (#210).
       offer.focus();
+    } else if (fromDesk) {
+      const again = state.regions && state.regions.panelPedalSlot
+        ? state.regions.panelPedalSlot.querySelector(`[name="${CSS.escape(fromDesk)}"]`) : null;
+      if (again && !again.disabled) again.focus({ preventScroll: true });
     } else {
       // The panel has closed: the focus it held goes back to the badge that
       // opened it, not to the page's body.
@@ -7276,17 +7291,30 @@ function deskRackPlate(regions) {
   regions.rackPlate = h("section", { class: "desk-plate desk-rack", "aria-label": "Rack" },
     h("div", { class: "desk-rack-head" }, h("span", { class: "desk-legend", "aria-hidden": "true" }, "Rack"), regions.rackTabs,
       regions.rackCount),
-    regions.rackFrame, regions.rackPop);
+    // The panel before the frame in the page, though drawn over it: what
+    // follows the rack is reached from the rack's last key, and Shift+Tab
+    // into the rack from after it lands on that key, not in the panel.
+    // Where the panel goes in the keyboard's order is `deskTabOrder`'s.
+    deskPanelPlate(regions), regions.rackFrame, regions.rackPop);
   return regions.rackPlate;
 }
 
 // The first control after `el` in the page's order that can take the focus
 // by Tab, outside `skip`; null if none (the browser's own Tab then goes on).
 function tabbableAfter(el, skip) {
-  const all = [...document.querySelectorAll("button, select, input, textarea, a[href], [tabindex]")];
+  const all = [...document.querySelectorAll(TABBABLE)];
   return all.find((c) => (el.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING)
-    && !skip.contains(c) && !c.disabled && c.tabIndex >= 0 && !c.closest("[hidden], [inert]")
-    && c.getClientRects().length > 0) || null;
+    && !skip.contains(c) && canTab(c)) || null;
+}
+const TABBABLE = "button, select, input, textarea, a[href], [tabindex]";
+// Whether Tab can land on `c`: not disabled, not taken out of the order,
+// not hidden or inert, and drawn.
+function canTab(c) {
+  return !c.disabled && c.tabIndex >= 0 && !c.closest("[hidden], [inert]") && c.getClientRects().length > 0;
+}
+// The controls in `el` Tab can land on, in the page's order.
+function deskTabbables(el) {
+  return [...el.querySelectorAll(TABBABLE)].filter(canTab);
 }
 
 // The pedal key of the open popover, or null.
@@ -7313,6 +7341,221 @@ document.addEventListener("pointerdown", (event) => {
   if (key && key.dataset.pedal === state.pedalUi.open) return;
   deskPopClose(false);
 });
+
+// ---------------------------------------------------------------- the desk's panel
+// The panel (the plan's pull request 7; #280.3): one panel that opens over
+// the rack's frame, which stays where it is, its units under it not moved
+// or resized. It covers the units' names, dials and left ears, and leaves
+// their keys and lights in sight, so More, Remove, the pedal and the light
+// of every unit can still be pressed. Its head: its tabs' place (the plan's
+// pull requests 10 and 12 put rigs, setlists, plugins, pedals, takes and
+// help there; none yet), the plugin's name, cut, all of it in its title,
+// the plugin's light, and Close. Its body scrolls inside itself.
+//
+// Its first use: all of one plugin's controls, on or off, as the rack's
+// open row shows them (`detail`, `R.unitPanel`: the profile's groups and
+// labels, "More" for the rest, the All of what the profile hides, what is
+// missing), a dial drawn as the desk's (`deskDial`, its value typed as the
+// knob's is), a switch and a selector the rack's own (`toggle`, `selector`),
+// and under them the plugin's pedal settings, the old row's own panel
+// (`pedalPanelIn`). Opened by a unit's More, closed by More again, Close or
+// Escape, the focus going in and coming back to More. Kept by the plugin's
+// name (`R.deskPanelKept`): a plugin moved keeps it; one removed, here or
+// elsewhere, closes it, as do another tab, another rig, Play and leaving
+// the screen. Held in Play by the one rule ("panel": `R.deskMoreKey`).
+
+function deskPanelPlate(regions) {
+  // The panel's tabs, when it has more than one use (none yet).
+  regions.panelTabs = h("div", { class: "desk-panel-tabs", role: "tablist", "aria-label": "Panel", hidden: true });
+  regions.panelTape = h("span", { class: "desk-unit-tape desk-panel-tape", "aria-hidden": "true" });
+  regions.panelName = h("h2", { class: "desk-panel-name" });
+  regions.panelLight = h("span", { class: "desk-panel-light" });
+  regions.panelClose = deskKey("desk-panel-close", "Close", { "data-focus": "close", onclick: () => deskPanelClose(true) });
+  regions.panelBody = h("div", { class: "desk-panel-body" });
+  regions.panelPedalSlot = h("div", { class: "pedal-panel-slot" });
+  regions.panelPedal = h("section", { class: "desk-panel-pedal", hidden: true },
+    h("h3", {}, "Pedal"), regions.panelPedalSlot);
+  regions.panel = h("section", { class: "desk-panel", id: "desk-panel", role: "region", hidden: true },
+  h("div", { class: "desk-panel-head" }, regions.panelTabs, regions.panelTape, regions.panelName, regions.panelLight,
+    regions.panelClose),
+  h("div", { class: "desk-panel-scroll" }, regions.panelBody, regions.panelPedal));
+  return regions.panel;
+}
+
+// The More key of the unit holding plugin `name`, or null.
+function deskMoreOf(name) {
+  const slots = state.regions && state.regions.rackSlots ? state.regions.rackSlots : [];
+  const slot = slots.find((s) => s.keys && s.el.dataset.unit === name);
+  return slot ? slot.keys.more : null;
+}
+
+// The keyboard's order while the panel is open: the page's own, with the
+// panel's controls taken from where they are in the page (before the
+// frame) and put straight after the open plugin's More. So Tab from More goes into
+// the panel, from its last control on to the key after More, and from the
+// rack's last key on past the panel out of the rack; Shift+Tab the same
+// way back. Tab is moved only where that order and the page's differ, and
+// never inside the pedal's popover, which keeps its own. Caught on the way
+// down, since a value field keeps its keys from the rest of the page.
+function deskTabOrder() {
+  const regions = state.regions;
+  const more = deskMoreOf(state.deskPanel.open.name);
+  const page = [...document.querySelectorAll(TABBABLE)].filter(canTab);
+  const inside = page.filter((c) => regions.panel.contains(c));
+  if (!more || !inside.length) return null;
+  const order = page.filter((c) => !regions.panel.contains(c));
+  order.splice(order.indexOf(more) + 1, 0, ...inside);
+  return { page, order };
+}
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Tab" || state.screen !== "desk" || !state.deskPanel.open) return;
+  const regions = state.regions;
+  if (!regions || !regions.panel || regions.panel.hidden || regions.rackPop.contains(event.target)) return;
+  const orders = deskTabOrder();
+  if (!orders) return;
+  const step = event.shiftKey ? -1 : 1;
+  const i = orders.order.indexOf(event.target);
+  if (i < 0) return;
+  const want = orders.order[i + step];
+  const natural = orders.page[orders.page.indexOf(event.target) + step];
+  if (!want || want === natural) return;
+  event.preventDefault();
+  want.focus({ preventScroll: true });
+}, true);
+
+// More, pressed: held in Play ("Edit first"); on the plugin the panel
+// shows, it closes; else the panel shows this plugin, and the focus goes
+// into it, on Close.
+function deskMorePress(name) {
+  const held = R.playHeld(state.locked, "panel");
+  if (held) { deskRefuse(held); return; }
+  const p = state.deskPanel;
+  if (p.open && p.open.name === name) { deskPanelClose(true); return; }
+  const kept = state.regions.rackKept;
+  p.open = { name, tab: state.regions.rackOpen ?? null, run: kept.run };
+  render();
+  if (p.open && p.open.name === name) state.regions.panelClose.focus({ preventScroll: true });
+}
+
+// The panel closed, the focus back on the More key that opened it where asked.
+function deskPanelClose(refocus) {
+  const p = state.deskPanel;
+  if (!p.open) return;
+  const name = p.open.name;
+  p.open = null;
+  render();
+  const more = refocus ? deskMoreOf(name) : null;
+  if (more) more.focus({ preventScroll: true });
+}
+
+// Escape closes the panel, wherever the focus is, unless something nearer
+// took it (the pedal's popover, a drag, a value being typed, which puts its
+// value back). The focus goes back to More from the panel, More, or nowhere.
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.defaultPrevented || state.screen !== "desk" || !state.deskPanel.open) return;
+  // A unit being dragged: Escape is the drag's, which lets it go.
+  if (deskDrag && deskDrag.phase === "drag") return;
+  event.preventDefault();
+  const active = document.activeElement;
+  const regions = state.regions;
+  const back = !active || active === document.body || (regions.panel && regions.panel.contains(active))
+    || active === deskMoreOf(state.deskPanel.open.name);
+  deskPanelClose(back);
+});
+
+// A control in the panel: what `control` would draw on the rack's open row,
+// with the desk's dial for a knob. A switch or a selector refused is marked
+// as a dial is: its edge, and "Refused: " and the reason in its title.
+function deskControl(unit, ctrl) {
+  if (ctrl.kind === "mix") return deskDial(unit, ctrl, { typed: true });
+  let el;
+  if (ctrl.control === "toggle" || ctrl.scale === "toggle") el = toggle(unit, ctrl);
+  else if (ctrl.control === "selector" && ctrl.choices) el = selector(unit, ctrl);
+  else return deskDial(unit, ctrl, { typed: true });
+  const key = `p\u0000${unit.name}\u0000${ctrl.name}`;
+  el.dataset.control = key;
+  state.updaters.push(() => {
+    const failed = state.failed.get(key);
+    el.classList.toggle("failed", !!failed);
+    const said = [ctrl.missing ? "not on the running plugin" : ctrl.readOnly ? "read-only" : null, ...ctrl.notes];
+    el.title = [ctrl.label, ctrl.description, ...said.filter(Boolean), failed ? `Refused: ${failed}` : null].filter(Boolean).join("\n");
+  });
+  return el;
+}
+
+// Built with its own list of updaters, kept under `key` in the units' map.
+function deskUpdaters(key, build) {
+  const outer = state.updaters;
+  state.updaters = [];
+  try {
+    return build();
+  } finally {
+    state.unitUpdaters.set(key, state.updaters);
+    state.updaters = outer;
+  }
+}
+
+// The panel drawn for what it shows now (`state.deskPanel.open`, settled by
+// `renderDeskRack`), on `track`, the open chain, whose places are `all`.
+// Rebuilt only when what it shows changes (another plugin, its profile
+// arriving, All pressed), never under a dial being dragged; a value half
+// typed and the focus are given back after. Laid over the frame, from its
+// left to just short of the More keys, its full height.
+const DESK_PANEL_GAP = 8;
+function deskPanelDraw(regions, all, track) {
+  const p = state.deskPanel;
+  const panel = regions.panel;
+  const unit = p.open && track ? track.units.find((u) => u.name === p.open.name) || null : null;
+  // What it covers is out of the keyboard's way while it is open.
+  for (const slot of all) {
+    for (const el of slot.el.querySelectorAll(".desk-dials, .desk-handle-left")) if (el.inert !== !!unit) el.inert = !!unit;
+  }
+  if (!unit) {
+    panel.hidden = true;
+    patch(regions.panelLight, "null", () => null);
+    patch(regions.panelBody, "null", () => null);
+    patch(regions.panelPedalSlot, "null", () => null);
+    regions.panelPedal.hidden = true;
+    state.unitUpdaters.delete("desk panel light");
+    state.unitUpdaters.delete("desk panel body");
+    return;
+  }
+  panel.hidden = false;
+  panel.setAttribute("aria-label", `${unit.name}: all controls`);
+  deskText(regions.panelName, unit.name);
+  regions.panelName.title = unit.name;
+  regions.panelTape.style.background = swatch(unit);
+  patch(regions.panelLight, JSON.stringify(["light", unit.name]), () => deskUpdaters("desk panel light", () => deskLight(unit)));
+  const body = regions.panelBody;
+  const key = JSON.stringify([unit.name, unit.uri, unit.profile, unit.panel, p.all.has(unit.name)]);
+  if (!(state.keys.has(body) && state.keys.get(body) !== key && dragging(body))) {
+    const typing = typedIn(body);
+    const active = document.activeElement;
+    const focused = active && body.contains(active) ? active.dataset.focus || null : null;
+    const rebuilt = patch(body, key, () => deskUpdaters("desk panel body",
+      () => detail(unit, "big", null, { draw: (c) => deskControl(unit, c), all: p.all })));
+    if (rebuilt) {
+      giveBack(body, typing);
+      const again = !typing && focused ? body.querySelector(`[data-focus="${CSS.escape(focused)}"]`) : null;
+      if (again) again.focus({ preventScroll: true });
+    }
+  }
+  const board = pedalBoard();
+  const shown = pedalsShown(board);
+  pedalPanelIn(regions.panelPedalSlot, unitPedalTarget(track, unit), board, shown);
+  regions.panelPedal.hidden = !shown;
+  const plate = regions.rackPlate.getBoundingClientRect();
+  const frame = regions.rackFrame.getBoundingClientRect();
+  const slot = all.find((s) => s.keys && s.el.dataset.unit === unit.name) || all.find((s) => s.keys);
+  const edge = slot ? slot.keys.more.getBoundingClientRect().left - DESK_PANEL_GAP : frame.right;
+  const at = {
+    left: `${frame.left - plate.left - regions.rackPlate.clientLeft}px`,
+    top: `${frame.top - plate.top - regions.rackPlate.clientTop}px`,
+    width: `${edge - frame.left}px`,
+    height: `${regions.rackFrame.clientHeight}px`,
+  };
+  for (const [k, v] of Object.entries(at)) if (panel.style[k] !== v) panel.style[k] = v;
+}
 
 const deskEar = () => h("span", { class: "desk-ear", "aria-hidden": "true" },
   h("span", { class: "desk-screw" }), h("span", { class: "desk-screw" }));
@@ -7371,6 +7614,21 @@ function renderDeskRack(regions, model) {
   const tab = tabs.find((t) => t.id === open);
   regions.rackFrame.setAttribute("aria-label", tab ? tab.label : "Chain");
   const track = kept.model && open ? kept.model.tracks.find((t) => t.name === open) || null : null;
+  // The panel kept on its plugin, by name (`R.deskPanelKept`), or closed:
+  // Play, another rig, another tab, its plugin gone. Closed with the focus
+  // in it, the focus goes back to that plugin's More, where it still is.
+  regions.rackOpen = open;
+  const panelWas = state.deskPanel.open;
+  const panelFocus = !!panelWas && regions.panel.contains(document.activeElement);
+  state.deskPanel.open = R.deskPanelKept(panelWas, { locked: state.locked, run: known ? run : null, tab: open,
+    names: track ? track.units.map((u) => u.name) : [] });
+  const panelBack = () => {
+    if (!panelFocus || state.deskPanel.open) return;
+    // Its plugin's More where it still is; else (the plugin removed, or
+    // another tab) the rack's open tab, not the page's body.
+    const back = deskMoreOf(panelWas.name) || regions.rackTabs.querySelector('[aria-selected="true"]');
+    if (back) back.focus({ preventScroll: true });
+  };
   const slots = R.deskRackSlots(track ? track.units : []);
   const count = R.deskRackCount(track ? track.units : []);
   deskText(regions.rackCount, count.label);
@@ -7393,7 +7651,15 @@ function renderDeskRack(regions, model) {
   // A unit dragged, or dropped and its moves on their way: the places stay
   // as they are drawn (lifted, and the rest making room) until the chain is
   // what the drop asked for, so nothing is drawn halfway and shuffled.
-  if (deskDragHolds(track)) { deskPedalPop(regions, all); return; }
+  if (deskDragHolds(track)) {
+    // The places stay, but each More says what it does now (Play pressed,
+    // the panel opened or closed meanwhile): it hangs on no place.
+    for (const slot of all) if (slot.keys && slot.el.dataset.unit) drawDeskMore(slot, slot.el.dataset.unit);
+    deskPanelDraw(regions, all, track);
+    panelBack();
+    deskPedalPop(regions, all);
+    return;
+  }
   while (all.length > slots.length) {
     const slot = all.pop();
     slot.el.remove();
@@ -7405,6 +7671,8 @@ function renderDeskRack(regions, model) {
     const again = slot ? slot.el.querySelector(`[data-focus="${CSS.escape(keep.focus)}"]`) : null;
     if (again) again.focus({ preventScroll: true });
   }
+  deskPanelDraw(regions, all, track);
+  panelBack();
   deskPedalPop(regions, all);
 }
 
@@ -7713,39 +7981,61 @@ document.addEventListener("keydown", (event) => {
 // A dial: a knob's gestures and calls (`bindGestures`; `parameterIo` or
 // `mixIo`), drawn as the mock-up's dial with a pointer, its value over its
 // name beside it, as tall as the dial and centred on it (#280.6). What Play
-// does with a dial is the rule's (`R.playHeld`): live, today.
-function deskDial(unit, ctrl) {
+// does with a dial is the rule's (`R.playHeld`): live, today. In the panel
+// (`typed`), its value is the knob's text field, a value typed into it sent
+// as the knob's is (`valueField`, `typedInto`); and a control that cannot
+// be set (read-only, or not on the running plugin) is drawn, faded, and
+// takes nothing, as the knob does. What the knob says under it (read-only,
+// not in the profile, off Mix's curve, refused) is in the pair's title.
+function deskDial(unit, ctrl, { typed = false } = {}) {
   const key = ctrl.kind === "mix" ? `m\u0000${unit.name}\u0000${ctrl.name}` : `p\u0000${unit.name}\u0000${ctrl.name}`;
   const io = ctrl.kind === "mix" ? mixIo(unit, ctrl) : parameterIo(unit, ctrl);
+  const inert = ctrl.readOnly || ctrl.missing;
   const pointer = h("span", { class: "desk-dial-pointer", "aria-hidden": "true" });
-  const dial = h("span", { class: "desk-dial", role: "slider", tabindex: 0, "data-focus": `dial ${ctrl.name}`,
-    "aria-label": `${unit.name} ${ctrl.label}`, "aria-valuemin": 0, "aria-valuemax": 100 },
+  const dial = h("span", { class: "desk-dial", role: "slider", tabindex: inert ? -1 : 0, "data-focus": `dial ${ctrl.name}`,
+    "aria-label": `${unit.name} ${ctrl.label}`, "aria-valuemin": 0, "aria-valuemax": 100, "aria-readonly": inert ? "true" : null },
   deskDialTicks(), h("span", { class: "desk-dial-face", "aria-hidden": "true" }), pointer);
-  const value = h("span", { class: "desk-dial-value" });
-  const name = h("span", { class: "desk-dial-name" }, ctrl.label);
-  const el = h("div", { class: "desk-dial-pair", "data-control": key }, dial, h("span", { class: "desk-dial-text" }, value, name));
   let current = null;
-  const draw = (v) => {
-    current = v;
-    const p = v === null ? 0 : R.positionOf(ctrl, v);
-    pointer.style.transform = `rotate(${R.deskDialAngle(p)}deg)`;
-    const text = R.formatValue(ctrl, v);
-    if (value.textContent !== text) value.textContent = text;
-    dial.setAttribute("aria-valuenow", Math.round(p * 100));
-    dial.setAttribute("aria-valuetext", text);
-    const failed = io.failed();
-    el.classList.toggle("failed", !!failed);
-    el.title = [`${ctrl.label}: ${text}`, ctrl.description, failed ? `Refused: ${failed}` : null].filter(Boolean).join("\n");
-  };
+  let readNotes = [];
   const set = (v) => {
     const held = R.playHeld(state.locked, "dial");
     if (held) { deskRefuse(held); return; }
     v = Math.min(1, Math.max(0, v));
     io.send(v);
+    readNotes = [];
     draw(v);
   };
-  bindGestures(dial, ctrl, () => current, set);
-  state.updaters.push((ctx) => draw(io.read(ctx).v));
+  const field = typed ? valueField(`${unit.name} ${ctrl.label} value`, typedInto(ctrl, set), `desk-${unit.name}-${ctrl.name}`) : null;
+  if (field) {
+    field.input.dataset.focus = `field ${ctrl.name}`;
+    field.input.classList.add("desk-dial-value");
+    if (inert) field.input.readOnly = true;
+  }
+  const value = field ? field.input : h("span", { class: "desk-dial-value" });
+  const name = h("span", { class: "desk-dial-name" }, ctrl.label);
+  const el = h("div", { class: `desk-dial-pair${inert ? " inert" : ""}`, "data-control": key }, dial,
+    h("span", { class: "desk-dial-text" }, value, name));
+  const draw = (v) => {
+    current = v;
+    const p = v === null ? 0 : R.positionOf(ctrl, v);
+    pointer.style.transform = `rotate(${R.deskDialAngle(p)}deg)`;
+    const text = R.formatValue(ctrl, v);
+    if (field) field.show(text);
+    else if (value.textContent !== text) value.textContent = text;
+    dial.setAttribute("aria-valuenow", Math.round(p * 100));
+    dial.setAttribute("aria-valuetext", text);
+    const failed = io.failed();
+    el.classList.toggle("failed", !!failed);
+    const said = [ctrl.missing ? "not on the running plugin" : ctrl.readOnly ? "read-only" : null, ...ctrl.notes, ...readNotes];
+    el.title = [`${ctrl.label}: ${text}`, ctrl.description, ...said.filter(Boolean), failed ? `Refused: ${failed}` : null]
+      .filter(Boolean).join("\n");
+  };
+  if (!inert) bindGestures(dial, ctrl, () => current, set, { field });
+  state.updaters.push((ctx) => {
+    const read = io.read(ctx);
+    readNotes = read.notes;
+    draw(read.v);
+  });
   return el;
 }
 
@@ -7765,8 +8055,8 @@ function deskDialTicks() {
 
 // The unit's light (#280.1): the bypass button's call, on the mock-up's
 // round key at the unit's far right. Lit, the plugin is on; dark, off, and
-// the unit's name and dials fade.
-function deskLight(unit, slot) {
+// the unit's name and dials fade. The panel's head has one too (no `slot`).
+function deskLight(unit, slot = null) {
   const key = `b\u0000${unit.name}`;
   const el = h("button", { type: "button", class: "desk-light", "data-focus": "light" },
     h("span", { class: "desk-light-led", "aria-hidden": "true" }));
@@ -7788,18 +8078,20 @@ function deskLight(unit, slot) {
     el.setAttribute("aria-pressed", String(view.on));
     el.setAttribute("aria-label", view.label);
     el.title = state.failed.has(key) ? `${view.title}\nRefused: ${state.failed.get(key)}` : view.title;
-    slot.el.dataset.on = String(view.on || !view.known);
+    if (slot) slot.el.dataset.on = String(view.on || !view.known);
   });
   return el;
 }
 
-// The unit's keys (#280.2, #280.4): Remove, on every unit, on or off; the
-// pedal, a round key in the light's family, beside it. Moving is the ears'
-// (`deskHandle`); the room the Move keys had is left empty, so nothing
-// else moved. Built with the unit; how each reads is drawn in place
-// (`drawDeskKeys`, from `R.deskUnitKeys`). Each press is the old row's own
-// (`removeUnit`, `pedalToggle`), asked of the Play rule first: a held press
-// stays where it is and the line says "Edit first".
+// The unit's keys (#280.2, #280.3, #280.4): More, which opens the panel
+// with all of the plugin's controls (`deskMorePress`), in the room the Move
+// keys had, so nothing else moved for it; Remove, on every unit, on or
+// off; the pedal, a round key in the light's family, beside it. Moving is
+// the ears' (`deskHandle`). Built with the unit; how each reads is drawn in
+// place (`drawDeskKeys`, from `R.deskUnitKeys` and `R.deskMoreKey`). Each
+// press is the old row's own (`removeUnit`, `pedalToggle`), asked of the
+// Play rule first: a held press stays where it is and the line says "Edit
+// first".
 function deskUnitKeys(slot, unit) {
   const name = unit.name;
   const press = (which, run) => () => {
@@ -7809,6 +8101,8 @@ function deskUnitKeys(slot, unit) {
     if (k.off || k.busy) return;
     run();
   };
+  const more = deskKey("desk-more", R.DESK_MORE_WORDS, { "data-focus": "more", "aria-controls": "desk-panel",
+    onclick: () => deskMorePress(name) });
   const remove = h("button", { type: "button", class: "desk-unit-key desk-round desk-remove", "data-focus": "remove",
     onclick: press("remove", () => deskRemove(slot, name)) },
   h("svg", { width: 14, height: 14, viewBox: "0 0 16 16", "aria-hidden": "true", class: "desk-key-icon" },
@@ -7835,8 +8129,8 @@ function deskUnitKeys(slot, unit) {
   // control is on the plugin, lit in the light's colour, with its glow,
   // while one is.
   gearIcon());
-  slot.keys = { remove, pedal, ears: [], view: null, target: null };
-  return h("span", { class: "desk-unit-keys" }, remove, pedal);
+  slot.keys = { more, remove, pedal, ears: [], view: null, target: null };
+  return h("span", { class: "desk-unit-keys" }, more, remove, pedal);
 }
 
 // A gear: eight teeth round a ring, and its hub, in the keys' 2 px stroke.
@@ -7890,11 +8184,23 @@ function drawDeskKeys(slot, unit, track, index) {
     ear.classList.toggle("failed", !!why);
     ear.title = why ? `${view.ear.title}\nRefused: ${why}` : view.ear.title;
   }
+  drawDeskMore(slot, unit.name);
   const open = pu.open === t.key && !view.pedal.held && !view.pedal.off;
   keys.pedal.classList.toggle("lit", view.pedal.lit);
   keys.pedal.dataset.pedal = t.key;
   keys.pedal.setAttribute("aria-expanded", String(open));
   keys.pedal.setAttribute("aria-controls", pedalPanelId(t.key));
+}
+
+// A unit's More: its words, and whether it is held or its panel open.
+function drawDeskMore(slot, name) {
+  const el = slot.keys.more;
+  const more = R.deskMoreKey(name, { locked: state.locked, open: !!state.deskPanel.open && state.deskPanel.open.name === name });
+  deskHold(el, more.held);
+  el.classList.toggle("open", more.open);
+  el.setAttribute("aria-expanded", String(more.open));
+  el.setAttribute("aria-label", more.aria);
+  el.title = more.title;
 }
 
 // A key's refusal by the agent, by the key and its plugin, for this run.
@@ -8128,6 +8434,8 @@ function renderOnce() {
       state.screen = screen;
       deskAskStop();
       deskHeldForget();
+      // The desk's panel: only ever open on the desk it was opened on.
+      state.deskPanel.open = null;
       state.updaters = [];
       state.ampUpdaters = [];
       state.levelUpdaters = [];
