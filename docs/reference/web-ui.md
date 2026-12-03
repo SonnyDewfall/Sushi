@@ -1490,8 +1490,7 @@ What works in it so far:
 
   | In Play | Actions |
   |---|---|
-  | Live, as in Edit | a dial (a plugin's or the amp's levels), a plugin's light, Mute, the master, Undo, Record and Stop the take, the tuner, Next (pedal C's job, which never asks twice), Save, Start, Stop (which asks on its own key), dismissing a problem, leaving a setlist, opening the library (looking changes nothing) |
-  | Allowed, a second press when it switches rig or changes setlist | picking a song from a setlist (the library's Go) |
+  | Live, as in Edit | a dial (a plugin's or the amp's levels), a plugin's light, Mute, the master, Undo, Record and Stop the take, the tuner, Next (pedal C's job, which never asks twice), picking a song from a setlist (the library's Go: one press, even where it switches rig, the owner's of 3 Dec 2026), Save, Start, Stop (which asks on its own key), dismissing a problem, leaving a setlist, opening the library (looking changes nothing) |
   | Held | adding, removing or moving a plugin; a pedal's assignment; the amp's model, turning it on, adding one; a channel's volume; a plugin's other controls (#280.3); a pedal's blend; adding, loading, removing or moving a channel, or changing its input; a reload; a setlist's edits; switching rig from the rigs; Revert; New rig, Save as, rename and Delete |
 
   An action not in the table is held. Play holds everything the rack's and
@@ -1773,14 +1772,17 @@ What works in it so far:
   Add, in place, the reason in the `title`, a press saying "Edit first".
   Start, Leave and Go are live. **"Are you sure?" is asked on the key only
   for what Undo cannot take back** (history.py): Switch (not an Undo step,
-  and it ends the run's live steps and what was unsaved), and Go on a song
-  whose rig is not the one up, in Play and in Edit: a first press arms the
-  key in place, red, "Switch?", the line saying "Press Go again to switch
-  to clean for song 2"; a second acts; Escape, the focus leaving or 8 s
-  lets it go (`deskArmPress`). Go on a song of a setlist other than the one
-  playing asks the same way, "Change?", rig switched or not: it changes the
-  setlist mid-set. A song of the setlist playing, on the rig up, goes at
-  once. Delete,
+  and it ends the run's live steps and what was unsaved): a first press
+  arms the key in place, red, "Switch?", the line saying "Press Switch
+  again to switch to clean"; a second acts; Escape, the focus leaving or
+  8 s lets it go (`deskArmPress`). **Go on a song never asks** (the
+  owner's decision of 3 Dec 2026), in Play or in Edit, on the rig up or
+  another, from the setlist playing or another: its first press plays the
+  song, switching rig where its rig is not the one up, and the line says
+  what happened, as for any song changed. Its `title` says what it does
+  ("Play friday from song 2, clean, on clean: switches rig from
+  electric_board. saturday is playing: this plays friday instead. Not an
+  Undo step."). Delete,
   Revert, New rig, the setlist edits and Add act at once, Undo taking them
   back; Save as acts at once too (Undo cannot take it back, but it changes
   no sound and loses nothing). A revert the agent refuses over unsaved
@@ -1793,8 +1795,8 @@ What works in it so far:
   key is rebuilt under a finger. Not on the desk yet: Stop and Save stay
   for the Rig plate (the plan's eleventh step); Save as's offer to restart
   into the new rig; dragging songs and rigs. `tests/test_ui_desk_library.py`
-  holds it, and walks it through Play, a key armed, a name typed and a
-  setlist playing.
+  holds it, and walks it through Play, a key armed, a name typed, a
+  setlist playing and a song played that switches rig.
 
 ## The fonts, and the home screen
 

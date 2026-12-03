@@ -5668,9 +5668,8 @@ const PLAY_SUMMARY = "dials, a plugin's light, Mute, the master and Undo work; t
 // What Play holds: one rule, one row an action, and the one place the desk
 // asks (`playRule`, `playHeld`). "live": works in both modes. "held": held in
 // Play; its control stays where it is, unlit, its `title` saying why, and a
-// press says so on the message line. "second": allowed in Play, with a
-// second press on the same button when it switches rig (picking a song; the
-// owner, 2 Dec 2026). An action not in the table is held: the side to err on.
+// press says so on the message line. Nothing in Play asks a second press
+// of its own: an action not in the table is held, the side to err on.
 //
 // How it stands to `lockRefusal`, the rack's and the stage's rule, which it
 // does not replace while they are the page (the plan's pull request 14
@@ -5684,7 +5683,7 @@ const PLAY_SUMMARY = "dials, a plugin's light, Mute, the master and Undo work; t
 //    a channel added or its input changed, and the rigs' own management
 //    (Revert, Save as, New rig, Delete), which the rack let through;
 //  - picking a song, which the stage held and the rack did not, is allowed,
-//    with a second press when it switches rig.
+//    at once, even where it switches rig (the owner, 3 Dec 2026).
 //  - its words are the desk's ("Held in Play", "Edit"), not the lock's.
 // Undo works in both, and the step it would take back is held as what it
 // takes back is (`undoAction`, `deskUndoHeld`): a superset of what
@@ -5710,8 +5709,9 @@ export const PLAY_RULE = {
   // the Rig plate's name and the Song plate: looking, which changes
   // nothing. What is in them is held or not by its own row.
   library: { play: "live" },
-  // Allowed in Play, with a second press when it switches rig.
-  song: { play: "second" },
+  // Picking a song from a setlist (the library's Go): live in both, one
+  // press, even where it switches rig (the owner, 3 Dec 2026).
+  song: { play: "live" },
   // Held in Play.
   add: { play: "held", why: "adding a plugin changes the rig's shape" },
   remove: { play: "held", why: "removing a plugin changes the rig's shape" },
@@ -5739,21 +5739,19 @@ export const PLAY_RULE = {
   rig_file: { play: "held", why: "the rigs are made, saved as, renamed and deleted in Edit" },
 };
 
-// What Play does with `action`: "live", "held" or "second" (only when
-// `switches`, the song's rig not the one up; else a song is "live").
-export function playRule(action, { switches = false } = {}) {
+// What Play does with `action`: "live" or "held".
+export function playRule(action) {
   const row = Object.hasOwn(PLAY_RULE, action) ? PLAY_RULE[action] : null;
-  const rule = row ? row.play : "held";
-  return rule === "second" ? (switches ? "second" : "live") : rule;
+  return row ? row.play : "held";
 }
 
 // What the desk asks before it acts: null when the action goes ahead now
-// (Edit, or live in Play, or one wanting a second press), else what a held
-// press says: `{text, title}`, `text` for the message line in two words,
-// `title` the why, for the line's title and the held control's own.
+// (Edit, or live in Play), else what a held press says: `{text, title}`,
+// `text` for the message line in two words, `title` the why, for the
+// line's title and the held control's own.
 export const PLAY_HELD_WORDS = "Edit first";
-export function playHeld(locked, action, opts = {}) {
-  if (!locked || playRule(action, opts) !== "held") return null;
+export function playHeld(locked, action) {
+  if (!locked || playRule(action) !== "held") return null;
   return { text: PLAY_HELD_WORDS, title: `Held in Play: ${playWhy(action)}. Edit to change it.` };
 }
 function playWhy(action) {
@@ -6378,8 +6376,7 @@ export function deskArmPress(arm, key) {
 // The words a key armed for a question says, by what it asks: a first press
 // ("sure"), a restart the agent asks for ("restart"), and dropping what the
 // agent refused over, unsaved changes ("discard") or MIDI controls ("midi").
-export const DESK_ARM_WORDS = { sure: "Sure?", restart: "Restart?", discard: "Drop?", midi: "Drop?", switch: "Switch?",
-  change: "Change?" };
+export const DESK_ARM_WORDS = { sure: "Sure?", restart: "Restart?", discard: "Drop?", midi: "Drop?", switch: "Switch?" };
 // What a refusal's second press asks (`removeOutcome`'s and `loadOutcome`'s
 // `ask` and `offer`), or null.
 export function deskAskOf(result) {
@@ -6557,14 +6554,16 @@ export function deskInputDraft(was, file) {
 // a revert the agent refuses over unsaved work or a restart arms its key
 // with that question, as a channel's Remove does. A switch is no Undo step
 // at all, and it ends the run's live steps (`drop_live`) and drops what was
-// not saved: Switch asks on its key, and so does a song that switches rig,
-// in Play and in Edit (in Play that is the owner's "second press when it
-// switches rig"). A Start replaces nothing, and is one press. A Save as is
-// recorded as a step Undo cannot take back (`none`), but it changes no
-// sound and loses nothing (the rig's own file stays as it was, and the new
-// one can be deleted, which Undo takes back): it acts at once. Setlist
-// edits, a new setlist and its delete are `setlist` entries; a plugin added
-// is a live one; a new rig a `file` one: all at once.
+// not saved: Switch asks on its key. A song picked from a setlist (Go) is
+// no Undo step either, and switches rig where its rig is not the one up,
+// but it never asks, in Play or in Edit, from the setlist playing or
+// another (the owner, 3 Dec 2026): it is played, as pedal C's step is, and
+// its title says what it switches. A Start replaces nothing, and is one
+// press. A Save as is recorded as a step Undo cannot take back (`none`),
+// but it changes no sound and loses nothing (the rig's own file stays as
+// it was, and the new one can be deleted, which Undo takes back): it acts
+// at once. Setlist edits, a new setlist and its delete are `setlist`
+// entries; a plugin added is a live one; a new rig a `file` one: all at once.
 
 export const DESK_LIBRARY_TABS = [
   { id: "rigs", label: "Rigs", title: "The rigs of config/rigs/: start, switch, save as, revert, a new rig, delete" },
@@ -6593,9 +6592,9 @@ export function deskOpener(from, { locked = false, open = null } = {}) {
 
 // A key's view, built the one way for every key of the library: its words
 // by what holds, stops or arms it.
-function libKey(label, base, { action = null, switches = false, locked = false, off = null, busy = null, asks = null,
+function libKey(label, base, { action = null, locked = false, off = null, busy = null, asks = null,
   armKey = null, arm = null, tells = null, title = null, aria = null } = {}) {
-  const held = action ? playHeld(locked, action, { switches }) : null;
+  const held = action ? playHeld(locked, action) : null;
   const stop = held ? null : off || null;
   const working = !held && !stop && !!busy;
   const armed = !held && !stop && !working && !!arm && !!armKey && arm.key === armKey;
@@ -6699,33 +6698,28 @@ export function deskSongChoices(rigsAnswer, songs) {
     title: r.uses.length ? r.noteTitle : `${r.name} is not in the setlist yet` }));
 }
 
-// One song's keys: Go (play the setlist from this song; one press on the
-// rig up, a second where it switches rig, in Play and in Edit), Up, Down
+// One song's keys: Go (play the setlist from this song: one press, in Play
+// and in Edit, whatever it switches; the owner's, 3 Dec 2026), Up, Down
 // and Remove (edits, held in Play). `row` is `setlistRows`'s; `running` the
 // rig up; `playing` the setlist playing (`{name, song}`) or null;
 // `pending` a song change in flight, `editing` an edit.
-export function deskSongKeys(row, { setlist, count, locked = false, running = null, playing = null, arm = null,
+export function deskSongKeys(row, { setlist, count, locked = false, running = null, playing = null,
   pending = false, editing = false } = {}) {
   const here = !!playing && playing.name === setlist;
   const switches = !!running && row.rig !== running;
-  // Another setlist playing: Go changes setlist mid-set, which no Undo
-  // takes back, so it asks too, rig switched or not ("Change?").
-  const changes = !!playing && !here;
+  // Go never asks (the owner, 3 Dec 2026): its title says what happens,
+  // the rig it switches to and, another setlist playing, that this one
+  // plays instead.
+  const other = !!playing && !here ? ` ${playing.name} is playing: this plays ${setlist} instead.` : "";
   const now = here && playing.song === row.index;
   const verb = here ? `Go to song ${row.n}, ${row.title}` : `Play ${setlist} from song ${row.n}, ${row.title}`;
-  const change = changes ? `${playing.name} is playing: this changes to ${setlist}${switches ? ` and switches to ${row.rig}` : ""}` : "";
   const go = libKey("Go", verb, {
-    action: "song", switches, locked, arm, asks: changes ? "change" : switches ? "switch" : null,
-    armKey: deskArmKey("go", `${setlist}\u0000${row.index}\u0000${row.rig}`),
+    action: "song", locked,
     off: !running ? { text: "No rig", title: "Start a rig first: a song switches from the rig that is up." }
       : row.missing ? { text: "Missing", title: row.why } : now ? { text: "Playing", title: `Song ${row.n} is playing now.` } : null,
     busy: pending ? "Wait: a song change is under way." : null,
-    tells: (what) => (what === "change"
-      ? `Press Go again to change to ${setlist}, song ${row.n}${switches ? `, on ${row.rig}` : ""}`
-      : `Press Go again to switch to ${row.rig} for song ${row.n}`),
-    title: changes ? `${verb}: ${change}. Undo cannot change back. Press twice: a first press asks.`
-      : switches ? `${verb}: switches to ${row.rig}. Undo cannot switch back. Press twice: a first press asks.`
-        : `${verb}, on ${row.rig}, the rig up now: nothing switches. Not an Undo step.` });
+    title: `${verb}, on ${row.rig}${switches ? `: switches rig from ${running}.` : ", the rig up now: nothing switches."}${other}`
+      + " Not an Undo step." });
   const edit = (label, base, off) => libKey(label, base, { action: "setlist", locked, off,
     busy: editing ? "One setlist change at a time: the last is still being written." : null, title: `${base}. Undo puts it back.` });
   const up = edit("Up", `Move song ${row.n}, ${row.title}, up`, row.index === 0 ? { text: "First", title: `Song ${row.n} is first.` } : null);

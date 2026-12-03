@@ -130,10 +130,11 @@ def test_with_no_setlist_the_song_plate_says_so_and_next_is_held_with_why(blank)
 def test_next_and_record_are_live_in_play(blank):
     """The owner's: Next and Record are performance controls. Next makes
     pedal C's call, which never asks a second press, so it has none either;
-    the second press is for picking a song (the plan's pull request 10)."""
-    got = rigjs(blank, """return [R.playRule('next'), R.playRule('next', {switches: true}), R.playHeld(true, 'next'),
-        R.playRule('record'), R.playHeld(true, 'record'), R.playRule('song', {switches: true})];""")
-    assert got == ["live", "live", None, "live", None, "second"]
+    nor does picking a song now, even one that switches rig (the owner,
+    3 Dec 2026; this asserted "second" for it until then)."""
+    got = rigjs(blank, """return [R.playRule('next'), R.playHeld(true, 'next'),
+        R.playRule('record'), R.playHeld(true, 'record'), R.playRule('song'), R.playHeld(true, 'song')];""")
+    assert got == ["live", None, "live", None, "live", None]
 
 
 def record(page, h, answer, **opts):

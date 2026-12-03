@@ -390,23 +390,25 @@ def test_one_rule_for_what_play_holds(blank):
       const rule = (a, o) => R.playRule(a, o);
       return {rows, has: [...arg.held, ...arg.live, 'song'].filter((a) => !Object.hasOwn(R.PLAY_RULE, a)),
         held: arg.held.map((a) => rule(a)), live: arg.live.map((a) => rule(a)),
-        songSwitches: rule('song', {switches: true}), songStays: rule('song'), unknown: rule('rename everything'),
+        song: rule('song'), unknown: rule('rename everything'),
         proto: rule('toString'),
         heldWords: R.playHeld(true, 'add'), heldEdit: R.playHeld(false, 'add'), liveWords: R.playHeld(true, 'dial'),
-        songWords: R.playHeld(true, 'song', {switches: true}), unknownWords: R.playHeld(true, 'nothing known')};""",
+        songWords: R.playHeld(true, 'song'), unknownWords: R.playHeld(true, 'nothing known')};""",
         {"held": HELD_IN_PLAY, "live": LIVE_IN_BOTH})
     # Each a row of its own: an action missing from the table is held too,
     # so "held" alone would not show the row was there.
     assert got["has"] == [], "not in PLAY_RULE"
     assert got["held"] == ["held"] * len(HELD_IN_PLAY)
     assert got["live"] == ["live"] * len(LIVE_IN_BOTH)
-    # Picking a song: allowed, with a second press only when it switches rig.
-    assert (got["songSwitches"], got["songStays"]) == ("second", "live")
+    # Picking a song: live, one press even where it switches rig (the owner,
+    # 3 Dec 2026; until then a second press there, "second", a rule now
+    # gone with nothing else using it).
+    assert got["song"] == "live"
     # Not in the table: held, the side to err on; a name the table's object
     # has of its own, too.
     assert got["unknown"] == "held" and got["proto"] == "held"
     for action, play, why in got["rows"]:
-        assert play in ("live", "held", "second"), action
+        assert play in ("live", "held"), action
         assert (why is not None) == (play == "held"), action
     # A held press says so in two words; why is in its title.
     assert got["heldWords"] == {"text": "Edit first",

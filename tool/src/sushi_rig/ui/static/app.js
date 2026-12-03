@@ -9123,8 +9123,8 @@ function deskArmLetGo() {
 // `R.deskRevertKey`, `R.deskSongKeys`, `R.deskSetlistKeys`,
 // `R.deskPluginKey`); every key is built once a row, drawn in place, and
 // held in place (aria-disabled, never `disabled`) while it cannot act. What
-// Undo cannot take back asks on its own key (`R.deskArmPress`): Switch, and
-// Go on a song that switches rig.
+// Undo cannot take back asks on its own key (`R.deskArmPress`): Switch. Go
+// on a song is no Undo step either, but never asks (the owner's): it plays.
 
 // The library's tab shown, or null (the panel closed, or showing a plugin
 // or a channel, or another screen).
@@ -9447,7 +9447,7 @@ function deskSetlistsDraw(lib, views) {
   key(`s:down:${row.index}`, "desk-lib-step"), key(`s:rm:${row.index}`, "desk-lib-mid"))));
   rows.forEach((row, i) => {
     const k = R.deskSongKeys(row, { setlist: open.name, count: rows.length, locked: state.locked, running, playing,
-      arm: state.deskArm, pending, editing });
+      pending, editing });
     const li = s.songs.children[i];
     if (li) {
       li.classList.toggle("current", k.tag === "Now");

@@ -9,8 +9,9 @@ Three parts, as the other desk tests are laid out. First rig.js's decisions
 bare page and called. Then the screen in Chromium at 1280x800 against a
 real agent over the stand-in rig (`ui_fake`), on a fresh stand-in each:
 what opens each tab, where the focus goes and the keyboard's order; what
-Play holds, each held press refused and nothing sent; a song on the rig up
-going at once and one that switches rig asking on its key; and the same
+Play holds, each held press refused and nothing sent; a song going at
+its first press, on the rig up or another, and switching rig (Go never
+asks: the owner, 3 Dec 2026); and the same
 calls the old page's rig column, setlist side and Library make, Undo
 taking back what it takes back there. Last, `assert_holds` with its strict
 defaults through Play, an armed key and a setlist playing.
@@ -67,14 +68,37 @@ def lib_served(**more):
 
 
 def songs_of(s, name="friday"):
+    """The rigs of a setlist's songs, None for no file, and "being written"
+    for a file made but not yet written: a new setlist is created first and
+    written after (`setlist.write_new`, exclusive, so not by a rename), and
+    a test waiting on it can read it in between."""
     import yaml
 
     path = s.save.root / "config" / "setlists" / f"{name}.yaml"
-    return [x["rig"] for x in yaml.safe_load(path.read_text())["songs"]] if path.exists() else None
+    try:
+        data = yaml.safe_load(path.read_text())
+    except FileNotFoundError:
+        return None
+    return "being written" if data is None else [x["rig"] for x in data["songs"]]
 
 
 def rig_path(s, name):
     return s.save.root / "config" / "rigs" / f"{name}.yaml"
+
+
+def asked_once_free(s, path, body):
+    """POST `path` to the agent, again while it says it is busy (409
+    "busy", with nothing done): what the page last asked for (an Undo whose
+    file is already back) can still hold the agent's lock. Any other
+    answer is returned, to be checked."""
+    got = []
+
+    def free():
+        got[:] = agent_client.ask(s.url, "POST", path, body)
+        return not (got[0] == 409 and got[1].get("code") == "busy")
+
+    until(free)
+    return got
 
 
 def pumped_until(p, check, timeout=10.0):
@@ -144,7 +168,7 @@ def test_the_openers_open_their_tabs_and_only_add_is_held_in_play(blank):
       const lib = {kind: 'library', name: 'rigs', from: 'rig'};
       return {
         tabs: R.DESK_LIBRARY_TABS.map((t) => t.label),
-        rule: [R.playRule('library'), R.playRule('song', {switches: true}), R.playRule('song'), R.playRule('add'), R.playRule('switch'), R.playRule('start'),
+        rule: [R.playRule('library'), R.playRule('song'), R.playRule('add'), R.playRule('switch'), R.playRule('start'),
                R.playRule('rig_file'), R.playRule('setlist'), R.playRule('revert'), R.playRule('leave')],
         rig: R.deskOpener('rig', {locked: true}), song: R.deskOpener('song', {locked: true}),
         add: R.deskOpener('add', {locked: true}), addEdit: R.deskOpener('add', {locked: false}),
@@ -154,10 +178,12 @@ def test_the_openers_open_their_tabs_and_only_add_is_held_in_play(blank):
       };
     """)
     assert got["tabs"] == ["Rigs", "Setlists", "Plugins"]
-    # Looking is live; a song is a second press where it switches rig; what
-    # changes files or the rig's shape is held. Start and Leave stay live,
-    # Switch and Revert held, as the old page's lock has them.
-    assert got["rule"] == ["live", "second", "live", "held", "held", "live", "held", "held", "held", "live"]
+    # Looking is live; a song is live, one press even where it switches rig
+    # (the owner, 3 Dec 2026: this asserted "second" for a song that
+    # switches until then, a rule now gone); what changes files or the
+    # rig's shape is held. Start and Leave stay live, Switch and Revert
+    # held, as the old page's lock has them.
+    assert got["rule"] == ["live", "live", "held", "held", "live", "held", "held", "held", "live"]
     assert (got["rig"]["tab"], got["rig"]["held"], got["song"]["tab"], got["song"]["held"]) == ("rigs", None, "setlists", None)
     assert got["add"]["tab"] == "plugins" and got["add"]["held"]["text"] == "Edit first"
     assert got["add"]["title"] == ("Add a plugin to the open chain.\n"
@@ -255,15 +281,18 @@ def test_save_as_new_rig_and_revert_act_at_once_and_revert_arms_on_the_agents_qu
     assert got["pending"]["busy"] is True
 
 
-def test_a_song_asks_only_where_it_switches_rig_in_play_and_in_edit(blank):
+def test_a_songs_go_never_asks_in_play_or_in_edit_and_its_title_says_what_it_switches(blank):
+    """The owner's (3 Dec 2026): Go on a song acts on its first press, in
+    Play and in Edit, whether or not it switches rig; it has no arm, and its
+    title says what happens. (It asked "Switch?" where it switched rig until
+    then: this test asserted that arm, and was rewritten for the decision.)"""
     got = rigjs(blank, """
       const rows = R.setlistRows([{rig: 'electric_board', name: 'Opener'}, {rig: 'clean'}, {rig: 'gone', missing: true}]);
       const k = (i, o) => R.deskSongKeys(rows[i], {setlist: 'friday', count: 3, running: 'electric_board', ...o});
-      const armKey = R.deskArmKey('go', 'friday\\u00001\\u0000clean');
       return {
         here: [k(0, {locked: true}), k(0, {})], there: [k(1, {locked: true}), k(1, {})],
-        armed: k(1, {locked: true, arm: {key: armKey, what: 'switch'}}).go,
-        moved: k(1, {arm: {key: R.deskArmKey('go', 'friday\\u00001\\u0000fuzz-lead'), what: 'switch'}}).go,
+        // An arm shaped as the old one was: no arm for Go now.
+        stray: k(1, {locked: true, arm: {key: R.deskArmKey('go', 'friday\\u00001\\u0000clean'), what: 'switch'}}).go,
         missing: k(2, {}), noRig: k(0, {running: null}).go,
         now: k(0, {playing: {name: 'friday', song: 0}}), elsewhere: k(0, {playing: {name: 'saturday', song: 0}}).go,
         busy: k(0, {pending: true}).go, editing: k(0, {editing: true}).down,
@@ -271,17 +300,15 @@ def test_a_song_asks_only_where_it_switches_rig_in_play_and_in_edit(blank):
     """)
     for view in got["here"]:
         go = view["go"]
-        assert (go["label"], go["asks"], go["held"], go["off"]) == ("Go", None, None, None)
+        assert (go["label"], go["asks"], go["armKey"], go["held"], go["off"]) == ("Go", None, None, None, None)
         assert go["title"] == ("Play friday from song 1, Opener, on electric_board, the rig up now: nothing switches. "
                                "Not an Undo step.")
     for view in got["there"]:
         go = view["go"]
-        assert (go["label"], go["asks"], go["held"]) == ("Go", "switch", None)
-        assert "switches to clean. Undo cannot switch back. Press twice" in go["title"]
-    armed = got["armed"]
-    assert (armed["label"], armed["armed"], armed["tell"]) == ("Switch?", True, "Press Go again to switch to clean for song 2")
-    # The arm is the song's, by its rig: a list changed under it lets it go.
-    assert got["moved"]["armed"] is False
+        assert (go["label"], go["asks"], go["armKey"], go["held"], go["off"]) == ("Go", None, None, None, None)
+        assert go["title"] == "Play friday from song 2, clean, on clean: switches rig from electric_board. Not an Undo step."
+    stray = got["stray"]
+    assert (stray["label"], stray["armed"], stray["tell"]) == ("Go", False, None)
     # Edits: held in Play, never asking (Undo puts them back); the ends off.
     play, edit = got["here"]
     assert [play[x]["held"]["text"] for x in ("up", "down", "remove")] == ["Edit first"] * 3
@@ -496,10 +523,13 @@ def test_play_holds_what_changes_files_or_the_rig_each_press_refused_and_nothing
 
 
 # --------------------------------------------------------------------------- #
-# A song picked: at once on the rig up, a second press where it switches
+# A song picked: at once, on the rig up or another (the owner's, 3 Dec 2026)
 # --------------------------------------------------------------------------- #
 
-def test_a_song_on_the_rig_up_goes_at_once_and_one_that_switches_rig_asks_on_its_key(browser):
+def test_a_song_goes_on_its_first_press_on_the_rig_up_and_on_another_in_play(browser):
+    """Go never asks (the owner, 3 Dec 2026): one press plays the song, and
+    where its rig is not the one up, the rig switches. This test asserted
+    "Switch?" on the first press of a song on another rig until then."""
     s = lib_served()
     try:
         page = lib_page(browser, s)
@@ -515,47 +545,35 @@ def test_a_song_on_the_rig_up_goes_at_once_and_one_that_switches_rig_asks_on_its
         expect(opener).to_have_text("Go")
         expect(opener).to_have_attribute("title", re.compile(r"Song 1 is playing now"))
         expect(p.locator('#desk-panel .desk-lib-song[data-index="0"] .desk-lib-tag')).to_have_text("Now")
-        # Song 2 switches to clean: the first press arms its key, and sends nothing.
-        width = second.bounding_box()["width"]
-        second.click()
-        expect(second).to_have_text("Switch?")
-        expect(second).to_have_class(re.compile(r"\barmed\b"))
-        expect(line(p)).to_have_text("Press Go again to switch to clean for song 2")
-        assert second.bounding_box()["width"] == width
-        settled(p)
-        assert len(sent) == 1
-        # Escape lets it go.
-        p.keyboard.press("Escape")
-        expect(second).to_have_text("Go")
-        expect(second).not_to_have_class(re.compile(r"\barmed\b"))
-        expect(panel(p)).to_be_visible()
-        # Armed again; another song's press does not act on this one's arm.
-        second.click()
-        expect(second).to_have_text("Switch?")
-        third.click()
-        expect(third).to_have_text("Switch?")
-        expect(second).to_have_text("Go")
-        settled(p)
-        assert len(sent) == 1
-        # The second press of the one armed: played, and the rig switched.
-        second.click()
+        # Song 2 is on clean: its title says it switches, and one press plays it.
+        expect(second).to_have_attribute("title", "Go to song 2, clean, on clean: switches rig from electric_board. "
+                                         "Not an Undo step.")
         second.click()
         until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 1})
         assert sent[1:] == [("rig/setlist/play", {"setlist": "friday", "song": 1})]
         until(lambda: s.save.state["config_name"] == "clean")
         expect(second).to_have_text("Go")
-        # Now song 1 is the one that switches.
-        expect(opener).to_have_attribute("title", re.compile(r"switches to electric_board"))
-        # The Song plate's Next stays one press.
-        next_key = p.locator(".desk-next")
-        next_key.click()
+        expect(second).not_to_have_class(re.compile(r"\barmed\b"))
+        expect(line(p)).not_to_have_text(re.compile(r"Press Go again"))
+        # The Song plate's Next stays one press: song 3, on electric-delay.
+        p.locator(".desk-next").click()
         until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 2})
+        until(lambda: s.save.state["config_name"] == "electric-delay")
+        expect(third).to_have_attribute("title", re.compile(r"Song 3 is playing now"))
+        # Song 1 is one that switches now, said in its title; one press back.
+        expect(opener).to_have_attribute("title", re.compile(r"on electric_board: switches rig from electric-delay"))
+        opener.click()
+        until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 0})
+        assert sent[-1] == ("rig/setlist/play", {"setlist": "friday", "song": 0})
+        until(lambda: s.save.state["config_name"] == "electric_board")
         page.close()
     finally:
         s.__exit__(None, None, None)
 
 
-def test_in_edit_a_song_that_switches_rig_asks_as_well(browser):
+def test_in_edit_a_song_that_switches_rig_goes_on_its_first_press_as_well(browser):
+    """As in Play (the owner, 3 Dec 2026). This test asserted "Switch?" on
+    the first press in Edit until then."""
     s = lib_served()
     try:
         page = lib_page(browser, s, edit=True)
@@ -564,12 +582,10 @@ def test_in_edit_a_song_that_switches_rig_asks_as_well(browser):
         open_tab(p, "song", "setlists")
         second = key(p, "s:go:1")
         second.click()
-        expect(second).to_have_text("Switch?")
-        settled(p)
-        assert sent == []
-        second.click()
         until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 1})
+        assert sent == [("rig/setlist/play", {"setlist": "friday", "song": 1})]
         until(lambda: s.save.state["config_name"] == "clean")
+        expect(second).to_have_text("Go")
         # Leave: live, at once; the rig up stays.
         key(p, "s:leave").click()
         until(lambda: "setlist" not in s.save.state)
@@ -657,8 +673,9 @@ def test_revert_acts_at_once_and_the_agents_question_over_unsaved_work_arms_its_
         expect(p.locator(".desk-undo")).to_have_attribute("title", "Undo revert electric_board")
         p.locator(".desk-undo").click()
         until(lambda: path.read_bytes() == saved)
-        # Unsaved work: the agent asks, and the key asks it; a second press drops it.
-        status, answer = agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": False})
+        # Unsaved work: the agent asks, and the key asks it; a second press
+        # drops it. (The Undo can still hold the agent once its file is back.)
+        status, answer = asked_once_free(s, "/live/bypass", {"processor": "delay", "bypassed": False})
         assert status == 200 and answer["ok"], answer
         commit = p.locator("#desk-panel [data-point]", has_text="Commit").first.locator(".desk-lib-key")
         commit.click()
@@ -708,6 +725,10 @@ def test_setlist_edits_new_and_delete_act_at_once_and_undo_takes_them_back(brows
         expect(pick).to_have_value("saturday")
         key(p, "s:delete").click()
         until(lambda: songs_of(s, "saturday") is None)
+        # Undo holds the delete before it is pressed (it holds a step by its
+        # number, and one press before the page has read the delete would
+        # take back the step before: one run in twenty did, under load).
+        expect(p.locator(".desk-undo")).to_have_attribute("title", "Undo delete setlist saturday")
         p.locator(".desk-undo").click()
         until(lambda: songs_of(s, "saturday") == [])
         page.close()
@@ -764,8 +785,10 @@ SONG_PARTS.update({f"tag {i}": f'#desk-panel .desk-lib-song[data-index="{i}"] .d
 def test_nothing_moves_through_play_an_armed_key_and_a_song_playing(browser):
     """REAL-RIG.md section 3 in the library: its tabs, openers and keys,
     where they were and the size they were, through Play, Switch armed and
-    let go, Save as named; and in Setlists through Play, a song armed and a
-    song playing. `assert_holds`, strict defaults."""
+    let go, Save as named; and in Setlists through Play, a song playing and
+    a song played that switches rig, on its first press (Go never asks: the
+    owner, 3 Dec 2026; this walk had "a song armed" until then).
+    `assert_holds`, strict defaults."""
     s = lib_served()
     try:
         page = lib_page(browser, s, edit=True)
@@ -804,13 +827,21 @@ def test_nothing_moves_through_play_an_armed_key_and_a_song_playing(browser):
         tab(p, "setlists").click()
         expect(key(p, "s:go:1")).to_have_text("Go")
 
-        def song_armed(p):
+        def switched(p):
             key(p, "s:go:1").click()
-            expect(key(p, "s:go:1")).to_have_text("Switch?")
-
-        def song_let_go(p):
-            p.keyboard.press("Escape")
+            until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 1})
+            until(lambda: s.save.state["config_name"] == "clean")
+            expect(p.locator(".desk-rig-name")).to_have_text("clean")
+            expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up\b"))
+            expect(p.locator('#desk-panel .desk-lib-song[data-index="1"] .desk-lib-tag')).to_have_text("Now")
             expect(key(p, "s:go:1")).to_have_text("Go")
+
+        def switched_back(p):
+            key(p, "s:go:0").click()
+            until(lambda: s.save.state["config_name"] == "electric_board")
+            expect(p.locator(".desk-rig-name")).to_have_text("electric_board")
+            expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up\b"))
+            left(p)
 
         def playing(p):
             key(p, "s:go:0").click()
@@ -833,8 +864,8 @@ def test_nothing_moves_through_play_an_armed_key_and_a_song_playing(browser):
 
         setlists = {**OPENERS, **PANEL, **SONG_KEYS, **SONG_PARTS, "setlist": '#desk-panel select[name="desk-setlist"]',
                     "leave": '#desk-panel [data-key="s:leave"]', "delete setlist": '#desk-panel [data-key="s:delete"]'}
-        assert_holds(p, setlists, {"Play": (songs_play, songs_edit), "Song armed": (song_armed, song_let_go),
-                                   "Song playing": (playing, left)})
+        assert_holds(p, setlists, {"Play": (songs_play, songs_edit), "Song playing": (playing, left),
+                                   "Song switching rig": (switched, switched_back)})
         page.close()
     finally:
         s.__exit__(None, None, None)
@@ -853,35 +884,38 @@ songs:
 """
 
 
-def test_closing_wins_over_play_and_another_setlist_playing_asks_on_go(blank):
+def test_closing_wins_over_play_and_go_on_another_setlist_never_asks(blank):
     """#304's 5 and 2b, the decisions: an opener on its tab shown closes it
-    in Play too; Go on a song of a setlist other than the one playing asks
-    ("Change?"), on the rig up as well, in Play and in Edit."""
+    in Play too. Go on a song of a setlist other than the one playing never
+    asks, on the rig up or another (the owner's, 3 Dec 2026): its title says
+    which setlist is playing and that this one plays instead, and what it
+    switches. (This test asserted "Switch?" on a song on another rig until
+    then, and "Change?" before that.)"""
     got = rigjs(blank, """
       const shown = {kind: 'library', name: 'plugins', from: 'add'};
       const rows = R.setlistRows([{rig: 'electric_board', name: 'Opener'}, {rig: 'clean'}]);
       const k = (i, o) => R.deskSongKeys(rows[i], {setlist: 'friday', count: 2, running: 'electric_board',
         playing: {name: 'saturday', song: 0}, ...o}).go;
-      const armKey = R.deskArmKey('go', 'friday\\u00000\\u0000electric_board');
       return {
         addOpen: R.deskOpener('add', {locked: true, open: shown}),
         addOther: R.deskOpener('add', {locked: true, open: {...shown, name: 'rigs'}}),
-        same: [k(0, {locked: true}), k(0, {})], both: k(1, {locked: true}),
-        armed: k(0, {locked: true, arm: {key: armKey, what: 'change'}}),
-        word: R.DESK_ARM_WORDS.change,
+        same: [k(0, {locked: true}), k(0, {})], both: [k(1, {locked: true}), k(1, {})],
+        words: Object.keys(R.DESK_ARM_WORDS),
       };
     """)
     assert got["addOpen"]["held"] is None and got["addOpen"]["open"] is True
     assert got["addOpen"]["title"] == "Add a plugin to the open chain.\nOpen: press to close."
     assert got["addOther"]["held"]["text"] == "Edit first"
     for go in got["same"]:
-        assert (go["label"], go["asks"], go["held"], go["off"]) == ("Go", "change", None, None)
-        assert go["title"] == ("Play friday from song 1, Opener: saturday is playing: this changes to friday. "
-                               "Undo cannot change back. Press twice: a first press asks.")
-    assert got["both"]["asks"] == "change" and "and switches to clean" in got["both"]["title"]
-    armed = got["armed"]
-    assert (armed["label"], armed["armed"]) == ("Change?", True) and got["word"] == "Change?"
-    assert armed["tell"] == "Press Go again to change to friday, song 1"
+        assert (go["label"], go["asks"], go["armKey"], go["held"], go["off"]) == ("Go", None, None, None, None)
+        assert go["title"] == ("Play friday from song 1, Opener, on electric_board, the rig up now: nothing switches. "
+                               "saturday is playing: this plays friday instead. Not an Undo step.")
+    for go in got["both"]:
+        assert (go["label"], go["asks"], go["armKey"], go["held"], go["off"]) == ("Go", None, None, None, None)
+        assert go["title"] == ("Play friday from song 2, clean, on clean: switches rig from electric_board. "
+                               "saturday is playing: this plays friday instead. Not an Undo step.")
+    # The words a key arms with: Switch's stays; Go's "Change?" is gone.
+    assert got["words"] == ["sure", "restart", "discard", "midi", "switch"]
 
 
 def test_tab_from_the_librarys_end_leaves_the_rack_and_reaches_nothing_under_it(browser):
@@ -918,11 +952,12 @@ def test_tab_from_the_librarys_end_leaves_the_rack_and_reaches_nothing_under_it(
         s.__exit__(None, None, None)
 
 
-def test_the_song_plate_opens_the_setlist_playing_and_go_on_another_asks_first(browser):
+def test_the_song_plate_opens_the_setlist_playing_and_go_on_another_plays_it_at_once(browser):
     """#304's 2: friday was looked at; saturday starts from another page (or
-    a pedal). The Song plate opens on saturday; friday picked, Go on its song
-    1 (on the rig up) asks "Change?" and sends nothing; the second press plays
-    friday."""
+    a pedal). The Song plate opens on saturday. Friday picked by hand: its
+    song 2, on clean, plays friday and switches rig at the first press (the
+    owner's, 3 Dec 2026: Go never asks; this test asserted "Switch?" there
+    until then)."""
     s = lib_served()
     try:
         (s.save.root / "config" / "setlists" / "saturday.yaml").write_text(SATURDAY)
@@ -942,21 +977,20 @@ def test_the_song_plate_opens_the_setlist_playing_and_go_on_another_asks_first(b
         song_well.click()
         expect(pick).to_have_value("saturday")
         expect(p.locator('#desk-panel .desk-lib-song[data-index="0"] .desk-lib-tag')).to_have_text("Now")
-        # Friday picked by hand: its song 1, on the rig up, asks first.
+        # Friday picked by hand: each Go says saturday is playing.
         pick.select_option("friday")
         expect(key(p, "s:go:2")).to_be_visible()
-        go = key(p, "s:go:0")
-        expect(go).to_have_attribute("title", re.compile(r"saturday is playing: this changes to friday"))
-        go.click()
-        expect(go).to_have_text("Change?")
-        expect(go).to_have_class(re.compile(r"\barmed\b"))
-        expect(line(p)).to_have_text("Press Go again to change to friday, song 1")
-        settled(p)
-        assert sent == []
-        assert s.save.state.get("setlist") == {"name": "saturday", "song": 0}
-        go.click()
-        until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 0})
-        assert sent == [("rig/setlist/play", {"setlist": "friday", "song": 0})]
+        expect(key(p, "s:go:0")).to_have_attribute("title", re.compile(r"saturday is playing: this plays friday instead"))
+        second = key(p, "s:go:1")
+        expect(second).to_have_attribute("title", "Play friday from song 2, clean, on clean: switches rig from "
+                                          "electric_board. saturday is playing: this plays friday instead. Not an Undo step.")
+        # Its song 2, on clean: the first press plays friday, and the rig switches.
+        second.click()
+        until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 1})
+        assert sent == [("rig/setlist/play", {"setlist": "friday", "song": 1})]
+        until(lambda: s.save.state["config_name"] == "clean")
+        expect(second).to_have_text("Go")
+        expect(p.locator(".desk-song-count")).to_have_text("2 / 3 · friday")
         page.close()
     finally:
         s.__exit__(None, None, None)
