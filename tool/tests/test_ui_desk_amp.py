@@ -81,6 +81,7 @@ def test_the_amps_unit_is_its_model_its_levels_and_a_light_that_only_shows(blank
     assert up["state"] == "up" and up["kind"] == "Amp" and up["name"] == "Clean Room"
     assert up["title"].startswith("Amp: Clean Room\namp/models/Clean Room.nam")
     assert [d["name"] for d in up["dials"]] == ["Input Lvl", "Output Lvl"], "the old card's faders, Quality not one"
+    assert [d["short"] for d in up["dials"]] == ["Input", "Output"], "on the unit, the word before Lvl"
     assert up["light"] == {"on": True, "label": "Amp: playing",
                            "title": "Amp: playing Clean Room.\nIts light only shows: the amp is not switched off from here."}
     assert down["light"]["on"] is False and "Carla is not running" in down["light"]["title"]
@@ -89,6 +90,19 @@ def test_the_amps_unit_is_its_model_its_levels_and_a_light_that_only_shows(blank
     assert none["name"] == "No amp" and none["dials"] == [] and none["light"]["on"] is False
     assert failed["name"] == "Not read" and "Carla did not answer" in failed["title"]
     assert hidden is None and nothing is None, "the unit keeps what it last showed"
+
+
+def test_a_desk_dial_shows_its_number_alone_and_all_of_it_in_its_title(blank):
+    out = rigjs(blank, """return [arg.map((t) => R.deskDialText(t)), R.deskDialText(null),
+      ['Input Lvl', 'Output Level', 'Quality', ''].map((l) => R.deskAmpLevelName(l))];""",
+                ["−3.0 dB", "480 Hz", "23 %", "−∞ dB", "0.62", "−3.0", "on", "not sent",
+                 "Analog bucket-brigade delay", "12 ms"])
+    texts, empty, names = out
+    assert [t["short"] for t in texts] == ["−3.0", "480", "23", "−∞", "0.62", "−3.0", "on", "not sent",
+                                          "Analog bucket-brigade delay", "12"]
+    assert [t["full"] for t in texts][:4] == ["−3.0 dB", "480 Hz", "23 %", "−∞ dB"]
+    assert empty == {"short": "", "full": ""}
+    assert names == ["Input", "Output", "Quality", ""]
 
 
 def test_play_follows_the_old_lock_dials_live_the_model_and_restarts_held(blank):
@@ -252,8 +266,8 @@ def boxes(p, selector):
 def amp_drawn(p, name="Clean Room"):
     expect(unit(p)).to_be_visible()
     expect(unit(p).locator(".desk-pinned-name")).to_have_text(name)
-    expect(unit(p).locator(".desk-dial-name")).to_have_text(["Input Lvl", "Output Lvl"])
-    expect(unit(p).locator(".desk-dial-value")).to_have_text(["0.0 dB", "−3.0 dB"])
+    expect(unit(p).locator(".desk-dial-name")).to_have_text(["Input", "Output"])
+    expect(unit(p).locator(".desk-dial-value")).to_have_text(["0.0", "−3.0"])
 
 
 def opened(p):
@@ -299,6 +313,11 @@ def test_the_amp_is_pinned_at_the_head_of_the_guitars_chain_as_a_unit_like_the_o
         # Each dial's value and name beside it, all of it in the pair's title.
         pairs = unit(p).locator(".desk-dial-pair")
         expect(pairs.nth(1)).to_have_attribute("title", re.compile(r"^Output Lvl: −3\.0 dB"))
+        expect(pairs.nth(1).locator(".desk-dial")).to_have_attribute("aria-valuetext", "−3.0 dB")
+        # Neither a value nor a name on it runs past its room (1280x800).
+        cuts = unit(p).evaluate("""(u) => [...u.querySelectorAll('.desk-dial-value, .desk-dial-name')]
+            .filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent)""")
+        assert cuts == [], cuts
         # Its tab only: on the vocal's chain and Master, eight and seven places.
         p.locator('.desk-tab[data-tab="vocal"]').click()
         expect(unit(p)).to_be_hidden()
@@ -330,6 +349,29 @@ def test_beside_the_amp_the_chain_has_seven_places_and_the_rest_scroll_and_are_c
         page.close()
 
 
+def test_no_dials_value_or_name_on_a_unit_runs_past_its_room(browser):
+    """A value with its unit ("23 %", a reverb's Mix; "−3.0 dB", the amp's
+    levels) is shown as its number on the unit,
+    all of it in the pair's title and the dial's `aria-valuetext`; the
+    panel's typed field keeps the unit. On the harder stand-in (nine
+    plugins) and the amp's."""
+    with Served(harder_rig()) as s:
+        page = amp_desk(browser, s)
+        p = page.page
+        expect(p.locator(".desk-unit .desk-light")).to_have_count(9)
+        mix = p.locator('.desk-unit[data-unit="hall"] .desk-dial-pair').filter(has_text="Mix")
+        expect(mix.locator(".desk-dial-value")).to_have_text("23")
+        expect(mix).to_have_attribute("title", re.compile(r"^Mix: 23 %"))
+        expect(mix.locator(".desk-dial")).to_have_attribute("aria-valuetext", "23 %")
+        values = p.evaluate("""() => [...document.querySelectorAll('.desk-unit .desk-dial-value')]
+            .filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent)""")
+        assert values == [], values
+        p.locator('.desk-unit[data-unit="hall"] .desk-more').click()
+        field = p.get_by_role("textbox", name="hall Mix value")
+        expect(field).to_have_value("23 %")
+        page.close()
+
+
 def test_the_amps_levels_turn_on_its_dials_with_the_old_faders_call_in_edit_and_in_play(browser):
     with Served(amp=True) as s:
         page = amp_desk(browser, s)
@@ -342,7 +384,7 @@ def test_the_amps_levels_turn_on_its_dials_with_the_old_faders_call_in_edit_and_
         dial.evaluate("(e) => { e.dataset.marked = 'yes'; }")
         p.keyboard.press("ArrowUp")
         until(lambda: abs(s.amp.carla.values().get("Output Lvl", 0) - -2.8) < 1e-6)
-        expect(unit(p).locator(".desk-dial-value").nth(1)).to_have_text("−2.8 dB")
+        expect(unit(p).locator(".desk-dial-value").nth(1)).to_have_text("−2.8")
         # Drawn in place, never rebuilt while its levels are the same: the
         # same dial after the rack is drawn again (another tab and back).
         p.locator('.desk-tab[data-tab="vocal"]').click()
@@ -357,7 +399,7 @@ def test_the_amps_levels_turn_on_its_dials_with_the_old_faders_call_in_edit_and_
         dial.focus()
         p.keyboard.press("ArrowDown")
         until(lambda: abs(s.amp.carla.values()["Output Lvl"] - -3.0) < 1e-6)
-        expect(unit(p).locator(".desk-dial-value").nth(1)).to_have_text("−3.0 dB")
+        expect(unit(p).locator(".desk-dial-value").nth(1)).to_have_text("−3.0")
         settled(p)
         assert [x for x in sent if x[0] != "amp/parameter"] == [], "nothing else is sent for a level"
         page.close()
@@ -387,7 +429,7 @@ def test_more_opens_the_amps_panel_its_model_notes_levels_and_quality(browser):
         field.fill("-6")
         field.press("Enter")
         until(lambda: abs(s.amp.carla.values().get("Output Lvl", 0) - -6.0) < 1e-6)
-        expect(unit(p).locator(".desk-dial-value").nth(1)).to_have_text("−6.0 dB")
+        expect(unit(p).locator(".desk-dial-value").nth(1)).to_have_text("−6.0")
         # Every key in the panel a thumb high.
         for k in [load, picker, p.locator(".desk-panel-close")]:
             assert k.bounding_box()["height"] >= 44
@@ -825,7 +867,7 @@ def level_turned(s):
         unit(p).get_by_role("slider", name="amp Output Lvl").focus()
         p.keyboard.press("PageDown")
         until(lambda: abs(s.amp.carla.values()["Output Lvl"] - -3.0) < 1e-6)
-        expect(unit(p).locator(".desk-dial-value").nth(1)).to_have_text("−3.0 dB")
+        expect(unit(p).locator(".desk-dial-value").nth(1)).to_have_text("−3.0")
 
     return {"a level turned": (enter, leave)}
 

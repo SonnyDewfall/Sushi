@@ -1521,7 +1521,10 @@ What works in it so far:
   narrows nothing). A unit is one fixed height, with ears and screws: the
   plugin's name at the left, **cut with an ellipsis, all of it in its
   `title`**; **up to three dials**, each with its **value over its name
-  beside it, as tall as the dial and centred on it**; and its **light at the
+  beside it, as tall as the dial and centred on it**, the value its number
+  alone ("23", not "23 %"; `deskDialText`), all of it in the pair's
+  `title` and the dial's `aria-valuetext`, and in full in a panel's typed
+  field; and its **light at the
   far right, at the same place on every unit**, lit while the plugin is on
   (off, the name and dials fade). Round each dial's face, inside its 36 px
   box (the face 26 px across), **eleven ticks** at 0, 10 … 100 % of the
@@ -1553,7 +1556,8 @@ What works in it so far:
   run, kept while the agent is busy or silent). The unit shows "Amp" over
   the model's name, cut, its file and what the model calls itself in the
   `title`; its levels (the old card's faders, Input Lvl and Output Lvl) as
-  dials, each value and name beside it, all of both in the pair's `title`,
+  dials named "Input" and "Output" (`deskAmpLevelName`), each value and
+  name beside it, all of both in the pair's `title`,
   sent with the old fader's call (POST /amp/parameter, keyed as the old
   fader is, so a refusal marks it the same way) and **live in Play**, as
   the lock left them. Its light only shows (lit while the amp plays its

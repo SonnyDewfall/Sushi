@@ -8430,7 +8430,7 @@ document.addEventListener("keydown", (event) => {
 // be set (read-only, or not on the running plugin) is drawn, faded, and
 // takes nothing, as the knob does. What the knob says under it (read-only,
 // not in the profile, off Mix's curve, refused) is in the pair's title.
-function deskDial(unit, ctrl, { typed = false, io: given = null, format = null } = {}) {
+function deskDial(unit, ctrl, { typed = false, io: given = null, format = null, shown = null } = {}) {
   // The amp's levels (`deskAmpDial`) bring their own call and words.
   const key = given ? given.key : ctrl.kind === "mix" ? `m\u0000${unit.name}\u0000${ctrl.name}` : `p\u0000${unit.name}\u0000${ctrl.name}`;
   const io = given || (ctrl.kind === "mix" ? mixIo(unit, ctrl) : parameterIo(unit, ctrl));
@@ -8456,7 +8456,9 @@ function deskDial(unit, ctrl, { typed = false, io: given = null, format = null }
     if (inert) field.input.readOnly = true;
   }
   const value = field ? field.input : h("span", { class: "desk-dial-value" });
-  const name = h("span", { class: "desk-dial-name" }, ctrl.label);
+  // The name as the unit has room for it (`shown`: the amp's "Output"),
+  // all of it in the pair's title.
+  const name = h("span", { class: "desk-dial-name" }, shown || ctrl.label);
   const el = h("div", { class: `desk-dial-pair${inert ? " inert" : ""}`, "data-control": key }, dial,
     h("span", { class: "desk-dial-text" }, value, name));
   const draw = (v) => {
@@ -8464,10 +8466,13 @@ function deskDial(unit, ctrl, { typed = false, io: given = null, format = null }
     const p = v === null ? 0 : R.positionOf(ctrl, v);
     pointer.style.transform = `rotate(${R.deskDialAngle(p)}deg)`;
     const text = format ? format(v) : R.formatValue(ctrl, v);
-    if (field) field.show(text);
-    else if (value.textContent !== text) value.textContent = text;
+    // On a unit, the number without its unit, so it fits; in full in the
+    // pair's title, to a screen reader, and in the panel's typed field.
+    const words = R.deskDialText(text);
+    if (field) field.show(words.full);
+    else if (value.textContent !== words.short) value.textContent = words.short;
     dial.setAttribute("aria-valuenow", Math.round(p * 100));
-    dial.setAttribute("aria-valuetext", text);
+    dial.setAttribute("aria-valuetext", words.full);
     const failed = io.failed();
     el.classList.toggle("failed", !!failed);
     const said = [ctrl.missing ? "not on the running plugin" : ctrl.readOnly ? "read-only" : null, ...ctrl.notes, ...readNotes];
@@ -8912,7 +8917,7 @@ function drawDeskLimiter(regions, track) {
 function deskAmpDial(f, typed = false) {
   const ctrl = R.makeControl(f.name, { automatable: !f.disabled, value: null, min_domain_value: f.min, max_domain_value: f.max },
     { label: f.label, unit: f.unit, scale: "linear" });
-  return deskDial({ name: R.DESK_AMP }, ctrl, { typed, io: ampIo(f, ctrl),
+  return deskDial({ name: R.DESK_AMP }, ctrl, { typed, io: ampIo(f, ctrl), shown: typed ? null : f.short || null,
     format: (v) => R.ampText(f, v === null ? null : R.realOf(ctrl, v)) });
 }
 

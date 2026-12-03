@@ -6161,6 +6161,26 @@ export function deskRackPins(tab, { ampOn = null, amp = false } = {}) {
   return { amp: pinAmp, limiter, places: DESK_UNITS - (pinAmp ? 1 : 0) - (limiter ? 1 : 0) };
 }
 
+// A desk dial's value, as its unit shows it and in full (the review of
+// pull request 12): `short` the number alone, its unit dropped ("−3.0" for
+// "−3.0 dB", "23" for "23 %"), so the value fits the room a unit's dial has
+// beside it; `full` all of it, for the pair's title and the dial's
+// `aria-valuetext`. Words ("on", "not sent", a choice's label) are shown as
+// they are. `text` is what the control's own formatting says
+// (`formatValue`, `ampText`). The panel's typed fields show `full`.
+export function deskDialText(text) {
+  const full = typeof text === "string" ? text : String(text ?? "");
+  const m = /^([−-]?(?:\d+(?:\.\d+)?|∞)) (\S+)$/.exec(full);
+  return { short: m ? m[1] : full, full };
+}
+
+// An amp level's name on its unit: the word before "Lvl" or "Level"
+// ("Input", "Output"), all of it in the pair's title and the panel.
+export function deskAmpLevelName(label) {
+  const name = typeof label === "string" ? label : "";
+  return name.replace(/\s+(?:Lvl|Level)$/i, "") || name;
+}
+
 // The amp's unit, from the old card's view (`card`, `ampCard`'s): `{state,
 // kind, name, title, dials, light}`. `name` is the model's, as the old card
 // and the stage name it (by its file), cut on the unit, all of it in
@@ -6188,7 +6208,8 @@ export function deskAmpUnit(card) {
   const fault = card.down ? "Carla is not running: restart the rig to bring the amp back."
     : card.unwired ? card.unwired.title : m && m.problem ? m.problem : !m ? "The amp names no model." : null;
   return {
-    state: "up", kind: "Amp", name, title, dials: card.faders.slice(0, DESK_DIALS),
+    state: "up", kind: "Amp", name, title,
+    dials: card.faders.slice(0, DESK_DIALS).map((f) => ({ ...f, short: deskAmpLevelName(f.label) })),
     light: fault ? dark("Amp: not playing", `Amp: ${fault}`)
       : { on: true, label: "Amp: playing", title: `Amp: playing ${name}.\nIts light only shows: the amp is not switched off from here.` },
   };
