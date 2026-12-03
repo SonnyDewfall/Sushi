@@ -6520,9 +6520,14 @@ export function deskChannelKeys(name, opts = {}) {
 // (of channel `name`, `keys` its `deskChannelKeys`) now draws unarmed, held,
 // off or busy (the other channel gone, so Remove is "Last channel"; a
 // restart under way), so the line stops asking for a press that would do
-// nothing. An arm of another channel's key is not this one's to keep.
+// nothing. An arm of another channel's key is not this one's to keep, nor
+// one another part of the desk set (its `panel`: the Rig plate's Stop, the
+// library's), whose key may end in the same name (a rig called as one of
+// its channels: Stop's key is "stop\0guitar", Remove's on channel guitar
+// "remove\0guitar").
 export function deskArmKept(arm, keys, name) {
   if (!arm || typeof arm.key !== "string") return null;
+  if (arm.panel) return arm;
   const [which, of] = arm.key.split("\u0000");
   if (of !== name) return arm;
   const k = keys ? keys[which] : null;
@@ -6798,11 +6803,13 @@ export function deskPluginKey(entry, { locked = false, blocked = null, adding = 
 
 // The last rig up in this browser: the agent does not remember it, so the
 // page does, per browser, as it does the lock. `deskLastRigRead` is what a
-// kept value may be (a rig's plain name, nothing else); `deskLastRig` what
-// to keep now, the rig up if one is, else what was kept.
+// kept value may be (a rig's plain name, nothing else: one the agent's
+// POST /rig/up would take, its `CONFIG_NAME` and no ".."); `deskLastRig`
+// what to keep now, the rig up if one is, else what was kept.
 export const DESK_LAST_RIG_KEY = "sushi-rig.last-rig";
 export function deskLastRigRead(raw) {
-  return typeof raw === "string" && raw.length <= 128 && /^[^\s/\\.][^\s/\\]*$/.test(raw) ? raw : null;
+  return typeof raw === "string" && raw.length <= 128 && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(raw) && !raw.includes("..")
+    ? raw : null;
 }
 export function deskLastRig(prev, health) {
   const rig = health && health.ok ? health.body.rig || {} : {};
@@ -6864,17 +6871,44 @@ export function deskPowerKey(health, { last = null, rigs = null, pending = null,
   return { ...k, op: "pick", name: null, tone: null };
 }
 
+// Stop's second press, asked afresh which rig is up (`answer`, GET /rig's,
+// the agent's `describe_rig` as /health's `rig` is): null while it is
+// still `armed`, the rig the first press armed it for, so it may be
+// stopped; else `{text, title}`, why it was not, for the message line. A
+// pedal or another page may have switched rig, or stopped it, since the
+// page's last poll.
+export function deskStopRecheck(armed, answer) {
+  const called = armed || "the rig";
+  if (!answer || !answer.ok) {
+    return { text: "No agent · try again",
+      title: `Not stopped: ${called}. The agent did not answer when asked which rig is up: ${(answer && answer.reason) || "no reason given"}` };
+  }
+  const rig = answer.body || {};
+  if (rig.running && (rig.config_name ?? null) === (armed ?? null)) return null;
+  if (!rig.running) {
+    return { text: "Already stopped", title: `Not stopped: ${called} is no longer up. It was stopped from elsewhere (a pedal, another page, the CLI).` };
+  }
+  const now = rig.config_name || "another rig";
+  return { text: "Rig changed · not stopped",
+    title: `Not stopped: ${now} is up now, not ${called}, which Stop was armed for. It was switched from elsewhere (a pedal, `
+      + `another page, the CLI). To stop ${now}, press Stop twice.` };
+}
+
 // Save: the old page's (`save`, POST /rig/save), lit while the agent has
 // seen changes no save has written (`saveView`'s count), and pressable
 // unlit too, as the old Save is always offered (the count is only what the
 // agent saw). Off, the reason in its title, with no rig or no rig file to
-// save into; busy while a save, start, stop or switch runs. Live in Play.
+// save into; busy while a save, start, stop or switch runs: the agent's
+// (`saveView`), or this page's own (`pending`, as Start and Stop take it),
+// which the agent's /health has not said yet. Live in Play.
 // `{label, held, off, busy, lit, count, title, aria}`.
-export function deskSaveKey(health, { unsaved = null, saving = null, log = null, locked = false, fmt = (iso) => iso } = {}) {
+export function deskSaveKey(health, { unsaved = null, saving = null, log = null, locked = false, pending = null,
+  fmt = (iso) => iso } = {}) {
   const view = saveView(health, unsaved, saving, log, fmt);
   const count = view.dot.count;
   const off = view.blocked ? { text: view.running ? "No file" : "No rig", title: view.blocked } : null;
-  const busy = !off && view.save.disabled ? view.note : null;
+  const busy = off ? null : view.save.disabled ? view.note
+    : pending ? `${VERBS[pending.op] || "Busy with"} ${pending.name || "the rig"}…` : null;
   const base = view.running ? `Save to ${view.running}` : "Save";
   const first = count ? `Save ${count} unsaved change${count === 1 ? "" : "s"} into ${view.file}.`
     : `Nothing unsaved seen: Save writes ${view.file} anyway.`;
@@ -6904,9 +6938,12 @@ export function deskSaveKey(health, { unsaved = null, saving = null, log = null,
 // "agent" and the line says the agent's own first words.
 const REFUSED_HEADS = { start: "Not started", stop: "Not stopped", switch: "Not switched", restart: "Not restarted" };
 const REFUSAL_CAUSES = [
-  { key: "interface", test: (s) => /no live port with alias '/.test(s), text: "Interface not connected · plug it in",
+  { key: "interface", test: (s) => /no live port with alias ['"]/.test(s), text: "Interface not connected · plug it in",
     why: (s, again) => {
-      const devices = [...new Set([...s.matchAll(/no live port with alias '([^']+)'/g)].map((m) => m[1].split(":")[0]))];
+      // The alias as Python's repr writes it: in '…', or in "…" where it
+      // holds a "'" ("Kate's iD14:capture_AUX0").
+      const devices = [...new Set([...s.matchAll(/no live port with alias (?:'([^']+)'|"([^"]+)")/g)]
+        .map((m) => (m[1] || m[2]).split(":")[0]))];
       return `The audio interface${devices.length ? ` (${devices.join(", ")})` : ""} is not connected, or PipeWire does not `
         + `see it: plug it in, or unplug it and plug it in again, then ${again}. \`sushi-rig doctor\` names what it cannot find.`;
     } },
@@ -6976,14 +7013,21 @@ export function deskLifecycleWords(op, name, answer) {
 // switch or restart (/health's `last_error`, kind "lifecycle"), which
 // lights the Agent lamp: the line says it in the same words as the page's
 // own refusal (`deskLifecycleWords`), whichever the line shows newest (a
-// pedal's switch, another page's start). Null where those are.
+// pedal's switch, another page's start). Null where those are, and, with
+// a rig up, for all but a stop: a start, switch or restart refused before
+// is over once a rig is up (started from the CLI, say), and its advice
+// ("plug it in") is no longer what to do; the lamp says its own words. A
+// refused stop's rig is still up, and so is its advice. Its `also` is
+// kept in the words' title, as the lamp's own title keeps it.
 const LIFECYCLE_OPS = { up: "start", down: "stop", switch: "switch", restart: "restart" };
 export function deskLastErrorWords(e, rig = null) {
   if (!e || e.kind !== "lifecycle") return null;
   const command = Array.isArray(e.command) ? e.command : [];
   const op = LIFECYCLE_OPS[command[0]] || null;
   if (!op) return null;
+  if (rig && rig.running && op !== "stop") return null;
   const name = (op === "start" || op === "switch") && typeof command[1] === "string" ? command[1]
     : (rig && rig.config_name) || null;
-  return deskLifecycleWords(op, name, { ok: false, reason: e.message });
+  const reason = [e.message, ...(Array.isArray(e.also) ? e.also : [])].filter(Boolean).join("\n");
+  return deskLifecycleWords(op, name, { ok: false, reason });
 }

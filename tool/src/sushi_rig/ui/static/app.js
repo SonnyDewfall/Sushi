@@ -9703,10 +9703,14 @@ function deskPowerView() {
 }
 
 function deskSaveView(unsaved = null) {
-  return R.deskSaveKey(state.health, { unsaved, saving: state.saving, log: state.log, locked: state.locked, fmt: clock });
+  return R.deskSaveKey(state.health, { unsaved, saving: state.saving, log: state.log, locked: state.locked,
+    pending: state.pending, fmt: clock });
 }
 
+// While Stop's second press asks which rig is up, another press waits.
+let deskStopAsking = false;
 async function deskPowerPress() {
+  if (deskStopAsking) return;
   const k = deskPowerView();
   if (k.held) { deskRefuse(k.held); return; }
   if (k.off) { deskRefuse(k.off); return; }
@@ -9723,12 +9727,37 @@ async function deskPowerPress() {
     return;
   }
   deskArmClear();
+  // The second press stops the rig it was armed for, not whatever is up by
+  // then: the page's /health is up to a poll old, and a pedal or another
+  // page may have switched rig since (POST /rig/down names no rig, so it
+  // would stop the other). Asked afresh first (GET /rig, what /health's
+  // `rig` says); a switch between this answer and the POST is not caught.
+  deskStopAsking = true;
+  render();
+  let now;
+  try {
+    now = await request("GET", "/rig");
+  } finally {
+    deskStopAsking = false;
+  }
+  const changed = R.deskStopRecheck(k.name, now);
+  if (changed) {
+    fail("Not stopped", { reason: changed.title, words: changed });
+    render();
+    kick();
+    return;
+  }
   await lifecycle("stop", k.name);
 }
 
 // No rig kept to start: the Rigs tab, the focus on it, closing back to Start.
 function deskPickRig() {
-  if (deskLibTab() === "rigs") { deskLibraryFocusTab(); return; }
+  if (deskLibTab() === "rigs") {
+    // Open from the rig's name: Escape now comes back here, the key pressed.
+    state.deskPanel.open.from = "power";
+    deskLibraryFocusTab();
+    return;
+  }
   deskArmClear();
   state.deskPanel.open = { kind: "library", name: "rigs", from: "power" };
   deskLibraryOpened("rigs");
@@ -9749,8 +9778,13 @@ function renderDeskRigKeys(regions, unsaved) {
   const power = deskPowerView();
   deskLibKeyDraw(regions.power, power);
   regions.power.classList.toggle("go", power.tone === "go");
-  if (power.op === "pick") regions.power.setAttribute("aria-controls", "desk-panel");
-  else regions.power.removeAttribute("aria-controls");
+  if (power.op === "pick") {
+    regions.power.setAttribute("aria-controls", "desk-panel");
+    regions.power.setAttribute("aria-expanded", String(deskLibTab() === "rigs"));
+  } else {
+    regions.power.removeAttribute("aria-controls");
+    regions.power.removeAttribute("aria-expanded");
+  }
   const save = deskSaveView(unsaved);
   deskLibKeyDraw(regions.save, save);
   regions.save.classList.toggle("lit", save.lit);
@@ -10032,6 +10066,17 @@ window.sushiRigUpdaters = () => ({ rack: state.updaters.length + [...state.unitU
 window.addEventListener("storage", (event) => {
   if (event.key !== R.DISMISSED_KEY && event.key !== null) return;
   state.dismissed = readDismissedNow() || {};
+  render();
+});
+
+// Another tab saw a rig up: it is this browser's last rig too, so Start
+// here starts it. Cleared there (or the storage cleared), this tab keeps
+// what it had.
+window.addEventListener("storage", (event) => {
+  if (event.key !== R.DESK_LAST_RIG_KEY && event.key !== null) return;
+  const read = readLastRig();
+  if (!read || read === lastRig) return;
+  lastRig = read;
   render();
 });
 

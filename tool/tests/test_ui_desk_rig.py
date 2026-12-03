@@ -35,8 +35,9 @@ pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
-from test_ui_desk import DESK, LONG_ARM_MS, desk_page, lamp, modes, on_loop, until  # noqa: E402
+from test_ui_desk import DESK, LONG_ARM_MS, desk_page, lamp, modes, on_loop, recorder_ready, until  # noqa: E402
 from test_ui_desk_left import posts, press_held, settled  # noqa: E402
+from test_ui_desk_mix import chan_key, opened  # noqa: E402
 from ui_fake import Served, UiLifecycle  # noqa: E402
 
 from sushi_rig import agent_client, rig  # noqa: E402
@@ -142,6 +143,19 @@ def test_the_last_rig_is_a_plain_name_kept_from_whatever_rig_was_up(blank):
     assert got["key"] == LAST
 
 
+def test_a_kept_rig_is_only_a_name_the_agents_config_name_takes(blank):
+    """`deskLastRigRead` mirrors the agent's `CONFIG_NAME` (and its "..")
+    check for POST /rig/up, so Start never offers a name the agent refuses."""
+    from sushi_rig.agent import CONFIG_NAME
+
+    names = ["A.b-c_1", "9lives", "electric_board", "a..b", "-x", "_x", ".x", "a+b", "é", "a b", "a/b", "a\\b",
+             "a\n", "", "a:b", "x" * 128, "x" * 129]
+    got = rigjs(blank, "return arg.map((v) => R.deskLastRigRead(v));", names)
+    agent = [n if CONFIG_NAME.fullmatch(n) and ".." not in n and len(n) <= 128 else None for n in names]
+    assert got == agent
+    assert got[:3] == names[:3] and got[3:15] == [None] * 12 and got[15] == "x" * 128 and got[16] is None
+
+
 def test_start_starts_the_rig_kept_at_once_and_with_none_opens_the_rigs_never_a_disabled_choose(blank):
     got = rigjs(blank, """
       const k = (h, o) => R.deskPowerKey(h, o);
@@ -216,6 +230,8 @@ def test_save_is_lit_only_with_something_to_save_and_offered_unlit(blank):
         lit: k(arg.up, {unsaved: two}), litPlay: k(arg.up, {unsaved: two, locked: true}),
         clean: k(arg.up, {unsaved: {items: [], partial: false}}), unread: k(arg.up, {}),
         saving: k(arg.up, {unsaved: two, saving: {name: null}}), busy: k(arg.busy, {unsaved: two}),
+        mine: k(arg.up, {unsaved: two, pending: {op: 'switch', name: 'electric-delay'}}),
+        mineDown: k(arg.down, {unsaved: two, pending: {op: 'start', name: 'clean'}}),
         down: k(arg.down, {unsaved: two}), v1: k(arg.v1, {unsaved: two}),
       };""", {"up": health(UP), "busy": health(UP, busy="switch"), "down": health(),
               "v1": health({"running": True, "config_name": "old", "rig": None})})
@@ -228,8 +244,12 @@ def test_save_is_lit_only_with_something_to_save_and_offered_unlit(blank):
         k = got[name]
         assert (k["lit"], k["off"], k["busy"], k["held"]) == (False, None, False, None), name
         assert k["title"].startswith("Nothing unsaved seen: Save writes config/rigs/clean.yaml anyway."), k
-    for name in ("saving", "busy"):
+    for name in ("saving", "busy", "mine"):
         assert got[name]["busy"] is True and got[name]["lit"] is False, name
+    # This page's own start, stop or switch, before /health says the agent
+    # is busy with it.
+    assert got["mine"]["title"] == "Save to clean\nSwitching to electric-delay…"
+    assert got["mineDown"]["off"]["text"] == "No rig" and got["mineDown"]["busy"] is False
     assert got["saving"]["title"] == "Save to clean\nSaving clean…"
     assert (got["down"]["off"]["text"], got["down"]["lit"]) == ("No rig", False)
     assert got["v1"]["off"]["text"] == "No file" and "v1 config" in got["v1"]["off"]["title"]
@@ -260,6 +280,12 @@ def test_a_refused_start_says_what_is_wrong_and_what_to_do_with_the_agents_words
                              code="rig_problem"))
     assert (switched["cause"], switched["text"]) == ("interface", "Interface not connected · plug it in")
     assert switched["title"].startswith("Not switched: electric-chorus.\n") and "then switch again" in switched["title"]
+    # An alias holding a "'" is in double quotes, as Python's repr writes it.
+    quoted = words(blank, "start", "kates", refused("kates.yaml cannot be wired on this machine:\n  role 'guitar-in': "
+                                                   "no live port with alias \"Kate's iD14:capture_AUX0\" — is the interface "
+                                                   "connected, and is this its current name?"))
+    assert (quoted["cause"], quoted["text"]) == ("interface", "Interface not connected · plug it in")
+    assert "The audio interface (Kate's iD14) is not connected" in quoted["title"]
     # The other refusals a start meets, each in a few words.
     cases = [
         (refused(real["gone"]), "gone", "Rig file gone · choose another"),
@@ -333,6 +359,68 @@ def test_the_page_says_its_own_refusal_in_these_words_and_the_agent_lamp_says_th
     assert [i["title"] for i in got["lampLive"]] == ["Engine: last error"]
     # The lamp itself is as it was: red, "last error".
     assert (got["lampWord"]["state"], got["lampWord"]["word"]) == ("bad", "last error")
+
+
+def test_with_a_rig_up_the_lamp_gives_no_start_advice_and_keeps_what_else_the_agent_said(blank):
+    """A start refused before is over once a rig is up (started from the CLI,
+    say): its "plug it in" is no longer what to do, so the Agent lamp's item
+    on the line is the lamp's own. A refused stop's rig is still up, and so
+    is its advice. The agent's `also` stays in the item's title either way."""
+    real = refusals()
+    got = rigjs(blank, """
+      const items = (rig, e) => R.deskLampItems(R.deskLamps({ok: true, status: 200, body: {rig, agent: {last_error: e}}},
+        {ok: true, status: 200, body: {}}, arg.ready));
+      const up = {running: true, config_name: 'electric_board'};
+      const e = (command) => ({kind: 'lifecycle', command, message: arg.real, also: ['the rig then: electric_board']});
+      return {
+        upStart: items(up, e(['up', 'electric-chorus'])), upSwitch: items(up, e(['switch', 'electric-chorus'])),
+        upRestart: items(up, e(['restart'])), upStop: items(up, e(['down'])),
+        downStart: items({running: false}, e(['up', 'electric-chorus'])),
+        words: R.deskLastErrorWords(e(['up', 'electric-chorus']), up),
+      };""", {"real": real["interface"], "ready": {"ok": True, "status": 200, "body": {"state": "idle"}}})
+    for name in ("upStart", "upSwitch", "upRestart"):
+        assert [i["title"] for i in got[name]] == ["Agent: last error"], name
+        assert "plug it in" not in got[name][0]["detail"] and "the rig then: electric_board" in got[name][0]["detail"]
+    assert got["words"] is None
+    assert [i["title"] for i in got["upStop"]] == ["Interface not connected · plug it in"]
+    assert [i["title"] for i in got["downStart"]] == ["Interface not connected · plug it in"]
+    for name in ("upStop", "downStart"):
+        assert got[name][0]["detail"].endswith(f"{real['interface']}\nthe rig then: electric_board"), name
+
+
+def test_a_channel_panel_keeps_the_plates_arm_whatever_the_names(blank):
+    """`deskArmKept` judges only its own channel's arms. Stop's key is
+    "stop\\0<rig>", so a rig named as one of its channels (rig guitar,
+    channel guitar, its panel open) once let Stop go the moment it armed."""
+    got = rigjs(blank, """
+      const stop = {key: R.deskArmKey('stop', 'guitar'), what: 'sure', panel: 'plate'};
+      const lib = {key: R.deskArmKey('switch', 'guitar'), what: 'sure', panel: 'library', tab: 'rigs'};
+      const remove = {key: R.deskArmKey('remove', 'guitar'), what: 'sure'};
+      const keys = {remove: {armed: false}, stop: {armed: false}, switch: {armed: false}};
+      return {
+        stop: R.deskArmKept(stop, keys, 'guitar'), lib: R.deskArmKept(lib, keys, 'guitar'),
+        removeLet: R.deskArmKept(remove, keys, 'guitar'), removeKept: R.deskArmKept(remove, {remove: {armed: true}}, 'guitar'),
+        other: R.deskArmKept(remove, keys, 'vocal'),
+      };""")
+    assert got["stop"]["panel"] == "plate" and got["lib"]["panel"] == "library"
+    assert got["removeLet"] is None and got["removeKept"]["what"] == "sure" and got["other"]["what"] == "sure"
+
+
+def test_stops_second_press_stops_only_the_rig_it_was_armed_for(blank):
+    got = rigjs(blank, """
+      const rig = (body) => ({ok: true, status: 200, body});
+      return {
+        same: R.deskStopRecheck('electric_board', rig({running: true, config_name: 'electric_board'})),
+        nameless: R.deskStopRecheck(null, rig({running: true})),
+        switched: R.deskStopRecheck('electric_board', rig({running: true, config_name: 'electric-delay'})),
+        stopped: R.deskStopRecheck('electric_board', rig({running: false})),
+        silent: R.deskStopRecheck('electric_board', {ok: false, status: 0, reason: 'Failed to fetch'}),
+      };""")
+    assert got["same"] is None and got["nameless"] is None
+    assert got["switched"]["text"] == "Rig changed · not stopped"
+    assert got["switched"]["title"].startswith("Not stopped: electric-delay is up now, not electric_board, which Stop was armed for.")
+    assert got["stopped"]["text"] == "Already stopped"
+    assert got["silent"]["text"] == "No agent · try again" and "Failed to fetch" in got["silent"]["title"]
 
 
 # --------------------------------------------------------------------------- #
@@ -672,9 +760,12 @@ def test_save_is_lit_with_something_to_save_and_writes_the_file(browser):
         expect(line(p)).to_have_text("Saved electric_board")
         expect(save).not_to_have_class(LIT)
         assert sent == [("rig/save", {})]
-        # Unlit and pressed: it saves all the same, as the old Save does.
-        save.click()
-        until(lambda: len(sent) == 2)
+        # Unlit and pressed: it saves all the same, as the old Save does;
+        # its answer in and drawn before the rig goes.
+        with p.expect_response(lambda r: r.url.endswith("/rig/save")) as answered:
+            save.click()
+        assert answered.value.status == 200 and len(sent) == 2
+        expect(save).not_to_have_attribute("aria-disabled", "true")
         # No rig: off, in place, a press says why and sends nothing.
         agent_client.ask(s.url, "POST", "/rig/down", {})
         expect(save).to_have_attribute("aria-disabled", "true")
@@ -700,23 +791,46 @@ def test_a_refused_start_says_what_to_do_through_the_agents_own_answer(browser, 
         page = down_page(browser, s, last="electric-chorus")
         p = page.page
         record_ready(p)
+        # The agent's record of the refusal held back from the page's polls
+        # at first, so that the line has only the page's own item on it.
+        held = {"on": True}
+
+        def health_without_its_record(route):
+            answer = route.fetch()
+            body = answer.json()
+            if held["on"]:
+                body["agent"]["last_error"] = None
+            route.fulfill(response=answer, json=body)
+
+        p.route("**/health", health_without_its_record)
         with p.expect_response(lambda r: r.url.endswith("/rig/up")) as answered:
             power(p).click()
         until(lambda: life.calls == [["up", "electric-chorus"]])
+        # The page's own item: its words, the lamp still green.
         expect(line(p)).to_have_text(text)
+        settled(p)
+        expect(lamp(p, "agent")).to_have_attribute("data-state", "ok")
         # What the agent answered: 409, its reason the supervisor's words, no code.
         status, body = answered.value.status, answered.value.json()
         assert status == 409 and body["reason"] == reason and "code" not in body
         title = p.locator(".desk-msg").get_attribute("title")
         assert title.startswith(f"{text}\nNot started: electric-chorus.\n") and title.endswith(reason), title
-        # The agent's record of it lights the Agent lamp; the lamp's own
-        # notice on the line, seen after, says the same words.
+        # The agent's record of it, as /health gives it, makes the lamp's
+        # own item: the same words, and the agent's record whole.
+        _, now = agent_client.ask(s.url, "GET", "/health")
+        record = now["agent"]["last_error"]
+        assert record["kind"] == "lifecycle" and record["command"][0] == "up" and record["message"].endswith(reason)
+        item = rigjs(p, "return R.deskLampItems(R.deskLamps({ok: true, status: 200, body: arg}, null, null));", now)
+        assert [i["title"] for i in item] == [text] and item[0]["id"].startswith("lamp:agent:")
+        assert item[0]["detail"].startswith("Not started: electric-chorus.\n") and item[0]["detail"].endswith(record["message"])
+        # Let through: the lamp lights, and the line, its item now newest,
+        # says the same words.
+        held["on"] = False
         expect(lamp(p, "agent")).to_have_attribute("data-state", "bad")
-        settled(p)
         settled(p)
         expect(line(p)).to_have_text(text)
         title = p.locator(".desk-msg").get_attribute("title")
-        assert title.startswith(f"{text}\nNot started: electric-chorus.\n") and title.endswith(reason), title
+        assert title == f"{text}\n{item[0]['detail']}", title
         expect(p.locator(".desk-rig-word")).to_have_text("Off")
         expect(power(p)).to_have_text("Start")
         if cause == "interface":
@@ -775,6 +889,193 @@ def test_play_holds_none_of_the_plate_and_stop_still_asks(browser):
         expect(power(p)).to_have_text("Stop")
         expect(p.locator(".desk-play")).to_have_class(LIT)
         assert rigjs(p, "return R.playRule('song');") == "live" and rigjs(p, "return R.playRule('next');") == "live"
+        page.close()
+
+
+def test_stops_second_press_stops_nothing_where_the_rig_was_switched_since_the_page_last_looked(browser):
+    """A pedal switches the rig between Stop's two presses, before the page's
+    next poll: POST /rig/down names no rig, so it would stop the other. The
+    press asks the agent which rig is up (GET /rig) first. The page's polls
+    are held at the rig armed for, so the arm stands until the press."""
+    with Served() as s:
+        page = desk_page(browser, s)
+        p = page.page
+        recorder_ready(p)
+        sent = posts(p, "/rig/down")
+        _, before = agent_client.ask(s.url, "GET", "/health")
+
+        def as_before(route):
+            answer = route.fetch()
+            body = answer.json()
+            body["rig"] = before["rig"]
+            route.fulfill(response=answer, json=body)
+
+        p.route("**/health", as_before)
+        stop = power(p)
+        stop.click()
+        expect(stop).to_have_text("Sure?")
+        s.lifecycle.rig = "electric-delay"  # a pedal's switch, as the agent sees it
+        settled(p)
+        settled(p)
+        expect(stop).to_have_text("Sure?")
+        stop.click()
+        expect(line(p)).to_have_text("Rig changed · not stopped")
+        expect(p.locator(".desk-msg")).to_have_attribute(
+            "title", re.compile(r"Not stopped: electric-delay is up now, not electric_board, which Stop was armed for\."))
+        expect(stop).to_have_text("Stop")
+        settled(p)
+        assert sent == [] and s.lifecycle.calls == []
+        # The page sees the switch: two presses stop the rig up now.
+        p.unroute("**/health")
+        expect(stop).to_have_attribute("title", re.compile(r"^Stop electric-delay: "))
+        stop.click()
+        expect(stop).to_have_text("Sure?")
+        stop.click()
+        until(lambda: s.lifecycle.calls == [["down"]])
+        expect(line(p)).to_have_text("Stopped")
+        assert [x[1] for x in sent] == [{}]
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def test_stops_arm_lets_go_when_the_rig_stops_or_switches_elsewhere(browser):
+    """`renderDesk` keeps a plate arm only while Stop draws armed: a rig
+    stopped or switched by a pedal, another page or the CLI lets it go."""
+    for how in ("stopped", "switched"):
+        with Served() as s:
+            page = desk_page(browser, s)
+            p = page.page
+            recorder_ready(p)
+            stop = power(p)
+            stop.click()
+            expect(stop).to_have_text("Sure?")
+            expect(line(p)).to_have_text(re.compile("^Press Stop again"))
+            if how == "stopped":
+                agent_client.ask(s.url, "POST", "/rig/down", {})
+                expect(stop).to_have_text("Start")
+            else:
+                s.lifecycle.rig = "electric-delay"
+                expect(stop).to_have_attribute("title", re.compile(r"^Stop electric-delay: "))
+                expect(stop).to_have_text("Stop")
+            expect(stop).not_to_have_class(ARMED)
+            expect(line(p)).not_to_have_text(re.compile("Press Stop again"))
+            assert p.evaluate("() => document.querySelectorAll('.armed').length") == 0
+            # And a press now is a first press again: it asks, it does not stop.
+            calls = list(s.lifecycle.calls)
+            if how == "switched":
+                stop.click()
+                expect(stop).to_have_text("Sure?")
+                settled(p)
+                assert s.lifecycle.calls == calls
+            p.unroute_all(behavior="wait")
+            page.close()
+
+
+def test_another_keys_question_lets_stop_go_and_a_channel_named_as_the_rig_keeps_it(browser):
+    """One question at a time: Remove armed on a channel's panel lets Stop
+    go. And a channel named as the rig (its panel open) keeps Stop's arm,
+    which `deskArmKept` once took for the channel's own."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s, unlocked=True)
+        p = page.page
+        p.add_init_script(f"window.SUSHI_TEST_ARM_MS = {LONG_ARM_MS};")
+        p.reload()
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        opened(p, "vocal")
+        stop = power(p)
+        stop.click()
+        expect(stop).to_have_text("Sure?")
+        remove = chan_key(p, "remove")
+        remove.click()
+        expect(remove).to_have_text("Sure?")
+        expect(stop).to_have_text("Stop")
+        expect(stop).not_to_have_class(ARMED)
+        expect(line(p)).to_have_text("Press Remove again to remove vocal and its chain")
+        # And back: Stop's question lets Remove's go.
+        stop.click()
+        expect(stop).to_have_text("Sure?")
+        expect(remove).to_have_text("Remove")
+        expect(line(p)).to_have_text(re.compile("^Press Stop again"))
+        settled(p)
+        assert s.lifecycle.calls == []
+        page.close()
+    # A rig named as one of its channels: the stand-in's vocal, up as "vocal".
+    with Served(lifecycle=UiLifecycle(up="vocal")) as s:
+        page = desk_page(browser, s, unlocked=True)
+        p = page.page
+        p.add_init_script(f"window.SUSHI_TEST_ARM_MS = {LONG_ARM_MS};")
+        p.reload()
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        opened(p, "vocal")
+        stop = power(p)
+        stop.click()
+        expect(stop).to_have_text("Sure?")
+        settled(p)
+        settled(p)
+        expect(stop).to_have_text("Sure?")
+        expect(stop).to_have_class(ARMED)
+        expect(line(p)).to_have_text("Press Stop again to stop vocal: the sound stops")
+        stop.click()
+        until(lambda: s.lifecycle.calls == [["down"]])
+        page.close()
+
+
+def test_a_rig_another_tab_saw_up_is_the_one_start_starts_here(browser):
+    """The last rig is kept per browser: another tab's (its `noteLastRig`
+    writing the key) is this tab's too, at once, through the `storage`
+    event, as dismissed problems are. A value no rig could have is not, and
+    a key cleared there leaves this tab's."""
+    with Served(lifecycle=UiLifecycle(up=None)) as s:
+        context = browser.new_context(viewport={"width": 1280, "height": 800})
+        errors = []
+        p = context.new_page()
+        p.on("pageerror", lambda e: errors.append(str(e)))
+        p.goto(s.url + "/#desk")
+        p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
+        p.evaluate(f"() => localStorage.setItem('{LAST}', 'electric_board')")
+        p.reload()
+        start = power(p)
+        expect(start).to_have_attribute("title", re.compile(r"^Start electric_board, "))
+        other = context.new_page()
+        other.goto(s.url + "/profiles")
+        other.evaluate(f"() => localStorage.setItem('{LAST}', 'electric-delay')")
+        expect(start).to_have_attribute("title", re.compile(r"^Start electric-delay, "))
+        expect(p.locator(".desk-rig-name")).to_have_text("electric-delay")
+        other.evaluate(f"() => localStorage.setItem('{LAST}', '../nope')")
+        other.evaluate(f"() => localStorage.removeItem('{LAST}')")
+        other.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
+        settled(p)
+        expect(start).to_have_attribute("title", re.compile(r"^Start electric-delay, "))
+        start.click()
+        until(lambda: s.lifecycle.calls == [["up", "electric-delay"]])
+        context.close()
+        assert errors == []
+
+
+def test_start_opens_the_rigs_and_takes_them_over_from_the_rigs_name(browser):
+    """With nothing kept, Start controls the panel (`aria-controls`,
+    `aria-expanded`); pressed while the rig's name has the Rigs tab open,
+    Escape comes back to Start, the key pressed last."""
+    with Served(lifecycle=UiLifecycle(up=None)) as s:
+        page = down_page(browser, s)
+        p = page.page
+        start = power(p)
+        expect(start).to_have_attribute("aria-controls", "desk-panel")
+        expect(start).to_have_attribute("aria-expanded", "false")
+        p.locator('[data-opener="rig"]').click()
+        expect(p.locator('.desk-panel-tab[data-tab="rigs"]')).to_have_attribute("aria-selected", "true")
+        expect(start).to_have_attribute("aria-expanded", "true")
+        start.click()
+        expect(p.locator('.desk-panel-tab[data-tab="rigs"]')).to_be_focused()
+        p.keyboard.press("Escape")
+        expect(p.locator("#desk-panel")).to_be_hidden()
+        expect(start).to_be_focused()
+        expect(start).to_have_attribute("aria-expanded", "false")
+        page.close()
+    with Served() as s:
+        page = desk_page(browser, s)
+        expect(power(page.page)).not_to_have_attribute("aria-expanded", re.compile("."))
+        expect(power(page.page)).not_to_have_attribute("aria-controls", re.compile("."))
         page.close()
 
 
