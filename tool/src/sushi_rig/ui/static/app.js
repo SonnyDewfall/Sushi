@@ -698,6 +698,11 @@ async function poll() {
     // The pedals on the desk: what each unit's pedal key shows and offers.
     if (state.screen === "desk" && health.ok && (health.body.rig || {}).running && (health.body.rig || {}).rig) {
       inBackground("midi", refreshMidi);
+      // And the running rig's file and the machine's roles, as the rack's
+      // strips read them: which channels a blend drives (a strip's fader),
+      // and a channel's input, order, load and remove in the panel.
+      inBackground("roles", refreshRoles);
+      inBackground("running channels", refreshRunningChannels);
     }
     // Whether the running rig's file differs from what plays (#142).
     if (state.screen !== "newrig") inBackground("reload", refreshReload);
@@ -2693,13 +2698,12 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     wheelRest = rest;
     if (notches) step(notches, event.shiftKey);
   });
+  // The keys: R.volumeKey's, the desk's strips' too (the top, never down to it).
   input.addEventListener("keydown", (event) => {
-    const steps = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 };
-    if (event.key in steps) step(steps[event.key], event.shiftKey);
-    else if (event.key === "Home") set(-Infinity);
-    else if (event.key === "End") { if (!(dbNow() > maxDb)) set(maxDb); }  // the top, never down to it
-    else return;
+    const next = R.volumeKey(event.key, dbNow(), { shift: event.shiftKey, max: maxDb, hard: maxDb < R.VOLUME_MAX_DB });
+    if (!next) return;
     event.preventDefault();
+    if (!next.unchanged) set(next.db);
   });
   updaters.push((ctx) => {
     live = !!ctx.live;
@@ -6706,16 +6710,36 @@ function stripsRegion(el, model, unsaved) {
 
   if (view.blocked) { patch(parts.foot, "blocked", () => []); return; }
   const sources = w.adding && filesReady() ? R.sourceChoices(state.rigs, state.rigChannels) : null;
-  const busy = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
   const focus = focusedName(parts.foot);
   if (ready) {
     loadActivity(view);
     removeActivity(view, filed);
   }
   reloadActivity(view);
-  // What an edit of the file said and the reload that plays it (#142), in
-  // the activity zone (#245), with the chip of the channel it was about:
-  // "Live" or "Restart?", as the agent's diff says, and Reload.
+  wiringActivity(view);
+  const rebuilt = patch(parts.foot, JSON.stringify([ready, view.rig, view.channels.map((c) => c.name), choices,
+    w.adding && [w.adding.input, w.adding.width, w.adding.from], sources, w.pending,
+    view.unsaved]), () => [
+    !ready ? null
+      : w.adding && !sources ? h("p", { class: "sub" }, "Reading…")
+        : w.adding ? addChannelForm(parts.foot, view, choices, sources)
+          : h("button", { class: "save-act add-channel", disabled: !!w.pending,
+            onclick: () => {
+              w.adding = R.newChannel(choices, view.channels); w.result = null; render();
+              inBackground("rig channels", refreshAllRigChannels);
+            } }, "Add channel"),
+  ]);
+  if (rebuilt) refocus(parts.foot, focus);
+  if (ready) drawAddCheck(parts.foot, view);
+}
+
+// What an edit of the file said and the reload that plays it (#142), in
+// the activity zone (#245), with the chip of the channel it was about:
+// "Live" or "Restart?", as the agent's diff says, and Reload. The desk's
+// message line says the same result (its offer and question are the rack's).
+function wiringActivity(view) {
+  const w = state.wiring;
+  const busy = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
   if (w.result) {
     const result = w.result;
     const reloads = result.ok && result.offer && result.offer.op === "reload";
@@ -6734,20 +6758,6 @@ function stripsRegion(el, model, unsaved) {
       yes: restartForEdit, no: () => { w.restartConfirm = false; render(); }, pending: !!state.pending || !!busy,
       detail: `Restart ${view.rig} to play the edit: the sound cuts out while it restarts.` });
   }
-  const rebuilt = patch(parts.foot, JSON.stringify([ready, view.rig, view.channels.map((c) => c.name), choices,
-    w.adding && [w.adding.input, w.adding.width, w.adding.from], sources, w.pending,
-    view.unsaved]), () => [
-    !ready ? null
-      : w.adding && !sources ? h("p", { class: "sub" }, "Reading…")
-        : w.adding ? addChannelForm(parts.foot, view, choices, sources)
-          : h("button", { class: "save-act add-channel", disabled: !!w.pending,
-            onclick: () => {
-              w.adding = R.newChannel(choices, view.channels); w.result = null; render();
-              inBackground("rig channels", refreshAllRigChannels);
-            } }, "Add channel"),
-  ]);
-  if (rebuilt) refocus(parts.foot, focus);
-  if (ready) drawAddCheck(parts.foot, view);
 }
 
 function wiringRow(view, c, choices) {
