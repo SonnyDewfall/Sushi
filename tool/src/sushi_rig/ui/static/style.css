@@ -2024,7 +2024,7 @@ html.on-desk .visualiser-settings { display: none; }
   scrollbar-color: var(--dim) var(--card-low); border-top: 1px solid var(--line); padding-top: var(--space-2);
 }
 .desk-panel-body .detail { display: flex; flex-direction: column; gap: var(--space-3); }
-.desk-panel .group h3, .desk-panel-pedal h3 {
+.desk-panel .group h3, .desk-panel-pedal h3, .desk-chan-section h3 {
   margin: 0 0 var(--space-2); font-family: var(--display); font-weight: 600; font-size: var(--size-small); line-height: 1;
   letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
 }
@@ -2075,3 +2075,100 @@ html.on-desk .visualiser-settings { display: none; }
 /* A plugin switched off: its tape, name and dials fade; the light says it. */
 .desk-unit[data-on="false"] .desk-unit-tape, .desk-unit[data-on="false"] .desk-unit-name,
 .desk-unit[data-on="false"] .desk-dials { opacity: var(--fade); }
+
+/* The pedal's labels in the panel and its popover, in sentence case (the
+   review's observation 16): the old row's words, their first letter raised. */
+.desk-panel .pedal-pick .label, .desk-pedal-pop .pedal-pick .label,
+.desk-panel .pedal-panel .sub, .desk-pedal-pop .pedal-panel .sub { display: block; }
+.desk-panel .pedal-pick .label::first-letter, .desk-pedal-pop .pedal-pick .label::first-letter,
+.desk-panel .pedal-panel .sub::first-letter, .desk-pedal-pop .pedal-panel .sub::first-letter { text-transform: uppercase; }
+
+/* The mix (the plan's pull request 9): a strip per channel in a frame of
+   fixed size, two in sight. A strip's width is half the frame's whatever
+   the count: past two the frame scrolls sideways a strip at a time, its
+   scrollbar not drawn (the count in the head says there are more), and
+   fewer leave a blank strip. Each strip: the channel's name, cut; its
+   fader, a 6 px track, the accent's fill from the bottom and a cap 24 px
+   high, faded while held; its level in a well; More, a key a thumb high.
+   Nothing in a strip changes size with its value, its name or its state. */
+.desk-mix-head { display: flex; align-items: center; gap: var(--space-2); height: 20px; flex: none; min-width: 0; }
+.desk-mix-head .desk-legend { flex: none; }
+.desk-mix-count {
+  flex: 1; min-width: 0; height: 20px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: var(--size-small); font-weight: 600; line-height: 20px; color: var(--accent-soft);
+}
+.desk-mix-frame {
+  flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-auto-columns: calc((100% - var(--space-2)) / 2);
+  gap: var(--space-2); padding-bottom: var(--space-1); overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; scroll-snap-type: x mandatory;
+}
+.desk-mix-frame::-webkit-scrollbar { display: none; }
+.desk-strip { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); scroll-snap-align: start; }
+.desk-strip-name {
+  flex: none; height: 20px; text-align: center; font-family: var(--display); font-weight: 600; font-size: var(--size-strong);
+  line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.desk-strip.open .desk-strip-name { color: var(--accent); }
+/* The fader's row: the fader in the middle; at its left the place of the
+   blend's cuffs (the plan's pull request 12), kept empty, as tall as the
+   fader, so cuffs can come without moving it. */
+.desk-strip-fader { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr); }
+.desk-fader-cuffs { grid-column: 1; justify-self: end; width: 6px; }
+.desk-fader { grid-column: 2; position: relative; border-radius: var(--radius-box); cursor: ns-resize; touch-action: none; }
+.desk-fader:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.desk-fader-track {
+  position: absolute; left: 50%; top: 0; bottom: 0; width: 6px; margin-left: -3px; border-radius: var(--radius-round);
+  background: var(--ground); box-shadow: inset 0 1px 2px var(--black);
+}
+/* The fill and the cap from `--at`, the travel (0 at -inf, 1 at the top):
+   the cap's middle at the value, the fill up to it. */
+.desk-fader-fill {
+  position: absolute; left: 0; right: 0; bottom: 0; border-radius: var(--radius-round); background: var(--accent);
+  height: calc(var(--at, 0) * (100% - 24px) + 12px);
+}
+.desk-fader-cap {
+  position: absolute; left: 0; right: 0; height: 24px; bottom: calc(var(--at, 0) * (100% - 24px));
+  border-radius: 4px; background: var(--edge); border: 1px solid var(--rack-shadow);
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 3px 0 var(--rack-shadow);
+}
+.desk-fader.dragging { cursor: grabbing; }
+.desk-fader.held, .desk-fader.off { opacity: var(--fade); cursor: default; }
+.desk-fader.failed .desk-fader-cap { border-color: var(--refused); }
+.desk-strip-db {
+  flex: none; height: 32px; display: flex; align-items: center; justify-content: center; padding: 0 var(--space-1);
+  font-family: var(--mono); font-size: var(--size-body); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden;
+}
+.desk-strip-more { width: 100%; height: var(--control); padding: 0; }
+.desk-strip-more.open { background: var(--accent-ground); border-color: var(--accent); color: var(--accent); }
+/* The frame cuts what passes its edges: a key's ring drawn inside it. */
+.desk-mix .desk-key:focus-visible { outline-offset: -4px; }
+/* A blank strip: its parts as sockets, nothing to press. */
+.desk-strip-blank .desk-fader { cursor: default; }
+.desk-strip-blank .desk-fader-track { opacity: var(--fade); }
+.desk-strip-blank .desk-strip-more { height: var(--control); }
+
+/* A channel's panel: Input, Order, Load and Remove, a row each a thumb
+   high, its words and wells at fixed widths, its keys the desk's, each
+   one size whatever it says. A key armed for its second press is red,
+   its word the question, as the desk's Undo is when it asks. */
+.desk-chan { display: flex; flex-direction: column; gap: var(--space-3); }
+.desk-chan[hidden], .desk-panel-body[hidden] { display: none; }
+.desk-chan-row { display: flex; align-items: center; gap: var(--space-2); height: var(--control); min-width: 0; }
+.desk-chan-now, .desk-chan-goes {
+  flex: 1; min-width: 0; height: var(--control); padding: 0 var(--space-3); line-height: 42px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.desk-chan-row + .desk-chan-row { margin-top: var(--space-2); }
+.desk-chan-pickers { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-2); height: var(--control); }
+/* A picker's word beside it, not over it: the row stays a thumb high. */
+.desk-chan-pickers .selector { flex: 1 1 0; min-width: 0; flex-direction: row; align-items: center; gap: var(--space-2); }
+.desk-chan-pickers .selector .label { flex: none; }
+.desk-chan-pickers .selector select { flex: 1; min-width: 0; }
+.desk-chan-says { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.desk-chan-key { width: 104px; height: var(--control); }
+.desk-chan-key[aria-disabled="true"] { opacity: var(--fade); cursor: default; }
+.desk-chan-key.failed { border-color: var(--refused); }
+.desk-chan-key.armed {
+  opacity: 1; background: var(--recording); color: var(--on-muted);
+  box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red);
+}

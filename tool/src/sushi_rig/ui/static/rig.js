@@ -6377,6 +6377,9 @@ export function deskAskOf(result) {
 // press is; `busy` while its own call is in flight; `armed` while it asks
 // (`deskArmPress`), its `label` the question and `tell` what the line says.
 //
+// `change` is what Apply sends (`inputCall`'s): the input and the width
+// where the draft differs from the file.
+//
 // `opts`: `locked`; `rig` (the running rig's name) or `blocked` (why no
 // file can be edited, `wiringView`'s); `filed`, the file's channels
 // (`{name, input, width, plugins}`), or null while not read; `draft`, the
@@ -6459,7 +6462,9 @@ export function deskChannelKeys(name, opts = {}) {
     off: !choice ? { text: "Choose first", title: `Choose a channel to load onto ${name} first.` }
       : !withAmp ? { text: "No amp", title: `${choice.rig} has no amp to bring, or ${rig} has one already.` } : null,
     busy: filedBusy, busyTitle,
-    tells: () => `${rig} gains ${choice.rig}'s amp and restarts: press With amp again to load`,
+    tells: (asked) => (asked === "midi" ? `MIDI names what the load replaces: press With amp again to drop it and load ${from}`
+      : asked === "discard" ? `Unsaved changes: press With amp again to drop them and load ${from}`
+        : `${rig} gains ${choice.rig}'s amp and restarts: press With amp again to load`),
     title: withAmp ? `Load ${from} onto ${name} with ${choice.rig}'s amp: ${rig} gains that amp, and restarts with it.` : null });
 
   // Remove: Undo cannot take a channel back without a restart, so it asks
@@ -6474,5 +6479,5 @@ export function deskChannelKeys(name, opts = {}) {
         : asked === "discard" ? `Unsaved changes: press Remove again to drop them and remove ${name}`
           : `Press Remove again to remove ${name} and its chain`),
     title: goes ? `${goes.title} Press twice: a first press asks.` : null });
-  return { apply, left, right, load, amp, remove, goes, ask: { load: loadAsk, remove: removeAsk } };
+  return { apply, left, right, load, amp, remove, goes, change, ask: { load: loadAsk, remove: removeAsk } };
 }
