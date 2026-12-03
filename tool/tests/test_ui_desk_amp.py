@@ -573,6 +573,28 @@ def test_play_holds_the_amps_more_and_closes_its_panel(browser):
         page.close()
 
 
+SHADOWS = """(e) => getComputedStyle(e).boxShadow.split(/,(?![^(]*\\))/).map((s) => s.trim())"""
+
+
+def test_a_light_that_only_shows_is_flat_and_set_in_not_a_raised_key(browser):
+    """The amp's light and the limiter's take no press, so neither has a
+    key's raised edge: every shadow on them is inset, and none is the
+    plugin's light's."""
+    with Served(amp=True) as s:
+        page = amp_desk(browser, s)
+        p = page.page
+        amp_drawn(p)
+        key = p.locator('.desk-unit[data-unit="overdrive"] .desk-light').evaluate(SHADOWS)
+        assert any("inset" not in part for part in key), f"a plugin's light is a raised key: {key}"
+        shown = unit(p).locator(".desk-light").evaluate(SHADOWS)
+        assert shown and all(part.endswith("inset") for part in shown), shown
+        p.locator('.desk-tab[data-tab="master"]').click()
+        expect(limiter(p)).to_be_visible()
+        held = limiter(p).locator(".desk-light").evaluate(SHADOWS)
+        assert held and all(part.endswith("inset") for part in held), held
+        page.close()
+
+
 def test_the_master_tab_is_its_plugins_then_the_limiters_line_at_its_foot(browser):
     with Served(library=fixture_library) as s:
         page = amp_desk(browser, s)
