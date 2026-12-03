@@ -1806,21 +1806,27 @@ What works in it so far:
   Save always were under the lock (`PLAY_RULE`; none is in `LOCK_OPS`).
   **Stop asks on its own key**: a first press turns it red, "Sure?", and
   the line says "Press Stop again to stop electric_board: the sound
-  stops"; a second press stops; Escape, the focus leaving, the screen
-  changing, another key's question or eight seconds let it go
-  (`deskArmPress`, the desk's one arm rule). Its label is "Stop" alone,
+  stops"; a second press asks the agent which rig is up (GET /rig) and
+  stops it only if it is still the one armed for, else says "Rig changed ·
+  not stopped" (a pedal may have switched rig since the last poll, and
+  POST /rig/down names no rig; a switch in the moment between the two
+  calls is not caught); Escape, the focus leaving, the screen changing,
+  another key's question, the rig stopping or switching elsewhere, or
+  eight seconds let it go (`deskArmPress`, the desk's one arm rule). Its label is "Stop" alone,
   the rig's name in its `title` and accessible name (observation 32).
   **Start is one press**: this browser keeps the last rig it saw up
   (`sushi-rig.last-rig` in localStorage; a rig started from a pedal or
-  another page counts), and with no rig up the plate shows that name and
+  another page counts, and another tab's is this tab's at once; only a
+  name the agent's `CONFIG_NAME` takes), and with no rig up the plate shows that name and
   Start, green, starts it. With none kept, or one config/rigs/ no longer
   lists, Start is still "Start", never held (observation 44), and a press
   opens the Rigs tab with the focus on it, closing back to Start. Where
   storage refuses (a private window), the rig is kept for the page's life
   only. The agent does not remember the last rig; the browser does.
   **Save is lit** while the agent counts unsaved changes, the count in its
-  name and `title`; unlit it still saves, as the old Save does; with no rig
-  up it is off ("No rig"), a press saying so.
+  name and `title`; unlit it still saves, as the old Save does; busy while
+  a save, start, stop or switch runs (the agent's or this page's); with no
+  rig up it is off ("No rig"), a press saying so.
   **A refused start says what to do** (`deskRefusalWords`), from the
   agent's own words (POST /rig/up's 409 carries no code: its `reason` is
   `up`'s warnings, then the supervisor's `RigError`). The audio interface
@@ -1833,7 +1839,8 @@ What works in it so far:
   not starting, the machine file or the rig file unreadable, a timeout, the
   agent busy or silent; anything else is "Not started ·" and the agent's
   first words. The Agent lamp the agent's record of it lights says the same
-  words on the line. `tests/test_ui_desk_rig.py` holds it, the refusals
+  words on the line while no rig is up; once one is (started from the CLI,
+  say), that advice is over and the lamp says its own "Agent: last error". `tests/test_ui_desk_rig.py` holds it, the refusals
   made by the real code (`prepare_rig` over the rig machine's PipeWire
   graph with the interface taken out), and walks the plate through Stop
   asking, Save lit, no rig, a refused start, and Play and Edit.

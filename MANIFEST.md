@@ -9828,3 +9828,35 @@ route; busy through the agent's real lock; Play; an `assert_holds` walk
 on a build broken for it. No old test changed; the library test's
 docstring now points here. Not run on the rig, with a real interface
 unplugged, or on a touch screen. *(2026-12-03)*
+
+**The desk's Rig plate, after its review** (#305). **Stop let go of its
+arm at once** where a channel's panel was open on a channel named as the
+rig: the panel's keep-check (`deskArmKept`) read Stop's key ("stop", then
+the rig's name) as one of its own; it now leaves an arm another part of
+the desk set (its `panel`) alone. **Stop's second press stopped whatever
+was up**: the page's /health is up to a poll old, and POST /rig/down names
+no rig, so a pedal's switch between the presses stopped the other rig and
+said the first one stopped. The press now asks GET /rig first and stops
+only the rig armed for, else "Rig changed · not stopped" (`deskStopRecheck`);
+a switch between that answer and the POST is still not caught. **Another
+tab's last rig** now reaches this one through a `storage` listener, as
+dismissed problems do. **The interface's alias in double quotes** (Python's
+repr of one holding "'") is read too. **The Agent lamp gave a refused
+start's advice ("plug it in") with a rig up** (started from the CLI, say):
+with a rig up it says its own words for all but a refused stop, and the
+agent's `also` is kept in its item's title. **Save counts this page's own
+start, stop or switch as busy**, as its comment said. **A kept rig is a
+name the agent's `CONFIG_NAME` takes.** **Start**, pressed while the rig's
+name had Rigs open, now takes the panel over, so Escape returns to it, and
+carries `aria-expanded` beside its `aria-controls`. New tests: the arm let
+go when the rig stops or switches elsewhere and when another key asks;
+the refused start's page item and the lamp's each seen alone (the polls
+held without the agent's record, then let through); Save's second press
+waits for its answer. Nine new tests in `test_ui_desk_rig.py` (31 in all),
+each failing on a build with its fix taken out; no old test changed. The
+intermittent "'NoneType' object is not iterable" warning is an
+`unraisable` one, not a test's: an agent-server socket transport left
+unclosed at a stand-in's teardown is collected later, and its `__del__`
+calls asyncio's `Server._detach`, whose `_wakeup` had already run (Python
+3.13's `base_events.py`). Not reproduced on demand, so not fixed.
+*(2026-12-03)*
