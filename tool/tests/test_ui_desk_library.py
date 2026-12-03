@@ -23,6 +23,7 @@ the Rig plate until the plan's pull request 11.
 from __future__ import annotations
 
 import re
+import time
 
 import pytest
 
@@ -74,6 +75,16 @@ def songs_of(s, name="friday"):
 
 def rig_path(s, name):
     return s.save.root / "config" / "rigs" / f"{name}.yaml"
+
+
+def pumped_until(p, check, timeout=10.0):
+    """Wait for `check`, a condition on what a route handler or an event
+    handler has seen: each round trip to the agent (`settled`) lets
+    Playwright deliver what it holds, so the handlers run between checks."""
+    deadline = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < deadline, "not within the time"
+        settled(p)
 
 
 def lib_page(browser, s, edit=False):
@@ -967,17 +978,20 @@ def test_a_revert_question_asked_while_another_tab_shows_is_said_and_kept(browse
         status, answer = agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": False})
         assert status == 200 and answer["ok"], answer
         saved = path.read_bytes()
+        # The save made "from another page" said on the line first (the
+        # bypasses are not), so nothing the setup did is left to say over
+        # what the test asserts there.
+        expect(line(p)).to_have_text("Saved")
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(r"Not from this page"))
         open_tab(p, "rig", "rigs")
         commit = p.locator("#desk-panel [data-point]", has_text="Commit").first.locator(".desk-lib-key")
         expect(commit).to_have_text("Revert")
         held = []
         p.route("**/revert", lambda route: held.append(route))
-        with p.expect_request("**/revert"):
-            commit.click()
+        commit.click()
         tab(p, "setlists").click()
         expect(panel(p)).to_have_attribute("aria-label", "Setlists")
-        p.wait_for_timeout(50)
-        assert len(held) == 1
+        pumped_until(p, lambda: len(held) == 1)
         held[0].continue_()
         expect(line(p)).to_have_text("Not reverted")
         expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(r"Unsaved changes: press Revert again"))
@@ -1071,8 +1085,15 @@ def test_a_row_and_the_focus_on_it_are_kept_as_its_words_and_the_song_playing_ch
     try:
         page = lib_page(browser, s, edit=True)
         p = page.page
-        held = []
-        p.route("**/rigs/*/channels", lambda route: held.append(route))
+        held, released = [], []
+
+        def hold(route):
+            if released:
+                route.continue_()
+            else:
+                held.append(route)
+
+        p.route("**/rigs/*/channels", hold)
         p.reload()
         expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
         open_tab(p, "rig", "rigs")
@@ -1080,7 +1101,8 @@ def test_a_row_and_the_focus_on_it_are_kept_as_its_words_and_the_song_playing_ch
         expect(key(p, "r:go:clean")).to_have_text("Switch")
         expect(word).to_have_text("")
         key(p, "r:go:clean").evaluate("(el) => { el.dataset.kept = 'yes'; el.focus(); }")
-        p.wait_for_timeout(50)
+        pumped_until(p, lambda: any(r.request.url.endswith("/rigs/clean/channels") for r in held))
+        released.append(True)
         for route in held:
             route.continue_()
         p.unroute_all(behavior="wait")
