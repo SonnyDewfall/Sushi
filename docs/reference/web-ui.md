@@ -1546,7 +1546,11 @@ What works in it so far:
   pointer and the others make room; dropped, it moves there by the old
   rack's own call, POST /live/move a step at a time, which the agent keeps
   as **one Undo step** (a run of moves of one plugin within two seconds,
-  `history.py`, as a fader's drag is). Escape, or a drop outside the rack's
+  `history.py`, as a fader's drag is). While its steps go, the desk's Undo
+  is held ("Moving NAME…" in its `title`), so a press cannot fall between
+  two of them; the places stay as dropped until the run ends, each step
+  given nine seconds to answer, and a step refused is marked on the ear
+  whenever it comes. Escape, or a drop outside the rack's
   frame, sends nothing; past eight, the pointer near the frame's top or
   bottom scrolls it; a drop below the last plugin puts it last; blank
   plates have no handles. The left ear takes the keyboard: ArrowUp and
@@ -1563,7 +1567,9 @@ What works in it so far:
   right edge at the key's (above the unit where there is no room below).
   Escape, a press outside, the key again, the frame scrolled, Play, or the
   focus leaving it and its key close it; Shift+Tab from its first control
-  goes back to its key, Tab from its last on to the light. In Play the ears,
+  goes back to its key, Tab from its last on to the light, or past it to
+  the next that can take the focus where the light is disabled (Sushi not
+  saying whether the plugin is on). In Play the ears,
   Remove and the pedal are held, in place: unlit, `aria-disabled`, an ear
   not grabbed, and a press, drag or arrow says "Edit first" (`deskUnitKeys`,
   asking `playHeld`). A refusal marks the key or ear as a refused dial is.

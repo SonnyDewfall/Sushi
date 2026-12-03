@@ -142,6 +142,12 @@ def test_a_drop_sends_the_old_racks_steps_and_leaves_the_chain_it_asked_for(blan
     assert got[4:] == [["c", "a", "b"], ["b", "c", "a"], ["a", "b", "c"], ["a", "b"]]
 
 
+def test_while_a_drop_sends_the_desks_undo_is_held_saying_why(blank):
+    got = rigjs(blank, "return R.deskUndoMoving('delay');")
+    assert got == {"label": "Undo", "disabled": True, "armed": False, "tell": None,
+                   "title": "Moving delay\u2026\nUndo waits until the move is done."}
+
+
 def test_near_the_frames_edges_a_drag_scrolls_it(blank):
     # A frame from 100 to 600: within 40 px of an edge, or past it, faster
     # the nearer, up to 12 px a frame; elsewhere, nothing.
@@ -334,6 +340,87 @@ def test_a_drag_sends_what_the_old_racks_move_sends_and_one_undo_puts_it_back(br
     assert got["desk"] == got["rack"]
     assert got["desk"][0] == [("live/move", {"processor": "delay", "direction": "up"})] * 2
     assert got["desk"][1] == [("move", "delay", -1), ("move", "delay", -1)]
+
+
+def slow_moves(p, ms):
+    """Each POST /live/move the page sends goes `ms` late, as to an agent
+    slow to answer each step."""
+    p.evaluate("""(ms) => { const real = window.fetch;
+        window.fetch = async (url, opts) => {
+          if (String(url).endsWith("/live/move")) await new Promise((r) => setTimeout(r, ms));
+          return real(url, opts); }; }""", ms)
+
+
+def moves_sent(sent):
+    return [c for c in sent if c[0] == "live/move"]
+
+
+def test_while_a_drops_steps_go_undo_is_held(browser):
+    """The second review of #300: Undo pressed between two steps of one
+    drop took back the steps landed and, the agent keeping a run as one
+    step, the next with them; the last then landed as a new step. While the
+    steps go, the desk's Undo is held, its title the busy word, and a press
+    sends nothing; once they have, one Undo takes the whole drop back."""
+    with Served() as s:
+        page = desk(browser, s)
+        p = page.page
+        sent = calls(p)
+        slow_moves(p, 1200)  # under the agent's 2 s for one step (history.py MERGE_S)
+        undo = p.locator(".desk-undo")
+        drag(p, ear(p, "delay"), -2 * PITCH)
+        until(lambda: plugins(s) == ["overdrive", "delay", "octave"])
+        expect(undo).to_be_disabled()
+        expect(undo).to_have_attribute("title", "Moving delay\u2026\nUndo waits until the move is done.")
+        undo.click(force=True)
+        until(lambda: plugins(s) == ["delay", "overdrive", "octave"])
+        rack_drawn(p, ["delay", "overdrive", "octave"])
+        assert [c for c in sent if c[0] == "undo"] == []
+        assert moves_sent(sent) == [("live/move", {"processor": "delay", "direction": "up"})] * 2
+        expect(undo).to_be_enabled()
+        undo_on_desk(p, "move delay")
+        until(lambda: plugins(s) == ["overdrive", "octave", "delay"])
+        rack_drawn(p, ["overdrive", "octave", "delay"])
+        page.close()
+
+
+def test_a_drop_slower_than_the_steps_timer_holds_till_its_run_ends_and_marks_its_refusal(browser):
+    """The second review of #300: the rack held a drop's places for 9 s
+    whatever its run, so a slow run was redrawn half-way, and a refusal
+    after the hold was let go was not marked on the ear. The hold lasts as
+    long as the run does, each step given its time to answer: here two
+    steps, each 5.5 s late, the second refused."""
+    with Served() as s:
+        page = desk(browser, s)
+        p = page.page
+        sent = calls(p)
+        slow_moves(p, 5500)
+        n = {"moves": 0}
+
+        def second_refused(route):
+            n["moves"] += 1
+            if n["moves"] == 2:
+                route.fulfill(status=409, json={"ok": False, "code": "refused", "reason": "move refused (test)"})
+            else:
+                route.continue_()
+        p.route("**/live/move", second_refused)
+        drag(p, ear(p, "delay"), -2 * PITCH)
+        p.wait_for_timeout(10000)
+        # Past the 9 s, the second step not yet sent: the unit still lifted
+        # where it was dropped, the rack not drawn afresh.
+        assert plugins(s) == ["overdrive", "delay", "octave"]
+        assert len(moves_sent(sent)) == 1
+        expect(p.locator(".desk-unit.lifted")).to_have_count(1)
+        assert p.locator('.desk-unit[data-unit="delay"]').evaluate("(u) => u.style.transform") == f"translateY({-2 * PITCH}px)"
+        # The second step refused: marked on both ears, and the rack drawn
+        # as the chain is, the first step landed.
+        for side in ("left", "right"):
+            expect(ear(p, "delay", side)).to_have_class(re.compile(r"\bfailed\b"))
+            expect(ear(p, "delay", side)).to_have_attribute("title", re.compile(r"\nRefused: move refused \(test\)$"))
+        expect(p.locator(".desk-unit.lifted")).to_have_count(0)
+        rack_drawn(p, ["overdrive", "delay", "octave"])
+        assert n["moves"] == 2
+        p.unroute_all(behavior="wait")
+        page.close()
 
 
 def test_a_drop_below_the_last_plugin_puts_it_last(browser):
@@ -738,6 +825,30 @@ def test_in_play_the_ears_remove_and_the_pedal_are_held_and_in_edit_they_work(br
         key(p, "octave", "remove").click()
         until(lambda: "octave" not in plugins(s))
         assert [path for path, _ in sent] == ["live/move", "live/remove"]
+        page.close()
+
+
+def test_tab_from_the_popover_passes_a_light_that_cannot_take_the_focus(browser):
+    """The second review of #300: where Sushi does not say whether a plugin
+    is on, its light is disabled, and cannot take the focus; Tab from the
+    popover's last control was sent there, so went nowhere, the popover left
+    open. It goes on to the next that can, the next unit's ear, and the
+    popover closes."""
+    with Served(save=True, pedals=True) as s:
+        s.rig.bypassed["octave"] = None
+        page = desk(browser, s)
+        p = page.page
+        expect(p.locator('.desk-unit[data-unit="octave"] .desk-light')).to_be_disabled()
+        pedal, pop = key(p, "octave", "pedal"), p.locator(".desk-pedal-pop")
+        pedal.click()
+        expect(pop.get_by_label("octave on/off")).to_be_focused()
+        p.keyboard.press("Tab")
+        expect(pop.get_by_label("octave pedal sweeps")).to_be_focused()
+        p.keyboard.press("Tab")
+        expect(ear(p, "delay")).to_be_focused()
+        expect(pop).to_be_hidden()
+        expect(pedal).to_have_attribute("aria-expanded", "false")
+        assert midi_of(s) is None
         page.close()
 
 

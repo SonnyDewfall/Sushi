@@ -7247,7 +7247,9 @@ function deskRackPlate(regions) {
       // The popover is drawn after the frame, so the page's own order would
       // take Shift+Tab out of it to the last unit's keys, and Tab to the
       // plate after the rack: it goes from its first control back to its
-      // key, and from its last on to what follows the key on its unit.
+      // key, and from its last on to what can take the focus after the key
+      // (the unit's light; past it where the light is disabled, its state
+      // unknown, as the review of #300 found).
       if (event.key !== "Tab") return;
       const controls = [...regions.rackPop.querySelectorAll("select, button, input")].filter((c) => !c.disabled);
       const key = deskPopKey();
@@ -7256,7 +7258,7 @@ function deskRackPlate(regions) {
         event.preventDefault();
         key.focus({ preventScroll: true });
       } else if (!event.shiftKey && event.target === controls[controls.length - 1]) {
-        const after = key.closest(".desk-unit").querySelector(".desk-light");
+        const after = tabbableAfter(key, regions.rackPop);
         if (after) { event.preventDefault(); after.focus({ preventScroll: true }); }
       }
     },
@@ -7276,6 +7278,15 @@ function deskRackPlate(regions) {
       regions.rackCount),
     regions.rackFrame, regions.rackPop);
   return regions.rackPlate;
+}
+
+// The first control after `el` in the page's order that can take the focus
+// by Tab, outside `skip`; null if none (the browser's own Tab then goes on).
+function tabbableAfter(el, skip) {
+  const all = [...document.querySelectorAll("button, select, input, textarea, a[href], [tabindex]")];
+  return all.find((c) => (el.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING)
+    && !skip.contains(c) && !c.disabled && c.tabIndex >= 0 && !c.closest("[hidden], [inert]")
+    && c.getClientRects().length > 0) || null;
 }
 
 // The pedal key of the open popover, or null.
@@ -7521,6 +7532,15 @@ function deskEarKey(slot, event) {
 let deskDrag = null;
 const DESK_DRAG_START = 4;   // px the pointer goes before a press is a drag
 const DESK_DRAG_SETTLE_MS = 3000;
+// While a drop sends, the rack holds its places for as long as the run
+// lasts, however many steps (the review of #300); this long without an
+// answer to one step, the agent is taken as not answering, and the rack is
+// let go and drawn as it is.
+const DESK_DRAG_STEP_MS = 9000;
+// The plugin a drop is moving, while its steps go (`deskDrop`), or null:
+// the desk's Undo is held meanwhile (`R.deskUndoMoving`), so a press cannot
+// fall between two steps of one run and take part of it back.
+let deskDropping = null;
 
 function deskDragStart(slot, ear, event) {
   if (event.pointerType === "mouse" && event.button !== 0) return;
@@ -7602,20 +7622,33 @@ function deskDragEnd(event) {
 
 // The drop: the old rack's move, a step at a time (POST /live/move has no
 // "to"), stopping at the first refused, which marks the ear as a refused
-// dial is. The agent keeps the run as one Undo step (history.py).
+// dial is. The agent keeps the run as one Undo step (history.py). The rack
+// holds its places until the run ends, each step given DESK_DRAG_STEP_MS
+// to answer; let go before it ends (a step not answered in time), the run
+// stops after the step it is on, and that step's answer is still marked on
+// the ear.
 async function deskDrop(d) {
   d.phase = "sending";
-  d.until = Date.now() + 3 * DESK_DRAG_SETTLE_MS;
   deskDragRelease(d);
   const steps = R.deskMoveSteps(d.from, d.to);
   if (!steps.count) { deskDragClear(); render(); return; }
+  deskDropping = d.name;
   let answer = null;
-  for (let n = 0; n < steps.count; n += 1) {
-    answer = await move({ name: d.name }, steps.direction);
-    if (!answer || !answer.ok) break;
+  try {
+    for (let n = 0; n < steps.count; n += 1) {
+      d.until = Date.now() + DESK_DRAG_STEP_MS;
+      clearTimeout(d.net);
+      d.net = setTimeout(render, DESK_DRAG_STEP_MS + 50);
+      if (n === 0) render();
+      answer = await move({ name: d.name }, steps.direction);
+      if (!answer || !answer.ok || deskDrag !== d) break;
+    }
+  } finally {
+    clearTimeout(d.net);
+    deskDropping = null;
   }
-  if (deskDrag !== d) return;
   deskKeyAnswer("ear", d.name, answer);
+  if (deskDrag !== d) { render(); return; }
   if (!answer || !answer.ok) { deskDragClear(); render(); return; }
   d.phase = "settling";
   d.until = Date.now() + DESK_DRAG_SETTLE_MS;
@@ -7890,6 +7923,7 @@ function deskText(el, text) {
 // answer the key asks itself (`R.deskUndo`), so a second press answers yes.
 // In Play, a step Play holds is not sent: the line says so (`deskRefuse`).
 function deskUndoPress() {
+  if (deskDropping) return;
   const ask = state.undo.ask;
   const held = state.undo.pending || ask ? null : R.deskUndoHeld(state.undo.answer, state.locked);
   if (held) { deskRefuse(held); return; }
@@ -8013,12 +8047,16 @@ function renderDesk(regions, model = null) {
   // A held Undo stands only for the step it held, and while Undo can be
   // pressed at all (R.deskAskStands); else it is let go, not answered.
   const pressable = R.undoButton(u.answer, { locked: state.locked, screen: "rack" });
-  if (u.ask && !u.pending && !R.deskAskStands(u.ask, u.answer, undoHeld ? { ...pressable, disabled: true } : pressable)) {
+  if (u.ask && !u.pending && (deskDropping
+    || !R.deskAskStands(u.ask, u.answer, undoHeld ? { ...pressable, disabled: true } : pressable))) {
     u.ask = null;
   }
-  const key = R.deskUndo(R.undoButton(u.answer, { locked: state.locked, screen: "rack", pending: u.pending }),
-    u.ask ? u.ask.what : null);
-  const heldNow = key.armed ? null : undoHeld;
+  // While a drop's steps go, held (`R.deskUndoMoving`): a press between
+  // two steps would take part of the run back, and the rest land after it.
+  const key = deskDropping ? R.deskUndoMoving(deskDropping)
+    : R.deskUndo(R.undoButton(u.answer, { locked: state.locked, screen: "rack", pending: u.pending }),
+      u.ask ? u.ask.what : null);
+  const heldNow = key.armed || deskDropping ? null : undoHeld;
   deskText(regions.undo, key.label);
   regions.undo.disabled = heldNow ? false : key.disabled;
   deskHold(regions.undo, heldNow);

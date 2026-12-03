@@ -9450,3 +9450,34 @@ fail: with nothing sent on a drop, with Play's check taken out of a press
 on an ear, and with the fix for the review's bug taken out. Not run on
 the rig, nor on a touch screen; the drag is pointer events and was driven
 here by the mouse only. *(2026-12-02)*
+
+**The desk's units, after the second review of their ears** (#300). Three
+fixes, each with a test that failed on the code before. **Tab from the pedal
+popover's last control did nothing where the unit's light was disabled**
+(Sushi not saying whether the plugin is on): the focus was sent to the
+light, which cannot take it, so the Tab was lost and the popover stayed
+open; it now goes to the next control that can take the focus after the
+key (the next unit's ear), and the popover closes. **An Undo pressed while a
+drop's steps were still going could take back part of the run**: the
+agent keeps one plugin's quick moves as one step, so Undo took back the
+steps landed and the next with them, and the last landed after it as a new
+step; while a drop sends, the desk's Undo is held, "Moving NAME…" in its
+title (`deskUndoMoving`), and a press sends nothing. **A drop's run could
+outlast the rack's nine-second hold**: the rack was then drawn afresh
+half-way through, and a refusal after that was not marked on the ear; the
+hold now lasts until the run ends, each step given nine seconds to answer
+(the safety net, should the agent stop answering), and the answer of the
+step the run stopped on is marked whether the hold lasted or not; tested
+with two steps each 5.5 s late, the second refused. Found while testing:
+an agent slower than two seconds between one drop's steps still splits it
+into more than one Undo step (`history.py`'s window), as said before; the
+Undo test keeps its steps under that. **The CI failure** at 367c242
+(`test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions`:
+the Rack region read as its legend alone, no tab): the rack's tabs are held,
+as its chain is, until /profiles first answers (pull request 5), and the
+test read the region as soon as the Rig and Load plates were drawn. A probe
+that makes /profiles answer 1.5 s late fails it every time as CI did, and
+one making /live late does not; the test now waits for the first tab, and
+checks what it did. That test passed 20 runs alone; `test_ui_desk.py`,
+three whole runs. No other desk test reads the rack before waiting for it.
+Not run on the rig. *(2026-12-02)*

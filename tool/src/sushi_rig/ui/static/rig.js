@@ -5771,6 +5771,16 @@ export function deskUndoWords(said) {
   return { ok: !!said.ok, title, detail: [title === said.text ? null : said.text, said.title].filter(Boolean).join("\n") || null };
 }
 
+// The desk's Undo while a drop's steps go (`name`, the plugin it moves):
+// held, its title the busy word. A press between two steps of one run
+// would take back the steps landed and the next with them (the agent keeps
+// a run as one step), and the rest would land after it as a new one (the
+// review of #300).
+export function deskUndoMoving(name) {
+  return { label: "Undo", disabled: true, armed: false, tell: null,
+    title: `Moving ${name}…\nUndo waits until the move is done.` };
+}
+
 export function deskUndo(view, ask = null) {
   if (ask) {
     const tell = ask === "drop" ? "Undo again drops the unsaved changes" : "Undo again restarts the rig";
