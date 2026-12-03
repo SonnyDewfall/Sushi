@@ -642,6 +642,8 @@ def test_revert_acts_at_once_and_the_agents_question_over_unsaved_work_arms_its_
         commit.click()
         until(lambda: path.read_bytes() != saved)
         assert len(sent) == 1
+        # Undo, once it holds the revert (pressed before, it held the save).
+        expect(p.locator(".desk-undo")).to_have_attribute("title", "Undo revert electric_board")
         p.locator(".desk-undo").click()
         until(lambda: path.read_bytes() == saved)
         # Unsaved work: the agent asks, and the key asks it; a second press drops it.
