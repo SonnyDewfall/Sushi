@@ -9897,3 +9897,44 @@ expected eight blanks on Master; it now expects seven and the limiter,
 which is what this change puts there. Not run on the rig: what a model
 change sounds like, how long the amp is silent, Carla's own refusals,
 and the "Drop?" path, which no stand-in refuses. *(2026-12-03)*
+
+**The desk's amp and limiter: the review's corrections** (the plan's pull
+request 12, its first part). **The amp's tab** is decided from /health's
+word that the rig has an amp, the roles and the rig's file, a bounded
+while (`placeAmp`), not by the old card, which GET /amp answering busy
+hides and which then gave the first channel: on a rig whose guitar is
+not its first channel the amp no longer stands a moment on the vocal's
+tab. Its place is kept by run, the last four, not in one slot; the
+overwrite that slot allowed was not reached (the desk drops the chain
+whenever it is held for a new run), so the frame-by-frame walk through a
+restart and a switch guards it but passes with one slot too. **A dial's
+value on a unit** is its number alone ("23", "−3.0"; `deskDialText`),
+all of it in the pair's `title`, the dial's `aria-valuetext` and a
+panel's typed field; the amp's levels are "Input" and "Output" on its
+unit (`deskAmpLevelName`). **An armed Load** is let go when the model
+changes underneath it (`arm.over`), and its press goes by the key's own
+`armed`. **The limiter** says "Ceiling not read" where Sushi has not
+given its threshold, rather than the rig's −1 as if read; the old page's
+line is unchanged. **A light that only shows** is flat and set in, as a
+well is. New tests, each failing on a build with its fix taken out: the
+amp on the guitar's tab where it is not the first, steady and with the
+agent busy; the restart and switch walk; the dial texts in rig.js and no
+value or name running past its room on the amp's unit and the harder
+stand-in's units at 1280x800; Load let go by the focus leaving, by its
+eight seconds and by a model loaded underneath; the limiter's unread
+ceiling; the shown lights' shadows. `tests/test_ui_desk_amp.py` now
+holds 29. **Changed tests**: the amp tests' expected unit values lose
+their unit ("−3.0 dB" to "−3.0") and its names are "Input" and "Output",
+which is what the change shows; `test_in_play_the_offer_is_held_and_says_edit_first`
+never checked the hold and is renamed
+`test_play_closes_the_channels_panel_with_amp_on_armed_and_sends_nothing`,
+its assertions unchanged (the hold of Amp on and Add amp in Play is the
+rig.js test's alone). **Not done**: More stays 40 px across. The unit's
+key room is 152 px, More 40, Remove and the pedal 44 each at 52 and 108
+px into it with 12 px gaps, and `test_ui_desk_keys.py` holds every one of
+those; 44 px needs a wider room (the name and dials move) or narrower
+gaps (Remove and the pedal move). **Not tested**: a dB-profiled plugin's
+dial on a unit (no stand-in shows one; the amp's dB levels and a
+reverb's "23 %" are covered); "Drop?"; the rig itself. Plugin units'
+own long names ("Semitones", "Room size") are still cut, as before.
+*(2026-12-03)*
