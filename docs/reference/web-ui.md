@@ -1913,7 +1913,10 @@ What works in it so far:
   plate's Pedals lamp** opens Pedals, its key a thumb high from the lamp's
   top into the plate's margin, over no other lamp. Help has no opener of
   its own: it is the tab row's last tab (the arrows reach it). Escape gives
-  the focus back to the part's key; the panel follows it in tab order.
+  the focus back to the part's key; the panel follows it in tab order. A
+  drag across a part, or a press that ends a selection of its words, is
+  not a press; a double click leaves the panel as it was before it. The
+  line's live region is its words alone, not the key over it.
   **Messages**: the rig's problems (the old status zone's boxes,
   `problems`), each with **Dismiss**, which hides it in this browser until
   it happens again, by the old x's rule and storage (#261: `dismissKeys`,
@@ -1925,15 +1928,23 @@ What works in it so far:
   "+n" past, `activityRemember`, now kept by the desk too), each with its
   time, its few words and **the whole of what it said, wrapped, never cut**,
   so a phone reads it without hovering; a line that only repeats the title
-  or begins a later one is said once. A message its region can take back
-  (the old zone's x) has Dismiss, which takes it off the line; it stays in
-  the list, with the earlier ones. **Takes**: the takes folder (the old
+  or begins a later one is said once. A red lamp is one message for as
+  long as its fault lasts, its words (a count of stuck calls, say) drawn
+  in place: its id is the lamp and the fault's kind, not its words, so a
+  hung Sushi does not fill the past and push real messages out. A message
+  its region can take back (the old zone's x) has Dismiss, which takes it
+  off the line; it stays in the list, with the earlier ones. "Takes not
+  read" is the old player's failure too: Dismiss takes it off the desk's
+  line only, and the Takes tab and the old page still say it. **Takes**: the takes folder (the old
   rack's line) and **Open folder** (POST /takes/open), which works on the
   rig's own machine only: from a phone it stays in its place, off, "Not
   here", its `title` saying why. Then the old player's takes (GET /takes,
   read when the tab opens, with Read again and after a take stops while it
-  shows; nothing asks for the takes otherwise): a take to choose, and each
-  stem in the browser's own audio element with **Save**. **Pedals**: the
+  shows; nothing asks for the takes otherwise; one asked for while a read
+  is out is made once that one is in, on the old page too): a take to
+  choose, and each stem in the browser's own audio element with **Save**,
+  paused once the tab no longer shows (another tab, the panel closed, the
+  screen changed), as the old player stops on close. **Pedals**: the
   old rack's PEDALS: the device and its state, each control with its light
   (lit while heard), what it does on this rig, "Every rig" where its job
   is the machine's, an expression pedal's value; a rig file's line that is

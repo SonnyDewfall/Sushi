@@ -1763,6 +1763,9 @@ button.desk-well.open { border-color: var(--accent); }
    fit is cut, and its title holds all of it. */
 .desk-msg { flex: 1; height: 48px; display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-4); }
 /* Each of its two parts a line high whether it says anything or not. */
+/* The words, the line's live region, in the line's own row: as wide as
+   all of it but its padding, the time and the text where they were. */
+.desk-msg-said { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-3); }
 .desk-msg-time, .desk-msg-text { display: block; height: 20px; line-height: 20px; white-space: nowrap; overflow: hidden; }
 .desk-msg-time { flex: none; width: 9ch; font-family: var(--mono); font-size: var(--size-small); color: var(--muted); }
 .desk-msg-text { flex: 1; min-width: 0; font-weight: 600; font-size: var(--size-strong); text-overflow: ellipsis; }

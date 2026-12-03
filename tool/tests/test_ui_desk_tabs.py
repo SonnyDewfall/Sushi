@@ -119,6 +119,7 @@ def test_the_takes_tab_says_its_folder_and_open_folder_only_works_on_this_machin
         reading: v(here, {}, {pending: true}, {}),
         failed: v(here, {}, {failed: {title: 'Takes not read', reason: 'the disk is gone (test)'}}, {}),
         read: v(here, {}, {answer: takes, chosen: 'riff'}, {recording: 'now', locked: true}),
+        empty: v(here, {}, {answer: {ok: true, status: 200, body: {takes: []}}}, {}),
         again: v(here, {}, {answer: takes, chosen: 'riff', pending: true}, {}).read,
       };
     """, [health_takes(), health_takes(can_open=False), {"ok": True, "status": 200, "body": {"agent": {}}}, TAKES])
@@ -128,7 +129,9 @@ def test_the_takes_tab_says_its_folder_and_open_folder_only_works_on_this_machin
     assert (here["open"]["label"], here["open"]["held"], here["open"]["off"], here["open"]["busy"]) == ("Open folder", None, None, False)
     assert here["open"]["title"] == "Open /home/elk/takes in this machine's file manager"
     assert (here["read"]["label"], here["read"]["held"]) == ("Read again", None)
-    assert (here["takes"], here["chosen"], here["said"]) == ([], None, "No takes yet")
+    assert (here["takes"], here["chosen"], here["said"]) == ([], None, "No takes")
+    # Read and none there: two words, the rest in the title.
+    assert (got["empty"]["said"], got["empty"]["saidTitle"]) == ("No takes", "No take has been recorded in /home/elk/takes yet.")
     assert got["opening"]["busy"] is True and got["opening"]["title"].endswith("\nOpening…")
     # A phone: the key stays in its place, off, and says why.
     assert got["phone"]["off"]["text"] == "Not here"
@@ -358,7 +361,12 @@ def test_each_part_opens_its_tab_by_pointer_and_keyboard_and_escape_gives_the_fo
             apart = (o["x"] >= key_box["x"] + key_box["width"] or o["x"] + o["width"] <= key_box["x"]
                      or o["y"] >= key_box["y"] + key_box["height"] or o["y"] + o["height"] <= key_box["y"])
             assert apart, (other, o, key_box)
-        expect(p.locator(".desk-msg")).to_have_attribute("role", "status")
+        # The live region is the line's words alone: its key, whose title
+        # and aria-expanded change, is outside it.
+        expect(p.locator(".desk-msg .desk-msg-said")).to_have_attribute("role", "status")
+        expect(p.locator(".desk-msg-said")).to_contain_text(line(p).text_content())
+        assert hit(p, "msg").evaluate("(e) => e.closest('[role=status]') === null")
+        assert hit(p, "msg").evaluate("(e) => !e.parentElement.closest('[aria-live]')")
         assert hit(p, "msg").get_attribute("aria-label") == "Messages"
         # Help: the tab row's last, by the arrows from Messages.
         p.locator(PARTS["msg"]).click()
@@ -533,7 +541,7 @@ def test_open_folder_and_the_takes_played_and_saved_from_the_takes_tab_in_play(b
         p.locator(PARTS["takes"]).click()
         expect(p.locator("#desk-panel .desk-takes-dir")).to_have_text(str(s.recorder.takes.resolve()))
         expect(p.locator("#desk-panel .desk-takes-well")).to_have_attribute("title", f"Takes go in {s.recorder.takes.resolve()}")
-        expect(p.locator("#desk-panel .desk-lib-tab[data-tab='takes'] p.desk-lib-says")).to_have_text("No takes yet")
+        expect(p.locator("#desk-panel .desk-lib-tab[data-tab='takes'] p.desk-lib-says")).to_have_text("No takes")
         assert ("GET", "/takes") in asked
         # Open folder, live in Play.
         sent = posts(p, "/takes/open")
@@ -778,13 +786,26 @@ def test_the_tabs_and_their_keys_hold_through_play_a_problem_dismissed_and_a_mes
                 expect(panel(p)).to_have_attribute("aria-label", "Messages")
             return enter, leave
 
+        messages = p.locator("#desk-panel .desk-msg-row[data-msg]")
+
+        def muted(p):
+            p.locator(".desk-mute").click()
+            expect(line(p)).to_have_text("Muted")
+            expect(messages.first.locator("strong")).to_have_text("Muted")
+
+        def unmuted(p):
+            p.locator(".desk-mute").click()
+            expect(line(p)).to_have_text("Unmuted")
+            expect(messages.first.locator("strong")).to_have_text("Unmuted")
+
         controls = {**PANEL_HELD, **PARTS_HELD, "show hidden": '#desk-panel [data-key="m:show"]'}
         assert_holds(p, {k: v for k, v in controls.items() if k != "show hidden"},
-                     {"Play": (play, edit), "Problem dismissed": (dismissed, shown),
+                     {"Play": (play, edit), "Problem dismissed": (dismissed, shown), "A message": (muted, unmuted),
                       **{f"{t} shown": each_tab(t) for t in ("takes", "pedals", "help", "rigs")}})
-        # The keys of Messages and Pedals, through Play and a dismissal.
+        # The keys of Messages and Pedals, through Play, a dismissal and a
+        # message coming.
         assert_holds(p, {"show hidden": controls["show hidden"], "messages tab": PANEL_HELD["messages tab"]},
-                     {"Play": (play, edit), "Problem dismissed": (dismissed, shown)})
+                     {"Play": (play, edit), "Problem dismissed": (dismissed, shown), "A message": (muted, unmuted)})
         tab(p, "pedals").click()
         drop = key(p, "p:drop:c")
         expect(drop).to_be_visible()
@@ -801,4 +822,210 @@ def test_the_tabs_and_their_keys_hold_through_play_a_problem_dismissed_and_a_mes
                          "row c": '#desk-panel .desk-pedal-row[data-control="c"]',
                          "row b": '#desk-panel .desk-pedal-row[data-control="b"]', "pedals tab": PANEL_HELD["pedals tab"]},
                      {"Play": (play, edit), "B heard": (pressed, unlit)})
+        page.close()
+
+
+# --------------------------------------------------------------------------- #
+# The review of #307
+# --------------------------------------------------------------------------- #
+
+def stuck(n):
+    return {"ok": True, "status": 200, "body": {
+        "rig": {"running": True, "config_name": "electric_board", "pgid": 4242, "started_at": "2026-12-03T20:00:00+00:00"},
+        "agent": {"stuck_live_calls": n}}}
+
+
+def test_a_lamp_whose_words_change_each_poll_is_one_message_and_never_pushes_real_ones_out(blank):
+    """Sushi hung: the stuck count rises poll by poll, and so does the
+    Engine lamp's title. Polled 30 times the way `renderDesk` polls
+    (`activitySeen`, then the past kept by `activityRemember`), the
+    Messages tab still has the real message said before it, and the lamp's
+    fault once, with its latest words."""
+    got = rigjs(blank, """
+      let seen = null, times = new Map(), counter = 0, history = [], items = [];
+      const real = {id: 'r:open', ok: false, title: 'Not opened', detail: 'nothing here opens a folder'};
+      const ids = new Set();
+      for (let i = 0; i < 30; i++) {
+        const lamps = R.deskLamps(arg[i], {ok: true, status: 200, body: {}}, null);
+        items = [...(i === 0 ? [real] : []), ...R.deskLampItems(lamps)];
+        for (const it of items) ids.add(it.id);
+        const t = R.activitySeen(seen, items, [], 1000 * i, counter, times);
+        seen = t.seen; times = t.times; counter = t.counter;
+        if (t.gone.length) history = R.activityRemember(history, t.gone);
+      }
+      const shown = items.map((it) => ({...it, ...seen.items.get(it.id)}));
+      return {rows: R.deskMessageRows(shown, history).map((r) => [r.id, r.title, r.text, r.standing]), ids: ids.size};
+    """, [stuck(n) for n in range(1, 31)])
+    rows = got["rows"]
+    assert got["ids"] == 2, "one id for the stuck engine all the while, and the real message's"
+    assert [r[0] for r in rows] == [rows[0][0], "r:open"]
+    engine, real = rows
+    assert engine[1] == "Engine: stuck" and engine[3] is True
+    assert "30 call(s) to Sushi never returned" in engine[2], "its words drawn in place, the latest"
+    assert real[1:] == ["Not opened", "nothing here opens a folder", False]
+
+
+def test_dismissing_takes_not_read_takes_it_off_the_line_only_and_the_tab_still_says_not_read(browser):
+    with Served(record=True) as s:
+        page = tabs_page(browser, s)
+        p = page.page
+        p.route("**/takes", lambda route: route.fulfill(status=500, json={"ok": False, "reason": "the disk is gone (test)"})
+                if route.request.method == "GET" else route.continue_())
+        p.locator(PARTS["takes"]).click()
+        says = p.locator("#desk-panel .desk-lib-tab[data-tab='takes'] p.desk-lib-says")
+        expect(says).to_have_text("Not read")
+        expect(line(p)).to_have_text(re.compile(r"^Takes not read"))
+        p.locator(PARTS["msg"]).click()
+        row = p.locator("#desk-panel .desk-msg-row[data-msg]", has_text="Takes not read")
+        row.locator("[data-key^='m:clr:']").click()
+        expect(line(p)).not_to_have_text(re.compile(r"^Takes not read"))
+        expect(row).to_have_count(1)
+        expect(row.locator("[data-key]")).to_have_count(0)
+        # The failure is still the old player's: the rack says it.
+        p.evaluate("() => { location.hash = '#rack'; }")
+        p.wait_for_selector(".unit")
+        expect(p.locator(".activity .problem.refused")).to_contain_text("Takes not read")
+        # Back on the desk, over polls, it is not said again.
+        p.evaluate("() => { location.hash = '#desk'; }")
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        settled(p)
+        settled(p)
+        expect(line(p)).not_to_have_text(re.compile(r"^Takes not read"))
+        # The tab still says it, with why: and a new failure is said.
+        p.locator(PARTS["takes"]).click()
+        expect(says).to_have_text("Not read")
+        expect(says).to_have_attribute("title", "the disk is gone (test)")
+        expect(line(p)).to_have_text(re.compile(r"^Takes not read"))
+        page.close()
+
+
+def playing_served():
+    from test_ui_broken_meters import Playing
+
+    s = Served(record=True)
+    s.__enter__()
+    s.recorder.engine = Playing
+    s.agent.take_clock = lambda: TAKE_DAY
+    return s
+
+
+def play_first_stem(p):
+    """The first stem of the take shown, played muted and looped (it is a
+    second long), until it is seen playing; kept as `window.stem`."""
+    audio = p.locator("#desk-panel .desk-stem audio").first
+    audio.evaluate("(a) => { window.stem = a; a.muted = true; a.loop = true; a.play(); }")
+    p.wait_for_function("() => window.stem && !window.stem.paused && window.stem.currentTime > 0")
+
+
+def test_a_stem_playing_stops_when_its_tab_stops_showing(browser):
+    """The old player stops on close; the Takes tab does too: closed by
+    Escape, by Close, by the Record well again, left for another tab, and
+    the screen changed."""
+    s = playing_served()
+    try:
+        page = tabs_page(browser, s)
+        p = page.page
+        p.locator(PARTS["takes"]).click()
+        p.locator(".desk-rec").click()
+        expect(p.locator(".desk-rec")).to_have_text("Stop")
+        # A take long enough to play: its stems' files grow as it records.
+        take = s.recorder.takes / FIRST
+        until(lambda: take.is_dir() and any(f.stat().st_size > 100_000 for f in take.glob("*.wav")))
+        p.locator(".desk-rec").click()
+        expect(p.locator('#desk-panel select[name="desk-take"]')).to_have_value(FIRST)
+        paused = "() => window.stem.paused"
+        for how in ("Escape", "Close", "Record well", "Messages", "screen"):
+            play_first_stem(p)
+            if how == "Escape":
+                p.keyboard.press("Escape")
+            elif how == "Close":
+                p.locator("#desk-panel .desk-panel-close").click()
+            elif how == "Record well":
+                p.locator(PARTS["takes"]).click()
+            elif how == "Messages":
+                tab(p, "messages").click()
+            else:
+                p.evaluate("() => { location.hash = '#rack'; }")
+                p.wait_for_selector(".unit")
+            assert p.evaluate(paused), how
+            if how == "screen":
+                break
+            if how == "Messages":
+                tab(p, "takes").click()
+            else:
+                p.locator(PARTS["takes"]).click()
+            expect(p.locator('#desk-panel select[name="desk-take"]')).to_have_value(FIRST)
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_a_take_stopped_while_the_list_is_being_read_is_in_the_list_without_read_again(browser):
+    """Takes opened, its GET /takes out (held here, answered as it was
+    then, with no take), and a take stopped meanwhile: once that read is in,
+    the list is read once more, and has the take."""
+    with Served(record=True) as s:
+        s.agent.take_clock = lambda: TAKE_DAY
+        page = tabs_page(browser, s)
+        p = page.page
+        held, reads = [], []
+
+        def hold_first(route):
+            if route.request.method != "GET":
+                route.continue_()
+                return
+            reads.append(route.request.url)
+            if len(reads) == 1:
+                held.append((route, route.fetch()))
+            else:
+                route.continue_()
+
+        p.route("**/takes", hold_first)
+        p.locator(PARTS["takes"]).click()
+        until_pumped(p, lambda: held)
+        expect(p.locator("#desk-panel .desk-lib-tab[data-tab='takes'] p.desk-lib-says")).to_have_text("Reading…")
+        p.locator(".desk-rec").click()
+        expect(p.locator(".desk-rec")).to_have_text("Stop")
+        p.locator(".desk-rec").click()
+        expect(line(p)).to_have_text(f"Recorded {FIRST}")
+        assert len(reads) == 1, "never two reads at once"
+        route, answer = held[0]
+        assert FIRST not in answer.text(), "the held answer is from before the take"
+        route.fulfill(response=answer)
+        expect(p.locator('#desk-panel select[name="desk-take"]')).to_have_value(FIRST)
+        assert len(reads) == 2
+        page.close()
+
+
+def test_a_double_click_or_a_drag_on_the_line_leaves_the_panel_as_it_was(browser):
+    with Served(save=True) as s:
+        page = tabs_page(browser, s)
+        p = page.page
+        text = line(p)
+        expect(text).not_to_have_text("")
+        # Closed: a double click on its words leaves it closed.
+        text.dblclick()
+        expect(panel(p)).to_be_hidden()
+        # Open on Rigs: a double click leaves it on Rigs.
+        p.locator('[data-opener="rig"]').click()
+        expect(panel(p)).to_have_attribute("aria-label", "Rigs")
+        text.dblclick()
+        expect(panel(p)).to_have_attribute("aria-label", "Rigs")
+        expect(panel(p)).to_be_visible()
+        # A drag along the line, open or closed, is not a press.
+        b = p.locator(".desk-msg").bounding_box()
+        for _ in range(2):
+            before = panel(p).is_visible()
+            p.mouse.move(b["x"] + 40, b["y"] + b["height"] / 2)
+            p.mouse.down()
+            p.mouse.move(b["x"] + 400, b["y"] + b["height"] / 2, steps=5)
+            p.mouse.up()
+            settled(p)
+            assert panel(p).is_visible() == before
+            if before:
+                p.keyboard.press("Escape")
+                expect(panel(p)).to_be_hidden()
+        # A press still is.
+        p.locator(PARTS["msg"]).click()
+        expect(panel(p)).to_have_attribute("aria-label", "Messages")
         page.close()

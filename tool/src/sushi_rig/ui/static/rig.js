@@ -5537,7 +5537,8 @@ function deskRead(health, live = null, record = null) {
     const after = over[key].length ? `\n\nAlso:\n${over[key].join("\n")}` : "";
     if (!list.length) return { ...plain[key], title: plain[key].title + after };
     const word = list.length === 1 ? list[0].word : `${list.length} problems`;
-    const bad = lamp(key, "bad", word, [`${label[key]}: ${word}.`, ...list.map((f) => f.said)].join("\n") + after);
+    const bad = { ...lamp(key, "bad", word, [`${label[key]}: ${word}.`, ...list.map((f) => f.said)].join("\n") + after),
+      kinds: list.map((f) => f.word) };
     return list.length === 1 && list[0].tell ? { ...bad, tell: list[0].tell.text, tellTitle: list[0].tell.title } : bad;
   });
   return { lamps, past };
@@ -5559,15 +5560,20 @@ export function deskPast(health, live = null, record = null) {
 
 // The message line's result for each red lamp: `{id, ok, title, detail}`, as
 // the rack's activity zone takes results (`activityView`). Its id is the
-// lamp and what it says, so the same fault keeps its place and its time,
-// and a new one is the newest thing said.
+// lamp and the kind of each fault on it ("stuck", "exited", the refusal's
+// own words where it has them), never the whole of what it says: that
+// changes from poll to poll (a count of stuck calls, an "Also:" line), and
+// an id that changed with it would file each poll's words as a message of
+// the past, pushing real ones out of the Messages tab. So the same fault
+// keeps its id, its place and its time while it lasts, its words drawn in
+// place; another fault is the newest thing said.
 // A lamp red for one refused start, stop, switch or restart whose cause
 // is known (its `tell`) says that cause in the words the page's own refusal
 // is said in, "Interface not connected · plug it in", not "Agent: last
 // error": the line shows whichever it saw last.
 export function deskLampItems(lamps) {
   return lamps.filter((l) => l.state === "bad").map((l) => ({
-    id: `lamp:${l.key}:${l.title}`, ok: false, title: l.tell || `${l.label}: ${l.word}`,
+    id: `lamp:${l.key}:${l.tell || (l.kinds || [l.word]).join(" + ")}`, ok: false, title: l.tell || `${l.label}: ${l.word}`,
     detail: l.tell ? l.tellTitle : l.title,
   }));
 }
@@ -7348,12 +7354,13 @@ export function deskTakes(health, open = {}, player = {}, { recording = null, lo
   const read = libKey("Read again", "Read the takes again", { action: "takes", locked, busy: player.pending ? "Reading the takes…" : null });
   const said = player.pending && !player.answer ? "Reading…"
     : player.failed && !player.answer ? "Not read"
-      : !takes.length ? "No takes yet" : null;
+      : !takes.length ? "No takes" : null;
   return {
     dir: folder.dir || "—",
     dirTitle: folder.dir ? `Takes go in ${folder.dir}` : "The agent has not said where the takes go.",
     open: openKey, read, takes, chosen, said,
-    saidTitle: player.failed && !player.answer ? player.failed.reason || "" : "",
+    saidTitle: player.failed && !player.answer ? player.failed.reason || ""
+      : player.answer && !takes.length ? `No take has been recorded${folder.dir ? ` in ${folder.dir}` : ""} yet.` : "",
   };
 }
 
@@ -7394,9 +7401,9 @@ export function deskMessageRows(items = [], history = []) {
     // the whole: "nothing here opens a folder", then "nothing here opens a
     // folder: neither …").
     const bare = (x) => x.trim().replace(/\.$/, "");
-    const all = [r.said, r.detail].filter((x) => typeof x === "string").flatMap((x) => x.split("\n")).filter((x) => bare(x));
-    const lines = all.filter((x, i) => bare(x) !== bare(r.title || "") && all.indexOf(x) === i
-      && !all.some((y) => y !== x && y.length > x.length && y.startsWith(bare(x))));
+    const said = [r.said, r.detail].filter((x) => typeof x === "string").flatMap((x) => x.split("\n")).filter((x) => bare(x));
+    const lines = said.filter((x, i) => bare(x) !== bare(r.title || "") && said.indexOf(x) === i
+      && !said.some((y) => y !== x && y.length > x.length && y.startsWith(bare(x))));
     rows.push({
       id: r.id, at: r.at ?? null, ok: r.ok !== false, tone: r.tone || (r.ok === false ? "bad" : "ok"),
       title: r.title || "", text: lines.join("\n"), standing: r.standing, elsewhere: !!r.elsewhere,
