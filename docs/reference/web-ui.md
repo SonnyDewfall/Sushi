@@ -1511,8 +1511,8 @@ What works in it so far:
   rack's Undo still says "Locked: move delay"), Undo of a dial or a light
   is not. Play also holds a rack unit's ears (moving it), Remove and pedal
   key (below);
-  the rack's dials and lights are live in both; the mix and the panels
-  bring the rest.
+  the rack's dials and lights are live in both; the mix holds its faders
+  and its More (below), and the panels bring the rest.
 - **The rack** (#280's points 1, 5 and 6). A tab per channel and a third,
   **Master**, for the master's own plugins (its limiter is not shown there
   yet); the open tab is the rack's, kept in this browser. Under them a frame
@@ -1657,8 +1657,78 @@ What works in it so far:
   it. `tests/test_ui_desk_left.py` holds it, and walks the column through
   the tuner's values, a song changed by Next, no setlist, recording on and
   off, no recorder, and Play and Edit.
-- **Under the rack, an empty frame**: the mix. A pull request that follows
-  fills it in place.
+- **The mix: a strip per channel** (the plan's ninth step; the review's
+  observations 15, 16, 18 and 50), in the plate right of the rack. Two
+  strips in sight, each a fixed size: the channel's name (the serif, cut,
+  all of it in its `title`), a vertical **fader** (a 6 px track, the
+  accent's fill from the bottom, a 24 px cap), its level in a well
+  ("+0.0", "−6.0", "−∞") and **More**, a key a thumb high. One channel
+  leaves a blank strip in the second place; three or more scroll sideways
+  inside the plate, a strip a wheel notch (or by the keyboard, which brings
+  a strip it lands on into sight), and "+N more" in the plate's head says
+  how many are out of sight. A strip's size never depends on its name, its
+  level or how many channels there are, and strips are kept by their
+  channel's name, so a channel coming or going moves no other strip and
+  leaves the focus where it was. Left of each fader a lane of the fader's
+  height is kept empty for the blend's cuffs (the plan's twelfth step).
+  The fader is the old strip's volume: the same scale (−∞, then −60 to
+  +6 dB, sticky at whole dB), keys (arrows half a dB, with Shift a twentieth
+  of a dB, PageUp and PageDown 5 dB, Home −∞, End the top, never down to it from
+  over the top; `volumeKey`, which the old fader now uses too), wheel and
+  call (POST /live/parameter, the send's `gain`), sent as it is dragged
+  where the well's tenth of a dB changes (`deskFaderMoved`; never by
+  comparing floats, which most tenths do not give back), the newest value
+  winning, so a drag is one Undo step (`history.py`
+  merges a parameter's changes). Taken by its cap it follows by the
+  distance moved; pressed elsewhere on it the cap jumps there. It is a
+  `slider` (vertical) to the keyboard and a screen reader, its value said
+  as the old fader says it. **In Play the faders and More are held**: in
+  place, faded, `aria-disabled`, and a press, a key or a drag says "Edit
+  first" on the message line and sends nothing (the Play rule's
+  "channel_volume" and "channel_panel" rows; the stage held the volumes,
+  the rack did not). Mute and the master are not held. A fader a MIDI
+  blend drives is off in both modes, its title saying so (`deskFader`).
+  **More opens the panel over the rack for the channel**: its input (the
+  file's, in a well, and Change input's pickers with **Apply**), its order
+  (**Left** and **Right**, the old strip's move up and down in the file),
+  **Load** (a channel of any rig, #208; **With amp** where the old Load…
+  offers it), **Remove** (what goes, in a well) and, where the rig has
+  pedals, the channel's **pedal settings**, the old strip's, their labels
+  in sentence case (observation 16, here and in the gear's popover). Each
+  key makes the old strip's own call (`changeInput`, `moveChannel`,
+  `loadChannel`, `removeChannel`), and what it said is said on the message
+  line in the old strip's words. A key that can do nothing now (no change
+  to apply, first or last in the file, nothing chosen to load, the rig's
+  last channel) stays in place, `aria-disabled`, and a press says why on
+  the line (`deskChannelKeys`). The panel is kept by its kind and name
+  (`deskPanelKept`'s `{kind: "channel", name}`: a plugin and a channel may
+  share one), stays open as the rack's tab changes, and closes as a
+  plugin's does: More again, Close, Escape, Play, another rig, and its
+  channel removed (the focus then on the More of the first strip shown,
+  brought into sight). Its focus
+  goes in on Close and comes back to More, Tab from its last control going
+  on to the next strip. **Remove asks on its own key**, the one rule for
+  "are you sure?" (only what cannot simply be undone asks): a first press
+  arms it in place, red, "Sure?", the line saying "Press Remove again to
+  remove vocal and its chain"; a second press removes. Left alone 8 s
+  (`CONFIRM_MS`), Escape, or the focus leaving it lets it go
+  (`deskArmPress`). Where the agent asks a second question (the removal
+  restarts the rig, unsaved changes, MIDI that names the channel) the key
+  arms again, "Restart?" or "Drop?", and the next press sends the old
+  strip's second call. An armed key that can no longer act (the file read
+  again says it is the last channel; a rig starting or restarting) lets
+  go, and the line stops asking (`deskArmKept`). Load, With amp and Remove
+  also wait while this page starts, stops, switches or restarts a rig, as
+  the old strip's do. The Input picker follows the file: an Undo, another
+  page or the agent changing the input puts the picker back to the file's,
+  and a choice part made is kept while the file is as it was
+  (`deskInputDraft`). With amp asks the same way, since it restarts the
+  rig; Load acts at once, Undo taking it back. There is no Reload on the
+  desk yet: an input changed or a channel moved plays once the rack's
+  Reload is pressed. `tests/test_ui_desk_mix.py` holds it, and walks the
+  plate through a fader moved, a level from −60 to +6, Play and Edit, a
+  channel's panel, Remove armed, a long-named channel, and one, three and
+  six channels.
 
 ## The fonts, and the home screen
 

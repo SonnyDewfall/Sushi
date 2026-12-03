@@ -2324,6 +2324,20 @@ export function volumeStepped(db, steps, fine = false, held = null, max = VOLUME
   return fine ? { db: kept, held: null } : volumeSticky(kept, held);  // fine is for the values between
 }
 
+// What a key does to a volume fader at `db` (the rack's, the stage's and the
+// desk's, one rule): ArrowUp and ArrowRight a step up, ArrowDown and
+// ArrowLeft a step down, PageUp and PageDown ten, each `volumeStepped`'s
+// (a tenth of a step with `shift`); Home the -∞ notch; End the top, never
+// down to it from over it (#137). `{db, held, unchanged}`, `unchanged` where
+// nothing is to be sent; null for a key a fader does not take.
+export const VOLUME_KEY_STEPS = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 };
+export function volumeKey(key, db, { shift = false, max = VOLUME_MAX_DB, hard = false } = {}) {
+  if (Object.hasOwn(VOLUME_KEY_STEPS, key)) return volumeStepped(db, VOLUME_KEY_STEPS[key], shift, null, max, hard);
+  if (key === "Home") return { db: -Infinity, held: null };
+  if (key === "End") return db > max ? { db, held: null, unchanged: true } : { db: max, held: null };
+  return null;
+}
+
 // What is typed into the master's field: a number of dB (with or without
 // the unit), or -∞ as "-inf", "−∞", "mute" or "off"; clamped to -60 .. `max`
 // (+6, or the master's 0). Exact, never snapped.
@@ -5704,6 +5718,10 @@ export const PLAY_RULE = {
   add_amp: { play: "held", why: "adding an amp restarts the rig" },
   channel_volume: { play: "held", why: "a channel's volume is set in Edit, so a stray hand cannot move it" },
   panel: { play: "held", why: "a plugin's other controls open in Edit" },
+  // A channel's More (the plan's pull request 9): its input, order, load
+  // and remove, each held in Play already; the panel holding them opens in
+  // Edit, as a plugin's does.
+  channel_panel: { play: "held", why: "a channel's input, order, load and remove are changed in Edit" },
   blend: { play: "held", why: "a pedal's blend is set in Edit" },
   channel: { play: "held", why: "adding a channel changes the rig's shape" },
   input: { play: "held", why: "changing a channel's input changes the rig's shape" },
@@ -6052,10 +6070,27 @@ export function deskMoreKey(name, { locked = false, open = false } = {}) {
 // The panel closes (null) in Play, on another run (a switch, a restart),
 // on another tab, and when its plugin is gone from the chain (removed, here
 // or elsewhere); else it stays (`open`).
+//
+// What it shows is its `kind` too (the plan's pull request 9): "plugin"
+// (or none, as before it had one) or "channel", a channel's input, order,
+// load and remove, opened by the Mix plate's More. A plugin and a channel
+// may share a name, so the kind is part of what it is kept by. A channel's
+// is kept by its name among the running rig's channels (`now.channels`),
+// whichever of the rack's tabs is open, and closes as a plugin's does in
+// Play, on another run, and when its channel is gone.
+export const DESK_PANEL_KINDS = ["plugin", "channel"];
+export function deskPanelKind(open) {
+  return open && open.kind === "channel" ? "channel" : "plugin";
+}
+export function deskPanelShows(open, kind, name) {
+  return !!open && deskPanelKind(open) === kind && open.name === name;
+}
 export function deskPanelKept(open, now = {}) {
   if (!open || typeof open.name !== "string") return null;
+  if (open.kind !== undefined && !DESK_PANEL_KINDS.includes(open.kind)) return null;
   if (now.locked) return null;
   if (now.run !== null && now.run !== undefined && now.run !== open.run) return null;
+  if (deskPanelKind(open) === "channel") return (Array.isArray(now.channels) ? now.channels : []).includes(open.name) ? open : null;
   if (now.tab !== open.tab) return null;
   const names = Array.isArray(now.names) ? now.names : [];
   return names.includes(open.name) ? open : null;
@@ -6199,4 +6234,294 @@ export function deskRecord(health, answer, { pending = null, locked = false } = 
   const bad = agentUp && rig.running && bar.state === "unavailable" && !(body && RECORD_OFF[body.code]);
   return out(bar.state, word, bad ? "bad" : "", reason,
     { label: "Record", held: { text: word, title: reason }, title: `Record: ${reason}` });
+}
+
+// ---------------------------------------------------------------- the desk's mix (#desk)
+// The Mix plate (the UI plan of 2 Dec 2026, its pull request 9; the
+// review's observations 15, 16, 18 and 50): a strip per channel, two in
+// sight, each its name, a fader, its level in a well and a More key. The
+// fader is the old strip's volume (`channelVolume`): the same scale, keys,
+// wheel and call, held in Play (`PLAY_RULE`'s "channel_volume"). More opens
+// the panel over the rack with the channel's input, order, load and remove,
+// the old strip's own calls. app.js draws; these decide.
+
+// Strips in sight. A strip's width is fixed whatever the count: past two the
+// plate's frame scrolls sideways inside itself, a strip at a time, and
+// fewer leave a blank strip, so nothing on the plate is ever narrowed,
+// widened or moved by a channel coming or going.
+export const DESK_STRIPS = 2;
+
+// The running rig's channels, in its order: each track with a send (the
+// master has none). `{name, send}`, `send` the processor whose gain is the
+// channel's volume.
+export function deskMixChannels(model) {
+  const tracks = model && Array.isArray(model.tracks) ? model.tracks : [];
+  return tracks.filter((t) => t && t.send && !t.isMaster).map((t) => ({ name: t.name, send: t.send.name }));
+}
+
+// The plate's places: the channels in order, then a blank strip (null) for
+// each place left of the two in sight.
+export function deskMixSlots(channels, shown = DESK_STRIPS) {
+  const list = Array.isArray(channels) ? channels : [];
+  return Array.from({ length: Math.max(shown, list.length) }, (_, i) => list[i] ?? null);
+}
+
+// Past two channels, how many more, in a place of its own at the legend's
+// right, kept whether it says anything or not (as the rack's count).
+export function deskMixCount(channels, shown = DESK_STRIPS) {
+  const all = Array.isArray(channels) ? channels.length : 0;
+  const past = Math.max(0, all - shown);
+  if (!past) return { label: "", title: "" };
+  return { label: `+${past} more`, title: `${all} channels, ${shown} in sight: the mix scrolls sideways to show the rest.` };
+}
+
+// The fader's travel for a level: 0 at the -∞ notch, 1 at the top. The old
+// strip's slider position (`volumeSlider`, -61 to +6) over its range, so the
+// two scales are one: linear in dB from -60 to the top, and one notch below.
+export function deskFaderAt(db, max = VOLUME_MAX_DB) {
+  return (volumeSlider(db, max) - VOLUME_OFF_SLIDER) / (max - VOLUME_OFF_SLIDER);
+}
+
+// And back: the level a drag to travel `p` sets, as the old strip's slider
+// holds it (`step` 0.1 from its -61) and its `input` handler takes it
+// (`volumeOfSlider`, then `volumeSticky`, whole dB sticky): `{db, held}`.
+export const DESK_FADER_STEP = 0.1;
+export function deskFaderDb(p, max = VOLUME_MAX_DB, held = null) {
+  const at = clamp01(isNumber(p) ? p : 0);
+  const steps = Math.round((at * (max - VOLUME_OFF_SLIDER)) / DESK_FADER_STEP);
+  const x = Number((VOLUME_OFF_SLIDER + steps * DESK_FADER_STEP).toFixed(1));
+  return volumeSticky(volumeOfSlider(x, max), held);
+}
+
+// A level in the strip's well: signed, one decimal, no unit ("+0.0",
+// "−6.0", "−∞"); "—" while it is not known.
+export function deskDbText(db) {
+  if (db === null || db === undefined || Number.isNaN(db)) return "—";
+  if (db === -Infinity) return "−∞";
+  let text = db.toFixed(1);
+  if (/^-0(\.0+)?$/.test(text)) text = text.slice(1);
+  return text.startsWith("-") ? minus(text) : `+${text}`;
+}
+
+// Whether a drag to `db` changes the level from `now` as the well shows it
+// (a tenth of a dB), as the old slider's `input` fires only where its value
+// changes. Never `===`: the level now is worked back from Sushi's gain, and
+// most tenths do not come back exactly (-58.4 is -58.39999999999999), so a
+// pointer moved across at one height would send the same level again.
+export function deskFaderMoved(db, now) {
+  return deskDbText(db) !== deskDbText(now);
+}
+
+// A strip's fader: `{held, off, at, text, valuetext, title, aria}`. Held in
+// Play by the one rule (`held`, `playHeld`'s "channel_volume": the stage
+// held them, the rack did not, DESIGN-REVIEW.md 4.1); `off` where it cannot
+// be set in either mode: no rig up, or a MIDI blend drives it (`driven`,
+// `blendedBy`'s control), whose press says so on the message line in two
+// words (`text`) with the why (`title`), as a held press does. `at` is the
+// travel (`deskFaderAt`), `text` the well's, `valuetext` the old fader's
+// words for a screen reader.
+export function deskFader(name, { locked = false, live = true, driven = null, db = null, max = VOLUME_MAX_DB } = {}) {
+  const held = playHeld(locked, "channel_volume");
+  const said = live ? volumeText(db) : "—";
+  let off = null;
+  if (!live) off = { text: "No rig", title: "No rig is up to set it on." };
+  else if (driven) {
+    off = { text: "Pedal sets it",
+      title: `Driven by ${driven}, a MIDI blend: it follows the pedal, so it is not set from here (and a save does not write it).` };
+  }
+  const over = live && !driven ? overTopNote(db, max) : null;
+  const how = `-∞, then -60 to +${max} dB: drag, scroll, or the arrow keys, PageUp and PageDown, Home and End. Saved as its level.`;
+  const why = held ? held.title : off ? off.title : over ? `${over[0].toUpperCase()}${over.slice(1)}.` : how;
+  return { held, off, at: deskFaderAt(live ? db : null, max), text: live ? deskDbText(db) : "—", valuetext: said,
+    title: `${name} volume: ${said}\n${why}`, aria: `${name} volume` };
+}
+
+// A strip's More (the design's title): `held` in Play (`channel_panel`), or
+// null; `open`, whether the panel shows this channel now (never while held).
+export const DESK_CHANNEL_MORE = "Input, order, load, remove";
+export function deskChannelMore(name, { locked = false, open = false } = {}) {
+  const held = playHeld(locked, "channel_panel");
+  const shown = !held && !!open;
+  return {
+    label: DESK_MORE_WORDS, held, open: shown, aria: `${name}: input, order, load, remove`,
+    title: held ? `${DESK_CHANNEL_MORE}\n${held.title}` : shown ? `${DESK_CHANNEL_MORE}\nOpen: press to close.` : DESK_CHANNEL_MORE,
+  };
+}
+
+// One rule for "are you sure?" on the desk (DESIGN-REVIEW.md 4.2, the
+// owner's "fewer questions"): what Undo can take back is done at once;
+// what it cannot, the key itself asks. A first press arms the key in
+// place (red, its word a question), a second press of the same key acts,
+// and a press of any other key arms that one instead. Left alone it is let
+// go (app.js: CONFIRM_MS, the old Stop's and the desk Undo's), as it is on
+// Escape or when the focus leaves it. The rule is Edit's first press
+// (`modePress`'s "arm" then "unlock") and the desk Undo's ask (`deskUndo`),
+// made one for any key: `arm` is the armed key (`{key}`) or null; "arm" or
+// "act".
+export function deskArmPress(arm, key) {
+  return arm && arm.key === key ? "act" : "arm";
+}
+
+// The words a key armed for a question says, by what it asks: a first press
+// ("sure"), a restart the agent asks for ("restart"), and dropping what the
+// agent refused over, unsaved changes ("discard") or MIDI controls ("midi").
+export const DESK_ARM_WORDS = { sure: "Sure?", restart: "Restart?", discard: "Drop?", midi: "Drop?" };
+// What a refusal's second press asks (`removeOutcome`'s and `loadOutcome`'s
+// `ask` and `offer`), or null.
+export function deskAskOf(result) {
+  if (!result || result.ok) return null;
+  if (result.ask === "restart") return "restart";
+  if (result.offer && result.offer.dropMidi) return "midi";
+  if (result.offer && result.offer.discard) return "discard";
+  return null;
+}
+
+// A channel's keys in the panel (the plan's pull request 9): Apply (its
+// input and width, as Change input's Apply), Left and Right (the old strip's
+// move up and down in the file: the mix's strips run left to right), Load
+// and With amp (the old Load…'s), and Remove. Each the old strip's own call;
+// these decide how each reads. Each: `{label, held, off, busy, armed,
+// title, aria, tell}`. `held` in Play (`playHeld`); `off` (`{text, title}`)
+// where a press can do nothing now, said on the message line as a held
+// press is; `busy` while its own call is in flight; `armed` while it asks
+// (`deskArmPress`), its `label` the question and `tell` what the line says.
+//
+// `change` is what Apply sends (`inputCall`'s): the input and the width
+// where the draft differs from the file.
+//
+// `opts`: `locked`; `rig` (the running rig's name) or `blocked` (why no
+// file can be edited, `wiringView`'s); `filed`, the file's channels
+// (`{name, input, width, plugins}`), or null while not read; `draft`, the
+// input and width chosen (`{input, width}`); `widths`, `widthOptions` for
+// the draft's input; `writing` (a file write in flight), `loading` and
+// `removing` (the channel a load or removal is in flight for, or null);
+// `choice`, the channel chosen to load (`{rig, channel}`); `withAmp`
+// (`loadWithAmp`'s); `arm` (the desk's armed key, `{key, what}`), and the
+// channel's last `loadResult` and `removeResult` (`loadOutcome`'s,
+// `removeOutcome`'s); `midi`, the map's controls (`channelGoes`).
+export const DESK_KEY_IDS = ["apply", "left", "right", "load", "amp", "remove"];
+export function deskArmKey(which, name) {
+  return `${which}\u0000${name}`;
+}
+export function deskChannelKeys(name, opts = {}) {
+  const { locked = false, rig = null, blocked = null, filed = null, draft = null, widths = [], writing = false,
+    loading = null, removing = null, choice = null, withAmp = false, arm = null, loadResult = null,
+    removeResult = null, midi = null, lifecycle = null } = opts;
+  const c = Array.isArray(filed) ? filed.find((x) => x.name === name) || null : undefined;
+  const all = Array.isArray(filed) ? filed : [];
+  // Why none of them can act now, in the line's two words and the title's
+  // why: no file to edit, the file not read, the channel not in it.
+  const none = blocked ? { text: "No file", title: blocked }
+    : !rig ? { text: "No rig", title: "No rig is up." }
+      : c === undefined ? { text: "Reading", title: `Reading ${rig}'s file…` }
+        : c === null ? { text: "Not in file", title: `${name} is not in ${rig}'s file: it plays from an earlier one.` } : null;
+  const armedAs = (which) => (arm && arm.key === deskArmKey(which, name) ? arm.what || "sure" : null);
+  const key = (which, action, label, base, more = {}) => {
+    const held = playHeld(locked, action);
+    const off = held ? null : none || more.off || null;
+    const busy = !held && !off && !!more.busy;
+    const asked = !held && !off && !busy ? armedAs(which) : null;
+    const title = held ? `${base}\n${held.title}` : off ? `${base}\n${off.title}` : busy ? more.busyTitle || `${base}…`
+      : asked ? `${more.tells ? more.tells(asked) : base}.\nLeft alone, it is not done.` : more.title || base;
+    return { label: asked ? DESK_ARM_WORDS[asked] : label, held, off, busy, armed: !!asked, title,
+      aria: more.aria || base, tell: asked && more.tells ? more.tells(asked) : null };
+  };
+  const filedBusy = writing || !!loading || !!removing;
+  const busyTitle = writing ? "Waiting for the file to be written…" : loading ? `Loading onto ${loading}…`
+    : removing ? `Removing ${removing}…` : null;
+  // Load, With amp and Remove are held too while this page starts, stops,
+  // switches or restarts a rig (`lifecycle`, app.js's `state.pending`), as
+  // the old strip's Load… and Remove are; Apply, Left and Right are not, as
+  // the old strip's are not.
+  const rigBusy = filedBusy || !!lifecycle;
+  const rigBusyTitle = busyTitle || (lifecycle ? `${VERBS[lifecycle.op] || "Busy with"} ${lifecycle.name || "the rig"}…` : null);
+
+  // Apply: the input and width chosen, where either differs from the file's.
+  const change = {};
+  if (c && draft) {
+    if (draft.input && draft.input !== c.input) change.input = draft.input;
+    if (draft.width && draft.width !== c.width) change.width = draft.width;
+  }
+  const widthOk = !change.width || widths.some((w) => w.width === change.width && w.ok);
+  const applyOff = !Object.keys(change).length ? { text: "No change", title: `Choose another input or width for ${name} first.` }
+    : !widthOk ? { text: "Not offered", title: (widths.find((w) => w.width === change.width) || {}).why || "That width is not offered." } : null;
+  const apply = key("apply", "input", "Apply", `Change ${name}'s input in ${rig || "the rig"}'s file`, {
+    off: applyOff, busy: filedBusy, busyTitle,
+    title: c ? `Change ${name}'s input to ${change.input || c.input} · ${change.width || c.width} in ${rig}'s file. Reload plays it.` : null });
+
+  // Left and Right: a place earlier or later in the file.
+  const move = (which, direction, word) => {
+    const can = canMoveChannel(all, name, direction);
+    return key(which, "move_channel", word, `Move ${name} ${which}`, {
+      off: can ? null : { text: direction === "up" ? "First" : "Last",
+        title: `${name} is ${direction === "up" ? "first" : "last"} in ${rig}'s file: it cannot go ${which}.` },
+      busy: filedBusy, busyTitle,
+      title: `Move ${name} one place ${which} in ${rig}'s file (${direction === "up" ? "earlier" : "later"}). Reload plays it.` });
+  };
+  const left = move("left", "up", "Left");
+  const right = move("right", "down", "Right");
+
+  // Load and With amp: the channel chosen loaded onto this one, played live
+  // where it can be; With amp's restart is asked on its own key.
+  const from = choice ? `${choice.rig} / ${choice.channel}` : null;
+  const loadAsk = loadResult && loadResult.channel === name ? deskAskOf(loadResult) : null;
+  const load = key("load", "load_channel", "Load", from ? `Load ${from} onto ${name}` : `Load a channel onto ${name}`, {
+    off: !choice ? { text: "Choose first", title: `Choose a channel to load onto ${name} first.` } : null,
+    busy: rigBusy, busyTitle: rigBusyTitle,
+    tells: (asked) => (asked === "midi" ? `MIDI names what the load replaces: press Load again to drop it and load ${from}`
+      : asked === "discard" ? `Unsaved changes: press Load again to drop them and load ${from}` : `Press Load again to load ${from}`),
+    title: from ? `Load ${from} onto ${name}: its chain replaces ${name}'s, played live where it can be. Undo puts it back.` : null });
+  // Only a refusal's second press arms Load: a first press loads (Undo takes it back).
+  if (load.armed && !loadAsk) Object.assign(load, { label: "Load", armed: false, tell: null, title: `${load.aria}: its chain replaces ${name}'s. Undo puts it back.` });
+  const amp = key("amp", "load_channel", "With amp", from ? `Load ${from} onto ${name} with ${choice.rig}'s amp` : `Load with amp onto ${name}`, {
+    off: !choice ? { text: "Choose first", title: `Choose a channel to load onto ${name} first.` }
+      : !withAmp ? { text: "No amp", title: `${choice.rig} has no amp to bring, or ${rig} has one already.` } : null,
+    busy: rigBusy, busyTitle: rigBusyTitle,
+    tells: (asked) => (asked === "midi" ? `MIDI names what the load replaces: press With amp again to drop it and load ${from}`
+      : asked === "discard" ? `Unsaved changes: press With amp again to drop them and load ${from}`
+        : `${rig} gains ${choice.rig}'s amp and restarts: press With amp again to load`),
+    title: withAmp ? `Load ${from} onto ${name} with ${choice.rig}'s amp: ${rig} gains that amp, and restarts with it.` : null });
+
+  // Remove: Undo cannot take a channel back without a restart, so it asks
+  // on its own key, and again where the agent asks or refuses.
+  const goes = c ? channelGoes(c, midi) : null;
+  const removeAsk = removeResult && removeResult.channel === name ? deskAskOf(removeResult) : null;
+  const remove = key("remove", "remove_channel", "Remove", `Remove ${name}`, {
+    off: all.length === 1 && c ? { text: "Last channel", title: "A rig needs one channel: add another first, or delete the rig." } : null,
+    busy: rigBusy, busyTitle: rigBusyTitle,
+    tells: (asked) => (asked === "restart" ? `Removing ${name} restarts the rig: press Remove again`
+      : asked === "midi" ? `MIDI ${removeResult.midi ? `${removeResult.midi} ` : ""}names ${name}: press Remove again to drop it and remove`
+        : asked === "discard" ? `Unsaved changes: press Remove again to drop them and remove ${name}`
+          : `Press Remove again to remove ${name} and its chain`),
+    title: goes ? `${goes.title} Press twice: a first press asks.` : null });
+  return { apply, left, right, load, amp, remove, goes, change, ask: { load: loadAsk, remove: removeAsk } };
+}
+
+// The arm kept while its key can still act on it: null where the armed key
+// (of channel `name`, `keys` its `deskChannelKeys`) now draws unarmed, held,
+// off or busy (the other channel gone, so Remove is "Last channel"; a
+// restart under way), so the line stops asking for a press that would do
+// nothing. An arm of another channel's key is not this one's to keep.
+export function deskArmKept(arm, keys, name) {
+  if (!arm || typeof arm.key !== "string") return null;
+  const [which, of] = arm.key.split("\u0000");
+  if (of !== name) return arm;
+  const k = keys ? keys[which] : null;
+  return k && k.armed ? arm : null;
+}
+
+// The Input picker's draft: what is chosen, and the file's input it was
+// chosen over (`base`). Kept while the file's input is still `base`, so a
+// choice part made survives a redraw; started again from the file's
+// wherever the file's changes under it (an Undo, another page, the agent),
+// so Apply never offers to put back what was just undone. `file` is the
+// channel as the file has it, `{input, width}`, or null while the file is
+// not read (being read again, say), which keeps what there was.
+export function deskInputDraft(was, file) {
+  if (!file) return { draft: was ? was.draft || null : null, base: was ? was.base || null : null };
+  const base = { input: file.input, width: file.width };
+  if (was && was.draft && was.base && was.base.input === base.input && was.base.width === base.width) {
+    return { draft: was.draft, base: was.base };
+  }
+  return { draft: { ...base }, base };
 }

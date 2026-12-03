@@ -213,10 +213,19 @@ const state = {
   open: new Set(),           // units opened, by name
   all: new Set(),            // units whose All is on, showing what their profile hides (R.unitPanel's `hidden`), by name
   // The desk's panel over its rack (the plan's pull request 7): what it
-  // shows (`open`, `{name, tab, run}`: a plugin's controls, by its name,
-  // never its place; `R.deskPanelKept`), and the plugins whose All is on in
+  // shows (`open`, `{kind, name, tab, run}`: a plugin's controls, by its
+  // name, never its place, or a channel's input, order, load and remove,
+  // `kind` "channel"; `R.deskPanelKept`), and the plugins whose All is on in
   // it. The desk's own: never the rack's `open` or `all` above.
   deskPanel: { open: null, all: new Set() },
+  // A channel's panel (the plan's pull request 9): the channel, the input
+  // and width chosen for Apply (`draft`, from its file once read), and the
+  // channel chosen to Load onto it. Reset each time a channel's opens.
+  deskChannel: { name: null, draft: null, choice: null },
+  // The desk's key armed for its second press (`R.deskArmPress`): `{key,
+  // what, offer, at}`, its question's words `what` ("sure", "restart",
+  // "midi", "discard"), what the second press sends (`offer`), and when.
+  deskArm: null,
   // The rack's tabs and rows (#135):
   tab: { rig: null, id: null },  // the tab the player chose (or the one remembered), and the rig it is for
   peeked: new Set(),         // bypassed units opened without switching them on, by name (R.unitRow)
@@ -698,6 +707,11 @@ async function poll() {
     // The pedals on the desk: what each unit's pedal key shows and offers.
     if (state.screen === "desk" && health.ok && (health.body.rig || {}).running && (health.body.rig || {}).rig) {
       inBackground("midi", refreshMidi);
+      // And the running rig's file and the machine's roles, as the rack's
+      // strips read them: which channels a blend drives (a strip's fader),
+      // and a channel's input, order, load and remove in the panel.
+      inBackground("roles", refreshRoles);
+      inBackground("running channels", refreshRunningChannels);
     }
     // Whether the running rig's file differs from what plays (#142).
     if (state.screen !== "newrig") inBackground("reload", refreshReload);
@@ -2693,13 +2707,12 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     wheelRest = rest;
     if (notches) step(notches, event.shiftKey);
   });
+  // The keys: R.volumeKey's, the desk's strips' too (the top, never down to it).
   input.addEventListener("keydown", (event) => {
-    const steps = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 };
-    if (event.key in steps) step(steps[event.key], event.shiftKey);
-    else if (event.key === "Home") set(-Infinity);
-    else if (event.key === "End") { if (!(dbNow() > maxDb)) set(maxDb); }  // the top, never down to it
-    else return;
+    const next = R.volumeKey(event.key, dbNow(), { shift: event.shiftKey, max: maxDb, hard: maxDb < R.VOLUME_MAX_DB });
+    if (!next) return;
     event.preventDefault();
+    if (!next.unchanged) set(next.db);
   });
   updaters.push((ctx) => {
     live = !!ctx.live;
@@ -6706,16 +6719,36 @@ function stripsRegion(el, model, unsaved) {
 
   if (view.blocked) { patch(parts.foot, "blocked", () => []); return; }
   const sources = w.adding && filesReady() ? R.sourceChoices(state.rigs, state.rigChannels) : null;
-  const busy = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
   const focus = focusedName(parts.foot);
   if (ready) {
     loadActivity(view);
     removeActivity(view, filed);
   }
   reloadActivity(view);
-  // What an edit of the file said and the reload that plays it (#142), in
-  // the activity zone (#245), with the chip of the channel it was about:
-  // "Live" or "Restart?", as the agent's diff says, and Reload.
+  wiringActivity(view);
+  const rebuilt = patch(parts.foot, JSON.stringify([ready, view.rig, view.channels.map((c) => c.name), choices,
+    w.adding && [w.adding.input, w.adding.width, w.adding.from], sources, w.pending,
+    view.unsaved]), () => [
+    !ready ? null
+      : w.adding && !sources ? h("p", { class: "sub" }, "Reading…")
+        : w.adding ? addChannelForm(parts.foot, view, choices, sources)
+          : h("button", { class: "save-act add-channel", disabled: !!w.pending,
+            onclick: () => {
+              w.adding = R.newChannel(choices, view.channels); w.result = null; render();
+              inBackground("rig channels", refreshAllRigChannels);
+            } }, "Add channel"),
+  ]);
+  if (rebuilt) refocus(parts.foot, focus);
+  if (ready) drawAddCheck(parts.foot, view);
+}
+
+// What an edit of the file said and the reload that plays it (#142), in
+// the activity zone (#245), with the chip of the channel it was about:
+// "Live" or "Restart?", as the agent's diff says, and Reload. The desk's
+// message line says the same result (its offer and question are the rack's).
+function wiringActivity(view) {
+  const w = state.wiring;
+  const busy = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
   if (w.result) {
     const result = w.result;
     const reloads = result.ok && result.offer && result.offer.op === "reload";
@@ -6734,20 +6767,6 @@ function stripsRegion(el, model, unsaved) {
       yes: restartForEdit, no: () => { w.restartConfirm = false; render(); }, pending: !!state.pending || !!busy,
       detail: `Restart ${view.rig} to play the edit: the sound cuts out while it restarts.` });
   }
-  const rebuilt = patch(parts.foot, JSON.stringify([ready, view.rig, view.channels.map((c) => c.name), choices,
-    w.adding && [w.adding.input, w.adding.width, w.adding.from], sources, w.pending,
-    view.unsaved]), () => [
-    !ready ? null
-      : w.adding && !sources ? h("p", { class: "sub" }, "Reading…")
-        : w.adding ? addChannelForm(parts.foot, view, choices, sources)
-          : h("button", { class: "save-act add-channel", disabled: !!w.pending,
-            onclick: () => {
-              w.adding = R.newChannel(choices, view.channels); w.result = null; render();
-              inBackground("rig channels", refreshAllRigChannels);
-            } }, "Add channel"),
-  ]);
-  if (rebuilt) refocus(parts.foot, focus);
-  if (ready) drawAddCheck(parts.foot, view);
 }
 
 function wiringRow(view, c, choices) {
@@ -7172,8 +7191,8 @@ async function restartForEdit() {
 // its words, lights and titles change after (REAL-RIG.md section 3: nothing
 // moves): the top row's six plates (Rig, Status, Load, Master, Mute, Mode),
 // the message line with Undo, and under them the three regions the next
-// pull requests fill (Tuner, Song and Record, empty for now; the rack, from
-// pull request 5; the mix, empty for now). What each part shows is rig.js's
+// pull requests fill (Tuner, Song and Record, from pull request 8; the
+// rack, from pull request 5; the mix, from pull request 9). What each part shows is rig.js's
 // (`R.desk*`); the calls are the rack's own (`setMuted`, `undo`, the
 // master's fader, a knob's and a bypass's).
 
@@ -7233,7 +7252,7 @@ function deskFrame() {
   const line = h("div", { class: "desk-line" }, regions.msg, regions.undo);
   const body = h("div", { class: "desk-body" },
     h("div", { class: "desk-left" }, ...deskLeftPlates(regions)),
-    deskRackPlate(regions), deskPlate("desk-mix", "Mix"));
+    deskRackPlate(regions), deskMixPlate(regions));
   const frame = h("div", { class: "desk-screen" }, top, line, body);
   regions.frame = frame;
   return { frame, regions };
@@ -7561,26 +7580,38 @@ function deskPanelPlate(regions) {
   regions.panelLight = h("span", { class: "desk-panel-light" });
   regions.panelClose = deskKey("desk-panel-close", "Close", { "data-focus": "close", onclick: () => deskPanelClose(true) });
   regions.panelBody = h("div", { class: "desk-panel-body" });
+  // A channel's input, order, load and remove (the plan's pull request 9),
+  // built once and drawn in place, hidden while the panel shows a plugin.
+  regions.chan = deskChannelBody();
   regions.panelPedalSlot = h("div", { class: "pedal-panel-slot" });
   regions.panelPedal = h("section", { class: "desk-panel-pedal", hidden: true },
     h("h3", {}, "Pedal"), regions.panelPedalSlot);
   regions.panel = h("section", { class: "desk-panel", id: "desk-panel", role: "region", hidden: true },
   h("div", { class: "desk-panel-head" }, regions.panelTabs, regions.panelTape, regions.panelName, regions.panelLight,
     regions.panelClose),
-  h("div", { class: "desk-panel-scroll" }, regions.panelBody, regions.panelPedal));
+  h("div", { class: "desk-panel-scroll" }, regions.panelBody, regions.chan.el, regions.panelPedal));
   return regions.panel;
 }
 
-// The More key of the unit holding plugin `name`, or null.
-function deskMoreOf(name) {
-  const slots = state.regions && state.regions.rackSlots ? state.regions.rackSlots : [];
-  const slot = slots.find((s) => s.keys && s.el.dataset.unit === name);
+// The More key that opens what `open` shows (`{kind, name}`, the panel's
+// key): a plugin's, on the unit holding it; a channel's, on its strip in
+// the Mix plate. Null where it is not drawn.
+function deskMoreOf(open) {
+  if (!open) return null;
+  const regions = state.regions;
+  if (R.deskPanelKind(open) === "channel") {
+    const strip = regions && regions.mixStrips ? regions.mixStrips.get(open.name) : null;
+    return strip ? strip.more : null;
+  }
+  const slots = regions && regions.rackSlots ? regions.rackSlots : [];
+  const slot = slots.find((s) => s.keys && s.el.dataset.unit === open.name);
   return slot ? slot.keys.more : null;
 }
 
 // The keyboard's order while the panel is open: the page's own, with the
 // panel's controls taken from where they are in the page (before the
-// frame) and put straight after the open plugin's More. So Tab from More goes into
+// frame) and put straight after the More that opened it, a plugin's or a
+// channel's (on the Mix plate, after the rack). So Tab from More goes into
 // the panel, from its last control on to the key after More, and from the
 // rack's last key on past the panel out of the rack; Shift+Tab the same
 // way back. Tab is moved only where that order and the page's differ, and
@@ -7588,7 +7619,7 @@ function deskMoreOf(name) {
 // down, since a value field keeps its keys from the rest of the page.
 function deskTabOrder() {
   const regions = state.regions;
-  const more = deskMoreOf(state.deskPanel.open.name);
+  const more = deskMoreOf(state.deskPanel.open);
   const page = [...document.querySelectorAll(TABBABLE)].filter(canTab);
   const inside = page.filter((c) => regions.panel.contains(c));
   if (!more || !inside.length) return null;
@@ -7612,28 +7643,34 @@ document.addEventListener("keydown", (event) => {
   want.focus({ preventScroll: true });
 }, true);
 
-// More, pressed: held in Play ("Edit first"); on the plugin the panel
-// shows, it closes; else the panel shows this plugin, and the focus goes
-// into it, on Close.
-function deskMorePress(name) {
-  const held = R.playHeld(state.locked, "panel");
+// More, pressed: held in Play ("Edit first"); on what the panel shows, it
+// closes; else the panel shows this plugin (`kind` "plugin", a unit's More)
+// or this channel ("channel", a strip's), and the focus goes into it, on
+// Close. A plugin and a channel may share a name: the kind tells them apart.
+function deskMorePress(name, kind = "plugin") {
+  const held = R.playHeld(state.locked, kind === "channel" ? "channel_panel" : "panel");
   if (held) { deskRefuse(held); return; }
   const p = state.deskPanel;
-  if (p.open && p.open.name === name) { deskPanelClose(true); return; }
+  if (R.deskPanelShows(p.open, kind, name)) { deskPanelClose(true); return; }
   const kept = state.regions.rackKept;
-  p.open = { name, tab: state.regions.rackOpen ?? null, run: kept.run };
+  if (kind === "channel") {
+    p.open = { kind, name, run: kept.run };
+    deskChannelOpened(name);
+  } else {
+    p.open = { kind, name, tab: state.regions.rackOpen ?? null, run: kept.run };
+  }
   render();
-  if (p.open && p.open.name === name) state.regions.panelClose.focus({ preventScroll: true });
+  if (R.deskPanelShows(p.open, kind, name)) state.regions.panelClose.focus({ preventScroll: true });
 }
 
 // The panel closed, the focus back on the More key that opened it where asked.
 function deskPanelClose(refocus) {
   const p = state.deskPanel;
   if (!p.open) return;
-  const name = p.open.name;
+  const was = p.open;
   p.open = null;
   render();
-  const more = refocus ? deskMoreOf(name) : null;
+  const more = refocus ? deskMoreOf(was) : null;
   if (more) more.focus({ preventScroll: true });
 }
 
@@ -7648,7 +7685,7 @@ document.addEventListener("keydown", (event) => {
   const active = document.activeElement;
   const regions = state.regions;
   const back = !active || active === document.body || (regions.panel && regions.panel.contains(active))
-    || active === deskMoreOf(state.deskPanel.open.name);
+    || active === deskMoreOf(state.deskPanel.open);
   deskPanelClose(back);
 });
 
@@ -7694,22 +7731,44 @@ const DESK_PANEL_GAP = 8;
 function deskPanelDraw(regions, all, track) {
   const p = state.deskPanel;
   const panel = regions.panel;
-  const unit = p.open && track ? track.units.find((u) => u.name === p.open.name) || null : null;
+  const channel = p.open && R.deskPanelKind(p.open) === "channel" ? p.open.name : null;
+  const unit = !channel && p.open && track ? track.units.find((u) => u.name === p.open.name) || null : null;
+  const shown = !!unit || !!channel;
   // What it covers is out of the keyboard's way while it is open.
   for (const slot of all) {
-    for (const el of slot.el.querySelectorAll(".desk-dials, .desk-handle-left")) if (el.inert !== !!unit) el.inert = !!unit;
+    for (const el of slot.el.querySelectorAll(".desk-dials, .desk-handle-left")) if (el.inert !== shown) el.inert = shown;
   }
   if (!unit) {
-    panel.hidden = true;
     patch(regions.panelLight, "null", () => null);
     patch(regions.panelBody, "null", () => null);
-    patch(regions.panelPedalSlot, "null", () => null);
-    regions.panelPedal.hidden = true;
     state.unitUpdaters.delete("desk panel light");
     state.unitUpdaters.delete("desk panel body");
+  }
+  regions.panelBody.hidden = !unit;
+  regions.chan.el.hidden = !channel;
+  if (!shown) {
+    panel.hidden = true;
+    patch(regions.panelPedalSlot, "null", () => null);
+    regions.panelPedal.hidden = true;
+    deskChannelDraw(regions, null);
     return;
   }
   panel.hidden = false;
+  if (channel) {
+    panel.setAttribute("aria-label", `${channel}: input, order, load, remove`);
+    deskText(regions.panelName, channel);
+    regions.panelName.title = channel;
+    regions.panelTape.style.background = "";
+    deskChannelDraw(regions, channel);
+    const board = pedalBoard();
+    const pedals = pedalsShown(board);
+    const playing = R.deskMixChannels(regions.rackKept.model).map((c) => c.name);
+    pedalPanelIn(regions.panelPedalSlot, stripPedalTarget(channel, playing), board, pedals);
+    regions.panelPedal.hidden = !pedals;
+    deskPanelPlace(regions, all, null);
+    return;
+  }
+  deskChannelDraw(regions, null);
   panel.setAttribute("aria-label", `${unit.name}: all controls`);
   deskText(regions.panelName, unit.name);
   regions.panelName.title = unit.name;
@@ -7730,12 +7789,20 @@ function deskPanelDraw(regions, all, track) {
     }
   }
   const board = pedalBoard();
-  const shown = pedalsShown(board);
-  pedalPanelIn(regions.panelPedalSlot, unitPedalTarget(track, unit), board, shown);
-  regions.panelPedal.hidden = !shown;
+  const pedals = pedalsShown(board);
+  pedalPanelIn(regions.panelPedalSlot, unitPedalTarget(track, unit), board, pedals);
+  regions.panelPedal.hidden = !pedals;
+  deskPanelPlace(regions, all, unit.name);
+}
+
+// The panel laid over the rack's frame, from its left to just short of the
+// units' More keys (those of the unit `name`, else the first unit's), its
+// full height: the same place whatever it shows.
+function deskPanelPlace(regions, all, name) {
+  const panel = regions.panel;
   const plate = regions.rackPlate.getBoundingClientRect();
   const frame = regions.rackFrame.getBoundingClientRect();
-  const slot = all.find((s) => s.keys && s.el.dataset.unit === unit.name) || all.find((s) => s.keys);
+  const slot = (name !== null && all.find((s) => s.keys && s.el.dataset.unit === name)) || all.find((s) => s.keys);
   const edge = slot ? slot.keys.more.getBoundingClientRect().left - DESK_PANEL_GAP : frame.right;
   const at = {
     left: `${frame.left - plate.left - regions.rackPlate.clientLeft}px`,
@@ -7758,14 +7825,16 @@ const deskEar = () => h("span", { class: "desk-ear", "aria-hidden": "true" },
 // plugins are read (`chainReading`), so a unit's dials are drawn once, by
 // its profile, never plain and then shuffled under a hand; meanwhile the
 // chain last drawn for this run stays, or the places are blank plates.
-// Another run's is never shown for this one.
-function renderDeskRack(regions, model) {
+// Another run's is never shown for this one. The Mix plate's strips are
+// drawn from the same model, kept by the same rule (`deskKeep`).
+function deskKeep(regions, model) {
   const kept = regions.rackKept;
   const known = !!(state.health && state.health.ok);
   const rig = known ? state.health.body.rig || {} : {};
   const run = runKey();
   const held = !!model && (chainReading() || profilesDue());
-  if (model && !held) {
+  kept.fresh = !!model && !held;
+  if (kept.fresh) {
     kept.model = model; kept.run = run;
     // A Remove that went through, forgotten once its plugin is gone from the
     // chains, as the rack's row does when it goes: one put back by Undo is
@@ -7773,8 +7842,15 @@ function renderDeskRack(regions, model) {
     const names = new Set(model.tracks.flatMap((t) => t.units.map((u) => u.name)));
     for (const [name, now] of [...state.removing]) if (now.done && !names.has(name)) state.removing.delete(name);
   } else if (known && (!rig.running || kept.run !== run)) { kept.model = null; kept.run = null; }
+}
+
+function renderDeskRack(regions) {
+  const kept = regions.rackKept;
+  const known = !!(state.health && state.health.ok);
+  const rig = known ? state.health.body.rig || {} : {};
+  const run = runKey();
   const tabs = R.rackTabs(kept.model);
-  if (model && !held) {
+  if (kept.fresh) {
     const name = rig.config_name ?? null;
     if (state.tab.rig !== name) state.tab = { rig: name, id: R.rememberedTab(readTab(), name) };
   }
@@ -7803,20 +7879,27 @@ function renderDeskRack(regions, model) {
   const tab = tabs.find((t) => t.id === open);
   regions.rackFrame.setAttribute("aria-label", tab ? tab.label : "Chain");
   const track = kept.model && open ? kept.model.tracks.find((t) => t.name === open) || null : null;
-  // The panel kept on its plugin, by name (`R.deskPanelKept`), or closed:
-  // Play, another rig, another tab, its plugin gone. Closed with the focus
-  // in it, the focus goes back to that plugin's More, where it still is.
+  // The panel kept on its plugin or its channel, by name and kind
+  // (`R.deskPanelKept`), or closed: Play, another rig, its plugin or channel
+  // gone, and for a plugin another tab. Closed with the focus in it, the
+  // focus goes back to the More that opened it, where it still is.
   regions.rackOpen = open;
   const panelWas = state.deskPanel.open;
   const panelFocus = !!panelWas && regions.panel.contains(document.activeElement);
   state.deskPanel.open = R.deskPanelKept(panelWas, { locked: state.locked, run: known ? run : null, tab: open,
-    names: track ? track.units.map((u) => u.name) : [] });
+    names: track ? track.units.map((u) => u.name) : [], channels: R.deskMixChannels(kept.model).map((c) => c.name) });
   const panelBack = () => {
     if (!panelFocus || state.deskPanel.open) return;
-    // Its plugin's More where it still is; else (the plugin removed, or
-    // another tab) the rack's open tab, not the page's body.
-    const back = deskMoreOf(panelWas.name) || regions.rackTabs.querySelector('[aria-selected="true"]');
-    if (back) back.focus({ preventScroll: true });
+    // Its More where it still is; else (the plugin or channel removed, or
+    // another tab) the rack's open tab for a plugin, the first strip's More
+    // for a channel: never the page's body.
+    const first = regions.mixFrame.querySelector(".desk-strip:not(.desk-strip-blank)");
+    const firstMore = first ? first.querySelector(".desk-strip-more") : null;
+    const back = deskMoreOf(panelWas) || (R.deskPanelKind(panelWas) === "channel" && firstMore ? firstMore
+      : regions.rackTabs.querySelector('[aria-selected="true"]'));
+    if (!back) return;
+    back.focus({ preventScroll: true });
+    if (back === firstMore) deskStripInSight(regions, first);
   };
   const slots = R.deskRackSlots(track ? track.units : []);
   const count = R.deskRackCount(track ? track.units : []);
@@ -8384,7 +8467,7 @@ function drawDeskKeys(slot, unit, track, index) {
 // A unit's More: its words, and whether it is held or its panel open.
 function drawDeskMore(slot, name) {
   const el = slot.keys.more;
-  const more = R.deskMoreKey(name, { locked: state.locked, open: !!state.deskPanel.open && state.deskPanel.open.name === name });
+  const more = R.deskMoreKey(name, { locked: state.locked, open: R.deskPanelShows(state.deskPanel.open, "plugin", name) });
   deskHold(el, more.held);
   el.classList.toggle("open", more.open);
   el.setAttribute("aria-expanded", String(more.open));
@@ -8470,6 +8553,472 @@ function deskHold(el, held) {
 }
 
 
+// ---------------------------------------------------------------- the desk's mix
+// The Mix plate (the plan's pull request 9; the review's observations 15,
+// 16, 18 and 50): a strip per channel of the running rig, two in sight,
+// each its name, cut, a fader, its level in a well, and More. Every strip
+// is one fixed size whatever the count: fewer than two leave a blank
+// strip, more scroll sideways inside the plate's own frame, a strip at a
+// time (`R.deskMixSlots`, `R.deskMixCount`), so a channel coming or going
+// narrows, widens or moves nothing. Strips are kept by their channel's
+// name, never their place, as the rack's units are.
+//
+// The fader is the old strip's volume (`channelVolume`): the same scale
+// (`R.deskFaderAt`, `R.deskFaderDb`), keys (`R.volumeKey`), wheel and call,
+// sent as it is dragged through the one sender, the newest value winning
+// (`R.Sender`), so a drag is one Undo step as the old fader's is (the
+// agent's history merges a parameter's changes, `DRAGGED`). It is held in
+// Play by the one rule (`R.deskFader`), and off where a blend drives it.
+// More opens the panel over the rack with the channel's input, order, load
+// and remove, the old strip's calls; held in Play as well.
+
+// The cap's height in px (style.css, `.desk-fader-cap`): the fader's travel
+// is its box less the cap, the cap's middle on the value.
+const DESK_CAP = 24;
+
+function deskMixPlate(regions) {
+  regions.mixCount = h("span", { class: "desk-mix-count", role: "status" });
+  regions.mixFrame = h("div", { class: "desk-mix-frame", role: "group", "aria-label": "Channels" });
+  regions.mixStrips = new Map();
+  regions.mixBlanks = [];
+  // The wheel over the strips scrolls them a strip a notch where there are
+  // more than fit, unless a fader took it (`wheelControl`).
+  let rest = 0;
+  regions.mixFrame.addEventListener("wheel", (event) => {
+    const frame = regions.mixFrame;
+    if (event.defaultPrevented || !event.deltaY || frame.scrollWidth <= frame.clientWidth) return;
+    const { notches, rest: left } = R.wheelNotches(rest, event.deltaY, event.deltaMode);
+    rest = left;
+    event.preventDefault();
+    const first = frame.firstElementChild;
+    const pitch = first ? first.getBoundingClientRect().width + (parseFloat(getComputedStyle(frame).columnGap) || 0) : 0;
+    if (notches && pitch) frame.scrollBy({ left: -notches * pitch });
+  }, { passive: false });
+  regions.mixPlate = h("section", { class: "desk-plate desk-mix", "aria-label": "Mix" },
+    h("div", { class: "desk-mix-head" }, h("span", { class: "desk-legend", "aria-hidden": "true" }, "Mix"), regions.mixCount),
+    regions.mixFrame);
+  return regions.mixPlate;
+}
+
+// A blank strip, in a place no channel fills: the strip's parts as empty
+// sockets, the size of a strip.
+function deskBlankStrip() {
+  return h("div", { class: "desk-strip desk-strip-blank", "aria-hidden": "true" },
+    h("span", { class: "desk-strip-name" }),
+    h("div", { class: "desk-strip-fader" }, h("span", { class: "desk-fader-cuffs" }),
+      h("span", { class: "desk-fader" }, h("span", { class: "desk-fader-track" }))),
+    h("span", { class: "desk-socket desk-strip-db" }), h("span", { class: "desk-socket desk-strip-more" }));
+}
+
+// A channel's strip, built once for the channel `{name, send}`.
+function deskStrip(ch) {
+  const s = { name: ch.name, send: ch.send };
+  s.label = h("span", { class: "desk-strip-name", title: ch.name }, ch.name);
+  s.cap = h("span", { class: "desk-fader-cap", "aria-hidden": "true" });
+  s.fader = h("div", { class: "desk-fader", role: "slider", tabindex: "0", "data-focus": "fader",
+    "aria-orientation": "vertical", "aria-valuemin": String(R.VOLUME_OFF_SLIDER), "aria-valuemax": String(R.VOLUME_MAX_DB) },
+  h("span", { class: "desk-fader-track", "aria-hidden": "true" }, h("span", { class: "desk-fader-fill" })), s.cap);
+  // The blend's cuffs' place (the plan's pull request 12), kept empty: a
+  // lane beside the track, its height the fader's travel.
+  s.cuffs = h("span", { class: "desk-fader-cuffs", "aria-hidden": "true" });
+  s.db = h("span", { class: "desk-well desk-strip-db", "aria-hidden": "true" });
+  s.more = deskKey("desk-strip-more", R.DESK_MORE_WORDS, { "data-focus": "more", "aria-controls": "desk-panel",
+    onclick: () => deskMorePress(ch.name, "channel") });
+  s.el = h("section", { class: "desk-strip", "data-channel": ch.name, "aria-label": `${ch.name} channel` },
+    s.label, h("div", { class: "desk-strip-fader" }, s.cuffs, s.fader), s.db, s.more);
+  deskFaderBind(s);
+  return s;
+}
+
+// The strip's fader: drawn by `s.redraw` (as it reads now) and by its
+// updater (from /live), sent as the old strip's is.
+function deskFaderBind(s) {
+  const key = `p\u0000${s.send}\u0000gain`;
+  const max = R.VOLUME_MAX_DB;
+  let ctrl = R.gainControl(null, s.send);
+  let current = null;  // normalised, as Sushi has it
+  let live = false;
+  let driven = null;
+  let held = null;     // the whole dB a drag sticks at (`volumeSticky`)
+  let drag = null;     // {id, grab}: the pointer dragging, and where on the cap it took it
+  let wheelRest = 0;
+  const dbNow = () => R.volumeDb(ctrl, current);
+  const view = () => R.deskFader(s.name, { locked: state.locked, live, driven, db: dbNow(), max });
+  // Why it cannot be set now (`{text, title}`), or null.
+  const refusal = () => {
+    const v = view();
+    return v.held || v.off;
+  };
+  const draw = (v) => {
+    current = v;
+    const d = view();
+    s.fader.style.setProperty("--at", d.at.toFixed(4));
+    s.fader.setAttribute("aria-valuenow", String(R.volumeSlider(live ? dbNow() : null, max)));
+    s.fader.setAttribute("aria-valuetext", d.valuetext);
+    s.fader.setAttribute("aria-label", d.aria);
+    deskText(s.db, d.text);
+    const failed = state.failed.get(key);
+    deskHold(s.fader, d.held);
+    if (!d.held && d.off) s.fader.setAttribute("aria-disabled", "true");
+    s.fader.classList.toggle("off", !d.held && !!d.off);
+    s.fader.classList.toggle("failed", !!failed);
+    s.fader.title = failed ? `${d.title}\nRefused: ${failed}` : d.title;
+    s.db.title = s.fader.title;
+  };
+  // A level sent as the old fader sends it: one sender per control, the
+  // newest value winning, never two in flight. A drag sends where the
+  // level changes, as the old slider's `input` event fires; a key, a
+  // wheel's notch, each press, as the old fader's do.
+  const set = (db, { moved = false } = {}) => {
+    if (refusal()) return;
+    const kept = R.volumeClamp(db, max);
+    if (kept === null || (moved && !R.deskFaderMoved(kept, dbNow()))) return;
+    const v = R.volumeValueOf(ctrl, kept);
+    sender.change(key, v, (x) => ({ path: "/live/parameter", json: { processor: s.send, parameter: "gain", value: x } }));
+    draw(v);
+  };
+  // The cap follows the pointer: taken by the cap, by where it was taken;
+  // pressed elsewhere on the fader, the cap jumps there.
+  const follow = (event) => {
+    const box = s.fader.getBoundingClientRect();
+    const p = 1 - (event.clientY - drag.grab - box.top - DESK_CAP / 2) / Math.max(1, box.height - DESK_CAP);
+    const next = R.deskFaderDb(p, max, held);
+    held = next.held;
+    set(next.db, { moved: true });
+  };
+  const end = (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    drag = null;
+    held = null;
+    delete s.fader.dataset.dragging;
+    try { if (s.fader.hasPointerCapture(event.pointerId)) s.fader.releasePointerCapture(event.pointerId); } catch { /* gone */ }
+    s.fader.classList.remove("dragging");
+  };
+  s.fader.addEventListener("pointerdown", (event) => {
+    if (event.button !== undefined && event.button > 0) return;
+    event.preventDefault();
+    s.fader.focus({ preventScroll: true });
+    const no = refusal();
+    if (no) { deskRefuse(no); return; }
+    const cap = s.cap.getBoundingClientRect();
+    const onCap = event.clientY >= cap.top && event.clientY <= cap.bottom;
+    drag = { id: event.pointerId, grab: onCap ? event.clientY - (cap.top + cap.height / 2) : 0 };
+    held = null;
+    try { s.fader.setPointerCapture(event.pointerId); } catch { /* a synthetic pointer */ }
+    s.fader.dataset.dragging = String(event.pointerId);
+    s.fader.classList.add("dragging");
+    if (!onCap) follow(event);
+  });
+  s.fader.addEventListener("pointermove", (event) => {
+    if (drag && event.pointerId === drag.id) follow(event);
+  });
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) s.fader.addEventListener(type, end);
+  // The keys: the old fader's (`R.volumeKey`). Held or off, said on the line.
+  s.fader.addEventListener("keydown", (event) => {
+    if (!R.volumeKey(event.key, 0)) return;
+    event.preventDefault();
+    const no = refusal();
+    if (no) { deskRefuse(no); return; }
+    const next = R.volumeKey(event.key, dbNow(), { shift: event.shiftKey, max });
+    if (!next.unchanged) set(next.db);
+  });
+  // The wheel, when settable and meant (`wheelControl`), as the old fader's.
+  wheelControl(s.fader, () => !refusal(), (event) => {
+    const { notches, rest } = R.wheelNotches(wheelRest, event.deltaY, event.deltaMode);
+    wheelRest = rest;
+    if (!notches) return;
+    const next = R.volumeStepped(dbNow(), notches, event.shiftKey, null, max, false);
+    if (!next.unchanged) set(next.db);
+  });
+  s.redraw = () => draw(current);
+  s.update = (ctx) => {
+    live = !!ctx.live;
+    driven = live ? blendOf(s.name) : null;
+    if (ctx.live) ctrl = R.gainControl(ctx.live, s.send);
+    // Mid-drag, with a value on its way, the cap stays under the hand.
+    if (drag && sender.busy(key)) { draw(current); return; }
+    draw(ctx.live ? sender.displayed(key, R.valueOf(ctx.live, s.send, "gain"), ctx.seq) : null);
+  };
+}
+
+// The strips drawn for the kept model (`deskKeep`): a strip per channel,
+// kept by its name; strips of channels gone removed, new ones made, and
+// put in the channels' order, with blank strips after. The focus on a
+// strip that moved stays on it.
+function renderDeskMix(regions) {
+  const channels = R.deskMixChannels(regions.rackKept.model);
+  const strips = regions.mixStrips;
+  const frame = regions.mixFrame;
+  const active = document.activeElement;
+  const from = active && frame.contains(active) ? active.closest(".desk-strip") : null;
+  const keep = from && from.dataset.channel ? { channel: from.dataset.channel, focus: active.dataset.focus || null } : null;
+  for (const [name, s] of [...strips]) {
+    const ch = channels.find((c) => c.name === name);
+    if (ch && ch.send === s.send) continue;
+    s.el.remove();
+    strips.delete(name);
+    state.unitUpdaters.delete(`mix ${name}`);
+  }
+  for (const ch of channels) {
+    if (strips.has(ch.name)) continue;
+    const s = deskStrip(ch);
+    strips.set(ch.name, s);
+    state.unitUpdaters.set(`mix ${ch.name}`, [s.update]);
+  }
+  const blanks = regions.mixBlanks;
+  const places = R.deskMixSlots(channels);
+  const want = places.filter((c) => c === null).length;
+  while (blanks.length < want) blanks.push(deskBlankStrip());
+  while (blanks.length > want) blanks.pop().remove();
+  // Put in order moving only what is out of place, so a strip that stays
+  // where it was is not taken out and put back (its focus, its drag).
+  const order = [...channels.map((c) => strips.get(c.name).el), ...blanks];
+  order.forEach((el, i) => { if (frame.children[i] !== el) frame.insertBefore(el, frame.children[i] || null); });
+  while (frame.children.length > order.length) frame.lastElementChild.remove();
+  if (keep && keep.focus && document.activeElement !== active) {
+    const s = strips.get(keep.channel);
+    const again = s ? s.el.querySelector(`[data-focus="${CSS.escape(keep.focus)}"]`) : null;
+    if (again) again.focus({ preventScroll: true });
+  }
+  const count = R.deskMixCount(channels);
+  deskText(regions.mixCount, count.label);
+  regions.mixCount.title = count.title;
+  for (const s of strips.values()) s.redraw();
+}
+
+// A strip scrolled into the Mix plate's sight, the plate only (never the
+// page): the focus is given with `preventScroll`, so nothing else moves.
+function deskStripInSight(regions, el) {
+  const frame = regions.mixFrame;
+  const left = el.getBoundingClientRect().left - frame.getBoundingClientRect().left - frame.clientLeft + frame.scrollLeft;
+  if (left < frame.scrollLeft) frame.scrollLeft = left;
+  else if (left + el.offsetWidth > frame.scrollLeft + frame.clientWidth) frame.scrollLeft = left + el.offsetWidth - frame.clientWidth;
+}
+
+// Each strip's More, once the panel is settled: held in Play, open while
+// the panel shows its channel (`R.deskChannelMore`).
+function drawDeskMixKeys(regions) {
+  for (const s of regions.mixStrips.values()) {
+    const more = R.deskChannelMore(s.name, { locked: state.locked, open: R.deskPanelShows(state.deskPanel.open, "channel", s.name) });
+    deskHold(s.more, more.held);
+    s.more.classList.toggle("open", more.open);
+    s.el.classList.toggle("open", more.open);
+    s.more.setAttribute("aria-expanded", String(more.open));
+    s.more.setAttribute("aria-label", more.aria);
+    s.more.title = more.title;
+  }
+}
+
+// ---------------------------------------------------------------- a channel's panel
+// The panel's body for a channel: its input (Change input's pickers and
+// Apply), its order (Left and Right, the old strip's move up and down),
+// Load (#208: a channel of any rig, and With amp), and Remove (#190), each
+// the old strip's own call (`changeInput`, `moveChannel`, `loadChannel`,
+// `removeChannel`), so the message line, Undo and the pedals see the same.
+// Under them, the channel's pedal (`pedalPanelIn`), as the old strip's.
+// What each key reads is `R.deskChannelKeys`'s. Remove asks on its own
+// key (`R.deskArmPress`): Undo cannot take a channel back without a
+// restart; so does With amp, which restarts the rig. A refusal that a
+// second press answers (unsaved changes, MIDI that names the channel, a
+// restart the agent asks for) arms the key again with that question.
+function deskChannelBody() {
+  const c = {};
+  const key = (which, label) => deskKey(`desk-chan-key desk-chan-${which}`, label, { "data-focus": which,
+    onclick: () => deskChannelPress(which),
+    // Armed: Escape lets it go (and not the panel), and so does the focus leaving it.
+    onkeydown: (event) => {
+      if (event.key !== "Escape" || !deskArmOn(which)) return;
+      event.preventDefault();
+      deskArmLetGo();
+    },
+    onblur: () => { if (deskArmOn(which)) deskArmLetGo(); } });
+  // A section: its title, and a row a thumb high for each list of parts.
+  const section = (title, ...rows) => h("section", { class: "desk-chan-section", "aria-label": title },
+    h("h3", {}, title), rows.map((parts) => h("div", { class: "desk-chan-row" }, ...parts)));
+  c.now = h("span", { class: "desk-well desk-chan-now" });
+  c.inputSlot = h("div", { class: "desk-chan-pickers" });
+  c.apply = key("apply", "Apply");
+  c.left = key("left", "Left");
+  c.right = key("right", "Right");
+  c.fromSlot = h("div", { class: "desk-chan-pickers" });
+  c.load = key("load", "Load");
+  c.amp = key("amp", "With amp");
+  c.goes = h("span", { class: "desk-well desk-chan-goes" });
+  c.remove = key("remove", "Remove");
+  c.el = h("div", { class: "desk-chan", hidden: true },
+    section("Input", [c.now, c.apply], [c.inputSlot]),
+    section("Order", [c.left, c.right]),
+    section("Load", [c.fromSlot, c.load, c.amp]),
+    section("Remove", [c.goes, c.remove]));
+  return c;
+}
+
+// A channel's panel opened: its draft and choice afresh, and what it is
+// drawn from read now (the rigs, every rig's channels, the roles).
+function deskChannelOpened(name) {
+  deskArmClear();
+  state.deskChannel = { name, draft: null, base: null, choice: null };
+  inBackground("roles", refreshRoles);
+  inBackground("rig channels", async () => [await refreshRigs(), await refreshAllRigChannels(true)].some(Boolean));
+}
+
+// Whether the armed key is `which` of the channel the panel shows.
+function deskArmOn(which) {
+  const v = state.regions && state.regions.chanView;
+  return !!v && !!state.deskArm && state.deskArm.key === R.deskArmKey(which, v.name);
+}
+
+// The channel's panel drawn for `name`, or emptied (null).
+function deskChannelDraw(regions, name) {
+  const c = regions.chan;
+  if (!name) {
+    regions.chanView = null;
+    patch(c.inputSlot, "null", () => null);
+    patch(c.fromSlot, "null", () => null);
+    return;
+  }
+  const d = state.deskChannel;
+  if (d.name !== name) state.deskChannel = { name, draft: null, base: null, choice: null };
+  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  const view = R.wiringView(state.health, rig.running ? state.rigChannels[rig.config_name] || null : null, null);
+  const ready = !view.blocked && filesReady({ sources: false }) && !!state.rigChannels[view.rig];
+  const filed = ready ? view.channels : null;
+  const ch = filed ? filed.find((x) => x.name === name) || null : null;
+  const choices = R.roleChoices(state.roles);
+  const dc = state.deskChannel;
+  Object.assign(dc, R.deskInputDraft(dc, ch));
+  const lu = state.loadUi, ru = state.removeUi;
+  const keys = R.deskChannelKeys(name, { locked: state.locked, rig: view.rig || null, blocked: view.blocked || null,
+    filed, draft: dc.draft, widths: dc.draft ? R.widthOptions(choices, dc.draft.input) : [],
+    writing: !!state.wiring.pending, loading: lu.pending ? lu.pending.channel : null, removing: ru.pending ? ru.pending.channel : null,
+    choice: dc.choice, withAmp: R.loadWithAmp(state.rigChannels, dc.choice, view.rig), arm: state.deskArm,
+    loadResult: lu.result && lu.result.rig === view.rig ? lu.result : null,
+    removeResult: ru.result && ru.result.rig === view.rig ? ru.result : null, midi: midiControls(),
+    lifecycle: state.pending });
+  regions.chanView = { name, rig: view.rig || null, keys };
+  // An armed key that can no longer act (held, off, busy) lets go, and the
+  // line stops asking for its second press.
+  if (state.deskArm && !R.deskArmKept(state.deskArm, keys, name)) deskArmClear();
+
+  deskText(c.now, ch ? `${ch.input} · ${ch.width}` : "—");
+  c.now.title = ch ? `${name}'s input, as ${view.rig}'s file has it` : (keys.apply.off || {}).title || "";
+  // The pickers, rebuilt only when what they offer or hold changes, the
+  // focus given back by their names.
+  const pick = (el, focusName) => {
+    const select = el.querySelector("select");
+    if (select) select.name = focusName;
+    return el;
+  };
+  let focus = focusedName(c.inputSlot);
+  if (patch(c.inputSlot, JSON.stringify([name, !!ch, dc.draft, choices]), () => (!ch || !dc.draft
+    ? h("span", { class: "desk-chan-says" }, (keys.apply.off || {}).text || "—")
+    : [pick(inputPicker(choices, dc.draft.input, (v) => { dc.draft.input = v; fitWidth(choices, dc.draft); render(); }, `${name} input`), "desk-chan-input"),
+      pick(widthPicker(R.widthOptions(choices, dc.draft.input), dc.draft.width, (v) => { dc.draft.width = v; render(); }, `${name} width`)[0], "desk-chan-width")]))) {
+    refocus(c.inputSlot, focus);
+  }
+  const groups = view.rig ? R.sourceChoices(state.rigs, state.rigChannels, { rig: view.rig, channel: name }) : [];
+  const any = groups.some((g) => g.options.length);
+  const reading = !any && (!state.rigs || groups.some((g) => !state.rigChannels[g.rig]));
+  focus = focusedName(c.fromSlot);
+  if (patch(c.fromSlot, JSON.stringify([name, groups, reading, dc.choice]), () => {
+    const select = h("select", { name: "desk-chan-from", "aria-label": `Channel to load onto ${name}`, disabled: !any,
+      title: dc.choice ? `${dc.choice.rig} / ${dc.choice.channel}` : null },
+    h("option", { value: "" }, reading ? "Reading…" : any ? "Choose…" : "None"),
+    groups.map((g) => h("optgroup", { label: g.label }, g.options.map((o) => h("option", { value: o.value, title: o.title }, o.label)))));
+    select.value = R.sourceValue(dc.choice);
+    select.addEventListener("change", () => {
+      dc.choice = R.sourceFrom(select.value);
+      if (state.deskArm && state.deskArm.key.endsWith(`\u0000${name}`) && /^(load|amp)\u0000/.test(state.deskArm.key)) deskArmClear();
+      render();
+    });
+    return h("label", { class: "selector" }, h("span", { class: "label" }, "From"), select);
+  })) {
+    refocus(c.fromSlot, focus);
+  }
+  deskText(c.goes, keys.goes ? keys.goes.words : "—");
+  c.goes.title = keys.goes ? keys.goes.title : "";
+
+  // The keys, in place: their words, held, off or busy, and armed.
+  const refused = { remove: ru.result && ru.result.channel === name && !ru.result.ok && !keys.ask.remove ? ru.result.reason : null,
+    load: lu.result && lu.result.channel === name && !lu.result.ok && !keys.ask.load ? lu.result.reason : null };
+  for (const which of R.DESK_KEY_IDS) {
+    const el = c[which], k = keys[which];
+    deskText(el, k.label);
+    deskHold(el, k.held);
+    if (!k.held && (k.off || k.busy)) el.setAttribute("aria-disabled", "true");
+    el.classList.toggle("armed", k.armed);
+    el.classList.toggle("failed", !k.armed && !!refused[which]);
+    el.setAttribute("aria-label", k.armed ? `${k.label} ${k.aria}` : k.aria);
+    el.title = refused[which] && !k.armed ? `${k.title}\nRefused: ${refused[which]}` : k.title;
+    if (k.armed && state.deskArm) state.deskArm.tell = k.tell;
+  }
+}
+
+// A key of the channel's panel pressed. Held or off: said on the message
+// line. Apply, Left, Right and Load act at once (Undo takes each back);
+// With amp and Remove arm first, and act on the second press.
+async function deskChannelPress(which) {
+  const v = state.regions && state.regions.chanView;
+  if (!v) return;
+  const k = v.keys[which];
+  if (k.held) { deskRefuse(k.held); return; }
+  if (k.off) { deskRefuse(k.off); return; }
+  if (k.busy) return;
+  const { name, rig } = v;
+  const dc = state.deskChannel;
+  const armKey = R.deskArmKey(which, name);
+  const armed = state.deskArm && state.deskArm.key === armKey ? state.deskArm : null;
+  // What a refusal asks a second press for, armed on the key that was pressed.
+  const askAgain = (result) => {
+    const what = result && result.channel === name && !result.ok ? R.deskAskOf(result) : null;
+    if (what && R.deskPanelShows(state.deskPanel.open, "channel", name)) deskArmSet({ key: armKey, what, offer: result.offer });
+  };
+  if (which === "apply") {
+    deskArmClear();
+    await changeInput(rig, name, v.keys.change);
+  } else if (which === "left" || which === "right") {
+    deskArmClear();
+    await moveChannel(rig, name, which === "left" ? "up" : "down");
+  } else if (which === "load") {
+    deskArmClear();
+    await loadChannel(name, rig, dc.choice, armed ? armed.offer : {});
+    askAgain(state.loadUi.result);
+  } else if (which === "amp") {
+    if (R.deskArmPress(state.deskArm, armKey) === "arm") { deskArmSet({ key: armKey, what: "restart" }); return; }
+    deskArmClear();
+    await loadChannel(name, rig, dc.choice, { ...(armed.offer || {}), withAmp: true });
+    askAgain(state.loadUi.result);
+  } else if (which === "remove") {
+    if (R.deskArmPress(state.deskArm, armKey) === "arm") { deskArmSet({ key: armKey, what: "sure" }); return; }
+    deskArmClear();
+    Object.assign(state.removeUi, { channel: name, rig, result: null, done: null });
+    await removeChannel(name, rig, armed.offer || {});
+    askAgain(state.removeUi.result);
+  }
+}
+
+// The armed key: left alone for CONFIRM_MS (the old Stop's and the desk
+// Undo's), it is let go; for the browser tests, longer where they ask
+// (`window.SUSHI_TEST_ARM_MS`, set before the page's scripts run).
+const DESK_ARM_MS = Math.max(CONFIRM_MS, Number(globalThis.SUSHI_TEST_ARM_MS) || 0);
+let deskArmTimer = null;
+function deskArmSet(arm) {
+  clearTimeout(deskArmTimer);
+  state.deskArm = { ...arm, at: Date.now(), tell: null };
+  deskArmTimer = setTimeout(() => { deskArmTimer = null; deskArmLetGo(); }, DESK_ARM_MS);
+  render();
+}
+function deskArmClear() {
+  clearTimeout(deskArmTimer);
+  deskArmTimer = null;
+  state.deskArm = null;
+}
+function deskArmLetGo() {
+  if (!state.deskArm) return;
+  deskArmClear();
+  render();
+}
+
 // What is said once on the message line (`R.deskPast`): each by its id,
 // when this page first saw it, shown for R.NOTICE_MS from then.
 const deskPastSeen = new Map();
@@ -8495,7 +9044,15 @@ function renderDesk(regions, model = null) {
   const rigBody = health && health.ok ? health.body.rig || {} : {};
   const agent = health && health.ok ? health.body.agent || {} : {};
 
-  renderDeskRack(regions, model);
+  deskKeep(regions, model);
+  // The strips first, so the panel and the keyboard's order can find a
+  // channel's More; their More keys after, once the panel is settled.
+  renderDeskMix(regions);
+  renderDeskRack(regions);
+  drawDeskMixKeys(regions);
+  // An armed key stands only while the panel shows its channel.
+  const chan = regions.chanView;
+  if (state.deskArm && !(chan && state.deskArm.key.endsWith(`\u0000${chan.name}`))) deskArmClear();
   renderDeskLeft(regions);
 
   const record = R.readsLive(health) ? state.record : null;
@@ -8577,6 +9134,17 @@ function renderDesk(regions, model = null) {
   }
   if (u.said) actResult({ id: actId(u.said, "u"), ...R.deskUndoWords(u.said) });
 
+  // What a channel's panel's calls said, as the old strip's activity zone
+  // says it (`wiringActivity`, `loadActivity`, `removeActivity`): an input
+  // changed, a channel moved, loaded or removed, or refused.
+  const fileView = R.wiringView(health, rigBody.running ? state.rigChannels[rigBody.config_name] || null : null, null);
+  if (!fileView.blocked) {
+    wiringActivity(fileView);
+    if (filesReady({ sources: false }) && state.rigChannels[fileView.rig]) {
+      loadActivity(fileView);
+      removeActivity(fileView, fileView.channels);
+    }
+  }
   if (deskHeldSaid) actResult({ id: actId(deskHeldSaid, "h"), ok: false, title: deskHeldSaid.text, detail: deskHeldSaid.title });
   // What a pedal's assignment said, as the Pedals section says it on the rack.
   if (state.pedalUi.result) actResult({ id: actId(state.pedalUi.result, "q"), ...rigFileWords(state.pedalUi.result) });
@@ -8589,9 +9157,12 @@ function renderDesk(regions, model = null) {
   const items = act.items.map((i) => ({ ...i, ...tracked.seen.items.get(i.id) }));
   const busy = R.activityBusy({ pending: state.pending, undoing: u.pending })
     || (agent.busy ? `${R.busyWord(agent.busy)}…` : null);
-  // What waits for a second press: Undo's (the agent holds it), else Edit's.
+  // What waits for a second press: Undo's (the agent holds it), else Edit's,
+  // else a channel's key armed in the panel (`state.deskArm`).
+  const armTell = state.deskArm && state.deskArm.tell ? state.deskArm : null;
   const ask = key.armed ? { tell: key.tell, at: deskAskAt }
-    : mode.tell ? { tell: mode.tell, at: armedAt, tone: "ask" } : null;
+    : mode.tell ? { tell: mode.tell, at: armedAt, tone: "ask" }
+      : armTell ? { tell: armTell.tell, at: armTell.at } : null;
   const said = R.deskMessage(items, { ask, busy });
   deskText(regions.msgTime, said.at ? clock(said.at) : "");
   deskText(regions.msgText, said.text);
@@ -8631,6 +9202,7 @@ function renderOnce() {
       state.screen = screen;
       deskAskStop();
       deskHeldForget();
+      deskArmClear();
       // The desk's panel: only ever open on the desk it was opened on.
       state.deskPanel.open = null;
       state.updaters = [];
