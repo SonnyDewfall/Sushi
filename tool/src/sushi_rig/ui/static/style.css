@@ -2085,8 +2085,10 @@ html.on-desk .visualiser-settings { display: none; }
 
 /* The mix (the plan's pull request 9): a strip per channel in a frame of
    fixed size, two in sight. A strip's width is half the frame's whatever
-   the count: past two the frame scrolls sideways a strip at a time, its
-   scrollbar not drawn (the count in the head says there are more), and
+   the count: past two the frame scrolls sideways a strip at a time (the
+   wheel, app.js; no scroll-snap, which re-snaps to a focused strip when a
+   channel comes and so moves the strips under the hand), its scrollbar
+   not drawn (the count in the head says there are more), and
    fewer leave a blank strip. Each strip: the channel's name, cut; its
    fader, a 6 px track, the accent's fill from the bottom and a cap 24 px
    high, faded while held; its level in a well; More, a key a thumb high.
@@ -2099,11 +2101,10 @@ html.on-desk .visualiser-settings { display: none; }
 }
 .desk-mix-frame {
   flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-auto-columns: calc((100% - var(--space-2)) / 2);
-  gap: var(--space-2); padding-bottom: var(--space-1); overflow-x: auto; overflow-y: hidden;
-  scrollbar-width: none; scroll-snap-type: x mandatory;
+  gap: var(--space-2); padding-bottom: var(--space-1); overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
 }
 .desk-mix-frame::-webkit-scrollbar { display: none; }
-.desk-strip { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); scroll-snap-align: start; }
+.desk-strip { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .desk-strip-name {
   flex: none; height: 20px; text-align: center; font-family: var(--display); font-weight: 600; font-size: var(--size-strong);
   line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

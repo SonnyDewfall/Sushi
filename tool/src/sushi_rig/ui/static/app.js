@@ -8662,12 +8662,14 @@ function deskFaderBind(s) {
     s.fader.title = failed ? `${d.title}\nRefused: ${failed}` : d.title;
     s.db.title = s.fader.title;
   };
-  // A level sent as the old fader sends it, where it changes: one sender
-  // per control, the newest value winning, never two in flight.
-  const set = (db) => {
+  // A level sent as the old fader sends it: one sender per control, the
+  // newest value winning, never two in flight. A drag sends where the
+  // level changes, as the old slider's `input` event fires; a key, a
+  // wheel's notch, each press, as the old fader's do.
+  const set = (db, { moved = false } = {}) => {
     if (refusal()) return;
     const kept = R.volumeClamp(db, max);
-    if (kept === null || kept === dbNow()) return;
+    if (kept === null || (moved && kept === dbNow())) return;
     const v = R.volumeValueOf(ctrl, kept);
     sender.change(key, v, (x) => ({ path: "/live/parameter", json: { processor: s.send, parameter: "gain", value: x } }));
     draw(v);
@@ -8679,7 +8681,7 @@ function deskFaderBind(s) {
     const p = 1 - (event.clientY - drag.grab - box.top - DESK_CAP / 2) / Math.max(1, box.height - DESK_CAP);
     const next = R.deskFaderDb(p, max, held);
     held = next.held;
-    set(next.db);
+    set(next.db, { moved: true });
   };
   const end = (event) => {
     if (!drag || event.pointerId !== drag.id) return;
@@ -8765,9 +8767,11 @@ function renderDeskMix(regions) {
   const want = places.filter((c) => c === null).length;
   while (blanks.length < want) blanks.push(deskBlankStrip());
   while (blanks.length > want) blanks.pop().remove();
+  // Put in order moving only what is out of place, so a strip that stays
+  // where it was is not taken out and put back (its focus, its drag).
   const order = [...channels.map((c) => strips.get(c.name).el), ...blanks];
-  const now = [...frame.children];
-  if (order.length !== now.length || order.some((el, i) => now[i] !== el)) frame.replaceChildren(...order);
+  order.forEach((el, i) => { if (frame.children[i] !== el) frame.insertBefore(el, frame.children[i] || null); });
+  while (frame.children.length > order.length) frame.lastElementChild.remove();
   if (keep && keep.focus && document.activeElement !== active) {
     const s = strips.get(keep.channel);
     const again = s ? s.el.querySelector(`[data-focus="${CSS.escape(keep.focus)}"]`) : null;
