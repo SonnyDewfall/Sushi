@@ -39,7 +39,7 @@ from layout_hold import assert_holds  # noqa: E402
 from test_ui import MODELS, Page, amp_answer, blank, browser, expect, rig_file, rigjs, served  # noqa: E402,F401
 from test_ui_desk import LONG_ARM_MS, agent_silent, engine_down, modes, until  # noqa: E402
 from test_ui_desk_left import press_held, settled  # noqa: E402
-from ui_fake import Served, fixture_library, harder_rig, nam  # noqa: E402
+from ui_fake import Served, UiLifecycle, fixture_library, harder_rig, nam, rig_of  # noqa: E402
 
 # --------------------------------------------------------------------------- #
 # rig.js: the decisions
@@ -614,6 +614,168 @@ def test_in_play_the_offer_is_held_and_says_edit_first(browser):
         settled(p)
         assert ["restart", "--amp"] not in s.lifecycle.calls
         expect(p.locator('.desk-strip[data-channel="board"] .desk-strip-more')).to_have_attribute("aria-disabled", "true")
+        page.close()
+
+
+# --------------------------------------------------------------------------- #
+# Where the amp is pinned, and that it stays there
+# --------------------------------------------------------------------------- #
+
+# Every frame the page paints, the open tab and what stands in the rack's
+# frame, in order ("amp", a plugin's name, "-" a blank place, "lim"), kept
+# when it changes: what an `expect` between two polls cannot see.
+FRAMES = """(() => { window.__frames = []; const tick = () => {
+    const f = document.querySelector('.desk-rack-frame');
+    if (f) {
+      const rows = [...f.children].filter((e) => !e.hidden).map((e) => e.dataset.pinned || e.dataset.unit || '-').join(',');
+      const tab = document.querySelector('.desk-tab[aria-selected="true"]');
+      const key = (tab ? tab.dataset.tab : '?') + '|' + rows;
+      const last = window.__frames[window.__frames.length - 1];
+      if (last !== key) window.__frames.push(key);
+    }
+    requestAnimationFrame(tick); }; requestAnimationFrame(tick); })()"""
+
+
+def frames(p):
+    return p.evaluate("() => window.__frames")
+
+
+VOCAL_FIRST = "vocal_guitar"
+
+
+def vocal_first(tmp_path):
+    """The frozen guitar_vocal with its channels the other way round, in a
+    checkout of the frozen rigs: the vocal's tab first, the guitar's (its
+    input guitar-in) second. Every other stand-in has the guitar first, where
+    "the first channel" and "the guitar's" are one tab."""
+    import yaml
+
+    from rig_fixtures import frozen, frozen_checkout
+    from sushi_rig.paths import checkout_root
+
+    root = frozen_checkout(tmp_path / "checkout")
+    profiles = root / "tool" / "examples" / "profiles"
+    profiles.parent.mkdir(parents=True)
+    profiles.symlink_to(checkout_root() / "tool" / "examples" / "profiles", target_is_directory=True)
+    doc = yaml.safe_load(frozen("guitar_vocal").read_text())
+    doc["name"] = VOCAL_FIRST
+    doc["channels"] = list(reversed(doc["channels"]))
+    path = root / "config" / "rigs" / f"{VOCAL_FIRST}.yaml"
+    path.write_text(yaml.safe_dump(doc, sort_keys=False))
+    return Served(rig_of(path), root=root, lifecycle=UiLifecycle(up=VOCAL_FIRST), amp=True)
+
+
+def amp_seen_only_on(p, tab):
+    """Every frame painted so far: the amp only ever on `tab`, and every
+    other channel's tab eight places of its own."""
+    seen = frames(p)
+    assert seen, "nothing painted"
+    for key in seen:
+        open_, rows = key.split("|")
+        names = rows.split(",")
+        if "amp" in names:
+            assert open_ == tab and names[0] == "amp" and len(names) == 8, seen
+        elif open_ not in ("?", "master"):
+            assert open_ != tab or names == ["-"] * 8, seen
+            assert len(names) == 8, seen
+
+
+def test_the_amp_is_pinned_on_the_guitars_tab_where_it_is_not_the_first(browser, tmp_path):
+    with vocal_first(tmp_path) as s:
+        page = Page(browser, s.url + "/#desk", width=1280, height=800)
+        p = page.page
+        p.add_init_script(FRAMES)
+        p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
+        p.evaluate("() => localStorage.setItem('sushi-rig.locked', 'off')")
+        p.reload()
+        expect(p.locator(".desk-tab")).to_have_text(["vocal", "guitar", "Master"])
+        expect(p.locator('.desk-tab[data-tab="vocal"]')).to_have_attribute("aria-selected", "true")
+        expect(p.locator('.desk-unit[data-unit="vocal_dynamics"]')).to_be_visible()
+        expect(unit(p)).to_be_hidden()
+        expect(p.locator(".desk-unit")).to_have_count(8)
+        p.locator('.desk-tab[data-tab="guitar"]').click()
+        amp_drawn(p)
+        expect(p.locator(".desk-unit")).to_have_count(7)
+        amp_seen_only_on(p, "guitar")
+        page.close()
+
+
+def test_with_the_agent_busy_the_amp_waits_for_its_tab_and_is_never_on_the_first(browser, tmp_path):
+    """GET /amp answers busy (the card hidden): the rig has an amp all the
+    same (/health), and its tab is decided from the roles and the rig's
+    file, not left to the first channel and moved when GET /amp answers."""
+    with vocal_first(tmp_path) as s:
+        page = Page(browser, s.url + "/#desk", width=1280, height=800)
+        p = page.page
+        busy = {"on": True}
+
+        def amp_route(route):
+            if busy["on"] and route.request.method == "GET":
+                route.fulfill(status=409, content_type="application/json",
+                              body='{"ok": false, "status": 409, "code": "busy", "reason": "the rig is changing"}')
+            else:
+                route.continue_()
+
+        p.route(re.compile(r".*/amp$"), amp_route)
+        p.add_init_script(FRAMES)
+        p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
+        p.evaluate("() => localStorage.setItem('sushi-rig.locked', 'off')")
+        p.reload()
+        expect(p.locator('.desk-unit[data-unit="vocal_dynamics"]')).to_be_visible()
+        expect(p.locator(".desk-unit")).to_have_count(8)
+        expect(unit(p)).to_be_hidden()
+        p.locator('.desk-tab[data-tab="guitar"]').click()
+        expect(unit(p)).to_be_visible()
+        expect(p.locator(".desk-unit")).to_have_count(7)
+        # GET /amp answers again: the amp's words, in the same place.
+        busy["on"] = False
+        amp_drawn(p)
+        p.locator('.desk-tab[data-tab="vocal"]').click()
+        expect(unit(p)).to_be_hidden()
+        expect(p.locator(".desk-unit")).to_have_count(8)
+        amp_seen_only_on(p, "guitar")
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+FULL = "board|amp,overdrive,octave,delay,-,-,-,-"
+HELD = ",".join(["-"] * 8)
+
+
+@pytest.mark.parametrize("how", ["restart", "switch"])
+def test_a_restart_or_a_switch_never_shows_the_chain_without_its_amp(browser, how):
+    """The rig restarted (as Amp on and a model's Restart restart it), or
+    switched to another rig with an amp: a new run, whose plugins are read
+    again and whose amp's tab is decided again. The chain is held meanwhile,
+    as the old rack holds it ("Reading…"), blank plates for that while. In
+    every frame painted, the chain as it was, amp first, or held: never the
+    chain with the amp gone and the places moved up, nor the amp anywhere
+    but in front of the guitar's chain."""
+    with Served(amp=True) as s:
+        page = amp_desk(browser, s)
+        p = page.page
+        amp_drawn(p)
+        p.evaluate(FRAMES)
+        until(lambda: frames(p) != [])
+        from sushi_rig import agent_client
+
+        if how == "restart":
+            before = s.state["describe"]()["started_at"]
+            status, answer = agent_client.ask(s.url, "POST", "/rig/restart", {})
+            assert status == 200 and answer["ok"], answer
+            assert s.state["describe"]()["started_at"] != before, "a new run"
+            # The page on the new run: its uptime starts again.
+            expect(p.locator(".desk-rig-word")).not_to_have_text(re.compile(r"^Up 12 min"))
+        else:
+            status, answer = agent_client.ask(s.url, "POST", "/rig/switch", {"config_name": "accustomed"})
+            assert status == 200, answer
+            expect(p.locator(".desk-rig-name")).to_have_text("accustomed")
+        # Drawn again from the new run: every frame since kept.
+        until(lambda: frames(p)[-1] == FULL)
+        amp_drawn(p)
+        for key in frames(p):
+            assert key == FULL or key.endswith("|" + HELD), frames(p)
+        assert frames(p)[-1] == FULL
         page.close()
 
 

@@ -3520,7 +3520,7 @@ function placeAmp(parts, tabs, rig, ampView) {
     else if (left <= 0) amp.on = first;
     else if (!amp.timer) amp.timer = setTimeout(() => { amp.timer = null; render(); }, left + 20);
     // What places it is asked for now, not on the next poll.
-    if (decided === null && filed && state.screen === "rack") {
+    if (decided === null && filed && (state.screen === "rack" || state.screen === "desk")) {
       inBackground("roles", refreshRoles);
       inBackground("running channels", refreshRunningChannels);
     }
@@ -7537,7 +7537,7 @@ function deskRackPlate(regions) {
   // plan's pull request 12): built once, the chain's places between them.
   regions.amp = deskAmpParts();
   regions.limiter = deskLimiterParts();
-  regions.ampKept = null;
+  regions.ampKept = new Map();
   regions.rackFrame.append(regions.amp.el, regions.limiter.el);
   // The pedal's popover: one for the rack, over it, at the pedal key that
   // opened it. Closed by its key, Escape, a press outside, or the frame
@@ -8814,28 +8814,37 @@ function deskLimiterParts() {
 
 // Where the amp is pinned, for the chain of run `run` whose tabs are
 // `tabs`: `{run, on, waiting, has}`, `has` whether the rig has an amp (from
-// /health), `on` its tab and `waiting` while that is still to be decided
-// (`placeAmp`, the old rack's: a run's roles, else its file, a bounded
-// while). Decided once a run (`state.ampPlace`), it is kept while the agent
-// is busy (GET /amp refused). While the agent does not answer, or /health
-// names another run than the chain drawn, what was last decided for that
-// chain stays, as the chain does.
+// /health), `on` its tab and `waiting` while that is still to be decided.
+// Decided as the old rack decides it (`placeAmp`: the run's roles, else its
+// file, a bounded while, once a run in `state.ampPlace`), but from /health's
+// word that the rig has an amp, not from GET /amp: a busy agent (the card
+// hidden) leaves the tab to be decided, never the first channel for want of
+// the card. Kept by run (`regions.ampKept`, the last few), so what is
+// decided for a new run never stands for the chain still drawn of the last:
+// while the agent does not answer, or /health names another run than the
+// chain drawn, what was decided for that chain's run stays, as the chain
+// does.
+const DESK_AMP_RUNS = 4;
 function deskAmpPlace(regions, tabs, run) {
-  const was = regions.ampKept;
+  const kept = regions.ampKept;
+  const was = kept.get(run) || null;
   const known = !!(state.health && state.health.ok);
-  if (!known || run !== runKey()) return was && was.run === run ? was : { run, on: null, waiting: false, has: false };
+  if (!known || run !== runKey()) return was || { run, on: null, waiting: false, has: false };
   const has = R.deskHasAmp(state.health);
   const decided = state.ampPlace && state.ampPlace.run === run ? state.ampPlace.on : null;
   let on = decided !== null && tabs.some((t) => t.id === decided) ? decided : null;
   let waiting = false;
-  if (on === null) {
+  if (on === null && has) {
     const parts = { modelRun: run, ampOn: null, ampWaiting: false };
-    placeAmp(parts, tabs, state.health.body.rig || {}, R.ampCard(state.amp, state.ampModels));
+    placeAmp(parts, tabs, state.health.body.rig || {}, { state: "up" });
     on = parts.ampOn;
     waiting = parts.ampWaiting;
   }
-  regions.ampKept = { run, on, waiting, has };
-  return regions.ampKept;
+  const place = { run, on, waiting, has };
+  kept.delete(run);
+  kept.set(run, place);
+  while (kept.size > DESK_AMP_RUNS) kept.delete(kept.keys().next().value);
+  return place;
 }
 
 // What the rack's open `tab` pins (`R.deskRackPins`), for the chain drawn.
