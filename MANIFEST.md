@@ -9938,3 +9938,41 @@ dial on a unit (no stand-in shows one; the amp's dB levels and a
 reverb's "23 %" are covered); "Drop?"; the rig itself. Plugin units'
 own long names ("Semitones", "Room size") are still cut, as before.
 *(2026-12-03)*
+
+**The desk's Takes, Pedals, Messages and Help** (the plan's pull request
+12, its second part; the review's observation 26). Four tabs join Rigs,
+Setlists and Plugins in the panel over the rack, seven in the head's one
+row at 80 px each (the panel's name and light, which the library never
+showed, give their room up). **Openers**: the message line opens
+Messages, the Record plate's well opens Takes, the Status plate's Pedals
+lamp opens the pedals list. Each is a key with no words laid over the
+part (`deskHitKey`), so the part keeps its place, size, words, title and
+roles; the pointer presses the part itself, the key is the keyboard's
+and the reader's; the lamp's key is a thumb high, into the plate's
+margin. Help has no opener: it is the tab row's last tab. **Messages**:
+the rig's problems, each with Dismiss by the old x's rule and storage
+(#261), so the old rack hides it too; Show hidden; "All hidden" where all
+are. Then every message the page keeps, the line's own and its past (the
+desk now keeps the past as the old zone does), each with its time and
+the whole of what it said, wrapped, never cut; Dismiss on one its region
+can take back. **Takes**: the folder and Open folder (off, "Not here",
+from a phone), the old player's takes, each stem to play or save (GET
+/takes when the tab opens, again on Read again and after a stop while it
+shows). **Pedals**: the old PEDALS: device, each control's light, job,
+"Every rig" and value, an old line's Drop. **Help**: eleven guide pages,
+`?from=desk`, whose Back now returns to the desk (`guide.BACK`). **Play**:
+every tab opens; Dismiss, Show hidden, Open folder and the takes are
+live (the takes have a `PLAY_RULE` row, "live"; none is in `LOCK_OPS`);
+Drop is held as every pedal edit is. Nothing asks. Calls are the old
+page's; none is new. `tests/test_ui_desk_tabs.py` (17 tests) holds it,
+two `assert_holds` walks among them; each of 20 behaviours broken in turn
+fails a test. **Two old tests changed**: `test_ui_desk_library.py`'s
+`test_the_openers_open_their_tabs_and_only_add_is_held_in_play` asserted
+the three library tabs and now asserts all seven in order;
+`test_ui_desk_left.py`'s
+`test_the_column_is_three_plates_in_the_mock_ups_places` asserted one
+button on the Record plate and now asserts two, Record and the well's
+Takes key (by class, `data-opener` and name, and that neither reads
+Stop). **Not built**: the old pedal result's offer to restart; the old
+Broken band's fixes. **Not run** on the real rig or with real FBV pedals.
+*(2026-12-03)*
