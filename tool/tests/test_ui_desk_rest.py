@@ -384,6 +384,31 @@ def test_the_arrow_keys_move_a_cuff_and_a_key_let_go_is_one_change(browser, thre
     page.close()
 
 
+def test_shift_tapped_while_an_arrow_is_held_sends_nothing_and_the_arrow_let_go_sends_once(browser, three_blended):
+    s = three_blended
+    page = mix_page(browser, s, channels=("board", "vocal", "keys"))
+    p = page.page
+    sent = assigns(p)
+    end = cuff(p, "board", "end")
+    p.bring_to_front()
+    end.focus()
+    p.keyboard.down("ArrowUp")
+    p.keyboard.down("ArrowUp")
+    expect(end).to_have_attribute("aria-valuenow", "62")
+    # Shift tapped mid-hold: a key that moves nothing, let go, sends nothing.
+    p.keyboard.down("Shift")
+    p.keyboard.up("Shift")
+    settled(p)
+    assert sent == []
+    p.keyboard.down("ArrowUp")
+    expect(end).to_have_attribute("aria-valuenow", "63")
+    p.keyboard.up("ArrowUp")
+    until(lambda: fades(s, "board") == [0, 63])
+    settled(p)
+    assert [b["fades"]["board"] for b in sent] == [[0, 63]], "one change, sent once the arrow came up"
+    page.close()
+
+
 def test_a_press_on_stacked_cuffs_drags_the_one_the_move_goes_towards(browser, three_blended):
     s = three_blended
     assign(s, {"control": "pedal", "blend": ["board", "keys"], "fades": {"board": [40, 42], "keys": [30, 100]}})

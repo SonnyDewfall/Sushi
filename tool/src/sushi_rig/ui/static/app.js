@@ -9395,19 +9395,22 @@ function deskCuffLane(s) {
     for (const type of ["pointercancel", "lostpointercapture"]) {
       cuff.addEventListener(type, () => { if (draft && draft.el === cuff && draft.id !== null) { draft.fade = draft.from; finish(false); } });
     }
-    // The keys move it at once and send once let go, so a key held is one change.
+    // The keys move it at once and send once let go, so a key held is one
+    // change: let go is the key-up of the key that began it (`draft.key`),
+    // not of any key, so Shift tapped while an arrow is held sends nothing.
     cuff.addEventListener("keydown", (event) => {
       if ((draft && draft.id !== null) || !draw()) return;  // not while a drag holds it
-      const base = draft && draft.which === which ? draft.fade : queued || sent || shown.fade;
+      const going = draft && draft.which === which ? draft : null;
+      const base = going ? going.fade : queued || sent || shown.fade;
       const next = R.cuffKey(base, which, event.key);
       if (!next) return;
       event.preventDefault();
       if (held()) { deskRefuse(held()); return; }
-      draft = { which, fade: next, from: draft && draft.which === which ? draft.from : [...base], id: null, el: cuff };
+      draft = { which, fade: next, from: going ? going.from : [...base], id: null, el: cuff, key: going ? going.key : event.key };
       cuff.classList.add("keyed");  // its percent shown, as while dragged, until the focus goes
       draw();
     });
-    cuff.addEventListener("keyup", () => { if (draft && draft.id === null) finish(true); });
+    cuff.addEventListener("keyup", (event) => { if (draft && draft.id === null && event.key === draft.key) finish(true); });
     cuff.addEventListener("blur", () => {
       cuff.classList.remove("keyed");
       if (draft && draft.id === null) finish(true);
