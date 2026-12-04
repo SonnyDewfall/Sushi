@@ -45,6 +45,7 @@ from test_ui_desk import DESK, LONG_ARM_MS, until  # noqa: E402
 from test_ui_desk_amp import MODELS, amp_answer, amp_desk, amp_drawn, amp_panel  # noqa: E402
 from test_ui_desk_amp import opened as amp_opened  # noqa: E402
 from test_ui_desk_left import press_held, settled  # noqa: E402
+from test_ui_desk_library import pumped_until  # noqa: E402
 from test_ui_desk_mix import chan_key, closed, edit, mix_page, more, opened, panel, strip  # noqa: E402
 from test_ui_midi_assign import midi_of  # noqa: E402
 from test_ui_reload import hand_edit_delay, path_of, reloads  # noqa: E402
@@ -163,6 +164,19 @@ def test_reload_in_a_channels_panel_says_what_it_would_do_and_asks_first_where_i
     for v in out.values():
         if isinstance(v, dict):
             assert sentence(v["label"].rstrip("?")) and sentence(v["well"]["text"].replace("'", "")), v
+
+
+def test_an_answer_that_asks_after_its_panel_has_gone_is_said_as_not_reloaded_with_nothing_kept_to_ask(blank):
+    out = rigjs(blank, """
+      const ask = {rig: 'electric_board', offer: {restart: true}, why: [{code: 'track_added', detail: "track 'keys'"}]};
+      return {why: R.deskReloadUnasked(ask, 'vocal'), bare: R.deskReloadUnasked({rig: 'electric_board', offer: {}}, 'vocal')};
+    """)
+    w = out["why"]
+    assert (w["ok"], w["title"], w["rig"], w["channel"], w["offer"], w["ask"], w["notes"]) == (
+        False, "Not reloaded", "electric_board", "vocal", None, None, [])
+    assert w["reason"] == ("electric_board was not reloaded: it restarts (track 'keys'), and its panel closed before it "
+                           "could ask. Press Reload again to be asked.")
+    assert out["bare"]["reason"].startswith("electric_board was not reloaded: it restarts, and its panel closed")
 
 
 def test_the_amps_bar_offers_the_pickers_models_and_shows_the_one_playing(blank):
@@ -701,6 +715,67 @@ def test_unsaved_work_is_asked_for_first_and_a_reload_the_agent_asks_about_arms_
         p.evaluate("() => { location.hash = '#rack'; }")
         expect(p.locator(".zone-status")).to_be_visible()
         expect(p.locator(".reload-ask")).to_have_count(0)
+        p.evaluate("() => { location.hash = '#desk'; }")
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def test_an_agents_restart_question_answered_after_the_panel_closed_is_not_kept_to_be_asked_unseen(browser):
+    """Reload pressed, the panel closed while the POST is out, and the agent
+    then asks "Restart?": the question goes with its panel. The desk's line
+    says nothing was reloaded; nothing is pending; the rack shows no stale
+    question, and its own Reload offer (an edit's, made on this page) is back."""
+    with Served(save=True) as s:
+        page = mix_page(browser, s)
+        p = page.page
+        sent = reload_posts(p)
+        opened(p, "vocal")
+        # An edit made here, whose answer the rack offers Reload for.
+        chan_key(p, "left").click()
+        until(lambda: path_of(s).read_text().index("name: vocal") < path_of(s).read_text().index("name: board"))
+        # Then the file changed so that it restarts, but read as live: the
+        # first press goes at once, and the agent asks after all.
+        add_keys_channel(s)
+        held = []
+
+        def look_live_hold_post(route):
+            if route.request.method == "POST":
+                held.append(route)
+                return
+            answer = route.fetch()
+            body = answer.json()
+            if body.get("changed"):
+                body.update(how="live", why=[])
+            route.fulfill(response=answer, json=body)
+
+        p.route("**/rig/reload", look_live_hold_post)
+        expect(rwell(p)).to_have_text("Live", timeout=SLOW)
+        rkey(p).click()
+        pumped_until(p, lambda: held)
+        p.locator("#desk-panel .desk-panel-close").click()
+        closed(p)
+        held[0].continue_()
+        expect(line(p)).to_have_text("Not reloaded")
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(
+            r"^Not reloaded\nelectric_board was not reloaded: it restarts \(track 'keys'.*\), and its panel closed before it "
+            r"could ask\. Press Reload again to be asked\.$"))
+        assert sent == [{"restart": False, "rig": "electric_board"}] and reloads(s) == []
+        # Nothing pending: the key, opened again, is the plain Reload, and
+        # nothing is armed anywhere.
+        opened(p, "vocal")
+        expect(rkey(p)).to_have_text("Reload")
+        expect(rkey(p)).not_to_have_attribute("aria-disabled", "true")
+        expect(rkey(p)).not_to_have_class(re.compile(r"\barmed\b"))
+        p.keyboard.press("Escape")
+        closed(p)
+        # The rack: no question left over, and the edit's Reload offered again.
+        p.evaluate("() => { location.hash = '#rack'; }")
+        expect(p.locator(".zone-status")).to_be_visible()
+        expect(p.locator(".reload-ask")).to_have_count(0)
+        expect(p.locator(".reload-offer")).to_be_visible()
+        expect(p.locator(".reload-result")).to_contain_text("Not reloaded")
+        settled(p)
+        assert len(sent) == 1 and reloads(s) == []
         p.evaluate("() => { location.hash = '#desk'; }")
         p.unroute_all(behavior="wait")
         page.close()

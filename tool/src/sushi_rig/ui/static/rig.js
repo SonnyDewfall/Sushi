@@ -7557,6 +7557,18 @@ export function deskReloadKey(name, { locked = false, rig = null, look = null, p
     armKey, needs, over, aria: base, title, tell, well };
 }
 
+// The agent's "it restarts" to a desk Reload whose panel has gone by the
+// time it answers (closed, or another channel's shown): nothing was
+// reloaded, and the question is not kept to be asked somewhere unseen.
+// A result in `reloadOutcome`'s shape, with no offer: the next press of
+// Reload asks again. `ask` is `state.reloadUi.ask`.
+export function deskReloadUnasked(ask, channel) {
+  const why = (ask.why || []).map((r) => r.detail).filter(Boolean).join("; ");
+  return { ok: false, title: "Not reloaded", said: null, text: null, rig: ask.rig, channel, notes: [], offer: null, ask: null,
+    reason: `${ask.rig} was not reloaded: it restarts${why ? ` (${why})` : ""}, and its panel closed before it could ask. `
+      + "Press Reload again to be asked." };
+}
+
 // The amp's model in its own bar (the owner's, 3 Dec 2026, from using the
 // desk on the rig): the bar the model's name was in is the picker, showing
 // the model playing until another is chosen, with Load at its end. Its

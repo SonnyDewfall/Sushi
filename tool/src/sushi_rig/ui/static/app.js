@@ -9889,9 +9889,17 @@ async function deskChannelPress(which) {
     await reload(rig, asked, name);
     // The agent asked after all (the file changed between, another page's
     // edit): its question is the key's, armed again, and not the rack's.
+    // Where its panel has gone meanwhile (closed, another channel's), the
+    // question goes with it: it is said, as not reloaded, and asked again
+    // by the next press. Left set, it would wait unseen on the desk, turn
+    // up later in the rack's activity zone, and hide the rack's Reload.
     const ru = state.reloadUi;
     const here = R.deskPanelShows(state.deskPanel.open, "channel", name);
-    if (here && ru.ask && ru.ask.rig === rig) {
+    if (ru.ask && ru.ask.rig === rig && !here) {
+      ru.result = R.deskReloadUnasked(ru.ask, name);
+      ru.ask = null;
+      render();
+    } else if (here && ru.ask && ru.ask.rig === rig) {
       const { offer } = ru.ask;
       ru.ask = null;
       deskArmSet({ key: armKey, what: "restart", offer });
