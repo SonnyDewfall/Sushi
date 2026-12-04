@@ -10042,3 +10042,22 @@ within about 4 % of the middle covers the (off) fader's centre; the amp's
 levels empty while the agent is busy, as before this change. **Not run**
 on the real rig, with a real MIDI blend pedal, on a touch screen, or with
 a real microphone or WebGL in the visualiser. *(2026-12-04)*
+
+**The rest of the desk's twelfth step: the review's corrections.** A
+Reload whose panel closed (or showed another channel) while its POST was
+out left the agent's "Restart?" in `reloadUi.ask`, unseen on the desk,
+later in the rack's activity zone, and hiding the rack's Reload offer
+meanwhile; it is now said on the line as "Not reloaded" and cleared
+(`deskReloadUnasked`), the next press asking again. Help drawn before
+screensaver.js's first word asked for it inside a render, and the
+synchronous answer rendered inside that render; it now renders after.
+"Model notes" in the amp's panel has a chevron, turning in place as they
+open. A keyed cuff change ends on the key-up of the key that began it,
+not any key, so Shift tapped mid-hold sends nothing (the desk's lane
+only; the old page is unchanged). `test_ui_desk_rest.py`'s
+`test_reload_is_held_in_play_as_the_old_lock_refuses_it` is renamed
+`test_play_closes_reloads_panel_and_its_more_is_held_so_nothing_is_sent`,
+saying what it checks; its assertions are unchanged. The amp panel's walk
+now also holds the notes' summary. Each fix's test fails without it. The
+rack's six-channel tab row is left as it is, awaiting the owner. **Not
+run** on the real rig or with a real MIDI blend pedal. *(2026-12-04)*

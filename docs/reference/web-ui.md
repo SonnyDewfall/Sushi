@@ -1979,7 +1979,9 @@ What works in it so far:
   (`cuffKey`), stacked cuffs pulled apart by the way the drag goes
   (`deskCuffPick`, the old `cuffPick` turned upright) and call (`cuffCall`,
   the old pedal assignment, POST /rig/midi/assign), sent once let go, so a
-  drag or a key held is one change and one Undo step. Each is a vertical
+  drag or a key held is one change and one Undo step (a key is let go on
+  the key-up of the key that began the change, so Shift tapped while an
+  arrow is held sends nothing). Each is a vertical
   `slider` 44 px wide, its percent in a chip beside it while dragged,
   keyed, hovered or focused. A channel in no blend has none, and its lane
   stays empty; the cuffs coming or going move nothing. **In Play they are
@@ -1998,7 +2000,10 @@ What works in it so far:
   "Drop?", by the desk's one arm rule: Escape, the focus leaving, another
   arm, a screen change, Play or 8 s let it go, and so does the file or
   the unsaved count changing under it (`arm.over`). Where the agent asks
-  after a press, the key arms again with its question. Held in Play (the
+  after a press, the key arms again with its question; where the panel
+  has closed (or shows another channel) by the time it asks, the line
+  says "Not reloaded", nothing is kept to be asked elsewhere, and the
+  next press asks again (`deskReloadUnasked`). Held in Play (the
   "reload" row, as the old lock refuses it). **The visualiser's settings**
   are a Visualiser section in Help, after the guide's keys (seven tabs and
   Close fill the head's row, so an eighth would cut a label): a
@@ -2017,7 +2022,8 @@ What works in it so far:
   panel the bar the model's name was in is the model picker, showing the
   model playing until another is chosen, with **Load** at its end
   (`deskAmpBar`); the separate Model line is gone and the levels moved
-  up. The model's notes and description are under the bar, as before,
+  up. The model's notes and description are under the bar, as before
+  ("Model notes" with a chevron that turns in place as they open),
   and Load is as it was (a first press "Restart?", the same let-go rules,
   held in Play, let go when the model changes under it). While the agent
   is busy, Load is put away but keeps its room, so the bar holds its
