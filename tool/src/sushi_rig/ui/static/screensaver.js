@@ -10,6 +10,14 @@
 // each pw-top sample how many xruns the rig has had (the "sushi-rig:xruns"
 // event). The drawing (visualiser.js and butterchurn) is loaded the first
 // time it starts. The decisions are rig.js's.
+//
+// The desk (#desk) hides the foot line and shows the same settings in its
+// panel's Help (the plan's pull request 12, its third part). After each
+// draw of the line this says what it holds (the "sushi-rig:visualiser"
+// event: `{settings, devices, note, phase}`), and a change there comes back
+// as "sushi-rig:visualiser-set" (`{update}`, `{show: true}` or `{inputs:
+// true}`), made by the same functions as the line's own, so the one
+// setting, kept once, shows on both.
 
 import * as R from "./rig.js";
 import * as T from "./visualiser-tap.js";
@@ -485,6 +493,8 @@ function drawSettings() {
   note.textContent = words.join(" · ");
   note.title = why;
   footer.dataset.phase = state.phase;
+  document.dispatchEvent(new CustomEvent("sushi-rig:visualiser", { detail: {
+    settings: { ...s }, devices: devices.map((d) => ({ ...d })), note: { text: note.textContent, title: why }, phase: state.phase } }));
 }
 
 function changed(update) {
@@ -495,28 +505,56 @@ function changed(update) {
   refreshWhy();
 }
 
-onBox.addEventListener("change", () => {
+// Each setting changed, from the line or the desk's Help, by what it now is.
+const setOn = (on) => {
   // Ticked again: what stopped it is forgiven, as a reload would.
-  if (onBox.checked) { state.tripped = null; state.broken = null; state.lost = 0; }
-  changed({ on: onBox.checked });
-  if (!onBox.checked) close(true);
-});
-idleBox.addEventListener("change", () => {
-  const idle = R.visualiserIdle(idleBox.value);
+  if (on) { state.tripped = null; state.broken = null; state.lost = 0; }
+  changed({ on });
+  if (!on) close(true);
+};
+// A number of seconds as typed: kept where it is one, else the setting stays.
+const setIdle = (typed) => {
+  const idle = R.visualiserIdle(typed);
   if (idle != null) changed({ idle }); else drawSettings();
+};
+const setInput = (deviceId) => {
+  const d = devices.find((x) => x.deviceId === deviceId);
+  changed(deviceId ? { input: { deviceId, label: d ? d.label : "" } } : { input: null, channel: null });
+};
+const setChannel = (value) => changed({ channel: value === "" ? null : Number(value) });
+// Random, a random selection, or one look by name, which holds it: taken up
+// the next time it starts.
+const setLook = (value) => changed({ look: R.lookChoice(value) });
+// After the click is over, so its own release does not put the page back.
+const showSoon = () => setTimeout(() => start(true), QUIET_MS);
+
+onBox.addEventListener("change", () => setOn(onBox.checked));
+idleBox.addEventListener("change", () => {
+  setIdle(idleBox.value);
   idleBox.value = String(state.settings.idle);
 });
 inputPick.addEventListener("focus", fillInputs);
-inputPick.addEventListener("change", () => {
-  const d = devices.find((x) => x.deviceId === inputPick.value);
-  changed(inputPick.value ? { input: { deviceId: inputPick.value, label: d ? d.label : "" } } : { input: null, channel: null });
+inputPick.addEventListener("change", () => setInput(inputPick.value));
+channelPick.addEventListener("change", () => setChannel(channelPick.value));
+lookPick.addEventListener("change", () => setLook(lookPick.value));
+showNow.addEventListener("click", showSoon);
+
+// The desk's Help: the same changes, asked by event. `{}` only asks for the
+// settings to be said again (the desk drawn after this loaded).
+document.addEventListener("sushi-rig:visualiser-set", (event) => {
+  const d = event.detail || {};
+  const u = d.update || {};
+  if ("on" in u) setOn(!!u.on);
+  else if ("idle" in u) setIdle(u.idle);
+  else if ("input" in u) setInput(u.input || "");
+  else if ("channel" in u) setChannel(u.channel == null ? "" : String(u.channel));
+  else if ("look" in u) setLook(u.look);
+  else if (d.show) showSoon();
+  else if (d.inputs) fillInputs();
+  // Said again at once, so the desk shows what is kept now (the line's own
+  // handlers read it straight from `state`); the reason follows (`refreshWhy`).
+  drawSettings();
 });
-channelPick.addEventListener("change", () => changed({ channel: channelPick.value === "" ? null : Number(channelPick.value) }));
-// Random, a random selection, or one look by name, which holds it: taken up
-// the next time it starts.
-lookPick.addEventListener("change", () => changed({ look: R.lookChoice(lookPick.value) }));
-// After the click is over, so its own release does not put the page back.
-showNow.addEventListener("click", () => setTimeout(() => start(true), QUIET_MS));
 
 document.body.append(footer);
 refreshWhy();

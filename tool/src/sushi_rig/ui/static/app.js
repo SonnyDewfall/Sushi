@@ -237,6 +237,9 @@ const state = {
   // and width chosen for Apply (`draft`, from its file once read), and the
   // channel chosen to Load onto it. Reset each time a channel's opens.
   deskChannel: { name: null, draft: null, choice: null },
+  // What screensaver.js last said of the visualiser (its settings, the
+  // inputs it knows, its note, its phase), for the desk's Help; null until it has.
+  visualiser: null,
   // The desk's key armed for its second press (`R.deskArmPress`): `{key,
   // what, offer, at}`, its question's words `what` ("sure", "restart",
   // "midi", "discard"), what the second press sends (`offer`), and when.
@@ -7347,6 +7350,11 @@ function deskFrame() {
   regions.loadValue = h("span", { class: "desk-load-value" });
   regions.xruns = h("span", { class: "desk-xruns" });
   regions.loadWell = h("div", { class: "desk-well desk-load-well" }, regions.loadValue, regions.xruns);
+  // The Load plate opens Help, where the visualiser's settings are (the
+  // plan's pull request 12, its third part): its xruns are what stops the
+  // visualiser, and its load what the visualiser costs. A key over the
+  // well, as over the Record well; nothing in the plate moves.
+  regions.loadHit = deskHitKey(regions.loadWell, "load", "Help and visualiser");
   // Mute all (#224), the rack's call: not behind the lock, one press either way.
   regions.mute = deskKey("desk-mute", "Mute", { "aria-pressed": "false",
     onclick: () => setMuted(!R.muteView(state.health, state.live).muted) });
@@ -9015,13 +9023,14 @@ function ampIo(f, ctrl) {
   };
 }
 
-// The amp's panel: Model (the model's name in a well, what the old card
-// says of it, its notes, and the picker with Load) and Levels (every
-// level, its value typed, and Quality shown). Built once and drawn in place.
+// The amp's panel: Model (the model's bar, which is its picker, showing the
+// model playing until another is chosen, with Load at its end (the owner's,
+// 3 Dec 2026); what the old card says of it and its notes) and Levels
+// (every level, its value typed, and Quality shown). Built once and drawn
+// in place.
 function deskAmpBody() {
   const a = {};
   a.light = deskShownLight();
-  a.model = h("span", { class: "desk-well desk-amp-model" });
   a.notes = h("div", { class: "desk-amp-notes" });
   a.aboutText = h("pre", {});
   a.about = h("details", { class: "desk-amp-about" }, h("summary", {}, "Model notes"), a.aboutText);
@@ -9038,7 +9047,7 @@ function deskAmpBody() {
   a.shown = h("div", { class: "desk-amp-shown" });
   const section = (title, ...parts) => h("section", { class: "desk-amp-section", "aria-label": title }, h("h3", {}, title), ...parts);
   a.el = h("div", { class: "desk-amp", hidden: true },
-    section("Model", h("div", { class: "desk-amp-row" }, a.model), a.notes, a.about, h("div", { class: "desk-amp-row" }, a.pickSlot, a.load)),
+    section("Model", h("div", { class: "desk-amp-row desk-amp-bar-row" }, a.pickSlot, a.load), a.notes, a.about),
     section("Levels", a.levels, a.shown));
   return a;
 }
@@ -9063,19 +9072,21 @@ function deskAmpDraw(regions, show) {
     patch(a.notes, "null", () => null);
     state.unitUpdaters.delete("desk amp panel");
     if (show) {
-      // No amp up to show (it went, or the agent is busy): the unit's words.
+      // No amp up to show (it went, or the agent is busy): the unit's words,
+      // in the bar, which cannot be chosen from meanwhile.
       const unit = regions.amp.last || DESK_AMP_READING;
-      deskText(a.model, unit.name);
-      a.model.title = unit.title;
+      patch(a.pickSlot, JSON.stringify(["unit", unit.name, unit.title]), () => h("select", { name: "desk-amp-model",
+        class: "desk-amp-bar", "aria-label": "Amp model", disabled: true, title: unit.title },
+      h("option", { value: "" }, unit.name)));
       a.about.hidden = true;
       a.load.hidden = true;
       drawShownLight(a.light, unit.light);
+    } else {
+      patch(a.pickSlot, "null", () => null);
     }
     return;
   }
   a.load.hidden = false;
-  deskText(a.model, view.model.text);
-  a.model.title = view.model.title;
   const unit = regions.amp.last;
   if (unit) drawShownLight(a.light, unit.light);
   patch(a.notes, JSON.stringify(view.notes), () => view.notes.map((n) =>
@@ -9094,22 +9105,29 @@ function deskAmpDraw(regions, show) {
   patch(a.shown, JSON.stringify(view.shown), () => view.shown.map((s) =>
     h("div", { class: "desk-amp-fixed", title: [s.name, s.note].filter(Boolean).join(": ") },
       h("span", { class: "desk-dial-value" }, s.text), h("span", { class: "desk-dial-name" }, s.name))));
+  // The bar: the picker, showing the model playing until another is
+  // chosen (`R.deskAmpBar`); choosing the one playing chooses none.
+  const bar = R.deskAmpBar(view, card);
   const focus = focusedName(a.pickSlot);
-  if (patch(a.pickSlot, JSON.stringify(view.picker), () => {
-    const select = h("select", { name: "desk-amp-model", "aria-label": "Amp model", disabled: view.picker.disabled,
-      title: view.picker.title },
-    h("option", { value: "" }, "Choose…"),
-    view.picker.options.map((o) => h("option", { value: o.model, disabled: !o.usable,
+  if (patch(a.pickSlot, JSON.stringify(["bar", bar.options, bar.value, bar.playing, bar.disabled]), () => {
+    const select = h("select", { name: "desk-amp-model", class: "desk-amp-bar", "aria-label": "Amp model",
+      disabled: bar.disabled },
+    bar.options.map((o) => h("option", { value: o.model, disabled: !o.usable,
       title: o.why || (o.declared ? `It calls itself ${o.declared}` : null) }, o.label)));
-    select.value = view.picker.value;
+    select.value = bar.value;
     select.addEventListener("change", () => {
-      state.deskAmp.choice = select.value || null;
+      state.deskAmp.choice = select.value && select.value !== bar.playing ? select.value : null;
       if (deskAmpArmed()) deskArmClear();
       render();
     });
-    return h("label", { class: "selector" }, h("span", { class: "label" }, "Model"), select);
+    return select;
   })) {
     refocus(a.pickSlot, focus);
+  }
+  const barEl = a.pickSlot.querySelector("select");
+  if (barEl) {
+    if (barEl.title !== bar.title) barEl.title = bar.title;
+    barEl.classList.toggle("chosen", bar.chosen);
   }
   const k = view.load;
   deskText(a.load, k.label);
@@ -9296,8 +9314,9 @@ function deskStrip(ch) {
   s.fader = h("div", { class: "desk-fader", role: "slider", tabindex: "0", "data-focus": "fader",
     "aria-orientation": "vertical", "aria-valuemin": String(R.VOLUME_OFF_SLIDER), "aria-valuemax": String(R.VOLUME_MAX_DB) },
   h("span", { class: "desk-fader-track", "aria-hidden": "true" }, h("span", { class: "desk-fader-fill" })), s.cap);
-  // The blend's cuffs' place (the plan's pull request 12), kept empty: a
-  // lane beside the track, its height the fader's travel.
+  // The blend's cuffs (the plan's pull request 12, its third part), in the
+  // lane PR 9 kept beside the track, its height the fader's travel: empty,
+  // its room kept, where the channel is in no blend (`deskCuffLane`).
   s.cuffs = h("span", { class: "desk-fader-cuffs", "aria-hidden": "true" });
   s.db = h("span", { class: "desk-well desk-strip-db", "aria-hidden": "true" });
   s.more = deskKey("desk-strip-more", R.DESK_MORE_WORDS, { "data-focus": "more", "aria-controls": "desk-panel",
@@ -9305,7 +9324,161 @@ function deskStrip(ch) {
   s.el = h("section", { class: "desk-strip", "data-channel": ch.name, "aria-label": `${ch.name} channel` },
     s.label, h("div", { class: "desk-strip-fader" }, s.cuffs, s.fader), s.db, s.more);
   deskFaderBind(s);
+  deskCuffLane(s);
   return s;
+}
+
+// A blended channel's cuffs on its strip (#222, the old strip's
+// `cuffTrack`, upright): the lane beside the fader is the pedal's travel,
+// heel at its foot, toe at its top, the cap's travel. Its span from cuff to
+// cuff, shaded as the old one is (the heel channel full below its span, the
+// toe channel above it); a line where /health last heard the pedal; and two
+// cuffs, each a slider a thumb wide across the lane (its 44 px reach over
+// the fader's edge, which the pedal drives and is off meanwhile) and 28 px
+// along it, the old cuff's two sizes. Dragged (pointer, so a touch too) or
+// moved by the arrow keys, and sent once let go: one change, one Undo step,
+// the old call (`R.cuffCall` through `sendPedal`), the same limits
+// (`R.cuffMoved`, `R.cuffKey`, `R.deskCuffPick`, the old pick upright).
+// While an assignment is on its way a cuff let go waits for it, and only
+// the latest is sent; a move starts from the file as read now (#275). Held
+// in Play (`R.deskCuffs`, the "blend" row: in place, aria-disabled, a press
+// says "Edit first"). Where the channel is in no blend the lane is empty,
+// its room kept, so nothing moves when cuffs come or go.
+function deskCuffLane(s) {
+  const lane = s.cuffs;
+  const span = h("span", { class: "desk-cuff-span", hidden: true });
+  const pedal = h("span", { class: "desk-cuff-pedal", hidden: true });
+  let draft = null;   // {which, fade, from, id, el, y}: a cuff being moved
+  let sent = null;    // the fade sent, shown until the answer is in
+  let queued = null;  // a fade let go while busy, sent once free
+  let flushing = false;
+  let shown = null;   // R.blendCuffs as last drawn
+  let view = null;    // R.deskCuffs as last drawn
+  const held = () => (view ? view.held : null);
+  const handles = [0, 1].map((which) => {
+    const text = h("span", { class: "desk-cuff-pct" });
+    const cuff = h("span", { class: `desk-cuff desk-cuff-${which ? "end" : "start"}`, role: "slider", tabindex: "0", hidden: true,
+      "aria-valuemin": "0", "aria-valuemax": "100", "aria-orientation": "vertical", "data-focus": `cuff ${which}` }, text);
+    const finish = (send) => {
+      const d = draft;
+      if (!d || d.el !== cuff) return;
+      draft = null;
+      for (const x of handles) x.cuff.classList.remove("dragging");
+      if (send && (d.fade[0] !== d.from[0] || d.fade[1] !== d.from[1])) commit(d.fade);
+      draw();
+    };
+    cuff.addEventListener("pointerdown", (event) => {
+      if (event.button !== undefined && event.button > 0) return;
+      event.preventDefault();
+      cuff.focus({ preventScroll: true });
+      if (!draw()) return;
+      if (held()) { deskRefuse(held()); return; }
+      try { cuff.setPointerCapture(event.pointerId); } catch { /* a synthetic pointer */ }
+      const fade = queued || sent || shown.fade;
+      const picked = R.deskCuffPick(fade, which, 0, lane.getBoundingClientRect().height);
+      draft = { which: picked, fade: [...fade], from: [...fade], id: event.pointerId, el: cuff, y: event.clientY };
+      if (picked !== null) handles[picked].cuff.classList.add("dragging");
+    });
+    cuff.addEventListener("pointermove", (event) => {
+      if (!draft || draft.el !== cuff || draft.id !== event.pointerId) return;
+      const rect = lane.getBoundingClientRect();
+      if (draft.which === null) {
+        draft.which = R.deskCuffPick(draft.fade, which, event.clientY - draft.y, rect.height);
+        if (draft.which === null) return;
+        handles[draft.which].cuff.classList.add("dragging");
+        if (draft.which !== which) handles[draft.which].cuff.focus({ preventScroll: true });
+      }
+      draft.fade = R.cuffMoved(draft.fade, draft.which, R.deskCuffPercent(event.clientY, rect));
+      draw();
+    });
+    cuff.addEventListener("pointerup", () => finish(true));
+    for (const type of ["pointercancel", "lostpointercapture"]) {
+      cuff.addEventListener(type, () => { if (draft && draft.el === cuff && draft.id !== null) { draft.fade = draft.from; finish(false); } });
+    }
+    // The keys move it at once and send once let go, so a key held is one change.
+    cuff.addEventListener("keydown", (event) => {
+      if ((draft && draft.id !== null) || !draw()) return;  // not while a drag holds it
+      const base = draft && draft.which === which ? draft.fade : queued || sent || shown.fade;
+      const next = R.cuffKey(base, which, event.key);
+      if (!next) return;
+      event.preventDefault();
+      if (held()) { deskRefuse(held()); return; }
+      draft = { which, fade: next, from: draft && draft.which === which ? draft.from : [...base], id: null, el: cuff };
+      cuff.classList.add("keyed");  // its percent shown, as while dragged, until the focus goes
+      draw();
+    });
+    cuff.addEventListener("keyup", () => { if (draft && draft.id === null) finish(true); });
+    cuff.addEventListener("blur", () => {
+      cuff.classList.remove("keyed");
+      if (draft && draft.id === null) finish(true);
+    });
+    return { cuff, text };
+  });
+  function commit(fade) {
+    queued = fade;
+    if (!flushing) flush(shown.channel);
+  }
+  async function flush(channel) {
+    flushing = true;
+    try {
+      while (queued) {
+        if (state.pedalUi.pending) { await new Promise((done) => setTimeout(done, 50)); continue; }
+        const fade = queued;
+        queued = null;
+        const board = pedalBoard();
+        const choice = R.cuffCall(board, channel, fade, board.ask ? board.controller : null);
+        if (!choice) continue;
+        sent = fade;
+        await sendPedal(stripPedalTarget(channel), choice, { keep: true });
+        sent = null;
+      }
+    } finally {
+      flushing = false;
+      sent = queued = null;
+      render();
+      draw();  // render draws no strip while a command runs (no /live)
+    }
+  }
+  function draw() {
+    shown = s.live ? cuffsOf(s.name) : null;
+    const fade = shown ? (draft && draft.fade) || queued || sent || shown.fade : null;
+    view = R.deskCuffs(shown, { locked: state.locked, live: s.live, fade });
+    lane.classList.toggle("cuffed", !!view);
+    if (view) lane.removeAttribute("aria-hidden");
+    else lane.setAttribute("aria-hidden", "true");
+    for (const part of [span, pedal, ...handles.map((x) => x.cuff)]) if (part.hidden !== !view) part.hidden = !view;
+    if (!view) {
+      draft = null;
+      lane.removeAttribute("role");
+      lane.removeAttribute("aria-label");
+      lane.title = "";
+      return null;
+    }
+    lane.setAttribute("role", "group");
+    lane.setAttribute("aria-label", `${s.name} blend`);
+    if (lane.title !== view.title) lane.title = view.title;
+    lane.classList.toggle("busy", !!state.pedalUi.pending);
+    lane.classList.toggle("held", !!view.held);
+    span.className = `desk-cuff-span ${view.heel ? "heel" : "toe"}`;
+    span.style.bottom = `${view.span[0]}%`;
+    span.style.height = `${view.span[1] - view.span[0]}%`;
+    pedal.hidden = view.pedal === null;
+    if (view.pedal !== null) pedal.style.bottom = `${view.pedal}%`;
+    view.handles.forEach((v, which) => {
+      const { cuff, text } = handles[which];
+      cuff.classList.toggle("heel", view.heel);
+      cuff.style.bottom = `${v.at}%`;
+      cuff.setAttribute("aria-valuenow", String(v.at));
+      cuff.setAttribute("aria-valuetext", v.text);
+      cuff.setAttribute("aria-label", v.label);
+      deskHold(cuff, view.held);
+      if (cuff.title !== v.title) cuff.title = v.title;
+      if (text.textContent !== v.text) text.textContent = v.text;
+    });
+    return shown;
+  }
+  lane.append(span, pedal, ...handles.map((x) => x.cuff));
+  s.drawCuffs = draw;
 }
 
 // The strip's fader: drawn by `s.redraw` (as it reads now) and by its
@@ -9408,9 +9581,11 @@ function deskFaderBind(s) {
     const next = R.volumeStepped(dbNow(), notches, event.shiftKey, null, max, false);
     if (!next.unchanged) set(next.db);
   });
-  s.redraw = () => draw(current);
+  s.redraw = () => { draw(current); if (s.drawCuffs) s.drawCuffs(); };
   s.update = (ctx) => {
     live = !!ctx.live;
+    s.live = live;
+    if (s.drawCuffs) s.drawCuffs();
     driven = live ? blendOf(s.name) : null;
     if (ctx.live) ctrl = R.gainControl(ctx.live, s.send);
     // Mid-drag, with a value on its way, the cap stays under the hand.
@@ -9499,6 +9674,10 @@ function drawDeskMixKeys(regions) {
 // restart; so does With amp, which restarts the rig. A refusal that a
 // second press answers (unsaved changes, MIDI that names the channel, a
 // restart the agent asks for) arms the key again with that question.
+// Reload (the plan's pull request 12, its third part): the old activity
+// zone's Reload (#142, `reload`, POST /rig/reload), here where the edits it
+// plays are made, its well saying what a reload would do now ("Live",
+// "Restarts", or why there is none); it reads `R.deskReloadKey`.
 function deskChannelBody() {
   const c = {};
   const key = (which, label) => deskKey(`desk-chan-key desk-chan-${which}`, label, { "data-focus": which,
@@ -9523,10 +9702,14 @@ function deskChannelBody() {
   c.amp = key("amp", "With amp");
   c.goes = h("span", { class: "desk-well desk-chan-goes" });
   c.remove = key("remove", "Remove");
+  c.reloadWell = h("span", { class: "desk-well desk-chan-reload-well" });
+  c.reload = key("reload", "Reload");
   c.ampOffer = deskAmpOfferParts();
   c.el = h("div", { class: "desk-chan", hidden: true },
     section("Input", [c.now, c.apply], [c.inputSlot]),
-    section("Order", [c.left, c.right]),
+    // Order and Reload side by side, in the row Order had alone: the
+    // sections under them stay where they were.
+    h("div", { class: "desk-chan-pair" }, section("Order", [c.left, c.right]), section("Reload", [c.reloadWell, c.reload])),
     section("Load", [c.fromSlot, c.load, c.amp]),
     c.ampOffer.el,
     section("Remove", [c.goes, c.remove]));
@@ -9576,10 +9759,15 @@ function deskChannelDraw(regions, name) {
     loadResult: lu.result && lu.result.rig === view.rig ? lu.result : null,
     removeResult: ru.result && ru.result.rig === view.rig ? ru.result : null, midi: midiControls(),
     lifecycle: state.pending });
+  const agentBusy = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
+  keys.reload = R.deskReloadKey(name, { locked: state.locked, rig: view.rig || null, look: state.reloadUi.look,
+    pending: !!state.reloadUi.pending, arm: state.deskArm,
+    busy: agentBusy ? R.busyWord(agentBusy) : state.pending || state.wiring.pending ? "Another change" : null });
   const amp = deskAmpOfferDraw(regions, name, filed);
   regions.chanView = { name, rig: view.rig || null, keys, amp };
   // An armed key that can no longer act (held, off, busy) lets go, and the
-  // line stops asking for its second press: the amp's offer among them.
+  // line stops asking for its second press: the amp's offer among them, and
+  // Reload's, where the file changed under it (`over`).
   if (state.deskArm && !R.deskArmKept(state.deskArm, amp ? { ...keys, [amp.which]: amp.key } : keys, name)) deskArmClear();
 
   deskText(c.now, ch ? `${ch.input} · ${ch.width}` : "—");
@@ -9634,6 +9822,20 @@ function deskChannelDraw(regions, name) {
     el.title = refused[which] && !k.armed ? `${k.title}\nRefused: ${refused[which]}` : k.title;
     if (k.armed && state.deskArm) state.deskArm.tell = k.tell;
   }
+  // Reload, and its well: what a reload of the file would do now.
+  const rk = keys.reload;
+  deskText(c.reloadWell, rk.well.text);
+  c.reloadWell.title = rk.well.title;
+  const rr = state.reloadUi.result;
+  const reloadRefused = rr && rr.rig === view.rig && rr.channel === name && !rr.ok && !rk.armed ? rr.reason : null;
+  deskText(c.reload, rk.label);
+  deskHold(c.reload, rk.held);
+  if (!rk.held && (rk.off || rk.busy)) c.reload.setAttribute("aria-disabled", "true");
+  c.reload.classList.toggle("armed", rk.armed);
+  c.reload.classList.toggle("failed", !!reloadRefused);
+  c.reload.setAttribute("aria-label", rk.armed ? `${rk.label} ${rk.aria}` : rk.aria);
+  c.reload.title = reloadRefused ? `${rk.title}\nRefused: ${reloadRefused}` : rk.title;
+  if (rk.armed && state.deskArm) state.deskArm.tell = rk.tell;
 }
 
 // A key of the channel's panel pressed. Held or off: said on the message
@@ -9676,6 +9878,26 @@ async function deskChannelPress(which) {
     Object.assign(state.removeUi, { channel: name, rig, result: null, done: null });
     await removeChannel(name, rig, armed.offer || {});
     askAgain(state.removeUi.result);
+  } else if (which === "reload") {
+    // A reload that restarts the rig or drops unsaved work asks first, on
+    // the key; one that is live with nothing to drop goes at once.
+    if (!armed && k.needs) { deskArmSet({ key: armKey, what: k.needs, over: k.over, offer: {} }); return; }
+    deskArmClear();
+    const asked = { ...((armed && armed.offer) || {}) };
+    if (armed && armed.what === "restart") asked.restart = true;
+    if (armed && armed.what === "discard") asked.discard = true;
+    await reload(rig, asked, name);
+    // The agent asked after all (the file changed between, another page's
+    // edit): its question is the key's, armed again, and not the rack's.
+    const ru = state.reloadUi;
+    const here = R.deskPanelShows(state.deskPanel.open, "channel", name);
+    if (here && ru.ask && ru.ask.rig === rig) {
+      const { offer } = ru.ask;
+      ru.ask = null;
+      deskArmSet({ key: armKey, what: "restart", offer });
+    } else if (here && ru.result && !ru.result.ok && ru.result.offer) {
+      deskArmSet({ key: armKey, what: ru.result.offer.discard ? "discard" : "sure", offer: ru.result.offer });
+    }
   }
 }
 
@@ -9905,7 +10127,8 @@ function deskLibraryBody() {
   hp.list = h("ul", { class: "desk-lib-list desk-help-list", "aria-label": "Guide pages" },
     R.deskHelpLinks().map((l) => h("li", { class: "desk-help-item" },
       h("a", { class: "desk-key desk-help-link", href: l.href, title: l.title, "data-help": l.which }, l.label))));
-  hp.el = h("div", { class: "desk-lib-tab", "data-tab": "help" }, section("User guide", "guide", hp.list));
+  hp.vis = deskVisualiserParts();
+  hp.el = h("div", { class: "desk-lib-tab", "data-tab": "help" }, section("User guide", "guide", hp.list), hp.vis.el);
 
   lib.el = h("div", { class: "desk-lib", hidden: true }, r.el, s.el, g.el, t.el, d.el, m.el, hp.el);
   return lib;
@@ -9963,14 +10186,91 @@ function deskLibraryDraw(regions, tab, track) {
   else if (tab === "plugins") deskPluginsDraw(lib, views, track);
   else if (tab === "takes") deskTakesDraw(lib, views);
   else if (tab === "pedals") deskPedalsDraw(lib, views);
+  else if (tab === "help") deskVisualiserDraw(lib.help.vis);
   // Messages is drawn once the line's own are gathered (`deskMessagesDraw`,
-  // at `renderDesk`'s end); Help is built once and does not change.
+  // at `renderDesk`'s end); Help's guide is built once and does not change.
   const shown = lib[tab].el;
   for (const el of shown.querySelectorAll("[data-key]")) {
     const got = views.get(el.dataset.key);
     if (got) deskLibKeyDraw(el, got.view);
   }
   regions.libArmed = [...views.values()].some((v) => v.view.armed);
+}
+
+document.addEventListener("sushi-rig:visualiser", (event) => {
+  state.visualiser = event.detail || null;
+  if (state.screen === "desk" && deskLibTab() === "help") render();
+});
+
+// The visualiser's settings in Help (the plan's pull request 12, its third
+// part; the review's observation 27): the old foot line's controls, one a
+// word or two each, the detail in its title (`R.deskVisualiser`). They are
+// screensaver.js's: what it last said ("sushi-rig:visualiser",
+// `state.visualiser`), and a change sent back to it
+// ("sushi-rig:visualiser-set"), where the line's own handlers make it, so
+// it is kept the one way (`sushi-rig.visualiser`) and the foot line on the
+// old page shows it too. Built once, every part at a fixed size; live in
+// Play (nothing on the rig changes).
+function deskVisualiserSet(detail) {
+  document.dispatchEvent(new CustomEvent("sushi-rig:visualiser-set", { detail }));
+}
+function deskVisualiserParts() {
+  const v = {};
+  const picker = (name, label, send) => {
+    const select = h("select", { name, class: "desk-vis-pick", "aria-label": label });
+    select.addEventListener("change", () => send(select.value));
+    return { select, el: h("label", { class: "selector desk-vis-field" }, h("span", { class: "label" }, label), select) };
+  };
+  v.lamp = h("span", { class: "desk-led", "aria-hidden": "true" });
+  v.on = deskKey("desk-vis-on", [v.lamp, h("span", {}, "Visualiser")], { role: "switch", "aria-checked": "false",
+    name: "desk-vis-on", onclick: () => deskVisualiserSet({ update: { on: v.on.getAttribute("aria-checked") !== "true" } }) });
+  v.idle = h("input", { type: "number", name: "desk-vis-idle", class: "desk-vis-idle", step: "1", inputmode: "numeric",
+    "aria-label": "Idle time" });
+  // Kept as typed until it is let go (Enter, or the focus leaving it), as the line's.
+  v.idle.addEventListener("change", () => {
+    deskVisualiserSet({ update: { idle: v.idle.value } });
+    // What is kept, as the line shows it: a number it refused is put back.
+    if (state.visualiser) v.idle.value = String(state.visualiser.settings.idle);
+  });
+  v.idleField = h("label", { class: "selector desk-vis-field desk-vis-idle-field" }, h("span", { class: "label" }, "Idle time"),
+    v.idle, h("span", { class: "desk-vis-unit", "aria-hidden": "true" }, "s"));
+  v.show = deskKey("desk-vis-show", "Show now", { name: "desk-vis-show", onclick: () => deskVisualiserSet({ show: true }) });
+  v.input = picker("desk-vis-input", "Input", (value) => deskVisualiserSet({ update: { input: value } }));
+  // The browser names its inputs only once asked: asked as the picker is opened.
+  v.input.select.addEventListener("focus", () => deskVisualiserSet({ inputs: true }));
+  v.channel = picker("desk-vis-channel", "Channel", (value) => deskVisualiserSet({ update: { channel: value === "" ? null : value } }));
+  v.look = picker("desk-vis-look", "Look", (value) => deskVisualiserSet({ update: { look: value } }));
+  v.note = h("span", { class: "desk-well desk-vis-note", "aria-live": "polite" });
+  v.el = h("section", { class: "desk-lib-section desk-lib-visualiser", "aria-label": "Visualiser" }, h("h3", {}, "Visualiser"),
+    h("div", { class: "desk-lib-row desk-vis-row" }, v.on, v.idleField, v.show),
+    h("div", { class: "desk-lib-row desk-vis-row" }, v.input.el, v.channel.el, v.look.el),
+    h("div", { class: "desk-lib-row desk-vis-row" }, v.note));
+  return v;
+}
+function deskVisualiserDraw(v) {
+  // Asked again where screensaver.js has said nothing yet (it loads after this).
+  if (!state.visualiser) deskVisualiserSet({});
+  const d = R.deskVisualiser(state.visualiser);
+  v.on.setAttribute("aria-checked", String(d.on.checked));
+  v.on.title = d.on.title;
+  if (document.activeElement !== v.idle) v.idle.value = d.idle.value;
+  v.idle.min = String(d.idle.min);
+  v.idle.max = String(d.idle.max);
+  v.idleField.title = d.idle.title;
+  v.show.title = d.show.title;
+  for (const [part, view] of [[v.input, d.input], [v.channel, d.channel], [v.look, d.look]]) {
+    const sel = part.select;
+    const key = JSON.stringify(view.options);
+    if (sel.dataset.options !== key) {
+      sel.replaceChildren(...view.options.map(([value, text]) => h("option", { value }, text)));
+      sel.dataset.options = key;
+    }
+    sel.value = view.value;
+    sel.disabled = !!view.disabled;
+    part.el.title = view.title;
+  }
+  deskText(v.note, d.note.text || "—");
+  v.note.title = d.note.title || "What the visualiser last said: why it will not start, or what it heard.";
 }
 
 const deskLibSays = (el, text, title = "") => {
@@ -10362,12 +10662,13 @@ function deskMessagesDraw(regions, items) {
   }
 }
 
-// The keys laid over the line, the Record well and the Pedals lamp: lit
+// The keys laid over the line, the Record well, the Pedals lamp and the
+// Load well: lit
 // while their tab shows, and each one's title the part's own, then what
 // it opens, so a hover reads both.
 function deskHitsDraw(regions) {
   for (const [from, el, host] of [["msg", regions.msgHit, regions.msg], ["takes", regions.recHit, regions.recWell],
-    ["pedals", regions.pedalsHit, regions.lamps.get("pedals")]]) {
+    ["pedals", regions.pedalsHit, regions.lamps.get("pedals")], ["load", regions.loadHit, regions.loadWell]]) {
     const v = R.deskOpener(from, { locked: state.locked, open: state.deskPanel.open });
     el.setAttribute("aria-expanded", String(v.open));
     host.classList.toggle("open", v.open);
@@ -10701,6 +11002,14 @@ function renderDesk(regions, model = null, unsaved = null) {
   const fileView = R.wiringView(health, rigBody.running ? state.rigChannels[rigBody.config_name] || null : null, null);
   if (!fileView.blocked) {
     wiringActivity(fileView);
+    // A reload's answer (the panel's Reload), as `reloadActivity` says it,
+    // without its offer: a second press of the key is the desk's.
+    const rr = state.reloadUi.result;
+    if (rr && rr.rig === fileView.rig) {
+      actResult({ id: actId(rr, "z"), ok: !!rr.ok, title: rr.title, said: rr.said, channel: rr.channel || null,
+        detail: [rr.ok ? rr.text : rr.reason, ...rr.notes].filter(Boolean).join(" ") || null,
+        dismiss: () => { if (state.reloadUi.result === rr) state.reloadUi.result = null; render(); } });
+    }
     if (filesReady({ sources: false }) && state.rigChannels[fileView.rig]) {
       loadActivity(fileView);
       removeActivity(fileView, fileView.channels);

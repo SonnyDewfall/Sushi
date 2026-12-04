@@ -5727,6 +5727,10 @@ export const PLAY_RULE = {
   // folder, a take chosen, its stems played or saved, as the old page has
   // them locked. Nothing on the rig changes.
   takes: { play: "live" },
+  // The visualiser's settings, in the panel's Help (the plan's pull request
+  // 12, its third part): this browser's screensaver, as the old page's
+  // foot line has them, which the lock never held. Nothing on the rig.
+  visualiser: { play: "live" },
   // Picking a song from a setlist (the library's Go): live in both, one
   // press, even where it switches rig (the owner, 3 Dec 2026).
   song: { play: "live" },
@@ -6858,7 +6862,7 @@ export const DESK_LIBRARY_TABS = [
   { id: "takes", label: "Takes", title: "The takes: the folder they go in, and each take's stems to play or save" },
   { id: "pedals", label: "Pedals", title: "The pedals: each control and what it does on this rig" },
   { id: "messages", label: "Messages", title: "Earlier messages, each whole, and the rig's problems to dismiss" },
-  { id: "help", label: "Help", title: "The user guide, a page at a time" },
+  { id: "help", label: "Help", title: "The user guide, a page at a time, and the visualiser's settings" },
 ];
 
 // What opens the library, and on which tab (the plan left it open; these
@@ -6874,7 +6878,12 @@ export const DESK_LIBRARY_TABS = [
 // Status plate's Pedals lamp the pedals list. None is held: each only
 // shows, as the old page shows them locked. Help has no opener of its own:
 // it is the panel's last tab, a press along the row from any of them.
-export const DESK_OPENERS = { rig: "rigs", song: "setlists", add: "plugins", msg: "messages", takes: "takes", pedals: "pedals" };
+//
+// The third part gives Help one: the Load plate, whose XRUNS are what the
+// visualiser stops itself on and whose load is what it costs, opens Help,
+// where the visualiser's settings are (`deskVisualiser`). Not held either.
+export const DESK_OPENERS = { rig: "rigs", song: "setlists", add: "plugins", msg: "messages", takes: "takes", pedals: "pedals",
+  load: "help" };
 export function deskOpener(from, { locked = false, open = null } = {}) {
   const tab = DESK_OPENERS[from] || null;
   // Closing wins: an opener on its tab shown closes it, in Play too (Add's
@@ -6885,7 +6894,8 @@ export function deskOpener(from, { locked = false, open = null } = {}) {
     setlists: "The setlists: pick one, play a song, edit its songs", plugins: "Add a plugin to the open chain",
     messages: "Earlier messages: each whole, and the rig's problems to dismiss",
     takes: "Takes: the takes folder, and each take's stems to play or save",
-    pedals: "The pedals list: each control and what it does on this rig" }[tab] || "";
+    pedals: "The pedals list: each control and what it does on this rig",
+    help: "Help: the user guide, and the visualiser's settings" }[tab] || "";
   return { tab, held, open: shown, aria: what.split(":")[0],
     title: held ? `${what}.\n${held.title}` : shown ? `${what}.\nOpen: press to close.` : `${what}.` };
 }
@@ -7452,4 +7462,163 @@ export function deskHelpLinks() {
     const link = helpLink(which, "desk");
     return { which, label, href: link.href, title: `${link.aria}. Its Back comes here.` };
   });
+}
+
+// ---------------------------------------------------------------- the desk: the rest of step 12
+// The plan's pull request 12, its third part: the blend's cuffs on the mix
+// faders, the visualiser's settings in the panel's Help, Reload in a
+// channel's panel, and the amp's model chosen in the model's own bar.
+
+// A blended channel's cuffs on its desk strip (#222, `blendCuffs`), in the
+// lane PR 9 kept beside its fader: the lane is the pedal's travel, heel at
+// its foot and toe at its top, as the fader's own scale runs. The same
+// cuffs, limits, keys and call as the old strip's (`cuffMoved`, `cuffKey`,
+// `cuffCall`), drawn upright. Held in Play by the "blend" row, as the old
+// lock holds them ("pedal", `lockRefusal`): in place, `aria-disabled`, the
+// why in their titles. Null where the channel is in no blend or no rig is
+// up, and then the lane stays empty, its room kept. `fade` is a cuff being
+// moved, shown in place of the file's. `{held, heel, span, pedal, title,
+// handles: [{which, at, label, text, title}]}`.
+export function deskCuffs(cuffs, { locked = false, live = true, fade = null } = {}) {
+  if (!cuffs || !live) return null;
+  const held = playHeld(locked, "blend");
+  const at = fade || cuffs.fade;
+  const handles = [0, 1].map((which) => {
+    const said = cuffSaid(cuffs, which, at);
+    const title = held ? `${said.title.replace(/ Drag, or the arrow keys\.$/, "")}\n${held.title}` : said.title;
+    return { which, at: at[which], label: said.label, text: said.text, title };
+  });
+  const title = cuffs.title.replace("heel at the left", "heel at the foot");
+  return { held, heel: !!cuffs.heelHere, span: [at[0], at[1]], pedal: cuffs.pedal, handles,
+    title: held ? `${title}\n${held.title}` : title };
+}
+
+// Where a pointer at `clientY` is on an upright lane whose box is `rect`, in
+// percent of the travel from its foot: not rounded or clamped (`cuffMoved`
+// does both, as it does the old lane's `cuffPercent`).
+export function deskCuffPercent(clientY, rect) {
+  return rect && rect.height > 0 ? ((rect.bottom - clientY) / rect.height) * 100 : null;
+}
+
+// Which cuff a press drags on the upright lane, once it has moved `dy`
+// pixels (down positive, as the screen's) on a lane `height` tall: the old
+// lane's rule (`cuffPick`), the start downwards and the end upwards.
+export function deskCuffPick(fade, pressed, dy, height) {
+  return cuffPick(fade, pressed, dy ? -dy : 0, height);
+}
+
+// Reload in a channel's panel (#142's Reload, the old activity zone's, in
+// the panel where the edits it plays are made: Input and Order). The key
+// and the well beside it, from GET /rig/reload (`look`, `fileChanged`) for
+// the running rig `rig`. It makes the old call (`reload`, POST /rig/reload)
+// and asks on its own key, by the desk's one rule, before it restarts the
+// rig (the file's diff says so: "Restart?") or drops what is unsaved (the
+// agent counts it: "Drop?"); a live reload with nothing to drop acts at
+// once, Undo taking it back. Where the agent asks after a press (a restart,
+// unsaved work), the key arms again with that question (app.js). Held in
+// Play ("reload", as the old lock refuses it). `{label, held, off, busy,
+// armed, armKey, needs, over, aria, title, tell, well}`: `needs` what a
+// first press asks, `over` what the file's state was when asked, so an arm
+// made over another state lets go (`arm.over`), `well` the words beside it.
+export function deskReloadKey(name, { locked = false, rig = null, look = null, pending = false, busy = null, arm = null } = {}) {
+  const armKey = deskArmKey("reload", name);
+  const held = playHeld(locked, "reload");
+  const body = look && look.ok ? look.body : null;
+  const fresh = !!body && !!rig && body.rig === rig;
+  const changed = fresh ? fileChanged(look) : null;
+  const file = fresh && body.file ? body.file : `${rig}'s file`;
+  let off = null;
+  if (!rig) off = { text: "No rig", title: "No rig is up." };
+  else if (!fresh) off = { text: "Reading", title: `Reading whether ${rig}'s file is what plays…` };
+  else if (changed && changed.problem) off = { text: "Won't load", title: changed.detail };
+  else if (!changed) off = { text: "No change", title: `${file} is what ${rig} plays: nothing to reload.` };
+  const unsaved = fresh && Number.isInteger(body.unsaved) && body.unsaved > 0 ? body.unsaved : 0;
+  const how = changed && !changed.problem ? changed.how : null;
+  const needs = how === "restart" ? "restart" : how && unsaved ? "discard" : null;
+  const over = how ? `${how}:${unsaved}` : null;
+  const stopped = held || off;
+  const working = !stopped && (pending ? `Reloading ${rig}…` : busy ? `${busy}: wait for it to finish.` : null);
+  const armed = !stopped && !working && !!arm && arm.key === armKey && (arm.over === undefined || arm.over === over);
+  const what = armed ? arm.what || needs || "sure" : null;
+  const why = changed && changed.why.length ? ` (${changed.why.map((r) => r.detail).join("; ")})` : "";
+  const drops = unsaved ? ` ${unsaved} unsaved change${unsaved === 1 ? "" : "s"} on ${rig} go.` : "";
+  const tell = !armed ? null
+    : what === "restart" ? `Reloading ${rig} restarts it${why}: press Reload again`
+      : what === "discard" ? `${unsaved || "Its"} unsaved change${unsaved === 1 ? "" : "s"} on ${rig} go: press Reload again to drop ${unsaved === 1 ? "it" : "them"} and reload`
+        : `Press Reload again to reload ${rig}`;
+  const base = `Reload ${rig || "the rig"}: play its file as it is now`;
+  const does = how === "live" ? `Live, with no restart.${drops}${unsaved ? " Press twice: a first press asks." : ""}`
+    : how === "restart" ? `It restarts${why}, and the sound cuts out meanwhile.${drops} Press twice: a first press asks.` : "";
+  const title = held ? `${base}.\n${held.title}` : off ? `${base}.\n${off.title}` : working ? `${base}.\n${working}`
+    : armed ? `${tell}.\nLeft alone, it is not done.` : `${base}. ${does} Undo puts the file back as it played, where the agent has that recorded.`;
+  const well = off ? { text: off.text, title: off.title }
+    : { text: how === "live" ? "Live" : "Restarts", title: changed.detail };
+  return { label: armed ? DESK_ARM_WORDS[what] || "Reload" : "Reload", held, off: held ? null : off, busy: !!working, armed,
+    armKey, needs, over, aria: base, title, tell, well };
+}
+
+// The amp's model in its own bar (the owner's, 3 Dec 2026, from using the
+// desk on the rig): the bar the model's name was in is the picker, showing
+// the model playing until another is chosen, with Load at its end. Its
+// options are the old picker's (`ampCard`'s), the model playing named
+// plainly and choosable, where choosing it is choosing none (Load then has
+// nothing to load); one not in amp/models is put first, so the bar still
+// says what plays. `{options, value, playing, chosen, text, title,
+// disabled}`, `playing` the value of the model playing's option.
+// `view` is `deskAmpPanel`'s, `card` the card it was drawn from.
+export function deskAmpBar(view, card) {
+  if (!view || !card || card.state !== "up") return null;
+  const m = card.model;
+  // amp/models marks the one playing (its `playing`); where it lists none,
+  // the model the card names is put first, by its stored path.
+  const listed = view.picker.options.find((o) => o.playing) || null;
+  const playing = listed ? listed.model : m ? m.stored : "";
+  const options = view.picker.options.map((o) => (o === listed ? { ...o, label: modelName(o.model), usable: true } : o));
+  if (!listed) {
+    options.unshift({ model: playing, label: m ? m.name : "No model", usable: true, playing: true, why: null,
+      declared: m ? m.declared : null });
+  }
+  const chosen = view.picker.value ? options.find((o) => o.model === view.picker.value) || null : null;
+  const stop = view.load.held ? view.load.held.title : view.picker.title;
+  const now = m ? m.name : "no model";
+  const title = chosen ? `Chosen: ${chosen.label}, not loaded yet. Playing: ${now}.\nLoad, pressed twice, plays it; choose ${now} to choose none.`
+    : `${view.model.title}\n${stop || "Choose another model here, then Load."}`;
+  return { options, value: chosen ? chosen.model : playing, playing, chosen: !!chosen, text: chosen ? chosen.label : view.model.text,
+    title: chosen && stop ? `${title}\n${stop}` : title, disabled: view.picker.disabled };
+}
+
+// The visualiser's settings in the panel's Help (the plan's pull request
+// 12; the review's observation 27, the old foot line's sentence split
+// across its controls): the same settings, kept the same way
+// (`sushi-rig.visualiser`, screensaver.js's), each control a word or two
+// in sentence case with the detail in its `title`. `v` is what
+// screensaver.js last said (`{settings, devices, note, phase}`), or null
+// before it has. Live in Play ("visualiser"): it changes nothing on the
+// rig, and the old line was never behind the lock.
+export const DESK_VIS_CHANNELS = [["", "Both"], ["0", "Left"], ["1", "Right"]];
+export function deskVisualiser(v) {
+  const s = v && v.settings ? v.settings : visualiserSettings(null);
+  const devices = v && Array.isArray(v.devices) ? v.devices.filter((d) => d && d.label) : [];
+  const inputs = [["", "Automatic"], ...devices.map((d) => [d.deviceId, d.label])];
+  if (s.input && !inputs.some(([id]) => id === s.input.deviceId)) inputs.push([s.input.deviceId, s.input.label || "Chosen before"]);
+  const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+  const note = v && v.note ? v.note : { text: "", title: "" };
+  return {
+    ready: !!v,
+    on: { label: "Visualiser", checked: !!s.on,
+      title: "On: after a spell with no touch, pointer or key, a visualisation fills the window and moves with the "
+        + "guitar, while a rig is up. Any touch puts the page back. Kept in this browser." },
+    idle: { label: "Idle time", value: String(s.idle), min: VISUALISER.idleMin, max: VISUALISER.idleMax,
+      title: `Seconds with no touch, pointer or key before it shows: ${VISUALISER.idleMin} to ${VISUALISER.idleMax}.` },
+    input: { label: "Input", options: inputs, value: s.input ? s.input.deviceId : "",
+      title: "What it listens to. Automatic: the rig's output, where the agent offers it, else the guitar's "
+        + "input, else this browser's default input. Inputs are named once it has listened." },
+    channel: { label: "Channel", options: DESK_VIS_CHANNELS, value: s.channel == null ? "" : String(s.channel),
+      disabled: !s.input, title: s.input ? "Which of the chosen input's channels it hears: both, the left or the right."
+        : "Which channel it hears: chosen with an input chosen; automatic chooses its own." },
+    look: { label: "Look", options: lookChoices().map((c) => [c.value, cap(c.text)]), value: s.look,
+      title: "Random changes look every 30 to 60 s; a look chosen by name holds." },
+    show: { label: "Show now", title: "Show it now rather than after the idle time, where it can start here." },
+    note: { text: note.text || "", title: note.title || note.text || "" },
+  };
 }

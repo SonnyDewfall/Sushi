@@ -430,15 +430,30 @@ def test_more_opens_the_amps_panel_its_model_notes_levels_and_quality(browser):
         amp_drawn(p)
         opened(p)
         a = amp_panel(p)
-        expect(a.locator(".desk-amp-model")).to_have_text("Clean Room")
-        expect(a.locator(".desk-amp-model")).to_have_attribute("title", re.compile(r"^Amp: Clean Room\n"))
+        # The model's name bar is the picker (the owner's, 3 Dec 2026): it
+        # shows the model playing, titled as the name was, until another is
+        # chosen; the playing one is named plainly and is choosable (choosing
+        # it is choosing none); Load sits at the bar's end, in its row.
+        picker = a.get_by_role("combobox", name="Amp model")
+        expect(picker).to_have_class(re.compile(r"\bdesk-amp-bar\b"))
+        expect(picker.locator("option:checked")).to_have_text("Clean Room")
+        expect(picker).to_have_attribute("title", re.compile(r"^Amp: Clean Room\n"))
+        expect(picker.locator("option")).to_have_text(["Clean Room", "Edge", "Slow Tape (cannot be played here)"])
+        assert [o.is_disabled() for o in picker.locator("option").all()] == [False, False, True]
+        expect(a.locator(".desk-amp-model")).to_have_count(0)
         expect(a.locator(".desk-amp-levels .desk-dial-name")).to_have_text(["Input Lvl", "Output Lvl"])
         expect(a.locator(".desk-amp-fixed")).to_have_text("1.00Quality")
         expect(a.locator(".desk-amp-fixed")).to_have_attribute("title", re.compile(r"^Quality: not on a fader"))
-        picker = a.get_by_role("combobox", name="Amp model")
-        expect(picker.locator("option")).to_have_text(["Choose…", "Clean Room (playing)", "Edge",
-                                                       "Slow Tape (cannot be played here)"])
         load = a.locator(".desk-amp-load")
+        row = a.locator(".desk-amp-bar-row")
+        expect(row.locator(".desk-amp-bar")).to_have_count(1)
+        expect(row.locator(".desk-amp-load")).to_have_count(1)
+        bar_box, load_box = picker.bounding_box(), load.bounding_box()
+        assert abs((bar_box["y"] + bar_box["height"] / 2) - (load_box["y"] + load_box["height"] / 2)) <= 0.5, "one row"
+        assert load_box["x"] >= bar_box["x"] + bar_box["width"], "Load at the bar's end"
+        # The levels under the bar's row, and no "Model" line of its own.
+        assert a.locator(".desk-amp-levels").bounding_box()["y"] > bar_box["y"] + bar_box["height"]
+        expect(a.locator(".desk-amp-row")).to_have_count(1)
         expect(load).to_have_text("Load")
         expect(load).to_have_attribute("aria-disabled", "true")
         expect(load).to_have_attribute("title", "Load a model.\nChoose a model to load first.")
