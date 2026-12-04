@@ -4525,9 +4525,9 @@ export function cuffMoved(fade, which, pct) {
 // can be pulled apart (the end, drawn on top, could not move). Null while
 // that is still to decide.
 export const CUFF_GRAB_PX = 28;
-export function cuffPick(fade, pressed, dx, width) {
+export function cuffPick(fade, pressed, dx, width, grab = CUFF_GRAB_PX) {
   const apart = isNumber(width) && width > 0 ? ((fade[1] - fade[0]) * width) / 100 : Infinity;
-  if (apart >= CUFF_GRAB_PX) return pressed;
+  if (apart >= grab) return pressed;
   if (!dx) return null;
   return dx < 0 ? 0 : 1;
 }
@@ -7502,9 +7502,11 @@ export function deskCuffPercent(clientY, rect) {
 
 // Which cuff a press drags on the upright lane, once it has moved `dy`
 // pixels (down positive, as the screen's) on a lane `height` tall: the old
-// lane's rule (`cuffPick`), the start downwards and the end upwards.
-export function deskCuffPick(fade, pressed, dy, height) {
-  return cuffPick(fade, pressed, dy ? -dy : 0, height);
+// lane's rule (`cuffPick`), the start downwards and the end upwards. On a
+// phone a cuff is a thumb (`DESK_THUMB`) along the lane, so two cuffs closer
+// than that overlap, and `grab` is that.
+export function deskCuffPick(fade, pressed, dy, height, grab = CUFF_GRAB_PX) {
+  return cuffPick(fade, pressed, dy ? -dy : 0, height, grab);
 }
 
 // Reload in a channel's panel (#142's Reload, the old activity zone's, in
@@ -7633,4 +7635,70 @@ export function deskVisualiser(v) {
     show: { label: "Show now", title: "Show it now rather than after the idle time, where it can start here." },
     note: { text: note.text || "", title: note.title || note.text || "" },
   };
+}
+
+// ---------------------------------------------------------------- the desk on a phone (#desk)
+// The desk stacked for a narrow screen (the UI plan of 2 Dec 2026, its pull
+// request 13; the owner: "a phone always gets Option 1, stacked"; the
+// review's observations 28, 36, 37, 46, 49 and 51). One column, the Rack
+// skin only: the top row's plates wrapped, then Song, Tuner and Record, the
+// rack, the mix; the message line held at the top of the screen. No page
+// scrolls sideways, and every target is a thumb (44 px) each way. What is
+// laid out by count is decided by how many there are and the screen's
+// width alone, so it changes only when a rig loads, switches or restarts
+// with other channels, or the phone is turned: never while playing.
+// app.js draws; these decide.
+
+// The widest screen laid out for a phone: every phone held either way (the
+// largest, sideways, is 932 px). Wider, the desk is the laptop's, 1280 px
+// across, as it always was.
+export const DESK_PHONE_MAX = 932;
+// A target's least size each way on the phone (DESIGN-REVIEW.md section 3).
+export const DESK_THUMB = 44;
+// The phone's narrowest tab: a channel's name of six or seven letters in the
+// serif, or "Messages" in the sans, whole.
+export const DESK_TAB_MIN = 72;
+// The phone's narrowest strip: More and the fader a thumb across, and room
+// for the level ("−12.0") in its well.
+export const DESK_STRIP_MIN = 46;
+// The gap between tabs, and between strips (style.css, --space-2).
+export const DESK_GAP = 8;
+
+// Whether a window `width` px wide gets the stacked desk.
+export function deskStacked(width) {
+  return isNumber(width) && width > 0 && width <= DESK_PHONE_MAX;
+}
+
+// `count` tabs (or keys) in a row `width` px wide, each at least `min`
+// across: `{cols, rows}`. As many rows as they need, wrapped, and the tabs
+// shared out evenly over them (seven in rows of four and three, not six and
+// one), so each is as wide as the row allows. At least one row, kept for
+// none. A function of the count and the width alone: on the phone the rack's
+// tabs change rows only when a rig loads with another number of channels.
+export function deskTabGrid(count, width, min = DESK_TAB_MIN, gap = DESK_GAP) {
+  const n = Number.isInteger(count) && count > 0 ? count : 0;
+  const most = isNumber(width) && width > 0 ? Math.max(1, Math.floor((width + gap) / (min + gap))) : 1;
+  const rows = Math.max(1, Math.ceil(n / most));
+  const cols = Math.max(1, Math.ceil(n / rows));
+  return { cols, rows };
+}
+
+// The phone's Mix plate: how many strips are in sight across `width` px.
+// Every channel, up to as many as fit at the narrowest strip; never fewer
+// than the laptop's two, so one channel leaves a blank strip as it does
+// there. Past what fits, the frame scrolls sideways inside itself, as it does
+// on the laptop past two. Decided by the count and the width alone.
+export function deskMixColumns(count, width, min = DESK_STRIP_MIN, gap = DESK_GAP) {
+  const n = Number.isInteger(count) && count > 0 ? count : 0;
+  const most = isNumber(width) && width > 0 ? Math.max(DESK_STRIPS, Math.floor((width + gap) / (min + gap))) : DESK_STRIPS;
+  return Math.min(Math.max(n, DESK_STRIPS), most);
+}
+
+// What is laid out by count is kept while no rig is loaded: a rig going
+// down (none, or a restart's moment between runs) and coming back moves
+// nothing, and only a rig with channels decides afresh. `last` is what was
+// decided before, or null; `decide` decides for `count`.
+export function deskKeptGrid(count, last, decide) {
+  const none = !(Number.isInteger(count) && count > 0);
+  return none && last !== null && last !== undefined ? last : decide();
 }

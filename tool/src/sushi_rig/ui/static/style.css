@@ -2487,3 +2487,164 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 .desk-vis-pick:focus-visible, .desk-vis-idle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .desk-vis-note { flex: 1; min-width: 0; height: var(--control); padding: 0 var(--space-3); line-height: 42px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------------------------------------------------------------- the desk on a phone (#desk)
+   The desk stacked for a narrow screen (the UI plan's pull request 13): any
+   window a phone's width, either way up (`.desk-stacked`, set by app.js from
+   `R.deskStacked`). One column, at most 600 px, centred where the phone is
+   turned. In order: the top row's six plates wrapped three to a row (Rig and
+   Status the column's width; Load beside Master; Mute beside Mode), then
+   Song, Tuner and Record, the rack, the mix. The message line and Undo are
+   held at the top of the screen, so what a press says is always in sight,
+   however far down it was. No page scrolls sideways; every target is a
+   thumb (44 px) each way; every part still has its fixed place and size,
+   and only what a rig's count lays out (the rack's tab rows, the mix's
+   strips) changes, as a rig loads (rig.js decides). The laptop's rules are
+   untouched: everything here is under `.desk-stacked`. */
+.desk-screen.desk-stacked {
+  --desk-band: calc(48px + 2 * var(--space-2));
+  --desk-column: 600px;
+  --desk-unit-tall: 128px;
+  width: auto; max-width: var(--desk-column); height: auto;
+  padding: var(--desk-band) var(--space-2) var(--space-4); gap: var(--space-2);
+}
+/* The message line and Undo, a band held at the top of the screen. */
+.desk-stacked .desk-line {
+  position: fixed; z-index: 6; top: 0; left: 0; right: 0; height: var(--desk-band); gap: var(--space-2);
+  padding: var(--space-2) max(var(--space-2), calc((100% - var(--desk-column)) / 2 + var(--space-2)));
+  background: var(--ground); box-shadow: 0 1px 0 var(--line);
+}
+.desk-stacked .desk-msg { padding: 0 var(--space-3); gap: var(--space-2); }
+.desk-stacked .desk-msg-said { gap: var(--space-2); }
+.desk-stacked .desk-msg-time { width: 6ch; }
+.desk-stacked .desk-undo { width: 88px; }
+
+/* The top row, three to a row. */
+.desk-stacked .desk-top {
+  display: grid; height: auto; gap: var(--space-2);
+  grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 112px;
+}
+.desk-stacked .desk-top > .desk-plate { width: auto; min-width: 0; }
+.desk-stacked .desk-rig, .desk-stacked .desk-status { grid-column: 1 / -1; }
+.desk-stacked .desk-master, .desk-stacked .desk-mode { grid-column: span 2; }
+/* Master: the fader and its value side by side, each a thumb high. */
+.desk-stacked .volume-desk {
+  grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: none; gap: var(--space-2);
+}
+.desk-stacked .volume-desk input[type=range] { min-height: var(--control); }
+.desk-stacked .volume-desk .value-field { width: 6em; height: var(--control); }
+
+/* Song, Tuner and Record, the rack and the mix, one under another. */
+.desk-stacked .desk-body { flex-direction: column; height: auto; gap: var(--space-2); }
+.desk-stacked .desk-left { width: auto; gap: var(--space-2); }
+.desk-stacked .desk-song { order: -1; }
+.desk-stacked .desk-rack, .desk-stacked .desk-mix { width: auto; }
+.desk-stacked .desk-mix { height: 320px; }
+
+/* The rack's head: its legend, its tabs in rows of equal tabs (as many rows
+   as the rig's channels need: `R.deskTabGrid`), then Add and the count. */
+.desk-stacked .desk-rack-head { flex-wrap: wrap; height: auto; row-gap: var(--space-2); }
+.desk-stacked .desk-rack-head .desk-legend { flex: 1 0 100%; margin: 0; }
+.desk-stacked .desk-rack-tabs {
+  flex: 1 0 100%; height: auto; display: grid; gap: var(--space-2); overflow: visible;
+  grid-template-columns: repeat(var(--desk-cols, 1), minmax(0, 1fr)); grid-auto-rows: var(--control);
+  min-height: calc(var(--desk-rows, 1) * var(--control) + (var(--desk-rows, 1) - 1) * var(--space-2));
+}
+.desk-stacked .desk-tab { width: auto; height: var(--control); min-width: 0; }
+.desk-stacked .desk-rack-add { margin-right: auto; }
+/* Eight units in sight, each three rows: the name; the dials; the handle,
+   More, Remove, the pedal and the light. Past eight, the frame scrolls. */
+.desk-stacked .desk-rack-frame { flex: none; height: calc(8 * var(--desk-unit-tall) + 7 * var(--space-2)); }
+.desk-stacked .desk-unit:not(.desk-blank), .desk-stacked .desk-pinned:not([hidden]) {
+  display: grid; height: var(--desk-unit-tall); padding: var(--space-1) var(--space-2); gap: var(--space-1) var(--space-2);
+  grid-template-columns: 4px 32px minmax(0, 1fr) repeat(4, var(--control));
+  grid-template-rows: 24px var(--control) var(--control); align-items: center;
+}
+.desk-stacked .desk-unit.desk-blank { height: var(--desk-unit-tall); }
+.desk-stacked .desk-unit .desk-unit-tape, .desk-stacked .desk-pinned .desk-unit-tape { grid-row: 1; grid-column: 1; height: 16px; margin: 0; }
+.desk-stacked .desk-unit-name, .desk-stacked .desk-pinned-label { grid-row: 1; grid-column: 2 / -1; width: auto; }
+.desk-stacked .desk-pinned-label { flex-direction: row; align-items: baseline; gap: var(--space-2); }
+.desk-stacked .desk-pinned-kind { flex: none; }
+.desk-stacked .desk-unit .desk-dials, .desk-stacked .desk-pinned .desk-dials, .desk-stacked .desk-pinned-face { grid-row: 2; grid-column: 1 / -1; }
+.desk-stacked .desk-unit .desk-unit-keys, .desk-stacked .desk-pinned .desk-unit-keys {
+  grid-row: 3; grid-column: 4 / 7; width: auto; gap: var(--space-2);
+}
+.desk-stacked .desk-unit .desk-light, .desk-stacked .desk-pinned .desk-light { grid-row: 3; grid-column: 7; }
+.desk-stacked .desk-more, .desk-stacked .desk-amp-more { width: var(--control); }
+/* The left ear is the unit's handle, laid on its side at the foot of the
+   unit: a thumb each way, its grip between its screws. The right one, the
+   same handle again, is not drawn. */
+.desk-stacked .desk-unit .desk-ear, .desk-stacked .desk-pinned .desk-ear { display: none; }
+.desk-stacked .desk-unit .desk-handle-left {
+  display: flex; grid-row: 3; grid-column: 1 / 3; width: var(--control); height: var(--control); align-self: center;
+  flex-direction: row; padding: 0 7px; border: 1px solid var(--rack-shadow); border-radius: var(--radius-box);
+}
+.desk-stacked .desk-handle::after { content: none; }
+/* Dials a thumb across: the same dial, centred in a box 44 px square. */
+.desk-stacked .desk-dial { width: var(--control); height: var(--control); }
+.desk-stacked .desk-dial-ticks { inset: 4px; }
+.desk-stacked .desk-dial-face { inset: 9px; }
+.desk-stacked .desk-dial-pointer { top: 11px; }
+.desk-stacked .desk-dial-text { height: var(--control); }
+
+/* The mix: every channel in sight, up to what fits (`R.deskMixColumns`). */
+.desk-stacked .desk-mix-frame {
+  grid-auto-columns: calc((100% - (var(--desk-cols, 2) - 1) * var(--space-2)) / var(--desk-cols, 2));
+}
+.desk-stacked .desk-strip-fader { grid-template-columns: minmax(0, 1fr) var(--control) minmax(0, 1fr); }
+/* A cuff a thumb along the lane as well as across it (app.js deskCuffGrab:
+   two closer than that are picked by the first move, as the old pair is). */
+.desk-stacked .desk-cuff { height: var(--control); margin-bottom: calc(var(--control) / -2); }
+.desk-stacked .desk-cuff::before { top: 20px; }
+.desk-stacked .desk-cuff-pct { top: 14px; }
+
+/* The panel: over the whole column, under the message line. */
+.desk-stacked .desk-panel {
+  position: fixed; top: var(--desk-band); bottom: var(--space-2); left: var(--space-2); right: var(--space-2);
+  max-width: calc(var(--desk-column) - 2 * var(--space-2)); margin: 0 auto;
+}
+/* The library's seven tabs and Close: rows of equal keys (`R.deskTabGrid`),
+   Close in the last place. */
+.desk-stacked .desk-panel[data-kind="library"] .desk-panel-head {
+  display: grid; height: auto; gap: var(--space-2);
+  grid-template-columns: repeat(var(--desk-cols, 4), minmax(0, 1fr)); grid-auto-rows: var(--control);
+}
+.desk-stacked .desk-panel[data-kind="library"] .desk-panel-tabs {
+  grid-column: 1 / -1; grid-row: 1 / span var(--desk-rows, 2); display: grid; gap: var(--space-2);
+  grid-template-columns: repeat(var(--desk-cols, 4), minmax(0, 1fr)); grid-auto-rows: var(--control);
+}
+.desk-stacked .desk-panel-tab { width: auto; min-width: 0; }
+.desk-stacked .desk-panel[data-kind="library"] .desk-panel-close {
+  grid-column: var(--desk-cols, 4); grid-row: var(--desk-rows, 2); width: auto;
+}
+/* Inside the panel on a phone: what sat in one row on the laptop wraps, a
+   picker taking a row of its own and its keys the next, so nothing runs
+   past the column's edge and every key keeps its size. */
+.desk-stacked .desk-panel { padding: var(--space-2); }
+.desk-stacked .desk-panel .desk-dial-text { height: auto; }
+.desk-stacked .desk-panel .value-field.desk-dial-value { flex: none; height: var(--control); }
+.desk-stacked .desk-lib-row, .desk-stacked .desk-chan-row, .desk-stacked .desk-amp-offer-section .desk-amp-row {
+  flex-wrap: wrap; height: auto; min-height: var(--control); row-gap: var(--space-2);
+}
+.desk-stacked .desk-lib-row > .desk-lib-pick:first-child, .desk-stacked .desk-chan-row > .desk-chan-pickers,
+.desk-stacked .desk-amp-offer-section .desk-amp-pick { flex: 1 0 100%; }
+.desk-stacked .desk-lib-place { flex: 1; width: auto; }
+.desk-stacked .desk-chan-pair { flex-direction: column; gap: var(--space-3); }
+/* A song: its number, name and tag, then its four keys under them, at the right. */
+.desk-stacked .desk-lib-song { flex-wrap: wrap; height: auto; row-gap: var(--space-1); }
+.desk-stacked .desk-lib-song .desk-lib-name { flex: 1 1 calc(100% - 24px - 56px - 2 * var(--space-2)); }
+.desk-stacked .desk-lib-song .desk-lib-go { margin-left: auto; }
+/* The visualiser's input, channel and look: a row each. */
+.desk-stacked .desk-vis-row .desk-vis-field { flex: 1 0 100%; }
+/* A rig: its name and word, then Switch and Delete under them, at the right. */
+.desk-stacked .desk-lib-item[data-rig] { flex-wrap: wrap; height: auto; row-gap: var(--space-1); }
+.desk-stacked .desk-lib-item[data-rig] .desk-lib-name { flex: 1 1 calc(100% - 88px - var(--space-2)); }
+.desk-stacked .desk-lib-item[data-rig] .desk-lib-key:first-of-type { margin-left: auto; }
+/* What Play holds, on a phone: unlit and set back, but read at a glance
+   (the review's observation 36: the locked stage's greyed steps were
+   2.89:1). The key's face goes to the plate's card and its word or icon to
+   the muted grey, 6.7:1 there, rather than the whole key faded to 3.9:1.
+   Still in place and the same size; a press says "Edit first". */
+.desk-stacked .desk-key.held, .desk-stacked .desk-unit-key.held {
+  opacity: 1; background: var(--card); color: var(--muted); box-shadow: inset 0 1px 0 var(--edge), 0 2px 0 var(--rack-shadow);
+}

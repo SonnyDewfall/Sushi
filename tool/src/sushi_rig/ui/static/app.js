@@ -7400,7 +7400,41 @@ function deskFrame() {
     deskRackPlate(regions), deskMixPlate(regions));
   const frame = h("div", { class: "desk-screen" }, top, line, body);
   regions.frame = frame;
+  // What the panel covers on a phone, where it opens over the whole column
+  // (`deskPhoneCover`): every part but the message line and the panel.
+  regions.top = top;
+  regions.left = body.firstElementChild;
   return { frame, regions };
+}
+
+// The phone (the plan's pull request 13): the desk stacked in one column
+// where the window is a phone's width either way up (`R.deskStacked`), drawn
+// by style.css under `.desk-stacked`. Turning the phone lays it out again.
+function deskIsStacked() {
+  return R.deskStacked(window.innerWidth);
+}
+matchMedia(`(max-width: ${R.DESK_PHONE_MAX}px)`).addEventListener("change", () => { if (state.screen === "desk") render(); });
+
+// A grid's columns (and rows, where its last place is Close's), set on `el`
+// as `--desk-cols` and `--desk-rows` where they changed: the phone's rack
+// tabs, the panel's tabs and the Mix plate's strips. None: the laptop's.
+function deskCols(el, cols, rows = 0) {
+  for (const [name, n] of [["--desk-cols", cols], ["--desk-rows", rows]]) {
+    const v = n ? String(n) : "";
+    if (el.style.getPropertyValue(name) === v) continue;
+    if (v) el.style.setProperty(name, v); else el.style.removeProperty(name);
+  }
+}
+
+// On a phone the panel opens over the whole column: what it covers is out
+// of the keyboard's and a reader's way meanwhile, as the units under it are
+// on the laptop. The message line stays, above it, so what a press in the
+// panel says is in sight.
+function deskPhoneCover(regions, open) {
+  const cover = open && deskIsStacked();
+  for (const el of [regions.top, regions.left, regions.mixPlate, regions.rackHead, regions.rackFrame]) {
+    if (el && el.inert !== cover) el.inert = cover;
+  }
 }
 
 // ---------------------------------------------------------------- the desk's left column
@@ -7657,9 +7691,10 @@ function deskRackPlate(regions) {
   // one to the open chain. Past the tabs, before the count, in its own place.
   regions.rackAdd = deskKey("desk-rack-add", "Add", { "data-opener": "add", "aria-controls": "desk-panel",
     onclick: () => deskLibraryPress("add") });
+  regions.rackHead = h("div", { class: "desk-rack-head" }, h("span", { class: "desk-legend", "aria-hidden": "true" }, "Rack"),
+    regions.rackTabs, regions.rackAdd, regions.rackCount);
   regions.rackPlate = h("section", { class: "desk-plate desk-rack", "aria-label": "Rack" },
-    h("div", { class: "desk-rack-head" }, h("span", { class: "desk-legend", "aria-hidden": "true" }, "Rack"), regions.rackTabs,
-      regions.rackAdd, regions.rackCount),
+    regions.rackHead,
     // The panel before the frame in the page, though drawn over it: what
     // follows the rack is reached from the rack's last key, and Shift+Tab
     // into the rack from after it lands on that key, not in the panel.
@@ -7922,6 +7957,11 @@ function deskPanelDraw(regions, all, track) {
   const amp = !!p.open && R.deskPanelKind(p.open) === "amp";
   const unit = !channel && !library && !amp && p.open && track ? track.units.find((u) => u.name === p.open.name) || null : null;
   const shown = !!unit || !!channel || !!library || amp;
+  deskPhoneCover(regions, shown);
+  // What it shows, for style.css: on a phone the library's tabs and Close
+  // share a grid of rows in its head.
+  const kind = library ? "library" : shown ? "item" : "";
+  if ((panel.dataset.kind || "") !== kind) panel.dataset.kind = kind;
   // What it covers is out of the keyboard's way while it is open: a plugin's
   // or a channel's panel covers the units' dials and left ears; the library,
   // the frame's whole width, every unit, its keys too, so Tab from the
@@ -7974,6 +8014,10 @@ function deskPanelDraw(regions, all, track) {
     }
     deskLibraryDraw(regions, library, track);
     deskPanelPlace(regions, all, null, true);
+    // On a phone its seven tabs and Close wrap into rows (`R.deskTabGrid`),
+    // decided by the panel's width alone.
+    const grid = deskIsStacked() ? R.deskTabGrid(R.DESK_LIBRARY_TABS.length + 1, regions.panelTabs.parentElement.clientWidth) : null;
+    deskCols(panel, grid ? grid.cols : 0, grid ? grid.rows : 0);
     return;
   }
   if (amp) {
@@ -8039,6 +8083,11 @@ function deskPanelDraw(regions, all, track) {
 // chain or none: its rows want the room, and nothing in it is a unit's.
 function deskPanelPlace(regions, all, name, wide = false, more = null) {
   const panel = regions.panel;
+  // On a phone, style.css lays it over the whole column, under the line.
+  if (deskIsStacked()) {
+    for (const k of ["left", "top", "width", "height"]) if (panel.style[k]) panel.style[k] = "";
+    return;
+  }
   const plate = regions.rackPlate.getBoundingClientRect();
   const frame = regions.rackFrame.getBoundingClientRect();
   const slot = (name !== null && all.find((s) => s.keys && s.el.dataset.unit === name)) || all.find((s) => s.keys);
@@ -8120,6 +8169,20 @@ function renderDeskRack(regions) {
     const on = el.dataset.tab === open;
     el.setAttribute("aria-selected", String(on));
     el.tabIndex = on ? 0 : -1;
+  }
+  // On a phone the tabs wrap into rows (`R.deskTabGrid`), decided by how
+  // many there are and the row's width: a rig loading with other channels,
+  // or the phone turned, and never anything played. The laptop's row is as
+  // it was.
+  // Kept while no rig is loaded (`R.deskKeptGrid`), so a rig going down and
+  // coming back moves nothing.
+  if (deskIsStacked()) {
+    regions.rackGrid = R.deskKeptGrid(tabs.length, regions.rackGrid,
+      () => R.deskTabGrid(tabs.length, regions.rackTabs.clientWidth));
+    deskCols(regions.rackTabs, regions.rackGrid.cols, regions.rackGrid.rows);
+  } else {
+    regions.rackGrid = null;
+    deskCols(regions.rackTabs, 0);
   }
   const tab = tabs.find((t) => t.id === open);
   regions.rackFrame.setAttribute("aria-label", tab ? tab.label : "Chain");
@@ -9344,6 +9407,12 @@ function deskStrip(ch) {
 // in Play (`R.deskCuffs`, the "blend" row: in place, aria-disabled, a press
 // says "Edit first"). Where the channel is in no blend the lane is empty,
 // its room kept, so nothing moves when cuffs come or go.
+// A cuff's length along the lane, as style.css draws it: the old cuff's
+// 28 px, or a thumb on a phone.
+function deskCuffGrab() {
+  return deskIsStacked() ? R.DESK_THUMB : R.CUFF_GRAB_PX;
+}
+
 function deskCuffLane(s) {
   const lane = s.cuffs;
   const span = h("span", { class: "desk-cuff-span", hidden: true });
@@ -9375,7 +9444,7 @@ function deskCuffLane(s) {
       if (held()) { deskRefuse(held()); return; }
       try { cuff.setPointerCapture(event.pointerId); } catch { /* a synthetic pointer */ }
       const fade = queued || sent || shown.fade;
-      const picked = R.deskCuffPick(fade, which, 0, lane.getBoundingClientRect().height);
+      const picked = R.deskCuffPick(fade, which, 0, lane.getBoundingClientRect().height, deskCuffGrab());
       draft = { which: picked, fade: [...fade], from: [...fade], id: event.pointerId, el: cuff, y: event.clientY };
       if (picked !== null) handles[picked].cuff.classList.add("dragging");
     });
@@ -9383,7 +9452,7 @@ function deskCuffLane(s) {
       if (!draft || draft.el !== cuff || draft.id !== event.pointerId) return;
       const rect = lane.getBoundingClientRect();
       if (draft.which === null) {
-        draft.which = R.deskCuffPick(draft.fade, which, event.clientY - draft.y, rect.height);
+        draft.which = R.deskCuffPick(draft.fade, which, event.clientY - draft.y, rect.height, deskCuffGrab());
         if (draft.which === null) return;
         handles[draft.which].cuff.classList.add("dragging");
         if (draft.which !== which) handles[draft.which].cuff.focus({ preventScroll: true });
@@ -9622,7 +9691,15 @@ function renderDeskMix(regions) {
     state.unitUpdaters.set(`mix ${ch.name}`, [s.update]);
   }
   const blanks = regions.mixBlanks;
-  const places = R.deskMixSlots(channels);
+  // On a phone, every channel in sight up to what fits (`R.deskMixColumns`),
+  // decided by the count and the frame's width; on the laptop, two.
+  // Kept while no rig is loaded (`R.deskKeptGrid`), as the rack's tabs are.
+  regions.mixShown = deskIsStacked()
+    ? R.deskKeptGrid(channels.length, regions.mixShown, () => R.deskMixColumns(channels.length, frame.clientWidth))
+    : null;
+  const shown = regions.mixShown ?? R.DESK_STRIPS;
+  deskCols(frame, regions.mixShown ?? 0);
+  const places = R.deskMixSlots(channels, shown);
   const want = places.filter((c) => c === null).length;
   while (blanks.length < want) blanks.push(deskBlankStrip());
   while (blanks.length > want) blanks.pop().remove();
@@ -9636,7 +9713,7 @@ function renderDeskMix(regions) {
     const again = s ? s.el.querySelector(`[data-focus="${CSS.escape(keep.focus)}"]`) : null;
     if (again) again.focus({ preventScroll: true });
   }
-  const count = R.deskMixCount(channels);
+  const count = R.deskMixCount(channels, shown);
   deskText(regions.mixCount, count.label);
   regions.mixCount.title = count.title;
   for (const s of strips.values()) s.redraw();
@@ -10902,6 +10979,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   const rigBody = health && health.ok ? health.body.rig || {} : {};
   const agent = health && health.ok ? health.body.agent || {} : {};
 
+  regions.frame.classList.toggle("desk-stacked", deskIsStacked());
   deskKeep(regions, model);
   // The strips first, so the panel and the keyboard's order can find a
   // channel's More; their More keys after, once the panel is settled.

@@ -10061,3 +10061,48 @@ saying what it checks; its assertions are unchanged. The amp panel's walk
 now also holds the notes' summary. Each fix's test fails without it. The
 rack's six-channel tab row is left as it is, awaiting the owner. **Not
 run** on the real rig or with a real MIDI blend pedal. *(2026-12-04)*
+
+**The desk on a phone: stacked, no sideways scroll, every target a
+thumb.** At 932 px wide and under (every phone held either way:
+`R.deskStacked`), `#desk` is one column, the Rack skin only; wider, it is
+the laptop's desk, unchanged. `/` still opens what it did. The message
+line and Undo are held at the top of the screen, so what a press far down
+or in the panel says is always in sight. Then the top row's plates
+wrapped in their own order (Rig, Status, Load and Master, Mute and Mode);
+then **Song first**, so Next is on the first screen upright, then Tuner
+and Record; the rack; the mix. The rack shows eight units of three rows
+(name; dials; handle, More, Remove, pedal and light), scrolling inside its
+frame past eight; a unit's left ear becomes a 44 px handle and the right
+ear is not drawn. The rack's tabs wrap into even rows (`R.deskTabGrid`:
+six channels and Master in rows of four and three upright, one row
+sideways), the Mix plate shows every channel up to what fits at 46 px a
+strip (`R.deskMixColumns`: six at 360 px), and both are decided by the
+count and the width only: they change when a rig loads with other
+channels or the phone is turned, and are kept while no rig is loaded
+(`R.deskKeptGrid`), so a rig going down and up moves nothing. The panel
+opens over the whole column under the line, its seven tabs and Close in
+rows, and what it covers is `inert` meanwhile; its rows wrap where the
+laptop's sit on one line. Every target is 44 px each way, More, Master's
+fader and value field, the dials, the cuffs (44 along the lane, picked by
+the first move when two overlap: `R.deskCuffPick`'s new `grab`) and
+everything in the panel and the pedal's popover. What Play holds keeps
+its place and size but is drawn as the plate's card with muted words,
+6.7:1, not faded to 3.9:1 (observation 36). `tests/test_ui_desk_phone.py`
+(46 tests) holds it at 360, 390, 430 and 844x390: rig.js's decisions;
+the order; no sideways scroll, nothing past the window and no untitled
+cut text with one, four and six channels and long rig, plugin and channel
+names, in Play and Edit; every target 44 px on the screen, in each panel
+tab at its start and end, a plugin's, a channel's and the amp's panels,
+the cuffs and the popover; the tabs' rows, and again with the phone
+turned; held keys' contrast; and two `assert_holds` walks per size (the
+laptop walk's states, and the rig down and up, recording, Next, no
+setlist, a message, Stop armed, Play and Edit). No existing test changed.
+**More on the laptop stays 40 px**: 44 fits in the key room without
+moving Remove or the panel's edge, but `test_ui_desk_keys.py` holds it at
+40, so it is left for the owner to decide. **Known**: on the laptop, held
+keys are still faded to about 3.9:1, and a bypassed unit's dial names to
+2.4:1 on both (observation 30); sideways, a rig's row in the panel puts
+its keys under its name though they would fit beside it. **Not run** on a
+real phone: touch, a swipe inside the rack's frame, the on-screen
+keyboard under the fixed line, safe areas and notches, pinch zoom.
+*(2026-12-04)*
