@@ -10207,7 +10207,12 @@ function deskLibraryDraw(regions, tab, track) {
 
 document.addEventListener("sushi-rig:visualiser", (event) => {
   state.visualiser = event.detail || null;
-  if (state.screen === "desk" && deskLibTab() === "help") render();
+  // Said in answer to Help's own ask (`deskVisualiserDraw`, before the first
+  // word from screensaver.js), it arrives inside a render: drawn once that
+  // render is over, never one render inside another.
+  if (state.screen === "desk" && deskLibTab() === "help") {
+    if (renderDepth > 0) queueMicrotask(render); else render();
+  }
 });
 
 // The visualiser's settings in Help (the plan's pull request 12, its third

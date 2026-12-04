@@ -955,6 +955,37 @@ def test_a_setting_changed_on_the_desk_is_the_old_pages_and_the_other_way_round(
         page.close()
 
 
+# Holds screensaver.js's word (its "sushi-rig:visualiser") from the desk
+# until the desk first asks for it, so Help opens before its first answer:
+# the answer then comes inside the render that drew Help.
+UNANSWERED = """
+window.sushiRigVisHeld = 0;
+let holding = true;
+document.addEventListener('sushi-rig:visualiser-set', () => { holding = false; }, true);
+document.addEventListener('sushi-rig:visualiser', (event) => {
+  if (holding) { window.sushiRigVisHeld += 1; event.stopImmediatePropagation(); }
+}, true);
+"""
+
+
+def test_help_opened_before_the_visualisers_first_answer_draws_it_after_the_render_not_inside_it(browser):
+    with Served() as s:
+        page = mix_page(browser, s)
+        p = page.page
+        p.add_init_script(UNANSWERED)
+        p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false, idle: 42 }))")
+        p.reload()
+        expect(p.locator(".desk-strip:not(.desk-strip-blank)")).to_have_count(2)
+        until(lambda: p.evaluate("() => window.sushiRigVisHeld") > 0)
+        assert p.evaluate("() => window.sushiRigNestedRenders()") == 0
+        p.locator(".desk-load-well").click()
+        expect(vis(p)).to_be_visible()
+        # The answer drawn: the setting kept, not the default.
+        expect(vis(p).locator("[name=desk-vis-idle]")).to_have_value("42")
+        assert p.evaluate("() => window.sushiRigNestedRenders()") == 0, "a render ran inside another"
+        page.close()
+
+
 def test_show_now_asks_the_visualiser_to_start_and_its_note_says_why_not(browser):
     with Served() as s:
         page = vis_desk(browser, s, edit_=False)  # live in Play
