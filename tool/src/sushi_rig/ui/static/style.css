@@ -2491,7 +2491,7 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 /* ---------------------------------------------------------------- the desk on a phone (#desk)
    The desk stacked for a narrow screen (the UI plan's pull request 13): any
    window a phone's width, either way up (`.desk-stacked`, set by app.js from
-   `R.deskStacked`). One column, at most 600 px, centred where the phone is
+   `R.deskPhoneQuery`). One column, at most 600 px, centred where the phone is
    turned. In order: the top row's plates wrapped three to a row (Rig and
    Status the column's width; Load beside Master; Mode), then Song, Tuner
    and Record, the rack, the mix. The message line, Undo and Mute are held

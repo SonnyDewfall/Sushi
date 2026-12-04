@@ -228,12 +228,16 @@ def box(locator):
 # --------------------------------------------------------------------------- #
 
 def test_a_phone_is_any_window_up_to_932_px_wide_either_way_up(blank):
+    """The breakpoint is in one place, the media query app.js reads (from
+    DESK_PHONE_MAX), and it is the query that is held here: matched in a
+    window at each width."""
     got = rigjs(blank, """
-      return { max: R.DESK_PHONE_MAX, thumb: R.DESK_THUMB,
-               phone: [320, 360, 390, 430, 844, 932].map(R.deskStacked),
-               laptop: [933, 1024, 1280, 1920].map(R.deskStacked),
-               none: [0, -1, null, undefined, NaN, '390'].map(R.deskStacked) };""")
-    assert got == {"max": 932, "thumb": 44, "phone": [True] * 6, "laptop": [False] * 4, "none": [False] * 6}
+      return { max: R.DESK_PHONE_MAX, thumb: R.DESK_THUMB, query: R.deskPhoneQuery(), other: typeof R.deskStacked };""")
+    assert got == {"max": 932, "thumb": 44, "query": "(max-width: 932px)", "other": "undefined"}
+    for width, phone in [(320, True), (360, True), (390, True), (430, True), (844, True), (932, True),
+                         (933, False), (1024, False), (1280, False), (1920, False)]:
+        blank.set_viewport_size({"width": width, "height": 800})
+        assert rigjs(blank, "return matchMedia(R.deskPhoneQuery()).matches;") is phone, width
 
 
 def test_tabs_wrap_into_even_rows_decided_by_their_count_and_the_rows_width(blank):
@@ -865,12 +869,38 @@ def test_a_swipe_over_a_units_handle_scrolls_and_a_hold_picks_the_unit_up(browse
         page.close()
 
 
+@pytest.mark.parametrize("size", TOUCH)
+def test_a_swipe_that_starts_on_a_cuff_scrolls_and_a_hold_takes_it(browser, size):
+    """A cuff in Edit is a thumb square on the mix's lane: a swipe through
+    the mix that starts on one scrolls the page and moves no fade. Held
+    still a moment first, it is the finger's, as the fader's lane is."""
+    with Served(save=True, pedals=True, rig_file=KEYS_FILE) as s:
+        s.rig.add_track("keys")
+        assign(s, {"control": "pedal", "blend": ["board", "keys"], "fades": {"board": [20, 80], "keys": [30, 100]}})
+        page = phone_page(browser, s, size, edit=True)
+        p = page.page
+        finger = Finger(p)
+        end = strip(p, "board").get_by_role("slider", name="board fade end")
+        expect(end).to_be_visible()
+        # The mix is the page's foot: a finger drawn down scrolls it back up.
+        assert swiped(p, finger, end, 0, 150) < -40
+        assert swiped(p, finger, end, 4, 150) < -40
+        p.wait_for_timeout(500)
+        assert fades(s, "board") == [20, 80]
+        expect(end).not_to_have_class(re.compile(r"\bdragging\b"))
+        assert swiped(p, finger, end, 0, 20, hold=400) == 0
+        until(lambda: fades(s, "board") != [20, 80])
+        after = fades(s, "board")
+        assert after[0] == 20 and after[1] < 80, after
+        page.close()
+
+
 @pytest.mark.parametrize("size", [pytest.param((390, 844), id="390"), pytest.param((844, 390), id="844-sideways")])
 def test_two_close_cuffs_can_be_brought_closer_by_a_finger(browser, size):
     """Cuffs at 40 and 60 % on the phone's lane are closer than a thumb and
-    overlap. The end pressed above their midpoint and drawn down takes the
-    end down; the start pressed below it and drawn up takes the start up:
-    the pair narrowed, not widened, from either side."""
+    overlap. The end pressed above their midpoint, held, and drawn down
+    takes the end down; the start pressed below it, held, and drawn up takes
+    the start up: the pair narrowed, not widened, from either side."""
     with Served(save=True, pedals=True, rig_file=KEYS_FILE) as s:
         s.rig.add_track("keys")
         assign(s, {"control": "pedal", "blend": ["board", "keys"], "fades": {"board": [40, 60], "keys": [30, 100]}})
@@ -883,11 +913,11 @@ def test_two_close_cuffs_can_be_brought_closer_by_a_finger(browser, size):
         start = strip(p, "board").get_by_role("slider", name="board fade start")
         expect(end).to_be_visible()
         step = round(lane.evaluate("e => e.getBoundingClientRect().height") * 0.05)
-        swiped(p, finger, end, 0, step)
+        swiped(p, finger, end, 0, step, hold=400)
         until(lambda: fades(s, "board") != [40, 60])
         after = fades(s, "board")
         assert after[0] == 40 and 50 < after[1] < 60, after
-        swiped(p, finger, start, 0, -step)
+        swiped(p, finger, start, 0, -step, hold=400)
         until(lambda: fades(s, "board")[0] != 40)
         now = fades(s, "board")
         assert 40 < now[0] < now[1] == after[1], now
@@ -1008,6 +1038,54 @@ def test_the_panel_holds_the_page_still_and_closing_brings_its_opener_into_sight
         s.__exit__(None, None, None)
 
 
+def still(p):
+    return p.evaluate("document.documentElement.classList.contains('desk-still')")
+
+
+def test_the_page_is_let_go_however_the_panel_closes(browser):
+    """The page held still under the panel is let go whenever the panel
+    closes, not only by Close: a plugin's panel open, the rig switched (a
+    new run, which closes it); open again, Play (which closes it too). Each
+    time the root's lock is gone and a finger scrolls the page again. On a
+    phone Mode is under the panel and inert, so Play is pressed here by the
+    key's own click(), standing in for any way Play comes."""
+    with Served() as s:
+        page = phone_page(browser, s, (390, 844), edit=True)
+        p = page.page
+        finger = Finger(p)
+        unit = p.locator('.desk-unit[data-slot="0"]')
+        name = unit.get_attribute("data-unit")
+        panel = p.locator("#desk-panel")
+
+        def open_it():
+            unit.locator(".desk-more").click()
+            expect(panel).to_be_visible()
+            expect(p.locator(".desk-panel-name")).to_have_text(name)
+            assert still(p)
+            y = p.evaluate("scrollY")
+            finger.swipe(195, 300, 0, -150)
+            assert p.evaluate("scrollY") == y
+
+        def let_go():
+            expect(panel).to_be_hidden()
+            assert not still(p)
+            p.evaluate("() => window.scrollTo(0, 0)")
+            p.wait_for_timeout(200)
+            finger.swipe(195, 500, 0, -150)
+            assert p.evaluate("scrollY") > 40
+
+        open_it()
+        agent_client.ask(s.url, "POST", "/rig/down", {})
+        agent_client.ask(s.url, "POST", "/rig/up", {"config_name": "electric_board", "rig": True})
+        let_go()
+        expect(unit.locator(".desk-more")).to_be_visible()
+        open_it()
+        p.locator(".desk-play").evaluate("e => e.click()")
+        expect(p.locator(".desk-play")).to_have_class(re.compile(r"\blit\b"))
+        let_go()
+        page.close()
+
+
 @pytest.mark.parametrize("width", [390, 844])
 def test_a_phones_browser_lays_the_desk_out_at_the_screens_width_from_the_first(browser, width):
     """A phone's browser widens its layout to fit what overflows it: the
@@ -1036,10 +1114,13 @@ def test_a_phones_browser_lays_the_desk_out_at_the_screens_width_from_the_first(
 def phone_controls(n):
     """The laptop walk's parts as a phone has them: no Mute plate (Mute is in
     the band), and Master's fader the box a finger presses, as the range in
-    it takes no pointer there (`deskRangeAcross`)."""
+    it takes no pointer there (`deskRangeAcross`), and the range itself,
+    measured but not hit-tested (`PASS_THROUGH`), so it cannot move inside
+    an unchanged box unseen."""
     return {
         **{name: sel for name, sel in DESK.items() if name != "Mute plate"},
         "master fader": ".desk-master .volume-desk",
+        "master slider": '.desk-master input[type="range"]',
         "band": ".desk-line",
         "Start or Stop": ".desk-power", "Save": ".desk-save",
         "Next": ".desk-next", "Record": ".desk-rec", "take state": ".desk-rec-state", "tuner well": ".desk-tuner-well",
@@ -1049,6 +1130,9 @@ def phone_controls(n):
         "mix frame": ".desk-mix-frame", "mix count": ".desk-mix-count",
     }
 
+
+# The phone's parts a finger passes through to the box around them.
+PASS_THROUGH = ["master slider"]
 
 STRIPS = {f"{part} {i}": f".desk-mix-frame > .desk-strip:nth-child({i}) {sel}"
           for i in (1, 2) for part, sel in (("fader", ".desk-fader"), ("More", ".desk-strip-more"))}
@@ -1075,7 +1159,7 @@ def test_nothing_moves_on_the_stacked_desk_in_any_state(browser, size):
         states = {**muted(), **problems(s, 1), **problems(s, 2), **plugin_off(s), **question(), **switching(s),
                   "the engine down": engine_down(s), **agent_silent(), **modes(), **play_held(s)}
         controls = {**phone_controls(8), **STRIPS, **FIRST_UNIT}
-        hold = assert_holds(p, controls, states, restore_scroll=True)
+        hold = assert_holds(p, controls, states, restore_scroll=True, pass_through=PASS_THROUGH)
         assert hold.never_seen == [] and set(hold.seen) == {*states, *(f"after {name}" for name in states)}
         page.close()
 
@@ -1146,7 +1230,8 @@ def test_nothing_moves_through_the_rig_down_and_up_recording_a_song_a_message_an
 
         states = {**down_and_up(), **added_in_edit(), **record_states(), **song_states(s), **problems(s, 1),
                   **stop_armed(), **modes()}
-        hold = assert_holds(p, {**phone_controls(3), **SIX_STRIPS}, states, restore_scroll=True)
+        hold = assert_holds(p, {**phone_controls(3), **SIX_STRIPS}, states, restore_scroll=True,
+                            pass_through=PASS_THROUGH)
         assert hold.never_seen == [] and set(hold.seen) == {*states, *(f"after {name}" for name in states)}
         p.unroute_all(behavior="wait")
         page.close()

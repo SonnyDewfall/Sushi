@@ -7664,14 +7664,10 @@ export const DESK_STRIP_MIN = 46;
 // The gap between tabs, and between strips (style.css, --space-2).
 export const DESK_GAP = 8;
 
-// Whether a window `width` px wide gets the stacked desk.
-export function deskStacked(width) {
-  return isNumber(width) && width > 0 && width <= DESK_PHONE_MAX;
-}
-
-// The media query that says the same of the screen the page is on, which
-// app.js reads (a phone's browser can widen `innerWidth` past the screen to
-// fit what overflows it; the query's width is the screen's).
+// The media query that says whether the desk is stacked, which app.js
+// reads: a viewport up to DESK_PHONE_MAX wide. Of the viewport's width, not
+// `innerWidth`, which a phone's browser widens past it, zoomed out, to fit
+// what overflows it.
 export function deskPhoneQuery() {
   return `(max-width: ${DESK_PHONE_MAX}px)`;
 }

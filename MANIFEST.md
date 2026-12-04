@@ -10148,3 +10148,15 @@ where it does the browser's own chaining hands the page a swipe at its
 end. The panel's list keeps it (the page under it is locked). A new test
 scrolls a nine-unit frame to each end and the next swipe the page; it
 fails with `contain` back. *(2026-12-04)*
+
+**The desk on a phone: the re-review's four.** A cuff in Edit takes a
+finger only once held a moment, as the fader's lane and a unit's handle
+do, so a swipe through the mix that starts on one scrolls and moves no
+fade. The phone's walks hold Master's slider as well as its box: the
+slider takes no pointer there, so `layout_hold` gains `pass_through`,
+naming a control measured but not hit-tested (default none, so every
+other walk is as it was). A new walk lets the page go however the panel
+closes: on a rig switch and on Play, not only Close. The breakpoint is in
+one place, `R.deskPhoneQuery` from `DESK_PHONE_MAX`; `R.deskStacked`, read
+by nothing but its test, is gone, and the query itself is tested, matched
+in a window at each width. Each fix's test fails without it. *(2026-12-04)*

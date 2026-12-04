@@ -57,6 +57,11 @@ start with "after ", nor be "at rest".
 Boxes are in page coordinates (the viewport's, plus the scroll), measured all
 at once in one call into the page.
 
+A control a pointer passes through by design (`pointer-events: none`, its
+box taking the pointer for it) would always be "covered" at its centre: a
+caller names it in `pass_through`, and it is measured as any other but not
+hit-tested.
+
 A control that is not there in the baseline nor in any state is a mistake in
 the list (a selector that matches nothing), not a control that held: it is
 reported (`Hold.never_seen`), and `assert_holds` fails on it.
@@ -100,7 +105,7 @@ GONE = {
 # selector matches, the first one's box in page coordinates, whether it or an
 # ancestor is fixed or sticky (`anchored`), and why it is not there (null if
 # it is). And the window's scroll and the page's scroll size.
-_MEASURE = """([controls, at]) => {
+_MEASURE = """([controls, at, through]) => {
   if (at) window.scrollTo(at[0], at[1]);
   const root = document.documentElement;
   const vw = root.clientWidth, vh = root.clientHeight;
@@ -147,7 +152,7 @@ _MEASURE = """([controls, at]) => {
     const v = visible(el, r);
     if (v.r - v.l <= 0 || v.b - v.t <= 0) { seen.gone = "clipped"; continue; }
     const cx = (v.l + v.r) / 2, cy = (v.t + v.b) / 2;
-    if (cx >= 0 && cy >= 0 && cx < vw && cy < vh) {
+    if (cx >= 0 && cy >= 0 && cx < vw && cy < vh && !through.includes(name)) {
       const hit = document.elementFromPoint(cx, cy);
       if (!hit || (hit !== el && !el.contains(hit))) seen.gone = "covered";
     }
@@ -372,10 +377,12 @@ def _boxes(measured: Measured) -> dict:
     return {name: seen.box if seen.there else None for name, seen in measured.controls.items()}
 
 
-def measure(page, controls: Mapping[str, str], scroll: "tuple[float, float] | None" = None) -> Measured:
+def measure(page, controls: Mapping[str, str], scroll: "tuple[float, float] | None" = None,
+            pass_through: Iterable[str] = ()) -> Measured:
     """Every control now, in one call into the page. With `scroll`, the
-    window is scrolled there first."""
-    raw = page.evaluate(_MEASURE, [list(controls.items()), list(scroll) if scroll else None])
+    window is scrolled there first; those named in `pass_through` are not
+    hit-tested."""
+    raw = page.evaluate(_MEASURE, [list(controls.items()), list(scroll) if scroll else None, list(pass_through)])
     at = tuple(raw["scroll"])
     out = {}
     for name in controls:
@@ -386,7 +393,7 @@ def measure(page, controls: Mapping[str, str], scroll: "tuple[float, float] | No
 
 
 def settle(page, controls: Mapping[str, str], *, still: float = STILL, timeout: float = TIMEOUT,
-           scroll: "tuple[float, float] | None" = None) -> Measured:
+           scroll: "tuple[float, float] | None" = None, pass_through: Iterable[str] = ()) -> Measured:
     """`measure`, once the page has settled: no finite animation or
     transition left to run, then the same measurement for `still` seconds.
     Past `timeout`, the last measurement, marked `settled=False`."""
@@ -398,7 +405,7 @@ def settle(page, controls: Mapping[str, str], *, still: float = STILL, timeout: 
             last = None
         else:
             page.evaluate(_FRAME)
-            measured = measure(page, controls, scroll)
+            measured = measure(page, controls, scroll, pass_through)
             now = time.monotonic()
             if measured.same(last):
                 if now - since >= still:
@@ -406,7 +413,7 @@ def settle(page, controls: Mapping[str, str], *, still: float = STILL, timeout: 
             else:
                 last, since = measured, now
         if now > deadline:
-            return Measured(**{**(last or measure(page, controls, scroll)).__dict__, "settled": False})
+            return Measured(**{**(last or measure(page, controls, scroll, pass_through)).__dict__, "settled": False})
         page.wait_for_timeout(100)
 
 
@@ -441,23 +448,28 @@ def _size(s) -> str:
 
 def walk(page, controls: Mapping[str, str], states: Mapping[str, State], *, tolerance: float = TOLERANCE,
          still: float = STILL, timeout: float = TIMEOUT, several: Iterable[str] = (),
-         restore_scroll: bool = False) -> Hold:
+         restore_scroll: bool = False, pass_through: Iterable[str] = ()) -> Hold:
     """Measure `controls` on `page` as it is, then in each of `states` in
     order (see the module's docstring), and say what changed. `several`
     names the controls whose selector may match more than one element;
     `restore_scroll` puts the window back where it was at rest before each
-    measurement, and leaves its scroll out of the comparison."""
+    measurement, and leaves its scroll out of the comparison; `pass_through`
+    names the controls a pointer passes through by design, not hit-tested."""
     if not controls:
         raise ValueError("no controls to watch")
     several = set(several)
     unknown = several - set(controls)
     if unknown:
         raise ValueError(f"`several` names controls that are not watched: {sorted(unknown)}")
+    pass_through = list(pass_through)
+    unknown = set(pass_through) - set(controls)
+    if unknown:
+        raise ValueError(f"`pass_through` names controls that are not watched: {sorted(unknown)}")
     for name in states:
         if name == AT_REST or name.startswith(AFTER):
             raise ValueError(f"a state may not be called {name!r}: the report uses {AT_REST!r} and {AFTER!r}<state>")
     scroll = tuple(page.evaluate("() => [scrollX, scrollY]")) if restore_scroll else None
-    how = dict(still=still, timeout=timeout, scroll=scroll)
+    how = dict(still=still, timeout=timeout, scroll=scroll, pass_through=pass_through)
     baseline = settle(page, controls, **how)
     many = {name: seen.count for name, seen in baseline.controls.items() if seen.count > 1 and name not in several}
     if many:

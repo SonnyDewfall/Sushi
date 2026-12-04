@@ -7492,13 +7492,13 @@ function deskFrame() {
 }
 
 // The phone (the plan's pull request 13): the desk stacked in one column
-// where the window is a phone's width either way up (`R.deskStacked`), drawn
-// by style.css under `.desk-stacked`. Turning the phone lays it out again.
-// Read from the media query of the phone's width (`R.deskPhoneQuery`), not
-// from `innerWidth`: a phone's browser widens its layout to fit what
-// overflows it, so the laptop's 1280 px desk, once drawn, made innerWidth
-// 1280 and kept the desk the laptop's. The query is of the screen's own
-// width, which that does not change.
+// where the viewport is a phone's width either way up, drawn by style.css
+// under `.desk-stacked`. Turning the phone lays it out again. Read from the
+// media query (`R.deskPhoneQuery`, the one place the breakpoint is), not
+// from `innerWidth`: a phone's browser zooms out to fit what overflows its
+// viewport, so the laptop's 1280 px desk, once drawn, made innerWidth 1280
+// and kept the desk the laptop's. The query is of the viewport's width, as
+// the page's viewport tag sets it, which what overflows does not change.
 const deskPhone = matchMedia(R.deskPhoneQuery());
 function deskIsStacked() {
   return deskPhone.matches;
@@ -9654,6 +9654,13 @@ function deskCuffLane(s) {
         else deskRefuse(held());
         return;
       }
+      // A finger on a phone takes it only once held still a moment
+      // (`deskTouchHold`), as the fader's lane and a unit's handle: a swipe
+      // through the mix that starts on a cuff scrolls and moves no fade.
+      if (deskTouch(event)) deskTouchHeld(cuff, event, (e) => { if (!held() && draw()) take(e); });
+      else take(event);
+    });
+    function take(event) {
       try { cuff.setPointerCapture(event.pointerId); } catch { /* a synthetic pointer */ }
       const fade = queued || sent || shown.fade;
       const rect = lane.getBoundingClientRect();
@@ -9665,7 +9672,7 @@ function deskCuffLane(s) {
       draft = { which: picked, fade: [...fade], from: [...fade], id: event.pointerId, el: cuff, y: event.clientY };
       if (picked !== null) handles[picked].cuff.classList.add("dragging");
       if (picked !== null && picked !== which) handles[picked].cuff.focus({ preventScroll: true });
-    });
+    }
     // A finger dragging a cuff on a phone holds the page still meanwhile.
     cuff.addEventListener("touchmove", (event) => { if (draft && draft.el === cuff) event.preventDefault(); }, { passive: false });
     cuff.addEventListener("pointermove", (event) => {
