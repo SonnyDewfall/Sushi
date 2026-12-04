@@ -343,8 +343,15 @@ def test_the_column_is_three_plates_in_the_mock_ups_places(browser):
         # Figures that change are tabular, in fixed boxes.
         for part in (".desk-tuner-cents", ".desk-rec-time", ".desk-song-count", ".desk-rec-foot"):
             assert p.locator(part).evaluate("(e) => getComputedStyle(e).fontVariantNumeric") == "tabular-nums", part
-        # No rig Stop here (observation 33): one key, Record.
-        assert p.locator(".desk-record button").count() == 1
+        # No rig Stop here (observation 33): one key, Record, and the well's
+        # opener of the panel's Takes laid over it (the plan's pull request
+        # 12; this asserted one button until then), which is no Stop.
+        buttons = p.locator(".desk-record button")
+        assert buttons.count() == 2
+        assert buttons.nth(0).evaluate("(e) => e.classList.contains('desk-rec')")
+        assert buttons.nth(1).get_attribute("data-opener") == "takes"
+        assert buttons.nth(1).get_attribute("aria-label") == "Takes"
+        assert [b.strip() for b in buttons.all_inner_texts()] == ["Record", ""]
         assert p.evaluate("() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]") == [1280, 800]
         page.close()
     finally:

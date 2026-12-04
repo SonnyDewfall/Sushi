@@ -3637,7 +3637,7 @@ export const HELP = {
 };
 
 // The screens the guide can go back to, by the page's screen (`currentScreen`).
-const HELP_FROM = { stage: "stage", rack: "rack", newrig: "new-rig" };
+const HELP_FROM = { stage: "stage", rack: "rack", newrig: "new-rig", desk: "desk" };
 
 // Where feature `which` of HELP is served, opened from `screen`, and what
 // the link says: `{href, label, aria}`. The README is the guide's front
@@ -5537,7 +5537,8 @@ function deskRead(health, live = null, record = null) {
     const after = over[key].length ? `\n\nAlso:\n${over[key].join("\n")}` : "";
     if (!list.length) return { ...plain[key], title: plain[key].title + after };
     const word = list.length === 1 ? list[0].word : `${list.length} problems`;
-    const bad = lamp(key, "bad", word, [`${label[key]}: ${word}.`, ...list.map((f) => f.said)].join("\n") + after);
+    const bad = { ...lamp(key, "bad", word, [`${label[key]}: ${word}.`, ...list.map((f) => f.said)].join("\n") + after),
+      kinds: list.map((f) => f.word) };
     return list.length === 1 && list[0].tell ? { ...bad, tell: list[0].tell.text, tellTitle: list[0].tell.title } : bad;
   });
   return { lamps, past };
@@ -5559,15 +5560,20 @@ export function deskPast(health, live = null, record = null) {
 
 // The message line's result for each red lamp: `{id, ok, title, detail}`, as
 // the rack's activity zone takes results (`activityView`). Its id is the
-// lamp and what it says, so the same fault keeps its place and its time,
-// and a new one is the newest thing said.
+// lamp and the kind of each fault on it ("stuck", "exited", the refusal's
+// own words where it has them), never the whole of what it says: that
+// changes from poll to poll (a count of stuck calls, an "Also:" line), and
+// an id that changed with it would file each poll's words as a message of
+// the past, pushing real ones out of the Messages tab. So the same fault
+// keeps its id, its place and its time while it lasts, its words drawn in
+// place; another fault is the newest thing said.
 // A lamp red for one refused start, stop, switch or restart whose cause
 // is known (its `tell`) says that cause in the words the page's own refusal
 // is said in, "Interface not connected · plug it in", not "Agent: last
 // error": the line shows whichever it saw last.
 export function deskLampItems(lamps) {
   return lamps.filter((l) => l.state === "bad").map((l) => ({
-    id: `lamp:${l.key}:${l.title}`, ok: false, title: l.tell || `${l.label}: ${l.word}`,
+    id: `lamp:${l.key}:${l.tell || (l.kinds || [l.word]).join(" + ")}`, ok: false, title: l.tell || `${l.label}: ${l.word}`,
     detail: l.tell ? l.tellTitle : l.title,
   }));
 }
@@ -5717,6 +5723,10 @@ export const PLAY_RULE = {
   // the Rig plate's name and the Song plate: looking, which changes
   // nothing. What is in them is held or not by its own row.
   library: { play: "live" },
+  // The panel's Takes (the plan's pull request 12, its second part): Open
+  // folder, a take chosen, its stems played or saved, as the old page has
+  // them locked. Nothing on the rig changes.
+  takes: { play: "live" },
   // Picking a song from a setlist (the library's Go): live in both, one
   // press, even where it switches rig (the owner, 3 Dec 2026).
   song: { play: "live" },
@@ -6841,6 +6851,14 @@ export const DESK_LIBRARY_TABS = [
   { id: "rigs", label: "Rigs", title: "The rigs of config/rigs/: start, switch, save as, revert, a new rig, delete" },
   { id: "setlists", label: "Setlists", title: "The setlists of config/setlists/: pick one, play a song, its order" },
   { id: "plugins", label: "Plugins", title: "The plugin library: add one to the open chain" },
+  // What the old page shows and the mock-ups did not (the plan's pull
+  // request 12, its second part): the takes, the pedals list, earlier
+  // messages and the problems to dismiss, and the user guide. Tabs of the
+  // same panel and the same row: seven of 80 px fit it beside Close.
+  { id: "takes", label: "Takes", title: "The takes: the folder they go in, and each take's stems to play or save" },
+  { id: "pedals", label: "Pedals", title: "The pedals: each control and what it does on this rig" },
+  { id: "messages", label: "Messages", title: "Earlier messages, each whole, and the rig's problems to dismiss" },
+  { id: "help", label: "Help", title: "The user guide, a page at a time" },
 ];
 
 // What opens the library, and on which tab (the plan left it open; these
@@ -6849,7 +6867,14 @@ export const DESK_LIBRARY_TABS = [
 // title}`; the Rig plate and the Song plate are never held (looking changes
 // nothing; Play's "library" row), Add is (Play's "add" row), as every key
 // that adds a plugin is.
-export const DESK_OPENERS = { rig: "rigs", song: "setlists", add: "plugins" };
+//
+// The second part of the plan's twelfth step adds three, each over a part
+// already drawn, so nothing is added that moves (`deskFrame`'s hit keys):
+// the message line opens Messages, the Record plate's well Takes, and the
+// Status plate's Pedals lamp the pedals list. None is held: each only
+// shows, as the old page shows them locked. Help has no opener of its own:
+// it is the panel's last tab, a press along the row from any of them.
+export const DESK_OPENERS = { rig: "rigs", song: "setlists", add: "plugins", msg: "messages", takes: "takes", pedals: "pedals" };
 export function deskOpener(from, { locked = false, open = null } = {}) {
   const tab = DESK_OPENERS[from] || null;
   // Closing wins: an opener on its tab shown closes it, in Play too (Add's
@@ -6857,7 +6882,10 @@ export function deskOpener(from, { locked = false, open = null } = {}) {
   const shown = !!open && deskPanelKind(open) === "library" && open.name === tab;
   const held = shown ? null : playHeld(locked, from === "add" ? "add" : "library");
   const what = { rigs: "The rigs: start, switch, save as, revert, new rig, delete",
-    setlists: "The setlists: pick one, play a song, edit its songs", plugins: "Add a plugin to the open chain" }[tab] || "";
+    setlists: "The setlists: pick one, play a song, edit its songs", plugins: "Add a plugin to the open chain",
+    messages: "Earlier messages: each whole, and the rig's problems to dismiss",
+    takes: "Takes: the takes folder, and each take's stems to play or save",
+    pedals: "The pedals list: each control and what it does on this rig" }[tab] || "";
   return { tab, held, open: shown, aria: what.split(":")[0],
     title: held ? `${what}.\n${held.title}` : shown ? `${what}.\nOpen: press to close.` : `${what}.` };
 }
@@ -7289,4 +7317,139 @@ export function deskLastErrorWords(e, rig = null) {
     : (rig && rig.config_name) || null;
   const reason = [e.message, ...(Array.isArray(e.also) ? e.also : [])].filter(Boolean).join("\n");
   return deskLifecycleWords(op, name, { ok: false, reason });
+}
+
+// ---------------------------------------------------------------- the panel's Takes, Pedals, Messages and Help (#desk)
+// The plan's pull request 12, its second part: what the old page does and
+// the desk could not, each a tab of the panel over the rack. Takes, the
+// old rack's takes folder and the old page's player; Pedals, the old
+// rack's PEDALS; Messages, what the old activity zone keeps (the results
+// standing and its "+n" past) and the old status zone's problems with
+// their dismissal (#261); Help, the old page's links into the guide.
+// Each makes the old page's calls through the old functions; these decide
+// how each key and row reads. A key is `{label, held, off, busy, title,
+// aria}`, as the library's (`libKey`): `held` in Play, `off` where it can do
+// nothing now (said on the line as a held press is), `busy` while its call
+// runs. None of them asks: what each does Undo takes back (Drop), or it
+// changes nothing on the rig (Dismiss, Open folder, a take played).
+
+// Takes: the folder (`takesFolder`, the old rack's line) and Open folder,
+// which only this machine can do: elsewhere the key stays in its place,
+// off, and says why. The player's takes (`takeChoices`) and Read again.
+// `open` is the old Open folder's state (`{pending, result}`), `player` the
+// old player's (`{answer, chosen, pending, failed}`), `recording` the name
+// of the take running, if one is.
+export function deskTakes(health, open = {}, player = {}, { recording = null, locked = false } = {}) {
+  const folder = takesFolder(health, open);
+  const here = !!folder.button;
+  const base = folder.dir ? `Open ${folder.dir} in this machine's file manager` : "Open the takes folder";
+  const openKey = libKey("Open folder", base, {
+    action: "takes", locked,
+    off: !folder.dir ? { text: "No folder", title: "The agent has not said where the takes go." }
+      : !here ? { text: "Not here", title: "Open folder works on the rig's own machine only: this page is not on it. The path is above." } : null,
+    busy: open.pending ? "Opening…" : null,
+  });
+  const takes = takeChoices(player.answer || null, recording);
+  const chosen = takes.find((t) => t.name === player.chosen) || null;
+  const read = libKey("Read again", "Read the takes again", { action: "takes", locked, busy: player.pending ? "Reading the takes…" : null });
+  const said = player.pending && !player.answer ? "Reading…"
+    : player.failed && !player.answer ? "Not read"
+      : !takes.length ? "No takes" : null;
+  return {
+    dir: folder.dir || "—",
+    dirTitle: folder.dir ? `Takes go in ${folder.dir}` : "The agent has not said where the takes go.",
+    open: openKey, read, takes, chosen, said,
+    saidTitle: player.failed && !player.answer ? player.failed.reason || ""
+      : player.answer && !takes.length ? `No take has been recorded${folder.dir ? ` in ${folder.dir}` : ""} yet.` : "",
+  };
+}
+
+// Pedals: a stale line's Drop (`pedalSummary`'s `stale.drop`), held in Play
+// as every pedal edit is (the lock's "pedal"); busy while an assignment or
+// a drop runs. Undo puts the line back, so it acts at once.
+export function deskDropKey(stale, { locked = false, pending = false } = {}) {
+  return libKey(stale.drop.label, stale.drop.title, { action: "pedal", locked, busy: pending ? "Writing the rig's file…" : null,
+    aria: `Drop ${stale.drop.what}` });
+}
+
+// What the Pedals tab says where it has no list: no device, the agent's
+// GET /midi not read or refused.
+export function deskPedalsNone(board, midi) {
+  if (!midi) return { text: "Reading…", title: "Reading the pedals (GET /midi)…" };
+  if (!board.ok) return { text: "Not read", title: board.problem || "GET /midi was refused." };
+  return { text: "No pedals", title: board.problem || "This machine's file describes no pedal device with controls." };
+}
+
+// Messages: every result the line has said that the page still keeps, the
+// standing ones (`items`, as the line takes them, numbered and timed by
+// `activitySeen`) and the past (`history`, `activityRemember`'s, the old
+// zone's "+n"), newest first, one row an id. Each row has its time, its
+// own few words (`title`) and the whole of what it said (`text`: what is
+// wrong, what the agent said, what was written), so nothing is read only
+// by hovering (the review's observation 26: a phone cannot). A standing
+// row its region can take back (`dismiss`, the old zone's ×) has `clear`.
+export function deskMessageRows(items = [], history = []) {
+  const seen = new Set();
+  const rows = [];
+  const all = [...items.map((i) => ({ ...i, standing: true })), ...history.map((h) => ({ ...h, standing: false }))]
+    .sort(newestFirst);
+  for (const r of all) {
+    if (!r || seen.has(r.id)) continue;
+    seen.add(r.id);
+    // Each line said once: not one that only says the title again (its full
+    // stop added), nor one a later line begins with (the few words, then
+    // the whole: "nothing here opens a folder", then "nothing here opens a
+    // folder: neither …").
+    const bare = (x) => x.trim().replace(/\.$/, "");
+    const said = [r.said, r.detail].filter((x) => typeof x === "string").flatMap((x) => x.split("\n")).filter((x) => bare(x));
+    const lines = said.filter((x, i) => bare(x) !== bare(r.title || "") && said.indexOf(x) === i
+      && !said.some((y) => y !== x && y.length > x.length && y.startsWith(bare(x))));
+    rows.push({
+      id: r.id, at: r.at ?? null, ok: r.ok !== false, tone: r.tone || (r.ok === false ? "bad" : "ok"),
+      title: r.title || "", text: lines.join("\n"), standing: r.standing, elsewhere: !!r.elsewhere,
+      clear: r.standing && !!r.dismiss ? libKey("Dismiss", "Take this off the message line: it stays here, with the earlier ones.",
+        { action: "dismiss", aria: `Dismiss ${r.title}` }) : null,
+    });
+  }
+  return rows;
+}
+
+// The rig's problems (the old status zone's boxes, `problems` in app.js),
+// each with Dismiss, which hides it in this browser until it happens again,
+// through the old ×'s own rule (`dismiss`, DISMISSED_KEY, `keepDismissed`
+// forgetting it once it clears): the old rack hides it too, and it hides it
+// here. The Status plate's lamps are not changed by it (#261 hides what is
+// said, never that it is so). `hidden`: the problems now dismissed, brought
+// back by Show hidden (`undismiss`); off, in its place, while there are none.
+export function deskProblemRows(all = [], dismissed = null) {
+  const rows = [];
+  const hidden = [];
+  for (const p of all) {
+    const key = problemKey(p);
+    if (keyDismissed(dismissed, key)) { if (!hidden.some((x) => x.key === key)) hidden.push({ key, title: p.title }); continue; }
+    if (rows.some((r) => r.key === key)) continue;
+    rows.push({ key, from: p.from || "agent", title: p.title || "", text: p.reason || "", at: p.at || null,
+      dismiss: libKey("Dismiss", "Hide this until it happens again", { action: "dismiss", aria: `Dismiss ${p.title}` }) });
+  }
+  const show = libKey("Show hidden", "Show the problems hidden here again", { action: "dismiss",
+    off: hidden.length ? null : { text: "None hidden", title: "No problem is hidden in this browser." },
+    title: hidden.length ? `${hidden.length} hidden: ${hidden.map((x) => x.title).join("; ")}. Show them again.` : null,
+  });
+  return { rows, hidden: hidden.map((x) => x.key), count: hidden.length, show,
+    word: hidden.length ? `${hidden.length} hidden` : "" };
+}
+
+// Help: the old page's links into the guide (`HELP`), opened from the desk
+// so the guide's "Back to the rig" comes back to it, each named in a word
+// or two of its own (the old page's "About switching rigs" is three).
+export const DESK_HELP = [
+  ["guide", "User guide"], ["stage", "Playing live"], ["pedals", "Pedals"], ["record", "Recording"],
+  ["takes", "Takes"], ["save", "Saving"], ["rigs", "Rigs"], ["stageRigs", "Switching rigs"],
+  ["newRig", "New rig"], ["loadChannel", "Load channel"], ["amp", "The amp"],
+];
+export function deskHelpLinks() {
+  return DESK_HELP.map(([which, label]) => {
+    const link = helpLink(which, "desk");
+    return { which, label, href: link.href, title: `${link.aria}. Its Back comes here.` };
+  });
 }

@@ -177,7 +177,10 @@ def test_the_openers_open_their_tabs_and_only_add_is_held_in_play(blank):
                R.deskPanelKind(lib)],
       };
     """)
-    assert got["tabs"] == ["Rigs", "Setlists", "Plugins"]
+    # The panel's tabs, in their order: the library's three, then the four
+    # the plan's pull request 12 added (test_ui_desk_tabs.py). (This
+    # asserted the three alone until then.)
+    assert got["tabs"] == ["Rigs", "Setlists", "Plugins", "Takes", "Pedals", "Messages", "Help"]
     # Looking is live; a song is live, one press even where it switches rig
     # (the owner, 3 Dec 2026: this asserted "second" for a song that
     # switches until then, a rule now gone); what changes files or the
