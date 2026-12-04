@@ -1,0 +1,106 @@
+Rig down
+No rig is running.
+Last error (restart)
+05:53 AM
+LOAD
+—
+XRUNS
+—
+AMP
+none
+MASTER
+Mute all
+Locked
+Stage
+Help
+Undo
+CHANNELS
+
+No rig is running
+
+No rig
+
+Browse the library…
+
+RIGS
+SETLISTS
+Start
+New rig…
+Save
+Save as…
+Revert…
+
+No rig is running to save.
+
+About saving
+accustomed
+Delete
+clean
+Delete
+electric-chorus-2
+Delete
+electric-chorus-hall
+Delete
+electric-chorus
+Delete
+electric-clean
+Delete
+electric-delay
+Delete
+electric-octave
+Delete
+electric-spacey-delay
+Delete
+electric_board
+Delete
+guitar_vocal
+Delete
+hard-feelings-record
+Delete
+hard-feelings
+Delete
+pedals
+Delete
+string-machine
+Delete
+synth-lead
+Delete
+About rigs
+TAKES
+
+/root/sushi-rig-takes
+
+Open folder
+About takes
+Takes
+
+This machine only
+
+Restart failed
+Visualiser
+after
+s without a touch
+listening to
+automatic
+both channels
+left channel
+right channel
+Show now
+look
+random
+random, monochrome
+random, equalisers
+Embers
+Tide
+Bloom
+Tunnel
+Shutter
+Smoke
+Mirror
+Storm
+Eclipse
+Bars
+Curve
+Aurora
+Mono bars
+Starts only while a rig is running.

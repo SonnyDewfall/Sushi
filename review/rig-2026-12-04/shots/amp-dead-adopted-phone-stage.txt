@@ -1,0 +1,66 @@
+clean
+accustomed
+clean
+electric-chorus-2
+electric-chorus-hall
+electric-chorus
+electric-clean
+electric-delay
+electric-octave
+electric-spacey-delay
+electric_board
+guitar_vocal
+hard-feelings-record
+hard-feelings
+pedals
+string-machine
+synth-lead
+Locked
+Up 41 s · sound not measured
+MASTER
+−0.5
++0.5
+LOAD
+1%
+of 5.3 ms
+XRUNS
+0
+since opened
+AMP
+Justin Chancellor Clean GK 2001RB
+Undo
+A
+2
+0¢
+Record
+About recording
+Take name
+
+3 stems: board.wav, board-dry.wav, master.wav
+
+Record
+Stop
+15 h left
+Takes
+CHANNELS
+board
+−0.5
++0.5
+BOARD
+compressormono
+RATIO 10.0 · KNEE 4.9 · THRESHOLD −13
+eq
+Low −2.9 · Mid 8.2 · High −6.2
+overdrivemono
+Drive 0.00 · Level 2.3 · Tone 217
+chorus
+Level 0.91 · Delay 0.10 · Depth 0.03
+delay
+L delay (ms) 675 · L level 25.0 · C delay (ms) 675
+room
+Mix 0.15 · Room size 0.70
+hall
+Mix 14 % · Room size 87 · Reverb time 4
+Stage
+Rack
+Help

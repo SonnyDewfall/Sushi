@@ -1,0 +1,193 @@
+clean
+Up 45 s
+LOAD
+1%
+XRUNS
+1
+AMP
+Justin Chancellor Clean GK 2001RB
+A
+2
+0¢
+MASTER
+Mute all
+Locked
+Stage
+Help
+Undo
+CHANNELS
+board
+guitar-in · mono
+Change input
+↑
+↓
+Load…
+Remove
+VOLUME
+master
+
+0 plugins
+
+Add channel
+PEDALS
+
+fbv
+· not connected
+
+A
+nothing on this rig
+not heard yet
+B
+nothing on this rig
+not heard yet
+C
+Nextevery rig
+not heard yet
+D
+Mute allevery rig
+not heard yet
+pedal
+nothing on this rig
+not heard yet
+wah
+nothing on this rig
+not heard yet
+toe
+nothing on this rig
+not heard yet
+About pedals
+board
+Master
+AMP
+Justin Chancellor Clean GK 2001RB
+Model notes
+
+Carla down
+
+Input Lvl
+Output Lvl
+Quality
+1.00
+Model
+Choose another model…
+Justin Chancellor Clean GK 2001RB (playing)
+Neve 1
+Neve 2
+Neve 3
+Twin-DI002-V5 T6 M8 B5
+Twin-DI012-V8 T6 M3 B5
+double-bass
+About the amp
+7 plugins
+Add at the start…
+compressor
+mono
+GxCompressor · no profile
+RATIO
+KNEE
+THRESHOLD
+RELEASE
+ATTACK
+BYPASS
+Add after compressor…
+eq
+3 Band EQ · no profile
+Low
+Mid
+High
+Master
+Low-Mid Freq
+Mid-High Freq
+Add after eq…
+overdrive
+mono
+Add after overdrive…
+chorus
+Add after chorus…
+delay
+Add after delay…
+room
+ACE Reverb · profile
+Mix
+Room size
+Add after room…
+hall
+Add after hall…
+RIGS
+SETLISTS
+Stop
+New rig…
+Save
+Save as…
+Revert…
+About saving
+accustomed
+Delete
+clean
+up now
+Delete
+electric-chorus-2
+Delete
+electric-chorus-hall
+Delete
+electric-chorus
+Delete
+electric-clean
+Delete
+electric-delay
+Delete
+electric-octave
+Delete
+electric-spacey-delay
+Delete
+electric_board
+Delete
+guitar_vocal
+Delete
+hard-feelings-record
+Delete
+hard-feelings
+Delete
+pedals
+Delete
+string-machine
+Delete
+synth-lead
+Delete
+About rigs
+TAKES
+
+/root/sushi-rig-takes
+
+Open folder
+About takes
+Takes
+
+This machine only
+
+Visualiser
+after
+s without a touch
+listening to
+automatic
+both channels
+left channel
+right channel
+Show now
+look
+random
+random, monochrome
+random, equalisers
+Embers
+Tide
+Bloom
+Tunnel
+Shutter
+Smoke
+Mirror
+Storm
+Eclipse
+Bars
+Curve
+Aurora
+Mono bars

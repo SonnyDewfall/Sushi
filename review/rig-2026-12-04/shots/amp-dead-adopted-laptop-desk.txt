@@ -1,0 +1,111 @@
+RIG
+Stop
+clean
+Up 49 s
+Save
+STATUS
+Agent
+Engine
+Amp
+Links
+Pedals
+Record
+LOAD
+1%
+0 xruns
+MASTER
+MUTE
+Mute
+MODE
+Play
+Edit
+05:48 AM
+Amp: not running
+Undo
+TUNER
+A
+2
+0¢
+In tune
+−50
+0
++50
+SONG
+No setlist
+—
+Next · —
+Next
+RECORD
+Record
+Ready · take 01
+0:00
+3 stems · 15 h left
+RACK
+board
+Master
+Add
+AMP
+Justin Chancellor Clean GK 2001RB
+0.0
+Input
+3.8
+Output
+More
+compressor
+10.0
+RATIO
+4.9
+KNEE
+−13
+THRESHOLD
+More
+eq
+−2.9
+Low
+8.2
+Mid
+−6.2
+High
+More
+overdrive
+0.00
+Drive
+2.3
+Level
+217
+Tone
+More
+chorus
+0.91
+Level
+0.10
+Delay
+0.03
+Depth
+More
+delay
+675
+L delay (ms)
+25.0
+L level
+675
+C delay (ms)
+More
+room
+0.15
+Mix
+0.70
+Room size
+More
+hall
+14
+Mix
+87
+Room size
+4
+Reverb time
+More
+MIX
+board
++0.0
+More

@@ -1,0 +1,49 @@
+Rig down
+Rig down
+accustomed
+clean
+electric-chorus-2
+electric-chorus-hall
+electric-chorus
+electric-clean
+electric-delay
+electric-octave
+electric-spacey-delay
+electric_board
+guitar_vocal
+hard-feelings-record
+hard-feelings
+pedals
+string-machine
+synth-lead
+Locked
+No rig is running.
+MASTER
+−0.5
++0.5
+LOAD
+—
+rig down
+XRUNS
+—
+rig down
+AMP
+none
+Last error (restart)
+05:53 AM
+Undo
+Recording is off
+About recording
+
+No rig is running to record.
+
+Record
+Stop
+Takes
+
+No rig
+
+Restart failed
+Stage
+Rack
+Help

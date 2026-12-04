@@ -1,0 +1,43 @@
+RIG
+Start
+—
+Off
+Save
+STATUS
+Agent
+Engine
+Amp
+Links
+Pedals
+Record
+LOAD
+—
+— xruns
+MASTER
+MUTE
+Mute
+MODE
+Play
+Edit
+05:53 AM
+Machine file unread · fix it
+Undo
+TUNER
+—
+—
+No note
+−50
+0
++50
+SONG
+No setlist
+—
+Next · —
+Next
+RECORD
+Record
+No rig
+0:00
+RACK
+Add
+MIX
