@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -894,9 +895,14 @@ def test_metadata_reaches_the_disk_before_it_replaces_the_old(tmp_path, monkeypa
     so the two syncs cannot be tidied away."""
     synced = []
     real_fsync = take.os.fsync
+    # `take.os` is the process's own `os`, so the patch sees every thread's
+    # syncs; a server another test left running syncs its own files too (CI
+    # once counted 9). Only the syncs made here, by `start`, are counted.
+    here = threading.get_ident()
 
     def recording_fsync(fd):
-        synced.append(fd)
+        if threading.get_ident() == here:
+            synced.append(fd)
         real_fsync(fd)
 
     monkeypatch.setattr(take.os, "fsync", recording_fsync)
