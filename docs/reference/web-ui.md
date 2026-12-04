@@ -1428,7 +1428,8 @@ asking, a plugin off, a rig switching, the engine down, the agent not
 answering, the lock off on the rack, Edit's first press, Edit, and a press
 Play holds).
 Wider windows show it centred at that size; narrower ones scroll until the
-phone's layout comes. The visualiser's settings line is not shown under it.
+phone's layout comes. The visualiser's settings line is not shown under it;
+its settings are in the panel's Help (below).
 
 What works in it so far:
 
@@ -1564,8 +1565,9 @@ What works in it so far:
   model; dark with Carla down, its links not made or the model faulty, the
   why in its `title`): the amp has no switch, and none is invented. Its
   **More** (held in Play, by the "panel" row) opens the panel on the amp:
-  **Model** (its name in a well, the old card's notes, each cut with all of
-  it in its `title`, the model's description, the picker and **Load**) and
+  **Model** (the model's bar, the old card's notes, each cut with all of
+  it in its `title`, and the model's description; the bar is described
+  under the rest of the twelfth step, below) and
   **Levels** (each level a dial with its value to type, and Quality shown,
   not set). Load makes the old picker's call (POST /amp/model) and asks on
   its own key, as the old card asked "Restart amp?": a first press arms it
@@ -1724,7 +1726,8 @@ What works in it so far:
   level or how many channels there are, and strips are kept by their
   channel's name, so a channel coming or going moves no other strip and
   leaves the focus where it was. Left of each fader a lane of the fader's
-  height is kept empty for the blend's cuffs (the plan's twelfth step).
+  height holds the blend's cuffs where the channel is in one, and stays
+  empty, its room kept, where it is not (below).
   The fader is the old strip's volume: the same scale (−∞, then −60 to
   +6 dB, sticky at whole dB), keys (arrows half a dB, with Shift a twentieth
   of a dB, PageUp and PageDown 5 dB, Home −∞, End the top, never down to it from
@@ -1777,9 +1780,9 @@ What works in it so far:
   page or the agent changing the input puts the picker back to the file's,
   and a choice part made is kept while the file is as it was
   (`deskInputDraft`). With amp asks the same way, since it restarts the
-  rig; Load acts at once, Undo taking it back. There is no Reload on the
-  desk yet: an input changed or a channel moved plays once the rack's
-  Reload is pressed. `tests/test_ui_desk_mix.py` holds it, and walks the
+  rig; Load acts at once, Undo taking it back. An input changed or a
+  channel moved plays once **Reload**, beside Order, is pressed (below).
+  `tests/test_ui_desk_mix.py` holds it, and walks the
   plate through a fader moved, a level from −60 to +6, Play and Edit, a
   channel's panel, Remove armed, a long-named channel, and one, three and
   six channels.
@@ -1911,8 +1914,9 @@ What works in it so far:
   it closes the panel. **The message line** opens Messages; **the Record
   plate's well** (its state, time and meters) opens Takes; **the Status
   plate's Pedals lamp** opens Pedals, its key a thumb high from the lamp's
-  top into the plate's margin, over no other lamp. Help has no opener of
-  its own: it is the tab row's last tab (the arrows reach it). Escape gives
+  top into the plate's margin, over no other lamp. **The Load plate's
+  well** opens Help, for the visualiser's settings in it (the plan's open
+  choice, made in its third part: the visualiser costs load). Escape gives
   the focus back to the part's key; the panel follows it in tab order. A
   drag across a part, or a press that ends a selection of its words, is
   not a press; a double click leaves the panel as it was before it. The
@@ -1965,6 +1969,72 @@ What works in it so far:
   the message line, the Record plate and the Status plate through each tab
   opening, and the tabs and keys through Play, a problem dismissed and
   shown again, each tab in turn and a pedal heard.
+- **The rest of the twelfth step** (the plan's pull request 12, its third
+  part; the review's observation 27; the owner's request of 3 Dec 2026).
+  **The blend's cuffs** (#222) are on a blended channel's strip, in the
+  lane PR 9 kept left of its fader: the pedal's travel upright, heel at
+  the foot and toe at the top, as the fader's scale runs, with the span
+  between the cuffs lit and the pedal's own place marked where it is read
+  (`deskCuffs`). They are the old strip's cuffs: the same limits, keys
+  (`cuffKey`), stacked cuffs pulled apart by the way the drag goes
+  (`deskCuffPick`, the old `cuffPick` turned upright) and call (`cuffCall`,
+  the old pedal assignment, POST /rig/midi/assign), sent once let go, so a
+  drag or a key held is one change and one Undo step (a key is let go on
+  the key-up of the key that began the change, so Shift tapped while an
+  arrow is held sends nothing). Each is a vertical
+  `slider` 44 px wide, its percent in a chip beside it while dragged,
+  keyed, hovered or focused. A channel in no blend has none, and its lane
+  stays empty; the cuffs coming or going move nothing. **In Play they are
+  held**, as the old lock holds them (the "blend" row; "pedal" in
+  `LOCK_OPS`): in place, faded, `aria-disabled`, a press or a key saying
+  "Edit first" and sending nothing. A blend made from another page shows
+  once the page reads the rig's MIDI again (a run changed, or a reload),
+  as on the old page. **Reload** (#142's, the old activity zone's, the
+  same call: POST /rig/reload) is in a channel's panel, beside Order,
+  where the edits it plays are made. The well beside it says what a
+  reload would do ("Live" or "Restarts", the file's diff in its `title`),
+  or why it cannot: "No rig", "Reading", "Won't load", "No change", the
+  key then off in its place (`deskReloadKey`). A live reload with nothing
+  unsaved acts at once, Undo taking it back. One that restarts the rig
+  asks first ("Restart?"), and one that drops unsaved changes asks
+  "Drop?", by the desk's one arm rule: Escape, the focus leaving, another
+  arm, a screen change, Play or 8 s let it go, and so does the file or
+  the unsaved count changing under it (`arm.over`). Where the agent asks
+  after a press, the key arms again with its question; where the panel
+  has closed (or shows another channel) by the time it asks, the line
+  says "Not reloaded", nothing is kept to be asked elsewhere, and the
+  next press asks again (`deskReloadUnasked`). Held in Play (the
+  "reload" row, as the old lock refuses it). **The visualiser's settings**
+  are a Visualiser section in Help, after the guide's keys (seven tabs and
+  Close fill the head's row, so an eighth would cut a label): a
+  **Visualiser** switch, **Idle time** in seconds (3 to 600; a value out
+  of range is put back to the one kept), **Show now**, and the **Input**,
+  **Channel** and **Look** pickers, with screensaver.js's note in a well
+  under them (`deskVisualiser`). Each label is a word or two, the old foot
+  line's sentence in its `title`. They are the foot line's own settings
+  (`sushi-rig.visualiser`, in this browser), set through screensaver.js
+  (its `sushi-rig:visualiser-set` event) and drawn from what it says
+  (`sushi-rig:visualiser`), so a change on the desk shows on the old page
+  and back. The inputs are named once the browser has listened; focusing
+  Input asks for them. Live in Play (the "visualiser" row): they change
+  nothing on the rig. The Load plate's well opens Help, its key over the
+  well as the other openers' are. **The amp's model bar**: in the amp's
+  panel the bar the model's name was in is the model picker, showing the
+  model playing until another is chosen, with **Load** at its end
+  (`deskAmpBar`); the separate Model line is gone and the levels moved
+  up. The model's notes and description are under the bar, as before
+  ("Model notes" with a chevron that turns in place as they open),
+  and Load is as it was (a first press "Restart?", the same let-go rules,
+  held in Play, let go when the model changes under it). While the agent
+  is busy, Load is put away but keeps its room, so the bar holds its
+  width. **Six channels**: the rack's tab row (509 px) cuts the fifth
+  channel's tab by 3 px, and the sixth's and Master's are past its edge.
+  Not fixed: fitting them needs narrower tabs, which moves and resizes
+  every tab. `tests/test_ui_desk_rest.py` holds it, and walks the cuffs
+  coming and going, dragged, in Play and with a percent shown; Reload's
+  panel through a file changed, armed and played; Help through each
+  setting and Play; and the amp's bar through a model chosen, Load armed,
+  a long name and the agent busy.
 
 ## The fonts, and the home screen
 

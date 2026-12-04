@@ -2173,11 +2173,39 @@ button.desk-well.open { border-color: var(--accent); }
   line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .desk-strip.open .desk-strip-name { color: var(--accent); }
-/* The fader's row: the fader in the middle; at its left the place of the
-   blend's cuffs (the plan's pull request 12), kept empty, as tall as the
-   fader, so cuffs can come without moving it. */
+/* The fader's row: the fader in the middle; at its left the lane of the
+   blend's cuffs (the plan's pull request 12), 6 px wide, its height the
+   cap's travel (12 px in at each end), empty where the channel is in no
+   blend, so cuffs come and go without moving anything. */
 .desk-strip-fader { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr); }
-.desk-fader-cuffs { grid-column: 1; justify-self: end; width: 6px; }
+.desk-fader-cuffs { grid-column: 1; justify-self: end; width: 6px; margin: 12px 0; position: relative; z-index: 1; }
+/* Cuffed (app.js, `deskCuffLane`): the lane a track, as the fader's is;
+   the span from cuff to cuff shaded as the old track's (the heel
+   channel's from the accent at its foot, the toe channel's to the toe's
+   blue at its top); the pedal a line across it where it was last heard;
+   each cuff a box 44 px across and 28 px along the travel, the old cuff's
+   two sizes: from the lane's left edge over the fader's left side (the
+   strip leaves the lane only its own 6 px, and the pedal drives the fader,
+   which is off meanwhile), its mark a bar across the lane, its percent in
+   a chip beside the mark, shown on hover, focus, drag or key. Held in
+   Play: faded. */
+.desk-fader-cuffs.cuffed { border-radius: var(--radius-round); background: var(--ground); box-shadow: inset 0 1px 2px var(--black); }
+.desk-cuff-span { position: absolute; left: 0; right: 0; border-radius: var(--radius-round); pointer-events: none;
+  background: linear-gradient(to top, transparent, var(--toe)); }
+.desk-cuff-span.heel { background: linear-gradient(to top, var(--accent), transparent); }
+.desk-cuff-pedal { position: absolute; left: -3px; right: -3px; height: 2px; margin-bottom: -1px; background: var(--text); pointer-events: none; }
+.desk-cuff { position: absolute; left: 0; width: 44px; height: 28px; margin-bottom: -14px; cursor: ns-resize; touch-action: none; }
+.desk-cuff::before { content: ""; position: absolute; left: -4px; top: 12px; width: 14px; height: 4px; border-radius: 2px; background: var(--toe); }
+.desk-cuff.heel::before { background: var(--accent); }
+.desk-cuff:focus-visible { outline: none; }
+.desk-cuff:focus-visible::before { box-shadow: 0 0 0 2px var(--text); }
+.desk-cuff.held { cursor: default; opacity: var(--fade); }
+.desk-cuff[hidden], .desk-cuff-span[hidden], .desk-cuff-pedal[hidden] { display: none; }
+.desk-cuff-pct { position: absolute; left: 12px; top: 6px; width: 32px; height: 16px; border-radius: 4px; text-align: center;
+  font: 600 11px/16px var(--mono); font-variant-numeric: tabular-nums; background: var(--card); color: var(--text);
+  white-space: nowrap; pointer-events: none; visibility: hidden; }
+.desk-cuff:hover .desk-cuff-pct, .desk-cuff:focus .desk-cuff-pct, .desk-cuff.dragging .desk-cuff-pct,
+.desk-cuff.keyed .desk-cuff-pct { visibility: visible; }
 .desk-fader { grid-column: 2; position: relative; border-radius: var(--radius-box); cursor: ns-resize; touch-action: none; }
 .desk-fader:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
 .desk-fader-track {
@@ -2211,18 +2239,22 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-strip-blank .desk-fader-track { opacity: var(--fade); }
 .desk-strip-blank .desk-strip-more { height: var(--control); }
 
-/* A channel's panel: Input, Order, Load and Remove, a row each a thumb
-   high, its words and wells at fixed widths, its keys the desk's, each
+/* A channel's panel: Input, Order, Reload, Load and Remove, a row each a
+   thumb high, its words and wells at fixed widths, its keys the desk's, each
    one size whatever it says. A key armed for its second press is red,
    its word the question, as the desk's Undo is when it asks. */
 .desk-chan, .desk-amp { display: flex; flex-direction: column; gap: var(--space-3); }
 .desk-chan[hidden], .desk-panel-body[hidden], .desk-amp[hidden], .desk-amp-offer-section[hidden], .desk-amp-about[hidden] { display: none; }
 .desk-chan-row { display: flex; align-items: center; gap: var(--space-2); height: var(--control); min-width: 0; }
-.desk-chan-now, .desk-chan-goes {
+.desk-chan-now, .desk-chan-goes, .desk-chan-reload-well {
   flex: 1; min-width: 0; height: var(--control); padding: 0 var(--space-3); line-height: 42px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .desk-chan-row + .desk-chan-row { margin-top: var(--space-2); }
+/* Order and Reload share a row: Order its two keys wide, Reload the rest. */
+.desk-chan-pair { display: flex; gap: var(--space-4); min-width: 0; }
+.desk-chan-pair > .desk-chan-section:first-child { flex: none; }
+.desk-chan-pair > .desk-chan-section:last-child { flex: 1; min-width: 0; }
 .desk-chan-pickers { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-2); height: var(--control); }
 /* A picker's word beside it, not over it: the row stays a thumb high. */
 .desk-chan-pickers .selector { flex: 1 1 0; min-width: 0; flex-direction: row; align-items: center; gap: var(--space-2); }
@@ -2232,8 +2264,8 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-chan-key { width: 104px; height: var(--control); }
 .desk-chan-key[aria-disabled="true"] { opacity: var(--fade); cursor: default; }
 .desk-chan-key.failed { border-color: var(--refused); }
-/* The amp's panel: Model (its name in a well, what the old card says of
-   it, the picker and Load) and Levels (its dials, and Quality shown). */
+/* The amp's panel: Model (its bar, which is the picker, with Load at its
+   end; what the old card says of it) and Levels (its dials, and Quality shown). */
 .desk-amp-row { display: flex; align-items: center; gap: var(--space-2); height: var(--control); min-width: 0; }
 .desk-amp-section > * + * { margin-top: var(--space-2); }
 .desk-amp-model {
@@ -2243,14 +2275,39 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-amp-note { margin: 0; font-size: var(--size-small); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .desk-amp-note.bad { color: var(--refused); }
 .desk-amp-about summary { min-height: var(--control); display: flex; align-items: center; cursor: pointer; color: var(--muted); }
+/* Its marker, which `display: flex` takes away: a chevron in a fixed box,
+   pointing on while shut and down while open, turned in place so nothing moves. */
+.desk-amp-about summary::before {
+  content: ""; flex: none; width: 7px; height: 7px; margin: 0 var(--space-3) 0 2px;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+}
+.desk-amp-about[open] summary::before { transform: rotate(45deg); }
 .desk-amp-about pre { margin: 0; white-space: pre-wrap; font-size: var(--size-small); }
 .desk-amp-pick { flex: 1; min-width: 0; display: flex; align-items: center; height: var(--control); }
 .desk-amp-pick[hidden] { display: none; }
 .desk-amp-pick .selector { flex: 1 1 0; min-width: 0; flex-direction: row; align-items: center; gap: var(--space-2); }
 .desk-amp-pick .selector .label { flex: none; }
 .desk-amp-pick .selector select { flex: 1; min-width: 0; }
+/* The model's bar is its picker (the owner's, 3 Dec 2026): the well the
+   name was in, as a select, the model playing shown in it until another is
+   chosen, Load at its end. Off (held, or nothing can be loaded), it still
+   reads as the name it shows. */
+.desk-amp-bar {
+  flex: 1; width: 100%; min-width: 0; height: var(--control); padding: 0 var(--space-3); margin: 0;
+  border-radius: var(--radius-box); background: var(--ground); border: 1px solid var(--rack-shadow);
+  box-shadow: inset 0 2px 5px var(--well-shade); color: var(--text); font-family: var(--body);
+  font-size: var(--size-strong); text-overflow: ellipsis; cursor: pointer;
+}
+.desk-amp-bar:disabled { opacity: 1; color: var(--text); cursor: default; }
+.desk-amp-bar.chosen { border-color: var(--accent); }
+.desk-amp-bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.desk-amp-bar option { background: var(--card); color: var(--text); }
 .desk-amp-key { width: 104px; height: var(--control); }
 .desk-amp-key[aria-disabled="true"] { opacity: var(--fade); cursor: default; }
+/* Load put away while no amp is up to load into: its room kept, so the bar
+   holds its width. */
+.desk-amp-bar-row > .desk-amp-load[hidden] { display: inline-block; visibility: hidden; }
 .desk-amp-shown { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2) var(--space-3); }
 .desk-amp-fixed { display: flex; flex-direction: column; justify-content: center; min-height: var(--control); min-width: 0; }
 .desk-chan-key.armed, .desk-amp-key.armed {
@@ -2408,3 +2465,25 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 /* Help: the guide's pages, keys in a grid of three. */
 .desk-help-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
 .desk-help-link { width: 100%; height: var(--control); }
+/* Help's Visualiser (the plan's pull request 12): the old foot line's
+   settings, three rows a thumb high. On, a switch with its lamp; the idle
+   time, a number in a well, its seconds after it; Show now; the input, the
+   channel and the look, each a picker with its word beside it, a third of
+   the row; what it last said, in a well the row's width, cut. Every part
+   one size, whatever it holds. */
+.desk-vis-on { flex: none; width: 152px; height: var(--control); display: flex; align-items: center; justify-content: center; gap: var(--space-2); }
+.desk-vis-on[aria-checked="true"] .desk-led { background: var(--ok); box-shadow: 0 0 8px var(--glow-ok); }
+.desk-vis-show { flex: none; width: 120px; height: var(--control); }
+.desk-vis-field { flex: 1 1 0; min-width: 0; flex-direction: row; align-items: center; gap: var(--space-2); }
+.desk-vis-field .label { flex: none; }
+.desk-vis-pick, .desk-vis-idle {
+  flex: 1; min-width: 0; height: var(--control); padding: 0 var(--space-2); border-radius: var(--radius-box);
+  background: var(--ground); border: 1px solid var(--rack-shadow); box-shadow: inset 0 2px 5px var(--well-shade);
+  font-family: var(--body); font-size: var(--size-body); color: var(--text);
+}
+.desk-vis-idle { flex: none; width: 88px; font-family: var(--mono); font-variant-numeric: tabular-nums; user-select: text; }
+.desk-vis-unit { flex: none; color: var(--muted); }
+.desk-vis-pick:disabled { opacity: var(--fade); }
+.desk-vis-pick:focus-visible, .desk-vis-idle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.desk-vis-note { flex: 1; min-width: 0; height: var(--control); padding: 0 var(--space-3); line-height: 42px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

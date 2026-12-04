@@ -76,9 +76,10 @@ def test_the_panels_seven_tabs_and_the_three_new_openers(blank):
     # Each label a word or two, sentence case.
     for _, label, _ in got["tabs"]:
         assert 1 <= len(label.split()) <= 2 and label[0].isupper() and label[1:] == label[1:].lower(), label
-    # Help has no opener of its own: it is the tab row's last tab.
+    # Help's opener is the Load plate (the plan's pull request 12, its third
+    # part: the visualiser's settings are in Help); every other as it was.
     assert got["openers"] == {"rig": "rigs", "song": "setlists", "add": "plugins", "msg": "messages",
-                              "takes": "takes", "pedals": "pedals"}
+                              "takes": "takes", "pedals": "pedals", "load": "help"}
     # Looking is live in Play: none of the three is held, in Play or in Edit.
     assert [(v["tab"], v["held"], v["open"]) for v in got["play"]] == [
         ("messages", None, False), ("takes", None, False), ("pedals", None, False)]

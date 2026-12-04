@@ -9993,3 +9993,71 @@ it. Not testable here: a click ending a selection on the line, since the
 desk's text cannot be selected (`.desk-screen`'s `user-select: none`);
 pausing on a change of screen beyond what the browser does for an element
 taken out of the page. *(2026-12-03)*
+
+**The rest of the desk's twelfth step: the blend's cuffs, Reload, the
+visualiser's settings and the amp's model bar** (the plan's pull request
+12, its third part; the review's observation 27; the owner's request of
+3 Dec 2026). **Cuffs**: a blended channel's strip has the old strip's
+cuffs in the lane PR 9 kept left of its fader, upright (heel at the
+foot), with the same limits, keys, stacked-cuff pick and call (`cuffCall`
+through the old pedal assignment), sent once let go; a channel in no
+blend has none and its lane stays empty; held in Play as the old lock
+holds them. Each is 44 px across and 28 px along the travel, as the old
+page's are turned upright. **Reload**: in a channel's panel, beside Order,
+the old activity zone's call (POST /rig/reload); a well says Live,
+Restarts, No rig, Reading, Won't load or No change; a restart asks
+"Restart?" and dropping unsaved work "Drop?" on the key, by the desk's
+arm rule, and the agent's own question after a press arms it again;
+held in Play. **Visualiser**: a Visualiser section in Help (seven tabs
+and Close fill the row): Visualiser, Idle time, Show now, Input, Channel,
+Look and the note, each label short and the foot line's sentence in its
+`title`. screensaver.js keeps the settings as before
+(`sushi-rig.visualiser`) and now says what it has
+(`sushi-rig:visualiser`) and takes changes (`sushi-rig:visualiser-set`),
+its own foot line using the same setters, so the two pages agree; live in
+Play. The Load plate's well opens Help. **Amp bar**: the model's name bar
+in the amp's panel is the picker, the playing model shown until another
+is chosen, Load at its end; the separate Model line is gone and the
+levels moved up; notes, description and all of Load's asking and letting
+go are kept, and Load keeps its room while the agent is busy. **Six
+channels** in the rack's tab row: the fifth tab is cut 3 px and the sixth
+and Master are past the row's edge; not fixed, since fitting them means
+narrower tabs and every tab moving. `tests/test_ui_desk_rest.py` (27
+tests) holds it, with `assert_holds` walks over the cuffs, Help's
+settings, Reload's panel and the amp's bar; each of 20 behaviours broken
+in turn fails a test. **Three old tests changed**:
+`test_ui_desk_tabs.py`'s
+`test_the_panels_seven_tabs_and_the_three_new_openers` now also expects
+the Load plate's opener for Help; `test_ui_desk_amp.py`'s
+`test_more_opens_the_amps_panel_its_model_notes_levels_and_quality`
+asserted the name well and the "Model [picker] [Load]" line, and now
+asserts the bar (its class, the playing model checked, its title, every
+option and which are off), no name well, Load in the bar's row on its
+centre line at its end, the levels below and one model row, with every
+other assertion kept; `test_ui_desk_keys.py`'s
+`test_the_popover_closes_by_its_key_escape_and_a_press_outside` pressed
+outside on the Load plate's well, now Help's opener, and presses its
+legend instead, also asserting the panel stays shut. **Known**: a cuff
+within about 4 % of the middle covers the (off) fader's centre; the amp's
+levels empty while the agent is busy, as before this change. **Not run**
+on the real rig, with a real MIDI blend pedal, on a touch screen, or with
+a real microphone or WebGL in the visualiser. *(2026-12-04)*
+
+**The rest of the desk's twelfth step: the review's corrections.** A
+Reload whose panel closed (or showed another channel) while its POST was
+out left the agent's "Restart?" in `reloadUi.ask`, unseen on the desk,
+later in the rack's activity zone, and hiding the rack's Reload offer
+meanwhile; it is now said on the line as "Not reloaded" and cleared
+(`deskReloadUnasked`), the next press asking again. Help drawn before
+screensaver.js's first word asked for it inside a render, and the
+synchronous answer rendered inside that render; it now renders after.
+"Model notes" in the amp's panel has a chevron, turning in place as they
+open. A keyed cuff change ends on the key-up of the key that began it,
+not any key, so Shift tapped mid-hold sends nothing (the desk's lane
+only; the old page is unchanged). `test_ui_desk_rest.py`'s
+`test_reload_is_held_in_play_as_the_old_lock_refuses_it` is renamed
+`test_play_closes_reloads_panel_and_its_more_is_held_so_nothing_is_sent`,
+saying what it checks; its assertions are unchanged. The amp panel's walk
+now also holds the notes' summary. Each fix's test fails without it. The
+rack's six-channel tab row is left as it is, awaiting the owner. **Not
+run** on the real rig or with a real MIDI blend pedal. *(2026-12-04)*
