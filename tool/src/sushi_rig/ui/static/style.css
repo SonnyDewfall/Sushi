@@ -2275,6 +2275,14 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-amp-note { margin: 0; font-size: var(--size-small); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .desk-amp-note.bad { color: var(--refused); }
 .desk-amp-about summary { min-height: var(--control); display: flex; align-items: center; cursor: pointer; color: var(--muted); }
+/* Its marker, which `display: flex` takes away: a chevron in a fixed box,
+   pointing on while shut and down while open, turned in place so nothing moves. */
+.desk-amp-about summary::before {
+  content: ""; flex: none; width: 7px; height: 7px; margin: 0 var(--space-3) 0 2px;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+}
+.desk-amp-about[open] summary::before { transform: rotate(45deg); }
 .desk-amp-about pre { margin: 0; white-space: pre-wrap; font-size: var(--size-small); }
 .desk-amp-pick { flex: 1; min-width: 0; display: flex; align-items: center; height: var(--control); }
 .desk-amp-pick[hidden] { display: none; }

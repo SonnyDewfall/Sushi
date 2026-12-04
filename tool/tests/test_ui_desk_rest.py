@@ -1121,11 +1121,45 @@ def test_the_amps_bar_holds_the_model_and_load_asks_restart_at_its_end(browser):
         page.close()
 
 
+def test_the_model_notes_show_a_chevron_that_turns_as_they_open_and_the_notes_show(browser):
+    with Served(amp=True) as s:
+        page = amp_desk(browser, s)
+        p = page.page
+        amp_drawn(p)
+        amp_opened(p)
+        about = amp_panel(p).locator(".desk-amp-about")
+        summary = about.locator("summary")
+        expect(summary).to_have_text("Model notes")
+
+        def marker():
+            return summary.evaluate("""(el) => { const m = getComputedStyle(el, '::before');
+              return {content: m.content, display: m.display, width: m.width, height: m.height,
+                      border: m.borderRightWidth, transform: m.transform}; }""")
+
+        shut = marker()
+        assert shut["content"] == '""' and shut["display"] != "none", shut
+        assert (shut["width"], shut["height"], shut["border"]) == ("7px", "7px", "2px"), shut
+        expect(about.locator("pre")).to_be_hidden()
+        box = summary.bounding_box()
+        summary.click()
+        expect(about).to_have_attribute("open", "")
+        expect(about.locator("pre")).to_be_visible()
+        expect(about.locator("pre")).not_to_have_text("")
+        shown = marker()
+        assert shown["transform"] != shut["transform"], "the chevron turns as they open"
+        assert {k: shown[k] for k in ("content", "width", "height")} == {k: shut[k] for k in ("content", "width", "height")}
+        assert summary.bounding_box() == box, "the summary keeps its place and size"
+        summary.click()
+        expect(about.locator("pre")).to_be_hidden()
+        assert marker()["transform"] == shut["transform"]
+        page.close()
+
+
 AMP_PANEL = {
     "panel": "#desk-panel", "close": "#desk-panel .desk-panel-close", "panel name": ".desk-panel-name",
     "bar": ".desk-amp .desk-amp-bar", "load": ".desk-amp .desk-amp-load",
     **{f"level {i}": f".desk-amp-levels .desk-dial-pair:nth-child({i + 1}) .desk-dial" for i in range(2)},
-    "quality": ".desk-amp-fixed",
+    "quality": ".desk-amp-fixed", "notes": ".desk-amp .desk-amp-about summary",
 }
 
 
