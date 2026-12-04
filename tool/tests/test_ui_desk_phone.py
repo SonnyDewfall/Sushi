@@ -683,8 +683,7 @@ def test_what_play_holds_is_unlit_but_read_at_the_plans_contrast(browser, size):
 def test_the_rack_is_as_tall_as_the_rig_loaded_needs_and_the_mix_follows_it(browser, size):
     """The stand-in's busiest tab has three plugins: three places, the
     frame three units tall, no blank plate before the mix. Nine (the harder
-    stand-in): eight, the ninth scrolled to inside the frame, which keeps
-    a swipe at its end to itself."""
+    stand-in): eight, the ninth scrolled to inside the frame."""
     with Served() as s:
         page = phone_page(browser, s, size)
         p = page.page
@@ -694,8 +693,6 @@ def test_the_rack_is_as_tall_as_the_rig_loaded_needs_and_the_mix_follows_it(brow
         assert frame.evaluate("e => e.clientHeight") == 3 * 128 + 2 * 8
         rack, mix = box(plate(p, "Rack")), box(plate(p, "Mix"))
         assert abs(mix["y"] - (rack["y"] + rack["height"] + 8)) <= 0.5, (rack, mix)
-        # Nothing to scroll to, it leaves a swipe to the page.
-        assert frame.evaluate("e => getComputedStyle(e).overscrollBehaviorY") == "auto"
         assert_fits(p, "three units")
         page.close()
     if size[0] != 390:
@@ -707,7 +704,6 @@ def test_the_rack_is_as_tall_as_the_rig_loaded_needs_and_the_mix_follows_it(brow
         expect(frame.locator("> .desk-unit")).to_have_count(9)
         assert frame.evaluate("e => e.clientHeight") == 8 * 128 + 7 * 8
         assert frame.evaluate("e => e.scrollHeight > e.clientHeight")
-        assert frame.evaluate("e => getComputedStyle(e).overscrollBehaviorY") == "contain"
         expect(p.locator(".desk-rack-count")).to_have_text("+1 more")
         page.close()
 
@@ -737,6 +733,39 @@ def swiped(p, finger, locator, dx, dy, hold=0, at=(0.5, 0.5)):
     b = locator.bounding_box()
     finger.swipe(b["x"] + b["width"] * at[0], b["y"] + b["height"] * at[1], dx, dy, hold=hold)
     return scrolled(p) - before
+
+
+@pytest.mark.parametrize("size", TOUCH)
+def test_a_swipe_that_reaches_the_rack_frames_end_goes_on_to_scroll_the_page(browser, size):
+    """Nine units in eight places: the frame scrolls inside itself. A swipe
+    over it scrolls it to its end; the next, the frame at its end, scrolls
+    the page, each way. A frame that kept a swipe's end to itself held the
+    page still under the whole rack, 1080 px of it, taller than the screen."""
+    with Served(harder_rig()) as s:
+        page = phone_page(browser, s, size)
+        p = page.page
+        finger = Finger(p)
+        frame = p.locator(".desk-rack-frame")
+        room = frame.evaluate("e => e.scrollHeight - e.clientHeight")
+        assert room > 0
+        # Its top just under the band, the page with room each way.
+        p.evaluate("""() => { const f = document.querySelector('.desk-rack-frame');
+          const band = document.querySelector('.desk-line').getBoundingClientRect().bottom;
+          scrollBy(0, f.getBoundingClientRect().top - band - 60); }""")
+        p.wait_for_timeout(200)
+        x = size[0] / 2
+        y = min(frame.bounding_box()["y"] + 200, size[1] - 20)
+        for dy, end in ((-(room + 120), room), (room + 120, 0)):
+            finger.swipe(x, y, 0, dy)
+            assert frame.evaluate("e => e.scrollTop") == end
+            before = p.evaluate("scrollY")
+            finger.swipe(x, y, 0, dy // abs(dy) * 100)
+            moved = p.evaluate("scrollY") - before
+            assert (moved > 40) if dy < 0 else (moved < -40), (dy, moved)
+            assert frame.evaluate("e => e.scrollTop") == end
+            p.evaluate(f"() => scrollBy(0, {-moved})")
+            p.wait_for_timeout(200)
+        page.close()
 
 
 @pytest.mark.parametrize("size", TOUCH)

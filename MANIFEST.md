@@ -10120,9 +10120,7 @@ finger turn was also dropped at once, its first capture's loss mistaken
 for the dial's. Mouse and pen, and the laptop, are as they were.
 *The rack:* as tall as the loaded rig's busiest tab needs, 1 to 8 units
 (`R.deskRackUnits`), decided when a rig loads or switches and kept while
-it is down and through Edit; past that it scrolls in its frame, which then
-keeps a swipe's end to itself. A frame that cannot scroll leaves swipes to
-the page, as one that kept them held the page still under the whole rack.
+it is down and through Edit; past that it scrolls in its frame.
 *Close cuffs* are picked by which side of their midpoint the press lands
 (`R.deskCuffPickAt`), so a 40-60 pair can be narrowed. *Mute* is in the
 band beside Undo, in sight with the panel open; Mode takes its row. *The
@@ -10138,7 +10136,15 @@ stacked order and band test was updated to the review's new order (Mute
 out of its plate). `tests/test_ui_desk_phone.py` (70 tests) adds real
 touch through the browser's input at 360 and 844x390, and the rig down/up
 walk holds all six strips (it fails with the mix's keep broken) and a unit
-added in Edit. Each fix's test fails without it. **Known**: a rig of more
-than eight units makes the frame 1080 px, taller than a phone's screen,
-and a swipe on it at its end does not reach the page (the band still
-does). **Not run** on a real phone. *(2026-12-04)*
+added in Edit. Each fix's test fails without it. **Not run** on a real
+phone. *(2026-12-04)*
+
+**The rack frame lets a swipe at its end go on to the page.** The review
+asked for `overscroll-behavior: contain` on the phone's rack frame; on one
+that could not scroll it held the page still under the whole rack, and on
+one that could (more than eight units, 1080 px) a swipe at its end stayed
+there. It is dropped: sized to the rig, the frame seldom scrolls, and
+where it does the browser's own chaining hands the page a swipe at its
+end. The panel's list keeps it (the page under it is locked). A new test
+scrolls a nine-unit frame to each end and the next swipe the page; it
+fails with `contain` back. *(2026-12-04)*

@@ -2568,15 +2568,14 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 /* Eight units in sight, each three rows: the name; the dials; the handle,
    More, Remove, the pedal and the light. Past eight, the frame scrolls. */
 /* As tall as the rig loaded needs (`R.deskRackUnits`, app.js sets
-   --desk-units as it loads), at most eight. With more than it shows, a
-   swipe that reaches its end stops there rather than carrying on into the
-   page (.scrolls, app.js); without, it leaves every swipe to the page, as a
-   frame that kept them would hold the page still under the whole rack. */
+   --desk-units as it loads), at most eight, so it seldom scrolls and the
+   page carries every swipe. Where it does (more than eight, or one added
+   in Edit), a swipe at its end goes on to the page, the browser's own
+   chaining: a frame that kept it held the page still under the rack. */
 .desk-stacked .desk-rack-frame {
   flex: none;
   height: calc(var(--desk-units, 8) * var(--desk-unit-tall) + (var(--desk-units, 8) - 1) * var(--space-2));
 }
-.desk-stacked .desk-rack-frame.scrolls { overscroll-behavior: contain; }
 .desk-stacked .desk-unit:not(.desk-blank), .desk-stacked .desk-pinned:not([hidden]) {
   display: grid; height: var(--desk-unit-tall); padding: var(--space-1) var(--space-2); gap: var(--space-1) var(--space-2);
   grid-template-columns: 4px 32px minmax(0, 1fr) repeat(4, var(--control));

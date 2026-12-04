@@ -8411,11 +8411,6 @@ function renderDeskRack(regions) {
   deskVar(regions.rackFrame, "--desk-units", stacked ? regions.rackUnits : 0);
   const slots = R.deskRackSlots(track ? track.units : [], places);
   const count = R.deskRackCount(track ? track.units : [], places);
-  // Only a frame with more than it shows keeps a swipe at its end to itself
-  // (style.css): one that cannot scroll and kept it would hold the page
-  // still under every swipe over the rack.
-  const scrolls = stacked && slots.length + (pins.amp ? 1 : 0) + (pins.limiter ? 1 : 0) > regions.rackUnits;
-  regions.rackFrame.classList.toggle("scrolls", scrolls);
   deskText(regions.rackCount, count.label);
   regions.rackCount.title = count.title;
   const all = regions.rackSlots;
