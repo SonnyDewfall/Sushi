@@ -10106,3 +10106,39 @@ its keys under its name though they would fit beside it. **Not run** on a
 real phone: touch, a swipe inside the rack's frame, the on-screen
 keyboard under the fixed line, safe areas and notches, pinch zoom.
 *(2026-12-04)*
+
+**The desk on a phone: the review's fixes.** *Touch:* a finger scrolls
+unless it clearly means a control. A dial turns only for a finger going
+across first, 8 px (`R.deskTouchAcross`), right for up, and the page is
+held still meanwhile; a mix fader, a unit's handle and a cuff in Play take
+a finger only from the cap or after a 250 ms hold (`R.deskTouchHold`),
+so a swipe that starts elsewhere on them scrolls and sends nothing.
+Master's range, the browser's own, jumped to where a finger landed, so a
+swipe through it set the master; on a phone it takes no pointer and its
+box moves it for a finger going across (`deskRangeAcross`). A dial's
+finger turn was also dropped at once, its first capture's loss mistaken
+for the dial's. Mouse and pen, and the laptop, are as they were.
+*The rack:* as tall as the loaded rig's busiest tab needs, 1 to 8 units
+(`R.deskRackUnits`), decided when a rig loads or switches and kept while
+it is down and through Edit; past that it scrolls in its frame, which then
+keeps a swipe's end to itself. A frame that cannot scroll leaves swipes to
+the page, as one that kept them held the page still under the whole rack.
+*Close cuffs* are picked by which side of their midpoint the press lands
+(`R.deskCuffPickAt`), so a 40-60 pair can be narrowed. *Mute* is in the
+band beside Undo, in sight with the panel open; Mode takes its row. *The
+panel* spans the window (sideways, its seven tabs and Close one row),
+holds the page still while open (`overscroll-behavior: contain`, the
+root's scroll locked) and on close scrolls its opener into sight. *A
+rig's row* has Switch and Delete beside its name where they fit with
+twelve letters of it. *The fit check* counts only what shows of a target
+past its clipping ancestors. *The width*: a phone's browser widened its
+layout to the laptop's desk once drawn, keeping the desk the laptop's; it
+is now decided from the media query and set as the frame is built. The
+stacked order and band test was updated to the review's new order (Mute
+out of its plate). `tests/test_ui_desk_phone.py` (70 tests) adds real
+touch through the browser's input at 360 and 844x390, and the rig down/up
+walk holds all six strips (it fails with the mix's keep broken) and a unit
+added in Edit. Each fix's test fails without it. **Known**: a rig of more
+than eight units makes the frame 1080 px, taller than a phone's screen,
+and a swipe on it at its end does not reach the page (the band still
+does). **Not run** on a real phone. *(2026-12-04)*

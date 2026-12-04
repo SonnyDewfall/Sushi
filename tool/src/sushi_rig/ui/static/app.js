@@ -1033,7 +1033,7 @@ function valueField(aria, commit, name = null) {
 // The wheel is taken only over `target` itself (the dial, the fader), only
 // when `settable()`, and only when meant (`R.takesWheel`): otherwise it is
 // the page's, and scrolls it.
-function bindGestures(target, ctrl, get, set, { drag: draggable = true, field = null, settable = () => true } = {}) {
+function bindGestures(target, ctrl, get, set, { drag: draggable = true, field = null, settable = () => true, across = null } = {}) {
   const release = (event) => { if (field && event.target !== field.input) field.release(); };
   for (const type of ["pointerdown", "keydown"]) target.addEventListener(type, release);
   let wheelRest = 0;
@@ -1054,9 +1054,30 @@ function bindGestures(target, ctrl, get, set, { drag: draggable = true, field = 
   // The page is drawn again after, outside whatever event ended the drag:
   // a row held unchanged under the drag (`unitSlot`) takes its changes then.
   const stop = () => { drag = null; delete target.dataset.dragging; setTimeout(render, 0); };
+  // A finger on a dial where `across()` says so (the desk on a phone): the
+  // page scrolls under it unless it goes across first (`R.deskTouchAcross`),
+  // and then the dial turns, right for up. Until then nothing is taken.
+  let pend = null;
+  const begin = (event, x = null) => {
+    target.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, y: event.clientY, x, p: R.positionOf(ctrl, get() ?? 0), held: null, pointers: new Set([event.pointerId]) };
+    // A row in use is neither minimised nor moved under the hand (`dragging`).
+    target.dataset.dragging = String(event.pointerId);
+    target.focus({ preventScroll: true });
+  };
+  if (draggable && across) {
+    target.addEventListener("touchmove", (event) => { if (drag && drag.x !== null) event.preventDefault(); }, { passive: false });
+    for (const type of ["pointerup", "pointercancel"]) {
+      target.addEventListener(type, (event) => { if (pend && event.pointerId === pend.id) pend = null; });
+    }
+  }
   if (draggable) {
     target.addEventListener("pointerdown", (event) => {
       if (drag && !target.hasPointerCapture(drag.id)) stop();  // a drag whose pointer was lost unseen
+      if (!drag && across && event.pointerType === "touch" && across()) {
+        pend = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        return;
+      }
       if (drag) {
         // A second finger on the control while the first drags: fine.
         drag.pointers.add(event.pointerId);
@@ -1064,18 +1085,28 @@ function bindGestures(target, ctrl, get, set, { drag: draggable = true, field = 
         return;
       }
       if (event.button !== undefined && event.button > 0) return;
-      target.setPointerCapture(event.pointerId);
-      drag = { id: event.pointerId, y: event.clientY, p: R.positionOf(ctrl, get() ?? 0), held: null, pointers: new Set([event.pointerId]) };
-      // A row in use is neither minimised nor moved under the hand (`dragging`).
-      target.dataset.dragging = String(event.pointerId);
-      target.focus({ preventScroll: true });
+      begin(event);
       event.preventDefault();
     });
-    target.addEventListener("lostpointercapture", (event) => { if (drag && event.pointerId === drag.id) stop(); });
+    target.addEventListener("lostpointercapture", (event) => {
+      // A finger's press the page left alone was captured where it landed
+      // (the face, a tick): taking it for the dial loses that capture, and
+      // that loss, bubbling up, is not the dial's.
+      if (drag && drag.x !== null && event.target !== target) return;
+      if (drag && event.pointerId === drag.id) stop();
+    });
     target.addEventListener("pointermove", (event) => {
+      if (pend && event.pointerId === pend.id) {
+        const intent = R.deskTouchAcross(event.clientX - pend.x, event.clientY - pend.y);
+        if (intent) pend = null;
+        if (intent === "turn") begin(event, event.clientX);
+        return;
+      }
       if (!drag || event.pointerId !== drag.id) return;
-      const dy = event.clientY - drag.y;
+      // Across (a finger on a phone): right is up, as a dial's pointer goes.
+      const dy = drag.x !== null ? drag.x - event.clientX : event.clientY - drag.y;
       drag.y = event.clientY;
+      if (drag.x !== null) drag.x = event.clientX;
       if (!dy) return;
       const fine = event.shiftKey || drag.pointers.size > 1;
       drag.p = R.dragPosition(drag.p, dy, fine);
@@ -2740,6 +2771,7 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     set(snapped.db);
   });
   input.addEventListener("change", () => { held = null; });
+  if (where === "desk") deskRangeAcross(el, input, settable, () => field.release());
   let wheelRest = 0;
   for (const type of ["pointerdown", "keydown"]) input.addEventListener(type, () => field.release());
   // The fader itself takes the wheel, when settable and meant (`wheelControl`).
@@ -2771,6 +2803,55 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
 function masterFader(where) {
   return volumeFader({ where, processor: R.MASTER, label: "MASTER", aria: "Master volume",
     control: (live) => R.masterControl(live), updaters: state.masterUpdaters, maxDb: R.MASTER_VOLUME_MAX_DB });
+}
+
+// The desk's Master under a finger on a phone. The browser's own range
+// jumps to where a finger lands, so a swipe up the page through it set the
+// master mid-song; there (style.css: a coarse pointer, the desk stacked) the
+// range takes no pointer, its box does, and a finger going across first
+// (`R.deskTouchAcross`) moves it from where it was, as far as the finger
+// goes; one going up or down scrolls the page and moves nothing. Through
+// the range's own `input` and `change`, so it is set as a drag sets it.
+// Elsewhere, and for a mouse, the range is the browser's, as it was.
+function deskRangeAcross(box, input, settable, release) {
+  let pend = null;
+  let drag = null;
+  const own = () => getComputedStyle(input).pointerEvents === "none";
+  box.addEventListener("pointerdown", (event) => {
+    if (drag || !own() || (event.button !== undefined && event.button > 0)) return;
+    const r = input.getBoundingClientRect();
+    if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) return;
+    release();
+    pend = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  });
+  box.addEventListener("pointermove", (event) => {
+    if (pend && event.pointerId === pend.id) {
+      const intent = R.deskTouchAcross(event.clientX - pend.x, event.clientY - pend.y);
+      if (!intent) return;
+      const from = pend;
+      pend = null;
+      if (intent !== "turn" || !settable()) return;
+      try { box.setPointerCapture(event.pointerId); } catch { /* a synthetic pointer */ }
+      drag = { id: event.pointerId, x: from.x, from: Number(input.value), span: Math.max(1, input.getBoundingClientRect().width) };
+      input.focus({ preventScroll: true });
+    }
+    if (!drag || event.pointerId !== drag.id) return;
+    const min = Number(input.min), max = Number(input.max);
+    const to = drag.from + ((event.clientX - drag.x) / drag.span) * (max - min);
+    const v = Math.round(Math.min(max, Math.max(min, to)) * 10) / 10;
+    if (v === Number(input.value)) return;
+    input.value = String(v);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const end = (event) => {
+    if (event.type === "lostpointercapture" && event.target !== box) return;
+    if (pend && event.pointerId === pend.id) pend = null;
+    if (!drag || event.pointerId !== drag.id) return;
+    drag = null;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) box.addEventListener(type, end);
+  box.addEventListener("touchmove", (event) => { if (drag) event.preventDefault(); }, { passive: false });
 }
 
 // The MIDI control driving a channel's send, from the running rig's file.
@@ -7395,10 +7476,13 @@ function deskFrame() {
     deskPlate("desk-mute-plate", "Mute", h("div", { class: "desk-row" }, regions.mute)),
     deskPlate("desk-mode", "Mode", h("div", { class: "desk-row desk-mode-keys" }, regions.play, regions.edit)));
   const line = h("div", { class: "desk-line" }, regions.msg, regions.undo);
+  regions.line = line;
+  regions.muteRow = regions.mute.parentElement;
   const body = h("div", { class: "desk-body" },
     h("div", { class: "desk-left" }, ...deskLeftPlates(regions)),
     deskRackPlate(regions), deskMixPlate(regions));
-  const frame = h("div", { class: "desk-screen" }, top, line, body);
+  // Stacked from the first, so the laptop's width is never laid out on a phone.
+  const frame = h("div", { class: `desk-screen${deskIsStacked() ? " desk-stacked" : ""}` }, top, line, body);
   regions.frame = frame;
   // What the panel covers on a phone, where it opens over the whole column
   // (`deskPhoneCover`): every part but the message line and the panel.
@@ -7410,20 +7494,41 @@ function deskFrame() {
 // The phone (the plan's pull request 13): the desk stacked in one column
 // where the window is a phone's width either way up (`R.deskStacked`), drawn
 // by style.css under `.desk-stacked`. Turning the phone lays it out again.
+// Read from the media query of the phone's width (`R.deskPhoneQuery`), not
+// from `innerWidth`: a phone's browser widens its layout to fit what
+// overflows it, so the laptop's 1280 px desk, once drawn, made innerWidth
+// 1280 and kept the desk the laptop's. The query is of the screen's own
+// width, which that does not change.
+const deskPhone = matchMedia(R.deskPhoneQuery());
 function deskIsStacked() {
-  return R.deskStacked(window.innerWidth);
+  return deskPhone.matches;
 }
-matchMedia(`(max-width: ${R.DESK_PHONE_MAX}px)`).addEventListener("change", () => { if (state.screen === "desk") render(); });
+deskPhone.addEventListener("change", () => { if (state.screen === "desk") render(); });
 
 // A grid's columns (and rows, where its last place is Close's), set on `el`
 // as `--desk-cols` and `--desk-rows` where they changed: the phone's rack
 // tabs, the panel's tabs and the Mix plate's strips. None: the laptop's.
 function deskCols(el, cols, rows = 0) {
-  for (const [name, n] of [["--desk-cols", cols], ["--desk-rows", rows]]) {
-    const v = n ? String(n) : "";
-    if (el.style.getPropertyValue(name) === v) continue;
-    if (v) el.style.setProperty(name, v); else el.style.removeProperty(name);
-  }
+  deskVar(el, "--desk-cols", cols);
+  deskVar(el, "--desk-rows", rows);
+}
+
+// A count set on `el` as the custom property `name` where it changed; none
+// (0 or null) removes it.
+function deskVar(el, name, n) {
+  const v = n ? String(n) : "";
+  if (el.style.getPropertyValue(name) === v) return;
+  if (v) el.style.setProperty(name, v); else el.style.removeProperty(name);
+}
+
+// What each of the loaded rig's tabs would put in the rack's frame: its
+// plugins, and the amp or the limiter it pins (`R.deskRackUnits`' totals).
+function deskRackTotals(regions, model) {
+  return R.rackTabs(model).map((t) => {
+    const track = model.tracks.find((x) => x.name === t.id);
+    const pins = deskPins(regions, t);
+    return (track ? track.units.length : 0) + (pins.amp ? 1 : 0) + (pins.limiter ? 1 : 0);
+  });
 }
 
 // On a phone the panel opens over the whole column: what it covers is out
@@ -7435,6 +7540,76 @@ function deskPhoneCover(regions, open) {
   for (const el of [regions.top, regions.left, regions.mixPlate, regions.rackHead, regions.rackFrame]) {
     if (el && el.inert !== cover) el.inert = cover;
   }
+  // And the page held still under it: no finger or wheel scrolls what is
+  // covered (style.css, `.desk-still`).
+  document.documentElement.classList.toggle("desk-still", cover);
+}
+
+// On a phone, a key the focus goes back to as the panel closes (its
+// opener), brought into sight if it is not, below the band at the top.
+function deskInSight(el) {
+  if (!el || !deskIsStacked() || !state.regions || !state.regions.line) return;
+  const r = el.getBoundingClientRect();
+  const band = state.regions.line.getBoundingClientRect().bottom;
+  if (r.top < band || r.bottom > window.innerHeight) el.scrollIntoView({ block: "center" });
+}
+
+// A finger on the desk on a phone, where scrolling wins by default (the
+// phone's touch rule, rig.js): mouse and pen, and the laptop's desk, are
+// as they were.
+function deskTouch(event) {
+  return event.pointerType === "touch" && deskIsStacked();
+}
+
+// A finger on a lane away from its grip (`R.deskTouchHold`): `begin` with
+// the latest event once it has been held still long enough, nothing if it
+// moves first (the page scrolls; the browser takes the pointer), and `tap`
+// if it is let go first, unmoved.
+function deskTouchHeld(el, event, begin, tap = null) {
+  const id = event.pointerId;
+  const x0 = event.clientX;
+  const y0 = event.clientY;
+  let last = event;
+  const off = () => {
+    clearTimeout(timer);
+    el.removeEventListener("pointermove", move);
+    el.removeEventListener("pointerup", up);
+    el.removeEventListener("pointercancel", off);
+  };
+  const move = (e) => {
+    if (e.pointerId !== id) return;
+    last = e;
+    if (R.deskTouchHold(e.clientX - x0, e.clientY - y0, 0) === "scroll") off();
+  };
+  const up = (e) => {
+    if (e.pointerId !== id) return;
+    off();
+    if (tap) tap(e);
+  };
+  const timer = setTimeout(() => {
+    off();
+    if (R.deskTouchHold(last.clientX - x0, last.clientY - y0, R.DESK_TOUCH_HOLD_MS) === "grab") begin(last);
+  }, R.DESK_TOUCH_HOLD_MS);
+  el.addEventListener("pointermove", move);
+  el.addEventListener("pointerup", up);
+  el.addEventListener("pointercancel", off);
+}
+
+// A press Play holds, by a finger on a phone: said on the line only if it
+// was a tap, so a swipe through the page that starts on it says nothing.
+function deskTouchTap(el, event, said) {
+  const id = event.pointerId;
+  const off = () => {
+    el.removeEventListener("pointerup", up);
+    el.removeEventListener("pointercancel", off);
+  };
+  const up = (e) => {
+    if (e.pointerId !== id) return;
+    off();
+    said();
+  };
+  el.addEventListener("pointerup", up);
+  el.addEventListener("pointercancel", off);
 }
 
 // ---------------------------------------------------------------- the desk's left column
@@ -7893,6 +8068,7 @@ function deskPanelClose(refocus) {
   render();
   const more = refocus ? deskMoreOf(was) : null;
   if (more) more.focus({ preventScroll: true });
+  deskInSight(deskMoreOf(was));
 }
 
 // Escape closes the panel, wherever the focus is, unless something nearer
@@ -8209,13 +8385,37 @@ function renderDeskRack(regions) {
     if (!back) return;
     back.focus({ preventScroll: true });
     if (back === firstMore) deskStripInSight(regions, first);
+    deskInSight(back);
   };
   // What the tab pins (the amp, the limiter), each taking one of the eight.
   const pins = deskPins(regions, tab);
   drawDeskAmp(regions, pins.amp);
   drawDeskLimiter(regions, pins.limiter ? track : null);
-  const slots = R.deskRackSlots(track ? track.units : [], pins.places);
-  const count = R.deskRackCount(track ? track.units : [], pins.places);
+  // On a phone the frame is as tall as the rig loaded needs, decided as it
+  // loads and kept until another loads (`R.deskRackUnits`); its places are
+  // what that leaves beside the pinned units, and past them it scrolls. The
+  // laptop's, eight, as they were.
+  const stacked = deskIsStacked();
+  let places = pins.places;
+  if (stacked) {
+    const loaded = !!kept.model && kept.fresh && regions.rackUnitsRun !== kept.run;
+    if (loaded) regions.rackUnitsRun = kept.run;
+    const first = regions.rackUnits === undefined || regions.rackUnits === null;
+    regions.rackUnits = R.deskRackUnits(loaded ? deskRackTotals(regions, kept.model) : [], first ? null : regions.rackUnits,
+      loaded || first);
+    places = Math.max(0, regions.rackUnits - (pins.amp ? 1 : 0) - (pins.limiter ? 1 : 0));
+  } else {
+    regions.rackUnits = null;
+    regions.rackUnitsRun = null;
+  }
+  deskVar(regions.rackFrame, "--desk-units", stacked ? regions.rackUnits : 0);
+  const slots = R.deskRackSlots(track ? track.units : [], places);
+  const count = R.deskRackCount(track ? track.units : [], places);
+  // Only a frame with more than it shows keeps a swipe at its end to itself
+  // (style.css): one that cannot scroll and kept it would hold the page
+  // still under every swipe over the rack.
+  const scrolls = stacked && slots.length + (pins.amp ? 1 : 0) + (pins.limiter ? 1 : 0) > regions.rackUnits;
+  regions.rackFrame.classList.toggle("scrolls", scrolls);
   deskText(regions.rackCount, count.label);
   regions.rackCount.title = count.title;
   const all = regions.rackSlots;
@@ -8356,7 +8556,18 @@ function deskHandle(slot, side) {
       : { "aria-hidden": "true" }) },
   h("span", { class: "desk-screw" }), h("span", { class: "desk-grip", "aria-hidden": "true" }, h("span"), h("span"), h("span")),
   h("span", { class: "desk-screw" }));
-  el.addEventListener("pointerdown", (event) => deskDragStart(slot, el, event));
+  // On a phone a finger picks the unit up only once held on its handle
+  // (`deskTouchHeld`): a swipe that starts there scrolls the rack. Held in
+  // Play, only a tap or a hold says so.
+  el.addEventListener("pointerdown", (event) => {
+    if (!deskTouch(event)) { deskDragStart(slot, el, event); return; }
+    deskTouchHeld(el, event, (e) => deskDragStart(slot, el, e), () => {
+      const view = slot.keys && slot.keys.view ? slot.keys.view.ear : null;
+      el.focus({ preventScroll: true });
+      if (view && view.held) deskRefuse(view.held);
+    });
+  });
+  el.addEventListener("touchmove", (event) => { if (deskDrag && deskDrag.ear === el) event.preventDefault(); }, { passive: false });
   el.addEventListener("pointermove", (event) => deskDragMove(event));
   el.addEventListener("pointerup", (event) => deskDragEnd(event));
   el.addEventListener("pointercancel", () => deskDragCancel());
@@ -8621,7 +8832,7 @@ function deskDial(unit, ctrl, { typed = false, io: given = null, format = null, 
     el.title = [`${ctrl.label}: ${text}`, ctrl.description, ...said.filter(Boolean), failed ? `Refused: ${failed}` : null]
       .filter(Boolean).join("\n");
   };
-  if (!inert) bindGestures(dial, ctrl, () => current, set, { field });
+  if (!inert) bindGestures(dial, ctrl, () => current, set, { field, across: deskIsStacked });
   state.updaters.push((ctx) => {
     const read = io.read(ctx);
     readNotes = read.notes;
@@ -9441,13 +9652,27 @@ function deskCuffLane(s) {
       event.preventDefault();
       cuff.focus({ preventScroll: true });
       if (!draw()) return;
-      if (held()) { deskRefuse(held()); return; }
+      // Held in Play: by a finger on a phone, said only for a tap, so a
+      // swipe through the mix that starts on a cuff scrolls and says nothing.
+      if (held()) {
+        if (deskTouch(event)) deskTouchTap(cuff, event, () => { if (held()) deskRefuse(held()); });
+        else deskRefuse(held());
+        return;
+      }
       try { cuff.setPointerCapture(event.pointerId); } catch { /* a synthetic pointer */ }
       const fade = queued || sent || shown.fade;
-      const picked = R.deskCuffPick(fade, which, 0, lane.getBoundingClientRect().height, deskCuffGrab());
+      const rect = lane.getBoundingClientRect();
+      // On a phone two close cuffs overlap: the one on the press's side of
+      // their midpoint (`R.deskCuffPickAt`), so they can be brought closer.
+      const picked = deskIsStacked()
+        ? R.deskCuffPickAt(fade, which, R.deskCuffPercent(event.clientY, rect), rect.height, deskCuffGrab())
+        : R.deskCuffPick(fade, which, 0, rect.height, deskCuffGrab());
       draft = { which: picked, fade: [...fade], from: [...fade], id: event.pointerId, el: cuff, y: event.clientY };
       if (picked !== null) handles[picked].cuff.classList.add("dragging");
+      if (picked !== null && picked !== which) handles[picked].cuff.focus({ preventScroll: true });
     });
+    // A finger dragging a cuff on a phone holds the page still meanwhile.
+    cuff.addEventListener("touchmove", (event) => { if (draft && draft.el === cuff) event.preventDefault(); }, { passive: false });
     cuff.addEventListener("pointermove", (event) => {
       if (!draft || draft.el !== cuff || draft.id !== event.pointerId) return;
       const rect = lane.getBoundingClientRect();
@@ -9617,21 +9842,39 @@ function deskFaderBind(s) {
     try { if (s.fader.hasPointerCapture(event.pointerId)) s.fader.releasePointerCapture(event.pointerId); } catch { /* gone */ }
     s.fader.classList.remove("dragging");
   };
+  // On a phone a finger takes the fader from its cap at once, and from
+  // anywhere else on it only once held there (`deskTouchHeld`), the cap
+  // then staying where it is until the finger moves; a swipe that starts on
+  // the fader scrolls the page. Held in Play, only a tap says so.
+  s.fader.addEventListener("touchmove", (event) => { if (drag) event.preventDefault(); }, { passive: false });
   s.fader.addEventListener("pointerdown", (event) => {
     if (event.button !== undefined && event.button > 0) return;
+    if (deskTouch(event)) {
+      const no = refusal();
+      const cap = s.cap.getBoundingClientRect();
+      if (no) deskTouchTap(s.fader, event, () => { s.fader.focus({ preventScroll: true }); deskRefuse(no); });
+      else if (event.clientY >= cap.top && event.clientY <= cap.bottom) take(event, true);
+      else deskTouchHeld(s.fader, event, (e) => take(e, true), () => s.fader.focus({ preventScroll: true }));
+      return;
+    }
     event.preventDefault();
     s.fader.focus({ preventScroll: true });
     const no = refusal();
     if (no) { deskRefuse(no); return; }
     const cap = s.cap.getBoundingClientRect();
-    const onCap = event.clientY >= cap.top && event.clientY <= cap.bottom;
+    take(event, event.clientY >= cap.top && event.clientY <= cap.bottom);
+  });
+  function take(event, onCap) {
+    if (refusal()) return;
+    s.fader.focus({ preventScroll: true });
+    const cap = s.cap.getBoundingClientRect();
     drag = { id: event.pointerId, grab: onCap ? event.clientY - (cap.top + cap.height / 2) : 0 };
     held = null;
     try { s.fader.setPointerCapture(event.pointerId); } catch { /* a synthetic pointer */ }
     s.fader.dataset.dragging = String(event.pointerId);
     s.fader.classList.add("dragging");
     if (!onCap) follow(event);
-  });
+  }
   s.fader.addEventListener("pointermove", (event) => {
     if (drag && event.pointerId === drag.id) follow(event);
   });
@@ -10979,7 +11222,17 @@ function renderDesk(regions, model = null, unsaved = null) {
   const rigBody = health && health.ok ? health.body.rig || {} : {};
   const agent = health && health.ok ? health.body.agent || {} : {};
 
-  regions.frame.classList.toggle("desk-stacked", deskIsStacked());
+  const stacked = deskIsStacked();
+  regions.frame.classList.toggle("desk-stacked", stacked);
+  // On a phone Mute is in the band at the top of the screen, beside Undo:
+  // always in sight, and never under the panel. One Mute, moved; its plate
+  // is not drawn there (style.css). On the laptop, in its plate as it was.
+  const muteHome = stacked ? regions.line : regions.muteRow;
+  if (regions.mute.parentElement !== muteHome) {
+    const focused = document.activeElement === regions.mute;
+    muteHome.append(regions.mute);
+    if (focused) regions.mute.focus({ preventScroll: true });
+  }
   deskKeep(regions, model);
   // The strips first, so the panel and the keyboard's order can find a
   // channel's More; their More keys after, once the panel is settled.
@@ -11202,6 +11455,7 @@ function renderOnce() {
       deskArmClear();
       // The desk's panel: only ever open on the desk it was opened on.
       state.deskPanel.open = null;
+      document.documentElement.classList.remove("desk-still");
       state.updaters = [];
       state.ampUpdaters = [];
       state.levelUpdaters = [];

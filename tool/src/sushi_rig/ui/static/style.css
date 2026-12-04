@@ -2492,10 +2492,10 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
    The desk stacked for a narrow screen (the UI plan's pull request 13): any
    window a phone's width, either way up (`.desk-stacked`, set by app.js from
    `R.deskStacked`). One column, at most 600 px, centred where the phone is
-   turned. In order: the top row's six plates wrapped three to a row (Rig and
-   Status the column's width; Load beside Master; Mute beside Mode), then
-   Song, Tuner and Record, the rack, the mix. The message line and Undo are
-   held at the top of the screen, so what a press says is always in sight,
+   turned. In order: the top row's plates wrapped three to a row (Rig and
+   Status the column's width; Load beside Master; Mode), then Song, Tuner
+   and Record, the rack, the mix. The message line, Undo and Mute are held
+   at the top of the screen, so what a press says is always in sight,
    however far down it was. No page scrolls sideways; every target is a
    thumb (44 px) each way; every part still has its fixed place and size,
    and only what a rig's count lays out (the rack's tab rows, the mix's
@@ -2508,7 +2508,7 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
   width: auto; max-width: var(--desk-column); height: auto;
   padding: var(--desk-band) var(--space-2) var(--space-4); gap: var(--space-2);
 }
-/* The message line and Undo, a band held at the top of the screen. */
+/* The message line, Undo and Mute, a band held at the top of the screen. */
 .desk-stacked .desk-line {
   position: fixed; z-index: 6; top: 0; left: 0; right: 0; height: var(--desk-band); gap: var(--space-2);
   padding: var(--space-2) max(var(--space-2), calc((100% - var(--desk-column)) / 2 + var(--space-2)));
@@ -2518,6 +2518,11 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 .desk-stacked .desk-msg-said { gap: var(--space-2); }
 .desk-stacked .desk-msg-time { width: 6ch; }
 .desk-stacked .desk-undo { width: 88px; }
+/* Mute in the band beside Undo (app.js moves it there on a phone): always
+   in sight, the panel open or not. Its plate is not drawn, so Mode has the
+   row. */
+.desk-stacked .desk-line .desk-mute { flex: none; width: 80px; height: var(--control); }
+.desk-stacked .desk-mute-plate { display: none; }
 
 /* The top row, three to a row. */
 .desk-stacked .desk-top {
@@ -2526,12 +2531,20 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 }
 .desk-stacked .desk-top > .desk-plate { width: auto; min-width: 0; }
 .desk-stacked .desk-rig, .desk-stacked .desk-status { grid-column: 1 / -1; }
-.desk-stacked .desk-master, .desk-stacked .desk-mode { grid-column: span 2; }
+.desk-stacked .desk-master { grid-column: span 2; }
+.desk-stacked .desk-mode { grid-column: 1 / -1; }
 /* Master: the fader and its value side by side, each a thumb high. */
 .desk-stacked .volume-desk {
   grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: none; gap: var(--space-2);
 }
 .desk-stacked .volume-desk input[type=range] { min-height: var(--control); }
+/* A finger's: the range takes no pointer, its box moves it only for a
+   finger going across (`deskRangeAcross`, app.js), so a swipe up or down
+   through it scrolls rather than setting the master where it lands. */
+@media (pointer: coarse) {
+  .desk-stacked .volume-desk { touch-action: pan-y; }
+  .desk-stacked .volume-desk input[type=range] { pointer-events: none; }
+}
 .desk-stacked .volume-desk .value-field { width: 6em; height: var(--control); }
 
 /* Song, Tuner and Record, the rack and the mix, one under another. */
@@ -2554,7 +2567,16 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 .desk-stacked .desk-rack-add { margin-right: auto; }
 /* Eight units in sight, each three rows: the name; the dials; the handle,
    More, Remove, the pedal and the light. Past eight, the frame scrolls. */
-.desk-stacked .desk-rack-frame { flex: none; height: calc(8 * var(--desk-unit-tall) + 7 * var(--space-2)); }
+/* As tall as the rig loaded needs (`R.deskRackUnits`, app.js sets
+   --desk-units as it loads), at most eight. With more than it shows, a
+   swipe that reaches its end stops there rather than carrying on into the
+   page (.scrolls, app.js); without, it leaves every swipe to the page, as a
+   frame that kept them would hold the page still under the whole rack. */
+.desk-stacked .desk-rack-frame {
+  flex: none;
+  height: calc(var(--desk-units, 8) * var(--desk-unit-tall) + (var(--desk-units, 8) - 1) * var(--space-2));
+}
+.desk-stacked .desk-rack-frame.scrolls { overscroll-behavior: contain; }
 .desk-stacked .desk-unit:not(.desk-blank), .desk-stacked .desk-pinned:not([hidden]) {
   display: grid; height: var(--desk-unit-tall); padding: var(--space-1) var(--space-2); gap: var(--space-1) var(--space-2);
   grid-template-columns: 4px 32px minmax(0, 1fr) repeat(4, var(--control));
@@ -2582,6 +2604,10 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 .desk-stacked .desk-handle::after { content: none; }
 /* Dials a thumb across: the same dial, centred in a box 44 px square. */
 .desk-stacked .desk-dial { width: var(--control); height: var(--control); }
+/* Touch on a phone: a swipe up or down scrolls the page wherever it starts;
+   a dial turns only for a finger going across, a fader, a handle only once
+   taken by its grip or held (app.js, the phone's touch rule). */
+.desk-stacked .desk-dial, .desk-stacked .desk-fader, .desk-stacked .desk-handle, .desk-stacked .desk-cuff { touch-action: pan-y; }
 .desk-stacked .desk-dial-ticks { inset: 4px; }
 .desk-stacked .desk-dial-face { inset: 9px; }
 .desk-stacked .desk-dial-pointer { top: 11px; }
@@ -2598,11 +2624,15 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 .desk-stacked .desk-cuff::before { top: 20px; }
 .desk-stacked .desk-cuff-pct { top: 14px; }
 
-/* The panel: over the whole column, under the message line. */
+/* The panel: over the whole window, under the band, so sideways its seven
+   tabs and Close are one row. The page under it is held still (app.js sets
+   `.desk-still` on the root while it is open), and its own scroll stops at
+   its ends. */
 .desk-stacked .desk-panel {
   position: fixed; top: var(--desk-band); bottom: var(--space-2); left: var(--space-2); right: var(--space-2);
-  max-width: calc(var(--desk-column) - 2 * var(--space-2)); margin: 0 auto;
 }
+.desk-stacked .desk-panel-scroll { overscroll-behavior: contain; }
+html.desk-still { overflow: hidden; }
 /* The library's seven tabs and Close: rows of equal keys (`R.deskTabGrid`),
    Close in the last place. */
 .desk-stacked .desk-panel[data-kind="library"] .desk-panel-head {
@@ -2638,7 +2668,14 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 .desk-stacked .desk-vis-row .desk-vis-field { flex: 1 0 100%; }
 /* A rig: its name and word, then Switch and Delete under them, at the right. */
 .desk-stacked .desk-lib-item[data-rig] { flex-wrap: wrap; height: auto; row-gap: var(--space-1); }
-.desk-stacked .desk-lib-item[data-rig] .desk-lib-name { flex: 1 1 calc(100% - 88px - var(--space-2)); }
+/* A rig's row: its name, then its word and its two keys beside it where
+   they fit with twelve letters of the name; where they do not, the name
+   takes the row (its basis made huge past that point) and the word and the
+   keys go together on the next. 272 px: the word's 88, two keys of 80 and
+   three gaps. */
+.desk-stacked .desk-lib-item[data-rig] .desk-lib-name {
+  flex: 1 1 max(100% - 272px, (272px + 12ch - 100%) * 999);
+}
 .desk-stacked .desk-lib-item[data-rig] .desk-lib-key:first-of-type { margin-left: auto; }
 /* What Play holds, on a phone: unlit and set back, but read at a glance
    (the review's observation 36: the locked stage's greyed steps were

@@ -7669,6 +7669,13 @@ export function deskStacked(width) {
   return isNumber(width) && width > 0 && width <= DESK_PHONE_MAX;
 }
 
+// The media query that says the same of the screen the page is on, which
+// app.js reads (a phone's browser can widen `innerWidth` past the screen to
+// fit what overflows it; the query's width is the screen's).
+export function deskPhoneQuery() {
+  return `(max-width: ${DESK_PHONE_MAX}px)`;
+}
+
 // `count` tabs (or keys) in a row `width` px wide, each at least `min`
 // across: `{cols, rows}`. As many rows as they need, wrapped, and the tabs
 // shared out evenly over them (seven in rows of four and three, not six and
@@ -7701,4 +7708,60 @@ export function deskMixColumns(count, width, min = DESK_STRIP_MIN, gap = DESK_GA
 export function deskKeptGrid(count, last, decide) {
   const none = !(Number.isInteger(count) && count > 0);
   return none && last !== null && last !== undefined ? last : decide();
+}
+
+// The phone's rack is as tall as the rig loaded needs, not the laptop's
+// eight: as many units as its busiest tab holds, pinned units (the amp, the
+// limiter) counted, at least one and at most eight (`DESK_UNITS`). `totals`
+// is that count for each of its tabs. Decided as a rig loads, switches or
+// restarts (`loaded`); otherwise, and while none is loaded, `last` is kept,
+// so nothing played, added or removed changes it: a unit added past it
+// scrolls inside the frame until the next load.
+export function deskRackUnits(totals, last = null, loaded = true) {
+  if (!loaded && last !== null && last !== undefined) return last;
+  const list = (Array.isArray(totals) ? totals : []).filter((n) => Number.isInteger(n) && n >= 0);
+  return Math.min(DESK_UNITS, Math.max(1, ...list));
+}
+
+// Touch on the phone: scrolling wins by default, and turning or dragging
+// needs a clear intent. A finger must go this far (px) before its gesture is
+// decided, and be held this long (ms) to take a lane it did not press on
+// its grip.
+export const DESK_TOUCH_SLOP = 8;
+export const DESK_TOUCH_HOLD_MS = 250;
+
+// A dial under a finger that has moved (`dx`, `dy`) since it touched: "turn"
+// once it has gone `slop` across more than up or down, "scroll" once it has
+// gone `slop` up or down (the page's, which the browser has by then), null
+// while it is still to decide. A dial turns across on a phone: right is up.
+export function deskTouchAcross(dx, dy, slop = DESK_TOUCH_SLOP) {
+  const ax = Math.abs(isNumber(dx) ? dx : 0);
+  const ay = Math.abs(isNumber(dy) ? dy : 0);
+  if (ay >= slop && ay >= ax) return "scroll";
+  if (ax >= slop) return "turn";
+  return null;
+}
+
+// A lane (a fader, a unit's handle) under a finger that did not land on its
+// grip: "scroll" once it has moved `slop` any way, "grab" once it has been
+// held `ms` without, null meanwhile.
+export function deskTouchHold(dx, dy, ms, slop = DESK_TOUCH_SLOP, hold = DESK_TOUCH_HOLD_MS) {
+  if (Math.hypot(isNumber(dx) ? dx : 0, isNumber(dy) ? dy : 0) >= slop) return "scroll";
+  return isNumber(ms) && ms >= hold ? "grab" : null;
+}
+
+// Which cuff a press drags on a phone, where a cuff is a thumb long and two
+// closer than that overlap (`grab`): the one on the side of the midpoint
+// between them that the press is on (`pct`, percent up the lane), so two
+// close cuffs can be brought closer as well as apart; on the midpoint
+// exactly, null, and the first move decides (`deskCuffPick`). Apart, the
+// one pressed.
+export function deskCuffPickAt(fade, pressed, pct, height, grab = CUFF_GRAB_PX) {
+  const apart = isNumber(height) && height > 0 ? ((fade[1] - fade[0]) * height) / 100 : Infinity;
+  if (apart >= grab) return pressed;
+  if (!isNumber(pct)) return null;
+  const mid = (fade[0] + fade[1]) / 2;
+  if (pct > mid) return 1;
+  if (pct < mid) return 0;
+  return null;
 }
