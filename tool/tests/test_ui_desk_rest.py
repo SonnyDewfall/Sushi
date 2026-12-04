@@ -806,7 +806,12 @@ def test_an_agents_restart_question_answered_after_the_panel_closed_is_not_kept_
         page.close()
 
 
-def test_reload_is_held_in_play_as_the_old_lock_refuses_it(browser):
+def test_play_closes_reloads_panel_and_its_more_is_held_so_nothing_is_sent(browser):
+    """What Play does to Reload in the browser: the channel's panel that
+    holds it closes, the strip's More that opens it is held, and nothing is
+    sent. The key's own hold in Play (the "reload" row, as the old lock
+    refuses it) is never on screen, since its panel never shows in Play:
+    that is `R.deskReloadKey`'s, held by the unit test above."""
     with Served(save=True) as s:
         page = mix_page(browser, s)
         p = page.page
@@ -816,7 +821,7 @@ def test_reload_is_held_in_play_as_the_old_lock_refuses_it(browser):
         expect(rwell(p)).to_have_text("Live", timeout=SLOW)
         p.locator(".desk-play").click()
         closed(p)
-        # The panel holding it opens in Edit only; a press on the old page's Reload in the lock is refused too.
+        # The panel holding it opens in Edit only: its More is held.
         press_held(p, more(p, "vocal"))
         expect(line(p)).to_have_text("Edit first")
         settled(p)
