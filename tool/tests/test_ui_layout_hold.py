@@ -276,6 +276,28 @@ def test_a_control_covered_by_an_overlay_is_gone(hand):
         for name, box in (("clipped", "(0, 40) 100x44"), ("faded", "(0, 100) 100x44"), ("covered", "(0, 150) 100x44"))]
 
 
+def test_a_control_a_pointer_passes_through_is_measured_when_named_and_its_move_inside_its_box_seen(hand):
+    """A slider that takes no pointer, its box taking it instead (the desk's
+    Master on a phone): at its centre the box is drawn, so it is "covered"
+    everywhere and never seen. Named in `pass_through` it is measured but
+    not hit-tested, and a move inside its unchanged box is a change."""
+    html = """<!doctype html><body style="margin: 0">
+      <div id="box" style="position: relative; width: 200px; height: 44px">
+        <input id="slider" type="range" style="position: absolute; left: 0; width: 120px; margin: 0; pointer-events: none">
+      </div><div style="height: 44px"></div></body>"""
+    hand.set_content(html)
+    controls = {"box": "#box", "slider": "#slider"}
+    nudged = {"nudged": run("document.querySelector('#slider').style.left = '20px'")}
+    hold = walk(hand, controls, nudged)
+    assert hold.never_seen == ["slider"]
+    with pytest.raises(ValueError, match=r"`pass_through` names controls that are not watched: \['knob'\]"):
+        walk(hand, controls, nudged, pass_through=["knob"])
+    hand.set_content(html)
+    hold = walk(hand, controls, nudged, pass_through=["slider"])
+    assert hold.never_seen == [] and hold.of("box", "nudged") is None
+    assert str(hold.of("slider", "nudged")).startswith("slider, nudged: moved dx=+20 dy=+0")
+
+
 def test_a_selector_that_matches_several_is_refused_unless_named_and_its_count_is_compared(hand):
     """The first of several elements stood in for the control: the first
     taken away, the second slid into its place and the control "held". A

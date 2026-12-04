@@ -10061,3 +10061,102 @@ saying what it checks; its assertions are unchanged. The amp panel's walk
 now also holds the notes' summary. Each fix's test fails without it. The
 rack's six-channel tab row is left as it is, awaiting the owner. **Not
 run** on the real rig or with a real MIDI blend pedal. *(2026-12-04)*
+
+**The desk on a phone: stacked, no sideways scroll, every target a
+thumb.** At 932 px wide and under (every phone held either way:
+`R.deskStacked`), `#desk` is one column, the Rack skin only; wider, it is
+the laptop's desk, unchanged. `/` still opens what it did. The message
+line and Undo are held at the top of the screen, so what a press far down
+or in the panel says is always in sight. Then the top row's plates
+wrapped in their own order (Rig, Status, Load and Master, Mute and Mode);
+then **Song first**, so Next is on the first screen upright, then Tuner
+and Record; the rack; the mix. The rack shows eight units of three rows
+(name; dials; handle, More, Remove, pedal and light), scrolling inside its
+frame past eight; a unit's left ear becomes a 44 px handle and the right
+ear is not drawn. The rack's tabs wrap into even rows (`R.deskTabGrid`:
+six channels and Master in rows of four and three upright, one row
+sideways), the Mix plate shows every channel up to what fits at 46 px a
+strip (`R.deskMixColumns`: six at 360 px), and both are decided by the
+count and the width only: they change when a rig loads with other
+channels or the phone is turned, and are kept while no rig is loaded
+(`R.deskKeptGrid`), so a rig going down and up moves nothing. The panel
+opens over the whole column under the line, its seven tabs and Close in
+rows, and what it covers is `inert` meanwhile; its rows wrap where the
+laptop's sit on one line. Every target is 44 px each way, More, Master's
+fader and value field, the dials, the cuffs (44 along the lane, picked by
+the first move when two overlap: `R.deskCuffPick`'s new `grab`) and
+everything in the panel and the pedal's popover. What Play holds keeps
+its place and size but is drawn as the plate's card with muted words,
+6.7:1, not faded to 3.9:1 (observation 36). `tests/test_ui_desk_phone.py`
+(46 tests) holds it at 360, 390, 430 and 844x390: rig.js's decisions;
+the order; no sideways scroll, nothing past the window and no untitled
+cut text with one, four and six channels and long rig, plugin and channel
+names, in Play and Edit; every target 44 px on the screen, in each panel
+tab at its start and end, a plugin's, a channel's and the amp's panels,
+the cuffs and the popover; the tabs' rows, and again with the phone
+turned; held keys' contrast; and two `assert_holds` walks per size (the
+laptop walk's states, and the rig down and up, recording, Next, no
+setlist, a message, Stop armed, Play and Edit). No existing test changed.
+**More on the laptop stays 40 px**: 44 fits in the key room without
+moving Remove or the panel's edge, but `test_ui_desk_keys.py` holds it at
+40, so it is left for the owner to decide. **Known**: on the laptop, held
+keys are still faded to about 3.9:1, and a bypassed unit's dial names to
+2.4:1 on both (observation 30); sideways, a rig's row in the panel puts
+its keys under its name though they would fit beside it. **Not run** on a
+real phone: touch, a swipe inside the rack's frame, the on-screen
+keyboard under the fixed line, safe areas and notches, pinch zoom.
+*(2026-12-04)*
+
+**The desk on a phone: the review's fixes.** *Touch:* a finger scrolls
+unless it clearly means a control. A dial turns only for a finger going
+across first, 8 px (`R.deskTouchAcross`), right for up, and the page is
+held still meanwhile; a mix fader, a unit's handle and a cuff in Play take
+a finger only from the cap or after a 250 ms hold (`R.deskTouchHold`),
+so a swipe that starts elsewhere on them scrolls and sends nothing.
+Master's range, the browser's own, jumped to where a finger landed, so a
+swipe through it set the master; on a phone it takes no pointer and its
+box moves it for a finger going across (`deskRangeAcross`). A dial's
+finger turn was also dropped at once, its first capture's loss mistaken
+for the dial's. Mouse and pen, and the laptop, are as they were.
+*The rack:* as tall as the loaded rig's busiest tab needs, 1 to 8 units
+(`R.deskRackUnits`), decided when a rig loads or switches and kept while
+it is down and through Edit; past that it scrolls in its frame.
+*Close cuffs* are picked by which side of their midpoint the press lands
+(`R.deskCuffPickAt`), so a 40-60 pair can be narrowed. *Mute* is in the
+band beside Undo, in sight with the panel open; Mode takes its row. *The
+panel* spans the window (sideways, its seven tabs and Close one row),
+holds the page still while open (`overscroll-behavior: contain`, the
+root's scroll locked) and on close scrolls its opener into sight. *A
+rig's row* has Switch and Delete beside its name where they fit with
+twelve letters of it. *The fit check* counts only what shows of a target
+past its clipping ancestors. *The width*: a phone's browser widened its
+layout to the laptop's desk once drawn, keeping the desk the laptop's; it
+is now decided from the media query and set as the frame is built. The
+stacked order and band test was updated to the review's new order (Mute
+out of its plate). `tests/test_ui_desk_phone.py` (70 tests) adds real
+touch through the browser's input at 360 and 844x390, and the rig down/up
+walk holds all six strips (it fails with the mix's keep broken) and a unit
+added in Edit. Each fix's test fails without it. **Not run** on a real
+phone. *(2026-12-04)*
+
+**The rack frame lets a swipe at its end go on to the page.** The review
+asked for `overscroll-behavior: contain` on the phone's rack frame; on one
+that could not scroll it held the page still under the whole rack, and on
+one that could (more than eight units, 1080 px) a swipe at its end stayed
+there. It is dropped: sized to the rig, the frame seldom scrolls, and
+where it does the browser's own chaining hands the page a swipe at its
+end. The panel's list keeps it (the page under it is locked). A new test
+scrolls a nine-unit frame to each end and the next swipe the page; it
+fails with `contain` back. *(2026-12-04)*
+
+**The desk on a phone: the re-review's four.** A cuff in Edit takes a
+finger only once held a moment, as the fader's lane and a unit's handle
+do, so a swipe through the mix that starts on one scrolls and moves no
+fade. The phone's walks hold Master's slider as well as its box: the
+slider takes no pointer there, so `layout_hold` gains `pass_through`,
+naming a control measured but not hit-tested (default none, so every
+other walk is as it was). A new walk lets the page go however the panel
+closes: on a rig switch and on Play, not only Close. The breakpoint is in
+one place, `R.deskPhoneQuery` from `DESK_PHONE_MAX`; `R.deskStacked`, read
+by nothing but its test, is gone, and the query itself is tested, matched
+in a window at each width. Each fix's test fails without it. *(2026-12-04)*
