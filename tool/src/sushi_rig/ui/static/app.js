@@ -412,8 +412,9 @@ function noteElsewhere(log, agentStart) {
 
 function fail(title, result, action = null) {
   state.failures.unshift({ title, reason: result.reason, code: result.code || null, action, at: new Date(), lock: !!result.lock,
-    // The desk's own few words for it, where it has them (`R.deskLifecycleWords`).
-    words: result.words || null });
+    // The desk's own few words for it, where it has them (`R.deskLifecycleWords`),
+    // and a lifecycle refusal's op, for when it is over (`R.deskRefusalOver`).
+    words: result.words || null, op: result.op || null });
   state.failures.length = Math.min(state.failures.length, 4);
 }
 
@@ -593,6 +594,8 @@ async function refreshMidi(force = false) {
   const answer = await request("GET", "/midi");
   if (state.midiFor !== run) return false;
   state.midi = answer;
+  // The run it answered for: one read before a restart says what waited then.
+  state.midiRun = run;
   return true;
 }
 
@@ -2217,7 +2220,7 @@ async function lifecycle(op, name, opts = {}) {
     // dropping them is a second, deliberate tap, never the default.
     const discard = op === "restart" && answer.code === "unsaved"
       ? { label: "Restart anyway", run: () => lifecycle("restart", name, { ...opts, discard: true }) } : null;
-    fail(said.title, { reason: said.reason, code: answer.code, words: R.deskLifecycleWords(op, name, answer) }, discard);
+    fail(said.title, { reason: said.reason, code: answer.code, words: R.deskLifecycleWords(op, name, answer), op }, discard);
   }
   render();
   kick();
@@ -10076,7 +10079,8 @@ function deskFaderBind(s) {
     live = !!ctx.live;
     s.live = live;
     if (s.drawCuffs) s.drawCuffs();
-    driven = live ? blendOf(s.name) : null;
+    // Which pedal, and how, for its title: GET /midi's map beside the file's.
+    driven = live ? R.deskDriver(s.name, blendOf(s.name), pedalBoard()) : null;
     if (ctx.live) ctrl = R.gainControl(ctx.live, s.send);
     // Mid-drag, with a value on its way, the cap stays under the hand.
     if (drag && sender.busy(key)) { draw(current); return; }
@@ -11590,6 +11594,17 @@ function renderDesk(regions, model = null, unsaved = null) {
   if (deskHeldSaid) actResult({ id: actId(deskHeldSaid, "h"), ok: false, title: deskHeldSaid.text, detail: deskHeldSaid.title });
   // What a pedal's assignment said, as the Pedals section says it on the rack.
   if (state.pedalUi.result) actResult({ id: actId(state.pedalUi.result, "q"), ...rigFileWords(state.pedalUi.result) });
+  // The rig file's pedal settings waiting for a restart, while they wait:
+  // the old Pedals section's words, without its Restart.
+  const behind = R.deskPedalBehind(pedalBoard(), { current: state.midiRun === runKey() });
+  if (behind) actResult(behind);
+  // A refused start of this page's, over once a rig has come up since: it
+  // goes from the line to Messages' past, as the lamp's own item does.
+  for (const f of [...state.failures]) {
+    const over = R.deskRefusalOver(f, health);
+    if (over === "down") f.down = true;
+    else if (over === "over") state.failures.splice(state.failures.indexOf(f), 1);
+  }
   // What the Takes tab's calls said, as the old takes folder and player say
   // it: Open folder's answer, and the takes not read.
   if (state.takesOpen.result) {

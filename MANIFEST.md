@@ -10424,3 +10424,53 @@ dial was held); and the held plugin removed, failing on master for the
 turn it sent. The old page's four HELDSLOT tests
 asserted the new chain drawn while the dial was held, which the owner's
 choice rules out. **Not run** on the rig. *(2026-12-05)*
+
+**The desk's messages: a failed rig, a pedal not playing yet, a fader a
+pedal sets.** The owner asked (5 Dec 2026) for all three in the existing
+messages box: each is said on the message line and in Messages, with no
+new band, badge or mark, and no key inside a message; it says in words
+what to press, and the player presses the desk's own key. *A failed
+rig:* the desk already said most of this through its lamps, so that
+voice says more rather than a second one starting. A failure a restart
+brings back, on a rig that is up and not busy, is said on the line by
+what failed and the keys (`R.deskBroken`): "Amp exited · Stop, then
+Start" (a crash recorded for the amp, or an amp the run's warnings say
+did not start), "Sushi unreachable · Stop, then Start" (Sushi not
+answering while the rig is up), and "<part> not running"; the title and
+the Messages entry give the cause and "To bring it back, press Stop (it
+asks: press it again), then Start, which starts <rig> again". What a
+restart cannot mend, or is mending, is said as before. A refused Start,
+and a restart refused with the rig left down, add "Press Start to try
+again." to their title (`R.deskRefusalWords`), not where the cause is a
+rig already running or a file gone; the page's own refusal goes from the
+line to Messages' past once a rig has come up since (`R.deskRefusalOver`),
+as the lamp's items do. A meter read failing already fades the meters
+and says nothing; a test now holds that. *Not playing yet:* a pedal
+setting written to the rig file that waits for a restart is a message,
+"Not playing yet", its title the old Pedals section's words and
+"Restart to play it: press Stop (it asks: press it again), then Start,
+which starts <rig> again" (`R.deskPedalBehind`); it goes once the rig
+has started again from its file. The old offer keys are not on the desk.
+*A fader a pedal sets:* a channel whose volume a pedal drives was
+already held on the desk but its title called the pedal "a MIDI blend".
+Its title now names the device and the pedal and how it drives the
+fader ("Driven by fbv's pedal, the pedal on vocal's volume: it follows
+the pedal, so it is not set from here …"), with "Not playing yet" where
+that waits for a restart (`R.deskDriver`); touched, dragged, keyed or
+wheeled, the line says "Pedal sets it" and nothing is sent, and the cap
+stays where the pedal put it. No mark on the fader. Tests:
+`test_ui_desk_messages.py` (the decisions' cases; in Chromium the amp
+exited, Sushi not answering, a Start refused, the meters faded, a pedal
+setting waiting and one assigned from the desk's pedal key, the driven
+fader dragged, keyed and wheeled, and a nothing-moves walk through the
+pedal messages at 1280 and 390 px); the amp exited, Sushi not answering
+and a Start refused added to the laptop's nothing-moves walk, the first
+two to the phone's, and the refused Start to the phone's rig-down walk
+(on the phone the rack's units go with the rig, so it is walked where
+they are not watched). Every new test fails on master but the meters'
+guard. *Known gap:* which channels a pedal drives is read from the rig
+file, so a pedal moved off a channel's volume in the file frees its
+fader before the restart that frees it in Sushi; that was so before.
+**Not run** on the rig: crashes, Sushi refusing, a refused start, a
+restart compiling the pedals and the pedal moving a volume were all the
+stand-ins'. *(2026-12-05)*

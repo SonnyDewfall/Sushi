@@ -38,8 +38,8 @@ pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
-from test_ui_desk import (DESK, LONG_ARM_MS, agent_silent, engine_down, modes, muted, plugin_off,  # noqa: E402
-                          problems, question, switching)
+from test_ui_desk import (DESK, LONG_ARM_MS, agent_silent, amp_exited, engine_down, modes, muted,  # noqa: E402
+                          plugin_off, problems, question, start_refused, sushi_silent, switching)
 from test_ui_desk import held_in_play as play_held  # noqa: E402
 from test_ui_desk import until  # noqa: E402
 from test_ui_desk_keys import plugins  # noqa: E402
@@ -1147,7 +1147,9 @@ FIRST_UNIT = {f"first unit's {part}": f'.desk-unit[data-slot="0"] {sel}'
 def test_nothing_moves_on_the_stacked_desk_in_any_state(browser, size):
     """REAL-RIG.md section 3 on a phone: the laptop walk's states (muted, a
     problem and two, a plugin off, a question, a rig switching, the engine
-    down, the agent silent, Play and Edit, a press Play holds) over the
+    down, the amp exited, Sushi not answering, the agent silent, Play and
+    Edit, a press Play holds; a start refused is walked with the rig down,
+    below) over the
     harder stand-in, every part where it was and the size it was.
     `assert_holds`, strict but for one opt-out by name: the page is taller
     than the window, so a press scrolls it to what it presses, and the
@@ -1157,7 +1159,8 @@ def test_nothing_moves_on_the_stacked_desk_in_any_state(browser, size):
         page = phone_page(browser, s, size)
         p = page.page
         states = {**muted(), **problems(s, 1), **problems(s, 2), **plugin_off(s), **question(), **switching(s),
-                  "the engine down": engine_down(s), **agent_silent(), **modes(), **play_held(s)}
+                  "the engine down": engine_down(s), **amp_exited(s), **sushi_silent(s),
+                  **agent_silent(), **modes(), **play_held(s)}
         controls = {**phone_controls(8), **STRIPS, **FIRST_UNIT}
         hold = assert_holds(p, controls, states, restore_scroll=True, pass_through=PASS_THROUGH)
         assert hold.never_seen == [] and set(hold.seen) == {*states, *(f"after {name}" for name in states)}
@@ -1171,7 +1174,8 @@ def test_nothing_moves_through_the_rig_down_and_up_recording_a_song_a_message_an
     and the rack's three units' height kept while none is loaded), a plugin
     added in Edit past that height (it scrolls in the frame; the mix stays),
     recording and no recorder, Next pressed and no setlist, a message
-    arriving, Stop armed, and Play and Edit. `assert_holds`, the same
+    arriving, Stop armed, a start refused and Start pressed again once it
+    starts, and Play and Edit. `assert_holds`, the same
     opt-out as above."""
     s = setlist_served(record=True, library=fixture_library)
     try:
@@ -1228,8 +1232,10 @@ def test_nothing_moves_through_the_rig_down_and_up_recording_a_song_a_message_an
                 expect(p.locator(".desk-power")).to_have_text("Stop")
             return {"Stop armed": (enter, leave)}
 
-        states = {**down_and_up(), **added_in_edit(), **record_states(), **song_states(s), **problems(s, 1),
-                  **stop_armed(), **modes()}
+        # A start refused is the rig down too, so it is walked here, where
+        # the rack's units are not watched (they go with the rig).
+        states = {**down_and_up(), **start_refused(s), **added_in_edit(), **record_states(), **song_states(s),
+                  **problems(s, 1), **stop_armed(), **modes()}
         hold = assert_holds(p, {**phone_controls(3), **SIX_STRIPS}, states, restore_scroll=True,
                             pass_through=PASS_THROUGH)
         assert hold.never_seen == [] and set(hold.seen) == {*states, *(f"after {name}" for name in states)}
