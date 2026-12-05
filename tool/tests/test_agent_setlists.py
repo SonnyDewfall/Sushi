@@ -435,6 +435,111 @@ def test_a_jump_base_that_is_not_one_is_400_and_one_without_base_is_as_before(tm
     served(agent, test)
 
 
+def test_a_play_with_its_base_goes_when_the_songs_are_as_shown_and_is_refused_changed_when_not(tmp_path):
+    """SONGGUARD: the desk's Go on a setlist that is not playing says the
+    songs it was chosen from, as a jump does. The same songs, it plays at
+    once; reordered or edited by hand since, it is refused `changed` and
+    nothing switches, where without `base` it played whatever is that song
+    now."""
+    agent, fake, world, runner = setlist_agent(tmp_path, gig=["guitar_vocal", "lead", "clean"])
+    shown = [{"rig": "guitar_vocal"}, {"rig": "lead"}, {"rig": "clean"}]
+
+    async def test(client):
+        S.write(tmp_path, "gig", S.dump((S.Song("guitar_vocal"), S.Song("clean"), S.Song("lead"))).encode())
+        before = dict(world.state)
+        r = await client.post("/rig/setlist/play", json={"setlist": "gig", "song": 2, "base": {"songs": shown}})
+        said = await r.json()
+        assert r.status == 409 and said["code"] == "changed", said
+        assert "gig's songs have changed" in said["reason"] and "nothing was switched" in said["reason"]
+        assert runner.calls == [] and fake.writes() == [] and world.state == before
+        r = await client.post("/rig/setlist/play", json={"setlist": "gig", "song": 2,
+                                                        "base": {"songs": [shown[0], shown[2], shown[1]]}})
+        said = await r.json()
+        assert r.status == 200 and said["song"] == 2 and said["rig"] == "lead", said
+        assert world.state["setlist"] == {"name": "gig", "song": 2}
+
+    served(agent, test)
+
+
+def test_a_play_base_is_read_as_one_whatever_is_inside_it(tmp_path):
+    """`base` as Play reads it (the review of #314: this test was all 400s,
+    which master gave as well, base being a key nobody read there). What is
+    wrong inside a base is said, 400, and nothing plays; an empty list of
+    songs is a base, refused `changed` for a setlist that has songs; songs
+    named twice are compared as they stand; and the base as the file is
+    plays. Without `base`, as before."""
+    agent, fake, world, runner = setlist_agent(tmp_path, gig=["lead", "lead", "clean"])
+    as_read = [{"rig": "lead"}, {"rig": "lead"}, {"rig": "clean"}]
+
+    async def test(client):
+        async def play(base, song=1):
+            r = await client.post("/rig/setlist/play", json={"setlist": "gig", "song": song, "base": base})
+            return r.status, await r.json()
+
+        for base, says in (({}, "base.songs required"), ({"songs": [{"tempo": 1}]}, "base cannot be read"),
+                           ({"songs": [], "setlist": "gig"}, "nobody reads base.setlist"),
+                           ({"songs": "gig"}, "base cannot be read"),
+                           ({"songs": as_read, "playing": 5}, "base.playing is the setlist shown playing"),
+                           ({"songs": as_read, "playing": "../gig"}, "base.playing is the setlist shown playing")):
+            status, said = await play(base)
+            assert status == 400 and says in said["reason"], (base, said)
+        status, said = await play([])
+        assert status == 400 and "base must be an object" in said["reason"], said
+        assert "setlist" not in world.state and runner.calls == [] and fake.writes() == []
+        status, said = await play({"songs": []})
+        assert status == 409 and said["code"] == "changed", said
+        status, said = await play({"songs": as_read[:2]})
+        assert status == 409 and said["code"] == "changed", said
+        assert "setlist" not in world.state and runner.calls == [] and fake.writes() == []
+        # Named twice, as the file has it: the song asked for plays.
+        status, said = await play({"songs": as_read, "playing": None}, song=2)
+        assert status == 200 and said["song"] == 2 and said["rig"] == "clean", said
+        assert world.state["setlist"] == {"name": "gig", "song": 2}
+        status, said = await play({"songs": as_read, "playing": "gig"}, song=1)
+        assert status == 200 and said["song"] == 1 and said["rig"] == "lead", said
+        assert world.state["setlist"] == {"name": "gig", "song": 1}
+        r = await client.post("/rig/setlist/play", json={"setlist": "gig", "song": 0})
+        assert r.status == 200 and (await r.json())["song"] == 0
+
+    served(agent, test)
+
+
+@pytest.mark.parametrize("since", ["C pressed", "left", "another played", "none shown, gig played"])
+def test_a_play_base_says_the_setlist_shown_playing_never_its_song(tmp_path, since):
+    """The review of #314: Go after a press of C the page has not seen yet
+    plays at once (the song playing is never in a Play's base); after a
+    Leave, or another setlist played, since the list was shown, it is
+    refused `changed` and nothing switches."""
+    agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0), gig=["guitar_vocal", "lead", "clean"],
+                                               other=["guitar_vocal", "clean"])
+    as_read = [{"rig": "guitar_vocal"}, {"rig": "lead"}, {"rig": "clean"}]
+    shown = None if since.startswith("none shown") else "gig"
+
+    async def test(client):
+        if since == "C pressed":
+            r = await client.post("/rig/setlist/next")
+        elif since == "left":
+            r = await client.post("/rig/setlist/leave")
+        elif since == "another played":
+            r = await client.post("/rig/setlist/play", json={"setlist": "other", "song": 0})
+        else:
+            r = await client.post("/rig/setlist/play", json={"setlist": "gig", "song": 0})
+        assert r.status == 200, await r.json()
+        before, calls = dict(world.state), list(runner.calls)
+        r = await client.post("/rig/setlist/play", json={"setlist": "gig", "song": 2,
+                                                        "base": {"songs": as_read, "playing": shown}})
+        said = await r.json()
+        if since == "C pressed":
+            assert r.status == 200 and said["song"] == 2 and said["rig"] == "clean", said
+            assert world.state["setlist"] == {"name": "gig", "song": 2}
+            return
+        assert r.status == 409 and said["code"] == "changed", said
+        assert "nothing was switched" in said["reason"], said
+        assert world.state == before and runner.calls == calls
+
+    served(agent, test)
+
+
 def test_go_to_a_song_and_its_refusals(tmp_path):
     agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0), gig=["guitar_vocal", "gone", "clean"])
 

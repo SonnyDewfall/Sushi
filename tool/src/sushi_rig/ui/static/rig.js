@@ -6061,6 +6061,34 @@ export function deskRackCount(units, shown = DESK_UNITS) {
   return { label: `+${past} more`, title: `${all} plugins on this chain, ${shown} in sight: the rack scrolls to show the rest.` };
 }
 
+// Whether processor `name` is on the rig as `live` (GET /live) last read it,
+// on any chain. Not read yet is not gone: true.
+export function processorOnRig(live, name) {
+  if (!live || !live.tracks || typeof live.tracks !== "object") return true;
+  return Object.values(live.tracks).some((names) => Array.isArray(names) && names.includes(name));
+}
+
+// The rack with a dial held (HELDSLOT; the owner's choice A, 5 Dec 2026:
+// "nothing moves" is the desk's first rule, and a hold lasts seconds).
+// `held` is the plugin whose dial has the hand now (null: none), `was` the
+// one held when the rack was last drawn, `live` the rig as last read.
+// Held, the places stay as they were drawn (`hold`), whatever was added,
+// moved or removed elsewhere: nothing is drawn again under the hand, so
+// nothing is drawn twice or dropped (the rack drawn again around a place
+// kept for the hand did both). Let go, the chain as it is now; and where
+// the held plugin was removed meanwhile, `gone` says so on the line, in
+// two words, the detail in its title. A turn goes to its plugin by its
+// name, the agent's id for it, never by its place, and to nothing once it
+// has gone (`processorOnRig`).
+export function deskRackHold(held, was, live) {
+  if (held) return { hold: true, was: held, gone: null };
+  const gone = was && !processorOnRig(live, was)
+    ? { text: "Removed elsewhere",
+      title: `${was} was removed elsewhere while its dial was held: nothing was sent to it after. The rack shows the chain as it is now.` }
+    : null;
+  return { hold: false, was: null, gone };
+}
+
 // ---------------------------------------------------------------- the desk's panel (#desk)
 // The panel (the UI plan of 2 Dec 2026, its pull request 7; #280.3): one
 // panel that opens over the rack. Its first use is all of one plugin's
@@ -7013,8 +7041,12 @@ export function deskSongChoices(rigsAnswer, songs) {
 // and Remove (edits, held in Play). `row` is `setlistRows`'s; `running` the
 // rig up; `playing` the setlist playing (`{name, song}`) or null;
 // `pending` a song change in flight, `editing` an edit.
+// The Setlists tab's list shown but being read again (SONGGUARD): its
+// rows stay where they are, each key held until what comes back is drawn.
+export const DESK_SETLIST_READING = "Reading the setlist again: it may have changed since it was shown.";
+
 export function deskSongKeys(row, { setlist, count, locked = false, running = null, playing = null,
-  pending = false, editing = false } = {}) {
+  pending = false, editing = false, reading = false } = {}) {
   const here = !!playing && playing.name === setlist;
   const switches = !!running && row.rig !== running;
   // Go never asks (the owner, 3 Dec 2026): its title says what happens,
@@ -7025,12 +7057,14 @@ export function deskSongKeys(row, { setlist, count, locked = false, running = nu
   const verb = here ? `Go to song ${row.n}, ${row.title}` : `Play ${setlist} from song ${row.n}, ${row.title}`;
   const go = libKey("Go", verb, {
     action: "song", locked,
-    off: !running ? { text: "No rig", title: "Start a rig first: a song switches from the rig that is up." }
+    off: reading ? { text: "Reading…", title: DESK_SETLIST_READING }
+      : !running ? { text: "No rig", title: "Start a rig first: a song switches from the rig that is up." }
       : row.missing ? { text: "Missing", title: row.why } : now ? { text: "Playing", title: `Song ${row.n} is playing now.` } : null,
     busy: pending ? "Wait: a song change is under way." : null,
     title: `${verb}, on ${row.rig}${switches ? `: switches rig from ${running}.` : ", the rig up now: nothing switches."}${other}`
       + " Not an Undo step." });
-  const edit = (label, base, off) => libKey(label, base, { action: "setlist", locked, off,
+  const read = reading ? { text: "Reading…", title: DESK_SETLIST_READING } : null;
+  const edit = (label, base, off) => libKey(label, base, { action: "setlist", locked, off: read || off,
     busy: editing ? "One setlist change at a time: the last is still being written." : null, title: `${base}. Undo puts it back.` });
   const up = edit("Up", `Move song ${row.n}, ${row.title}, up`, row.index === 0 ? { text: "First", title: `Song ${row.n} is first.` } : null);
   const down = edit("Down", `Move song ${row.n}, ${row.title}, down`,
@@ -7038,6 +7072,19 @@ export function deskSongKeys(row, { setlist, count, locked = false, running = nu
   const remove = edit("Remove", `Remove song ${row.n}, ${row.title}, from ${setlist}`, null);
   return { go, up, down, remove, tag: now ? "Now" : row.missing ? "Missing" : "",
     tagTitle: now ? "The song playing" : row.missing ? row.why : "" };
+}
+
+// What a song's Go sends (SONGGUARD): Play, with what its list showed, the
+// songs as read and the setlist its key was drawn with playing (`playing`,
+// as `deskSongKeys` had it; none: null). The agent refuses it `changed`
+// where the songs have changed since (the number would name another song)
+// or another setlist plays than the one shown, or none (a Leave or a Play
+// elsewhere). Never which song plays: a press of C the page has not heard
+// of yet changes nothing the key names, and Go acts on one press (the
+// owner, 3 Dec 2026; the review of #314). Where nothing changed, it plays.
+export function deskGoCall({ setlist, songs, playing = null }, index) {
+  return { path: "/rig/setlist/play",
+    json: { setlist, song: index, base: { songs: songsBody(songs), playing: playing ? playing.name : null } } };
 }
 
 // The setlist's own keys: Leave (live: the rig stays up), Add (a song, the
@@ -7081,14 +7128,41 @@ export function deskAddPlaces(track, chosen = null) {
 // A plugin of the library's Add, at the place chosen: held in Play, off
 // where nothing can be added now (`addBlocked`'s reason) or the library
 // says it cannot be, busy while an add from this place is in flight.
-export function deskPluginKey(entry, { locked = false, blocked = null, adding = null, chain = null, place = null } = {}) {
+export function deskPluginKey(entry, { locked = false, blocked = null, adding = null, chain = null, place = null,
+  changed = null } = {}) {
   const view = libraryEntry(entry);
   const where = place ? ` ${place.toLowerCase()}` : "";
   return libKey("Add", `Add ${view.name}${chain ? ` to ${chain}` : ""}${where}`, {
     action: "add", locked, busy: adding ? `Adding ${adding}…` : null,
-    off: blocked ? { text: "Can't add", title: blocked } : !view.addable ? { text: "Can't add", title: `Cannot be added: ${view.why}` } : null,
+    off: changed ? { text: "Rig changed", title: changed }
+      : blocked ? { text: "Can't add", title: blocked } : !view.addable ? { text: "Can't add", title: `Cannot be added: ${view.why}` } : null,
     aria: `Add ${view.name}` });
 }
+
+// The run the Plugins tab adds to (RUNGUARD), as the old drawer kept it:
+// `opened`, the run it was opened on (the page's `shownRun()` then, the
+// JSON of `rigIdentity`: [config_name, rig, started_at, switches]), or,
+// opened while none was known, the first seen since. `now` another (a
+// switch, a restart) and its adds are off until it is opened again:
+// `changed` says why, naming the rig up now (`rig`), or, where the same
+// rig was started again and nothing switched, that it restarted. While no
+// run is known (`now` null: no rig up, or the agent not answering) nothing
+// is said here: the add itself is refused for that.
+export function deskPluginsRun(opened, now, rig = null) {
+  const run = opened ?? now ?? null;
+  if (run === null || now === null || now === run) return { run, changed: null };
+  const parse = (x) => { try { const v = JSON.parse(x); return Array.isArray(v) ? v : null; } catch { return null; } };
+  const [was, is] = [parse(run), parse(now)];
+  const restarted = !!was && !!is && was[0] !== null && was[0] === is[0] && was[3] === is[3] && was[2] !== is[2];
+  const changed = restarted ? "The rig restarted since Plugins was opened: close it and open it again to add to this run."
+    : `The rig changed since Plugins was opened (it is now ${rig || "another"}): close it and open it again to add to this one.`;
+  return { run, changed };
+}
+
+// What an add says when the rig changed between the Plugins tab's last
+// drawing and the press (`addPlugin`'s refusal, RUNGUARD), in the desk's
+// words: the key's own, and what to do in its title.
+export const DESK_ADD_RIG_CHANGED = { text: "Rig changed", title: "Open Plugins again" };
 
 // ---------------------------------------------------------------- the desk's Rig plate
 // The Rig plate's two keys (the plan's pull request 11; #280's point 7, the

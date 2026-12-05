@@ -181,6 +181,30 @@ def test_a_jump_is_changed_when_what_it_was_chosen_from_is_not_so():
     assert "songs have changed" in S.jump_changed(base, ("gig", 1), (Song("clean"), Song("lead", "Solo")))
 
 
+def test_a_play_is_changed_when_the_songs_it_was_chosen_from_are_not_so():
+    shown = songs("clean", "lead")
+    assert S.songs_changed("gig", shown, shown) is None
+    assert "gig's songs have changed" in S.songs_changed("gig", shown, songs("lead", "clean"))
+    assert "nothing was switched" in S.songs_changed("gig", shown, (Song("clean"), Song("lead", "Solo")))
+    assert S.songs_changed("gig", shown, songs("lead", "clean")) == S.jump_changed(("gig", 1, shown), ("gig", 1),
+                                                                                    songs("lead", "clean"))
+
+
+def test_a_play_is_changed_when_another_setlist_plays_than_the_one_shown_and_never_for_its_song():
+    """The review of #314: what plays now against what the page showed
+    playing (a name, None for none, `...` not said). C pressed since (the
+    same setlist at another song) is no change."""
+    assert S.playing_changed(..., ("gig", 1)) is None and S.playing_changed(..., None) is None
+    assert S.playing_changed("gig", ("gig", 0)) is None
+    assert S.playing_changed("gig", ("gig", 2)) is None, "C pressed since: the song is never asked"
+    assert S.playing_changed(None, None) is None
+    left = S.playing_changed("gig", None)
+    assert left.startswith("no setlist is playing now, not gig") and "nothing was switched" in left
+    assert S.playing_changed(None, ("gig", 0)).startswith("gig is playing now, where none was")
+    other = S.playing_changed("gig", ("other", 0))
+    assert other.startswith("other is playing now, not gig") and other.endswith("read it again")
+
+
 def test_play_starts_at_the_first_song_there_and_go_to_is_that_song_or_refused():
     given = songs("gone", "lead", "clean")
     assert S.first_song("gig", given, RIGS) == 1
