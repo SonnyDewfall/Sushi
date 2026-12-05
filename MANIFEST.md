@@ -10424,3 +10424,41 @@ dial was held); and the held plugin removed, failing on master for the
 turn it sent. The old page's four HELDSLOT tests
 asserted the new chain drawn while the dial was held, which the owner's
 choice rules out. **Not run** on the rig. *(2026-12-05)*
+
+**The owner's small desk additions** (the owner, 5 Dec 2026): seven of
+the old page's touches, on the desk, each in its own commit with desk
+tests in `tool/tests/test_ui_desk_adds.py` that fail on master and pass
+after, and each new state in a nothing-moves walk at 1280x800 and
+390x844. *TABMARKS.* An amp fault or a refused change is a dot on its
+chain's tab, in a place always there; what it is about is the tab's
+title under its name (`R.deskTabMarks`, the old `tabMarks`).
+*NOTMEASURED.* "Unmeasured" beside Up on the Rig plate when the rig's
+sound was not measured, the old glance's words in its title
+(`R.deskMeasured`); the word beside it is whole up to "Up 9 h 59 min",
+longer uptimes cut with all of it in the title. *PHONEURL.* The address
+to open on a phone, as links, or "Localhost only", "No network" or "Not
+said", in Help, a Phone section last, so nothing above it moves
+(`R.deskPhone`); on the laptop it is below Help's fold. *TYPEDVOL.* A
+strip's level is a field to type into, as the old strip's was; what is
+half typed survives a redraw, and is given back to the new strip when
+its channel's strip must be rebuilt (`R.deskVolumeTyped`). On a phone
+the field is a thumb high, its fader 12 px shorter. *MONOMARK.* A mono
+plugin's unit is marked "Mono" under its name, a warning where a stereo
+plugin comes before it (`R.deskMono`). *PLUGNAME.* The plugin's own
+name, from the library, else its profile, else its URI's end, under the
+unit's name, written in place when the library answers late
+(`R.deskPluginName`). *STRIPTAB.* A press on a channel's strip, off its
+fader, cuffs, level and More, opens its chain's tab, in Play as in Edit;
+the open tab's strip is marked, as the tab is, and a fader dragged and
+let go over the strip moves the fader only (`R.deskStripTab`). The
+master has no strip on the desk. *SETLISTDRAG.* In the Setlists tab, in
+Edit, Add carries the rig chosen into a gap among the songs, by the
+desk's drag rules (4 px, or a hold on a phone; Escape or a drop
+elsewhere sends nothing); the gap is drawn over the songs with the song
+it would be, nothing moving for it (`R.deskSongGap`). *BACK*, a key to
+go back a song, is not built: the Song plate's well and Next fill it,
+and it would not fit without moving one. Existing tests changed for the
+level now being a field (the mix and phone suites read it as a value),
+a unit's name now inside a label (the rack suite finds its dials from
+the unit), and a strip name's title now two lines (the mix suite reads
+its first). **Not run** on the rig. *(2026-12-05)*
