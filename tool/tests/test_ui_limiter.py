@@ -82,33 +82,6 @@ def test_the_limiter_is_its_own_line_never_a_unit(blank):
     assert out["bypassed"]["bypassed"] is True and "bypassed" in out["bypassed"]["text"]
 
 
-def test_the_master_tab_shows_the_limiter_and_the_master_fader_stops_at_unity(browser):
-    with Served() as served:
-        page = rack_page(browser, served)
-        p = page.page
-        tab(p, "Master").click()
-        line = p.locator(".track .limiter")
-        expect(line).to_contain_text("Limiter: mda Limiter at −1.0 dBFS")
-        expect(p.locator('.unit[data-unit="master_limiter"]')).to_have_count(0)
-        master = p.locator("header.bar").get_by_role("group", name="Master volume")
-        fader = master.get_by_role("slider", name="Master volume")
-        expect(fader).to_have_attribute("max", "0")
-        field = master.get_by_role("textbox", name="Master volume value")
-        field.click()
-        p.keyboard.type("+4")
-        p.keyboard.press("Enter")
-        # Typed over the top: held to it, and the agent sent unity, never more.
-        until(lambda: abs(served.rig.info["master"]["gain"]["value"] - MASTER_GAIN_MAX) < 1e-6)
-        expect(field).to_have_value("0.0 dB")
-        field.fill("-6")
-        p.keyboard.press("Enter")
-        until(lambda: abs(served.rig.info["master"]["gain"]["value"] - level_to_gain(-6.0)) < 1e-6)
-        fader.focus()
-        p.keyboard.press("End")
-        until(lambda: abs(served.rig.info["master"]["gain"]["value"] - MASTER_GAIN_MAX) < 1e-6)
-        page.close()
-
-
 def test_a_master_over_the_top_is_not_turned_down_by_a_step_up(browser):
     hot = level_to_gain(6.0)
     with Served() as served:
