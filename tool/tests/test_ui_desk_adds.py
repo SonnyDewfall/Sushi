@@ -23,6 +23,8 @@ measurement as the phone walks do).
   written in place when the library answers late.
 - STRIPTAB: a press on a channel's strip, off its fader, cuffs, level and
   More, opens its chain's tab; the open tab's strip is marked.
+- SETLISTDRAG: in the Setlists tab, in Edit, the rig chosen carried by
+  Add into a gap among the songs, as the old drawer's rig was dragged.
 
 Not here: the real rig, Carla and a real phone.
 """
@@ -987,4 +989,231 @@ def test_nothing_moves_as_a_strip_opens_its_chain(browser, size):
         parts.update({f"tab {name}": f'.desk-rack .desk-tab[data-tab="{name}"]' for name in ("board", "vocal", "master")})
         hold(p, size, parts, {"the vocal's strip pressed": (by_strip("vocal"), by_strip("board")),
                               "the master's tab": (master, by_strip("board")), **modes()})
+        page.close()
+
+
+# --------------------------------------------------------------------------- #
+# SETLISTDRAG: the rig chosen dragged by Add into a gap among the songs
+# --------------------------------------------------------------------------- #
+
+def test_the_gap_a_carried_rig_lands_in_is_the_nearest_between_two_songs(blank):
+    got = rigjs(blank, """
+      const gap = (y, n = 3) => R.deskSongGap(y, 100, 52, 44, n);
+      return {at: [gap(50), gap(100), gap(121), gap(123), gap(148), gap(173), gap(175), gap(300), gap(500)],
+              none: [R.deskSongGap(120, 100, 52, 44, 0), R.deskSongGap(null, 100, 52, 44, 3), R.deskSongGap(120, 100, 0, 44, 3)],
+              says: R.deskSongGapSays(1, 'fuzz-lead', 'friday'), first: R.deskSongGapSays(0, 'clean', 'friday')};""")
+    # Song k spans 100 + 52k to 144 + 52k, its middle 122 + 52k.
+    assert got["at"] == [0, 0, 0, 1, 1, 1, 2, 3, 3]
+    assert got["none"] == [0, 0, 0]
+    assert got["says"] == {"label": "2 fuzz-lead", "title": "Let go to add fuzz-lead to friday as song 2. Undo takes it out."}
+    assert got["first"]["label"] == "1 clean"
+
+
+from test_ui_desk_library import checked_out, songs_of  # noqa: E402
+
+
+def lib(p, id_):
+    return p.locator(f'#desk-panel [data-key="{id_}"]')
+
+
+def set_open(p, edit=True):
+    """The Setlists tab open from the Song plate, friday's three songs shown,
+    fuzz-lead chosen to add."""
+    p.locator('[data-opener="song"]').click()
+    expect(p.locator('.desk-panel-tab[data-tab="setlists"]')).to_have_attribute("aria-selected", "true")
+    expect(p.locator("#desk-panel .desk-lib-song .desk-lib-name")).to_have_text(["Opener", "clean", "electric-delay"])
+    p.locator('#desk-panel select[name="desk-song-rig"]').select_option("fuzz-lead")
+    expect(lib(p, "s:add")).not_to_have_attribute("aria-disabled", "true") if edit else None
+
+
+def songs(p):
+    return p.locator("#desk-panel .desk-lib-song")
+
+
+def gap_line(p):
+    return p.locator("#desk-panel .desk-song-gap")
+
+
+def between(p, n):
+    """A point in the space above song `n` (0-based; `n` the count: below
+    the last), a third across."""
+    rows = songs(p)
+    if n < rows.count():
+        b = rows.nth(n).bounding_box()
+        return b["x"] + b["width"] / 3, b["y"] - 3
+    b = rows.nth(n - 1).bounding_box()
+    return b["x"] + b["width"] / 3, b["y"] + b["height"] + 3
+
+
+def carried(p, to, steps=12):
+    """Add pressed, moved past the drag's start and on to `to`, held there."""
+    b = lib(p, "s:add").bounding_box()
+    x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+    p.mouse.move(x, y)
+    p.mouse.down()
+    p.mouse.move(x, y - 10, steps=2)
+    p.mouse.move(*to, steps=steps)
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_rig_carried_by_add_lands_in_the_gap_and_undo_takes_it_out(browser, size):
+    """The old drawer's test_a_rig_dragged_from_the_library_lands_in_the_gap_
+    and_undo_takes_it_out, on the desk: the gap between songs 1 and 2 says
+    "2 fuzz-lead" while it is held there, and let go there the rig is song 2,
+    one Undo step. Below the last song, it is the last."""
+    with Served(save=True) as s:
+        checked_out(s)
+        page = sized(browser, s, size, edit=True)
+        p = page.page
+        set_open(p)
+        expect(lib(p, "s:add")).to_have_attribute("title", re.compile(r"or drag it into a gap among the songs"))
+        expect(gap_line(p)).to_be_hidden()
+        carried(p, between(p, 1))
+        expect(gap_line(p)).to_be_visible()
+        expect(gap_line(p)).to_have_text("2 fuzz-lead")
+        expect(lib(p, "s:add")).to_have_class(re.compile(r"\blifted\b"))
+        # Drawn in the space between songs 1 and 2, over them.
+        g, one, two = gap_line(p).bounding_box(), songs(p).nth(0).bounding_box(), songs(p).nth(1).bounding_box()
+        middle = g["y"] + g["height"] / 2
+        assert one["y"] + one["height"] <= middle + 0.5 and middle <= two["y"] + 0.5, (g, one, two)
+        p.mouse.up()
+        until(lambda: songs_of(s) == ["electric_board", "fuzz-lead", "clean", "electric-delay"])
+        expect(songs(p).locator(".desk-lib-name")).to_have_text(["Opener", "fuzz-lead", "clean", "electric-delay"])
+        expect(gap_line(p)).to_be_hidden()
+        expect(lib(p, "s:add")).not_to_have_class(re.compile(r"\blifted\b"))
+        expect(p.locator(".desk-undo")).to_have_attribute("title", "Undo songs of friday")
+        p.locator(".desk-undo").click()
+        until(lambda: songs_of(s) == ["electric_board", "clean", "electric-delay"])
+        expect(songs(p).locator(".desk-lib-name")).to_have_text(["Opener", "clean", "electric-delay"])
+        # Below the last song: the last.
+        p.locator('#desk-panel select[name="desk-song-rig"]').select_option("fuzz-lead")
+        carried(p, between(p, 3))
+        expect(gap_line(p)).to_have_text("4 fuzz-lead")
+        p.mouse.up()
+        until(lambda: songs_of(s) == ["electric_board", "clean", "electric-delay", "fuzz-lead"])
+        no_sideways(p)
+        page.close()
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_carried_rig_let_go_away_from_the_songs_or_escaped_adds_nothing_and_a_press_is_add(browser, size):
+    """The old drawer's test_a_drag_let_go_away_from_the_setlist_adds_nothing,
+    on the desk; Escape lets it go too; and a press of Add unmoved is Add, at
+    the place chosen (the end)."""
+    with Served(save=True) as s:
+        checked_out(s)
+        page = sized(browser, s, size, edit=True)
+        p = page.page
+        set_open(p)
+        carried(p, between(p, 1))
+        expect(gap_line(p)).to_have_text("2 fuzz-lead")
+        b = lib(p, "s:add").bounding_box()
+        p.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2, steps=8)
+        expect(gap_line(p)).to_be_hidden()
+        p.mouse.up()
+        carried(p, between(p, 1))
+        expect(gap_line(p)).to_be_visible()
+        p.keyboard.press("Escape")
+        expect(gap_line(p)).to_be_hidden()
+        p.mouse.up()
+        p.wait_for_timeout(300)
+        assert songs_of(s) == ["electric_board", "clean", "electric-delay"]
+        expect(songs(p)).to_have_count(3)
+        lib(p, "s:add").click()
+        until(lambda: songs_of(s) == ["electric_board", "clean", "electric-delay", "fuzz-lead"])
+        page.close()
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_in_play_add_carries_nothing(browser, size):
+    """Play holds Add, and so its drag: carried to a gap, no gap is drawn,
+    nothing is added; a press says "Edit first"."""
+    with Served(save=True) as s:
+        checked_out(s)
+        page = sized(browser, s, size)
+        p = page.page
+        set_open(p, edit=False)
+        carried(p, between(p, 1))
+        p.wait_for_timeout(200)
+        expect(gap_line(p)).to_be_hidden()
+        p.mouse.up()
+        p.wait_for_timeout(300)
+        assert songs_of(s) == ["electric_board", "clean", "electric-delay"]
+        lib(p, "s:add").click(force=True)
+        expect(p.locator(".desk-msg-text")).to_have_text(re.compile("Edit first"))
+        assert songs_of(s) == ["electric_board", "clean", "electric-delay"]
+        page.close()
+
+
+from test_ui_desk_phone import TOUCH, Finger  # noqa: E402
+
+
+@pytest.mark.parametrize("size", TOUCH)
+def test_on_a_phone_a_swipe_from_add_scrolls_and_a_hold_carries_the_rig(browser, size):
+    """A finger on Add: a swipe scrolls the panel and adds nothing; held
+    still a moment first, it carries the rig, and let go in a gap adds it
+    there."""
+    with Served(save=True) as s:
+        checked_out(s)
+        page = phone_page(browser, s, size, edit=True)
+        p = page.page
+        set_open(p)
+        finger = Finger(p)
+        add = lib(p, "s:add")
+        add.evaluate("e => e.scrollIntoView({block: 'center'})")
+        p.wait_for_timeout(200)
+        frame = p.locator("#desk-panel .desk-panel-scroll")
+        b = add.bounding_box()
+        x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+        top = frame.evaluate("e => e.scrollTop")
+        finger.swipe(x, y, 0, 120)
+        assert frame.evaluate("e => e.scrollTop") < top or top == 0
+        p.wait_for_timeout(300)
+        assert songs_of(s) == ["electric_board", "clean", "electric-delay"]
+        add.evaluate("e => e.scrollIntoView({block: 'end'})")
+        p.wait_for_timeout(200)
+        b = add.bounding_box()
+        x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+        tx, ty = between(p, 1)
+        finger.send("touchStart", x, y)
+        p.wait_for_timeout(500)
+        for i in range(1, 13):
+            finger.send("touchMove", x + (tx - x) * i / 12, y + (ty - y) * i / 12)
+        expect(gap_line(p)).to_have_text("2 fuzz-lead")
+        finger.send("touchEnd")
+        until(lambda: songs_of(s) == ["electric_board", "fuzz-lead", "clean", "electric-delay"])
+        page.close()
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_nothing_moves_as_a_rig_is_carried_into_the_songs(browser, size):
+    """The rig held over the gap between songs 1 and 2, and below the last,
+    and let go away: the songs, their keys, Add's row and the tabs where
+    they were, the gap drawn over them."""
+    with Served(save=True) as s:
+        checked_out(s)
+        page = sized(browser, s, size, edit=True)
+        p = page.page
+        set_open(p)
+
+        def over(n):
+            def go(p):
+                carried(p, between(p, n))
+                expect(gap_line(p)).to_have_text(f"{n + 1} fuzz-lead")
+            return go
+
+        def away(p):
+            b = lib(p, "s:add").bounding_box()
+            p.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2, steps=6)
+            p.mouse.up()
+            expect(gap_line(p)).to_be_hidden()
+            expect(lib(p, "s:add")).not_to_have_class(re.compile(r"\blifted\b"))
+
+        parts = {f"{what} {i}": f'#desk-panel .desk-lib-song:nth-child({i + 1}) {sel}' for i in range(3)
+                 for what, sel in (("name", ".desk-lib-name"), ("Go", ".desk-lib-go"), ("Remove", ".desk-lib-mid"))}
+        parts.update({"setlist": '#desk-panel select[name="desk-setlist"]', "rig": '#desk-panel select[name="desk-song-rig"]',
+                      "place": '#desk-panel select[name="desk-song-place"]', "Add": '#desk-panel [data-key="s:add"]',
+                      "New": '#desk-panel [data-key="s:create"]', "Setlists tab": '.desk-panel-tab[data-tab="setlists"]'})
+        hold(p, size, parts, {"held over the gap after song 1": (over(1), away), "held below the last song": (over(3), away)})
+        assert songs_of(s) == ["electric_board", "clean", "electric-delay"]
         page.close()

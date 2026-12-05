@@ -7176,6 +7176,26 @@ export function deskGoCall({ setlist, songs, playing = null }, index) {
     json: { setlist, song: index, base: { songs: songsBody(songs), playing: playing ? playing.name : null } } };
 }
 
+// A rig dragged into a setlist (SETLISTDRAG, the old drawer's drag into
+// the song list, #224), by the Setlists tab's Add, the rig chosen: the gap
+// it would land in. `y`, the pointer; `top`, the first song's top; `pitch`,
+// one song and the space under it; `row`, a song's height; `count`, the
+// songs. Before a song while the pointer is above its middle, after it
+// below; 0 where there are none.
+export function deskSongGap(y, top, pitch, row, count) {
+  const n = Number.isInteger(count) && count > 0 ? count : 0;
+  if (!n || !(pitch > 0) || !isNumber(y) || !isNumber(top)) return 0;
+  const half = isNumber(row) && row > 0 ? row / 2 : pitch / 2;
+  return Math.min(n, Math.max(0, Math.ceil((y - top - half) / pitch)));
+}
+
+// What the gap says while a rig is held over it: the song it would be, and
+// the rig, as the old gap did ("2 fuzz-lead"); all of it in its title.
+export function deskSongGapSays(gap, rig, setlist) {
+  const n = (Number.isInteger(gap) && gap >= 0 ? gap : 0) + 1;
+  return { label: `${n} ${rig}`, title: `Let go to add ${rig} to ${setlist} as song ${n}. Undo takes it out.` };
+}
+
 // The setlist's own keys: Leave (live: the rig stays up), Add (a song, the
 // rig chosen at the place chosen), New setlist (named in its field),
 // Delete. `open` is the setlist shown, or null; `rig` the rig chosen to add.
@@ -7191,7 +7211,7 @@ export function deskSetlistKeys({ open = null, locked = false, playing = null, p
   const add = libKey("Add", rig && open ? `Add ${rig} to ${open}` : "Add a song", {
     action: "setlist", locked, busy: busyEdit,
     off: noList || (!rig ? { text: "Choose first", title: "Choose a rig to add as a song first." } : null),
-    title: rig && open ? `Add ${rig} to ${open} at the place chosen. Undo takes it out.` : null });
+    title: rig && open ? `Add ${rig} to ${open} at the place chosen, or drag it into a gap among the songs. Undo takes it out.` : null });
   const check = checkSetlistName(name, taken);
   const create = libKey("New setlist", name && !check ? `Make the setlist ${name}` : "Make a new setlist", {
     action: "setlist", locked, busy: busyEdit,

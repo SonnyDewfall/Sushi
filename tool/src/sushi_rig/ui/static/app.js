@@ -8223,8 +8223,10 @@ function deskPanelClose(refocus) {
 // value back). The focus goes back to More from the panel, More, or nowhere.
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.defaultPrevented || state.screen !== "desk" || !state.deskPanel.open) return;
-  // A unit being dragged: Escape is the drag's, which lets it go.
+  // A unit being dragged, or a rig carried into a setlist: Escape is the
+  // drag's, which lets it go.
   if (deskDrag && deskDrag.phase === "drag") return;
+  if (deskSongDrag && deskSongDrag.moved) return;
   event.preventDefault();
   const active = document.activeElement;
   const regions = state.regions;
@@ -8983,6 +8985,138 @@ document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || !deskDrag || deskDrag.phase !== "drag" || event.defaultPrevented) return;
   event.preventDefault();
   deskDragCancel();
+});
+
+// A rig dragged into a setlist (SETLISTDRAG, the old drawer's drag into the
+// song list): the Setlists tab's Add, the rig chosen, taken by the desk's
+// drag rules: a press is a drag once it has gone DESK_DRAG_START px (on a
+// phone, once held still a moment, `deskTouchHeld`, so a swipe scrolls);
+// held in Play, as Add is (a press says why, and no drag starts); while it
+// is held, the gap it would land in is drawn over the songs
+// (`R.deskSongGap`), the panel scrolling near its edges
+// (`R.deskDragScroll`); let go over the songs, it is added there, one Undo
+// step (`setlistApply`, as Add); let go elsewhere, or Escape, nothing is
+// sent. A press let go unmoved is Add, at the place chosen.
+let deskSongDrag = null;
+
+function deskSongDragBind(s, key) {
+  let ate = false;
+  key.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (deskSongDrag || deskDrag) return;
+    if (deskTouch(event)) { deskTouchHeld(key, event, (e) => deskSongDragStart(s, key, e, true)); return; }
+    deskSongDragStart(s, key, event, false);
+  });
+  key.addEventListener("pointermove", (event) => {
+    const d = deskSongDrag;
+    if (!d || event.pointerId !== d.pointer) return;
+    d.x = event.clientX;
+    d.y = event.clientY;
+    if (!d.moved && Math.hypot(d.x - d.x0, d.y - d.y0) < DESK_DRAG_START) return;
+    if (!d.moved) deskSongDragLift(d);
+    deskSongDragDraw(d);
+  });
+  key.addEventListener("pointerup", (event) => {
+    const d = deskSongDrag;
+    if (!d || event.pointerId !== d.pointer) return;
+    if (!d.moved) { deskSongDragClear(); return; }   // a press: Add, by its click
+    ate = true;
+    const at = d.over ? d.gap : null;
+    deskSongDragClear();
+    if (at !== null) setlistApply({ op: "add", rig: d.rig, at }, d.open);
+    else render();
+  });
+  key.addEventListener("pointercancel", () => deskSongDragClear());
+  key.addEventListener("lostpointercapture", () => { if (deskSongDrag && deskSongDrag.key === key) deskSongDragClear(); });
+  key.addEventListener("touchmove", (event) => { if (deskSongDrag && deskSongDrag.moved) event.preventDefault(); }, { passive: false });
+  // The click that ends a drag is not an Add.
+  key.addEventListener("click", (event) => {
+    if (!ate) return;
+    ate = false;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+  }, true);
+}
+
+// Taken only where Add would act now: a rig chosen, a setlist open, in
+// Edit, nothing else being written (its view, `R.deskSetlistKeys`).
+function deskSongDragStart(s, key, event, held) {
+  const got = state.regions && state.regions.libViews ? state.regions.libViews.get("s:add") : null;
+  const open = openSetlist();
+  const rig = state.deskLib.addRig;
+  if (!got || got.view.held || got.view.off || got.view.busy || !open || !rig) {
+    if (held && got) deskLibPress("s:add");   // held on a phone: said as a press is
+    return;
+  }
+  try { key.setPointerCapture(event.pointerId); } catch { /* a synthetic pointer */ }
+  deskSongDrag = { s, key, pointer: event.pointerId, rig, open, x0: event.clientX, y0: event.clientY,
+    x: event.clientX, y: event.clientY, moved: false, over: false, gap: 0, frame: null };
+  if (held) { deskSongDragLift(deskSongDrag); deskSongDragDraw(deskSongDrag); }
+}
+
+function deskSongDragLift(d) {
+  d.moved = true;
+  d.key.classList.add("lifted");
+  d.s.songs.classList.add("dragging");
+  deskSongDragScrolling();
+}
+
+// The gap under the pointer, over the songs; none elsewhere.
+function deskSongDragDraw(d) {
+  const songs = d.s.songs;
+  const section = songs.closest(".desk-lib-section");
+  const rows = [...songs.children].filter((el) => el.matches(".desk-lib-song"));
+  const box = section.getBoundingClientRect();
+  const first = rows.length ? rows[0].getBoundingClientRect() : songs.getBoundingClientRect();
+  const row = rows.length ? first.height : 0;
+  const pitch = rows.length > 1 ? rows[1].getBoundingClientRect().top - first.top : row + 8;
+  // Over the Songs section, and the space under its last song.
+  d.over = d.x >= box.left && d.x <= box.right && d.y >= box.top && d.y <= box.bottom + (pitch - row);
+  if (!d.over) { d.s.gap.hidden = true; return; }
+  d.gap = R.deskSongGap(d.y, first.top, pitch, row, rows.length);
+  const says = R.deskSongGapSays(d.gap, d.rig, d.open.name);
+  const line = d.s.gap.firstChild;
+  deskText(line, says.label);
+  d.s.gap.title = says.title;
+  // Centred on the space between two songs (before the first, after the last).
+  const y = first.top - box.top + d.gap * pitch - (pitch - row) / 2;
+  d.s.gap.style.top = `${Math.round(rows.length ? y : first.top - box.top)}px`;
+  d.s.gap.hidden = false;
+}
+
+// Near the panel's top or bottom, it scrolls, a little each frame.
+function deskSongDragScrolling() {
+  const d = deskSongDrag;
+  if (!d || !d.moved) return;
+  const frame = d.s.songs.closest(".desk-panel-scroll");
+  if (frame) {
+    const box = frame.getBoundingClientRect();
+    const by = R.deskDragScroll(d.y, box.top, box.bottom);
+    if (by) {
+      const was = frame.scrollTop;
+      frame.scrollTop = was + by;
+      if (frame.scrollTop !== was) deskSongDragDraw(d);
+    }
+  }
+  d.frame = requestAnimationFrame(deskSongDragScrolling);
+}
+
+function deskSongDragClear() {
+  const d = deskSongDrag;
+  if (!d) return;
+  deskSongDrag = null;
+  cancelAnimationFrame(d.frame);
+  try { if (d.key.hasPointerCapture(d.pointer)) d.key.releasePointerCapture(d.pointer); } catch { /* gone */ }
+  d.key.classList.remove("lifted");
+  d.s.songs.classList.remove("dragging");
+  d.s.gap.hidden = true;
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !deskSongDrag || !deskSongDrag.moved || event.defaultPrevented) return;
+  event.preventDefault();
+  deskSongDragClear();
+  render();
 });
 
 // A dial: a knob's gestures and calls (`bindGestures`; `parameterIo` or
@@ -10703,11 +10837,15 @@ function deskLibraryBody() {
   s.rig = h("div", { class: "desk-lib-pick" });
   s.place = h("div", { class: "desk-lib-pick desk-lib-place" });
   s.add = key("s:add", "desk-lib-mid");
+  deskSongDragBind(s, s.add);
+  // Where a rig dragged by Add would land (SETLISTDRAG): over the songs,
+  // drawn over them, so nothing moves for it.
+  s.gap = h("div", { class: "desk-song-gap", "aria-hidden": "true", hidden: true }, h("span", { class: "desk-song-gap-says" }));
   s.name = field("desk-setlist-name", "New setlist's name", "e.g. friday-crown", (v) => { state.setlistUi.newName = v; });
   s.create = key("s:create", "desk-lib-wide");
   s.el = h("div", { class: "desk-lib-tab", "data-tab": "setlists" },
     section("Setlist", "setlist", row(s.pick, s.leave, s.del), s.says),
-    section("Songs", "songs", s.songs),
+    section("Songs", "songs", s.songs, s.gap),
     section("Add a song", "add", row(s.rig, s.place, s.add)),
     section("New setlist", "new", row(s.name, s.create)));
 

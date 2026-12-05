@@ -2432,6 +2432,24 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-lib-tag { flex: none; width: 56px; height: 20px; line-height: 20px; font-size: var(--size-small); font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; }
 .desk-lib-song.current .desk-lib-tag { color: var(--accent); }
 .desk-lib-song.missing .desk-lib-tag, .desk-lib-song.missing .desk-lib-name { color: var(--refused); }
+/* A rig dragged by Add into the songs (SETLISTDRAG): the key lifted as a
+   unit is; the gap it would land in a line across the songs, over them,
+   between two (nothing moves for it), with the song it would be. */
+.desk-lib-songs { position: relative; }
+.desk-key.desk-lib-key.lifted, .desk-key.desk-lib-key.lifted:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: none; border-color: var(--accent-edge); box-shadow: 0 10px 24px var(--shadow-deep), inset 0 1px 0 var(--edge);
+}
+.desk-song-gap {
+  position: absolute; left: 0; right: 0; height: 20px; margin-top: -10px; z-index: 2; pointer-events: none;
+  display: flex; align-items: center;
+}
+.desk-song-gap[hidden] { display: none; }
+.desk-song-gap::before { content: ""; position: absolute; left: 0; right: 0; top: 9px; height: 2px; border-radius: 1px; background: var(--accent); }
+.desk-song-gap-says {
+  position: relative; margin-left: 24px; max-width: calc(100% - 48px); padding: 0 var(--space-2); border-radius: var(--radius-round);
+  background: var(--accent); color: var(--ground); font-size: var(--size-small); font-weight: 600; line-height: 20px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 /* Plugins: a kind a section, a plugin a row, its bundle under its name. */
 .desk-lib-groups { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-4); }
 .desk-lib-group { display: flex; flex-direction: column; gap: var(--space-2); }
