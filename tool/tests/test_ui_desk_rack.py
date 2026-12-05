@@ -296,7 +296,7 @@ def test_a_long_name_is_cut_and_its_title_holds_all_of_it(browser):
         got = name.evaluate("""(e) => ({text: e.textContent, cut: e.scrollWidth > e.clientWidth,
             overflow: getComputedStyle(e).textOverflow, wrap: getComputedStyle(e).whiteSpace,
             right: e.getBoundingClientRect().right,
-            dials: e.parentElement.querySelector('.desk-dials').getBoundingClientRect().left})""")
+            dials: e.closest('.desk-unit').querySelector('.desk-dials').getBoundingClientRect().left})""")
         assert got["text"] == LONG_NAME and got["cut"] and got["overflow"] == "ellipsis" and got["wrap"] == "nowrap"
         assert got["right"] <= got["dials"], "the name runs into the dials"
         # Every name has the same width, long or short; a short one is not cut.

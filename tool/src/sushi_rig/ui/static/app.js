@@ -8707,6 +8707,8 @@ function deskUnitSlot(slot, unit, i, track) {
   // Its keys and ears, drawn in place every time: a neighbour moved or
   // added from elsewhere changes where it can go, and must not rebuild it.
   else if (slot.keys) drawDeskKeys(slot, unit, track, i);
+  // And what it is (mono after a stereo plugin moved before it).
+  if (unit && slot.mono) drawDeskLabel(slot, unit);
 }
 
 function deskUnitParts(slot, unit, dials) {
@@ -8714,7 +8716,7 @@ function deskUnitParts(slot, unit, dials) {
   const parts = [
     left,
     h("span", { class: "desk-unit-tape", style: `background:${swatch(unit)}`, "aria-hidden": "true" }),
-    h("span", { class: "desk-unit-name", title: unit.name }, unit.name),
+    deskUnitLabel(slot, unit),
     h("div", { class: "desk-dials" }, dials.map((c) => deskDial(unit, c))),
     deskUnitKeys(slot, unit),
     deskLight(unit, slot),
@@ -8722,6 +8724,28 @@ function deskUnitParts(slot, unit, dials) {
   ];
   slot.keys.ears = [left, right];
   return parts;
+}
+
+// A unit's name, and under it a line of what it is: its mono mark
+// (MONOMARK, `R.deskMono`), in a place always there, drawn in place by
+// `drawDeskLabel` as the chain round it changes.
+function deskUnitLabel(slot, unit) {
+  slot.mono = h("span", { class: "desk-unit-mono" });
+  const el = h("span", { class: "desk-unit-label" },
+    h("span", { class: "desk-unit-name", title: unit.name }, unit.name),
+    h("span", { class: "desk-unit-sub" }, slot.mono));
+  drawDeskLabel(slot, unit);
+  return el;
+}
+
+function drawDeskLabel(slot, unit) {
+  const mono = R.deskMono(unit.monoNote);
+  deskText(slot.mono, mono.label);
+  slot.mono.classList.toggle("mono-on", mono.shown);
+  slot.mono.classList.toggle("mono-warn", mono.warn);
+  if (mono.shown) { slot.mono.title = mono.title; slot.mono.setAttribute("aria-label", mono.title); }
+  else { slot.mono.removeAttribute("title"); slot.mono.setAttribute("aria-hidden", "true"); slot.mono.removeAttribute("aria-label"); }
+  if (mono.shown) slot.mono.removeAttribute("aria-hidden");
 }
 
 // A unit's ear: its handle (the owner, 2 Dec 2026: "Drag should be on the

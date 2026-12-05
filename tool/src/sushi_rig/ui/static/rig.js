@@ -69,6 +69,17 @@ export function monoNote(units, index) {
     : { badge: "mono", warn: false, title: "mono: processes the left side and its output is copied to both" };
 }
 
+// A desk unit's mono mark (MONOMARK): the old row's badge (`monoNote`) as
+// the desk draws it, under the unit's name, in a place of its own that is
+// always there, shown only for a mono plugin, so it coming or going moves
+// nothing. A warning where it follows a stereo plugin whose width it
+// collapses. `{shown, label, warn, title}`.
+export function deskMono(note) {
+  if (!note) return { shown: false, label: "Mono", warn: false, title: "" };
+  const title = note.warn ? `Mono, ${note.title}` : `Mono: ${String(note.title).replace(/^mono: /, "")}`;
+  return { shown: true, label: "Mono", warn: !!note.warn, title };
+}
+
 // ---------------------------------------------------------------- values
 // Sushi normalises every parameter linearly over its domain and ignores the
 // LV2 logarithmic hint (found on the rig, for the retired Open Stage Control

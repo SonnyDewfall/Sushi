@@ -17,6 +17,8 @@ measurement as the phone walks do).
   panel's Help, under the visualiser, last, so nothing in Help moves for it.
 - TYPEDVOL: a strip's level is a field to type one into, as the old
   strip's was; what is half typed is not wiped when the strips redraw.
+- MONOMARK: a mono plugin's unit marked "Mono" under its name, a warning
+  after a stereo plugin, as the old row's badge.
 
 Not here: the real rig, Carla and a real phone.
 """
@@ -593,4 +595,143 @@ def test_nothing_moves_as_a_level_is_typed_into_a_strip(browser, size):
         hold(p, size, MIX_PARTS, {"a level half typed": (half, let_go), "a level entered": (entered, put_back),
                                   "a level refused": (refused, let_go)})
         no_sideways(p)
+        page.close()
+
+
+# --------------------------------------------------------------------------- #
+# MONOMARK: a mono mark on a mono unit
+# --------------------------------------------------------------------------- #
+
+def test_a_units_mono_mark_says_what_the_old_badge_said(blank):
+    got = rigjs(blank, """
+      const units = [{name: 'verb', mono: false, width: 'stereo'}, {name: 'overdrive', mono: true, width: 'mono'},
+                     {name: 'delay', mono: false, width: 'stereo'}];
+      return [R.deskMono(R.monoNote(units, 1)), R.deskMono(R.monoNote(units.slice(1), 0)), R.deskMono(R.monoNote(units, 2)),
+              R.deskMono(null)];""")
+    assert got[0] == {"shown": True, "label": "Mono", "warn": True, "title": "Mono, after verb: this collapses its stereo width"}
+    assert got[1] == {"shown": True, "label": "Mono", "warn": False,
+                      "title": "Mono: processes the left side and its output is copied to both"}
+    assert got[2] == got[3] == {"shown": False, "label": "Mono", "warn": False, "title": ""}
+
+
+def mono_rig(s, verb=True):
+    """The stand-in board with the compiler's copy to stereo after the
+    overdrive, and a stereo reverb first where asked: test_ui_knobs.py's
+    `copies_rig`, the old screens' own."""
+    from sushi_rig.stereo import COPY_UID
+
+    rig = s.rig
+    rig.chains["board"] = [*(["verb"] if verb else []), "overdrive", "overdrive_to_stereo", "octave", "delay", "board_send"]
+    for name, plugin in (("verb", {"uri": MVERB, "uid": None, "type": "lv2"}),
+                         ("overdrive_to_stereo", {"uri": None, "uid": COPY_UID, "type": "internal"})):
+        rig.info[name], rig.bypassed[name], rig.classes[name] = {}, False, plugin
+
+
+MVERB = "http://distrho.sf.net/plugins/MVerb"
+
+
+def mono(p, name):
+    return p.locator(f'.desk-unit[data-unit="{name}"] .desk-unit-mono')
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_copy_given_a_null_role_is_nowhere_and_its_plugin_is_marked_mono(browser, size):
+    """The old screens' test of the same name, on the desk: /live/plugins made
+    to say the copy is a plain plugin is still known by its suffix, drawn
+    nowhere, and its plugin is marked, a warning since a stereo reverb comes first."""
+    import json
+
+    with Served() as s:
+        mono_rig(s)
+        page = sized(browser, s, size)
+        p = page.page
+
+        def null_role(route):
+            response = route.fetch()
+            body = response.json()
+            body["processors"]["overdrive_to_stereo"].update(role=None, uid=None)
+            route.fulfill(response=response, body=json.dumps(body))
+
+        p.route("**/live/plugins", null_role)
+        p.reload()
+        expect(p.locator('.desk-unit[data-unit="verb"]')).to_have_count(1)
+        expect(p.locator('.desk-unit[data-unit="overdrive_to_stereo"]')).to_have_count(0)
+        assert "overdrive_to_stereo" not in p.locator(".desk-rack").inner_text()
+        badge = mono(p, "overdrive")
+        expect(badge).to_be_visible()
+        expect(badge).to_have_text("Mono")
+        expect(badge).to_have_attribute("title", "Mono, after verb: this collapses its stereo width")
+        expect(badge).to_have_class(re.compile(r"\bmono-warn\b"))
+        expect(mono(p, "verb")).to_be_hidden()
+        expect(mono(p, "delay")).to_be_hidden()
+        # Whole, inside its unit, beside the name's line, never over a dial.
+        assert not badge.evaluate("(e) => e.scrollWidth > e.clientWidth")
+        u, b, dials = p.evaluate("""() => ['', ' .desk-unit-mono', ' .desk-dials'].map((x) => {
+            const r = document.querySelector('.desk-unit[data-unit="overdrive"]' + x).getBoundingClientRect();
+            return {x: r.x, y: r.y, width: r.width, height: r.height}; })""")
+        assert u["x"] <= b["x"] and b["x"] + b["width"] <= u["x"] + u["width"] and u["y"] <= b["y"]
+        assert b["y"] + b["height"] <= u["y"] + u["height"]
+        assert b["x"] + b["width"] <= dials["x"] or b["y"] + b["height"] <= dials["y"], "never over a dial"
+        assert b["height"] <= 16
+        no_sideways(p)
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def test_a_mono_plugin_with_nothing_stereo_before_it_is_marked_mono_quietly(browser):
+    with Served() as s:
+        mono_rig(s, verb=False)
+        page = sized(browser, s, LAPTOP)
+        p = page.page
+        badge = mono(p, "overdrive")
+        expect(badge).to_be_visible()
+        expect(badge).to_have_attribute("title", "Mono: processes the left side and its output is copied to both")
+        expect(badge).not_to_have_class(re.compile(r"\bmono-warn\b"))
+        page.close()
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_nothing_moves_as_a_mono_mark_comes_and_goes(browser, size):
+    """The stereo reverb moved from before the mono overdrive to after it
+    (its mark from a warning to quiet) and back, the overdrive off, and
+    Play and Edit; the mark, the name and the units held."""
+    with Served() as s:
+        mono_rig(s)
+        page = sized(browser, s, size)
+        p = page.page
+        expect(mono(p, "overdrive")).to_have_class(re.compile(r"\bmono-warn\b"))
+
+        def moved(where):
+            def go(p):
+                with s.rig.lock:
+                    chain = [x for x in s.rig.chains["board"] if x != "verb"]
+                    chain.insert(0 if where == "first" else chain.index("delay"), "verb")
+                    s.rig.chains["board"] = chain
+            return go
+
+        def after(p):
+            moved("after")(p)
+            expect(mono(p, "overdrive")).not_to_have_class(re.compile(r"\bmono-warn\b"))
+
+        def before(p):
+            moved("first")(p)
+            expect(mono(p, "overdrive")).to_have_class(re.compile(r"\bmono-warn\b"))
+
+        def off(p):
+            agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "overdrive", "bypassed": True})
+            expect(p.locator('.desk-unit[data-unit="overdrive"]')).to_have_attribute("data-on", "false")
+
+        def on(p):
+            agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "overdrive", "bypassed": False})
+            expect(p.locator('.desk-unit[data-unit="overdrive"]')).to_have_attribute("data-on", "true")
+
+        slot = 1  # the overdrive's place, after the reverb, in each state measured but the reverb's move
+        parts = {f"place {i}": f'.desk-unit[data-slot="{i}"]' for i in range(4)}
+        mark = {"mono mark": f'.desk-unit[data-slot="{slot}"] .desk-unit-mono',
+                "name": f'.desk-unit[data-slot="{slot}"] .desk-unit-name',
+                "dials": f'.desk-unit[data-slot="{slot}"] .desk-dials'}
+        hold(p, size, {**parts, **mark}, {"the overdrive off": (off, on), **modes()})
+        # The reverb moved after it: every unit's mark place where it was.
+        marks = {f"mark {i}": f'.desk-unit[data-slot="{i}"] .desk-unit-sub' for i in range(4)}
+        hold(p, size, {**parts, **marks}, {"the reverb after it": (after, before)})
         page.close()
