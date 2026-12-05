@@ -14,7 +14,10 @@ the tabs, and the calls a dial and a light send, the old rack's own, in Play
 and in Edit. Last, `assert_holds` with its strict defaults walks the rack
 through a plugin off, a long name added, Edit's first press, Edit, the
 engine down and the agent not answering, on both stand-ins, and finds
-nothing moved.
+nothing moved. After it, HELDSLOT (`R.deskRackHold`, `R.processorOnRig`):
+a dial held while a plugin is added, moved or removed elsewhere keeps the
+rack as drawn until it is let go, its turns going to its own plugin, and
+none to one removed, which is said once it is let go.
 
 Not here: the real rig, a phone, and what the unit's keys (Move, Remove, the
 pedal) do, which is test_ui_desk_keys.py's; the walk here watches them too.
@@ -29,7 +32,7 @@ import pytest
 from layout_hold import assert_holds
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: F401
 from test_ui_desk import LONG_ARM_MS, agent_silent, desk_page, engine_down, modes, plugin_off, until
-from ui_fake import LONG_NAME, MDA_DELAY, X42_DARC, Served, UiRig, fixture_library, harder_rig
+from ui_fake import GXTS9, LONG_NAME, MDA_DELAY, X42_DARC, Served, UiRig, fixture_library, harder_rig
 
 from sushi_rig import agent_client
 
@@ -139,6 +142,34 @@ def test_a_dials_ticks_mark_its_sweep_the_ends_and_middle_long(blank):
     # At the pointer's own angles: the first where it points at 0, the last at 1.
     assert ticks[0]["angle"] == zero == -135 and ticks[10]["angle"] == one == 135 and ticks[5]["angle"] == 0
     assert [t["angle"] for t in ticks] == [-135 + 27 * i for i in range(11)]
+
+
+def test_a_held_dial_keeps_the_rack_as_drawn_and_turns_go_to_its_plugin_by_name(blank):
+    """HELDSLOT (the owner's A, 5 Dec 2026): while a dial is held the places
+    stay as drawn, whatever changed elsewhere, and once it is let go the
+    chain is drawn as it is; where the held plugin went meanwhile, the line
+    says "Removed elsewhere". A turn goes to its plugin by its name, the
+    agent's id for it, and to nothing once it has gone."""
+    got = rigjs(blank, """
+      const live = {tracks: {board: ['overdrive', 'octave', 'board_send'], vocal: ['vocal_delay']}};
+      return {
+        held: R.deskRackHold('delay', null, live), still: R.deskRackHold('delay', 'delay', live),
+        kept: R.deskRackHold(null, 'octave', live), gone: R.deskRackHold(null, 'delay', live),
+        idle: R.deskRackHold(null, null, live), unread: R.deskRackHold(null, 'delay', null),
+        on: R.processorOnRig(live, 'octave'), other: R.processorOnRig(live, 'vocal_delay'),
+        off: R.processorOnRig(live, 'delay'), notRead: R.processorOnRig(null, 'delay'),
+      };
+    """)
+    assert got["held"] == {"hold": True, "was": "delay", "gone": None}
+    assert got["still"] == {"hold": True, "was": "delay", "gone": None}
+    assert got["kept"] == {"hold": False, "was": None, "gone": None}
+    assert got["idle"] == {"hold": False, "was": None, "gone": None}
+    assert got["gone"] == {"hold": False, "was": None, "gone": {
+        "text": "Removed elsewhere",
+        "title": "delay was removed elsewhere while its dial was held: nothing was sent to it after. "
+                 "The rack shows the chain as it is now."}}
+    assert got["unread"] == {"hold": False, "was": None, "gone": None}, "not read is not gone"
+    assert (got["on"], got["other"], got["off"], got["notRead"]) == (True, True, False, True)
 
 
 def test_a_units_light_is_lit_when_the_plugin_is_on(blank):
@@ -898,4 +929,106 @@ def test_nothing_moves_on_the_rack_in_any_state(browser, rig):
         added = (rest[:at] + [[ADDED, ["L Delay", "R Delay", "Feedback"]]] + rest[at:] + [[None, []]])[:8]
         for name, places in seen:
             assert places == (added if name == "a long name added" else rest), name
+        page.close()
+
+
+# --------------------------------------------------------------------------- #
+# HELDSLOT: a dial held while the chain changes elsewhere
+# --------------------------------------------------------------------------- #
+
+def shown(p):
+    """The plugins in the rack's places, in order, blank plates left out."""
+    return p.evaluate("() => [...document.querySelectorAll('.desk-rack .desk-unit:not([data-unit=\"\"])')]"
+                      ".map((e) => e.dataset.unit)")
+
+
+def mark_places(p):
+    """Each place's parts marked: a place drawn again loses its mark."""
+    p.evaluate("() => document.querySelectorAll('.desk-rack .desk-unit').forEach((e) => "
+               "{ for (const c of e.children) c.__kept = true; })")
+
+
+def places_kept(p):
+    return p.evaluate("() => [...document.querySelectorAll('.desk-rack .desk-unit')]"
+                      ".every((e) => [...e.children].every((c) => c.__kept === true))")
+
+
+def hold(p, label):
+    """The dial `label` pressed and turned a little, and held."""
+    b = box(p.locator(f'.desk-dial[aria-label="{label}"]'))
+    x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+    p.mouse.move(x, y)
+    p.mouse.down()
+    p.mouse.move(x, y - 16, steps=4)
+    return x, y
+
+
+ELSEWHERE = {
+    "added ahead": (("/live/add", {"track": "board", "uri": GXTS9, "name": "grit", "after": "overdrive"}),
+                    ["overdrive", "grit", "octave", "delay"]),
+    "moved ahead": (("/live/move", {"processor": "delay", "direction": "up"}), ["overdrive", "delay", "octave"]),
+    "removed ahead": (("/live/remove", {"processor": "octave"}), ["overdrive", "delay"]),
+    "added behind": (("/live/add", {"track": "board", "uri": GXTS9, "name": "grit", "after": "delay"}),
+                     ["overdrive", "octave", "delay", "grit"]),
+}
+
+
+@pytest.mark.parametrize("change", list(ELSEWHERE))
+def test_a_held_dial_keeps_the_rack_as_drawn_until_let_go_and_then_draws_the_chain_as_it_is(browser, change):
+    """The owner's A (5 Dec 2026): "nothing moves" first. Held, the rack is
+    as it was drawn, every place untouched, nothing drawn twice and nothing
+    dropped, and the held dial's turns go on going to its plugin (by name,
+    never by place). Let go, the chain as it now is. On master a change
+    that moved the held plugin's place drew one plugin twice and dropped
+    another (delay, delay with octave missing)."""
+    (path, body), after = ELSEWHERE[change]
+    with Served(library=fixture_library) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        until(lambda: shown(p) == ["overdrive", "octave", "delay"])
+        expect(dial_names(p, "overdrive")).to_have_text(PROFILED)
+        mark_places(p)
+        x, y = hold(p, "delay Feedback")
+        until(lambda: s.rig.writes() and s.rig.writes()[-1][:3] == ("set_parameter", "delay", "Feedback"))
+        status, answer = agent_client.ask(s.url, "POST", path, body)
+        assert status == 200, answer
+        p.wait_for_timeout(2500)  # two polls and more, the dial still held
+        assert shown(p) == ["overdrive", "octave", "delay"], "as drawn: nothing twice, nothing dropped"
+        assert places_kept(p), "no place drawn again under the hand"
+        writes = len(s.rig.writes())
+        p.mouse.move(x, y - 48, steps=4)
+        until(lambda: len(s.rig.writes()) > writes)
+        assert {w[1] for w in s.rig.writes()[writes:]} == {"delay"}, "turned after the change: still the delay"
+        p.mouse.up()
+        until(lambda: shown(p) == after)
+        expect(p.locator('.desk-unit[data-unit="delay"] .desk-dial[aria-label="delay Feedback"]')).to_be_visible()
+        page.close()
+
+
+def test_a_held_dials_plugin_removed_elsewhere_is_sent_nothing_and_said_once_let_go(browser):
+    """The plugin whose dial is held is removed elsewhere: its place stays
+    as drawn while held, a turn sends nothing (on master each was sent, for
+    the agent to refuse), and let go, the rack is the chain as it is and
+    the line says "Removed elsewhere", the detail in its title."""
+    with Served(library=fixture_library) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        until(lambda: shown(p) == ["overdrive", "octave", "delay"])
+        expect(dial_names(p, "overdrive")).to_have_text(PROFILED)
+        sent = posts(p)
+        x, y = hold(p, "delay Feedback")
+        until(lambda: s.rig.writes() and s.rig.writes()[-1][:2] == ("set_parameter", "delay"))
+        p.wait_for_timeout(500)  # the turn's last send landed
+        status, answer = agent_client.ask(s.url, "POST", "/live/remove", {"processor": "delay"})
+        assert status == 200, answer
+        p.wait_for_timeout(2500)  # two polls and more: the page has read the chain without it
+        assert shown(p) == ["overdrive", "octave", "delay"], "as drawn while held"
+        before = len(sent)
+        p.mouse.move(x, y - 64, steps=6)
+        p.wait_for_timeout(800)
+        assert sent[before:] == [], "nothing sent to a plugin that has gone"
+        p.mouse.up()
+        until(lambda: shown(p) == ["overdrive", "octave"])
+        expect(p.locator(".desk-msg-text")).to_have_text("Removed elsewhere")
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(r"delay was removed elsewhere while its dial was held"))
         page.close()

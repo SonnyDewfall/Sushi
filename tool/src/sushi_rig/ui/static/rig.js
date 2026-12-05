@@ -6061,6 +6061,34 @@ export function deskRackCount(units, shown = DESK_UNITS) {
   return { label: `+${past} more`, title: `${all} plugins on this chain, ${shown} in sight: the rack scrolls to show the rest.` };
 }
 
+// Whether processor `name` is on the rig as `live` (GET /live) last read it,
+// on any chain. Not read yet is not gone: true.
+export function processorOnRig(live, name) {
+  if (!live || !live.tracks || typeof live.tracks !== "object") return true;
+  return Object.values(live.tracks).some((names) => Array.isArray(names) && names.includes(name));
+}
+
+// The rack with a dial held (HELDSLOT; the owner's choice A, 5 Dec 2026:
+// "nothing moves" is the desk's first rule, and a hold lasts seconds).
+// `held` is the plugin whose dial has the hand now (null: none), `was` the
+// one held when the rack was last drawn, `live` the rig as last read.
+// Held, the places stay as they were drawn (`hold`), whatever was added,
+// moved or removed elsewhere: nothing is drawn again under the hand, so
+// nothing is drawn twice or dropped (the rack drawn again around a place
+// kept for the hand did both). Let go, the chain as it is now; and where
+// the held plugin was removed meanwhile, `gone` says so on the line, in
+// two words, the detail in its title. A turn goes to its plugin by its
+// name, the agent's id for it, never by its place, and to nothing once it
+// has gone (`processorOnRig`).
+export function deskRackHold(held, was, live) {
+  if (held) return { hold: true, was: held, gone: null };
+  const gone = was && !processorOnRig(live, was)
+    ? { text: "Removed elsewhere",
+      title: `${was} was removed elsewhere while its dial was held: nothing was sent to it after. The rack shows the chain as it is now.` }
+    : null;
+  return { hold: false, was: null, gone };
+}
+
 // ---------------------------------------------------------------- the desk's panel (#desk)
 // The panel (the UI plan of 2 Dec 2026, its pull request 7; #280.3): one
 // panel that opens over the rack. Its first use is all of one plugin's

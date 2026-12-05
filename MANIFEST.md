@@ -10339,9 +10339,9 @@ another rig leaves as they are: such a test would be the test's
 invention. A real rig has at most four tabs, 408 px, which fit at 96.
 *(2026-12-05)*
 
-**Desk guards: a song goes as its list showed, and Plugins adds to the
-run it was opened on; a held dial still open** (found porting the old
-page's tests to the desk; bugs, not choices). *SONGGUARD.* The desk's Go sent
+**Three desk guards: a song goes as its list showed, Plugins adds to the
+run it was opened on, and a held dial keeps the rack as drawn** (found
+porting the old page's tests to the desk; bugs, not choices). *SONGGUARD.* The desk's Go sent
 only the setlist and the song's place, so a list reordered by hand, left
 or played elsewhere since it was read played a song its key did not
 name (on the stand-in: Go on clean after a hand reorder played
@@ -10378,18 +10378,30 @@ the key's off-words, said on a press and on the tab's line; the key
 keeps "Add", held in place, as every desk key does. Tests: the decision's
 cases, a switch and a restart under an open tab (both fail on master),
 and a tab opened with no rig up adding to the rig started after.
-*HELDSLOT, not fixed.* While a dial is held, a plugin added, moved or
-removed from elsewhere so that the held unit's place changes leaves that
-place drawn as it was (`deskUnitSlot` does not rebuild a place whose
-dial has the pointer), so a plugin is drawn twice and another not at
-all. On the stand-in, delay's dial held: grit added after overdrive drew
-overdrive, grit, delay, delay (octave missing); delay moved up from
-elsewhere drew overdrive, delay, delay; octave removed drew overdrive,
-delay, delay. One added after the held unit is drawn right. Every case
-that goes wrong is one where the held unit's place changes, and there
-"draw the chain as it now is" and "keep the held dial under the hand"
-cannot both hold: in order, the held unit is in another place, so its
-dial leaves the hand (and the page loses the pointer with it); kept in
-its place, the chain is drawn out of order, or not drawn as it now is
-until the dial is let go. Which gives way is the owner's to say, so it
-is recorded here, not chosen. **Not run** on the rig. *(2026-12-05)*
+*HELDSLOT.* While a dial is held, a plugin added, moved or removed from
+elsewhere so that the held unit's place changed left that place drawn as
+it was and drew the rest anew round it (`deskUnitSlot` does not rebuild
+a place whose dial has the pointer), so a plugin was drawn twice and
+another not at all. On the stand-in, delay's dial held: grit added after
+overdrive drew overdrive, grit, delay, delay (octave missing); delay
+moved up from elsewhere drew overdrive, delay, delay; octave removed
+drew overdrive, delay, delay. There "draw the chain as it now is" and
+"keep the held dial under the hand" cannot both hold, and the owner
+chose (5 Dec 2026) that nothing moves: while a dial in the rack is held,
+every place stays as it was drawn (`R.deskRackHold`), the count too, so
+nothing is drawn twice or dropped, and the chain is drawn as it is when
+it is let go (the dial's own end of drag draws the page). A turn goes to
+its plugin by its name, the agent's id for it: checked on master, a held
+delay's turns went to delay after each of those changes, never to the
+plugin then in its place. A held plugin removed elsewhere is sent
+nothing more (on master each turn was sent, for the agent to refuse),
+its dial is left as it was drawn, and once let go the line says "Removed
+elsewhere", the detail in its title (`R.processorOnRig`). Tests in
+`test_ui_desk_rack.py`: the decision's cases; a dial held through an add
+ahead, a move, a remove ahead and an add behind (each place untouched
+while held, its turns to delay, the chain as it is once let go), all
+four failing on master (the add behind because grit was drawn while the
+dial was held); and the held plugin removed, failing on master for the
+turn it sent. The old page's four HELDSLOT tests
+asserted the new chain drawn while the dial was held, which the owner's
+choice rules out. **Not run** on the rig. *(2026-12-05)*

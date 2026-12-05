@@ -8560,11 +8560,25 @@ function renderDeskRack(regions) {
     regions.rackUnitsRun = null;
   }
   deskVar(regions.rackFrame, "--desk-units", stacked ? regions.rackUnits : 0);
+  const all = regions.rackSlots;
+  // A dial held (HELDSLOT, `R.deskRackHold`): every place stays as drawn
+  // until it is let go (the dial's `stop` draws the page again then), and
+  // then the chain as it is; a held plugin removed meanwhile is said.
+  const heldSlot = all.find((slot) => slot.el.dataset.unit && dragging(slot.el)) || null;
+  const held = R.deskRackHold(heldSlot ? heldSlot.el.dataset.unit : null, regions.rackHeld || null, liveBody());
+  regions.rackHeld = held.was;
+  if (held.gone) { state.notice = held.gone; setTimeout(render, 0); }  // the line is drawn before the rack
+  if (held.hold) {
+    for (const slot of all) if (slot.keys && slot.el.dataset.unit) drawDeskMore(slot, slot.el.dataset.unit);
+    deskPanelDraw(regions, all, track);
+    panelBack();
+    deskPedalPop(regions, all);
+    return;
+  }
   const slots = R.deskRackSlots(track ? track.units : [], places);
   const count = R.deskRackCount(track ? track.units : [], places);
   deskText(regions.rackCount, count.label);
   regions.rackCount.title = count.title;
-  const all = regions.rackSlots;
   while (all.length < slots.length) {
     const slot = { el: h("div", { class: "desk-unit", "data-slot": String(all.length) }) };
     all.push(slot);
@@ -8943,6 +8957,9 @@ function deskDial(unit, ctrl, { typed = false, io: given = null, format = null, 
   const set = (v) => {
     const held = R.playHeld(state.locked, "dial");
     if (held) { deskRefuse(held); return; }
+    // Its plugin removed elsewhere (a dial held through it, HELDSLOT):
+    // nothing is sent, and the dial stays as it was.
+    if (!given && !R.processorOnRig(liveBody(), unit.name)) return;
     v = Math.min(1, Math.max(0, v));
     io.send(v);
     readNotes = [];
@@ -8980,6 +8997,7 @@ function deskDial(unit, ctrl, { typed = false, io: given = null, format = null, 
   };
   if (!inert) bindGestures(dial, ctrl, () => current, set, { field, across: deskIsStacked });
   state.updaters.push((ctx) => {
+    if (!given && !R.processorOnRig(ctx.live, unit.name)) return;  // gone: left as it was drawn
     const read = io.read(ctx);
     readNotes = read.notes;
     draw(read.v);
