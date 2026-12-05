@@ -259,41 +259,6 @@ def lib():
         yield served
 
 
-def test_the_open_drawer_turns_its_adds_off_while_the_rig_restarts_and_stays_off_for_the_new_run(browser, lib):
-    """While a command runs the agent's routes are busy: the drawer, open
-    already, says so and lists everything, off. The rig that comes back is
-    another run, and the drawer was opened for the one before: it says so,
-    and adds nothing until it is opened again (review of #130). The entry
-    that had the focus when it was turned off gave it to the search, and
-    Escape still closes the drawer."""
-    page = library_page(browser, lib)
-    p = page.page
-    unlock(p)
-    slot(p, "Add after overdrive…").click()
-    entry(p, MDA_DELAY).focus()
-    lib.lifecycle.delay = 2.0
-    restart = threading.Thread(target=post, args=(lib, "/rig/restart", {}))
-    restart.start()
-    try:
-        expect(drawer(p).locator(".drawer-why")).to_have_attribute("title", "restart is running: adding waits until it is done.")
-        expect(p.locator(".lib-entry:enabled")).to_have_count(0)
-        expect(p.get_by_role("searchbox", name="Search the library")).to_be_focused()
-    finally:
-        restart.join(10)
-    expect(drawer(p).locator(".drawer-why")).to_have_attribute(
-        "title",
-        "The rig changed since the library was opened (it is now electric_board): close this, and open it again from the chain.",
-        timeout=8000)
-    expect(p.locator(".lib-entry:enabled")).to_have_count(0)
-    p.keyboard.press("Escape")
-    expect(drawer(p)).to_be_hidden()
-    expect(slot(p, "Add after overdrive…")).to_be_focused()
-    slot(p, "Add after overdrive…").click()
-    expect(entry(p, MDA_DELAY)).to_be_enabled()
-    expect(drawer(p).locator(".drawer-why")).to_be_hidden()
-    page.close()
-
-
 def test_another_devices_add_and_remove_keep_a_drag_under_way_and_rebuild_no_row(browser, lib):
     page = library_page(browser, lib)
     p = page.page
@@ -333,23 +298,6 @@ def test_a_name_counts_what_is_in_flight_and_a_clash_says_what_the_player_can_do
     assert out[1] == {"name": "mda_delay_3", "shown": "mda_delay_3"}
     assert "give" not in out[2]["reason"] and "Try again" in out[2]["reason"], "nothing the page cannot act on"
     assert out[3]["reason"] == "Not added: MVerb is not in plugin-ports.txt"
-
-
-def test_a_drawer_open_across_a_switch_adds_nothing_to_the_rig_switched_to(browser, lib):
-    page = library_page(browser, lib)
-    p = page.page
-    unlock(p)
-    slot(p, "Add after overdrive…").click()
-    expect(entry(p, MDA_DELAY)).to_be_enabled()
-    assert post(lib, "/rig/switch", {"config_name": "accustomed"})["ok"]
-    expect(drawer(p).locator(".drawer-why")).to_have_attribute(
-        "title", "The rig changed since the library was opened (it is now accustomed): close this, and open it again from the chain.")
-    expect(p.locator(".lib-entry:enabled")).to_have_count(0)
-    assert lib.rig.writes() == []
-    p.get_by_role("button", name="Close the library").click()
-    slot(p, "Add after overdrive…").click()
-    expect(entry(p, MDA_DELAY)).to_be_enabled()
-    page.close()
 
 
 def test_the_fakes_ids_only_ever_go_up_as_sushis_do():

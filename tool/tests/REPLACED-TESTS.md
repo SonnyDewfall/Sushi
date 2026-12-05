@@ -473,6 +473,13 @@ A parametrised test counts once per parameter.
 | `test_ui_undo.py::test_the_history_survives_a_reload` | the undo history survives a reload of the page | `test_ui_desk_ported_undo.py::test_the_history_survives_a_reload` | ported |  |
 | `test_ui_undo.py::test_the_old_undo_controls_are_gone` | the old undo controls are gone | `test_ui_desk.py::test_undo_asks_on_its_own_key_and_the_line_only_tells` | replaced | holds "deskUndo" |
 | `test_ui_undo.py::test_what_cannot_be_undone_says_so_in_the_title_and_the_next_press_goes_on` | a step that cannot be undone says why in the title, and pressing goes on past it | `test_ui_desk_ported_undo.py::test_what_cannot_be_undone_says_so_in_the_title_and_the_next_press_goes_on` | ported |  |
+| `test_ui_song_band.py::test_a_song_tapped_after_a_hand_reorder_is_refused_then_the_list_is_read_again` | a song tapped after a hand reorder is refused 'Changed elsewhere', nothing switched; read again, the next tap plays the song it now shows | `test_ui_desk_library.py::test_go_on_a_list_reordered_by_hand_is_refused_read_again_and_then_plays_what_it_shows[playing]`<br>`test_ui_desk_library.py::test_go_on_a_list_reordered_by_hand_is_refused_read_again_and_then_plays_what_it_shows[not playing]` | ported | the desk does it since #314 (SONGGUARD): Go sends Play with what its list showed. The desk's is in Play and not playing; the stage's band, its list closing after a tap, is gone |
+| `test_ui_song_band.py::test_a_song_tapped_after_a_leave_or_a_play_elsewhere_is_refused_and_nothing_switches[another played]` | the list showing a setlist playing, another played elsewhere before the page heard: the tap is refused, nothing switched, the band follows what is so | `test_ui_desk_library.py::test_go_after_a_leave_or_a_play_elsewhere_is_refused_and_nothing_switches[another played]` | ported | the desk does it since #314 (SONGGUARD); the Song plate's count for the old band's |
+| `test_ui_song_band.py::test_a_song_tapped_after_a_leave_or_a_play_elsewhere_is_refused_and_nothing_switches[left]` | as [another played], the setlist left elsewhere | `test_ui_desk_library.py::test_go_after_a_leave_or_a_play_elsewhere_is_refused_and_nothing_switches[left]` | ported | as [another played]; the Song plate says 'No setlist' for the band gone |
+| `test_ui_song_band.py::test_reopened_the_list_shows_nothing_to_tap_until_it_is_read_again` | the list reopened after a hand edit is read again, and what it showed before is not offered while it is | `test_ui_desk_library.py::test_a_reopened_list_offers_nothing_to_press_until_it_is_read_again` | ported | the desk does it since #314: what it showed stays where it was with every key held (aria-disabled, the reason in its title) where the old list was emptied and said 'Reading…' (the review of #314); the nothing-moves walk holds it too (test_nothing_moves_through_play_an_armed_key_and_a_song_playing) |
+| `test_ui_library.py::test_a_drawer_open_across_a_switch_adds_nothing_to_the_rig_switched_to` | a library open across a switch says the rig changed, its adds off and nothing written; opened again it adds | `test_ui_desk_library.py::test_plugins_open_across_a_switch_adds_nothing_to_the_rig_switched_to` | ported | the desk does it since #314 (RUNGUARD): the Plugins tab keeps the run it was opened on; its Add is held, 'Rig changed', with the reason in its title, where the drawer's entries were disabled |
+| `test_ui_library.py::test_the_open_drawer_turns_its_adds_off_while_the_rig_restarts_and_stays_off_for_the_new_run` | a library open while the rig restarts is off while it runs, and stays off for the new run until opened again | `test_ui_desk_library.py::test_plugins_open_through_a_restart_keeps_its_adds_off_for_the_new_run` | ported | the desk does it since #314 (RUNGUARD), saying 'The rig restarted since Plugins was opened'. The drawer's entry giving the focus to its search when turned off is the drawer's: a desk key held is aria-disabled, never disabled, so it keeps the focus |
+
 ### Gaps for the owner
 
 The desk draws no offers on its message line, so these old steps have no counterpart. Either the desk gains them, or the owner drops them. Section 4's "Feature gaps for the owner" groups these with the rest by feature:
@@ -641,13 +648,11 @@ Every gap above, grouped by what the player loses, with the three gaps removed i
 | `test_a_half_typed_volume_survives_a_master_chain_change` | gap | TYPEDVOL |  |
 | `test_a_mono_plugin_with_nothing_stereo_before_it_is_marked_mono_quietly` | gap | MONOMARK |  |
 
-**test_ui_library.py** (3)
+**test_ui_library.py** (1)
 
 | id | class | replacement, or the line that drops it, or the feature | note |
 |---|---|---|---|
-| `test_a_drawer_open_across_a_switch_adds_nothing_to_the_rig_switched_to` | gap | RUNGUARD | found in Phase B: the Plugins tab follows the rig up, so one opened before a switch or a restart adds to the new run at the place chosen before, with no word that the rig changed; checked live on the fake: Add pressed in a tab opened on electric_board, after a switch to accustomed, added mda_delay to the board chain |
 | `test_another_devices_add_and_remove_keep_a_drag_under_way_and_rebuild_no_row` | gap | HELDSLOT | found in Phase B: while a dial is held, a plugin added at the head of its chain from elsewhere leaves the held unit's place drawn as it was: checked live on the fake, the rack showed grit, overdrive, delay, delay (octave not shown) until the dial was let go |
-| `test_the_open_drawer_turns_its_adds_off_while_the_rig_restarts_and_stays_off_for_the_new_run` | gap | RUNGUARD | found in Phase B: the Plugins tab follows the rig up, so one opened before a switch or a restart adds to the new run at the place chosen before, with no word that the rig changed; checked live on the fake: Add pressed in a tab opened on electric_board, after a switch to accustomed, added mda_delay to the board chain |
 
 **test_ui_limiter.py** (1)
 
@@ -675,16 +680,12 @@ Every gap above, grouped by what the player loses, with the three gaps removed i
 | `test_a_drag_let_go_away_from_the_setlist_adds_nothing` | gap | SETLISTDRAG |  |
 | `test_a_rig_dragged_from_the_library_lands_in_the_gap_and_undo_takes_it_out` | gap | SETLISTDRAG | the desk adds a rig by its Add key; see on_a_phone_a_rig_goes_in_by_add_at_the_place_chosen |
 
-**test_ui_song_band.py** (6)
+**test_ui_song_band.py** (2)
 
 | id | class | replacement, or the line that drops it, or the feature | note |
 |---|---|---|---|
-| `test_a_song_tapped_after_a_hand_reorder_is_refused_then_the_list_is_read_again` | gap | SONGGUARD | found in Phase B: the desk's Go sends only {setlist, song}, nothing of what its list showed (the old band sent R.jumpCall's), so a list changed since is played, not refused; checked live on the fake: Go on "fuzz-lead" after a hand reorder played electric-delay |
-| `test_a_song_tapped_after_a_leave_or_a_play_elsewhere_is_refused_and_nothing_switches[another played]` | gap | SONGGUARD | found in Phase B: the desk's Go sends only {setlist, song}, nothing of what its list showed (the old band sent R.jumpCall's), so a list changed since is played, not refused; checked live on the fake: Go on "fuzz-lead" after a hand reorder played electric-delay |
-| `test_a_song_tapped_after_a_leave_or_a_play_elsewhere_is_refused_and_nothing_switches[left]` | gap | SONGGUARD | found in Phase B: the desk's Go sends only {setlist, song}, nothing of what its list showed (the old band sent R.jumpCall's), so a list changed since is played, not refused; checked live on the fake: Go on "fuzz-lead" after a hand reorder played electric-delay |
 | `test_back_and_leave_in_the_slim_row_keep_the_focus` | gap | BACK | Leave's half is portable to the Setlists tab's Leave |
 | `test_back_goes_to_the_song_before_and_round_from_the_first` | gap | BACK |  |
-| `test_reopened_the_list_shows_nothing_to_tap_until_it_is_read_again` | gap | SONGGUARD | found in Phase B: the desk's Go sends only {setlist, song}, nothing of what its list showed (the old band sent R.jumpCall's), so a list changed since is played, not refused; checked live on the fake: Go on "fuzz-lead" after a hand reorder played electric-delay |
 
 **test_ui_stage.py** (14)
 
