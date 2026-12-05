@@ -1445,13 +1445,17 @@ the song it was on (null for a Play of another setlist):
 
 - `POST /rig/setlist/play {"setlist", "song"?, "base"?}`: follow `setlist`
   from song `song`, switching to its rig; with no song, the first whose rig
-  is there. `base`, optional, is `{"songs"}`: the setlist's songs as the page
-  showed them when the song was chosen. Refused `409 changed`, with nothing
-  switched, when the file's songs are not those now
-  (`setlist.songs_changed`): an edit, an Undo or a hand edit came between.
-  The desk's Go sends it on a setlist that is not playing (on the one
-  playing it sends `/rig/setlist/song` with its `base`). Without `base`, as
-  before.
+  is there. `base`, optional, is `{"songs", "playing"?}`: the setlist's
+  songs as the page showed them when the song was chosen, and the setlist
+  it showed playing (a name, or null for none). Refused `409 changed`,
+  with nothing switched, when the file's songs are not those now
+  (`setlist.songs_changed`: an edit, an Undo or a hand edit came between),
+  or another setlist plays than `playing`, or none
+  (`setlist.playing_changed`: a Leave or a Play elsewhere). Which song
+  plays is never asked: a press of C since changes nothing the song named.
+  What is wrong inside `base` is 400, said. The desk's Go sends it, on the
+  setlist playing or another. Without `base` (or without `playing`, which
+  is then not checked), as before.
 - `POST /rig/setlist/next`: what C does. The next song whose rig is there,
   round from the last song to the first; missing songs are skipped.
 - `POST /rig/setlist/back {"round"?}`: the nearest earlier song whose rig is

@@ -292,7 +292,7 @@ const state = {
   // and where the focus goes after a rebuild.
   column: readColumn(),
   setlists: null, setlistsAt: 0, setlistsKey: null,
-  setlistUi: { open: null, answer: null, chosen: null, pending: null, said: null, newOpen: false, newName: "",
+  setlistUi: { open: null, answer: null, stale: false, chosen: null, pending: null, said: null, newOpen: false, newName: "",
     more: false, drag: null, added: null, place: "end", focus: null, version: 0, form: null },
   // The stage's song band (#224, part 4): its list of songs open (unlocked
   // only), the playing setlist's GET /setlists/<name> for it, the read asked
@@ -4076,10 +4076,13 @@ async function addFrom(entry) {
 // An add to `drawer.track` at `drawer.slot`, for the rig `drawer.run`: the
 // drawer's (`addFrom`) and the desk's Plugins tab's (`deskAddPlugin`).
 // `refuse` says why it was not sent; `sent` is called once it is.
-async function addPlugin(drawer, entry, refuse, sent) {
+// `changed`, where given, says a rig changed since `drawer.run` in its own
+// words (the desk's Plugins tab's); else `refuse` says it in the drawer's.
+async function addPlugin(drawer, entry, refuse, sent, { changed = null } = {}) {
   const run = shownRun(), rig = shownRigName();
   if (drawer.run === null && run !== null) drawer.run = run;
   if (run === null) return refuse("The agent is not answering, so nothing can be added.");
+  if (drawer.run !== run && changed) return changed();
   if (drawer.run !== run) return refuse(`The rig changed since the library was opened (it is now ${rig}): close this, and open it again from the chain.`);
   const live = liveBody();
   if (!live) return refuse("The rig's chains could not be read just now, so nothing is added: try again in a moment.");
@@ -4365,7 +4368,7 @@ async function refreshSetlists(force = false) {
     }
   }
   const name = ui.open;
-  if (!name) { ui.answer = null; return true; }
+  if (!name) { ui.answer = null; ui.stale = false; return true; }
   const answer = await request("GET", `/setlists/${encodeURIComponent(name)}`);
   if (ui.version === version && ui.open === name) {
     // A list changed under the page (another page, an Undo): the rig "just
@@ -4373,6 +4376,7 @@ async function refreshSetlists(force = false) {
     const rigsOf = (a) => JSON.stringify(a && a.ok ? a.body.songs.map((x) => [x.rig, x.name ?? null]) : null);
     if (rigsOf(answer) !== rigsOf(ui.answer)) ui.added = null;
     ui.answer = answer;
+    ui.stale = false;  // read again: what came back is drawn, and offered
   }
   return true;
 }
@@ -4663,8 +4667,8 @@ async function songRequest(kind, [path, json]) {
   } else {
     ui.said = R.setlistRefused(kind === "leave" ? "Not left" : kind === "back" ? "Not back" : "Not played", answer);
     // Pressed on a list that has changed since (SONGGUARD): what it showed
-    // is not offered again; it is read again just below.
-    if (answer.code === "changed") ui.answer = null;
+    // stays where it is, held, until it is read again just below.
+    if (answer.code === "changed") ui.stale = true;
   }
   render();
   kick();
@@ -8092,7 +8096,7 @@ function deskPanelPlate(regions) {
         const to = open ? R.tabKey(R.DESK_LIBRARY_TABS, open.name, event.key) : null;
         if (to === null) return;
         event.preventDefault();
-        deskLibraryTab(to);
+        deskLibraryTab(to, { passing: true });
       } }, t.label)));
   regions.panelTape = h("span", { class: "desk-unit-tape desk-panel-tape", "aria-hidden": "true" });
   regions.panelName = h("h2", { class: "desk-panel-name" });
@@ -10466,14 +10470,15 @@ function deskLibraryPress(from) {
   deskLibraryFocusTab();
 }
 
-// Another of the library's tabs, from its tab or the arrow keys.
-function deskLibraryTab(tab) {
+// Another of the library's tabs, from its tab or the arrow keys
+// (`passing`: on the way through, not an open of it).
+function deskLibraryTab(tab, { passing = false } = {}) {
   const p = state.deskPanel;
   if (!p.open || R.deskPanelKind(p.open) !== "library") return;
   if (p.open.name !== tab) {
     deskArmClear();
     p.open = { ...p.open, name: tab };
-    deskLibraryOpened(tab);
+    deskLibraryOpened(tab, { passing });
     render();
   }
   deskLibraryFocusTab();
@@ -10486,8 +10491,10 @@ function deskLibraryFocusTab() {
   if (el) el.focus({ preventScroll: true });
 }
 
-// What a tab is drawn from, read afresh as it opens.
-function deskLibraryOpened(tab) {
+// What a tab is drawn from, read afresh as it opens. The arrow keys
+// passing through Setlists (`passing`) are no open of it: its list is
+// left as the poll keeps it.
+function deskLibraryOpened(tab, { passing = false } = {}) {
   const ask = state.deskLib.revertAsk;
   state.deskLib.revertAsk = null;
   if (tab === "rigs" && ask && Date.now() - ask.at < DESK_ARM_MS) deskArmSet(ask.arm);
@@ -10495,11 +10502,12 @@ function deskLibraryOpened(tab) {
     inBackground("rigs", () => refreshRigs(true));
     inBackground("rig channels", refreshAllRigChannels);
     deskSavesRead(true);
-  } else if (tab === "setlists") {
-    // What it showed when it was last open is not offered while it is read
-    // again (SONGGUARD): a hand edit meanwhile changes nothing the page
-    // watches. A read from before is dropped.
-    state.setlistUi.answer = null;
+  } else if (tab === "setlists" && !passing) {
+    // What it showed when it was last open stays where it is, held, while
+    // it is read again (SONGGUARD; the review of #314): a hand edit
+    // meanwhile changes nothing the page watches. A read from before is
+    // dropped.
+    state.setlistUi.stale = true;
     state.setlistUi.version += 1;
     inBackground("setlists", () => refreshSetlists(true));
   } else if (tab === "plugins") {
@@ -10892,6 +10900,10 @@ function deskSetlistsDraw(lib, views) {
     : h("span", { class: "desk-lib-says desk-lib-none", title: list && !list.ok ? `config/setlists/ could not be read: ${list.reason}` : "" },
       !list ? "Reading…" : !list.ok ? "Unreadable" : "No setlists yet")));
   const unread = ui.open && !open ? (ui.answer && !ui.answer.ok ? ["Unreadable", ui.answer.reason] : ["Reading…", ""]) : null;
+  // Shown, but being read again (SONGGUARD): the rows stay where they
+  // are, each key held, saying so in its title and on a press. Not on the
+  // line above them: a word there would move every row down.
+  const reading = !!open && !!ui.stale;
   deskLibSays(s.says, unread ? unread[0] : open && !rows.length ? "No songs yet" : "", unread ? unread[1] : "");
 
   const pending = ui.pending === "song" || !!state.pending;
@@ -10906,7 +10918,7 @@ function deskSetlistsDraw(lib, views) {
   key(`s:down:${row.index}`, "desk-lib-step"), key(`s:rm:${row.index}`, "desk-lib-mid"))));
   rows.forEach((row, i) => {
     const k = R.deskSongKeys(row, { setlist: open.name, count: rows.length, locked: state.locked, running, playing,
-      pending, editing });
+      pending, editing, reading });
     const li = s.songs.children[i];
     if (li) {
       li.classList.toggle("current", k.tag === "Now");
@@ -11283,7 +11295,8 @@ async function deskAddPlugin(entry, track, slot) {
   const key = `${track.name}\u0000${slot.key}`;
   // For the run the tab was opened on: `addPlugin` refuses it on another.
   await addPlugin({ track: track.name, slot, run: state.deskLib.pluginsRun }, entry,
-    (why) => { fail(`Not added: ${entry.name}`, { reason: why }); render(); }, () => render());
+    (why) => { fail(`Not added: ${entry.name}`, { reason: why }); render(); }, () => render(),
+    { changed: () => deskRefuse(R.DESK_ADD_RIG_CHANGED) });
   const now = state.adding.get(key);
   if (now && now.done) {
     state.notice = { text: `Added ${now.done}`, title: `${now.done} added to ${track.name}. Undo takes it out.` };

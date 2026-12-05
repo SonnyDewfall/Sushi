@@ -10345,39 +10345,58 @@ porting the old page's tests to the desk; bugs, not choices). *SONGGUARD.* The d
 only the setlist and the song's place, so a list reordered by hand, left
 or played elsewhere since it was read played a song its key did not
 name (on the stand-in: Go on clean after a hand reorder played
-electric-delay). Go now sends what its list showed, as the old band's
-list did (`R.jumpCall`): `R.deskGoCall` picks the band's jump, with the
-song playing and the songs as read, on the setlist shown playing, and
-Play with the songs as read on another. The agent's Play takes that
-`base: {songs}` and refuses it `409 changed`, nothing switched, when the
-file's songs are not those (`setlist.songs_changed`, which
-`jump_changed` now ends with); without `base` it is as before. Refused,
-the line says "Changed elsewhere", and the list is dropped and read
-again, with nothing to press until it is; the Setlists tab opened again
-does the same, so what it showed before is never offered while it is
-read. Nothing changed, Go is still one press, and Next (pedal C's route)
-is untouched. `test_ui_desk_library.py`: `R.deskGoCall`'s three cases;
-a hand reorder with the list playing and not playing (refused, nothing
-switched, no Go while it is read again, then one press plays the song
-now shown); a Leave and another setlist played elsewhere under a list
-still showing friday playing; and the reopened list. Each fails on
-master. Three tests there asserted Go's exact body; they assert the new
+electric-delay). Go now sends what its list showed: `R.deskGoCall` is
+Play with `base: {songs, playing}`, the songs as read and the setlist
+the key was drawn with playing (null for none). The agent's Play
+refuses it `409 changed`, nothing switched, when the file's songs are
+not those (`setlist.songs_changed`, which `jump_changed` now ends with)
+or another setlist plays than the one shown, or none
+(`setlist.playing_changed`: a Leave or a Play elsewhere); never for the
+song playing, so Go after a press of C the page has not heard of yet
+plays the song it names at once (the review of #314: it was the band's
+jump on the setlist playing, which named the song playing, and took a
+second press). Without `base`, as before. Refused, the line says
+"Changed elsewhere" and the list is read again; while it is, its rows
+stay where they were, each key held (aria-disabled, "Reading the
+setlist again…" in its title, "Reading…" said on a press), and the
+Setlists tab opened again does the same. The arrow keys passing through
+the tab are no open of it and read nothing (the review: the list was
+emptied while read, and the rows under the pointer went). Nothing
+changed, Go is one press, and Next (pedal C's route) is untouched.
+`test_ui_desk_library.py`: `R.deskGoCall`'s cases and the held keys; a
+hand reorder with the list playing and not playing (refused, nothing
+switched, the rows held while read again, then one press plays the
+song now shown); a Leave and another setlist played elsewhere under a
+list still showing friday playing; C pressed unseen, then Go; the
+reopened list; the arrow keys; and the nothing-moves walk with a Go
+refused and the list reopened, and the Add row. Each fails before the
+change. Three tests there asserted Go's exact body; they assert the new
 exact bodies. `test_setlist.py` and `test_agent_setlists.py` pin
-`songs_changed` and Play's `base` (refused, then played; a `base` that
-is not one is 400). *RUNGUARD.* The Plugins tab followed the rig up,
+`songs_changed`, `playing_changed` and Play's `base`: what is wrong
+inside one (400, said), an empty list of songs and too few (refused),
+songs named twice (played), and C pressed, a Leave or another setlist
+played since (played, refused, refused); the first fails on master,
+which read no `base`. *RUNGUARD.* The Plugins tab followed the rig up,
 so one opened before a switch or a restart added to the new run at the
 place chosen before (on the stand-in: Add pressed in a tab opened on
 electric_board, after a switch, added mda_delay to the new rig's board
 chain). It now keeps the run it was opened on, as the old drawer did
 (`R.deskPluginsRun`; none while no rig is up, so a tab opened then takes
 the first run that comes up): on another, each Add is off, "Rig changed",
-the tab's line says so with the rig up now in its title, and a press
-says "Rig changed" and sends nothing, until the tab is opened again. The
-add itself is refused on another run too (`addPlugin`). The words are
-the key's off-words, said on a press and on the tab's line; the key
-keeps "Add", held in place, as every desk key does. Tests: the decision's
-cases, a switch and a restart under an open tab (both fail on master),
-and a tab opened with no rig up adding to the rig started after.
+the tab's line says so with the rig up now in its title ("The rig
+restarted since Plugins was opened" where the same rig was started
+again with nothing switched), and a press says "Rig changed" and sends
+nothing, until the tab is opened again. The add itself is refused on
+another run too (`addPlugin`), in the desk's words: "Rig changed", "Open
+Plugins again" (a key drawn before the poll heard of the change, pressed
+in that moment; the review of #314). The words are the key's off-words,
+said on a press and on the tab's line; the key keeps "Add", held in
+place, as every desk key does. Tests: the decision's cases, a switch and
+a restart under an open tab, an Add pressed as the poll hears of a
+switch (each fails before the change), and a tab opened with no rig up
+adding to the rig started after. That last press is refused in the same
+draw as the switch's "Switched", which the line shows over it; Messages
+has both.
 *HELDSLOT.* While a dial is held, a plugin added, moved or removed from
 elsewhere so that the held unit's place changed left that place drawn as
 it was and drew the rest anew round it (`deskUnitSlot` does not rebuild

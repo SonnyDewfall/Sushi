@@ -7041,8 +7041,12 @@ export function deskSongChoices(rigsAnswer, songs) {
 // and Remove (edits, held in Play). `row` is `setlistRows`'s; `running` the
 // rig up; `playing` the setlist playing (`{name, song}`) or null;
 // `pending` a song change in flight, `editing` an edit.
+// The Setlists tab's list shown but being read again (SONGGUARD): its
+// rows stay where they are, each key held until what comes back is drawn.
+export const DESK_SETLIST_READING = "Reading the setlist again: it may have changed since it was shown.";
+
 export function deskSongKeys(row, { setlist, count, locked = false, running = null, playing = null,
-  pending = false, editing = false } = {}) {
+  pending = false, editing = false, reading = false } = {}) {
   const here = !!playing && playing.name === setlist;
   const switches = !!running && row.rig !== running;
   // Go never asks (the owner, 3 Dec 2026): its title says what happens,
@@ -7053,12 +7057,14 @@ export function deskSongKeys(row, { setlist, count, locked = false, running = nu
   const verb = here ? `Go to song ${row.n}, ${row.title}` : `Play ${setlist} from song ${row.n}, ${row.title}`;
   const go = libKey("Go", verb, {
     action: "song", locked,
-    off: !running ? { text: "No rig", title: "Start a rig first: a song switches from the rig that is up." }
+    off: reading ? { text: "Reading…", title: DESK_SETLIST_READING }
+      : !running ? { text: "No rig", title: "Start a rig first: a song switches from the rig that is up." }
       : row.missing ? { text: "Missing", title: row.why } : now ? { text: "Playing", title: `Song ${row.n} is playing now.` } : null,
     busy: pending ? "Wait: a song change is under way." : null,
     title: `${verb}, on ${row.rig}${switches ? `: switches rig from ${running}.` : ", the rig up now: nothing switches."}${other}`
       + " Not an Undo step." });
-  const edit = (label, base, off) => libKey(label, base, { action: "setlist", locked, off,
+  const read = reading ? { text: "Reading…", title: DESK_SETLIST_READING } : null;
+  const edit = (label, base, off) => libKey(label, base, { action: "setlist", locked, off: read || off,
     busy: editing ? "One setlist change at a time: the last is still being written." : null, title: `${base}. Undo puts it back.` });
   const up = edit("Up", `Move song ${row.n}, ${row.title}, up`, row.index === 0 ? { text: "First", title: `Song ${row.n} is first.` } : null);
   const down = edit("Down", `Move song ${row.n}, ${row.title}, down`,
@@ -7068,17 +7074,17 @@ export function deskSongKeys(row, { setlist, count, locked = false, running = nu
     tagTitle: now ? "The song playing" : row.missing ? row.why : "" };
 }
 
-// What a song's Go sends (SONGGUARD): what its list showed, as the old
-// band's list sent it (`jumpCall`). `playing` is what the key was drawn
-// with (`deskSongKeys`), `songs` the setlist as read. On the setlist shown
-// playing, the band's jump, with the song playing and the songs: the agent
-// refuses it `changed` after a Leave, another setlist played, C pressed or
-// the songs changed since. On another, Play with the songs: refused
-// `changed` when the songs changed since. Where nothing changed, either
-// plays at once (Go never asks: the owner, 3 Dec 2026).
+// What a song's Go sends (SONGGUARD): Play, with what its list showed, the
+// songs as read and the setlist its key was drawn with playing (`playing`,
+// as `deskSongKeys` had it; none: null). The agent refuses it `changed`
+// where the songs have changed since (the number would name another song)
+// or another setlist plays than the one shown, or none (a Leave or a Play
+// elsewhere). Never which song plays: a press of C the page has not heard
+// of yet changes nothing the key names, and Go acts on one press (the
+// owner, 3 Dec 2026; the review of #314). Where nothing changed, it plays.
 export function deskGoCall({ setlist, songs, playing = null }, index) {
-  if (playing && playing.name === setlist) return jumpCall({ name: setlist, song: playing.song }, index, songs);
-  return { path: "/rig/setlist/play", json: { setlist, song: index, base: { songs: songsBody(songs) } } };
+  return { path: "/rig/setlist/play",
+    json: { setlist, song: index, base: { songs: songsBody(songs), playing: playing ? playing.name : null } } };
 }
 
 // The setlist's own keys: Leave (live: the rig stays up), Add (a song, the
@@ -7134,19 +7140,29 @@ export function deskPluginKey(entry, { locked = false, blocked = null, adding = 
 }
 
 // The run the Plugins tab adds to (RUNGUARD), as the old drawer kept it:
-// `opened`, the run it was opened on (the page's `shownRun()` then), or,
+// `opened`, the run it was opened on (the page's `shownRun()` then, the
+// JSON of `rigIdentity`: [config_name, rig, started_at, switches]), or,
 // opened while none was known, the first seen since. `now` another (a
-// switch, a restart, the rig going down) and its adds are off until it is
-// opened again: `changed` says why, the rig up now named (`rig`). While no
-// run is known (`now` null: the agent not answering) nothing is said here:
-// the add itself is refused for that.
+// switch, a restart) and its adds are off until it is opened again:
+// `changed` says why, naming the rig up now (`rig`), or, where the same
+// rig was started again and nothing switched, that it restarted. While no
+// run is known (`now` null: no rig up, or the agent not answering) nothing
+// is said here: the add itself is refused for that.
 export function deskPluginsRun(opened, now, rig = null) {
   const run = opened ?? now ?? null;
-  const changed = run !== null && now !== null && now !== run
-    ? `The rig changed since Plugins was opened (it is now ${rig || "another"}): close it and open it again to add to this one.`
-    : null;
+  if (run === null || now === null || now === run) return { run, changed: null };
+  const parse = (x) => { try { const v = JSON.parse(x); return Array.isArray(v) ? v : null; } catch { return null; } };
+  const [was, is] = [parse(run), parse(now)];
+  const restarted = !!was && !!is && was[0] !== null && was[0] === is[0] && was[3] === is[3] && was[2] !== is[2];
+  const changed = restarted ? "The rig restarted since Plugins was opened: close it and open it again to add to this run."
+    : `The rig changed since Plugins was opened (it is now ${rig || "another"}): close it and open it again to add to this one.`;
   return { run, changed };
 }
+
+// What an add says when the rig changed between the Plugins tab's last
+// drawing and the press (`addPlugin`'s refusal, RUNGUARD), in the desk's
+// words: the key's own, and what to do in its title.
+export const DESK_ADD_RIG_CHANGED = { text: "Rig changed", title: "Open Plugins again" };
 
 // ---------------------------------------------------------------- the desk's Rig plate
 // The Rig plate's two keys (the plan's pull request 11; #280's point 7, the

@@ -365,6 +365,25 @@ def songs_changed(name: str, shown: Sequence[Song], songs: Sequence[Song]) -> st
     return None
 
 
+def playing_changed(believed: Any, held: tuple[str, int] | None) -> str | None:
+    """Why a Play chosen while the page showed `believed` playing (a
+    setlist's name, None for none, `...` when it did not say) must not be
+    made now that `held` plays, or None: a Leave, or another setlist played,
+    elsewhere since. Which song of it plays is never asked: a press of C
+    changes nothing a song's key names. The agent refuses it `changed`."""
+    if believed is ...:
+        return None
+    now = held[0] if held is not None else None
+    if now == believed:
+        return None
+    if now is None:
+        return (f"no setlist is playing now, not {believed} (a Leave, or the rig stopped, since the songs were "
+                "read): nothing was switched; read it again")
+    if believed is None:
+        return f"{now} is playing now, where none was: nothing was switched; read it again"
+    return f"{now} is playing now, not {believed}: nothing was switched; read it again"
+
+
 def first_song(name: str, songs: Sequence[Song], rigs: Sequence[str]) -> int:
     """Where Play starts with no song asked for: the first song whose rig is
     there. `empty` and `all_missing` as Next."""
