@@ -10442,14 +10442,27 @@ them. Thirty-three rig.js functions only the old screens called stay too
 Screenshots of the desk before and after, at 1280x800 and 390x844, in
 Play, in Edit and with a panel open, are pixel-identical apart from the
 message line's clock. The desk's suites pass, with the edits
-`tests/REPLACED-TESTS.md` lists: 162 old-page test ids removed or ported
-beside their desk replacements, and 3 gaps where the desk draws no offer
-(Save & assign, and the Restart a pedal map waits for). **Not finished:**
-354 old-page browser tests still drive the gone screens and fail. They are
-listed at the table's end, not deleted, and each still needs its
-replacement checked. Agent routes the page no longer calls:
-`POST /rig/setlist/back`, `POST /rig/setlist/song` (the band's jump) and
-`POST /rigs/<rig>/channels/add`. They are flagged here, not removed.
+`tests/REPLACED-TESTS.md` lists: 492 old-page test ids removed or ported,
+each beside its desk replacement or the reason it went. The owner decided
+the gaps on 5 Dec 2026: SONGGUARD and RUNGUARD are done on the desk (#314)
+and their six ids ported; HELDSLOT's four ids are dropped, the held dial
+freezing the rack (#314); the message line's offers (OFFERS), naming a
+take (TAKENAME), Save & assign (SAVEASSIGN), the stage's half-dB steps
+(STEPS) and Add channel (ADDCHAN) are dropped, "leave it": 42 ids, 40 of
+them removed now with their rows (Save & assign's two went in the switch). **Not finished:** 24 old-page browser tests
+still drive the gone screens and fail, each a feature being built (the
+broken state, Not playing yet and driven-by-pedal as messages on the line,
+on another branch; Back, the tab marks, sound not measured, the phone's
+address, a half-typed volume, the mono mark, the setlist drag, and the
+plugin's name and the strip's tab unless the owner says no). They are
+listed at the table's end, not deleted. Agent routes the page no longer
+calls: `POST /rig/setlist/back`, `POST /rig/setlist/song` (the band's
+jump) and `POST /rigs/<rig>/channels/add`. They are flagged here, not
+removed. By the owner's decision the last of those, Add channel's, is now
+unused for good, and so are Save & assign's paths: `saveThenAssign` in
+app.js and the `saveThen` it reads off a refusal `unsaved` (the pedal
+panel's offer, which the desk never draws); and `R.addChannelCall`, which
+names the route. Flagged, not removed.
 **Not tested:** a real
 phone, an installed app's upgrade to the new start, and an evening's
 playing. *(2026-12-05)*
