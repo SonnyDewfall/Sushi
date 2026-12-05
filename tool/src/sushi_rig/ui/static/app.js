@@ -9798,6 +9798,9 @@ function deskBlankStrip() {
     h("span", { class: "desk-socket desk-strip-db" }), h("span", { class: "desk-socket desk-strip-more" }));
 }
 
+// A strip's own controls: a press on them is theirs, not its tab's.
+const DESK_STRIP_OWN = ".desk-fader, .desk-fader-cuffs, .desk-strip-db, .desk-strip-more";
+
 // A channel's strip, built once for the channel `{name, send}`.
 function deskStrip(ch) {
   const s = { name: ch.name, send: ch.send };
@@ -9822,6 +9825,21 @@ function deskStrip(ch) {
     onclick: () => deskMorePress(ch.name, "channel") });
   s.el = h("section", { class: "desk-strip", "data-channel": ch.name, "aria-label": `${ch.name} channel` },
     s.label, h("div", { class: "desk-strip-fader" }, s.cuffs, s.fader), s.db, s.more);
+  // A press on the strip off its own controls opens its chain's tab
+  // (STRIPTAB, `R.deskStripTab`): pressed and let go there, so a fader drag
+  // let go over the strip, or a press on the level, its cuffs or More, does
+  // what it does and nothing else. A swipe on a phone scrolls (no click).
+  let opening = false;
+  s.el.addEventListener("pointerdown", (event) => { opening = !event.target.closest(DESK_STRIP_OWN); });
+  s.el.addEventListener("click", (event) => {
+    const from = opening;
+    opening = false;
+    if (!from || event.target.closest(DESK_STRIP_OWN)) return;
+    const regions = state.regions;
+    const at = R.deskStripTab(s.name, R.rackTabs(regions && regions.rackKept ? regions.rackKept.model : null),
+      regions ? regions.rackOpen : null);
+    if (at.tab && !at.current) chooseTab(at.tab);
+  });
   deskFaderBind(s);
   deskCuffLane(s);
   return s;
@@ -10245,7 +10263,14 @@ function deskStripInSight(regions, el) {
 // Each strip's More, once the panel is settled: held in Play, open while
 // the panel shows its channel (`R.deskChannelMore`).
 function drawDeskMixKeys(regions) {
+  const tabs = R.rackTabs(regions.rackKept.model);
   for (const s of regions.mixStrips.values()) {
+    // The open tab's strip marked (STRIPTAB), its title saying a press opens it.
+    const at = R.deskStripTab(s.name, tabs, regions.rackOpen);
+    s.el.classList.toggle("chain-open", at.current);
+    if (at.current) s.el.setAttribute("aria-current", "true");
+    else s.el.removeAttribute("aria-current");
+    if (s.label.title !== at.title) s.label.title = at.title;
     const more = R.deskChannelMore(s.name, { locked: state.locked, open: R.deskPanelShows(state.deskPanel.open, "channel", s.name) });
     deskHold(s.more, more.held);
     s.more.classList.toggle("open", more.open);

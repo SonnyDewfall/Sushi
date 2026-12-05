@@ -6643,6 +6643,18 @@ export function deskMixChannels(model) {
   return tracks.filter((t) => t && t.send && !t.isMaster).map((t) => ({ name: t.name, send: t.send.name }));
 }
 
+// A channel's strip and the rack's tabs (STRIPTAB, the old strip's opener,
+// #135): a press on the strip, off its fader, cuffs, level and More, opens
+// its chain's tab; the strip of the open tab is marked, as the tab is. The
+// master has no strip on the desk (it is the Master plate). Its title is
+// its name, all of it, then what a press does.
+export function deskStripTab(name, tabs, open) {
+  const tab = (Array.isArray(tabs) ? tabs : []).find((t) => t && t.id === name && !t.master) || null;
+  const current = !!tab && tab.id === open;
+  const said = !tab ? "" : current ? "Its chain is open in the rack." : "Press to open its chain in the rack.";
+  return { tab: tab ? tab.id : null, current, title: said ? `${name}\n${said}` : String(name) };
+}
+
 // The plate's places: the channels in order, then a blank strip (null) for
 // each place left of the two in sight.
 export function deskMixSlots(channels, shown = DESK_STRIPS) {

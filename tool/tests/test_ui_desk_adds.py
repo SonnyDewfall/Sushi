@@ -21,6 +21,8 @@ measurement as the phone walks do).
   after a stereo plugin, as the old row's badge.
 - PLUGNAME: the plugin's own name from the library under the unit's name,
   written in place when the library answers late.
+- STRIPTAB: a press on a channel's strip, off its fader, cuffs, level and
+  More, opens its chain's tab; the open tab's strip is marked.
 
 Not here: the real rig, Carla and a real phone.
 """
@@ -846,4 +848,143 @@ def test_nothing_moves_as_the_plugins_names_come(browser, size):
                  for part, sel in (("name", ".desk-unit-name"), ("plugin", ".desk-unit-plugin"), ("dials", ".desk-dials"))}
         hold(p, size, parts, {"the names come": names_come, "a plugin off": (off, on), **modes()})
         p.unroute_all(behavior="wait")
+        page.close()
+
+
+# --------------------------------------------------------------------------- #
+# STRIPTAB: a strip opens its chain's tab, the open tab's strip marked
+# --------------------------------------------------------------------------- #
+
+def test_a_strip_opens_its_chains_tab_and_says_so_and_the_open_ones_is_current(blank):
+    got = rigjs(blank, """
+      return [R.deskStripTab('board', arg, 'board'), R.deskStripTab('vocal', arg, 'board'),
+              R.deskStripTab('master', arg, 'board'), R.deskStripTab('gone', arg, 'board'), R.deskStripTab('board', null, null)];""",
+                TABS)
+    assert got[0] == {"tab": "board", "current": True, "title": "board\nIts chain is open in the rack."}
+    assert got[1] == {"tab": "vocal", "current": False, "title": "vocal\nPress to open its chain in the rack."}
+    assert got[2] == {"tab": None, "current": False, "title": "master"}, "the master is the Master plate, no strip"
+    assert got[3] == {"tab": None, "current": False, "title": "gone"}
+    assert got[4] == {"tab": None, "current": False, "title": "board"}
+
+
+def strip(p, name):
+    return p.locator(f'.desk-strip[data-channel="{name}"]')
+
+
+def gain(s, send):
+    return s.rig.info[send]["gain"]["value"]
+
+
+def is_open(p, name):
+    expect(tab(p, name)).to_have_attribute("aria-selected", "true")
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_strip_opens_its_tab_and_the_open_tabs_strip_is_marked(browser, size):
+    """The old rack's test of the same name, on the desk: a press on the
+    vocal's strip opens its chain; the open tab's strip is marked, one at a
+    time, and a tab chosen marks its strip the same way. The fader is the
+    volume and nothing else: pressed, dragged and let go over the strip, or
+    moved by its keys, the tab stays; nor does a press on the level."""
+    with Served() as s:
+        page = sized(browser, s, size, edit=True)
+        p = page.page
+        marked = p.locator(".desk-strip.chain-open")
+        expect(marked).to_have_count(1)
+        expect(marked).to_have_attribute("data-channel", "board")
+        expect(strip(p, "board")).to_have_attribute("aria-current", "true")
+        expect(strip(p, "vocal").locator(".desk-strip-name")).to_have_attribute(
+            "title", "vocal\nPress to open its chain in the rack.")
+        strip(p, "vocal").locator(".desk-strip-name").click()
+        is_open(p, "vocal")
+        expect(p.locator('.desk-unit[data-unit="vocal_delay"]')).to_be_visible()
+        expect(marked).to_have_count(1)
+        expect(marked).to_have_attribute("data-channel", "vocal")
+        assert strip(p, "board").get_attribute("aria-current") is None
+        expect(strip(p, "vocal").locator(".desk-strip-name")).to_have_attribute(
+            "title", "vocal\nIts chain is open in the rack.")
+        # The board's fader moves the board's level, and leaves the vocal's chain open.
+        board = strip(p, "board").locator(".desk-fader")
+        was = gain(s, "board_send")
+        board.focus()
+        p.keyboard.press("ArrowDown")
+        until(lambda: gain(s, "board_send") != was)
+        board.click()
+        p.wait_for_timeout(300)
+        is_open(p, "vocal")
+        cap = strip(p, "board").locator(".desk-fader-cap").bounding_box()
+        name = strip(p, "board").locator(".desk-strip-name").bounding_box()
+        was = gain(s, "board_send")
+        p.mouse.move(cap["x"] + cap["width"] / 2, cap["y"] + cap["height"] / 2)
+        p.mouse.down()
+        p.mouse.move(cap["x"] + cap["width"] / 2, cap["y"] + 60, steps=5)
+        p.mouse.move(name["x"] + name["width"] / 2, name["y"] + name["height"] / 2, steps=5)
+        p.mouse.up()
+        until(lambda: gain(s, "board_send") != was)
+        p.wait_for_timeout(300)
+        is_open(p, "vocal")
+        expect(marked).to_have_attribute("data-channel", "vocal")
+        strip(p, "board").locator(".desk-strip-db").click()
+        expect(strip(p, "board").locator(".desk-strip-db")).to_be_focused()
+        p.wait_for_timeout(300)
+        is_open(p, "vocal")
+        p.keyboard.press("Escape")
+        # A press on the strip itself, off its name and its controls, opens it too.
+        strip(p, "board").locator(".desk-strip-fader").click(position={"x": 2, "y": 10})
+        is_open(p, "board")
+        expect(marked).to_have_attribute("data-channel", "board")
+        # The tabs mark the strips the same way; the master's tab marks none.
+        tab(p, "vocal").click()
+        expect(marked).to_have_attribute("data-channel", "vocal")
+        tab(p, "master").click()
+        expect(marked).to_have_count(0)
+        no_sideways(p)
+        page.close()
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_in_play_a_strip_still_opens_its_tab_and_its_held_fader_does_not(browser, size):
+    """Play holds the fader ("Edit first"), not what is shown: a press on
+    the fader says so and opens nothing; one on the strip's name opens its
+    chain, as a tab does in Play."""
+    with Served() as s:
+        page = sized(browser, s, size)
+        p = page.page
+        expect(p.locator(".desk-play")).to_have_class(re.compile(r"\blit\b"))
+        strip(p, "vocal").locator(".desk-fader").click(force=True)
+        expect(p.locator(".desk-msg-text")).to_have_text(re.compile("Edit first"))
+        p.wait_for_timeout(300)
+        is_open(p, "board")
+        strip(p, "vocal").locator(".desk-strip-name").click()
+        is_open(p, "vocal")
+        expect(p.locator(".desk-strip.chain-open")).to_have_attribute("data-channel", "vocal")
+        page.close()
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_nothing_moves_as_a_strip_opens_its_chain(browser, size):
+    """The vocal's chain opened by its strip and the board's again; the
+    master's by its tab (no strip marked); Play and Edit: the strips, their
+    names and faders, and the tabs where they were. From Play, where a strip
+    opens its chain as well."""
+    with Served() as s:
+        page = sized(browser, s, size)
+        p = page.page
+
+        def by_strip(name):
+            def go(p):
+                strip(p, name).locator(".desk-strip-name").click()
+                expect(p.locator(".desk-strip.chain-open")).to_have_attribute("data-channel", name)
+            return go
+
+        def master(p):
+            tab(p, "master").click()
+            expect(p.locator(".desk-strip.chain-open")).to_have_count(0)
+
+        parts = {f"{part} {name}": f'.desk-strip[data-channel="{name}"] {sel}' for name in ("board", "vocal")
+                 for part, sel in (("name", ".desk-strip-name"), ("fader", ".desk-fader"), ("level", ".desk-strip-db"),
+                                   ("More", ".desk-strip-more"))}
+        parts.update({f"tab {name}": f'.desk-rack .desk-tab[data-tab="{name}"]' for name in ("board", "vocal", "master")})
+        hold(p, size, parts, {"the vocal's strip pressed": (by_strip("vocal"), by_strip("board")),
+                              "the master's tab": (master, by_strip("board")), **modes()})
         page.close()

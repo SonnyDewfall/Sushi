@@ -2215,6 +2215,12 @@ button.desk-well.open { border-color: var(--accent); }
   line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .desk-strip.open .desk-strip-name { color: var(--accent); }
+/* The open tab's strip (STRIPTAB): its name edged in the accent along its
+   top, as the open tab is; a press on the strip off its controls opens its
+   chain. */
+.desk-strip:not(.desk-strip-blank) { cursor: pointer; }
+.desk-strip .desk-strip-db.value-field { cursor: auto; }
+.desk-strip.chain-open .desk-strip-name { box-shadow: inset 0 2px 0 var(--accent); }
 /* The fader's row: the fader in the middle; at its left the lane of the
    blend's cuffs (the plan's pull request 12), 6 px wide, its height the
    cap's travel (12 px in at each end), empty where the channel is in no

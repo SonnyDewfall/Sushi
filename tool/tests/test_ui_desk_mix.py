@@ -1162,7 +1162,8 @@ def test_nothing_on_the_mix_moves(browser):
         # A long name is cut in its strip, all of it in its title.
         tracks(s, LONG_CHANNEL)
         name = strip(p, LONG_CHANNEL).locator(".desk-strip-name")
-        expect(name).to_have_attribute("title", LONG_CHANNEL)
+        # Its first line: what a press on the strip does is the next (STRIPTAB).
+        expect(name).to_have_attribute("title", re.compile(rf"^{re.escape(LONG_CHANNEL)}(\n|$)"))
         assert p.evaluate(f"() => {{ const e = document.querySelector('.desk-strip[data-channel=\"{LONG_CHANNEL}\"] .desk-strip-name');"
                           " return e.scrollWidth > e.clientWidth; }")
         page.close()
