@@ -2524,8 +2524,19 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
   background: var(--ground); box-shadow: 0 1px 0 var(--line);
 }
 .desk-stacked .desk-msg { padding: 0 var(--space-3); gap: var(--space-2); }
+/* On a phone the line's words have its room: no clock (Messages has the
+   time), and two lines in the text's own fixed box, clamped, a one-line
+   message in its middle as the laptop's is. The box is the same height
+   whatever it says, so nothing moves. */
 .desk-stacked .desk-msg-said { gap: var(--space-2); }
-.desk-stacked .desk-msg-time { width: 6ch; }
+.desk-stacked .desk-msg-time { display: none; }
+.desk-stacked .desk-msg-text {
+  display: flex; align-items: center; height: 36px; line-height: 18px; font-size: var(--size-body); white-space: normal;
+}
+.desk-stacked .desk-msg-clamp {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  min-width: 0; max-height: 36px; overflow: hidden; overflow-wrap: break-word;
+}
 .desk-stacked .desk-undo { width: 88px; }
 /* Mute in the band beside Undo (app.js moves it there on a phone): always
    in sight, the panel open or not. Its plate is not drawn, so Mode has the

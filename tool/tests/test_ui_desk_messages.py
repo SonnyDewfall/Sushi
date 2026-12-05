@@ -54,11 +54,12 @@ pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
-from test_ui_desk import DESK, LONG_ARM_MS, GONE, desk_page, lamp, recorder_ready, until  # noqa: E402
+from test_ui_desk import (DESK, LONG_ARM_MS, GONE, amp_exited, desk_page, engine_down, lamp,  # noqa: E402
+                          recorder_ready, start_refused, sushi_silent, until)
 from test_ui_desk_keys import calls, drag  # noqa: E402
 from test_ui_desk_left import settled  # noqa: E402
 from test_ui_desk_mix import fader, gain_db, gain_posts, strip, well  # noqa: E402
-from test_ui_desk_phone import PASS_THROUGH, STRIPS, phone_controls, phone_page  # noqa: E402
+from test_ui_desk_phone import PASS_THROUGH, STRIPS, Finger, phone_controls, phone_page  # noqa: E402
 from test_ui_desk_rig import Refusing, down_page, power, record_ready  # noqa: E402
 from ui_fake import RIG_FILE, Playing, Served, UiLifecycle  # noqa: E402
 
@@ -125,7 +126,7 @@ def test_what_a_restart_cannot_mend_or_is_mending_is_said_as_before(blank):
     busy = items(blank, health(busy="restart", supervisor={"crashed": [crash("amp")]}))
     assert [i["title"] for i in busy] == ["Amp: exited"] and "Stop" not in busy[0]["detail"]
     # Two faults on one lamp: its count, as ever, and what to press last.
-    two = items(blank, health(supervisor={"crashed": [crash("sushi")]}), live={"ok": False, "status": 503, "reason": "gone"})
+    two = items(blank, health(stuck_live_calls=2, supervisor={"crashed": [crash("sushi")]}))
     assert [i["title"] for i in two] == ["Engine: 2 problems"] and two[0]["detail"].endswith(f"\n{TODO}")
     # A fault no restart is said to mend keeps the lamp's words.
     stuck = items(blank, health(stuck_live_calls=2))
@@ -133,6 +134,25 @@ def test_what_a_restart_cannot_mend_or_is_mending_is_said_as_before(blank):
     # The amp's settings not restored is not the amp gone.
     kept = items(blank, health(warnings=["amp parameters not restored: x"]))
     assert [i["title"] for i in kept] == ["Amp: not started"]
+
+
+def test_sushi_exited_is_one_failure_with_the_read_that_fails_after_it(blank):
+    # The supervisor restarts nothing, so Sushi's exit leaves its crash
+    # record and every read of /live failing, and the agent's record of that
+    # read: one failure, Sushi exited, not "Engine: 2 problems".
+    gone = {"ok": False, "status": 503, "reason": "the rig is up but Sushi is not reachable (test)"}
+    read = {"kind": "live", "command": ["GET", "/live"], "message": "the rig is up but Sushi is not reachable (test)"}
+    for h in (health(supervisor={"crashed": [crash("sushi")]}),
+              health(supervisor={"crashed": [crash("sushi")]}, last_error=read)):
+        said = items(blank, h, live=gone)
+        assert [i["title"] for i in said] == ["Sushi exited · Stop, then Start"], said
+        detail = said[0]["detail"]
+        assert detail.startswith("Sushi exited.\n") and detail.endswith(f"\n{TODO}"), detail
+        # The failed read is in its title, not a second fault.
+        assert "Sushi is not reachable (test)" in detail and "2 problems" not in detail
+    # An earlier run's Sushi crash is not this one: the read failing is said as ever.
+    earlier = items(blank, health(supervisor={"crashed": [crash("sushi", run={**UP, "pgid": 999})]}), live=gone)
+    assert [i["title"] for i in earlier] == ["Sushi unreachable · Stop, then Start"]
 
 
 def test_a_refused_start_says_press_start_and_a_failed_restart_too(blank):
@@ -152,6 +172,8 @@ def test_a_refused_start_says_press_start_and_a_failed_restart_too(blank):
         orphaned: page("a previous rig's supervisor (12) is gone but its process group still has members: …"),
         running: page('a rig is already running: clean is up.'),
         gone: page('no such rig: nope'),
+        ownRestart: R.deskLifecycleWords('restart', 'electric_board', {ok: false, status: 500, reason: 'error: no machine file for this host (test)'}),
+        ownRestartDown: R.deskLifecycleWords('restart', 'electric_board', {ok: false, status: 500, reason: 'error: no machine file for this host (test)'}, {down: true}),
         stop: R.deskRefusalWords('stop', 'electric_board', {ok: false, status: 409, reason: 'what?'}),
         switch: R.deskRefusalWords('switch', 'electric_board', {ok: false, status: 409, reason: 'what?'}),
       };""", {"down": down, "failed": failed, "ready": READY})
@@ -170,6 +192,11 @@ def test_a_refused_start_says_press_start_and_a_failed_restart_too(blank):
     assert "\nThen press Start to try again.\n" in got["plugins"]["title"]
     assert got["interface"]["title"].count("press Start") == 1 and "Then press Start" not in got["interface"]["title"]
     assert "Then press Start" not in got["orphaned"]["title"] and "then Start again" in got["orphaned"]["title"]
+    # The page's own restart refused: as before while it is not known to have
+    # left the rig down; once it has, Start, as the agent's record of it says.
+    assert got["ownRestart"] is None
+    assert got["ownRestartDown"]["text"] == "Not restarted · no machine file for this host"
+    assert "\nPress Start to try again.\n" in got["ownRestartDown"]["title"]
     # Not where Start is not the answer, nor for a stop or a switch.
     for name in ("running", "gone", "stop", "switch"):
         assert "press Start to try again" not in got[name]["title"].lower(), name
@@ -216,7 +243,8 @@ def test_a_pedal_setting_waiting_for_a_restart_is_a_message_with_what_to_press(b
          "curve": midi({"midi": True, "agent": True, "ranges": False, "curve": True, "unconfirmed": None, "restart": True}),
          "playing": midi({"midi": False, "agent": False, "restart": False})})
     b = got["behind"]
-    assert (b["title"], b["ok"], b["tone"]) == ("Not playing yet", True, "ask")
+    # The plain tone: "ask" (the accent) is a key waiting for its second press.
+    assert (b["title"], b["ok"], b["tone"]) == ("Not playing yet", True, "info")
     # The old Pedals section's words, then what to press: no Restart key.
     assert b["detail"] == ("This file's pedal mappings are not playing yet: Sushi loads them when electric_board restarts.\n"
                            "Restart to play it: press Stop (it asks: press it again), then Start, which starts electric_board again.")
@@ -227,22 +255,53 @@ def test_a_pedal_setting_waiting_for_a_restart_is_a_message_with_what_to_press(b
     assert got["playing"] is None and got["old"] is None and got["unread"] is None and got["refused"] is None
 
 
+def test_a_standing_failure_is_said_over_a_setting_waiting_or_a_question(blank):
+    got = rigjs(blank, """
+      const crashed = {ok: true, status: 200, body: {rig: arg.up, agent: {supervisor: {crashed: [arg.crash]}}}};
+      const [amp] = R.deskLampItems(R.deskLamps(crashed, {ok: true, status: 200, body: {}}, arg.ready)).map((i) => ({...i, n: 1}));
+      const wait = {id: 'w', n: 2, ok: true, tone: 'info', title: 'Not playing yet'};
+      const asked = {id: 'q', n: 3, ok: true, tone: 'ask', title: 'Changed: press again'};
+      const done = {id: 'd', n: 4, ok: true, title: 'Muted'};
+      const refused = {id: 'h', n: 1, ok: false, title: 'Pedal sets it'};
+      const m = (items) => R.deskMessage(items);
+      return {wait: m([amp, wait]), ask: m([amp, asked]), both: m([wait, amp, asked]), alone: m([wait]),
+              done: m([amp, wait, done]), later: m([{...amp, n: 5}, wait]), pressed: m([refused, wait])};""",
+        {"up": UP, "crash": crash("amp"), "ready": READY})
+    # The amp silent is what the line says, red, whatever waits beside it.
+    for name in ("wait", "ask", "both", "later"):
+        assert (got[name]["text"], got[name]["tone"]) == ("Amp exited · Stop, then Start", "bad"), name
+    assert (got["alone"]["text"], got["alone"]["tone"]) == ("Not playing yet", "info")
+    # A result just said is still the newest thing said, and a press refused
+    # (a moment's, not the rig's state) does not hold the line over what waits.
+    assert got["done"]["text"] == "Muted"
+    assert got["pressed"]["text"] == "Not playing yet"
+
+
 def test_a_faders_pedal_is_named_and_how_it_drives_it(blank):
     vol = {"control": "pedal", "volume": "vocal"}
     blend = {"control": "pedal", "blend": ["board", "vocal"]}
     got = rigjs(blank, """
       const fader = (name, control, m) => R.deskFader(name, {db: -6, driven: R.deskDriver(name, control, m ? R.pedalBoard(m, null) : null)});
       return {volume: fader('vocal', 'pedal', arg.vol), blend: fader('vocal', 'pedal', arg.blend),
-              waiting: fader('vocal', 'pedal', arg.waiting), unread: fader('vocal', 'pedal', null),
+              waiting: fader('vocal', 'pedal', arg.waiting), ranges: fader('vocal', 'pedal', arg.ranges),
+              curve: fader('vocal', 'pedal', arg.curve), unread: fader('vocal', 'pedal', null),
               free: fader('board', null, arg.vol), bare: R.deskFader('vocal', {db: -6, driven: 'b'})};""",
         {"vol": midi({"restart": False}, [vol]), "blend": midi({"restart": False}, [blend]),
-         "waiting": midi({"midi": True, "agent": True, "restart": True}, [vol])})
+         "waiting": midi({"midi": True, "agent": True, "restart": True}, [vol]),
+         "ranges": midi({"midi": True, "agent": True, "ranges": True, "unconfirmed": None, "restart": True}, [vol]),
+         "curve": midi({"midi": True, "agent": True, "curve": True, "unconfirmed": None, "restart": True}, [blend])})
     tail = ": it follows the pedal, so it is not set from here (and a save does not write it)."
     # "Pedal sets it" on the line when touched, as a blend's; the title says which pedal, and how.
     assert got["volume"]["off"] == {"text": "Pedal sets it", "title": f"Driven by fbv's pedal, the pedal on vocal's volume{tail}"}
     assert got["volume"]["title"] == f"vocal volume: −6.0 dB\nDriven by fbv's pedal, the pedal on vocal's volume{tail}"
     assert got["blend"]["off"]["title"] == f"Driven by fbv's pedal, a MIDI blend{tail}"
-    assert got["waiting"]["off"]["title"].endswith(f"{tail} Not playing yet: electric_board plays it once restarted.")
+    # GET /midi's `behind` is the whole file's: it does not say which mapping
+    # waits (only ranges moved, a blend's curve, another control assigned),
+    # so the fader does not say "Not playing yet" of its own pedal; the line
+    # says what waits, for the file (`deskPedalBehind`).
+    for name in ("waiting", "ranges", "curve"):
+        assert "Not playing yet" not in got[name]["title"] and "restart" not in got[name]["off"]["title"], name
+    assert got["waiting"]["off"] == got["volume"]["off"]
     assert got["unread"]["off"]["title"] == f"Driven by pedal{tail}"
     assert got["free"]["off"] is None
     assert got["bare"]["off"]["title"].startswith("Driven by b, a MIDI blend")
@@ -436,16 +495,18 @@ def test_a_pedal_setting_waiting_for_a_restart_is_said_and_goes_once_the_rig_sta
         assert title == ("Not playing yet\nThis file's pedal mappings are not playing yet: Sushi loads them when electric_board "
                          "restarts.\nRestart to play it: press Stop (it asks: press it again), then Start, which starts "
                          "electric_board again."), title
-        expect(p.locator(".desk-msg")).to_have_attribute("data-tone", "ask")
+        expect(p.locator(".desk-msg")).to_have_attribute("data-tone", "info")
         row = messages(p).filter(has_text="Not playing yet")
         expect(row).to_have_class(re.compile(r"\bstanding\b"))
         expect(row.locator(".desk-msg-whole")).to_contain_text("Restart to play it")
         # No offer: no key in the message, none in the panel for it.
         expect(row.locator("[data-key]")).to_have_count(0)
         close_panel(p)
-        # The fader the map names says it waits too.
-        expect(fader(p, "vocal")).to_have_attribute("title", re.compile(re.escape(
-            "Not playing yet: electric_board plays it once restarted.")))
+        # The fader the map names does not say it waits: GET /midi's `behind`
+        # is the whole file's and does not say which mapping waits. Its pedal
+        # is named, and the line says what waits.
+        expect(fader(p, "vocal")).to_have_attribute("title", re.compile(re.escape("Driven by fbv's pedal")))
+        expect(fader(p, "vocal")).not_to_have_attribute("title", re.compile("Not playing yet"))
         # The desk's own keys: Stop, then Start, which starts it from its file.
         power(p).click()
         power(p).click()
@@ -480,6 +541,28 @@ def test_a_sweep_assigned_from_the_desk_says_not_playing_yet(browser):
         rows = messages(p)
         expect(rows.filter(has_text="Assigned pedal: board/overdrive/Drive")).to_have_count(1)
         expect(rows.filter(has_text="Not playing yet")).to_have_count(1)
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def test_a_crashed_amp_is_said_over_a_pedal_setting_that_waits(browser):
+    """The amp silent, then a sweep assigned that waits for a restart: the
+    line says the amp, red, not "Not playing yet"; Messages has both."""
+    with Served(save=True, pedals=True) as s:
+        page = desk_page(browser, s, unlocked=True)
+        p = page.page
+        recorder_ready(p)
+        crash_the_amp(s)
+        expect(line(p)).to_have_text("Amp exited · Stop, then Start")
+        p.locator('.desk-unit[data-unit="overdrive"] .desk-pedal').click()
+        p.locator(".desk-pedal-pop").get_by_label("overdrive pedal sweeps").select_option("Drive")
+        until(lambda: midi_of(s) == {"controller": "fbv", "controls": [{"control": "pedal", "parameter": "board/overdrive/Drive"}]})
+        rows = messages(p)
+        expect(rows.filter(has_text="Not playing yet")).to_have_count(1)
+        expect(rows.filter(has_text="Not playing yet")).to_have_class(re.compile(r"\bstanding\b"))
+        close_panel(p)
+        expect(line(p)).to_have_text("Amp exited · Stop, then Start")
+        expect(p.locator(".desk-msg")).to_have_attribute("data-tone", "bad")
         p.unroute_all(behavior="wait")
         page.close()
 
@@ -527,6 +610,131 @@ def test_a_pedal_on_a_channels_volume_is_said_when_its_fader_is_touched_and_neve
         page.close()
 
 
+def test_a_driven_fader_says_pedal_sets_it_from_an_empty_line_by_every_way_in(browser):
+    """Each way a player takes a fader, each on a line saying nothing: a
+    drag, a key, the wheel (the pointer rested on it), and on a phone a
+    finger's tap. Each says "Pedal sets it" and sends nothing."""
+    with Served(save=True, pedals=True, rig_file=RIG_FILE + VOLUME_MAP) as s:
+        def fresh(phone=False):
+            page = phone_page(browser, s, (390, 844), edit=True) if phone else desk_page(browser, s, unlocked=True)
+            p = page.page
+            recorder_ready(p)
+            expect(fader(p, "vocal")).to_have_attribute("aria-disabled", "true")
+            expect(line(p)).to_have_text("")
+            return page, p, calls(p), strip(p, "vocal").locator(".desk-fader-cap")
+
+        def said(page, p, sent):
+            expect(line(p)).to_have_text("Pedal sets it")
+            settled(p)
+            assert gain_posts(sent, "vocal_send") == []
+            assert page.errors == []
+            p.unroute_all(behavior="wait")
+            page.close()
+
+        page, p, sent, cap = fresh()
+        drag(p, cap, -60)
+        said(page, p, sent)
+
+        page, p, sent, cap = fresh()
+        fader(p, "vocal").focus()
+        p.keyboard.press("ArrowUp")
+        said(page, p, sent)
+
+        page, p, sent, cap = fresh()
+        b = cap.bounding_box()
+        p.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+        p.wait_for_timeout(500)  # rested on it, so the wheel is meant (R.WHEEL_REST_MS)
+        p.mouse.wheel(0, -100)
+        said(page, p, sent)
+
+        page, p, sent, cap = fresh(phone=True)
+        Finger(p).on(cap, 0, 0)
+        said(page, p, sent)
+    assert gain_db(s, "vocal_send") == pytest.approx(-6, abs=1e-4)
+
+
+# --------------------------------------------------------------------------- #
+# On a phone: each message whole on the line
+# --------------------------------------------------------------------------- #
+
+# The line's words as the player sees them: whether anything is cut (the
+# text's box or the clamp in it overflowing), whether the first `key`
+# characters are drawn whole inside the clamp, how many lines the words
+# take, how far their middle is from the line's, and whether the clock shows.
+SEEN = """(key) => {
+  const box = document.querySelector('.desk-msg'), text = document.querySelector('.desk-msg-text');
+  const inner = text.firstElementChild || text;
+  const time = document.querySelector('.desk-msg-time');
+  const r = document.createRange();
+  r.selectNodeContents(inner);
+  const words = r.getBoundingClientRect(), b = box.getBoundingClientRect(), clip = inner.getBoundingClientRect();
+  const k = document.createRange(), node = inner.firstChild;
+  k.setStart(node, 0);
+  k.setEnd(node, key);
+  const visible = [...r.getClientRects()].filter((x) => x.bottom <= clip.bottom + 0.5);
+  return {text: text.textContent, clock: time.getClientRects().length > 0,
+          cut: [text, inner].some((e) => e.scrollWidth > e.clientWidth + 0.5 || e.scrollHeight > e.clientHeight + 0.5),
+          keyCut: [...k.getClientRects()].some((x) => x.bottom > clip.bottom + 0.5 || x.right > clip.right + 0.5),
+          lines: new Set(visible.map((x) => Math.round(x.top))).size,
+          off: Math.abs((Math.min(words.bottom, clip.bottom) + words.top) / 2 - (b.top + b.bottom) / 2), height: b.height};
+}"""
+
+
+def _quiet(enter, p):
+    """A state's enter without its own check of the line's words, which
+    `look` checks with the rest."""
+    try:
+        enter(p)
+    except AssertionError:
+        pass
+
+
+@pytest.mark.parametrize("size", [(360, 800), (390, 844)], ids=["360", "390"])
+def test_each_message_is_whole_on_a_phones_line(browser, size):
+    """At a phone's width the line's clock is left out (Messages has the
+    time) and the words wrap to two lines in the line's own 48 px: each of
+    these messages whole, none cut, its words in the line's middle; a
+    refused start's few words whole, the agent's cause after them cut at
+    the end of two lines where it is long."""
+    with Served(save=True, pedals=True, rig_file=RIG_FILE + VOLUME_MAP) as s:
+        page = phone_page(browser, s, size, edit=True)
+        p = page.page
+        recorder_ready(p)
+        seen = {}
+
+        def look(words, key):
+            try:
+                expect(line(p)).to_have_text(words)
+            except AssertionError:
+                seen[words] = {"said instead": line(p).text_content()}
+                return
+            p.wait_for_timeout(150)
+            seen[words] = {**p.evaluate(SEEN, len(key)), "whole": key == words}
+
+        def enter_only(state):
+            enter, leave = state
+            return (lambda p: _quiet(enter, p)), leave
+
+        pedals = pedal_states(s)
+        for words, (enter, leave) in (("Amp exited · Stop, then Start", enter_only(next(iter(amp_exited(s).values())))),
+                                      ("Sushi unreachable · Stop, then Start", enter_only(next(iter(sushi_silent(s).values())))),
+                                      ("Pedal sets it", pedals["a driven fader touched"]),
+                                      ("Not playing yet", pedals["a pedal setting not playing yet"]),
+                                      ("Not started · no machine file for this host", enter_only(next(iter(start_refused(s).values())))),
+                                      ("Sushi exited · Stop, then Start", engine_down(s))):
+            enter(p)
+            # A refused start ends in the agent's own words, of any length:
+            # its few words are what must be whole; the rest may be cut at
+            # the end of the second line, and Messages and the title have it.
+            look(words, "Not started · " if words.startswith("Not started") else words)
+            leave(p)
+        problems = {w: v for w, v in seen.items() if "said instead" in v or v["clock"] or v["keyCut"]
+                    or (v["whole"] and v["cut"]) or v["lines"] > 2 or v["off"] > 1 or v["height"] != 48}
+        assert problems == {}, problems
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
 # --------------------------------------------------------------------------- #
 # Nothing moves
 # --------------------------------------------------------------------------- #
@@ -561,7 +769,7 @@ def pedal_states(s):
     return {"a driven fader touched": (touched, let_go), "a pedal setting not playing yet": (waiting, played)}
 
 
-@pytest.mark.parametrize("size", [(1280, 800), (390, 844)], ids=["1280", "390"])
+@pytest.mark.parametrize("size", [(1280, 800), (390, 844), (360, 800)], ids=["1280", "390", "360"])
 def test_nothing_moves_through_the_pedal_messages(browser, size):
     with Served(save=True, pedals=True, rig_file=RIG_FILE + VOLUME_MAP) as s:
         phone = size[0] <= 932

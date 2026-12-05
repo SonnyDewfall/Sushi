@@ -1113,12 +1113,13 @@ def test_a_phones_browser_lays_the_desk_out_at_the_screens_width_from_the_first(
 # More.
 def phone_controls(n):
     """The laptop walk's parts as a phone has them: no Mute plate (Mute is in
-    the band), and Master's fader the box a finger presses, as the range in
+    the band), no clock on the line (its words have the room; Messages has
+    the time), and Master's fader the box a finger presses, as the range in
     it takes no pointer there (`deskRangeAcross`), and the range itself,
     measured but not hit-tested (`PASS_THROUGH`), so it cannot move inside
     an unchanged box unseen."""
     return {
-        **{name: sel for name, sel in DESK.items() if name != "Mute plate"},
+        **{name: sel for name, sel in DESK.items() if name not in ("Mute plate", "message time")},
         "master fader": ".desk-master .volume-desk",
         "master slider": '.desk-master input[type="range"]',
         "band": ".desk-line",

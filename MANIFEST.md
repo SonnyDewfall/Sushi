@@ -10455,9 +10455,9 @@ has started again from its file. The old offer keys are not on the desk.
 already held on the desk but its title called the pedal "a MIDI blend".
 Its title now names the device and the pedal and how it drives the
 fader ("Driven by fbv's pedal, the pedal on vocal's volume: it follows
-the pedal, so it is not set from here …"), with "Not playing yet" where
-that waits for a restart (`R.deskDriver`); touched, dragged, keyed or
-wheeled, the line says "Pedal sets it" and nothing is sent, and the cap
+the pedal, so it is not set from here …", `R.deskDriver`); touched,
+dragged, keyed or wheeled, the line says "Pedal sets it" and nothing is
+sent, and the cap
 stays where the pedal put it. No mark on the fader. Tests:
 `test_ui_desk_messages.py` (the decisions' cases; in Chromium the amp
 exited, Sushi not answering, a Start refused, the meters faded, a pedal
@@ -10474,3 +10474,43 @@ fader before the restart that frees it in Sushi; that was so before.
 **Not run** on the rig: crashes, Sushi refusing, a refused start, a
 restart compiling the pedals and the pedal moving a volume were all the
 stand-ins'. *(2026-12-05)*
+
+**The desk's messages: the review's fixes.** *The phone cut them:* at
+390 px the line's words had 114 px beside its clock ("Not playing y…",
+"Amp exited · …"), at 360 px even "Pedal sets it" was cut. On a phone the
+line has no clock now (Messages has the time) and its words wrap to two
+lines of 14 px on 18 in a box of fixed height inside the 48 px line,
+clamped, a one-line message in its middle; the laptop's line is as it
+was. A refused start's few words are whole at 360; the agent's cause after
+them is cut at the end of the second line where it is long, whole in
+Messages and the title. *What waits hid a failure:* the amp silent, then a
+sweep assigned, and the line said "Not playing yet". What waits ("Not
+playing yet", tone "info", plain: the accent is a key waiting for its
+second press) never holds the line over a red lamp's failure
+(`R.deskMessage`, the lamp's items `holds`); a press refused, a moment's,
+does not hold it over what waits. *Sushi's exit said "Engine: 2
+problems":* the supervisor restarts nothing, so its crash record and the
+failed read after it, and the agent's record of that read, are one
+failure, "Sushi exited · Stop, then Start", the read's words in its
+title. *The wheel said nothing* on a fader a pedal drives: a wheel meant
+for it (focused, or rested on) says "Pedal sets it", as a press and a
+key do. *A fader's "Not playing yet" could be wrong:* GET /midi's
+`behind` is the whole file's (any mapping new, only ranges moved, a
+blend's curve) and does not say which control's mapping waits, so the
+fader no longer says it; the line's message says what waits, for the
+file. The page's own restart refused, once a poll sees no rig up after
+it, says "Press Start to try again", as the agent's record of it does
+(`R.deskLifecycleWords`'s `down`); that bookkeeping is the poll's now, not
+the draw's. Tests: Sushi's exit with and without the agent's record of
+the read; what waits under a failure, in rig.js and in Chromium; the
+fader's title on a whole-file `behind`, ranges and a curve; each way into
+a driven fader from a line saying nothing (a drag, a key, the wheel, a
+finger's tap); each message whole on a phone's line at 360 and 390 px;
+the pedal walk at 360 too. Each fails on the commit before, but for the
+drag and the key (they said it already), the tap (not reached there: the
+wheel fails first) and the 360 walk (not run there). The line's clock is no longer one
+of the phone walk's parts. Two of this entry's own tests were corrected:
+the tone, and the fader's claim. `test_ui_desk.py`'s engine down said
+"^Engine: "; it now says "Sushi exited · Stop, then Start". **Not run**
+on the rig, nor on a phone's own browser: Chromium's emulation of one.
+*(2026-12-05)*

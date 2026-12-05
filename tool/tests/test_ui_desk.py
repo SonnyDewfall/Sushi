@@ -1318,10 +1318,11 @@ def test_a_problem_lights_its_lamp_and_the_line_says_it_in_a_few_words(browser):
         s.agent.supervisor.problems.clear()
         expect(lamp(p, "agent")).to_have_attribute("data-state", "ok")
         expect(p.locator(".desk-rig-well")).to_have_attribute("data-tone", "ok")
-        # The engine down, in the words the rig's header showed raw.
+        # The engine down, in the words the rig's header showed raw: Sushi's
+        # exit, the reads failing after it one failure with it, and what to press.
         down = engine_down(s)
         down[0](p)
-        expect(p.locator(".desk-msg-text")).to_have_text(re.compile(r"^Engine: "))
+        expect(p.locator(".desk-msg-text")).to_have_text("Sushi exited · Stop, then Start")
         # Up, but no Sushi: the Rig plate says so, not its uptime.
         expect(p.locator(".desk-rig-word")).to_have_text("No sound")
         assert "SushiUnavailableError" not in p.locator(".desk-screen").inner_text()
