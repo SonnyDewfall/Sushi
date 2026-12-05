@@ -10659,7 +10659,12 @@ function deskLibraryBody() {
     R.deskHelpLinks().map((l) => h("li", { class: "desk-help-item" },
       h("a", { class: "desk-key desk-help-link", href: l.href, title: l.title, "data-help": l.which }, l.label))));
   hp.vis = deskVisualiserParts();
-  hp.el = h("div", { class: "desk-lib-tab", "data-tab": "help" }, section("User guide", "guide", hp.list), hp.vis.el);
+  // The address to open on a phone (PHONEURL, the old rack's "Agent on …"
+  // line), last, so nothing above it moves for it: a row a key high, each
+  // address a link, or a word where there is none (`R.deskPhone`).
+  hp.phone = h("div", { class: "desk-lib-row desk-phone-row", role: "group", "aria-label": "Phone" });
+  hp.el = h("div", { class: "desk-lib-tab", "data-tab": "help" }, section("User guide", "guide", hp.list), hp.vis.el,
+    section("Phone", "phone", hp.phone));
 
   lib.el = h("div", { class: "desk-lib", hidden: true }, r.el, s.el, g.el, t.el, d.el, m.el, hp.el);
   return lib;
@@ -10717,7 +10722,7 @@ function deskLibraryDraw(regions, tab, track) {
   else if (tab === "plugins") deskPluginsDraw(lib, views, track);
   else if (tab === "takes") deskTakesDraw(lib, views);
   else if (tab === "pedals") deskPedalsDraw(lib, views);
-  else if (tab === "help") deskVisualiserDraw(lib.help.vis);
+  else if (tab === "help") { deskVisualiserDraw(lib.help.vis); deskPhoneDraw(lib.help.phone); }
   // Messages is drawn once the line's own are gathered (`deskMessagesDraw`,
   // at `renderDesk`'s end); Help's guide is built once and does not change.
   const shown = lib[tab].el;
@@ -10726,6 +10731,18 @@ function deskLibraryDraw(regions, tab, track) {
     if (got) deskLibKeyDraw(el, got.view);
   }
   regions.libArmed = [...views.values()].some((v) => v.view.armed);
+}
+
+// Help's Phone row (PHONEURL): what the agent last said of where it
+// listens, kept while it does not answer.
+function deskPhoneDraw(el) {
+  if (!state.health || !state.health.ok) return;
+  const view = R.deskPhone((state.health.body.agent || {}).listen ?? null, location.host);
+  el.title = view.title;
+  patch(el, JSON.stringify(view), () => (view.word
+    ? h("span", { class: "desk-well desk-phone-word" }, view.word)
+    : view.urls.map((u) => h("a", { class: "desk-key desk-phone-link", href: u.url, title: `${u.label ? `${u.label}: ` : ""}${view.title}` },
+      u.url))));
 }
 
 document.addEventListener("sushi-rig:visualiser", (event) => {

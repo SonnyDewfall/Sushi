@@ -13,6 +13,8 @@ measurement as the phone walks do).
 - TABMARKS: an amp fault, or a refused change, marked on its chain's tab.
 - NOTMEASURED: "Unmeasured" beside Up on the Rig plate, as the old glance
   said "sound not measured" after it.
+- PHONEURL: the address to open on a phone, or "Localhost only", in the
+  panel's Help, under the visualiser, last, so nothing in Help moves for it.
 
 Not here: the real rig, Carla and a real phone.
 """
@@ -27,9 +29,11 @@ pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
-from test_ui_desk import LONG_ARM_MS, engine_down, modes, muted, switching  # noqa: E402
+from test_ui_desk import LONG_ARM_MS, agent_silent, engine_down, modes, muted, switching  # noqa: E402
 from test_ui_desk_phone import phone_page  # noqa: E402
 from ui_fake import Served  # noqa: E402
+
+from sushi_rig.reach import Interface  # noqa: E402
 
 from sushi_rig import agent_client  # noqa: E402
 
@@ -327,3 +331,110 @@ def test_nothing_moves_as_unmeasured_comes_and_goes(browser, size):
         hold(p, size, line, {"the rig down": (down, up), **switching(s), "the engine down": engine_down(s)})
         hold(p, size, RIG_PARTS, {**muted(), **modes()})
         page.close()
+
+
+# --------------------------------------------------------------------------- #
+# PHONEURL: the phone's address, in Help
+# --------------------------------------------------------------------------- #
+
+NICS = [Interface("wlp0s20f3", "192.168.1.150", "Wi-Fi"), Interface("enx00e04c680001", "192.168.1.147", "ethernet")]
+WIFI, WIRED = "http://192.168.1.150:8029/", "http://192.168.1.147:8029/"
+
+
+def test_the_phones_address_is_the_old_agent_lines_and_a_word_where_there_is_none(blank):
+    got = rigjs(blank, """
+      const urls = [{url: 'http://192.168.1.150:8029/', interface: 'wlp0s20f3', kind: 'Wi-Fi'}];
+      return {
+        old: R.deskPhone(null, 'localhost:8029'),
+        local: R.deskPhone({host: '127.0.0.1', port: 8029, network: false, urls: []}, 'localhost:8029'),
+        phone: R.deskPhone({host: '0.0.0.0', port: 8029, network: true, urls}, '192.168.1.150:8029'),
+        none: R.deskPhone({host: '0.0.0.0', port: 8029, network: true, urls: []}, 'localhost:8029'),
+      };""")
+    assert got["local"]["word"] == "Localhost only" and got["local"]["urls"] == []
+    assert "for this machine only: a phone cannot reach it" in got["local"]["title"]
+    assert "sushi-rig agent --phone" in got["local"]["title"]
+    assert got["phone"]["word"] is None
+    assert got["phone"]["urls"] == [{"url": "http://192.168.1.150:8029/", "label": "Wi-Fi, wlp0s20f3"}]
+    assert "On a phone on the same network, open" in got["phone"]["title"] and "No password" in got["phone"]["title"]
+    assert got["none"]["word"] == "No network" and "no network address" in got["none"]["title"]
+    assert got["old"]["word"] == "Not said" and "this page is on localhost:8029" in got["old"]["title"]
+    for k in ("local", "none", "old"):
+        assert 1 <= len(got[k]["word"].split()) <= 2, k
+
+
+def help_open(p):
+    p.locator(".desk-msg").click()
+    p.locator('.desk-panel-tab[data-tab="help"]').click()
+    expect(p.locator('.desk-lib-tab[data-tab="help"]')).to_be_visible()
+
+
+def phone_row(p):
+    return p.locator("#desk-panel .desk-phone-row")
+
+
+@pytest.fixture
+def on_the_network():
+    with Served() as made:
+        made.agent.listening = ("0.0.0.0", 8029)
+        made.agent.listen_interfaces = lambda: (NICS, [])
+        yield made
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_help_names_the_phones_address_when_the_agent_listens_on_the_network(browser, on_the_network, size):
+    """The old rack's test_the_rack_shows_the_phones_url_when_the_agent_listens_on_the_network, on the desk."""
+    page = sized(browser, on_the_network, size)
+    p = page.page
+    help_open(p)
+    row = phone_row(p)
+    row.scroll_into_view_if_needed()
+    expect(p.locator('#desk-panel .desk-lib-phone h3')).to_have_text("Phone")
+    links = row.get_by_role("link")
+    expect(links).to_have_text([WIFI, WIRED])
+    expect(row.get_by_role("link", name=WIFI)).to_have_attribute("href", WIFI)
+    expect(row.get_by_role("link", name=WIFI)).to_have_attribute("title", re.compile(r"^Wi-Fi, wlp0s20f3: .*No password"))
+    expect(row.get_by_role("link", name=WIRED)).to_have_attribute("title", re.compile(r"^ethernet, enx00e04c680001: "))
+    expect(row).to_have_attribute("title", re.compile("On a phone on the same network.*No password"))
+    # Each address whole, a key high; it is last in Help, under the visualiser.
+    for i in range(2):
+        link = links.nth(i)
+        assert not link.evaluate("(e) => e.scrollWidth > e.clientWidth"), link.inner_text()
+        assert box(link)["height"] >= 44
+    help_tab = box(p.locator('.desk-lib-tab[data-tab="help"]'))
+    assert box(row)["y"] + box(row)["height"] <= help_tab["y"] + help_tab["height"] + 0.5
+    assert box(row)["y"] > box(p.locator("#desk-panel .desk-vis-row").last)["y"]
+    no_sideways(p)
+    page.close()
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_help_says_localhost_only_when_it_is(browser, served, size):
+    """The old rack's test_the_rack_says_localhost_only_when_it_is, on the desk."""
+    served.agent.listening = ("127.0.0.1", 8029)
+    page = sized(browser, served, size)
+    p = page.page
+    help_open(p)
+    row = phone_row(p)
+    expect(row.locator(".desk-phone-word")).to_have_text("Localhost only")
+    expect(row.get_by_role("link")).to_have_count(0)
+    expect(row).to_have_attribute("title", re.compile("for this machine only: a phone cannot reach it"))
+    page.close()
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_nothing_moves_in_help_with_the_phones_address_in_it(browser, on_the_network, size):
+    """Help open over the network's agent: Play and Edit (on the laptop: on a
+    phone the panel covers the page, Mode with it), and the agent not
+    answering (the address kept, as it was last said)."""
+    page = sized(browser, on_the_network, size)
+    p = page.page
+    help_open(p)
+    phone_row(p).scroll_into_view_if_needed()
+    controls = {"panel": "#desk-panel", "help tab": '#desk-panel [data-tab="help"].desk-panel-tab',
+                "phone row": "#desk-panel .desk-phone-row",
+                "Wi-Fi address": f'#desk-panel .desk-phone-link[href="{WIFI}"]',
+                "wired address": f'#desk-panel .desk-phone-link[href="{WIRED}"]',
+                "last guide page": "#desk-panel .desk-help-item:last-child .desk-help-link"}
+    hold(p, size, controls, {**(modes() if size == LAPTOP else {}), **agent_silent()})
+    expect(phone_row(p).get_by_role("link")).to_have_text([WIFI, WIRED])
+    page.close()

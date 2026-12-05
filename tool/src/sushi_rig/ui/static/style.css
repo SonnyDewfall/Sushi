@@ -2490,6 +2490,11 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 /* Help: the guide's pages, keys in a grid of three. */
 .desk-help-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
 .desk-help-link { width: 100%; height: var(--control); }
+/* Help's Phone row (PHONEURL): a key high whatever it says, each address a
+   link a key high, past what fits scrolling in the row itself. */
+.desk-phone-row { overflow-x: auto; scrollbar-width: none; }
+.desk-phone-link { flex: none; height: var(--control); padding: 0 var(--space-3); font-family: var(--mono); font-size: var(--size-body); text-decoration: none; }
+.desk-phone-word { flex: 1; min-width: 0; height: var(--control); display: flex; align-items: center; padding: 0 var(--space-3); color: var(--muted); }
 /* Help's Visualiser (the plan's pull request 12): the old foot line's
    settings, three rows a thumb high. On, a switch with its lamp; the idle
    time, a number in a well, its seconds after it; Show now; the input, the
@@ -2688,6 +2693,14 @@ html.desk-still { overflow: hidden; }
 .desk-stacked .desk-lib-song { flex-wrap: wrap; height: auto; row-gap: var(--space-1); }
 .desk-stacked .desk-lib-song .desk-lib-name { flex: 1 1 calc(100% - 24px - 56px - 2 * var(--space-2)); }
 .desk-stacked .desk-lib-song .desk-lib-go { margin-left: auto; }
+/* Help's Phone row on a phone: two places a key high, one under the other,
+   whatever it says (an address or two, or a word), past two scrolling in
+   itself; each address whole. */
+.desk-stacked .desk-phone-row {
+  flex-direction: column; align-items: stretch; flex-wrap: nowrap; height: calc(2 * var(--control) + var(--space-2));
+  overflow-x: hidden; overflow-y: auto;
+}
+.desk-stacked .desk-phone-word { flex: none; }
 /* The visualiser's input, channel and look: a row each. */
 .desk-stacked .desk-vis-row .desk-vis-field { flex: 1 0 100%; }
 /* A rig: its name and word, then Switch and Delete under them, at the right. */

@@ -4161,6 +4161,20 @@ export function agentLine(listen, here) {
     title: `Agent on ${here}. On a phone on the same network, open one of these. ${same} No password: anyone on the network can change it.` };
 }
 
+// The address to open on a phone, in the desk's Help (PHONEURL): the old
+// rack's "Agent on …" line (`agentLine`) as the desk says it. `{word, urls,
+// title}`: each URL to open, `{url, label}` (its interface, for its title),
+// or, where there is none, a word or two ("Localhost only", "No network",
+// "Not said" for an agent too old to say), the detail in `title`.
+export function deskPhone(listen, here) {
+  const line = agentLine(listen, here);
+  const word = line.urls.length ? null
+    : line.text === "This machine only" ? "Localhost only" : line.text === "No network" ? "No network" : "Not said";
+  const title = word === "Not said"
+    ? `The agent did not say where it listens: this page is on ${here}. ${line.title}` : line.title;
+  return { word, urls: line.urls, title };
+}
+
 // ---------------------------------------------------------------- pedals (#192)
 // Assigning a device control (a footswitch, the expression pedal) to a target
 // on the rack: an effect's on/off (`bypass`), a channel's on/off (`mute`) or
