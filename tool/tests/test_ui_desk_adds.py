@@ -1213,3 +1213,87 @@ def test_nothing_moves_as_a_rig_is_carried_into_the_songs(browser, size):
         hold(p, size, parts, {"held over the gap after song 1": (over(1), away), "held below the last song": (over(3), away)})
         assert songs_of(s) == ["electric_board", "clean", "electric-delay"]
         page.close()
+
+
+from test_ui_desk_messages import VOLUME_MAP  # noqa: E402
+from ui_fake import RIG_FILE  # noqa: E402
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_driven_fader_says_so_and_neither_it_its_level_nor_the_wheel_opens_its_tab(browser, size):
+    """The vocal's volume on fbv's pedal, the board's chain open, in Edit: a
+    press on the vocal's fader, a drag of its cap and a wheel over it each
+    say "Pedal sets it" and leave the board's tab open; a press on its level
+    and a level typed there say so too; nothing is sent. A press on its name
+    then opens the vocal's chain."""
+    with Served(save=True, pedals=True, rig_file=RIG_FILE + VOLUME_MAP) as s:
+        page = sized(browser, s, size, edit=True)
+        p = page.page
+        line = p.locator(".desk-msg-text")
+        vocal = strip(p, "vocal")
+        f = vocal.locator(".desk-fader")
+        expect(f).to_have_attribute("title", re.compile("Driven by fbv's pedal"))
+        was = gain(s)
+        f.evaluate("e => e.scrollIntoView({block: 'center'})")
+        f.click(force=True)
+        expect(line).to_have_text("Pedal sets it")
+        is_open(p, "board")
+        cap = vocal.locator(".desk-fader-cap").bounding_box()
+        name = vocal.locator(".desk-strip-name").bounding_box()
+        p.mouse.move(cap["x"] + cap["width"] / 2, cap["y"] + cap["height"] / 2)
+        p.mouse.down()
+        p.mouse.move(cap["x"] + cap["width"] / 2, cap["y"] + 60, steps=5)
+        p.mouse.move(name["x"] + name["width"] / 2, name["y"] + name["height"] / 2, steps=5)
+        p.mouse.up()
+        p.wait_for_timeout(300)
+        is_open(p, "board")
+        b = f.bounding_box()
+        p.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+        p.wait_for_timeout(500)
+        # The wheel is the fader's (it says why it does not turn), not the page's.
+        p.evaluate("() => { window.wheelTaken = null; addEventListener('wheel', (e) => { window.wheelTaken = e.defaultPrevented; }); }")
+        p.mouse.wheel(0, -200)
+        p.wait_for_function("() => window.wheelTaken !== null")
+        assert p.evaluate("window.wheelTaken") is True
+        expect(line).to_have_text("Pedal sets it")
+        p.wait_for_timeout(300)
+        is_open(p, "board")
+        level = vocal.locator(".desk-strip-db")
+        level.click()
+        p.wait_for_timeout(300)
+        is_open(p, "board")
+        level.fill("-12")
+        level.press("Enter")
+        expect(line).to_have_text("Pedal sets it")
+        is_open(p, "board")
+        assert gain(s) == was, "nothing sent"
+        vocal.locator(".desk-strip-name").click()
+        is_open(p, "vocal")
+        page.close()
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_wheel_over_a_held_fader_scrolls_the_page_and_opens_no_tab(browser, size):
+    """In Play, a wheel over the vocal's held fader is the page's: it
+    scrolls, nothing is said or sent, and the board's chain stays open."""
+    with Served() as s:
+        page = sized(browser, s, size)
+        p = page.page
+        # A page with room above the mix to scroll into, at either size.
+        p.evaluate("() => { document.body.style.paddingBottom = '1200px'; }")
+        f = strip(p, "vocal").locator(".desk-fader")
+        f.evaluate("e => e.scrollIntoView({block: 'center'})")
+        p.wait_for_timeout(300)
+        b = f.bounding_box()
+        p.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+        p.wait_for_timeout(500)
+        said = p.locator(".desk-msg-text").text_content()
+        y = p.evaluate("scrollY")
+        was = gain(s)
+        p.mouse.wheel(0, 200)
+        p.wait_for_timeout(500)
+        assert p.evaluate("scrollY") > y
+        assert p.locator(".desk-msg-text").text_content() == said
+        assert gain(s) == was
+        is_open(p, "board")
+        page.close()
