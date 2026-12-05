@@ -10494,7 +10494,10 @@ failed read after it, and the agent's record of that read, are one
 failure, "Sushi exited · Stop, then Start", the read's words in its
 title. *The wheel said nothing* on a fader a pedal drives: a wheel meant
 for it (focused, or rested on) says "Pedal sets it", as a press and a
-key do. *A fader's "Not playing yet" could be wrong:* GET /midi's
+key do; only there: held in Play, the wheel over a fader is the page's
+again, and scrolls it under a thumb (the re-review: at 390 px in Play a
+wheel resting on the board's fader stopped the page and said "Edit
+first"). *A fader's "Not playing yet" could be wrong:* GET /midi's
 `behind` is the whole file's (any mapping new, only ranges moved, a
 blend's curve) and does not say which control's mapping waits, so the
 fader no longer says it; the line's message says what waits, for the
@@ -10505,7 +10508,10 @@ the draw's. Tests: Sushi's exit with and without the agent's record of
 the read; what waits under a failure, in rig.js and in Chromium; the
 fader's title on a whole-file `behind`, ranges and a curve; each way into
 a driven fader from a line saying nothing (a drag, a key, the wheel, a
-finger's tap); each message whole on a phone's line at 360 and 390 px;
+finger's tap); a wheel over a held fader, and over the blank strips with
+no rig up, scrolling the page, the line as it was, nothing sent (the held
+one fails on the commit before; the blank strips' never took the wheel,
+and a channel fader's "No rig" is only drawn before its first /live); each message whole on a phone's line at 360 and 390 px;
 the pedal walk at 360 too. Each fails on the commit before, but for the
 drag and the key (they said it already), the tap (not reached there: the
 wheel fails first) and the 360 walk (not run there). The line's clock is no longer one

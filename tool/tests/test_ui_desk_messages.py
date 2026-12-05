@@ -653,6 +653,47 @@ def test_a_driven_fader_says_pedal_sets_it_from_an_empty_line_by_every_way_in(br
     assert gain_db(s, "vocal_send") == pytest.approx(-6, abs=1e-4)
 
 
+def test_the_wheel_over_a_held_or_rigless_fader_is_the_pages_as_before(browser):
+    """Only a fader a pedal drives takes a wheel it will not turn with, to
+    say "Pedal sets it". Held in Play, a wheel over a fader the pointer
+    rests on scrolls the page under it, as before; the line is left as it
+    was and nothing is sent. With no rig up the strips are drawn blank, no
+    channel's (a channel fader's "No rig" is only ever drawn before its
+    first /live, as updaters run only with one), and the same holds there."""
+    with Served(save=True) as s:
+        page = phone_page(browser, s, (390, 844))
+        p = page.page
+        recorder_ready(p)
+        sent = calls(p)
+
+        def wheel_over(f, why):
+            f.evaluate("e => e.scrollIntoView({block: 'center'})")
+            p.wait_for_timeout(300)
+            b = f.bounding_box()
+            p.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+            p.wait_for_timeout(500)  # rested on it: a wheel meant for a fader that could take it
+            said = line(p).text_content()
+            y = p.evaluate("scrollY")
+            p.mouse.wheel(0, -200)
+            p.wait_for_timeout(500)
+            assert p.evaluate("scrollY") < y, (why, y)
+            assert line(p).text_content() == said, why
+            p.mouse.move(1, 1)
+
+        board = fader(p, "board")
+        expect(board).to_have_attribute("aria-disabled", "true")
+        expect(board).to_have_attribute("title", re.compile("Held in Play"))
+        wheel_over(board, "held in Play")
+        agent_client.ask(s.url, "POST", "/rig/down", {})
+        expect(p.locator(".desk-power")).to_have_text("Start")
+        expect(p.locator(".desk-mix-frame > .desk-strip[data-channel]")).to_have_count(0)
+        wheel_over(p.locator(".desk-mix-frame > .desk-strip:nth-child(1) .desk-fader"), "no rig")
+        settled(p)
+        assert gain_posts(sent, "board_send") == [] and page.errors == []
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
 # --------------------------------------------------------------------------- #
 # On a phone: each message whole on the line
 # --------------------------------------------------------------------------- #

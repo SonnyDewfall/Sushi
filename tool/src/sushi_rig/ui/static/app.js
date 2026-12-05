@@ -1183,10 +1183,12 @@ window.addEventListener("scroll", () => { pageScrolledAt = Date.now(); }, { capt
 
 // The wheel over `el`, given to `turn(event)` when `R.takesWheel` says it is
 // the control's, and left to the page (no preventDefault) when not.
-// `refused`, where given: a wheel meant for the control (as the rule above
-// has it, were it settable) while it is not is the control's all the same,
-// and `refused()` says why (a fader a pedal drives: "Pedal sets it"), as a
-// press and a key do; without it, such a wheel is the page's.
+// `refused`, where given: for a wheel meant for the control (as the rule
+// above has it, were it settable) while it is not, what to say instead
+// (`{text, title}`), or null. Said, the wheel is the control's ("Pedal
+// sets it" on a fader a pedal drives, as a press and a key say it);
+// nothing to say, it is the page's, as ever: a fader held in Play, say,
+// is scrolled past under a thumb.
 function wheelControl(el, settable, turn, refused = null) {
   let enteredAt = null;
   el.addEventListener("pointerenter", () => { enteredAt = Date.now(); });
@@ -1196,9 +1198,10 @@ function wheelControl(el, settable, turn, refused = null) {
     if (enteredAt === null) enteredAt = now;  // arrived under a still pointer: the rest starts now
     const meant = { focused: document.activeElement === el, now, enteredAt, scrolledAt: pageScrolledAt };
     if (!R.takesWheel({ settable: settable(), ...meant })) {
-      if (refused && R.takesWheel({ settable: true, ...meant })) {
+      const no = refused && R.takesWheel({ settable: true, ...meant }) ? refused() : null;
+      if (no) {
         event.preventDefault();
-        refused();
+        deskRefuse(no);
       }
       return;
     }
@@ -10096,13 +10099,15 @@ function deskFaderBind(s) {
     if (!next.unchanged) set(next.db);
   });
   // The wheel, when settable and meant (`wheelControl`), as the old fader's.
+  // Not settable, only a fader a pedal drives says so to it ("Pedal sets
+  // it"); held in Play, or with no rig, the wheel is the page's.
   wheelControl(s.fader, () => !refusal(), (event) => {
     const { notches, rest } = R.wheelNotches(wheelRest, event.deltaY, event.deltaMode);
     wheelRest = rest;
     if (!notches) return;
     const next = R.volumeStepped(dbNow(), notches, event.shiftKey, null, max, false);
     if (!next.unchanged) set(next.db);
-  }, () => { const no = refusal(); if (no) deskRefuse(no); });
+  }, () => { const v = view(); return driven && !v.held ? v.off : null; });
   s.redraw = () => { draw(current); if (s.drawCuffs) s.drawCuffs(); };
   s.update = (ctx) => {
     live = !!ctx.live;
