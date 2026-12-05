@@ -7094,13 +7094,30 @@ export function deskAddPlaces(track, chosen = null) {
 // A plugin of the library's Add, at the place chosen: held in Play, off
 // where nothing can be added now (`addBlocked`'s reason) or the library
 // says it cannot be, busy while an add from this place is in flight.
-export function deskPluginKey(entry, { locked = false, blocked = null, adding = null, chain = null, place = null } = {}) {
+export function deskPluginKey(entry, { locked = false, blocked = null, adding = null, chain = null, place = null,
+  changed = null } = {}) {
   const view = libraryEntry(entry);
   const where = place ? ` ${place.toLowerCase()}` : "";
   return libKey("Add", `Add ${view.name}${chain ? ` to ${chain}` : ""}${where}`, {
     action: "add", locked, busy: adding ? `Adding ${adding}…` : null,
-    off: blocked ? { text: "Can't add", title: blocked } : !view.addable ? { text: "Can't add", title: `Cannot be added: ${view.why}` } : null,
+    off: changed ? { text: "Rig changed", title: changed }
+      : blocked ? { text: "Can't add", title: blocked } : !view.addable ? { text: "Can't add", title: `Cannot be added: ${view.why}` } : null,
     aria: `Add ${view.name}` });
+}
+
+// The run the Plugins tab adds to (RUNGUARD), as the old drawer kept it:
+// `opened`, the run it was opened on (the page's `shownRun()` then), or,
+// opened while none was known, the first seen since. `now` another (a
+// switch, a restart, the rig going down) and its adds are off until it is
+// opened again: `changed` says why, the rig up now named (`rig`). While no
+// run is known (`now` null: the agent not answering) nothing is said here:
+// the add itself is refused for that.
+export function deskPluginsRun(opened, now, rig = null) {
+  const run = opened ?? now ?? null;
+  const changed = run !== null && now !== null && now !== run
+    ? `The rig changed since Plugins was opened (it is now ${rig || "another"}): close it and open it again to add to this one.`
+    : null;
+  return { run, changed };
 }
 
 // ---------------------------------------------------------------- the desk's Rig plate

@@ -253,7 +253,8 @@ const state = {
   // as a song, the place on the chain a plugin is added at (the plugin it
   // follows, or null for the end), the plugins' search, and a revert's
   // question the agent asked while another tab showed (`deskRevert`).
-  deskLib: { saveAs: "", newOpen: false, addRig: "", place: null, query: "", revertAsk: null },
+  // `pluginsRun`: the run the Plugins tab was opened on (RUNGUARD, `R.deskPluginsRun`).
+  deskLib: { saveAs: "", newOpen: false, addRig: "", place: null, query: "", revertAsk: null, pluginsRun: null },
   // The rack's tabs and rows (#135):
   tab: { rig: null, id: null },  // the tab the player chose (or the one remembered), and the rig it is for
   peeked: new Set(),         // bypassed units opened without switching them on, by name (R.unitRow)
@@ -10484,6 +10485,8 @@ function deskLibraryOpened(tab) {
     state.setlistUi.version += 1;
     inBackground("setlists", () => refreshSetlists(true));
   } else if (tab === "plugins") {
+    // It adds to this run, and to no other (RUNGUARD).
+    state.deskLib.pluginsRun = deskAddRun();
     inBackground("names", refreshNames);
   } else if (tab === "takes") {
     // The old player's read as it opens (GET /takes, never polled).
@@ -10953,6 +10956,14 @@ async function deskSetlistEdit(op, row, open) {
   if (to && regions.lib.setlists.songs.contains(document.activeElement)) to.focus({ preventScroll: true });
 }
 
+// The run the Plugins tab adds to (`R.deskPluginsRun`): the one up, as
+// `shownRun` names it; none while no rig is up, so a tab opened then takes
+// the first run that comes up.
+function deskAddRun() {
+  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  return rig.running ? shownRun() : null;
+}
+
 // Plugins: the library by kind, searchable, each with Add, at the place
 // chosen on the rack's open chain.
 function deskPluginsDraw(lib, views, track) {
@@ -10967,8 +10978,12 @@ function deskPluginsDraw(lib, views, track) {
     onchange: (event) => { dl.place = event.target.value; render(); } },
   places.choices.length ? places.choices.map((c) => h("option", { value: c.value, selected: c.value === places.value }, c.label))
     : h("option", { value: "" }, "No chain")));
-  const blocked = R.addBlocked({ health: state.health, track, slot: places.slot, locked: false });
-  deskLibSays(g.says, blocked ? R.shortSaid(blocked, 60) : "", blocked || "");
+  // Opened on another run than the one up now (a switch, a restart), it
+  // adds nothing until it is opened again (RUNGUARD).
+  const run = R.deskPluginsRun(dl.pluginsRun, deskAddRun(), shownRigName());
+  dl.pluginsRun = run.run;
+  const blocked = run.changed || R.addBlocked({ health: state.health, track, slot: places.slot, locked: false });
+  deskLibSays(g.says, run.changed ? "Rig changed" : blocked ? R.shortSaid(blocked, 60) : "", blocked || "");
   deskLibPatch(g.list, JSON.stringify([state.library ? state.library.plugins.map((x) => x.uri) : null, state.libraryError]), () => {
     if (!state.library) {
       return h("p", { class: "desk-lib-says", title: state.libraryError || "" }, state.libraryError ? "Library unreadable" : "Reading…");
@@ -10988,7 +11003,7 @@ function deskPluginsDraw(lib, views, track) {
   const flying = namesInFlight();
   const place = places.choices.find((c) => c.value === places.value);
   for (const entry of state.library ? state.library.plugins : []) {
-    views.set(`p:add:${entry.uri}`, { view: R.deskPluginKey(entry, { locked: state.locked, blocked,
+    views.set(`p:add:${entry.uri}`, { view: R.deskPluginKey(entry, { locked: state.locked, blocked, changed: run.changed,
       adding: adding && !adding.done ? adding.shown : null, chain, place: place ? place.label : null }),
     run: () => deskAddPlugin(entry, track, places.slot) });
   }
@@ -11248,7 +11263,8 @@ async function deskRevert(rig, row, armed) {
 async function deskAddPlugin(entry, track, slot) {
   if (!track || !slot) return;
   const key = `${track.name}\u0000${slot.key}`;
-  await addPlugin({ track: track.name, slot, run: shownRun() }, entry,
+  // For the run the tab was opened on: `addPlugin` refuses it on another.
+  await addPlugin({ track: track.name, slot, run: state.deskLib.pluginsRun }, entry,
     (why) => { fail(`Not added: ${entry.name}`, { reason: why }); render(); }, () => render());
   const now = state.adding.get(key);
   if (now && now.done) {

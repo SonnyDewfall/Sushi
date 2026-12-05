@@ -5,7 +5,7 @@ the review's observations 14, 38 to 42, 43 and 45).
 Three parts, as the other desk tests are laid out. First rig.js's decisions
 (`R.deskOpener`, `R.deskRigRows`, `R.deskRigFile`, `R.deskRevertKey`,
 `R.deskSongKeys`, `R.deskGoCall`, `R.deskSetlistKeys`, `R.deskSetlistChoices`,
-`R.deskSongChoices`, `R.deskAddPlaces`, `R.deskPluginKey`), imported into a
+`R.deskSongChoices`, `R.deskAddPlaces`, `R.deskPluginKey`, `R.deskPluginsRun`), imported into a
 bare page and called. Then the screen in Chromium at 1280x800 against a
 real agent over the stand-in rig (`ui_fake`), on a fresh stand-in each:
 what opens each tab, where the focus goes and the keyboard's order; what
@@ -24,6 +24,7 @@ Rig plate's (`test_ui_desk_rig.py`).
 from __future__ import annotations
 
 import re
+import threading
 import time
 
 import pytest
@@ -414,6 +415,34 @@ def test_a_plugins_place_and_its_add(blank):
     assert got["blocked"] == {"text": "Can't add", "title": "No rig is up."}
     assert got["cannot"] == {"text": "Can't add", "title": "Cannot be added: no ports"}
     assert got["adding"]["busy"] is True and got["adding"]["title"].endswith("Adding mda_delay…")
+
+
+def test_plugins_adds_to_the_run_it_was_opened_on(blank):
+    """RUNGUARD: the Plugins tab adds to the run it was opened on. Opened
+    while none was known, it takes the first seen. Another run since (a
+    switch, a restart) and its adds are off, "Rig changed", until it is
+    opened again; while none is known (no answer) nothing is said here."""
+    got = rigjs(blank, """
+      const entry = {uri: 'urn:x', name: 'MDA Delay', bundle: 'mda.lv2'};
+      const a = '["electric_board",1]', b = '["clean",2]';
+      const moved = R.deskPluginsRun(a, b, 'clean');
+      return {
+        same: R.deskPluginsRun(a, a, 'electric_board'), moved, unknown: R.deskPluginsRun(null, a, 'electric_board'),
+        silent: R.deskPluginsRun(a, null, null), none: R.deskPluginsRun(null, null, null),
+        key: R.deskPluginKey(entry, {changed: moved.changed, blocked: 'No rig is up.'}),
+      };
+    """)
+    assert got["same"] == {"run": '["electric_board",1]', "changed": None}
+    assert got["unknown"] == {"run": '["electric_board",1]', "changed": None}, "opened unknown: the first run seen"
+    assert got["silent"] == {"run": '["electric_board",1]', "changed": None}
+    assert got["none"] == {"run": None, "changed": None}
+    moved = got["moved"]
+    assert moved["run"] == '["electric_board",1]', "kept: the run it was opened on"
+    assert moved["changed"] == ("The rig changed since Plugins was opened (it is now clean): "
+                                "close it and open it again to add to this one.")
+    k = got["key"]
+    assert k["off"] == {"text": "Rig changed", "title": moved["changed"]}, "said before any other reason"
+    assert k["title"] == f"Add MDA Delay\n{moved['changed']}"
 
 
 # --------------------------------------------------------------------------- #
@@ -964,6 +993,129 @@ def test_a_plugin_added_from_the_library_at_the_place_chosen_and_undo_takes_it_o
         expect(p.locator("#desk-panel .desk-lib-group:visible")).to_have_count(1)
         p.locator(".desk-undo").click()
         expect(p.locator(".desk-rack .desk-unit .desk-light")).to_have_count(3)
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+# --------------------------------------------------------------------------- #
+# RUNGUARD: Plugins adds to the run it was opened on
+# --------------------------------------------------------------------------- #
+
+def plugin_add(p, uri=MDA_DELAY):
+    return p.locator(f'#desk-panel .desk-lib-plugin[data-uri="{uri}"] .desk-lib-key')
+
+
+def target_says(p):
+    return p.locator("#desk-panel .desk-lib-target .desk-lib-says")
+
+
+def changed_since(rig):
+    return f"The rig changed since Plugins was opened (it is now {rig}): close it and open it again to add to this one."
+
+
+def test_plugins_open_across_a_switch_adds_nothing_to_the_rig_switched_to(browser):
+    """Opened on electric_board, the tab stays open through a switch to
+    clean: it says the rig changed, its adds are off and a press sends
+    nothing. Opened again, it adds to clean. On master it followed the rig
+    up and added to clean at the place chosen before."""
+    s = lib_served(library=fixture_library)
+    try:
+        page = lib_page(browser, s, edit=True)
+        p = page.page
+        sent = posts(p, "/live/add")
+        open_tab(p, "add", "plugins")
+        add = plugin_add(p)
+        expect(add).to_have_attribute("title", "Add MDA Delay to board after delay")
+        status, answer = agent_client.ask(s.url, "POST", "/rig/switch", {"config_name": "clean"})
+        assert status == 200 and answer["ok"], answer
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        expect(add).to_have_attribute("title", f"Add MDA Delay to board after delay\n{changed_since('clean')}")
+        expect(add).to_have_attribute("aria-disabled", "true")
+        expect(target_says(p)).to_have_text("Rig changed")
+        expect(target_says(p)).to_have_attribute("title", changed_since("clean"))
+        writes = len(s.rig.writes())
+        press_held(p, add)
+        expect(line(p)).to_have_text("Rig changed")
+        settled(p)
+        assert sent == [] and len(s.rig.writes()) == writes, "nothing added to clean"
+        # Opened again, on clean: it adds there.
+        p.locator('[data-opener="add"]').click()
+        expect(panel(p)).to_be_hidden()
+        open_tab(p, "add", "plugins")
+        expect(add).to_have_attribute("title", "Add MDA Delay to board after delay")
+        expect(target_says(p)).to_have_text("")
+        add.click()
+        until(lambda: len(sent) == 1)
+        assert sent[0][1]["uri"] == MDA_DELAY and sent[0][1]["track"] == "board"
+        expect(line(p)).to_have_text(re.compile(r"^Added "))
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_plugins_open_through_a_restart_keeps_its_adds_off_for_the_new_run(browser):
+    """Open while the rig restarts: off while it runs, and the rig that
+    comes back is another run, so its adds stay off until it is opened
+    again. On master the tab followed the new run up and added to it."""
+    s = lib_served(library=fixture_library)
+    try:
+        page = lib_page(browser, s, edit=True)
+        p = page.page
+        sent = posts(p, "/live/add")
+        open_tab(p, "add", "plugins")
+        add = plugin_add(p)
+        expect(add).not_to_have_attribute("aria-disabled", "true")
+        s.lifecycle.delay = 2.0
+        restart = threading.Thread(target=agent_client.ask, args=(s.url, "POST", "/rig/restart", {}))
+        restart.start()
+        try:
+            expect(add).to_have_attribute("aria-disabled", "true")
+        finally:
+            restart.join(10)
+        s.lifecycle.delay = 0.0
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "), timeout=8000)
+        expect(target_says(p)).to_have_text("Rig changed")
+        expect(target_says(p)).to_have_attribute("title", changed_since("electric_board"))
+        expect(add).to_have_attribute("aria-disabled", "true")
+        press_held(p, add)
+        expect(line(p)).to_have_text("Rig changed")
+        settled(p)
+        assert sent == []
+        p.locator('[data-opener="add"]').click()
+        expect(panel(p)).to_be_hidden()
+        open_tab(p, "add", "plugins")
+        expect(add).not_to_have_attribute("aria-disabled", "true")
+        add.click()
+        until(lambda: len(sent) == 1)
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_plugins_opened_with_no_rig_up_adds_to_the_first_run_that_comes_up(browser):
+    """No rig, no run: a tab opened then takes the first run that comes up,
+    and is not "Rig changed" for it."""
+    s = lib_served(library=fixture_library)
+    try:
+        status, answer = agent_client.ask(s.url, "POST", "/rig/down", {})
+        assert status == 200, answer
+        page = Page(browser, s.url + "/#desk", width=1280, height=800)
+        p = page.page
+        p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
+        p.evaluate("() => localStorage.setItem('sushi-rig.locked', 'off')")
+        p.reload()
+        expect(p.locator(".desk-rig-word")).to_have_text("Off")
+        sent = posts(p, "/live/add")
+        open_tab(p, "add", "plugins")
+        status, answer = agent_client.ask(s.url, "POST", "/rig/up", {"config_name": "electric_board"})
+        assert status == 200, answer
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        add = plugin_add(p)
+        expect(add).to_have_attribute("title", "Add MDA Delay to board after delay")
+        expect(target_says(p)).to_have_text("")
+        add.click()
+        until(lambda: len(sent) == 1)
         page.close()
     finally:
         s.__exit__(None, None, None)

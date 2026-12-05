@@ -10364,4 +10364,18 @@ still showing friday playing; and the reopened list. Each fails on
 master. Three tests there asserted Go's exact body; they assert the new
 exact bodies. `test_setlist.py` and `test_agent_setlists.py` pin
 `songs_changed` and Play's `base` (refused, then played; a `base` that
-is not one is 400). **Not run** on the rig. *(2026-12-05)*
+is not one is 400). *RUNGUARD.* The Plugins tab followed the rig up,
+so one opened before a switch or a restart added to the new run at the
+place chosen before (on the stand-in: Add pressed in a tab opened on
+electric_board, after a switch, added mda_delay to the new rig's board
+chain). It now keeps the run it was opened on, as the old drawer did
+(`R.deskPluginsRun`; none while no rig is up, so a tab opened then takes
+the first run that comes up): on another, each Add is off, "Rig changed",
+the tab's line says so with the rig up now in its title, and a press
+says "Rig changed" and sends nothing, until the tab is opened again. The
+add itself is refused on another run too (`addPlugin`). The words are
+the key's off-words, said on a press and on the tab's line; the key
+keeps "Add", held in place, as every desk key does. Tests: the decision's
+cases, a switch and a restart under an open tab (both fail on master),
+and a tab opened with no rig up adding to the rig started after.
+**Not run** on the rig. *(2026-12-05)*
