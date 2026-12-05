@@ -1688,6 +1688,9 @@ async function move(unit, direction) {
 // How long after the last of a burst of this page's writes GET /undo is
 // read again: a dial dragged is one read, once it rests, not one a write.
 const UNDO_READ_MS = 150;
+// How long a press waits for that read, and for a write of this page's in
+// flight (a switch's can take minutes): then it is let go, said as busy.
+const UNDO_WAIT_MS = 3000;
 
 // A write of this page's landed (`request`): it may be the newest step now,
 // so GET /undo's answer, read before it, is stale. The key is drawn as it
@@ -1782,10 +1785,17 @@ async function undo(opts = {}, step = null, { screen = "rack", held = null } = {
   // be refused `changed`. Held (the key pending) for GET /undo read at once.
   if ((u.stale || state.writing > 0) && !step && !opts.discard && !opts.restart) {
     const shown = u.answer && u.answer.ok && u.answer.body.next ? u.answer.body.next.seq : null;
-    const fresh = new Promise((go) => u.waiting.push(go));
+    let go = null;
+    const fresh = new Promise((done) => { go = () => done(true); u.waiting.push(go); });
     readUndo();
-    await fresh;
-    const stop = undoPressStops(shown, screen, held);
+    let timer = null;
+    const late = new Promise((done) => { timer = setTimeout(() => done(false), UNDO_WAIT_MS); });
+    const freshInTime = await Promise.race([fresh, late]);
+    clearTimeout(timer);
+    if (!freshInTime) u.waiting = u.waiting.filter((w) => w !== go);
+    const stop = freshInTime ? undoPressStops(shown, screen, held)
+      : { said: { ok: false, text: "Busy: press again", offer: null, ask: null,
+        title: "A change of this page's, or the agent's answer of what Undo would take back, is still on its way." } };
     if (stop) {
       u.pending = false;
       if (stop.said) u.said = { ...stop.said, at: noticeClock() };

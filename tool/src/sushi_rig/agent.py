@@ -617,6 +617,8 @@ from .state import read_state, write_state
 # answer's `logged` (`_say_logged`): the page tells its own changes from
 # another's by them (#245). Per request, as asyncio keeps a context a task.
 _LOGGED: contextvars.ContextVar[list | None] = contextvars.ContextVar("sushi_rig_logged", default=None)
+# A page's `x-sushi-rig-page` (app.js's `PAGE_ID`, hex), as `_note_page` keeps it.
+_PAGE_ID = re.compile(r"[0-9a-f]{1,64}")
 from .verify import diff_state
 from .recorder_process import (  # recording from the web UI (S7)
     START_TIMEOUT, STATUS_TIMEOUT, STOP_TIMEOUT, RecorderDown, RecorderTimeout,
@@ -4046,8 +4048,10 @@ class Agent:
     async def _note_page(self, request, handler):
         """Which page asks (`x-sushi-rig-page`, a random word the page
         makes), for Undo's history: a step is recorded as that page's, and
-        GET /undo says `mine` of the page's own (`history.PAGE`)."""
-        token = history_module.PAGE.set(request.headers.get("x-sushi-rig-page") or None)
+        GET /undo says `mine` of the page's own (`history.PAGE`). Only the
+        page's own form (`PAGE_ID`, hex) is kept; anything else is no page."""
+        said = request.headers.get("x-sushi-rig-page") or ""
+        token = history_module.PAGE.set(said if _PAGE_ID.fullmatch(said) else None)
         try:
             return await handler(request)
         finally:
@@ -6093,6 +6097,8 @@ class Agent:
         waiting for), unless `outcome` says it found another run and wrote
         nothing. A task of the MIDI block's, so `midi_release` ends it."""
         async def follow() -> None:
+            # Started inside a request, so it inherits that page (`_note_page`): what it changes is no page's.
+            history_module.PAGE.set(None)
             await finished.wait()
             if outcome.get("stale"):
                 return  # a later command has made another run: nothing of this one's to follow

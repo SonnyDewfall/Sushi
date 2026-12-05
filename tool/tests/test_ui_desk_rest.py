@@ -538,6 +538,35 @@ def test_a_press_while_the_pages_write_is_in_flight_waits_for_it(browser, three_
     page.close()
 
 
+def test_a_press_waits_for_a_write_in_flight_three_seconds_then_says_busy(browser, three_blended):
+    """The re-review of PR #312: a press held for a write of the page's in
+    flight waited as long as that write did, two minutes for a switch's. It
+    waits about three seconds, then says "Busy: press again", the key is as
+    it was, and nothing is sent."""
+    s = three_blended
+    page = mix_page(browser, s, channels=("board", "vocal", "keys"))
+    p = page.page
+    undo = p.locator(".desk-undo")
+    expect(undo).to_have_attribute("title", "Undo pedal")
+    writes = []
+    p.route("**/rig/midi/assign", lambda route: writes.append(route))
+    sent = undo_posts(p)
+    cuff_drag(p, cuff(p, "board", "end"), "board", 40)
+    pumped_until(p, lambda: len(writes) == 1)
+    undo.click()
+    expect(undo).to_have_attribute("title", "Undoing…")
+    expect(p.locator(".desk-msg-text")).to_have_text("Busy: press again", timeout=6000)
+    expect(undo).to_have_attribute("title", "Undo pedal")
+    expect(undo).to_be_enabled()
+    assert sent == [] and fades(s, "board") == [0, 60]
+    writes[0].fallback()
+    pumped_until(p, lambda: fades(s, "board") != [0, 60])
+    settled(p)
+    assert sent == []
+    p.unroute_all(behavior="wait")
+    page.close()
+
+
 def test_a_stale_press_whose_read_fails_says_so_sends_nothing_and_the_key_comes_back(browser, three_blended):
     """A press held for GET /undo, answered 503: the line says what the page
     says of a 503 ("Sushi not answering"), nothing is sent, and the key is

@@ -10292,4 +10292,11 @@ next read; and the agent says `mine` to the page that made a step only.
 Each page test fails on the page before this fix; the another-device,
 in-flight and stage rack-step tests also fail on the version before
 them, and the agent's fails without its change. The flaky test itself is
-unchanged. **Not run** on the rig. *(2026-12-05)*
+unchanged. The re-review's three: a held press waits at most 3 s
+(`UNDO_WAIT_MS`) for its read and for a write of the page's in flight (a
+switch's could hold it two minutes), then says "Busy: press again" and
+sends nothing; the agent keeps the page's header only in the page's own
+form (hex, 1 to 64), anything else being no page; and the MIDI follow a
+switch starts (`_midi_sync_when`) no longer inherits the page of the
+request that started it. Each has a test that fails without it. **Not
+run** on the rig. *(2026-12-05)*
