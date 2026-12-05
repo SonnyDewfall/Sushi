@@ -10339,9 +10339,9 @@ another rig leaves as they are: such a test would be the test's
 invention. A real rig has at most four tabs, 408 px, which fit at 96.
 *(2026-12-05)*
 
-**Three desk guards: a song goes as its list showed, Plugins adds to the
-run it was opened on, and a held dial** (found porting the old page's
-tests to the desk; bugs, not choices). *SONGGUARD.* The desk's Go sent
+**Desk guards: a song goes as its list showed, and Plugins adds to the
+run it was opened on; a held dial still open** (found porting the old
+page's tests to the desk; bugs, not choices). *SONGGUARD.* The desk's Go sent
 only the setlist and the song's place, so a list reordered by hand, left
 or played elsewhere since it was read played a song its key did not
 name (on the stand-in: Go on clean after a hand reorder played
@@ -10378,4 +10378,18 @@ the key's off-words, said on a press and on the tab's line; the key
 keeps "Add", held in place, as every desk key does. Tests: the decision's
 cases, a switch and a restart under an open tab (both fail on master),
 and a tab opened with no rig up adding to the rig started after.
-**Not run** on the rig. *(2026-12-05)*
+*HELDSLOT, not fixed.* While a dial is held, a plugin added, moved or
+removed from elsewhere so that the held unit's place changes leaves that
+place drawn as it was (`deskUnitSlot` does not rebuild a place whose
+dial has the pointer), so a plugin is drawn twice and another not at
+all. On the stand-in, delay's dial held: grit added after overdrive drew
+overdrive, grit, delay, delay (octave missing); delay moved up from
+elsewhere drew overdrive, delay, delay; octave removed drew overdrive,
+delay, delay. One added after the held unit is drawn right. Every case
+that goes wrong is one where the held unit's place changes, and there
+"draw the chain as it now is" and "keep the held dial under the hand"
+cannot both hold: in order, the held unit is in another place, so its
+dial leaves the hand (and the page loses the pointer with it); kept in
+its place, the chain is drawn out of order, or not drawn as it now is
+until the dial is let go. Which gives way is the owner's to say, so it
+is recorded here, not chosen. **Not run** on the rig. *(2026-12-05)*
