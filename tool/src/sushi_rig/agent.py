@@ -2285,6 +2285,10 @@ class Agent:
         # used (`_playlog_snapshot`).
         self._playlog_pw_top_at: float | None = None
         self._playlog_used: float | None = None
+        # The run (its start and group) the log last sampled, and when it was
+        # first seen: no pw-top output from before then is used for it.
+        self._playlog_run: tuple | None = None
+        self._playlog_run_seen = 0.0
         if playlog is not None:
             try:  # what the play log asks of the agent; a test may have given its own
                 playlog.snapshot = playlog.snapshot or self._playlog_snapshot
@@ -3933,12 +3937,29 @@ class Agent:
             snap["setlist"] = await asyncio.to_thread(self._playlog_song, described["setlist"])
         now = self.clock()
         window = getattr(self.playlog, "interval", playlog_module.SAMPLE_INTERVAL)
+        run = (described.get("started_at"), described.get("pgid"))
+        if run != self._playlog_run:
+            self._playlog_run, self._playlog_run_seen = run, now
+        # A page's output counts for this run only if taken after the run was
+        # first seen: one from before a restart is the old graph's, whose
+        # cumulative ERR counts would read as the new run's xruns. A run under
+        # way is taken as begun after it, unless the run is new this sample
+        # (a pw-top run lasts at most LOAD_TIMEOUT, under a sample's interval).
+        new_run = self._playlog_run_seen == now
         page = self._load_last
+        page = page if page is not None and page[0] >= self._playlog_run_seen else None
+        stale_cache = (self._load_last is not None and page is None
+                       and now - self._load_last[0] < LOAD_SHARED)  # `_pw_top_sample` would hand it back
         try:
-            if self._load_run is not None:  # a page's run under way: wait for it
-                snap["pw_top"], how = await asyncio.shield(self._load_run), "shared"
+            if self._load_run is not None:  # a page's run under way: wait for it, if it is this run's
+                if new_run:
+                    how = "none"
+                else:
+                    snap["pw_top"], how = await asyncio.shield(self._load_run), "shared"
             elif page is not None and now - page[0] < window and page[0] != self._playlog_used:
                 snap["pw_top"], how = page[1], "shared"
+            elif stale_cache:
+                how = "none"
             elif self._playlog_pw_top_at is None or now - self._playlog_pw_top_at >= playlog_module.PW_TOP_OWN_EVERY:
                 snap["pw_top"], how = await self._pw_top_sample(), "own"
             else:

@@ -1077,3 +1077,86 @@ def test_no_line_and_no_bundle_member_names_the_home_folder_or_the_host(tmp_path
         assert home not in content and host not in content.lower(), name
         assert "sonny-dewfall" not in name.lower()
     assert "sonny-dewfall-xps.yaml" not in members[0][1].lower()
+
+
+def test_a_run_whose_nodes_pw_top_does_not_list_has_its_meta_and_a_latency_line_said_requested(tmp_path):
+    """Found in the re-review: with none of the rig's nodes in pw-top there
+    was no granted quantum and no load error, so the run's meta and latency
+    line were never written."""
+    facts = {"rig": "board", "pw_dump": PW_DUMP, "roles": {"guitar-in": [CAPTURE], "monitor-out": [PLAYBACK]},
+             "sushi": {"version": "1.3.0"}}
+    lonely = "\n".join(PW_TOP.splitlines()[3:6])  # the device and fmit: none of the rig's nodes
+    log = driven(tmp_path, [snap(pw_top=lonely, pw_top_run="own")], facts=facts)
+    asyncio.run(tick(log, 1))
+    lines = written(tmp_path)
+    (sample,) = [line for line in lines if line["type"] == "sample"]
+    assert sample["missing_nodes"] and sample.get("quantum") is None
+    (meta,) = [line for line in lines if line["type"] == "meta" and line["why"] == "rig_seen"]
+    assert meta["sushi"] == "1.3.0"
+    (latency,) = [line for line in lines if line["type"] == "latency"]
+    assert latency["quantum"] == 256 and latency["quantum_from"].startswith("requested")
+    assert "did not list the rig's nodes" in latency["quantum_from"]
+
+
+def test_with_no_pw_top_run_the_meta_is_written_at_the_runs_start_and_the_latency_line_a_minute_later(tmp_path):
+    facts = {"rig": "board", "pw_dump": PW_DUMP, "roles": {"guitar-in": [CAPTURE], "monitor-out": [PLAYBACK]},
+             "sushi": {"version": "1.3.0"}}
+    now = [0.0]
+    log = driven(tmp_path, [snap(pw_top_run="none") for _ in range(7)], facts=facts)
+    log.clock = lambda: now[0]
+
+    async def go():
+        for t in range(0, 70, 10):
+            now[0] = float(t)
+            await tick(log)
+            if t == 0:
+                kinds = [line["type"] for line in written(tmp_path)]
+                assert "meta" in kinds[1:] and "latency" not in kinds, "the meta now, the latency line not yet"
+    asyncio.run(go())
+    lines = written(tmp_path)
+    assert [line["why"] for line in lines if line["type"] == "meta"] == ["file", "rig_seen"]
+    (latency,) = [line for line in lines if line["type"] == "latency"]
+    assert latency["quantum"] == 256 and "no pw-top sample in the 60 s since the run began" in latency["quantum_from"]
+    assert lines.index(latency) > [i for i, line in enumerate(lines) if line["type"] == "sample"][5]
+
+
+def test_a_host_named_like_a_node_or_process_leaves_the_logs_words_alone(tmp_path):
+    """The re-review: a host called "sushi" took every node name out."""
+    scrub = Scrubber(None, ["sushi", "SUSHI.local", "box1"])
+    assert scrub.text("+ sushi, Sushi.bin and sushi-rig") == "+ sushi, Sushi.bin and sushi-rig"
+    assert scrub.text("box1 and toolbox12 and box1.yaml") == "<host> and toolbox12 and <host>.yaml", \
+        "a whole token only"
+    scrub.keep("Box1")
+    assert scrub.text("box1") == "box1", "a node pw-top lists is never the host"
+    log = driven(tmp_path, [snap(pw_top=top_text(0, 0), pw_top_run="own")],
+                 scrub=Scrubber(str(tmp_path), ["sushi", "carla"]))
+    asyncio.run(tick(log, 1))
+    (sample,) = [line for line in written(tmp_path) if line["type"] == "sample"]
+    assert {"sushi", "Carla", "NAM"} <= set(sample["load"]["nodes"])
+    assert "<host>" not in (tmp_path / "logs" / f"{DAY}.jsonl").read_text()
+    other = tmp_path / "other"
+    other.mkdir()
+    log = driven(other, [snap(pw_top=top_text(0, 0).replace("alsa_input.usb-Audient", "studiobox"), pw_top_run="own")],
+                 scrub=Scrubber(None, ["studiobox"]))
+    asyncio.run(tick(log, 1))
+    (sample,) = [line for line in written(other) if line["type"] == "sample"]
+    assert sample["driver"] == "studiobox", "a node pw-top lists keeps its name, whatever the host is called"
+
+
+def test_what_json_cannot_hold_and_each_files_meta_are_scrubbed_too(tmp_path):
+    home = str(tmp_path)
+    scrub = Scrubber(home, ["buildbox"])
+
+    class Odd:
+        def __repr__(self):
+            return f"Odd at {home}/x on buildbox"
+
+    assert scrub.value({"p": Path(home) / "x", "o": Odd(), "n": 3, "b": True, "z": None}) == {
+        "p": "PosixPath('~/x')", "o": "Odd at ~/x on <host>", "n": 3, "b": True, "z": None}
+    log = driven(tmp_path, [], scrub=scrub)
+    log._static = {"kernel_build": "#1 SMP built on buildbox", "where": f"{home}/src"}
+    log.event("note", what=Odd())
+    asyncio.run(log._flush())
+    text = (tmp_path / "logs" / f"{DAY}.jsonl").read_text()
+    assert json.loads(text.splitlines()[0])["kernel_build"] == "#1 SMP built on <host>"
+    assert "buildbox" not in text and home not in text

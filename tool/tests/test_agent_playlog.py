@@ -334,3 +334,49 @@ def test_a_play_log_whose_every_method_raises_changes_no_outcome_of_up_switch_fa
         o for o in reversed(plain) if o[0] == "runner")[1], "the fallback ran in both"
     asked = {name for log in logs for name in log.asked}
     assert {"start", "stop", "request", "lifecycle", "event"} <= asked, asked
+
+
+def test_a_restart_with_a_page_open_counts_no_xruns_from_the_old_runs_pw_top(tmp_path):
+    """The re-review: a page's pw-top output from just before a restart was
+    taken for the new run's first sample, and the old Sushi's cumulative ERR
+    counts read as the new run's xruns (and a burst)."""
+    def top_text(nam):
+        return PW_TOP.replace("0.23    2                   + NAM", f"0.23 {nam:4d}                   + NAM")
+
+    now, state, shown = [0.0], [dict(UP)], [top_text(40)]
+    restarted = {**UP, "started_at": "2026-12-05T20:05:00", "pgid": 5050}
+    log = PlayLog(tmp_path / "playlogs", interval=10.0, latency_facts=latency_facts, say=lambda text: None,
+                  sys_reader=SysReader(tmp_path / "no-sys"), today=lambda: DAY, clock=lambda: now[0])
+    agent = Agent(describe=lambda: dict(state[0]), pw_top=lambda timeout: shown[0], playlog=log,
+                  clock=lambda: now[0])
+
+    async def sample(at):
+        now[0] = at
+        await log._tick()
+        if log._latency_task is not None:
+            await log._latency_task
+        await log._flush()
+
+    async def go():
+        log._loop = asyncio.get_running_loop()
+        await sample(0.0)  # the old run, its own run: 40 of NAM's, nothing to count from
+        now[0] = 8.0
+        await agent._pw_top_sample()  # a page polls
+        await sample(10.0)
+        now[0] = 15.0
+        await agent._pw_top_sample()  # the page's last poll of the old Sushi
+        state[0], shown[0] = restarted, top_text(0)  # restarted: a new Sushi, its ERR from 0
+        await sample(20.0)
+        now[0] = 22.0
+        await agent._pw_top_sample()  # the page polls the new one
+        await sample(30.0)
+
+    try:
+        asyncio.run(go())
+    finally:
+        agent._executor.shutdown(wait=True, cancel_futures=True)
+    lines = read(tmp_path / "playlogs")
+    new = [line for line in lines if line["type"] == "sample" and line["run"] == restarted["started_at"]]
+    assert [s["cost"]["pw_top"] for s in new] == ["none", "shared"], "the old run's output is not the new run's"
+    assert all((s.get("xruns") or {}).get("total") in (None, 0) for s in new), new
+    assert not any(line.get("event") == "xrun_burst" for line in lines)

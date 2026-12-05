@@ -10225,3 +10225,15 @@ The summary is per song, start and switch phases, the latency line, the
 temperature range and the log's own cost. `playlog.py` went from 2080 lines
 to 1612. Each fix has a test that fails without it. **Not run on the
 rig**, as before. *(2026-12-05)*
+
+**The play log, re-review.** A run whose nodes pw-top did not list had no
+granted quantum and no load error, so it never had a meta or a latency
+line. The meta is now written at a run's start, whatever pw-top shows. The
+latency line uses the requested quantum, saying why, once pw-top misses
+the rig's nodes or a minute after the run began. A page's pw-top output
+from before a restart is no longer taken for the new run, where the old
+Sushi's cumulative ERR read as xruns. The scrubber takes a host's name out
+only as a whole token and never when it is a process or node name
+(`sushi`, `carla`, a node pw-top lists). It also scrubs what is written as
+its `repr` and each file's first meta. Each fix has a test that fails
+without it. *(2026-12-05)*

@@ -117,15 +117,28 @@ def dumps(line: Mapping[str, Any]) -> str:
 # Privacy
 # --------------------------------------------------------------------------- #
 
+# Names a host may share with what the log writes about: the rig's processes
+# and PipeWire's own nodes. A host named one of these is not taken out, or the
+# log would lose its own words ("<host>.bin"); `Scrubber.keep` adds the nodes
+# pw-top lists.
+NOT_HOST_NAMES = frozenset({
+    "sushi", "sushi.bin", "sushi-rig", "carla", "carla-rack", "nam", "neural amp modeler", "pipewire",
+    "pipewire-pulse", "wireplumber", "qpwgraph", "recorder", "agent", "python", "python3",
+    "dummy-driver", "freewheel-driver", "midi-bridge"})
+
+
 class Scrubber:
     """Takes the home folder (to `~`) and the host's names (to `<host>`, any
     case) out of text. Machine files are named after the host, and a host's
-    name may be its owner's. Names shorter than four letters are left alone,
-    so a short host name cannot mangle the log's own words."""
+    name may be its owner's. A name is taken out only as a whole token (not
+    inside a longer word), never when it is a process's or node's name the
+    log writes about (`NOT_HOST_NAMES`, `keep`), and never when it is shorter
+    than four letters, so a host's name cannot mangle the log's own words."""
 
     def __init__(self, home: str | None = None, hosts: Iterable[str] = ()) -> None:
         self.home = str(home).rstrip("/") if home and str(home).rstrip("/") else None
         self._names: set[str] = set()
+        self._kept: set[str] = set(NOT_HOST_NAMES)
         self._host: re.Pattern | None = None
         self.add(*hosts)
 
@@ -137,8 +150,19 @@ class Scrubber:
 
     def add(self, *names: str | None) -> None:
         self._names |= {n for n in names if isinstance(n, str) and len(n) >= 4}
-        ordered = sorted(self._names, key=len, reverse=True)
-        self._host = re.compile("|".join(map(re.escape, ordered)), re.I) if ordered else None
+        self._compile()
+
+    def keep(self, *names: str | None) -> None:
+        """Names never taken out: the nodes and processes the log writes of."""
+        new = {n.casefold() for n in names if isinstance(n, str)} - self._kept
+        if new:
+            self._kept |= new
+            self._compile()
+
+    def _compile(self) -> None:
+        ordered = sorted((n for n in self._names if n.casefold() not in self._kept), key=len, reverse=True)
+        self._host = (re.compile("(?<![A-Za-z0-9])(?:" + "|".join(map(re.escape, ordered)) + ")(?![A-Za-z0-9])", re.I)
+                      if ordered else None)
 
     def text(self, text: str) -> str:
         if self.home:
@@ -152,7 +176,12 @@ class Scrubber:
             return {self.text(str(k)): self.value(v) for k, v in value.items()}
         if isinstance(value, (list, tuple)):
             return [self.value(v) for v in value]
-        return value
+        if value is None or isinstance(value, (bool, int, float)):
+            return value
+        try:  # what JSON cannot hold is written as its repr (`dumps`): scrubbed as that
+            return self.text(repr(value))
+        except Exception:  # noqa: BLE001
+            return "<unprintable>"
 
 
 # --------------------------------------------------------------------------- #
@@ -970,7 +999,7 @@ class PlayLog:
         self.say = say or (lambda message: print(f"sushi-rig agent: {message}", file=sys.stderr, flush=True))
         self.clock, self.xrun_burst, self.why_settings = clock, xrun_burst, why_settings
         self.scrub = scrub or Scrubber.here()
-        self.writer = Writer(self.directory, meta=lambda: self._meta("file"), say=self.say, clock=clock,
+        self.writer = Writer(self.directory, meta=lambda: self.scrub.value(self._meta("file")), say=self.say, clock=clock,
                              today=today, keep_days=keep_days, max_bytes=max_bytes, clean=self.scrub.text)
         self.routes = RouteCounts()
         self._pending: collections.deque[str] = collections.deque()
@@ -985,6 +1014,8 @@ class PlayLog:
         self._latency_wanted: str | None = None
         self._granted: tuple[int, int] | None = None  # pw-top's quantum and rate, this run
         self._load_error: str | None = None
+        self._run_began_at = 0.0
+        self._start_facts: Mapping[str, Any] | None = None  # read at a run's start, for its first latency line
         self._static: dict[str, Any] = {}
         self._sushi: dict[str, Any] = {}
         self._pipewire: str | None = None
@@ -1166,8 +1197,10 @@ class PlayLog:
             self._run, self._signature, self._granted = run, None, None
             self._counts = {} if fresh else None  # an agent that finds a run up has nothing to count from
             self._latency_wanted = "rig_start" if fresh else "rig_seen"
+            self._load_error, self._run_began_at = None, self.clock()
             began = await asyncio.to_thread(self._run_began, snap)
             self._queue(began)
+            await self._run_meta(self._latency_wanted)
         self.take_counters()
         loop_cpu = time.thread_time() - cpu0
         line, extra = await asyncio.to_thread(self._compose, snap, loop_cpu, wall0)
@@ -1175,11 +1208,39 @@ class PlayLog:
             self._queue(e)
         self._queue(line)
         self.samples += 1
-        if self._latency_wanted and (self._granted is not None or "load_error" in line) \
-                and (self._latency_task is None or self._latency_task.done()):
-            why, self._latency_wanted = self._latency_wanted, None
-            self._latency_task = asyncio.ensure_future(self._latency(why))
+        if self._latency_wanted and (self._latency_task is None or self._latency_task.done()):
+            no_grant = None if self._granted is not None else self._no_grant(line)
+            if self._granted is not None or no_grant:
+                why, self._latency_wanted = self._latency_wanted, None
+                self._latency_task = asyncio.ensure_future(self._latency(why, no_grant))
         await self._flush()
+
+    def _no_grant(self, line: Mapping[str, Any]) -> str | None:
+        """Why a latency line is written with the requested quantum, or None
+        to wait for a pw-top sample that shows the granted one."""
+        if "load_error" in line:
+            return f"no pw-top sample of this run ({line['load_error']})"
+        if line.get("missing_nodes"):
+            return f"pw-top did not list the rig's nodes ({', '.join(map(str, line['missing_nodes']))})"
+        if self.clock() - self._run_began_at >= PW_TOP_OWN_EVERY:
+            return f"no pw-top sample in the {PW_TOP_OWN_EVERY:g} s since the run began"
+        return None
+
+    async def _run_meta(self, why: str) -> None:
+        """A run's `meta`, at its start whatever pw-top shows: Sushi's and
+        PipeWire's versions and the machine file's hash, read now and kept
+        for the run's first latency line, which needs no second read."""
+        facts: Mapping[str, Any] = {}
+        try:
+            facts = await in_daemon(self.latency_facts, LATENCY_DEADLINE) if self.latency_facts else {}
+            self._absorb(facts)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            facts = {}
+            self._sampling_failed(exc)
+        self._start_facts = facts
+        self._queue(self._meta(why))
 
     def _run_began(self, snap: Mapping[str, Any]) -> dict[str, Any]:
         """At a run's start, in a worker thread: the rig's processes, found
@@ -1238,6 +1299,8 @@ class PlayLog:
                 extra.append({"type": "event", "t": now, "event": "xrun_burst", "xruns": total,
                               "nodes": line["xruns"]["nodes"], "device_xruns": device, "load": part["load"]["total"]})
             signature = graph_signature(nodes)
+            if signature != self._signature:
+                self.scrub.keep(*(n.get("name") for n in nodes))
             if self._signature is not None and signature != self._signature:
                 self.graph_changed("graph_change")
             self._signature = signature
@@ -1264,13 +1327,14 @@ class PlayLog:
                         "last_write_ms": self.writer.write_ms}
         return line, extra
 
-    async def _latency(self, why: str) -> None:
-        """One `latency` line (and a `meta` at a run's start)."""
+    async def _latency(self, why: str, no_grant: str | None = None) -> None:
+        """One `latency` line."""
         try:
-            facts = await in_daemon(self.latency_facts, LATENCY_DEADLINE) if self.latency_facts else {}
-            line = self._latency_line(why, facts, self._granted)
-            if why in ("rig_start", "rig_seen"):
-                self._queue(self._meta(why))
+            if why in ("rig_start", "rig_seen") and self._start_facts is not None:
+                facts, self._start_facts = self._start_facts, None
+            else:
+                facts = await in_daemon(self.latency_facts, LATENCY_DEADLINE) if self.latency_facts else {}
+            line = self._latency_line(why, facts, self._granted, no_grant)
             self._queue(line)
             await self._flush()
         except asyncio.CancelledError:
@@ -1278,20 +1342,26 @@ class PlayLog:
         except Exception as exc:  # noqa: BLE001
             self._sampling_failed(exc)
 
-    def _latency_line(self, why: str, facts: Mapping[str, Any], granted: tuple[int, int] | None) -> dict[str, Any]:
-        sushi = facts.get("sushi") or {}
-        if sushi:
-            self._sushi = dict(sushi)
+    def _absorb(self, facts: Mapping[str, Any]) -> None:
+        """What the meta lines say, from a read of the latency facts."""
+        if facts.get("sushi"):
+            self._sushi = dict(facts["sushi"])
         if facts.get("machine_name"):
             self.scrub.add(facts["machine_name"], Path(facts["machine_name"]).stem)
         self._machine_sha = facts.get("machine_sha256") or self._machine_sha
+        if isinstance(facts.get("pw_dump"), list):
+            self._pipewire = pipewire_version(facts["pw_dump"]) or self._pipewire
+
+    def _latency_line(self, why: str, facts: Mapping[str, Any], granted: tuple[int, int] | None,
+                      no_grant: str | None = None) -> dict[str, Any]:
+        self._absorb(facts)
+        sushi = facts.get("sushi") or {}
         line: dict[str, Any] = {"type": "latency", "t": _now_iso(), "why": why, "label": LABEL, "rig": facts.get("rig")}
         line["quantum_from"] = ("pw-top: the quantum and rate the graph granted" if granted else
-                                f"requested (Sushi's forced quantum, the graph's settings): no pw-top sample "
-                                f"of this run ({self._load_error or 'none yet'})")
+                                "requested (Sushi's forced quantum, the graph's settings): "
+                                + (no_grant or f"no pw-top sample of this run ({self._load_error or 'none yet'})"))
         objects = facts.get("pw_dump")
         if isinstance(objects, list):
-            self._pipewire = pipewire_version(objects) or self._pipewire
             sources, sinks = role_ports(facts.get("roles") or {})
             line.update(latency_chain(objects, sources=sources, sinks=sinks,
                                       quantum=granted[0] if granted else None, rate=granted[1] if granted else None,
