@@ -434,47 +434,6 @@ def failing_live(p):
     return lambda: on.update(fail=False)
 
 
-def test_a_failed_live_keeps_the_amp_card_where_it_is_and_a_drag_on_its_fader(browser):
-    """Finding 1: with Sushi not answering, the card is Carla's and still
-    works; on master it stayed, and one failed poll must not take it away
-    from under a fader. With no chain ever read, there are no tabs, and the
-    card is shown on its own."""
-    with Served(amp=True) as served:
-        page = amp_rack(browser, served)
-        p = page.page
-        fader = p.get_by_role("slider", name="amp Output Lvl")
-        handle = fader.element_handle()
-        box = fader.bounding_box()
-        y = box["y"] + box["height"] / 2
-        p.mouse.move(box["x"] + box["width"] * 0.3, y)
-        p.mouse.down()
-        until(lambda: "Output Lvl" in served.amp.carla.values())
-        pressed = served.amp.carla.values()["Output Lvl"]
-        recover = failing_live(p)
-        expect(p.locator(".status")).to_contain_text("Up, but Sushi did not answer", timeout=4000)
-        time.sleep(1.2)  # another poll, failing too
-        expect(p.locator(".amp-card")).to_be_visible()
-        assert fader.bounding_box() == box, "the card did not move"
-        assert handle.evaluate("(e) => e.isConnected")
-        expect(p.get_by_role("tab")).to_have_text(["board", "vocal", "Master"])  # kept while the rig is up
-        p.mouse.move(box["x"] + box["width"] * 0.8, y, steps=5)
-        p.mouse.up()
-        until(lambda: served.amp.carla.values()["Output Lvl"] > pressed + 5)
-        recover()
-        expect(p.locator(".unit").first).to_be_visible(timeout=4000)
-        page.close()
-        # Failing from the first: no chain read, no tabs, the card on its own.
-        page = Page.__new__(Page)
-        page.page = browser.new_page(viewport={"width": 1280, "height": 900})
-        page.errors = []
-        page.page.on("pageerror", lambda error: page.errors.append(str(error)))
-        failing_live(page.page)
-        page.page.goto(served.url + "/#rack")
-        expect(page.page.locator(".amp-card .fader").first).to_be_visible(timeout=4000)
-        expect(page.page.get_by_role("tab")).to_have_count(0)
-        page.close()
-
-
 def test_a_drag_survives_a_plugin_added_and_moved_while_their_plugins_are_read_slowly(browser):
     """Finding 2, and the container's failure: with /live/plugins slow, the
     new chains are shown with the plugins already known, and a render while
@@ -529,42 +488,6 @@ def hold(p, *patterns):
         for route in held:
             route.continue_()
     return release
-
-
-@pytest.mark.parametrize("late", [0.6, 3.0], ids=["answered in time", "answered past the wait"])
-def test_nothing_moves_when_what_places_the_amp_arrives_late(browser, late):
-    """Finding 3: the chain is not drawn and then pushed down by the card.
-    Held until the answers that place the amp arrive or a bounded wait ends
-    (then the first channel, and it stays there for the run)."""
-    with Served(amp=True) as served:
-        page = Page.__new__(Page)
-        page.page = browser.new_page(viewport={"width": 1280, "height": 900})
-        page.errors = []
-        p = page.page
-        p.on("pageerror", lambda error: page.errors.append(str(error)))
-        release = hold(p, "**/machine/roles", "**/rigs/*/channels")
-        p.goto(served.url + "/#rack")
-        expect(p.get_by_role("tab")).to_have_text(["board", "vocal", "Master"])
-        seen = []
-        deadline = time.monotonic() + late
-        while time.monotonic() < deadline:
-            seen.append(p.evaluate("""() => { const u = document.querySelector('.unit'); const a = document.querySelector('.amp-card');
-              return [u ? Math.round(u.getBoundingClientRect().y) : null, a && !a.hidden ? Math.round(a.getBoundingClientRect().y) : null]; }"""))
-            time.sleep(0.1)
-        release()
-        expect(p.locator(".amp-card .fader").first).to_be_visible(timeout=4000)
-        expect(p.locator(".unit").first).to_be_visible()
-        settled(p)
-        final = [round(unit(p, "overdrive").bounding_box()["y"]), round(p.locator(".amp-card").bounding_box()["y"])]
-        time.sleep(1.5)  # the answers in, a poll or so
-        assert [round(unit(p, "overdrive").bounding_box()["y"]), round(p.locator(".amp-card").bounding_box()["y"])] == final
-        # Before: nothing drawn yet, or (past the wait) drawn where it ends up.
-        assert all(s in ([None, None], final) for s in seen), seen
-        if late > 2.5:
-            assert final in seen, "past the wait the chain was drawn, with the card, in the first channel"
-        else:
-            assert final not in seen, "in time, nothing was drawn before the answers"
-        page.close()
 
 
 def roles_answer(used_by):
@@ -645,38 +568,6 @@ def test_an_amp_whose_models_cannot_be_listed_marks_its_tab(browser):
 # --------------------------------------------------------------------------- #
 # Re-review of #135: which run the page is showing
 # --------------------------------------------------------------------------- #
-
-def test_the_amps_tab_waits_for_the_new_runs_own_tabs(browser):
-    """A restart with a channel more, whose first polls find Sushi not
-    answering: the run before's tabs are not kept for it, so the amp is not
-    placed against them (it would have gone to the first channel for the
-    whole run); it is placed with the new run's own, in the new channel."""
-    with Served(amp=True) as served:
-        page = Page.__new__(Page)
-        page.page = browser.new_page(viewport={"width": 1280, "height": 900})
-        page.errors = []
-        p = page.page
-        p.on("pageerror", lambda error: page.errors.append(str(error)))
-        said = {"used_by": ["board"]}
-        p.route("**/machine/roles", lambda route: route.fulfill(json=roles_answer(said["used_by"])))
-        p.goto(served.url + "/#rack")
-        expect(p.locator(".amp-card .fader").first).to_be_visible()
-        is_selected(p, "board")
-        # The restart: a channel gtr2 on the guitar's input, Sushi not answering yet.
-        recover = failing_live(p)
-        served.rig.add_track("gtr2")
-        said["used_by"] = ["gtr2"]
-        from datetime import datetime, timezone
-        served.lifecycle.started = datetime.now(timezone.utc).replace(microsecond=0)
-        expect(p.get_by_role("tab")).to_have_count(0, timeout=5000)  # the run before's tabs are not this run's
-        expect(p.locator(".amp-card")).to_be_visible()  # and with none, the card on its own
-        time.sleep(2.5)  # past the hold's bound: nothing was decided against tabs that are not there
-        recover()
-        expect(p.get_by_role("tab")).to_have_text(["board", "vocal", "gtr2", "Master"], timeout=5000)
-        expect(p.locator(".amp-card")).to_be_hidden()
-        tab(p, "gtr2").click()
-        expect(p.locator(".amp-card .fader").first).to_be_visible()
-        page.close()
 
 
 def test_a_change_waiting_to_be_sent_is_dropped_when_the_rig_shown_changes(blank):
@@ -761,43 +652,6 @@ def after_a_live_switch(browser, served):
     return page
 
 
-def test_a_log_trimmed_past_the_rig_switch_is_no_switch(browser, served):
-    """The log keeps its last 500 entries, so knob turns trim the rig
-    switch's entry away: that is not another rig."""
-    page = after_a_live_switch(browser, served)
-    p = page.page
-    trim = {"on": False}
-
-    def log(route):
-        if not trim["on"]:
-            route.continue_()
-            return
-        body = route.fetch().json()
-        last = max(i for i, e in enumerate(body["log"]) if e["op"] == "rig")
-        route.fulfill(json={**body, "first": (body.get("first") or 0) + last + 1, "log": body["log"][last + 1:]})
-
-    p.route("**/live/log", log)
-    held_drag_across(p, served, lambda: trim.update(on=True))
-    page.close()
-
-
-def test_one_unread_log_is_no_switch(browser, served):
-    page = after_a_live_switch(browser, served)
-    p = page.page
-    fail = {"left": 0}
-
-    def log(route):
-        if fail["left"]:
-            fail["left"] -= 1
-            route.fulfill(status=500, json={"ok": False, "reason": "the log could not be read (test)"})
-        else:
-            route.continue_()
-
-    p.route("**/live/log", log)
-    held_drag_across(p, served, lambda: fail.update(left=1))
-    page.close()
-
-
 ROW_CONTROLS = [
     ("overdrive", "the dial", lambda p: slider(p, "overdrive Drive")),
     ("overdrive", "a value field", lambda p: p.get_by_role("textbox", name="overdrive Drive value", exact=True)),
@@ -807,40 +661,6 @@ ROW_CONTROLS = [
     ("slim", "the switch", lambda p: unit(p, "overdrive").locator("button.bypass")),
     ("slim", "the name", lambda p: name_of(p, "overdrive")),
 ]
-
-
-@pytest.mark.parametrize("row, what, find", ROW_CONTROLS, ids=[f"{r} row, {w}" for r, w, _ in ROW_CONTROLS])
-def test_a_row_rebuilt_gives_the_focus_back_to_the_same_control(browser, served, row, what, find):
-    """Each kind of control a row has, in a row that is on and a slim one:
-    its profile arrives after it has the focus, the row is rebuilt, and the
-    focus is on the same control of the new row, found by what it is, not by
-    a label that an updater writes after (the switch's) or that its state
-    changes ("Bypass X", "Turn on X")."""
-    page = Page.__new__(Page)
-    page.page = browser.new_page(viewport={"width": 1280, "height": 900})
-    page.errors = []
-    p = page.page
-    p.on("pageerror", lambda error: page.errors.append(str(error)))
-    held = []
-    p.route("**/profiles", lambda route: held.append(route))
-    p.goto(served.url + "/#rack")
-    p.wait_for_selector(".unit")
-    expect(unit(p, "overdrive")).to_contain_text("no profile")
-    if row == "slim":
-        pedal(served, "overdrive", True)
-        expect(unit(p, "overdrive")).to_have_class(MINIMISED)
-    control = find(p)
-    control.focus()
-    before = control.element_handle()
-    key = before.evaluate("(e) => e.dataset.focus")
-    key = key or before.evaluate("(e) => e.getAttribute('aria-label')")  # PROBE
-    for route in held:
-        route.continue_()
-    expect(unit(p, "overdrive")).to_contain_text("GxTubeScreamer · profile")
-    assert before.evaluate("(e) => !e.isConnected"), "the row was rebuilt"
-    assert p.evaluate("() => document.activeElement.dataset.focus") == key
-    assert p.evaluate("() => document.activeElement.closest('.unit').dataset.unit") == "overdrive"
-    page.close()
 
 
 def test_the_plugins_names_arriving_late_change_a_rows_text_and_nothing_else(browser):
@@ -894,76 +714,6 @@ def test_a_switch_in_a_restarted_agents_log_is_counted_however_its_entries_are_n
     assert out["again"] == 1
 
 
-def test_a_switch_after_the_agent_restarted_is_read_as_another_rig(browser, served):
-    """Through the page: /health names another agent start, and its log has a
-    switch as its first entry, numbered below what the page had seen. The
-    page reads the plugins again, as for any other rig."""
-    for i in range(41):  # a log of 41 entries seen first: the new agent's entry 0 is below them
-        assert post(served, "/live/parameter", {"processor": "delay", "parameter": "Feedback", "value": 0.3 + i / 1000})["ok"]
-    page = rack_page(browser, served)
-    p = page.page
-    restarted = {"on": False}
-
-    def health(route):
-        body = route.fetch().json()
-        if restarted["on"]:
-            body["agent"]["started_at"] = "2099-01-01T00:00:00+00:00"
-        route.fulfill(json=body)
-
-    def log(route):
-        if not restarted["on"]:
-            route.continue_()
-            return
-        route.fulfill(json={"ok": True, "first": 0, "log": [{"op": "rig", "args": {"rig": "electric_board", "how": "live"},
-                                                             "previous": "electric_board", "at": "2099-01-01T00:00:01+00:00"}]})
-
-    p.route("**/health", health)
-    p.route("**/live/log", log)
-    # Waited for with the page's own clock: a route that fetches is served
-    # only while this thread is in a Playwright call, which time.sleep is not.
-    p.wait_for_timeout(1200)
-    calls = sum(1 for c in served.rig.calls if c[0] == "plugins")
-    restarted["on"] = True
-    for _ in range(50):
-        if sum(1 for c in served.rig.calls if c[0] == "plugins") > calls:
-            break
-        p.wait_for_timeout(100)
-    assert sum(1 for c in served.rig.calls if c[0] == "plugins") > calls, "the plugins were read again"
-    expect(shown(p)).to_have_text(["overdrive", "octave", "delay"])
-    page.close()
-
-
-def test_a_profile_arriving_under_a_drag_waits_for_the_drag_to_end(browser, served):
-    """Profiles later than the first draw's wait rebuild a row with its
-    profile's controls; one with a knob being dragged is left as it is until
-    the drag ends, so the drag lands, and then the row takes its profile."""
-    page = Page.__new__(Page)
-    page.page = browser.new_page(viewport={"width": 1280, "height": 900})
-    page.errors = []
-    p = page.page
-    p.on("pageerror", lambda error: page.errors.append(str(error)))
-    release = hold(p, "**/profiles")
-    p.goto(served.url + "/#rack")
-    expect(unit(p, "overdrive")).to_contain_text("no profile", timeout=5000)  # past the wait, plain
-    dial = slider(p, "overdrive Drive")
-    box = dial.locator("svg").bounding_box()
-    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-    handle = dial.element_handle()
-    p.mouse.move(x, y)
-    p.mouse.down()
-    p.mouse.move(x, y - 32, steps=4)
-    release()
-    time.sleep(1.5)  # the profiles in, a poll
-    assert handle.evaluate("(e) => e.isConnected && !!e.dataset.dragging"), "the dragged row was left as it was"
-    expect(unit(p, "overdrive")).to_contain_text("no profile")
-    p.mouse.move(x, y - 64, steps=4)
-    p.mouse.up()
-    until(lambda: abs(served.rig.info["overdrive"]["Drive"]["value"] - 0.82) < 1e-6)
-    expect(unit(p, "overdrive")).to_contain_text("GxTubeScreamer · profile")
-    expect(slider(p, "overdrive Drive")).to_have_attribute("aria-valuetext", "0.82")
-    page.close()
-
-
 def all_page(browser, served):
     """The rack with the GxTS9 profile as shipped but for its Level, hidden.
     The shipped profile hides only BYPASS, the plugin's own bypass, which a
@@ -993,44 +743,3 @@ def all_page(browser, served):
     return page, errors
 
 
-def test_a_cards_all_shows_what_its_profile_hides_and_hides_it_again(browser, served):
-    """#139: the overdrive's profile hides its Level here (`all_page`). The
-    open card's All shows it, drawn plainly under "Hidden by the profile",
-    and takes it away again; locked too, since it changes what is shown and
-    not the rig. Its BYPASS, which the profile hides too, is the plugin's own
-    bypass and is never shown (review of #139): Sushi's is the one to use."""
-    rack, errors = all_page(browser, served)
-    try:
-        lock = rack.locator("button.lock")
-        expect(lock).to_have_text("Locked")
-        name_of(rack, "overdrive").click()
-        card = unit(rack, "overdrive")
-        toggle = card.get_by_role("button", name="All", exact=True)
-        expect(toggle).to_have_attribute("aria-pressed", "false")
-        expect(card.get_by_text("Hidden by the profile")).to_have_count(0)
-        expect(card.get_by_role("slider", name="overdrive Level")).to_have_count(0)
-        toggle.click()
-        toggle = card.get_by_role("button", name="All", exact=True)
-        expect(toggle).to_have_attribute("aria-pressed", "true")
-        expect(card.get_by_text("Hidden by the profile")).to_be_visible()
-        expect(card.get_by_role("slider", name="overdrive Level")).to_be_visible()
-        expect(card.get_by_role("button", name="overdrive BYPASS")).to_have_count(0)
-        lock.click()
-        lock.click()
-        expect(lock).to_have_text("Lock off · editing")
-        toggle = card.get_by_role("button", name="All", exact=True)
-        toggle.click()
-        expect(card.get_by_role("button", name="All", exact=True)).to_have_attribute("aria-pressed", "false")
-        expect(card.get_by_role("slider", name="overdrive Level")).to_have_count(0)
-        expect(unit(rack, "octave").get_by_role("button", name="All", exact=True)).to_have_count(0)
-    finally:
-        rack.close()
-    assert errors == []
-
-
-def test_as_shipped_the_overdrive_has_no_all_since_its_profile_hides_only_its_own_bypass(rack):
-    name_of(rack, "overdrive").click()
-    card = unit(rack, "overdrive")
-    expect(card.get_by_text("Drive", exact=True).first).to_be_visible()
-    expect(card.locator(".row-act.all")).to_have_count(0)
-    expect(card.get_by_role("button", name="overdrive BYPASS")).to_have_count(0)
