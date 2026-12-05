@@ -250,52 +250,6 @@ def rack(browser, served):
     page.close()
 
 
-def test_each_tab_shows_its_own_chain_and_nothing_of_another(rack):
-    expect(rack.get_by_role("tab")).to_have_text(["board", "vocal", "Master"])
-    is_selected(rack, "board")
-    expect(shown(rack)).to_have_text(["overdrive", "octave", "delay"])
-    tab(rack, "vocal").click()
-    is_selected(rack, "vocal")
-    expect(tab(rack, "board")).to_have_attribute("aria-selected", "false")
-    expect(shown(rack)).to_have_text(["vocal_delay"])
-    expect(rack.locator(".unit")).to_have_count(1)
-    expect(rack.get_by_role("slider", name="overdrive Drive")).to_have_count(0)
-    tab(rack, "Master").click()
-    expect(rack.locator(".unit")).to_have_count(0)
-    expect(rack.locator(".track-head .hint")).to_have_text("no plugins")
-    # The strips are the mix: all of them, whatever tab is open.
-    expect(rack.locator("nav.channels .strip")).to_have_count(3)
-    expect(rack.locator("nav.channels").get_by_role("slider")).to_have_count(2)
-
-
-def test_on_guitar_vocal_the_guitars_tab_has_the_amp_and_its_chain_and_the_vocals_its_own(browser):
-    """The issue's first "done": the frozen guitar_vocal, laid out by the real
-    compiler (`rig_of`), with the fake's amp."""
-    guitar = ["guitar_compressor", "guitar_overdrive", "guitar_eq", "guitar_chorus", "guitar_delay", "guitar_room"]
-    vocal = ["vocal_dynamics", "vocal_deess", "vocal_eq", "vocal_reverb", "vocal_limiter"]
-    with Served(rig_of(frozen("guitar_vocal")), lifecycle=UiLifecycle(up="guitar_vocal"), amp=True) as served:
-        page = Page(browser, served.url + "/#rack")
-        p = page.page
-        expect(p.get_by_role("tab")).to_have_text(["guitar", "vocal", "Master"])
-        is_selected(p, "guitar")
-        amp = p.locator(".amp-card")
-        expect(amp).to_be_visible()
-        expect(amp.locator(".amp-model")).to_have_text("Clean Room")
-        expect(shown(p)).to_have_text(guitar)
-        assert amp.bounding_box()["y"] < unit(p, guitar[0]).bounding_box()["y"], "the amp is in front of the chain"
-        tab(p, "vocal").click()
-        expect(shown(p)).to_have_text(vocal)
-        expect(amp).to_be_hidden()
-        expect(p.get_by_role("slider", name="amp Output Lvl")).to_have_count(0)
-        tab(p, "Master").click()
-        expect(p.locator(".unit")).to_have_count(0)
-        expect(amp).to_be_hidden()
-        tab(p, "guitar").click()
-        expect(amp).to_be_visible()
-        expect(p.get_by_role("slider", name="amp Output Lvl")).to_have_attribute("aria-valuetext", "−3.0 dB")
-        page.close()
-
-
 def test_the_tabs_are_a_tablist_the_arrows_move_and_the_panel_is_named_by_its_tab(rack):
     expect(rack.get_by_role("tablist")).to_have_count(1)
     tabs = rack.get_by_role("tablist").get_by_role("tab")
@@ -385,27 +339,6 @@ def test_the_open_tab_is_remembered_in_this_browser_for_this_rig(browser):
         page.close()
 
 
-def test_the_page_works_with_no_storage_and_remembers_nothing(browser, served):
-    page = Page.__new__(Page)
-    page.page = browser.new_page(viewport={"width": 1280, "height": 900})
-    page.errors = []
-    page.page.on("pageerror", lambda error: page.errors.append(str(error)))
-    page.page.add_init_script(
-        "Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('denied', 'SecurityError'); } });")
-    p = page.page
-    p.goto(served.url + "/#rack")
-    p.wait_for_selector(".unit")
-    assert p.evaluate("() => { try { localStorage.getItem('x'); return 'readable'; } catch (e) { return e.name; } }") == "SecurityError"
-    is_selected(p, "board")
-    tab(p, "vocal").click()
-    is_selected(p, "vocal")
-    expect(shown(p)).to_have_text(["vocal_delay"])
-    p.reload()
-    p.wait_for_selector(".unit")
-    is_selected(p, "board")
-    page.close()
-
-
 def test_a_channel_that_leaves_the_rig_leaves_its_tab_for_the_first(browser, served):
     served.rig.add_track("keys")
     page = rack_page(browser, served)
@@ -456,166 +389,6 @@ def test_the_tabs_stay_while_a_command_runs_as_the_strips_do(browser):
 # Minimised rows
 # --------------------------------------------------------------------------- #
 
-def test_a_bypassed_plugin_is_a_slim_row_its_name_its_switch_and_its_mono_badge(browser, served):
-    copies_rig(served)  # the overdrive is mono, after a stereo reverb
-    pedal(served, "overdrive", True)
-    page = rack_page(browser, served)
-    p = page.page
-    expect(shown(p)).to_have_text(["verb", "overdrive", "octave", "delay"])
-    row = unit(p, "overdrive")
-    expect(row).to_have_class(MINIMISED)
-    expect(name_of(p, "overdrive")).to_have_attribute("aria-expanded", "false")
-    expect(row.locator(".mono-badge")).to_be_visible()
-    expect(row.locator(".mono-badge")).to_have_text("mono")
-    expect(row.get_by_role("button", name="Turn on overdrive")).to_be_visible()
-    # And nothing else of it: no knob, no move buttons, no line under the name.
-    expect(row.get_by_role("slider")).to_have_count(0)
-    expect(row.get_by_role("textbox")).to_have_count(0)
-    expect(row.get_by_role("button")).to_have_count(2)
-    expect(row.locator(".sub")).to_be_hidden()
-    slim, full = row.bounding_box(), unit(p, "delay").bounding_box()
-    assert slim["height"] <= 50 < full["height"], (slim, full)
-    assert slim["width"] == full["width"]
-    # Its name is in the column the other rows' names are in.
-    assert abs(name_of(p, "overdrive").bounding_box()["x"] - name_of(p, "delay").bounding_box()["x"]) <= 12
-    # A row that is on is as it was.
-    expect(unit(p, "delay")).not_to_have_class(MINIMISED)
-    expect(unit(p, "delay").get_by_role("slider")).to_have_count(6)
-    page.close()
-
-
-def test_switching_a_plugin_off_minimises_it_and_on_opens_it_in_its_place(rack, served):
-    row = unit(rack, "overdrive")
-    expect(row).not_to_have_class(MINIMISED)
-    rack.get_by_role("button", name="Bypass overdrive").click()
-    expect(row).to_have_class(MINIMISED)
-    expect(row.get_by_role("slider")).to_have_count(0)
-    until(lambda: served.rig.bypassed["overdrive"] is True)
-    expect(shown(rack)).to_have_text(["overdrive", "octave", "delay"])
-    time.sleep(1.2)  # a poll: it stays as it is
-    expect(row).to_have_class(MINIMISED)
-    rack.get_by_role("button", name="Turn on overdrive").click()
-    expect(row).not_to_have_class(MINIMISED)
-    expect(slider(rack, "overdrive Drive")).to_be_visible()
-    until(lambda: served.rig.bypassed["overdrive"] is False)
-    # The octave came bypassed: switching it on opens it.
-    expect(unit(rack, "octave")).to_have_class(MINIMISED)
-    rack.get_by_role("button", name="Turn on octave").click()
-    expect(unit(rack, "octave")).not_to_have_class(MINIMISED)
-    expect(slider(rack, "octave Octaves")).to_be_visible()
-    expect(shown(rack)).to_have_text(["overdrive", "octave", "delay"])
-
-
-def test_a_bypass_from_a_pedal_or_another_device_minimises_the_row_on_every_page(browser, served):
-    one, two = rack_page(browser, served), rack_page(browser, served)
-    a, b = one.page, two.page
-    for p in (a, b):
-        expect(unit(p, "delay")).not_to_have_class(MINIMISED)
-    pedal(served, "delay", True)
-    for p in (a, b):
-        expect(unit(p, "delay")).to_have_class(MINIMISED)
-        expect(p.get_by_role("button", name="Turn on delay")).to_be_visible()
-    # Switched on from another device: it opens here.
-    b.get_by_role("button", name="Turn on delay").click()
-    until(lambda: served.rig.bypassed["delay"] is False)
-    for p in (a, b):
-        expect(unit(p, "delay")).not_to_have_class(MINIMISED)
-        expect(slider(p, "delay Feedback")).to_be_visible()
-    # And off from there, through the agent as a page's switch goes.
-    post(served, "/live/bypass", {"processor": "overdrive", "bypassed": True})
-    for p in (a, b):
-        expect(unit(p, "overdrive")).to_have_class(MINIMISED)
-    pedal(served, "octave", False)
-    for p in (a, b):
-        expect(unit(p, "octave")).not_to_have_class(MINIMISED)
-    one.close()
-    two.close()
-
-
-def test_a_minimised_row_is_tapped_open_without_switching_it_on_and_closes_with_its_tab(rack, served):
-    expect(rack.locator("button.lock")).to_have_text("Locked")  # a view change: allowed locked
-    octave = unit(rack, "octave")
-    expect(octave).to_have_class(MINIMISED)
-    name_of(rack, "octave").click()
-    expect(octave).not_to_have_class(MINIMISED)
-    expect(name_of(rack, "octave")).to_have_attribute("aria-expanded", "true")
-    expect(octave.get_by_role("slider")).to_have_count(7)  # all its controls, to set it up
-    expect(rack.get_by_role("button", name="Turn on octave")).to_be_visible()
-    assert served.rig.bypassed["octave"] is True and served.rig.writes() == [], "opened, not switched on"
-    time.sleep(2.2)  # two polls: it stays open
-    expect(octave).not_to_have_class(MINIMISED)
-    # Set up while it is off.
-    slider(rack, "octave Cents").focus()
-    rack.keyboard.press("ArrowUp")
-    until(lambda: ("set_parameter", "octave", "Cents") in [c[:3] for c in served.rig.writes()])
-    assert served.rig.bypassed["octave"] is True
-    # Closed by its name.
-    name_of(rack, "octave").click()
-    expect(octave).to_have_class(MINIMISED)
-    expect(name_of(rack, "octave")).to_have_attribute("aria-expanded", "false")
-    # Opened by a tap on the row itself, and closed by the tab changing.
-    octave.click(position={"x": 400, "y": 20})
-    expect(octave).not_to_have_class(MINIMISED)
-    tab(rack, "vocal").click()
-    tab(rack, "board").click()
-    expect(unit(rack, "octave")).to_have_class(MINIMISED)
-    expect(unit(rack, "octave").get_by_role("slider")).to_have_count(0)
-    # With the keys: its name is a button, and the keys stay on it.
-    name_of(rack, "octave").focus()
-    rack.keyboard.press("Enter")
-    expect(unit(rack, "octave")).not_to_have_class(MINIMISED)
-    expect(name_of(rack, "octave")).to_be_focused()
-    # Switched on while open, it stays as it is; and off again, it minimises.
-    rack.get_by_role("button", name="Turn on octave").click()
-    until(lambda: served.rig.bypassed["octave"] is False)
-    expect(unit(rack, "octave").get_by_role("slider")).to_have_count(7)
-    rack.get_by_role("button", name="Bypass octave").click()
-    expect(unit(rack, "octave")).to_have_class(MINIMISED)
-
-
-def test_nothing_moves_on_a_poll_and_a_row_changes_size_only_with_its_bypass_or_a_tap(browser):
-    """The case #135 adds to test_ui_knobs.py's box comparison: values
-    changing from elsewhere, on an open row, a minimised one and a closed
-    tab, move nothing; a row tapped open stays as it is through the polls;
-    and a bypass from elsewhere changes its own row's size and leaves the
-    strips, the tabs, the header and the files where they were."""
-    def change(served, processor, parameter, value):
-        assert post(served, "/live/parameter", {"processor": processor, "parameter": parameter, "value": value})["ok"]
-
-    with Served(save=True) as served:
-        page = rack_page(browser, served)
-        p = page.page
-        time.sleep(1.2)  # the load tiles and everything read once
-        before = boxes(p)
-        change(served, "overdrive", "Drive", 0.2)
-        change(served, "octave", "Cents", 0.7)        # minimised
-        change(served, "vocal_delay", "Feedback", 0.9)  # on a closed tab
-        unsaved_count(p, 3)
-        expect(slider(p, "overdrive Drive")).to_have_attribute("aria-valuetext", "0.20")
-        time.sleep(1.2)  # a poll after the changes
-        after = boxes(p)
-        assert sorted(after) == sorted(before), "nothing came or went"
-        assert {k: (before[k], after[k]) for k in before if before[k] != after[k]} == {}
-        # Tapped open: a change of size, the player's. Then it holds.
-        name_of(p, "octave").click()
-        expect(unit(p, "octave")).not_to_have_class(MINIMISED)
-        opened = boxes(p)
-        assert opened != after
-        change(served, "octave", "Cents", 0.4)
-        expect(slider(p, "octave Cents")).to_have_attribute("aria-valuenow", "40")
-        time.sleep(2.2)  # two polls
-        held = boxes(p)
-        assert {k: (opened[k], held[k]) for k in opened if opened[k] != held.get(k)} == {}
-        # A bypass from elsewhere: its row's size, and nothing outside the chain.
-        still = "header.bar *, .tab, .strip, .strip *, .rigs *, .save *, .undo"
-        was, row = boxes_of(p, still), unit(p, "delay").bounding_box()
-        pedal(served, "delay", True)
-        expect(unit(p, "delay")).to_have_class(MINIMISED)
-        assert unit(p, "delay").bounding_box()["height"] < row["height"]
-        assert boxes_of(p, still) == was
-        assert sorted(boxes(p)) == sorted(held), "hidden, not rebuilt: no element came or went"
-        page.close()
-
 
 # --------------------------------------------------------------------------- #
 # What a view change must not interrupt
@@ -646,46 +419,6 @@ def test_a_knob_drag_survives_a_tab_switch_elsewhere_a_pedal_and_its_neighbours_
     until(lambda: abs(served.rig.info["delay"]["Feedback"]["value"] - 0.55) < 1e-6)
     here.close()
     there.close()
-
-
-def test_a_row_being_dragged_or_typed_in_stays_open_when_a_pedal_bypasses_it(rack, served):
-    dial = slider(rack, "delay Feedback")
-    box = dial.locator("svg").bounding_box()
-    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-    rack.mouse.move(x, y)
-    rack.mouse.down()
-    rack.mouse.move(x, y - 32, steps=4)
-    pedal(served, "delay", True)
-    expect(rack.get_by_role("button", name="Turn on delay")).to_be_visible()  # the page has heard of it
-    row = unit(rack, "delay")
-    expect(row).not_to_have_class(MINIMISED)  # not pulled from under the hand
-    rack.mouse.move(x, y - 64, steps=4)
-    rack.mouse.up()
-    expect(dial).to_have_attribute("aria-valuetext", "0.55")
-    until(lambda: abs(served.rig.info["delay"]["Feedback"]["value"] - 0.55) < 1e-6)
-    # As a row tapped open: it stays until it is closed, by its name.
-    time.sleep(1.2)
-    expect(row).not_to_have_class(MINIMISED)
-    expect(name_of(rack, "delay")).to_have_attribute("aria-expanded", "true")
-    name_of(rack, "delay").click()
-    expect(row).to_have_class(MINIMISED)
-    # A value half typed, the same.
-    field = rack.get_by_role("textbox", name="overdrive Drive value", exact=True)
-    field.click()
-    rack.keyboard.type("0.3")
-    pedal(served, "overdrive", True)
-    expect(rack.get_by_role("button", name="Turn on overdrive")).to_be_visible()
-    expect(unit(rack, "overdrive")).not_to_have_class(MINIMISED)
-    expect(field).to_be_focused()
-    expect(field).to_have_value("0.3")
-    rack.keyboard.press("Enter")
-    until(lambda: abs(served.rig.info["overdrive"]["Drive"]["value"] - 0.3) < 1e-6)
-    # A knob only focused, turned a while ago, holds nothing open.
-    pedal(served, "overdrive", False)
-    expect(rack.get_by_role("button", name="Bypass overdrive")).to_be_visible()
-    slider(rack, "overdrive Tone").focus()
-    pedal(served, "overdrive", True)
-    expect(unit(rack, "overdrive")).to_have_class(MINIMISED)
 
 
 def test_a_half_typed_value_survives_a_pedal_a_tab_switch_elsewhere_and_its_neighbours_resizing(browser, served):
@@ -835,34 +568,6 @@ def test_the_updaters_stay_flat_as_tabs_are_chosen_and_rows_opened(rack):
 # Nothing that matters is behind a closed tab
 # --------------------------------------------------------------------------- #
 
-def test_a_refusal_and_a_crash_are_seen_whatever_tab_is_open(rack, served):
-    served.rig.refuse[("delay", "Feedback")] = "Sushi would not set Feedback (test)"
-    slider(rack, "delay Feedback").focus()
-    rack.keyboard.press("ArrowUp")
-    alert = rack.locator(".activity .problem.refused")
-    expect(alert).to_contain_text("Not changed: delay · Feedback")
-    tab(rack, "vocal").click()
-    expect(shown(rack)).to_have_text(["vocal_delay"])
-    # It is in the activity zone, above the tabs, not in one; and the tab it is about says so.
-    expect(alert).to_be_visible()
-    expect(alert).to_have_attribute("title", re.compile(r"Sushi would not set Feedback \(test\)"))
-    assert rack.locator(".tab-panel .problem, .tabs .problem").count() == 0
-    assert rack.locator(".activity").bounding_box()["y"] < rack.get_by_role("tablist").bounding_box()["y"]
-    expect(tab(rack, "board")).to_have_class(MARKED)
-    expect(tab(rack, "board")).to_have_attribute("title", "A change to delay was refused.")
-    expect(tab(rack, "board").locator(".tab-mark")).to_be_visible()
-    expect(tab(rack, "vocal")).not_to_have_class(MARKED)
-    # A child of the rig that exits, with the board's tab closed.
-    up = served.state["describe"]()
-    served.agent.supervisor.crashed.append(recorder_crash(pgid=up["pgid"], started_at=up["started_at"]))
-    expect(rack.locator("header .problem.agent", has_text="The recorder exited")).to_be_visible()
-    # A change that goes through takes the mark off.
-    del served.rig.refuse[("delay", "Feedback")]
-    tab(rack, "board").click()
-    slider(rack, "delay Feedback").focus()
-    rack.keyboard.press("ArrowUp")
-    expect(tab(rack, "board")).not_to_have_class(MARKED)
-
 
 def test_an_amp_that_stops_is_said_on_its_tab_while_another_is_open(browser):
     with Served(amp=True) as served:
@@ -958,37 +663,6 @@ def test_undo_save_and_the_unsaved_count_are_as_they_were_whatever_tab_is_open(b
         page.close()
 
 
-def test_a_rig_with_no_amp_says_so_in_the_first_channels_tab(rack):
-    amp = rack.locator(".amp-card")
-    expect(amp).to_contain_text("the running rig has no amp")
-    assert amp.bounding_box()["y"] < unit(rack, "overdrive").bounding_box()["y"]
-    tab(rack, "vocal").click()
-    expect(amp).to_be_hidden()
-    expect(shown(rack)).to_have_text(["vocal_delay"])
-
-
-def test_a_rig_that_is_down_has_no_tabs_and_says_so(browser):
-    with Served(lifecycle=UiLifecycle(up=None)) as served:
-        page = Page(browser, served.url + "/#rack")
-        p = page.page
-        expect(p.locator(".rack .empty")).to_have_text("No rig")
-        expect(p.locator(".rack .empty")).to_have_attribute(
-            "title", "Nothing is running in Sushi. Choose one under RIGS to start it.")
-        expect(p.get_by_role("tab")).to_have_count(0)
-        expect(p.locator(".tabs")).to_be_hidden()
-        expect(p.get_by_role("tabpanel")).to_have_count(0)
-        expect(p.locator(".amp-card")).to_be_hidden()
-        # The files are still there: the rigs of config/rigs, to start one.
-        expect(p.locator(".rig", has_text="electric_board")).to_be_visible()
-        expect(p.locator(".inputs-why")).to_contain_text("No rig is running")
-        # Started, its tabs come.
-        p.locator(".rig", has_text="electric_board").click()
-        p.get_by_role("button", name="Start electric_board").click()
-        expect(p.get_by_role("tab")).to_have_text(["board", "vocal", "Master"], timeout=8000)
-        is_selected(p, "board")
-        page.close()
-
-
 def one_track(name, plugins, master=False):
     """The fake rig cut down to one track of `plugins` (and a master)."""
     rig = UiRig()
@@ -1038,41 +712,6 @@ def test_a_rig_of_one_channel_still_has_its_tab_and_master(browser):
 
 
 LONG = ["acoustic_guitar_and_looper", "backing_vocals_left_and_right", "keyboards_and_synth_pads"]
-
-
-@pytest.mark.parametrize("font", ["", "* { font-family: 'DejaVu Sans', 'Liberation Sans', sans-serif !important; letter-spacing: .08em; }"],
-                         ids=["page fonts", "a wider fallback font"])
-@pytest.mark.parametrize("width", [390, 320])
-def test_at_phone_width_long_channels_tabs_do_not_make_the_page_scroll_sideways(browser, served, font, width):
-    """Strips, then the tabs and the open chain, then the files; and six
-    tabs, three of them channels named as long as names get (24 to 29
-    characters), wrap rather than widen the page, at a phone's 390 px and a
-    small one's 320."""
-    for name in LONG:
-        served.rig.add_track(name)
-    page = Page(browser, served.url + "/#rack", width=width, height=844)
-    p = page.page
-    p.wait_for_selector(".strip .volume")
-    p.wait_for_selector(".unit")
-    if font:
-        p.add_style_tag(content=font)
-    expect(p.get_by_role("tab")).to_have_text(["board", "vocal", *LONG, "Master"])
-    tops = [p.locator(sel).bounding_box()["y"] for sel in ("nav.channels", ".tabs", ".tab-panel", ".files")]
-    assert tops == sorted(tops), tops
-    for name in ("board", *LONG, "Master"):
-        tab(p, name).click()
-        is_selected(p, name)
-        wide = p.evaluate("() => [...document.querySelectorAll('#app *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 0.5).map((e) => e.className)")
-        assert wide == [], wide
-        width = p.evaluate("() => [document.documentElement.scrollWidth, innerWidth]")
-        assert width[0] <= width[1], width
-    assert all(b[3] >= 44 for b in boxes_of(p, ".tab")), "each tab takes a thumb"
-    # A strip tapped takes the page to its chain, below the strips.
-    p.evaluate("() => scrollTo(0, 0)")
-    p.locator("nav.channels").get_by_role("button", name="vocal", exact=True).click()
-    is_selected(p, "vocal")
-    until(lambda: -1 <= p.get_by_role("tablist").bounding_box()["y"] < 200)  # at its top, give or take a sub-pixel
-    page.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -1246,42 +885,6 @@ def roles_answer(used_by):
             "roles": [role("guitar-in", used_by), role("vocal-in", [c for c in ("board", "vocal") if c not in used_by])]}
 
 
-def test_the_amps_tab_is_the_running_rigs_and_moves_only_with_the_run(browser):
-    """Finding 4: the rig's file says the guitar is on the board, the running
-    rig plays it into the vocal: the card is in the vocal's tab. A new run
-    that plays it into the board moves it there."""
-    with Served(amp=True) as served:
-        page = Page.__new__(Page)
-        page.page = browser.new_page(viewport={"width": 1280, "height": 900})
-        page.errors = []
-        p = page.page
-        p.on("pageerror", lambda error: page.errors.append(str(error)))
-        said = {"used_by": ["vocal"]}
-        p.route("**/machine/roles", lambda route: route.fulfill(json=roles_answer(said["used_by"])))
-        p.route("**/rigs/*/channels", lambda route: route.fulfill(json={
-            "ok": True, "rig": "electric_board", "file": "config/rigs/electric_board.yaml", "blended": [], "blended_note": None,
-            "channels": [{"name": "board", "input": "guitar-in", "width": "mono", "level": 0.0, "plugins": []},
-                         {"name": "vocal", "input": "vocal-in", "width": "mono", "level": 0.0, "plugins": []}]}))
-        p.goto(served.url + "/#rack")
-        expect(p.locator(".unit").first).to_be_visible()
-        amp = p.locator(".amp-card")
-        expect(amp).to_be_hidden()
-        tab(p, "vocal").click()
-        expect(amp).to_be_visible()
-        expect(p.get_by_role("slider", name="amp Output Lvl")).to_be_visible()
-        # The file is edited (Change input) and read again: the running rig still says vocal.
-        time.sleep(1.2)
-        expect(amp).to_be_visible()
-        # A restart that plays the guitar into the board: a new run.
-        said["used_by"] = ["board"]
-        from datetime import datetime, timezone
-        served.lifecycle.started = datetime.now(timezone.utc).replace(microsecond=0)
-        expect(amp).to_be_hidden(timeout=5000)
-        tab(p, "board").click()
-        expect(amp).to_be_visible()
-        page.close()
-
-
 def test_a_drag_ends_cleanly_when_its_pointer_is_lost_and_a_reorder_keeps_the_dragged_row(rack, served):
     """Finding 5: a knob dragged while the focus is elsewhere (a second
     finger on a strip's fader) is still in use, and a reorder from another
@@ -1326,28 +929,6 @@ def test_a_drag_ends_cleanly_when_its_pointer_is_lost_and_a_reorder_keeps_the_dr
     rack.mouse.move(x, y - 32, steps=4)
     rack.mouse.up()
     expect(dial).to_have_attribute("aria-valuetext", "0.75")
-
-
-def test_a_pedals_bypass_moves_the_focus_from_what_it_hides_to_the_rows_name(rack, served):
-    """Finding 6: a keyboard or screen reader keeps its place."""
-    slider(rack, "overdrive Drive").focus()
-    pedal(served, "overdrive", True)
-    expect(unit(rack, "overdrive")).to_have_class(MINIMISED)
-    expect(name_of(rack, "overdrive")).to_be_focused()
-    rack.keyboard.press("Enter")  # and from there, opened again with a key
-    expect(unit(rack, "overdrive")).not_to_have_class(MINIMISED)
-    # A value clicked into and not typed in: the same.
-    rack.get_by_role("textbox", name="delay Feedback value", exact=True).click()
-    pedal(served, "delay", True)
-    expect(unit(rack, "delay")).to_have_class(MINIMISED)
-    expect(name_of(rack, "delay")).to_be_focused()
-    # The switch itself stays where it is, and keeps the focus.
-    pedal(served, "octave", False)
-    expect(rack.get_by_role("button", name="Bypass octave")).to_be_visible()
-    rack.get_by_role("button", name="Bypass octave").focus()
-    pedal(served, "octave", True)
-    expect(unit(rack, "octave")).to_have_class(MINIMISED)
-    expect(rack.get_by_role("button", name="Turn on octave")).to_be_focused()
 
 
 def test_an_amp_whose_models_cannot_be_listed_marks_its_tab(browser):
@@ -1405,30 +986,6 @@ def test_the_amps_tab_waits_for_the_new_runs_own_tabs(browser):
         page.close()
 
 
-def test_another_rig_takes_no_input_from_the_rig_before_while_its_plugins_are_read(browser):
-    """A switch to another rig whose plugins are slow to read: the chain of
-    the rig switched from is not left on the page taking input, and a key
-    pressed on its knob in that window reaches neither rig."""
-    with Served() as served:
-        page = rack_page(browser, served)
-        p = page.page
-        slider(p, "overdrive Drive").focus()
-        served.rig.plugins_delay = 3.0
-        writes = len(served.rig.writes())
-        assert post(served, "/rig/switch", {"config_name": "accustomed"})["ok"]
-        expect(p.locator(".rack .empty")).to_have_text("Reading…", timeout=4000)
-        expect(p.get_by_role("slider", name="overdrive Drive")).to_have_count(0)
-        for _ in range(3):
-            p.keyboard.press("ArrowDown")
-        time.sleep(0.5)
-        assert served.rig.writes()[writes:] == [], "nothing sent, to the rig switched to or any other"
-        # The plugins answered: the chain, drawn once.
-        expect(shown(p)).to_have_text(["overdrive", "octave", "delay"], timeout=6000)
-        expect(unit(p, "overdrive")).to_contain_text("GxTubeScreamer · profile")
-        served.rig.plugins_delay = 0.0
-        page.close()
-
-
 def test_a_change_waiting_to_be_sent_is_dropped_when_the_rig_shown_changes(blank):
     """The Sender sends a control's newest value after the one in flight; a
     value waiting when the page comes to show another rig is not sent to it."""
@@ -1450,69 +1007,6 @@ def test_a_change_waiting_to_be_sent_is_dropped_when_the_rig_shown_changes(blank
       return [after, posted, sender.busy('k')];""")
     assert out[0] == [["rig-a", 0.5]], "the waiting 0.4 was made on rig-a, and is not sent once rig-b is shown"
     assert out[1] == [["rig-a", 0.5], ["rig-b", 0.3]]
-
-
-def test_the_amps_tab_is_kept_for_the_run_when_the_rack_is_left_and_come_back_to(browser):
-    """Leaving the rack (for the stage, the New rig screen) and coming back
-    makes the rack afresh; the amp's tab, decided for the run, is not decided
-    again from a file that has changed since (Change input)."""
-    with Served(amp=True) as served:
-        page = Page.__new__(Page)
-        page.page = browser.new_page(viewport={"width": 1280, "height": 900})
-        page.errors = []
-        p = page.page
-        p.on("pageerror", lambda error: page.errors.append(str(error)))
-        unread = {**roles_answer([]), "wiring_note": "the running rig's compiled config could not be read (test)"}
-        p.route("**/machine/roles", lambda route: route.fulfill(json=unread))  # the running rig cannot say: the file decides
-        file = {"guitar": "vocal"}
-        p.route("**/rigs/*/channels", lambda route: route.fulfill(json={
-            "ok": True, "rig": "electric_board", "file": "config/rigs/electric_board.yaml", "blended": [], "blended_note": None,
-            "channels": [{"name": name, "input": "guitar-in" if name == file["guitar"] else "vocal-in", "width": "mono",
-                          "level": 0.0, "plugins": []} for name in ("board", "vocal")]}))
-        p.goto(served.url + "/#rack")
-        expect(p.locator(".unit").first).to_be_visible()
-        tab(p, "vocal").click()
-        expect(p.locator(".amp-card .fader").first).to_be_visible()
-        # The file is edited, and the page reads it again (the New rig screen reads every rig's).
-        file["guitar"] = "board"
-        p.evaluate("() => { location.hash = '#new-rig'; }")
-        expect(p.locator("form.new-rig-form")).to_be_visible(timeout=5000)
-        time.sleep(0.5)
-        p.evaluate("() => { location.hash = '#rack'; }")
-        expect(p.locator(".unit").first).to_be_visible()
-        tab(p, "vocal").click()
-        expect(p.locator(".amp-card .fader").first).to_be_visible()
-        tab(p, "board").click()
-        expect(p.locator(".amp-card")).to_be_hidden()
-        page.close()
-
-
-def test_a_knob_focused_before_its_profile_arrives_keeps_the_focus_and_turns(browser, served):
-    """CI on #135 (3.13): the profiles came after a test had focused a knob;
-    its row was rebuilt with them, the focus fell to the page's body, and the
-    key turned nothing, so the edit that should have been refused for unsaved
-    work went through."""
-    page = Page.__new__(Page)
-    page.page = browser.new_page(viewport={"width": 1280, "height": 900})
-    page.errors = []
-    p = page.page
-    p.on("pageerror", lambda error: page.errors.append(str(error)))
-    held = []
-    p.route("**/profiles", lambda route: held.append(route))
-    p.goto(served.url + "/#rack")
-    p.wait_for_selector(".unit")
-    drive = slider(p, "overdrive Drive")
-    drive.focus()
-    before = drive.element_handle()
-    expect(unit(p, "overdrive")).to_contain_text("no profile")
-    for route in held:
-        route.continue_()
-    expect(unit(p, "overdrive")).to_contain_text("GxTubeScreamer · profile")
-    assert before.evaluate("(e) => !e.isConnected"), "the row was rebuilt, as it must be for its profile's controls"
-    expect(slider(p, "overdrive Drive")).to_be_focused()
-    p.keyboard.press("ArrowDown")
-    until(lambda: abs(served.rig.info["overdrive"]["Drive"]["value"] - 0.61) < 1e-9)
-    page.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -1656,31 +1150,6 @@ def test_a_row_rebuilt_gives_the_focus_back_to_the_same_control(browser, served,
     page.close()
 
 
-def test_the_first_chain_is_drawn_with_its_profiles_so_its_rows_are_final(browser, served):
-    """CI on #135 (3.11 and 3.13, a different test each time): a test took
-    hold of a knob as soon as the first row was drawn, the profiles came a
-    moment later and every row was drawn again, and the knob it held was
-    gone. The first chain now waits for the profiles' first answer."""
-    page = Page.__new__(Page)
-    page.page = browser.new_page(viewport={"width": 1280, "height": 900})
-    page.errors = []
-    p = page.page
-    p.on("pageerror", lambda error: page.errors.append(str(error)))
-    release = hold(p, "**/profiles")
-    p.goto(served.url + "/#rack")
-    expect(p.get_by_role("tab")).to_have_text(["board", "vocal", "Master"])
-    time.sleep(0.8)
-    assert p.locator(".unit").count() == 0, "no row drawn before the profiles have answered"
-    release()
-    p.wait_for_selector(".unit")
-    dial = slider(p, "overdrive Drive").element_handle()
-    expect(unit(p, "overdrive")).to_contain_text("GxTubeScreamer · profile")
-    time.sleep(2.2)  # polls, the load tiles, the names
-    assert dial.evaluate("(e) => e.isConnected"), "the row first drawn is the row that stays"
-    assert slider(p, "overdrive Drive").locator("svg").bounding_box() is not None
-    page.close()
-
-
 def test_the_plugins_names_arriving_late_change_a_rows_text_and_nothing_else(browser):
     """The plugin's name under a unit's is the library's, which may answer
     after the rows are drawn: it is written in place, not by a rebuild."""
@@ -1702,7 +1171,6 @@ def test_the_plugins_names_arriving_late_change_a_rows_text_and_nothing_else(bro
         expect(sub).not_to_have_text(before, timeout=5000)
         assert dial.evaluate("(e) => e.isConnected"), "the row was not rebuilt for its text"
         page.close()
-
 
 
 def test_a_switch_in_a_restarted_agents_log_is_counted_however_its_entries_are_numbered(blank):

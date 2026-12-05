@@ -1093,47 +1093,6 @@ def edits_served():
         yield served
 
 
-def test_a_mono_plugin_added_is_one_card_and_one_change_and_its_copy_is_not_shown(browser, edits_served):
-    served = edits_served
-    page = Page(browser, served.url + "/#rack")
-    p = page.page
-    p.wait_for_selector(".unit")
-    post(served, "/live/add", {"track": "vocal", "uri": "http://guitarix.sourceforge.net/plugins/gxts9#ts9sim",
-                               "name": "grit"})
-    assert served.rig.chains["vocal"] == ["vocal_delay", "grit", "grit_to_stereo", "vocal_send"]
-    # Counted while its tab is closed, and there when the tab is opened.
-    expect(p.get_by_role("tab", name="board")).to_have_attribute("aria-selected", "true")
-    unsaved_count(p, 1)
-    p.get_by_role("tab", name="vocal").click()
-    expect(p.locator("#t-vocal .unit button.name")).to_have_text(["vocal_delay", "grit"])
-    unlock(p)  # #209: the lock holds the undo of an add
-    p.locator("button.undo").click()
-    until(lambda: served.rig.chains["vocal"] == ["vocal_delay", "vocal_send"])
-    unsaved_count(p, 0)
-    page.close()
-
-
-def test_a_save_after_an_add_and_a_remove_writes_them_and_nothing_is_unsaved(browser):
-    from ui_fake import fixture_library
-
-    with Served(save=True, library=fixture_library) as served:
-        page = save_rack(browser, served)
-        p = page.page
-        post(served, "/live/add", {"track": "board", "uri": "http://drobilla.net/plugins/mda/Delay", "name": "slap"})
-        post(served, "/live/remove", {"processor": "octave"})
-        unsaved_count(p, 2)
-        p.get_by_role("button", name="Save to electric_board").click()
-        expect(p.locator(".activity .save-result.ok")).to_contain_text("Saved electric_board")
-        unsaved_count(p, 0)
-        chain = rig_file(served)["channels"][0]["chain"]
-        assert [e["name"] for e in chain] == ["overdrive", "delay", "slap"]
-        assert chain[2] == {"name": "slap", "uri": "http://drobilla.net/plugins/mda/Delay"}, \
-            "at its defaults: its name and URI"
-        text = (served.save.root / "config" / "rigs" / "electric_board.yaml").read_text()
-        assert "# the drive: a comment the save keeps" in text
-        page.close()
-
-
 # -- the stage screen (S5) ------------------------------------------------------------
 
 @pytest.fixture
@@ -1403,110 +1362,10 @@ class Watched(Page):
         self.page.goto(served.url + url)
 
 
-def test_a_down_rig_is_a_state_and_the_page_does_not_ask_it_for_anything(browser):
-    from ui_fake import UiLifecycle
-
-    with Served(lifecycle=UiLifecycle(up=None)) as served:
-        page = Watched(browser, served, "/#rack")
-        expect(page.page.locator(".rig-name")).to_have_text("Rig down")
-        expect(page.page.locator(".status")).to_have_class(re.compile(r"\btone-off\b"))
-        page.page.wait_for_timeout(3500)  # three polls and more
-        assert page.asked.count("/health") >= 3
-        assert "/live" not in page.asked and "/rig/load" not in page.asked
-        assert page.console == [], "a rig that is down is not an error"
-        expect(page.page.locator(".problem")).to_have_count(0)
-        expect(page.page.locator(".tile").first).to_have_text("LOAD—rig down")
-        page.close()
-
-
-def test_a_live_that_fails_while_the_rig_is_up_is_still_the_error_it_is(browser):
-    rig = UiRig()
-
-    def refuse(*_):
-        raise __import__("sushi_rig.live", fromlist=["LiveError"]).LiveError("Sushi stopped answering (test)")
-
-    rig.connect = refuse
-    with Served(rig) as served:
-        page = Watched(browser, served, "/#rack")
-        status = page.page.locator(".status")
-        expect(status).to_have_text("Up, but Sushi did not answer: Sushi stopped answering (test)")
-        expect(status).to_have_class(re.compile(r"\btone-down\b"))
-        expect(page.page.locator("header .problem.agent")).to_have_attribute("title", re.compile(re.escape("Sushi stopped answering (test)")))
-        assert "/live" in page.asked
-        assert any("502" in line for line in page.console), page.console
-        page.close()
-
-
 def rack_page(browser, served):
     page = Watched(browser, served, "/#rack")
     page.page.wait_for_selector(".rigs .rig")
     return page
-
-
-def test_a_switch_made_live_says_so(browser, served):
-    page = rack_page(browser, served)
-    p = page.page
-    p.locator(".rig", has_text="electric-delay").click()
-    p.get_by_role("button", name="Switch to electric-delay").click()
-    expect(p.locator(".activity .notice strong")).to_have_text(re.compile(r"^Switched to electric-delay"))
-    expect(p.locator(".activity .notice")).to_have_attribute("title", re.compile(
-        r"^Switched to electric-delay live in 0\.4 s: Sushi was not restarted\."))
-    expect(p.locator(".rig-name")).to_have_text("electric-delay")
-    expect(p.locator(".rig.up")).to_have_text("electric-delayup now")
-    assert served.lifecycle.calls == [["switch", "electric-delay"]]
-    page.close()
-
-
-def test_a_switch_made_by_restart_says_why(browser, served):
-    served.lifecycle.how["accustomed"] = ("restart", [{"code": "amp", "detail": "the amp's settings differ (test)"}])
-    page = rack_page(browser, served)
-    p = page.page
-    p.locator(".rig", has_text="accustomed").click()
-    p.get_by_role("button", name="Switch to accustomed").click()
-    expect(p.locator(".activity .notice")).to_have_attribute("title", re.compile(
-        r"^Switched to accustomed by restart in 6\.2 s, because amp: the amp's settings differ \(test\)\."))
-    expect(p.locator(".rig-name")).to_have_text("accustomed")
-    page.close()
-
-
-def test_a_load_update_leaves_the_lock_button_and_its_focus_alone(browser, served):
-    """The tiles change with every sample. In the header's key, they rebuilt
-    it every 2 s, Lock button and Stage link included: a click between press
-    and release was lost, and so was keyboard focus (found by review)."""
-    page = rack_page(browser, served)
-    p = page.page
-    load = p.locator(".tile").first
-    expect(load).to_contain_text("26%")
-    lock = p.locator("button.lock")
-    lock.focus()
-    handle = lock.element_handle()
-    served.pw_top_output = served.pw_top_output.replace("0.23    2", "0.53    2")  # NAM's B/Q
-    expect(load).to_contain_text("56%", timeout=8000)
-    assert handle.evaluate("(e) => e.isConnected && document.activeElement === e"), \
-        "the same Lock button, still focused"
-    page.close()
-
-
-def test_the_racks_empty_message_follows_the_rig_through_a_start_that_fails(browser):
-    """With no rig the message depends on the tone, which was not in its
-    key: "Choose one under RIGS" stayed while a rig started, and "The rig is
-    changing" after a start that failed (found by review)."""
-    from ui_fake import UiLifecycle
-
-    world = UiLifecycle(up=None)
-    world.delay = 1.5
-    world.refuse_up = "no machine file for this host (test)"
-    with Served(lifecycle=world) as served:
-        page = rack_page(browser, served)
-        p = page.page
-        empty = p.locator(".rack .empty")
-        expect(empty).to_have_attribute("title", re.compile("Choose one under RIGS to start it"))
-        p.locator(".rig", has_text="electric-delay").click()
-        p.get_by_role("button", name="Start electric-delay").click()
-        expect(empty).to_have_attribute("title", "The rig is changing; the rack comes back when it is up.")
-        expect(p.locator(".activity .problem.refused")).to_contain_text("Not started: electric-delay", timeout=8000)
-        expect(empty).to_have_attribute("title", re.compile("Choose one under RIGS to start it"))
-        page.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -1643,41 +1502,6 @@ def amp_rack(browser, served):
     return page
 
 
-def test_the_model_list_arriving_rebuilds_no_fader_under_the_hand(browser, amp_served):
-    """GET /amp/models answers a poll after the card is drawn. Its first
-    answer rebuilt the whole card, so a fader pressed or focused before it
-    came was replaced: the drag and the next key went nowhere (CI on master
-    58dd382, the fader's ArrowRight never reaching Carla). It is the
-    picker's to redraw, not the faders'."""
-    page = Page.__new__(Page)
-    page.page = browser.new_page(viewport={"width": 1280, "height": 900})
-    page.errors = []
-    p = page.page
-    p.on("pageerror", lambda error: page.errors.append(str(error)))
-    held = []
-    p.route("**/amp/models", lambda route: held.append(route))
-    p.goto(amp_served.url + "/#rack")
-    p.wait_for_selector(".amp-card .fader")
-    fader = p.get_by_role("slider", name="amp Output Lvl")
-    handle = fader.element_handle()
-    box = fader.bounding_box()
-    y = box["y"] + box["height"] / 2
-    p.mouse.move(box["x"] + box["width"] * 0.3, y)
-    p.mouse.down()
-    until(lambda: "Output Lvl" in amp_served.amp.carla.values())
-    pressed = amp_served.amp.carla.values()["Output Lvl"]
-    expect(p.locator(".amp-picker option")).to_have_count(1)  # "Choose another model…": the list is still out
-    assert len(held) == 1, "the list was asked for, and is held back"
-    held[0].continue_()
-    expect(p.locator(".amp-picker option")).to_have_count(4)
-    assert handle.evaluate("(e) => e.isConnected && document.activeElement === e"), "the fader under the hand is the same one"
-    p.mouse.move(box["x"] + box["width"] * 0.8, y, steps=5)
-    p.mouse.up()
-    until(lambda: amp_served.amp.carla.values()["Output Lvl"] > pressed + 5)
-    assert p.evaluate("() => window.sushiRigUpdaters()")["amp"] == 2
-    page.close()
-
-
 # -- #246: the amp's warnings, its wiring, and Amp on ----------------------------
 
 AMP_EXITED = ("amp exited during startup (status 1) — see /run/logs/amp.log; the rig is playable but "
@@ -1792,34 +1616,6 @@ def test_a_model_change_in_flight_is_said_as_the_amp_restarting(blank):
     assert status["tone"] == "busy" and status["detail"].startswith("The amp is restarting on another model")
 
 
-def test_the_updaters_stay_flat_as_the_amp_region_is_rebuilt(browser, amp_served):
-    """Picking a model, cancelling, a model list arriving: each rebuilds the
-    amp region alone, and each used to add its faders' updaters again to a
-    list only a rack rebuild emptied (review)."""
-    page = amp_rack(browser, amp_served)
-    p = page.page
-    lock = p.locator("button.lock")
-    lock.click()
-    lock.click()
-    picker = p.get_by_role("combobox", name="Amp model")
-    expect(picker).to_be_enabled()
-    # Counted once the chain is drawn with its profiles: the card is drawn
-    # before them, and a count taken while the chain still read "Reading the
-    # rig…" was {'rack': 0}, against the 18 its rows then held (CI on the
-    # string machine's branch, Python 3.11: the rows, not a leak).
-    expect(p.locator('.unit[data-unit="overdrive"]')).to_contain_text("GxTubeScreamer · profile")
-    first = p.evaluate("() => window.sushiRigUpdaters()")
-    assert first["amp"] == 2, "one per fader"
-    for _ in range(5):
-        picker.select_option("Edge.nam")
-        p.locator(".activity").get_by_role("group", name="Restart amp?").get_by_role("button", name="No").click()
-        expect(p.locator(".activity").get_by_role("group", name="Restart amp?")).to_have_count(0)
-    p.wait_for_timeout(1200)  # a poll or so, to rebuild whatever it would
-    assert p.evaluate("() => window.sushiRigUpdaters()") == first
-    expect(p.get_by_role("slider", name="amp Output Lvl")).to_have_attribute("aria-valuetext", "−3.0 dB")
-    page.close()
-
-
 # -- saving from the rack (S4) ----------------------------------------------------
 
 @pytest.fixture
@@ -1850,101 +1646,6 @@ def turn_drive_down(page, steps=10):
     for _ in range(steps):
         page.keyboard.press("ArrowDown")
     return drive
-
-
-def test_save_writes_the_running_rigs_file_in_place_and_says_it_is_not_committed(browser, save_served):
-    page = save_rack(browser, save_served)
-    p = page.page
-    save = p.get_by_role("button", name="Save to electric_board")
-    # Offered with nothing seen: the agent does not see every change.
-    expect(save).to_be_enabled()
-    unsaved_count(p, 0)
-    expect(save).to_have_attribute("title", re.compile(r"^No unsaved changes seen since"))
-    turn_drive_down(p)
-    unsaved_count(p, 1)  # ten steps of one knob are one change: netted, as rig.js's unsavedChanges nets them
-    expect(save).to_have_attribute("title", re.compile(r"^1 unsaved change made through the agent since"))
-    save.click()
-    result = p.locator(".activity .save-result.ok")
-    expect(result).to_contain_text("Saved electric_board")
-    # A few words since #209; what was written and what git says, on hover.
-    expect(result).to_have_attribute("title", re.compile(re.escape(
-        "Wrote config/rigs/electric_board.yaml in place, keeping its comments.")))
-    expect(result).to_have_attribute("title", re.compile(re.escape(
-        f"Not committed: changed on top of commit {save_served.save.commit[:7]}. "
-        "sushi-rig does not commit: that is yours to do.")))
-    assert abs(drive_of(rig_file(save_served)) - 0.52) < 1e-6
-    text = (save_served.save.root / "config" / "rigs" / "electric_board.yaml").read_text()
-    assert "# the drive: a comment the save keeps" in text
-    # The save is the baseline: nothing seen since it.
-    unsaved_count(p, 0)
-    expect(p.locator(".last-save")).to_have_text(re.compile("^Saved "))
-    expect(p.locator(".last-save")).to_have_attribute("title", "config/rigs/electric_board.yaml, not committed when saved")
-    page.close()
-
-
-def test_after_a_save_a_change_is_unsaved_again_and_so_is_an_undo(browser, save_served):
-    page = save_rack(browser, save_served)
-    p = page.page
-    turn_drive_down(p, 1)  # one step, one entry: 0.62 to 0.61
-    until(lambda: abs(save_served.rig.info["overdrive"]["Drive"]["value"] - 0.61) < 1e-9)
-    p.get_by_role("button", name="Save to electric_board").click()
-    unsaved_count(p, 0)
-    # A change after the save.
-    p.get_by_role("button", name="Bypass overdrive").click()
-    unsaved_count(p, 1)
-    # Undo it, then undo again. Until #209 the second went past the save to
-    # the knob, and the save stood; the one Undo takes the save back first
-    # (the file as it was, the knob unsaved again), then the knob.
-    undo = p.locator("button.undo")
-    expect(undo).to_have_attribute("title", "Undo bypass overdrive")
-    undo.click()
-    unsaved_count(p, 0)
-    expect(undo).to_have_attribute("title", "Undo save electric_board")
-    undo.click()
-    # The file read once per look: two reads could straddle the write.
-    until(lambda: (lambda drive: drive is None or abs(drive - 0.61) > 1e-6)(drive_of(rig_file(save_served))))
-    unsaved_count(p, 1)
-    expect(undo).to_have_attribute("title", "Undo overdrive Drive")
-    undo.click()
-    until(lambda: abs(save_served.rig.info["overdrive"]["Drive"]["value"] - 0.62) < 1e-9)
-    unsaved_count(p, 0)
-    page.close()
-
-
-def test_a_name_the_rule_refuses_is_said_before_sending_and_a_taken_one_by_the_agent(browser, save_served):
-    hall = save_served.save.root / "config" / "rigs" / "hall.yaml"
-    hall.write_text("# another rig\n")
-    page = save_rack(browser, save_served)
-    p = page.page
-    p.get_by_role("button", name="Save as…").click()
-    name = p.get_by_label("Name", exact=True)
-    name.fill("Board Two")
-    expect(p.locator(".save-check.bad")).to_have_attribute("title", re.compile(re.escape("lowercase letters, digits, '-' and '_'")))
-    expect(p.locator(".save-as button[type=submit]")).to_be_disabled()
-    name.fill("hall")
-    p.get_by_role("button", name="Save as hall").click()
-    refused = p.locator(".activity .save-result.refused")
-    expect(refused).to_contain_text("Not saved as hall")
-    expect(refused.locator(".said")).to_have_text("a rig called hall already exists")
-    expect(refused).to_have_attribute("title", re.compile(re.escape("a rig called hall already exists (config/rigs/hall.yaml)")))
-    assert hall.read_text() == "# another rig\n"
-    assert save_served.save.state["rig"] == "config/rigs/electric_board.yaml"
-    expect(p.get_by_label("Name", exact=True)).to_have_value("hall"), "the form stays, to choose another"
-    page.close()
-
-
-def test_a_refusal_from_the_agent_is_shown_with_its_reason(browser, save_served):
-    """What the page cannot know ahead: a chain changed live (a plugin
-    removed), which the agent refuses with why."""
-    save_served.rig.chains["board"].remove("delay")
-    page = save_rack(browser, save_served)
-    p = page.page
-    p.get_by_role("button", name="Save to electric_board").click()
-    refused = p.locator(".activity .save-result.refused")
-    expect(refused).to_contain_text("Not saved")
-    expect(refused).to_have_attribute("title", re.compile(re.escape("the running rig lacks delay (on board), which electric_board has")))
-    assert drive_of(rig_file(save_served)) is None
-    page.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -2070,48 +1771,6 @@ def stage_page(browser, served, clock=False):
         page.page.clock.install()
     page.page.goto(served.url + "/#stage")
     return page
-
-
-def test_the_elapsed_time_ticks_and_follows_the_recorders_clock(browser, record_served):
-    page = stage_page(browser, record_served, clock=True)
-    p = page.page
-    clock = record_served.recorder.clock
-    p.get_by_role("button", name="Record", exact=True).click()
-    elapsed = p.locator(".record-elapsed")
-    expect(elapsed).to_have_text("0:00")
-    for _ in range(5):  # the recorder's clock and the page's, a second at a time
-        clock.advance(1)
-        p.clock.run_for(1000)
-        p.wait_for_timeout(120)
-    expect(elapsed).to_have_text("0:05")
-    # The recorder's clock is the truth: a poll brings the page to it.
-    clock.advance(60)
-    p.clock.run_for(1000)
-    p.wait_for_timeout(150)
-    expect(elapsed).to_have_text("1:05")
-    # With no answer coming (the recorder slow, the network gone), the page
-    # counts on from the last one by its own clock.
-    held = []
-    p.route("**/record", lambda route: held.append(route))
-    for _ in range(3):
-        p.clock.run_for(1000)
-        p.wait_for_timeout(50)
-    expect(elapsed).to_have_text("1:08")
-    assert held, "the polls were held"
-    page.close()
-
-
-def test_a_page_opened_mid_take_shows_it_running(browser, record_served):
-    first = stage_page(browser, record_served)
-    first.page.get_by_role("button", name="Record", exact=True).click()
-    expect(first.page.locator(".record-bar h2")).to_have_text("Recording")
-    second = stage_page(browser, record_served)
-    expect(second.page.locator(".record-bar .take-now .v")).to_have_text(FIRST)
-    expect(second.page.get_by_role("button", name="Record", exact=True)).to_be_disabled()
-    second.page.get_by_role("button", name="Stop", exact=True).click()
-    expect(first.page.locator(".record-bar h2")).to_have_text("Record", timeout=5000)
-    first.close()
-    second.close()
 
 
 def test_a_name_the_rule_refuses_is_said_before_sending_and_a_reused_one_warns(browser, record_served):
@@ -2678,20 +2337,6 @@ def test_text_the_browser_enlarges_past_its_computed_size_is_measured_as_it_is_d
     expect(p.locator(".take-whole")).to_have_text(FIRST)
     context.close()
     assert errors == []
-
-
-def test_a_take_the_agent_refuses_shows_its_reason(browser, record_served):
-    from ui_fake import Pushing
-
-    page = stage_page(browser, record_served)
-    p = page.page
-    Pushing.refuse = RuntimeError("no such port (test)")
-    p.get_by_role("button", name="Record", exact=True).click()
-    refused = p.locator(".activity .record-result.refused")
-    expect(refused).to_contain_text("Not recording")
-    expect(refused).to_have_attribute("title", re.compile(re.escape("the capture engine did not start: no such port (test)")))
-    expect(p.locator(".record-bar h2")).to_have_text("Record")
-    page.close()
 
 
 # --------------------------------------------------------------------------- #
