@@ -4,7 +4,7 @@ the review's observations 14, 38 to 42, 43 and 45).
 
 Three parts, as the other desk tests are laid out. First rig.js's decisions
 (`R.deskOpener`, `R.deskRigRows`, `R.deskRigFile`, `R.deskRevertKey`,
-`R.deskSongKeys`, `R.deskSetlistKeys`, `R.deskSetlistChoices`,
+`R.deskSongKeys`, `R.deskGoCall`, `R.deskSetlistKeys`, `R.deskSetlistChoices`,
 `R.deskSongChoices`, `R.deskAddPlaces`, `R.deskPluginKey`), imported into a
 bare page and called. Then the screen in Chromium at 1280x800 against a
 real agent over the stand-in rig (`ui_fake`), on a fresh stand-in each:
@@ -48,6 +48,9 @@ songs:
 - rig: clean
 - rig: electric-delay
 """
+
+# FRIDAY's songs as a Go sends what its list showed (SONGGUARD).
+FRIDAY_SONGS = [{"rig": "electric_board", "name": "Opener"}, {"rig": "clean"}, {"rig": "electric-delay"}]
 
 
 def checked_out(s):
@@ -326,6 +329,28 @@ def test_a_songs_go_never_asks_in_play_or_in_edit_and_its_title_says_what_it_swi
     assert got["busy"]["busy"] is True and got["editing"]["busy"] is True
 
 
+def test_go_sends_what_its_list_showed(blank):
+    """SONGGUARD: Go goes with what its list showed, as the old band's list
+    went (`R.jumpCall`). On the setlist playing it is the old band's jump,
+    with the song playing and the songs as read; on another, Play with the
+    songs as read. The agent refuses either `changed` where that is no
+    longer so, and plays at once where it is."""
+    got = rigjs(blank, """
+      const songs = [{rig: 'electric_board', name: 'Opener', title: 'Opener'}, {rig: 'clean', title: 'clean'}];
+      return {
+        here: R.deskGoCall({setlist: 'friday', songs, playing: {name: 'friday', song: 0}}, 1),
+        none: R.deskGoCall({setlist: 'friday', songs, playing: null}, 1),
+        other: R.deskGoCall({setlist: 'friday', songs, playing: {name: 'saturday', song: 1}}, 0),
+        band: R.jumpCall({name: 'friday', song: 0}, 1, songs),
+      };
+    """)
+    shown = [{"rig": "electric_board", "name": "Opener"}, {"rig": "clean"}]
+    assert got["here"] == {"path": "/rig/setlist/song", "json": {"song": 1, "base": {"setlist": "friday", "song": 0, "songs": shown}}}
+    assert got["here"] == got["band"], "the old band's own jump"
+    assert got["none"] == {"path": "/rig/setlist/play", "json": {"setlist": "friday", "song": 1, "base": {"songs": shown}}}
+    assert got["other"] == {"path": "/rig/setlist/play", "json": {"setlist": "friday", "song": 0, "base": {"songs": shown}}}
+
+
 def test_a_setlists_own_keys_and_its_choices_in_words(blank):
     got = rigjs(blank, """
       const k = (o) => R.deskSetlistKeys(o);
@@ -543,7 +568,8 @@ def test_a_song_goes_on_its_first_press_on_the_rig_up_and_on_another_in_play(bro
         # Song 1 is on electric_board, the rig up: one press.
         opener.click()
         until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 0})
-        assert sent == [("rig/setlist/play", {"setlist": "friday", "song": 0})]
+        # What the list showed goes with it (SONGGUARD): friday is not playing.
+        assert sent == [("rig/setlist/play", {"setlist": "friday", "song": 0, "base": {"songs": FRIDAY_SONGS}})]
         assert s.save.state["config_name"] == "electric_board"
         expect(opener).to_have_text("Go")
         expect(opener).to_have_attribute("title", re.compile(r"Song 1 is playing now"))
@@ -553,7 +579,8 @@ def test_a_song_goes_on_its_first_press_on_the_rig_up_and_on_another_in_play(bro
                                          "Not an Undo step.")
         second.click()
         until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 1})
-        assert sent[1:] == [("rig/setlist/play", {"setlist": "friday", "song": 1})]
+        # Friday playing at song 1: the old band's jump, with what it showed.
+        assert sent[1:] == [("rig/setlist/song", {"song": 1, "base": {"setlist": "friday", "song": 0, "songs": FRIDAY_SONGS}})]
         until(lambda: s.save.state["config_name"] == "clean")
         expect(second).to_have_text("Go")
         expect(second).not_to_have_class(re.compile(r"\barmed\b"))
@@ -567,7 +594,7 @@ def test_a_song_goes_on_its_first_press_on_the_rig_up_and_on_another_in_play(bro
         expect(opener).to_have_attribute("title", re.compile(r"on electric_board: switches rig from electric-delay"))
         opener.click()
         until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 0})
-        assert sent[-1] == ("rig/setlist/play", {"setlist": "friday", "song": 0})
+        assert sent[-1] == ("rig/setlist/song", {"song": 0, "base": {"setlist": "friday", "song": 2, "songs": FRIDAY_SONGS}})
         until(lambda: s.save.state["config_name"] == "electric_board")
         page.close()
     finally:
@@ -586,7 +613,7 @@ def test_in_edit_a_song_that_switches_rig_goes_on_its_first_press_as_well(browse
         second = key(p, "s:go:1")
         second.click()
         until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 1})
-        assert sent == [("rig/setlist/play", {"setlist": "friday", "song": 1})]
+        assert sent == [("rig/setlist/play", {"setlist": "friday", "song": 1, "base": {"songs": FRIDAY_SONGS}})]
         until(lambda: s.save.state["config_name"] == "clean")
         expect(second).to_have_text("Go")
         # Leave: live, at once; the rig up stays.
@@ -594,6 +621,179 @@ def test_in_edit_a_song_that_switches_rig_goes_on_its_first_press_as_well(browse
         until(lambda: "setlist" not in s.save.state)
         assert s.save.state["config_name"] == "clean"
         assert [x[0] for x in sent] == ["rig/setlist/play", "rig/setlist/leave"]
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+# --------------------------------------------------------------------------- #
+# SONGGUARD: a song goes with what its list showed
+# --------------------------------------------------------------------------- #
+
+REORDERED = """\
+kind: setlist
+schema_version: 1
+songs:
+- rig: electric_board
+  name: Opener
+- rig: electric-delay
+- rig: clean
+"""
+
+
+def held_reads(p, name="friday"):
+    """GET /setlists/<name> held from here on, as the list stays between a
+    change elsewhere and the page hearing of it. Returns the requests held
+    and `let_go`, which answers them and every later one."""
+    held, holding = [], [True]
+    pattern = re.compile(rf"/setlists/{name}$")
+
+    def answer(route):
+        if holding:
+            held.append(route)
+        else:
+            route.continue_()
+
+    p.route(pattern, answer)
+
+    def let_go():
+        holding.clear()
+        while held:
+            held.pop(0).continue_()
+
+    return held, let_go
+
+
+def frozen_health(p):
+    """/health answered with what it said when this is called, for as long
+    as the route stays: the page goes on showing the setlist as it was
+    playing while something changes under it, as it does between two polls."""
+    frozen = {}
+
+    def answer(route):
+        if "body" not in frozen:
+            r = route.fetch()
+            frozen.update(body=r.text(), status=r.status)
+        route.fulfill(status=frozen["status"], body=frozen["body"], content_type="application/json")
+
+    pattern = re.compile(r"/health$")
+    with p.expect_response(pattern):
+        p.route(pattern, answer)
+
+
+def go_keys(p):
+    return p.locator('#desk-panel [data-key^="s:go:"]')
+
+
+@pytest.mark.parametrize("playing", [True, False], ids=["playing", "not playing"])
+def test_go_on_a_list_reordered_by_hand_is_refused_read_again_and_then_plays_what_it_shows(browser, playing):
+    """A hand edit changes nothing the page watches: the press is what finds
+    it. Refused as "Changed elsewhere", nothing switched; the list shows
+    nothing to press until it is read again, and then one press plays the
+    song it shows. On master Go sent only the setlist and the place, and
+    played electric-delay from a key that said clean."""
+    s = lib_served()
+    try:
+        if playing:
+            status, answer = agent_client.ask(s.url, "POST", "/rig/setlist/play", {"setlist": "friday", "song": 0})
+            assert status == 200, answer
+        page = lib_page(browser, s)
+        p = page.page
+        open_tab(p, "song", "setlists")
+        names = p.locator("#desk-panel .desk-lib-song .desk-lib-name")
+        expect(names).to_have_text(["Opener", "clean", "electric-delay"])
+        go = key(p, "s:go:1")
+        expect(go).to_have_attribute("title", re.compile(r"song 2, clean, on clean"))
+        held, let_go = held_reads(p)
+        (s.save.root / "config" / "setlists" / "friday.yaml").write_text(REORDERED)
+        before = dict(s.save.state)
+        go.click()
+        expect(line(p)).to_have_text(re.compile(r"^Changed elsewhere"))
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(r"nothing was switched"))
+        assert s.save.state == before, "nothing switched"
+        expect(go_keys(p)).to_have_count(0)
+        pumped_until(p, lambda: held)
+        expect(go_keys(p)).to_have_count(0)
+        let_go()
+        expect(names).to_have_text(["Opener", "electric-delay", "clean"])
+        assert s.save.state == before
+        # Read again: one press plays the song the key now names.
+        expect(key(p, "s:go:1")).to_have_attribute("title", re.compile(r"song 2, electric-delay, on electric-delay"))
+        key(p, "s:go:1").click()
+        until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 1})
+        until(lambda: s.save.state["config_name"] == "electric-delay")
+        p.unroute_all(behavior="wait")
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize("elsewhere", ["left", "another played"])
+def test_go_after_a_leave_or_a_play_elsewhere_is_refused_and_nothing_switches(browser, elsewhere):
+    """The list showed friday playing; before the page heard of it, friday
+    was left, or saturday played, elsewhere. Go said "Go to song 2" and is
+    refused, nothing switched; on master it started friday again."""
+    s = lib_served()
+    try:
+        (s.save.root / "config" / "setlists" / "saturday.yaml").write_text(SATURDAY)
+        status, answer = agent_client.ask(s.url, "POST", "/rig/setlist/play", {"setlist": "friday", "song": 0})
+        assert status == 200, answer
+        page = lib_page(browser, s)
+        p = page.page
+        open_tab(p, "song", "setlists")
+        go = key(p, "s:go:1")
+        expect(go).to_have_attribute("title", re.compile(r"^Go to song 2, clean"))
+        frozen_health(p)
+        held, let_go = held_reads(p)
+        if elsewhere == "left":
+            status, answer = agent_client.ask(s.url, "POST", "/rig/setlist/leave", {})
+        else:
+            status, answer = agent_client.ask(s.url, "POST", "/rig/setlist/play", {"setlist": "saturday", "song": 0})
+        assert status == 200, answer
+        before = dict(s.save.state)
+        go.click()
+        expect(line(p)).to_have_text(re.compile(r"^Changed elsewhere"))
+        assert s.save.state == before, "nothing switched, the state file as it was"
+        expect(go_keys(p)).to_have_count(0)
+        let_go()
+        p.unroute_all(behavior="wait")
+        expect(p.locator(".desk-song-count")).to_have_text("No setlist" if elsewhere == "left" else "1 / 2 · saturday")
+        expect(go).to_have_attribute("title", re.compile(r"^Play friday from song 2, clean"))
+        assert s.save.state == before
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_a_reopened_list_offers_nothing_to_press_until_it_is_read_again(browser):
+    """Closed and opened again, the list is read again, and what it showed
+    before is not offered meanwhile: on master the old songs were there to
+    press until the read came back."""
+    s = lib_served()
+    try:
+        status, answer = agent_client.ask(s.url, "POST", "/rig/setlist/play", {"setlist": "friday", "song": 0})
+        assert status == 200, answer
+        page = lib_page(browser, s)
+        p = page.page
+        well = p.locator('[data-opener="song"]')
+        open_tab(p, "song", "setlists")
+        names = p.locator("#desk-panel .desk-lib-song .desk-lib-name")
+        expect(names).to_have_text(["Opener", "clean", "electric-delay"])
+        well.click()
+        expect(panel(p)).to_be_hidden()
+        (s.save.root / "config" / "setlists" / "friday.yaml").write_text(REORDERED)
+        held, let_go = held_reads(p)
+        well.click()
+        expect(panel(p)).to_be_visible()
+        expect(go_keys(p)).to_have_count(0)
+        expect(names).to_have_count(0)
+        pumped_until(p, lambda: held)
+        expect(go_keys(p)).to_have_count(0)
+        let_go()
+        expect(names).to_have_text(["Opener", "electric-delay", "clean"])
+        expect(go_keys(p)).to_have_count(3)
+        assert s.save.state.get("setlist") == {"name": "friday", "song": 0}
+        p.unroute_all(behavior="wait")
         page.close()
     finally:
         s.__exit__(None, None, None)
@@ -990,7 +1190,7 @@ def test_the_song_plate_opens_the_setlist_playing_and_go_on_another_plays_it_at_
         # Its song 2, on clean: the first press plays friday, and the rig switches.
         second.click()
         until(lambda: s.save.state.get("setlist") == {"name": "friday", "song": 1})
-        assert sent == [("rig/setlist/play", {"setlist": "friday", "song": 1})]
+        assert sent == [("rig/setlist/play", {"setlist": "friday", "song": 1, "base": {"songs": FRIDAY_SONGS}})]
         until(lambda: s.save.state["config_name"] == "clean")
         expect(second).to_have_text("Go")
         expect(p.locator(".desk-song-count")).to_have_text("2 / 3 · friday")

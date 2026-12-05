@@ -1443,8 +1443,15 @@ before to the k-th left after, so a song moved is found where it went. The answe
 `setlist`, the `song` it went to, the `count`, the song's `title` and `was`,
 the song it was on (null for a Play of another setlist):
 
-- `POST /rig/setlist/play {"setlist", "song"?}`: follow `setlist` from song
-  `song`, switching to its rig; with no song, the first whose rig is there.
+- `POST /rig/setlist/play {"setlist", "song"?, "base"?}`: follow `setlist`
+  from song `song`, switching to its rig; with no song, the first whose rig
+  is there. `base`, optional, is `{"songs"}`: the setlist's songs as the page
+  showed them when the song was chosen. Refused `409 changed`, with nothing
+  switched, when the file's songs are not those now
+  (`setlist.songs_changed`): an edit, an Undo or a hand edit came between.
+  The desk's Go sends it on a setlist that is not playing (on the one
+  playing it sends `/rig/setlist/song` with its `base`). Without `base`, as
+  before.
 - `POST /rig/setlist/next`: what C does. The next song whose rig is there,
   round from the last song to the first; missing songs are skipped.
 - `POST /rig/setlist/back {"round"?}`: the nearest earlier song whose rig is

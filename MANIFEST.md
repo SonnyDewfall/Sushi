@@ -10338,3 +10338,30 @@ into, and the stand-in's six are its own tracks, which a switch into
 another rig leaves as they are: such a test would be the test's
 invention. A real rig has at most four tabs, 408 px, which fit at 96.
 *(2026-12-05)*
+
+**Three desk guards: a song goes as its list showed, Plugins adds to the
+run it was opened on, and a held dial** (found porting the old page's
+tests to the desk; bugs, not choices). *SONGGUARD.* The desk's Go sent
+only the setlist and the song's place, so a list reordered by hand, left
+or played elsewhere since it was read played a song its key did not
+name (on the stand-in: Go on clean after a hand reorder played
+electric-delay). Go now sends what its list showed, as the old band's
+list did (`R.jumpCall`): `R.deskGoCall` picks the band's jump, with the
+song playing and the songs as read, on the setlist shown playing, and
+Play with the songs as read on another. The agent's Play takes that
+`base: {songs}` and refuses it `409 changed`, nothing switched, when the
+file's songs are not those (`setlist.songs_changed`, which
+`jump_changed` now ends with); without `base` it is as before. Refused,
+the line says "Changed elsewhere", and the list is dropped and read
+again, with nothing to press until it is; the Setlists tab opened again
+does the same, so what it showed before is never offered while it is
+read. Nothing changed, Go is still one press, and Next (pedal C's route)
+is untouched. `test_ui_desk_library.py`: `R.deskGoCall`'s three cases;
+a hand reorder with the list playing and not playing (refused, nothing
+switched, no Go while it is read again, then one press plays the song
+now shown); a Leave and another setlist played elsewhere under a list
+still showing friday playing; and the reopened list. Each fails on
+master. Three tests there asserted Go's exact body; they assert the new
+exact bodies. `test_setlist.py` and `test_agent_setlists.py` pin
+`songs_changed` and Play's `base` (refused, then played; a `base` that
+is not one is 400). **Not run** on the rig. *(2026-12-05)*

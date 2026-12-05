@@ -4661,6 +4661,9 @@ async function songRequest(kind, [path, json]) {
     armNotices();
   } else {
     ui.said = R.setlistRefused(kind === "leave" ? "Not left" : kind === "back" ? "Not back" : "Not played", answer);
+    // Pressed on a list that has changed since (SONGGUARD): what it showed
+    // is not offered again; it is read again just below.
+    if (answer.code === "changed") ui.answer = null;
   }
   render();
   kick();
@@ -10474,6 +10477,11 @@ function deskLibraryOpened(tab) {
     inBackground("rig channels", refreshAllRigChannels);
     deskSavesRead(true);
   } else if (tab === "setlists") {
+    // What it showed when it was last open is not offered while it is read
+    // again (SONGGUARD): a hand edit meanwhile changes nothing the page
+    // watches. A read from before is dropped.
+    state.setlistUi.answer = null;
+    state.setlistUi.version += 1;
     inBackground("setlists", () => refreshSetlists(true));
   } else if (tab === "plugins") {
     inBackground("names", refreshNames);
@@ -10886,7 +10894,7 @@ function deskSetlistsDraw(lib, views) {
       tag.title = k.tagTitle;
     }
     const edit = (op) => () => deskSetlistEdit(op, row, open);
-    views.set(`s:go:${row.index}`, { view: k.go, run: () => setlistSong("play", row.index) });
+    views.set(`s:go:${row.index}`, { view: k.go, run: () => deskGo(open, playing, row.index) });
     views.set(`s:up:${row.index}`, { view: k.up, run: edit("up") });
     views.set(`s:down:${row.index}`, { view: k.down, run: edit("down") });
     views.set(`s:rm:${row.index}`, { view: k.remove, run: edit("remove") });
@@ -10920,6 +10928,15 @@ function deskSetlistsDraw(lib, views) {
     ui.focus = null;
   } });
   views.set("s:create", { view: keys.create, run: async () => { await createSetlist(); ui.focus = null; } });
+}
+
+// A song's Go (SONGGUARD): what its list showed, `open` as read and
+// `playing` as its key was drawn (`R.deskGoCall`), by the song request
+// every song change takes. Refused `changed`, the list is dropped and read
+// again (`songRequest`): nothing is offered to press until it is.
+async function deskGo(open, playing, index) {
+  const call = R.deskGoCall({ setlist: open.name, songs: open.songs, playing }, index);
+  await songRequest("play", [call.path, call.json]);
 }
 
 // An edit of a song (Up, Down, Remove), the setlist's own call

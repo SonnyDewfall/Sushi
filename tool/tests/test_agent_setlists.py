@@ -435,6 +435,46 @@ def test_a_jump_base_that_is_not_one_is_400_and_one_without_base_is_as_before(tm
     served(agent, test)
 
 
+def test_a_play_with_its_base_goes_when_the_songs_are_as_shown_and_is_refused_changed_when_not(tmp_path):
+    """SONGGUARD: the desk's Go on a setlist that is not playing says the
+    songs it was chosen from, as a jump does. The same songs, it plays at
+    once; reordered or edited by hand since, it is refused `changed` and
+    nothing switches, where without `base` it played whatever is that song
+    now."""
+    agent, fake, world, runner = setlist_agent(tmp_path, gig=["guitar_vocal", "lead", "clean"])
+    shown = [{"rig": "guitar_vocal"}, {"rig": "lead"}, {"rig": "clean"}]
+
+    async def test(client):
+        S.write(tmp_path, "gig", S.dump((S.Song("guitar_vocal"), S.Song("clean"), S.Song("lead"))).encode())
+        before = dict(world.state)
+        r = await client.post("/rig/setlist/play", json={"setlist": "gig", "song": 2, "base": {"songs": shown}})
+        said = await r.json()
+        assert r.status == 409 and said["code"] == "changed", said
+        assert "gig's songs have changed" in said["reason"] and "nothing was switched" in said["reason"]
+        assert runner.calls == [] and fake.writes() == [] and world.state == before
+        r = await client.post("/rig/setlist/play", json={"setlist": "gig", "song": 2,
+                                                        "base": {"songs": [shown[0], shown[2], shown[1]]}})
+        said = await r.json()
+        assert r.status == 200 and said["song"] == 2 and said["rig"] == "lead", said
+        assert world.state["setlist"] == {"name": "gig", "song": 2}
+
+    served(agent, test)
+
+
+def test_a_play_base_that_is_not_one_is_400_and_one_without_base_is_as_before(tmp_path):
+    agent, fake, world, runner = setlist_agent(tmp_path, gig=["guitar_vocal", "lead", "clean"])
+
+    async def test(client):
+        for base in ({}, {"songs": [{"tempo": 1}]}, {"songs": [], "setlist": "gig"}, {"songs": "gig"}, []):
+            r = await client.post("/rig/setlist/play", json={"setlist": "gig", "song": 1, "base": base})
+            assert r.status == 400, (base, await r.json())
+        assert "setlist" not in world.state
+        r = await client.post("/rig/setlist/play", json={"setlist": "gig", "song": 1})
+        assert r.status == 200 and (await r.json())["song"] == 1
+
+    served(agent, test)
+
+
 def test_go_to_a_song_and_its_refusals(tmp_path):
     agent, fake, world, runner = setlist_agent(tmp_path, playing=("gig", 0), gig=["guitar_vocal", "gone", "clean"])
 

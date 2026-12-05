@@ -7040,6 +7040,19 @@ export function deskSongKeys(row, { setlist, count, locked = false, running = nu
     tagTitle: now ? "The song playing" : row.missing ? row.why : "" };
 }
 
+// What a song's Go sends (SONGGUARD): what its list showed, as the old
+// band's list sent it (`jumpCall`). `playing` is what the key was drawn
+// with (`deskSongKeys`), `songs` the setlist as read. On the setlist shown
+// playing, the band's jump, with the song playing and the songs: the agent
+// refuses it `changed` after a Leave, another setlist played, C pressed or
+// the songs changed since. On another, Play with the songs: refused
+// `changed` when the songs changed since. Where nothing changed, either
+// plays at once (Go never asks: the owner, 3 Dec 2026).
+export function deskGoCall({ setlist, songs, playing = null }, index) {
+  if (playing && playing.name === setlist) return jumpCall({ name: setlist, song: playing.song }, index, songs);
+  return { path: "/rig/setlist/play", json: { setlist, song: index, base: { songs: songsBody(songs) } } };
+}
+
 // The setlist's own keys: Leave (live: the rig stays up), Add (a song, the
 // rig chosen at the place chosen), New setlist (named in its field),
 // Delete. `open` is the setlist shown, or null; `rig` the rig chosen to add.

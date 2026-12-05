@@ -349,7 +349,17 @@ def jump_changed(base: tuple[str, int, Sequence[Song]], held: tuple[str, int] | 
     if held[1] != song:
         return (f"song {held[1] + 1} of {name} is playing now, not song {song + 1} (a press of C or a song change "
                 "since the songs were read): nothing was switched; read it again")
-    if songs is not None and tuple(songs) != tuple(shown):
+    return None if songs is None else songs_changed(name, shown, songs)
+
+
+def songs_changed(name: str, shown: Sequence[Song], songs: Sequence[Song]) -> str | None:
+    """Why a song chosen from `shown`, setlist `name`'s songs as the page
+    showed them, must not be played now that its file says `songs`, or
+    None: reordered, added to, taken from or renamed since, the number
+    pressed may now name another song. A jump's last check, and the whole of
+    a Play's that says what it was chosen from (the desk's Go on a setlist
+    not playing). The agent refuses it `changed`."""
+    if tuple(songs) != tuple(shown):
         return (f"{name}'s songs have changed since they were read (another page, an Undo or a hand edit): "
                 "nothing was switched; read it again")
     return None

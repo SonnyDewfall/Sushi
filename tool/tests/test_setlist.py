@@ -181,6 +181,15 @@ def test_a_jump_is_changed_when_what_it_was_chosen_from_is_not_so():
     assert "songs have changed" in S.jump_changed(base, ("gig", 1), (Song("clean"), Song("lead", "Solo")))
 
 
+def test_a_play_is_changed_when_the_songs_it_was_chosen_from_are_not_so():
+    shown = songs("clean", "lead")
+    assert S.songs_changed("gig", shown, shown) is None
+    assert "gig's songs have changed" in S.songs_changed("gig", shown, songs("lead", "clean"))
+    assert "nothing was switched" in S.songs_changed("gig", shown, (Song("clean"), Song("lead", "Solo")))
+    assert S.songs_changed("gig", shown, songs("lead", "clean")) == S.jump_changed(("gig", 1, shown), ("gig", 1),
+                                                                                    songs("lead", "clean"))
+
+
 def test_play_starts_at_the_first_song_there_and_go_to_is_that_song_or_refused():
     given = songs("gone", "lead", "clean")
     assert S.first_song("gig", given, RIGS) == 1
