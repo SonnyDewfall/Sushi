@@ -507,6 +507,21 @@ A parametrised test counts once per parameter.
 | `test_ui.py::test_two_pages_show_the_same_next_name_and_each_gets_a_take_of_its_own` | naming a take before recording: two pages show the same next name and each gets a take of its own | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
 | `test_ui.py::test_typing_replaces_the_default_and_what_is_typed_is_kept_until_it_is_used` | naming a take before recording: typing replaces the default and what is typed is kept until it is used | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
 | `test_ui_tabs.py::test_the_take_name_on_the_stage_survives_a_pedal_and_a_tab_switch_on_the_rack` | naming a take before recording: the take name on the stage survives a pedal and a tab switch on the rack | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_limiter.py::test_a_master_over_the_top_is_not_turned_down_by_a_step_up` | the stage's half-dB step buttons: a master over the top is not turned down by a step up | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_stage.py::test_a_held_step_button_repeats_at_a_steady_rate_and_stops_when_let_go` | the stage's half-dB step buttons: a held step button repeats at a steady rate and stops when let go | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_stage.py::test_a_hold_keeps_the_visualiser_away_and_its_dismissal_steps_nothing` | the stage's half-dB step buttons: a hold keeps the visualiser away and its dismissal steps nothing | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[slid off the button]` | the stage's half-dB step buttons: a hold stops sending however the press is lost [slid off the button] | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[the lock engaged]` | the stage's half-dB step buttons: a hold stops sending however the press is lost [the lock engaged] | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[the page hidden]` | the stage's half-dB step buttons: a hold stops sending however the press is lost [the page hidden] | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[the region drawn again]` | the stage's half-dB step buttons: a hold stops sending however the press is lost [the region drawn again] | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[the window losing the focus]` | the stage's half-dB step buttons: a hold stops sending however the press is lost [the window losing the focus] | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_stage.py::test_a_hold_whose_release_is_never_heard_stops_at_six_db` | the stage's half-dB step buttons: a hold whose release is never heard stops at six db | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_stage.py::test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[1280]` | the stage's half-dB step buttons: a step button moves exactly half a db and the master stops at 0 [1280] | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_stage.py::test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[320]` | the stage's half-dB step buttons: a step button moves exactly half a db and the master stops at 0 [320] | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_stage.py::test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[390]` | the stage's half-dB step buttons: a step button moves exactly half a db and the master stops at 0 [390] | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_stage.py::test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[1280]` | the stage's half-dB step buttons: on a master over its top plus does nothing and minus goes to 0 [1280] | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_stage.py::test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[320]` | the stage's half-dB step buttons: on a master over its top plus does nothing and minus goes to 0 [320] | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_stage.py::test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[390]` | the stage's half-dB step buttons: on a master over its top plus does nothing and minus goes to 0 [390] | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
 
 ### Gaps for the owner
 
@@ -656,12 +671,6 @@ Every gap above, grouped by what the player loses, with the three gaps removed i
 | `test_a_half_typed_volume_survives_a_master_chain_change` | gap | TYPEDVOL |  |
 | `test_a_mono_plugin_with_nothing_stereo_before_it_is_marked_mono_quietly` | gap | MONOMARK |  |
 
-**test_ui_limiter.py** (1)
-
-| id | class | replacement, or the line that drops it, or the feature | note |
-|---|---|---|---|
-| `test_a_master_over_the_top_is_not_turned_down_by_a_step_up` | gap | STEPS |  |
-
 **test_ui_phone.py** (2)
 
 | id | class | replacement, or the line that drops it, or the feature | note |
@@ -682,25 +691,6 @@ Every gap above, grouped by what the player loses, with the three gaps removed i
 |---|---|---|---|
 | `test_back_and_leave_in_the_slim_row_keep_the_focus` | gap | BACK | Leave's half is portable to the Setlists tab's Leave |
 | `test_back_goes_to_the_song_before_and_round_from_the_first` | gap | BACK |  |
-
-**test_ui_stage.py** (14)
-
-| id | class | replacement, or the line that drops it, or the feature | note |
-|---|---|---|---|
-| `test_a_held_step_button_repeats_at_a_steady_rate_and_stops_when_let_go` | gap | STEPS |  |
-| `test_a_hold_keeps_the_visualiser_away_and_its_dismissal_steps_nothing` | gap | STEPS |  |
-| `test_a_hold_stops_sending_however_the_press_is_lost[slid off the button]` | gap | STEPS |  |
-| `test_a_hold_stops_sending_however_the_press_is_lost[the lock engaged]` | gap | STEPS |  |
-| `test_a_hold_stops_sending_however_the_press_is_lost[the page hidden]` | gap | STEPS |  |
-| `test_a_hold_stops_sending_however_the_press_is_lost[the region drawn again]` | gap | STEPS |  |
-| `test_a_hold_stops_sending_however_the_press_is_lost[the window losing the focus]` | gap | STEPS |  |
-| `test_a_hold_whose_release_is_never_heard_stops_at_six_db` | gap | STEPS |  |
-| `test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[1280]` | gap | STEPS |  |
-| `test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[320]` | gap | STEPS |  |
-| `test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[390]` | gap | STEPS |  |
-| `test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[1280]` | gap | STEPS |  |
-| `test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[320]` | gap | STEPS |  |
-| `test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[390]` | gap | STEPS |  |
 
 **test_ui_tabs.py** (4)
 
