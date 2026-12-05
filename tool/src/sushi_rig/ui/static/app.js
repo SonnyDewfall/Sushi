@@ -412,9 +412,25 @@ function noteElsewhere(log, agentStart) {
 
 function fail(title, result, action = null) {
   state.failures.unshift({ title, reason: result.reason, code: result.code || null, action, at: new Date(), lock: !!result.lock,
-    // The desk's own few words for it, where it has them (`R.deskLifecycleWords`).
-    words: result.words || null });
+    // The desk's own few words for it, where it has them (`R.deskLifecycleWords`),
+    // and a lifecycle refusal's op, for when it is over (`R.deskRefusalOver`);
+    // a restart's words for when it is seen to have left no rig up (`downWords`).
+    words: result.words || null, op: result.op || null, downWords: result.downWords || null });
   state.failures.length = Math.min(state.failures.length, 4);
+}
+
+// A refused start or restart of this page's, as each poll sees the rig
+// after it (`R.deskRefusalOver`): no rig up, noted, and a restart's words
+// then say Start, as the agent's record of it does; a rig up since, over,
+// so it goes from the line to Messages' past, as the lamp's own item does.
+function noteRefusalsOver(health) {
+  for (const f of [...state.failures]) {
+    const over = R.deskRefusalOver(f, health);
+    if (over === "down") {
+      f.down = true;
+      if (f.downWords) f.words = f.downWords;
+    } else if (over === "over") state.failures.splice(state.failures.indexOf(f), 1);
+  }
 }
 
 // Which rig this is, beyond its processors' names: a switch can bring up a
@@ -593,6 +609,8 @@ async function refreshMidi(force = false) {
   const answer = await request("GET", "/midi");
   if (state.midiFor !== run) return false;
   state.midi = answer;
+  // The run it answered for: one read before a restart says what waited then.
+  state.midiRun = run;
   return true;
 }
 
@@ -714,6 +732,7 @@ async function poll() {
     const another = !!due && due.rig !== state.pluginsRig;
     state.health = health;
     noteLastRig(health);
+    noteRefusalsOver(health);
     // Each control's light, from /health's counts (#192): a count that moved since the last poll lights it.
     state.pedalUi.lights = R.pedalLights(state.pedalUi.lights, health, pedalBoard().controller, Date.now());
     state.live = live;
@@ -1164,14 +1183,26 @@ window.addEventListener("scroll", () => { pageScrolledAt = Date.now(); }, { capt
 
 // The wheel over `el`, given to `turn(event)` when `R.takesWheel` says it is
 // the control's, and left to the page (no preventDefault) when not.
-function wheelControl(el, settable, turn) {
+// `refused`, where given: for a wheel meant for the control (as the rule
+// above has it, were it settable) while it is not, what to say instead
+// (`{text, title}`), or null. Said, the wheel is the control's ("Pedal
+// sets it" on a fader a pedal drives, as a press and a key say it);
+// nothing to say, it is the page's, as ever: a fader held in Play, say,
+// is scrolled past under a thumb.
+function wheelControl(el, settable, turn, refused = null) {
   let enteredAt = null;
   el.addEventListener("pointerenter", () => { enteredAt = Date.now(); });
   el.addEventListener("pointerleave", () => { enteredAt = null; });
   el.addEventListener("wheel", (event) => {
     const now = Date.now();
     if (enteredAt === null) enteredAt = now;  // arrived under a still pointer: the rest starts now
-    if (!R.takesWheel({ settable: settable(), focused: document.activeElement === el, now, enteredAt, scrolledAt: pageScrolledAt })) {
+    const meant = { focused: document.activeElement === el, now, enteredAt, scrolledAt: pageScrolledAt };
+    if (!R.takesWheel({ settable: settable(), ...meant })) {
+      const no = refused && R.takesWheel({ settable: true, ...meant }) ? refused() : null;
+      if (no) {
+        event.preventDefault();
+        deskRefuse(no);
+      }
       return;
     }
     event.preventDefault();
@@ -2217,7 +2248,8 @@ async function lifecycle(op, name, opts = {}) {
     // dropping them is a second, deliberate tap, never the default.
     const discard = op === "restart" && answer.code === "unsaved"
       ? { label: "Restart anyway", run: () => lifecycle("restart", name, { ...opts, discard: true }) } : null;
-    fail(said.title, { reason: said.reason, code: answer.code, words: R.deskLifecycleWords(op, name, answer) }, discard);
+    fail(said.title, { reason: said.reason, code: answer.code, words: R.deskLifecycleWords(op, name, answer), op,
+      downWords: op === "restart" ? R.deskLifecycleWords(op, name, answer, { down: true }) : null }, discard);
   }
   render();
   kick();
@@ -7586,7 +7618,10 @@ function deskFrame() {
   regions.edit = deskKey("desk-edit", "Edit", { "aria-pressed": "false",
     onclick: () => modeDo(R.modePress(state.locked, state.armed, "edit")) });
   regions.msgTime = h("span", { class: "desk-msg-time" });
-  regions.msgText = h("span", { class: "desk-msg-text" });
+  // The words in a span of their own, so a phone can clamp them to two
+  // lines and keep them in the middle of the text's fixed box.
+  regions.msgWords = h("span", { class: "desk-msg-clamp" });
+  regions.msgText = h("span", { class: "desk-msg-text" }, regions.msgWords);
   // The live region is the words alone (time and text), so the key laid
   // over the line, its title and aria-expanded changing, is not in it.
   regions.msg = h("div", { class: "desk-well desk-msg" },
@@ -10064,19 +10099,22 @@ function deskFaderBind(s) {
     if (!next.unchanged) set(next.db);
   });
   // The wheel, when settable and meant (`wheelControl`), as the old fader's.
+  // Not settable, only a fader a pedal drives says so to it ("Pedal sets
+  // it"); held in Play, or with no rig, the wheel is the page's.
   wheelControl(s.fader, () => !refusal(), (event) => {
     const { notches, rest } = R.wheelNotches(wheelRest, event.deltaY, event.deltaMode);
     wheelRest = rest;
     if (!notches) return;
     const next = R.volumeStepped(dbNow(), notches, event.shiftKey, null, max, false);
     if (!next.unchanged) set(next.db);
-  });
+  }, () => { const v = view(); return driven && !v.held ? v.off : null; });
   s.redraw = () => { draw(current); if (s.drawCuffs) s.drawCuffs(); };
   s.update = (ctx) => {
     live = !!ctx.live;
     s.live = live;
     if (s.drawCuffs) s.drawCuffs();
-    driven = live ? blendOf(s.name) : null;
+    // Which pedal, and how, for its title: GET /midi's map beside the file's.
+    driven = live ? R.deskDriver(s.name, blendOf(s.name), pedalBoard()) : null;
     if (ctx.live) ctrl = R.gainControl(ctx.live, s.send);
     // Mid-drag, with a value on its way, the cap stays under the hand.
     if (drag && sender.busy(key)) { draw(current); return; }
@@ -11588,8 +11626,17 @@ function renderDesk(regions, model = null, unsaved = null) {
   }
   if (state.newRig.result) actResult({ id: actId(state.newRig.result, "r"), ...rigFileWords(state.newRig.result) });
   if (deskHeldSaid) actResult({ id: actId(deskHeldSaid, "h"), ok: false, title: deskHeldSaid.text, detail: deskHeldSaid.title });
-  // What a pedal's assignment said, as the Pedals section says it on the rack.
-  if (state.pedalUi.result) actResult({ id: actId(state.pedalUi.result, "q"), ...rigFileWords(state.pedalUi.result) });
+  // The rig file's pedal settings waiting for a restart, while they wait:
+  // the old Pedals section's words, without its Restart.
+  const behind = R.deskPedalBehind(pedalBoard(), { current: state.midiRun === runKey() });
+  // What a pedal's assignment said, as the Pedals section says it on the
+  // rack: while what it wrote waits, it is what waits, as "Not playing yet"
+  // is (`R.deskMessage`: never over a failure that holds).
+  if (state.pedalUi.result) {
+    const words = rigFileWords(state.pedalUi.result);
+    actResult({ id: actId(state.pedalUi.result, "q"), ...words, ...(behind && words.ok ? { tone: behind.tone } : {}) });
+  }
+  if (behind) actResult(behind);
   // What the Takes tab's calls said, as the old takes folder and player say
   // it: Open folder's answer, and the takes not read.
   if (state.takesOpen.result) {
@@ -11625,7 +11672,13 @@ function renderDesk(regions, model = null, unsaved = null) {
       : armTell ? { tell: armTell.tell, at: armTell.at } : null;
   const said = R.deskMessage(items, { ask, busy });
   deskText(regions.msgTime, said.at ? clock(said.at) : "");
-  deskText(regions.msgText, said.text);
+  // The words' span back in the line where anything took it out, emptied,
+  // so the line is drawn from what is said now, as a line set bare would be.
+  if (regions.msgWords.parentNode !== regions.msgText) {
+    regions.msgWords.textContent = "";
+    regions.msgText.replaceChildren(regions.msgWords);
+  }
+  deskText(regions.msgWords, said.text);
   regions.msg.title = said.title;
   regions.msg.dataset.tone = said.tone;
   if (deskLibTab() === "messages") deskMessagesDraw(regions, items);
