@@ -8726,19 +8726,25 @@ function deskUnitParts(slot, unit, dials) {
   return parts;
 }
 
-// A unit's name, and under it a line of what it is: its mono mark
-// (MONOMARK, `R.deskMono`), in a place always there, drawn in place by
-// `drawDeskLabel` as the chain round it changes.
+// A unit's name, and under it a line of what it is: the plugin's own name
+// (PLUGNAME, `R.deskPluginName`: the library's, which may come after the
+// rack is drawn) and its mono mark (MONOMARK, `R.deskMono`), each in a
+// place always there, drawn in place by `drawDeskLabel` as the library
+// answers and the chain round it changes: never a rebuild.
 function deskUnitLabel(slot, unit) {
+  slot.plugin = h("span", { class: "desk-unit-plugin" });
   slot.mono = h("span", { class: "desk-unit-mono" });
   const el = h("span", { class: "desk-unit-label" },
     h("span", { class: "desk-unit-name", title: unit.name }, unit.name),
-    h("span", { class: "desk-unit-sub" }, slot.mono));
+    h("span", { class: "desk-unit-sub" }, slot.plugin, slot.mono));
   drawDeskLabel(slot, unit);
   return el;
 }
 
 function drawDeskLabel(slot, unit) {
+  const plugin = R.deskPluginName(unit, state.names);
+  deskText(slot.plugin, plugin.text);
+  if (slot.plugin.title !== plugin.title) slot.plugin.title = plugin.title;
   const mono = R.deskMono(unit.monoNote);
   deskText(slot.mono, mono.label);
   slot.mono.classList.toggle("mono-on", mono.shown);

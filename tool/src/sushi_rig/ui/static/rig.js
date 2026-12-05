@@ -80,6 +80,18 @@ export function deskMono(note) {
   return { shown: true, label: "Mono", warn: !!note.warn, title };
 }
 
+// The plugin's own name under a desk unit's (PLUGNAME), as the old row's
+// `.sub` says it: the library's (its bundle's doap:name, `names` by URI,
+// GET /library's, which may answer after the rack is drawn), else the
+// profile's, else the URI's last part; for a plugin Sushi did not name the
+// URI of, that it is not known. `{text, title}`, the title all of it.
+export function deskPluginName(unit, names = null) {
+  if (!unit || !unit.uri) return { text: "Not known", title: "Sushi did not say which plugin this is." };
+  const known = names && typeof names[unit.uri] === "string" && names[unit.uri] ? names[unit.uri] : null;
+  const text = known || (unit.profile && unit.profile.name) || unit.uri.split("/").filter(Boolean).pop();
+  return { text, title: `${text}\n${unit.uri}` };
+}
+
 // ---------------------------------------------------------------- values
 // Sushi normalises every parameter linearly over its domain and ignores the
 // LV2 logarithmic hint (found on the rig, for the retired Open Stage Control

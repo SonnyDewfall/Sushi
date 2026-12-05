@@ -19,6 +19,8 @@ measurement as the phone walks do).
   strip's was; what is half typed is not wiped when the strips redraw.
 - MONOMARK: a mono plugin's unit marked "Mono" under its name, a warning
   after a stereo plugin, as the old row's badge.
+- PLUGNAME: the plugin's own name from the library under the unit's name,
+  written in place when the library answers late.
 
 Not here: the real rig, Carla and a real phone.
 """
@@ -69,7 +71,9 @@ def hold(p, size, controls, states, pass_through=()):
     `pass_through` the parts a pointer passes through to what is under them."""
     how = {} if size == LAPTOP else {"restore_scroll": True}
     got = assert_holds(p, controls, states, pass_through=list(pass_through), **how)
-    assert got.never_seen == [] and set(got.seen) == {*states, *(f"after {name}" for name in states)}
+    # A pair (do, undo) is seen done and after; a one-way change only done.
+    after = {f"after {name}" for name, how in states.items() if isinstance(how, tuple)}
+    assert got.never_seen == [] and set(got.seen) == {*states, *after}
     return got
 
 
@@ -734,4 +738,112 @@ def test_nothing_moves_as_a_mono_mark_comes_and_goes(browser, size):
         # The reverb moved after it: every unit's mark place where it was.
         marks = {f"mark {i}": f'.desk-unit[data-slot="{i}"] .desk-unit-sub' for i in range(4)}
         hold(p, size, {**parts, **marks}, {"the reverb after it": (after, before)})
+        page.close()
+
+
+# --------------------------------------------------------------------------- #
+# PLUGNAME: the plugin's own name under the unit's
+# --------------------------------------------------------------------------- #
+
+def test_a_units_plugin_name_is_the_librarys_else_the_profiles_else_the_uris(blank):
+    got = rigjs(blank, """
+      const uri = 'http://drobilla.net/plugins/mda/Delay';
+      const names = {[uri]: 'MDA Delay'};
+      return [R.deskPluginName({uri}, names), R.deskPluginName({uri, profile: {name: 'Delay (profile)'}}, null),
+              R.deskPluginName({uri}, {}), R.deskPluginName({uri: null}, names), R.deskPluginName({uri, profile: {name: 'P'}}, names)];""")
+    uri = "http://drobilla.net/plugins/mda/Delay"
+    assert got[0] == {"text": "MDA Delay", "title": f"MDA Delay\n{uri}"}
+    assert got[1]["text"] == "Delay (profile)"
+    assert got[2]["text"] == "Delay"
+    assert got[3] == {"text": "Not known", "title": "Sushi did not say which plugin this is."}
+    assert got[4]["text"] == "MDA Delay", "the library's first"
+
+
+def held(p, pattern):
+    """Requests for `pattern` held unanswered until the returned function
+    lets them go (and every later one through)."""
+    waiting, on = [], {"hold": True}
+
+    def keep(route):
+        if on["hold"]:
+            waiting.append(route)
+        else:
+            route.continue_()
+
+    p.route(pattern, keep)
+
+    def release():
+        on["hold"] = False
+        for route in waiting:
+            route.continue_()
+
+    return release
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_plugins_names_arriving_late_change_a_units_text_and_nothing_else(browser, size):
+    """The old rack's test of the same name, on the desk: the library answers
+    after the rack is drawn, and the delay's plugin name is written in place,
+    its unit and dials not rebuilt, nothing moved."""
+    with Served(library=fixture_library) as s:
+        page = sized(browser, s, size)
+        p = page.page
+        release = held(p, "**/library")
+        p.reload()
+        unit = p.locator('.desk-unit[data-unit="delay"]')
+        name = unit.locator(".desk-unit-plugin")
+        expect(unit.locator(".desk-dial")).to_have_count(3)
+        expect(name).not_to_have_text("")
+        before = name.inner_text()
+        dial = unit.locator(".desk-dial").first.element_handle()
+        boxes = p.evaluate("""() => [...document.querySelectorAll('.desk-unit[data-slot] .desk-unit-label, .desk-unit[data-slot] .desk-dials')]
+            .map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y + scrollY, r.width, r.height]; })""")
+        release()
+        expect(name).not_to_have_text(before, timeout=5000)
+        expect(name).to_have_attribute("title", re.compile(r"\nhttp"))
+        assert dial.evaluate("(e) => e.isConnected"), "the unit was not rebuilt for its text"
+        assert p.evaluate("""() => [...document.querySelectorAll('.desk-unit[data-slot] .desk-unit-label, .desk-unit[data-slot] .desk-dials')]
+            .map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y + scrollY, r.width, r.height]; })""") == boxes
+        # Under the unit's name, inside its label, cut where long, never over the dials.
+        got = name.evaluate("""(e) => { const n = e.closest('.desk-unit').querySelector('.desk-unit-name').getBoundingClientRect();
+            const r = e.getBoundingClientRect(); const d = e.closest('.desk-unit').querySelector('.desk-dials').getBoundingClientRect();
+            return {below: r.top >= n.bottom - 0.5, beside: Math.abs(r.top - n.top) < 8 && r.left >= n.right - 0.5,
+                    clear: r.right <= d.left + 0.5 || r.bottom <= d.top + 0.5,
+                    overflow: getComputedStyle(e).textOverflow}; }""")
+        assert got["below"] or got["beside"], got
+        assert got["clear"] and got["overflow"] == "ellipsis", got
+        no_sideways(p)
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_nothing_moves_as_the_plugins_names_come(browser, size):
+    """The library held and let go (the names written in), a plugin off, and
+    Play and Edit: the labels and the units where they were."""
+    with Served(library=fixture_library) as s:
+        page = sized(browser, s, size)
+        p = page.page
+        release = held(p, "**/library")
+        p.reload()
+        expect(p.locator('.desk-unit[data-unit="delay"] .desk-dial')).to_have_count(3)
+        shown = p.locator('.desk-unit[data-unit="delay"] .desk-unit-plugin')
+        before = shown.inner_text()
+
+        def names_come(p):
+            release()
+            expect(shown).not_to_have_text(before, timeout=5000)
+
+        def off(p):
+            agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+            expect(p.locator('.desk-unit[data-unit="delay"]')).to_have_attribute("data-on", "false")
+
+        def on(p):
+            agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": False})
+            expect(p.locator('.desk-unit[data-unit="delay"]')).to_have_attribute("data-on", "true")
+
+        parts = {f"{part} {i}": f'.desk-unit[data-slot="{i}"] {sel}' for i in range(3)
+                 for part, sel in (("name", ".desk-unit-name"), ("plugin", ".desk-unit-plugin"), ("dials", ".desk-dials"))}
+        hold(p, size, parts, {"the names come": names_come, "a plugin off": (off, on), **modes()})
+        p.unroute_all(behavior="wait")
         page.close()

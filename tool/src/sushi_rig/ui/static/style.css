@@ -1977,14 +1977,21 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-blank-slot { width: 34px; height: 3px; border-radius: var(--radius-round); background: var(--rack-shadow); }
 .desk-unit-tape { flex: none; align-self: stretch; width: 4px; margin: var(--space-2) 0; border-radius: var(--radius-round); }
 /* The name, cut where it does not fit; its title holds all of it (#280.5).
-   Under it, a line of what the plugin is: its mono mark (MONOMARK), in a
-   place always there, shown only for a mono plugin. */
+   Under it, a line of what the plugin is: its own name (PLUGNAME) and its
+   mono mark (MONOMARK), each in a place always there, the mark shown only
+   for a mono plugin. */
 .desk-unit-label { flex: none; width: 132px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .desk-unit-name {
   display: block; width: 132px; font-family: var(--display); font-weight: 600; font-size: var(--size-strong); line-height: 1.2;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .desk-unit-sub { display: flex; align-items: center; gap: var(--space-1); height: 14px; min-width: 0; }
+/* The plugin's own name (PLUGNAME), small and quiet, cut where it does not
+   fit beside the mark; all of it in its title. */
+.desk-unit-plugin {
+  flex: 1; min-width: 0; font-size: var(--size-small); line-height: 14px; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .desk-unit-mono {
   flex: none; margin-left: auto; width: 36px; height: 14px; border-radius: var(--radius-round); border: 1px solid var(--edge);
   font-size: 10px; line-height: 12px; text-align: center; color: var(--muted); visibility: hidden;
@@ -2632,7 +2639,7 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
    the name first, cut, what the plugin is at its right. */
 .desk-stacked .desk-unit-label { grid-row: 1; grid-column: 2 / -1; width: auto; flex-direction: row; align-items: center; gap: var(--space-2); }
 .desk-stacked .desk-unit-label .desk-unit-name { flex: 1 1 auto; width: auto; min-width: 0; }
-.desk-stacked .desk-unit-sub { flex: 0 1 auto; }
+.desk-stacked .desk-unit-sub { flex: 0 0 45%; min-width: 0; }
 .desk-stacked .desk-pinned-label { flex-direction: row; align-items: baseline; gap: var(--space-2); }
 .desk-stacked .desk-pinned-kind { flex: none; }
 .desk-stacked .desk-unit .desk-dials, .desk-stacked .desk-pinned .desk-dials, .desk-stacked .desk-pinned-face { grid-row: 2; grid-column: 1 / -1; }
