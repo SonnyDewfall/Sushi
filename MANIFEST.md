@@ -10249,17 +10249,28 @@ before (here the fixture's assignment, also "pedal", so its title did not
 change either); pressed before the next read came back, it sent the old
 `seq` and the agent refused it `changed` ("Changed: press again"). The
 owner on a slow agent could hit it too. Now a write of the page's that
-lands marks the answer stale (`undoWritten`, from `request`): the key is
-off until a GET /undo sent after it answers (`refreshUndo`, at once, not
-at the next poll), and a poll's read begun before the write no longer
-overwrites it. A press held for an answer ("Undo?") is unchanged. Found
+lands marks the answer stale (`undoWritten`, from `request`), and the key
+is drawn as it was. GET /undo is read again once, 150 ms after the last
+write of a burst (`readUndo`), never two at once, and the poll skips its
+own read meanwhile, so a dial dragged is one read, not one a write; a
+poll's read begun before a write never overwrites a fresher answer. A
+plain press while stale is held, the key "Undoing…", reads at once, then
+sends the newest step's `seq`, or says "Nothing to undo", or refuses as
+the key would (locked, held in Play) without sending. A press answering
+"Undo?" is unchanged. Found
 by slowing the stand-in: every request 25 ms late, the test failed 18 of
 20 and 28 of 30 on the old page, 100 ms 10 of 10, delaying GET /undo alone
 10 of 10; a traced run showed `POST /undo {"seq": 1}` answered 409
 `changed` with step 2 the newest. With the fix 0 of 50 at 25 ms and 0 of
-50 at 100 ms. CPU load alone (stress-ng, 8 workers) failed 0 of 50 on the
+50 at 100 ms, in both versions of it below. CPU load alone (stress-ng, 8 workers) failed 0 of 50 on the
 old page. The cuff code PR #310 changed is not on the path: nothing it
-touched reads or sends Undo. A new test holds the page's reads of /undo
-after a drag and checks the key is off, then that the press sends the
-drag's step and takes it back; it fails on the old page. The flaky test
-itself is unchanged. **Not run** on the rig. *(2026-12-05)*
+touched reads or sends Undo. New tests: with the page's reads of /undo
+held after a drag, a press sends nothing, then once released sends the
+drag's step and takes it back; over an agent slow to answer GET /undo, a
+press straight after a drag is answered 200, never "Changed: press
+again"; a dial dragged through 18 or more writes never turns the key off
+and reads /undo at most three times, none while it moves; a stale press
+whose read finds nothing left says so and sends nothing. Each fails on
+the page before this fix; all but the slow-agent one fail on the first
+version of it, which turned the key off. The flaky test itself is
+unchanged. **Not run** on the rig. *(2026-12-05)*

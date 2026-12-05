@@ -32,11 +32,16 @@ drawing is test_ui_visualiser.py's.
 
 from __future__ import annotations
 
+import asyncio
 import re
 
 import pytest
 
 pytest.importorskip("aiohttp")
+
+from aiohttp import web  # noqa: E402
+
+import ui_fake  # noqa: E402
 
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
@@ -351,20 +356,21 @@ def test_a_drag_is_one_call_the_old_pages_and_one_undo_takes_it_back(browser, th
     page.close()
 
 
-def test_undo_never_stands_for_the_step_before_a_change_of_the_pages_own(browser, three_blended):
+def test_undo_pressed_before_the_page_reads_its_own_change_waits_and_takes_that_back(browser, three_blended):
     """The flake of 5 Dec 2026 in the test above: the line said "Assigned
     pedal: ..." with Undo beside it still standing for the step before (the
     fixture's assignment, also "pedal"), as a GET /undo read before the drag
     landed had it. Pressed then, it sent that step's number and was refused
     `changed` ("Changed: press again"): the drag not undone. A slow agent
-    opens that window; the page's reads of the next step are held here so it
-    stays open. The key is off until a read sent after the change answers,
-    and then takes the drag back."""
+    opens that window; the page's reads of /undo are held here so it stays
+    open. The key is drawn as it was; pressed, it sends nothing until a read
+    sent after the drag answers, then sends the drag's step."""
     s = three_blended
     page = mix_page(browser, s, channels=("board", "vocal", "keys"))
     p = page.page
     undo = p.locator(".desk-undo")
     expect(undo).to_be_enabled()
+    expect(undo).to_have_attribute("title", "Undo pedal")
     held, sent, holding = [], [], [True]
     p.route("**/undo", lambda route: held.append(route) if holding and route.request.method == "GET"
             else route.fallback())
@@ -375,17 +381,73 @@ def test_undo_never_stands_for_the_step_before_a_change_of_the_pages_own(browser
     at = fades(s, "board")[1]
     expect(p.locator(".desk-msg-text")).to_have_text(f"Assigned pedal: board fades out 0–{at}%")
     newest = agent_client.ask(s.url, "GET", "/undo")[1]["next"]["seq"]
-    expect(undo).to_be_disabled()
-    p.wait_for_timeout(1500)  # a poll or two, their reads held
-    expect(undo).to_be_disabled()
+    expect(undo).to_be_enabled()  # drawn as it was: nothing flickers
+    undo.click()
+    expect(undo).to_have_attribute("title", "Undoing…")
+    p.wait_for_timeout(1500)  # a poll or two, the reads held
+    assert sent == [], "nothing sent while the step is not known"
+    assert fades(s, "board") == [0, at]
     holding.clear()
     for route in held:
         route.fallback()
-    undo.click()
-    until(lambda: fades(s, "board") == [0, 60])
+    pumped_until(p, lambda: fades(s, "board") == [0, 60])  # POST /undo passes the route too
     assert sent == [{"restart": False, "seq": newest}]
     expect(p.locator(".desk-msg-text")).to_have_text("Undone: pedal")
     p.unroute_all(behavior="wait")
+    page.close()
+
+
+@pytest.fixture
+def slow_undo_blended(monkeypatch):
+    """`three_blended` over an agent that answers GET /undo 100 ms late, as
+    one under load did in CI: a press straight after a change lands while
+    the page's read of the step it made is still on its way."""
+    real_app = ui_fake.Agent.app
+
+    def app(self, *args, **kwargs):
+        made = real_app(self, *args, **kwargs)
+
+        @web.middleware
+        async def late(request, handler):
+            if request.method == "GET" and request.path == "/undo":
+                await asyncio.sleep(0.1)
+            return await handler(request)
+
+        made.middlewares.insert(0, late)
+        return made
+
+    monkeypatch.setattr(ui_fake.Agent, "app", app)
+    with Served(save=True, pedals=True, rig_file=KEYS_FILE) as s:
+        s.rig.add_track("keys")
+        assign(s, {"control": "pedal", "blend": ["board", "keys"], "fades": {"board": [0, 60], "keys": [30, 100]}})
+        yield s
+
+
+def test_undo_pressed_at_once_after_a_drag_is_refused_nothing(browser, slow_undo_blended):
+    """The same press, nothing held, over an agent slow to answer GET /undo:
+    straight after the drag's answer. Every POST /undo it makes is answered
+    200, and the line never says "Changed: press again"."""
+    s = slow_undo_blended
+    page = mix_page(browser, s, channels=("board", "vocal", "keys"))
+    p = page.page
+    undo = p.locator(".desk-undo")
+    expect(undo).to_be_enabled()
+    p.evaluate("""() => {
+      window.__said = [];
+      const line = document.querySelector('.desk-msg-text');
+      new MutationObserver(() => window.__said.push(line.textContent))
+        .observe(line, { childList: true, characterData: true, subtree: true });
+    }""")
+    answers = []
+    p.on("response", lambda r: answers.append(r.status)
+         if r.request.method == "POST" and r.url.endswith("/undo") else None)
+    cuff_drag(p, cuff(p, "board", "end"), "board", 40)
+    expect(p.locator(".desk-msg-text")).to_have_text(re.compile(r"^Assigned pedal: board fades out 0–"))
+    undo.click()
+    until(lambda: fades(s, "board") == [0, 60])
+    expect(p.locator(".desk-msg-text")).to_have_text("Undone: pedal")
+    assert answers == [200]
+    assert "Changed: press again" not in p.evaluate("() => window.__said")
     page.close()
 
 

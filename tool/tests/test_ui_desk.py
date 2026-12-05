@@ -834,6 +834,86 @@ def test_undo_takes_back_the_last_change_and_says_so_on_the_line(browser):
         page.close()
 
 
+def test_a_dial_dragged_neither_flickers_undo_nor_reads_it_until_it_rests(browser):
+    """Each write of the page's makes the step Undo shows stale, but the key
+    is drawn as it was, lit throughout a dial's drag, and GET /undo is read
+    once the writes pause, not once a write: no chatter to the agent while
+    playing. The page's own fetches are logged in its clock."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        undo = p.locator(".desk-undo")
+        agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+        expect(undo).to_have_attribute("title", "Undo bypass delay")
+        expect(undo).to_be_enabled()
+        p.evaluate("""() => {
+          window.__log = []; window.__flips = 0;
+          const key = document.querySelector('.desk-undo');
+          new MutationObserver((records) => { window.__flips += records.length; })
+            .observe(key, { attributes: true, attributeFilter: ['disabled'] });
+          const real = window.fetch;
+          window.fetch = async (path, opts = {}) => {
+            const method = opts.method || 'GET';
+            if (method === 'GET' && path === '/undo') window.__log.push(['read', performance.now()]);
+            const r = await real(path, opts);
+            if (method === 'POST' && path === '/live/parameter') window.__log.push(['landed', performance.now()]);
+            return r;
+          };
+        }""")
+        b = p.locator('.desk-dial[aria-label="overdrive Drive"]').bounding_box()
+        x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+        p.mouse.move(x, y)
+        p.mouse.down()
+        for i in range(1, 25):
+            p.mouse.move(x, y - 4 * i)
+            p.wait_for_timeout(40)
+        p.mouse.up()
+        p.wait_for_timeout(1500)  # rested: the one read, and a poll's
+        log = p.evaluate("() => window.__log")
+        landed = [t for what, t in log if what == "landed"]
+        reads = [t for what, t in log if what == "read"]
+        assert len(landed) >= 18, landed
+        assert [t for t in reads if landed[0] < t < landed[-1]] == [], "no read while the dial moves"
+        assert 1 <= len([t for t in reads if t > landed[0]]) <= 3, reads
+        assert p.evaluate("() => window.__flips") == 0, "the key never went off"
+        expect(undo).to_be_enabled()
+        expect(undo).not_to_have_attribute("title", "Undo bypass delay")  # the dial's step, once read
+        page.close()
+
+
+def test_undo_pressed_before_the_page_reads_finds_nothing_left_and_says_so(browser):
+    """A press while the step is stale waits for GET /undo; where that says
+    there is nothing left (another page undid it all meanwhile) the line says
+    so and nothing is sent."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        undo = p.locator(".desk-undo")
+        agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "overdrive", "bypassed": True})
+        expect(undo).to_have_attribute("title", "Undo bypass overdrive")
+        held, sent, holding = [], [], [True]
+        p.route("**/undo", lambda route: held.append(route) if holding and route.request.method == "GET"
+                else route.fallback())
+        p.on("request", lambda r: sent.append(r.post_data_json)
+             if r.method == "POST" and r.url.endswith("/undo") else None)
+        p.locator('.desk-unit[data-unit="delay"] .desk-light').click()
+        until(lambda: s.rig.bypassed["delay"] is True)
+        for _ in range(2):  # elsewhere: the light, then the overdrive
+            assert agent_client.ask(s.url, "POST", "/undo", {"restart": False})[0] == 200
+        assert s.rig.bypassed["delay"] is False and s.rig.bypassed["overdrive"] is False
+        expect(undo).to_be_enabled()
+        undo.click()
+        expect(undo).to_have_attribute("title", "Undoing…")
+        holding.clear()
+        for route in held:
+            route.fallback()
+        expect(p.locator(".desk-msg-text")).to_have_text("Nothing to undo")
+        expect(undo).to_have_attribute("title", "Nothing to undo")
+        assert sent == []
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
 def test_where_undo_must_ask_its_key_asks_and_a_second_press_answers(browser):
     """The agent holds an Undo that would drop unsaved changes (`unsaved`):
     the rack asks "Drop changes?" in its activity zone; the desk's key turns
