@@ -1053,7 +1053,11 @@ def test_a_narrow_window_never_starts_it_and_has_no_line_about_it(opened):
     v = opened(width=800)
     state = v.refused()
     assert "900 px" in state["why"] and not state["loaded"]
-    assert not v.page.locator(".visualiser-settings").is_visible()
+    # No line about it: the desk's message line says nothing of the
+    # visualiser; only Help, opened, says why it does not start.
+    assert "isualiser" not in (v.page.locator(".desk-msg").get_attribute("title") or "")
+    vis_settings(v.page)
+    expect(vis_note(v.page)).to_have_text("Only in a window at least 900 px wide.")
 
 
 def test_it_starts_only_while_a_rig_is_running_and_goes_when_it_stops(opened, served):

@@ -18,8 +18,12 @@ Step 14 made the desk the page at `/` and removed the rack, the stage and New ri
 | gap (removed, no counterpart) | 3 |
 | **removed or ported, in the table** | **162** |
 | desk tests edited, or removed as contrasts (section 2) | 32 |
-| kept tests edited (section 3) | 5 |
+| kept tests edited (section 3) | 6 |
 | not migrated, still failing (section 4) | 354 |
+| &nbsp;&nbsp;of which replaced | 122 |
+| &nbsp;&nbsp;of which portable | 153 |
+| &nbsp;&nbsp;of which gap | 61 |
+| &nbsp;&nbsp;of which dropped by design | 18 |
 
 A parametrised test counts once per parameter.
 
@@ -192,7 +196,7 @@ A parametrised test counts once per parameter.
 
 ### Gaps for the owner
 
-The desk draws no offers on its message line, so these old steps have no counterpart. Either the desk gains them, or they are dropped:
+The desk draws no offers on its message line, so these old steps have no counterpart. Either the desk gains them, or the owner drops them. Section 4's "Feature gaps for the owner" groups these with the rest by feature:
 
 - `test_ui_midi_assign.py::test_a_pedal_on_a_parameter_from_the_effects_row_offers_the_restart`: all but the last: the desk draws no offer on its line, so there is no Restart to press (GAP, flagged)
 - `test_ui_midi_assign.py::test_a_pedal_on_a_channels_volume_from_its_strip`: from the channel panel: options, file, Pedals list. The desk's fader has no 'driven by pedal' for a volume pedal (its 'Pedal sets it' is a blend's: test_ui_desk_mix.py), so that line is not held (GAP, flagged)
@@ -250,420 +254,494 @@ Desk tests were edited only where they referred to an old screen as a contrast. 
 | `test_ui_visualiser.py::test_a_software_renderer_is_refused` | as above |
 | `test_ui_visualiser.py::test_the_rigs_output_is_asked_for_heard_renewed_and_given_back` | as above |
 | `test_ui_visualiser.py::test_a_lost_context_on_an_equaliser_look_is_as_on_butterchurn` | as above |
-| `test_ui_visualiser.py::test_a_narrow_window_never_starts_it_and_has_no_line_about_it` | NOT edited, flagged: its second assert (the foot line not visible) now holds on any width, since the foot line is never shown on the desk; the first (refused under 900 px) still holds |
+| `test_ui_visualiser.py::test_a_narrow_window_never_starts_it_and_has_no_line_about_it` | its second assert (the old foot line not visible) held on any width, since the foot line is never shown on the desk (html.on-desk), so it checked nothing. Now it checks the desk's own: the message line's title says nothing of the visualiser, and Help's note, opened, says "Only in a window at least 900 px wide." The first assert (refused under 900 px) is as it was |
 
-## 4. Not migrated: old-page tests still in the tree, still failing
+## 4. Not migrated: old-page tests still in the tree, classified
 
-These 354 tests drive the rack or the stage, which are gone. They are not deleted, because none of them has had a replacement checked yet. Each still needs a row in section 1, made the same way: find the desk test that holds what it held, port it, or flag it as a gap. Several hold features the desk does not have, such as the stage's take-name field and its tiles, or Add channel on a running rig. Others hold the old rack's minimised rows, which the desk dropped by design. The pure `rig.js` tests in these files pass and stay, and so do the `rig.js` functions they test.
+These 354 tests drive the rack or the stage, which are gone. None is deleted: each is still in the tree and still failing. Each is classified here, by reading the desk test's asserts, not its name. A parametrised test's parameters share one class.
 
+- **replaced**: a desk test already holds what it held; it is named. These can be removed with a section 1 row.
+- **portable**: the desk does it, but no desk test holds it yet; the test needs rewriting against the desk.
+- **gap**: the desk lacks the behaviour. The test and what it tests stay until the owner decides (PLAN.md section 3: "A test with no replacement stays, and so does the thing it tests").
+- **dropped by design**: only where PLAN.md says so in so many words; the line is quoted.
+
+| class | ids | functions |
+|---|---|---|
+| replaced | 122 | 99 |
+| portable | 153 | 140 |
+| gap | 61 | 43 |
+| dropped by design | 18 | 18 |
+| **total** | **354** | **300** |
+
+### Feature gaps for the owner
+
+Every gap above, grouped by what the player loses, with the three gaps removed in section 1 and the steps missing from its five "ported (part)" rows. Size is a rough guess at the work on the desk: S a day or less, M a few days, L a week or more.
+
+| feature | what it does for the player | size | old tests that hold it |
+|---|---|---|---|
+| TAKENAME | Name a take before recording: a field prefilled with the agent's next name, typed over, checked against the naming rule before it is sent, and the take number always in view. | M | `test_ui.py::test_a_default_selected_whole_stays_selected_whole_when_a_longer_one_replaces_it`<br>`test_ui.py::test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[no 2D context]`<br>`test_ui.py::test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[the ruler has no width]`<br>`test_ui.py::test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[the ruler throws]`<br>`test_ui.py::test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[there is no ruler]`<br>`test_ui.py::test_a_name_the_rule_refuses_is_said_before_sending_and_a_reused_one_warns`<br>`test_ui.py::test_a_new_default_keeps_the_caret_the_player_placed`<br>`test_ui.py::test_a_press_into_the_untouched_field_leaves_the_default_selected_once_released[0]`<br>`test_ui.py::test_a_press_into_the_untouched_field_leaves_the_default_selected_once_released[250]`<br>`test_ui.py::test_an_emptied_field_goes_back_to_the_default`<br>`test_ui.py::test_an_untouched_field_follows_the_agent_through_midnight_and_a_rig_switch`<br>`test_ui.py::test_record_and_stop_do_not_move_between_a_press_and_its_release[bottom]`<br>`test_ui.py::test_record_and_stop_do_not_move_between_a_press_and_its_release[top]`<br>`test_ui.py::test_text_the_browser_enlarges_past_its_computed_size_is_measured_as_it_is_drawn`<br>`test_ui.py::test_the_line_under_the_field_follows_what_is_typed_and_the_field_is_left_alone`<br>`test_ui.py::test_the_take_name_is_prefilled_with_the_agents_default_which_record_uses`<br>`test_ui.py::test_the_take_number_is_always_on_the_page_whatever_the_rigs_name[1280-900]`<br>`test_ui.py::test_the_take_number_is_always_on_the_page_whatever_the_rigs_name[390-844]`<br>`test_ui.py::test_two_pages_show_the_same_next_name_and_each_gets_a_take_of_its_own`<br>`test_ui.py::test_typing_replaces_the_default_and_what_is_typed_is_kept_until_it_is_used`<br>`test_ui_tabs.py::test_the_take_name_on_the_stage_survives_a_pedal_and_a_tab_switch_on_the_rack` |
+| OFFERS | Offers on the message line: a Restart, Save & drop or Switch button attached to a result, pressed from where the result is said. The desk says these things in words only. | L | `test_ui_mute_all.py::test_a_drop_refused_for_unsaved_work_offers_save_and_drop`<br>`test_ui_midi_assign.py::test_a_pedal_on_a_parameter_from_the_effects_row_offers_the_restart` (ported (part): the Restart offer)<br>`test_ui_midi_assign.py::test_a_save_as_whose_file_waits_for_a_restart_says_so_and_offers_it` (ported (part): the Restart offer)<br>`test_ui_midi_assign.py::test_a_sweep_refused_for_unsaved_work_is_saved_then_assigned_and_the_restart_offered` (ported (part): the Restart offer)<br>`test_ui.py::test_a_new_rig_is_made_from_the_pickers_screen_and_offered_to_switch_to` (ported (part): the Switch offer) |
+| SAVEASSIGN | Save & assign: a pedal sweep refused for unsaved work saves the rig and then assigns, in one press, following only its own save. It was an offer, so it rides on OFFERS. | M | `test_ui_midi_assign.py::test_save_then_assign_waits_for_its_own_save_and_is_off_while_one_runs` (gap, removed in section 1)<br>`test_ui_midi_assign.py::test_save_then_assign_assigns_nothing_when_its_save_is_refused` (gap, removed in section 1)<br>`test_ui_midi_assign.py::test_a_sweep_refused_for_unsaved_work_is_saved_then_assigned_and_the_restart_offered` (ported (part): Save & assign) |
+| BROKEN | The broken state: when Sushi or the amp has crashed or a start failed, a band at the foot says so with the fix (Start again, Stop) to press, without moving anything. | M | `test_ui_broken_meters.py::test_a_crashed_amp_is_broken_on_both_screens_with_its_fix_working_locked[rack]`<br>`test_ui_broken_meters.py::test_a_crashed_amp_is_broken_on_both_screens_with_its_fix_working_locked[stage]`<br>`test_ui_broken_meters.py::test_a_failed_start_is_broken_and_start_again_runs_it_once_more`<br>`test_ui_broken_meters.py::test_broken_coming_moves_nothing_on_the_page_and_sits_at_the_foot_in_view[rack-1280]`<br>`test_ui_broken_meters.py::test_broken_coming_moves_nothing_on_the_page_and_sits_at_the_foot_in_view[rack-390]`<br>`test_ui_broken_meters.py::test_broken_coming_moves_nothing_on_the_page_and_sits_at_the_foot_in_view[stage-390]`<br>`test_ui_broken_meters.py::test_broken_fits_a_phone_without_sideways_scroll`<br>`test_ui_broken_meters.py::test_stop_from_broken_asks_and_a_no_changes_nothing` |
+| STEPS | The stage's half-dB step buttons on a volume: one press moves 0.5 dB, a hold repeats and always stops, and the master stops at 0 dB. | M | `test_ui_limiter.py::test_a_master_over_the_top_is_not_turned_down_by_a_step_up`<br>`test_ui_stage.py::test_a_held_step_button_repeats_at_a_steady_rate_and_stops_when_let_go`<br>`test_ui_stage.py::test_a_hold_keeps_the_visualiser_away_and_its_dismissal_steps_nothing`<br>`test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[slid off the button]`<br>`test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[the lock engaged]`<br>`test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[the page hidden]`<br>`test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[the region drawn again]`<br>`test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[the window losing the focus]`<br>`test_ui_stage.py::test_a_hold_whose_release_is_never_heard_stops_at_six_db`<br>`test_ui_stage.py::test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[1280]`<br>`test_ui_stage.py::test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[320]`<br>`test_ui_stage.py::test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[390]`<br>`test_ui_stage.py::test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[1280]`<br>`test_ui_stage.py::test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[320]`<br>`test_ui_stage.py::test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[390]` |
+| ADDCHAN | Add channel to the running rig, new or copied from another rig's channel, with the reload it then offers. | M | `test_ui.py::test_a_channel_is_added_to_the_running_rig_and_a_reload_is_offered`<br>`test_ui_channel_load.py::test_a_channel_is_added_from_another_rigs_channel` |
+| NOTPLAYING | Pedals says 'Not playing yet' for a pedal map the file has and the running rig does not, with Restart beside it. | S | `test_ui_midi_assign.py::test_a_file_whose_map_waits_for_a_restart_offers_it_in_pedals` (gap, removed in section 1) |
+| DRIVENVOL | A volume fader with a pedal on it says 'driven by pedal' (the desk says 'Pedal sets it' only for a blend). | S | `test_ui_midi_assign.py::test_a_pedal_on_a_channels_volume_from_its_strip` (ported (part): 'driven by pedal') |
+| BACK | Back: go to the song before in the setlist, and round from the first to the last. | S | `test_ui_song_band.py::test_back_and_leave_in_the_slim_row_keep_the_focus`<br>`test_ui_song_band.py::test_back_goes_to_the_song_before_and_round_from_the_first` |
+| SETLISTDRAG | Drag a rig from the library into a gap in a setlist (the desk adds by its Add key at a chosen place). | S | `test_ui_setlists.py::test_a_drag_let_go_away_from_the_setlist_adds_nothing`<br>`test_ui_setlists.py::test_a_rig_dragged_from_the_library_lands_in_the_gap_and_undo_takes_it_out` |
+| TABMARKS | A channel's tab is marked when its amp stops or its models cannot be listed, so a fault on a hidden channel shows. | S | `test_ui_tabs.py::test_an_amp_that_stops_is_said_on_its_tab_while_another_is_open`<br>`test_ui_tabs.py::test_an_amp_whose_models_cannot_be_listed_marks_its_tab` |
+| MONOMARK | A plugin that turns the chain mono is marked mono on its unit in the rack. | S | `test_ui_knobs.py::test_a_copy_given_a_null_role_is_nowhere_and_its_plugin_is_marked_mono[rack]`<br>`test_ui_knobs.py::test_a_copy_given_a_null_role_is_nowhere_and_its_plugin_is_marked_mono[stage]`<br>`test_ui_knobs.py::test_a_mono_plugin_with_nothing_stereo_before_it_is_marked_mono_quietly` |
+| TYPEDVOL | A volume half typed into a strip is kept and given back when the strips are drawn again. | S | `test_ui_knobs.py::test_a_half_typed_volume_is_given_back_when_the_strips_must_be_rebuilt`<br>`test_ui_knobs.py::test_a_half_typed_volume_survives_a_master_chain_change` |
+| PHONEURL | The page says the address a phone can open, or that the agent listens on this machine only. | S | `test_ui_phone.py::test_the_rack_says_localhost_only_when_it_is`<br>`test_ui_phone.py::test_the_rack_shows_the_phones_url_when_the_agent_listens_on_the_network` |
+| NOTMEASURED | The status says the rig is up and, beside it, that its sound is not measured, so up is never read as proof of sound (R.rigStatus's detail; the desk's Rig plate does not show it). | S | `test_ui.py::test_one_glance_says_which_rig_whether_it_is_up_and_what_is_not_measured` |
+
+### The classification
 
 **test_ui.py** (39)
 
-- `test_a_channel_is_added_to_the_running_rig_and_a_reload_is_offered`
-- `test_a_default_selected_whole_stays_selected_whole_when_a_longer_one_replaces_it`
-- `test_a_down_rig_is_a_state_and_the_page_does_not_ask_it_for_anything`
-- `test_a_live_that_fails_while_the_rig_is_up_is_still_the_error_it_is`
-- `test_a_load_update_leaves_the_lock_button_and_its_focus_alone`
-- `test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[no 2D context]`
-- `test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[the ruler has no width]`
-- `test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[the ruler throws]`
-- `test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[there is no ruler]`
-- `test_a_mono_plugin_added_is_one_card_and_one_change_and_its_copy_is_not_shown`
-- `test_a_name_the_rule_refuses_is_said_before_sending_and_a_reused_one_warns`
-- `test_a_name_the_rule_refuses_is_said_before_sending_and_a_taken_one_by_the_agent`
-- `test_a_new_default_keeps_the_caret_the_player_placed`
-- `test_a_page_opened_mid_take_shows_it_running`
-- `test_a_press_into_the_untouched_field_leaves_the_default_selected_once_released[0]`
-- `test_a_press_into_the_untouched_field_leaves_the_default_selected_once_released[250]`
-- `test_a_refusal_from_the_agent_is_shown_with_its_reason`
-- `test_a_save_after_an_add_and_a_remove_writes_them_and_nothing_is_unsaved`
-- `test_a_switch_made_by_restart_says_why`
-- `test_a_switch_made_live_says_so`
-- `test_a_take_the_agent_refuses_shows_its_reason`
-- `test_after_a_save_a_change_is_unsaved_again_and_so_is_an_undo`
-- `test_an_emptied_field_goes_back_to_the_default`
-- `test_an_untouched_field_follows_the_agent_through_midnight_and_a_rig_switch`
-- `test_one_glance_says_which_rig_whether_it_is_up_and_what_is_not_measured`
-- `test_record_and_stop_do_not_move_between_a_press_and_its_release[bottom]`
-- `test_record_and_stop_do_not_move_between_a_press_and_its_release[top]`
-- `test_save_writes_the_running_rigs_file_in_place_and_says_it_is_not_committed`
-- `test_text_the_browser_enlarges_past_its_computed_size_is_measured_as_it_is_drawn`
-- `test_the_elapsed_time_ticks_and_follows_the_recorders_clock`
-- `test_the_line_under_the_field_follows_what_is_typed_and_the_field_is_left_alone`
-- `test_the_model_list_arriving_rebuilds_no_fader_under_the_hand`
-- `test_the_racks_empty_message_follows_the_rig_through_a_start_that_fails`
-- `test_the_take_name_is_prefilled_with_the_agents_default_which_record_uses`
-- `test_the_take_number_is_always_on_the_page_whatever_the_rigs_name[1280-900]`
-- `test_the_take_number_is_always_on_the_page_whatever_the_rigs_name[390-844]`
-- `test_the_updaters_stay_flat_as_the_amp_region_is_rebuilt`
-- `test_two_pages_show_the_same_next_name_and_each_gets_a_take_of_its_own`
-- `test_typing_replaces_the_default_and_what_is_typed_is_kept_until_it_is_used`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_channel_is_added_to_the_running_rig_and_a_reload_is_offered` | gap | ADDCHAN |  |
+| `test_a_default_selected_whole_stays_selected_whole_when_a_longer_one_replaces_it` | gap | TAKENAME |  |
+| `test_a_down_rig_is_a_state_and_the_page_does_not_ask_it_for_anything` | portable |  | the desk's lamps and Rig plate with the rig down; /live not asked |
+| `test_a_live_that_fails_while_the_rig_is_up_is_still_the_error_it_is` | portable |  | the Engine lamp red with Sushi's words while the rig is up |
+| `test_a_load_update_leaves_the_lock_button_and_its_focus_alone` | portable |  | the Mode plate's key keeps the focus through Load plate updates |
+| `test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[no 2D context]` | gap | TAKENAME |  |
+| `test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[the ruler has no width]` | gap | TAKENAME |  |
+| `test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[the ruler throws]` | gap | TAKENAME |  |
+| `test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[there is no ruler]` | gap | TAKENAME |  |
+| `test_a_mono_plugin_added_is_one_card_and_one_change_and_its_copy_is_not_shown` | portable |  | the desk's Plugins tab adds a mono plugin; its hidden copy is no unit |
+| `test_a_name_the_rule_refuses_is_said_before_sending_and_a_reused_one_warns` | gap | TAKENAME |  |
+| `test_a_name_the_rule_refuses_is_said_before_sending_and_a_taken_one_by_the_agent` | portable |  | the Rigs tab's Save as field |
+| `test_a_new_default_keeps_the_caret_the_player_placed` | gap | TAKENAME |  |
+| `test_a_page_opened_mid_take_shows_it_running` | portable |  | a second desk opened mid-take |
+| `test_a_press_into_the_untouched_field_leaves_the_default_selected_once_released[0]` | gap | TAKENAME |  |
+| `test_a_press_into_the_untouched_field_leaves_the_default_selected_once_released[250]` | gap | TAKENAME |  |
+| `test_a_refusal_from_the_agent_is_shown_with_its_reason` | portable |  | a refused desk Save on the line |
+| `test_a_save_after_an_add_and_a_remove_writes_them_and_nothing_is_unsaved` | portable |  | Save on the Rig plate after a desk add and remove; comments kept |
+| `test_a_switch_made_by_restart_says_why` | portable |  | the line's title for a switch the agent made by restart |
+| `test_a_switch_made_live_says_so` | replaced | `test_ui_desk_ported.py::test_a_new_rig_is_made_from_the_desks_form_and_offered_to_switch_to` | the line's title says the switch was live |
+| `test_a_take_the_agent_refuses_shows_its_reason` | portable |  | a refused Record on the line |
+| `test_after_a_save_a_change_is_unsaved_again_and_so_is_an_undo` | portable |  | desk Save's count and the desk Undo's title |
+| `test_an_emptied_field_goes_back_to_the_default` | gap | TAKENAME |  |
+| `test_an_untouched_field_follows_the_agent_through_midnight_and_a_rig_switch` | gap | TAKENAME |  |
+| `test_one_glance_says_which_rig_whether_it_is_up_and_what_is_not_measured` | gap | NOTMEASURED | rig name and Up are the Rig plate's (test_ui_desk.py); "sound not measured" is not on the desk |
+| `test_record_and_stop_do_not_move_between_a_press_and_its_release[bottom]` | gap | TAKENAME |  |
+| `test_record_and_stop_do_not_move_between_a_press_and_its_release[top]` | gap | TAKENAME |  |
+| `test_save_writes_the_running_rigs_file_in_place_and_says_it_is_not_committed` | portable |  | desk Save; the commit note in the line's title |
+| `test_text_the_browser_enlarges_past_its_computed_size_is_measured_as_it_is_drawn` | gap | TAKENAME |  |
+| `test_the_elapsed_time_ticks_and_follows_the_recorders_clock` | portable |  | the Record well's time |
+| `test_the_line_under_the_field_follows_what_is_typed_and_the_field_is_left_alone` | gap | TAKENAME |  |
+| `test_the_model_list_arriving_rebuilds_no_fader_under_the_hand` | portable |  | the amp unit's dials kept under a hand as /amp/models answers |
+| `test_the_racks_empty_message_follows_the_rig_through_a_start_that_fails` | portable |  | the Rig plate's word through a start that fails |
+| `test_the_take_name_is_prefilled_with_the_agents_default_which_record_uses` | gap | TAKENAME |  |
+| `test_the_take_number_is_always_on_the_page_whatever_the_rigs_name[1280-900]` | gap | TAKENAME |  |
+| `test_the_take_number_is_always_on_the_page_whatever_the_rigs_name[390-844]` | gap | TAKENAME |  |
+| `test_the_updaters_stay_flat_as_the_amp_region_is_rebuilt` | portable |  | window.sushiRigUpdaters still exists; count them over the desk amp panel |
+| `test_two_pages_show_the_same_next_name_and_each_gets_a_take_of_its_own` | gap | TAKENAME |  |
+| `test_typing_replaces_the_default_and_what_is_typed_is_kept_until_it_is_used` | gap | TAKENAME |  |
 
 **test_ui_activity.py** (18)
 
-- `test_a_change_from_another_page_is_said_as_made_elsewhere_and_ones_own_are_not`
-- `test_a_question_is_answered_from_the_bar_for_the_strip_it_was_asked_for`
-- `test_a_refusal_said_again_is_new_and_takes_its_own_time_and_place`
-- `test_a_result_gone_is_kept_in_the_past_list_with_its_time`
-- `test_a_write_whose_answer_never_came_is_not_said_as_made_elsewhere`
-- `test_an_open_question_is_the_one_place_for_its_offer`
-- `test_at_phone_width_the_top_is_two_rows_and_the_status_a_tap_away`
-- `test_on_a_laptop_the_rigs_name_and_state_are_never_cut[1280]`
-- `test_on_a_laptop_the_rigs_name_and_state_are_never_cut[1440]`
-- `test_on_a_phone_a_question_more_and_undo_are_one_row`
-- `test_on_a_phone_every_question_waiting_is_counted_and_its_strip_marked`
-- `test_results_beyond_the_bars_room_are_in_more_and_answerable_there`
-- `test_the_activity_stays_in_view_once_the_header_has_scrolled_away`
-- `test_the_focus_stays_on_yes_when_the_bar_is_drawn_again_and_enter_answers`
-- `test_the_pages_own_undo_is_never_said_as_made_elsewhere`
-- `test_the_racks_top_is_status_then_controls_then_the_activity_with_undo`
-- `test_the_stage_has_the_same_activity_zone_with_undo_and_stop_asked_there`
-- `test_the_status_is_no_control_on_a_laptop`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_change_from_another_page_is_said_as_made_elsewhere_and_ones_own_are_not` | portable |  |  |
+| `test_a_question_is_answered_from_the_bar_for_the_strip_it_was_asked_for` | replaced | `test_ui_desk_mix.py::test_a_removal_the_agent_asks_about_arms_the_key_again_with_its_question` | the desk asks on the channel's own key (ASK) |
+| `test_a_refusal_said_again_is_new_and_takes_its_own_time_and_place` | replaced | `test_ui_desk.py::test_the_message_line_says_the_newest_thing_and_keeps_all_of_it_for_its_title` |  |
+| `test_a_result_gone_is_kept_in_the_past_list_with_its_time` | replaced | `test_ui_desk_tabs.py::test_a_long_message_is_read_whole_in_messages_and_kept_once_it_leaves_the_line` |  |
+| `test_a_write_whose_answer_never_came_is_not_said_as_made_elsewhere` | portable |  |  |
+| `test_an_open_question_is_the_one_place_for_its_offer` | dropped by design | PLAN.md section 2: (decisions table) 'One rule for "are you sure?" \| Yes: fewer questions'; step 11: "Stop confirms on the Stop button (#280.7)." (the question is asked on the key pressed, not in a bar) |  |
+| `test_at_phone_width_the_top_is_two_rows_and_the_status_a_tap_away` | replaced | `test_ui_desk_phone.py::test_a_phone_gets_the_desk_stacked_with_what_is_played_first` |  |
+| `test_on_a_laptop_the_rigs_name_and_state_are_never_cut[1280]` | portable |  | the Rig plate |
+| `test_on_a_laptop_the_rigs_name_and_state_are_never_cut[1440]` | portable |  | the Rig plate |
+| `test_on_a_phone_a_question_more_and_undo_are_one_row` | dropped by design | PLAN.md section 2: (decisions table) 'One rule for "are you sure?" \| Yes: fewer questions'; step 11: "Stop confirms on the Stop button (#280.7)." (the question is asked on the key pressed, not in a bar) |  |
+| `test_on_a_phone_every_question_waiting_is_counted_and_its_strip_marked` | dropped by design | PLAN.md section 2: (decisions table) 'One rule for "are you sure?" \| Yes: fewer questions'; step 11: "Stop confirms on the Stop button (#280.7)." (the question is asked on the key pressed, not in a bar) |  |
+| `test_results_beyond_the_bars_room_are_in_more_and_answerable_there` | replaced | `test_ui_desk_tabs.py::test_messages_are_listed_newest_first_each_whole_and_once` |  |
+| `test_the_activity_stays_in_view_once_the_header_has_scrolled_away` | portable |  | the message line in view on the stacked desk |
+| `test_the_focus_stays_on_yes_when_the_bar_is_drawn_again_and_enter_answers` | dropped by design | PLAN.md section 2: (decisions table) 'One rule for "are you sure?" \| Yes: fewer questions'; step 11: "Stop confirms on the Stop button (#280.7)." (the question is asked on the key pressed, not in a bar) | no Yes or No: the key asks and a second press answers |
+| `test_the_pages_own_undo_is_never_said_as_made_elsewhere` | portable |  |  |
+| `test_the_racks_top_is_status_then_controls_then_the_activity_with_undo` | replaced | `test_ui_desk.py::test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions` |  |
+| `test_the_stage_has_the_same_activity_zone_with_undo_and_stop_asked_there` | dropped by design | PLAN.md section 2: (decisions table) "The separate stage screen on a laptop \| Goes" |  |
+| `test_the_status_is_no_control_on_a_laptop` | portable |  | the Status plate |
 
 **test_ui_broken_meters.py** (17)
 
-- `test_a_crashed_amp_is_broken_on_both_screens_with_its_fix_working_locked[rack]`
-- `test_a_crashed_amp_is_broken_on_both_screens_with_its_fix_working_locked[stage]`
-- `test_a_failed_start_is_broken_and_start_again_runs_it_once_more`
-- `test_a_read_that_fails_fades_the_meters_and_says_nothing`
-- `test_a_takes_stem_plays_in_the_browsers_own_audio_and_saves`
-- `test_broken_coming_moves_nothing_on_the_page_and_sits_at_the_foot_in_view[rack-1280]`
-- `test_broken_coming_moves_nothing_on_the_page_and_sits_at_the_foot_in_view[rack-390]`
-- `test_broken_coming_moves_nothing_on_the_page_and_sits_at_the_foot_in_view[stage-390]`
-- `test_broken_fits_a_phone_without_sideways_scroll`
-- `test_each_stem_has_a_meter_of_its_peak_and_hold_in_dbfs_and_a_clip_goes_red`
-- `test_stop_from_broken_asks_and_a_no_changes_nothing`
-- `test_sushi_not_answering_is_broken`
-- `test_takes_not_read_is_said_in_the_activity_zone`
-- `test_takes_on_the_rack_beside_the_folder`
-- `test_the_meters_are_read_only_while_a_take_runs_on_the_stage_and_cost_nothing_after`
-- `test_the_record_bar_says_the_hours_left_and_the_detail_on_hover`
-- `test_the_record_bar_with_meters_fits_a_phone_without_sideways_scroll`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_crashed_amp_is_broken_on_both_screens_with_its_fix_working_locked[rack]` | gap | BROKEN | the Amp lamp is red (test_ui_desk.py); the fix is not offered |
+| `test_a_crashed_amp_is_broken_on_both_screens_with_its_fix_working_locked[stage]` | gap | BROKEN | the Amp lamp is red (test_ui_desk.py); the fix is not offered |
+| `test_a_failed_start_is_broken_and_start_again_runs_it_once_more` | gap | BROKEN |  |
+| `test_a_read_that_fails_fades_the_meters_and_says_nothing` | portable |  |  |
+| `test_a_takes_stem_plays_in_the_browsers_own_audio_and_saves` | replaced | `test_ui_desk_tabs.py::test_open_folder_and_the_takes_played_and_saved_from_the_takes_tab_in_play` |  |
+| `test_broken_coming_moves_nothing_on_the_page_and_sits_at_the_foot_in_view[rack-1280]` | gap | BROKEN |  |
+| `test_broken_coming_moves_nothing_on_the_page_and_sits_at_the_foot_in_view[rack-390]` | gap | BROKEN |  |
+| `test_broken_coming_moves_nothing_on_the_page_and_sits_at_the_foot_in_view[stage-390]` | gap | BROKEN |  |
+| `test_broken_fits_a_phone_without_sideways_scroll` | gap | BROKEN |  |
+| `test_each_stem_has_a_meter_of_its_peak_and_hold_in_dbfs_and_a_clip_goes_red` | replaced | `test_ui_desk_left.py::test_the_meters_stand_in_the_well_one_a_stem_red_at_a_clip` |  |
+| `test_stop_from_broken_asks_and_a_no_changes_nothing` | gap | BROKEN |  |
+| `test_sushi_not_answering_is_broken` | replaced | `test_ui_desk.py::test_each_fault_lights_its_own_lamp_red_with_its_words_in_the_title` |  |
+| `test_takes_not_read_is_said_in_the_activity_zone` | replaced | `test_ui_desk_tabs.py::test_the_takes_tab_says_its_folder_and_open_folder_only_works_on_this_machine` |  |
+| `test_takes_on_the_rack_beside_the_folder` | replaced | `test_ui_desk_tabs.py::test_the_takes_tab_says_its_folder_and_open_folder_only_works_on_this_machine` |  |
+| `test_the_meters_are_read_only_while_a_take_runs_on_the_stage_and_cost_nothing_after` | portable |  |  |
+| `test_the_record_bar_says_the_hours_left_and_the_detail_on_hover` | replaced | `test_ui_desk_left.py::test_the_record_plate_says_its_state_once_and_its_key_is_record_or_stop` |  |
+| `test_the_record_bar_with_meters_fits_a_phone_without_sideways_scroll` | replaced | `test_ui_desk_phone.py::test_nothing_moves_through_the_rig_down_and_up_recording_a_song_a_message_and_an_arm` |  |
 
 **test_ui_channel_load.py** (8)
 
-- `test_a_channel_is_added_from_another_rigs_channel`
-- `test_a_channel_is_loaded_with_its_rigs_amp_after_restart`
-- `test_a_channel_of_another_rig_is_loaded_and_the_page_shows_its_plugins`
-- `test_a_load_is_taken_back_by_the_one_undo_held_while_locked`
-- `test_a_load_with_unsaved_work_offers_to_drop_it`
-- `test_a_loads_answer_stays_with_its_channel_and_its_second_tap_goes_there`
-- `test_a_waiting_loads_panel_stays_open_until_its_answer_is_seen`
-- `test_the_picker_lists_every_rigs_channels_as_rig_slash_channel`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_channel_is_added_from_another_rigs_channel` | gap | ADDCHAN |  |
+| `test_a_channel_is_loaded_with_its_rigs_amp_after_restart` | portable |  |  |
+| `test_a_channel_of_another_rig_is_loaded_and_the_page_shows_its_plugins` | replaced | `test_ui_desk_mix.py::test_load_makes_the_old_strips_call` |  |
+| `test_a_load_is_taken_back_by_the_one_undo_held_while_locked` | portable |  |  |
+| `test_a_load_with_unsaved_work_offers_to_drop_it` | portable |  | asked on the key, as a removal is |
+| `test_a_loads_answer_stays_with_its_channel_and_its_second_tap_goes_there` | portable |  |  |
+| `test_a_waiting_loads_panel_stays_open_until_its_answer_is_seen` | portable |  |  |
+| `test_the_picker_lists_every_rigs_channels_as_rig_slash_channel` | portable |  | the desk's picker offers spare / lead; that every rig's channels are listed is not held |
 
 **test_ui_channel_remove.py** (11)
 
-- `test_a_channel_is_removed_after_remove_and_its_strip_goes`
-- `test_a_channel_not_yet_playing_is_said_as_removed_from_the_file`
-- `test_a_load_and_a_removal_wait_for_each_other`
-- `test_a_removal_is_taken_back_by_the_one_undo_held_while_locked`
-- `test_a_removal_that_restarts_asks_restart_first`
-- `test_a_removal_with_unsaved_work_offers_to_drop_it`
-- `test_a_removal_written_and_not_switched_is_said_under_the_strips`
-- `test_midi_controls_on_the_channel_are_named_and_dropped_on_the_second_tap`
-- `test_no_lets_the_channel_be`
-- `test_the_last_channel_is_not_offered`
-- `test_what_a_removal_said_is_shown_under_its_own_rig_only`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_channel_is_removed_after_remove_and_its_strip_goes` | replaced | `test_ui_desk_mix.py::test_remove_asks_on_its_own_key_and_a_second_press_removes` |  |
+| `test_a_channel_not_yet_playing_is_said_as_removed_from_the_file` | portable |  |  |
+| `test_a_load_and_a_removal_wait_for_each_other` | portable |  |  |
+| `test_a_removal_is_taken_back_by_the_one_undo_held_while_locked` | portable |  |  |
+| `test_a_removal_that_restarts_asks_restart_first` | replaced | `test_ui_desk_mix.py::test_a_removal_the_agent_asks_about_arms_the_key_again_with_its_question` |  |
+| `test_a_removal_with_unsaved_work_offers_to_drop_it` | replaced | `test_ui_desk_mix.py::test_a_removal_the_agent_asks_about_arms_the_key_again_with_its_question` |  |
+| `test_a_removal_written_and_not_switched_is_said_under_the_strips` | portable |  |  |
+| `test_midi_controls_on_the_channel_are_named_and_dropped_on_the_second_tap` | replaced | `test_ui_desk_mix.py::test_midi_on_the_channel_is_named_and_dropped_on_the_armed_press` |  |
+| `test_no_lets_the_channel_be` | replaced | `test_ui_desk_mix.py::test_remove_is_let_go_after_a_while_on_escape_and_when_the_focus_leaves` |  |
+| `test_the_last_channel_is_not_offered` | replaced | `test_ui_desk_mix.py::test_the_channels_keys_say_what_they_do_and_remove_asks_on_its_own_key` |  |
+| `test_what_a_removal_said_is_shown_under_its_own_rig_only` | portable |  |  |
 
 **test_ui_knobs.py** (29)
 
-- `test_a_blended_faders_wheel_is_the_pages`
-- `test_a_channel_a_blend_drives_says_so_and_does_not_fight_the_pedal`
-- `test_a_copy_given_a_null_role_is_nowhere_and_its_plugin_is_marked_mono[rack]`
-- `test_a_copy_given_a_null_role_is_nowhere_and_its_plugin_is_marked_mono[stage]`
-- `test_a_drag_holds_a_whole_number_for_a_little_further`
-- `test_a_drag_of_n_pixels_moves_by_n_over_the_sweep_and_shift_by_a_tenth`
-- `test_a_field_left_untouched_never_sends_its_stale_text`
-- `test_a_focused_field_is_not_overwritten_by_a_poll`
-- `test_a_half_typed_volume_is_given_back_when_the_strips_must_be_rebuilt`
-- `test_a_half_typed_volume_survives_a_master_chain_change`
-- `test_a_mono_plugin_with_nothing_stereo_before_it_is_marked_mono_quietly`
-- `test_a_scroll_down_the_rack_passes_over_knobs_and_a_rested_one_turns`
-- `test_a_strips_fader_keeps_its_focus_and_element_through_a_busy_agent`
-- `test_a_value_is_typed_with_enter_escape_puts_it_back_and_nonsense_is_refused_in_place`
-- `test_a_wheel_over_a_knobs_label_or_text_is_the_pages`
-- `test_at_phone_width_the_desk_stacks_strips_then_chains_then_files[a wider fallback font]`
-- `test_at_phone_width_the_desk_stacks_strips_then_chains_then_files[page fonts]`
-- `test_at_phone_width_the_header_is_as_tall_whatever_its_tiles_read[a wider fallback font]`
-- `test_at_phone_width_the_header_is_as_tall_whatever_its_tiles_read[page fonts]`
-- `test_nothing_comes_or_goes_or_moves_when_values_change`
-- `test_revert_is_refused_with_unsaved_work_and_allowed_dropping_it`
-- `test_the_amp_fader_takes_a_typed_value_and_the_wheel`
-- `test_the_inputs_say_why_for_a_v1_run_and_new_rig_is_there`
-- `test_the_inputs_say_why_with_no_rig_and_new_rig_is_there`
-- `test_the_keys_step_and_go_to_the_ends`
-- `test_the_master_and_each_channels_volume_work_on_the_stage_once_unlocked`
-- `test_the_master_volume_is_on_the_racks_header_and_saved_as_the_masters_level`
-- `test_the_rack_is_a_mixing_desk_strips_left_chains_middle_files_right`
-- `test_the_wheel_steps_a_knob_a_notch_at_a_time_and_only_scrolls_it`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_blended_faders_wheel_is_the_pages` | portable |  |  |
+| `test_a_channel_a_blend_drives_says_so_and_does_not_fight_the_pedal` | replaced | `test_ui_desk_mix.py::test_a_fader_is_held_in_play_and_off_where_it_cannot_be_set` |  |
+| `test_a_copy_given_a_null_role_is_nowhere_and_its_plugin_is_marked_mono[rack]` | gap | MONOMARK |  |
+| `test_a_copy_given_a_null_role_is_nowhere_and_its_plugin_is_marked_mono[stage]` | gap | MONOMARK |  |
+| `test_a_drag_holds_a_whole_number_for_a_little_further` | portable |  |  |
+| `test_a_drag_of_n_pixels_moves_by_n_over_the_sweep_and_shift_by_a_tenth` | portable |  | the panel's knob (knob() in app.js) |
+| `test_a_field_left_untouched_never_sends_its_stale_text` | portable |  |  |
+| `test_a_focused_field_is_not_overwritten_by_a_poll` | portable |  |  |
+| `test_a_half_typed_volume_is_given_back_when_the_strips_must_be_rebuilt` | gap | TYPEDVOL |  |
+| `test_a_half_typed_volume_survives_a_master_chain_change` | gap | TYPEDVOL |  |
+| `test_a_mono_plugin_with_nothing_stereo_before_it_is_marked_mono_quietly` | gap | MONOMARK |  |
+| `test_a_scroll_down_the_rack_passes_over_knobs_and_a_rested_one_turns` | portable |  | wheelControl |
+| `test_a_strips_fader_keeps_its_focus_and_element_through_a_busy_agent` | replaced | `test_ui_desk_mix.py::test_the_focus_stays_on_its_strip_through_redraws` |  |
+| `test_a_value_is_typed_with_enter_escape_puts_it_back_and_nonsense_is_refused_in_place` | portable |  | the panel's value field |
+| `test_a_wheel_over_a_knobs_label_or_text_is_the_pages` | portable |  |  |
+| `test_at_phone_width_the_desk_stacks_strips_then_chains_then_files[a wider fallback font]` | replaced | `test_ui_desk_phone.py::test_a_phone_gets_the_desk_stacked_with_what_is_played_first` |  |
+| `test_at_phone_width_the_desk_stacks_strips_then_chains_then_files[page fonts]` | replaced | `test_ui_desk_phone.py::test_a_phone_gets_the_desk_stacked_with_what_is_played_first` |  |
+| `test_at_phone_width_the_header_is_as_tall_whatever_its_tiles_read[a wider fallback font]` | replaced | `test_ui_desk_phone.py::test_nothing_moves_on_the_stacked_desk_in_any_state` |  |
+| `test_at_phone_width_the_header_is_as_tall_whatever_its_tiles_read[page fonts]` | replaced | `test_ui_desk_phone.py::test_nothing_moves_on_the_stacked_desk_in_any_state` |  |
+| `test_nothing_comes_or_goes_or_moves_when_values_change` | replaced | `test_ui_desk_rack.py::test_nothing_moves_on_the_rack_in_any_state` |  |
+| `test_revert_is_refused_with_unsaved_work_and_allowed_dropping_it` | replaced | `test_ui_desk_library.py::test_revert_acts_at_once_and_the_agents_question_over_unsaved_work_arms_its_key` |  |
+| `test_the_amp_fader_takes_a_typed_value_and_the_wheel` | portable |  | the amp panel's levels |
+| `test_the_inputs_say_why_for_a_v1_run_and_new_rig_is_there` | portable |  |  |
+| `test_the_inputs_say_why_with_no_rig_and_new_rig_is_there` | portable |  |  |
+| `test_the_keys_step_and_go_to_the_ends` | portable |  |  |
+| `test_the_master_and_each_channels_volume_work_on_the_stage_once_unlocked` | replaced | `test_ui_desk_mix.py::test_play_holds_the_faders_and_more_says_edit_first_and_mute_and_master_stay_live` |  |
+| `test_the_master_volume_is_on_the_racks_header_and_saved_as_the_masters_level` | replaced | `test_ui_desk.py::test_master_sets_the_masters_level_as_the_racks_does` |  |
+| `test_the_rack_is_a_mixing_desk_strips_left_chains_middle_files_right` | replaced | `test_ui_desk.py::test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions` |  |
+| `test_the_wheel_steps_a_knob_a_notch_at_a_time_and_only_scrolls_it` | portable |  |  |
 
 **test_ui_library.py** (28)
 
-- `test_a_drawer_open_across_a_switch_adds_nothing_to_the_rig_switched_to`
-- `test_a_drawer_opened_while_health_does_not_answer_says_why_and_takes_the_rig_that_comes_back`
-- `test_a_locked_line_goes_when_the_page_is_unlocked`
-- `test_a_mono_plugin_comes_with_its_hidden_copy_and_its_remove_takes_both`
-- `test_a_plugin_the_agent_refuses_says_its_reason_in_place_and_sushi_is_not_touched`
-- `test_a_remove_refused_while_health_does_not_answer_ends_and_can_be_tried_again`
-- `test_an_add_a_move_and_a_remove_from_the_page_are_saved_with_the_files_comments`
-- `test_an_add_answered_while_health_does_not_answer_ends_on_its_own_rig`
-- `test_an_add_from_the_drawer_lands_in_its_place_and_no_other_row_is_rebuilt`
-- `test_an_add_in_flight_across_a_switch_is_said_as_the_rig_it_was_sent_to`
-- `test_an_add_over_the_cpu_budget_is_refused_in_place_with_the_load_measured`
-- `test_an_add_refused_while_health_does_not_answer_says_so_and_frees_its_name`
-- `test_another_device_adding_and_removing_moves_nothing_in_the_open_drawer`
-- `test_another_devices_add_and_remove_keep_a_drag_under_way_and_rebuild_no_row`
-- `test_at_a_phones_width_the_drawer_is_a_sheet_over_the_page_with_no_sideways_scroll[320]`
-- `test_at_a_phones_width_the_drawer_is_a_sheet_over_the_page_with_no_sideways_scroll[390]`
-- `test_each_place_sends_its_after_and_the_start_sends_first_through_the_page`
-- `test_locked_the_drawer_opens_to_browse_and_adding_and_removing_are_refused_in_place`
-- `test_moves_work_on_every_unit_shown_and_never_part_a_mono_plugin_from_its_copy`
-- `test_the_collapse_warning_is_shown_before_a_mono_plugin_follows_a_stereo_one`
-- `test_the_drawer_keeps_the_focus_and_escape_closes_it_from_anywhere`
-- `test_the_drawer_lists_the_library_by_kind_and_the_search_narrows_it_in_place`
-- `test_the_focus_goes_somewhere_sensible_when_what_it_came_from_has_gone`
-- `test_the_open_drawer_turns_its_adds_off_while_the_rig_restarts_and_stays_off_for_the_new_run`
-- `test_the_same_plugin_added_at_once_from_two_pages_is_named_again_not_refused`
-- `test_the_same_plugin_added_twice_at_once_from_one_page_is_named_twice`
-- `test_undo_takes_an_add_out_with_its_copy_and_puts_a_remove_back_with_its_settings`
-- `test_with_no_rig_running_the_library_can_be_browsed_and_nothing_added`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_drawer_open_across_a_switch_adds_nothing_to_the_rig_switched_to` | portable |  |  |
+| `test_a_drawer_opened_while_health_does_not_answer_says_why_and_takes_the_rig_that_comes_back` | portable |  |  |
+| `test_a_locked_line_goes_when_the_page_is_unlocked` | dropped by design | PLAN.md section 1: "Play and Edit replace the lock and the separate stage screen." | no lock; Play's own line: test_ui_desk.py::test_a_press_play_holds_stays_in_place_unlit_and_the_line_says_so |
+| `test_a_mono_plugin_comes_with_its_hidden_copy_and_its_remove_takes_both` | portable |  |  |
+| `test_a_plugin_the_agent_refuses_says_its_reason_in_place_and_sushi_is_not_touched` | portable |  |  |
+| `test_a_remove_refused_while_health_does_not_answer_ends_and_can_be_tried_again` | portable |  |  |
+| `test_an_add_a_move_and_a_remove_from_the_page_are_saved_with_the_files_comments` | portable |  |  |
+| `test_an_add_answered_while_health_does_not_answer_ends_on_its_own_rig` | portable |  |  |
+| `test_an_add_from_the_drawer_lands_in_its_place_and_no_other_row_is_rebuilt` | replaced | `test_ui_desk_library.py::test_a_plugin_added_from_the_library_at_the_place_chosen_and_undo_takes_it_out` |  |
+| `test_an_add_in_flight_across_a_switch_is_said_as_the_rig_it_was_sent_to` | portable |  |  |
+| `test_an_add_over_the_cpu_budget_is_refused_in_place_with_the_load_measured` | portable |  |  |
+| `test_an_add_refused_while_health_does_not_answer_says_so_and_frees_its_name` | portable |  |  |
+| `test_another_device_adding_and_removing_moves_nothing_in_the_open_drawer` | portable |  |  |
+| `test_another_devices_add_and_remove_keep_a_drag_under_way_and_rebuild_no_row` | portable |  |  |
+| `test_at_a_phones_width_the_drawer_is_a_sheet_over_the_page_with_no_sideways_scroll[320]` | replaced | `test_ui_desk_phone.py::test_the_panel_opens_over_the_whole_column_its_tabs_in_rows_and_every_target_a_thumb` |  |
+| `test_at_a_phones_width_the_drawer_is_a_sheet_over_the_page_with_no_sideways_scroll[390]` | replaced | `test_ui_desk_phone.py::test_the_panel_opens_over_the_whole_column_its_tabs_in_rows_and_every_target_a_thumb` |  |
+| `test_each_place_sends_its_after_and_the_start_sends_first_through_the_page` | replaced | `test_ui_desk_library.py::test_a_plugins_place_and_its_add` |  |
+| `test_locked_the_drawer_opens_to_browse_and_adding_and_removing_are_refused_in_place` | replaced | `test_ui_desk_library.py::test_add_closes_its_plugins_in_play_and_is_held_again_once_closed` |  |
+| `test_moves_work_on_every_unit_shown_and_never_part_a_mono_plugin_from_its_copy` | portable |  |  |
+| `test_the_collapse_warning_is_shown_before_a_mono_plugin_follows_a_stereo_one` | portable |  | the desk's word "Narrows" and its title |
+| `test_the_drawer_keeps_the_focus_and_escape_closes_it_from_anywhere` | replaced | `test_ui_desk_tabs.py::test_each_part_opens_its_tab_by_pointer_and_keyboard_and_escape_gives_the_focus_back` |  |
+| `test_the_drawer_lists_the_library_by_kind_and_the_search_narrows_it_in_place` | replaced | `test_ui_desk_library.py::test_a_plugin_added_from_the_library_at_the_place_chosen_and_undo_takes_it_out` |  |
+| `test_the_focus_goes_somewhere_sensible_when_what_it_came_from_has_gone` | replaced | `test_ui_desk_panel.py::test_the_focus_in_a_panel_whose_plugin_goes_lands_on_the_racks_tab` |  |
+| `test_the_open_drawer_turns_its_adds_off_while_the_rig_restarts_and_stays_off_for_the_new_run` | portable |  |  |
+| `test_the_same_plugin_added_at_once_from_two_pages_is_named_again_not_refused` | portable |  |  |
+| `test_the_same_plugin_added_twice_at_once_from_one_page_is_named_twice` | portable |  |  |
+| `test_undo_takes_an_add_out_with_its_copy_and_puts_a_remove_back_with_its_settings` | portable |  |  |
+| `test_with_no_rig_running_the_library_can_be_browsed_and_nothing_added` | portable |  |  |
 
 **test_ui_limiter.py** (2)
 
-- `test_a_master_over_the_top_is_not_turned_down_by_a_step_up`
-- `test_the_master_tab_shows_the_limiter_and_the_master_fader_stops_at_unity`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_master_over_the_top_is_not_turned_down_by_a_step_up` | gap | STEPS |  |
+| `test_the_master_tab_shows_the_limiter_and_the_master_fader_stops_at_unity` | portable |  | the desk's Master tab |
 
 **test_ui_mute_all.py** (14)
 
-- `test_a_drop_refused_for_unsaved_work_offers_save_and_drop`
-- `test_a_drop_refused_while_the_agent_is_busy_says_so_and_writes_nothing`
-- `test_a_master_muted_beside_the_state_file_shows_muted_and_unmute_works`
-- `test_a_refused_mute_is_said_in_the_activity_zone`
-- `test_a_rig_whose_file_maps_c_says_old_line_and_drop_takes_the_line_out_with_undo`
-- `test_c_and_d_are_shown_disabled_in_a_badges_select_with_the_reason`
-- `test_d_mutes_and_the_stage_says_so_everywhere_at_a_glance_and_unmute_works_locked`
-- `test_muted_holds_across_a_reload_of_the_page`
-- `test_old_line_and_its_drop_fit_a_phone`
-- `test_pedals_shows_c_next_and_d_mute_all_each_on_every_rig`
-- `test_the_muted_rack_fits_a_phone`
-- `test_the_muted_stage_fits_a_phone`
-- `test_the_pages_mute_all_mutes_and_is_no_undo_step`
-- `test_the_rack_says_muted_in_its_status_master_activity_and_band`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_drop_refused_for_unsaved_work_offers_save_and_drop` | gap | OFFERS |  |
+| `test_a_drop_refused_while_the_agent_is_busy_says_so_and_writes_nothing` | portable |  |  |
+| `test_a_master_muted_beside_the_state_file_shows_muted_and_unmute_works` | portable |  |  |
+| `test_a_refused_mute_is_said_in_the_activity_zone` | portable |  | on the message line |
+| `test_a_rig_whose_file_maps_c_says_old_line_and_drop_takes_the_line_out_with_undo` | replaced | `test_ui_desk_tabs.py::test_drop_is_held_in_play_as_every_pedal_edit_and_the_list_says_why_it_is_empty` |  |
+| `test_c_and_d_are_shown_disabled_in_a_badges_select_with_the_reason` | portable |  | the desk's pedal popover |
+| `test_d_mutes_and_the_stage_says_so_everywhere_at_a_glance_and_unmute_works_locked` | replaced | `test_ui_desk.py::test_mute_mutes_the_master_and_lights_red_and_unmute_brings_it_back` |  |
+| `test_muted_holds_across_a_reload_of_the_page` | portable |  |  |
+| `test_old_line_and_its_drop_fit_a_phone` | portable |  |  |
+| `test_pedals_shows_c_next_and_d_mute_all_each_on_every_rig` | replaced | `test_ui_desk_tabs.py::test_the_pedals_list_lights_what_is_heard_and_drop_is_held_in_play_then_works_with_undo` |  |
+| `test_the_muted_rack_fits_a_phone` | replaced | `test_ui_desk_phone.py::test_mute_is_in_the_band_and_works_with_the_panel_open` |  |
+| `test_the_muted_stage_fits_a_phone` | replaced | `test_ui_desk_phone.py::test_mute_is_in_the_band_and_works_with_the_panel_open` |  |
+| `test_the_pages_mute_all_mutes_and_is_no_undo_step` | portable |  |  |
+| `test_the_rack_says_muted_in_its_status_master_activity_and_band` | replaced | `test_ui_desk.py::test_mute_mutes_the_master_and_lights_red_and_unmute_brings_it_back` |  |
 
 **test_ui_pedal_blend.py** (8)
 
-- `test_a_blend_assigned_from_one_strip_shows_on_both`
-- `test_a_blend_with_unsaved_work_plays_at_once_and_asks_for_no_save`
-- `test_a_second_driver_is_refused_by_the_agent_and_said_in_a_few_words`
-- `test_at_phone_width_the_blend_row_fits`
-- `test_from_the_toe_strip_the_control_is_changed_and_taken_off`
-- `test_locked_the_row_shows_the_blend_and_assigns_nothing`
-- `test_swap_turns_the_blend_round_and_none_takes_it_off`
-- `test_the_one_undo_takes_back_a_swap_then_the_blend`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_blend_assigned_from_one_strip_shows_on_both` | portable |  |  |
+| `test_a_blend_with_unsaved_work_plays_at_once_and_asks_for_no_save` | portable |  |  |
+| `test_a_second_driver_is_refused_by_the_agent_and_said_in_a_few_words` | portable |  |  |
+| `test_at_phone_width_the_blend_row_fits` | replaced | `test_ui_desk_phone.py::test_the_amp_its_panel_the_cuffs_and_the_pedals_popover_are_thumbs_too` |  |
+| `test_from_the_toe_strip_the_control_is_changed_and_taken_off` | portable |  |  |
+| `test_locked_the_row_shows_the_blend_and_assigns_nothing` | replaced | `test_ui_desk_keys.py::test_in_play_the_ears_remove_and_the_pedal_are_held_by_the_one_rule` |  |
+| `test_swap_turns_the_blend_round_and_none_takes_it_off` | portable |  |  |
+| `test_the_one_undo_takes_back_a_swap_then_the_blend` | portable |  |  |
 
 **test_ui_phone.py** (2)
 
-- `test_the_rack_says_localhost_only_when_it_is`
-- `test_the_rack_shows_the_phones_url_when_the_agent_listens_on_the_network`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_the_rack_says_localhost_only_when_it_is` | gap | PHONEURL |  |
+| `test_the_rack_shows_the_phones_url_when_the_agent_listens_on_the_network` | gap | PHONEURL |  |
 
 **test_ui_reload.py** (6)
 
-- `test_a_channel_moves_up_from_its_strip_and_the_reload_says_restart`
-- `test_a_hand_edit_is_file_changed_and_reload_plays_it_live`
-- `test_a_reload_with_unsaved_work_offers_to_drop_it`
-- `test_a_yes_given_after_the_lock_came_on_is_refused_in_the_bar`
-- `test_an_edits_reload_goes_once_the_file_is_what_plays_again`
-- `test_file_changed_that_restarts_asks_first_and_no_leaves_it`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_channel_moves_up_from_its_strip_and_the_reload_says_restart` | replaced | `test_ui_desk_mix.py::test_change_input_and_left_make_the_old_strips_calls` |  |
+| `test_a_hand_edit_is_file_changed_and_reload_plays_it_live` | replaced | `test_ui_desk_rest.py::test_reload_in_the_panel_plays_a_live_change_at_once_with_the_old_call` |  |
+| `test_a_reload_with_unsaved_work_offers_to_drop_it` | replaced | `test_ui_desk_rest.py::test_unsaved_work_is_asked_for_first_and_a_reload_the_agent_asks_about_arms_the_key_again` |  |
+| `test_a_yes_given_after_the_lock_came_on_is_refused_in_the_bar` | replaced | `test_ui_desk_rest.py::test_play_closes_reloads_panel_and_its_more_is_held_so_nothing_is_sent` |  |
+| `test_an_edits_reload_goes_once_the_file_is_what_plays_again` | portable |  |  |
+| `test_file_changed_that_restarts_asks_first_and_no_leaves_it` | replaced | `test_ui_desk_rest.py::test_a_reload_that_restarts_asks_on_its_key_and_the_second_press_restarts` |  |
 
 **test_ui_rig_box.py** (11)
 
-- `test_at_phone_width_the_box_keeps_a_thumbs_height_and_fits[320]`
-- `test_at_phone_width_the_box_keeps_a_thumbs_height_and_fits[390]`
-- `test_locked_new_rig_opens_the_new_rig_screen`
-- `test_locked_revert_lists_its_points_in_the_box_and_one_tap_reverts`
-- `test_locked_save_as_opens_its_form_in_the_box_and_writes_a_new_rig`
-- `test_locked_save_writes_the_file_and_says_so_in_the_activity_bar`
-- `test_locked_stop_still_asks_stop_and_stops`
-- `test_on_a_laptop_the_five_are_in_view_without_scrolling_with_a_dozen_rigs[1280x800]`
-- `test_on_a_laptop_the_five_are_in_view_without_scrolling_with_a_dozen_rigs[1440x900]`
-- `test_start_and_switch_are_in_the_box_as_one_word_each`
-- `test_the_box_is_at_the_top_of_rigs_with_the_five_in_order_and_no_save_heading`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_at_phone_width_the_box_keeps_a_thumbs_height_and_fits[320]` | replaced | `test_ui_desk_phone.py::test_the_panel_spans_the_window_its_keys_one_row_sideways_and_a_rigs_keys_beside_its_name` |  |
+| `test_at_phone_width_the_box_keeps_a_thumbs_height_and_fits[390]` | replaced | `test_ui_desk_phone.py::test_the_panel_spans_the_window_its_keys_one_row_sideways_and_a_rigs_keys_beside_its_name` |  |
+| `test_locked_new_rig_opens_the_new_rig_screen` | replaced | `test_ui_desk_switch.py::test_the_new_rig_address_opens_the_rigs_tab_with_new_rigs_form_in_edit` | the address opens the form in Edit; Play holds New rig |
+| `test_locked_revert_lists_its_points_in_the_box_and_one_tap_reverts` | replaced | `test_ui_desk_library.py::test_revert_acts_at_once_and_the_agents_question_over_unsaved_work_arms_its_key` |  |
+| `test_locked_save_as_opens_its_form_in_the_box_and_writes_a_new_rig` | replaced | `test_ui_desk_library.py::test_rigs_switch_on_a_second_press_and_delete_save_as_and_revert_act_at_once` |  |
+| `test_locked_save_writes_the_file_and_says_so_in_the_activity_bar` | replaced | `test_ui_desk_rig.py::test_play_holds_none_of_the_plate_and_stop_still_asks` |  |
+| `test_locked_stop_still_asks_stop_and_stops` | replaced | `test_ui_desk_rig.py::test_play_holds_none_of_the_plate_and_stop_still_asks` |  |
+| `test_on_a_laptop_the_five_are_in_view_without_scrolling_with_a_dozen_rigs[1280x800]` | portable |  | the Rigs tab's keys in view with a dozen rigs |
+| `test_on_a_laptop_the_five_are_in_view_without_scrolling_with_a_dozen_rigs[1440x900]` | portable |  | the Rigs tab's keys in view with a dozen rigs |
+| `test_start_and_switch_are_in_the_box_as_one_word_each` | replaced | `test_ui_desk_library.py::test_a_rigs_row_starts_or_switches_and_only_switch_asks` |  |
+| `test_the_box_is_at_the_top_of_rigs_with_the_five_in_order_and_no_save_heading` | dropped by design | PLAN.md step 10: "Start, Switch, Save as, Revert, New rig and Delete live with the rigs." | the box is gone; each rig's keys sit with it in the Rigs tab |
 
 **test_ui_setlists.py** (19)
 
-- `test_a_deleted_rig_is_missing_from_the_setlist_and_its_delete_names_the_setlists`
-- `test_a_drag_let_go_away_from_the_setlist_adds_nothing`
-- `test_a_new_setlist_needs_just_a_name_and_undo_removes_it`
-- `test_a_read_from_before_a_delete_does_not_open_the_setlist_deleted`
-- `test_a_rig_dragged_from_the_library_lands_in_the_gap_and_undo_takes_it_out`
-- `test_a_setlist_edits_undo_is_held_while_locked`
-- `test_a_setlist_is_deleted_from_more_and_undo_brings_it_back`
-- `test_an_edit_made_before_c_moved_on_is_refused_and_the_song_stays_where_c_put_it`
-- `test_an_edit_right_after_an_undo_is_refused_not_made_on_the_list_undone`
-- `test_escape_in_the_new_setlist_name_closes_the_form_not_the_docked_library`
-- `test_locked_no_edit_is_offered_but_play_is`
-- `test_on_a_phone_a_rig_goes_in_by_add_at_the_place_chosen`
-- `test_play_from_the_song_chosen_then_leave_keeps_the_rig_and_neither_is_an_undo_step`
-- `test_songs_reorder_by_grip_and_by_arrows_and_go_by_cross_each_one_undo`
-- `test_the_added_tag_leaves_a_song_the_list_changed_under`
-- `test_the_library_from_a_chain_has_its_plugins_and_a_rigs_tab_beside_them`
-- `test_the_playing_setlist_edited_unlocked_keeps_its_song_current`
-- `test_the_playing_song_removed_from_a_run_of_one_rig_makes_the_next_song_current`
-- `test_the_rig_column_switches_to_setlists_and_shows_the_songs`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_deleted_rig_is_missing_from_the_setlist_and_its_delete_names_the_setlists` | portable |  |  |
+| `test_a_drag_let_go_away_from_the_setlist_adds_nothing` | gap | SETLISTDRAG |  |
+| `test_a_new_setlist_needs_just_a_name_and_undo_removes_it` | replaced | `test_ui_desk_library.py::test_setlist_edits_new_and_delete_act_at_once_and_undo_takes_them_back` |  |
+| `test_a_read_from_before_a_delete_does_not_open_the_setlist_deleted` | portable |  |  |
+| `test_a_rig_dragged_from_the_library_lands_in_the_gap_and_undo_takes_it_out` | gap | SETLISTDRAG | the desk adds a rig by its Add key; see on_a_phone_a_rig_goes_in_by_add_at_the_place_chosen |
+| `test_a_setlist_edits_undo_is_held_while_locked` | replaced | `test_ui_desk.py::test_undo_works_in_play_and_the_step_it_would_take_back_is_held_as_what_it_takes_back` |  |
+| `test_a_setlist_is_deleted_from_more_and_undo_brings_it_back` | replaced | `test_ui_desk_library.py::test_setlist_edits_new_and_delete_act_at_once_and_undo_takes_them_back` |  |
+| `test_an_edit_made_before_c_moved_on_is_refused_and_the_song_stays_where_c_put_it` | portable |  |  |
+| `test_an_edit_right_after_an_undo_is_refused_not_made_on_the_list_undone` | portable |  |  |
+| `test_escape_in_the_new_setlist_name_closes_the_form_not_the_docked_library` | portable |  |  |
+| `test_locked_no_edit_is_offered_but_play_is` | replaced | `test_ui_desk_library.py::test_play_holds_what_changes_files_or_the_rig_each_press_refused_and_nothing_sent` |  |
+| `test_on_a_phone_a_rig_goes_in_by_add_at_the_place_chosen` | portable |  |  |
+| `test_play_from_the_song_chosen_then_leave_keeps_the_rig_and_neither_is_an_undo_step` | portable |  |  |
+| `test_songs_reorder_by_grip_and_by_arrows_and_go_by_cross_each_one_undo` | portable |  | the desk's up, down and remove keys (the grip is a SETLISTDRAG gap) |
+| `test_the_added_tag_leaves_a_song_the_list_changed_under` | portable |  |  |
+| `test_the_library_from_a_chain_has_its_plugins_and_a_rigs_tab_beside_them` | replaced | `test_ui_desk_tabs.py::test_the_panels_seven_tabs_and_the_three_new_openers` |  |
+| `test_the_playing_setlist_edited_unlocked_keeps_its_song_current` | portable |  |  |
+| `test_the_playing_song_removed_from_a_run_of_one_rig_makes_the_next_song_current` | portable |  |  |
+| `test_the_rig_column_switches_to_setlists_and_shows_the_songs` | replaced | `test_ui_desk_library.py::test_a_setlists_own_keys_and_its_choices_in_words` |  |
 
 **test_ui_song_band.py** (24)
 
-- `test_a_song_tapped_after_a_hand_reorder_is_refused_then_the_list_is_read_again`
-- `test_a_song_tapped_after_a_leave_or_a_play_elsewhere_is_refused_and_nothing_switches[another played]`
-- `test_a_song_tapped_after_a_leave_or_a_play_elsewhere_is_refused_and_nothing_switches[left]`
-- `test_back_and_leave_in_the_slim_row_keep_the_focus`
-- `test_back_goes_to_the_song_before_and_round_from_the_first`
-- `test_c_skips_a_missing_song_and_goes_round_from_the_last`
-- `test_leave_keeps_the_rig_and_takes_the_band_away[list]`
-- `test_leave_keeps_the_rig_and_takes_the_band_away[row]`
-- `test_locked_the_band_says_n_of_n_the_song_and_c_next_and_c_moves_it`
-- `test_locking_closes_the_songs_and_takes_back_and_leave_away`
-- `test_muted_by_d_with_the_tuner_unmute_is_whole_on_a_phone[320]`
-- `test_muted_by_d_with_the_tuner_unmute_is_whole_on_a_phone[390]`
-- `test_muted_the_song_band_sits_between_the_muted_band_and_the_big_tuner_and_neither_hides_the_other[1280-900]`
-- `test_muted_the_song_band_sits_between_the_muted_band_and_the_big_tuner_and_neither_hides_the_other[390-844]`
-- `test_reopened_the_list_shows_nothing_to_tap_until_it_is_read_again`
-- `test_the_band_fits_the_stage_at_each_width_one_line_and_every_target_takes_a_thumb[False-1280]`
-- `test_the_band_fits_the_stage_at_each_width_one_line_and_every_target_takes_a_thumb[False-320]`
-- `test_the_band_fits_the_stage_at_each_width_one_line_and_every_target_takes_a_thumb[False-390]`
-- `test_the_band_fits_the_stage_at_each_width_one_line_and_every_target_takes_a_thumb[True-1280]`
-- `test_the_band_fits_the_stage_at_each_width_one_line_and_every_target_takes_a_thumb[True-320]`
-- `test_the_band_fits_the_stage_at_each_width_one_line_and_every_target_takes_a_thumb[True-390]`
-- `test_unlocked_the_songs_open_and_any_is_played_from_them`
-- `test_with_no_setlist_playing_there_is_no_band_and_the_stage_is_as_before[1280]`
-- `test_with_no_setlist_playing_there_is_no_band_and_the_stage_is_as_before[390]`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_song_tapped_after_a_hand_reorder_is_refused_then_the_list_is_read_again` | portable |  |  |
+| `test_a_song_tapped_after_a_leave_or_a_play_elsewhere_is_refused_and_nothing_switches[another played]` | portable |  | a song's Go in the Setlists tab |
+| `test_a_song_tapped_after_a_leave_or_a_play_elsewhere_is_refused_and_nothing_switches[left]` | portable |  | a song's Go in the Setlists tab |
+| `test_back_and_leave_in_the_slim_row_keep_the_focus` | gap | BACK | Leave's half is portable to the Setlists tab's Leave |
+| `test_back_goes_to_the_song_before_and_round_from_the_first` | gap | BACK |  |
+| `test_c_skips_a_missing_song_and_goes_round_from_the_last` | replaced | `test_ui_desk_left.py::test_next_makes_the_call_pedal_c_makes_and_lands_where_c_does` |  |
+| `test_leave_keeps_the_rig_and_takes_the_band_away[list]` | portable |  | the Setlists tab's Leave and the Song plate |
+| `test_leave_keeps_the_rig_and_takes_the_band_away[row]` | portable |  | the Setlists tab's Leave and the Song plate |
+| `test_locked_the_band_says_n_of_n_the_song_and_c_next_and_c_moves_it` | replaced | `test_ui_desk_left.py::test_the_song_plate_is_the_band_laid_out_one_way_and_next_is_cs` |  |
+| `test_locking_closes_the_songs_and_takes_back_and_leave_away` | dropped by design | PLAN.md section 2: (decisions table) "Picking a song in Play \| Allowed, with a second press when it switches rig" | songs are picked in Play on the desk |
+| `test_muted_by_d_with_the_tuner_unmute_is_whole_on_a_phone[320]` | portable |  | the Mute plate muted by D, at phone width |
+| `test_muted_by_d_with_the_tuner_unmute_is_whole_on_a_phone[390]` | portable |  | the Mute plate muted by D, at phone width |
+| `test_muted_the_song_band_sits_between_the_muted_band_and_the_big_tuner_and_neither_hides_the_other[1280-900]` | replaced | `test_ui_desk_left.py::test_nothing_moves_in_the_left_column_in_any_state` | the desk's plates are fixed; mute is the Mute plate |
+| `test_muted_the_song_band_sits_between_the_muted_band_and_the_big_tuner_and_neither_hides_the_other[390-844]` | replaced | `test_ui_desk_left.py::test_nothing_moves_in_the_left_column_in_any_state` | the desk's plates are fixed; mute is the Mute plate |
+| `test_reopened_the_list_shows_nothing_to_tap_until_it_is_read_again` | portable |  |  |
+| `test_the_band_fits_the_stage_at_each_width_one_line_and_every_target_takes_a_thumb[False-1280]` | replaced | `test_ui_desk_left.py::test_no_key_in_the_column_is_cut_in_any_state` |  |
+| `test_the_band_fits_the_stage_at_each_width_one_line_and_every_target_takes_a_thumb[False-320]` | replaced | `test_ui_desk_left.py::test_no_key_in_the_column_is_cut_in_any_state` |  |
+| `test_the_band_fits_the_stage_at_each_width_one_line_and_every_target_takes_a_thumb[False-390]` | replaced | `test_ui_desk_left.py::test_no_key_in_the_column_is_cut_in_any_state` |  |
+| `test_the_band_fits_the_stage_at_each_width_one_line_and_every_target_takes_a_thumb[True-1280]` | replaced | `test_ui_desk_left.py::test_no_key_in_the_column_is_cut_in_any_state` |  |
+| `test_the_band_fits_the_stage_at_each_width_one_line_and_every_target_takes_a_thumb[True-320]` | replaced | `test_ui_desk_left.py::test_no_key_in_the_column_is_cut_in_any_state` |  |
+| `test_the_band_fits_the_stage_at_each_width_one_line_and_every_target_takes_a_thumb[True-390]` | replaced | `test_ui_desk_left.py::test_no_key_in_the_column_is_cut_in_any_state` |  |
+| `test_unlocked_the_songs_open_and_any_is_played_from_them` | replaced | `test_ui_desk_library.py::test_the_song_plate_opens_the_setlist_playing_and_go_on_another_plays_it_at_once` |  |
+| `test_with_no_setlist_playing_there_is_no_band_and_the_stage_is_as_before[1280]` | replaced | `test_ui_desk_left.py::test_with_no_setlist_the_song_plate_says_so_and_next_is_held_with_why` |  |
+| `test_with_no_setlist_playing_there_is_no_band_and_the_stage_is_as_before[390]` | replaced | `test_ui_desk_left.py::test_with_no_setlist_the_song_plate_says_so_and_next_is_held_with_why` |  |
 
 **test_ui_stage.py** (32)
 
-- `test_a_held_step_button_repeats_at_a_steady_rate_and_stops_when_let_go`
-- `test_a_hold_keeps_the_visualiser_away_and_its_dismissal_steps_nothing`
-- `test_a_hold_stops_sending_however_the_press_is_lost[slid off the button]`
-- `test_a_hold_stops_sending_however_the_press_is_lost[the lock engaged]`
-- `test_a_hold_stops_sending_however_the_press_is_lost[the page hidden]`
-- `test_a_hold_stops_sending_however_the_press_is_lost[the region drawn again]`
-- `test_a_hold_stops_sending_however_the_press_is_lost[the window losing the focus]`
-- `test_a_hold_whose_release_is_never_heard_stops_at_six_db`
-- `test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[1280]`
-- `test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[320]`
-- `test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[390]`
-- `test_a_switch_from_the_dropdown_refused_for_plugins_missing_says_which_and_the_fix`
-- `test_from_the_stage_a_down_rig_is_chosen_and_started_and_stop_still_asks`
-- `test_locked_no_stage_volume_takes_a_drag_tap_wheel_key_typed_value_or_step[1280]`
-- `test_locked_no_stage_volume_takes_a_drag_tap_wheel_key_typed_value_or_step[320]`
-- `test_locked_no_stage_volume_takes_a_drag_tap_wheel_key_typed_value_or_step[390]`
-- `test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[1280]`
-- `test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[320]`
-- `test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[390]`
-- `test_on_a_small_phone_the_header_is_no_taller_and_the_channels_are_on_the_first_screen[False]`
-- `test_on_a_small_phone_the_header_is_no_taller_and_the_channels_are_on_the_first_screen[True]`
-- `test_the_dropdown_is_off_while_locked_and_switches_rigs_once_unlocked[1280]`
-- `test_the_dropdown_is_off_while_locked_and_switches_rigs_once_unlocked[320]`
-- `test_the_dropdown_is_off_while_locked_and_switches_rigs_once_unlocked[390]`
-- `test_the_lock_engaged_mid_drag_stops_the_fader_sending`
-- `test_the_stage_does_not_scroll_sideways_and_every_target_takes_a_thumb[False-1280]`
-- `test_the_stage_does_not_scroll_sideways_and_every_target_takes_a_thumb[False-320]`
-- `test_the_stage_does_not_scroll_sideways_and_every_target_takes_a_thumb[False-390]`
-- `test_the_stage_does_not_scroll_sideways_and_every_target_takes_a_thumb[True-1280]`
-- `test_the_stage_does_not_scroll_sideways_and_every_target_takes_a_thumb[True-320]`
-- `test_the_stage_does_not_scroll_sideways_and_every_target_takes_a_thumb[True-390]`
-- `test_while_a_switch_runs_the_dropdown_is_off_and_says_what_is_running`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_held_step_button_repeats_at_a_steady_rate_and_stops_when_let_go` | gap | STEPS |  |
+| `test_a_hold_keeps_the_visualiser_away_and_its_dismissal_steps_nothing` | gap | STEPS |  |
+| `test_a_hold_stops_sending_however_the_press_is_lost[slid off the button]` | gap | STEPS |  |
+| `test_a_hold_stops_sending_however_the_press_is_lost[the lock engaged]` | gap | STEPS |  |
+| `test_a_hold_stops_sending_however_the_press_is_lost[the page hidden]` | gap | STEPS |  |
+| `test_a_hold_stops_sending_however_the_press_is_lost[the region drawn again]` | gap | STEPS |  |
+| `test_a_hold_stops_sending_however_the_press_is_lost[the window losing the focus]` | gap | STEPS |  |
+| `test_a_hold_whose_release_is_never_heard_stops_at_six_db` | gap | STEPS |  |
+| `test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[1280]` | gap | STEPS |  |
+| `test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[320]` | gap | STEPS |  |
+| `test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[390]` | gap | STEPS |  |
+| `test_a_switch_from_the_dropdown_refused_for_plugins_missing_says_which_and_the_fix` | portable |  | a switch from the Rigs row refused with rig.plugins_refusal |
+| `test_from_the_stage_a_down_rig_is_chosen_and_started_and_stop_still_asks` | replaced | `test_ui_desk_rig.py::test_start_starts_the_rig_kept_at_once_and_with_none_opens_the_rigs_never_a_disabled_choose` |  |
+| `test_locked_no_stage_volume_takes_a_drag_tap_wheel_key_typed_value_or_step[1280]` | replaced | `test_ui_desk_mix.py::test_play_holds_the_faders_and_more_says_edit_first_and_mute_and_master_stay_live` | Play holds the faders, as the lock held the stage's volumes |
+| `test_locked_no_stage_volume_takes_a_drag_tap_wheel_key_typed_value_or_step[320]` | replaced | `test_ui_desk_mix.py::test_play_holds_the_faders_and_more_says_edit_first_and_mute_and_master_stay_live` | Play holds the faders, as the lock held the stage's volumes |
+| `test_locked_no_stage_volume_takes_a_drag_tap_wheel_key_typed_value_or_step[390]` | replaced | `test_ui_desk_mix.py::test_play_holds_the_faders_and_more_says_edit_first_and_mute_and_master_stay_live` | Play holds the faders, as the lock held the stage's volumes |
+| `test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[1280]` | gap | STEPS |  |
+| `test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[320]` | gap | STEPS |  |
+| `test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[390]` | gap | STEPS |  |
+| `test_on_a_small_phone_the_header_is_no_taller_and_the_channels_are_on_the_first_screen[False]` | portable |  | the stacked desk at 320x568 |
+| `test_on_a_small_phone_the_header_is_no_taller_and_the_channels_are_on_the_first_screen[True]` | portable |  | the stacked desk at 320x568 |
+| `test_the_dropdown_is_off_while_locked_and_switches_rigs_once_unlocked[1280]` | replaced | `test_ui_desk_library.py::test_play_holds_what_changes_files_or_the_rig_each_press_refused_and_nothing_sent` | Play holds a rig change; the Rigs row switches in Edit |
+| `test_the_dropdown_is_off_while_locked_and_switches_rigs_once_unlocked[320]` | replaced | `test_ui_desk_library.py::test_play_holds_what_changes_files_or_the_rig_each_press_refused_and_nothing_sent` | Play holds a rig change; the Rigs row switches in Edit |
+| `test_the_dropdown_is_off_while_locked_and_switches_rigs_once_unlocked[390]` | replaced | `test_ui_desk_library.py::test_play_holds_what_changes_files_or_the_rig_each_press_refused_and_nothing_sent` | Play holds a rig change; the Rigs row switches in Edit |
+| `test_the_lock_engaged_mid_drag_stops_the_fader_sending` | portable |  | Play pressed during a desk fader drag |
+| `test_the_stage_does_not_scroll_sideways_and_every_target_takes_a_thumb[False-1280]` | replaced | `test_ui_desk_phone.py::test_nothing_scrolls_sideways_with_one_four_or_six_channels_and_long_names` |  |
+| `test_the_stage_does_not_scroll_sideways_and_every_target_takes_a_thumb[False-320]` | replaced | `test_ui_desk_phone.py::test_nothing_scrolls_sideways_with_one_four_or_six_channels_and_long_names` |  |
+| `test_the_stage_does_not_scroll_sideways_and_every_target_takes_a_thumb[False-390]` | replaced | `test_ui_desk_phone.py::test_nothing_scrolls_sideways_with_one_four_or_six_channels_and_long_names` |  |
+| `test_the_stage_does_not_scroll_sideways_and_every_target_takes_a_thumb[True-1280]` | replaced | `test_ui_desk_phone.py::test_nothing_scrolls_sideways_with_one_four_or_six_channels_and_long_names` |  |
+| `test_the_stage_does_not_scroll_sideways_and_every_target_takes_a_thumb[True-320]` | replaced | `test_ui_desk_phone.py::test_nothing_scrolls_sideways_with_one_four_or_six_channels_and_long_names` |  |
+| `test_the_stage_does_not_scroll_sideways_and_every_target_takes_a_thumb[True-390]` | replaced | `test_ui_desk_phone.py::test_nothing_scrolls_sideways_with_one_four_or_six_channels_and_long_names` |  |
+| `test_while_a_switch_runs_the_dropdown_is_off_and_says_what_is_running` | portable |  | the Rigs rows' keys while a switch runs |
 
 **test_ui_tabs.py** (59)
 
-- `test_a_bypass_from_a_pedal_or_another_device_minimises_the_row_on_every_page`
-- `test_a_bypassed_plugin_is_a_slim_row_its_name_its_switch_and_its_mono_badge`
-- `test_a_cards_all_shows_what_its_profile_hides_and_hides_it_again`
-- `test_a_channel_that_leaves_the_rig_leaves_its_tab_for_the_first`
-- `test_a_drag_and_a_typed_value_survive_a_plugin_added_and_one_moved_from_elsewhere`
-- `test_a_drag_ends_cleanly_when_its_pointer_is_lost_and_a_reorder_keeps_the_dragged_row`
-- `test_a_drag_survives_a_plugin_added_and_moved_while_their_plugins_are_read_slowly`
-- `test_a_fader_drag_and_the_save_as_name_survive_a_pedal_and_a_tab_switch`
-- `test_a_failed_live_keeps_the_amp_card_where_it_is_and_a_drag_on_its_fader`
-- `test_a_half_typed_value_survives_a_pedal_a_tab_switch_elsewhere_and_its_neighbours_resizing`
-- `test_a_knob_drag_survives_a_tab_switch_elsewhere_a_pedal_and_its_neighbours_resizing`
-- `test_a_knob_focused_before_its_profile_arrives_keeps_the_focus_and_turns`
-- `test_a_log_trimmed_past_the_rig_switch_is_no_switch`
-- `test_a_minimised_row_is_tapped_open_without_switching_it_on_and_closes_with_its_tab`
-- `test_a_pedals_bypass_moves_the_focus_from_what_it_hides_to_the_rows_name`
-- `test_a_plugin_added_moved_or_removed_lands_in_its_own_tab`
-- `test_a_profile_arriving_under_a_drag_waits_for_the_drag_to_end`
-- `test_a_refusal_and_a_crash_are_seen_whatever_tab_is_open`
-- `test_a_rig_of_one_channel_still_has_its_tab_and_master`
-- `test_a_rig_that_is_down_has_no_tabs_and_says_so`
-- `test_a_rig_with_no_amp_says_so_in_the_first_channels_tab`
-- `test_a_row_being_dragged_or_typed_in_stays_open_when_a_pedal_bypasses_it`
-- `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[overdrive row, a move button]`
-- `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[overdrive row, a value field]`
-- `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[overdrive row, the dial]`
-- `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[overdrive row, the name]`
-- `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[overdrive row, the switch]`
-- `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[slim row, the name]`
-- `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[slim row, the switch]`
-- `test_a_strip_opens_its_tab_and_the_open_tabs_strip_is_marked`
-- `test_a_switch_after_the_agent_restarted_is_read_as_another_rig`
-- `test_a_v1_run_has_a_tab_per_track_and_no_master`
-- `test_an_amp_that_stops_is_said_on_its_tab_while_another_is_open`
-- `test_an_amp_whose_models_cannot_be_listed_marks_its_tab`
-- `test_another_rig_takes_no_input_from_the_rig_before_while_its_plugins_are_read`
-- `test_as_shipped_the_overdrive_has_no_all_since_its_profile_hides_only_its_own_bypass`
-- `test_at_phone_width_long_channels_tabs_do_not_make_the_page_scroll_sideways[320-a wider fallback font]`
-- `test_at_phone_width_long_channels_tabs_do_not_make_the_page_scroll_sideways[320-page fonts]`
-- `test_at_phone_width_long_channels_tabs_do_not_make_the_page_scroll_sideways[390-a wider fallback font]`
-- `test_at_phone_width_long_channels_tabs_do_not_make_the_page_scroll_sideways[390-page fonts]`
-- `test_each_tab_shows_its_own_chain_and_nothing_of_another`
-- `test_nothing_moves_on_a_poll_and_a_row_changes_size_only_with_its_bypass_or_a_tap`
-- `test_nothing_moves_when_what_places_the_amp_arrives_late[answered in time]`
-- `test_nothing_moves_when_what_places_the_amp_arrives_late[answered past the wait]`
-- `test_on_guitar_vocal_the_guitars_tab_has_the_amp_and_its_chain_and_the_vocals_its_own`
-- `test_one_unread_log_is_no_switch`
-- `test_switching_a_plugin_off_minimises_it_and_on_opens_it_in_its_place`
-- `test_the_amps_tab_is_kept_for_the_run_when_the_rack_is_left_and_come_back_to`
-- `test_the_amps_tab_is_the_running_rigs_and_moves_only_with_the_run`
-- `test_the_amps_tab_waits_for_the_new_runs_own_tabs`
-- `test_the_first_chain_is_drawn_with_its_profiles_so_its_rows_are_final`
-- `test_the_open_tab_is_remembered_in_this_browser_for_this_rig`
-- `test_the_page_works_with_no_storage_and_remembers_nothing`
-- `test_the_plugins_names_arriving_late_change_a_rows_text_and_nothing_else`
-- `test_the_tabs_are_a_tablist_the_arrows_move_and_the_panel_is_named_by_its_tab`
-- `test_the_tabs_stay_while_a_command_runs_as_the_strips_do`
-- `test_the_take_name_on_the_stage_survives_a_pedal_and_a_tab_switch_on_the_rack`
-- `test_the_updaters_stay_flat_as_tabs_are_chosen_and_rows_opened`
-- `test_undo_save_and_the_unsaved_count_are_as_they_were_whatever_tab_is_open`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_bypass_from_a_pedal_or_another_device_minimises_the_row_on_every_page` | dropped by design | PLAN.md section 1: "Nothing moves. No control changes place or size with state, and a test holds that." | as above |
+| `test_a_bypassed_plugin_is_a_slim_row_its_name_its_switch_and_its_mono_badge` | dropped by design | PLAN.md section 1: "Nothing moves. No control changes place or size with state, and a test holds that." | the desk fades an off unit in place: test_ui_desk_rack.py::test_a_light_switched_elsewhere_is_shown_and_the_unit_fades |
+| `test_a_cards_all_shows_what_its_profile_hides_and_hides_it_again` | portable |  | the panel's All |
+| `test_a_channel_that_leaves_the_rig_leaves_its_tab_for_the_first` | portable |  |  |
+| `test_a_drag_and_a_typed_value_survive_a_plugin_added_and_one_moved_from_elsewhere` | portable |  |  |
+| `test_a_drag_ends_cleanly_when_its_pointer_is_lost_and_a_reorder_keeps_the_dragged_row` | portable |  |  |
+| `test_a_drag_survives_a_plugin_added_and_moved_while_their_plugins_are_read_slowly` | portable |  |  |
+| `test_a_fader_drag_and_the_save_as_name_survive_a_pedal_and_a_tab_switch` | portable |  |  |
+| `test_a_failed_live_keeps_the_amp_card_where_it_is_and_a_drag_on_its_fader` | portable |  |  |
+| `test_a_half_typed_value_survives_a_pedal_a_tab_switch_elsewhere_and_its_neighbours_resizing` | portable |  | the panel's value field |
+| `test_a_knob_drag_survives_a_tab_switch_elsewhere_a_pedal_and_its_neighbours_resizing` | portable |  | a desk dial drag through another page's tab switch and a pedal |
+| `test_a_knob_focused_before_its_profile_arrives_keeps_the_focus_and_turns` | replaced | `test_ui_desk_rack.py::test_the_dials_wait_for_the_profiles_and_are_drawn_once` | the desk holds the chain until the profiles answer, so nothing is focused before them |
+| `test_a_log_trimmed_past_the_rig_switch_is_no_switch` | portable |  |  |
+| `test_a_minimised_row_is_tapped_open_without_switching_it_on_and_closes_with_its_tab` | dropped by design | PLAN.md section 1: "Nothing moves. No control changes place or size with state, and a test holds that." | as above; a unit's other controls open in the panel |
+| `test_a_pedals_bypass_moves_the_focus_from_what_it_hides_to_the_rows_name` | dropped by design | PLAN.md section 1: "Nothing moves. No control changes place or size with state, and a test holds that." | a pedal's bypass hides nothing on the desk |
+| `test_a_plugin_added_moved_or_removed_lands_in_its_own_tab` | portable |  |  |
+| `test_a_profile_arriving_under_a_drag_waits_for_the_drag_to_end` | portable |  |  |
+| `test_a_refusal_and_a_crash_are_seen_whatever_tab_is_open` | replaced | `test_ui_desk.py::test_each_fault_lights_its_own_lamp_red_with_its_words_in_the_title` | the lamps do not depend on the tab |
+| `test_a_rig_of_one_channel_still_has_its_tab_and_master` | portable |  |  |
+| `test_a_rig_that_is_down_has_no_tabs_and_says_so` | dropped by design | PLAN.md section 1: "Nothing moves. No control changes place or size with state, and a test holds that." | the desk keeps the tabs while no rig is loaded: test_ui_desk_phone.py::test_what_a_rig_laid_out_is_kept_while_none_is_loaded |
+| `test_a_rig_with_no_amp_says_so_in_the_first_channels_tab` | replaced | `test_ui_desk_amp.py::test_a_rig_with_no_amp_is_offered_one_in_the_guitar_channels_panel` |  |
+| `test_a_row_being_dragged_or_typed_in_stays_open_when_a_pedal_bypasses_it` | dropped by design | PLAN.md section 1: "Nothing moves. No control changes place or size with state, and a test holds that." | no unit closes on the desk |
+| `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[overdrive row, a move button]` | portable |  |  |
+| `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[overdrive row, a value field]` | portable |  |  |
+| `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[overdrive row, the dial]` | portable |  |  |
+| `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[overdrive row, the name]` | portable |  |  |
+| `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[overdrive row, the switch]` | portable |  |  |
+| `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[slim row, the name]` | portable |  |  |
+| `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[slim row, the switch]` | portable |  |  |
+| `test_a_strip_opens_its_tab_and_the_open_tabs_strip_is_marked` | portable |  | a desk strip opening its tab, if the desk marks it |
+| `test_a_switch_after_the_agent_restarted_is_read_as_another_rig` | portable |  |  |
+| `test_a_v1_run_has_a_tab_per_track_and_no_master` | portable |  |  |
+| `test_an_amp_that_stops_is_said_on_its_tab_while_another_is_open` | gap | TABMARKS | the Amp lamp says it; the tab is not marked |
+| `test_an_amp_whose_models_cannot_be_listed_marks_its_tab` | gap | TABMARKS |  |
+| `test_another_rig_takes_no_input_from_the_rig_before_while_its_plugins_are_read` | replaced | `test_ui_desk_rack.py::test_a_switch_to_another_rig_draws_its_chain_once_with_its_plugins` |  |
+| `test_as_shipped_the_overdrive_has_no_all_since_its_profile_hides_only_its_own_bypass` | portable |  |  |
+| `test_at_phone_width_long_channels_tabs_do_not_make_the_page_scroll_sideways[320-a wider fallback font]` | replaced | `test_ui_desk_phone.py::test_nothing_scrolls_sideways_with_one_four_or_six_channels_and_long_names` |  |
+| `test_at_phone_width_long_channels_tabs_do_not_make_the_page_scroll_sideways[320-page fonts]` | replaced | `test_ui_desk_phone.py::test_nothing_scrolls_sideways_with_one_four_or_six_channels_and_long_names` |  |
+| `test_at_phone_width_long_channels_tabs_do_not_make_the_page_scroll_sideways[390-a wider fallback font]` | replaced | `test_ui_desk_phone.py::test_nothing_scrolls_sideways_with_one_four_or_six_channels_and_long_names` |  |
+| `test_at_phone_width_long_channels_tabs_do_not_make_the_page_scroll_sideways[390-page fonts]` | replaced | `test_ui_desk_phone.py::test_nothing_scrolls_sideways_with_one_four_or_six_channels_and_long_names` |  |
+| `test_each_tab_shows_its_own_chain_and_nothing_of_another` | replaced | `test_ui_desk_rack.py::test_the_rack_shows_the_open_chain_as_units_and_a_tab_per_channel_and_master` |  |
+| `test_nothing_moves_on_a_poll_and_a_row_changes_size_only_with_its_bypass_or_a_tap` | dropped by design | PLAN.md section 1: "Nothing moves. No control changes place or size with state, and a test holds that." | the desk's own: test_ui_desk_rack.py::test_nothing_moves_on_the_rack_in_any_state |
+| `test_nothing_moves_when_what_places_the_amp_arrives_late[answered in time]` | portable |  |  |
+| `test_nothing_moves_when_what_places_the_amp_arrives_late[answered past the wait]` | portable |  |  |
+| `test_on_guitar_vocal_the_guitars_tab_has_the_amp_and_its_chain_and_the_vocals_its_own` | replaced | `test_ui_desk_amp.py::test_the_amp_is_pinned_at_the_head_of_the_guitars_chain_as_a_unit_like_the_others` |  |
+| `test_one_unread_log_is_no_switch` | portable |  |  |
+| `test_switching_a_plugin_off_minimises_it_and_on_opens_it_in_its_place` | dropped by design | PLAN.md section 1: "Nothing moves. No control changes place or size with state, and a test holds that." | as above |
+| `test_the_amps_tab_is_kept_for_the_run_when_the_rack_is_left_and_come_back_to` | dropped by design | PLAN.md step 14: "`#desk` becomes the page. The old rack, stage and New rig screens go" | there is no other screen to leave the rack for |
+| `test_the_amps_tab_is_the_running_rigs_and_moves_only_with_the_run` | replaced | `test_ui_desk_amp.py::test_the_amp_is_pinned_on_the_guitars_tab_where_it_is_not_the_first` |  |
+| `test_the_amps_tab_waits_for_the_new_runs_own_tabs` | portable |  |  |
+| `test_the_first_chain_is_drawn_with_its_profiles_so_its_rows_are_final` | replaced | `test_ui_desk_rack.py::test_the_dials_wait_for_the_profiles_and_are_drawn_once` |  |
+| `test_the_open_tab_is_remembered_in_this_browser_for_this_rig` | portable |  |  |
+| `test_the_page_works_with_no_storage_and_remembers_nothing` | replaced | `test_ui_desk_rig.py::test_with_storage_refusing_the_rig_is_kept_for_the_pages_life_only` |  |
+| `test_the_plugins_names_arriving_late_change_a_rows_text_and_nothing_else` | portable |  |  |
+| `test_the_tabs_are_a_tablist_the_arrows_move_and_the_panel_is_named_by_its_tab` | portable |  | the desk rack's tablist and arrow keys |
+| `test_the_tabs_stay_while_a_command_runs_as_the_strips_do` | portable |  |  |
+| `test_the_take_name_on_the_stage_survives_a_pedal_and_a_tab_switch_on_the_rack` | gap | TAKENAME |  |
+| `test_the_updaters_stay_flat_as_tabs_are_chosen_and_rows_opened` | portable |  |  |
+| `test_undo_save_and_the_unsaved_count_are_as_they_were_whatever_tab_is_open` | portable |  |  |
 
 **test_ui_takes.py** (8)
 
-- `test_a_broken_take_is_flagged_when_it_stops`
-- `test_a_phone_sees_the_takes_folder_and_no_open_button`
-- `test_a_stop_says_the_take_its_folder_and_its_verdict`
-- `test_a_whole_takes_result_goes_after_15_s_and_a_broken_ones_stays`
-- `test_neither_screen_asks_for_the_takes`
-- `test_open_folder_opens_the_takes_folder_on_this_machine`
-- `test_open_folder_with_no_opener_installed_says_so_and_stays`
-- `test_the_rack_names_the_takes_folder_and_lists_no_takes`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_broken_take_is_flagged_when_it_stops` | portable |  |  |
+| `test_a_phone_sees_the_takes_folder_and_no_open_button` | replaced | `test_ui_desk_tabs.py::test_from_a_phone_open_folder_stays_in_its_place_off_and_says_why` |  |
+| `test_a_stop_says_the_take_its_folder_and_its_verdict` | portable |  |  |
+| `test_a_whole_takes_result_goes_after_15_s_and_a_broken_ones_stays` | portable |  |  |
+| `test_neither_screen_asks_for_the_takes` | portable |  |  |
+| `test_open_folder_opens_the_takes_folder_on_this_machine` | replaced | `test_ui_desk_tabs.py::test_open_folder_and_the_takes_played_and_saved_from_the_takes_tab_in_play` |  |
+| `test_open_folder_with_no_opener_installed_says_so_and_stays` | portable |  | the agent's Not opened on the desk's line |
+| `test_the_rack_names_the_takes_folder_and_lists_no_takes` | replaced | `test_ui_desk_tabs.py::test_the_takes_tab_says_its_folder_and_open_folder_only_works_on_this_machine` |  |
 
 **test_ui_undo.py** (19)
 
-- `test_a_pedal_moved_off_what_it_did_asks_nothing_and_undo_puts_it_back`
-- `test_a_restart_asks_one_word_with_yes_and_no`
-- `test_a_revert_is_one_tap_and_undo_puts_the_file_back`
-- `test_a_revert_point_that_would_restart_sushi_asks_restart_first`
-- `test_an_undo_that_would_drop_unsaved_work_asks_drop_changes_first`
-- `test_locked_a_knob_is_undone`
-- `test_locked_a_structural_live_edit_is_held_too`
-- `test_locked_the_button_holds_what_the_lock_holds_and_lets_the_rest_through`
-- `test_on_the_stage_a_press_before_the_page_reads_its_change_waits_and_takes_it_back`
-- `test_on_the_stage_a_stale_press_that_finds_a_racks_step_says_so`
-- `test_on_the_stage_the_button_is_there_and_for_live_edits`
-- `test_stop_asks_one_word_with_yes_and_no`
-- `test_the_button_undoes_a_knob`
-- `test_the_button_undoes_a_plugin_removal_and_remove_takes_no_confirm`
-- `test_the_button_undoes_a_rig_delete_and_delete_takes_no_confirm`
-- `test_the_button_undoes_a_save_over_the_file`
-- `test_the_history_survives_a_reload`
-- `test_the_old_undo_controls_are_gone`
-- `test_what_cannot_be_undone_says_so_in_the_title_and_the_next_press_goes_on`
+| id | class | replacement, or the line that drops it, or the feature | note |
+|---|---|---|---|
+| `test_a_pedal_moved_off_what_it_did_asks_nothing_and_undo_puts_it_back` | portable |  |  |
+| `test_a_restart_asks_one_word_with_yes_and_no` | replaced | `test_ui_desk_rest.py::test_a_reload_that_restarts_asks_on_its_key_and_the_second_press_restarts` |  |
+| `test_a_revert_is_one_tap_and_undo_puts_the_file_back` | replaced | `test_ui_desk_library.py::test_rigs_switch_on_a_second_press_and_delete_save_as_and_revert_act_at_once` |  |
+| `test_a_revert_point_that_would_restart_sushi_asks_restart_first` | portable |  |  |
+| `test_an_undo_that_would_drop_unsaved_work_asks_drop_changes_first` | replaced | `test_ui_desk.py::test_where_undo_must_ask_its_key_asks_and_a_second_press_answers` |  |
+| `test_locked_a_knob_is_undone` | replaced | `test_ui_desk.py::test_undo_works_in_play_and_the_step_it_would_take_back_is_held_as_what_it_takes_back` |  |
+| `test_locked_a_structural_live_edit_is_held_too` | replaced | `test_ui_desk.py::test_undo_works_in_play_and_the_step_it_would_take_back_is_held_as_what_it_takes_back` |  |
+| `test_locked_the_button_holds_what_the_lock_holds_and_lets_the_rest_through` | replaced | `test_ui_desk.py::test_undo_works_in_play_and_the_step_it_would_take_back_is_held_as_what_it_takes_back` |  |
+| `test_on_the_stage_a_press_before_the_page_reads_its_change_waits_and_takes_it_back` | replaced | `test_ui_desk_rest.py::test_undo_pressed_before_the_page_reads_its_own_change_waits_and_takes_that_back` |  |
+| `test_on_the_stage_a_stale_press_that_finds_a_racks_step_says_so` | replaced | `test_ui_desk_rest.py::test_a_stale_press_never_undoes_another_devices_change_it_never_showed` |  |
+| `test_on_the_stage_the_button_is_there_and_for_live_edits` | dropped by design | PLAN.md section 2: (decisions table) "The separate stage screen on a laptop \| Goes" | the one Undo is the desk's, in Play too |
+| `test_stop_asks_one_word_with_yes_and_no` | replaced | `test_ui_desk_rig.py::test_stop_asks_on_its_own_key_and_says_the_rig_only_in_its_title` | the desk asks on Stop's own key (ASK) |
+| `test_the_button_undoes_a_knob` | replaced | `test_ui_desk.py::test_undo_takes_back_the_last_change_and_says_so_on_the_line` |  |
+| `test_the_button_undoes_a_plugin_removal_and_remove_takes_no_confirm` | replaced | `test_ui_desk_keys.py::test_remove_works_on_a_plugin_on_or_off_and_one_undo_puts_it_back` |  |
+| `test_the_button_undoes_a_rig_delete_and_delete_takes_no_confirm` | replaced | `test_ui_desk_library.py::test_rigs_switch_on_a_second_press_and_delete_save_as_and_revert_act_at_once` |  |
+| `test_the_button_undoes_a_save_over_the_file` | portable |  |  |
+| `test_the_history_survives_a_reload` | portable |  |  |
+| `test_the_old_undo_controls_are_gone` | replaced | `test_ui_desk.py::test_undo_asks_on_its_own_key_and_the_line_only_tells` |  |
+| `test_what_cannot_be_undone_says_so_in_the_title_and_the_next_press_goes_on` | portable |  |  |
