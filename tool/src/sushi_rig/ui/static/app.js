@@ -8489,8 +8489,11 @@ function renderDeskRack(regions) {
   // Kept while no rig is loaded (`R.deskKeptGrid`), so a rig going down and
   // coming back moves nothing.
   // On the laptop they stay on one line, narrower where they would not fit
-  // (`R.deskTabWidth`), decided and kept the same way; at their full width,
-  // as they always were, nothing is set.
+  // (`R.deskTabWidth`), kept the same way while no rig is loaded; at their
+  // full width, as they always were, nothing is set. It is worked out again
+  // on every render with tabs, and holds still only because its inputs do:
+  // the count changes only when a rig loads or switches, and the row is a
+  // fixed 509 px on the laptop.
   if (deskIsStacked()) {
     regions.rackGrid = R.deskKeptGrid(tabs.length, regions.rackGrid,
       () => R.deskTabGrid(tabs.length, regions.rackTabs.clientWidth));

@@ -7729,8 +7729,10 @@ export const DESK_TAB_WIDE = 96;
 // whole pixels, each name cut with all of it in its title; never under a
 // thumb (`least`). Past what fits at a thumb (ten tabs in 509 px), a thumb
 // each, and the row scrolls inside itself as it did; the page does not. A
-// function of the count and the width alone, so it changes only when a rig
-// loads or switches with another number of channels, never while playing.
+// pure function of the count and the width alone. app.js calls it on every
+// render that has tabs; its answer is steady because neither input changes
+// while playing: the count changes only when a rig loads or switches with
+// another number of channels, and the row is a fixed 509 px on the laptop.
 export function deskTabWidth(count, width, wide = DESK_TAB_WIDE, least = DESK_THUMB, gap = DESK_GAP) {
   const n = Number.isInteger(count) && count > 0 ? count : 0;
   if (!n || !isNumber(width) || width <= 0) return wide;

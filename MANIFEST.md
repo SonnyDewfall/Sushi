@@ -10311,8 +10311,10 @@ pin of it goes from 40 to 44 (and its two hit points to the new middles,
 changed. *The rack's tabs*: six channels and Master need 720 px at 96 px
 a tab and the row has 509, so the rest ran past it, out of sight.
 `R.deskTabWidth` decides each tab's width from the count and the row's
-width alone, as a rig loads or switches, and app.js keeps it while no
-rig is loaded (`R.deskKeptGrid`), so nothing played moves it: 96 px
+width alone. app.js works it out on every render with tabs and keeps it
+while no rig is loaded (`R.deskKeptGrid`); it holds still because its
+inputs do (the count changes only when a rig loads or switches, the row
+is a fixed 509 px), so nothing played moves it: 96 px
 while they fit, else the row shared out in whole pixels, never under
 44, each name cut with an ellipsis and all of it in its title. One to
 three channels are as they were, to the pixel. Four channels' five tabs
@@ -10328,4 +10330,11 @@ least 44 px across, its name in its title); a rig back up with fewer
 channels laid out again; and `assert_holds` with six channels through
 Play and Edit, a message, and the rig down and up. Those with four
 channels or more fail on the old page; those with one to three pass on
-it, as they should. **Not run** on the real rig. *(2026-12-05)*
+it, as they should. **Not run** on the real rig. **Not tested: a live
+switch between six channels and three.** The compiler caps a rig at
+three channels (Sushi 1.3.0's eight JACK outputs,
+`rigfile.MAX_FRONTEND_CHANNELS`), so no rig file of six exists to switch
+into, and the stand-in's six are its own tracks, which a switch into
+another rig leaves as they are: such a test would be the test's
+invention. A real rig has at most four tabs, 408 px, which fit at 96.
+*(2026-12-05)*

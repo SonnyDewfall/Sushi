@@ -1891,9 +1891,9 @@ button.desk-well.open { border-color: var(--accent); }
 }
 .desk-rack-tabs { display: flex; gap: var(--space-2); flex: 1; min-width: 0; height: 100%; align-items: flex-start; overflow-x: auto; scrollbar-width: none; }
 /* A tab 96 px across; where the rig's tabs would not fit the row on one
-   line, narrower, as app.js sets `--desk-tab-w` when a rig loads
-   (`R.deskTabWidth`: never under a thumb), each name cut with an ellipsis
-   and all of it in the tab's title. */
+   line, narrower, as app.js sets `--desk-tab-w` from the count and the
+   row's width (`R.deskTabWidth`: never under a thumb), each name cut with
+   an ellipsis and all of it in the tab's title. */
 .desk-tab {
   flex: none; width: calc(var(--desk-tab-w, 96) * 1px); height: 36px; margin: 0; padding: 0 var(--space-2); border: 1px solid var(--rack-shadow);
   border-radius: var(--radius-box); background: var(--edge); color: var(--muted); cursor: pointer;
