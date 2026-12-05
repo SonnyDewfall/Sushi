@@ -10161,6 +10161,83 @@ one place, `R.deskPhoneQuery` from `DESK_PHONE_MAX`; `R.deskStacked`, read
 by nothing but its test, is gone, and the query itself is tested, matched
 in a window at each width. Each fix's test fails without it. *(2026-12-04)*
 
+**The play log: the rig records itself while it is played.** The owner
+asked for latency figures and more telemetry the next time they play, on a
+laptop nobody else reaches. The agent now appends JSON lines to
+`$XDG_STATE_HOME/sushi-rig/playlogs/` (one file a day, 30 days, 50 MB) by
+itself whenever a rig is up, with nothing to start: a `sample` every 10 s
+(load and xruns from the pw-top run the LOAD tile shares, never a second
+one; CPU and memory of Sushi, Carla, the recorder, PipeWire and the agent
+from `/proc`; governor, clocks, temperatures and power from whatever `/sys`
+has; pages, requests per route with p50/p95, MIDI heard, a take recording;
+and the sample's own CPU), a `latency` line at each start and graph change
+(the chain from the guitar's capture port to the monitors from one
+read-only `pw-dump`, the ALSA period and headroom, each plugin's declared
+latency, and the round trip predicted, labelled "reported, not measured"),
+`event` lines (starts, stops, switches and restarts with their phases, which
+the supervisor now marks as it goes and does nothing else differently; a
+child's exit; a Broken-band problem raised and cleared; xrun bursts; takes)
+and `meta` (versions, the machine file's name and hash, the commit).
+`sushi-rig playlog` summarises the last session or a day, and `--bundle`
+packs it to send. A start the agent did not make (`up --direct`, or `up`
+with no agent) is noted by the CLI with its path; the agent, when running,
+samples that rig from its next sample, and with no agent nothing does. A
+log that cannot write says so once and backs off; the rig and the agent go
+on. `SUSHI_RIG_PLAY_LOG=0` or `--no-play-log` turns it off. Sushi's own
+timing statistics are left off: turned on over gRPC in a container they
+took Sushi's busy time from about 505 µs to 595-765 µs a cycle, so the log
+only reads them if someone has turned them on. Against a private PipeWire
+1.0.5 and a real Sushi 1.3.0 in a container, the chain came out as
+capture 288 frames plus playback 256, 11.33 ms at Q 256, matching
+2 x Q + the headroom, and a sample cost about 1.2 ms of CPU.
+`tests/test_playlog.py` (79) and `tests/test_agent_playlog.py` (6) pin the
+pure parts and the log in an agent, including a full disk and a folder that
+cannot be made. **Not run on the rig**: the iD14's latency params, the
+laptop's `/sys`, and the cost there are the next play's to show.
+*(2026-12-05)*
+
+**The play log, after review: lighter, private, and never in the way.**
+pw-top, and with it PipeWire's profiler, ran every 10 s even with no page
+open; the log now uses a page's fresh run when there is one and otherwise
+runs its own at most once a minute (`PW_TOP_OWN_EVERY`), saying in each
+sample which it had (`cost.pw_top`). ERR counts are cumulative, so the
+xruns stay exact; the load is a snapshot a minute apart. Battery, mains and
+the ACPI thermal zones go through firmware that can stall a CPU, so they
+are read only at a run's start and end, at an xrun burst (at most once a
+minute) and every 5 min, in a `sys` line; a sample reads only cpufreq and
+the CPU's own hwmon temperature. No line names the machine file (they are
+named after the host), only its hash, and the home folder and the host's
+names are taken out of every value written and every file bundled. Every
+call the agent makes into the log is guarded: with a log whose every method
+raises, up, a live switch, a switch whose restart fails and falls back to
+the previous rig, and down answer exactly as without one. The latency line
+waits for a pw-top run and uses the quantum and rate the graph granted, and
+says so, or says it used the requested ones and why. The audio device's
+xruns are kept apart from the rig's, so the log's total is the XRUNS
+tile's. A live switch no longer counts Sushi's xruns again from zero: a run
+is its supervisor and start, not its rig's name. Cut: reading Sushi's
+timings, faults, per-route p50/p95 (now a count and total time per route),
+EPP, platform profile, throttle counts, power, rescanning children each
+sample, per-sample realtime threads (each rig process's scheduling is read
+once at its start), and the CLI's note of a start with no agent: such a rig
+is not sampled until an agent finds it, and the CLI says nothing of a log.
+The summary is per song, start and switch phases, the latency line, the
+temperature range and the log's own cost. `playlog.py` went from 2080 lines
+to 1612. Each fix has a test that fails without it. **Not run on the
+rig**, as before. *(2026-12-05)*
+
+**The play log, re-review.** A run whose nodes pw-top did not list had no
+granted quantum and no load error, so it never had a meta or a latency
+line. The meta is now written at a run's start, whatever pw-top shows. The
+latency line uses the requested quantum, saying why, once pw-top misses
+the rig's nodes or a minute after the run began. A page's pw-top output
+from before a restart is no longer taken for the new run, where the old
+Sushi's cumulative ERR read as xruns. The scrubber takes a host's name out
+only as a whole token and never when it is a process or node name
+(`sushi`, `carla`, a node pw-top lists). It also scrubs what is written as
+its `repr` and each file's first meta. Each fix has a test that fails
+without it. *(2026-12-05)*
+
 **Undo pressed just after a change stood for the step before it.** The
 desk's cuff test (`test_a_drag_is_one_call_the_old_pages_and_one_undo_takes_it_back`)
 failed twice in CI's 3.13 fast job, near the end of the run: Undo pressed,

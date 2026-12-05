@@ -1,0 +1,1489 @@
+[
+ {
+  "id": 0,
+  "type": "PipeWire:Interface:Core",
+  "version": 4,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "version": "1.0.5",
+   "name": "pipewire-0"
+  }
+ },
+ {
+  "id": 27,
+  "type": "PipeWire:Interface:Node",
+  "version": 3,
+  "permissions": [
+   "r",
+   "w",
+   "x",
+   "m"
+  ],
+  "info": {
+   "max-input-ports": 0,
+   "max-output-ports": 0,
+   "change-mask": [
+    "input-ports",
+    "output-ports",
+    "state",
+    "props",
+    "params"
+   ],
+   "n-input-ports": 0,
+   "n-output-ports": 0,
+   "state": "idle",
+   "error": null,
+   "props": {
+    "clock.id": "monotonic",
+    "clock.name": "clock.system.monotonic",
+    "clock.quantum-limit": 8192,
+    "node.driver": true,
+    "node.group": "pipewire.dummy",
+    "node.name": "Dummy-Driver",
+    "object.id": 27,
+    "priority.driver": 20000
+   },
+   "params": {}
+  }
+ },
+ {
+  "id": 28,
+  "type": "PipeWire:Interface:Node",
+  "version": 3,
+  "permissions": [
+   "r",
+   "w",
+   "x",
+   "m"
+  ],
+  "info": {
+   "max-input-ports": 0,
+   "max-output-ports": 0,
+   "change-mask": [
+    "input-ports",
+    "output-ports",
+    "state",
+    "props",
+    "params"
+   ],
+   "n-input-ports": 0,
+   "n-output-ports": 0,
+   "state": "suspended",
+   "error": null,
+   "props": {
+    "clock.id": "monotonic",
+    "clock.name": "clock.system.monotonic",
+    "clock.quantum-limit": 8192,
+    "node.driver": true,
+    "node.freewheel": true,
+    "node.group": "pipewire.freewheel",
+    "node.name": "Freewheel-Driver",
+    "object.id": 28,
+    "priority.driver": 19000
+   },
+   "params": {}
+  }
+ },
+ {
+  "id": 29,
+  "type": "PipeWire:Interface:Metadata",
+  "version": 3,
+  "permissions": [
+   "r",
+   "w",
+   "x"
+  ],
+  "props": {
+   "metadata.name": "settings",
+   "object.serial": 31
+  },
+  "metadata": [
+   {
+    "subject": 0,
+    "key": "log.level",
+    "type": "",
+    "value": 2
+   },
+   {
+    "subject": 0,
+    "key": "clock.rate",
+    "type": "",
+    "value": 48000
+   },
+   {
+    "subject": 0,
+    "key": "clock.allowed-rates",
+    "type": "",
+    "value": "[ 48000 ]"
+   },
+   {
+    "subject": 0,
+    "key": "clock.quantum",
+    "type": "",
+    "value": 1024
+   },
+   {
+    "subject": 0,
+    "key": "clock.min-quantum",
+    "type": "",
+    "value": 32
+   },
+   {
+    "subject": 0,
+    "key": "clock.max-quantum",
+    "type": "",
+    "value": 2048
+   },
+   {
+    "subject": 0,
+    "key": "clock.force-quantum",
+    "type": "",
+    "value": 0
+   },
+   {
+    "subject": 0,
+    "key": "clock.force-rate",
+    "type": "",
+    "value": 0
+   }
+  ],
+  "info": {}
+ },
+ {
+  "id": 31,
+  "type": "PipeWire:Interface:Node",
+  "version": 3,
+  "permissions": [
+   "r",
+   "w",
+   "x",
+   "m"
+  ],
+  "info": {
+   "max-input-ports": 0,
+   "max-output-ports": 65,
+   "change-mask": [
+    "input-ports",
+    "output-ports",
+    "state",
+    "props",
+    "params"
+   ],
+   "n-input-ports": 0,
+   "n-output-ports": 2,
+   "state": "running",
+   "error": null,
+   "props": {
+    "api.alsa.disable-batch": false,
+    "api.alsa.headroom": 32,
+    "api.alsa.path": "null",
+    "api.alsa.period-num": 32,
+    "api.alsa.period-size": 1024,
+    "audio.adapt.follower": "",
+    "audio.channels": 2,
+    "audio.format": "S32LE",
+    "audio.rate": 48000,
+    "clock.quantum-limit": 8192,
+    "device.api": "alsa",
+    "media.class": "Audio/Source",
+    "node.description": "Fake Capture",
+    "node.driver": true,
+    "node.max-latency": "16384/48000",
+    "node.name": "fakecap",
+    "object.id": 31,
+    "object.linger": true,
+    "priority.driver": 2100
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Output",
+      "minQuantum": 1.0,
+      "maxQuantum": 1.0,
+      "minRate": 32,
+      "maxRate": 32,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ],
+    "ProcessLatency": [
+     {
+      "quantum": 0.0,
+      "rate": 0,
+      "ns": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 32,
+  "type": "PipeWire:Interface:Node",
+  "version": 3,
+  "permissions": [
+   "r",
+   "w",
+   "x",
+   "m"
+  ],
+  "info": {
+   "max-input-ports": 65,
+   "max-output-ports": 0,
+   "change-mask": [
+    "input-ports",
+    "output-ports",
+    "state",
+    "props",
+    "params"
+   ],
+   "n-input-ports": 2,
+   "n-output-ports": 0,
+   "state": "running",
+   "error": null,
+   "props": {
+    "api.alsa.headroom": 0,
+    "api.alsa.path": "null",
+    "api.alsa.period-num": 32,
+    "api.alsa.period-size": 1024,
+    "audio.adapt.follower": "",
+    "audio.channels": 2,
+    "audio.format": "S32LE",
+    "audio.rate": 48000,
+    "clock.quantum-limit": 8192,
+    "device.api": "alsa",
+    "media.class": "Audio/Sink",
+    "node.description": "Fake Playback",
+    "node.driver": true,
+    "node.max-latency": "16384/48000",
+    "node.name": "fakeplay",
+    "object.id": 32,
+    "object.linger": true
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Input",
+      "minQuantum": 1.0,
+      "maxQuantum": 1.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ],
+    "ProcessLatency": [
+     {
+      "quantum": 0.0,
+      "rate": 0,
+      "ns": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 33,
+  "type": "PipeWire:Interface:Node",
+  "version": 3,
+  "permissions": [
+   "r",
+   "w",
+   "x",
+   "m"
+  ],
+  "info": {
+   "max-input-ports": 4294967295,
+   "max-output-ports": 4294967295,
+   "change-mask": [
+    "input-ports",
+    "output-ports",
+    "state",
+    "props",
+    "params"
+   ],
+   "n-input-ports": 8,
+   "n-output-ports": 8,
+   "state": "running",
+   "error": null,
+   "props": {
+    "config.name": "jack.conf",
+    "loop.cancel": true,
+    "media.category": "Duplex",
+    "media.role": "DSP",
+    "media.type": "Audio",
+    "node.always-process": true,
+    "node.description": "sushi",
+    "node.force-quantum": 256,
+    "node.force-rate": 48000,
+    "node.group": "group.dsp.0",
+    "node.lock-quantum": true,
+    "node.name": "sushi",
+    "node.transport.sync": true,
+    "object.id": 33
+   },
+   "params": {}
+  }
+ },
+ {
+  "id": 34,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "output",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 33,
+    "object.id": 34,
+    "object.path": "sushi:output_0",
+    "port.alias": "sushi:audio_output_0",
+    "port.direction": "out",
+    "port.id": 0,
+    "port.name": "audio_output_0"
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Input",
+      "minQuantum": 1.0,
+      "maxQuantum": 1.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 35,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "output",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 33,
+    "object.id": 35,
+    "object.path": "sushi:output_1",
+    "port.alias": "sushi:audio_output_1",
+    "port.direction": "out",
+    "port.id": 1,
+    "port.name": "audio_output_1"
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Input",
+      "minQuantum": 1.0,
+      "maxQuantum": 1.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 36,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "output",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 33,
+    "object.id": 36,
+    "object.path": "sushi:output_2",
+    "port.alias": "sushi:audio_output_2",
+    "port.direction": "out",
+    "port.id": 2,
+    "port.name": "audio_output_2"
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 37,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "output",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 33,
+    "object.id": 37,
+    "object.path": "sushi:output_3",
+    "port.alias": "sushi:audio_output_3",
+    "port.direction": "out",
+    "port.id": 3,
+    "port.name": "audio_output_3"
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 38,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "output",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 33,
+    "object.id": 38,
+    "object.path": "sushi:output_4",
+    "port.alias": "sushi:audio_output_4",
+    "port.direction": "out",
+    "port.id": 4,
+    "port.name": "audio_output_4"
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 39,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "output",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 33,
+    "object.id": 39,
+    "object.path": "sushi:output_5",
+    "port.alias": "sushi:audio_output_5",
+    "port.direction": "out",
+    "port.id": 5,
+    "port.name": "audio_output_5"
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 40,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "output",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 33,
+    "object.id": 40,
+    "object.path": "sushi:output_6",
+    "port.alias": "sushi:audio_output_6",
+    "port.direction": "out",
+    "port.id": 6,
+    "port.name": "audio_output_6"
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 41,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "output",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 33,
+    "object.id": 41,
+    "object.path": "sushi:output_7",
+    "port.alias": "sushi:audio_output_7",
+    "port.direction": "out",
+    "port.id": 7,
+    "port.name": "audio_output_7"
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 42,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "input",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 33,
+    "object.id": 42,
+    "object.path": "sushi:input_0",
+    "port.alias": "sushi:audio_input_0",
+    "port.direction": "in",
+    "port.id": 0,
+    "port.name": "audio_input_0"
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Output",
+      "minQuantum": 1.0,
+      "maxQuantum": 1.0,
+      "minRate": 32,
+      "maxRate": 32,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 43,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "input",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 33,
+    "object.id": 43,
+    "object.path": "sushi:input_1",
+    "port.alias": "sushi:audio_input_1",
+    "port.direction": "in",
+    "port.id": 1,
+    "port.name": "audio_input_1"
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Output",
+      "minQuantum": 1.0,
+      "maxQuantum": 1.0,
+      "minRate": 32,
+      "maxRate": 32,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 44,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "input",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 33,
+    "object.id": 44,
+    "object.path": "sushi:input_2",
+    "port.alias": "sushi:audio_input_2",
+    "port.direction": "in",
+    "port.id": 2,
+    "port.name": "audio_input_2"
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 45,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "input",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 33,
+    "object.id": 45,
+    "object.path": "sushi:input_3",
+    "port.alias": "sushi:audio_input_3",
+    "port.direction": "in",
+    "port.id": 3,
+    "port.name": "audio_input_3"
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 46,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "input",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 33,
+    "object.id": 46,
+    "object.path": "sushi:input_4",
+    "port.alias": "sushi:audio_input_4",
+    "port.direction": "in",
+    "port.id": 4,
+    "port.name": "audio_input_4"
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 47,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "input",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 33,
+    "object.id": 47,
+    "object.path": "sushi:input_5",
+    "port.alias": "sushi:audio_input_5",
+    "port.direction": "in",
+    "port.id": 5,
+    "port.name": "audio_input_5"
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 48,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "input",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 33,
+    "object.id": 48,
+    "object.path": "sushi:input_6",
+    "port.alias": "sushi:audio_input_6",
+    "port.direction": "in",
+    "port.id": 6,
+    "port.name": "audio_input_6"
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 49,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "input",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 33,
+    "object.id": 49,
+    "object.path": "sushi:input_7",
+    "port.alias": "sushi:audio_input_7",
+    "port.direction": "in",
+    "port.id": 7,
+    "port.name": "audio_input_7"
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 51,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "output",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "audio.channel": "FL",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 31,
+    "object.id": 51,
+    "object.path": "fakecap:capture_0",
+    "port.alias": "Fake Capture:capture_FL",
+    "port.direction": "out",
+    "port.id": 0,
+    "port.name": "capture_FL",
+    "port.physical": true,
+    "port.terminal": true
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Output",
+      "minQuantum": 1.0,
+      "maxQuantum": 1.0,
+      "minRate": 32,
+      "maxRate": 32,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 52,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "output",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "audio.channel": "FR",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 31,
+    "object.id": 52,
+    "object.path": "fakecap:capture_1",
+    "port.alias": "Fake Capture:capture_FR",
+    "port.direction": "out",
+    "port.id": 1,
+    "port.name": "capture_FR",
+    "port.physical": true,
+    "port.terminal": true
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Input",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Output",
+      "minQuantum": 1.0,
+      "maxQuantum": 1.0,
+      "minRate": 32,
+      "maxRate": 32,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 53,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "input",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "audio.channel": "FL",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 32,
+    "object.id": 53,
+    "object.path": "fakeplay:playback_0",
+    "port.alias": "Fake Playback:playback_FL",
+    "port.direction": "in",
+    "port.id": 0,
+    "port.name": "playback_FL",
+    "port.physical": true,
+    "port.terminal": true
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Input",
+      "minQuantum": 1.0,
+      "maxQuantum": 1.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 54,
+  "type": "PipeWire:Interface:Port",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x",
+   "m"
+  ],
+  "info": {
+   "direction": "input",
+   "change-mask": [
+    "props",
+    "params"
+   ],
+   "props": {
+    "audio.channel": "FR",
+    "format.dsp": "32 bit float mono audio",
+    "node.id": 32,
+    "object.id": 54,
+    "object.path": "fakeplay:playback_1",
+    "port.alias": "Fake Playback:playback_FR",
+    "port.direction": "in",
+    "port.id": 1,
+    "port.name": "playback_FR",
+    "port.physical": true,
+    "port.terminal": true
+   },
+   "params": {
+    "Latency": [
+     {
+      "direction": "Input",
+      "minQuantum": 1.0,
+      "maxQuantum": 1.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     },
+     {
+      "direction": "Output",
+      "minQuantum": 0.0,
+      "maxQuantum": 0.0,
+      "minRate": 0,
+      "maxRate": 0,
+      "minNs": 0,
+      "maxNs": 0
+     }
+    ]
+   }
+  }
+ },
+ {
+  "id": 55,
+  "type": "PipeWire:Interface:Link",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x"
+  ],
+  "info": {
+   "output-node-id": 31,
+   "output-port-id": 51,
+   "input-node-id": 33,
+   "input-port-id": 42,
+   "change-mask": [
+    "state",
+    "format",
+    "props"
+   ],
+   "state": "active",
+   "error": null,
+   "format": {
+    "mediaType": "audio",
+    "mediaSubtype": "dsp",
+    "format": "F32P"
+   },
+   "props": {
+    "factory.id": 19,
+    "link.input.node": 33,
+    "link.input.port": 42,
+    "link.output.node": 31,
+    "link.output.port": 51,
+    "object.id": 55,
+    "object.linger": true,
+    "object.serial": 72
+   }
+  }
+ },
+ {
+  "id": 56,
+  "type": "PipeWire:Interface:Link",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x"
+  ],
+  "info": {
+   "output-node-id": 31,
+   "output-port-id": 51,
+   "input-node-id": 33,
+   "input-port-id": 43,
+   "change-mask": [
+    "state",
+    "format",
+    "props"
+   ],
+   "state": "active",
+   "error": null,
+   "format": {
+    "mediaType": "audio",
+    "mediaSubtype": "dsp",
+    "format": "F32P"
+   },
+   "props": {
+    "factory.id": 19,
+    "link.input.node": 33,
+    "link.input.port": 43,
+    "link.output.node": 31,
+    "link.output.port": 51,
+    "object.id": 56,
+    "object.linger": true,
+    "object.serial": 74
+   }
+  }
+ },
+ {
+  "id": 57,
+  "type": "PipeWire:Interface:Link",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x"
+  ],
+  "info": {
+   "output-node-id": 33,
+   "output-port-id": 34,
+   "input-node-id": 32,
+   "input-port-id": 53,
+   "change-mask": [
+    "state",
+    "format",
+    "props"
+   ],
+   "state": "active",
+   "error": null,
+   "format": {
+    "mediaType": "audio",
+    "mediaSubtype": "dsp",
+    "format": "F32P"
+   },
+   "props": {
+    "factory.id": 19,
+    "link.input.node": 32,
+    "link.input.port": 53,
+    "link.output.node": 33,
+    "link.output.port": 34,
+    "object.id": 57,
+    "object.linger": true,
+    "object.serial": 76
+   }
+  }
+ },
+ {
+  "id": 58,
+  "type": "PipeWire:Interface:Link",
+  "version": 3,
+  "permissions": [
+   "r",
+   "x"
+  ],
+  "info": {
+   "output-node-id": 33,
+   "output-port-id": 35,
+   "input-node-id": 32,
+   "input-port-id": 54,
+   "change-mask": [
+    "state",
+    "format",
+    "props"
+   ],
+   "state": "active",
+   "error": null,
+   "format": {
+    "mediaType": "audio",
+    "mediaSubtype": "dsp",
+    "format": "F32P"
+   },
+   "props": {
+    "factory.id": 19,
+    "link.input.node": 32,
+    "link.input.port": 54,
+    "link.output.node": 33,
+    "link.output.port": 35,
+    "object.id": 58,
+    "object.linger": true,
+    "object.serial": 78
+   }
+  }
+ }
+]

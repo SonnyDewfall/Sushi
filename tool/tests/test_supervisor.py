@@ -2073,3 +2073,27 @@ def test_a_tap_no_agent_holds_still_counts_in_the_load():
         assert set(agent._load_children({**described, "visualiser_tap": {"pid": 12, "alive": False}})) == {"sushi"}
     finally:
         agent._executor.shutdown(wait=True)
+
+
+def test_a_steps_timing_marks_are_its_phases_in_order_and_end_with_its_end(world):
+    """The play log's phases (playlog.phases) come from these marks, which
+    change nothing the step does: the start is the one the test above pins."""
+    from sushi_rig.playlog import phases
+
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        up = await supervisor.run(["up", "t"])
+        up_marks = list(supervisor.marks)
+        down = await supervisor.run(["down"])
+        return up, up_marks, down, list(supervisor.marks)
+
+    up, up_marks, down, down_marks = run(go())
+    assert up.ok and down.ok
+    assert up_marks[-1][0] == "end" and down_marks[-1][0] == "end"
+    times = [at for _, at in up_marks]
+    assert times == sorted(times)
+    named = [p["phase"] for p in phases(up_marks)]
+    assert named[0] == "prepare" and "sushi_up" in named and "links" in named
+    assert all(p["s"] >= 0 for p in phases(up_marks))
+    assert [p["phase"] for p in phases(down_marks)] == ["stop"], "the marks are the last step's own"

@@ -598,6 +598,7 @@ from . import history as history_module  # One Undo (#209): the history POST /un
 from . import events as events_module  # pushed changes (#139): GET /events
 from . import setlist as setlist_module  # setlists (#224): the songs C steps through
 from . import tuner as tuner_module  # the guitar's tuner (#58): GET /tuner
+from . import playlog as playlog_module  # the play log: what the rig did while it was played
 from .live import DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveError, Move
 from .live import is_send, is_tail, protected_processor
 from .rig import describe_rig
@@ -2168,6 +2169,7 @@ class Agent:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         allow_hosts: Sequence[str] = (),
         bound: str | None = None,
+        playlog: "playlog_module.PlayLog | None" = None,
     ) -> None:
         self.root = root
         # Pushed changes (#139): the open /events streams. First, since
@@ -2187,6 +2189,10 @@ class Agent:
         self.describe = describe
         self.doctor = doctor or self._doctor
         self.supervisor = supervisor or Supervisor()
+        # The play log (playlog.py), or None: `serve` makes one unless it is
+        # turned off; an Agent made without one (every test's but its own)
+        # writes nothing. Every call into it goes through `_playlog_call`.
+        self.playlog = playlog
         # A crash the supervisor sees is pushed to the open pages (#139).
         self.supervisor.changed = lambda: self.events.publish("supervisor")
         # A lifecycle step is CLI arguments (`lifecycle_arguments`), run by the
@@ -2275,6 +2281,22 @@ class Agent:
         # dip's wait (`ramp.settle`); kept from every sample read, since a
         # sample itself is dropped after an add (`_load_last`).
         self._block_s: float | None = None
+        # When the play log last ran pw-top itself, and the sample it last
+        # used (`_playlog_snapshot`).
+        self._playlog_pw_top_at: float | None = None
+        self._playlog_used: float | None = None
+        # The run (its start and group) the log last sampled, and when it was
+        # first seen: no pw-top output from before then is used for it.
+        self._playlog_run: tuple | None = None
+        self._playlog_run_seen = 0.0
+        if playlog is not None:
+            try:  # what the play log asks of the agent; a test may have given its own
+                playlog.snapshot = playlog.snapshot or self._playlog_snapshot
+                playlog.latency_facts = playlog.latency_facts or self._playlog_latency_facts
+                if playlog.root is None:
+                    playlog.root = self._midi_root()
+            except Exception:  # noqa: BLE001 -- the log is never the agent's problem
+                pass
 
     @property
     def stuck_live_calls(self) -> int:
@@ -2295,8 +2317,13 @@ class Agent:
     def app(self):
         # The guard inside `_json_errors`, so its 403 is JSON as every refusal
         # is; `_push_changes` inside the guard, so a refused write pushes nothing.
-        app = web.Application(middlewares=[self._json_errors, self._same_site_only, self._push_changes,
-                                           self._say_logged])
+        app = web.Application(middlewares=[
+            # Outermost, so each request's whole time is what the play log counts.
+            *([self._timed_for_playlog] if self.playlog is not None else []),
+            self._json_errors, self._same_site_only, self._push_changes, self._say_logged])
+        if self.playlog is not None:
+            app.on_startup.append(self._playlog_start)
+            app.on_cleanup.append(self._playlog_stop)
         self._events_routes(app)  # pushed changes (#139): GET /events, see its block
         app.router.add_get("/health", self.health)
         app.router.add_post("/visualiser/tap", self.visualiser_tap_route)
@@ -2603,7 +2630,9 @@ class Agent:
         restarts after deciding it cannot switch live."""
         restored = ""
         for step, args in enumerate(steps):
+            began, was = time.monotonic(), self._playlog_rig_before(args)
             outcome = await self.run(args)
+            self._playlog_lifecycle(args, outcome, began, was)
             if not outcome.ok:
                 if fallback is not None and step > 0:
                     back = await self.run(fallback)
@@ -2955,6 +2984,7 @@ class Agent:
         entry = log_entry(
             op, args, previous, datetime.now(timezone.utc).isoformat(timespec="seconds"), **marks)
         self.log.append(entry)
+        self._playlog_call("logged", op, args)  # a take's start and stop
         said = _LOGGED.get()
         if said is not None:
             said.append(entry)
@@ -3809,6 +3839,176 @@ class Agent:
 
     async def _events_close(self, app=None) -> None:
         self.events.close()
+
+    # ======================================================================= #
+    # The play log (playlog.py): what it asks of the agent
+    # ======================================================================= #
+    #
+    # Everything here only reads, and every call into the log goes through
+    # `_playlog_call`, which swallows what it raises: a play log that fails is
+    # the log's problem, never a route's, a start's or a switch's. Outside this
+    # block: the timing middleware and the log's start and stop (`app`), and
+    # the calls from `_record` (takes), `_midi_heard`, `_lifecycle_steps`,
+    # `_switch` and the amp's model change.
+
+    def _playlog_call(self, name: str, *args, **kwargs) -> None:
+        if self.playlog is None:
+            return
+        try:
+            getattr(self.playlog, name)(*args, **kwargs)
+        except Exception:  # noqa: BLE001 -- never the agent's problem
+            pass
+
+    async def _playlog_start(self, app=None) -> None:
+        try:
+            await self.playlog.start(app)
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def _playlog_stop(self, app=None) -> None:
+        try:
+            await self.playlog.stop(app)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _playlog_rig_before(self, args: Sequence[str]) -> str | None:
+        """The rig a stop or restart acts on, named before it runs."""
+        if self.playlog is None or args[0] == "up":
+            return None
+        try:
+            return self.describe().get("config_name")
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _playlog_lifecycle(self, args: Sequence[str], outcome: Outcome, began: float, was: str | None) -> None:
+        """A start, stop or restart for the log, its arguments worked out
+        inside the guard too: its phases from the supervisor's marks (none
+        from a runner a test stands in)."""
+        if self.playlog is None:
+            return
+        try:
+            mine = self.run == getattr(self.supervisor, "run", None)
+            self.playlog.lifecycle(
+                args[0], ok=outcome.ok, seconds=time.monotonic() - began,
+                marks=list(getattr(self.supervisor, "marks", None) or []) if mine else [],
+                rig=args[1] if args[0] == "up" and len(args) > 1 else was,
+                reason=None if outcome.ok else outcome.reason)
+        except Exception:  # noqa: BLE001 -- never the agent's problem
+            pass
+
+    @web.middleware if web else (lambda f: f)
+    async def _timed_for_playlog(self, request, handler):
+        """Each request counted against its registered route (its path
+        pattern, not its method), anything else as "other"; with its time,
+        but for GET /events, which lasts as long as the page."""
+        started = time.perf_counter()
+        try:
+            return await handler(request)
+        finally:
+            try:
+                resource = getattr(request.match_info.route, "resource", None)
+                name = resource.canonical if resource is not None else "other"
+                self._playlog_call("request", name, None if name == "/events" else (time.perf_counter() - started) * 1000)
+            except Exception:  # noqa: BLE001 -- counting never fails a request
+                pass
+
+    def _playlog_song(self, held: dict[str, Any]) -> dict[str, Any]:
+        """The playing setlist's song with its title, off the loop."""
+        song = {"name": held.get("name"), "song": held.get("song")}
+        try:
+            song["title"] = self._setlist_parsed(self._midi_root(), held["name"])[held["song"]].title
+        except Exception:  # noqa: BLE001 -- the index alone is still worth recording
+            pass
+        return song
+
+    async def _playlog_snapshot(self) -> dict[str, Any]:
+        """What a sample needs from the agent, on the loop. pw-top (and with
+        it PipeWire's profiler) is run for the log only when no page has run
+        it since the last sample, and then at most every
+        `playlog.PW_TOP_OWN_EVERY` s: `pw_top_run` says "shared" (a page's
+        run), "own", "none" (no run this sample) or "failed"."""
+        described = self.describe()
+        snap: dict[str, Any] = {"described": described, "pages": len(self.events.streams),
+                                "agent_pid": os.getpid(), "crashed": list(self.supervisor.crashed)}
+        if not described.get("running"):
+            return snap
+        snap["children"] = self._load_children(described) or {}
+        if isinstance(described.get("setlist"), dict):
+            snap["setlist"] = await asyncio.to_thread(self._playlog_song, described["setlist"])
+        now = self.clock()
+        window = getattr(self.playlog, "interval", playlog_module.SAMPLE_INTERVAL)
+        run = (described.get("started_at"), described.get("pgid"))
+        if run != self._playlog_run:
+            self._playlog_run, self._playlog_run_seen = run, now
+        # A page's output counts for this run only if taken after the run was
+        # first seen: one from before a restart is the old graph's, whose
+        # cumulative ERR counts would read as the new run's xruns. A run under
+        # way is taken as begun after it, unless the run is new this sample
+        # (a pw-top run lasts at most LOAD_TIMEOUT, under a sample's interval).
+        new_run = self._playlog_run_seen == now
+        page = self._load_last
+        page = page if page is not None and page[0] >= self._playlog_run_seen else None
+        stale_cache = (self._load_last is not None and page is None
+                       and now - self._load_last[0] < LOAD_SHARED)  # `_pw_top_sample` would hand it back
+        try:
+            if self._load_run is not None:  # a page's run under way: wait for it, if it is this run's
+                if new_run:
+                    how = "none"
+                else:
+                    snap["pw_top"], how = await asyncio.shield(self._load_run), "shared"
+            elif page is not None and now - page[0] < window and page[0] != self._playlog_used:
+                snap["pw_top"], how = page[1], "shared"
+            elif stale_cache:
+                how = "none"
+            elif self._playlog_pw_top_at is None or now - self._playlog_pw_top_at >= playlog_module.PW_TOP_OWN_EVERY:
+                snap["pw_top"], how = await self._pw_top_sample(), "own"
+            else:
+                how = "none"
+        except top_module.LoadError as exc:
+            snap["load_error"], how = str(exc), "failed"
+        if how != "none":  # a minute from the last run the log had, whoever ran it, failed or not
+            self._playlog_pw_top_at = now
+        if self._load_last is not None and how != "none":
+            self._playlog_used = self._load_last[0]  # not used again as a page's
+        snap["pw_top_run"] = how
+        return snap
+
+    def _playlog_latency_facts(self) -> dict[str, Any]:
+        """What a latency line is made from, in a worker thread: pw-dump
+        (read-only), the machine file's roles and hash (its name only for
+        the log to take out of what it writes), and Sushi's account of
+        itself and its plugins' declared latency."""
+        from .machine import MachineSpec
+        from .patchbay import read_pw_dump
+
+        described = self.describe()
+        facts: dict[str, Any] = {"rig": described.get("config_name")}
+        try:
+            facts["pw_dump"] = json.loads(read_pw_dump())
+        except Exception as exc:  # noqa: BLE001 -- said in the line
+            facts["pw_dump_error"] = f"{type(exc).__name__}: {exc}"
+        machine = described.get("machine")
+        if isinstance(machine, str) and machine:
+            path = Path(machine)
+            facts["machine_name"], facts["machine_sha256"] = path.name, playlog_module.file_hash(path)
+            try:
+                facts["roles"] = MachineSpec.load(path).role_ports()
+            except Exception:  # noqa: BLE001 -- no roles: the chain says what it could not find
+                pass
+        if described.get("running"):
+            controller = None
+            try:
+                controller = self.live.connect()
+                facts["sushi"] = playlog_module.sushi_facts(controller)
+            except Exception as exc:  # noqa: BLE001
+                facts["sushi"] = {"unread": [f"connect: {type(exc).__name__}"]}
+            finally:
+                if controller is not None:
+                    try:
+                        self.live.disconnect(controller)
+                    except Exception:  # noqa: BLE001
+                        pass
+        return facts
 
     @property
     def busy(self) -> str | None:
@@ -4832,6 +5032,7 @@ class Agent:
         lists config/rigs/, which is file access and not for the loop; so is a
         rig-stepping press (#191). The switch state `dispatch` returns is not
         kept here: `_midi_act` commits it once the action has gone through."""
+        self._playlog_call("midi_heard")
         plan = self._midi_plan
         if generation != self._midi_generation or plan is None:
             return
@@ -5963,10 +6164,20 @@ class Agent:
         self._refuse_while_busy()
         async with self._lock:
             self.busy = "switch"
+            began = time.monotonic()
+            answer = None
             try:
-                return await self._switch_held(origin, name, program, mark)
+                answer = await self._switch_held(origin, name, program, mark)
+                return answer
             finally:
                 self.busy = None
+                if self.playlog is not None:
+                    said = answer if isinstance(answer, dict) else {}
+                    self._playlog_call("event", "switch", rig=name, how=said.get("how"), ok=bool(said.get("ok")),
+                                       seconds=round(time.monotonic() - began, 3),
+                                       **({"program": program} if program is not None else {}))
+                    if said.get("ok"):
+                        self._playlog_call("graph_changed", "switch")
                 await self._midi_sync()
 
     @_changes_sushi
@@ -6906,6 +7117,9 @@ class Agent:
                     else:
                         entry = self._record("undo", {"of": "amp_model", "model": stored}, previous,
                                              undoes=undoing[0])
+                    self._playlog_call("event", "amp_restart", seconds=seconds, ok=True,
+                                       problems=len(result.problems))
+                    self._playlog_call("graph_changed", "amp_restart")
                     return {"ok": True, "changed": True, **entry, "seconds": seconds, "pid": result.pid,
                             "problems": list(result.problems), **({"take": take} if take is not None else {}),
                             "message": f"the amp now plays {path.name}. The sound stopped for {seconds:g} s "
@@ -12610,10 +12824,12 @@ def describe_change(entry: dict[str, Any]) -> str:
     return str(op)
 
 
-def serve(host: str, port: int, root: Path | None = None, allow_hosts: Sequence[str] = ()) -> int:
+def serve(host: str, port: int, root: Path | None = None, allow_hosts: Sequence[str] = (),
+          play_log: dict[str, Any] | None = None) -> int:
     """Run the agent until interrupted. A browser may reach it by any IP,
     localhost, this machine's hostname and `.local` name, `host` and each of
-    `allow_hosts` (`own_names`, #161)."""
+    `allow_hosts` (`own_names`, #161). `play_log` is `playlog.settings`'
+    answer (on, every 10 s, when not given)."""
     if web is None:
         raise AgentError("aiohttp is not installed; pip install -e tool[agent]")
 
@@ -12630,13 +12846,14 @@ def serve(host: str, port: int, root: Path | None = None, allow_hosts: Sequence[
         raise AgentError(reach.bind_message(host, port, problem))
     port = sockets[0].getsockname()[1]
     try:
-        return _serve_on(host, port, sockets, root, allow_hosts)
+        return _serve_on(host, port, sockets, root, allow_hosts, play_log)
     finally:
         for sock in sockets:
             sock.close()
 
 
-def _serve_on(host: str, port: int, sockets: list, root: Path | None, allow_hosts: Sequence[str]) -> int:
+def _serve_on(host: str, port: int, sockets: list, root: Path | None, allow_hosts: Sequence[str],
+              play_log: dict[str, Any] | None = None) -> int:
     """`serve`, on the sockets it bound: `port` is the port they hold."""
     from . import reach
 
@@ -12644,7 +12861,13 @@ def _serve_on(host: str, port: int, sockets: list, root: Path | None, allow_host
 
     from .agent_client import agent_url, remove_address, write_address
 
-    agent = Agent(root=root, allow_hosts=allow_hosts, bound=host)
+    # The play log (playlog.py): on unless --no-play-log or SUSHI_RIG_PLAY_LOG=0.
+    play_log = play_log or playlog_module.settings(os.environ)
+    playlog = None
+    if play_log["enabled"]:
+        playlog = playlog_module.PlayLog(playlog_module.default_dir(), interval=play_log["interval"],
+                                         why_settings=play_log.get("why"))
+    agent = Agent(root=root, allow_hosts=allow_hosts, bound=host, playlog=playlog)
     app = agent.app()
 
     # Where this agent listens, beside the state file, so the CLI finds it on
@@ -12667,6 +12890,11 @@ def _serve_on(host: str, port: int, sockets: list, root: Path | None, allow_host
     app.on_cleanup.append(unsay_where)
     agent.listening = (host, port)
     print(f"sushi-rig agent {VERSION} on http://{host}:{port}  (Ctrl+C to stop)", flush=True)
+    if playlog is not None:
+        print(f"play log: every {playlog.interval:g} s while a rig is up, in {playlog.directory}"
+              + (f" ({play_log['why']})" if play_log.get("why") else ""), flush=True)
+    else:
+        print(f"play log: off ({play_log.get('why')})", flush=True)
     for line in reach.listening_lines(host, port, reach.interfaces()[0] if reach.is_network(host) else []):
         print(line, flush=True)
     try:
