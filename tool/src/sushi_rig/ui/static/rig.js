@@ -7719,6 +7719,27 @@ export function deskRackUnits(totals, last = null, loaded = true) {
   return Math.min(DESK_UNITS, Math.max(1, ...list));
 }
 
+// The laptop's rack tab: 96 px across (style.css, `.desk-tab`).
+export const DESK_TAB_WIDE = 96;
+
+// How wide each of the laptop's `count` rack tabs is in a row `width` px
+// across, on one line (the owner, 5 Dec 2026): `wide` while they all fit,
+// as they always were; where they do not (six channels and Master need
+// 720 px of the row's 509), as wide as shares the row out among them, in
+// whole pixels, each name cut with all of it in its title; never under a
+// thumb (`least`). Past what fits at a thumb (ten tabs in 509 px), a thumb
+// each, and the row scrolls inside itself as it did; the page does not. A
+// pure function of the count and the width alone. app.js calls it on every
+// render that has tabs; its answer is steady because neither input changes
+// while playing: the count changes only when a rig loads or switches with
+// another number of channels, and the row is a fixed 509 px on the laptop.
+export function deskTabWidth(count, width, wide = DESK_TAB_WIDE, least = DESK_THUMB, gap = DESK_GAP) {
+  const n = Number.isInteger(count) && count > 0 ? count : 0;
+  if (!n || !isNumber(width) || width <= 0) return wide;
+  const share = Math.floor((width - (n - 1) * gap) / n);
+  return Math.max(least, Math.min(wide, share));
+}
+
 // Touch on the phone: scrolling wins by default, and turning or dragging
 // needs a clear intent. A finger must go this far (px) before its gesture is
 // decided, and be held this long (ms) to take a lane it did not press on

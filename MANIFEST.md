@@ -10300,3 +10300,41 @@ form (hex, 1 to 64), anything else being no page; and the MIDI follow a
 switch starts (`_midi_sync_when`) no longer inherits the page of the
 request that started it. Each has a test that fails without it. **Not
 run** on the rig. *(2026-12-05)*
+
+**The laptop desk: More a thumb across, and six channels' tabs on one
+line** (the owner, 5 Dec 2026). *More* on a rack unit is 44 px, as every
+other key, not 40: its gap to Remove is 8 px in place of 12, so the key
+room stays 152 px, More's left edge (which the panel's edge follows),
+Remove at 52 and the pedal at 108 do not move. `test_ui_desk_keys.py`'s
+pin of it goes from 40 to 44 (and its two hit points to the new middles,
+22 and 48), with the 44 px least made explicit; nothing else in it
+changed. *The rack's tabs*: six channels and Master need 720 px at 96 px
+a tab and the row has 509, so the rest ran past it, out of sight.
+`R.deskTabWidth` decides each tab's width from the count and the row's
+width alone. app.js works it out on every render with tabs and keeps it
+while no rig is loaded (`R.deskKeptGrid`); it holds still because its
+inputs do (the count changes only when a rig loads or switches, the row
+is a fixed 509 px), so nothing played moves it: 96 px
+while they fit, else the row shared out in whole pixels, never under
+44, each name cut with an ellipsis and all of it in its title. One to
+three channels are as they were, to the pixel. Four channels' five tabs
+were already 3 px past the row (Master's edge cut) and five channels'
+six hid Master, so they narrow too, to 95 and 78 px; six are 65 px.
+Past what fits at 44 px (nine channels and Master, 512 px) each tab is
+44 and the row scrolls inside itself, as it did; the page does not, and
+a tab taken by the keyboard is brought wholly into sight. The phone's
+rows are unchanged. The tabs are still 36 px tall, as they were.
+`tests/test_ui_desk_fit.py` (13): the decision's cases; one to six and
+nine channels at 1280x800 (one line, no sideways scroll, every tab at
+least 44 px across, its name in its title); a rig back up with fewer
+channels laid out again; and `assert_holds` with six channels through
+Play and Edit, a message, and the rig down and up. Those with four
+channels or more fail on the old page; those with one to three pass on
+it, as they should. **Not run** on the real rig. **Not tested: a live
+switch between six channels and three.** The compiler caps a rig at
+three channels (Sushi 1.3.0's eight JACK outputs,
+`rigfile.MAX_FRONTEND_CHANNELS`), so no rig file of six exists to switch
+into, and the stand-in's six are its own tracks, which a switch into
+another rig leaves as they are: such a test would be the test's
+invention. A real rig has at most four tabs, 408 px, which fit at 96.
+*(2026-12-05)*

@@ -252,7 +252,7 @@ def test_the_keys_and_ears_sit_where_they_are_kept_the_pedal_the_lights_size(bro
         lights = boxes(p, ".desk-unit .desk-light")
         # Remove and the pedal where they were beside the Move keys: 52 px and
         # 108 px into the room; the Move keys gone. Their room holds More now
-        # (the panel's step), 40 px of it and the gap to Remove: nothing else
+        # (the panel's step), 44 px of it and the gap to Remove: nothing else
         # moved for it (test_ui_desk_panel.py has the key itself).
         assert p.locator(".desk-move, .desk-move-up, .desk-move-down").count() == 0
         for which, at in (("remove", 52), ("pedal", 108)):
@@ -260,10 +260,11 @@ def test_the_keys_and_ears_sit_where_they_are_kept_the_pedal_the_lights_size(bro
             assert len(got) == 9, which
             assert {(g["x"], g["width"], g["height"]) for g in got} == {(rooms[0]["x"] + at, 44, 44)}, which
         more = boxes(p, ".desk-unit .desk-more")
-        assert len(more) == 9 and {(m["x"], m["width"], m["height"]) for m in more} == {(rooms[0]["x"], 40, 44)}
+        assert len(more) == 9 and {(m["x"], m["width"], m["height"]) for m in more} == {(rooms[0]["x"], 44, 44)}
+        assert all(m["width"] >= 44 and m["height"] >= 44 for m in more), "More is at least a thumb, 44 px, each way"
         for room in rooms[:8]:
-            assert "desk-more" in hit(p, room["x"] + 20, room["y"] + room["height"] / 2)[0].split()
-            assert hit(p, room["x"] + 46, room["y"] + room["height"] / 2)[0] == "desk-unit-keys"
+            assert "desk-more" in hit(p, room["x"] + 22, room["y"] + room["height"] / 2)[0].split()
+            assert hit(p, room["x"] + 48, room["y"] + room["height"] / 2)[0] == "desk-unit-keys"
         # The pedal key: the light's diameter, its edge and its shape, beside it.
         pedals = boxes(p, ".desk-unit .desk-pedal")
         for pedal, light in zip(pedals, lights):

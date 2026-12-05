@@ -8469,7 +8469,11 @@ function renderDeskRack(regions) {
         event.preventDefault();
         chooseTab(to);
         const el = regions.rackTabs.querySelector(`[data-tab="${CSS.escape(to)}"]`);
-        if (el) el.focus();
+        if (!el) return;
+        el.focus();
+        // Past what fits at a thumb (`R.deskTabWidth`) the row scrolls in
+        // itself: the tab taken is brought wholly into sight.
+        el.scrollIntoView({ block: "nearest", inline: "nearest" });
       },
     }, t.label)));
   }
@@ -8484,13 +8488,24 @@ function renderDeskRack(regions) {
   // it was.
   // Kept while no rig is loaded (`R.deskKeptGrid`), so a rig going down and
   // coming back moves nothing.
+  // On the laptop they stay on one line, narrower where they would not fit
+  // (`R.deskTabWidth`), kept the same way while no rig is loaded; at their
+  // full width, as they always were, nothing is set. It is worked out again
+  // on every render with tabs, and holds still only because its inputs do:
+  // the count changes only when a rig loads or switches, and the row is a
+  // fixed 509 px on the laptop.
   if (deskIsStacked()) {
     regions.rackGrid = R.deskKeptGrid(tabs.length, regions.rackGrid,
       () => R.deskTabGrid(tabs.length, regions.rackTabs.clientWidth));
     deskCols(regions.rackTabs, regions.rackGrid.cols, regions.rackGrid.rows);
+    regions.rackTabWidth = null;
+    deskVar(regions.rackTabs, "--desk-tab-w", 0);
   } else {
     regions.rackGrid = null;
     deskCols(regions.rackTabs, 0);
+    regions.rackTabWidth = R.deskKeptGrid(tabs.length, regions.rackTabWidth,
+      () => R.deskTabWidth(tabs.length, regions.rackTabs.clientWidth));
+    deskVar(regions.rackTabs, "--desk-tab-w", regions.rackTabWidth === R.DESK_TAB_WIDE ? 0 : regions.rackTabWidth);
   }
   const tab = tabs.find((t) => t.id === open);
   regions.rackFrame.setAttribute("aria-label", tab ? tab.label : "Chain");
