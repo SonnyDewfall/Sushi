@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 from .emit import emit
@@ -1338,6 +1340,16 @@ def _main(argv: list[str] | None = None) -> int:
         "for it, with no scheme or port (it is allowed on every one); repeatable. A request by "
         "any other name is refused, a read too, which is what stops DNS rebinding (#161)",
     )
+    # The play log (playlog.py): on by default; SUSHI_RIG_PLAY_LOG=0 turns it off too.
+    p.add_argument(
+        "--no-play-log", action="store_true",
+        help="do not keep the play log (what the rig did while it was played, read back by "
+        "`sushi-rig playlog`); SUSHI_RIG_PLAY_LOG=0 does the same",
+    )
+    p.add_argument(
+        "--play-log-interval", type=float, metavar="SECONDS",
+        help="seconds between the play log's samples [default: 10, or SUSHI_RIG_PLAY_LOG_INTERVAL]",
+    )
     agent_sub = p.add_subparsers(dest="agent_command")
     service_p = agent_sub.add_parser(
         "install-service",
@@ -1384,6 +1396,19 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--once", action="store_true", help="print one reading and exit"
     )
+
+    p = sub.add_parser(
+        "playlog",
+        help="summarise the play log the agent keeps while a rig is up: the last session, or DAY",
+    )
+    p.add_argument("day", nargs="?", metavar="DAY", help="a day, YYYY-MM-DD [default: the last session]")
+    p.add_argument(
+        "--bundle", action="store_true",
+        help="also write the chosen day files and the summary as one .tar.gz, and print its path",
+    )
+    p.add_argument("-o", "--out", type=Path, help="where --bundle writes [default: bundles/ beside the log]")
+    p.add_argument("--json", action="store_true", dest="as_json", help="print the summary as JSON")
+    p.add_argument("--dir", type=Path, help="the play log's folder [default: $XDG_STATE_HOME/sushi-rig/playlogs]")
 
     p = sub.add_parser(
         "recorder",
@@ -1605,9 +1630,15 @@ def _main(argv: list[str] | None = None) -> int:
             print("\n".join(lines))
             return 0
         from .agent import AgentError, serve
+        from .playlog import settings as play_log_settings
 
+        # The play log's flags, when given; without them `serve` reads the
+        # environment itself, so the default needs nothing.
+        flags = args.no_play_log or args.play_log_interval is not None
         try:
-            return serve(args.host, args.port, allow_hosts=args.allow_hosts)
+            return serve(args.host, args.port, allow_hosts=args.allow_hosts,
+                         **({"play_log": play_log_settings(os.environ, off=args.no_play_log,
+                                                           interval=args.play_log_interval)} if flags else {}))
         except AgentError as exc:
             sys.exit(str(exc))
     elif args.command in ("up", "down", "status", "restart"):
@@ -1644,9 +1675,12 @@ def _main(argv: list[str] | None = None) -> int:
         # amp.py is imported *by* rig.py, so inheriting the other way round
         # would be circular. Both mean "something the user needs to fix", and
         # both should read as a message rather than a traceback.
+        # A step no agent sees is noted in the play log by the CLI itself
+        # (playlog.note_direct): the forked supervisor runs no log.
+        began, code = time.monotonic(), None
         try:
             if args.command == "up":
-                return up(
+                code = up(
                     args.config_name,
                     amp=args.amp,
                     amp_model=args.amp_model, visualiser_tap=args.visualiser_tap,
@@ -1656,13 +1690,28 @@ def _main(argv: list[str] | None = None) -> int:
                     # `--setlist NAME --song N` (#224), likewise.
                     **_setlist_args(args),
                 )
+                return code
             if args.command == "down":
-                return down(args.force)
+                code = down(args.force)
+                return code
             if args.command == "restart":
-                return restart(amp=True) if args.amp_on else restart()
+                code = restart(amp=True) if args.amp_on else restart()
+                return code
             return status()
         except (RigError, AmpError) as exc:
             sys.exit(str(exc))
+        finally:
+            if args.command != "status":
+                from .playlog import note_direct
+
+                note_direct(args.command, ok=code == 0, seconds=time.monotonic() - began,
+                            rig=getattr(args, "config_name", None) if args.command == "up" else None,
+                            direct=bool(args.direct))
+    elif args.command == "playlog":
+        from .playlog import main as playlog_main
+
+        return playlog_main(args.day, make_bundle=args.bundle, out=args.out, directory=args.dir,
+                            as_json=args.as_json)
     elif args.command == "recorder":
         from .recorder_process import main as recorder_main
 

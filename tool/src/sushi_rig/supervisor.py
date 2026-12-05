@@ -541,6 +541,10 @@ class Supervisor:
         # left processes behind. Cleared, like `crashed`, by the next start.
         self.problems: list[dict[str, Any]] = []
         self.doing: str | None = None  # what the step running now is doing, for a 504
+        # When each part of the last lifecycle step began, `(what, clock)`,
+        # ending with ("end", clock): timing marks for the play log
+        # (`playlog.phases`), which change nothing the step does.
+        self.marks: list[tuple[str, float]] = []
         # The visualiser's tap (#195): one start or stop of it at a time; the
         # last refusal and the last stop, for /health and doctor.
         self._tap_lock = asyncio.Lock()
@@ -572,6 +576,7 @@ class Supervisor:
             return Outcome(False, 2, "", str(exc))
         said = " ".join(args)
         self.doing = f"running '{said}'"
+        self.marks = []
         task = asyncio.ensure_future(self._dispatch(command, options))
         try:
             done, _ = await asyncio.wait({task}, timeout=self.timeout)
@@ -579,6 +584,8 @@ class Supervisor:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
             raise
+        finally:
+            self._mark("end")
         if task in done:
             self.doing = None
             try:
@@ -600,6 +607,11 @@ class Supervisor:
             + (torn or ("Nothing had been started." if command == "up" else ""))
             + " Read /rig."
         ))
+
+    def _mark(self, doing: str) -> None:
+        """A timing mark (`marks`); from the start's worker thread too, where
+        a list append is all it does."""
+        self.marks.append((doing, self.world.clock()))
 
     async def _dispatch(self, command: str, options: dict[str, Any]) -> Outcome:
         if command == "up":
@@ -628,6 +640,7 @@ class Supervisor:
         # Python between fork and exec, which is the deadlock this module exists
         # to avoid.
         self.doing = "preparing the rig (rig.prepare_launch: compiling it, reading the graph, the amp, the plan)"
+        self._mark(self.doing)
         try:
             launch = await asyncio.to_thread(
                 self.world.prepare, config_name, amp=amp,
@@ -658,6 +671,7 @@ class Supervisor:
 
         def step(doing: str) -> None:
             self.doing = doing
+            self._mark(doing)
 
         try:
             _, problems, failure = await asyncio.to_thread(
@@ -723,6 +737,7 @@ class Supervisor:
             state = recorded if recorded and recorded.get("pgid") == held.pgid else held.provisional()
             held.stopping = True
         self.doing = "stopping the rig (rig.down: the shutdown escalation)"
+        self._mark(self.doing)
         out, err = io.StringIO(), io.StringIO()
         # In a thread: the escalation sleeps. Exited children are reaped by the
         # watch on the loop meanwhile, since a zombie still counts as a member
