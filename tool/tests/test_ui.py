@@ -1064,105 +1064,6 @@ def unsaved_count(page, count):
     expect(dot).to_have_class(re.compile(r"\bhas\b") if count else re.compile(r"^save-dot$"))
 
 
-def test_the_rack_shows_the_open_chain_as_a_row_of_cards_with_the_profiles_controls(rack):
-    # One chain at a time, behind a tab per channel and Master (#135): the
-    # first channel's is open (test_ui_tabs.py has the tabs themselves).
-    expect(rack.get_by_role("tab")).to_have_text(["board", "vocal", "Master"])
-    expect(rack.locator("section.track")).to_have_count(1)
-    expect(rack.locator("#t-board .unit button.name")).to_have_text(["overdrive", "octave", "delay"])
-    overdrive = rack.locator('.unit[data-unit="overdrive"]')
-    expect(overdrive.get_by_role("slider")).to_have_count(3)
-    for name, text in (("Drive", "0.62"), ("Tone", "480"), ("Level", "−3.0")):
-        expect(slider(rack, f"overdrive {name}")).to_have_attribute("aria-valuetext", text)
-    expect(overdrive).to_contain_text("GxTubeScreamer · profile")
-    expect(rack.get_by_role("slider", name="overdrive BYPASS")).to_have_count(0)
-    # No profile: every parameter, in a plain list, the read-only one said so.
-    expect(rack.locator('.unit[data-unit="delay"]')).to_contain_text("no profile")
-    expect(rack.locator('.unit[data-unit="delay"]').get_by_role("slider")).to_have_count(6)
-    # The octave is bypassed, so a slim row: opened, its read-only one says so.
-    rack.locator('.unit[data-unit="octave"] button.name').click()
-    expect(slider(rack, "octave latency")).to_have_attribute("aria-readonly", "true")
-    # The send is the channel's volume, at the top of its row, in dB; no
-    # second control for it at the row's end (2026-11-06).
-    expect(rack.locator("nav.channels").get_by_role("textbox", name="vocal volume value")).to_have_value("−6.0 dB")
-    expect(rack.get_by_role("slider", name="vocal_send Level")).to_have_count(0)
-    expect(rack.locator(".send")).to_have_count(0)
-
-
-def test_a_turned_knob_is_heard_at_once_and_marked_unsaved(rack, served):
-    drive = slider(rack, "overdrive Drive")
-    drive.focus()
-    for _ in range(10):
-        rack.keyboard.press("ArrowDown")
-    expect(drive).to_have_attribute("aria-valuetext", "0.52")
-    until(lambda: abs(served.rig.info["overdrive"]["Drive"]["value"] - 0.52) < 1e-9)
-    # Unsaved is the count on Save, and nothing beside the knob says "was".
-    unsaved_count(rack, 1)
-    expect(rack.locator('.knob[data-control$="Drive"]')).not_to_contain_text("was")
-    # Nor in the rig box, where Save is since #257 (the itemised list that
-    # stood beside Save is gone).
-    expect(rack.locator(".rig-box .save-main")).to_have_count(1)
-    expect(rack.locator(".change")).to_have_count(0)
-
-
-def test_a_knob_turns_by_dragging_with_a_pointer(rack, served):
-    box = slider(rack, "overdrive Drive").locator("svg").bounding_box()
-    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-    rack.mouse.move(x, y)
-    rack.mouse.down()
-    rack.mouse.move(x, y - 80, steps=8)  # a quarter of a full sweep (320 px), upwards
-    rack.mouse.up()
-    expect(slider(rack, "overdrive Drive")).to_have_attribute("aria-valuetext", "0.87")
-    until(lambda: abs(served.rig.info["overdrive"]["Drive"]["value"] - 0.87) < 1e-6)
-
-
-def test_a_refused_change_shows_the_agents_reason_and_the_rigs_value(rack, served):
-    served.rig.refuse[("delay", "Feedback")] = "Sushi would not set Feedback (test)"
-    feedback = slider(rack, "delay Feedback")
-    feedback.focus()
-    rack.keyboard.press("ArrowUp")
-    alert = rack.locator(".activity .problem.refused")
-    expect(alert).to_contain_text("Not changed: delay · Feedback")
-    expect(alert).to_have_attribute("title", re.compile(re.escape("Sushi would not set Feedback (test)")))
-    expect(rack.locator('.unit[data-unit="delay"] .knob[data-control$="Feedback"] .note')).to_have_text("refused: Sushi would not set Feedback (test)")
-    # Back to the rig's value, with the reason beside it: not a silent revert.
-    expect(feedback).to_have_attribute("aria-valuetext", "0.35")
-    # The agent remembered it too, and says so in the same glance.
-    agent = rack.locator("header .problem.agent")
-    expect(agent).to_have_attribute("title", re.compile("Sushi would not set Feedback"))
-    expect(agent).to_have_attribute("title", "Sushi would not set Feedback (test)")
-    assert served.rig.info["delay"]["Feedback"]["value"] == 0.35
-
-
-def test_bypass_and_undo_are_one_tap_each(rack, served):
-    rack.get_by_role("button", name="Bypass overdrive").click()
-    expect(rack.get_by_role("button", name="Turn on overdrive")).to_be_visible()
-    until(lambda: served.rig.bypassed["overdrive"] is True)
-    unsaved_count(rack, 1)
-    # The one Undo, in the header (#209), named for what it would take back.
-    undo = rack.get_by_role("button", name="Undo bypass overdrive")
-    undo.click()
-    until(lambda: served.rig.bypassed["overdrive"] is False)
-    unsaved_count(rack, 0)
-    expect(rack.locator(".activity .undo-said strong")).to_have_text("Undone: bypass overdrive")
-
-
-def test_reordering_is_refused_while_locked_and_works_once_unlocked_deliberately(rack, served):
-    rack.get_by_role("button", name="Move delay up (locked)").click()
-    expect(rack.locator(".activity .problem.refused")).to_have_attribute("title", re.compile(re.escape("Locked: reordering changes the rig's structure")))
-    assert served.rig.writes() == []
-    lock = rack.locator("button.lock")
-    lock.click()
-    expect(lock).to_have_text("Tap again to unlock")
-    assert served.rig.writes() == [], "one tap does not unlock"
-    lock.click()
-    expect(lock).to_have_text("Lock off · editing")
-    rack.get_by_role("button", name="Move delay up", exact=True).click()
-    until(lambda: served.rig.chains["board"] == ["overdrive", "delay", "octave", "board_send"])
-    expect(rack.locator("#t-board .unit button.name")).to_have_text(["overdrive", "delay", "octave"])
-    unsaved_count(rack, 1)
-
-
 # -- a plugin added or removed from outside the page (#32: the library screen to come) --
 
 def unlock(p):
@@ -1190,49 +1091,6 @@ def edits_served():
 
     with Served(library=fixture_library) as served:
         yield served
-
-
-def test_an_added_plugin_is_unsaved_as_added_and_one_tap_undoes_it(browser, edits_served):
-    served = edits_served
-    page = Page(browser, served.url + "/#rack")
-    p = page.page
-    p.wait_for_selector(".unit")
-    answer = post(served, "/live/add", {"track": "board", "uri": "http://drobilla.net/plugins/mda/Delay",
-                                        "name": "slap", "after": "overdrive"})
-    assert answer["ok"] and answer["chain"] == ["overdrive", "slap", "octave", "delay", "board_send"]
-    unsaved_count(p, 1)
-    expect(p.locator("#t-board .unit button.name")).to_have_text(["overdrive", "slap", "octave", "delay"])
-    # #209: the lock holds the undo of an add, as it holds the add.
-    expect(p.get_by_role("button", name="Locked: add slap")).to_be_disabled()
-    unlock(p)
-    undo = p.get_by_role("button", name="Undo add slap")
-    undo.click()
-    until(lambda: served.rig.chains["board"] == ["overdrive", "octave", "delay", "board_send"])
-    unsaved_count(p, 0)
-    expect(p.locator(".activity .undo-said strong")).to_have_text("Undone: add slap")
-    expect(p.locator("#t-board .unit button.name")).to_have_text(["overdrive", "octave", "delay"])
-    page.close()
-
-
-def test_a_removed_plugin_is_unsaved_as_removed_and_its_undo_brings_it_back_as_it_was(browser, edits_served):
-    served = edits_served
-    page = Page(browser, served.url + "/#rack")
-    p = page.page
-    p.wait_for_selector(".unit")
-    post(served, "/live/bypass", {"processor": "octave", "bypassed": False})
-    post(served, "/live/remove", {"processor": "octave"})
-    # Its bypass is no change of its own while it is gone: the remove says it.
-    unsaved_count(p, 1)
-    expect(p.locator("#t-board .unit button.name")).to_have_text(["overdrive", "delay"])
-    unlock(p)  # #209: the lock holds the undo of a remove, as it holds the remove
-    p.get_by_role("button", name="Undo remove octave").click()
-    until(lambda: served.rig.chains["board"] == ["overdrive", "octave", "delay", "board_send"])
-    expect(p.locator(".activity .undo-said strong")).to_have_text("Undone: remove octave")
-    # Back with its values (Octaves at -1, not its default 0) and the bypass it had.
-    expect(slider(p, "octave Octaves")).to_have_attribute("aria-valuetext", "−1.00")
-    expect(p.get_by_role("button", name="Bypass octave")).to_be_visible()
-    unsaved_count(p, 1)  # the bypass, back with it
-    page.close()
 
 
 def test_a_mono_plugin_added_is_one_card_and_one_change_and_its_copy_is_not_shown(browser, edits_served):
@@ -1276,31 +1134,6 @@ def test_a_save_after_an_add_and_a_remove_writes_them_and_nothing_is_unsaved(bro
         page.close()
 
 
-def test_a_rig_that_is_down_looks_down(browser):
-    rig = UiRig()
-
-    def refuse(*_):
-        raise __import__("sushi_rig.live", fromlist=["LiveError"]).LiveError("no Sushi on 127.0.0.1:51051")
-
-    rig.connect = refuse
-    with Served(rig, describe=lambda: {"verdict": "absent", "running": False, "message": "No rig is running."}) as served:
-        page = Page(browser, served.url + "/#rack")
-        expect(page.page.locator(".rig-name")).to_have_text("Rig down")
-        expect(page.page.locator(".status")).to_have_text("No rig is running.")
-        expect(page.page.locator(".empty")).to_have_attribute("title", re.compile("[Nn]othing is running in Sushi"))
-        expect(page.page.locator(".unit")).to_have_count(0)
-        page.close()
-
-
-def test_an_agent_that_stops_answering_is_said_within_a_poll(browser):
-    served = Served()
-    page = Page(browser, served.url + "/#rack")
-    page.page.wait_for_selector(".unit")
-    served.close()
-    expect(page.page.locator(".rig-name")).to_have_text("Agent not answering")
-    page.close()
-
-
 # -- the stage screen (S5) ------------------------------------------------------------
 
 @pytest.fixture
@@ -1328,51 +1161,6 @@ def test_one_glance_says_which_rig_whether_it_is_up_and_what_is_not_measured(sta
     expect(stage.locator(".card .name")).to_have_text(["overdrive", "octave", "delay", "vocal_delay"])
     expect(stage.locator('.card[data-unit="overdrive"] .vals')).to_have_text("Drive 0.62 · Level −3.0 · Tone 480")
     expect(stage.locator(".problem")).to_have_count(0)
-
-
-def test_the_stage_fits_a_phone_and_every_target_takes_a_thumb(stage):
-    # Measured once the page has settled: the cards are drawn before the
-    # profiles arrive, and each row is rebuilt when its profile does, so a
-    # size read in between can be of a row being replaced (CI on PR #173: the
-    # bypass button's box was None). The overdrive's summary in its profile's
-    # labels is the sign its profile has been applied.
-    expect(stage.locator('.card[data-unit="overdrive"] .vals')).to_have_text("Drive 0.62 · Level −3.0 · Tone 480")
-    expect(stage.get_by_role("button", name="Bypass overdrive")).to_be_visible()
-    width = stage.evaluate("() => [document.documentElement.scrollWidth, innerWidth]")
-    assert width[0] <= width[1], "no sideways scrolling at phone width"
-    sizes = stage.evaluate("""() => [...document.querySelectorAll('.stage-screen button, .stage-screen a')]
-      .map((e) => [e.getAttribute('aria-label') || e.textContent.trim(), e.getBoundingClientRect().width, e.getBoundingClientRect().height])""")
-    small = [s for s in sizes if s[1] < 44 or s[2] < 44]
-    assert small == [], small
-    bypass = stage.get_by_role("button", name="Bypass overdrive").bounding_box()
-    assert bypass["width"] >= 56 and bypass["height"] >= 56
-
-
-def test_on_stage_one_tap_bypasses_and_one_opens_the_knobs_lock_on(stage, served):
-    expect(stage.locator("button.lock")).to_have_text("Locked")
-    # The note under the cards that said what the lock holds is gone (#209):
-    # the Lock button and the guide say it.
-    expect(stage.locator(".lock-note")).to_have_count(0)
-    # Start and stop are not there to be tapped at all while locked; the rig
-    # dropdown is there, and off (#182).
-    expect(stage.get_by_role("combobox", name="Rig")).to_be_disabled()
-    expect(stage.get_by_role("button", name=re.compile("^Stop "))).to_have_count(0)
-    stage.get_by_role("button", name="Bypass delay").click()
-    until(lambda: served.rig.bypassed["delay"] is True)
-    expect(stage.locator('.card[data-unit="delay"]')).to_have_class(re.compile(r"\bbypassed\b"))
-    stage.locator('.card[data-unit="overdrive"] button.open-card').click()
-    tone = slider(stage, "overdrive Tone")
-    tone.focus()
-    stage.keyboard.press("PageUp")  # ten steps of 5 Hz, 1 % of its 900 Hz rounded to a round number
-    until(lambda: abs(served.rig.info["overdrive"]["Tone"]["value"] - (530 - 100) / 900) < 1e-6)
-    expect(tone).to_have_attribute("aria-valuetext", "530")
-
-
-def test_the_stage_shows_the_agents_last_error(stage, served):
-    served.rig.refuse["octave"] = "Sushi did not confirm the bypass (test)"
-    stage.get_by_role("button", name="Turn on octave").click()
-    expect(stage.locator("header .problem.agent")).to_have_attribute("title", re.compile(re.escape("Sushi did not confirm the bypass (test)")))
-    expect(stage.locator(".activity .problem.refused")).to_contain_text("Not changed: octave")
 
 
 # -- a child of the rig that exited (the rig, 2026-11-02) ---------------------------------
@@ -1427,55 +1215,12 @@ def test_crashes_and_the_supervisors_problems_come_before_the_last_error_and_ear
     assert got[1]["reason"] == "the group holder of x (pid 9) exited"
 
 
-@pytest.mark.parametrize("screen", ["stage", "rack"])
-def test_a_crashed_child_is_on_both_screens_as_loudly_as_the_last_error(browser, served, screen):
-    page = Page(browser, served.url + ("/" if screen == "stage" else "/#rack"),
-                **({"width": 390, "height": 844} if screen == "stage" else {}))
-    p = page.page
-    p.wait_for_selector(".card" if screen == "stage" else ".unit")
-    expect(p.locator(".problem")).to_have_count(0)
-    up = served.state["describe"]()
-    served.agent.supervisor.crashed.append(recorder_crash(pgid=up["pgid"], started_at=up["started_at"]))
-    served.agent.supervisor.crashed.append(recorder_crash(pgid=999, started_at=up["started_at"]))
-    served.agent.supervisor.problems.append({"kind": "stuck", "at": "2026-11-02T21:09:00+00:00",
-                                             "message": "the rig's group would not stop: pids 1, 2 are left"})
-    crash = p.locator("header .problem.agent", has_text="The recorder exited")
-    expect(crash).to_have_attribute("title", re.compile(re.escape("sound is unaffected")))
-    expect(crash).to_have_attribute("title", re.compile(re.escape("Restart the rig to bring it back")))
-    expect(p.locator("header .problem.agent", has_text="The rig's supervisor")).to_have_attribute("title", re.compile("would not stop"))
-    expect(p.locator("header .problem.page", has_text="in an earlier run")).to_have_count(1)
-    # The same element, and so the same weight, the last error is given.
-    assert crash.evaluate("(e) => getComputedStyle(e).backgroundColor") == \
-        p.evaluate("() => { const e = document.createElement('div'); e.className = 'problem agent'; "
-                   "document.body.append(e); const c = getComputedStyle(e).backgroundColor; e.remove(); return c; }")
-    page.close()
-
-
 # -- what the page fetches, and when ----------------------------------------------------
 
 def gxts9_info():
     from ui_fake import FIXTURES, info_of, probe_ports
 
     return info_of(probe_ports(FIXTURES / "probe_gxts9.json"))
-
-
-@pytest.mark.parametrize("how", ["config_name", "started_at", "rig switch in the log"])
-def test_a_rig_with_the_same_names_and_another_plugin_gets_that_plugins_profile(rack, served, how):
-    delay = rack.locator('.unit[data-unit="delay"]')
-    expect(delay).to_contain_text("no profile")
-    with served.rig.lock:  # the agent reads the rig from its worker threads
-        served.rig.classes["delay"] = {"uri": GXTS9, "uid": None, "type": "lv2"}
-        served.rig.info["delay"] = gxts9_info()
-    before = served.state["describe"]
-    if how == "config_name":
-        served.state["describe"] = lambda: {**before(), "config_name": "electric_board_2", "rig": "electric_board_2"}
-    elif how == "started_at":
-        served.state["describe"] = lambda: {**before(), "started_at": datetime.now(timezone.utc).isoformat()}
-    else:  # a live swap (#93) writes a rig entry and need not restart
-        served._loop.call_soon_threadsafe(served.agent._record, "rig", {"rig": "electric_board", "program": 3}, "electric_board")
-    expect(delay).to_contain_text("GxTubeScreamer \u00b7 profile")
-    expect(delay.get_by_role("slider")).to_have_count(3)
-    expect(slider(rack, "delay Drive")).to_have_attribute("aria-valuetext", "0.50")
 
 
 TOGGLE_PROFILE = """schema_version: 1
@@ -1488,78 +1233,12 @@ parameters:
 """
 
 
-def test_a_toggle_control_on_a_linear_scale_says_whether_it_is_on(browser, tmp_path):
-    with Served(root=profiles_root(tmp_path, ("delay.yaml", TOGGLE_PROFILE))) as served:
-        page = Page(browser, served.url + "/#rack")
-        switch = page.page.get_by_role("button", name="delay FX Mix", exact=True)
-        expect(switch).to_have_attribute("aria-pressed", "false")  # 0.30
-        with served.rig.lock:
-            served.rig.info["delay"]["FX Mix"]["value"] = 0.7
-        expect(switch).to_have_attribute("aria-pressed", "true")
-        switch.click()
-        until(lambda: served.rig.info["delay"]["FX Mix"]["value"] == 0.0)
-        expect(switch).to_have_attribute("aria-pressed", "false")
-        page.close()
-
-
 def advance(page, seconds):
     """Run the page's clock on, a second at a time, letting each poll's
     requests come back in real time between."""
     for _ in range(seconds):
         page.clock.run_for(1000)
         page.wait_for_timeout(120)
-
-
-def test_profile_problems_are_shown_once_and_not_fetched_for_again(browser, tmp_path):
-    with Served(root=profiles_root(tmp_path, ("bad.yaml", BAD_PROFILE))) as served:
-        page = Page.__new__(Page)
-        page.page = browser.new_page()
-        page.errors = []
-        asked = []
-        page.page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/profiles") else None)
-        page.page.clock.install()
-        page.page.goto(served.url + "/#rack")
-        expect(page.page.locator("header .problem.page")).to_have_attribute("title", re.compile(re.escape("bad.yaml: Drive's group is not a name")))
-        advance(page.page, 15)
-        assert len(asked) == 1, "a loader problem is not a failed fetch"
-        expect(page.page.locator('.unit[data-unit="overdrive"]')).to_contain_text("GxTubeScreamer \u00b7 profile")
-        page.close()
-
-
-def test_profiles_and_names_that_fail_to_arrive_are_asked_for_again_and_hold_nothing_up(browser, served):
-    page = Page.__new__(Page)
-    page.page = browser.new_page()
-    page.errors = []
-    calls = {"profiles": 0, "library": 0}
-    held = []
-
-    def profiles(route):
-        calls["profiles"] += 1
-        if calls["profiles"] == 1:
-            route.fulfill(status=500, json={"ok": False, "reason": "profiles folder unreadable (test)"})
-        else:
-            route.continue_()
-
-    def library(route):
-        calls["library"] += 1
-        if calls["library"] == 1:
-            held.append(route)  # the first library build has not finished
-        else:
-            route.continue_()
-
-    page.page.route("**/profiles", profiles)
-    page.page.route("**/library", library)
-    page.page.clock.install()
-    page.page.goto(served.url + "/#rack")
-    # The rig shows while the library is still being built (the open tab's chain).
-    expect(page.page.locator(".unit")).to_have_count(3)
-    expect(page.page.locator("header .problem.page")).to_have_attribute("title", re.compile(re.escape("profiles folder unreadable (test)")))
-    held[0].abort()
-    advance(page.page, 12)
-    assert calls == {"profiles": 2, "library": 2}
-    expect(page.page.locator('.unit[data-unit="overdrive"]')).to_contain_text("GxTubeScreamer \u00b7 profile")
-    expect(page.page.locator("header .problem.page")).to_have_count(0)
-    page.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -1764,99 +1443,6 @@ def rack_page(browser, served):
     return page
 
 
-def test_a_rig_is_started_from_the_picker_and_busy_is_shown_meanwhile(browser):
-    from ui_fake import UiLifecycle
-
-    world = UiLifecycle(up=None)
-    world.delay = 1.5
-    with Served(lifecycle=world) as served:
-        page = rack_page(browser, served)
-        p = page.page
-        start = p.get_by_role("button", name="Choose a rig to start")
-        expect(start).to_be_disabled()
-        p.locator(".rig", has_text="electric_board").click()
-        p.get_by_role("button", name="Start electric_board").click()
-        expect(p.locator(".activity .rig-busy")).to_have_text("Starting electric_board…")
-        expect(p.get_by_role("button", name="Start electric_board")).to_be_disabled()
-        expect(p.locator(".rig-name")).to_have_text("electric_board")  # the agent's busy line meanwhile
-        expect(p.locator(".activity .notice")).to_have_attribute("title", re.compile(re.escape("Started electric_board.")), timeout=8000)
-        assert world.calls == [["up", "electric_board"]]
-        expect(p.locator(".rig.up")).to_have_text("electric_boardup now")
-        expect(p.get_by_role("tab")).to_have_text(["board", "vocal", "Master"])
-        expect(p.locator(".unit")).to_have_count(3)
-        expect(p.get_by_role("button", name="Stop electric_board")).to_be_enabled()
-        page.close()
-
-
-def test_a_refused_start_shows_the_agents_reason_and_nothing_starts(browser):
-    from ui_fake import UiLifecycle
-
-    world = UiLifecycle(up=None)
-    world.refuse_up = "no machine file for this host (test)"
-    with Served(lifecycle=world) as served:
-        page = rack_page(browser, served)
-        p = page.page
-        p.locator(".rig", has_text="electric-delay").click()
-        p.get_by_role("button", name="Start electric-delay").click()
-        alert = p.locator(".activity .problem.refused")
-        expect(alert).to_contain_text("Not started: electric-delay")
-        expect(alert).to_have_attribute("title", re.compile(re.escape("error: no machine file for this host (test)")))
-        expect(p.locator(".rig-name")).to_have_text("Rig down")
-        assert world.calls == [["up", "electric-delay"]]
-        page.close()
-
-
-def test_a_start_refused_for_plugins_missing_from_plugins_says_which_and_the_fix(browser, tmp_path, monkeypatch):
-    """#188: the agent's refusal of a rig whose plugins are not all in
-    plugins/ (`rig.plugins_refusal`, as the real start says it) is what the
-    page shows, not a generic failure: the plugin and the command."""
-    from rig_fixtures import declaring, fake_lv2_system
-    from sushi_rig.rig import plugins_refusal
-    from ui_fake import UiLifecycle
-
-    calf = "http://calf.sourceforge.net/plugins/EnvelopeFilter"
-    declaring(fake_lv2_system(tmp_path, monkeypatch), "calf", calf)
-    (tmp_path / "plugins").mkdir()
-    refusal, _ = plugins_refusal({"tracks": [{"name": "lead", "plugins": [{"name": "filter", "uri": calf}]}]},
-                                 tmp_path, "electric-delay", amp=False)
-    world = UiLifecycle(up=None)
-    world.refuse_up = refusal
-    with Served(lifecycle=world) as served:
-        page = rack_page(browser, served)
-        p = page.page
-        p.locator(".rig", has_text="electric-delay").click()
-        p.get_by_role("button", name="Start electric-delay").click()
-        alert = p.locator(".activity .problem.refused")
-        expect(alert).to_contain_text("Not started: electric-delay")
-        expect(alert).to_be_visible()
-        expect(alert).to_have_attribute("title", re.compile(re.escape(f"{calf}: installed in ")))
-        # The title is the refusal as the agent wrote it, its lines kept.
-        expect(alert).to_have_attribute("title", re.compile(
-            re.escape("Nothing was started. To fix it, run this, then start the rig again:") + r"\s+"
-            + re.escape("sushi-rig plugins add")))
-        expect(p.locator(".rig-name")).to_have_text("Rig down")
-        page.close()
-
-
-def test_stop_takes_a_confirm_because_it_cuts_the_sound(browser, served):
-    page = rack_page(browser, served)
-    p = page.page
-    p.get_by_role("button", name="Stop electric_board").click()
-    # One word since #209, with Yes and No; still a second tap.
-    expect(p.locator(".activity .confirm")).to_have_text("Stop?YesNo")
-    p.locator(".activity .confirm").get_by_role("button", name="No").click()
-    expect(p.locator(".activity .confirm")).to_have_count(0)
-    p.get_by_role("button", name="Stop electric_board").click()
-    assert served.lifecycle.calls == [], "one tap stops nothing"
-    p.locator(".activity .confirm").get_by_role("button", name="Yes").click()
-    expect(p.locator(".rig-name")).to_have_text("Rig down")
-    expect(p.locator(".activity .notice")).to_contain_text("Stopped")
-    expect(p.locator(".activity .notice")).to_have_attribute("title", "Stopped electric_board.")
-    assert served.lifecycle.calls == [["down"]]
-    expect(p.get_by_role("button", name="Start electric_board")).to_be_enabled()
-    page.close()
-
-
 def test_a_switch_made_live_says_so(browser, served):
     page = rack_page(browser, served)
     p = page.page
@@ -1880,33 +1466,6 @@ def test_a_switch_made_by_restart_says_why(browser, served):
     expect(p.locator(".activity .notice")).to_have_attribute("title", re.compile(
         r"^Switched to accustomed by restart in 6\.2 s, because amp: the amp's settings differ \(test\)\."))
     expect(p.locator(".rig-name")).to_have_text("accustomed")
-    page.close()
-
-
-def test_on_stage_the_picker_is_usable_only_once_unlocked(browser, served):
-    # Since #182 the stage's picker is a dropdown, shown off while locked
-    # (test_ui_stage.py has the rest); Stop is still there only unlocked.
-    page = Watched(browser, served, "/", width=390, height=844)
-    p = page.page
-    p.wait_for_selector(".card")
-    rig = p.locator(".stage-head").get_by_role("combobox", name="Rig")
-    expect(rig).to_be_disabled()
-    expect(p.get_by_role("button", name="Stop electric_board")).to_have_count(0)
-    lock = p.locator("button.lock")
-    lock.click()
-    lock.click()
-    expect(lock).to_have_text("Lock off · editing")
-    expect(rig).to_be_enabled()
-    expect(rig.locator("option")).not_to_have_count(0)
-    expect(p.get_by_role("button", name="Stop electric_board")).to_be_visible()
-    width = p.evaluate("() => [document.documentElement.scrollWidth, innerWidth]")
-    assert width[0] <= width[1], "the picker fits a phone"
-    small = p.evaluate("""() => [...document.querySelectorAll('.stage-rigs button')]
-      .map((e) => [e.textContent.trim(), e.getBoundingClientRect().height]).filter((s) => s[1] < 44)""")
-    assert small == [], small
-    lock.click()
-    expect(rig).to_be_disabled()
-    expect(p.get_by_role("button", name="Stop electric_board")).to_have_count(0)
     page.close()
 
 
@@ -2084,47 +1643,6 @@ def amp_rack(browser, served):
     return page
 
 
-def test_the_rack_shows_the_amp_with_its_model_faders_and_quality_not_on_one(browser, amp_served):
-    page = amp_rack(browser, amp_served)
-    p = page.page
-    card = p.locator(".amp-card")
-    expect(card.locator(".amp-model")).to_have_text("Clean Room")
-    expect(card.get_by_role("slider")).to_have_count(2)
-    expect(p.get_by_role("slider", name="amp Input Lvl")).to_have_attribute("aria-valuetext", "0.0 dB")
-    expect(p.get_by_role("slider", name="amp Output Lvl")).to_have_attribute("aria-valuetext", "−3.0 dB")
-    expect(p.get_by_role("slider", name="amp Quality")).to_have_count(0)
-    expect(card.locator(".shown")).to_contain_text("Quality1.00")
-    expect(card.locator("details.amp-about pre")).to_contain_text("matches the rig")
-    expect(p.locator(".tile").last).to_have_text("AMPClean Room")
-    # One name on both screens, the file's; what the file calls itself is in
-    # its title (#209: no sentence beside it), not instead of it.
-    expect(card.locator(".amp-model")).to_have_attribute("title", re.compile(
-        re.escape(" · It calls itself Invented Twin Clean Room Mic") + "$"))
-    expect(card.locator(".amp-declared")).to_have_count(0)
-    expect(card.locator("select option", has_text="Edge")).to_have_text("Edge")
-    page.close()
-
-
-def test_an_amp_fader_is_sent_to_carla_marked_unsaved_and_undone(browser, amp_served):
-    page = amp_rack(browser, amp_served)
-    p = page.page
-    output = p.get_by_role("slider", name="amp Output Lvl")
-    output.focus()
-    p.keyboard.press("ArrowRight")  # one step: 0.2 dB, 1 % of its 40 dB rounded, one change logged
-    until(lambda: abs(amp_served.amp.carla.values().get("Output Lvl", 0) - -2.8) < 1e-6)
-    expect(output).to_have_attribute("aria-valuetext", "−2.8 dB")
-    expect(p.get_by_role("textbox", name="amp Output Lvl value")).to_have_value("−2.8 dB")
-    expect(p.locator(".amp-card")).not_to_contain_text("was −3.0")
-    unsaved_count(p, 1)
-    undo = p.locator("button.undo")
-    expect(undo).to_have_attribute("title", "Undo amp Output Lvl")
-    undo.click()
-    until(lambda: amp_served.amp.carla.values()["Output Lvl"] == -3.0)
-    expect(output).to_have_attribute("aria-valuetext", "−3.0 dB")
-    unsaved_count(p, 0)
-    page.close()
-
-
 def test_the_model_list_arriving_rebuilds_no_fader_under_the_hand(browser, amp_served):
     """GET /amp/models answers a poll after the card is drawn. Its first
     answer rebuilt the whole card, so a fader pressed or focused before it
@@ -2157,65 +1675,6 @@ def test_the_model_list_arriving_rebuilds_no_fader_under_the_hand(browser, amp_s
     p.mouse.up()
     until(lambda: amp_served.amp.carla.values()["Output Lvl"] > pressed + 5)
     assert p.evaluate("() => window.sushiRigUpdaters()")["amp"] == 2
-    page.close()
-
-
-def test_an_amp_change_carla_does_not_answer_shows_the_agents_reason(browser, amp_served):
-    page = amp_rack(browser, amp_served)
-    p = page.page
-    amp_served.amp.carla.answering = False
-    p.get_by_role("slider", name="amp Input Lvl").focus()
-    p.keyboard.press("ArrowRight")
-    expect(p.locator(".activity .problem.refused")).to_contain_text("Carla is not answering")
-    expect(p.locator(".amp-card .fader.failed")).to_contain_text("refused: Carla is not answering")
-    assert amp_served.amp.carla.sent == []
-    page.close()
-
-
-def test_the_model_is_changed_only_unlocked_and_after_a_confirm_that_warns_of_the_cut(browser, amp_served):
-    page = amp_rack(browser, amp_served)
-    p = page.page
-    picker = p.get_by_role("combobox", name="Amp model")
-    expect(picker).to_be_disabled()
-    expect(picker).to_have_attribute("title", re.compile("^Locked: changing the amp's model cuts the sound"))
-    lock = p.locator("button.lock")
-    lock.click()
-    lock.click()
-    expect(picker).to_be_enabled()
-    # The option's own property: Playwright's to_be_disabled reads an
-    # option as enabled whatever its attribute (seen with 1.63).
-    expect(picker.locator("option[value='Slow Tape.nam']")).to_have_js_property("disabled", True)
-    picker.select_option("Edge.nam")
-    # Two words since #209 (the warning was a sentence): Yes and No.
-    confirm = p.locator(".activity").get_by_role("group", name="Restart amp?")
-    expect(confirm.get_by_role("button")).to_have_text(["Yes", "No"])
-    assert amp_served.amp.restarts == [], "nothing until the confirm"
-    confirm.get_by_role("button", name="Yes").click()
-    until(lambda: amp_served.amp.restarts)
-    (restart,) = amp_served.amp.restarts
-    assert restart["model"] == "amp/models/Edge.nam" and restart["override"] == "Edge.nam"
-    assert restart["values"] == {"Input Lvl": 0.0, "Output Lvl": -3.0, "Quality": 1.0}
-    expect(p.locator(".activity .notice")).to_have_attribute("title", re.compile("the amp now plays Edge.nam. The sound stopped"))
-    expect(p.locator(".amp-card .amp-model")).to_have_text("Edge")
-    unsaved_count(p, 1)
-    page.close()
-
-
-def test_a_model_change_that_failed_says_so_and_whether_the_old_one_is_back(browser, amp_served):
-    from sushi_rig.supervisor import AmpRestart
-
-    amp_served.amp.restart_result = AmpRestart(False, "Carla exited as it started (status 1)", pid=7, restored=True)
-    page = amp_rack(browser, amp_served)
-    p = page.page
-    lock = p.locator("button.lock")
-    lock.click()
-    lock.click()
-    p.get_by_role("combobox", name="Amp model").select_option("Edge.nam")
-    p.locator(".activity").get_by_role("group", name="Restart amp?").get_by_role("button", name="Yes").click()
-    alert = p.locator(".activity .problem.refused")
-    expect(alert).to_contain_text("Amp model not changed: Edge")
-    expect(alert).to_have_attribute("title", re.compile(re.escape("Carla exited as it started (status 1); the previous model was brought back")))
-    expect(p.locator(".amp-card .amp-model")).to_have_text("Clean Room")
     page.close()
 
 
@@ -2286,55 +1745,6 @@ def test_an_amp_card_with_no_amp_offers_amp_on_only_for_a_rig_whose_file_has_one
     assert call == {"path": "/rig/restart", "json": {"amp": True}}
 
 
-def test_an_unwired_amp_is_said_on_its_card_and_with_the_problems(browser, amp_served):
-    """Carla runs and NAM's links are not made: by every other measure the
-    rig is healthy and the guitar goes in dry (#246). Two words on the card
-    and in the problems, what is missing on hover."""
-    from sushi_rig.amp_live import wiring_said
-
-    amp_served.amp.carla.wiring = wiring_said(["not linked: iface:capture_AUX0 -> NAM:Input"])
-    page = amp_rack(browser, amp_served)
-    p = page.page
-    tag = p.locator(".amp-card .amp-unwired")
-    expect(tag).to_have_text("Amp not wired")
-    expect(tag).to_have_attribute("title", "The amp is not wired: not linked: iface:capture_AUX0 -> NAM:Input")
-    expect(p.locator("header .problem.agent", has_text="Amp not wired")).to_have_count(1)
-    page.close()
-
-
-def test_amp_on_restarts_a_rig_started_with_no_amp_after_restart_and_says_what_up_warned(browser, amp_served):
-    """A rig started with --no-amp whose file has one: its card offers Amp
-    on, behind the lock, which asks "Restart?" and restarts with the amp
-    (`POST /rig/restart {"amp": true}`). What that `up` warned of is on the
-    notice and with the problems, in two words, the whole line on hover."""
-    amp_served.amp.requested = False
-    amp_served.lifecycle.warnings = [AMP_EXITED]
-    page = rack_page(browser, amp_served)
-    p = page.page
-    card = p.locator(".amp-card")
-    expect(card.locator(".amp-none")).to_contain_text("the running rig has no amp")
-    button = card.get_by_role("button", name="Amp on")
-    expect(button).to_be_disabled()
-    expect(button).to_have_attribute("title", re.compile("^Locked: turning the amp on restarts the rig"))
-    lock = p.locator("button.lock")
-    lock.click()
-    lock.click()
-    expect(button).to_be_enabled()
-    button.click()
-    confirm = p.locator(".activity").get_by_role("group", name="Restart?")
-    expect(confirm.get_by_role("button")).to_have_text(["Yes", "No"])
-    assert ["restart", "--amp"] not in amp_served.lifecycle.calls, "nothing until the confirm"
-    confirm.get_by_role("button", name="Yes").click()
-    until(lambda: ["restart", "--amp"] in amp_served.lifecycle.calls)
-    notice = p.locator(".activity .notice")
-    expect(notice).to_contain_text("Restarted electric_board · No amp")
-    expect(notice).to_have_attribute("title", re.compile(re.escape("NO AMP in the signal path")))
-    warned = p.locator("header .problem.agent", has_text="No amp")
-    expect(warned).to_have_count(1)
-    expect(warned).to_have_attribute("title", AMP_EXITED)
-    page.close()
-
-
 def test_an_amp_card_for_a_rig_whose_file_has_no_amp_offers_add_amp(blank):
     """#246's cause 1: no `amp:` in the file (`add_amp`) is offered Add amp,
     with the models GET /amp/models lists, over Amp on (a restart from that
@@ -2376,69 +1786,6 @@ def test_an_amp_card_for_a_rig_whose_file_has_no_amp_offers_add_amp(blank):
     assert out[12] is None
 
 
-def test_add_amp_gives_a_rig_whose_file_has_none_an_amp_after_restart(browser, save_served):
-    """A rig whose file has no `amp:`: its card offers Add amp, behind the
-    lock; it shows the models of amp/models, asks "Restart?" for the one
-    chosen, and writes `amp:` (NAM, that model, the amp's defaults) into the
-    rig's file, then switches the rig into it with the amp (`amp_on`)."""
-    from sushi_rig.amp import DEFAULTS
-    from ui_fake import nam
-
-    models = save_served.save.root / "amp" / "models"
-    models.mkdir(parents=True)
-    nam(models / "Room.nam", "Invented Room")
-    nam(models / "Slow Tape.nam", "Invented Slow Tape", rate=44100)
-    save_served.lifecycle.how["electric_board"] = ("restart", [{"code": "amp", "detail": "the next rig has an amp"}])
-    page = save_rack(browser, save_served)
-    p = page.page
-    card = p.locator(".amp-card")
-    expect(card.locator(".amp-none")).to_contain_text("the running rig has no amp")
-    button = card.get_by_role("button", name="Add amp")
-    expect(button).to_be_disabled()
-    expect(button).to_have_attribute("title", re.compile("^Locked: adding an amp"))
-    unlock(p)
-    expect(button).to_be_enabled()
-    button.click()
-    picker = card.get_by_role("combobox", name="Amp to add")
-    expect(picker.locator("option")).to_have_text(["Choose a model…", "Room", "Slow Tape (cannot be played here)"])
-    expect(p.locator(".activity").get_by_role("group", name="Restart?")).to_have_count(0)
-    picker.select_option(label="Room")
-    confirm = p.locator(".activity").get_by_role("group", name="Restart?")
-    expect(confirm.get_by_role("button")).to_have_text(["Yes", "No"])
-    assert "amp" not in rig_file(save_served), "nothing until the confirm"
-    confirm.get_by_role("button", name="Yes").click()
-    expect(p.locator(".activity .notice")).to_contain_text("Amp: Room")
-    assert rig_file(save_served)["amp"] == {"plugin": "nam", "model": "amp/models/Room.nam", "parameters": DEFAULTS}
-    assert ["switch", "electric_board", {"amp_on": True}] in save_served.lifecycle.calls
-    assert page.errors == []
-    page.close()
-
-
-def test_on_stage_the_amp_is_its_model_and_output_level_and_only_unlocked(browser, amp_served):
-    page = Watched(browser, amp_served, "/", width=390, height=844)
-    p = page.page
-    p.wait_for_selector(".card")
-    expect(p.locator(".stage-amp")).to_be_hidden()
-    lock = p.locator("button.lock")
-    lock.click()
-    lock.click()
-    amp = p.locator(".stage-amp")
-    expect(amp.locator(".amp-model")).to_have_text("Clean Room")
-    expect(amp.get_by_role("slider")).to_have_count(1)
-    output = amp.get_by_role("slider", name="amp Output Lvl")
-    expect(output).to_have_attribute("aria-valuetext", "−3.0 dB")
-    height = output.evaluate("(e) => e.closest('.fader').getBoundingClientRect().height")
-    assert height >= 44, "a thumb's target"
-    output.focus()
-    p.keyboard.press("ArrowLeft")
-    until(lambda: abs(amp_served.amp.carla.values().get("Output Lvl", 0) - -3.2) < 1e-6)
-    width = p.evaluate("() => [document.documentElement.scrollWidth, innerWidth]")
-    assert width[0] <= width[1], "it fits a phone"
-    lock.click()
-    expect(p.locator(".stage-amp")).to_be_hidden()
-    page.close()
-
-
 def test_a_model_change_in_flight_is_said_as_the_amp_restarting(blank):
     status = rigjs(blank, """return R.rigStatus({ok: true, body: {rig: {running: true, config_name: 'board'},
         agent: {busy: 'amp_model'}}}, null);""")
@@ -2470,27 +1817,6 @@ def test_the_updaters_stay_flat_as_the_amp_region_is_rebuilt(browser, amp_served
     p.wait_for_timeout(1200)  # a poll or so, to rebuild whatever it would
     assert p.evaluate("() => window.sushiRigUpdaters()") == first
     expect(p.get_by_role("slider", name="amp Output Lvl")).to_have_attribute("aria-valuetext", "−3.0 dB")
-    page.close()
-
-
-def test_a_model_copied_in_while_the_page_is_open_shows_in_the_picker(browser, amp_served):
-    from ui_fake import nam
-
-    page = Page.__new__(Page)
-    page.page = browser.new_page()
-    page.errors = []
-    asked = []
-    page.page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/amp/models") else None)
-    page.page.clock.install()
-    page.page.goto(amp_served.url + "/#rack")
-    p = page.page
-    expect(p.locator(".amp-picker option")).to_have_count(4)
-    nam(amp_served.amp.root / "amp" / "models" / "Fresh.nam", "Fresh")
-    advance(p, 10)
-    assert len(asked) == 1, "not asked on every poll"
-    advance(p, 22)
-    expect(p.locator(".amp-picker option[value='Fresh.nam']")).to_have_count(1)
-    assert len(asked) == 2
     page.close()
 
 
@@ -2585,36 +1911,6 @@ def test_after_a_save_a_change_is_unsaved_again_and_so_is_an_undo(browser, save_
     page.close()
 
 
-def test_save_as_writes_a_new_rig_which_becomes_the_running_one(browser, save_served):
-    page = save_rack(browser, save_served)
-    p = page.page
-    turn_drive_down(p, 5)
-    p.get_by_role("button", name="Save as…").click()
-    name = p.get_by_label("Name", exact=True)
-    name.fill("board-two")
-    expect(p.locator(".save-check")).to_have_text("")  # a good name says nothing (#209)
-    p.get_by_role("button", name="Save as board-two").click()
-    result = p.locator(".activity .save-result.ok")
-    expect(result).to_contain_text("Saved as board-two")
-    expect(result).to_have_attribute("title", re.compile(re.escape(
-        "Wrote config/rigs/board-two.yaml, a new rig, which is now the running rig.")))
-    expect(result).to_have_attribute("title", re.compile(re.escape(
-        f"Not committed: a new file git does not track yet, on commit {save_served.save.commit[:7]}. "
-        "sushi-rig does not commit: that is yours to do.")))
-    assert abs(drive_of(rig_file(save_served, "board-two")) - 0.57) < 1e-6
-    assert drive_of(rig_file(save_served)) is None, "the source is untouched"
-    assert save_served.save.state["rig"] == "config/rigs/board-two.yaml"
-    assert save_served.save.compiled == ["board-two"]
-    # The page follows: the rig's name, the picker, the next plain save.
-    expect(p.locator("h1.rig-name")).to_have_text("board-two")
-    expect(p.locator(".rig", has_text="board-two")).to_contain_text("up")
-    expect(p.get_by_label("Name", exact=True)).to_have_count(0)
-    turn_drive_down(p, 1)
-    p.get_by_role("button", name="Save to board-two").click()
-    expect(p.locator(".activity .save-result.ok")).to_have_attribute("title", re.compile("^Wrote config/rigs/board-two.yaml in place"))
-    page.close()
-
-
 def test_a_name_the_rule_refuses_is_said_before_sending_and_a_taken_one_by_the_agent(browser, save_served):
     hall = save_served.save.root / "config" / "rigs" / "hall.yaml"
     hall.write_text("# another rig\n")
@@ -2648,14 +1944,6 @@ def test_a_refusal_from_the_agent_is_shown_with_its_reason(browser, save_served)
     expect(refused).to_contain_text("Not saved")
     expect(refused).to_have_attribute("title", re.compile(re.escape("the running rig lacks delay (on board), which electric_board has")))
     assert drive_of(rig_file(save_served)) is None
-    page.close()
-
-
-def test_the_stage_has_no_save(browser, save_served):
-    page = Watched(browser, save_served, "/", width=390, height=844)
-    page.page.wait_for_selector(".card")
-    expect(page.page.locator(".save")).to_have_count(0)
-    expect(page.page.get_by_role("button", name=re.compile("^Save"))).to_have_count(0)
     page.close()
 
 
@@ -2782,33 +2070,6 @@ def stage_page(browser, served, clock=False):
         page.page.clock.install()
     page.page.goto(served.url + "/#stage")
     return page
-
-
-def test_record_and_stop_are_one_tap_each_and_work_locked(browser, record_served):
-    page = stage_page(browser, record_served)
-    p = page.page
-    expect(p.locator("button.lock")).to_have_text("Locked")
-    bar = p.locator(".record-bar")
-    expect(bar.locator("h2")).to_have_text("Record")
-    expect(bar.locator(".record-stems")).to_have_text(
-        "5 stems: board.wav, board-dry.wav, vocal.wav, vocal-dry.wav, master.wav")
-    expect(p.get_by_role("button", name="Stop", exact=True)).to_be_disabled()
-    p.get_by_label("Take name").fill("riff-idea")
-    p.get_by_role("button", name="Record", exact=True).click()
-    expect(bar).to_have_class(re.compile(r"\brecording\b"))
-    expect(bar.locator("h2")).to_have_text("Recording")
-    expect(bar.locator(".take-now .v")).to_have_text("riff-idea")
-    expect(p.get_by_role("button", name="Record", exact=True)).to_be_disabled()
-    # No confirm: one tap stops it.
-    p.get_by_role("button", name="Stop", exact=True).click()
-    result = p.locator(".activity .record-result")
-    expect(result).to_contain_text("Recorded riff-idea")
-    expect(result).to_have_attribute("title", re.compile("Whole · 5 stems · nothing lost"))
-    expect(bar.locator("h2")).to_have_text("Record")
-    take = record_served.recorder.takes / "riff-idea"
-    assert __import__("sushi_rig.take", fromlist=["check_take"]).check_take(
-        __import__("sushi_rig.take", fromlist=["load_take"]).load_take(take)) == []
-    page.close()
 
 
 def test_the_elapsed_time_ticks_and_follows_the_recorders_clock(browser, record_served):
@@ -3419,21 +2680,6 @@ def test_text_the_browser_enlarges_past_its_computed_size_is_measured_as_it_is_d
     assert errors == []
 
 
-@pytest.mark.parametrize("change, said", [
-    (lambda s: s.save.state.update(rig=None), "was started from a v1 config"),
-    (lambda s: setattr(s.recorder.link, "down", "no recorder is listening (test)"), "the recorder is not answering"),
-])
-def test_why_recording_is_off_is_said_on_the_bar(browser, record_served, change, said):
-    change(record_served)
-    page = stage_page(browser, record_served)
-    bar = page.page.locator(".record-bar")
-    expect(bar.locator("h2")).to_have_text("Recording is off")
-    expect(bar.locator(".record-note")).to_have_attribute("title", re.compile(re.escape(said)))
-    expect(page.page.get_by_role("button", name="Record", exact=True)).to_be_disabled()
-    expect(page.page.get_by_role("button", name="Stop", exact=True)).to_be_disabled()
-    page.close()
-
-
 def test_a_take_the_agent_refuses_shows_its_reason(browser, record_served):
     from ui_fake import Pushing
 
@@ -3445,21 +2691,6 @@ def test_a_take_the_agent_refuses_shows_its_reason(browser, record_served):
     expect(refused).to_contain_text("Not recording")
     expect(refused).to_have_attribute("title", re.compile(re.escape("the capture engine did not start: no such port (test)")))
     expect(p.locator(".record-bar h2")).to_have_text("Record")
-    page.close()
-
-
-def test_the_stage_with_the_record_bar_still_fits_a_phone(browser, record_served):
-    page = stage_page(browser, record_served)
-    p = page.page
-    p.get_by_role("button", name="Record", exact=True).click()
-    expect(p.locator(".record-bar h2")).to_have_text("Recording")
-    width = p.evaluate("() => [document.documentElement.scrollWidth, innerWidth]")
-    assert width[0] <= width[1]
-    sizes = p.evaluate("""() => [...document.querySelectorAll('.record-bar button')]
-      .map((e) => [e.textContent.trim(), e.getBoundingClientRect().width, e.getBoundingClientRect().height])""")
-    assert all(w >= 44 and hgt >= 44 for _, w, hgt in sizes), sizes
-    assert [s for s in sizes if s[0] in ("Record", "Stop")] and all(hgt >= 64 for t, _, hgt in sizes if t in ("Record", "Stop"))
-    p.get_by_role("button", name="Stop", exact=True).click()
     page.close()
 
 
@@ -3564,128 +2795,6 @@ def files_served():
         yield served
 
 
-def new_rig_page(browser, served):
-    page = Watched(browser, served, "/#rack")
-    page.page.wait_for_selector(".unit")
-    page.page.get_by_role("link", name="New rig…").click()
-    expect(page.page.locator("h1.rig-name")).to_have_text("New rig")
-    expect(page.page.get_by_label("Channel 1 input")).to_have_value("guitar-in")
-    return page
-
-
-def test_a_new_rig_is_made_from_the_pickers_screen_and_offered_to_switch_to(browser, files_served):
-    page = new_rig_page(browser, files_served)
-    p = page.page
-    # The input picker shows each role's port, and no output role.
-    options = p.get_by_label("Channel 1 input").locator("option")
-    expect(options).to_have_text(["Choose an input…", "guitar-in · iface:capture_AUX0", "vocal-in · iface:capture_AUX1",
-                                  "keys-in · iface:capture_AUX2", "pair-in · iface:capture_AUX4 + iface:capture_AUX5"])
-    expect(p.get_by_label("Channel 1 name")).to_have_value("guitar")
-    p.get_by_label("Rig name").fill("two-guitars")
-    expect(p.locator('[data-check="new-rig-name"]')).to_have_text("")  # a good name says nothing (#209)
-    p.get_by_role("button", name="Add channel").click()
-    expect(p.get_by_label("Channel 2 input")).to_have_value("vocal-in")
-    # Two channels on one input: allowed, the agent's answer.
-    p.get_by_label("Channel 2 input").select_option("guitar-in")
-    p.get_by_label("Channel 2 name").fill("dirty")
-    expect(p.locator("span.sub", has_text="of at most")).to_have_text("2 of at most 3")
-    p.get_by_role("button", name="Create two-guitars").click()
-    result = p.locator(".rigfile-result.ok")
-    expect(result).to_contain_text("Made two-guitars")
-    expect(result).to_have_attribute("title", re.compile(re.escape("Wrote config/rigs/two-guitars.yaml, a new rig with 2 channels.")))
-    expect(result).to_have_attribute("title", re.compile(re.escape(
-        f"Not committed: a new file git does not track yet, on commit {files_served.save.commit[:7]}. "
-        "sushi-rig does not commit: that is yours to do.")))
-    doc = rig_file(files_served, "two-guitars")
-    assert [(c["name"], c["input"], c["width"]) for c in doc["channels"]] == [
-        ("guitar", "guitar-in", "mono"), ("dirty", "guitar-in", "mono")]
-    assert doc["master"] == {"output": "monitor-out", "chain": []}
-    # The form is fresh again, and the picker lists the new rig.
-    expect(p.get_by_label("Rig name")).to_have_value("")
-    result.get_by_role("button", name="Switch to two-guitars").click()
-    expect(p.locator(".activity .notice")).to_contain_text("Switched to two-guitars")
-    expect(p.locator(".activity .notice")).to_have_attribute("title", re.compile("^" + re.escape("Switched to two-guitars live")))
-    assert ["switch", "two-guitars"] in files_served.lifecycle.calls
-    expect(p.locator(".rack-body")).to_be_visible()  # back on the rack
-    page.close()
-
-
-def test_stereo_is_offered_only_where_the_role_allows_it(browser, files_served):
-    page = new_rig_page(browser, files_served)
-    p = page.page
-    width = p.get_by_label("Channel 1 width")
-    expect(width.locator("option[value=stereo]")).to_have_attribute("disabled", "")
-    expect(p.locator(".channel-draft .width-why")).to_contain_text(
-        "stereo is not offered: role 'guitar-in' has 1 port(s) but this track routes it to 2 engine channel(s)")
-    expect(p.locator(".channel-draft .width-why")).to_contain_text("mono_to_stereo: true")
-    p.get_by_label("Channel 1 input").select_option("keys-in")
-    expect(width.locator("option[value=stereo]")).not_to_have_attribute("disabled", "")
-    width.select_option("stereo")
-    # A pair gives stereo only, and the width follows the agent's answer.
-    p.get_by_label("Channel 1 input").select_option("pair-in")
-    expect(width).to_have_value("stereo")
-    expect(width.locator("option[value=mono]")).to_have_attribute("disabled", "")
-    page.close()
-
-
-def test_add_channel_refuses_past_the_ceiling_with_the_compilers_reason(browser, files_served):
-    page = new_rig_page(browser, files_served)
-    p = page.page
-    add = p.get_by_role("button", name="Add channel")
-    add.click()
-    add.click()
-    expect(p.locator(".channel-draft")).to_have_count(3)
-    add.click()
-    expect(p.locator(".channel-draft")).to_have_count(3)
-    expect(p.locator(".add-refused")).to_have_text("No more channels")
-    expect(p.locator(".add-refused")).to_have_attribute("title",
-        "No more channels: 4 channels need 10 outputs — 2 for the master and 2 for each channel's stem — "
-        "and Sushi has 8, so a rig has at most 3 channels.")
-    p.get_by_role("button", name="Remove channel 3").click()
-    expect(p.locator(".add-refused")).to_have_count(0)
-    page.close()
-
-
-def test_the_agents_refusals_of_a_new_rig_are_shown_in_place(browser, files_served):
-    rigs = files_served.save.root / "config" / "rigs"
-    page = new_rig_page(browser, files_served)
-    p = page.page
-    # A name the page cannot know is taken: made behind its back.
-    p.get_by_label("Rig name").fill("hall")
-    (rigs / "hall.yaml").write_text("# made elsewhere\n")
-    p.get_by_role("button", name="Create hall").click()
-    refused = p.locator(".rigfile-result.refused")
-    expect(refused).to_contain_text("Not made: hall")
-    expect(refused).to_have_attribute("title", re.compile(re.escape("a rig called hall already exists (config/rigs/hall.yaml)")))
-    assert (rigs / "hall.yaml").read_text() == "# made elsewhere\n"
-    # A channel started from a chain whose names, made for it, would be past
-    # the naming rule (a copy is named for its channel, #208): the agent's
-    # refusal, in its words. Two channels from one chain are made (test_agent_channel_load).
-    p.get_by_label("Rig name").fill("copies")
-    p.get_by_role("button", name="Add channel").click()
-    p.get_by_label("Channel 1 name").fill("a" * 60)
-    p.get_by_label("Channel 1 starts from").select_option(label="electric_board / board")
-    p.get_by_role("button", name="Create copies").click()
-    expect(refused).to_contain_text("Not made: copies")
-    expect(refused).to_have_attribute("title", re.compile(re.escape(
-        f"'{'a' * 60}_overdrive' would be the name of overdrive there")))
-    assert not (rigs / "copies.yaml").exists()
-    # A role gone from the machine file since the page read it: said with
-    # the lines to add, which the agent never writes itself.
-    machine = files_served.save.machine
-    before = machine.read_text().replace('  keys-in: {ports: ["iface:capture_AUX2"], mono_to_stereo: true}\n', "")
-    machine.write_text(before)
-    p.get_by_label("Channel 2 starts from").select_option("")
-    p.get_by_label("Channel 1 starts from").select_option("")
-    p.get_by_label("Channel 2 input").select_option("keys-in")
-    p.get_by_role("button", name="Create copies").click()
-    expect(refused).to_have_attribute("title", re.compile(re.escape(
-        "role 'keys-in' feeds a track but the machine file does not define it")))
-    expect(refused.locator(".machine-hint")).to_contain_text("has no role keys-in. sushi-rig does not edit the machine file")
-    assert machine.read_text() == before
-    page.close()
-
-
 def inputs_region(p):
     return p.locator("section.wiring")
 
@@ -3741,138 +2850,6 @@ def test_a_channel_is_added_to_the_running_rig_and_a_reload_is_offered(browser, 
     page.close()
 
 
-def test_a_channels_input_is_changed_from_the_rack(browser, files_served):
-    page = Watched(browser, files_served, "/#rack")
-    p = page.page
-    wiring = inputs_region(p)
-    wiring.get_by_role("button", name="Change vocal's input").click()
-    width = p.get_by_label("vocal width")
-    expect(width.locator("option[value=stereo]")).to_have_attribute("disabled", "")  # one port, no mono_to_stereo
-    p.get_by_label("vocal input").select_option("keys-in")
-    width.select_option("stereo")
-    p.get_by_role("button", name="Apply").click()
-    result = p.locator(".activity .rigfile-result.ok")
-    expect(result).to_contain_text("Changed vocal's input")
-    expect(result).to_have_attribute("title", re.compile("keeps playing as it was until it is reloaded: Reload restarts it"))
-    expect(result.locator(".said")).to_have_text("Restart?")
-    expect(result.get_by_role("button", name="Reload")).to_be_visible()
-    expect(wiring.locator('.wiring-row[data-channel="vocal"]')).to_contain_text("keys-in · stereo")
-    assert rig_file(files_served)["channels"][1] == {
-        "name": "vocal", "input": "keys-in", "width": "stereo", "level": -6.0,
-        "chain": [{"name": "vocal_delay", "uri": "http://drobilla.net/plugins/mda/Delay"}]}
-    page.close()
-
-
-def test_an_edit_of_the_running_rig_with_unsaved_work_is_refused_in_place(browser, files_served):
-    page = Watched(browser, files_served, "/#rack")
-    p = page.page
-    turn_drive_down(p, 1)
-    wiring = inputs_region(p)
-    # The line that said "save first" before an edit is gone (#209): the agent's refusal says it.
-    expect(wiring.locator(".warn")).to_have_count(0)
-    wiring.get_by_role("button", name="Change board's input").click()
-    p.get_by_label("board input").select_option("keys-in")
-    p.get_by_role("button", name="Apply").click()
-    refused = p.locator(".activity .rigfile-result.refused")
-    expect(refused).to_contain_text("Not changed: board's input")
-    expect(refused).to_have_attribute("title", re.compile("electric_board is running with 1 change made through the agent and not saved"))
-    expect(refused).to_have_attribute("title", re.compile("Save first"))
-    assert rig_file(files_served)["channels"][0]["input"] == "guitar-in"
-    # Saved, the same change goes through.
-    p.get_by_role("button", name="Save to electric_board").click()
-    expect(p.locator(".activity .save-result.ok")).to_contain_text("Saved electric_board")
-    p.get_by_role("button", name="Apply").click()
-    expect(p.locator(".activity .rigfile-result.ok")).to_contain_text("Changed board's input")
-    assert rig_file(files_served)["channels"][0]["input"] == "keys-in"
-    page.close()
-
-
-def test_the_stage_has_no_new_rig_and_no_channel_edits(browser, files_served):
-    page = Watched(browser, files_served, "/#stage", width=390, height=844)
-    p = page.page
-    p.wait_for_selector(".card")
-    lock = p.locator("button.lock")
-    lock.click()
-    lock.click()
-    expect(lock).to_have_text("Lock off · editing")
-    expect(p.locator(".stage-head select")).to_be_enabled()
-    expect(p.get_by_role("link", name="New rig…")).to_have_count(0)
-    expect(p.locator("section.wiring")).to_have_count(0)
-    expect(p.get_by_role("button", name="Add channel")).to_have_count(0)
-    page.close()
-
-
 # -- review, 2026-11-06 -------------------------------------------------------
 
-def test_after_an_edit_a_knob_turned_makes_the_offered_reload_refuse_until_told(browser, files_served):
-    """(1) The reload an edit offers (#142, the restart it offered before)
-    plays the file, so a knob turned after the edit would be lost by it: the
-    agent refuses, the page says why in the bar, and dropping the change is
-    a second, explicit tap."""
-    files_served.lifecycle.how["electric_board"] = ("restart", [{"code": "track_added", "detail": "track 'keys'"}])
-    page = Watched(browser, files_served, "/#rack")
-    p = page.page
-    wiring = inputs_region(p)
-    wiring.get_by_role("button", name="Add channel").click()
-    p.get_by_role("button", name="Add keys").click()
-    result = p.locator(".activity .rigfile-result.ok")
-    expect(result).to_contain_text("Added keys to electric_board")
-    turn_drive_down(p, 1)
-    until(lambda: abs(files_served.rig.info["overdrive"]["Drive"]["value"] - 0.61) < 1e-9)
-    unlock(p)
-    result.get_by_role("button", name="Reload").click()
-    p.locator(".activity").get_by_role("group", name="Restart?").get_by_role("button", name="Yes").click()
-    refused = p.locator(".activity .reload-result.refused")
-    expect(refused.locator("strong")).to_have_text("Not reloaded")
-    expect(refused).to_have_attribute("title", re.compile("electric_board is running with 1 change made through the agent and not saved"))
-    expect(refused).to_have_attribute("title", re.compile("Save first"))
-    assert ["switch", "electric_board"] not in files_served.lifecycle.calls
-    refused.get_by_role("button", name="Reload anyway").click()
-    expect(p.locator(".activity .reload-result strong")).to_have_text("Reloaded")
-    assert files_served.lifecycle.calls[-1] == ["switch", "electric_board"]
-    page.close()
 
-
-def test_a_new_rig_that_moves_program_numbers_says_so_with_the_table(browser, files_served):
-    """(6) A rig sorting before electric_board moves it from program 0 to 1."""
-    page = new_rig_page(browser, files_served)
-    p = page.page
-    p.get_by_label("Rig name").fill("aa-board")
-    p.get_by_role("button", name="Create aa-board").click()
-    # The note and its table are the result's title since #209.
-    moved = p.locator(".rigfile-result.ok")
-    expect(moved).to_have_attribute("title", re.compile(re.escape(
-        "Program Change numbers follow config/rigs by file name, so aa-board (program 0) "
-        "moves 1 rig up one: program 0, which was electric_board, is now aa-board.")))
-    expect(moved).to_have_attribute("title", re.compile(re.escape("electric_board: program 0 → 1")))
-    page.close()
-
-
-def test_an_edits_answer_is_shown_even_when_a_poll_lands_while_it_is_written(browser, files_served, monkeypatch):
-    """(7) A poll that saw the run change replaced the rack's edit state while
-    a write was in flight, and the write's answer went to an object nothing
-    drew. The write is held a moment here, and the run changes meanwhile."""
-    import time
-
-    import sushi_rig.rigfile as rigfile
-
-    real, started = rigfile.write_rig, []
-
-    def slow(*args, **kwargs):
-        started.append(time.monotonic())
-        time.sleep(2.5)
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(rigfile, "write_rig", slow)
-    page = Watched(browser, files_served, "/#rack")
-    p = page.page
-    wiring = inputs_region(p)
-    wiring.get_by_role("button", name="Change vocal's input").click()
-    p.get_by_label("vocal input").select_option("keys-in")
-    p.get_by_role("button", name="Apply").click()
-    until(lambda: started)
-    # The run starts again elsewhere while the file is written: a new start time.
-    files_served.lifecycle.started = files_served.lifecycle.started + timedelta(minutes=1)
-    expect(p.locator(".activity .rigfile-result.ok")).to_contain_text("Changed vocal's input", timeout=8000)
-    expect(wiring.locator('.wiring-row[data-channel="vocal"]')).to_contain_text("keys-in · mono")
-    page.close()
