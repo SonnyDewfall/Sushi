@@ -13,17 +13,17 @@ Step 14 made the desk the page at `/` and removed the rack, the stage and New ri
 
 | | ids |
 |---|---|
-| replaced | 167 |
-| ported | 110 |
-| ported (part) | 20 |
+| replaced | 178 |
+| ported | 122 |
+| ported (part) | 21 |
 | dropped by design | 8 |
 | gap (removed, no counterpart) | 3 |
-| **removed or ported, in the table** | **308** |
+| **removed or ported, in the table** | **332** |
 | desk tests edited, or removed as contrasts (section 2) | 32 |
 | kept tests edited (section 3) | 6 |
-| not migrated, still in the tree and failing (section 4) | 208 |
-| &nbsp;&nbsp;of which replaced | 39 |
-| &nbsp;&nbsp;of which portable | 93 |
+| not migrated, still in the tree and failing (section 4) | 184 |
+| &nbsp;&nbsp;of which replaced | 28 |
+| &nbsp;&nbsp;of which portable | 80 |
 | &nbsp;&nbsp;of which gap | 66 |
 | &nbsp;&nbsp;of which dropped by design | 10 |
 
@@ -240,6 +240,30 @@ A parametrised test counts once per parameter.
 | `test_ui_channel_remove.py::test_no_lets_the_channel_be` | no lets the channel be | `test_ui_desk_mix.py::test_remove_is_let_go_after_a_while_on_escape_and_when_the_focus_leaves` | replaced | holds "Escape" |
 | `test_ui_channel_remove.py::test_the_last_channel_is_not_offered` | the last channel is not offered | `test_ui_desk_mix.py::test_the_channels_keys_say_what_they_do_and_remove_asks_on_its_own_key` | replaced | holds "ast channel" |
 | `test_ui_channel_remove.py::test_what_a_removal_said_is_shown_under_its_own_rig_only` | a removal's words go when the rig changes, and stay gone on the way back | `test_ui_desk_ported_mix.py::test_what_a_removal_said_is_shown_under_its_own_rig_only` | ported (part) | all but clean's own vocal strip: the desk draws the strips that play, and the stand-in's switch to another rig keeps its chains |
+| `test_ui_knobs.py::test_a_blended_faders_wheel_is_the_pages` | the wheel over a fader a blend drives is the page's | `test_ui_desk_ported_knobs.py::test_a_blended_faders_wheel_is_the_pages` | ported | the desk's board fader, its title 'Driven by expression' |
+| `test_ui_knobs.py::test_a_channel_a_blend_drives_says_so_and_does_not_fight_the_pedal` | a channel a blend drives says so and does not fight the pedal | `test_ui_desk_mix.py::test_a_fader_is_held_in_play_and_off_where_it_cannot_be_set` | replaced | holds "driven" |
+| `test_ui_knobs.py::test_a_drag_holds_a_whole_number_for_a_little_further` | a drag held on a whole number for a little further, then let go, then caught | `test_ui_desk_ported_knobs.py::test_a_drag_holds_a_whole_number_for_a_little_further` | ported | the dial in overdrive's panel, opened by its unit's More |
+| `test_ui_knobs.py::test_a_drag_of_n_pixels_moves_by_n_over_the_sweep_and_shift_by_a_tenth` | a drag of 32 px a tenth of the sweep, kept off the knob, shift a tenth as fast | `test_ui_desk_ported_knobs.py::test_a_drag_of_n_pixels_moves_by_n_over_the_sweep_and_shift_by_a_tenth` | ported | the dial in overdrive's panel, opened by its unit's More |
+| `test_ui_knobs.py::test_a_field_left_untouched_never_sends_its_stale_text` | a field left untouched, or Enter with nothing typed, sends nothing and shows the value now; the wheel while it has the focus stands | `test_ui_desk_ported_knobs.py::test_a_field_left_untouched_never_sends_its_stale_text` | ported | the value field and dial in overdrive's panel |
+| `test_ui_knobs.py::test_a_focused_field_is_not_overwritten_by_a_poll` | a focused field not overwritten by a poll | `test_ui_desk_ported_knobs.py::test_a_focused_field_is_not_overwritten_by_a_poll` | ported | the value field in overdrive's panel |
+| `test_ui_knobs.py::test_a_scroll_down_the_rack_passes_over_knobs_and_a_rested_one_turns` | a scroll passing over a knob is the page's, a rested one turns | `test_ui_desk_ported_knobs.py::test_a_scroll_down_the_rack_passes_over_knobs_and_a_rested_one_turns` | ported | the panel's body made to scroll (as test_ui_desk_panel.py makes it), the wheel over its dial passing over; a dial rested on turns |
+| `test_ui_knobs.py::test_a_strips_fader_keeps_its_focus_and_element_through_a_busy_agent` | a strips fader keeps its focus and element through a busy agent | `test_ui_desk_mix.py::test_the_focus_stays_on_its_strip_through_redraws` | replaced | holds "focus" |
+| `test_ui_knobs.py::test_a_value_is_typed_with_enter_escape_puts_it_back_and_nonsense_is_refused_in_place` | a value typed and sent exact, nonsense refused in place, Escape puts it back, clamped, blur commits | `test_ui_desk_ported_knobs.py::test_a_value_is_typed_with_enter_escape_puts_it_back_and_nonsense_is_refused_in_place` | ported | the value field in overdrive's panel; Escape leaves the panel open |
+| `test_ui_knobs.py::test_a_wheel_over_a_knobs_label_or_text_is_the_pages` | the wheel over a knob's label or value field is the page's | `test_ui_desk_ported_knobs.py::test_a_wheel_over_a_knobs_label_or_text_is_the_pages` | ported | the dial's name and value field in overdrive's panel |
+| `test_ui_knobs.py::test_at_phone_width_the_desk_stacks_strips_then_chains_then_files[a wider fallback font]` | at phone width the desk stacks strips then chains then files | `test_ui_desk_phone.py::test_a_phone_gets_the_desk_stacked_with_what_is_played_first` | replaced | holds "stack" |
+| `test_ui_knobs.py::test_at_phone_width_the_desk_stacks_strips_then_chains_then_files[page fonts]` | at phone width the desk stacks strips then chains then files | `test_ui_desk_phone.py::test_a_phone_gets_the_desk_stacked_with_what_is_played_first` | replaced | holds "stack" |
+| `test_ui_knobs.py::test_at_phone_width_the_header_is_as_tall_whatever_its_tiles_read[a wider fallback font]` | at phone width the header is as tall whatever its tiles read | `test_ui_desk_phone.py::test_nothing_moves_on_the_stacked_desk_in_any_state` | replaced | holds "assert_holds" |
+| `test_ui_knobs.py::test_at_phone_width_the_header_is_as_tall_whatever_its_tiles_read[page fonts]` | at phone width the header is as tall whatever its tiles read | `test_ui_desk_phone.py::test_nothing_moves_on_the_stacked_desk_in_any_state` | replaced | holds "assert_holds" |
+| `test_ui_knobs.py::test_nothing_comes_or_goes_or_moves_when_values_change` | nothing comes or goes or moves when values change | `test_ui_desk_rack.py::test_nothing_moves_on_the_rack_in_any_state` | replaced | holds "assert_holds" |
+| `test_ui_knobs.py::test_revert_is_refused_with_unsaved_work_and_allowed_dropping_it` | revert is refused with unsaved work and allowed dropping it | `test_ui_desk_library.py::test_revert_acts_at_once_and_the_agents_question_over_unsaved_work_arms_its_key` | replaced | holds "revert" |
+| `test_ui_knobs.py::test_the_amp_fader_takes_a_typed_value_and_the_wheel` | the amp's level typed, and the wheel landing on its 0.2 dB grid | `test_ui_desk_ported_knobs.py::test_the_amp_fader_takes_a_typed_value_and_the_wheel` | ported | typed in the amp's panel; the wheel on the amp unit's Output dial, the panel closed (it lies over the rack) |
+| `test_ui_knobs.py::test_the_inputs_say_why_for_a_v1_run_and_new_rig_is_there` | a v1 run: the inputs say why, New rig there | `test_ui_desk_ported_knobs.py::test_the_inputs_say_why_for_a_v1_run_and_new_rig_is_there` | ported | the channel panel's input well says it in its title |
+| `test_ui_knobs.py::test_the_inputs_say_why_with_no_rig_and_new_rig_is_there` | no rig: the inputs say why, New rig there, the master off with no value | `test_ui_desk_ported_knobs.py::test_the_inputs_say_why_with_no_rig_and_new_rig_is_there` | ported (part) | no strip (no input to change), New rig in the Rigs tab, the master off, '—', its title 'No rig is up.'; missing: the words 'No rig is running' and their title, which the desk's mix does not show |
+| `test_ui_knobs.py::test_the_keys_step_and_go_to_the_ends` | PageUp, End and Home | `test_ui_desk_ported_knobs.py::test_the_keys_step_and_go_to_the_ends` | ported | the dial in overdrive's panel, opened by its unit's More |
+| `test_ui_knobs.py::test_the_master_and_each_channels_volume_work_on_the_stage_once_unlocked` | the master and each channels volume work on the stage once unlocked | `test_ui_desk_mix.py::test_play_holds_the_faders_and_more_says_edit_first_and_mute_and_master_stay_live` | replaced | holds "Edit first" |
+| `test_ui_knobs.py::test_the_master_volume_is_on_the_racks_header_and_saved_as_the_masters_level` | the master volume is on the racks header and saved as the masters level | `test_ui_desk.py::test_master_sets_the_masters_level_as_the_racks_does` | replaced | holds "master" |
+| `test_ui_knobs.py::test_the_rack_is_a_mixing_desk_strips_left_chains_middle_files_right` | the rack is a mixing desk strips left chains middle files right | `test_ui_desk.py::test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions` | replaced | holds "plate" |
+| `test_ui_knobs.py::test_the_wheel_steps_a_knob_a_notch_at_a_time_and_only_scrolls_it` | the wheel a notch at a time, shift a tenth, nothing scrolled | `test_ui_desk_ported_knobs.py::test_the_wheel_steps_a_knob_a_notch_at_a_time_and_only_scrolls_it` | ported | the dial in overdrive's panel, opened by its unit's More; neither the page nor the panel's body scrolls |
 | `test_ui_limiter.py::test_the_master_tab_shows_the_limiter_and_the_master_fader_stops_at_unity` | the Master tab shows the limiter; the master fader stops at 0 dB, typed or keyed | `test_ui_desk_ported_mix.py::test_the_master_tab_shows_the_limiter_and_the_master_fader_stops_at_unity` | ported |  |
 | `test_ui_mute_all.py::test_a_drop_refused_while_the_agent_is_busy_says_so_and_writes_nothing` | Drop refused while the agent is busy says Not dropped and writes nothing; once free it works | `test_ui_desk_ported_mute_all.py::test_a_drop_refused_while_the_agent_is_busy_says_so_and_writes_nothing` | ported |  |
 | `test_ui_mute_all.py::test_a_master_muted_beside_the_state_file_shows_muted_and_unmute_works` | Sushi muted beside a state file that says unmuted shows muted; Unmute puts both right | `test_ui_desk_ported_mute_all.py::test_a_master_muted_beside_the_state_file_shows_muted_and_unmute_works` | ported | said in the Mute key's title (the old band's) |
@@ -406,7 +430,7 @@ Desk tests were edited only where they referred to an old screen as a contrast. 
 
 ## 4. Not migrated: old-page tests still in the tree, classified
 
-These 208 tests drive the rack or the stage, which are gone. None is deleted: each is still in the tree and still failing. Each is classified here, by reading the desk test's asserts, not its name. A parametrised test's parameters share one class.
+These 184 tests drive the rack or the stage, which are gone. None is deleted: each is still in the tree and still failing. Each is classified here, by reading the desk test's asserts, not its name. A parametrised test's parameters share one class.
 
 - **replaced**: a desk test already holds what it held; it is named. These can be removed with a section 1 row.
 - **portable**: the desk does it, but no desk test holds it yet; the test needs rewriting against the desk.
@@ -415,11 +439,11 @@ These 208 tests drive the rack or the stage, which are gone. None is deleted: ea
 
 | class | ids | functions |
 |---|---|---|
-| replaced | 39 | 33 |
-| portable | 93 | 86 |
+| replaced | 28 | 24 |
+| portable | 80 | 73 |
 | gap | 66 | 47 |
 | dropped by design | 10 | 10 |
-| **total** | **208** | **176** |
+| **total** | **184** | **154** |
 
 ### Feature gaps for the owner
 
@@ -516,39 +540,15 @@ Every gap above, grouped by what the player loses, with the three gaps removed i
 |---|---|---|---|
 | `test_a_channel_not_yet_playing_is_said_as_removed_from_the_file` | gap | ADDCHAN | found in Phase B: the desk draws a strip only for a channel that plays, so a channel only in the file cannot be removed from the desk |
 
-**test_ui_knobs.py** (29)
+**test_ui_knobs.py** (5)
 
 | id | class | replacement, or the line that drops it, or the feature | note |
 |---|---|---|---|
-| `test_a_blended_faders_wheel_is_the_pages` | portable |  |  |
-| `test_a_channel_a_blend_drives_says_so_and_does_not_fight_the_pedal` | replaced | `test_ui_desk_mix.py::test_a_fader_is_held_in_play_and_off_where_it_cannot_be_set` |  |
 | `test_a_copy_given_a_null_role_is_nowhere_and_its_plugin_is_marked_mono[rack]` | gap | MONOMARK |  |
 | `test_a_copy_given_a_null_role_is_nowhere_and_its_plugin_is_marked_mono[stage]` | gap | MONOMARK |  |
-| `test_a_drag_holds_a_whole_number_for_a_little_further` | portable |  |  |
-| `test_a_drag_of_n_pixels_moves_by_n_over_the_sweep_and_shift_by_a_tenth` | portable |  | the panel's knob (knob() in app.js) |
-| `test_a_field_left_untouched_never_sends_its_stale_text` | portable |  |  |
-| `test_a_focused_field_is_not_overwritten_by_a_poll` | portable |  |  |
 | `test_a_half_typed_volume_is_given_back_when_the_strips_must_be_rebuilt` | gap | TYPEDVOL |  |
 | `test_a_half_typed_volume_survives_a_master_chain_change` | gap | TYPEDVOL |  |
 | `test_a_mono_plugin_with_nothing_stereo_before_it_is_marked_mono_quietly` | gap | MONOMARK |  |
-| `test_a_scroll_down_the_rack_passes_over_knobs_and_a_rested_one_turns` | portable |  | wheelControl |
-| `test_a_strips_fader_keeps_its_focus_and_element_through_a_busy_agent` | replaced | `test_ui_desk_mix.py::test_the_focus_stays_on_its_strip_through_redraws` |  |
-| `test_a_value_is_typed_with_enter_escape_puts_it_back_and_nonsense_is_refused_in_place` | portable |  | the panel's value field |
-| `test_a_wheel_over_a_knobs_label_or_text_is_the_pages` | portable |  |  |
-| `test_at_phone_width_the_desk_stacks_strips_then_chains_then_files[a wider fallback font]` | replaced | `test_ui_desk_phone.py::test_a_phone_gets_the_desk_stacked_with_what_is_played_first` |  |
-| `test_at_phone_width_the_desk_stacks_strips_then_chains_then_files[page fonts]` | replaced | `test_ui_desk_phone.py::test_a_phone_gets_the_desk_stacked_with_what_is_played_first` |  |
-| `test_at_phone_width_the_header_is_as_tall_whatever_its_tiles_read[a wider fallback font]` | replaced | `test_ui_desk_phone.py::test_nothing_moves_on_the_stacked_desk_in_any_state` |  |
-| `test_at_phone_width_the_header_is_as_tall_whatever_its_tiles_read[page fonts]` | replaced | `test_ui_desk_phone.py::test_nothing_moves_on_the_stacked_desk_in_any_state` |  |
-| `test_nothing_comes_or_goes_or_moves_when_values_change` | replaced | `test_ui_desk_rack.py::test_nothing_moves_on_the_rack_in_any_state` |  |
-| `test_revert_is_refused_with_unsaved_work_and_allowed_dropping_it` | replaced | `test_ui_desk_library.py::test_revert_acts_at_once_and_the_agents_question_over_unsaved_work_arms_its_key` |  |
-| `test_the_amp_fader_takes_a_typed_value_and_the_wheel` | portable |  | the amp panel's levels |
-| `test_the_inputs_say_why_for_a_v1_run_and_new_rig_is_there` | portable |  |  |
-| `test_the_inputs_say_why_with_no_rig_and_new_rig_is_there` | portable |  |  |
-| `test_the_keys_step_and_go_to_the_ends` | portable |  |  |
-| `test_the_master_and_each_channels_volume_work_on_the_stage_once_unlocked` | replaced | `test_ui_desk_mix.py::test_play_holds_the_faders_and_more_says_edit_first_and_mute_and_master_stay_live` |  |
-| `test_the_master_volume_is_on_the_racks_header_and_saved_as_the_masters_level` | replaced | `test_ui_desk.py::test_master_sets_the_masters_level_as_the_racks_does` |  |
-| `test_the_rack_is_a_mixing_desk_strips_left_chains_middle_files_right` | replaced | `test_ui_desk.py::test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions` |  |
-| `test_the_wheel_steps_a_knob_a_notch_at_a_time_and_only_scrolls_it` | portable |  |  |
 
 **test_ui_library.py** (28)
 
