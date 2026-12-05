@@ -1458,9 +1458,20 @@ function sayFailuresAndNotice() {
 
 // ---------------------------------------------------------------- gestures
 
+// What Play holds of `action` (`R.playHeld`, the desk's one rule) as a
+// refusal's reason, or null. The guard under the desk's keys, which hold the
+// same before they call: a call that comes another way (an ask armed in
+// Edit and answered in Play, an answer's second press) is still refused in
+// Play. It stands where the old screens' lock (`R.lockRefusal`) stood, each
+// for the same action, which Play holds as the lock did.
+function playRefusal(action) {
+  const held = R.playHeld(state.locked, action);
+  return held ? held.title : null;
+}
+
 // The agent's answer is returned, for the desk's key to mark a refusal.
 async function move(unit, direction) {
-  const refusal = R.lockRefusal(state.locked, "move");
+  const refusal = playRefusal("move");
   if (refusal) { fail(`Not moved: ${unit.name}`, { reason: refusal, lock: true }); render(); return null; }
   const answer = await request("POST", "/live/move", { processor: unit.name, direction });
   if (!answer.ok) fail(`Not moved: ${unit.name} ${direction}`, answer);
@@ -1803,7 +1814,7 @@ async function lifecycle(op, name, opts = {}) {
 // refusal for unsaved work offers "Add anyway", which drops it.
 async function addAmp(rig, model, opts = {}) {
   const ui = state.ampAdd;
-  const refusal = R.lockRefusal(state.locked, "add_amp");
+  const refusal = playRefusal("add_amp");
   if (refusal) { fail(`Amp not added: ${R.modelName(model)}`, { reason: refusal }); render(); return; }
   if (ui.pending || state.pending) return;
   Object.assign(ui, { pending: true, model: null });
@@ -1832,7 +1843,7 @@ async function addAmp(rig, model, opts = {}) {
 // A model change restarts the amp, so it takes a confirm that says the
 // sound will cut out (R.MODEL_WARNING), and is refused while locked.
 async function changeAmpModel(model) {
-  const refusal = R.lockRefusal(state.locked, "amp_model");
+  const refusal = playRefusal("amp_model");
   if (refusal) { fail(`Amp model not changed: ${R.modelName(model)}`, { reason: refusal }); render(); return; }
   if (state.ampPending) return;
   state.ampPending = model;
@@ -2145,7 +2156,7 @@ function removeFocus(name, which) {
 async function removeUnit(name) {
   const was = state.removing.get(name);
   if (was && was.pending) return null;
-  const refusal = R.lockRefusal(state.locked, "remove");
+  const refusal = playRefusal("remove");
   if (refusal) { state.removing.set(name, { reason: refusal, lock: true }); render(); return null; }
   const run = state.editsRun, rig = shownRigName();
   state.removing.set(name, { pending: true });
@@ -3026,7 +3037,7 @@ function pedalPanelIn(panelEl, t, board, open) {
   // (#210) with the save, then the same assignment, in one tap.
   const refused = open && pu.refused && pu.refused.key === t.key ? pu.refused : null;
   if (refused) {
-    const locked = R.lockRefusal(state.locked, "pedal");
+    const locked = playRefusal("pedal");
     actResult({ id: actId(refused, "p"), cls: "pedal-refused", ok: false, what: t.what, title: R.shortSaid(refused.reason),
       said: R.pedalRefusedWords(refused.reason), detail: refused.reason, channel: t.path.split("/")[0],
       dismiss: () => { if (pu.refused === refused) pu.refused = null; render(); },
@@ -3042,7 +3053,7 @@ function pedalPanelIn(panelEl, t, board, open) {
 // Locked, the selects are off and the lock's reason is said.
 function pedalPanel(board, t) {
   const pu = state.pedalUi;
-  const locked = R.lockRefusal(state.locked, "pedal");
+  const locked = playRefusal("pedal");
   const busy = !!pu.pending;
   const rows = [];
   const confirm = pu.confirm && pu.confirm.key === t.key ? pu.confirm : null;
@@ -3118,7 +3129,7 @@ function pedalPanelId(key) {
 function choosePedal(t, choice) {
   const pu = state.pedalUi;
   if (!choice) return;
-  const locked = R.lockRefusal(state.locked, "pedal");
+  const locked = playRefusal("pedal");
   if (locked) { pu.refused = { key: t.key, reason: locked, lock: true }; render(); return; }
   pu.refused = null;
   // A control moved off what it did is not asked about (#209): the one Undo
@@ -3135,7 +3146,7 @@ async function sendPedal(t, choice, { keep = false } = {}) {
   const fromPanel = !!(document.activeElement && document.activeElement.closest(".pedal-panel-slot"));
   // The desk's panel stays open after an assignment: the focus stays in it.
   const fromDesk = fromPanel && document.activeElement.closest(".desk-panel") ? document.activeElement.name || null : null;
-  const locked = R.lockRefusal(state.locked, "pedal");
+  const locked = playRefusal("pedal");
   if (locked) { pu.refused = { key: t.key, reason: locked, lock: true }; pu.confirm = null; render(); return; }
   pu.pending = choice.what;
   pu.confirm = null;
@@ -3187,7 +3198,7 @@ async function sendPedal(t, choice, { keep = false } = {}) {
 async function dropPedalLine(drop) {
   const pu = state.pedalUi;
   if (pu.pending) return;
-  const locked = R.lockRefusal(state.locked, "pedal");
+  const locked = playRefusal("pedal");
   if (locked) { pu.result = { ok: false, title: `Not dropped: ${drop.what}`, reason: locked }; render(); return; }
   pu.pending = drop.what;
   render();
@@ -3484,7 +3495,7 @@ function wiringActivity(view) {
 // mappings), which sends the same load again to that strip of that rig.
 function loadActivity(view) {
   const lu = state.loadUi;
-  const locked = R.lockRefusal(state.locked, "load_channel");
+  const locked = playRefusal("load_channel");
   if (lu.ampAsk && lu.channel && lu.rig === view.rig && lu.choice && R.loadWithAmp(state.rigChannels, lu.choice, view.rig)) {
     const { channel, choice } = lu;
     const rig = view.rig;
@@ -3510,7 +3521,7 @@ function loadActivity(view) {
 async function loadChannel(channel, rig, from, asked) {
   const lu = state.loadUi;
   // One rack edit of a channel at a time: a load waits for a removal, and the other way round.
-  if (lu.pending || state.removeUi.pending || !from || R.lockRefusal(state.locked, "load_channel")) return;
+  if (lu.pending || state.removeUi.pending || !from || playRefusal("load_channel")) return;
   lu.pending = { channel, rig };
   render();
   const call = R.channelLoadCall(channel, from, asked, rig);
@@ -3543,7 +3554,7 @@ function midiControls() {
 // rig; and what a removal said once the channel has gone.
 function removeActivity(view, filed) {
   const ru = state.removeUi;
-  const locked = R.lockRefusal(state.locked, "remove_channel");
+  const locked = playRefusal("remove_channel");
   const busy = !!ru.pending || !!state.loadUi.pending || !!state.pending;
   const close = () => { ru.channel = null; ru.result = null; render(); };
   const c = ru.channel && ru.rig === view.rig ? filed.find((x) => x.name === ru.channel) : null;
@@ -3581,7 +3592,7 @@ function removeActivity(view, filed) {
 
 async function removeChannel(channel, rig, asked) {
   const ru = state.removeUi;
-  if (ru.pending || state.loadUi.pending || R.lockRefusal(state.locked, "remove_channel")) return;
+  if (ru.pending || state.loadUi.pending || playRefusal("remove_channel")) return;
   ru.pending = { channel, rig };
   render();
   const call = R.channelRemoveCall(channel, asked, rig);
@@ -3637,7 +3648,7 @@ async function changeInput(rig, channel, change) {
 }
 
 async function moveChannel(rig, channel, direction) {
-  const refusal = R.lockRefusal(state.locked, "move_channel");
+  const refusal = playRefusal("move_channel");
   if (refusal) { fail(`Not moved: ${channel}`, { reason: refusal, lock: true }); render(); return; }
   await rigFileWrite(R.moveChannelCall(rig, channel, direction), "move", `${channel} ${direction}`, rig, channel);
 }
@@ -3649,7 +3660,7 @@ async function moveChannel(rig, channel, direction) {
 // `channel`: the strip whose edit offered it, whose chip the question and
 // the answer carry.
 function startReload(rig, how, why, channel = null) {
-  const refusal = R.lockRefusal(state.locked, "reload");
+  const refusal = playRefusal("reload");
   if (refusal) { fail("Not reloaded", { reason: refusal, lock: true }); render(); return; }
   const ru = state.reloadUi;
   ru.result = null;
@@ -3666,7 +3677,7 @@ async function reload(rig, asked, channel = null) {
   if (ru.pending) return;
   // Locked since it was asked (a Yes, Reload anyway): said, never a tap
   // that does nothing (#256's review).
-  const refusal = R.lockRefusal(state.locked, "reload");
+  const refusal = playRefusal("reload");
   if (refusal) { ru.ask = null; fail("Not reloaded", { reason: refusal, lock: true }); render(); return; }
   ru.ask = null;
   ru.pending = { rig };
