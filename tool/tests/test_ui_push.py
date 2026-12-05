@@ -18,7 +18,6 @@ without a browser in test_agent_events.py.
 from __future__ import annotations
 
 import http.server
-import re
 import threading
 import time
 
@@ -32,6 +31,8 @@ from ui_fake import Served  # noqa: E402
 from sushi_rig import agent_client  # noqa: E402
 
 PHONE = {"width": 390, "height": 844}
+# A dial on the desk's rack, drawn: the page has read the rig and its profiles.
+DIAL = ".desk-unit .desk-dial"
 
 
 class Watching:
@@ -85,23 +86,25 @@ def frozen(watching, seconds=2.5):
 
 
 def test_a_change_on_one_page_shows_on_another_in_well_under_a_second(browser, served):  # noqa: F811
-    watching = Watching(browser, served, "/#stage")
-    watching.page.wait_for_selector(".stage-screen .card")
+    """On the desk (the switch, the UI plan's pull request 14): a phone's
+    stacked desk watches, a laptop's desk changes, the delay's light and
+    the overdrive's Tone dial; the stage's card and the rack's row did."""
+    watching = Watching(browser, served, "/")
+    watching.page.wait_for_selector(DIAL)
     watcher = watching.page
-    watcher.locator('.card[data-unit="overdrive"] button.open-card').click()
     tone = slider(watcher, "overdrive Tone")
     was = int(tone.get_attribute("aria-valuetext"))
     watching.freeze()
     frozen(watching)
 
     turning = browser.new_page(viewport={"width": 1280, "height": 900})
-    turning.goto(served.url + "/#rack")
-    turning.wait_for_selector(".unit")
+    turning.goto(served.url + "/")
+    turning.wait_for_selector(DIAL)
 
-    # A bypass, tapped on the other page.
+    # A bypass, tapped on the other page: the delay's light.
     began = time.monotonic()
-    turning.get_by_role("button", name="Bypass delay").click()
-    expect(watcher.locator('.card[data-unit="delay"]')).to_have_class(re.compile(r"\bbypassed\b"), timeout=1000)
+    turning.locator('.desk-unit[data-unit="delay"] .desk-light').click()
+    expect(watcher.locator('.desk-unit[data-unit="delay"]')).to_have_attribute("data-on", "false", timeout=1000)
     bypass_took = time.monotonic() - began
 
     # A knob, turned with the keyboard on the other page. The watching page's
@@ -138,10 +141,10 @@ def test_the_stream_comes_back_after_the_agent_restarts(browser):  # noqa: F811
 
     first = Served()
     port = int(first.url.rsplit(":", 1)[1])
-    watching = Watching(browser, first, "/#stage")
-    delay = watching.page.locator('.card[data-unit="delay"]')
-    watching.page.wait_for_selector(".stage-screen .card")
-    expect(delay).not_to_have_class(re.compile(r"\bbypassed\b"))
+    watching = Watching(browser, first, "/")
+    delay = watching.page.locator('.desk-unit[data-unit="delay"]')
+    watching.page.wait_for_selector(DIAL)
+    expect(delay).to_have_attribute("data-on", "true")
     watching.freeze()
     assert len(first.agent.events.streams) == 1
     first.close()  # the agent stops: the stream ends, and the page tries again
@@ -152,21 +155,21 @@ def test_the_stream_comes_back_after_the_agent_restarts(browser):  # noqa: F811
     with Served(rig=meanwhile, port=port) as second:
         watching.until(lambda: len(second.agent.events.streams) == 1, timeout=15.0)
         # On the stream's return the page read the rig at once, its poll still stopped.
-        expect(delay).to_have_class(re.compile(r"\bbypassed\b"), timeout=1000)
+        expect(delay).to_have_attribute("data-on", "false", timeout=1000)
         assert watching.polls() >= 1
         changer = browser.new_page(viewport=PHONE)
-        changer.goto(second.url + "/#stage")
-        changer.wait_for_selector(".stage-screen .card")
-        changer.get_by_role("button", name="Turn on delay").click()
-        expect(delay).not_to_have_class(re.compile(r"\bbypassed\b"), timeout=1000)
+        changer.goto(second.url + "/")
+        changer.wait_for_selector(DIAL)
+        changer.locator('.desk-unit[data-unit="delay"] .desk-light').click()
+        expect(delay).to_have_attribute("data-on", "true", timeout=1000)
         changer.close()
         watching.close()
 
 
 def test_a_page_in_the_background_gives_its_stream_up_and_takes_it_again(browser, served):  # noqa: F811
     page = browser.new_page(viewport=PHONE)
-    page.goto(served.url + "/#stage")
-    page.wait_for_selector(".stage-screen .card")
+    page.goto(served.url + "/")
+    page.wait_for_selector(DIAL)
     until(lambda: len(served.agent.events.streams) == 1)
     hidden = """(state) => {
       Object.defineProperty(document, 'visibilityState', {configurable: true, get: () => state});
@@ -250,8 +253,8 @@ def test_a_burst_of_pedal_presses_and_changes_costs_a_bounded_number_of_rig_read
         pages = []
         for _ in range(3):
             page = browser.new_page(viewport=PHONE)
-            page.goto(s.url + "/#stage")
-            page.wait_for_selector(".stage-screen .card")
+            page.goto(s.url + "/")
+            page.wait_for_selector(DIAL)
             pages.append(page)
         until(lambda: len(s.agent.events.streams) == 3)
         clock = pages[0]
@@ -278,7 +281,6 @@ def test_a_burst_of_pedal_presses_and_changes_costs_a_bounded_number_of_rig_read
         print(f"rig reads: {lights} over {len(pages)} pages for 40 presses, {changes} for 40 changes")
         # And the last change shows everywhere.
         for page in pages:
-            page.locator('.card[data-unit="overdrive"] button.open-card').click()
             expect(slider(page, "overdrive Tone")).to_have_attribute("aria-valuenow", "69")
         for page in pages:
             page.close()
@@ -295,8 +297,8 @@ def test_a_mapped_pedal_swept_reads_the_rig_and_a_footswitch_only_health(browser
         assert agent_client.ask(s.url, "POST", "/rig/midi/assign", {"control": "pedal", "volume": "vocal"})[0] == 200
         assert agent_client.ask(s.url, "POST", "/rig/restart", {})[0] == 200
         until(lambda: any(f.sushi_ccs for f in s.agent._midi_plan.feeds))
-        watching = Watching(browser, s, "/#stage")
-        watching.page.wait_for_selector(".stage-screen .card")
+        watching = Watching(browser, s, "/")
+        watching.page.wait_for_selector(DIAL)
         watching.freeze()
         frozen(watching, seconds=1.5)
 

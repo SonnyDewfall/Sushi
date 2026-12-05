@@ -37,7 +37,7 @@ from sushi_rig.paths import checkout_root  # noqa: E402
 from sushi_rig.patchbay import GUITAR_ROLE  # noqa: E402
 from sushi_rig.ui import UI_DIR  # noqa: E402
 
-from test_ui import blank, browser, rigjs, served, ui_agent  # noqa: E402,F401
+from test_ui import blank, browser, expect, rigjs, served, ui_agent  # noqa: E402,F401
 from ui_fake import UiRig  # noqa: E402
 
 VENDOR = UI_DIR / "vendor" / "butterchurn-2.6.7"
@@ -756,9 +756,52 @@ def down(served):
     served.state["describe"] = lambda: {"verdict": "absent", "running": False, "message": "No rig is running."}
 
 
-def stage_link(p):
-    box = p.locator("a.go", has_text="Stage").bounding_box()
+def help_key(p):
+    """The desk's Load plate (its well), which opens Help: what a click under
+    the visualiser lands on in these tests, as the old page's Stage link was.
+    A press that reaches it opens the panel, so a press that did not is
+    seen."""
+    return p.locator(".desk-load-well")
+
+
+def help_key_at(p):
+    box = help_key(p).bounding_box()
     return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def help_opened(p):
+    """Help is open on the desk (the panel, named Help)."""
+    expect(p.locator("#desk-panel")).to_have_attribute("aria-label", "Help")
+    expect(p.locator("#desk-panel .desk-lib-visualiser")).to_be_visible()
+
+
+def help_shut(p):
+    return p.locator("#desk-panel").is_hidden()
+
+
+def vis_settings(p):
+    """Help opened (if it is not), where the visualiser's settings are on
+    the desk: the old foot line's controls."""
+    if not p.locator("#desk-panel .desk-lib-visualiser").is_visible():
+        help_key(p).click()
+    help_opened(p)
+    return p.locator("#desk-panel .desk-lib-visualiser")
+
+
+def vis_switch(p):
+    return p.locator("#desk-panel .desk-lib-visualiser").get_by_role("switch", name="Visualiser")
+
+
+def vis_note(p):
+    return p.locator("#desk-panel .desk-vis-note")
+
+
+def switched(p, on):
+    """The desk's switch pressed to `on` (it says so before this returns)."""
+    sw = vis_switch(p)
+    if (sw.get_attribute("aria-checked") == "true") != on:
+        sw.click()
+    expect(sw).to_have_attribute("aria-checked", "true" if on else "false")
 
 
 def test_it_starts_after_the_idle_time_and_only_then_loads_the_drawing(opened):
@@ -792,45 +835,58 @@ def test_input_keeps_it_away(opened):
 
 
 def test_a_click_that_puts_the_page_back_reaches_nothing_under_it(opened):
+    """On the desk: the click lands where the Load plate is, and does not
+    open Help; the next one does."""
     v = opened()
     p = v.page
     p.evaluate("""() => { window.clicks = 0; window.downs = 0;
       document.getElementById('app').addEventListener('click', () => window.clicks++);
       document.getElementById('app').addEventListener('pointerdown', () => window.downs++); }""")
-    x, y = stage_link(p)
+    x, y = help_key_at(p)
     p.mouse.move(x, y)
     v.shown()
     p.mouse.click(x, y)
     v.off()
-    assert p.evaluate("[location.hash, window.clicks, window.downs]") == ["", 0, 0]
+    assert p.evaluate("[window.clicks, window.downs]") == [0, 0]
+    assert help_shut(p)
     assert v.state()["session"]["listening"] is False, "the input is let go"
     p.mouse.click(x, y)
-    p.wait_for_function("location.hash === '#stage'")
+    help_opened(p)
 
 
 def test_a_tap_that_puts_the_page_back_reaches_nothing_under_it(opened):
     v = opened(touch=True)
     p = v.page
     p.evaluate("() => { window.clicks = 0; document.getElementById('app').addEventListener('click', () => window.clicks++); }")
-    x, y = stage_link(p)
+    x, y = help_key_at(p)
     v.shown()
     p.touchscreen.tap(x, y)
     v.off()
-    assert p.evaluate("[location.hash, window.clicks]") == ["", 0]
+    assert p.evaluate("window.clicks") == 0
+    assert help_shut(p)
     p.touchscreen.tap(x, y)
-    p.wait_for_function("location.hash === '#stage'")
+    help_opened(p)
 
 
 @pytest.mark.parametrize("key", ["Enter", " "])
 def test_a_key_that_puts_the_page_back_reaches_nothing_under_it(opened, key):
+    """Enter on the desk's key that opens Help does not open it; Space on
+    the visualiser's own switch, in Help, does not switch it off."""
     v = opened()
     p = v.page
-    p.locator("a.go", has_text="Stage").focus() if key == "Enter" else p.locator("#visualiser-on").focus()
+    if key == "Enter":
+        p.locator(".desk-hit[data-opener='load']").focus()
+    else:
+        vis_settings(p)
+        vis_switch(p).focus()
     v.shown()
     p.keyboard.press(key)
     v.off()
-    assert p.evaluate("location.hash") == ""
-    assert p.locator("#visualiser-on").is_checked(), "Space did not untick the box it was on"
+    if key == "Enter":
+        assert help_shut(p)
+    expect(vis_switch(p) if key == " " else p.locator(".desk-hit[data-opener='load']")).to_be_attached()
+    if key == " ":
+        expect(vis_switch(p)).to_have_attribute("aria-checked", "true")  # Space did not switch off the key it was on
     assert v.state()["on"] is True
 
 
@@ -841,7 +897,7 @@ def test_a_key_whose_release_goes_elsewhere_does_not_leave_it_catching(opened, l
     visualiser then took every click until a reload."""
     v = opened()
     p = v.page
-    x, y = stage_link(p)
+    x, y = help_key_at(p)
     v.shown()
     p.keyboard.down("Control")
     v.until("() => sushiRigVisualiser().phase === 'closing' && sushiRigVisualiser().held.length === 1")
@@ -853,7 +909,7 @@ def test_a_key_whose_release_goes_elsewhere_does_not_leave_it_catching(opened, l
     v.off()
     p.keyboard.up("Control")
     p.mouse.click(x, y)
-    p.wait_for_function("location.hash === '#stage'")
+    help_opened(p)
 
 
 def test_it_lets_go_of_the_page_within_its_ceiling_whatever_is_held(opened):
@@ -861,15 +917,14 @@ def test_it_lets_go_of_the_page_within_its_ceiling_whatever_is_held(opened):
     ceiling, and the next click is the page's."""
     v = opened()
     p = v.page
-    x, y = stage_link(p)
+    x, y = help_key_at(p)
     v.shown()
     p.keyboard.down("Shift")
     v.until("() => sushiRigVisualiser().phase === 'closing'")
     v.until("() => sushiRigVisualiser().phase === 'off'", timeout=5000)
-    # Let go only now (a click with Shift held opens the link in a new window).
     p.keyboard.up("Shift")
     p.mouse.click(x, y)
-    p.wait_for_function("location.hash === '#stage'")
+    help_opened(p)
 
 
 def test_moving_the_pointer_puts_the_page_back(opened):
@@ -920,15 +975,16 @@ def test_a_visualiser_that_cannot_be_made_closes_its_audio_and_is_not_tried_agai
     p = v.page
     v.until("() => sushiRigVisualiser().broken !== null && sushiRigVisualiser().phase === 'off'")
     assert p.evaluate("[window.made, window.unmade]") == [1, 1], "no AudioContext is left open"
-    # A few words on the line (#209); the whole reason is its title.
-    assert p.locator(".visualiser-note").inner_text().startswith("Off")
-    assert "Reload the page" in p.locator(".visualiser-note").get_attribute("title")
+    # A few words in Help's note (#209); the whole reason is its title.
+    vis_settings(p)
+    expect(vis_note(p)).to_have_text(re.compile(r"^Off"))
+    expect(vis_note(p)).to_have_attribute("title", re.compile("Reload the page"))
     before = v.state()["attempts"]
     state = v.refused(after=before)
     assert state["why"].startswith("Off: butterchurn could not draw here")
     assert p.evaluate("window.made") == 1, "not tried again"
-    p.locator("#visualiser-on").uncheck()
-    p.locator("#visualiser-on").check()
+    switched(p, False)
+    switched(p, True)
     v.until("() => window.made === 2 && window.unmade === 2")
 
 
@@ -942,7 +998,9 @@ def test_a_lost_context_stops_it_and_it_starts_afresh_once(opened):
     # disposes of itself before the page hears of it: waited for, as a whole.
     v.until("""() => { const v = sushiRigVisualiser();
       return v.phase === 'off' && v.lost === 1 && v.session === null && (v.error || '').includes('context lost'); }""")
-    assert "context lost" in v.page.locator(".visualiser-note").get_attribute("title")
+    # Said in Help's note, which the desk shows (the old foot line is hidden on it).
+    vis_settings(p)
+    expect(vis_note(p)).to_have_attribute("title", re.compile("context lost"))
     v.shown()
     p.evaluate(lose)
     v.until("() => sushiRigVisualiser().broken !== null && sushiRigVisualiser().phase === 'off'")
@@ -952,25 +1010,27 @@ def test_a_lost_context_stops_it_and_it_starts_afresh_once(opened):
 def test_the_off_switch_is_kept_in_this_browser(opened):
     v = opened()
     p = v.page
-    p.locator("#visualiser-on").uncheck()
+    vis_settings(p)
+    switched(p, False)
     assert json.loads(p.evaluate("localStorage.getItem('sushi-rig.visualiser')"))["on"] is False
     p.reload()
     v.until("() => window.sushiRigVisualiser && window.sushiRigVisualiser().running")
-    assert not p.locator("#visualiser-on").is_checked()
+    vis_settings(p)
+    expect(vis_switch(p)).to_have_attribute("aria-checked", "false")
     state = v.refused()
     assert state["why"] == "Off." and not state["loaded"]
-    assert "Off." in p.locator(".visualiser-note").inner_text()
-    p.locator("#visualiser-on").check()
+    expect(vis_note(p)).to_contain_text("Off.")
+    switched(p, True)
     v.shown()
 
 
 def test_the_idle_time_is_set_from_the_page(opened):
     v = opened(settings={"idle": 600}, clock=True)
     p = v.page
-    field = p.locator("#visualiser-idle")
+    field = vis_settings(p).locator("[name=desk-vis-idle]")
     assert field.input_value() == "600"
     field.fill("4")
-    field.press("Tab")
+    field.press("Enter")
     assert json.loads(p.evaluate("localStorage.getItem('sushi-rig.visualiser')"))["idle"] == 4
     v.advance(3900)
     assert v.state()["due"] == 0
@@ -980,7 +1040,7 @@ def test_the_idle_time_is_set_from_the_page(opened):
     p.mouse.move(5, 5)
     v.off()
     field.fill("1")
-    field.press("Tab")
+    field.press("Enter")
     assert field.input_value() == "3", "held to the bounds"
 
 
@@ -1011,7 +1071,8 @@ def test_a_software_renderer_is_refused(opened):
     v = opened(gpu=False)
     state = v.refused()
     assert "software" in state["why"] and not state["loaded"]
-    assert "software" in v.page.locator(".visualiser-note").inner_text()
+    vis_settings(v.page)
+    expect(vis_note(v.page)).to_contain_text("software")
 
 
 def test_a_hidden_tab_lets_go_of_the_input_and_a_shown_one_hears_and_draws_again(opened):
@@ -1040,9 +1101,9 @@ def test_the_page_keeps_polling_under_it(opened):
 
 def test_xruns_rising_while_it_listens_stop_it_until_it_is_switched_on_again(opened, served):
     """The capture stream is in Sushi's cycle, so a glitch while it listens
-    stops it, said on the line, and it does not start again by itself. The
-    xruns are pw-top's, as the XRUNS tile reads them: here the fake's sample
-    of `pw-top -b -n 2` with sushi's ERR raised."""
+    stops it, said in Help's note, and it does not start again by itself.
+    The xruns are pw-top's, as the XRUNS tile reads them: here the fake's
+    sample of `pw-top -b -n 2` with sushi's ERR raised."""
     v = opened()
     p = v.page
     v.shown()
@@ -1053,28 +1114,34 @@ def test_xruns_rising_while_it_listens_stop_it_until_it_is_switched_on_again(ope
     assert "glitched" in state["tripped"] and "from 0 to 5" in state["tripped"]
     assert state["session"]["listening"] is False
     state = v.refused(after=state["attempts"])
-    assert state["why"] == state["tripped"] and "glitched" in p.locator(".visualiser-note").get_attribute("title")
-    p.locator("#visualiser-on").uncheck()
-    p.locator("#visualiser-on").check()
+    assert state["why"] == state["tripped"]
+    vis_settings(p)
+    expect(vis_note(p)).to_have_attribute("title", re.compile("glitched"))
+    switched(p, False)
+    switched(p, True)
     assert v.shown()["tripped"] is None
 
 
-def test_what_it_heard_is_said_on_the_line(opened):
+def test_what_it_heard_is_said_in_help(opened):
     """The fake agent has no machine file to answer /machine/roles, so the
-    browser's own choice, said so."""
+    browser's own choice, said so; then an input and a channel chosen in
+    Help are kept and heard."""
     v = opened()
     v.shown()
     assert v.state()["pick"]["how"] == "default"
     v.page.mouse.move(1, 1)
     v.off()
-    assert "(the browser's choice)" in v.page.locator(".visualiser-note").inner_text()
-    pick = v.page.locator("#visualiser-input")
+    p = v.page
+    s = vis_settings(p)
+    expect(vis_note(p)).to_contain_text("(the browser's choice)")
+    pick = s.locator("[name=desk-vis-input]")
     pick.focus()
-    v.page.wait_for_function("document.querySelectorAll('#visualiser-input option').length > 1")
-    value = v.page.evaluate("document.querySelectorAll('#visualiser-input option')[1].value")
+    p.wait_for_function("document.querySelectorAll('[name=desk-vis-input] option').length > 1")
+    value = p.evaluate("document.querySelectorAll('[name=desk-vis-input] option')[1].value")
     pick.select_option(value)
-    v.page.locator("#visualiser-channel").select_option("1")
-    kept = json.loads(v.page.evaluate("localStorage.getItem('sushi-rig.visualiser')"))
+    expect(s.locator("[name=desk-vis-channel]")).to_be_enabled()
+    s.locator("[name=desk-vis-channel]").select_option("1")
+    kept = json.loads(p.evaluate("localStorage.getItem('sushi-rig.visualiser')"))
     assert kept["input"]["deviceId"] == value and kept["channel"] == 1
     v.shown()
     assert v.state()["pick"]["how"] == "chosen" and v.state()["pick"]["channel"] == 1
@@ -1159,7 +1226,8 @@ def test_the_rigs_output_is_asked_for_heard_renewed_and_given_back(opened):
     renewals = agent.count("tap")
     p.wait_for_timeout(1000)
     assert agent.count("tap") == renewals, "and no longer renewed"
-    assert "(the rig's output: the master, after its limiter)" in p.locator(".visualiser-note").inner_text()
+    vis_settings(p)
+    expect(vis_note(p)).to_contain_text("(the rig's output: the master, after its limiter)")
 
 
 def test_a_tap_refused_falls_back_and_says_why(opened):
@@ -1206,7 +1274,7 @@ def test_an_input_that_ends_while_heard_is_chosen_again_and_heard(opened):
 
 
 def test_the_rigs_output_chosen_by_hand_keeps_its_lease(opened):
-    """Chosen on the line, "Sushi rig output" is still the tap: its lease is
+    """Chosen in Help, "Sushi rig output" is still the tap: its lease is
     kept and renewed, not given back at once (review of PR #200)."""
     v = opened()
     p = v.page
@@ -1215,10 +1283,10 @@ def test_the_rigs_output_chosen_by_hand_keeps_its_lease(opened):
     v.shown()
     p.mouse.move(1, 1)
     v.off()
-    pick = p.locator("#visualiser-input")
+    pick = vis_settings(p).locator("[name=desk-vis-input]")
     pick.focus()
-    p.wait_for_function("document.querySelectorAll('#visualiser-input option').length > 1")
-    value = p.evaluate(f"""[...document.querySelectorAll('#visualiser-input option')]
+    p.wait_for_function("document.querySelectorAll('[name=desk-vis-input] option').length > 1")
+    value = p.evaluate(f"""[...document.querySelectorAll('[name=desk-vis-input] option')]
       .find((o) => o.textContent === {json.dumps(label)}).value""")
     pick.select_option(value)
     asked = agent.count("tap")
@@ -1451,26 +1519,26 @@ def test_a_random_selection_draws_only_from_its_looks(opened):
     assert len(history) >= 5 and set(history) <= set(EQ) and all(a != b for a, b in zip(history, history[1:])), history
 
 
-def test_the_look_is_chosen_on_the_line_and_kept_in_this_browser(opened):
-    """After the line's other controls; random until one is picked; the pick
-    is kept, comes back on a reload, and is what is shown."""
+def test_the_look_is_chosen_in_help_and_kept_in_this_browser(opened):
+    """Random until one is picked; the pick is kept, comes back on a reload,
+    and is what is shown. (Where the Look sits among the settings is
+    test_ui_desk_rest.py's.)"""
     v = opened()
     p = v.page
-    order = p.evaluate("() => [...document.querySelectorAll('.visualiser-settings input, .visualiser-settings select, .visualiser-settings button')].map((e) => e.id || e.className)")
-    assert order == ["visualiser-on", "visualiser-idle", "visualiser-input", "visualiser-channel", "visualiser-now", "visualiser-look"]
-    pick = p.locator("#visualiser-look")
+    pick = vis_settings(p).locator("[name=desk-vis-look]")
     assert pick.input_value() == "random"
-    assert p.evaluate("[...document.querySelectorAll('#visualiser-look option')].map((o) => o.value)") == \
+    assert p.evaluate("[...document.querySelectorAll('[name=desk-vis-look] option')].map((o) => o.value)") == \
         ["random", "random-mono", "random-eq", *LOOKS]
     pick.select_option("Curve")
     assert json.loads(p.evaluate("localStorage.getItem('sushi-rig.visualiser')"))["look"] == "Curve"
     p.reload()
     v.until("() => window.sushiRigVisualiser && window.sushiRigVisualiser().running")
-    assert p.locator("#visualiser-look").input_value() == "Curve" and v.state()["look"] == "Curve"
+    pick = vis_settings(p).locator("[name=desk-vis-look]")
+    assert pick.input_value() == "Curve" and v.state()["look"] == "Curve"
     assert v.shown()["session"]["look"] == "Curve"
     p.mouse.move(3, 3)
     v.off()
-    p.locator("#visualiser-look").select_option("Bars")
+    pick.select_option("Bars")
     assert v.shown()["session"]["look"] == "Bars", "a session already made takes up the new choice"
 
 
@@ -1488,7 +1556,8 @@ def test_a_lost_context_on_an_equaliser_look_is_as_on_butterchurn(opened):
     p.evaluate(lose)
     v.until("""() => { const v = sushiRigVisualiser();
       return v.phase === 'off' && v.lost === 1 && v.session === null && (v.error || '').includes('context lost'); }""")
-    assert "canvas context lost" in p.locator(".visualiser-note").get_attribute("title")
+    vis_settings(p)
+    expect(vis_note(p)).to_have_attribute("title", re.compile("canvas context lost"))
     v.until("() => window.oldGl.getContext('webgl2').isContextLost()", timeout=5000)
     assert p.evaluate("!document.body.contains(window.oldGl)"), \
         "butterchurn's WebGL context is given back at once, not left for the garbage collector (PR #201's review)"
@@ -1513,7 +1582,7 @@ NO_2D = """(() => { const real = HTMLCanvasElement.prototype.getContext; window.
 def test_equaliser_looks_that_cannot_be_made_give_back_butterchurns_context(opened):
     """butterchurn was made and the equaliser looks could not be: it is off
     and says so, butterchurn's WebGL context is given back at once (PR #201's
-    review), and ticked again it is tried afresh on a new canvas."""
+    review), and switched on again it is tried afresh on a new canvas."""
     v = opened(init=[NO_2D])
     p = v.page
     v.until("() => sushiRigVisualiser().broken !== null && sushiRigVisualiser().phase === 'off'")
@@ -1521,8 +1590,9 @@ def test_equaliser_looks_that_cannot_be_made_give_back_butterchurns_context(open
     assert "the equaliser looks could not draw here" in v.state()["broken"]
     assert p.evaluate("window.firstGl.getContext('webgl2').isContextLost()") is True
     assert p.evaluate("!document.body.contains(window.firstGl) && document.querySelectorAll('.visualiser canvas').length === 1")
-    p.locator("#visualiser-on").uncheck()
-    p.locator("#visualiser-on").check()
+    vis_settings(p)
+    switched(p, False)
+    switched(p, True)
     v.until("() => sushiRigVisualiser().attempts > 1 && sushiRigVisualiser().broken !== null && sushiRigVisualiser().phase === 'off'")
     assert "the equaliser looks could not draw here" in v.state()["broken"], "tried again, and failed for the same reason, not a lost canvas"
 
