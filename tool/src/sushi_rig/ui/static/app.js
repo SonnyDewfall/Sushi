@@ -272,8 +272,11 @@ const state = {
   notice: null,
   // The one Undo (#209): GET /undo's answer, a press in flight, what the last
   // press said (`R.undoOutcome`, with its time), and the restart it offers
-  // asked again before it runs.
-  undo: { answer: null, pending: false, said: null, restartConfirm: false, ask: null },
+  // asked again before it runs. `stale` once a write of this page's has
+  // landed since that answer was read, `writes` the count of them, and
+  // `reading` a GET /undo of `refreshUndo`'s in flight (`undoWritten`).
+  undo: { answer: null, pending: false, said: null, restartConfirm: false, ask: null,
+    stale: false, writes: 0, reading: false },
   // Mute all (#224): a tap in flight, and what the last tap said (with its
   // time, gone after R.NOTICE_MS when it worked).
   muteUi: { pending: false, said: null },
@@ -334,7 +337,10 @@ async function request(method, path, body) {
     // for it is not said as made elsewhere (R.elsewhereSeen). Kept before the
     // write counts as ended, so no poll judges the log between the two.
     if (writes) noteMine(data);
-    if (response.ok && data && data.ok !== false) return { ok: true, status: response.status, body: data };
+    if (response.ok && data && data.ok !== false) {
+      if (writes) undoWritten();
+      return { ok: true, status: response.status, body: data };
+    }
     return {
       ok: false, status: response.status, body: data, code: data && data.code,
       reason: (data && data.reason) || `${response.status} ${response.statusText || "with no reason given"}`,
@@ -669,6 +675,7 @@ async function poll() {
     // (`R.readsLive`): a down rig is a state, and asking /live for it was a
     // console error a second (#111). The log answers whatever the rig.
     const health = await request("GET", "/health");
+    const undoWrites = state.undo.writes;
     const [live, log, amp, record, undoNext] = await Promise.all([
       R.readsLive(health) ? request("GET", "/live") : null,
       health.ok ? request("GET", "/live/log") : null,
@@ -703,7 +710,9 @@ async function poll() {
     noteRecord(record);
     state.log = logBody;
     noteElsewhere(logBody, health.ok ? (health.body.agent || {}).started_at ?? null : null);
-    state.undo.answer = undoNext;
+    // Read before a write of this page's landed, it may not name the newest
+    // step: `refreshUndo`'s read, sent after, does.
+    if (state.undo.writes === undoWrites) Object.assign(state.undo, { answer: undoNext, stale: false });
     state.switches = switches;
     state.seq = seq;
     // The visualiser (screensaver.js, #176) runs only while a rig is up.
@@ -1664,6 +1673,43 @@ async function move(unit, direction) {
   return answer;
 }
 
+// GET /undo's answer as the Undo key may stand for it: none while a write
+// of this page's has landed since it was read (`undoWritten`), so the key is
+// off until it is read again. A press with it stale would be for the step
+// before that write, and refused `changed` ("Changed: press again"): the
+// owner's drag, said on the line with the key beside it, not undone.
+function undoShown() {
+  return state.undo.stale ? null : state.undo.answer;
+}
+
+// A write of this page's landed (`request`): it may be the newest step now,
+// so the step read before it is no longer the one Undo would take back.
+// Read again at once, not at the next poll.
+function undoWritten() {
+  state.undo.writes += 1;
+  state.undo.stale = true;
+  render();
+  refreshUndo();
+}
+
+// GET /undo, one at a time, until a read that no write of this page's
+// landed during: that one names the newest step.
+async function refreshUndo() {
+  const u = state.undo;
+  if (u.reading) return;
+  u.reading = true;
+  try {
+    while (u.stale) {
+      const writes = u.writes;
+      const answer = await request("GET", R.UNDO_CALL.path);
+      if (u.writes === writes) Object.assign(u, { answer, stale: false });
+    }
+  } finally {
+    u.reading = false;
+  }
+  render();
+}
+
 // The one Undo (#209): POST /undo, and what it said beside the button for
 // R.NOTICE_MS. Whatever it put back may be a rig file, the bin or the
 // pedals, so everything they show is read again.
@@ -1725,7 +1771,7 @@ async function restartForUndo() {
 // screen's header. `screen` decides what it may undo (R.undoButton).
 function undoRegion(el, screen) {
   const u = state.undo;
-  const view = R.undoButton(u.answer, { locked: state.locked, screen, pending: u.pending });
+  const view = R.undoButton(undoShown(), { locked: state.locked, screen, pending: u.pending });
   const said = u.said;
   const ask = u.ask;
   patch(el, JSON.stringify([view, !!ask]), () => [
@@ -9028,7 +9074,7 @@ function deskText(el, text) {
 function deskUndoPress() {
   if (deskDropping) return;
   const ask = state.undo.ask;
-  const held = state.undo.pending || ask ? null : R.deskUndoHeld(state.undo.answer, state.locked);
+  const held = state.undo.pending || ask ? null : R.deskUndoHeld(undoShown(), state.locked);
   if (held) { deskRefuse(held); return; }
   if (!ask) { undo(); return; }
   // The step held, by its number: if the agent has moved on since, it
@@ -11314,7 +11360,7 @@ function renderDesk(regions, model = null, unsaved = null) {
 
   const u = state.undo;
   // In Play, a step Play holds: the key stays, unlit, and says why.
-  const undoHeld = u.pending ? null : R.deskUndoHeld(u.answer, state.locked);
+  const undoHeld = u.pending ? null : R.deskUndoHeld(undoShown(), state.locked);
   // A held Undo stands only for the step it held, and while Undo can be
   // pressed at all (R.deskAskStands); else it is let go, not answered.
   const pressable = R.undoButton(u.answer, { locked: state.locked, screen: "rack" });
@@ -11325,7 +11371,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   // While a drop's steps go, held (`R.deskUndoMoving`): a press between
   // two steps would take part of the run back, and the rest land after it.
   const key = deskDropping ? R.deskUndoMoving(deskDropping)
-    : R.deskUndo(R.undoButton(u.answer, { locked: state.locked, screen: "rack", pending: u.pending }),
+    : R.deskUndo(R.undoButton(undoShown(), { locked: state.locked, screen: "rack", pending: u.pending }),
       u.ask ? u.ask.what : null);
   const heldNow = key.armed || deskDropping ? null : undoHeld;
   deskText(regions.undo, key.label);

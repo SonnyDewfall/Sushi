@@ -351,6 +351,44 @@ def test_a_drag_is_one_call_the_old_pages_and_one_undo_takes_it_back(browser, th
     page.close()
 
 
+def test_undo_never_stands_for_the_step_before_a_change_of_the_pages_own(browser, three_blended):
+    """The flake of 5 Dec 2026 in the test above: the line said "Assigned
+    pedal: ..." with Undo beside it still standing for the step before (the
+    fixture's assignment, also "pedal"), as a GET /undo read before the drag
+    landed had it. Pressed then, it sent that step's number and was refused
+    `changed` ("Changed: press again"): the drag not undone. A slow agent
+    opens that window; the page's reads of the next step are held here so it
+    stays open. The key is off until a read sent after the change answers,
+    and then takes the drag back."""
+    s = three_blended
+    page = mix_page(browser, s, channels=("board", "vocal", "keys"))
+    p = page.page
+    undo = p.locator(".desk-undo")
+    expect(undo).to_be_enabled()
+    held, sent, holding = [], [], [True]
+    p.route("**/undo", lambda route: held.append(route) if holding and route.request.method == "GET"
+            else route.fallback())
+    p.on("request", lambda r: sent.append(r.post_data_json)
+         if r.method == "POST" and r.url.endswith("/undo") else None)
+    cuff_drag(p, cuff(p, "board", "end"), "board", 40)
+    until(lambda: fades(s, "board") != [0, 60])
+    at = fades(s, "board")[1]
+    expect(p.locator(".desk-msg-text")).to_have_text(f"Assigned pedal: board fades out 0–{at}%")
+    newest = agent_client.ask(s.url, "GET", "/undo")[1]["next"]["seq"]
+    expect(undo).to_be_disabled()
+    p.wait_for_timeout(1500)  # a poll or two, their reads held
+    expect(undo).to_be_disabled()
+    holding.clear()
+    for route in held:
+        route.fallback()
+    undo.click()
+    until(lambda: fades(s, "board") == [0, 60])
+    assert sent == [{"restart": False, "seq": newest}]
+    expect(p.locator(".desk-msg-text")).to_have_text("Undone: pedal")
+    p.unroute_all(behavior="wait")
+    page.close()
+
+
 def test_the_arrow_keys_move_a_cuff_and_a_key_let_go_is_one_change(browser, three_blended):
     s = three_blended
     page = mix_page(browser, s, channels=("board", "vocal", "keys"))

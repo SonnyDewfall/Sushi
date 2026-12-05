@@ -10160,3 +10160,29 @@ closes: on a rig switch and on Play, not only Close. The breakpoint is in
 one place, `R.deskPhoneQuery` from `DESK_PHONE_MAX`; `R.deskStacked`, read
 by nothing but its test, is gone, and the query itself is tested, matched
 in a window at each width. Each fix's test fails without it. *(2026-12-04)*
+
+**Undo pressed just after a change stood for the step before it.** The
+desk's cuff test (`test_a_drag_is_one_call_the_old_pages_and_one_undo_takes_it_back`)
+failed twice in CI's 3.13 fast job, near the end of the run: Undo pressed,
+the drag never taken back. The test was right; the page was not. Its Undo
+stands for GET /undo's `next`, read by the poll, and a press sends that
+step's `seq`. Once the page's own write landed it said so on the line
+("Assigned pedal: …") with Undo beside it still standing for the step
+before (here the fixture's assignment, also "pedal", so its title did not
+change either); pressed before the next read came back, it sent the old
+`seq` and the agent refused it `changed` ("Changed: press again"). The
+owner on a slow agent could hit it too. Now a write of the page's that
+lands marks the answer stale (`undoWritten`, from `request`): the key is
+off until a GET /undo sent after it answers (`refreshUndo`, at once, not
+at the next poll), and a poll's read begun before the write no longer
+overwrites it. A press held for an answer ("Undo?") is unchanged. Found
+by slowing the stand-in: every request 25 ms late, the test failed 18 of
+20 and 28 of 30 on the old page, 100 ms 10 of 10, delaying GET /undo alone
+10 of 10; a traced run showed `POST /undo {"seq": 1}` answered 409
+`changed` with step 2 the newest. With the fix 0 of 50 at 25 ms and 0 of
+50 at 100 ms. CPU load alone (stress-ng, 8 workers) failed 0 of 50 on the
+old page. The cuff code PR #310 changed is not on the path: nothing it
+touched reads or sends Undo. A new test holds the page's reads of /undo
+after a drag and checks the key is off, then that the press sends the
+drag's step and takes it back; it fails on the old page. The flaky test
+itself is unchanged. **Not run** on the rig. *(2026-12-05)*
