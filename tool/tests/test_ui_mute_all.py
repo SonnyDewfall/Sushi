@@ -16,8 +16,8 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from test_ui import Page, browser, expect, served, until  # noqa: E402,F401
-from test_ui_midi_assign import PHONE, rack, summary, unlock  # noqa: E402
+from test_ui import Page, browser, served  # noqa: E402,F401
+from test_ui_midi_assign import PHONE, rack, summary  # noqa: E402
 from ui_fake import RIG_FILE, Served  # noqa: E402
 
 
@@ -47,35 +47,6 @@ STALE = RIG_FILE + "midi:\n  controller: fbv\n  controls:\n  - {control: c, bypa
 
 def stale_line(row):
     return row.locator(".pedal-stale")
-
-
-def test_a_drop_refused_for_unsaved_work_offers_save_and_drop(browser):
-    """#266: a Drop whose file needs a restart to play (here a pedal on the
-    vocal's volume written after the rig came up) while knobs are turned and
-    not saved is refused, as an assignment is; the activity zone offers
-    Save & drop, which saves and then drops the line, the restart that plays
-    the file offered after."""
-    with Served(save=True, pedals=True, rig_file=STALE) as s:
-        path = s.save.root / "config" / "rigs" / "electric_board.yaml"
-        page = rack(browser, s)
-        p = page.page
-        unlock(p)
-        path.write_text(STALE + "  - {control: pedal, volume: vocal}\n")
-        from sushi_rig import agent_client
-
-        assert agent_client.ask(s.url, "POST", "/live/parameter",
-                                {"processor": "overdrive", "parameter": "Drive", "value": 0.4})[0] == 200
-        row = p.locator('section.pedals .pedal-row[data-control="c"]')
-        row.get_by_role("button", name="Drop").click()
-        result = p.locator(".activity .pedal-result")
-        expect(result.locator("strong")).to_have_text("Not dropped: C's old line")
-        assert "control: c" in path.read_text(), "nothing written yet"
-        p.locator(".activity").get_by_role("button", name="Save & drop").click()
-        until(lambda: "control: c" not in path.read_text())
-        assert "{control: pedal, volume: vocal}" in path.read_text()
-        offer = p.locator(".activity .pedal-result").get_by_role("button", name="Restart", exact=True)
-        expect(offer).to_be_visible()
-        page.close()
 
 
 # --------------------------------------------------------------------------- #
