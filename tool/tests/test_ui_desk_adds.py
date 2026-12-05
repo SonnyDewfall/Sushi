@@ -11,6 +11,8 @@ strict defaults, walking the feature's own states at the laptop's size
 measurement as the phone walks do).
 
 - TABMARKS: an amp fault, or a refused change, marked on its chain's tab.
+- NOTMEASURED: "Unmeasured" beside Up on the Rig plate, as the old glance
+  said "sound not measured" after it.
 
 Not here: the real rig, Carla and a real phone.
 """
@@ -25,9 +27,11 @@ pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
-from test_ui_desk import LONG_ARM_MS, modes  # noqa: E402
+from test_ui_desk import LONG_ARM_MS, engine_down, modes, muted, switching  # noqa: E402
 from test_ui_desk_phone import phone_page  # noqa: E402
 from ui_fake import Served  # noqa: E402
+
+from sushi_rig import agent_client  # noqa: E402
 
 LAPTOP = (1280, 800)
 PHONE = (390, 844)
@@ -222,4 +226,104 @@ def test_nothing_moves_as_a_tab_is_marked_and_cleared(browser, size):
         hold(p, size, {"board mark": TAB_PARTS["board mark"], **parts}, {**modes()}, pass_through=["board mark"])
         up(p)
         no_sideways(p)
+        page.close()
+
+
+# --------------------------------------------------------------------------- #
+# NOTMEASURED: "Unmeasured" beside Up
+# --------------------------------------------------------------------------- #
+
+def test_beside_up_the_rig_plate_says_the_sound_is_not_measured_where_the_old_glance_did(blank):
+    got = rigjs(blank, """
+      const up = (more = {}, agent = {}) => ({ok: true, status: 200, body: {rig: {running: true, config_name: 'electric_board',
+        uptime_seconds: 720, ...more}, agent}});
+      const live = {ok: true, status: 200, body: {}};
+      return {
+        up: R.deskMeasured(up(), live), noLive: R.deskMeasured(up(), null),
+        muted: R.deskMeasured(up({muted: true}), {ok: true, status: 200, body: {muted: true}}),
+        silent: R.deskMeasured(up(), {ok: false, status: 0, reason: 'refused'}),
+        busy: R.deskMeasured(up({}, {busy: 'switch'}), null),
+        down: R.deskMeasured({ok: true, status: 200, body: {rig: {running: false}, agent: {}}}, null),
+        gone: R.deskMeasured({ok: false, status: 0, reason: 'Failed to fetch'}, null), none: R.deskMeasured(null, null),
+        old: R.rigStatus(up(), live).detail,
+      };""")
+    assert got["old"] == "Up 12 min · sound not measured", "the old glance's words, as they were"
+    for k in ("up", "noLive", "muted"):
+        assert got[k]["label"] == "Unmeasured", k
+        assert got[k]["title"].startswith("Sound not measured. Nothing measures the rig's sound yet (#49)."), k
+    # A word, as the desk's labels are; the detail in its title.
+    assert len(got["up"]["label"].split()) == 1
+    for k in ("silent", "busy", "down", "gone", "none"):
+        assert got[k] == {"label": "", "title": ""}, k
+
+
+def measured(p):
+    return p.locator(".desk-rig-measured")
+
+
+def cut(locator):
+    return locator.evaluate("(e) => e.scrollWidth > e.clientWidth")
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_unmeasured_sits_beside_up_whole_and_goes_when_the_rig_is_down(browser, size):
+    """The old stage's test_one_glance_says_which_rig_whether_it_is_up_and_what_is_not_measured, its last part, on the desk."""
+    with Served() as s:
+        page = sized(browser, s, size)
+        p = page.page
+        expect(p.locator(".desk-rig-name")).to_have_text("electric_board")
+        expect(p.locator(".desk-rig-word")).to_have_text("Up 12 min")
+        expect(measured(p)).to_have_text("Unmeasured")
+        expect(measured(p)).to_have_attribute("title", re.compile(r"^Sound not measured\. Nothing measures the rig's sound yet"))
+        expect(p.locator(".desk-rig-well")).to_have_attribute("title", re.compile(r"\nSound not measured\. Nothing measures"))
+        # Beside Up, on its line, both whole, and inside the well.
+        word, said, well = box(p.locator(".desk-rig-word")), box(measured(p)), box(p.locator(".desk-rig-well"))
+        assert abs(word["y"] - said["y"]) < 1 and said["x"] >= word["x"] + word["width"]
+        assert said["x"] + said["width"] <= well["x"] + well["width"]
+        assert not cut(measured(p)) and not cut(p.locator(".desk-rig-word"))
+        # Up to "Up 9 h 59 min" the word is whole beside it too; past that it is
+        # cut, all of it in the well's title (the rig's own words, as before).
+        assert p.locator(".desk-rig-word").evaluate(
+            "(e) => { const was = e.textContent; e.textContent = 'Up 9 h 59 min'; const over = e.scrollWidth > e.clientWidth;"
+            " e.textContent = was; return over; }") is False
+        # The state's own colour stays the word's; the note is quiet.
+        assert measured(p).evaluate("(e) => getComputedStyle(e).color") != p.locator(".desk-rig-word").evaluate(
+            "(e) => getComputedStyle(e).color")
+        agent_client.ask(s.url, "POST", "/rig/down", {})
+        expect(p.locator(".desk-rig-word")).to_have_text("Off")
+        expect(measured(p)).to_have_text("")
+        assert box(measured(p)) == said, "its place kept"
+        agent_client.ask(s.url, "POST", "/rig/up", {"config_name": "electric_board", "rig": True})
+        expect(measured(p)).to_have_text("Unmeasured")
+        no_sideways(p)
+        page.close()
+
+
+RIG_PARTS = {"Rig plate": ".desk-rig", "Start or Stop": ".desk-power", "Save": ".desk-save", "rig well": ".desk-rig-well",
+             "rig name": ".desk-rig-name", "rig word": ".desk-rig-word", "Unmeasured": ".desk-rig-measured",
+             "Status plate": ".desk-status", "line": ".desk-msg"}
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_nothing_moves_as_unmeasured_comes_and_goes(browser, size):
+    """The rig down and up, muted, switching, the engine down (Unmeasured
+    empty in each but muted), and Play and Edit. Unmeasured, measured empty,
+    is "not there" by `assert_holds`' rule: it is watched in the walk of
+    the states it shows in, and the line round it in all of them."""
+    with Served() as s:
+        page = sized(browser, s, size)
+        p = page.page
+
+        def down(p):
+            agent_client.ask(s.url, "POST", "/rig/down", {})
+            expect(p.locator(".desk-rig-word")).to_have_text("Off")
+            expect(measured(p)).to_have_text("")
+
+        def up(p):
+            agent_client.ask(s.url, "POST", "/rig/up", {"config_name": "electric_board", "rig": True})
+            expect(measured(p)).to_have_text("Unmeasured")
+
+        line = {k: v for k, v in RIG_PARTS.items() if k != "Unmeasured"}
+        hold(p, size, line, {"the rig down": (down, up), **switching(s), "the engine down": engine_down(s)})
+        hold(p, size, RIG_PARTS, {**muted(), **modes()})
         page.close()

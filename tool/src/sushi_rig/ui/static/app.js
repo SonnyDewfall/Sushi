@@ -7554,10 +7554,14 @@ function deskFrame() {
   const regions = { lamps: new Map() };
   regions.rigName = h("span", { class: "desk-rig-name" });
   regions.rigWord = h("span", { class: "desk-rig-word" });
+  // Beside Up, "Unmeasured" (`R.deskMeasured`), at the line's right in a
+  // place of its own, so it coming and going moves nothing.
+  regions.rigMeasured = h("span", { class: "desk-rig-measured" });
   // The Rig plate's well is a key (the plan's pull request 10): pressed, the
   // panel opens on the rigs. Its place and size are the well's, as they were.
   regions.rigWell = h("button", { type: "button", class: "desk-well desk-rig-well", "data-opener": "rig",
-    "aria-controls": "desk-panel", onclick: () => deskLibraryPress("rig") }, regions.rigName, regions.rigWord);
+    "aria-controls": "desk-panel", onclick: () => deskLibraryPress("rig") }, regions.rigName,
+  h("span", { class: "desk-rig-line" }, regions.rigWord, regions.rigMeasured));
   const lamps = R.DESK_LAMPS.map(([key, label]) => {
     const el = h("span", { class: "desk-lamp", role: "listitem", "data-lamp": key },
       h("span", { class: "desk-led", "aria-hidden": "true" }), h("span", { class: "desk-lamp-label" }, label));
@@ -11491,7 +11495,10 @@ function renderDesk(regions, model = null, unsaved = null) {
   if (rigBody.config_name) deskLastName = rigBody.config_name;
   deskText(regions.rigName, rig.name);
   deskText(regions.rigWord, rig.word);
-  regions.rigWell.title = `${rig.title}\n${regions.rigWell.dataset.opens}`;
+  const measured = R.deskMeasured(health, live);
+  deskText(regions.rigMeasured, measured.label);
+  regions.rigMeasured.title = measured.title;
+  regions.rigWell.title = [rig.title, measured.title, regions.rigWell.dataset.opens].filter(Boolean).join("\n");
   regions.rigWell.dataset.tone = rig.tone;
   renderDeskRigKeys(regions, unsaved);
 

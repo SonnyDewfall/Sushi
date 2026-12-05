@@ -5633,6 +5633,19 @@ export function deskRig(health, live = null, { last = null, pending = null, reco
   return { name, word: up ? `Up ${up}` : "Up", tone: bad ? "bad" : mutedNow(health, live) ? "muted" : "ok", title };
 }
 
+// Beside Up on the Rig plate, what the old glance said after it ("Up 12 min
+// · sound not measured", `rigStatus`; NOTMEASURED): nothing measures the
+// rig's sound yet (#49), so an up rig is up, never "fine". Said where the
+// old line said it, a rig up whose Sushi answers, muted or not; else
+// nothing, its place kept. `{label, title}`, the label a word.
+export const DESK_SOUND_NOTE = "Nothing measures the rig's sound yet (#49). Load and xruns say whether the rig keeps up with "
+  + "its blocks, not whether it sounds right.";
+export function deskMeasured(health, live = null) {
+  const status = rigStatus(health, live);
+  const said = /sound not measured$/.test(status.detail || "") && !status.measured;
+  return said ? { label: "Unmeasured", title: `Sound not measured. ${DESK_SOUND_NOTE}` } : { label: "", title: "" };
+}
+
 // The Load plate: what the rack's LOAD and XRUNS tiles show (`loadTiles`'s
 // two), `{load, xruns, loadTone, xrunsTone, title}`. A tone is "bad" over
 // the budget, near it, or with xruns rising; "off" when nothing is

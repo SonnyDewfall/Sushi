@@ -1692,7 +1692,14 @@ button.desk-well.open { border-color: var(--accent); }
   font-family: var(--display); font-weight: 600; font-size: var(--size-name); line-height: 1.2;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.desk-rig-word { font-size: var(--size-small); line-height: 1.2; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The state's line: the word, and at its right "Unmeasured" in a box of
+   its own width, empty or not (NOTMEASURED). */
+.desk-rig-line { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.desk-rig-word { flex: 1; min-width: 0; font-size: var(--size-small); line-height: 1.2; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.desk-rig-measured {
+  flex: none; width: 72px; height: 1.2em; text-align: right; font-size: var(--size-small); line-height: 1.2; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .desk-rig-well[data-tone="ok"] .desk-rig-word { color: var(--ok); }
 .desk-rig-well[data-tone="bad"] .desk-rig-word { color: var(--refused); }
 /* Muted: red, as the Mute key is, never the green of a healthy rig. */
