@@ -293,30 +293,6 @@ def test_a_strip_opens_its_tab_and_the_open_tabs_strip_is_marked(rack, served):
 # --------------------------------------------------------------------------- #
 
 
-def test_the_take_name_on_the_stage_survives_a_pedal_and_a_tab_switch_on_the_rack(browser):
-    """The stage is not #135's, and must not feel it: a name half typed for
-    a take stays through a pedal's bypass and another device's tabs."""
-    with Served(record=True) as served:
-        stage = Page(browser, served.url + "/#stage", width=390, height=844)
-        p = stage.page
-        p.wait_for_selector(".card")
-        name = p.get_by_label("Take name")
-        name.click()
-        p.keyboard.type("riff")
-        typed = name.element_handle()
-        rack = rack_page(browser, served)
-        tab(rack.page, "vocal").click()
-        pedal(served, "delay", True)
-        expect(p.get_by_role("button", name="Turn on delay")).to_be_visible()
-        pedal(served, "octave", False)
-        expect(p.get_by_role("button", name="Bypass octave")).to_be_visible()
-        assert typed.evaluate("(e) => e.isConnected && document.activeElement === e")
-        expect(name).to_have_value("riff")
-        expect(p.locator(".card.minimised")).to_have_count(0)  # the stage's cards are as they were
-        rack.close()
-        stage.close()
-
-
 # --------------------------------------------------------------------------- #
 # Nothing that matters is behind a closed tab
 # --------------------------------------------------------------------------- #

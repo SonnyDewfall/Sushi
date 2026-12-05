@@ -486,6 +486,27 @@ A parametrised test counts once per parameter.
 | `test_ui_tabs.py::test_a_drag_ends_cleanly_when_its_pointer_is_lost_and_a_reorder_keeps_the_dragged_row` | a dial dragged with the focus elsewhere, through a reorder from another device: the new order shown mid-hold, the dragged row kept; a lost pointer ends the drag | `test_ui_desk_rack.py::test_a_held_dial_keeps_the_rack_as_drawn_until_let_go_and_then_draws_the_chain_as_it_is` (the rule it breaks) | dropped: held dial freezes the rack (#314) | The desk's rule since #314, the owner's choice (5 Dec 2026): while a dial is held every place in the rack stays as drawn, and the chain is drawn as it is once the dial is let go. This test asserts the new chain drawn while the dial is held, which that rule makes wrong, so it is not ported. The rule is held by test_ui_desk_rack.py::test_a_held_dial_keeps_the_rack_as_drawn_until_let_go_and_then_draws_the_chain_as_it_is, test_a_held_dials_plugin_removed_elsewhere_is_sent_nothing_and_said_once_let_go and test_a_held_dial_keeps_the_rack_as_drawn_and_turns_go_to_its_plugin_by_name. Its last step, a lost pointer ending the drag, was not checked against the desk here |
 | `test_ui_tabs.py::test_a_drag_survives_a_plugin_added_and_moved_while_their_plugins_are_read_slowly` | with /live/plugins slow, a held dial through an add and a move: the new chains shown mid-hold with the plugins known, no row rebuilt | `test_ui_desk_rack.py::test_a_held_dial_keeps_the_rack_as_drawn_until_let_go_and_then_draws_the_chain_as_it_is` (the rule it breaks) | dropped: held dial freezes the rack (#314) | The desk's rule since #314, the owner's choice (5 Dec 2026): while a dial is held every place in the rack stays as drawn, and the chain is drawn as it is once the dial is let go. This test asserts the new chain drawn while the dial is held, which that rule makes wrong, so it is not ported. The rule is held by test_ui_desk_rack.py::test_a_held_dial_keeps_the_rack_as_drawn_until_let_go_and_then_draws_the_chain_as_it_is, test_a_held_dials_plugin_removed_elsewhere_is_sent_nothing_and_said_once_let_go and test_a_held_dial_keeps_the_rack_as_drawn_and_turns_go_to_its_plugin_by_name. |
 | `test_ui_mute_all.py::test_a_drop_refused_for_unsaved_work_offers_save_and_drop` | an offer on the message line: a drop refused for unsaved work offers save and drop | none | dropped by the owner (5 Dec) | OFFERS, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_a_default_selected_whole_stays_selected_whole_when_a_longer_one_replaces_it` | naming a take before recording: a default selected whole stays selected whole when a longer one replaces it | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[no 2D context]` | naming a take before recording: a measure that cannot be made shows the line and never takes the page down [no 2D context] | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[the ruler has no width]` | naming a take before recording: a measure that cannot be made shows the line and never takes the page down [the ruler has no width] | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[the ruler throws]` | naming a take before recording: a measure that cannot be made shows the line and never takes the page down [the ruler throws] | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[there is no ruler]` | naming a take before recording: a measure that cannot be made shows the line and never takes the page down [there is no ruler] | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_a_name_the_rule_refuses_is_said_before_sending_and_a_reused_one_warns` | naming a take before recording: a name the rule refuses is said before sending and a reused one warns | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_a_new_default_keeps_the_caret_the_player_placed` | naming a take before recording: a new default keeps the caret the player placed | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_a_press_into_the_untouched_field_leaves_the_default_selected_once_released[0]` | naming a take before recording: a press into the untouched field leaves the default selected once released [0] | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_a_press_into_the_untouched_field_leaves_the_default_selected_once_released[250]` | naming a take before recording: a press into the untouched field leaves the default selected once released [250] | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_an_emptied_field_goes_back_to_the_default` | naming a take before recording: an emptied field goes back to the default | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_an_untouched_field_follows_the_agent_through_midnight_and_a_rig_switch` | naming a take before recording: an untouched field follows the agent through midnight and a rig switch | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_record_and_stop_do_not_move_between_a_press_and_its_release[bottom]` | naming a take before recording: record and stop do not move between a press and its release [bottom] | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_record_and_stop_do_not_move_between_a_press_and_its_release[top]` | naming a take before recording: record and stop do not move between a press and its release [top] | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_text_the_browser_enlarges_past_its_computed_size_is_measured_as_it_is_drawn` | naming a take before recording: text the browser enlarges past its computed size is measured as it is drawn | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_the_line_under_the_field_follows_what_is_typed_and_the_field_is_left_alone` | naming a take before recording: the line under the field follows what is typed and the field is left alone | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_the_take_name_is_prefilled_with_the_agents_default_which_record_uses` | naming a take before recording: the take name is prefilled with the agents default which record uses | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_the_take_number_is_always_on_the_page_whatever_the_rigs_name[1280-900]` | naming a take before recording: the take number is always on the page whatever the rigs name [1280-900] | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_the_take_number_is_always_on_the_page_whatever_the_rigs_name[390-844]` | naming a take before recording: the take number is always on the page whatever the rigs name [390-844] | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_two_pages_show_the_same_next_name_and_each_gets_a_take_of_its_own` | naming a take before recording: two pages show the same next name and each gets a take of its own | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_typing_replaces_the_default_and_what_is_typed_is_kept_until_it_is_used` | naming a take before recording: typing replaces the default and what is typed is kept until it is used | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_tabs.py::test_the_take_name_on_the_stage_survives_a_pedal_and_a_tab_switch_on_the_rack` | naming a take before recording: the take name on the stage survives a pedal and a tab switch on the rack | none | dropped by the owner (5 Dec) | TAKENAME, the owner, 5 Dec 2026: "leave it" |
 
 ### Gaps for the owner
 
@@ -593,32 +614,12 @@ Every gap above, grouped by what the player loses, with the three gaps removed i
 
 ### The classification
 
-**test_ui.py** (22)
+**test_ui.py** (2)
 
 | id | class | replacement, or the line that drops it, or the feature | note |
 |---|---|---|---|
 | `test_a_channel_is_added_to_the_running_rig_and_a_reload_is_offered` | gap | ADDCHAN |  |
-| `test_a_default_selected_whole_stays_selected_whole_when_a_longer_one_replaces_it` | gap | TAKENAME |  |
-| `test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[no 2D context]` | gap | TAKENAME |  |
-| `test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[the ruler has no width]` | gap | TAKENAME |  |
-| `test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[the ruler throws]` | gap | TAKENAME |  |
-| `test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[there is no ruler]` | gap | TAKENAME |  |
-| `test_a_name_the_rule_refuses_is_said_before_sending_and_a_reused_one_warns` | gap | TAKENAME |  |
-| `test_a_new_default_keeps_the_caret_the_player_placed` | gap | TAKENAME |  |
-| `test_a_press_into_the_untouched_field_leaves_the_default_selected_once_released[0]` | gap | TAKENAME |  |
-| `test_a_press_into_the_untouched_field_leaves_the_default_selected_once_released[250]` | gap | TAKENAME |  |
-| `test_an_emptied_field_goes_back_to_the_default` | gap | TAKENAME |  |
-| `test_an_untouched_field_follows_the_agent_through_midnight_and_a_rig_switch` | gap | TAKENAME |  |
 | `test_one_glance_says_which_rig_whether_it_is_up_and_what_is_not_measured` | gap | NOTMEASURED | rig name and Up are the Rig plate's (test_ui_desk.py); "sound not measured" is not on the desk |
-| `test_record_and_stop_do_not_move_between_a_press_and_its_release[bottom]` | gap | TAKENAME |  |
-| `test_record_and_stop_do_not_move_between_a_press_and_its_release[top]` | gap | TAKENAME |  |
-| `test_text_the_browser_enlarges_past_its_computed_size_is_measured_as_it_is_drawn` | gap | TAKENAME |  |
-| `test_the_line_under_the_field_follows_what_is_typed_and_the_field_is_left_alone` | gap | TAKENAME |  |
-| `test_the_take_name_is_prefilled_with_the_agents_default_which_record_uses` | gap | TAKENAME |  |
-| `test_the_take_number_is_always_on_the_page_whatever_the_rigs_name[1280-900]` | gap | TAKENAME |  |
-| `test_the_take_number_is_always_on_the_page_whatever_the_rigs_name[390-844]` | gap | TAKENAME |  |
-| `test_two_pages_show_the_same_next_name_and_each_gets_a_take_of_its_own` | gap | TAKENAME |  |
-| `test_typing_replaces_the_default_and_what_is_typed_is_kept_until_it_is_used` | gap | TAKENAME |  |
 
 **test_ui_broken_meters.py** (8)
 
@@ -701,7 +702,7 @@ Every gap above, grouped by what the player loses, with the three gaps removed i
 | `test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[320]` | gap | STEPS |  |
 | `test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[390]` | gap | STEPS |  |
 
-**test_ui_tabs.py** (5)
+**test_ui_tabs.py** (4)
 
 | id | class | replacement, or the line that drops it, or the feature | note |
 |---|---|---|---|
@@ -709,4 +710,3 @@ Every gap above, grouped by what the player loses, with the three gaps removed i
 | `test_an_amp_that_stops_is_said_on_its_tab_while_another_is_open` | gap | TABMARKS | the Amp lamp says it; the tab is not marked |
 | `test_an_amp_whose_models_cannot_be_listed_marks_its_tab` | gap | TABMARKS |  |
 | `test_the_plugins_names_arriving_late_change_a_rows_text_and_nothing_else` | gap | PLUGNAME | found in Phase B: the desk draws no plugin name from the library; app.js fetches it (state.names) and nothing draws it; checked live on the fake: the delay unit's markup was the same before and after /library answered |
-| `test_the_take_name_on_the_stage_survives_a_pedal_and_a_tab_switch_on_the_rack` | gap | TAKENAME |  |
