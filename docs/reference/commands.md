@@ -151,13 +151,14 @@ The agent writes the play log by itself whenever a rig is up
 ([the agent](agent.md#the-play-log)). `playlog` summarises it: per song (or
 rig) the time played, peak and p95 DSP load, xruns and the worst minute; the
 start, switch and restart times with their phases; the latency chain and the
-round trip it predicts, as reported, not measured; temperatures, governor and
-power; and what polling cost (requests per route, the agent's, Sushi's,
-Carla's and PipeWire's CPU, and the log's own). A session ends where the log
-has a gap of 15 minutes. `--bundle` prints the path it wrote (under the play
-log's folder, in `bundles/`, or `-o FILE`); three hours of samples like the container's
-came to about 1 MB, 50 KB compressed (an estimate: the rig's has more nodes
-and `/sys` values). `--dir` reads another folder.
+round trip it predicts, as reported, not measured; the range of temperatures
+(the CPU's, and the ACPI zones'); and the log's own CPU time. A session ends
+where the log has a gap of 15 minutes. `--bundle` prints the path it wrote
+(under the play log's folder, in `bundles/`, or `-o FILE`), with the home
+folder and the host's names taken out of every file in it; three hours of
+samples like the container's came to about 1 MB, 50 KB compressed, measured
+before samples were made smaller (an upper estimate: the rig's has more
+nodes). `--dir` reads another folder.
 
 ## Checking a config: `verify`
 

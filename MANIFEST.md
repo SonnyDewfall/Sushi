@@ -10195,3 +10195,33 @@ pure parts and the log in an agent, including a full disk and a folder that
 cannot be made. **Not run on the rig**: the iD14's latency params, the
 laptop's `/sys`, and the cost there are the next play's to show.
 *(2026-12-05)*
+
+**The play log, after review: lighter, private, and never in the way.**
+pw-top, and with it PipeWire's profiler, ran every 10 s even with no page
+open; the log now uses a page's fresh run when there is one and otherwise
+runs its own at most once a minute (`PW_TOP_OWN_EVERY`), saying in each
+sample which it had (`cost.pw_top`). ERR counts are cumulative, so the
+xruns stay exact; the load is a snapshot a minute apart. Battery, mains and
+the ACPI thermal zones go through firmware that can stall a CPU, so they
+are read only at a run's start and end, at an xrun burst (at most once a
+minute) and every 5 min, in a `sys` line; a sample reads only cpufreq and
+the CPU's own hwmon temperature. No line names the machine file (they are
+named after the host), only its hash, and the home folder and the host's
+names are taken out of every value written and every file bundled. Every
+call the agent makes into the log is guarded: with a log whose every method
+raises, up, a live switch, a switch whose restart fails and falls back to
+the previous rig, and down answer exactly as without one. The latency line
+waits for a pw-top run and uses the quantum and rate the graph granted, and
+says so, or says it used the requested ones and why. The audio device's
+xruns are kept apart from the rig's, so the log's total is the XRUNS
+tile's. A live switch no longer counts Sushi's xruns again from zero: a run
+is its supervisor and start, not its rig's name. Cut: reading Sushi's
+timings, faults, per-route p50/p95 (now a count and total time per route),
+EPP, platform profile, throttle counts, power, rescanning children each
+sample, per-sample realtime threads (each rig process's scheduling is read
+once at its start), and the CLI's note of a start with no agent: such a rig
+is not sampled until an agent finds it, and the CLI says nothing of a log.
+The summary is per song, start and switch phases, the latency line, the
+temperature range and the log's own cost. `playlog.py` went from 2080 lines
+to 1612. Each fix has a test that fails without it. **Not run on the
+rig**, as before. *(2026-12-05)*
