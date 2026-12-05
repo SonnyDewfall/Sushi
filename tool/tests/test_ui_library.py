@@ -294,42 +294,6 @@ def test_the_open_drawer_turns_its_adds_off_while_the_rig_restarts_and_stays_off
     page.close()
 
 
-def test_another_device_adding_and_removing_moves_nothing_in_the_open_drawer(browser, lib):
-    page = library_page(browser, lib)
-    p = page.page
-    unlock(p)
-    slot(p, "Add after delay…").click()
-    search = p.get_by_role("searchbox", name="Search the library")
-    p.keyboard.type("mda")
-    list_el = p.locator(".drawer-list")
-    list_el.evaluate("(e) => { e.scrollTop = 40; }")
-    before = {
-        "entries": p.evaluate("() => [...document.querySelectorAll('.lib-entry')].map((e) => { e.__kept = true; return e.dataset.uri; })"),
-        "scroll": list_el.evaluate("(e) => e.scrollTop"),
-        "box": drawer(p).bounding_box(),
-    }
-    handle = search.element_handle()
-    # Above the place, and elsewhere on the chain, from another device.
-    assert post(lib, "/live/add", {"track": "board", "uri": MDA_DELAY, "name": "slap", "after": "overdrive"})["ok"]
-    assert post(lib, "/live/remove", {"processor": "octave"})["ok"]
-    until(lambda: p.evaluate("() => [...document.querySelectorAll('.unit button.name')].map((e) => e.textContent).join(',')")
-          == "overdrive,slap,delay")
-    p.wait_for_timeout(300)  # a poll more, drawn
-    assert handle.evaluate("(e) => e.isConnected && document.activeElement === e"), "the search keeps the focus"
-    expect(search).to_have_value("mda")
-    assert p.evaluate("() => [...document.querySelectorAll('.lib-entry')].every((e) => e.__kept)"), "no entry was rebuilt"
-    assert list_el.evaluate("(e) => e.scrollTop") == before["scroll"]
-    assert drawer(p).bounding_box() == before["box"]
-    expect(drawer(p).locator(".drawer-where")).to_have_text("Add after delay on board")
-    expect(entry(p, MDA_DELAY)).to_be_enabled()
-    # The place it was opened for, taken away from elsewhere: said, and nothing can be added there.
-    assert post(lib, "/live/remove", {"processor": "delay"})["ok"]
-    expect(drawer(p).locator(".drawer-why")).to_have_attribute("title", "delay is no longer on board: close this and choose another place.")
-    expect(p.locator(".lib-entry:enabled")).to_have_count(0)
-    assert handle.evaluate("(e) => e.isConnected"), "still the same search"
-    page.close()
-
-
 def test_another_devices_add_and_remove_keep_a_drag_under_way_and_rebuild_no_row(browser, lib):
     page = library_page(browser, lib)
     p = page.page
@@ -354,33 +318,6 @@ def test_another_devices_add_and_remove_keep_a_drag_under_way_and_rebuild_no_row
     page.close()
 
 
-def test_an_add_a_move_and_a_remove_from_the_page_are_saved_with_the_files_comments(browser):
-    with Served(save=True, library=fixture_library) as served:
-        page = library_page(browser, served)
-        p = page.page
-        unlock(p)
-        slot(p, "Add after delay…").click()
-        entry(p, MDA_DELAY).click()
-        until(lambda: served.rig.chains["board"] == ["overdrive", "octave", "delay", "mda_delay", "board_send"])
-        p.get_by_role("button", name="Move mda_delay up", exact=True).click()
-        until(lambda: served.rig.chains["board"] == ["overdrive", "octave", "mda_delay", "delay", "board_send"])
-        unit(p, "octave").get_by_role("button", name="octave", exact=True).click()
-        unit(p, "octave").get_by_role("button", name="Remove octave", exact=True).click()  # one tap since #209: no confirm
-        until(lambda: served.rig.chains["board"] == ["overdrive", "mda_delay", "delay", "board_send"])
-        expect(shown(p)).to_have_text(["overdrive", "mda_delay", "delay"])
-        p.get_by_role("button", name="Save to electric_board").click()
-        expect(p.locator(".activity .save-result.ok")).to_contain_text("Saved electric_board")
-        unsaved_count(p, 0)
-        import yaml
-
-        text = (served.save.root / "config" / "rigs" / "electric_board.yaml").read_text()
-        chain = yaml.safe_load(text)["channels"][0]["chain"]
-        assert [e["name"] for e in chain] == ["overdrive", "mda_delay", "delay"]
-        assert chain[1] == {"name": "mda_delay", "uri": MDA_DELAY}, "at its defaults: its name and URI"
-        assert "# the drive: a comment the save keeps" in text
-        page.close()
-
-
 # --------------------------------------------------------------------------- #
 # Found by review (PR #149)
 # --------------------------------------------------------------------------- #
@@ -398,54 +335,6 @@ def test_a_name_counts_what_is_in_flight_and_a_clash_says_what_the_player_can_do
     assert out[3]["reason"] == "Not added: MVerb is not in plugin-ports.txt"
 
 
-def test_the_same_plugin_added_twice_at_once_from_one_page_is_named_twice(browser, lib):
-    page = library_page(browser, lib)
-    p = page.page
-    unlock(p)
-    sent = adds(p)
-    held = threading.Event()
-    real_add = lib.rig.add
-    lib.rig.add = lambda connection, addition: (held.wait(10), real_add(connection, addition))[1]
-    slot(p, "Add after overdrive…").click()
-    entry(p, MDA_DELAY).click()
-    slot(p, "Add after octave…").click()
-    entry(p, MDA_DELAY).click()
-    expect(slot(p, "Adding mda_delay_2…")).to_be_visible()
-    held.set()
-    until(lambda: lib.rig.chains["board"] == ["overdrive", "mda_delay", "octave", "mda_delay_2", "delay", "board_send"])
-    assert sent == [{"track": "board", "uri": MDA_DELAY, "after": "overdrive"},
-                    {"track": "board", "uri": MDA_DELAY, "name": "mda_delay_2", "after": "octave"}]
-    expect(shown(p)).to_have_text(["overdrive", "mda_delay", "octave", "mda_delay_2", "delay"])
-    expect(p.locator(".activity .add-said:visible")).to_have_count(0)
-    page.close()
-
-
-def test_the_same_plugin_added_at_once_from_two_pages_is_named_again_not_refused(browser, lib):
-    pages = [library_page(browser, lib) for _ in range(2)]
-    ps = [page.page for page in pages]
-    sent = [adds(p) for p in ps]
-    held = threading.Event()
-    real_add = lib.rig.add
-    lib.rig.add = lambda connection, addition: (held.wait(10), real_add(connection, addition))[1]
-    for p in ps:
-        unlock(p)
-        slot(p, "Add after overdrive…").click()
-    for p in ps:
-        entry(p, MDA_DELAY).click()
-    until(lambda: len(sent[0]) + len(sent[1]) >= 2)
-    held.set()
-    until(lambda: {"mda_delay", "mda_delay_2"} <= set(lib.rig.chains["board"]))
-    for p in ps:
-        expect(p.locator("#t-board .unit button.name")).to_have_count(5)
-        expect(p.locator(".activity .add-said:visible")).to_have_count(0)
-    # Neither knew of the other: both sent no name, and the one refused
-    # chose again from /live read again, once.
-    bodies = sent[0] + sent[1]
-    assert sorted(b.get("name", "") for b in bodies) == ["", "", "mda_delay_2"], bodies
-    for page in pages:
-        page.close()
-
-
 def test_a_drawer_open_across_a_switch_adds_nothing_to_the_rig_switched_to(browser, lib):
     page = library_page(browser, lib)
     p = page.page
@@ -460,29 +349,6 @@ def test_a_drawer_open_across_a_switch_adds_nothing_to_the_rig_switched_to(brows
     p.get_by_role("button", name="Close the library").click()
     slot(p, "Add after overdrive…").click()
     expect(entry(p, MDA_DELAY)).to_be_enabled()
-    page.close()
-
-
-def test_an_add_in_flight_across_a_switch_is_said_as_the_rig_it_was_sent_to(browser, lib):
-    """The agent's live switch does not wait for an add Sushi is still
-    answering (seen here: the fake's switch is done while the add is held),
-    so the page shows the next rig before the add's answer comes. The answer
-    is said as electric_board's, not drawn as an add on the rig shown."""
-    page = library_page(browser, lib)
-    p = page.page
-    unlock(p)
-    held = threading.Event()
-    real_add = lib.rig.add
-    lib.rig.add = lambda connection, addition: (held.wait(10), real_add(connection, addition))[1]
-    slot(p, "Add after overdrive…").click()
-    entry(p, MDA_DELAY).click()
-    expect(slot(p, "Adding mda_delay…")).to_be_visible()
-    assert post(lib, "/rig/switch", {"config_name": "accustomed"})["ok"]
-    expect(p.locator(".rig-name")).to_have_text("accustomed")
-    expect(slot(p, "Add after overdrive…")).to_have_attribute("aria-busy", "false", timeout=6000)
-    held.set()
-    expect(p.locator(".activity .notice strong")).to_have_text(re.compile(r"^Added mda_delay to electric_board"))
-    expect(p.locator(".activity .add-said:visible")).to_have_count(0)
     page.close()
 
 
@@ -522,103 +388,3 @@ def held_add(served):
     return held
 
 
-def test_an_add_answered_while_health_does_not_answer_ends_on_its_own_rig(browser, lib):
-    page = library_page(browser, lib)
-    p = page.page
-    unlock(p)
-    held = held_add(lib)
-    slot(p, "Add after overdrive…").click()
-    entry(p, MDA_DELAY).click()
-    expect(slot(p, "Adding mda_delay…")).to_be_visible()
-    outage(p)
-    held.set()
-    until(lambda: "mda_delay" in lib.rig.chains["board"])
-    p.wait_for_timeout(500)  # the answer is in, the run still not known
-    p.unroute_all(behavior="wait")  # see outage()
-    expect(shown(p)).to_have_text(["overdrive", "mda_delay", "octave", "delay"])
-    expect(slot(p, "Add after overdrive…")).to_have_attribute("aria-busy", "false")
-    expect(slot(p, "Add after overdrive…")).to_have_attribute("aria-disabled", "false")
-    expect(p.locator(".activity .notice")).to_have_count(0)
-    expect(p.locator(".activity .problem.refused")).to_have_count(0)
-    page.close()
-
-
-def test_an_add_refused_while_health_does_not_answer_says_so_and_frees_its_name(browser, lib):
-    page = library_page(browser, lib)
-    p = page.page
-    unlock(p)
-    sent = adds(p)
-    held = held_add(lib)
-    lib.rig.refuse["mda_delay"] = "Sushi would not create it (test)"
-    slot(p, "Add after overdrive…").click()
-    entry(p, MDA_DELAY).click()
-    outage(p)
-    held.set()
-    p.wait_for_timeout(800)
-    p.unroute_all(behavior="wait")  # see outage()
-    # Its place was not on the page when the answer was placed (the chain is
-    # not drawn while /health does not answer): said in the activity zone.
-    refused = p.locator(".activity .problem.refused")
-    expect(refused).to_contain_text("Not added: mda_delay")
-    expect(refused).to_have_attribute("title", re.compile(re.escape("Sushi would not create it (test)")))
-    expect(slot(p, "Add after overdrive…")).to_have_attribute("aria-busy", "false")
-    expect(p.locator(".activity .notice")).to_have_count(0)
-    # Its name is free again: the next add of it sends none, and is mda_delay.
-    del lib.rig.refuse["mda_delay"]
-    slot(p, "Add after overdrive…").click()
-    entry(p, MDA_DELAY).click()
-    until(lambda: lib.rig.chains["board"][:2] == ["overdrive", "mda_delay"])
-    assert sent == [{"track": "board", "uri": MDA_DELAY, "after": "overdrive"}] * 2
-    page.close()
-
-
-def test_a_remove_refused_while_health_does_not_answer_ends_and_can_be_tried_again(browser, lib):
-    page = library_page(browser, lib)
-    p = page.page
-    unlock(p)
-    held = threading.Event()
-    real_remove = lib.rig.remove
-    lib.rig.remove = lambda connection, removal: (held.wait(10), real_remove(connection, removal))[1]
-    lib.rig.refuse["delay"] = "Sushi would not delete it (test)"
-    unit(p, "delay").get_by_role("button", name="delay", exact=True).click()
-    unit(p, "delay").get_by_role("button", name="Remove delay", exact=True).click()  # one tap since #209: no confirm
-    expect(unit(p, "delay").get_by_role("button", name="Remove delay", exact=True)).to_have_text("Removing…")
-    outage(p)
-    held.set()
-    p.wait_for_timeout(800)
-    p.unroute_all(behavior="wait")  # see outage()
-    # Its row was not on the page when the answer was placed (the chain is
-    # not drawn while /health does not answer): said in the activity zone.
-    expect(p.locator(".activity .problem.refused")).to_contain_text("Not removed: delay")
-    expect(p.locator(".activity .problem.refused")).to_have_attribute("title", re.compile(re.escape("Sushi would not delete it (test)")))
-    expect(p.locator(".activity .notice")).to_have_count(0)
-    ask = unit(p, "delay").get_by_role("button", name="Remove delay", exact=True)
-    expect(ask).to_have_attribute("aria-disabled", "false")
-    del lib.rig.refuse["delay"]
-    ask.click()
-    until(lambda: lib.rig.chains["board"] == ["overdrive", "octave", "board_send"])
-    expect(shown(p)).to_have_text(["overdrive", "octave"])
-    page.close()
-
-
-def test_a_drawer_opened_while_health_does_not_answer_says_why_and_takes_the_rig_that_comes_back(browser, lib):
-    """The only drawer that can be opened then is "Browse the library…" (the
-    chain, and its places, are not drawn while /health does not answer): it
-    adds nothing, saying why, before and after, and the rig that comes back is
-    the one it is for."""
-    page = library_page(browser, lib)
-    p = page.page
-    unlock(p)
-    outage(p)
-    p.get_by_role("button", name="Browse the library…").click()
-    expect(drawer(p).locator(".drawer-why")).to_have_attribute("title", "The agent is not answering, so nothing can be added.")
-    expect(p.locator(".lib-entry:enabled")).to_have_count(0)
-    p.unroute_all(behavior="wait")  # see outage()
-    expect(drawer(p).locator(".drawer-why")).to_have_attribute("title", "To add a plugin, use an “Add after…” in a chain.")
-    expect(p.locator(".lib-entry:enabled")).to_have_count(0)
-    p.keyboard.press("Escape")
-    expect(slot(p, "Add at the start…")).to_be_focused()
-    slot(p, "Add at the start…").click()
-    entry(p, MDA_DELAY).click()
-    until(lambda: lib.rig.chains["board"][0] == "mda_delay")
-    page.close()

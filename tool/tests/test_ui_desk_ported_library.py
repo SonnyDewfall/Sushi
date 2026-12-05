@@ -4,6 +4,14 @@ the Plugins tab where the drawer was, its place where the rack's add slots
 were, a unit's round Remove key where its row's was, and the message line
 where a refusal was said in place.
 
+Not here: a dial held while another device adds a plugin ahead of it.
+The desk leaves the held unit's place as it was until the dial is let go,
+so the rack shows a name twice; the old test stays in
+test_ui_library.py, failing (REPLACED-TESTS.md, HELDSLOT). Nor a
+library opened for one run adding nothing to the next: the Plugins tab
+follows the rig up, so the two old tests of that stay there too
+(RUNGUARD).
+
 Each keeps the old test's name. tool/tests/REPLACED-TESTS.md lists each
 beside the one it came from, with what did not come across.
 
@@ -21,7 +29,7 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from test_ui import Page, browser, expect, until  # noqa: E402,F401
+from test_ui import Page, browser, expect, post, until  # noqa: E402,F401
 from test_ui_desk_library import key, lib_page, open_tab, tab  # noqa: E402
 from test_ui_desk_ported_knobs import knob  # noqa: E402
 from test_ui_tabs import settled  # noqa: E402
@@ -341,4 +349,287 @@ def test_moves_work_on_every_unit_shown_and_never_part_a_mono_plugin_from_its_co
         for i, name in enumerate(chain):
             if name.endswith("_to_stereo"):
                 assert chain[i - 1] == name[: -len("_to_stereo")], chain
+    page.close()
+
+
+def said(p):
+    """Every message the desk has said, newest first, read whole in the
+    Messages list (opened from the line): each row's few words."""
+    msg(p).click()
+    expect(p.locator("#desk-panel")).to_have_attribute("aria-label", "Messages")
+    return p.locator("#desk-panel .desk-msg-row strong").all_inner_texts()
+
+
+def adds(p):
+    """The bodies of every POST /live/add the page makes, as it makes them."""
+    sent = []
+    p.on("request", lambda r: sent.append(r.post_data_json) if r.method == "POST" and r.url.endswith("/live/add") else None)
+    return sent
+
+
+def test_another_device_adding_and_removing_moves_nothing_in_the_open_drawer(browser, lib):
+    """The Plugins tab where the drawer was. The place it was opened for,
+    taken away from elsewhere, is not refused on the desk: the place goes
+    to the chain's end, and Add adds there (REPLACED-TESTS.md: ported
+    (part))."""
+    page = library_page(browser, lib)
+    p = page.page
+    plugins(p)
+    expect(place(p)).to_have_value("delay")
+    search = p.locator('#desk-panel input[name="desk-library-search"]')
+    search.click()
+    p.keyboard.type("mda")
+    scroller = p.locator("#desk-panel .desk-panel-scroll")
+    scroller.evaluate("(e) => { e.scrollTop = 40; }")
+    before = {
+        "entries": p.evaluate("() => [...document.querySelectorAll('#desk-panel .desk-lib-plugin')].map((e) => { e.__kept = true; return e.dataset.uri; })"),
+        "scroll": scroller.evaluate("(e) => e.scrollTop"),
+        "box": p.locator("#desk-panel").bounding_box(),
+    }
+    assert before["scroll"] == 40, before
+    handle = search.element_handle()
+    # Above the place, and elsewhere on the chain, from another device.
+    assert post(lib, "/live/add", {"track": "board", "uri": MDA_DELAY, "name": "slap", "after": "overdrive"})["ok"]
+    assert post(lib, "/live/remove", {"processor": "octave"})["ok"]
+    expect(shown(p)).to_have_text(["overdrive", "slap", "delay"])
+    p.wait_for_timeout(300)  # a poll more, drawn
+    assert handle.evaluate("(e) => e.isConnected && document.activeElement === e"), "the search keeps the focus"
+    expect(search).to_have_value("mda")
+    assert p.evaluate("() => [...document.querySelectorAll('#desk-panel .desk-lib-plugin')].every((e) => e.__kept)"), "no entry was rebuilt"
+    assert scroller.evaluate("(e) => e.scrollTop") == before["scroll"]
+    assert p.locator("#desk-panel").bounding_box() == before["box"]
+    expect(p.locator("#desk-panel .desk-lib-target h3")).to_have_text("Add to board")
+    expect(place(p)).to_have_value("delay")
+    expect(add(p, MDA_DELAY)).to_have_attribute("title", "Add MDA Delay to board after delay")
+    expect(add(p, MDA_DELAY)).not_to_have_attribute("aria-disabled", "true")
+    # The place it was opened for, taken away from elsewhere: the end.
+    assert post(lib, "/live/remove", {"processor": "delay"})["ok"]
+    expect(place(p)).to_have_value("slap")
+    expect(add(p, MDA_DELAY)).to_have_attribute("title", "Add MDA Delay to board after slap")
+    assert handle.evaluate("(e) => e.isConnected"), "still the same search"
+    page.close()
+
+
+def test_an_add_a_move_and_a_remove_from_the_page_are_saved_with_the_files_comments(browser):
+    import yaml
+
+    with Served(save=True, library=fixture_library) as served:
+        page = library_page(browser, served)
+        p = page.page
+        plugins(p)
+        place(p).select_option(label="After delay")
+        add(p, MDA_DELAY).click()
+        until(lambda: served.rig.chains["board"] == ["overdrive", "octave", "delay", "mda_delay", "board_send"])
+        close_panel(p)
+        move(p, "mda_delay", "up")
+        until(lambda: served.rig.chains["board"] == ["overdrive", "octave", "mda_delay", "delay", "board_send"])
+        unit(p, "octave").locator(".desk-remove").click()  # one tap since #209: no confirm
+        until(lambda: served.rig.chains["board"] == ["overdrive", "mda_delay", "delay", "board_send"])
+        expect(shown(p)).to_have_text(["overdrive", "mda_delay", "delay"])
+        p.locator(".desk-save").click()
+        expect(line(p)).to_have_text("Saved electric_board")
+        unsaved_count(p, 0)
+        text = (served.save.root / "config" / "rigs" / "electric_board.yaml").read_text()
+        chain = yaml.safe_load(text)["channels"][0]["chain"]
+        assert [e["name"] for e in chain] == ["overdrive", "mda_delay", "delay"]
+        assert chain[1] == {"name": "mda_delay", "uri": MDA_DELAY}, "at its defaults: its name and URI"
+        assert "# the drive: a comment the save keeps" in text
+        page.close()
+
+
+def test_the_same_plugin_added_twice_at_once_from_one_page_is_named_twice(browser, lib):
+    import threading
+
+    page = library_page(browser, lib)
+    p = page.page
+    sent = adds(p)
+    held = threading.Event()
+    real_add = lib.rig.add
+    lib.rig.add = lambda connection, addition: (held.wait(10), real_add(connection, addition))[1]
+    plugins(p)
+    place(p).select_option(label="After overdrive")
+    add(p, MDA_DELAY).click()
+    place(p).select_option(label="After octave")
+    add(p, MDA_DELAY).click()
+    expect(add(p, MDA_DELAY)).to_have_attribute("title", re.compile(r"Adding mda_delay_2…$"))
+    held.set()
+    until(lambda: lib.rig.chains["board"] == ["overdrive", "mda_delay", "octave", "mda_delay_2", "delay", "board_send"])
+    assert sent == [{"track": "board", "uri": MDA_DELAY, "after": "overdrive"},
+                    {"track": "board", "uri": MDA_DELAY, "name": "mda_delay_2", "after": "octave"}]
+    expect(shown(p)).to_have_text(["overdrive", "mda_delay", "octave", "mda_delay_2", "delay"])
+    words = said(p)
+    assert not any(w.startswith("Not added") for w in words), words
+    page.close()
+
+
+def test_the_same_plugin_added_at_once_from_two_pages_is_named_again_not_refused(browser, lib):
+    import threading
+
+    pages = [library_page(browser, lib) for _ in range(2)]
+    ps = [page.page for page in pages]
+    sent = [adds(p) for p in ps]
+    held = threading.Event()
+    real_add = lib.rig.add
+    lib.rig.add = lambda connection, addition: (held.wait(10), real_add(connection, addition))[1]
+    for p in ps:
+        plugins(p)
+        place(p).select_option(label="After overdrive")
+    for p in ps:
+        add(p, MDA_DELAY).click()
+    until(lambda: len(sent[0]) + len(sent[1]) >= 2)
+    held.set()
+    until(lambda: {"mda_delay", "mda_delay_2"} <= set(lib.rig.chains["board"]))
+    for p in ps:
+        expect(shown(p)).to_have_count(5)
+        words = said(p)
+        assert not any(w.startswith("Not added") for w in words), words
+    # Neither knew of the other: both sent no name, and the one refused
+    # chose again from /live read again, once.
+    bodies = sent[0] + sent[1]
+    assert sorted(b.get("name", "") for b in bodies) == ["", "", "mda_delay_2"], bodies
+    for page in pages:
+        page.close()
+
+
+HEALTH = re.compile(r"/health$")
+
+
+def outage(p):
+    """/health refused from here on, as an agent not answering is, until
+    the route is taken away with `unroute_all(behavior="wait")` (as
+    test_ui_library.py's `outage`); returns once the page has said so."""
+    p.route(HEALTH, lambda route: route.fulfill(status=503, content_type="application/json", body="{}"))
+    expect(p.locator(".desk-rig-word")).to_have_text("Not answering")
+
+
+def held_add(served):
+    import threading
+
+    held = threading.Event()
+    real_add = served.rig.add
+    served.rig.add = lambda connection, addition: (held.wait(10), real_add(connection, addition))[1]
+    return held
+
+
+def test_an_add_in_flight_across_a_switch_is_said_as_the_rig_it_was_sent_to(browser, lib):
+    """The agent's live switch does not wait for an add Sushi is still
+    answering, so the page shows the next rig before the add's answer
+    comes. The answer is said as electric_board's, not drawn as an add on
+    the rig shown."""
+    page = library_page(browser, lib)
+    p = page.page
+    held = held_add(lib)
+    plugins(p)
+    place(p).select_option(label="After overdrive")
+    add(p, MDA_DELAY).click()
+    expect(add(p, MDA_DELAY)).to_have_attribute("title", re.compile(r"Adding mda_delay…$"))
+    assert post(lib, "/rig/switch", {"config_name": "accustomed"})["ok"]
+    expect(p.locator(".desk-rig-name")).to_have_text("accustomed")
+    expect(add(p, MDA_DELAY)).not_to_have_attribute("title", re.compile(r"Adding mda_delay…$"), timeout=6000)
+    held.set()
+    until(lambda: "mda_delay" in lib.rig.chains["board"])
+    # Said in Messages (the line has the switch, newer), as electric_board's.
+    expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile("."))
+    p.wait_for_timeout(500)
+    words = said(p)
+    assert any(re.match(r"^Added mda_delay to electric_board", w) for w in words), words
+    assert not any(w.startswith("Not added") for w in words), words
+    page.close()
+
+
+def test_an_add_answered_while_health_does_not_answer_ends_on_its_own_rig(browser, lib):
+    page = library_page(browser, lib)
+    p = page.page
+    held = held_add(lib)
+    plugins(p)
+    place(p).select_option(label="After overdrive")
+    add(p, MDA_DELAY).click()
+    expect(add(p, MDA_DELAY)).to_have_attribute("title", re.compile(r"Adding mda_delay…$"))
+    outage(p)
+    held.set()
+    until(lambda: "mda_delay" in lib.rig.chains["board"])
+    p.wait_for_timeout(500)  # the answer is in, the run still not known
+    p.unroute_all(behavior="wait")  # see outage()
+    expect(shown(p)).to_have_text(["overdrive", "mda_delay", "octave", "delay"])
+    expect(add(p, MDA_DELAY)).to_have_text("Add")
+    expect(add(p, MDA_DELAY)).not_to_have_attribute("title", re.compile(r"Adding"))
+    expect(add(p, MDA_DELAY)).not_to_have_attribute("aria-disabled", "true")
+    # Nothing said of it: it is drawn, on its own rig.
+    words = said(p)
+    assert not any("mda_delay" in w for w in words), words
+    page.close()
+
+
+def test_an_add_refused_while_health_does_not_answer_says_so_and_frees_its_name(browser, lib):
+    page = library_page(browser, lib)
+    p = page.page
+    sent = adds(p)
+    held = held_add(lib)
+    lib.rig.refuse["mda_delay"] = "Sushi would not create it (test)"
+    plugins(p)
+    place(p).select_option(label="After overdrive")
+    add(p, MDA_DELAY).click()
+    outage(p)
+    held.set()
+    p.wait_for_timeout(800)
+    p.unroute_all(behavior="wait")  # see outage()
+    expect(msg(p)).to_have_attribute("title", re.compile(re.escape("Sushi would not create it (test)")))
+    expect(line(p)).to_have_text(re.compile(r"^Not added: mda_delay"))
+    expect(add(p, MDA_DELAY)).not_to_have_attribute("title", re.compile(r"Adding"))
+    # Its name is free again: the next add of it sends none, and is mda_delay.
+    del lib.rig.refuse["mda_delay"]
+    place(p).select_option(label="After overdrive")
+    add(p, MDA_DELAY).click()
+    until(lambda: lib.rig.chains["board"][:2] == ["overdrive", "mda_delay"])
+    assert sent == [{"track": "board", "uri": MDA_DELAY, "after": "overdrive"}] * 2
+    page.close()
+
+
+def test_a_remove_refused_while_health_does_not_answer_ends_and_can_be_tried_again(browser, lib):
+    import threading
+
+    page = library_page(browser, lib)
+    p = page.page
+    held = threading.Event()
+    real_remove = lib.rig.remove
+    lib.rig.remove = lambda connection, removal: (held.wait(10), real_remove(connection, removal))[1]
+    lib.rig.refuse["delay"] = "Sushi would not delete it (test)"
+    remove = unit(p, "delay").locator(".desk-remove")
+    remove.click()  # one tap since #209: no confirm
+    expect(remove).to_have_attribute("title", "Removing delay…")
+    expect(remove).to_have_attribute("aria-disabled", "true")
+    outage(p)
+    held.set()
+    p.wait_for_timeout(800)
+    p.unroute_all(behavior="wait")  # see outage()
+    expect(line(p)).to_have_text(re.compile(r"^Not removed: delay"))
+    expect(msg(p)).to_have_attribute("title", re.compile(re.escape("Sushi would not delete it (test)")))
+    expect(remove).not_to_have_attribute("title", "Removing delay…")
+    expect(remove).not_to_have_attribute("aria-disabled", "true")
+    del lib.rig.refuse["delay"]
+    remove.click()
+    until(lambda: lib.rig.chains["board"] == ["overdrive", "octave", "board_send"])
+    expect(shown(p)).to_have_text(["overdrive", "octave"])
+    page.close()
+
+
+def test_a_drawer_opened_while_health_does_not_answer_says_why_and_takes_the_rig_that_comes_back(browser, lib):
+    """The Plugins tab opened while /health does not answer says why it
+    adds nothing; the rig that comes back is the one it adds to. The old
+    drawer, opened to browse, said after where to add from and still added
+    nothing; the desk's tab is always on the open chain, so it adds once
+    the agent answers (REPLACED-TESTS.md: ported (part))."""
+    page = library_page(browser, lib)
+    p = page.page
+    outage(p)
+    p.locator('[data-opener="rig"]').click()
+    tab(p, "plugins").click()
+    says = p.locator("#desk-panel .desk-lib-target .desk-lib-says")
+    expect(says).to_have_attribute("title", "The agent is not answering, so nothing can be added.")
+    expect(p.locator('#desk-panel .desk-lib-key[data-key^="p:add:"]:not([aria-disabled="true"])')).to_have_count(0)
+    p.unroute_all(behavior="wait")  # see outage()
+    expect(says).not_to_have_attribute("title", "The agent is not answering, so nothing can be added.")
+    place(p).select_option(label="At the start")
+    add(p, MDA_DELAY).click()
+    until(lambda: lib.rig.chains["board"][0] == "mda_delay")
     page.close()
