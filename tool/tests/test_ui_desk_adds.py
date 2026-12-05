@@ -15,6 +15,8 @@ measurement as the phone walks do).
   said "sound not measured" after it.
 - PHONEURL: the address to open on a phone, or "Localhost only", in the
   panel's Help, under the visualiser, last, so nothing in Help moves for it.
+- TYPEDVOL: a strip's level is a field to type one into, as the old
+  strip's was; what is half typed is not wiped when the strips redraw.
 
 Not here: the real rig, Carla and a real phone.
 """
@@ -29,9 +31,9 @@ pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
-from test_ui_desk import LONG_ARM_MS, agent_silent, engine_down, modes, muted, switching  # noqa: E402
+from test_ui_desk import LONG_ARM_MS, agent_silent, engine_down, modes, muted, switching, until  # noqa: E402
 from test_ui_desk_phone import phone_page  # noqa: E402
-from ui_fake import Served  # noqa: E402
+from ui_fake import MDA_DELAY, Served, fixture_library  # noqa: E402
 
 from sushi_rig.reach import Interface  # noqa: E402
 
@@ -438,3 +440,157 @@ def test_nothing_moves_in_help_with_the_phones_address_in_it(browser, on_the_net
     hold(p, size, controls, {**(modes() if size == LAPTOP else {}), **agent_silent()})
     expect(phone_row(p).get_by_role("link")).to_have_text([WIFI, WIRED])
     page.close()
+
+
+# --------------------------------------------------------------------------- #
+# TYPEDVOL: a level half typed is kept through a redraw
+# --------------------------------------------------------------------------- #
+
+def test_a_level_typed_into_a_strip_is_read_as_the_old_fields_and_held_in_play(blank):
+    got = rigjs(blank, """
+      const view = (o) => R.deskFader('vocal', {db: -6, ...o});
+      return {
+        good: R.deskVolumeTyped('-12', view({})), dB: R.deskVolumeTyped('−3.5 dB', view({})),
+        off: R.deskVolumeTyped('-inf', view({})), over: R.deskVolumeTyped('+40', view({})),
+        bad: R.deskVolumeTyped('loud', view({})),
+        play: R.deskVolumeTyped('-12', view({locked: true})),
+        none: R.deskVolumeTyped('-12', view({live: false})),
+        pedal: R.deskVolumeTyped('-12', view({driven: 'pedal'})),
+        max: R.VOLUME_MAX_DB,
+      };""")
+    assert got["good"] == {"ok": True, "db": -12} and got["dB"] == {"ok": True, "db": -3.5}
+    assert got["off"] == {"ok": True, "db": float("-inf")}
+    assert got["over"] == {"ok": True, "db": got["max"]}, "kept to the fader's top, as the old field keeps it"
+    assert got["bad"] == {"ok": False, "why": "“loud” is not a level in dB"}
+    assert got["play"]["ok"] is False and got["play"]["refused"]["text"] == "Edit first"
+    assert got["none"]["ok"] is False and got["none"]["refused"]["text"] == "No rig"
+    assert got["pedal"]["ok"] is False and got["pedal"]["refused"]["text"] == "Pedal sets it"
+
+
+def level(p, name):
+    return p.locator(f'.desk-strip[data-channel="{name}"] .desk-strip-db')
+
+
+def gain(s, send="vocal_send"):
+    return s.rig.info[send]["gain"]["value"]
+
+
+def test_a_half_typed_level_survives_a_master_chain_change(browser):
+    """The old rack's test_a_half_typed_volume_survives_a_master_chain_change, on the desk."""
+    with Served(library=fixture_library) as s:
+        page = sized(browser, s, LAPTOP, edit=True)
+        p = page.page
+        field = level(p, "vocal")
+        expect(field).to_have_value("−6.0")
+        expect(field).to_have_attribute("aria-label", "vocal volume value")
+        field.click()
+        p.keyboard.type("-12")
+        handle = field.element_handle()
+        status, answer = agent_client.ask(s.url, "POST", "/live/add", {"track": "master", "uri": MDA_DELAY, "name": "bus_delay"})
+        assert status == 200 and answer["ok"], answer
+        expect(p.locator(".desk-undo")).to_have_attribute("title", re.compile("bus_delay"))  # read and drawn
+        assert handle.evaluate("(e) => e.isConnected && document.activeElement === e"), "not rebuilt"
+        expect(field).to_have_value("-12")
+        p.keyboard.press("Enter")
+        until(lambda: abs(gain(s) - 108 / 144) < 1e-6)
+        expect(field).to_have_value("−12.0")
+        page.close()
+
+
+def test_a_half_typed_level_is_kept_through_a_poll_a_channel_added_and_given_back_when_its_strip_is_rebuilt(browser):
+    """The old rack's test_a_half_typed_volume_is_given_back_when_the_strips_must_be_rebuilt,
+    on the desk. A channel more is a strip more, the others kept as they
+    are; a strip is built again only when its send is another (as a restart
+    into an edited file can make it): the field typed in gets its focus and
+    its text back there, still to commit."""
+    with Served() as s:
+        page = sized(browser, s, LAPTOP, edit=True)
+        p = page.page
+        field = level(p, "vocal")
+        field.click()
+        p.keyboard.type("-9")
+        handle = field.element_handle()
+        p.wait_for_timeout(1500)  # a poll or more
+        s.rig.add_track("keys")
+        expect(p.locator('.desk-strip[data-channel="keys"]')).to_be_attached()
+        assert handle.evaluate("(e) => e.isConnected && document.activeElement === e"), "kept, with the focus"
+        expect(field).to_have_value("-9")
+        # The send renamed under it: the strip is built again.
+        with s.rig.lock:
+            s.rig.chains["vocal"] = [x if x != "vocal_send" else "vocal_send2" for x in s.rig.chains["vocal"]]
+            for table in (s.rig.info, s.rig.bypassed, s.rig.classes):
+                table["vocal_send2"] = table.pop("vocal_send")
+        until(lambda: handle.evaluate("(e) => !e.isConnected"))
+        field = level(p, "vocal")
+        expect(field).to_have_value("-9")
+        expect(field).to_be_focused()
+        p.locator("body").click(position={"x": 5, "y": 5})  # leaving commits what was typed
+        until(lambda: abs(gain(s, "vocal_send2") - 111 / 144) < 1e-6)
+        page.close()
+
+
+def test_a_level_typed_in_play_is_held_said_on_the_line_and_sends_nothing(browser):
+    with Served() as s:
+        page = sized(browser, s, LAPTOP)
+        p = page.page
+        before = gain(s)
+        field = level(p, "vocal")
+        field.click()
+        p.keyboard.type("-20")
+        p.keyboard.press("Enter")
+        expect(p.locator(".desk-msg-text")).to_have_text("Edit first")
+        expect(field).to_have_class(re.compile(r"\bbad\b"))
+        p.keyboard.press("Escape")
+        expect(field).to_have_value("−6.0")
+        p.wait_for_timeout(500)
+        assert gain(s) == before
+        page.close()
+
+
+MIX_PARTS = {"Mix plate": ".desk-mix", "mix frame": ".desk-mix-frame",
+             **{f"{c} {part}": f'.desk-strip[data-channel="{c}"] {sel}' for c in ("board", "vocal")
+                for part, sel in (("name", ".desk-strip-name"), ("fader", ".desk-fader"), ("level", ".desk-strip-db"),
+                                  ("More", ".desk-strip-more"))}}
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_nothing_moves_as_a_level_is_typed_into_a_strip(browser, size):
+    """A level half typed into vocal's field (and let go with Escape), a
+    level typed and entered (and put back), and one refused, on both sizes."""
+    with Served() as s:
+        page = sized(browser, s, size, edit=True)
+        p = page.page
+
+        def half(p):
+            level(p, "vocal").click()
+            p.keyboard.type("-1")
+            expect(level(p, "vocal")).to_have_value("-1")
+
+        def let_go(p):
+            p.keyboard.press("Escape")
+            expect(level(p, "vocal")).to_have_value("−6.0")
+
+        def entered(p):
+            level(p, "vocal").click()
+            p.keyboard.type("-12")
+            p.keyboard.press("Enter")
+            expect(level(p, "vocal")).to_have_value("−12.0")
+            p.keyboard.press("Escape")
+
+        def put_back(p):
+            level(p, "vocal").click()
+            p.keyboard.type("-6")
+            p.keyboard.press("Enter")
+            expect(level(p, "vocal")).to_have_value("−6.0")
+            p.keyboard.press("Escape")
+
+        def refused(p):
+            level(p, "vocal").click()
+            p.keyboard.type("loud")
+            p.keyboard.press("Enter")
+            expect(level(p, "vocal")).to_have_class(re.compile(r"\bbad\b"))
+
+        hold(p, size, MIX_PARTS, {"a level half typed": (half, let_go), "a level entered": (entered, put_back),
+                                  "a level refused": (refused, let_go)})
+        no_sideways(p)
+        page.close()

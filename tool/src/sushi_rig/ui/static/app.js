@@ -1041,6 +1041,9 @@ function valueField(aria, commit, name = null) {
     // from the field: leaving it commits what was typed, as a blur does,
     // and the field then follows the value again.
     release() { if (document.activeElement === input) input.blur(); },
+    // What was typed, forgotten unsent: for a field about to be taken out
+    // of the page, its text given to the field built in its place.
+    forget() { dirty = false; delete input.dataset.typed; },
     show(text) {
       shown = text;
       if (document.activeElement !== input) { input.value = text; clearBad(); }
@@ -9727,6 +9730,9 @@ async function deskAmpOfferPress() {
 // The cap's height in px (style.css, `.desk-fader-cap`): the fader's travel
 // is its box less the cap, the cap's middle on the value.
 const DESK_CAP = 24;
+// How long a level half typed into a strip taken out waits for its
+// channel's strip to come back, to be given to it (TYPEDVOL).
+const DESK_GIVE_BACK_MS = 5000;
 
 function deskMixPlate(regions) {
   regions.mixCount = h("span", { class: "desk-mix-count", role: "status" });
@@ -9774,7 +9780,14 @@ function deskStrip(ch) {
   // lane PR 9 kept beside the track, its height the fader's travel: empty,
   // its room kept, where the channel is in no blend (`deskCuffLane`).
   s.cuffs = h("span", { class: "desk-fader-cuffs", "aria-hidden": "true" });
-  s.db = h("span", { class: "desk-well desk-strip-db", "aria-hidden": "true" });
+  // Its level, a field to type one into (TYPEDVOL, the old strip's): what
+  // is typed is the player's until it is left or entered, whatever is drawn
+  // meanwhile (`valueField` never writes into a field that has the focus),
+  // and the strip is kept by its channel's name, so a redraw keeps it.
+  s.dbField = valueField(`${ch.name} volume value`, (text) => s.typed(text), `desk-volume-${ch.name}`);
+  s.db = s.dbField.input;
+  s.db.classList.add("desk-well", "desk-strip-db");
+  s.db.dataset.focus = "db";
   s.more = deskKey("desk-strip-more", R.DESK_MORE_WORDS, { "data-focus": "more", "aria-controls": "desk-panel",
     onclick: () => deskMorePress(ch.name, "channel") });
   s.el = h("section", { class: "desk-strip", "data-channel": ch.name, "aria-label": `${ch.name} channel` },
@@ -9993,7 +10006,7 @@ function deskFaderBind(s) {
     s.fader.setAttribute("aria-valuenow", String(R.volumeSlider(live ? dbNow() : null, max)));
     s.fader.setAttribute("aria-valuetext", d.valuetext);
     s.fader.setAttribute("aria-label", d.aria);
-    deskText(s.db, d.text);
+    s.dbField.show(d.text);
     const failed = state.failed.get(key);
     deskHold(s.fader, d.held);
     if (!d.held && d.off) s.fader.setAttribute("aria-disabled", "true");
@@ -10085,6 +10098,20 @@ function deskFaderBind(s) {
     const next = R.volumeStepped(dbNow(), notches, event.shiftKey, null, max, false);
     if (!next.unchanged) set(next.db);
   });
+  // A level typed into its field (`R.deskVolumeTyped`): sent as a key's is;
+  // held in Play, said on the line, nothing sent.
+  s.typed = (text) => {
+    const said = R.deskVolumeTyped(text, view(), max);
+    if (!said.ok) {
+      if (said.refused) deskRefuse(said.refused);
+      return { ok: false, why: said.why };
+    }
+    set(said.db);
+    return { ok: true, text: view().text };
+  };
+  // The fader's own gestures take the value from the field: what was typed
+  // is committed first, as the old fader's do.
+  for (const type of ["pointerdown", "keydown"]) s.fader.addEventListener(type, () => s.dbField.release(), true);
   s.redraw = () => { draw(current); if (s.drawCuffs) s.drawCuffs(); };
   s.update = (ctx) => {
     live = !!ctx.live;
@@ -10109,9 +10136,18 @@ function renderDeskMix(regions) {
   const active = document.activeElement;
   const from = active && frame.contains(active) ? active.closest(".desk-strip") : null;
   const keep = from && from.dataset.channel ? { channel: from.dataset.channel, focus: active.dataset.focus || null } : null;
+  // A level half typed into a strip that must be built again (its send is
+  // another now): given to the new strip's field, still to commit.
+  const typing = keep && keep.focus === "db" && active.dataset.typed === "1" ? active.value : null;
   for (const [name, s] of [...strips]) {
     const ch = channels.find((c) => c.name === name);
     if (ch && ch.send === s.send) continue;
+    // Its typed level is not sent to the send that has gone as the strip
+    // leaves (Chrome blurs a field it takes out): it is given back below.
+    if (typing !== null && keep.channel === name) {
+      s.dbField.forget();
+      regions.mixGiveBack = { channel: name, value: typing, until: performance.now() + DESK_GIVE_BACK_MS };
+    }
     s.el.remove();
     strips.delete(name);
     state.unitUpdaters.delete(`mix ${name}`);
@@ -10144,6 +10180,22 @@ function renderDeskMix(regions) {
     const s = strips.get(keep.channel);
     const again = s ? s.el.querySelector(`[data-focus="${CSS.escape(keep.focus)}"]`) : null;
     if (again) again.focus({ preventScroll: true });
+  }
+  // The level half typed into a strip taken out, given to its channel's new
+  // strip, where nothing else has taken the focus since: in this render, or
+  // the next ones a moment after (the channel can be missing from a read in
+  // between, its strip gone and back).
+  const give = regions.mixGiveBack;
+  const idle = document.activeElement === document.body || document.activeElement === null;
+  if (give && (performance.now() > give.until || !(idle || document.activeElement === (strips.get(give.channel) || {}).db))) {
+    regions.mixGiveBack = null;
+  } else if (give && strips.has(give.channel)) {
+    regions.mixGiveBack = null;
+    const field = strips.get(give.channel).db;
+    field.focus({ preventScroll: true });
+    field.value = give.value;
+    field.dispatchEvent(new Event("input"));  // typed: committed when it is left
+    field.setSelectionRange(give.value.length, give.value.length);
   }
   const count = R.deskMixCount(channels, shown);
   deskText(regions.mixCount, count.label);

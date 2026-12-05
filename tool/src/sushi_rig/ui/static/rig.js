@@ -6697,6 +6697,19 @@ export function deskFader(name, { locked = false, live = true, driven = null, db
     title: `${name} volume: ${said}\n${why}`, aria: `${name} volume` };
 }
 
+// A level typed into a strip's value (TYPEDVOL), the old strip's typed
+// field on the desk: what leaving it, or Enter, does with `text`, given the
+// fader as drawn (`deskFader`'s view). Held in Play, or off (no rig, a
+// pedal drives it): refused, `refused` the hold to say on the line, nothing
+// sent. Else the level read as the old field reads it (`parseVolume`):
+// `{ok: true, db}`, or `{ok: false, why}` where it is not a level.
+export function deskVolumeTyped(text, view, max = VOLUME_MAX_DB) {
+  const no = view ? view.held || view.off : null;
+  if (no) return { ok: false, why: no.title, refused: no };
+  const said = parseVolume(text, max);
+  return said.ok ? { ok: true, db: said.db } : { ok: false, why: said.why };
+}
+
 // A strip's More (the design's title): `held` in Play (`channel_panel`), or
 // null; `open`, whether the panel shows this channel now (never while held).
 export const DESK_CHANNEL_MORE = "Input, order, load, remove";

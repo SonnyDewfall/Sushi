@@ -2255,6 +2255,10 @@ button.desk-well.open { border-color: var(--accent); }
   flex: none; height: 32px; display: flex; align-items: center; justify-content: center; padding: 0 var(--space-1);
   font-family: var(--mono); font-size: var(--size-body); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden;
 }
+/* The strip's level is a field to type one into (TYPEDVOL): the well as it
+   was, its text centred; the accent's edge while typed into. */
+.desk-strip-db.value-field { width: 100%; text-align: center; color: var(--text); }
+.desk-strip-db.value-field:focus { border-color: var(--accent); }
 .desk-strip-more { width: 100%; height: var(--control); padding: 0; }
 .desk-strip-more.open { background: var(--accent-ground); border-color: var(--accent); color: var(--accent); }
 /* The frame cuts what passes its edges: a key's ring drawn inside it. */

@@ -322,7 +322,7 @@ def mix_page(browser, s, edit=True, arm_ms=LONG_ARM_MS, channels=("board", "voca
     expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
     expect(p.locator(".desk-strip:not(.desk-strip-blank)")).to_have_count(len(channels))
     expect(p.locator(".desk-strip:not(.desk-strip-blank)").first).to_have_attribute("data-channel", channels[0])
-    expect(well(p, channels[0])).not_to_have_text("—")
+    expect(well(p, channels[0])).not_to_have_value("—")
     return page
 
 
@@ -535,19 +535,19 @@ def test_a_drag_sends_as_it_goes_and_is_one_undo_step(browser):
         assert len(posts) >= 3, posts
         levels = [gain_to_level(x["value"]) for x in posts]
         assert levels == sorted(levels, reverse=True) and levels[0] < -6, "sent as it went, falling"
-        expect(well(p, "vocal")).to_have_text(re.compile(r"^−\d+\.\d$"))
+        expect(well(p, "vocal")).to_have_value(re.compile(r"^−\d+\.\d$"))
         moved = cap.bounding_box()
         assert moved["y"] == pytest.approx(b["y"] + 150, abs=2), "the cap followed by the distance moved"
         until(lambda: (agent_client.ask(s.url, "GET", "/undo")[1].get("next") or {}).get("seq") == seq + 1)
         p.locator(".desk-undo").click()
         until(lambda: gain_db(s, "vocal_send") == pytest.approx(-6, abs=1e-4))
-        expect(well(p, "vocal")).to_have_text("−6.0")
+        expect(well(p, "vocal")).to_have_value("−6.0")
         assert (agent_client.ask(s.url, "GET", "/undo")[1].get("next") or {}).get("seq", 0) < seq + 1, "one step, all of it"
         # Pressed off the cap, the cap jumps to the pointer: the bottom is -inf.
         f = fader(p, "board").bounding_box()
         p.mouse.click(f["x"] + f["width"] / 2, f["y"] + f["height"] - 3)
         until(lambda: s.rig.info["board_send"]["gain"]["value"] == 0)
-        expect(well(p, "board")).to_have_text("−∞")
+        expect(well(p, "board")).to_have_value("−∞")
         # The wheel, on the focused fader: half a dB a notch, as the old fader's.
         fader(p, "vocal").focus()
         fb = fader(p, "vocal").bounding_box()
@@ -581,7 +581,7 @@ def test_a_drag_across_at_one_height_sends_nothing_again(browser):
                 settled(p)
             p.mouse.up()
             settled(p)
-            expect(well(p, name)).to_have_text(f"−{-db:.1f}")
+            expect(well(p, name)).to_have_value(f"−{-db:.1f}")
             levels = [round(gain_to_level(x["value"]), 6) for x in gain_posts(sent, f"{name}_send")[before:]]
             assert levels == [db], f"{name} at {db}: sent {levels}"
         page.close()
@@ -614,7 +614,7 @@ def test_play_holds_the_faders_and_more_says_edit_first_and_mute_and_master_stay
         settled(p)
         assert gain_posts(sent, "vocal_send") == []
         assert gain_db(s, "vocal_send") == pytest.approx(-6, abs=1e-4)
-        expect(well(p, "vocal")).to_have_text("−6.0")
+        expect(well(p, "vocal")).to_have_value("−6.0")
         # Mute and the master are not held.
         p.locator(".desk-mute").click()
         expect(p.locator(".desk-mute")).to_have_attribute("aria-pressed", "true")
@@ -1099,13 +1099,13 @@ def test_nothing_on_the_mix_moves(browser):
             def go(p):
                 agent_client.ask(s.url, "POST", "/live/parameter",
                                  {"processor": "vocal_send", "parameter": "gain", "value": level_to_gain(db)})
-                expect(well(p, "vocal")).to_have_text(re.sub("-", "−", f"{db:+.1f}"))
+                expect(well(p, "vocal")).to_have_value(re.sub("-", "−", f"{db:+.1f}"))
             return go
 
         def nudge(p):
             fader(p, "vocal").focus()
             p.keyboard.press("PageUp")
-            expect(well(p, "vocal")).to_have_text("−1.0")
+            expect(well(p, "vocal")).to_have_value("−1.0")
 
         def play(p):
             p.locator(".desk-play").click()
