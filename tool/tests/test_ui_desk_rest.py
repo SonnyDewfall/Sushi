@@ -32,11 +32,16 @@ drawing is test_ui_visualiser.py's.
 
 from __future__ import annotations
 
+import asyncio
 import re
 
 import pytest
 
 pytest.importorskip("aiohttp")
+
+from aiohttp import web  # noqa: E402
+
+import ui_fake  # noqa: E402
 
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
@@ -348,6 +353,245 @@ def test_a_drag_is_one_call_the_old_pages_and_one_undo_takes_it_back(browser, th
     until(lambda: fades(s, "board") == [0, 60])
     expect(cuff(p, "board", "end")).to_have_attribute("aria-valuenow", "60")
     assert len(sent) == 1
+    page.close()
+
+
+def test_undo_pressed_before_the_page_reads_its_own_change_waits_and_takes_that_back(browser, three_blended):
+    """The flake of 5 Dec 2026 in the test above: the line said "Assigned
+    pedal: ..." with Undo beside it still standing for the step before (the
+    fixture's assignment, also "pedal"), as a GET /undo read before the drag
+    landed had it. Pressed then, it sent that step's number and was refused
+    `changed` ("Changed: press again"): the drag not undone. A slow agent
+    opens that window; the page's reads of /undo are held here so it stays
+    open. The key is drawn as it was; pressed, it sends nothing until a read
+    sent after the drag answers, then sends the drag's step."""
+    s = three_blended
+    page = mix_page(browser, s, channels=("board", "vocal", "keys"))
+    p = page.page
+    undo = p.locator(".desk-undo")
+    expect(undo).to_be_enabled()
+    expect(undo).to_have_attribute("title", "Undo pedal")
+    held, sent, holding = [], [], [True]
+    p.route("**/undo", lambda route: held.append(route) if holding and route.request.method == "GET"
+            else route.fallback())
+    p.on("request", lambda r: sent.append(r.post_data_json)
+         if r.method == "POST" and r.url.endswith("/undo") else None)
+    cuff_drag(p, cuff(p, "board", "end"), "board", 40)
+    until(lambda: fades(s, "board") != [0, 60])
+    at = fades(s, "board")[1]
+    expect(p.locator(".desk-msg-text")).to_have_text(f"Assigned pedal: board fades out 0–{at}%")
+    newest = agent_client.ask(s.url, "GET", "/undo")[1]["next"]["seq"]
+    expect(undo).to_be_enabled()  # drawn as it was: nothing flickers
+    undo.click()
+    expect(undo).to_have_attribute("title", "Undoing…")
+    p.wait_for_timeout(1500)  # a poll or two, the reads held
+    assert sent == [], "nothing sent while the step is not known"
+    assert fades(s, "board") == [0, at]
+    holding.clear()
+    for route in held:
+        route.fallback()
+    pumped_until(p, lambda: fades(s, "board") == [0, 60])  # POST /undo passes the route too
+    assert sent == [{"restart": False, "seq": newest}]
+    expect(p.locator(".desk-msg-text")).to_have_text("Undone: pedal")
+    p.unroute_all(behavior="wait")
+    page.close()
+
+
+@pytest.fixture
+def slow_undo_blended(monkeypatch):
+    """`three_blended` over an agent that answers GET /undo 100 ms late, as
+    one under load did in CI: a press straight after a change lands while
+    the page's read of the step it made is still on its way."""
+    real_app = ui_fake.Agent.app
+
+    def app(self, *args, **kwargs):
+        made = real_app(self, *args, **kwargs)
+
+        @web.middleware
+        async def late(request, handler):
+            if request.method == "GET" and request.path == "/undo":
+                await asyncio.sleep(0.1)
+            return await handler(request)
+
+        made.middlewares.insert(0, late)
+        return made
+
+    monkeypatch.setattr(ui_fake.Agent, "app", app)
+    with Served(save=True, pedals=True, rig_file=KEYS_FILE) as s:
+        s.rig.add_track("keys")
+        assign(s, {"control": "pedal", "blend": ["board", "keys"], "fades": {"board": [0, 60], "keys": [30, 100]}})
+        yield s
+
+
+def test_undo_pressed_at_once_after_a_drag_is_refused_nothing(browser, slow_undo_blended):
+    """The same press, nothing held, over an agent slow to answer GET /undo:
+    straight after the drag's answer. Every POST /undo it makes is answered
+    200, and the line never says "Changed: press again"."""
+    s = slow_undo_blended
+    page = mix_page(browser, s, channels=("board", "vocal", "keys"))
+    p = page.page
+    undo = p.locator(".desk-undo")
+    expect(undo).to_be_enabled()
+    p.evaluate("""() => {
+      window.__said = [];
+      const line = document.querySelector('.desk-msg-text');
+      new MutationObserver(() => window.__said.push(line.textContent))
+        .observe(line, { childList: true, characterData: true, subtree: true });
+    }""")
+    answers = []
+    p.on("response", lambda r: answers.append(r.status)
+         if r.request.method == "POST" and r.url.endswith("/undo") else None)
+    cuff_drag(p, cuff(p, "board", "end"), "board", 40)
+    expect(p.locator(".desk-msg-text")).to_have_text(re.compile(r"^Assigned pedal: board fades out 0–"))
+    undo.click()
+    until(lambda: fades(s, "board") == [0, 60])
+    expect(p.locator(".desk-msg-text")).to_have_text("Undone: pedal")
+    assert answers == [200]
+    assert "Changed: press again" not in p.evaluate("() => window.__said")
+    page.close()
+
+
+def held_undo_reads(p):
+    """Route GET /undo: held while `holding` is not empty, in `held`, to be
+    let go (`route.fallback()`) or answered by the test; POST /undo passes."""
+    held, holding = [], [True]
+    p.route("**/undo", lambda route: held.append(route) if holding and route.request.method == "GET"
+            else route.fallback())
+    return held, holding
+
+
+def undo_posts(p):
+    sent = []
+    p.on("request", lambda r: sent.append(r.post_data_json)
+         if r.method == "POST" and r.url.endswith("/undo") else None)
+    return sent
+
+
+def test_a_stale_press_never_undoes_another_devices_change_it_never_showed(browser, three_blended):
+    """The review of PR #312: a press made before the page read its own drag
+    back sent whatever GET /undo then called newest, so another device's
+    change landing meanwhile was undone, its title never on the key. The
+    newest is sent only where it is this page's own (`next.mine`) or was on
+    the key when pressed; otherwise the key shows it and a second press
+    undoes it, as a `changed` refusal does."""
+    s = three_blended
+    page = mix_page(browser, s, channels=("board", "vocal", "keys"))
+    p = page.page
+    undo = p.locator(".desk-undo")
+    expect(undo).to_have_attribute("title", "Undo pedal")
+    held, holding = held_undo_reads(p)
+    sent = undo_posts(p)
+    cuff_drag(p, cuff(p, "board", "end"), "board", 40)
+    until(lambda: fades(s, "board") != [0, 60])
+    at = fades(s, "board")[1]
+    expect(p.locator(".desk-msg-text")).to_have_text(f"Assigned pedal: board fades out 0–{at}%")
+    assert agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})[0] == 200
+    other = agent_client.ask(s.url, "GET", "/undo")[1]["next"]
+    assert other["label"] == "bypass delay" and "mine" not in other
+    undo.click()
+    expect(undo).to_have_attribute("title", "Undoing…")
+    holding.clear()
+    for route in held:
+        route.fallback()
+    expect(undo).to_have_attribute("title", "Undo bypass delay")
+    expect(p.locator(".desk-msg-text")).to_have_text("Changed: press again")
+    settled(p)
+    assert sent == [], "nothing sent for a step the key never showed"
+    assert s.rig.bypassed["delay"] is True and fades(s, "board") == [0, at]
+    undo.click()
+    pumped_until(p, lambda: s.rig.bypassed["delay"] is False)
+    assert sent == [{"restart": False, "seq": other["seq"]}]
+    assert fades(s, "board") == [0, at], "the drag stays"
+    p.unroute_all(behavior="wait")
+    page.close()
+
+
+def test_a_press_while_the_pages_write_is_in_flight_waits_for_it(browser, three_blended):
+    """The review of PR #312: while the drag's own write was on its way the
+    step shown was not yet stale, so a press sent the step before it (the
+    fixture's assignment) and undid that. A press while any write of the
+    page's is in flight waits for it to land, reads /undo, and takes the
+    drag back."""
+    s = three_blended
+    page = mix_page(browser, s, channels=("board", "vocal", "keys"))
+    p = page.page
+    undo = p.locator(".desk-undo")
+    expect(undo).to_have_attribute("title", "Undo pedal")
+    writes = []
+    p.route("**/rig/midi/assign", lambda route: writes.append(route))
+    sent = undo_posts(p)
+    cuff_drag(p, cuff(p, "board", "end"), "board", 40)
+    pumped_until(p, lambda: len(writes) == 1)
+    expect(undo).to_be_enabled()
+    undo.click()
+    p.wait_for_timeout(1000)  # a poll, the write held
+    assert sent == [], "nothing sent while the page's write is in flight"
+    assert fades(s, "board") == [0, 60]
+    writes[0].fallback()
+    pumped_until(p, lambda: len(sent) == 1)
+    assert sent[0]["seq"] == 2, sent  # the drag's step, the fixture's being 1
+    until(lambda: agent_client.ask(s.url, "GET", "/undo")[1]["depth"] == 1)
+    expect(p.locator(".desk-msg-text")).to_have_text("Undone: pedal")
+    assert midi_of(s)["controls"] == [{"control": "pedal", "blend": ["board", "keys"],
+                                       "fades": {"board": [0, 60], "keys": [30, 100]}}], "the fixture's stays"
+    p.unroute_all(behavior="wait")
+    page.close()
+
+
+def test_a_press_waits_for_a_write_in_flight_three_seconds_then_says_busy(browser, three_blended):
+    """The re-review of PR #312: a press held for a write of the page's in
+    flight waited as long as that write did, two minutes for a switch's. It
+    waits about three seconds, then says "Busy: press again", the key is as
+    it was, and nothing is sent."""
+    s = three_blended
+    page = mix_page(browser, s, channels=("board", "vocal", "keys"))
+    p = page.page
+    undo = p.locator(".desk-undo")
+    expect(undo).to_have_attribute("title", "Undo pedal")
+    writes = []
+    p.route("**/rig/midi/assign", lambda route: writes.append(route))
+    sent = undo_posts(p)
+    cuff_drag(p, cuff(p, "board", "end"), "board", 40)
+    pumped_until(p, lambda: len(writes) == 1)
+    undo.click()
+    expect(undo).to_have_attribute("title", "Undoing…")
+    expect(p.locator(".desk-msg-text")).to_have_text("Busy: press again", timeout=6000)
+    expect(undo).to_have_attribute("title", "Undo pedal")
+    expect(undo).to_be_enabled()
+    assert sent == [] and fades(s, "board") == [0, 60]
+    writes[0].fallback()
+    pumped_until(p, lambda: fades(s, "board") != [0, 60])
+    settled(p)
+    assert sent == []
+    p.unroute_all(behavior="wait")
+    page.close()
+
+
+def test_a_stale_press_whose_read_fails_says_so_sends_nothing_and_the_key_comes_back(browser, three_blended):
+    """A press held for GET /undo, answered 503: the line says what the page
+    says of a 503 ("Sushi not answering"), nothing is sent, and the key is
+    as it was again at the next read that works."""
+    s = three_blended
+    page = mix_page(browser, s, channels=("board", "vocal", "keys"))
+    p = page.page
+    undo = p.locator(".desk-undo")
+    expect(undo).to_have_attribute("title", "Undo pedal")
+    held, holding = held_undo_reads(p)
+    sent = undo_posts(p)
+    cuff_drag(p, cuff(p, "board", "end"), "board", 40)
+    until(lambda: fades(s, "board") != [0, 60])
+    at = fades(s, "board")[1]
+    undo.click()
+    expect(undo).to_have_attribute("title", "Undoing…")
+    holding.clear()
+    for route in held:
+        route.fulfill(status=503, json={"ok": False, "status": 503, "reason": "sushi did not answer (test)"})
+    expect(p.locator(".desk-msg-text")).to_have_text("Sushi not answering")
+    expect(undo).to_be_enabled()
+    expect(undo).to_have_attribute("title", "Undo pedal")
+    settled(p)
+    assert sent == [] and fades(s, "board") == [0, at]
+    p.unroute_all(behavior="wait")
     page.close()
 
 

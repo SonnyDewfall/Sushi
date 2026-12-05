@@ -10237,3 +10237,66 @@ only as a whole token and never when it is a process or node name
 (`sushi`, `carla`, a node pw-top lists). It also scrubs what is written as
 its `repr` and each file's first meta. Each fix has a test that fails
 without it. *(2026-12-05)*
+
+**Undo pressed just after a change stood for the step before it.** The
+desk's cuff test (`test_a_drag_is_one_call_the_old_pages_and_one_undo_takes_it_back`)
+failed twice in CI's 3.13 fast job, near the end of the run: Undo pressed,
+the drag never taken back. The test was right; the page was not. Its Undo
+stands for GET /undo's `next`, read by the poll, and a press sends that
+step's `seq`. Once the page's own write landed it said so on the line
+("Assigned pedal: …") with Undo beside it still standing for the step
+before (here the fixture's assignment, also "pedal", so its title did not
+change either); pressed before the next read came back, it sent the old
+`seq` and the agent refused it `changed` ("Changed: press again"). The
+owner on a slow agent could hit it too. Now a write of the page's that
+lands marks the answer stale (`undoWritten`, from `request`), and the key
+is drawn as it was. GET /undo is read again once, 150 ms after the last
+write of a burst (`readUndo`, one of its reads at a time), and the poll
+skips its own read until then, so a dial dragged is one read, not one a
+write. Once that read is out the poll's may go alongside it: harmless,
+and it settles the answer should that read hang. A poll's read begun
+before a write never overwrites a fresher answer. A plain press while
+stale, or while a write of the page's is still in flight, is held, the
+key "Undoing…", and reads at once. It sends the newest step only where
+that is the page's own or was on the key when pressed: the agent now
+records which page made each step (an `x-sushi-rig-page` header, a
+random word per page) and GET /undo says `mine: true` to that page
+alone, not for a pedal's step or one merged from two pages. Another
+device's change landed meanwhile is drawn on the key with "Changed:
+press again", and a second press undoes it. A fresh read with nothing
+to undo, or that failed, says so; a step the key would not send
+(locked; on the stage, the rack's; held in Play) is said on the line in
+the key's own words. Nothing is sent in any of these. A press answering
+"Undo?" is unchanged. Found
+by slowing the stand-in: every request 25 ms late, the test failed 18 of
+20 and 28 of 30 on the old page, 100 ms 10 of 10, delaying GET /undo alone
+10 of 10; a traced run showed `POST /undo {"seq": 1}` answered 409
+`changed` with step 2 the newest. With the fix 0 of 50 at 25 ms and 0 of
+50 at 100 ms, in each version of it. CPU load alone (stress-ng, 8
+workers) failed 0 of 50 on the old page. The cuff code PR #310 changed is not on the path: nothing it
+touched reads or sends Undo. New tests: with the page's reads of /undo
+held after a drag, a press sends nothing, then once released sends the
+drag's step and takes it back; over an agent slow to answer GET /undo, a
+press straight after a drag is answered 200, never "Changed: press
+again"; a dial dragged through 18 or more writes never turns the key off
+and reads /undo at most three times, none while it moves; a stale press
+whose read finds nothing left says so and sends nothing. From the
+review of PR #312: another device's change landed while the reads are
+held is not undone by the press but shown, and undone by a second; a
+press while the drag's own write is held waits for it and undoes the
+drag, not the step before; on the stage, a held press undoes the page's
+own bypass, and one whose fresh step is another device's rig delete says
+"Undo delete clean on the rack" and sends nothing; a held read answered
+503 says "Sushi not answering", sends nothing, and the key is back at the
+next read; and the agent says `mine` to the page that made a step only.
+Each page test fails on the page before this fix; the another-device,
+in-flight and stage rack-step tests also fail on the version before
+them, and the agent's fails without its change. The flaky test itself is
+unchanged. The re-review's three: a held press waits at most 3 s
+(`UNDO_WAIT_MS`) for its read and for a write of the page's in flight (a
+switch's could hold it two minutes), then says "Busy: press again" and
+sends nothing; the agent keeps the page's header only in the page's own
+form (hex, 1 to 64), anything else being no page; and the MIDI follow a
+switch starts (`_midi_sync_when`) no longer inherits the page of the
+request that started it. Each has a test that fails without it. **Not
+run** on the rig. *(2026-12-05)*

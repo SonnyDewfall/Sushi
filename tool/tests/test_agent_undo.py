@@ -13,6 +13,7 @@ expects); a revert's or a channel load's switch is `UiLifecycle`'s stand-in.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import urllib.error
@@ -56,7 +57,73 @@ def rig_file(served, name="electric_board"):
     return served.save.root / "config" / "rigs" / f"{name}.yaml"
 
 
+def as_page(served, page, method, path, body=None):
+    """`call`, as the page `page` asks: its `x-sushi-rig-page`."""
+    data = None if body is None else json.dumps(body).encode()
+    headers = {"x-sushi-rig-page": page, **({"content-type": "application/json"} if data else {})}
+    req = urllib.request.Request(served.url + path, data=data, method=method, headers=headers)
+    with urllib.request.urlopen(req, timeout=20) as response:
+        return response.status, json.loads(response.read())
+
+
+def test_get_undo_says_mine_of_the_asking_pages_own_step_only(served):
+    """The review of PR #312: a page tells its own newest step from another
+    device's (`next.mine`), so an Undo pressed before it read its own change
+    back never undoes one it never showed. Said only to the page that made
+    it: not to another, not to a request naming none, and not once another
+    page's change of the same control merges into the step."""
+    as_page(served, "a", "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+    assert as_page(served, "a", "GET", "/undo")[1]["next"]["mine"] is True
+    assert "mine" not in as_page(served, "b", "GET", "/undo")[1]["next"]
+    assert "mine" not in call(served, "GET", "/undo")[1]["next"]
+    call(served, "POST", "/live/bypass", {"processor": "overdrive", "bypassed": True})
+    assert "mine" not in as_page(served, "a", "GET", "/undo")[1]["next"], "no page's: no header"
+    as_page(served, "a", "POST", "/live/parameter", {"processor": "delay", "parameter": "Feedback", "value": 0.5})
+    assert as_page(served, "a", "GET", "/undo")[1]["next"]["mine"] is True
+    as_page(served, "b", "POST", "/live/parameter", {"processor": "delay", "parameter": "Feedback", "value": 0.6})
+    step = as_page(served, "a", "GET", "/undo")[1]["next"]
+    assert step["steps"] == 2 and "mine" not in step, "merged from two pages: no page's"
+    assert "mine" not in as_page(served, "b", "GET", "/undo")[1]["next"]
+
+
+def test_a_page_header_not_of_the_pages_form_is_no_page(served):
+    """The re-review of PR #312: the header was kept as sent. Only the
+    page's own form (hex, up to 64) is a page; junk or an oversized one is
+    none, so its steps are no page's and `mine` is said to no one."""
+    for junk in ("page one!", "a" * 65, "ABCDEF"):
+        as_page(served, junk, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+        assert "mine" not in as_page(served, junk, "GET", "/undo")[1]["next"], junk
+        assert served.agent.history.newest()["by"] is None, junk
+        undo(served)
+
+
+def test_the_midi_follow_a_request_starts_is_no_pages(served):
+    """The re-review of PR #312: `_midi_sync_when`'s task, started inside a
+    page's request, inherited its page, so a step it made would be said to
+    be that page's own."""
+    seen = []
+
+    async def sync():
+        seen.append(history_module.PAGE.get())
+
+    served.agent._midi_sync = sync
+
+    async def started_by_a_page():
+        history_module.PAGE.set("a")
+        finished = asyncio.Event()
+        served.agent._midi_sync_when(finished, {})
+        finished.set()
+        for _ in range(100):
+            if seen:
+                return
+            await asyncio.sleep(0.01)
+
+    asyncio.run_coroutine_threadsafe(started_by_a_page(), served._loop).result(5)
+    assert seen == [None]
+
+
 # ------------------------------------------------------------- history.py, pure
+
 
 def test_entries_go_oldest_first_and_the_depth_is_the_limit():
     clock = iter(range(0, 1000, 10))

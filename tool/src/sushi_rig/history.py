@@ -68,6 +68,7 @@ does not.
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 from typing import Any, Callable
 
@@ -77,6 +78,12 @@ from .rigfile import SEND_SUFFIX
 LIMIT = 50
 # Changes to one control this close together (seconds) are one step.
 MERGE_S = 2.0
+
+# The page whose request is being answered (its `x-sushi-rig-page`, set by
+# the agent's `_note_page`), or None: a step records the page that made it
+# (`by`), so GET /undo can tell a page which step is its own (`mine`). A
+# step made by no request (a pedal) or merged from two pages is no page's.
+PAGE: contextvars.ContextVar[str | None] = contextvars.ContextVar("sushi_rig_undo_page", default=None)
 
 # The live log's ops that are changes Undo reverses, and those of them a
 # drag sends many of (a plugin dragged to a new place is a run of moves).
@@ -148,7 +155,7 @@ class History:
     def push(self, kind: str, label: str, **data: Any) -> dict[str, Any]:
         """Record one undoable action, newest; the oldest goes past `limit`."""
         self._seq += 1
-        entry = {"seq": self._seq, "kind": kind, "label": label, "at": self.clock(), **data}
+        entry = {"seq": self._seq, "kind": kind, "label": label, "at": self.clock(), "by": PAGE.get(), **data}
         self.entries.append(entry)
         if len(self.entries) > self.limit:
             del self.entries[: len(self.entries) - self.limit]
@@ -168,6 +175,8 @@ class History:
                 and newest.get("target") == list(target) and now - newest["at"] <= self.merge_s):
             newest["indices"].append(index)
             newest["at"] = now
+            if newest.get("by") != PAGE.get():
+                newest["by"] = None
             return newest
         return self.push("live", live_label(logged), op=op, indices=[index],
                          target=list(target) if target is not None else None)
