@@ -873,10 +873,6 @@ def strip(p, name):
     return p.locator(f'.desk-strip[data-channel="{name}"]')
 
 
-def gain(s, send):
-    return s.rig.info[send]["gain"]["value"]
-
-
 def is_open(p, name):
     expect(tab(p, name)).to_have_attribute("aria-selected", "true")
 
