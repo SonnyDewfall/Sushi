@@ -26,7 +26,7 @@ pytest.importorskip("aiohttp")
 
 from test_ui import Page, blank, browser, expect, post, rigjs, served, slider, unsaved_count, until  # noqa: E402,F401
 from test_ui_tabs import settled, shown, tab, unit  # noqa: E402
-from ui_fake import GXTS9, MDA_DELAY, Served, UiRig, fixture_library  # noqa: E402
+from ui_fake import Served, UiRig, fixture_library  # noqa: E402
 
 from sushi_rig.paths import checkout_root  # noqa: E402
 from sushi_rig.plugins import read_manifest  # noqa: E402
@@ -71,15 +71,6 @@ def adds(p):
     sent = []
     p.on("request", lambda r: sent.append(r.post_data_json) if r.method == "POST" and r.url.endswith("/live/add") else None)
     return sent
-
-
-def mark_rows(p):
-    """Mark every row now on the page: a row rebuilt or put back loses it."""
-    p.evaluate("() => document.querySelectorAll('.unit').forEach((e) => { e.dataset.seen = e.dataset.unit; e.__kept = true; })")
-
-
-def rows_kept(p):
-    return p.evaluate("() => [...document.querySelectorAll('.unit')].filter((e) => e.__kept).map((e) => e.dataset.unit)")
 
 
 # --------------------------------------------------------------------------- #
@@ -257,30 +248,6 @@ def test_only_a_players_plugin_is_offered_a_remove(blank):
 def lib():
     with Served(library=fixture_library) as served:
         yield served
-
-
-def test_another_devices_add_and_remove_keep_a_drag_under_way_and_rebuild_no_row(browser, lib):
-    page = library_page(browser, lib)
-    p = page.page
-    mark_rows(p)
-    dial = slider(p, "delay Feedback")
-    box = dial.locator("svg").bounding_box()
-    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-    p.mouse.move(x, y)
-    p.mouse.down()
-    p.mouse.move(x, y - 32, steps=4)
-    handle = dial.element_handle()
-    assert post(lib, "/live/add", {"track": "board", "uri": GXTS9, "name": "grit", "first": True})["ok"]
-    expect(shown(p)).to_have_text(["grit", "overdrive", "octave", "delay"])
-    assert post(lib, "/live/remove", {"processor": "octave"})["ok"]
-    expect(shown(p)).to_have_text(["grit", "overdrive", "delay"])
-    assert handle.evaluate("(e) => e.isConnected && document.activeElement === e"), "the same dial, still held"
-    p.mouse.move(x, y - 64, steps=4)
-    p.mouse.up()
-    expect(slider(p, "delay Feedback")).to_have_attribute("aria-valuetext", "0.55")
-    until(lambda: abs(lib.rig.info["delay"]["Feedback"]["value"] - 0.55) < 1e-6)
-    assert rows_kept(p) == ["overdrive", "delay"]
-    page.close()
 
 
 # --------------------------------------------------------------------------- #

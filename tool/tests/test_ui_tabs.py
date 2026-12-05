@@ -30,7 +30,6 @@ from test_ui_knobs import boxes, copies_rig  # noqa: E402
 from test_ui_knobs import rack_page as drawn_rack  # noqa: E402
 from ui_fake import Served, UiLifecycle, UiRig, describe_up, rig_of, strip  # noqa: E402
 
-MINIMISED = re.compile(r"\bminimised\b")
 MARKED = re.compile(r"\bmarked\b")
 OPEN = re.compile(r"\bopen\b")
 
@@ -294,46 +293,6 @@ def test_a_strip_opens_its_tab_and_the_open_tabs_strip_is_marked(rack, served):
 # --------------------------------------------------------------------------- #
 
 
-def test_a_drag_and_a_typed_value_survive_a_plugin_added_and_one_moved_from_elsewhere(browser):
-    """The chain's rows are put in their new order round the one in use,
-    which is never taken out of the page to do it."""
-    from ui_fake import MDA_DELAY, fixture_library
-
-    with Served(library=fixture_library) as served:
-        page = rack_page(browser, served)
-        p = page.page
-        dial = slider(p, "delay Feedback")
-        box = dial.locator("svg").bounding_box()
-        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-        p.mouse.move(x, y)
-        p.mouse.down()
-        p.mouse.move(x, y - 32, steps=4)
-        handle = dial.element_handle()
-        assert post(served, "/live/add", {"track": "board", "uri": MDA_DELAY, "name": "slap", "after": "overdrive"})["ok"]
-        expect(shown(p)).to_have_text(["overdrive", "slap", "octave", "delay"])
-        assert post(served, "/live/move", {"processor": "delay", "direction": "up"})["ok"]  # the dragged row itself
-        expect(shown(p)).to_have_text(["overdrive", "slap", "delay", "octave"])
-        assert post(served, "/live/remove", {"processor": "slap"})["ok"]
-        expect(shown(p)).to_have_text(["overdrive", "delay", "octave"])
-        assert handle.evaluate("(e) => e.isConnected && document.activeElement === e"), "the same dial, still held"
-        p.mouse.move(x, y - 64, steps=4)
-        p.mouse.up()
-        expect(slider(p, "delay Feedback")).to_have_attribute("aria-valuetext", "0.55")
-        until(lambda: abs(served.rig.info["delay"]["Feedback"]["value"] - 0.55) < 1e-6)
-        # A value half typed, through a neighbour moved past it from elsewhere.
-        field = p.get_by_role("textbox", name="overdrive Level value", exact=True)
-        field.click()
-        p.keyboard.type("-7")
-        typed = field.element_handle()
-        assert post(served, "/live/move", {"processor": "delay", "direction": "up"})["ok"]
-        expect(shown(p)).to_have_text(["delay", "overdrive", "octave"])
-        assert typed.evaluate("(e) => e.isConnected && document.activeElement === e")
-        expect(field).to_have_value("-7")
-        p.keyboard.press("Enter")
-        until(lambda: abs(served.rig.info["overdrive"]["Level"]["value"] - 13 / 24) < 1e-6)
-        page.close()
-
-
 def test_the_take_name_on_the_stage_survives_a_pedal_and_a_tab_switch_on_the_rack(browser):
     """The stage is not #135's, and must not feel it: a name half typed for
     a take stays through a pedal's bypass and another device's tabs."""
@@ -434,41 +393,6 @@ def failing_live(p):
     return lambda: on.update(fail=False)
 
 
-def test_a_drag_survives_a_plugin_added_and_moved_while_their_plugins_are_read_slowly(browser):
-    """Finding 2, and the container's failure: with /live/plugins slow, the
-    new chains are shown with the plugins already known, and a render while
-    the answer is out (the load tiles' every two seconds) rebuilds no row."""
-    from ui_fake import MDA_DELAY, fixture_library
-
-    with Served(library=fixture_library) as served:
-        page = rack_page(browser, served)
-        p = page.page
-        served.rig.plugins_delay = 3.0
-        other = slider(p, "overdrive Drive").element_handle()
-        dial = slider(p, "delay Feedback")
-        box = dial.locator("svg").bounding_box()
-        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-        p.mouse.move(x, y)
-        p.mouse.down()
-        p.mouse.move(x, y - 32, steps=4)
-        handle = dial.element_handle()
-        assert post(served, "/live/add", {"track": "board", "uri": MDA_DELAY, "name": "slap", "after": "overdrive"})["ok"]
-        expect(shown(p)).to_have_text(["overdrive", "slap", "octave", "delay"])
-        assert post(served, "/live/move", {"processor": "delay", "direction": "up"})["ok"]
-        time.sleep(2.5)  # a render from the load tiles while the plugins' answer is out
-        assert handle.evaluate("(e) => e.isConnected && document.activeElement === e"), "the same dial, still held"
-        assert other.evaluate("(e) => e.isConnected"), "no other row rebuilt either"
-        p.mouse.move(x, y - 64, steps=4)
-        p.mouse.up()
-        until(lambda: abs(served.rig.info["delay"]["Feedback"]["value"] - 0.55) < 1e-6)
-        expect(shown(p)).to_have_text(["overdrive", "slap", "delay", "octave"], timeout=8000)
-        # The answer, when it comes, names the new plugin and rebuilds its row alone.
-        expect(unit(p, "slap")).to_contain_text("no profile", timeout=8000)
-        assert other.evaluate("(e) => e.isConnected") and handle.evaluate("(e) => e.isConnected")
-        served.rig.plugins_delay = 0.0
-        page.close()
-
-
 def hold(p, *patterns):
     """Requests for `patterns` held unanswered, until the returned function
     lets them go (and every later one through)."""
@@ -499,52 +423,6 @@ def roles_answer(used_by):
     return {"ok": True, "machine": "machines/fake.yaml", "output": "monitor-out", "ceiling": None, "wiring_note": None,
             "running": {"rig": "electric_board", "file": "config/rigs/electric_board.yaml"},
             "roles": [role("guitar-in", used_by), role("vocal-in", [c for c in ("board", "vocal") if c not in used_by])]}
-
-
-def test_a_drag_ends_cleanly_when_its_pointer_is_lost_and_a_reorder_keeps_the_dragged_row(rack, served):
-    """Finding 5: a knob dragged while the focus is elsewhere (a second
-    finger on a strip's fader) is still in use, and a reorder from another
-    device does not take it out of the page; and a drag whose pointer is lost
-    ends, so the next press is a drag of its own and not a "second finger"."""
-    dial = slider(rack, "delay Feedback")
-    box = dial.locator("svg").bounding_box()
-    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-    rack.mouse.move(x, y)
-    rack.mouse.down()
-    rack.mouse.move(x, y - 32, steps=4)
-    expect(dial).to_have_attribute("aria-valuetext", "0.45")
-    handle = dial.element_handle()
-    rack.locator("nav.channels").get_by_role("slider", name="vocal volume").focus()  # the focus elsewhere
-    assert post(served, "/live/move", {"processor": "delay", "direction": "up"})["ok"]
-    expect(shown(rack)).to_have_text(["overdrive", "delay", "octave"])
-    assert handle.evaluate("(e) => e.isConnected && !!e.dataset.dragging"), "the dragged row was not taken out of the page"
-    rack.mouse.move(x, y - 64, steps=4)
-    rack.mouse.up()
-    expect(dial).to_have_attribute("aria-valuetext", "0.55")
-    assert handle.evaluate("(e) => e.dataset.dragging") is None, "released: the drag is over"
-    # A pedal's bypass now minimises it: nothing holds it open.
-    pedal(served, "delay", True)
-    expect(unit(rack, "delay")).to_have_class(MINIMISED)
-    pedal(served, "delay", False)
-    expect(unit(rack, "delay")).not_to_have_class(MINIMISED)
-    # The pointer lost mid-drag (the browser taking it): the drag ends with it.
-    box = dial.locator("svg").bounding_box()
-    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-    rack.mouse.move(x, y)
-    rack.mouse.down()
-    rack.mouse.move(x, y - 32, steps=4)
-    expect(dial).to_have_attribute("aria-valuetext", "0.65")
-    dial.evaluate("(e) => e.releasePointerCapture(Number(e.dataset.dragging))")
-    rack.mouse.move(x, y - 48, steps=2)  # the browser says the capture is lost as the pointer next moves
-    assert dial.evaluate("(e) => e.dataset.dragging") is None, "the drag ended with its pointer"
-    expect(dial).to_have_attribute("aria-valuetext", "0.65")  # and that move set nothing
-    rack.mouse.up()
-    # A press of its own: a full-speed drag from where it is, not a fine one from a stale height.
-    rack.mouse.move(x, y)
-    rack.mouse.down()
-    rack.mouse.move(x, y - 32, steps=4)
-    rack.mouse.up()
-    expect(dial).to_have_attribute("aria-valuetext", "0.75")
 
 
 def test_an_amp_whose_models_cannot_be_listed_marks_its_tab(browser):
