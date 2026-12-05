@@ -11571,14 +11571,39 @@ function renderDesk(regions, model = null, unsaved = null) {
 // ---------------------------------------------------------------- render
 
 function currentScreen() {
-  // The desk (#desk), the new screen being built beside these three: only
-  // at its own address, until it can do all they do.
-  if (location.hash === "#desk") return "desk";
-  if (location.hash === "#stage") return "stage";
-  if (location.hash === "#new-rig") return "newrig";
-  if (location.hash === "" && matchMedia("(max-width: 640px)").matches) return "stage";
-  return "rack";
+  // The desk is the page, at every address and width (the plan's step 14).
+  return "desk";
 }
+
+// An old screen's address (`R.deskAddress`): put back to the page's own, and
+// what it meant opened on the desk once its frame is drawn. Read as the
+// page loads and on every change of address.
+let addressDue = null;
+function takeAddress() {
+  const said = R.deskAddress(location.hash);
+  if (!said) return;
+  history.replaceState(history.state, "", location.pathname + location.search);
+  addressDue = said;
+}
+
+// What an old address meant, on the desk: #new-rig's New rig form, on the
+// Rigs tab, as the Rig plate's name opens it (and only where it would: the
+// Rigs tab is live in Play, the form is Edit's).
+function openAddress() {
+  const said = addressDue;
+  addressDue = null;
+  if (!said || said.open !== "newrig") return;
+  const v = R.deskOpener("rig", { locked: state.locked, open: state.deskPanel.open });
+  if (v.held) return;
+  state.deskLib.newOpen = !state.locked;
+  if (!v.open) {
+    deskArmClear();
+    state.deskPanel.open = { kind: "library", name: v.tab, from: "rig" };
+    deskLibraryOpened(v.tab);
+  }
+  if (state.deskLib.newOpen) { inBackground("roles", refreshRoles); inBackground("rig channels", () => refreshAllRigChannels(true)); }
+}
+takeAddress();
 
 // How many draws began inside another (none should), for the browser tests.
 let renderDepth = 0, rendersNested = 0;
@@ -11624,6 +11649,7 @@ function renderOnce() {
         inBackground("rig channels", () => refreshAllRigChannels(true));
       }
     }
+    if (addressDue) openAddress();
     settleEdits();
     settleDismissed();
     state.activity.items = [];
@@ -11680,6 +11706,7 @@ window.addEventListener("storage", (event) => {
 
 // Only a change of screen closes what was open.
 window.addEventListener("hashchange", () => {
+  takeAddress();
   if (currentScreen() !== state.screen) {
     state.open.clear(); state.peeked.clear(); state.drawer = null; state.songBand.open = false;
     // A pedal's panel, opened on one screen, does not open on the next.
