@@ -22,6 +22,7 @@ on the web UI instead ([user guides](../guide/README.md)).
 | `probes` | where selftest would inject and listen for a rig | [Environment](environment.md#selftest-and-its-probes) |
 | `save` | capture the running Sushi into a rig file of channels, without the agent | [The v1 workflow](v1-workflow.md#saving) |
 | `push`, `capture` | build a rig.yaml in a running Sushi; read its parameter state (`panel` and `listen`, the Open Stage Control panel's, are retired, and so are the v1 configs) | [The v1 workflow](v1-workflow.md) |
+| `playlog` | what the rig did the last time it was played, or on a given day; `--bundle` packs it to send | [below](#the-play-log) |
 | `recorder` | the process a rig of channels starts so the web UI can record; not run by hand | [The agent](agent.md#recording-from-the-web-ui) |
 
 ## Running the rig
@@ -136,6 +137,28 @@ even when `up` itself was started with SIGINT ignored (a script's `&`, #236).
 
 Running `./sushi -c <config>` by hand, outside these commands, needs `LV2_PATH`
 set: see [Plugins](plugins.md#lv2_path).
+
+## The play log
+
+```bash
+sushi-rig playlog              # the last session the agent logged with a rig up
+sushi-rig playlog 2026-12-05   # one day
+sushi-rig playlog --bundle     # and a .tar.gz of its day files and the summary, to send
+sushi-rig playlog --json       # the summary as data
+```
+
+The agent writes the play log by itself whenever a rig is up
+([the agent](agent.md#the-play-log)). `playlog` summarises it: per song (or
+rig) the time played, peak and p95 DSP load, xruns and the worst minute; the
+start, switch and restart times with their phases; the latency chain and the
+round trip it predicts, as reported, not measured; the range of temperatures
+(the CPU's, and the ACPI zones'); and the log's own CPU time. A session ends
+where the log has a gap of 15 minutes. `--bundle` prints the path it wrote
+(under the play log's folder, in `bundles/`, or `-o FILE`), with the home
+folder and the host's names taken out of every file in it; three hours of
+samples like the container's came to about 1 MB, 50 KB compressed, measured
+before samples were made smaller (an upper estimate: the rig's has more
+nodes). `--dir` reads another folder.
 
 ## Checking a config: `verify`
 

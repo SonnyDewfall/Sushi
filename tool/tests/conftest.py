@@ -97,6 +97,14 @@ def _no_test_reads_the_live_graph(monkeypatch):
     monkeypatch.setattr(transport, "_live_jack_names", lambda: GraphAsWritten())
 
 
+@pytest.fixture(autouse=True)
+def _the_play_log_writes_to_the_tests_own_folder(tmp_path, monkeypatch):
+    """The play log is on by default in every agent `serve` starts
+    (playlog.py), test_phone.py's agents in a subprocess included: no test
+    writes to the real `~/.local/state/sushi-rig/playlogs/`."""
+    monkeypatch.setenv("SUSHI_RIG_PLAY_LOG_DIR", str(tmp_path / "playlogs"))
+
+
 @pytest.fixture
 def real_dump() -> dict:
     """The real `--dump-plugins` output captured from Sushi 1.3.0.

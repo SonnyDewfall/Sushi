@@ -55,6 +55,20 @@ def recorder_socket() -> Path:
     return runtime_dir() / "recorder.sock"
 
 
+def state_dir() -> Path:
+    """Where what must outlive a logout is kept: `$XDG_STATE_HOME/sushi-rig`,
+    or `~/.local/state/sushi-rig` without it (the XDG default). Not the
+    runtime dir, which is tmpfs and cleared at logout."""
+    base = os.environ.get("XDG_STATE_HOME")
+    root = Path(base) if base and Path(base).is_absolute() else Path.home() / ".local" / "state"
+    return root / "sushi-rig"
+
+
+def playlog_dir() -> Path:
+    """The play log's day files (`playlog.py`)."""
+    return state_dir() / "playlogs"
+
+
 def agent_path() -> Path:
     """Where a running agent says where it listens (#29), so the CLI finds an
     agent started with another `--port` or `--host` instead of acting

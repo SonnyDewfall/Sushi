@@ -2068,3 +2068,85 @@ back (at Sonny's word; MANIFEST, 2026-11-14), with no figures kept. Still not
 run on the rig: a stereo dry tap, the engine's own match by JACK alias, which
 is the second line when the first resolution cannot read the graph, and a
 stop, switch or model change made while a take is recording.
+
+## The play log
+
+The agent records what the rig did while it was played, by itself, with
+nothing to start: whenever a rig is up and the agent runs (as a service, or
+from a terminal), it appends JSON lines to
+`$XDG_STATE_HOME/sushi-rig/playlogs/YYYY-MM-DD.jsonl` (`~/.local/state/...`
+without it), one file per local day. Thirty days are kept and the files are
+held under 50 MB together, the oldest day going first; today's is never
+deleted, and should it alone reach the cap nothing more is written that day.
+`sushi-rig playlog` reads it back ([Commands](commands.md#the-play-log)).
+It is `playlog.py`; its docstring has the detail.
+
+| Line | When | What |
+|---|---|---|
+| `sample` | every 10 s while a rig is up | the rig, its run and the setlist's song; from pw-top, when the sample has a run (below): quantum and rate as granted, DSP load, the rig's xruns since the last run (`xruns`, the nodes the page's XRUNS tile counts) and the audio device's apart (`device_xruns`); CPU% and RSS from `/proc` for Sushi, Carla, the recorder, PipeWire and the agent; from `/sys` only cheap files: the CPU governor and clock, and the CPU's own temperature (coretemp, k10temp or zenpower hwmon) if there is one; pages connected, a count and total handler time per route (by its path pattern; anything else is `other`), MIDI messages heard, whether a take records; and `cost`, the sample's own CPU time and which pw-top run it had |
+| `sys` | at a run's start and end, at an xrun burst (at most once a minute), and every 5 min | what is read through ACPI or the embedded controller, which can stall a CPU: mains, the battery's percent and status, the ACPI thermal zones. At a run's start also each rig process's thread scheduling, read once: thread count, policies and the highest realtime priority (are Sushi's audio threads SCHED_FIFO?) |
+| `latency` | at each start, switch, amp restart and graph change (a node or the quantum changed between samples), once a pw-top run has shown the granted quantum; with the requested one, saying why, if pw-top does not list the rig's nodes or has not run a minute after the run began | the chain from the guitar's capture port to the monitors' playback port, read from one `pw-dump` (read-only): each device's ALSA period, period count and headroom, the latency PipeWire states on each port, the quantum, each plugin's declared latency (an LV2 latency port, which Sushi shows as a parameter named `latency`), and the predicted round trip in frames and ms. `quantum_from` says whether the quantum and rate are pw-top's (the graph's grant) or, with no pw-top run of that rig to go on, the requested ones and why. **Labelled "reported, not measured"**: the interface's converters and USB are in no report, and only a loopback cable measures them |
+| `event` | as it happens | starts, stops and restarts with their phases (prepare, qpwgraph, each child's spawn, Sushi's gRPC up, the links checked, the amp's knobs) and their time; switches with how they went; amp model restarts; a child's exit, at the next sample; a problem the page's Broken band would show, raised and cleared; an xrun burst (more than 3 of the rig's in a sample); a take started and stopped; the agent's start and stop |
+| `meta` | at the top of each file and at each rig start | the versions of Python, elkpy, Sushi, PipeWire and the kernel, the machine file's SHA-256 (not its name, nor its contents), the checkout's commit, the log's settings |
+
+**pw-top, and so PipeWire's profiler, is not run for the log alone more than
+once a minute.** A page open on LOAD runs it every two seconds anyway; a
+sample uses that run when there is a fresh one (`cost.pw_top: "shared"`). With
+no page, the log runs it itself at most every 60 s (`"own"`), counted from the
+last run it had, and the samples between have none (`"none"`; no load or
+quantum in them). pw-top's ERR counts are cumulative, so the xruns since the
+last run stay exact; the load is a snapshot a minute apart. A live switch is
+the same run (the same supervisor and start), so its nodes' counts go on
+rather than being counted again from zero. A page's run from before a run was
+first seen (a restart while a page is open) is not used for it: the old
+Sushi's cumulative counts would read as the new one's xruns.
+
+**Private.** Machine files are named after the host, so no line holds one's
+name. The home folder (written `~`) and the host's names (`<host>`, in any
+case, as a whole token only) are taken out of every value as it is queued,
+failure reasons, `pw-dump`'s errors and what is written as its `repr`
+included, from each file's first `meta`, and again from each file `--bundle`
+packs. A host named as a process or node the log writes about (`sushi`,
+`carla`, `pipewire`, a node pw-top lists) is left alone, so the log keeps its
+own words.
+
+**What it costs.** No process is left running and no client joins the audio
+graph: a sample is reads of `/proc` for the rig's known processes (found once
+at a run's start; Sushi is an AppImage, so its wrapper's descendants are
+looked for then too) and of cpufreq and hwmon, and a pw-top run as above; a
+latency line is one `pw-dump` and a read of Sushi's plugins over gRPC, on a
+start or a change only. Nothing touches the audio thread, and everything that
+blocks runs off the event loop. Measured in a container against a private
+PipeWire 1.0.5 and Sushi 1.3.0, before the changes above made a sample
+lighter: about 1.2 ms of CPU a sample (median of 12, worst 4 ms), an append of
+about 0.15 ms, about 1 KB a sample (some 370 KB an hour). **A log that fails
+never touches the rig or the agent**: every call the agent makes into it is
+guarded, and a full or read-only disk, an unreadable `/sys`, a bug in it, is
+said once on the agent's stderr and the log backs off (60 s, doubling to
+15 min), saying how many lines it lost when it writes again.
+
+**Sushi's own timings are not read.** Turning them on (`--timing-statistics`
+or `SetTimingsEnabled`) raised Sushi's busy time per cycle from about 505 µs
+to 595-765 µs in the container above (quantum 256, one Rubber Band plugin), so
+the log leaves them off and does not ask for them.
+
+**Only a rig the agent can see is sampled.** Through the agent (the page, a
+pedal, or `sushi-rig up` while the agent runs, which asks it) a start is an
+event with its phases, followed by the samples and a latency line. A rig
+started without the agent (`up --direct`, or `up` with no agent running) is
+started by the forked supervisor, which runs no log, and the CLI writes none
+and says nothing of one: such a rig is not sampled. An agent that is running,
+or is started later, finds it up at its next sample and records it from there
+(`why: "rig_seen"`, with no start event or phases).
+
+**Off, for emergencies.** `sushi-rig agent --no-play-log`, or
+`SUSHI_RIG_PLAY_LOG=0` in the agent's environment (or `off`, `no`, `false`;
+`systemctl --user edit sushi-rig-agent.service` for the service).
+`--play-log-interval SECONDS` or `SUSHI_RIG_PLAY_LOG_INTERVAL` changes the
+10 s; `SUSHI_RIG_PLAY_LOG_DIR` the folder. The agent says on start which it
+is: `play log: every 10 s while a rig is up, in ...`, or `play log: off (...)`.
+
+**Not yet run on the rig machine.** The iD14's latency params, the laptop's
+`/sys` (the container has no cpufreq, hwmon, thermal or power-supply files),
+the audio threads' scheduling, and the cost there, are the next play's to
+show.
