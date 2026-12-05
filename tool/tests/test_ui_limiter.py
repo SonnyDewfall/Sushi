@@ -15,6 +15,9 @@ pytest.importorskip("aiohttp")
 from test_ui import blank, browser, rigjs, served  # noqa: E402,F401
 from test_ui_tabs import tab  # noqa: E402
 
+# Read by test_ui_desk_ported_mix.py from here.
+from sushi_rig.rigfile import MASTER_GAIN_MAX, level_to_gain  # noqa: E402,F401
+
 
 def test_the_master_stops_at_unity_and_a_channel_still_reaches_plus_six(blank):
     out = rigjs(blank, """
