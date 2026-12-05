@@ -14,16 +14,16 @@ Step 14 made the desk the page at `/` and removed the rack, the stage and New ri
 | | ids |
 |---|---|
 | replaced | 206 |
-| ported | 152 |
-| ported (part) | 34 |
+| ported | 159 |
+| ported (part) | 39 |
 | dropped by design | 18 |
 | gap (removed, no counterpart) | 3 |
-| **removed or ported, in the table** | **413** |
+| **removed or ported, in the table** | **425** |
 | desk tests edited, or removed as contrasts (section 2) | 32 |
 | kept tests edited (section 3) | 6 |
-| not migrated, still in the tree and failing (section 4) | 103 |
-| &nbsp;&nbsp;of which portable | 34 |
-| &nbsp;&nbsp;of which gap | 69 |
+| not migrated, still in the tree and failing (section 4) | 91 |
+| &nbsp;&nbsp;of which portable | 20 |
+| &nbsp;&nbsp;of which gap | 71 |
 
 A parametrised test counts once per parameter.
 
@@ -398,13 +398,20 @@ A parametrised test counts once per parameter.
 | `test_ui_stage.py::test_while_a_switch_runs_the_dropdown_is_off_and_says_what_is_running` | while a switch runs, the rig dropdown and Stop are off and the activity says what runs; after, the notice says it was live | `test_ui_desk_ported_stage.py::test_while_a_switch_runs_the_dropdown_is_off_and_says_what_is_running` | ported | the Rigs tab's Switch keys and the Rig plate's Stop off; the line busy |
 | `test_ui_tabs.py::test_a_bypass_from_a_pedal_or_another_device_minimises_the_row_on_every_page` | a bypass from a pedal or another device minimises the row on every page | none | dropped by design | PLAN.md section 1: "Nothing moves. No control changes place or size with state, and a test holds that."; as above |
 | `test_ui_tabs.py::test_a_bypassed_plugin_is_a_slim_row_its_name_its_switch_and_its_mono_badge` | a bypassed plugin is a slim row its name its switch and its mono badge | none | dropped by design | PLAN.md section 1: "Nothing moves. No control changes place or size with state, and a test holds that."; the desk fades an off unit in place: test_ui_desk_rack.py::test_a_light_switched_elsewhere_is_shown_and_the_unit_fades |
+| `test_ui_tabs.py::test_a_channel_that_leaves_the_rig_leaves_its_tab_for_the_first` | a channel that leaves the rig takes its tab with it, and the first opens | `test_ui_desk_ported_tabs.py::test_a_channel_that_leaves_the_rig_leaves_its_tab_for_the_first` | ported | the desk rack's chains |
+| `test_ui_tabs.py::test_a_fader_drag_and_the_save_as_name_survive_a_pedal_and_a_tab_switch` | a strip's fader drag and the Save as name being typed survive pedals and the page's own tab switch | `test_ui_desk_ported_tabs.py::test_a_fader_drag_and_the_save_as_name_survive_a_pedal_and_a_tab_switch` | ported | the Rigs tab's Save as field, the vocal strip's fader, the desk rack's chains, the master |
+| `test_ui_tabs.py::test_a_half_typed_value_survives_a_pedal_a_tab_switch_elsewhere_and_its_neighbours_resizing` | a half-typed value survives pedals and another device's tab switch, and nothing is sent until Enter | `test_ui_desk_ported_tabs.py::test_a_half_typed_value_survives_a_pedal_a_tab_switch_elsewhere_and_its_neighbours_resizing` | ported | the delay panel's value field; the units' lights |
+| `test_ui_tabs.py::test_a_knob_drag_survives_a_tab_switch_elsewhere_a_pedal_and_its_neighbours_resizing` | a knob drag survives another device's tab switch and pedals bypassing the units round it, which moved it on the page | `test_ui_desk_ported_tabs.py::test_a_knob_drag_survives_a_tab_switch_elsewhere_a_pedal_and_its_neighbours_resizing` | ported (part) | a unit's dial in the rack and the units' lights; missing: the dragged row moving on the page, as the desk's units keep their size (it is asserted that nothing moved) |
 | `test_ui_tabs.py::test_a_knob_focused_before_its_profile_arrives_keeps_the_focus_and_turns` | a knob focused before its profile arrives keeps the focus and turns | `test_ui_desk_rack.py::test_the_dials_wait_for_the_profiles_and_are_drawn_once` | replaced | holds "profiles"; the desk holds the chain until the profiles answer, so nothing is focused before them |
 | `test_ui_tabs.py::test_a_minimised_row_is_tapped_open_without_switching_it_on_and_closes_with_its_tab` | a minimised row is tapped open without switching it on and closes with its tab | none | dropped by design | PLAN.md section 1: "Nothing moves. No control changes place or size with state, and a test holds that."; as above; a unit's other controls open in the panel |
 | `test_ui_tabs.py::test_a_pedals_bypass_moves_the_focus_from_what_it_hides_to_the_rows_name` | a pedals bypass moves the focus from what it hides to the rows name | none | dropped by design | PLAN.md section 1: "Nothing moves. No control changes place or size with state, and a test holds that."; a pedal's bypass hides nothing on the desk |
+| `test_ui_tabs.py::test_a_plugin_added_moved_or_removed_lands_in_its_own_tab` | a plugin added, moved or removed lands in its own tab, counted with its tab closed, the ends not offered | `test_ui_desk_ported_tabs.py::test_a_plugin_added_moved_or_removed_lands_in_its_own_tab` | ported | the desk rack's chains, the units' ears and their titles at the ends |
 | `test_ui_tabs.py::test_a_refusal_and_a_crash_are_seen_whatever_tab_is_open` | a refusal and a crash are seen whatever tab is open | `test_ui_desk.py::test_each_fault_lights_its_own_lamp_red_with_its_words_in_the_title` | replaced | holds "crash"; the lamps do not depend on the tab |
+| `test_ui_tabs.py::test_a_rig_of_one_channel_still_has_its_tab_and_master` | a rig of one channel still has its tab and Master, and Master's strip is marked open | `test_ui_desk_ported_tabs.py::test_a_rig_of_one_channel_still_has_its_tab_and_master` | ported (part) | the desk rack's chains; missing: the open tab's strip marked (STRIPTAB) |
 | `test_ui_tabs.py::test_a_rig_that_is_down_has_no_tabs_and_says_so` | a rig that is down has no tabs and says so | none | dropped by design | PLAN.md section 1: "Nothing moves. No control changes place or size with state, and a test holds that."; the desk keeps the tabs while no rig is loaded: test_ui_desk_phone.py::test_what_a_rig_laid_out_is_kept_while_none_is_loaded |
 | `test_ui_tabs.py::test_a_rig_with_no_amp_says_so_in_the_first_channels_tab` | a rig with no amp says so in the first channels tab | `test_ui_desk_amp.py::test_a_rig_with_no_amp_is_offered_one_in_the_guitar_channels_panel` | replaced | holds "Add amp" |
 | `test_ui_tabs.py::test_a_row_being_dragged_or_typed_in_stays_open_when_a_pedal_bypasses_it` | a row being dragged or typed in stays open when a pedal bypasses it | none | dropped by design | PLAN.md section 1: "Nothing moves. No control changes place or size with state, and a test holds that."; no unit closes on the desk |
+| `test_ui_tabs.py::test_a_v1_run_has_a_tab_per_track_and_no_master` | a v1 run has a tab per track and no master, no strips, no amp, and the inputs say why | `test_ui_desk_ported_tabs.py::test_a_v1_run_has_a_tab_per_track_and_no_master` | ported (part) | the desk rack's chains, the units' lights, the Amp and Record lamps; missing: the inputs' why, as a v1 run has no strip whose panel would say it (the Record lamp says the run is v1) |
 | `test_ui_tabs.py::test_another_rig_takes_no_input_from_the_rig_before_while_its_plugins_are_read` | another rig takes no input from the rig before while its plugins are read | `test_ui_desk_rack.py::test_a_switch_to_another_rig_draws_its_chain_once_with_its_plugins` | replaced | holds "switch" |
 | `test_ui_tabs.py::test_at_phone_width_long_channels_tabs_do_not_make_the_page_scroll_sideways[320-a wider fallback font]` | at phone width long channels tabs do not make the page scroll sideways | `test_ui_desk_phone.py::test_nothing_scrolls_sideways_with_one_four_or_six_channels_and_long_names` | replaced | holds "scroll" |
 | `test_ui_tabs.py::test_at_phone_width_long_channels_tabs_do_not_make_the_page_scroll_sideways[320-page fonts]` | at phone width long channels tabs do not make the page scroll sideways | `test_ui_desk_phone.py::test_nothing_scrolls_sideways_with_one_four_or_six_channels_and_long_names` | replaced | holds "scroll" |
@@ -417,7 +424,12 @@ A parametrised test counts once per parameter.
 | `test_ui_tabs.py::test_the_amps_tab_is_kept_for_the_run_when_the_rack_is_left_and_come_back_to` | the amps tab is kept for the run when the rack is left and come back to | none | dropped by design | PLAN.md step 14: "`#desk` becomes the page. The old rack, stage and New rig screens go"; there is no other screen to leave the rack for |
 | `test_ui_tabs.py::test_the_amps_tab_is_the_running_rigs_and_moves_only_with_the_run` | the amps tab is the running rigs and moves only with the run | `test_ui_desk_amp.py::test_the_amp_is_pinned_on_the_guitars_tab_where_it_is_not_the_first` | replaced | holds "guitar" |
 | `test_ui_tabs.py::test_the_first_chain_is_drawn_with_its_profiles_so_its_rows_are_final` | the first chain is drawn with its profiles so its rows are final | `test_ui_desk_rack.py::test_the_dials_wait_for_the_profiles_and_are_drawn_once` | replaced | holds "profiles" |
+| `test_ui_tabs.py::test_the_open_tab_is_remembered_in_this_browser_for_this_rig` | the open tab is remembered in this browser for this rig, not another browser, not another rig, not a channel gone | `test_ui_desk_ported_tabs.py::test_the_open_tab_is_remembered_in_this_browser_for_this_rig` | ported | the desk rack's chains, through reloads and a switch |
 | `test_ui_tabs.py::test_the_page_works_with_no_storage_and_remembers_nothing` | the page works with no storage and remembers nothing | `test_ui_desk_rig.py::test_with_storage_refusing_the_rig_is_kept_for_the_pages_life_only` | replaced | holds "storage=False" |
+| `test_ui_tabs.py::test_the_tabs_are_a_tablist_the_arrows_move_and_the_panel_is_named_by_its_tab` | the tabs are a tablist with one tab stop, the arrows, Home and End move, and the panel is named by its tab | `test_ui_desk_ported_tabs.py::test_the_tabs_are_a_tablist_the_arrows_move_and_the_panel_is_named_by_its_tab` | ported (part) | the desk rack's row of chains; the panel named by aria-label; missing: aria-labelledby and aria-controls between the panel and the tab |
+| `test_ui_tabs.py::test_the_tabs_stay_while_a_command_runs_as_the_strips_do` | the tabs, and the one open, stay while a command runs | `test_ui_desk_ported_tabs.py::test_the_tabs_stay_while_a_command_runs_as_the_strips_do` | ported (part) | the desk rack's chains and the Rig plate's "Starting"; missing: the empty rack's word while the rig changes, which the desk does not draw |
+| `test_ui_tabs.py::test_the_updaters_stay_flat_as_tabs_are_chosen_and_rows_opened` | the updaters stay flat as tabs are chosen and rows opened, three times over | `test_ui_desk_ported_tabs.py::test_the_updaters_stay_flat_as_tabs_are_chosen_and_rows_opened` | ported | the desk rack's chains and the units' More |
+| `test_ui_tabs.py::test_undo_save_and_the_unsaved_count_are_as_they_were_whatever_tab_is_open` | Undo, Save and the unsaved count are the same whatever tab is open, and Revert is offered | `test_ui_desk_ported_tabs.py::test_undo_save_and_the_unsaved_count_are_as_they_were_whatever_tab_is_open` | ported | a panel dial, a unit's light, the desk's Undo, Save on the Rig plate, the Rigs tab's Revert |
 | `test_ui_takes.py::test_a_broken_take_is_flagged_when_it_stops` | a take with problems is flagged at its stop, the first problem said | `test_ui_desk_ported_takes.py::test_a_broken_take_is_flagged_when_it_stops` | ported (part) | all but role=alert: the desk's line is role=status; marked by its tone, the words in its title and Messages |
 | `test_ui_takes.py::test_a_phone_sees_the_takes_folder_and_no_open_button` | a phone sees the takes folder and no open button | `test_ui_desk_tabs.py::test_from_a_phone_open_folder_stays_in_its_place_off_and_says_why` | replaced | holds "phone" |
 | `test_ui_takes.py::test_a_stop_says_the_take_its_folder_and_its_verdict` | a stop names the take, its folder and its verdict, fitting a phone | `test_ui_desk_ported_takes.py::test_a_stop_says_the_take_its_folder_and_its_verdict` | ported (part) | all but the typed take name: the desk has no take-name field (TAKENAME), so the take has the agent's default name |
@@ -509,7 +521,7 @@ Desk tests were edited only where they referred to an old screen as a contrast. 
 
 ## 4. Not migrated: old-page tests still in the tree, classified
 
-These 103 tests drive the rack or the stage, which are gone. None is deleted: each is still in the tree and still failing. Each is classified here, by reading the desk test's asserts, not its name. A parametrised test's parameters share one class.
+These 91 tests drive the rack or the stage, which are gone. None is deleted: each is still in the tree and still failing. Each is classified here, by reading the desk test's asserts, not its name. A parametrised test's parameters share one class.
 
 - **replaced**: a desk test already holds what it held; it is named. These can be removed with a section 1 row.
 - **portable**: the desk does it, but no desk test holds it yet; the test needs rewriting against the desk.
@@ -518,9 +530,9 @@ These 103 tests drive the rack or the stage, which are gone. None is deleted: ea
 
 | class | ids | functions |
 |---|---|---|
-| portable | 34 | 27 |
-| gap | 69 | 50 |
-| **total** | **103** | **77** |
+| portable | 20 | 13 |
+| gap | 71 | 52 |
+| **total** | **91** | **65** |
 
 ### Feature gaps for the owner
 
@@ -535,8 +547,9 @@ Every gap above, grouped by what the player loses, with the three gaps removed i
 | STEPS | The stage's half-dB step buttons on a volume: one press moves 0.5 dB, a hold repeats and always stops, and the master stops at 0 dB. | M | `test_ui_limiter.py::test_a_master_over_the_top_is_not_turned_down_by_a_step_up`<br>`test_ui_stage.py::test_a_held_step_button_repeats_at_a_steady_rate_and_stops_when_let_go`<br>`test_ui_stage.py::test_a_hold_keeps_the_visualiser_away_and_its_dismissal_steps_nothing`<br>`test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[slid off the button]`<br>`test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[the lock engaged]`<br>`test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[the page hidden]`<br>`test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[the region drawn again]`<br>`test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[the window losing the focus]`<br>`test_ui_stage.py::test_a_hold_whose_release_is_never_heard_stops_at_six_db`<br>`test_ui_stage.py::test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[1280]`<br>`test_ui_stage.py::test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[320]`<br>`test_ui_stage.py::test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[390]`<br>`test_ui_stage.py::test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[1280]`<br>`test_ui_stage.py::test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[320]`<br>`test_ui_stage.py::test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[390]` |
 | ADDCHAN | Add channel to the running rig, new or copied from another rig's channel, with the reload it then offers; and a channel in the file but not yet playing shown as one (the desk draws strips from what plays, so it has none to remove). | M | `test_ui.py::test_a_channel_is_added_to_the_running_rig_and_a_reload_is_offered`<br>`test_ui_channel_load.py::test_a_channel_is_added_from_another_rigs_channel`<br>`test_ui_channel_remove.py::test_a_channel_not_yet_playing_is_said_as_removed_from_the_file` |
 | SONGGUARD | A song pressed goes with what its list showed: a list changed since (a hand edit, a leave or another setlist played elsewhere) is refused as 'Changed elsewhere' and read again, and a list reopened shows nothing to press until it is read again. The desk's Go sends only the setlist and the song's place, so a reordered list plays a song its key did not name. | S | `test_ui_song_band.py::test_a_song_tapped_after_a_hand_reorder_is_refused_then_the_list_is_read_again`<br>`test_ui_song_band.py::test_a_song_tapped_after_a_leave_or_a_play_elsewhere_is_refused_and_nothing_switches[another played]`<br>`test_ui_song_band.py::test_a_song_tapped_after_a_leave_or_a_play_elsewhere_is_refused_and_nothing_switches[left]`<br>`test_ui_song_band.py::test_reopened_the_list_shows_nothing_to_tap_until_it_is_read_again` |
-| HELDSLOT | The rack drawn as the chain is while a dial is held: on the desk, a plugin added from elsewhere ahead of a held unit leaves that unit's place as it was until the dial is let go, so a name is shown twice and another not at all. | S | `test_ui_library.py::test_another_devices_add_and_remove_keep_a_drag_under_way_and_rebuild_no_row` |
+| HELDSLOT | The rack drawn as the chain is while a dial is held: on the desk, a plugin added from elsewhere ahead of a held unit leaves that unit's place as it was until the dial is let go, so a name is shown twice and another not at all. | S | `test_ui_library.py::test_another_devices_add_and_remove_keep_a_drag_under_way_and_rebuild_no_row`<br>`test_ui_tabs.py::test_a_drag_and_a_typed_value_survive_a_plugin_added_and_one_moved_from_elsewhere` |
 | RUNGUARD | A library opened for one run adds nothing to the next: after a switch or a restart it says the rig changed since it was opened, and its adds stay off until it is opened again. The desk's Plugins tab follows the rig up and adds to the new run at the place chosen before. | S | `test_ui_library.py::test_a_drawer_open_across_a_switch_adds_nothing_to_the_rig_switched_to`<br>`test_ui_library.py::test_the_open_drawer_turns_its_adds_off_while_the_rig_restarts_and_stays_off_for_the_new_run` |
+| STRIPTAB | A channel's strip opens its chain's tab, and the strip of the tab open is marked as open; on the desk a strip opens nothing and none is marked. | S | `test_ui_tabs.py::test_a_strip_opens_its_tab_and_the_open_tabs_strip_is_marked`<br>`test_ui_tabs.py::test_a_rig_of_one_channel_still_has_its_tab_and_master` (ported (part): the open tab's strip marked) |
 | RIGBOX | New rig, Save as and Revert at the top of the rigs, in view with a dozen rigs (the owner's #257). On the desk they are under the Rigs tab's list, out of view with a dozen rigs; Stop and Save, on the Rig plate, are always in view. | S | `test_ui_rig_box.py::test_on_a_laptop_the_five_are_in_view_without_scrolling_with_a_dozen_rigs[1440x900]` (ported (part): New rig, Save as and Revert in view) |
 | NOTPLAYING | Pedals says 'Not playing yet' for a pedal map the file has and the running rig does not, with Restart beside it. | S | `test_ui_midi_assign.py::test_a_file_whose_map_waits_for_a_restart_offers_it_in_pedals` (gap, removed in section 1) |
 | DRIVENVOL | A volume fader with a pedal on it says 'driven by pedal' (the desk says 'Pedal sets it' only for a blend). | S | `test_ui_midi_assign.py::test_a_pedal_on_a_channels_volume_from_its_strip` (ported (part): 'driven by pedal') |
@@ -676,23 +689,17 @@ Every gap above, grouped by what the player loses, with the three gaps removed i
 | `test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[320]` | gap | STEPS |  |
 | `test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[390]` | gap | STEPS |  |
 
-**test_ui_tabs.py** (37)
+**test_ui_tabs.py** (25)
 
 | id | class | replacement, or the line that drops it, or the feature | note |
 |---|---|---|---|
 | `test_a_cards_all_shows_what_its_profile_hides_and_hides_it_again` | portable |  | the panel's All |
-| `test_a_channel_that_leaves_the_rig_leaves_its_tab_for_the_first` | portable |  |  |
-| `test_a_drag_and_a_typed_value_survive_a_plugin_added_and_one_moved_from_elsewhere` | portable |  |  |
+| `test_a_drag_and_a_typed_value_survive_a_plugin_added_and_one_moved_from_elsewhere` | gap | HELDSLOT | found in Phase B: with the delay's dial held, slap added after overdrive from elsewhere; checked live on the fake: the rack showed overdrive, slap, delay, delay (octave not shown) while the dial was held |
 | `test_a_drag_ends_cleanly_when_its_pointer_is_lost_and_a_reorder_keeps_the_dragged_row` | portable |  |  |
 | `test_a_drag_survives_a_plugin_added_and_moved_while_their_plugins_are_read_slowly` | portable |  |  |
-| `test_a_fader_drag_and_the_save_as_name_survive_a_pedal_and_a_tab_switch` | portable |  |  |
 | `test_a_failed_live_keeps_the_amp_card_where_it_is_and_a_drag_on_its_fader` | portable |  |  |
-| `test_a_half_typed_value_survives_a_pedal_a_tab_switch_elsewhere_and_its_neighbours_resizing` | portable |  | the panel's value field |
-| `test_a_knob_drag_survives_a_tab_switch_elsewhere_a_pedal_and_its_neighbours_resizing` | portable |  | a desk dial drag through another page's tab switch and a pedal |
 | `test_a_log_trimmed_past_the_rig_switch_is_no_switch` | portable |  |  |
-| `test_a_plugin_added_moved_or_removed_lands_in_its_own_tab` | portable |  |  |
 | `test_a_profile_arriving_under_a_drag_waits_for_the_drag_to_end` | portable |  |  |
-| `test_a_rig_of_one_channel_still_has_its_tab_and_master` | portable |  |  |
 | `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[overdrive row, a move button]` | portable |  |  |
 | `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[overdrive row, a value field]` | portable |  |  |
 | `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[overdrive row, the dial]` | portable |  |  |
@@ -700,9 +707,8 @@ Every gap above, grouped by what the player loses, with the three gaps removed i
 | `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[overdrive row, the switch]` | portable |  |  |
 | `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[slim row, the name]` | portable |  |  |
 | `test_a_row_rebuilt_gives_the_focus_back_to_the_same_control[slim row, the switch]` | portable |  |  |
-| `test_a_strip_opens_its_tab_and_the_open_tabs_strip_is_marked` | portable |  | a desk strip opening its tab, if the desk marks it |
+| `test_a_strip_opens_its_tab_and_the_open_tabs_strip_is_marked` | gap | STRIPTAB | found in Phase B: a desk strip opens no tab and none is marked; checked live on the fake: a press on the board strip's name, and on the strip, left the vocal tab open |
 | `test_a_switch_after_the_agent_restarted_is_read_as_another_rig` | portable |  |  |
-| `test_a_v1_run_has_a_tab_per_track_and_no_master` | portable |  |  |
 | `test_an_amp_that_stops_is_said_on_its_tab_while_another_is_open` | gap | TABMARKS | the Amp lamp says it; the tab is not marked |
 | `test_an_amp_whose_models_cannot_be_listed_marks_its_tab` | gap | TABMARKS |  |
 | `test_as_shipped_the_overdrive_has_no_all_since_its_profile_hides_only_its_own_bypass` | portable |  |  |
@@ -710,10 +716,5 @@ Every gap above, grouped by what the player loses, with the three gaps removed i
 | `test_nothing_moves_when_what_places_the_amp_arrives_late[answered past the wait]` | portable |  |  |
 | `test_one_unread_log_is_no_switch` | portable |  |  |
 | `test_the_amps_tab_waits_for_the_new_runs_own_tabs` | portable |  |  |
-| `test_the_open_tab_is_remembered_in_this_browser_for_this_rig` | portable |  |  |
 | `test_the_plugins_names_arriving_late_change_a_rows_text_and_nothing_else` | portable |  |  |
-| `test_the_tabs_are_a_tablist_the_arrows_move_and_the_panel_is_named_by_its_tab` | portable |  | the desk rack's tablist and arrow keys |
-| `test_the_tabs_stay_while_a_command_runs_as_the_strips_do` | portable |  |  |
 | `test_the_take_name_on_the_stage_survives_a_pedal_and_a_tab_switch_on_the_rack` | gap | TAKENAME |  |
-| `test_the_updaters_stay_flat_as_tabs_are_chosen_and_rows_opened` | portable |  |  |
-| `test_undo_save_and_the_unsaved_count_are_as_they_were_whatever_tab_is_open` | portable |  |  |

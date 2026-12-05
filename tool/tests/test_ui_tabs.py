@@ -250,25 +250,6 @@ def rack(browser, served):
     page.close()
 
 
-def test_the_tabs_are_a_tablist_the_arrows_move_and_the_panel_is_named_by_its_tab(rack):
-    expect(rack.get_by_role("tablist")).to_have_count(1)
-    tabs = rack.get_by_role("tablist").get_by_role("tab")
-    expect(tabs).to_have_count(3)
-    assert tabs.evaluate_all("(els) => els.map((e) => e.tabIndex)") == [0, -1, -1], "one stop in the tab order: the open tab"
-    expect(rack.get_by_role("tabpanel", name="board")).to_be_visible()
-    assert rack.get_by_role("tabpanel").get_attribute("aria-labelledby") == tab(rack, "board").get_attribute("id")
-    assert tab(rack, "board").get_attribute("aria-controls") == rack.get_by_role("tabpanel").get_attribute("id")
-    tab(rack, "board").focus()
-    for key, opened in (("ArrowRight", "vocal"), ("ArrowRight", "Master"), ("ArrowRight", "board"), ("ArrowLeft", "Master"),
-                        ("Home", "board"), ("End", "Master"), ("ArrowLeft", "vocal")):
-        rack.keyboard.press(key)
-        is_selected(rack, opened)
-        expect(tab(rack, opened)).to_be_focused()
-        expect(rack.get_by_role("tabpanel", name=opened)).to_be_visible()
-    expect(shown(rack)).to_have_text(["vocal_delay"])
-    assert tabs.evaluate_all("(els) => els.map((e) => e.tabIndex)") == [-1, 0, -1]
-
-
 def test_a_strip_opens_its_tab_and_the_open_tabs_strip_is_marked(rack, served):
     strips = rack.locator("nav.channels .strip")
     marked = rack.locator("nav.channels .strip.open")
@@ -303,88 +284,6 @@ def test_a_strip_opens_its_tab_and_the_open_tabs_strip_is_marked(rack, served):
     expect(marked).to_have_attribute("data-channel", "vocal")
 
 
-def test_the_open_tab_is_remembered_in_this_browser_for_this_rig(browser):
-    from test_ui import switch_to
-
-    with Served(save=True) as served:
-        page = rack_page(browser, served)
-        p = page.page
-        tab(p, "vocal").click()
-        p.reload()
-        p.wait_for_selector(".unit")
-        is_selected(p, "vocal")
-        expect(shown(p)).to_have_text(["vocal_delay"])
-        # Per device: another browser has its own, and starts on the first channel.
-        other = rack_page(browser, served)
-        is_selected(other.page, "board")
-        other.close()
-        # The rig changes (a switch to a rig with the same channels' names):
-        # the first channel, not the tab the rig before was left on.
-        switch_to(served, "second_board")
-        expect(p.locator(".rig-name")).to_have_text("second_board")
-        is_selected(p, "board")
-        expect(shown(p)).to_have_text(["overdrive", "octave", "delay"])
-        p.reload()
-        p.wait_for_selector(".unit")
-        is_selected(p, "board")
-        tab(p, "Master").click()
-        p.reload()
-        p.wait_for_selector(".strip .volume")
-        is_selected(p, "Master")
-        # A remembered channel the rig no longer has: the first channel.
-        p.evaluate("() => localStorage.setItem('sushi-rig.tab', JSON.stringify({rig: 'second_board', tab: 'keys'}))")
-        p.reload()
-        p.wait_for_selector(".unit")
-        is_selected(p, "board")
-        page.close()
-
-
-def test_a_channel_that_leaves_the_rig_leaves_its_tab_for_the_first(browser, served):
-    served.rig.add_track("keys")
-    page = rack_page(browser, served)
-    p = page.page
-    expect(p.get_by_role("tab")).to_have_text(["board", "vocal", "keys", "Master"])
-    tab(p, "keys").click()
-    is_selected(p, "keys")
-    with served.rig.lock:
-        del served.rig.chains["keys"]
-    expect(p.get_by_role("tab")).to_have_text(["board", "vocal", "Master"])
-    is_selected(p, "board")
-    expect(shown(p)).to_have_text(["overdrive", "octave", "delay"])
-    page.close()
-
-
-def test_the_tabs_stay_while_a_command_runs_as_the_strips_do(browser):
-    import threading
-    import urllib.request
-
-    with Served(save=True) as served:
-        page = rack_page(browser, served)
-        p = page.page
-        tab(p, "vocal").click()
-        handle = tab(p, "vocal").element_handle()
-        served.lifecycle.delay = 2.0
-
-        def busy():
-            request = urllib.request.Request(served.url + "/rig/up", data=b'{"config_name": "electric_board", "rig": true}',
-                                             headers={"Content-Type": "application/json"}, method="POST")
-            try:
-                urllib.request.urlopen(request, timeout=10).read()
-            except Exception:  # noqa: BLE001 -- refused (a rig is up): only the busy time matters
-                pass
-
-        thread = threading.Thread(target=busy)
-        thread.start()
-        expect(p.locator(".rack .empty")).to_have_attribute("title", "The rig is changing; the rack comes back when it is up.", timeout=4000)
-        expect(p.get_by_role("tab")).to_have_text(["board", "vocal", "Master"])
-        assert handle.evaluate("(e) => e.isConnected && e.getAttribute('aria-selected') === 'true'"), "the same tab, still open"
-        thread.join()
-        served.lifecycle.delay = 0
-        expect(shown(p)).to_have_text(["vocal_delay"])
-        is_selected(p, "vocal")
-        page.close()
-
-
 # --------------------------------------------------------------------------- #
 # Minimised rows
 # --------------------------------------------------------------------------- #
@@ -393,55 +292,6 @@ def test_the_tabs_stay_while_a_command_runs_as_the_strips_do(browser):
 # --------------------------------------------------------------------------- #
 # What a view change must not interrupt
 # --------------------------------------------------------------------------- #
-
-def test_a_knob_drag_survives_a_tab_switch_elsewhere_a_pedal_and_its_neighbours_resizing(browser, served):
-    here, there = rack_page(browser, served), rack_page(browser, served)
-    p = here.page
-    dial = slider(p, "delay Feedback")
-    box = dial.locator("svg").bounding_box()
-    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-    p.mouse.move(x, y)
-    p.mouse.down()
-    p.mouse.move(x, y - 32, steps=4)  # a tenth of the sweep
-    expect(dial).to_have_attribute("aria-valuetext", "0.45")
-    handle = dial.element_handle()
-    tab(there.page, "vocal").click()   # another device changes its tab: its own
-    pedal(served, "overdrive", True)   # a pedal bypasses the row above: it minimises
-    expect(unit(p, "overdrive")).to_have_class(MINIMISED)
-    pedal(served, "octave", False)     # and switches the one between on: it opens
-    expect(unit(p, "octave")).not_to_have_class(MINIMISED)
-    is_selected(p, "board")
-    assert dial.locator("svg").bounding_box()["y"] != box["y"], "the row being dragged moved on the page"
-    assert handle.evaluate("(e) => e.isConnected && document.activeElement === e"), "the same dial, still held"
-    p.mouse.move(x, y - 64, steps=4)   # the drag carries on from where it was
-    expect(dial).to_have_attribute("aria-valuetext", "0.55")
-    p.mouse.up()
-    until(lambda: abs(served.rig.info["delay"]["Feedback"]["value"] - 0.55) < 1e-6)
-    here.close()
-    there.close()
-
-
-def test_a_half_typed_value_survives_a_pedal_a_tab_switch_elsewhere_and_its_neighbours_resizing(browser, served):
-    here, there = rack_page(browser, served), rack_page(browser, served)
-    p = here.page
-    field = p.get_by_role("textbox", name="delay Feedback value", exact=True)
-    field.click()
-    p.keyboard.type("0.9")
-    handle = field.element_handle()
-    writes = len(served.rig.writes())
-    tab(there.page, "Master").click()
-    pedal(served, "overdrive", True)
-    expect(unit(p, "overdrive")).to_have_class(MINIMISED)
-    pedal(served, "octave", False)
-    expect(unit(p, "octave")).not_to_have_class(MINIMISED)
-    time.sleep(1.2)
-    assert handle.evaluate("(e) => e.isConnected && document.activeElement === e"), "the same field, still typed in"
-    expect(field).to_have_value("0.9")
-    assert len(served.rig.writes()) == writes, "nothing was committed for the player"
-    p.keyboard.press("Enter")
-    until(lambda: abs(served.rig.info["delay"]["Feedback"]["value"] - 0.9) < 1e-6)
-    here.close()
-    there.close()
 
 
 def test_a_drag_and_a_typed_value_survive_a_plugin_added_and_one_moved_from_elsewhere(browser):
@@ -484,48 +334,6 @@ def test_a_drag_and_a_typed_value_survive_a_plugin_added_and_one_moved_from_else
         page.close()
 
 
-def test_a_fader_drag_and_the_save_as_name_survive_a_pedal_and_a_tab_switch(browser):
-    with Served(save=True) as served:
-        page = rack_page(browser, served)
-        p = page.page
-        # The name being typed for Save as…
-        p.get_by_role("button", name="Save as…").click()
-        name = p.locator('input[name="rig-name"]')
-        name.click()
-        p.keyboard.type("board-2")
-        typed = name.element_handle()
-        pedal(served, "delay", True)
-        expect(unit(p, "delay")).to_have_class(MINIMISED)
-        assert typed.evaluate("(e) => e.isConnected && document.activeElement === e")
-        expect(name).to_have_value("board-2")
-        # A strip's fader, held down through a pedal's bypass and this
-        # page's own keys changing the tab.
-        fader = p.locator("nav.channels").get_by_role("slider", name="vocal volume")
-        box = fader.bounding_box()
-        y = box["y"] + box["height"] / 2
-        p.mouse.move(box["x"] + box["width"] * 0.6, y)
-        p.mouse.down()
-        until(lambda: served.rig.info["vocal_send"]["gain"]["value"] != pytest.approx(114 / 144))
-        first = served.rig.info["vocal_send"]["gain"]["value"]
-        held = fader.element_handle()
-        pedal(served, "delay", False)
-        expect(unit(p, "delay")).not_to_have_class(MINIMISED)
-        pedal(served, "overdrive", True)
-        expect(unit(p, "overdrive")).to_have_class(MINIMISED)
-        p.mouse.move(box["x"] + box["width"] * 0.3, y, steps=5)
-        p.mouse.up()
-        until(lambda: served.rig.info["vocal_send"]["gain"]["value"] < first - 0.01)
-        assert held.evaluate("(e) => e.isConnected && document.activeElement === e"), "the same fader"
-        # A tab chosen rebuilds no strip and not the header's master.
-        master = p.get_by_role("slider", name="Master volume").element_handle()
-        tab(p, "vocal").click()
-        is_selected(p, "vocal")
-        assert held.evaluate("(e) => e.isConnected") and master.evaluate("(e) => e.isConnected")
-        expect(name).to_have_value("board-2")
-        assert typed.evaluate("(e) => e.isConnected")
-        page.close()
-
-
 def test_the_take_name_on_the_stage_survives_a_pedal_and_a_tab_switch_on_the_rack(browser):
     """The stage is not #135's, and must not feel it: a name half typed for
     a take stays through a pedal's bypass and another device's tabs."""
@@ -548,20 +356,6 @@ def test_the_take_name_on_the_stage_survives_a_pedal_and_a_tab_switch_on_the_rac
         expect(p.locator(".card.minimised")).to_have_count(0)  # the stage's cards are as they were
         rack.close()
         stage.close()
-
-
-def test_the_updaters_stay_flat_as_tabs_are_chosen_and_rows_opened(rack):
-    first = rack.evaluate("() => window.sushiRigUpdaters()")
-    assert first["rack"] > 0
-    for _ in range(3):
-        for name in ("vocal", "Master", "board"):
-            tab(rack, name).click()
-        name_of(rack, "octave").click()
-        name_of(rack, "octave").click()
-        name_of(rack, "overdrive").click()
-        name_of(rack, "overdrive").click()
-    rack.wait_for_timeout(1200)  # a poll, to rebuild whatever it would
-    assert rack.evaluate("() => window.sushiRigUpdaters()") == first
 
 
 # --------------------------------------------------------------------------- #
@@ -592,76 +386,6 @@ def test_an_amp_that_stops_is_said_on_its_tab_while_another_is_open(browser):
 # Structure, the files, and the rigs that are not two channels and an amp
 # --------------------------------------------------------------------------- #
 
-def test_a_plugin_added_moved_or_removed_lands_in_its_own_tab(browser):
-    from ui_fake import MDA_DELAY, fixture_library
-
-    with Served(library=fixture_library) as served:
-        page = rack_page(browser, served)
-        p = page.page
-        assert post(served, "/live/add", {"track": "master", "uri": MDA_DELAY, "name": "bus_delay"})["ok"]
-        assert post(served, "/live/add", {"track": "vocal", "uri": MDA_DELAY, "name": "slap"})["ok"]
-        unsaved_count(p, 2)  # counted with their tabs closed
-        expect(shown(p)).to_have_text(["overdrive", "octave", "delay"])
-        tab(p, "Master").click()
-        expect(shown(p)).to_have_text(["bus_delay"])
-        tab(p, "vocal").click()
-        expect(shown(p)).to_have_text(["vocal_delay", "slap"])
-        # Moved from the page, on the tab that is open.
-        lock = p.locator("button.lock")
-        lock.click()
-        lock.click()
-        expect(lock).to_have_text("Lock off · editing")
-        expect(p.get_by_role("button", name="Move vocal_delay up", exact=True)).to_be_disabled()
-        p.get_by_role("button", name="Move slap up", exact=True).click()
-        until(lambda: served.rig.chains["vocal"] == ["slap", "vocal_delay", "vocal_send"])
-        expect(shown(p)).to_have_text(["slap", "vocal_delay"])
-        expect(p.get_by_role("button", name="Move slap up", exact=True)).to_be_disabled()
-        expect(p.get_by_role("button", name="Move vocal_delay down", exact=True)).to_be_disabled()
-        is_selected(p, "vocal")
-        # Removed from elsewhere, on a tab that is closed and on the one open.
-        assert post(served, "/live/remove", {"processor": "bus_delay"})["ok"]
-        assert post(served, "/live/remove", {"processor": "vocal_delay"})["ok"]
-        expect(shown(p)).to_have_text(["slap"])
-        tab(p, "Master").click()
-        expect(p.locator(".unit")).to_have_count(0)
-        tab(p, "board").click()
-        expect(shown(p)).to_have_text(["overdrive", "octave", "delay"])
-        page.close()
-
-
-def test_undo_save_and_the_unsaved_count_are_as_they_were_whatever_tab_is_open(browser):
-    from test_ui import drive_of, rig_file
-
-    with Served(save=True) as served:
-        page = rack_page(browser, served)
-        p = page.page
-        drive = slider(p, "overdrive Drive")
-        drive.focus()
-        for _ in range(10):
-            p.keyboard.press("ArrowDown")
-        until(lambda: abs(served.rig.info["overdrive"]["Drive"]["value"] - 0.52) < 1e-9)
-        unsaved_count(p, 1)
-        tab(p, "vocal").click()
-        unsaved_count(p, 1)  # the board's change, with the board's tab closed
-        p.get_by_role("button", name="Bypass vocal_delay").click()
-        unsaved_count(p, 2)
-        tab(p, "Master").click()
-        unsaved_count(p, 2)
-        # Undo takes back the newest change, on a tab that is not open.
-        p.get_by_role("button", name="Undo bypass vocal_delay").click()
-        until(lambda: served.rig.bypassed["vocal_delay"] is False)
-        unsaved_count(p, 1)
-        expect(p.get_by_role("button", name="Undo overdrive Drive")).to_be_visible()
-        # Save writes the board's change from the Master tab.
-        p.get_by_role("button", name="Save to electric_board").click()
-        expect(p.locator(".activity .save-result.ok")).to_contain_text("Saved electric_board")
-        unsaved_count(p, 0)
-        assert drive_of(rig_file(served)) == pytest.approx(0.52)
-        is_selected(p, "Master")
-        # Revert is offered as before.
-        expect(p.get_by_role("button", name="Revert…")).to_be_enabled()
-        page.close()
-
 
 def one_track(name, plugins, master=False):
     """The fake rig cut down to one track of `plugins` (and a master)."""
@@ -678,37 +402,6 @@ def one_track(name, plugins, master=False):
         for gone in [k for k in held if k not in keep]:
             del held[gone]
     return rig
-
-
-def test_a_v1_run_has_a_tab_per_track_and_no_master(browser):
-    lifecycle = UiLifecycle(up="guitar_vocal")
-    describe = describe_up(lifecycle.started, "guitar_vocal")
-    with Served(one_track("main", ["overdrive", "octave", "delay"]), lifecycle=lifecycle,
-                describe=lambda: {**describe(), "rig": None}) as served:
-        page = Page(browser, served.url + "/#rack")
-        p = page.page
-        p.wait_for_selector(".unit")
-        expect(p.get_by_role("tab")).to_have_text(["main"])
-        is_selected(p, "main")
-        expect(shown(p)).to_have_text(["overdrive", "octave", "delay"])
-        expect(unit(p, "octave")).to_have_class(MINIMISED)
-        expect(p.locator(".amp-card")).to_contain_text("no amp")  # no file to place it by: the first track's tab
-        expect(p.locator(".inputs-why")).to_have_attribute("title", re.compile("^guitar_vocal was started from a v1 config"))
-        expect(p.locator("nav.channels .strip")).to_have_count(0)
-        page.close()
-
-
-def test_a_rig_of_one_channel_still_has_its_tab_and_master(browser):
-    with Served(one_track("guitar", ["overdrive", "delay"], master=True)) as served:
-        page = rack_page(browser, served)
-        p = page.page
-        expect(p.get_by_role("tab")).to_have_text(["guitar", "Master"])
-        is_selected(p, "guitar")
-        expect(shown(p)).to_have_text(["overdrive", "delay"])
-        tab(p, "Master").click()
-        expect(p.locator(".unit")).to_have_count(0)
-        expect(p.locator("nav.channels .strip.open")).to_have_attribute("data-channel", "master")
-        page.close()
 
 
 LONG = ["acoustic_guitar_and_looper", "backing_vocals_left_and_right", "keyboards_and_synth_pads"]
