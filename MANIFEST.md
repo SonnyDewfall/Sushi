@@ -10338,3 +10338,30 @@ into, and the stand-in's six are its own tracks, which a switch into
 another rig leaves as they are: such a test would be the test's
 invention. A real rig has at most four tabs, 408 px, which fit at 96.
 *(2026-12-05)*
+
+**The switch: the desk is the page (step 14), in part.** `/` opens the
+desk at every width. `#rack` and `#stage` open the desk as it is, and
+`#new-rig` opens the Rigs tab with New rig's form in Edit (Play holds the
+form). Each address is put back to `/` (`R.deskAddress`). The manifest
+starts at `/` and keeps its `id`, so an installed app stays the same app.
+There is no service worker, and the page and its files are `no-cache`.
+The rack, the stage and New rig's screen are gone from app.js (3,972
+lines), and their rules from style.css (843 lines; `cssprune`, by the
+classes the scripts still name). The lock's 19 checks: six went with the
+screens, one was a comment, and the twelve under calls the desk makes now
+ask `R.playHeld`. Play holds everything the lock refused, so no guard
+went. `R.lockRefusal` and `LOCK_OPS` stay, because the desk's tests read
+them. Thirty-three rig.js functions only the old screens called stay too
+(240 lines), because pure tests with no desk counterpart test them.
+Screenshots of the desk before and after, at 1280x800 and 390x844, in
+Play, in Edit and with a panel open, are pixel-identical apart from the
+message line's clock. The desk's suites pass, with the edits
+`tests/REPLACED-TESTS.md` lists: 162 old-page test ids removed or ported
+beside their desk replacements, and 3 gaps where the desk draws no offer
+(Save & assign, and the Restart a pedal map waits for). **Not finished:**
+354 old-page browser tests still drive the gone screens and fail. They are
+listed at the table's end, not deleted, and each still needs its
+replacement checked. Agent routes the page no longer calls: only
+`POST /rig/setlist/back`. It was not removed. **Not tested:** a real
+phone, an installed app's upgrade to the new start, and an evening's
+playing. *(2026-12-05)*
