@@ -3762,6 +3762,19 @@ function deskPanelBack(open) {
   if (R.deskPanelKind(open) === "library") deskLibraryFocusTab();
 }
 
+// Every mouse press the page is given, the newest and the one before it,
+// seen at the window before anything can take it: added at load, so ahead
+// of the visualiser's own catching listener (screensaver.js adds that only
+// while it is up), which swallows the press that puts the page back. The
+// browser still counts that press, so a quick press after it comes as a
+// double click's second; `deskHitKey` reads `before` to know whether the
+// first was its own.
+const deskPresses = { last: null, before: null };
+window.addEventListener("mousedown", (event) => {
+  deskPresses.before = deskPresses.last;
+  deskPresses.last = { target: event.target, detail: event.detail };
+}, { capture: true, passive: true });
+
 function deskHitKey(host, from, label) {
   const key = h("button", { type: "button", class: "desk-hit", "data-opener": from, "aria-controls": "desk-panel",
     "aria-expanded": "false", "aria-label": label, onclick: () => deskLibraryPress(from) });
@@ -3771,19 +3784,23 @@ function deskHitKey(host, from, label) {
   // and the reader's (its own press is its own, not the part's again).
   // Not a press: a drag across the part, or a click that ended a selection
   // of its words; the second click of a double click puts the panel back
-  // as it was before the first (so a double click changes nothing).
+  // as it was before the first (so a double click changes nothing). Only
+  // when the part saw the first: a press whose first the visualiser
+  // swallowed is a press, whatever the browser counts (`deskPresses`).
   let down = null;
   // (mousedown, not pointerdown: its `detail` counts the clicks, and a
   // finger's tap sends one too.)
   host.addEventListener("mousedown", (event) => {
-    if (event.detail <= 1) down = { x: event.clientX, y: event.clientY, open: state.deskPanel.open };
+    const before = deskPresses.before;
+    const seen = event.detail > 1 && down && before && before.detail === event.detail - 1 && host.contains(before.target);
+    if (!seen) down = { x: event.clientX, y: event.clientY, open: state.deskPanel.open, first: event.detail };
   });
   host.addEventListener("click", (event) => {
     if (event.target === key) return;
     const moved = down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > DESK_DRAG_PX;
     const sel = window.getSelection();
     const selected = !!sel && !sel.isCollapsed && host.contains(sel.anchorNode);
-    if (event.detail > 1) { if (down) deskPanelBack(down.open); return; }
+    if (down && event.detail > down.first) { deskPanelBack(down.open); return; }
     if (moved || selected) return;
     deskLibraryPress(from);
   });

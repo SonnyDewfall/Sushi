@@ -868,6 +868,26 @@ def test_a_tap_that_puts_the_page_back_reaches_nothing_under_it(opened):
     help_opened(p)
 
 
+def test_a_quick_press_after_the_one_that_put_the_page_back_does_what_it_says(opened):
+    """The press that puts the page back is the visualiser's, and nothing
+    under it sees it; but the browser still counts it, so a second press
+    made soon after comes as a double click's second (detail 2). The desk
+    never saw a first, so it is a press: Help opens. Driven as the browser
+    gives it, not by racing the double-click time (a finger's two taps in
+    test_a_tap_that_puts_the_page_back_reaches_nothing_under_it)."""
+    v = opened()
+    p = v.page
+    x, y = help_key_at(p)
+    v.shown()
+    p.mouse.click(x, y)
+    v.off()
+    assert help_shut(p)
+    p.mouse.move(x, y)
+    p.mouse.down(click_count=2)
+    p.mouse.up(click_count=2)
+    help_opened(p)
+
+
 @pytest.mark.parametrize("key", ["Enter", " "])
 def test_a_key_that_puts_the_page_back_reaches_nothing_under_it(opened, key):
     """Enter on the desk's key that opens Help does not open it; Space on
