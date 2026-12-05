@@ -10361,7 +10361,9 @@ beside their desk replacements, and 3 gaps where the desk draws no offer
 (Save & assign, and the Restart a pedal map waits for). **Not finished:**
 354 old-page browser tests still drive the gone screens and fail. They are
 listed at the table's end, not deleted, and each still needs its
-replacement checked. Agent routes the page no longer calls: only
-`POST /rig/setlist/back`. It was not removed. **Not tested:** a real
+replacement checked. Agent routes the page no longer calls:
+`POST /rig/setlist/back`, `POST /rig/setlist/song` (the band's jump) and
+`POST /rigs/<rig>/channels/add`. They are flagged here, not removed.
+**Not tested:** a real
 phone, an installed app's upgrade to the new start, and an evening's
 playing. *(2026-12-05)*
