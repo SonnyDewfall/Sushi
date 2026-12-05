@@ -3885,6 +3885,11 @@ function deskIsStacked() {
   return deskPhone.matches;
 }
 deskPhone.addEventListener("change", () => { if (state.screen === "desk") render(); });
+// And at 641 px, where the old screens' activity zone changed its layout:
+// a phone turned crosses it, and the render it brought is what lays the
+// stacked desk's rack tabs out again for the new width
+// (test_ui_desk_phone.py's six channels turned). Kept as it was.
+matchMedia("(min-width: 641px)").addEventListener("change", () => render());
 
 // A grid's columns (and rows, where its last place is Close's), set on `el`
 // as `--desk-cols` and `--desk-rows` where they changed: the phone's rack
