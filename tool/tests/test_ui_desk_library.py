@@ -1091,20 +1091,21 @@ def test_add_closes_its_plugins_in_play_and_is_held_again_once_closed(browser):
 
 
 def test_the_desks_revert_list_reads_the_running_rig_whatever_the_rack_left_open(browser):
-    """#304's 6: the rack's Revert… left open for electric_board, the rig
-    switched to clean, then the desk: its Revert list is clean's, read, not
-    "Reading…" for ever."""
+    """#304's 6: a Revert list read for electric_board (the old rack's
+    Revert… left open, until the switch; now the desk's own list, opened and
+    closed), the rig switched to clean: the desk's Revert list is clean's,
+    read, not "Reading…" for ever."""
     s = lib_served()
     try:
         page = lib_page(browser, s, edit=True)
         p = page.page
-        p.evaluate("() => { location.hash = '#rack'; }")
-        p.locator("button.revert-open").click()
-        expect(p.locator("button.revert-point").first).to_be_visible()
+        open_tab(p, "rig", "rigs")
+        expect(p.locator("#desk-panel .desk-lib-revert")).to_have_text(re.compile(r"Commit|No saves yet"), timeout=10000)
+        p.locator(".desk-panel-close").click()
+        expect(p.locator("#desk-panel")).to_be_hidden()
         status, answer = agent_client.ask(s.url, "POST", "/rig/switch", {"config_name": "clean"})
         assert status == 200 and answer["ok"], answer
         until(lambda: s.save.state["config_name"] == "clean")
-        p.evaluate("() => { location.hash = '#desk'; }")
         expect(p.locator(".desk-rig-name")).to_have_text("clean")
         open_tab(p, "rig", "rigs")
         expect(p.locator("#desk-panel .desk-lib-revert")).to_have_text(re.compile(r"Commit|No saves yet"), timeout=10000)

@@ -500,12 +500,8 @@ def test_a_problem_dismissed_in_messages_is_hidden_on_the_old_rack_too_until_it_
         expect(lamp(p, "record")).to_have_attribute("data-state", "bad")
         settled(p)
         assert sent == [] and s.lifecycle.calls == [], "hiding a message changes nothing on the rig"
-        # The old rack, in this browser, hides it too.
-        p.goto(s.url + "/#rack")
-        p.wait_for_selector(".unit")
-        expect(p.locator("header .problems-hidden")).to_have_text("Show 1 hidden")
-        expect(p.locator("header .problem.agent", has_text="The recorder exited")).to_have_count(0)
-        p.goto(s.url + "/#desk")
+        # Kept in this browser: the page loaded again hides it too.
+        p.reload()
         expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
         p.locator(PARTS["msg"]).click()
         expect(row).to_have_count(0)
@@ -882,13 +878,7 @@ def test_dismissing_takes_not_read_takes_it_off_the_line_only_and_the_tab_still_
         expect(line(p)).not_to_have_text(re.compile(r"^Takes not read"))
         expect(row).to_have_count(1)
         expect(row.locator("[data-key]")).to_have_count(0)
-        # The failure is still the old player's: the rack says it.
-        p.evaluate("() => { location.hash = '#rack'; }")
-        p.wait_for_selector(".unit")
-        expect(p.locator(".activity .problem.refused")).to_contain_text("Takes not read")
-        # Back on the desk, over polls, it is not said again.
-        p.evaluate("() => { location.hash = '#desk'; }")
-        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        # Over polls, it is not said again.
         settled(p)
         settled(p)
         expect(line(p)).not_to_have_text(re.compile(r"^Takes not read"))
@@ -919,9 +909,8 @@ def play_first_stem(p):
 
 
 def test_a_stem_playing_stops_when_its_tab_stops_showing(browser):
-    """The old player stops on close; the Takes tab does too: closed by
-    Escape, by Close, by the Record well again, left for another tab, and
-    the screen changed."""
+    """The old player stopped on close; the Takes tab does too: closed by
+    Escape, by Close, by the Record well again, and left for another tab."""
     s = playing_served()
     try:
         page = tabs_page(browser, s)
@@ -935,7 +924,7 @@ def test_a_stem_playing_stops_when_its_tab_stops_showing(browser):
         p.locator(".desk-rec").click()
         expect(p.locator('#desk-panel select[name="desk-take"]')).to_have_value(FIRST)
         paused = "() => window.stem.paused"
-        for how in ("Escape", "Close", "Record well", "Messages", "screen"):
+        for how in ("Escape", "Close", "Record well", "Messages"):
             play_first_stem(p)
             if how == "Escape":
                 p.keyboard.press("Escape")
@@ -943,14 +932,9 @@ def test_a_stem_playing_stops_when_its_tab_stops_showing(browser):
                 p.locator("#desk-panel .desk-panel-close").click()
             elif how == "Record well":
                 p.locator(PARTS["takes"]).click()
-            elif how == "Messages":
-                tab(p, "messages").click()
             else:
-                p.evaluate("() => { location.hash = '#rack'; }")
-                p.wait_for_selector(".unit")
+                tab(p, "messages").click()
             assert p.evaluate(paused), how
-            if how == "screen":
-                break
             if how == "Messages":
                 tab(p, "takes").click()
             else:

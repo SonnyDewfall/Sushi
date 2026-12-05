@@ -41,6 +41,7 @@ import yaml
 pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
+from old_rack_values import RECORDED, plain  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
 from test_ui_desk import DESK, LONG_ARM_MS, until  # noqa: E402
 from test_ui_desk_keys import calls, drag  # noqa: E402
@@ -471,20 +472,14 @@ def test_a_strip_per_channel_two_in_sight_and_the_rest_scrolled_to(browser, n):
 KEYS = ["ArrowUp", "ArrowRight", "PageDown", "Shift+ArrowDown", "ArrowLeft", "PageUp", "End", "End", "Home", "ArrowUp"]
 
 
-def keys_sent(browser, old):
-    """The gain POSTs for the vocal's volume as `KEYS` are pressed on its
-    fader: the old strip's on the rack (`old`), else the desk's; each press
-    waited for, so one does not coalesce with the next."""
+def keys_sent(browser):
+    """The gain POSTs for the vocal's volume as `KEYS` are pressed on the
+    desk's fader; each press waited for, so one does not coalesce with the
+    next."""
     with Served() as s:
-        if old:
-            page = Page(browser, s.url + "/#rack", width=1280, height=900)
-            p = page.page
-            target = p.locator('input[name="volume-vocal_send"]')
-            expect(target).to_be_enabled()
-        else:
-            page = mix_page(browser, s)
-            p = page.page
-            target = fader(p, "vocal")
+        page = mix_page(browser, s)
+        p = page.page
+        target = fader(p, "vocal")
         sent = calls(p)
         done = []
         p.on("requestfinished", lambda r: done.append(r) if r.method == "POST" and "/live/parameter" in r.url else None)
@@ -505,10 +500,11 @@ def keys_sent(browser, old):
 
 def test_the_faders_keys_send_what_the_old_strips_fader_sends(browser):
     """POST for POST, the same body: the same control, the same scale, the
-    same steps, sent through the same sender."""
-    old, old_end = keys_sent(browser, old=True)
-    new, new_end = keys_sent(browser, old=False)
-    assert new == old
+    same steps, sent through the same sender (the old strip's, as recorded
+    before the switch: `old_rack_values`)."""
+    old, old_end = RECORDED["test_the_faders_keys_send_what_the_old_strips_fader_sends"]
+    new, new_end = keys_sent(browser)
+    assert plain(new) == old
     assert len(new) >= 8 and new_end == old_end
     assert {b["processor"] for b in new} == {"vocal_send"} and {b["parameter"] for b in new} == {"gain"}
     assert new[0]["value"] == pytest.approx(level_to_gain(-5.5))
@@ -732,14 +728,7 @@ def another_rig(s, p):
     expect(p.locator(".desk-rig-name")).to_have_text("spare")
 
 
-def another_screen(s, p):
-    p.evaluate("() => { location.hash = '#rack'; }")
-    p.wait_for_selector('input[name="volume-vocal_send"]')
-    p.evaluate("() => { location.hash = '#desk'; }")
-    expect(strip(p, "vocal")).to_have_count(1)
-
-
-@pytest.mark.parametrize("cause", [removed_elsewhere, another_rig, another_screen], ids=lambda f: f.__name__)
+@pytest.mark.parametrize("cause", [removed_elsewhere, another_rig], ids=lambda f: f.__name__)
 def test_a_channels_panel_closes_when_its_channel_goes_or_the_rig_or_screen_changes(browser, cause):
     """As a plugin's panel closes when its plugin goes, the rig switches or
     the screen changes; vocal is in both rigs, so the rig's switch is what
