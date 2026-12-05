@@ -27,11 +27,10 @@ import pytest
 
 from sushi_rig import paths, playlog
 from sushi_rig.playlog import (
-    LABEL, PlayLog, ProcReader, Requests, SysReader, Writer, cpu_percent, exit_event, fault_changes, faults,
-    format_summary, git_commit, graph_signature, latency_chain, latency_frames, load_part, mhz_summary,
-    note_direct, parse_proc_stat, percentile, phase_name, phases, power, read_lines, request_stats,
-    role_ports, rt_threads, sessions, settings, summarise, sushi_facts, sushi_timings, temperatures,
-    to_prune, xrun_deltas,
+    LABEL, PlayLog, ProcReader, RouteCounts, Scrubber, SlowSchedule, SlowSys, SysReader, Writer, cpu_percent,
+    exit_event, format_summary, git_commit, graph_signature, latency_chain, latency_frames, load_part,
+    mhz_summary, parse_proc_stat, percentile, phase_name, phases, read_lines, role_ports, scheduling_summary,
+    sessions, settings, summarise, sushi_facts, to_prune, xrun_deltas,
 )
 from sushi_rig.top import parse_pw_top
 
@@ -123,37 +122,60 @@ def fake_proc(root: Path, stats: dict[int, str]) -> None:
         (root / str(pid) / "stat").write_text(line)
 
 
-def test_proc_reader_sums_a_childs_children_finds_pipewire_and_gives_cpu_from_the_second_reading(tmp_path):
+def test_proc_reader_resolves_once_at_a_runs_start_and_then_reads_only_those_pids(tmp_path):
+    """The review (#311): no rescan. Sushi's recorded pid is the AppImage's
+    wrapper and sushi.bin its child, so the children are found once, at the
+    start; a process that appears later is not looked for."""
     now = [100.0]
     fake_proc(tmp_path, {
         50: stat_line(50, "pipewire", utime=10, rss=200),
         100: stat_line(100, "sushi", utime=100, threads=8, rss=1000),
-        101: stat_line(101, "helper", ppid=100, utime=10, threads=2, rss=50),
+        101: stat_line(101, "sushi.bin", ppid=100, utime=10, threads=2, rss=50),
         200: stat_line(200, "carla-rack", utime=40, rss=3000),
     })
     reader = ProcReader(tmp_path, clock=lambda: now[0])
     reader.hz, reader.page = 100, 4096
-    first = reader.read({"sushi": 100, "carla": 200, "gone": 999, "nothing": None})
+    assert reader.resolve({"sushi": 100, "carla": 200, "gone": 999, "nothing": None}) == {
+        "sushi": [100, 101], "carla": [200], "gone": [999], "pipewire": [50]}
+    first = reader.read({"agent": 999999})
     assert set(first) == {"sushi", "carla", "pipewire"}, "a pid that cannot be read is left out"
     assert first["sushi"] == {"pid": 100, "cpu": None, "rss_mb": round(1050 * 4096 / 1048576, 1), "threads": 10}
     fake_proc(tmp_path, {100: stat_line(100, "sushi", utime=150, threads=8, rss=1000),
-                         101: stat_line(101, "helper", ppid=100, utime=20, threads=2, rss=50),
+                         101: stat_line(101, "sushi.bin", ppid=100, utime=20, threads=2, rss=50),
+                         102: stat_line(102, "late", ppid=100, utime=999, threads=1, rss=1),
                          50: stat_line(50, "pipewire", utime=30, rss=200)})
     now[0] += 2.0
-    second = reader.read({"sushi": 100, "carla": 200})
-    assert second["sushi"]["cpu"] == 30.0, "(150+20) - (100+10) ticks over 2 s at 100 Hz"
-    assert second["pipewire"]["cpu"] == 10.0
-    assert second["carla"]["cpu"] == 0.0
+    second = reader.read()
+    assert second["sushi"]["cpu"] == 30.0, "(150+20) - (100+10) ticks over 2 s at 100 Hz; 102 not looked for"
+    assert second["pipewire"]["cpu"] == 10.0 and second["carla"]["cpu"] == 0.0
 
 
 def test_a_pid_used_again_by_another_process_has_no_cpu(tmp_path):
     now = [0.0]
     fake_proc(tmp_path, {100: stat_line(100, "sushi", utime=500, start=1)})
     reader = ProcReader(tmp_path, clock=lambda: now[0])
-    reader.read({"sushi": 100})
+    reader.resolve({"sushi": 100})
+    reader.read()
     fake_proc(tmp_path, {100: stat_line(100, "sushi", utime=5, start=2)})
     now[0] += 1
-    assert reader.read({"sushi": 100})["sushi"]["cpu"] is None
+    assert reader.read()["sushi"]["cpu"] is None
+
+
+def test_a_threads_scheduling_is_read_from_its_stat_and_summarised(tmp_path):
+    """Once at a run's start: are the audio threads SCHED_FIFO?"""
+    def task(pid, tid, policy, prio):
+        fields = ["S"] + ["0"] * 36 + [str(prio), str(policy), "0"]
+        write(tmp_path / str(pid) / "task" / str(tid) / "stat", f"{tid} (t {tid}) " + " ".join(fields))
+
+    task(100, 100, 0, 0)
+    task(100, 101, 1, 88)
+    task(101, 102, 1, 70)
+    reader = ProcReader(tmp_path)
+    assert reader.scheduling([100, 101, 404]) == {"threads": 3, "policies": {"other": 1, "fifo": 2},
+                                                   "max_rt_priority": 88}
+    assert scheduling_summary([]) == {"threads": 0, "policies": {}, "max_rt_priority": None}
+    assert scheduling_summary([(2, 50), (3, 0)]) == {"threads": 2, "policies": {"rr": 1, "batch": 1},
+                                                     "max_rt_priority": 50}
 
 
 def test_proc_reader_on_the_real_proc_reads_this_process():
@@ -176,46 +198,64 @@ def write(path: Path, text: str) -> None:
 
 def fake_sys(root: Path) -> None:
     cpus = root / "devices" / "system" / "cpu"
-    for n, (gov, epp, khz) in enumerate([("performance", "performance", 3_200_000),
-                                         ("performance", "performance", 2_800_000),
-                                         ("powersave", "balance_power", 1_000_000)]):
+    for n, (gov, khz) in enumerate([("performance", 3_200_000), ("performance", 2_800_000), ("powersave", 1_000_000)]):
         write(cpus / f"cpu{n}" / "cpufreq" / "scaling_governor", gov)
-        write(cpus / f"cpu{n}" / "cpufreq" / "energy_performance_preference", epp)
         write(cpus / f"cpu{n}" / "cpufreq" / "scaling_cur_freq", str(khz))
-        write(cpus / f"cpu{n}" / "thermal_throttle" / "core_throttle_count", str(n))
-    write(cpus / "cpu0" / "thermal_throttle" / "package_throttle_count", "4")
     (cpus / "cpufreq").mkdir()  # not a cpuN
-    write(cpus / "intel_pstate" / "no_turbo", "0")
-    write(root / "firmware" / "acpi" / "platform_profile", "performance")
+    hwmon = root / "class" / "hwmon"
+    write(hwmon / "hwmon0" / "name", "acpitz")  # the firmware's: never read each sample
+    write(hwmon / "hwmon0" / "temp1_input", "99000")
+    write(hwmon / "hwmon1" / "name", "coretemp")
+    write(hwmon / "hwmon1" / "temp1_label", "Core 0")
+    write(hwmon / "hwmon1" / "temp1_input", "50000")
+    write(hwmon / "hwmon1" / "temp2_label", "Package id 0")
+    write(hwmon / "hwmon1" / "temp2_input", "61500")
     zones = root / "class" / "thermal"
     write(zones / "thermal_zone0" / "type", "acpitz")
     write(zones / "thermal_zone0" / "temp", "45000")
-    write(zones / "thermal_zone1" / "type", "x86_pkg_temp")
-    write(zones / "thermal_zone1" / "temp", "61500")
-    write(zones / "thermal_zone2" / "type", "acpitz")
-    write(zones / "thermal_zone2" / "temp", "47000")
-    write(zones / "thermal_zone3" / "type", "broken")  # no temp: left out
+    write(zones / "thermal_zone1" / "type", "acpitz")
+    write(zones / "thermal_zone1" / "temp", "47000")
+    write(zones / "thermal_zone2" / "type", "broken")  # no temp: left out
     supplies = root / "class" / "power_supply"
     write(supplies / "AC" / "type", "Mains")
     write(supplies / "AC" / "online", "1")
     write(supplies / "BAT0" / "type", "Battery")
     write(supplies / "BAT0" / "capacity", "87")
     write(supplies / "BAT0" / "status", "Charging")
-    write(supplies / "BAT0" / "power_now", "12500000")
 
 
-def test_sys_reader_reads_what_is_there(tmp_path):
+def test_each_sample_reads_only_cpufreq_and_the_cpus_own_temperature(tmp_path):
+    """The review (#311): nothing that goes through ACPI or the EC each sample."""
     fake_sys(tmp_path)
     assert SysReader(tmp_path).read() == {
         "governor": {"performance": 2, "powersave": 1},
-        "epp": {"performance": 2, "balance_power": 1},
         "mhz": {"min": 1000, "mean": 2333, "max": 3200},
-        "platform_profile": "performance",
-        "no_turbo": False,
-        "throttle_counts": {"package": 4, "cores": 3},
-        "temps_c": {"acpitz": 45.0, "x86_pkg_temp": 61.5, "acpitz.1": 47.0},
-        "power": {"ac": True, "battery": {"percent": 87, "status": "Charging", "watts": 12.5}},
+        "cpu_temp_c": 61.5,
     }
+
+
+def test_the_firmwares_readings_are_mains_battery_and_the_acpi_zones(tmp_path):
+    fake_sys(tmp_path)
+    assert SlowSys(tmp_path).read() == {
+        "ac": True, "battery": {"percent": 87, "status": "Charging"},
+        "acpi_temps_c": {"acpitz": 45.0, "acpitz.1": 47.0},
+    }
+    assert SlowSys(tmp_path / "absent").read() == {}
+
+
+def test_the_firmware_is_read_at_a_start_a_stop_a_burst_now_and_then_and_never_more():
+    slow = SlowSchedule(every=300, burst_gap=60)
+    assert slow.due(0, "interval"), "nothing read yet"
+    slow.done(0, "rig_start")
+    assert not slow.due(10, "interval") and not slow.due(299, "interval")
+    assert slow.due(300, "interval")
+    assert slow.due(20, "rig_start") and slow.due(20, "rig_stop"), "always at a run's start and end"
+    assert slow.due(30, "xrun_burst")
+    slow.done(30, "xrun_burst")
+    assert not slow.due(60, "xrun_burst"), "a burst after a burst waits its gap"
+    assert slow.due(90, "xrun_burst")
+    assert not slow.due(300, "interval"), "any reading puts off the next periodic one"
+    assert slow.due(330, "interval")
 
 
 def test_sys_reader_on_nothing_is_empty_and_never_an_error(tmp_path):
@@ -227,19 +267,15 @@ def test_an_unreadable_value_is_left_out_not_an_error(tmp_path):
     governor = tmp_path / "devices" / "system" / "cpu" / "cpu2" / "cpufreq" / "scaling_governor"
     governor.unlink()
     governor.mkdir()  # reading a directory fails as an unreadable file does
-    write(tmp_path / "class" / "thermal" / "thermal_zone1" / "temp", "not a number")
+    write(tmp_path / "class" / "hwmon" / "hwmon1" / "temp2_input", "not a number")
     read = SysReader(tmp_path).read()
     assert read["governor"] == {"performance": 2}
-    assert read["temps_c"] == {"acpitz": 45.0, "acpitz.1": 47.0}
+    assert "cpu_temp_c" not in read
 
 
 def test_the_pure_sys_helpers():
     assert mhz_summary([None, 0, 2_000_000, 3_000_000]) == {"min": 2000, "mean": 2500, "max": 3000}
     assert mhz_summary([None]) is None
-    assert temperatures([("a", "1000"), ("a", "2000"), ("a", "3000"), (None, "1")]) == {
-        "a": 1.0, "a.1": 2.0, "a.2": 3.0}
-    assert power([{"type": "Mains", "online": "0"}, {"type": "Mains", "online": None}]) == {"ac": False}
-    assert power([{"type": "USB", "online": "1"}]) == {}
 
 
 # --------------------------------------------------------------------------- #
@@ -254,13 +290,16 @@ def test_xruns_are_counted_since_the_last_sample():
     assert xrun_deltas({"sushi": 50}, {"sushi": 2}) == {"sushi": 2}, "made again: its count is new"
 
 
-def test_the_load_part_is_the_rigs_nodes_and_the_driver_sushi_runs_under():
+def test_the_load_part_is_the_rigs_nodes_and_the_devices_xruns_apart():
+    """The review (#311): the rig's xruns are what the page's XRUNS tile
+    counts, the device's are kept beside them."""
     part = load_part(parse_pw_top(PW_TOP), {"sushi": 1, "amp": 2})
     assert (part["quantum"], part["rate"], part["block_ms"]) == (1024, 48000, 21.333)
     assert part["driver"] == "alsa_input.usb-Audient"
     assert part["load"]["total"] == pytest.approx(0.26)
     assert part["load"]["nodes"]["NAM"] == {"load": 0.23, "busy_ms": 4.9}
-    assert part["counts"] == {"NAM": 2, "Carla": 0, "sushi": 0, "alsa_input.usb-Audient": 1}
+    assert part["counts"] == {"NAM": 2, "Carla": 0, "sushi": 0}
+    assert part["device"] == 1
 
 
 def test_the_graph_signature_changes_with_a_node_or_the_quantum():
@@ -284,25 +323,15 @@ def test_percentiles_interpolate_as_numpys_default_does():
     assert percentile(list(range(1, 101)), 95) == pytest.approx(95.05)
 
 
-def test_requests_are_counted_per_route_and_taken_once():
-    requests = Requests()
-    for ms in (1.0, 2.0, 3.0, 4.0):
-        requests.add("GET /health", ms)
-    requests.add("GET /events", None)
-    assert requests.take() == {
-        "GET /events": {"n": 1},
-        "GET /health": {"n": 4, "p50_ms": 2.5, "p95_ms": 3.85, "max_ms": 4.0},
-    }
-    assert requests.take() == {}
-
-
-def test_past_the_kept_number_a_request_is_counted_not_timed(monkeypatch):
-    monkeypatch.setattr(playlog, "HTTP_KEPT", 2)
-    requests = Requests()
-    for ms in (1.0, 2.0, 100.0):
-        requests.add("GET /rig", ms)
-    assert requests.take()["GET /rig"] == {"n": 3, "p50_ms": 1.5, "p95_ms": 1.95, "max_ms": 2.0}
-    assert request_stats({"x": 2}, {}) == {"x": {"n": 2}}
+def test_requests_are_a_count_and_a_total_time_per_route_taken_once():
+    routes = RouteCounts()
+    for ms in (1.0, 2.5):
+        routes.add("/health", ms)
+    routes.add("/events", None)
+    routes.add("other", 4.0)
+    assert routes.take() == {"/events": {"n": 1, "ms": 0.0}, "/health": {"n": 2, "ms": 3.5},
+                             "other": {"n": 1, "ms": 4.0}}
+    assert routes.take() == {}
 
 
 # --------------------------------------------------------------------------- #
@@ -310,37 +339,6 @@ def test_past_the_kept_number_a_request_is_counted_not_timed(monkeypatch):
 # --------------------------------------------------------------------------- #
 
 RIG = {"running": True, "pgid": 40, "started_at": "2026-12-05T20:00:00"}
-
-
-def test_faults_are_what_the_broken_band_would_show():
-    crashed = [{"name": "amp", "pid": 41, "pgid": 40, "started_at": RIG["started_at"]},
-               {"name": "sushi", "pid": 9, "pgid": 7, "started_at": "an earlier run"}]
-    found = faults(RIG, crashed=crashed, unreachable={"at": "x"},
-                   warnings=["AMP IS NOT WIRED: NAM:Input has no link"], wiring=None)
-    assert found == {"sushi_unreachable": "Sushi unreachable", "exited:amp:41": "Amp exited",
-                     "warning:Amp not wired": "Amp not wired"}
-    assert faults(RIG, wiring={"wired": False}, warnings=["AMP IS NOT WIRED"]) == {
-        "amp_not_wired": "Amp not wired"}, "said once"
-    assert faults(RIG, warnings=["2 link(s) in x.qpwg were not made"]) == {"warning:Links not made": "Links not made"}
-    assert faults(RIG, warnings=["amp did not start: no Carla"]) == {"warning:No amp": "No amp"}
-
-
-def test_a_failed_start_is_a_fault_only_while_no_rig_runs():
-    error = {"kind": "lifecycle", "command": ["up", "x"], "at": "t1"}
-    assert faults({"running": False}, last_error=error) == {"up_failed:t1": "Start failed"}
-    assert faults({"running": False}, last_error={**error, "command": ["restart"]}) == {
-        "restart_failed:t1": "Restart failed"}
-    assert faults(RIG, last_error=error) == {}
-    assert faults({"running": False}, unreachable={"at": "x"}) == {}, "no rig, no outage"
-
-
-def test_fault_changes_are_raised_and_cleared_events():
-    before = {"a": "Amp exited", "b": "Sushi unreachable"}
-    now = {"b": "Sushi unreachable", "c": "Links not made"}
-    assert fault_changes(before, now) == [
-        {"event": "problem", "state": "raised", "key": "c", "word": "Links not made"},
-        {"event": "problem", "state": "cleared", "key": "a", "word": "Amp exited"},
-    ]
 
 
 def test_a_childs_exit_is_its_record_without_its_logs_path():
@@ -466,30 +464,22 @@ def fake_controller(timings_on=False, broken=()):
     )
 
 
-def test_sushi_facts_are_its_versions_whether_timings_are_on_and_each_plugins_declared_latency():
-    assert sushi_facts(fake_controller()) == {
-        "version": "1.3.0", "api": "1.2.0", "timings_enabled": False,
+def test_sushi_facts_are_its_versions_and_each_plugins_declared_latency_and_never_its_timings():
+    controller = fake_controller()
+    asked = []
+    controller.timings.get_timings_enabled = lambda: asked.append("timings")
+    assert sushi_facts(controller) == {
+        "version": "1.3.0", "api": "1.2.0",
         "plugins": [{"track": "voice", "processor": "octave", "frames": 3421.0,
                      "source": "sushi parameter 'latency' (an LV2 latency port)"}],
     }
+    assert asked == [], "the review (#311): Sushi's timings are not asked about"
 
 
 def test_a_part_sushi_does_not_answer_is_said_and_the_rest_kept():
-    facts = sushi_facts(fake_controller(broken=("timings", "tracks")))
+    facts = sushi_facts(fake_controller(broken=("api", "tracks")))
     assert facts["version"] == "1.3.0"
-    assert facts["unread"] == ["timings_enabled: RuntimeError", "plugins: RuntimeError"]
-
-
-def test_sushis_timings_read_the_track_tuple_as_elkpy_gives_it():
-    said = sushi_timings(fake_controller(timings_on=True))
-    assert said["engine"] == {"avg": 0.086, "min": 0.05, "max": 0.3}
-    assert said["tracks"]["guitar"] == {"avg": 0.02, "min": 0.001, "max": 0.04}
-    assert said["unit"] == "fraction of a chunk's time"
-
-
-def test_rt_threads_count_fifo_and_rr():
-    assert rt_threads([("a", 0, 0), ("b", 1, 70), ("c", 2, 88)]) == {"threads": 3, "rt": 2, "max_priority": 88}
-    assert rt_threads([("a", 0, 0)]) == {"threads": 1, "rt": 0, "max_priority": None}
+    assert facts["unread"] == ["api: RuntimeError", "plugins: RuntimeError"]
 
 
 # --------------------------------------------------------------------------- #
@@ -634,7 +624,6 @@ def test_the_hooks_never_raise_even_on_what_json_cannot_hold(tmp_path):
     log.request("GET /x", 1.0)
     log.midi_heard()
     log.logged("record", {"action": "start", "stems": ["a", "b"]})
-    log.poke()
     log.graph_changed("x")
     log.lifecycle("up", ok=True, seconds=1.0, marks=[], rig="r")
     assert log.recording is True
@@ -646,6 +635,26 @@ def test_the_hooks_never_raise_even_on_what_json_cannot_hold(tmp_path):
     assert log.recording is False
     assert json.loads(log._pending[-1]) | {"t": None} == {
         "type": "event", "t": None, "event": "take_stop", "seconds": 12.5, "problems": None, "by": None, "ok": False}
+
+
+def test_every_entry_point_swallows_what_goes_wrong_inside_it(tmp_path):
+    """The review (#311): `lifecycle` was not guarded, and the agent calls it
+    before a switch's fallback. Each entry point here is given what makes its
+    own work raise, and returns."""
+    log = PlayLog(tmp_path, say=lambda m: None)
+    log.lifecycle("up", ok=True, seconds="not a number", marks=[], rig="r")
+    log.lifecycle("up", ok=False, seconds=1.0, marks=[("a", "b"), ("end", None)], rig="r", reason=7)
+    log.logged("record", None)
+    log.routes = None
+    log.request("/x", 1.0)
+    log._midi = None
+    log.midi_heard()
+    log._pending = None
+    log.event("x")
+    log.writer = None
+    asyncio.run(log.stop())
+    log.root = object()  # static_facts cannot read it
+    asyncio.run(log.start())
 
 
 def test_a_lifecycle_event_has_its_phases_and_a_failures_last_line():
@@ -758,46 +767,40 @@ def test_lines_more_than_the_gap_apart_are_two_sessions_and_the_last_with_a_samp
 
 
 def test_the_summary_per_song_with_its_worst_minute_and_the_rest():
-    summary = summarise(a_session())
-    assert summary["samples"] == 4 and summary["interval_s"] == 10.0
+    lines = a_session() + [
+        {"type": "sys", "t": t(0), "why": "rig_start", "acpi_temps_c": {"acpitz": 48.0}},
+        sample(1, 20, load=0.1, song=1, sys={"cpu_temp_c": 58.5}),
+        sample(1, 30, load=0.1, song=1, sys={"cpu_temp_c": 66.0}),
+    ]
+    summary = summarise(lines)
+    assert summary["samples"] == 6 and summary["interval_s"] == 10.0
     played = {row["what"]: row for row in summary["played"]}
     first = played["gig #1 Song 1 (board)"]
-    assert (first["samples"], first["seconds"], first["xruns"]) == (3, 30, 7)
+    assert (first["seconds"], first["xruns"]) == (30, 7)
     assert first["load"]["max"] == 0.5 and first["load"]["p95"] == pytest.approx(0.49)
     assert first["worst_minute"] == {"minute": "2026-12-05 20:01 UTC", "xruns": 5, "peak_load": 0.4}
-    assert played["gig #2 Song 2 (board)"]["seconds"] == 10
-    assert summary["xruns"] == 7 and summary["xrun_bursts"] == 1
+    assert played["gig #2 Song 2 (board)"]["seconds"] == 30
     assert summary["starts"]["n"] == 1 and summary["starts"]["phases"]["sushi_up"]["p50"] == 2.0
-    assert summary["switches"]["how"] == {"live": 1}
+    assert summary["switches"]["n"] == 1
     assert summary["latency"]["predicted"]["ms"] == 11.33 and summary["latency"]["capture"]["frames"] == 288.0
-    assert summary["temps_c"]["pkg"]["max"] == 61.0 and summary["governor"] == {"performance": 8}
-    assert summary["on_ac"] == 1.0
-    assert summary["polling"]["http"]["GET /health"] == {"n": 4, "per_s": 0.1, "p50_ms_median": 1.0,
-                                                         "p95_ms_worst": 2.0}
-    assert summary["polling"]["log_cpu_ms"]["mean"] == 0.8
-    assert summary["takes"] == {"n": 1, "seconds": 30.0}
-    assert summary["problems"] == [{"t": t(2), "state": "raised", "word": "Amp exited"}]
-    assert summary["versions"]["sushi"] == "1.3.0" and summary["machine_file"]["name"] == "laptop.yaml"
-
-
-def test_a_first_sample_with_no_baseline_is_said_as_not_counted():
-    first = sample(0)
-    first["xruns"]["total"] = None
-    summary = summarise([first, sample(0, 10, xruns=1)])
-    assert summary["played"][0]["xruns"] == 1 and summary["played"][0]["xruns_unknown"] == 1
-    assert "(+1 sample(s) not counted)" in format_summary(summary)
+    assert summary["temps_c"]["cpu"]["min"] == 58.5 and summary["temps_c"]["cpu"]["max"] == 66.0
+    assert summary["temps_c"]["acpitz"]["max"] == 48.0
+    assert summary["log_cpu_ms"]["mean"] == 0.8
+    assert set(summary) == {"from", "to", "interval_s", "samples", "played", "starts", "restarts", "switches",
+                            "latency", "temps_c", "log_cpu_ms"}, "the review (#311): only these"
 
 
 def test_the_printed_summary_has_each_section():
-    text = format_summary(summarise(a_session()))
-    for heading in ("Played (per song or rig)", "Start and switch times", f"Latency chain ({LABEL})", "Machine",
-                    "Polling cost", "Events"):
+    text = format_summary(summarise(a_session() + [sample(1, 20, song=1, sys={"cpu_temp_c": 60.0})]))
+    for heading in ("Played (per song or rig)", "Start and switch times", f"Latency chain ({LABEL})",
+                    "Temperatures", "The log's own cost"):
         assert heading in text
     assert "round trip as reported: 544.0 frames = 11.33 ms" in text
     assert "gig #1 Song 1 (board): 0m30s, load peak 50% p95 49%, xruns 7" in text
-    assert "start: 1, median 4.2 s" in text and "switch: 1 (live 1)" in text
-    assert "this log's own work: mean 0.8 ms CPU a sample" in text
-    assert "amp exited (1, running)" in text
+    assert "start: 1, median 4.2 s" in text and "switch: 1, median 0.3 s" in text
+    assert "phases (median): prepare 1.0 s, sushi_up 2.0 s" in text
+    assert "cpu: 60.0-60.0 C" in text
+    assert "mean 0.8 ms CPU a sample" in text
 
 
 def test_an_empty_span_prints_and_says_so():
@@ -867,51 +870,26 @@ def test_the_cli_reaches_playlog(tmp_path, capsys):
 # A start no agent saw: the CLI notes it
 # --------------------------------------------------------------------------- #
 
-def test_a_direct_start_is_noted_with_its_path_and_nothing_said(tmp_path):
-    said = []
-    assert note_direct("up", ok=True, seconds=3.21, rig="board", direct=True, env={}, directory=tmp_path,
-                       say=said.append)
-    lines = lines_of(next(tmp_path.glob("*.jsonl")))
-    assert lines[0]["type"] == "meta"
-    assert lines[1] | {"t": None} == {"type": "event", "t": None, "event": "start", "ok": True, "seconds": 3.21,
-                                      "phases": [], "via": "cli --direct", "rig": "board"}
-    assert said == [], "the CLI's one line per command says which path it took"
-    assert note_direct("down", ok=True, seconds=1.0, rig=None, direct=False, env={}, directory=tmp_path,
-                       say=said.append)
-    assert lines_of(next(tmp_path.glob("*.jsonl")))[-1]["via"] == "cli, no agent running"
-    assert said == []
-
-
-def test_a_direct_note_is_not_written_when_the_log_is_off_and_never_fails_the_step(tmp_path):
-    assert note_direct("up", ok=True, seconds=1.0, rig="x", direct=True, env={"SUSHI_RIG_PLAY_LOG": "0"},
-                       directory=tmp_path, say=lambda m: None) is False
-    assert list(tmp_path.iterdir()) == []
-    (tmp_path / "a-file").write_text("")
-    said = []
-    assert note_direct("up", ok=True, seconds=1.0, rig="x", direct=True, env={},
-                       directory=tmp_path / "a-file" / "x", say=said.append) is False
-    assert len(said) == 1 and "cannot write" in said[0]
-
-
-def test_up_direct_and_up_with_no_agent_note_their_start_through_the_cli(monkeypatch, tmp_path, capsys):
+def test_the_clis_up_and_down_write_no_play_log_and_say_nothing_of_one_even_where_it_cannot_write(
+        monkeypatch, tmp_path, capsys):
+    """A rig started with no agent running is not sampled: the CLI has no log
+    to write and no retry to promise ("tries again in 60 s" was not true there)."""
     from sushi_rig import agent_client, cli, rig
     from sushi_rig.agent_client import Absent
 
     def nothing_listening(base, *args, **kwargs):
         raise Absent(f"nothing is listening at {base}")
 
-    monkeypatch.setenv("SUSHI_RIG_PLAY_LOG_DIR", str(tmp_path))
+    (tmp_path / "a-file").write_text("")
+    monkeypatch.setenv("SUSHI_RIG_PLAY_LOG_DIR", str(tmp_path / "a-file" / "playlogs"))
     monkeypatch.setattr(rig, "up", lambda name, **kw: 0)
-    monkeypatch.setattr(rig, "down", lambda force=False: 1)
+    monkeypatch.setattr(rig, "down", lambda force=False: 0)
     monkeypatch.setattr(agent_client, "probe", nothing_listening)
     assert cli._main(["up", "board", "--direct"]) == 0
     assert cli._main(["up", "board"]) == 0
-    assert cli._main(["down"]) == 1
-    events = [line for line in lines_of(next(tmp_path.glob("*.jsonl"))) if line["type"] == "event"]
-    assert [(e["event"], e["ok"], e.get("rig"), e["via"]) for e in events] == [
-        ("start", True, "board", "cli --direct"), ("start", True, "board", "cli, no agent running"),
-        ("stop", False, None, "cli, no agent running")]
-    assert "play log" not in capsys.readouterr().err, "one line per command, which path it took, as before"
+    assert cli._main(["down"]) == 0
+    assert "play log" not in capsys.readouterr().err
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a-file"]
 
 
 def test_the_agents_flags_reach_serve_and_without_them_serve_reads_the_environment(monkeypatch):
@@ -926,3 +904,176 @@ def test_the_agents_flags_reach_serve_and_without_them_serve_reads_the_environme
     assert served[0] == {}, "the default asks nothing of the owner"
     assert served[1]["play_log"] == {"enabled": False, "interval": 10.0, "why": "--no-play-log"}
     assert served[2]["play_log"] == {"enabled": True, "interval": 30.0, "why": None}
+
+
+# --------------------------------------------------------------------------- #
+# The review (#311): the log's own flow, driven sample by sample
+# --------------------------------------------------------------------------- #
+
+DAY = "2026-12-05"
+RUN = {"running": True, "config_name": "board", "started_at": "2026-12-05T20:00:00", "pgid": 40,
+       "children": {"sushi": {"pid": 100}, "amp": {"pid": 200}}}
+
+
+def top_text(nam: int, device: int) -> str:
+    """The fixture a real rig printed, with NAM's and the device's ERR set."""
+    text = PW_TOP.replace("0.23    2                   + NAM", f"0.23 {nam:4d}                   + NAM")
+    return text.replace("0.00    1   S32LE 10 48000 alsa_input", f"0.00 {device:4d}   S32LE 10 48000 alsa_input")
+
+
+def snap(rig=RUN, **over):
+    return {"described": rig, "children": rig.get("children"), "pages": 0, "agent_pid": os.getpid(),
+            "crashed": [], **over}
+
+
+def driven(tmp_path, snaps, facts=None, scrub=None, said=None):
+    feed = iter(snaps)
+
+    async def snapshot():
+        return next(feed)
+
+    return PlayLog(tmp_path / "logs", snapshot=snapshot, latency_facts=(lambda: facts) if facts else None,
+                   proc=ProcReader(tmp_path / "proc"), sys_reader=SysReader(tmp_path / "sys"),
+                   slow_sys=SlowSys(tmp_path / "sys"), say=(said.append if said is not None else lambda m: None),
+                   today=lambda: DAY, scrub=scrub or Scrubber(None, []))
+
+
+async def tick(log, n=1):
+    log._loop = asyncio.get_running_loop()
+    for _ in range(n):
+        await log._tick()
+        if log._latency_task is not None:
+            await log._latency_task
+        await log._flush()
+
+
+def written(tmp_path):
+    return lines_of(tmp_path / "logs" / f"{DAY}.jsonl")
+
+
+def test_the_rigs_xruns_are_the_xruns_tiles_and_the_devices_are_kept_apart(tmp_path):
+    log = driven(tmp_path, [snap(pw_top=top_text(2, 1), pw_top_run="own"),
+                            snap(pw_top=top_text(3, 11), pw_top_run="own")])
+    asyncio.run(tick(log, 2))
+    first, second = [line for line in written(tmp_path) if line["type"] == "sample"]
+    assert first["xruns"]["total"] is None and first["device_xruns"] is None, "nothing to count from"
+    assert second["xruns"] == {"total": 1, "nodes": {"NAM": 1}}
+    assert second["device_xruns"] == 10, "the interface's own, not in the rig's total"
+
+
+def test_a_live_switch_is_the_same_run_and_its_nodes_counts_go_on(tmp_path):
+    """Found in the review's rework: the run was keyed by the rig's name too,
+    so a live switch began a "new" run and counted Sushi's whole ERR again."""
+    switched = {**RUN, "config_name": "lead"}
+    log = driven(tmp_path, [snap(pw_top=top_text(50, 1), pw_top_run="own"),
+                            snap(pw_top=top_text(50, 1), pw_top_run="own"),
+                            snap(rig=switched, pw_top=top_text(51, 1), pw_top_run="own")])
+    asyncio.run(tick(log, 3))
+    samples = [line for line in written(tmp_path) if line["type"] == "sample"]
+    assert [s["rig"] for s in samples] == ["board", "board", "lead"]
+    assert [s["xruns"]["total"] for s in samples] == [None, 0, 1]
+    assert [line["why"] for line in written(tmp_path) if line["type"] == "sys"] == ["rig_start"], \
+        "a switch is not a run's start"
+
+
+def test_a_burst_reads_the_firmware_and_a_burst_after_it_waits_its_gap(tmp_path):
+    now = [0.0]
+    log = driven(tmp_path, [snap(pw_top=top_text(0, 1), pw_top_run="own"),
+                            snap(pw_top=top_text(10, 1), pw_top_run="own"),
+                            snap(pw_top=top_text(20, 1), pw_top_run="own"),
+                            snap(rig={"running": False}),
+                            ])
+    log.clock = lambda: now[0]
+
+    async def go():
+        await tick(log)
+        now[0] = 10.0
+        await tick(log)  # a burst: read
+        now[0] = 20.0
+        await tick(log)  # a burst 10 s after: not read
+        now[0] = 30.0
+        await tick(log)  # the run ended: read
+    asyncio.run(go())
+    lines = written(tmp_path)
+    assert [line["why"] for line in lines if line["type"] == "sys"] == ["rig_start", "xrun_burst", "rig_stop"]
+    assert [line["xruns"] for line in lines if line.get("event") == "xrun_burst"] == [10, 10]
+    start = next(line for line in lines if line["type"] == "sys")
+    assert "scheduling" in start, "the threads' scheduling, once, at the run's start"
+    assert not any("scheduling" in line for line in lines if line["type"] == "sample")
+
+
+def test_the_latency_line_waits_for_a_pw_top_sample_and_uses_the_quantum_the_graph_granted(tmp_path):
+    facts = {"rig": "board", "pw_dump": PW_DUMP,
+             "roles": {"guitar-in": [CAPTURE], "monitor-out": [PLAYBACK]}, "sushi": {"version": "1.3.0"}}
+    log = driven(tmp_path, [snap(pw_top_run="none"), snap(pw_top=top_text(0, 0), pw_top_run="own")], facts=facts)
+    asyncio.run(tick(log, 1))
+    assert not any(line["type"] == "latency" for line in written(tmp_path)), "no granted quantum yet"
+    asyncio.run(tick(log, 1))
+    (latency,) = [line for line in written(tmp_path) if line["type"] == "latency"]
+    assert latency["why"] == "rig_seen" and latency["quantum_from"].startswith("pw-top")
+    assert (latency["quantum"], latency["rate"]) == (1024, 48000), "pw-top's, not Sushi's requested 256"
+    assert latency["capture"]["capture"]["frames"] == 1024 + 32
+
+
+def test_with_no_pw_top_sample_the_latency_line_says_it_used_the_requested_quantum(tmp_path):
+    facts = {"rig": "board", "pw_dump": PW_DUMP, "roles": {"guitar-in": [CAPTURE], "monitor-out": [PLAYBACK]}}
+    log = driven(tmp_path, [snap(load_error="pw-top is not installed", pw_top_run="failed")], facts=facts)
+    asyncio.run(tick(log, 1))
+    (latency,) = [line for line in written(tmp_path) if line["type"] == "latency"]
+    assert latency["quantum"] == 256 and latency["quantum_from"].startswith("requested")
+    assert "pw-top is not installed" in latency["quantum_from"]
+
+
+def test_the_scrubber_takes_out_the_home_folder_and_the_hosts_names_in_any_case():
+    scrub = Scrubber("/home/Sonny Dewfall/", ["sonny-dewfall-xps", "abc"])
+    assert scrub.text("/home/Sonny Dewfall/x on Sonny-Dewfall-XPS") == "~/x on <host>"
+    assert scrub.text("abc stays: too short to be taken out safely") == "abc stays: too short to be taken out safely"
+    assert scrub.value({"/home/Sonny Dewfall/k": ["sonny-dewfall-xps.yaml", 3]}) == {"~/k": ["<host>.yaml", 3]}
+    name = os.uname().nodename
+    if len(name) >= 4:
+        assert Scrubber.here().text(f"on {name.upper()}") == "on <host>"
+
+
+def test_no_line_and_no_bundle_member_names_the_home_folder_or_the_host(tmp_path, capsys):
+    """The review (#311): machine files are named after the host, and the
+    host's name may be its owner's."""
+    host = "sonny-dewfall-xps"
+    home = str(tmp_path)  # the log's own folder is under it, as on the laptop
+    scrub = Scrubber(home, [host])
+    facts = {"rig": "board", "machine_name": "Sonny-Dewfall-XPS.yaml", "machine_sha256": "ab" * 32,
+             "pw_dump_error": f"pw-dump failed reading {home}/.config on {host}"}
+    log = driven(tmp_path, [snap(load_error=f"pw-top: {home}/bin/pw-top on {host}", pw_top_run="failed"),
+                            snap(load_error="again", pw_top_run="failed")], facts=facts, scrub=scrub)
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / f"{DAY}.jsonl").symlink_to("/dev/full")
+
+    async def go():
+        log._loop = asyncio.get_running_loop()
+        log.lifecycle("up", ok=False, seconds=1.0, marks=[], rig="board", reason=f"see {home}/run/sushi.log")
+        assert json.loads(log._pending[-1])["reason"] == "see ~/run/sushi.log", "scrubbed as it is queued"
+        await tick(log)  # cannot write: said, dropped
+        (tmp_path / "logs" / f"{DAY}.jsonl").unlink()
+        log.writer._resume_at = 0
+        log.event("note", where=f"{home}/x", who=host.upper())
+        await tick(log)
+    asyncio.run(go())
+    text = (tmp_path / "logs" / f"{DAY}.jsonl").read_text()
+    assert "log_resumed" in text and "~/logs" in text
+    meta = [line for line in written(tmp_path) if line["type"] == "meta"]
+    assert meta and all("machine_file" not in m and "machine_file_sha256" in m for m in meta)
+    old = tmp_path / "logs" / "2026-12-04.jsonl"
+    old.write_text(json.dumps({"type": "meta", "t": "2026-12-04T10:00:00.000Z",
+                               "machine_file": {"name": "sonny-dewfall-xps.yaml", "sha256": "ab"}}) + "\n"
+                   + json.dumps(sample(0) | {"t": "2026-12-04T10:00:10.000Z", "load_error": f"{home}/y"}) + "\n")
+    out = tmp_path / "out.tar.gz"
+    assert playlog.main("2026-12-04", make_bundle=True, out=out, directory=tmp_path / "logs", scrub=scrub) == 0
+    assert playlog.main(DAY, make_bundle=True, out=tmp_path / "today.tar.gz", directory=tmp_path / "logs",
+                        scrub=scrub) == 0
+    members = []
+    for bundle in (out, tmp_path / "today.tar.gz"):
+        with tarfile.open(bundle) as tar:
+            members += [(m.name, tar.extractfile(m).read().decode()) for m in tar.getmembers()]
+    for name, content in [(f"{DAY}.jsonl", text), *members]:
+        assert home not in content and host not in content.lower(), name
+        assert "sonny-dewfall" not in name.lower()
+    assert "sonny-dewfall-xps.yaml" not in members[0][1].lower()

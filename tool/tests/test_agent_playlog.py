@@ -37,8 +37,8 @@ DOWN = {"verdict": "absent", "running": False, "message": "No rig is running."}
 def latency_facts():
     return {"rig": "electric_board", "pw_dump": PW_DUMP,
             "roles": {"guitar-in": ["Fake Capture:capture_FL"], "monitor-out": ["Fake Playback:playback_FL"]},
-            "machine": {"name": "laptop.yaml", "sha256": "ab" * 32},
-            "sushi": {"version": "1.3.0", "api": "1.2.0", "timings_enabled": False, "plugins": []}}
+            "machine_name": "laptop.yaml", "machine_sha256": "ab" * 32,
+            "sushi": {"version": "1.3.0", "api": "1.2.0", "plugins": []}}
 
 
 def make(tmp_path, directory, state, said, run=None):
@@ -77,28 +77,35 @@ def test_a_rig_up_for_a_few_samples_writes_well_formed_lines(tmp_path):
     serve(agent, steps)
     lines = read(directory)
     assert lines[0]["type"] == "meta" and lines[0]["why"] == "file"
-    assert {line["type"] for line in lines} == {"meta", "event", "sample", "latency"}
+    assert {line["type"] for line in lines} == {"meta", "event", "sample", "sys", "latency"}
     events = [line["event"] for line in lines if line["type"] == "event"]
     assert events[0] == "agent_start" and events[-1] == "agent_stop"
     latency = next(line for line in lines if line["type"] == "latency")
     assert latency["why"] == "rig_seen" and latency["label"] == "reported, not measured"
-    assert latency["predicted"]["frames"] == 544.0 and latency["sushi_timings"]["enabled"] is False
+    assert latency["quantum_from"].startswith("pw-top") and "sushi_timings" not in latency
+    assert latency["predicted"]["frames"] == 2080.0, \
+        "2 x 1024 + 32: the quantum this pw-top shows granted, not the 256 the pw-dump settings request"
     rig_meta = [line for line in lines if line["type"] == "meta" and line["why"] == "rig_seen"]
-    assert rig_meta and rig_meta[0]["sushi"] == "1.3.0" and rig_meta[0]["machine_file"]["name"] == "laptop.yaml"
+    assert rig_meta and rig_meta[0]["sushi"] == "1.3.0" and rig_meta[0]["machine_file_sha256"] == "ab" * 32
+    assert "machine_file" not in rig_meta[0] and "laptop" not in json.dumps(lines)
+    (start,) = [line for line in lines if line["type"] == "sys" and line["why"] == "rig_start"]
+    assert set(start["scheduling"]) >= {"sushi", "carla"}
     samples = [line for line in lines if line["type"] == "sample"]
     assert len(samples) >= 4
     first, later = samples[0], samples[1:]
-    assert first["xruns"]["total"] is None, "an agent that finds a rig up has nothing to count from"
-    assert all(s["xruns"]["total"] == 0 for s in later), "the same pw-top counts, so nothing since"
+    assert first["cost"]["pw_top"] == "own" and first["xruns"]["total"] is None, \
+        "an agent that finds a rig up has nothing to count from"
+    assert (first["rig"], first["quantum"], first["rate"], first["driver"]) == (
+        "electric_board", 1024, 48000, "alsa_input.usb-Audient")
+    assert first["load"]["total"] == pytest.approx(0.26)
+    assert all(s["cost"]["pw_top"] == "none" and "load" not in s and "load_error" not in s for s in later), \
+        "no page polled: pw-top is not run again within a minute"
     for s in samples:
-        assert (s["rig"], s["quantum"], s["rate"], s["driver"]) == ("electric_board", 1024, 48000,
-                                                                     "alsa_input.usb-Audient")
-        assert s["load"]["total"] == pytest.approx(0.26)
         assert set(s["procs"]) >= {"sushi", "carla", "agent"}
         assert s["recording"] is False and s["pages"] == 0 and s["midi"] == 0
-        assert s["cost"]["cpu_ms"] >= 0 and s["cost"]["pw_top"] in ("own", "shared")
+        assert s["cost"]["cpu_ms"] >= 0
         assert "sys" not in s, "nothing could be read from this /sys: left out, not an error"
-    assert sum((s["http"].get("GET /health") or {}).get("n", 0) for s in samples) >= 3
+    assert sum((s["http"].get("/health") or {}).get("n", 0) for s in samples) >= 3
     assert said == []
 
 
@@ -189,3 +196,141 @@ def test_the_agent_with_no_play_log_has_no_timing_middleware_and_no_hooks(tmp_pa
     finally:
         agent._executor.shutdown(wait=True, cancel_futures=True)
 
+
+
+def test_with_no_page_polling_pw_top_runs_at_most_once_a_minute_and_a_pages_run_is_reused(tmp_path):
+    """Before, a sample ran pw-top (and so PipeWire's profiler) every 10 s
+    with no page open. Now: its own run at most every PW_TOP_OWN_EVERY s, a
+    page's run whenever there is a fresh one, and nothing in between."""
+    now, runs = [0.0], []
+
+    def pw_top(timeout):
+        runs.append(now[0])
+        return PW_TOP
+
+    log = PlayLog(tmp_path / "playlogs", interval=10.0, latency_facts=latency_facts, say=lambda text: None,
+                  sys_reader=SysReader(tmp_path / "no-sys"), today=lambda: DAY)
+    agent = Agent(describe=lambda: dict(UP), pw_top=pw_top, playlog=log, clock=lambda: now[0])
+
+    async def go():
+        hows = {}
+        for t in range(0, 360, 10):  # six minutes of samples, no page
+            now[0] = float(t)
+            hows[t] = (await agent._playlog_snapshot())["pw_top_run"]
+        own = [t for t, how in hows.items() if how == "own"]
+        assert own == [0, 60, 120, 180, 240, 300] and runs == own, hows
+        assert {how for t, how in hows.items() if t not in own} == {"none"}
+
+        now[0] = 365.0  # a page polls LOAD: the sample after uses its run, once
+        page = await agent._pw_top_sample()
+        assert page == PW_TOP and len(runs) == 7
+        now[0] = 370.0
+        assert (await agent._playlog_snapshot())["pw_top_run"] == "shared"
+        now[0] = 380.0
+        assert (await agent._playlog_snapshot())["pw_top_run"] == "none", "the page's run is not used twice"
+        assert len(runs) == 7
+
+        now[0] = 390.0  # a page's run under way: the sample waits for it and starts none
+        gate = asyncio.get_running_loop().create_future()
+        agent._load_run = gate
+        sample = asyncio.ensure_future(agent._playlog_snapshot())
+        await asyncio.sleep(0)
+        gate.set_result(PW_TOP)
+        agent._load_run = None
+        snap = await sample
+        assert snap["pw_top_run"] == "shared" and snap["pw_top"] == PW_TOP and len(runs) == 7
+
+        for t in (420.0, 440.0):  # the page has gone: a minute from the last load the log had
+            now[0] = t
+            assert (await agent._playlog_snapshot())["pw_top_run"] == "none"
+        now[0] = 450.0
+        assert (await agent._playlog_snapshot())["pw_top_run"] == "own" and len(runs) == 8
+
+    try:
+        asyncio.run(go())
+    finally:
+        agent._executor.shutdown(wait=True, cancel_futures=True)
+
+
+class RaisingPlayLog:
+    """Every PlayLog method and attribute raises: a hook, `start`, `stop`
+    and what the agent's constructor reads and sets."""
+
+    def __init__(self):
+        object.__setattr__(self, "asked", [])
+
+    def __getattr__(self, name):
+        self.asked.append(name)
+        member = getattr(PlayLog, name, None)
+        if asyncio.iscoroutinefunction(member):
+            async def raising(*args, **kwargs):
+                raise RuntimeError(f"play log {name} broke")
+            return raising
+        if callable(member):
+            def raising(*args, **kwargs):
+                raise RuntimeError(f"play log {name} broke")
+            return raising
+        raise RuntimeError(f"play log {name} broke")
+
+    def __setattr__(self, name, value):
+        raise RuntimeError(f"play log {name} broke")
+
+
+def test_a_play_log_whose_every_method_raises_changes_no_outcome_of_up_switch_fallback_or_down():
+    import test_agent as ta
+
+    class UpOfNextFails(ta.FakeRunner):
+        async def __call__(self, args):
+            self.calls.append(list(args))
+            if args[:2] == ["up", "electric-chorus-2"]:
+                return Outcome(False, 1, "", "Sushi never came up")
+            return Outcome(True, 0, "", "")
+
+    def quiet(value):  # what differs between any two runs: how long things took
+        if isinstance(value, dict):
+            return {k: quiet(v) for k, v in value.items() if k not in ("ms", "seconds", "at", "switched_at")}
+        if isinstance(value, (list, tuple)):
+            return [quiet(v) for v in value]
+        return value
+
+    def scenario(broken):
+        outcomes, agents, logs = [], [], []
+        # Up, a live switch and down on one rig; a switch whose restart fails
+        # and falls back to the previous rig on another.
+        for running, state, steps in [
+                ("electric-delay", None, [("POST", "/rig/up", {"config_name": "electric-delay"}),
+                                          ("POST", "/rig/switch", {"config_name": "electric-octave-up"}),
+                                          ("POST", "/rig/down", None)]),
+                ("electric_board", ta.NO_AMP, [("POST", "/rig/switch", {"config_name": "electric-chorus-2"})])]:
+            runner = UpOfNextFails()
+            agent, fake, world, _ = ta.switch_agent(running, state=state, runner=runner)
+            agents.append(agent)
+            if broken:
+                agent.playlog = logs_made = RaisingPlayLog()
+                logs.append(logs_made)
+            for method, path, body in steps:
+                outcomes.append((path, *ta.call(agent, method, path, **({"json": body} if body else {}))))
+            outcomes.append(("runner", runner.calls))
+            outcomes.append(("states", world.written_states, world.written_configs))
+            outcomes.append(("sushi", fake.reading(), [c[0] for c in fake.writes()]))
+            outcomes.append(("log", ta.call(agent, "GET", "/live/log")))
+            health = ta.call(agent, "GET", "/health")[1]
+            outcomes.append(("last_error", health["agent"]["last_error"]))
+        return quiet(outcomes), agents, logs
+
+    try:
+        plain, plain_agents, _ = scenario(broken=False)
+        broken, broken_agents, logs = scenario(broken=True)
+        made = Agent(describe=lambda: dict(DOWN), pw_top=lambda timeout: PW_TOP, playlog=RaisingPlayLog())
+        broken_agents.append(made)
+    finally:
+        for agent in [*plain_agents, *broken_agents]:
+            agent._executor.shutdown(wait=True, cancel_futures=True)
+
+    assert broken == plain
+    fell_back = next(o for o in plain if o[0] == "/rig/switch" and o[1] == 409)
+    assert "electric_board was brought back" in fell_back[2]["reason"]
+    assert ["up", "electric_board", "--machine", "/m/box.yaml"] in next(
+        o for o in reversed(plain) if o[0] == "runner")[1], "the fallback ran in both"
+    asked = {name for log in logs for name in log.asked}
+    assert {"start", "stop", "request", "lifecycle", "event"} <= asked, asked

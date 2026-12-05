@@ -12,7 +12,6 @@ import argparse
 import json
 import os
 import sys
-import time
 from pathlib import Path
 
 from .emit import emit
@@ -1675,12 +1674,9 @@ def _main(argv: list[str] | None = None) -> int:
         # amp.py is imported *by* rig.py, so inheriting the other way round
         # would be circular. Both mean "something the user needs to fix", and
         # both should read as a message rather than a traceback.
-        # A step no agent sees is noted in the play log by the CLI itself
-        # (playlog.note_direct): the forked supervisor runs no log.
-        began, code = time.monotonic(), None
         try:
             if args.command == "up":
-                code = up(
+                return up(
                     args.config_name,
                     amp=args.amp,
                     amp_model=args.amp_model, visualiser_tap=args.visualiser_tap,
@@ -1690,23 +1686,13 @@ def _main(argv: list[str] | None = None) -> int:
                     # `--setlist NAME --song N` (#224), likewise.
                     **_setlist_args(args),
                 )
-                return code
             if args.command == "down":
-                code = down(args.force)
-                return code
+                return down(args.force)
             if args.command == "restart":
-                code = restart(amp=True) if args.amp_on else restart()
-                return code
+                return restart(amp=True) if args.amp_on else restart()
             return status()
         except (RigError, AmpError) as exc:
             sys.exit(str(exc))
-        finally:
-            if args.command != "status":
-                from .playlog import note_direct
-
-                note_direct(args.command, ok=code == 0, seconds=time.monotonic() - began,
-                            rig=getattr(args, "config_name", None) if args.command == "up" else None,
-                            direct=bool(args.direct))
     elif args.command == "playlog":
         from .playlog import main as playlog_main
 
