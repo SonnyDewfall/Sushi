@@ -26,6 +26,8 @@ from test_ui import Page, blank, browser, expect, rigjs  # noqa: E402,F401
 from test_ui_tabs import unit  # noqa: E402
 from ui_fake import RIG_FILE, Served  # noqa: E402
 
+from sushi_rig import agent_client  # noqa: E402
+
 
 @pytest.fixture
 def served():
@@ -201,6 +203,81 @@ def test_on_the_stage_the_button_is_there_and_for_live_edits(browser, served):
     until(lambda: served.rig.bypassed["delay"] is True)
     press_undo(p, "bypass delay")
     until(lambda: served.rig.bypassed["delay"] is False)
+    page.close()
+
+
+def held_reads(p):
+    """GET /undo held while `holding` is not empty (in `held`); the POSTs
+    to /undo sent, in `sent`."""
+    held, holding, sent = [], [True], []
+    p.route("**/undo", lambda route: held.append(route) if holding and route.request.method == "GET"
+            else route.fallback())
+    p.on("request", lambda r: sent.append(r.post_data_json)
+         if r.method == "POST" and r.url.endswith("/undo") else None)
+    return held, holding, sent
+
+
+def let_go(p, held, holding):
+    holding.clear()
+    for route in held:
+        route.fallback()
+
+
+def pumped(p, check, timeout=8.0):
+    """`until`, letting Playwright run the route handlers between checks."""
+    end = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < end, "not within the time"
+        p.wait_for_timeout(50)
+
+
+def test_on_the_stage_a_press_before_the_page_reads_its_change_waits_and_takes_it_back(browser, served):
+    """The stage's Undo, pressed after its own bypass landed but before the
+    page read /undo again (those reads held): nothing is sent until one
+    answers, then the bypass's own step."""
+    agent_client.ask(served.url, "POST", "/live/bypass", {"processor": "overdrive", "bypassed": True})
+    page = open_page(browser, served, screen="#stage", width=390, height=844)
+    p = page.page
+    expect(undo_button(p)).to_have_attribute("title", "Undo bypass overdrive")
+    held, holding, sent = held_reads(p)
+    p.locator('.card[data-unit="delay"] button.bypass').click()
+    until(lambda: served.rig.bypassed["delay"] is True)
+    newest = agent_client.ask(served.url, "GET", "/undo")[1]["next"]["seq"]
+    undo_button(p).click()
+    expect(undo_button(p)).to_have_attribute("title", "Undoing…")
+    p.wait_for_timeout(1000)
+    assert sent == []
+    let_go(p, held, holding)
+    pumped(p, lambda: served.rig.bypassed["delay"] is False)
+    assert sent == [{"restart": False, "seq": newest}]
+    expect(bar(p).locator(".undo-said strong")).to_have_text("Undone: bypass delay")
+    assert served.rig.bypassed["overdrive"] is True
+    p.unroute_all(behavior="wait")
+    page.close()
+
+
+def test_on_the_stage_a_stale_press_that_finds_a_racks_step_says_so(browser, served):
+    """The review of PR #312: held for a fresh read, a press whose newest
+    step is one the stage's key would not send (another device's rig
+    delete, the rack's to undo) was let go in silence. It says why on the
+    line, as the key's own title does, and sends nothing."""
+    agent_client.ask(served.url, "POST", "/live/bypass", {"processor": "overdrive", "bypassed": True})
+    page = open_page(browser, served, screen="#stage", width=390, height=844)
+    p = page.page
+    expect(undo_button(p)).to_have_attribute("title", "Undo bypass overdrive")
+    held, holding, sent = held_reads(p)
+    p.locator('.card[data-unit="delay"] button.bypass').click()
+    until(lambda: served.rig.bypassed["delay"] is True)
+    assert agent_client.ask(served.url, "POST", "/rigs/clean/delete")[0] == 200
+    undo_button(p).click()
+    expect(undo_button(p)).to_have_attribute("title", "Undoing…")
+    let_go(p, held, holding)
+    expect(bar(p).locator(".undo-said strong")).to_have_text("Undo delete clean on the rack")
+    expect(undo_button(p)).to_have_attribute("title", "Undo delete clean on the rack")
+    p.wait_for_timeout(500)
+    assert sent == []
+    assert served.rig.bypassed["delay"] is True
+    p.unroute_all(behavior="wait")
     page.close()
 
 

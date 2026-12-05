@@ -275,7 +275,8 @@ const state = {
   // asked again before it runs. `stale` once a write of this page's has
   // landed since that answer was read, `writes` the count of them, `timer`
   // the read put off until the writes pause, `reading` that read in flight,
-  // and `waiting` a press's, held for it (`undoWritten`, `readUndo`).
+  // and `waiting` the presses held for a fresh answer (`undoWritten`,
+  // `readUndo`, `undoPressesGo`).
   undo: { answer: null, pending: false, said: null, restartConfirm: false, ask: null,
     stale: false, writes: 0, timer: null, reading: false, waiting: [] },
   // Mute all (#224): a tap in flight, and what the last tap said (with its
@@ -323,13 +324,20 @@ const state = {
 
 // ---------------------------------------------------------------- network
 
+// This page, to the agent: the steps of Undo's history it made are said
+// to be its own in GET /undo (`next.mine`), so a press made before the
+// page read its own change back can tell it from another device's.
+// Random, not `crypto.randomUUID`, which a page on the LAN (not a secure
+// context) does not have.
+const PAGE_ID = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
 async function request(method, path, body) {
   const writes = method !== "GET";
   if (writes) state.writing += 1;
   try {
     const response = await fetch(path, {
       method, cache: "no-store",
-      headers: body ? { "content-type": "application/json" } : {},
+      headers: { "x-sushi-rig-page": PAGE_ID, ...(body ? { "content-type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
     let data = null;
@@ -350,7 +358,7 @@ async function request(method, path, body) {
     if (writes) state.elsewhereBlindUntil = Date.now() + ELSEWHERE_BLIND_MS;
     return { ok: false, status: 0, body: null, reason: `the agent did not answer (${error.message})` };
   } finally {
-    if (writes) { state.writing -= 1; state.lastWriteEnd = Date.now(); }
+    if (writes) { state.writing -= 1; state.lastWriteEnd = Date.now(); undoPressesGo(); }
   }
 }
 
@@ -1690,20 +1698,33 @@ function undoWritten() {
   u.writes += 1;
   u.stale = true;
   clearTimeout(u.timer);
-  u.timer = setTimeout(() => { u.timer = null; readUndo(); }, UNDO_READ_MS);
+  u.timer = null;
+  if (u.waiting.length) readUndo();
+  else u.timer = setTimeout(() => { u.timer = null; readUndo(); }, UNDO_READ_MS);
+}
+
+// The presses held for a fresh answer go on, once it is not stale and no
+// write of this page's is in flight: called as a write ends (`request`;
+// refused, it changed nothing and the answer stands; landed, `undoWritten`
+// made it stale and a read settles it) and as a read settles it.
+function undoPressesGo() {
+  const u = state.undo;
+  if (!u.stale && !state.writing) for (const go of u.waiting.splice(0)) go();
 }
 
 // GET /undo's answer, known to name the newest step: the presses held for
-// it go on.
+// it go on, unless a write of this page's is still in flight
+// (`undoPressesGo` lets them go then).
 function undoSettled(answer) {
-  const u = state.undo;
-  Object.assign(u, { answer, stale: false });
-  for (const go of u.waiting.splice(0)) go();
+  Object.assign(state.undo, { answer, stale: false });
+  undoPressesGo();
 }
 
-// GET /undo while the answer is stale, never two at once. A write landing
-// during it leaves it stale: read again when that write's pause ends, or at
-// once if a press waits.
+// GET /undo while the answer is stale, one of these at a time (the poll's
+// own read may go alongside one: the poll skips it only while the writes
+// have not paused, and a read of its that answers first settles the
+// answer, should this one hang). A write landing during it leaves it stale:
+// read again when that write's pause ends, or at once if a press waits.
 async function readUndo() {
   const u = state.undo;
   if (u.reading || !u.stale) return;
@@ -1723,6 +1744,30 @@ async function readUndo() {
   render();
 }
 
+// Whether a press held for a fresh GET /undo (`undo`) stops there, and what
+// it says (`{said}`, R.undoOutcome's shape, or the desk's `{held}`), or
+// null to send the newest step. It is sent only where its title was on the
+// key when pressed (`shown`, its number) or the step is this page's own
+// (`mine`): another device's change, landed meanwhile, is drawn on the key
+// and asks for a second press, as a `changed` refusal does. Nothing to
+// undo, an answer that failed, and what the key would not send (locked, on
+// the stage a step of the rack's, or held in Play) say so.
+function undoPressStops(shown, screen, held) {
+  const answer = state.undo.answer;
+  if (!answer || !answer.ok) return { said: R.undoOutcome(answer || { ok: false, status: 0, reason: "" }) };
+  const next = answer.body.next;
+  if (!next) return { said: R.undoOutcome({ ok: false, code: "nothing_to_undo", body: {} }) };
+  const refused = held ? held(answer) : null;
+  if (refused) return { held: refused };
+  const view = R.undoButton(answer, { locked: state.locked, screen });
+  if (view.disabled) return { said: { ok: false, text: view.title, title: null, offer: null, ask: null } };
+  if (next.seq !== shown && !next.mine) {
+    return { said: R.undoOutcome({ ok: false, code: "changed", body: {},
+      reason: `the newest step is now ${next.label}, not the one shown when Undo was pressed: press Undo again` }) };
+  }
+  return null;
+}
+
 // The one Undo (#209): POST /undo, and what it said beside the button for
 // R.NOTICE_MS. Whatever it put back may be a rig file, the bin or the
 // pedals, so everything they show is read again.
@@ -1732,25 +1777,21 @@ async function undo(opts = {}, step = null, { screen = "rack", held = null } = {
   u.pending = true;
   u.ask = null;
   render();
-  // A plain press just after a write of this page's: the step the key shows
-  // was read before it, and sending it would be refused `changed`. Held
-  // (the key pending) for GET /undo read at once, then for what that says:
-  // the newest step, or nothing to undo, or a step the key may not send
-  // (locked, or held in Play: `held`, the desk's).
-  if (u.stale && !step && !opts.discard && !opts.restart) {
+  // A plain press just after a write of this page's, or while one is in
+  // flight: the step the key shows was read before it, and sending it would
+  // be refused `changed`. Held (the key pending) for GET /undo read at once.
+  if ((u.stale || state.writing > 0) && !step && !opts.discard && !opts.restart) {
+    const shown = u.answer && u.answer.ok && u.answer.body.next ? u.answer.body.next.seq : null;
     const fresh = new Promise((go) => u.waiting.push(go));
     readUndo();
     await fresh;
-    const view = R.undoButton(u.answer, { locked: state.locked, screen });
-    const refused = held ? held(u.answer) : null;
-    if (view.disabled || refused) {
+    const stop = undoPressStops(shown, screen, held);
+    if (stop) {
       u.pending = false;
-      const nothing = u.answer && u.answer.ok && !u.answer.body.next;
-      if (nothing) u.said = { ...R.undoOutcome({ ok: false, code: "nothing_to_undo", body: {} }), at: noticeClock() };
-      else if (u.answer && !u.answer.ok) u.said = { ...R.undoOutcome(u.answer), at: noticeClock() };
+      if (stop.said) u.said = { ...stop.said, at: noticeClock() };
       armNotices();
       render();
-      if (refused) deskRefuse(refused);
+      if (stop.held) deskRefuse(stop.held);
       return;
     }
   }

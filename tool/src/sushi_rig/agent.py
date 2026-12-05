@@ -2320,7 +2320,7 @@ class Agent:
         app = web.Application(middlewares=[
             # Outermost, so each request's whole time is what the play log counts.
             *([self._timed_for_playlog] if self.playlog is not None else []),
-            self._json_errors, self._same_site_only, self._push_changes, self._say_logged])
+            self._json_errors, self._same_site_only, self._note_page, self._push_changes, self._say_logged])
         if self.playlog is not None:
             app.on_startup.append(self._playlog_start)
             app.on_cleanup.append(self._playlog_stop)
@@ -4041,6 +4041,17 @@ class Agent:
         finally:
             if request.method in STATE_CHANGING and not request.path.startswith("/visualiser/"):
                 self.events.publish(request.path)
+
+    @web.middleware if web else (lambda f: f)
+    async def _note_page(self, request, handler):
+        """Which page asks (`x-sushi-rig-page`, a random word the page
+        makes), for Undo's history: a step is recorded as that page's, and
+        GET /undo says `mine` of the page's own (`history.PAGE`)."""
+        token = history_module.PAGE.set(request.headers.get("x-sushi-rig-page") or None)
+        try:
+            return await handler(request)
+        finally:
+            history_module.PAGE.reset(token)
 
     @web.middleware if web else (lambda f: f)
     async def _say_logged(self, request, handler):
@@ -9510,6 +9521,9 @@ class Agent:
         shown = history_module.shown(entry)
         why = await asyncio.to_thread(self._undo_blocked, entry)
         shown.update(can=why is None, why=why)
+        # The asking page's own step (`_note_page`): said only when it is.
+        if entry.get("by") is not None and entry["by"] == history_module.PAGE.get():
+            shown["mine"] = True
         return {**out, "next": shown}
 
     def _undo_blocked(self, entry: dict[str, Any]) -> str | None:

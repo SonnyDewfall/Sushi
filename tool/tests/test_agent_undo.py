@@ -56,7 +56,37 @@ def rig_file(served, name="electric_board"):
     return served.save.root / "config" / "rigs" / f"{name}.yaml"
 
 
+def as_page(served, page, method, path, body=None):
+    """`call`, as the page `page` asks: its `x-sushi-rig-page`."""
+    data = None if body is None else json.dumps(body).encode()
+    headers = {"x-sushi-rig-page": page, **({"content-type": "application/json"} if data else {})}
+    req = urllib.request.Request(served.url + path, data=data, method=method, headers=headers)
+    with urllib.request.urlopen(req, timeout=20) as response:
+        return response.status, json.loads(response.read())
+
+
+def test_get_undo_says_mine_of_the_asking_pages_own_step_only(served):
+    """The review of PR #312: a page tells its own newest step from another
+    device's (`next.mine`), so an Undo pressed before it read its own change
+    back never undoes one it never showed. Said only to the page that made
+    it: not to another, not to a request naming none, and not once another
+    page's change of the same control merges into the step."""
+    as_page(served, "a", "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+    assert as_page(served, "a", "GET", "/undo")[1]["next"]["mine"] is True
+    assert "mine" not in as_page(served, "b", "GET", "/undo")[1]["next"]
+    assert "mine" not in call(served, "GET", "/undo")[1]["next"]
+    call(served, "POST", "/live/bypass", {"processor": "overdrive", "bypassed": True})
+    assert "mine" not in as_page(served, "a", "GET", "/undo")[1]["next"], "no page's: no header"
+    as_page(served, "a", "POST", "/live/parameter", {"processor": "delay", "parameter": "Feedback", "value": 0.5})
+    assert as_page(served, "a", "GET", "/undo")[1]["next"]["mine"] is True
+    as_page(served, "b", "POST", "/live/parameter", {"processor": "delay", "parameter": "Feedback", "value": 0.6})
+    step = as_page(served, "a", "GET", "/undo")[1]["next"]
+    assert step["steps"] == 2 and "mine" not in step, "merged from two pages: no page's"
+    assert "mine" not in as_page(served, "b", "GET", "/undo")[1]["next"]
+
+
 # ------------------------------------------------------------- history.py, pure
+
 
 def test_entries_go_oldest_first_and_the_depth_is_the_limit():
     clock = iter(range(0, 1000, 10))
