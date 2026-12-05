@@ -931,6 +931,20 @@ export function tabMarks(tabs, model, { failed = [], amp = null, ampOn = null } 
   return out;
 }
 
+// The desk's rack tabs, marked as the old rack's are (TABMARKS): what
+// `tabMarks` says of each tab, a dot in a place of its own on the tab and
+// the note in its title after the tab's name (the name is cut where the
+// tab is narrow, so it comes first). {tab id: {marked, title}}.
+export function deskTabMarks(tabs, model, opts = {}) {
+  const notes = tabMarks(tabs, model, opts);
+  const out = {};
+  for (const tab of tabs) {
+    const note = notes[tab.id];
+    out[tab.id] = { marked: !!note, title: note ? `${tab.label}\n${note}` : tab.label };
+  }
+  return out;
+}
+
 // A plugin's row. Bypassed, it is minimised: a slim row with its name, its
 // switch and its mono badge. `peeked` is a bypassed row the player opened to
 // set it up without switching it on; `expanded` is the row showing all its

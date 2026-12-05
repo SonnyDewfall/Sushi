@@ -8483,12 +8483,22 @@ function renderDeskRack(regions) {
         // itself: the tab taken is brought wholly into sight.
         el.scrollIntoView({ block: "nearest", inline: "nearest" });
       },
-    }, t.label)));
+    }, t.label, h("span", { class: "desk-tab-mark", "aria-hidden": "true" }))));
   }
+  // What each tab says of what is behind it, open or not (TABMARKS, the old
+  // rack's `tabMarks`): an amp fault on the amp's tab, a refused change on
+  // its plugin's. A dot of its own place, always there, so one coming or
+  // going moves nothing; what it is about is in the tab's title.
+  const place = kept.model ? deskAmpPlace(regions, tabs, kept.run) : null;
+  const marks = R.deskTabMarks(tabs, kept.model, { failed: state.failed.keys(), amp: deskAmpCard(),
+    ampOn: place && !place.waiting ? place.on : null });
   for (const el of regions.rackTabs.children) {
     const on = el.dataset.tab === open;
     el.setAttribute("aria-selected", String(on));
     el.tabIndex = on ? 0 : -1;
+    const mark = marks[el.dataset.tab];
+    el.classList.toggle("marked", !!mark && mark.marked);
+    if (mark && el.title !== mark.title) el.title = mark.title;
   }
   // On a phone the tabs wrap into rows (`R.deskTabGrid`), decided by how
   // many there are and the row's width: a rig loading with other channels,
