@@ -19,37 +19,22 @@ a phone or a pedal.
 
 from __future__ import annotations
 
-import re
-
 import pytest
 import yaml
 
 pytest.importorskip("aiohttp")
 
 from test_ui import Watched, blank, browser, expect, rigjs, served  # noqa: E402,F401
-from ui_fake import RIG_FILE, Served  # noqa: E402
+from ui_fake import RIG_FILE  # noqa: E402
 
 # On B and A: a line on C or D is not used, and names nothing (#266).
 MAPPED = RIG_FILE + "midi:\n  controller: fbv\n  controls:\n  - {control: b, mute: vocal}\n  - {control: a, bypass: board/delay}\n"
-
-
-@pytest.fixture
-def files_served():
-    with Served(save=True) as served:
-        yield served
 
 
 def rack(browser, served):
     page = Watched(browser, served, "/#rack")
     page.page.wait_for_selector(".unit")
     return page
-
-
-def unlock(p):
-    lock = p.locator("button.lock")
-    lock.click()
-    lock.click()
-    expect(lock).to_have_text("Lock off · editing")
 
 
 def path_of(served):
@@ -153,26 +138,3 @@ def test_what_a_removal_says_and_the_second_tap_each_refusal_offers(blank):
 # --------------------------------------------------------------------------- #
 
 
-def test_a_channel_not_yet_playing_is_said_as_removed_from_the_file(browser, files_served):
-    """Re-review of PR #238: a channel added to the file and not yet played
-    is taken out of the file alone (`how: "file"`), which is said as that,
-    never as a restart."""
-    page = rack(browser, files_served)
-    p = page.page
-    status = p.evaluate("""async () => (await fetch('/rigs/electric_board/channels/add', {method: 'POST',
-      headers: {'content-type': 'application/json'},
-      body: JSON.stringify({name: 'keys', input: 'keys-in', width: 'mono'})})).status""")
-    assert status == 200
-    assert channels(files_served) == ["board", "vocal", "keys"]
-    p.reload()  # the rig's file read again, as after the page's own Add channel
-    p.wait_for_selector(".unit")
-    unlock(p)
-    ask(p, "keys")
-    bar(p).get_by_role("button", name="Yes").click()
-    done = bar(p).locator(".remove-done")
-    expect(done).to_contain_text("Removed keys")
-    expect(done).to_have_attribute("title", re.compile("^Removed from file\\. Wrote config/rigs/electric_board\\.yaml"))
-    assert channels(files_served) == ["board", "vocal"]
-    assert files_served.lifecycle.calls == [], "nothing switched or restarted"
-    assert page.errors == []
-    page.close()

@@ -51,13 +51,6 @@ master:
 """
 
 
-@pytest.fixture
-def files_served():
-    with Served(save=True) as served:
-        (served.save.root / "config" / "rigs" / "spare.yaml").write_text(SPARE)
-        yield served
-
-
 def rack(browser, served):
     page = Watched(browser, served, "/#rack")
     page.page.wait_for_selector(".unit")
@@ -73,11 +66,6 @@ def unlock(p):
 
 def rig(served):
     return yaml.safe_load((served.save.root / "config" / "rigs" / "electric_board.yaml").read_text())
-
-
-def bar(p):
-    """The activity zone (#245), where a load's question and answer are."""
-    return p.locator(".activity")
 
 
 def panel(p, channel):
@@ -166,21 +154,6 @@ def test_what_a_load_says_and_the_second_tap_each_refusal_offers(blank):
 # --------------------------------------------------------------------------- #
 # The rack, against the agent
 # --------------------------------------------------------------------------- #
-
-
-def test_a_channel_is_added_from_another_rigs_channel(browser, files_served):
-    page = rack(browser, files_served)
-    p = page.page
-    p.locator(".strips-foot").get_by_role("button", name="Add channel").click()
-    p.get_by_label("New channel name").fill("keys")
-    p.get_by_label("New channel input").select_option("keys-in")
-    p.get_by_label("New channel starts from").select_option(label="spare / lead")
-    p.get_by_role("button", name="Add keys").click()
-    expect(bar(p).locator(".rigfile-result.ok")).to_contain_text("Added keys to electric_board")
-    keys = rig(files_served)["channels"][2]
-    assert keys["name"] == "keys" and keys["input"] == "keys-in"
-    assert [e["name"] for e in keys["chain"]] == ["keys_drive", "keys_echo"], "named for the channel, as a load names"
-    page.close()
 
 
 # --------------------------------------------------------------------------- #

@@ -522,6 +522,9 @@ A parametrised test counts once per parameter.
 | `test_ui_stage.py::test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[1280]` | the stage's half-dB step buttons: on a master over its top plus does nothing and minus goes to 0 [1280] | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
 | `test_ui_stage.py::test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[320]` | the stage's half-dB step buttons: on a master over its top plus does nothing and minus goes to 0 [320] | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
 | `test_ui_stage.py::test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[390]` | the stage's half-dB step buttons: on a master over its top plus does nothing and minus goes to 0 [390] | none | dropped by the owner (5 Dec) | STEPS, the owner, 5 Dec 2026: "leave it" |
+| `test_ui.py::test_a_channel_is_added_to_the_running_rig_and_a_reload_is_offered` | adding a channel to the running rig: a channel is added to the running rig and a reload is offered | none | dropped by the owner (5 Dec) | ADDCHAN, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_channel_load.py::test_a_channel_is_added_from_another_rigs_channel` | adding a channel to the running rig: a channel is added from another rigs channel | none | dropped by the owner (5 Dec) | ADDCHAN, the owner, 5 Dec 2026: "leave it" |
+| `test_ui_channel_remove.py::test_a_channel_not_yet_playing_is_said_as_removed_from_the_file` | adding a channel to the running rig: a channel not yet playing is said as removed from the file | none | dropped by the owner (5 Dec) | ADDCHAN, the owner, 5 Dec 2026: "leave it". Before: found in Phase B: the desk draws a strip only for a channel that plays, so a channel only in the file cannot be removed from the desk |
 
 ### Gaps for the owner
 
@@ -629,11 +632,10 @@ Every gap above, grouped by what the player loses, with the three gaps removed i
 
 ### The classification
 
-**test_ui.py** (2)
+**test_ui.py** (1)
 
 | id | class | replacement, or the line that drops it, or the feature | note |
 |---|---|---|---|
-| `test_a_channel_is_added_to_the_running_rig_and_a_reload_is_offered` | gap | ADDCHAN |  |
 | `test_one_glance_says_which_rig_whether_it_is_up_and_what_is_not_measured` | gap | NOTMEASURED | rig name and Up are the Rig plate's (test_ui_desk.py); "sound not measured" is not on the desk |
 
 **test_ui_broken_meters.py** (8)
@@ -648,18 +650,6 @@ Every gap above, grouped by what the player loses, with the three gaps removed i
 | `test_broken_coming_moves_nothing_on_the_page_and_sits_at_the_foot_in_view[stage-390]` | gap | BROKEN |  |
 | `test_broken_fits_a_phone_without_sideways_scroll` | gap | BROKEN |  |
 | `test_stop_from_broken_asks_and_a_no_changes_nothing` | gap | BROKEN |  |
-
-**test_ui_channel_load.py** (1)
-
-| id | class | replacement, or the line that drops it, or the feature | note |
-|---|---|---|---|
-| `test_a_channel_is_added_from_another_rigs_channel` | gap | ADDCHAN |  |
-
-**test_ui_channel_remove.py** (1)
-
-| id | class | replacement, or the line that drops it, or the feature | note |
-|---|---|---|---|
-| `test_a_channel_not_yet_playing_is_said_as_removed_from_the_file` | gap | ADDCHAN | found in Phase B: the desk draws a strip only for a channel that plays, so a channel only in the file cannot be removed from the desk |
 
 **test_ui_knobs.py** (5)
 
