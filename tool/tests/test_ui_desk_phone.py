@@ -825,21 +825,21 @@ def test_a_swipe_over_a_fader_scrolls_and_its_cap_or_a_hold_takes_it(browser, si
         sent = posts(p, "/live/parameter")
         finger = Finger(p)
         lane, level = fader(p, "board"), well(p, "board")
-        expect(level).not_to_have_text("—")
-        was = level.text_content()
+        expect(level).not_to_have_value("—")
+        was = level.input_value()
         # The mix is the page's foot: a finger drawn down scrolls it back up.
         assert swiped(p, finger, lane, 0, 150, at=(0.5, 0.92)) < -40
         assert swiped(p, finger, lane, 3, 150, at=(0.5, 0.92)) < -40
         p.wait_for_timeout(300)
-        assert sent == [] and level.text_content() == was
+        assert sent == [] and level.input_value() == was
         assert swiped(p, finger, lane, 0, -40, hold=400, at=(0.5, 0.92)) == 0
         pumped(p, lambda: sent)
-        expect(level).not_to_have_text(was)
+        expect(level).not_to_have_value(was)
         sent.clear()
-        now = level.text_content()
+        now = level.input_value()
         assert swiped(p, finger, lane.locator(".desk-fader-cap"), 0, 30) == 0
         pumped(p, lambda: sent)
-        expect(level).not_to_have_text(now)
+        expect(level).not_to_have_value(now)
         p.locator(".desk-play").click()
         expect(p.locator(".desk-play")).to_have_class(re.compile(r"\blit\b"))
         sent.clear()

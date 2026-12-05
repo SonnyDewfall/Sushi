@@ -2666,6 +2666,8 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
   grid-auto-columns: calc((100% - (var(--desk-cols, 2) - 1) * var(--space-2)) / var(--desk-cols, 2));
 }
 .desk-stacked .desk-strip-fader { grid-template-columns: minmax(0, 1fr) var(--control) minmax(0, 1fr); }
+/* The level a field a thumb high (TYPEDVOL): the fader above it 12 px shorter. */
+.desk-stacked .desk-strip-db.value-field { height: var(--control); }
 /* A cuff a thumb along the lane as well as across it (app.js deskCuffGrab:
    two closer than that are picked by the first move, as the old pair is). */
 .desk-stacked .desk-cuff { height: var(--control); margin-bottom: calc(var(--control) / -2); }
