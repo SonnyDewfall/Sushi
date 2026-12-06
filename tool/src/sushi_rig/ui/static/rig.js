@@ -7470,25 +7470,51 @@ export function deskSetlistKeys({ open = null, locked = false, playing = null, p
 
 // The Plugins tab's places on the open chain (`addSlots`), the start and
 // after each plugin, as a select's choices, the one chosen kept by the
-// plugin it follows; at the end when none is chosen or it has gone.
+// plugin it follows; at the end when none is chosen. One chosen that has
+// gone (PLACEGONE: its plugin removed, here or from another device) is
+// kept, as the old drawer kept the place it was opened for, and refused:
+// it stays the select's value, a choice of its own after the rest that
+// cannot be chosen again, with no slot, so nothing is added, and `gone`
+// says why in two words, the sentence in its title, until another place
+// is chosen (or the plugin comes back). With none chosen the end stays
+// the place, whatever is removed.
 export function deskAddPlaces(track, chosen = null) {
   const slots = addSlots(track);
   const choices = slots.map((s) => ({ value: s.key, label: s.first ? "At the start" : `After ${s.after}` }));
-  const value = choices.some((c) => c.value === chosen) ? chosen : choices.length ? choices[choices.length - 1].value : null;
-  return { choices, value, slot: slots.find((s) => s.key === value) || null };
+  if (track && chosen !== null && chosen !== undefined && !choices.some((c) => c.value === chosen)) {
+    const chain = track.isMaster ? "Master" : track.name;
+    return {
+      choices: [...choices, { value: chosen, label: `After ${chosen}`, gone: true }], value: chosen, slot: null,
+      gone: { text: "Place gone", title: `${chosen} is no longer on ${chain}: choose another place.` },
+    };
+  }
+  const value = choices.length ? choices[choices.length - 1].value : null;
+  const kept = choices.some((c) => c.value === chosen) ? chosen : value;
+  return { choices, value: kept, slot: slots.find((s) => s.key === kept) || null, gone: null };
+}
+
+// The place chosen in Plugins, kept as `{key, chain, run}`: its key where
+// it was chosen on this chain (`chain`, the rack's open tab's) for the run
+// the tab adds to (`run`, RUNGUARD's), else none, so a place chosen on one
+// chain is never taken as gone from another, nor from another run's.
+export function deskAddChosen(kept, chain, run) {
+  if (!kept || typeof kept !== "object" || kept.key === undefined) return null;
+  return kept.chain === chain && kept.run === run ? kept.key : null;
 }
 
 // A plugin of the library's Add, at the place chosen: held in Play, off
 // where nothing can be added now (`addBlocked`'s reason) or the library
 // says it cannot be, busy while an add from this place is in flight.
+// `gone`: the place chosen has gone (`deskAddPlaces`), said as it says it.
 export function deskPluginKey(entry, { locked = false, blocked = null, adding = null, chain = null, place = null,
-  changed = null } = {}) {
+  changed = null, gone = null } = {}) {
   const view = libraryEntry(entry);
   const where = place ? ` ${place.toLowerCase()}` : "";
   return libKey("Add", `Add ${view.name}${chain ? ` to ${chain}` : ""}${where}`, {
     action: "add", locked, busy: adding ? `Adding ${adding}…` : null,
     off: changed ? { text: "Rig changed", title: changed }
-      : blocked ? { text: "Can't add", title: blocked } : !view.addable ? { text: "Can't add", title: `Cannot be added: ${view.why}` } : null,
+      : blocked ? { text: "Can't add", title: blocked } : gone ? { text: gone.text, title: gone.title }
+        : !view.addable ? { text: "Can't add", title: `Cannot be added: ${view.why}` } : null,
     aria: `Add ${view.name}` });
 }
 

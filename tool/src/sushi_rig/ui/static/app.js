@@ -254,7 +254,7 @@ const state = {
   // follows, or null for the end), the plugins' search, and a revert's
   // question the agent asked while another tab showed (`deskRevert`).
   // `pluginsRun`: the run the Plugins tab was opened on (RUNGUARD, `R.deskPluginsRun`).
-  deskLib: { saveAs: "", newOpen: false, addRig: "", place: null, query: "", revertAsk: null, pluginsRun: null },
+  deskLib: { saveAs: "", newOpen: false, addRig: "", place: null, goneSaid: null, query: "", revertAsk: null, pluginsRun: null },
   // The rack's tabs and rows (#135):
   tab: { rig: null, id: null },  // the tab the player chose (or the one remembered), and the rig it is for
   peeked: new Set(),         // bypassed units opened without switching them on, by name (R.unitRow)
@@ -11413,18 +11413,31 @@ function deskPluginsDraw(lib, views, track) {
   const dl = state.deskLib;
   const chain = track ? (track.isMaster ? "Master" : track.name) : null;
   deskText(g.head, chain ? `Add to ${chain}` : "Add");
-  const places = R.deskAddPlaces(track, dl.place);
-  deskLibPatch(g.place, JSON.stringify([places.choices, places.value]), () => h("select", { name: "desk-add-place",
-    class: "desk-lib-select", "aria-label": "Place", title: "Where Add puts the plugin on the chain", disabled: !places.choices.length,
-    onchange: (event) => { dl.place = event.target.value; render(); } },
-  places.choices.length ? places.choices.map((c) => h("option", { value: c.value, selected: c.value === places.value }, c.label))
-    : h("option", { value: "" }, "No chain")));
   // Opened on another run than the one up now (a switch, a restart), it
   // adds nothing until it is opened again (RUNGUARD).
   const run = R.deskPluginsRun(dl.pluginsRun, deskAddRun(), shownRigName());
   dl.pluginsRun = run.run;
+  // The place chosen, kept for its chain and run (`R.deskAddChosen`); one
+  // that has gone kept and refused (PLACEGONE, `R.deskAddPlaces`).
+  const on = track ? track.name : null;
+  const places = R.deskAddPlaces(track, R.deskAddChosen(dl.place, on, run.run));
+  deskLibPatch(g.place, JSON.stringify([places.choices, places.value]), () => h("select", { name: "desk-add-place",
+    class: "desk-lib-select", "aria-label": "Place", title: "Where Add puts the plugin on the chain", disabled: !places.choices.length,
+    onchange: (event) => { dl.place = { key: event.target.value, chain: on, run: dl.pluginsRun }; render(); } },
+  places.choices.length ? places.choices.map((c) => h("option", { value: c.value, selected: c.value === places.value,
+    disabled: !!c.gone, title: c.gone ? places.gone.title : null }, c.label))
+    : h("option", { value: "" }, "No chain")));
   const blocked = run.changed || R.addBlocked({ health: state.health, track, slot: places.slot, locked: false });
-  deskLibSays(g.says, run.changed ? "Rig changed" : blocked ? R.shortSaid(blocked, 60) : "", blocked || "");
+  const gone = blocked ? null : places.gone;
+  // Said on the line once as it goes (Messages keeps it), and in the tab's
+  // own line while it stands. That line keeps its place whether it says
+  // anything or not, so nothing under it moves as it comes and goes.
+  const goneKey = gone ? JSON.stringify([on, places.value, run.run]) : null;
+  if (goneKey && dl.goneSaid !== goneKey) state.notice = { ...gone };
+  dl.goneSaid = goneKey;
+  deskLibSays(g.says, run.changed ? "Rig changed" : blocked ? R.shortSaid(blocked, 60) : gone ? gone.text : "",
+    blocked || (gone ? gone.title : ""));
+  g.says.hidden = false;
   deskLibPatch(g.list, JSON.stringify([state.library ? state.library.plugins.map((x) => x.uri) : null, state.libraryError]), () => {
     if (!state.library) {
       return h("p", { class: "desk-lib-says", title: state.libraryError || "" }, state.libraryError ? "Library unreadable" : "Reading…");
@@ -11444,7 +11457,7 @@ function deskPluginsDraw(lib, views, track) {
   const flying = namesInFlight();
   const place = places.choices.find((c) => c.value === places.value);
   for (const entry of state.library ? state.library.plugins : []) {
-    views.set(`p:add:${entry.uri}`, { view: R.deskPluginKey(entry, { locked: state.locked, blocked, changed: run.changed,
+    views.set(`p:add:${entry.uri}`, { view: R.deskPluginKey(entry, { locked: state.locked, blocked, changed: run.changed, gone,
       adding: adding && !adding.done ? adding.shown : null, chain, place: place ? place.label : null }),
     run: () => deskAddPlugin(entry, track, places.slot) });
   }

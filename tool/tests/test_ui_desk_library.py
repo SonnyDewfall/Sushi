@@ -419,8 +419,10 @@ def test_a_plugins_place_and_its_add(blank):
     """)
     assert [c["label"] for c in got["end"]["choices"]] == ["At the start", "After overdrive", "After delay"]
     assert got["end"]["value"] == "delay" and got["end"]["slot"]["index"] == 2
-    assert got["kept"] == "overdrive" and got["gone"] == "delay"
-    assert got["none"] == {"choices": [], "value": None, "slot": None}
+    # A place chosen that has gone is kept, and refused (PLACEGONE,
+    # test_ui_desk_gaps.py), no longer taken to the end.
+    assert got["kept"] == "overdrive" and got["gone"] == "octave"
+    assert got["none"] == {"choices": [], "value": None, "slot": None, "gone": None}
     k = got["key"]
     assert (k["label"], k["asks"], k["held"], k["aria"]) == ("Add", None, None, "Add MDA Delay")
     assert k["title"] == "Add MDA Delay to board after delay"

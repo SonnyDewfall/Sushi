@@ -16,6 +16,11 @@ over the stand-ins (`ui_fake`), then the rule the desk is built to
   test_a_failed_live_keeps_the_amp_card_where_it_is_and_a_drag_on_its_fader
   and test_the_amps_tab_waits_for_the_new_runs_own_tabs (test_ui_tabs.py),
   on the desk.
+- PLACEGONE: Plugins' Add refused, saying so, where the place chosen (after
+  a plugin) has gone from the chain, nothing in the open tab moving and
+  nothing added, until another place is chosen; with none chosen, the
+  chain's end as before. The old drawer's "delay is no longer on board"
+  (test_ui_library.py), on the desk.
 
 Not here: the real rig, Carla and a real phone.
 """
@@ -32,9 +37,10 @@ pytest.importorskip("aiohttp")
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
 from test_ui_desk import LONG_ARM_MS, until  # noqa: E402
-from test_ui_desk_left import posts, settled  # noqa: E402
+from test_ui_desk_left import posts, press_held, settled  # noqa: E402
+from test_ui_desk_library import lib_page, lib_served  # noqa: E402
 from test_ui_desk_phone import phone_page  # noqa: E402
-from ui_fake import Served  # noqa: E402
+from ui_fake import MDA_DELAY, Served, fixture_library  # noqa: E402
 
 from sushi_rig import agent_client  # noqa: E402
 
@@ -513,3 +519,245 @@ def test_nothing_moves_on_the_amp_alone_through_a_level_turned_and_the_chains_co
         got = assert_holds(p, AMP_ALONE, {"a level turned": (turned, back), "the chains come": chains})
         assert got.never_seen == [], got.never_seen
         page.close()
+
+
+# --------------------------------------------------------------------------- #
+# PLACEGONE: Add refused where the place chosen has gone
+# --------------------------------------------------------------------------- #
+
+GONE = "delay is no longer on board: choose another place."
+
+
+def test_a_place_chosen_that_has_gone_is_kept_and_refused_and_none_chosen_is_the_end(blank):
+    got = rigjs(blank, """
+      const board = {name: 'board', units: [{name: 'overdrive'}, {name: 'delay'}]};
+      const master = {name: 'master', isMaster: true, units: [{name: 'lim'}]};
+      const entry = {uri: 'urn:x', name: 'MDA Delay', bundle: 'mda.lv2'};
+      const gone = R.deskAddPlaces(board, 'octave');
+      return {
+        gone, end: R.deskAddPlaces(board, null), start: R.deskAddPlaces(board, '\\u0000start').value,
+        master: R.deskAddPlaces(master, 'eq').gone,
+        chosen: [R.deskAddChosen({key: 'delay', chain: 'board', run: 'r1'}, 'board', 'r1'),
+                 R.deskAddChosen({key: 'delay', chain: 'board', run: 'r1'}, 'vocal', 'r1'),
+                 R.deskAddChosen({key: 'delay', chain: 'board', run: 'r1'}, 'board', 'r2'),
+                 R.deskAddChosen(null, 'board', 'r1'), R.deskAddChosen('delay', 'board', 'r1')],
+        key: R.deskPluginKey(entry, {chain: 'board', place: 'After octave', gone: gone.gone}),
+        changed: R.deskPluginKey(entry, {gone: gone.gone, changed: 'The rig changed.'}).off.text,
+        blocked: R.deskPluginKey(entry, {gone: gone.gone, blocked: 'No rig is up.'}).off.text,
+      };""")
+    g = got["gone"]
+    assert g["value"] == "octave" and g["slot"] is None, "kept, and nothing to add at"
+    assert g["gone"] == {"text": "Place gone", "title": "octave is no longer on board: choose another place."}
+    # Its own choice, after the rest, that cannot be chosen again.
+    assert [c["label"] for c in g["choices"]] == ["At the start", "After overdrive", "After delay", "After octave"]
+    assert g["choices"][-1] == {"value": "octave", "label": "After octave", "gone": True}
+    assert got["end"]["value"] == "delay" and got["end"]["gone"] is None, "none chosen: the end"
+    assert got["start"] == "\u0000start"
+    assert got["master"]["title"] == "eq is no longer on Master: choose another place."
+    assert got["chosen"] == ["delay", None, None, None, None], "only on its chain, in its run"
+    k = got["key"]
+    assert k["off"] == {"text": "Place gone", "title": "octave is no longer on board: choose another place."}
+    assert (k["label"], k["title"]) == ("Add", "Add MDA Delay to board after octave\noctave is no longer on board: choose another place.")
+    assert got["changed"] == "Rig changed" and got["blocked"] == "Can't add", "said before it"
+
+
+def plugins_open(browser, s, size=(1280, 800)):
+    """The desk in Edit over `s`, its Plugins tab open on board."""
+    page = gaps_page(browser, s, size, edit=True) if size != (1280, 800) else lib_page(browser, s, edit=True)
+    p = page.page
+    p.locator('[data-opener="add"]').click()
+    expect(panel(p)).to_be_visible()
+    expect(p.locator('.desk-panel-tab[data-tab="plugins"]')).to_have_attribute("aria-selected", "true")
+    expect(p.locator("#desk-panel .desk-lib-target h3")).to_have_text("Add to board")
+    expect(p.locator(f'#desk-panel .desk-lib-plugin[data-uri="{MDA_DELAY}"]')).to_have_count(1)
+    return page
+
+
+def place(p):
+    return p.locator('#desk-panel select[name="desk-add-place"]')
+
+
+def says(p):
+    return p.locator("#desk-panel .desk-lib-target .desk-lib-says")
+
+
+def plugin_add(p, uri=MDA_DELAY):
+    return p.locator(f'#desk-panel .desk-lib-plugin[data-uri="{uri}"] .desk-lib-key')
+
+
+def ask(s, path, body):
+    status, answer = agent_client.ask(s.url, "POST", path, body)
+    assert status == 200 and answer["ok"], answer
+
+
+@pytest.mark.parametrize("size", [pytest.param((1280, 800), id="1280"), pytest.param((390, 844), id="390")])
+def test_add_is_refused_where_its_chosen_place_has_gone_and_nothing_in_the_tab_moves(browser, size):
+    """The old drawer's test_another_device_adding_and_removing_moves_nothing_in_the_open_drawer,
+    on the desk. "After delay" chosen, the search typed and the tab
+    scrolled: another device adds above the place and removes elsewhere on
+    the chain, and nothing in the open tab moves or is rebuilt. It removes
+    delay: the place is kept, said gone in the tab's line, on the message
+    line and in Messages, and Add is off, "Place gone", the sentence in its
+    title; a press adds nothing. Another place chosen and Add adds there.
+    On master the place went to the chain's end, said nothing, and Add
+    added there."""
+    s = lib_served(library=fixture_library)
+    try:
+        page = plugins_open(browser, s, size)
+        p = page.page
+        sent = posts(p, "/live/add")
+        place(p).select_option(label="After delay")
+        expect(place(p)).to_have_value("delay")
+        search = p.locator('#desk-panel input[name="desk-library-search"]')
+        search.fill("mda")
+        expect(p.locator("#desk-panel .desk-lib-plugin:visible")).not_to_have_count(0)
+        search.focus()
+        scroll = p.locator("#desk-panel .desk-panel-scroll")
+        scroll.evaluate("(e) => { e.scrollTop = 40; }")
+        p.evaluate("() => document.querySelectorAll('#desk-panel .desk-lib-plugin').forEach((e) => { e.__kept = true; })")
+        measured = """() => [...document.querySelectorAll(['#desk-panel select[name="desk-add-place"]',
+            '#desk-panel input[name="desk-library-search"]', '#desk-panel .desk-lib-target .desk-lib-says',
+            '#desk-panel .desk-lib-plugin:not([hidden]) .desk-lib-key'].join(', '))]
+            .slice(0, 8).map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })"""
+        before = {"scroll": scroll.evaluate("(e) => e.scrollTop"), "boxes": p.evaluate(measured), "panel": panel(p).bounding_box()}
+        handle = search.element_handle()
+        # Above the place, and elsewhere on the chain, from another device.
+        writes = len(s.rig.writes())
+        ask(s, "/live/add", {"track": "board", "uri": MDA_DELAY, "name": "slap", "after": "overdrive"})
+        ask(s, "/live/remove", {"processor": "octave"})
+        expect(place(p).locator("option")).to_have_text(["At the start", "After overdrive", "After slap", "After delay"])
+        settled(p)
+        expect(place(p)).to_have_value("delay")
+        expect(says(p)).to_have_text("")
+        expect(plugin_add(p)).not_to_have_attribute("aria-disabled", "true")
+        # The place itself, taken away from elsewhere.
+        ask(s, "/live/remove", {"processor": "delay"})
+        expect(says(p)).to_have_text("Place gone")
+        expect(says(p)).to_have_attribute("title", GONE)
+        expect(place(p)).to_have_value("delay")
+        expect(place(p).locator("option:checked")).to_have_text("After delay")
+        expect(place(p).locator("option:checked")).to_be_disabled()
+        add = plugin_add(p)
+        expect(add).to_have_attribute("aria-disabled", "true")
+        expect(add).to_have_text("Add")
+        expect(add).to_have_attribute("title", f"Add MDA Delay to board after delay\n{GONE}")
+        expect(line(p)).to_have_text("Place gone")
+        settled(p)
+        # Nothing in the open tab moved or was rebuilt; the focus stayed.
+        assert handle.evaluate("(e) => e.isConnected && document.activeElement === e"), "the search keeps the focus"
+        expect(search).to_have_value("mda")
+        assert p.evaluate("() => [...document.querySelectorAll('#desk-panel .desk-lib-plugin')].every((e) => e.__kept)")
+        assert {"scroll": scroll.evaluate("(e) => e.scrollTop"), "boxes": p.evaluate(measured),
+                "panel": panel(p).bounding_box()} == before
+        # A press adds nothing, and says why.
+        press_held(p, add)
+        expect(line(p)).to_have_text("Place gone")
+        settled(p)
+        assert sent == [], "no add sent"
+        assert [w[1] for w in s.rig.writes()[writes:] if w[0] == "add"] == ["slap"], "only the other device's"
+        assert s.rig.chains["board"][:2] == ["overdrive", "slap"]
+        # Messages has it, the sentence whole.
+        p.locator('.desk-panel-tab[data-tab="messages"]').click()
+        row = p.locator("#desk-panel .desk-msg-row[data-msg]").filter(has=p.locator("strong", has_text=re.compile(r"^Place gone$")))
+        expect(row.first).to_be_visible()
+        expect(row.first.locator(".desk-msg-whole")).to_have_text(GONE)
+        # Back to Plugins: still kept and refused; another place clears it.
+        p.locator('.desk-panel-tab[data-tab="plugins"]').click()
+        expect(says(p)).to_have_text("Place gone")
+        place(p).select_option(label="After overdrive")
+        expect(says(p)).to_have_text("")
+        expect(place(p).locator("option")).to_have_text(["At the start", "After overdrive", "After slap"])
+        expect(add).not_to_have_attribute("aria-disabled", "true")
+        add.click()
+        until(lambda: len(sent) == 1)
+        assert sent[0][1]["uri"] == MDA_DELAY and sent[0][1]["after"] == "overdrive"
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_with_no_place_chosen_add_stays_at_the_chains_end_as_its_plugins_go(browser):
+    """None chosen: the end is the place, whatever is removed; nothing is
+    refused or said."""
+    s = lib_served(library=fixture_library)
+    try:
+        page = plugins_open(browser, s)
+        p = page.page
+        sent = posts(p, "/live/add")
+        expect(place(p)).to_have_value("delay")
+        ask(s, "/live/remove", {"processor": "delay"})
+        expect(place(p).locator("option")).to_have_text(["At the start", "After overdrive", "After octave"])
+        expect(place(p)).to_have_value("octave")
+        expect(says(p)).to_have_text("")
+        expect(plugin_add(p)).not_to_have_attribute("aria-disabled", "true")
+        plugin_add(p).click()
+        until(lambda: len(sent) == 1)
+        assert sent[0][1]["after"] == "octave"
+        expect(line(p)).to_have_text(re.compile(r"^Added "))
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_a_place_chosen_on_one_chain_is_not_gone_from_another(browser):
+    """"After overdrive" chosen on board, and vocal's tab opened: vocal has
+    no overdrive, and its place is its own end, not "Place gone". Board's
+    tab again: its place chosen."""
+    s = lib_served(library=fixture_library)
+    try:
+        page = plugins_open(browser, s)
+        p = page.page
+        place(p).select_option(label="After overdrive")
+        p.locator('.desk-rack .desk-tab[data-tab="vocal"]').click()
+        expect(p.locator("#desk-panel .desk-lib-target h3")).to_have_text("Add to vocal")
+        expect(says(p)).to_have_text("")
+        expect(place(p).locator("option:checked")).not_to_have_text("After overdrive")
+        expect(plugin_add(p)).not_to_have_attribute("aria-disabled", "true")
+        p.locator('.desk-rack .desk-tab[data-tab="board"]').click()
+        expect(p.locator("#desk-panel .desk-lib-target h3")).to_have_text("Add to board")
+        expect(place(p)).to_have_value("overdrive")
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_nothing_moves_in_plugins_as_its_place_goes_and_comes_back(browser):
+    """`assert_holds`, strict: the tab's place, search, line and the first
+    plugins' Add, through the place chosen going (delay removed elsewhere)
+    and coming back (a delay added after octave elsewhere), and another
+    place chosen and the first again."""
+    s = lib_served(library=fixture_library)
+    try:
+        page = plugins_open(browser, s)
+        p = page.page
+        place(p).select_option(label="After delay")
+        expect(place(p)).to_have_value("delay")
+
+        def gone(p):
+            ask(s, "/live/remove", {"processor": "delay"})
+            expect(says(p)).to_have_text("Place gone")
+
+        def back(p):
+            ask(s, "/live/add", {"track": "board", "uri": MDA_DELAY, "name": "delay", "after": "octave"})
+            expect(says(p)).to_have_text("")
+            expect(place(p)).to_have_value("delay")
+
+        def other(p):
+            place(p).select_option(label="After overdrive")
+            expect(place(p)).to_have_value("overdrive")
+
+        def first(p):
+            place(p).select_option(label="After delay")
+            expect(place(p)).to_have_value("delay")
+
+        first_uri = p.locator("#desk-panel .desk-lib-plugin").first.get_attribute("data-uri")
+        controls = {"panel": "#desk-panel", "place": '#desk-panel select[name="desk-add-place"]',
+                    "search": '#desk-panel input[name="desk-library-search"]',
+                    "line": "#desk-panel .desk-lib-target .desk-lib-says", "list": "#desk-panel .desk-lib-groups",
+                    **{f"add {n}": f'#desk-panel .desk-lib-plugin[data-uri="{uri}"] .desk-lib-key'
+                       for n, uri in (("first", first_uri), ("MDA Delay", MDA_DELAY))}}
+        got = assert_holds(p, controls, {"the place gone": (gone, back), "another place chosen": (other, first)})
+        assert got.never_seen == [], got.never_seen
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
