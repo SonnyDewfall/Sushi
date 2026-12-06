@@ -69,6 +69,29 @@ export function monoNote(units, index) {
     : { badge: "mono", warn: false, title: "mono: processes the left side and its output is copied to both" };
 }
 
+// A desk unit's mono mark (MONOMARK): the old row's badge (`monoNote`) as
+// the desk draws it, under the unit's name, in a place of its own that is
+// always there, shown only for a mono plugin, so it coming or going moves
+// nothing. A warning where it follows a stereo plugin whose width it
+// collapses. `{shown, label, warn, title}`.
+export function deskMono(note) {
+  if (!note) return { shown: false, label: "Mono", warn: false, title: "" };
+  const title = note.warn ? `Mono, ${note.title}` : `Mono: ${String(note.title).replace(/^mono: /, "")}`;
+  return { shown: true, label: "Mono", warn: !!note.warn, title };
+}
+
+// The plugin's own name under a desk unit's (PLUGNAME), as the old row's
+// `.sub` says it: the library's (its bundle's doap:name, `names` by URI,
+// GET /library's, which may answer after the rack is drawn), else the
+// profile's, else the URI's last part; for a plugin Sushi did not name the
+// URI of, that it is not known. `{text, title}`, the title all of it.
+export function deskPluginName(unit, names = null) {
+  if (!unit || !unit.uri) return { text: "Not known", title: "Sushi did not say which plugin this is." };
+  const known = names && typeof names[unit.uri] === "string" && names[unit.uri] ? names[unit.uri] : null;
+  const text = known || (unit.profile && unit.profile.name) || unit.uri.split("/").filter(Boolean).pop();
+  return { text, title: `${text}\n${unit.uri}` };
+}
+
 // ---------------------------------------------------------------- values
 // Sushi normalises every parameter linearly over its domain and ignores the
 // LV2 logarithmic hint (found on the rig, for the retired Open Stage Control
@@ -927,6 +950,20 @@ export function tabMarks(tabs, model, { failed = [], amp = null, ampOn = null } 
       if (refused.has(unit.name)) notes.push(`A change to ${unit.name} was refused.`);
     }
     out[tab.id] = notes.length ? notes.join(" ") : null;
+  }
+  return out;
+}
+
+// The desk's rack tabs, marked as the old rack's are (TABMARKS): what
+// `tabMarks` says of each tab, a dot in a place of its own on the tab and
+// the note in its title after the tab's name (the name is cut where the
+// tab is narrow, so it comes first). {tab id: {marked, title}}.
+export function deskTabMarks(tabs, model, opts = {}) {
+  const notes = tabMarks(tabs, model, opts);
+  const out = {};
+  for (const tab of tabs) {
+    const note = notes[tab.id];
+    out[tab.id] = { marked: !!note, title: note ? `${tab.label}\n${note}` : tab.label };
   }
   return out;
 }
@@ -4147,6 +4184,20 @@ export function agentLine(listen, here) {
     title: `Agent on ${here}. On a phone on the same network, open one of these. ${same} No password: anyone on the network can change it.` };
 }
 
+// The address to open on a phone, in the desk's Help (PHONEURL): the old
+// rack's "Agent on …" line (`agentLine`) as the desk says it. `{word, urls,
+// title}`: each URL to open, `{url, label}` (its interface, for its title),
+// or, where there is none, a word or two ("Localhost only", "No network",
+// "Not said" for an agent too old to say), the detail in `title`.
+export function deskPhone(listen, here) {
+  const line = agentLine(listen, here);
+  const word = line.urls.length ? null
+    : line.text === "This machine only" ? "Localhost only" : line.text === "No network" ? "No network" : "Not said";
+  const title = word === "Not said"
+    ? `The agent did not say where it listens: this page is on ${here}. ${line.title}` : line.title;
+  return { word, urls: line.urls, title };
+}
+
 // ---------------------------------------------------------------- pedals (#192)
 // Assigning a device control (a footswitch, the expression pedal) to a target
 // on the rack: an effect's on/off (`bypass`), a channel's on/off (`mute`) or
@@ -5669,6 +5720,19 @@ export function deskRig(health, live = null, { last = null, pending = null, reco
   return { name, word: up ? `Up ${up}` : "Up", tone: bad ? "bad" : mutedNow(health, live) ? "muted" : "ok", title };
 }
 
+// Beside Up on the Rig plate, what the old glance said after it ("Up 12 min
+// · sound not measured", `rigStatus`; NOTMEASURED): nothing measures the
+// rig's sound yet (#49), so an up rig is up, never "fine". Said where the
+// old line said it, a rig up whose Sushi answers, muted or not; else
+// nothing, its place kept. `{label, title}`, the label a word.
+export const DESK_SOUND_NOTE = "Nothing measures the rig's sound yet (#49). Load and xruns say whether the rig keeps up with "
+  + "its blocks, not whether it sounds right.";
+export function deskMeasured(health, live = null) {
+  const status = rigStatus(health, live);
+  const said = /sound not measured$/.test(status.detail || "") && !status.measured;
+  return said ? { label: "Unmeasured", title: `Sound not measured. ${DESK_SOUND_NOTE}` } : { label: "", title: "" };
+}
+
 // The Load plate: what the rack's LOAD and XRUNS tiles show (`loadTiles`'s
 // two), `{load, xruns, loadTone, xrunsTone, title}`. A tone is "bad" over
 // the budget, near it, or with xruns rising; "off" when nothing is
@@ -6637,6 +6701,29 @@ export function deskMixChannels(model) {
   return tracks.filter((t) => t && t.send && !t.isMaster).map((t) => ({ name: t.name, send: t.send.name }));
 }
 
+// A channel's strip and the rack's tabs (STRIPTAB, the old strip's opener,
+// #135): a press on the strip, off its fader, cuffs, level and More, opens
+// its chain's tab; the strip of the open tab is marked, as the tab is. The
+// master has no strip on the desk (it is the Master plate). Its title is
+// its name, all of it, then what a press does.
+export function deskStripTab(name, tabs, open) {
+  const tab = (Array.isArray(tabs) ? tabs : []).find((t) => t && t.id === name && !t.master) || null;
+  const current = !!tab && tab.id === open;
+  const said = !tab ? "" : current ? "Its chain is open in the rack." : "Press to open its chain in the rack.";
+  return { tab: tab ? tab.id : null, current, title: said ? `${name}\n${said}` : String(name) };
+}
+
+// A strip's own parts (STRIPTAB): a press on one of them is its own (the
+// fader, its blend's cuffs, its level, More), not the strip's tab.
+export const DESK_STRIP_OWN = [".desk-fader", ".desk-fader-cuffs", ".desk-strip-db", ".desk-strip-more"];
+
+// Whether a press on a strip opens its tab: pressed and let go off its own
+// parts (`down`, `up`: whether each was on one), so a drag of its fader let
+// go over the strip does not, nor does a press on a part let go beside it.
+export function deskStripPressOpens(down, up) {
+  return down === false && up === false;
+}
+
 // The plate's places: the channels in order, then a blank strip (null) for
 // each place left of the two in sight.
 export function deskMixSlots(channels, shown = DESK_STRIPS) {
@@ -6710,6 +6797,58 @@ export function deskFader(name, { locked = false, live = true, driven = null, db
   const why = held ? held.title : off ? off.title : over ? `${over[0].toUpperCase()}${over.slice(1)}.` : how;
   return { held, off, at: deskFaderAt(live ? db : null, max), text: live ? deskDbText(db) : "—", valuetext: said,
     title: `${name} volume: ${said}\n${why}`, aria: `${name} volume` };
+}
+
+// A level typed into a strip's value (TYPEDVOL), the old strip's typed
+// field on the desk: what leaving it, or Enter, does with `text`, given the
+// fader as drawn (`deskFader`'s view). Held in Play, or off (no rig, a
+// pedal drives it): refused, `refused` the hold to say on the line, nothing
+// sent. Else the level read as the old field reads it (`parseVolume`):
+// `{ok: true, db}`, or `{ok: false, why}` where it is not a level.
+export function deskVolumeTyped(text, view, max = VOLUME_MAX_DB) {
+  const no = view ? view.held || view.off : null;
+  if (no) return { ok: false, why: no.title, refused: no };
+  const said = parseVolume(text, max);
+  return said.ok ? { ok: true, db: said.db } : { ok: false, why: said.why };
+}
+
+// A level half typed into a strip's field, when the fader is pressed, its
+// keys used or its wheel turned (the review of #316): each takes the value
+// from the field, and what was typed is committed first, as leaving the
+// field would commit it, so the gesture moves on from it and a later blur
+// sends nothing over it. The same for all three, as the old fader's.
+export const DESK_TYPED_ON_GESTURE = { press: "commit", key: "commit", wheel: "commit" };
+
+// A strip's typed level across a change of run (`runKey`: a switch, a
+// restart, the rig down): the strips are kept by channel and send, so a
+// field could outlive the rig it was typed for; what was typed is kept
+// only on the run it was typed on.
+export function deskTypedKept(typedOn, now) {
+  return typedOn === now;
+}
+
+// The run a strip's typed level is kept on, heard from /health (`runKey`'s
+// `[rig up or null, started_at]`), or `was` when /health did not answer
+// ok: one failed poll is the agent not heard, not a new run, so it drops
+// nothing typed (the re-review of #316). Runs are compared only between
+// two answers that were heard.
+export function deskRunHeard(health, was) {
+  if (!health || !health.ok) return was;
+  const rig = health.body.rig || {};
+  return JSON.stringify([rig.running ? rig.config_name : null, rig.started_at ?? null]);
+}
+
+// The level half typed into a strip taken out (its send another), held to
+// give to its channel's new strip (`give`: {channel, run, until}): "give"
+// to the strip there now, "wait" for it (the channel can be missing from a
+// read in between), or "drop". Dropped after its moment (`until`), on
+// another run than it was typed on, or once the focus has gone anywhere
+// but nowhere (`idle`) or the new strip's field (`onField`).
+export const DESK_GIVE_BACK_MS = 5000;
+export function deskGiveBack(give, { now, run, idle, onField, has }) {
+  if (!give) return "drop";
+  if (!(now <= give.until) || !deskTypedKept(give.run, run) || !(idle || onField)) return "drop";
+  return has ? "give" : "wait";
 }
 
 // Which pedal drives a channel's volume, and how (the review's "the title
@@ -7172,6 +7311,58 @@ export function deskGoCall({ setlist, songs, playing = null }, index) {
     json: { setlist, song: index, base: { songs: songsBody(songs), playing: playing ? playing.name : null } } };
 }
 
+// A rig dragged into a setlist (SETLISTDRAG, the old drawer's drag into
+// the song list, #224), by the Setlists tab's Add, the rig chosen: the gap
+// it would land in. `y`, the pointer; `top`, the first song's top; `pitch`,
+// one song and the space under it; `row`, a song's height; `count`, the
+// songs. Before a song while the pointer is above its middle, after it
+// below; 0 where there are none.
+export function deskSongGap(y, top, pitch, row, count) {
+  const n = Number.isInteger(count) && count > 0 ? count : 0;
+  if (!n || !(pitch > 0) || !isNumber(y) || !isNumber(top)) return 0;
+  const half = isNumber(row) && row > 0 ? row / 2 : pitch / 2;
+  return Math.min(n, Math.max(0, Math.ceil((y - top - half) / pitch)));
+}
+
+// Whether a press on Add may carry its rig (SETLISTDRAG): only where Add
+// would act now (`view`, its key's: not held in Play, not off, not busy),
+// with a setlist open and a rig chosen. `{ok}`, or `{ok: false, say}`,
+// `say` the key's own refusal to say for a hold on a phone (null where
+// there is nothing to say: a rig or setlist missing says it on the key).
+export function deskSongDragGate(view, { open = null, rig = null } = {}) {
+  if (!view) return { ok: false, say: null };
+  const no = view.held || view.off || null;
+  if (no) return { ok: false, say: no };
+  if (view.busy || !open || !rig) return { ok: false, say: null };
+  return { ok: true };
+}
+
+// Whether the click after a drag (or after Escape let go over Add) is
+// eaten (`ate`, set as the drag ends): only a pointer's click, whose
+// `detail` counts its presses; a key's click on Add (Enter, Space: `detail`
+// 0) is always Add (the re-review of #316). The keys whose press clears
+// what is to be eaten, as a pointer's press does: those that click a key.
+export function deskSongDragEats(ate, detail) {
+  return !!ate && detail !== 0;
+}
+export const DESK_SONG_DRAG_KEYS = ["Enter", " "];
+
+// Whether a carried rig is over the songs, where a release adds it: the
+// Songs section's box (`box`, {left, right, top, bottom}) and the space
+// under its last song (`pitch` less `row`).
+export function deskSongOver(x, y, box, pitch, row) {
+  if (!box || !isNumber(x) || !isNumber(y)) return false;
+  const under = isNumber(pitch) && isNumber(row) && pitch > row ? pitch - row : 0;
+  return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom + under;
+}
+
+// What the gap says while a rig is held over it: the song it would be, and
+// the rig, as the old gap did ("2 fuzz-lead"); all of it in its title.
+export function deskSongGapSays(gap, rig, setlist) {
+  const n = (Number.isInteger(gap) && gap >= 0 ? gap : 0) + 1;
+  return { label: `${n} ${rig}`, title: `Let go to add ${rig} to ${setlist} as song ${n}. Undo takes it out.` };
+}
+
 // The setlist's own keys: Leave (live: the rig stays up), Add (a song, the
 // rig chosen at the place chosen), New setlist (named in its field),
 // Delete. `open` is the setlist shown, or null; `rig` the rig chosen to add.
@@ -7187,7 +7378,7 @@ export function deskSetlistKeys({ open = null, locked = false, playing = null, p
   const add = libKey("Add", rig && open ? `Add ${rig} to ${open}` : "Add a song", {
     action: "setlist", locked, busy: busyEdit,
     off: noList || (!rig ? { text: "Choose first", title: "Choose a rig to add as a song first." } : null),
-    title: rig && open ? `Add ${rig} to ${open} at the place chosen. Undo takes it out.` : null });
+    title: rig && open ? `Add ${rig} to ${open} at the place chosen, or drag it into a gap among the songs. Undo takes it out.` : null });
   const check = checkSetlistName(name, taken);
   const create = libKey("New setlist", name && !check ? `Make the setlist ${name}` : "Make a new setlist", {
     action: "setlist", locked, busy: busyEdit,

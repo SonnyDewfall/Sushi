@@ -600,7 +600,7 @@ def test_a_pedal_on_a_channels_volume_is_said_when_its_fader_is_touched_and_neve
         assert gain_db(s, "vocal_send") == pytest.approx(-6, abs=1e-4)
         # The pedal moves it (Sushi's mapping, stood in): the fader follows.
         s.rig.set_parameter(None, "vocal_send", "gain", level_to_gain(-20.0))
-        expect(well(p, "vocal")).to_have_text("−20.0")
+        expect(well(p, "vocal")).to_have_value("−20.0")  # the level a field since TYPEDVOL
         settled(p)
         assert gain_posts(sent, "vocal_send") == []
         # The board's fader, which no pedal drives, is as it was.
