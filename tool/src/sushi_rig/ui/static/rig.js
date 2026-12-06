@@ -6827,6 +6827,17 @@ export function deskTypedKept(typedOn, now) {
   return typedOn === now;
 }
 
+// The run a strip's typed level is kept on, heard from /health (`runKey`'s
+// `[rig up or null, started_at]`), or `was` when /health did not answer
+// ok: one failed poll is the agent not heard, not a new run, so it drops
+// nothing typed (the re-review of #316). Runs are compared only between
+// two answers that were heard.
+export function deskRunHeard(health, was) {
+  if (!health || !health.ok) return was;
+  const rig = health.body.rig || {};
+  return JSON.stringify([rig.running ? rig.config_name : null, rig.started_at ?? null]);
+}
+
 // The level half typed into a strip taken out (its send another), held to
 // give to its channel's new strip (`give`: {channel, run, until}): "give"
 // to the strip there now, "wait" for it (the channel can be missing from a
@@ -7325,6 +7336,16 @@ export function deskSongDragGate(view, { open = null, rig = null } = {}) {
   if (view.busy || !open || !rig) return { ok: false, say: null };
   return { ok: true };
 }
+
+// Whether the click after a drag (or after Escape let go over Add) is
+// eaten (`ate`, set as the drag ends): only a pointer's click, whose
+// `detail` counts its presses; a key's click on Add (Enter, Space: `detail`
+// 0) is always Add (the re-review of #316). The keys whose press clears
+// what is to be eaten, as a pointer's press does: those that click a key.
+export function deskSongDragEats(ate, detail) {
+  return !!ate && detail !== 0;
+}
+export const DESK_SONG_DRAG_KEYS = ["Enter", " "];
 
 // Whether a carried rig is over the songs, where a release adds it: the
 // Songs section's box (`box`, {left, right, top, bottom}) and the space

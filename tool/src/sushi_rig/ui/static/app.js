@@ -9060,7 +9060,9 @@ document.addEventListener("keydown", (event) => {
 let deskSongDrag = null;
 // The click that ends a drag, or follows one Escape let go, is not an Add.
 // Set as the drag ends; cleared by the next press, so a click that never
-// came (a finger's drag sends none) does not eat the next tap's.
+// came (a finger's drag sends none) does not eat the next tap's, and by
+// the next Enter or Space; a key's click is never eaten
+// (`R.deskSongDragEats`, the re-review of #316).
 let deskSongDragAte = false;
 
 function deskSongDragBind(s, key) {
@@ -9094,7 +9096,7 @@ function deskSongDragBind(s, key) {
   key.addEventListener("lostpointercapture", () => { if (deskSongDrag && deskSongDrag.key === key) deskSongDragClear(); });
   key.addEventListener("touchmove", (event) => { if (deskSongDrag && deskSongDrag.moved) event.preventDefault(); }, { passive: false });
   key.addEventListener("click", (event) => {
-    if (!deskSongDragAte) return;
+    if (!R.deskSongDragEats(deskSongDragAte, event.detail)) return;
     deskSongDragAte = false;
     event.stopImmediatePropagation();
     event.preventDefault();
@@ -9176,6 +9178,11 @@ function deskSongDragClear() {
   d.s.gap.hidden = true;
 }
 
+// A key that clicks clears it, as a press does: the click it would have
+// eaten was never coming, and a key's own click is Add.
+document.addEventListener("keydown", (event) => {
+  if (R.DESK_SONG_DRAG_KEYS.includes(event.key)) deskSongDragAte = false;
+}, true);
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || !deskSongDrag || !deskSongDrag.moved || event.defaultPrevented) return;
   event.preventDefault();
@@ -10396,7 +10403,9 @@ function renderDeskMix(regions) {
   // Another run (a switch, a restart, the rig down): what was typed into a
   // strip is dropped, the strips being kept by channel and send, so it is
   // never sent to the rig after (`R.deskTypedKept`, the review of #316).
-  const run = runKey();
+  // Only between two answers heard: a /health that failed is no new run
+  // (`R.deskRunHeard`, the re-review).
+  const run = R.deskRunHeard(state.health, regions.mixRun);
   if (!R.deskTypedKept(regions.mixRun ?? run, run)) for (const s of strips.values()) s.dbField.drop();
   regions.mixRun = run;
   const active = document.activeElement;

@@ -10572,5 +10572,12 @@ plate as it was. A level that is not one keeps its why in the field's
 title through redraws; the mono mark is an image named by its title; a
 marked tab's fault is its accessible description. The give-back's
 window, the drag's gate and drop, and a strip's own parts are rig.js's.
-Each has a test that fails on the branch before it. **Not run** on the
+Each has a test that fails on the branch before it. *The re-review of
+#316.* One failed `/health` poll was a new run (`[null, null]`), so a
+half-typed level was dropped by a blip and Enter set nothing: runs are
+compared only between two answers heard (`R.deskRunHeard`). After Escape
+and a release over the songs, the click Escape set to be eaten never came,
+so it ate the next Enter on Add: only a pointer's click is eaten
+(`R.deskSongDragEats`), and Enter or Space clears it, as a press does.
+Each has a test that fails on the commit before. **Not run** on the
 rig. *(2026-12-05)*

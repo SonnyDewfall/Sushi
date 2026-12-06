@@ -1599,3 +1599,93 @@ def test_when_add_may_carry_its_rig_and_where_a_release_adds_it(blank):
     assert got["gate"][2]["say"]["text"] == "Edit first"
     assert got["gate"][3:] == [{"ok": False, "say": None}] * 4
     assert got["over"] == [True, True, False, False, False, False]
+
+
+# --------------------------------------------------------------------------- #
+# The re-review of #316
+# --------------------------------------------------------------------------- #
+
+# 1. One failed /health poll is no new run.
+
+def test_a_run_is_heard_only_from_an_answer_and_a_poll_that_failed_keeps_the_last(blank):
+    got = rigjs(blank, """
+      const up = (name, at) => ({ok: true, body: {rig: {running: true, config_name: name, started_at: at}}});
+      return [R.deskRunHeard(up('electric_board', 't1'), undefined), R.deskRunHeard(up('clean', 't2'), 'x'),
+              R.deskRunHeard({ok: true, body: {rig: {running: false}}}, 'x'),
+              R.deskRunHeard({ok: false, status: 0, reason: 'Failed to fetch'}, 'x'), R.deskRunHeard(null, 'x'),
+              R.deskRunHeard({ok: false, status: 0}, undefined)];""")
+    assert got == ['["electric_board","t1"]', '["clean","t2"]', "[null,null]", "x", "x", None]
+
+
+def test_a_level_half_typed_survives_one_failed_poll_and_enter_sets_it(browser):
+    """Typed -20 into the vocal's level, not entered; one GET /health
+    aborted (the agent not heard once). The field keeps -20 and the focus,
+    and Enter sets the vocal to -20. On e56ef79 the failed poll was a new
+    run: the field showed −6.0 again and Enter set nothing."""
+    with Served() as s:
+        page = sized(browser, s, LAPTOP, edit=True)
+        p = page.page
+        field = level(p, "vocal")
+        field.click()
+        p.keyboard.type("-20")
+        aborted = []
+
+        def once(route):
+            if aborted:
+                route.fallback()
+            else:
+                aborted.append(route.request.url)
+                route.abort()
+
+        pattern = re.compile(r"/health$")
+        p.route(pattern, once)
+        for _ in range(200):  # the route's handler runs while Playwright waits
+            if aborted:
+                break
+            p.wait_for_timeout(50)
+        assert aborted, "a poll was aborted"
+        # The failed poll drawn, then the next one answered.
+        with p.expect_response(pattern):
+            pass
+        p.unroute_all(behavior="wait")
+        p.wait_for_timeout(300)
+        expect(field).to_be_focused()
+        expect(field).to_have_value("-20")
+        p.keyboard.press("Enter")
+        until(lambda: gain_db(s, "vocal_send") == pytest.approx(-20, abs=1e-4))
+        page.close()
+
+
+# 2. After Escape, a key's press on Add is Add.
+
+def test_only_a_pointers_click_is_eaten_and_enter_or_space_clears_what_would_be(blank):
+    got = rigjs(blank, """return {eats: [R.deskSongDragEats(true, 1), R.deskSongDragEats(true, 0), R.deskSongDragEats(false, 1),
+      R.deskSongDragEats(true, 2)], keys: R.DESK_SONG_DRAG_KEYS};""")
+    assert got["eats"] == [True, False, False, True]
+    assert got["keys"] == ["Enter", " "]
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_after_a_carried_rig_is_escaped_and_let_go_over_the_songs_one_enter_on_add_adds(browser, size):
+    """Add carried over the songs, Escape, let go there (no click on Add
+    after it), then Enter on Add: one Enter adds. On e56ef79 the click
+    Escape set to be eaten never came, so it ate Enter's, and it took a
+    second Enter."""
+    with Served(save=True) as s:
+        checked_out(s)
+        page = sized(browser, s, size, edit=True)
+        p = page.page
+        set_open(p)
+        to = between(p, 1)
+        carried(p, to)
+        expect(gap_line(p)).to_be_visible()
+        p.keyboard.press("Escape")
+        expect(gap_line(p)).to_be_hidden()
+        p.mouse.move(to[0], to[1] + 4, steps=2)
+        p.mouse.up()
+        p.wait_for_timeout(300)
+        assert songs_of(s) == ["electric_board", "clean", "electric-delay"]
+        lib(p, "s:add").focus()
+        p.keyboard.press("Enter")
+        until(lambda: songs_of(s) == ["electric_board", "clean", "electric-delay", "fuzz-lead"])
+        page.close()
