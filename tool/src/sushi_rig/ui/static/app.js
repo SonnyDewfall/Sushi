@@ -8520,7 +8520,10 @@ function deskKeep(regions, model) {
   // And, with an amp, until its tab is decided (`placeAmp`, a bounded
   // while), so the amp is pinned once, never drawn on one tab and moved.
   const ampWaits = !!model && R.deskHasAmp(state.health) && deskAmpPlace(regions, R.rackTabs(model), run).waiting;
-  const held = !!model && (chainReading() || profilesDue() || ampWaits);
+  // And while a hand is on the dial of an amp on its own (AMPALONE): the
+  // chains come once it is let go (the dial's end draws the page again).
+  const ampHand = !!regions.ampAlone && dragging(regions.amp.el);
+  const held = !!model && (chainReading() || profilesDue() || ampWaits || ampHand);
   kept.fresh = !!model && !held;
   if (kept.fresh) {
     kept.model = model; kept.run = run;
@@ -8530,6 +8533,10 @@ function deskKeep(regions, model) {
     const names = new Set(model.tracks.flatMap((t) => t.units.map((u) => u.name)));
     for (const [name, now] of [...state.removing]) if (now.done && !names.has(name)) state.removing.delete(name);
   } else if (known && (!rig.running || kept.run !== run)) { kept.model = null; kept.run = null; }
+  // The amp on its own while no chain of this run is read and Sushi does
+  // not answer (`R.deskAmpAlone`).
+  regions.ampAlone = R.deskAmpAlone({ has: R.deskHasAmp(state.health), kept: !!kept.model,
+    failed: R.readsLive(state.health) && !!state.live && !state.live.ok, held, pressed: ampHand, was: !!regions.ampAlone });
 }
 
 function renderDeskRack(regions) {
@@ -9656,6 +9663,7 @@ function deskAmpPlace(regions, tabs, run) {
 
 // What the rack's open `tab` pins (`R.deskRackPins`), for the chain drawn.
 function deskPins(regions, tab) {
+  if (regions.ampAlone) return R.deskRackPins(null, { alone: true });
   const kept = regions.rackKept;
   if (!kept.model || !tab) return R.deskRackPins(null);
   const place = deskAmpPlace(regions, R.rackTabs(kept.model), kept.run);
@@ -9667,6 +9675,9 @@ function deskPins(regions, tab) {
 function deskAmpCard() {
   return R.ampCard(state.amp, state.ampModels, { pending: state.ampPending });
 }
+
+// The keys the amp's dials' updaters are kept under: its unit's and its panel's.
+const DESK_AMP_UPDATERS = ["desk amp", "desk amp panel"];
 
 // The amp's unit drawn, or hidden off its tab. While GET /amp says nothing
 // it can show (the agent busy), what it last showed stays. Its dials are
@@ -12125,6 +12136,10 @@ function renderOnce() {
     if (live) {
       const units = [...state.unitUpdaters.values()].flat();
       for (const update of [...state.updaters, ...units, ...state.ampUpdaters, ...state.levelUpdaters, ...state.stripUpdaters]) update(ctx);
+    } else if (screen === "desk") {
+      // The desk amp's levels are Carla's, read from GET /amp, not /live:
+      // drawn, and so turned, while Sushi does not answer (AMPALONE).
+      for (const update of DESK_AMP_UPDATERS.flatMap((k) => state.unitUpdaters.get(k) || [])) update(ctx);
     }
     // The master is drawn with no rig too: there, and off, saying so.
     for (const update of state.masterUpdaters) update(ctx);

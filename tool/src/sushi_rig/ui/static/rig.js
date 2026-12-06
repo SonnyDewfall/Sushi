@@ -6317,11 +6317,33 @@ export function deskHasAmp(health) {
   return !!rig.running && !!(rig.amp_model || (rig.children || {}).amp);
 }
 
+// The amp's unit on its own (AMPALONE; the old rack's card on its own,
+// #135): while no chain of this run has been read there are no tabs, and
+// with none the amp would be nowhere, so Carla's levels could not be
+// turned. It stands at the head of the frame where the rig has an amp
+// (`has`, /health's word), no chain of this run is kept (`kept`), and
+// Sushi was asked for the chains and did not answer (`failed`: the rig up,
+// the agent not busy, GET /live failing), from the first poll or a new
+// run's first polls. A restart's own while (the agent busy) is held blank,
+// as it was. Once a chain is read, an amp already alone (`was`) stays so
+// while that chain is held back for its first draw (`held`) or a hand is
+// on its dial (`pressed`): it never goes and comes back, nor goes from
+// under a press. Then it is in its own tab, as the rack decides
+// (`placeAmp`): where that is the tab open, in the same place.
+export function deskAmpAlone({ has = false, kept = false, failed = false, held = false, pressed = false, was = false } = {}) {
+  if (!has || kept) return false;
+  if (failed) return true;
+  return !!was && (!!held || !!pressed);
+}
+
 // What the rack's open `tab` (`rackTabs`') pins: the amp at its head where
 // it is the amp's tab (`ampOn`, the old rack's `placeAmp`) and the rig has
 // an amp (`amp`), the limiter at the foot of Master. `places`: the chain's
 // places in sight beside them, each pinned unit taking one of the eight.
-export function deskRackPins(tab, { ampOn = null, amp = false } = {}) {
+// `alone`: the amp on its own (`deskAmpAlone`), before any tab: the amp
+// and seven blank places.
+export function deskRackPins(tab, { ampOn = null, amp = false, alone = false } = {}) {
+  if (alone) return { amp: true, limiter: false, places: DESK_UNITS - 1 };
   const pinAmp = !!tab && !tab.master && !!amp && tab.id === ampOn;
   const limiter = !!tab && !!tab.master;
   return { amp: pinAmp, limiter, places: DESK_UNITS - (pinAmp ? 1 : 0) - (limiter ? 1 : 0) };
