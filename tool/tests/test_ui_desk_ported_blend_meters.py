@@ -289,6 +289,9 @@ def test_the_meters_are_read_only_while_a_take_runs_on_the_stage_and_cost_nothin
     assert not meter.armed(), "no page asking: the writer measures nothing"
     # Back on the desk, then stopped: no more reads.
     p.goto(playing.url + "/#desk")
+    # Drawn first, a meter a stem, so the check below reads the drawn
+    # meters and cannot hold before the desk is drawn.
+    expect(meters(p).locator(".desk-meter")).to_have_count(5)
     expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))
     expect(p.locator(".desk-rec")).to_have_text("Stop")
     p.locator(".desk-rec").click()

@@ -798,6 +798,9 @@ def all_page(browser, served):
     page.goto(served.url + "/#desk")
     from test_ui_desk_rack import PROFILED, dial_names
 
+    # Drawn first, by the profile served (Level hidden), so the check below
+    # reads the drawn dials and cannot hold before the chain is drawn.
+    expect(dial_names(page, "overdrive")).to_have_text(["Drive", "Tone"])
     expect(dial_names(page, "overdrive")).not_to_have_text(PROFILED)  # Level hidden: not the shipped dials
     return page, errors
 
