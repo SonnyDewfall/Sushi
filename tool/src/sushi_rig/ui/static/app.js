@@ -2656,9 +2656,9 @@ async function songRequest(kind, [path, json]) {
         detail: was ? `${was.name} is no longer followed: ${rig || "the rig that is up"} stays up, and C steps through every rig again.`
           : "No setlist was playing." };
     } else {
-      // The desk's Next (the stage has none): the song it went to, on its line.
-      // In its own words, kept apart: the rack's zone says the old page's.
-      const desk = kind === "next" ? `Song ${(answer.body.song ?? 0) + 1} · ${answer.body.title}` : null;
+      // The desk's Next and Back: the song it went to, on its line. In its
+      // own words, kept apart: the rack's zone says the old page's.
+      const desk = kind === "next" || kind === "back" ? `Song ${(answer.body.song ?? 0) + 1} · ${answer.body.title}` : null;
       ui.said = { ...R.songChangeSaid(answer), ...(kind === "back" ? { title: "Back" } : {}), desk, rig: answer.body.rig || null,
         at: noticeClock() };
     }
@@ -4105,6 +4105,9 @@ function deskLeftPlates(regions) {
     "aria-controls": "desk-panel", onclick: () => deskLibraryPress("song") },
   regions.songCount, regions.songNow, regions.songNext);
   regions.next = deskKey("desk-next", R.DESK_NEXT_WORDS, { "data-focus": "next", onclick: deskNextPress });
+  // Back under Next, Next's height shared (the owner's layout (a), 6 Dec
+  // 2026): the well and the keys' column as they were.
+  regions.back = deskKey("desk-back", R.DESK_BACK_WORDS, { "data-focus": "back", onclick: deskBackPress });
 
   // No aria-pressed: its word changes (Record, Stop), which says it.
   regions.rec = deskKey("desk-rec", "Record", { "data-focus": "record", onclick: deskRecordPress });
@@ -4120,7 +4123,8 @@ function deskLeftPlates(regions) {
   regions.recHit = deskHitKey(regions.recWell, "takes", "Takes");
   return [
     deskPlate("desk-tuner", "Tuner", regions.tunerWell),
-    deskPlate("desk-song", "Song", h("div", { class: "desk-left-row" }, regions.songWell, regions.next)),
+    deskPlate("desk-song", "Song", h("div", { class: "desk-left-row" }, regions.songWell,
+      h("div", { class: "desk-song-keys" }, regions.next, regions.back))),
     deskPlate("desk-record", "Record", h("div", { class: "desk-left-row" }, regions.rec, regions.recWell)),
   ];
 }
@@ -4144,6 +4148,15 @@ function deskNextPress() {
   if (k.held) { deskHeldPress(k.held); return; }
   if (k.busy) return;
   songRequest("next", ["/rig/setlist/next", {}]);
+}
+
+// Back: a song back, one press, Play or Edit, as Next; by the agent's back
+// route with no body, which stops at the first song (`R.deskBack`).
+function deskBackPress() {
+  const k = deskSongView().back;
+  if (k.held) { deskHeldPress(k.held); return; }
+  if (k.busy) return;
+  songRequest("back", R.DESK_BACK_CALL);
 }
 
 // Record and Stop: the record bar's own calls, Record with no name (the
@@ -4179,6 +4192,7 @@ function renderDeskLeft(regions) {
   regions.songWell.dataset.playing = String(!!R.setlistPlaying(state.health));
   regions.songNow.title = song.now;
   deskLeftKey(regions.next, song.key);
+  deskLeftKey(regions.back, song.back);
   // What a song change said, as the stage's activity zone says it; the
   // desk's Next in its own words ("Song 4 · electric-delay").
   setlistActivity();
