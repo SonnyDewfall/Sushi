@@ -1124,7 +1124,7 @@ def phone_controls(n):
         "master slider": '.desk-master input[type="range"]',
         "band": ".desk-line",
         "Start or Stop": ".desk-power", "Save": ".desk-save",
-        "Next": ".desk-next", "Record": ".desk-rec", "take state": ".desk-rec-state", "tuner well": ".desk-tuner-well",
+        "Next": ".desk-next", "Back": ".desk-back", "Record": ".desk-rec", "take state": ".desk-rec-state", "tuner well": ".desk-tuner-well",
         "rack head": ".desk-rack-head", "rack tabs": ".desk-rack-tabs", "Add": ".desk-rack-add", "rack count": ".desk-rack-count",
         "rack frame": ".desk-rack-frame",
         **{f"place {i}": f'.desk-unit[data-slot="{i}"]' for i in range(n)},
@@ -1174,7 +1174,8 @@ def test_nothing_moves_through_the_rig_down_and_up_recording_a_song_a_message_an
     rig taken down and brought back (its tabs' rows, the mix's six strips
     and the rack's three units' height kept while none is loaded), a plugin
     added in Edit past that height (it scrolls in the frame; the mix stays),
-    recording and no recorder, Next pressed and no setlist, a message
+    recording and no recorder, Next and Back pressed, Back held at the
+    first song and no setlist, a message
     arriving, Stop armed, a start refused and Start pressed again once it
     starts, and Play and Edit. `assert_holds`, the same
     opt-out as above."""

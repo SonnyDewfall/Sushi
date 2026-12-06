@@ -5822,6 +5822,8 @@ export const PLAY_RULE = {
   // The Song plate's Next (the plan's pull request 8): pedal C's job, which
   // never asks twice, so neither does the key that makes the same call.
   next: { play: "live" },
+  // Its Back (the owner, 6 Dec 2026): a song back, one press as Next is.
+  back: { play: "live" },
   bypass: { play: "live" },
   mute: { play: "live" },
   master: { play: "live" },
@@ -6565,7 +6567,7 @@ export function deskTuner(answer) {
     needle: view.has ? view.needle : 50, has: view.has, title: view.title };
 }
 
-// The Song plate: `{count, now, next, title, key}`, the stage's song band
+// The Song plate: `{count, now, next, title, key, back}`, the stage's song band
 // (`songBand`, as locked: nothing here opens the list) laid out one way
 // at every width (the review's observation 31). Its key is Next: what pedal
 // C does with a setlist playing, `POST /rig/setlist/next`, one press in
@@ -6575,6 +6577,8 @@ export function deskTuner(answer) {
 // pedal C's), `busy` while a song change from this page runs.
 // With no setlist the plate keeps its size and says so ("No setlist"),
 // and Next is held, why in its title. `control` is `nextControl`'s ("C").
+// `back` is the key under Next (the owner's layout (a), 6 Dec 2026), the
+// same shape, by `deskBack`.
 export const DESK_NEXT_WORDS = "Next";
 export function deskSong(health, { control = null, pending = false, locked = false } = {}) {
   const pedal = control ? ` Pedal ${control} does the same.` : "";
@@ -6582,31 +6586,78 @@ export function deskSong(health, { control = null, pending = false, locked = fal
   const play = playHeld(locked, "next");
   const key = (title, held = null, busy = false) => ({ label: DESK_NEXT_WORDS, held: play || held, busy,
     title: [`Next song.${pedal}`, title, play ? play.title : null].filter(Boolean).join("\n") });
+  const back = deskBack(health, { pending, locked });
   if (!band) {
     const rig = health && health.ok ? health.body.rig || {} : {};
     const why = !health || !health.ok ? "The agent is not answering, so no setlist is known."
       : !rig.running ? "No rig is up: start one, then play a setlist."
         : "No setlist is playing: play one, and Next steps through its songs.";
-    return { count: "No setlist", now: "—", next: "Next · —", title: why, key: key(why, { text: "No setlist", title: why }) };
+    return { count: "No setlist", now: "—", next: "Next · —", title: why, key: key(why, { text: "No setlist", title: why }), back };
   }
   const count = `${band.countText} · ${band.name}`;
   if (band.problem) {
     return { count, now: "Unreadable", next: "Next · —", title: band.hereTitle,
-      key: key(band.next.title, { text: "Unreadable", title: band.next.title }) };
+      key: key(band.next.title, { text: "Unreadable", title: band.next.title }), back };
   }
   const next = `Next · ${band.next.value}`;
-  if (pending) return { count, now: band.title, next, title: band.hereTitle, key: key("Wait: a song change is under way.", null, true) };
+  if (pending) return { count, now: band.title, next, title: band.hereTitle, key: key("Wait: a song change is under way.", null, true), back };
   // Another page, or pedal C, mid-switch: the agent would refuse (409), so
   // Next waits, held, as Record does.
   const busy = (health.body.agent || {}).busy;
   if (busy) {
     const why = `${busy} is running: Next waits for it.`;
-    return { count, now: band.title, next, title: band.hereTitle, key: key(why, { text: "Waiting", title: why }) };
+    return { count, now: band.title, next, title: band.hereTitle, key: key(why, { text: "Waiting", title: why }), back };
   }
   if (band.next.song === null) {
-    return { count, now: band.title, next, title: band.hereTitle, key: key(band.next.title, { text: "No next song", title: band.next.title }) };
+    return { count, now: band.title, next, title: band.hereTitle, key: key(band.next.title, { text: "No next song", title: band.next.title }), back };
   }
-  return { count, now: band.title, next, title: band.hereTitle, key: key(`${band.next.title} Not an Undo step.`) };
+  return { count, now: band.title, next, title: band.hereTitle, key: key(`${band.next.title} Not an Undo step.`), back };
+}
+
+// The Song plate's Back (the owner, 6 Dec 2026; the old stage's, #224's
+// part 4): the song before in the setlist playing, missing songs skipped,
+// one press in Play or Edit as Next (`PLAY_RULE`'s "back"), by the agent's
+// back route with no body (`DESK_BACK_CALL`), which stops at the first
+// song (409 `first`) rather than going round as the stage's did: at the
+// first song whose rig is there, the key is off. Next's guards: held with
+// no setlist, an unreadable one, the agent busy (another page's switch,
+// pedal C's), or in Play where Play holds it; busy while a song change
+// from this page runs. `{label, held, busy, title}`, as Next's `key`; the
+// detail in the title, the word always "Back". Where it goes is the
+// agent's (`/health`'s `rig.setlist.back`, worked out round, as the
+// stage's Back went): one at or after the song playing is round, so off.
+export const DESK_BACK_WORDS = "Back";
+export const DESK_BACK_CALL = ["/rig/setlist/back", {}];
+export function deskBack(health, { pending = false, locked = false } = {}) {
+  const play = playHeld(locked, "back");
+  const key = (title, held = null, busy = false) => ({ label: DESK_BACK_WORDS, held: play || held, busy,
+    title: ["Back a song.", title, play ? play.title : null].filter(Boolean).join("\n") });
+  const band = songBand(health, { locked: true, pending });
+  if (!band) {
+    const rig = health && health.ok ? health.body.rig || {} : {};
+    const why = !health || !health.ok ? "The agent is not answering, so no setlist is known."
+      : !rig.running ? "No rig is up: start one, then play a setlist."
+        : "No setlist is playing: play one, and Back steps back through its songs.";
+    return key(why, { text: "No setlist", title: why });
+  }
+  if (band.problem) return key(band.back.title, { text: "Unreadable", title: band.back.title });
+  if (pending) return key("Wait: a song change is under way.", null, true);
+  const busy = (health.body.agent || {}).busy;
+  if (busy) {
+    const why = `${busy} is running: Back waits for it.`;
+    return key(why, { text: "Waiting", title: why });
+  }
+  const raw = setlistPlaying(health).back;
+  if (!raw || !Number.isInteger(raw.song)) return key(band.back.title, { text: "No song before", title: band.back.title });
+  // The agent's `back` goes round; from past the end (the file shortened)
+  // one back is the last song, not round.
+  if (raw.song >= Math.min(band.song, band.count)) {
+    const first = Math.min(band.song, band.count - 1) === 0;
+    const why = `${band.title} is the first song of ${band.name}${first ? "" : " whose rig is there"}:`
+      + " Back stops here, and does not go round.";
+    return key(why, { text: "First song", title: why });
+  }
+  return key(band.back.title);
 }
 
 // A take's short name for the Record plate: "take 02" for the agent's own

@@ -19,8 +19,8 @@ step; all of them in Play and in Edit; held in place with the reason in
 the title where there is no setlist or no recorder, a press saying it on
 the message line and sending nothing; the meters; and the focus kept on a
 key while it redraws. Last, `assert_holds` with its strict defaults walks
-the column through the tuner's values, a song changed by Next, no setlist,
-recording on and off, no recorder, and Play and Edit, and finds nothing
+the column through the tuner's values, a song changed by Next and by Back,
+Back held at the first song, no setlist, recording on and off, no recorder, and Play and Edit, and finds nothing
 moved but the needle.
 
 Not here: the real rig, a real FBV, a real string, PipeWire, a touch
@@ -321,7 +321,10 @@ def test_the_column_is_three_plates_in_the_mock_ups_places(browser):
         assert [box(plates.nth(i)) for i in range(3)] == [
             {"x": 16, "y": 200, "width": 320, "height": 230}, {"x": 16, "y": 442, "width": 320, "height": 150},
             {"x": 16, "y": 604, "width": 320, "height": 180}], "16 px from the page's left and foot, 12 between"
-        assert (box(p.locator(".desk-next"))["width"], box(p.locator(".desk-next"))["height"]) == (84, 96)
+        # Next over Back, sharing what was Next's 96 px (the owner's layout
+        # (a), 6 Dec 2026; Next was 84x96 alone until then).
+        assert (box(p.locator(".desk-next"))["width"], box(p.locator(".desk-next"))["height"]) == (84, 48)
+        assert (box(p.locator(".desk-back"))["width"], box(p.locator(".desk-back"))["height"]) == (84, 44)
         assert (box(p.locator(".desk-rec"))["width"], box(p.locator(".desk-rec"))["height"]) == (84, 116)
         expect(p.locator(".desk-song-count")).to_have_text("3 / 12 · friday-crown")
         expect(p.locator(".desk-song-now")).to_have_text("electric_board")
@@ -427,7 +430,7 @@ def test_no_key_in_the_column_is_cut_in_any_state(browser):
         s.save.keep_setlist(("friday-crown", 2))
         page = left_page(browser, s)
         p = page.page
-        keys = [p.locator(".desk-next"), p.locator(".desk-rec")]
+        keys = [p.locator(".desk-next"), p.locator(".desk-back"), p.locator(".desk-rec")]
         assert not any(clipped(k) for k in keys)
         waiting = []
         p.route("**/record/start", lambda route: waiting.append(route))
@@ -894,7 +897,7 @@ LEFT = {
     "scale": ".desk-tuner-scale", "in-tune box": ".desk-tuner-zone",
     "−50": ".desk-tuner-label-low", "0": ".desk-tuner-label-mid", "+50": ".desk-tuner-label-high",
     "song plate": ".desk-song", "song well": ".desk-song-well", "count": ".desk-song-count", "song": ".desk-song-now",
-    "next song": ".desk-song-next", "Next": ".desk-next",
+    "next song": ".desk-song-next", "Next": ".desk-next", "Back": ".desk-back",
     "record plate": ".desk-record", "Record": ".desk-rec", "take well": ".desk-rec-well", "take state": ".desk-rec-state",
     "time": ".desk-rec-time", "meters": ".desk-rec-meters", "stems and space": ".desk-rec-foot",
     "rack": ".desk-rack", "line": ".desk-msg", "Undo": ".desk-undo", "Record lamp": '.desk-lamp[data-lamp="record"]',
@@ -932,7 +935,18 @@ def song_states(s):
         s.save.keep_setlist(None)
         expect(p.locator(".desk-song-count")).to_have_text("No setlist")
 
-    return {"a song changed by Next": (next_pressed, back), "no setlist": (none, back)}
+    # Back (the owner, 6 Dec 2026): pressed, and held at the first song.
+    def back_pressed(p):
+        p.locator(".desk-back").click()
+        expect(p.locator(".desk-song-count")).to_have_text("2 / 12 · friday-crown")
+
+    def first(p):
+        s.save.keep_setlist(("friday-crown", 0))
+        expect(p.locator(".desk-song-count")).to_have_text("1 / 12 · friday-crown")
+        expect(p.locator(".desk-back")).to_have_attribute("aria-disabled", "true")
+
+    return {"a song changed by Next": (next_pressed, back), "no setlist": (none, back),
+            "a song changed by Back": (back_pressed, back), "Back held at the first song": (first, back)}
 
 
 def record_states():
@@ -961,7 +975,8 @@ def record_states():
 
 def test_nothing_moves_in_the_left_column_in_any_state(browser):
     """REAL-RIG.md section 3 on the left column: the tuner's values, a song
-    changed by Next, no setlist, recording on and off, no recorder, and Play
+    changed by Next and by Back, Back held at the first song, no setlist,
+    recording on and off, no recorder, and Play
     and Edit; `assert_holds`, strict defaults. The needle is the one part
     that moves, and is not watched."""
     s = setlist_served(record=True)
