@@ -438,9 +438,13 @@ def test_a_phone_gets_the_desk_stacked_with_what_is_played_first(browser, size):
         page.close()
 
 
-def test_a_window_wider_than_a_phone_gets_the_laptops_desk_and_slash_is_as_it_was(browser):
+def test_a_window_wider_than_a_phone_gets_the_laptops_desk_and_slash_on_a_phone_opens_it_stacked(browser):
     """At 933 px and up the desk is the laptop's, 1280 px across, none of
-    the phone's columns set; and `/` on a phone opens what it opened."""
+    the phone's columns set; and `/` on a phone opens the desk (step 14),
+    stacked, the address left at `/`, drawn as `/#desk` draws it. Read once
+    the desk has drawn (the rig's word), so nothing here holds by being
+    counted before the first draw: the line this replaces, from before the
+    switch, said `/` drew no desk, and held only by that race."""
     with Served(harder_rig()) as s:
         for width in (933, 1280):
             page = Page(browser, s.url + "/#desk", width=width, height=800)
@@ -456,9 +460,21 @@ def test_a_window_wider_than_a_phone_gets_the_laptops_desk_and_slash_is_as_it_wa
             assert p.locator("#desk-panel").evaluate("e => e.style.getPropertyValue('--desk-cols')") == ""
             assert p.locator(".desk-top").evaluate("e => e.inert") is False
             page.close()
-        page = Page(browser, s.url + "/", width=390, height=844)
-        expect(page.page.locator(".desk-screen")).to_have_count(0)
-        page.close()
+        drawn = {}
+        for address in ("/", "/#desk"):
+            page = Page(browser, s.url + address, width=390, height=844)
+            p = page.page
+            expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+            expect(p.locator(".desk-screen")).to_have_count(1)
+            expect(p.locator(".desk-screen")).to_have_class(STACKED)
+            expect(p.locator(".desk-rack .desk-tab").first).to_have_text("board")
+            if address == "/":
+                assert p.evaluate("() => location.pathname + location.search + location.hash") == "/"
+            drawn[address] = p.evaluate("""() => [...document.querySelectorAll(
+                '.desk-rig-name, .desk-rack .desk-tab, .desk-mix .desk-strip-name, .desk-lamps .desk-lamp-label')]
+                .map((e) => e.textContent)""")
+            page.close()
+        assert drawn["/"] == drawn["/#desk"] and "board" in drawn["/"], drawn
 
 
 @pytest.mark.parametrize("channels", [1, 4, 6])

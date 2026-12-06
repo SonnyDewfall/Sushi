@@ -24,7 +24,7 @@ Step 14 made the desk the page at `/` and removed the rack, the stage and New ri
 | dropped: held dial freezes the rack (#314) | 4 |
 | gap: being built (removed in the switch) | 0 |
 | **removed or ported, in the table** | **516** |
-| desk tests edited, or removed as contrasts (section 2) | 32 |
+| desk tests edited, or removed as contrasts (section 2) | 33 |
 | kept tests edited (section 3) | 8 |
 | not migrated, still in the tree and failing (section 4) | 0 |
 
@@ -603,6 +603,7 @@ Desk tests were edited only where they referred to an old screen as a contrast. 
 | `test_ui_desk_tabs.py::test_dismissing_takes_not_read_takes_it_off_the_line_only_and_the_tab_still_says_not_read` | edited | dropped the visit to #rack that saw the old zone still say "Takes not read" |
 | `test_ui_desk_tabs.py::test_a_stem_playing_stops_when_its_tab_stops_showing` | edited | dropped "the screen changed" (#rack) from the ways the tab stops showing; the other four stay |
 | `test_ui_desk_phone.py::test_six_channels_tabs_wrap_into_rows_of_thumbs_and_turning_the_phone_lays_them_out_again` | not edited | failed once the old screens' 641 px listener went; the listener is kept in app.js (commit a5b281a) and the test passes unchanged |
+| `test_ui_desk_phone.py::test_a_window_wider_than_a_phone_gets_the_laptops_desk_and_slash_is_as_it_was` (now `test_a_window_wider_than_a_phone_gets_the_laptops_desk_and_slash_on_a_phone_opens_it_stacked`) | edited | its last line, from before the switch, held that `/` on a 390x844 phone drew no `.desk-screen`; on this branch `/` is the desk, and the line held only by a race, counted before the first draw (counted after it, it fails at 2a2817b too; on CI it failed on c1dfccb). It now waits for the rig's word and holds `/` opening the desk: one `.desk-screen`, stacked, the address left at `/`, the rig, the rack's tabs, the strips and the lamps as `/#desk` draws them |
 
 ## 3. Kept non-desk tests that were edited
 
