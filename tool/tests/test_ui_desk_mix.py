@@ -53,7 +53,9 @@ from sushi_rig.rigfile import gain_to_level, level_to_gain  # noqa: E402
 
 SPARE = RIG_FILE.replace("name: electric_board", "name: spare").replace("- name: board", "- name: lead")
 LONG_CHANNEL = "a_vocal_channel_with_a_very_long_name"
-MAPPED = RIG_FILE + "midi:\n  controller: fbv\n  controls:\n  - {control: b, mute: vocal}\n"
+# The vocal's mute on b, and the board's delay on a, which a removal of
+# the vocal keeps (the old test_ui_channel_remove.py's map).
+MAPPED = RIG_FILE + "midi:\n  controller: fbv\n  controls:\n  - {control: b, mute: vocal}\n  - {control: a, bypass: board/delay}\n"
 
 # --------------------------------------------------------------------------- #
 # rig.js: the decisions
@@ -604,6 +606,19 @@ def test_play_holds_the_faders_and_more_says_edit_first_and_mute_and_master_stay
         at = cap.bounding_box()
         drag(p, cap, -120)
         assert cap.bounding_box() == at
+        # A tap on the lane above the cap, and the wheel resting on the
+        # fader, each way: nothing sent, the cap where it was (as the locked
+        # stage's volumes took no tap and no wheel; a level typed in Play is
+        # test_ui_desk_adds.py's).
+        lane = fader(p, "vocal").bounding_box()
+        p.mouse.click(lane["x"] + lane["width"] / 2, lane["y"] + 6)
+        assert cap.bounding_box() == at
+        p.mouse.move(lane["x"] + lane["width"] / 2, lane["y"] + lane["height"] / 2)
+        p.mouse.wheel(0, -300)
+        p.mouse.wheel(0, 300)
+        settled(p)
+        assert cap.bounding_box() == at
+        assert gain_posts(sent, "vocal_send") == []
         # More: said, the panel shut.
         press_held(p, more(p, "vocal"))
         closed(p)
@@ -1012,6 +1027,7 @@ def test_midi_on_the_channel_is_named_and_dropped_on_the_armed_press(browser):
         p = page.page
         opened(p, "vocal")
         expect(p.locator(".desk-chan-goes")).to_have_text("vocal · 1 plugin · 1 MIDI")
+        expect(p.locator(".desk-chan-goes")).to_have_attribute("title", re.compile(r", and MIDI b \(mute vocal\) go\.$"))
         remove = chan_key(p, "remove")
         remove.click()
         remove.click()
@@ -1019,7 +1035,9 @@ def test_midi_on_the_channel_is_named_and_dropped_on_the_armed_press(browser):
         expect(line(p)).to_have_text("MIDI b names vocal: press Remove again to drop it and remove")
         remove.click()
         expect(line(p)).to_have_text("Removed vocal")
-        assert "midi" not in rig_file(s) or not rig_file(s)["midi"].get("controls")
+        # The vocal's control dropped; the board's kept.
+        assert [c["name"] for c in rig_file(s)["channels"]] == ["board"]
+        assert rig_file(s)["midi"]["controls"] == [{"control": "a", "bypass": "board/delay"}]
         # Its pedal section, the old strip's (`pedalPanelIn`): its labels in sentence case.
         opened(p, "board")
         labels = p.locator(".desk-panel-pedal .pedal-pick .label")

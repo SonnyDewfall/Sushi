@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import copy
 import re
+import threading
 
 import pytest
 
@@ -631,4 +632,52 @@ def test_a_drawer_opened_while_health_does_not_answer_says_why_and_takes_the_rig
     place(p).select_option(label="At the start")
     add(p, MDA_DELAY).click()
     until(lambda: lib.rig.chains["board"][0] == "mda_delay")
+    page.close()
+
+
+def test_an_add_from_the_drawer_lands_in_its_place_and_no_other_row_is_rebuilt(browser, lib):
+    """The review of #318: the add held at the agent until the test lets it
+    go. Nothing is drawn before the agent confirms; then the plugin is in
+    its place, the unit before it is the element it was, every part kept,
+    and the new one is drawn as what it is (its name, its plugin known from
+    the add, its three dials), with one unsaved change and Undo naming it.
+    What did not come across (REPLACED-TESTS.md): the desk's units are
+    places, positions in the chain (`deskUnitSlot`), so the units after the
+    new one are drawn again one place down, not kept; and the Add key is
+    not marked busy while the agent is asked."""
+    page = library_page(browser, lib)
+    p = page.page
+    asked, held = threading.Event(), threading.Event()
+    real_add = lib.rig.add
+
+    def slow_add(connection, addition):
+        asked.set()
+        held.wait(10)
+        return real_add(connection, addition)
+
+    lib.rig.add = slow_add
+    expect(shown(p)).to_have_text(["overdrive", "octave", "delay"])
+    p.evaluate("""() => document.querySelectorAll('.desk-rack .desk-unit[data-unit]').forEach((e) => {
+      e.__was = e.dataset.unit; for (const c of e.querySelectorAll('*')) c.__was = e.dataset.unit; })""")
+    plugins(p)
+    place(p).select_option(label="After overdrive")
+    add(p, MDA_DELAY).click()
+    until(asked.is_set)
+    p.wait_for_timeout(200)
+    expect(shown(p)).to_have_text(["overdrive", "octave", "delay"]), "nothing is drawn before the agent confirms"
+    held.set()
+    expect(shown(p)).to_have_text(["overdrive", "mda_delay", "octave", "delay"])
+    assert lib.rig.chains["board"] == ["overdrive", "mda_delay", "octave", "delay", "board_send"]
+    # The unit before it: the same place, every part of it the part it was.
+    before = p.evaluate("""() => { const e = document.querySelector('.desk-rack .desk-unit[data-unit="overdrive"]');
+      return [e.__was, [...e.querySelectorAll('*')].every((c) => c.__was === 'overdrive')]; }""")
+    assert before == ["overdrive", True], before
+    new = unit(p, "mda_delay")
+    expect(new.locator(".desk-unit-name")).to_have_text("mda_delay")
+    # Its plugin, before the mono mark (MONOMARK, test_ui_desk_adds.py).
+    expect(new.locator(".desk-unit-sub")).to_have_text(re.compile(r"^MDA Delay"))
+    expect(new.locator(".desk-dial")).to_have_count(3)
+    expect(new.locator(".desk-dial").first).to_have_attribute("aria-label", re.compile(r"^mda_delay "))
+    unsaved_count(p, 1)
+    expect(p.locator(".desk-undo")).to_have_attribute("title", "Undo add mda_delay")
     page.close()
