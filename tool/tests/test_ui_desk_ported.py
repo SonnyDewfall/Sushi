@@ -24,9 +24,10 @@ from test_ui import Page, browser, expect, files_served, rig_file, served  # noq
 from test_ui_desk_amp import amp_desk, amp_drawn  # noqa: E402
 from test_ui_desk_amp import opened as amp_opened  # noqa: E402
 from test_ui_desk_amp import unit as amp_unit  # noqa: E402
-from test_ui_desk import LONG_ARM_MS, desk_page, until  # noqa: E402
+from test_ui_desk import LONG_ARM_MS, desk_page, recorder_ready, until  # noqa: E402
 from test_ui_desk_library import key as lib_key  # noqa: E402
 from test_ui_desk_library import lib_page, open_tab  # noqa: E402
+from test_ui_desk_messages import messages  # noqa: E402
 from test_ui_desk_mix import chan_key, line, mix_page, opened, panel, strip  # noqa: E402
 from test_ui_desk_rig import save_key  # noqa: E402
 from test_ui_desk_panel import opened as panel_opened  # noqa: E402
@@ -265,19 +266,30 @@ def test_a_pedal_on_a_parameter_from_the_effects_key_says_it_plays_on_a_restart(
     """From test_ui_midi_assign.py's offers-the-restart test: a sweep is
     Sushi's own mapping, written and playing once the rig restarts. The
     line says so; the desk offers no Restart on it (the old test then
-    pressed the activity zone's)."""
+    pressed the activity zone's). Since #315 the line holds "Not playing
+    yet" while the file's map waits, and the assignment's own words are in
+    Messages beside it (test_ui_desk_messages.py's rule); the recorder is
+    made ready, as there, so the stand-in's old run is not what the line
+    says."""
     s = pedals_served
     page = pedal_desk(browser, s)
     p = page.page
+    recorder_ready(p)
     sweep = unit_pedal(p, "overdrive").get_by_label("overdrive pedal sweeps")
     # The profile's controls, in its order: not the plugin's own BYPASS, which it hides.
     expect(sweep.locator("option")).to_have_text(["none", "Drive", "Tone", "Level"])
     sweep.select_option("Drive")
-    expect(line(p)).to_have_text("Assigned pedal: board/overdrive/Drive")
-    expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape("It plays when electric_board restarts")))
+    until(lambda: midi_of(s) is not None)
     assert midi_of(s)["controls"] == [{"control": "pedal", "parameter": "board/overdrive/Drive"}]
+    expect(line(p)).to_have_text("Not playing yet")
+    expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape("Sushi loads them when electric_board restarts")))
+    said = messages(p).filter(has_text="Assigned pedal: board/overdrive/Drive")
+    expect(said).to_have_count(1)
+    expect(said).to_contain_text("It plays when electric_board restarts")
+    p.keyboard.press("Escape")
     pedals_list(p)
     expect(does(p, "pedal")).to_have_text("board/overdrive/Drive")
+    p.unroute_all(behavior="wait")
     page.close()
 
 
@@ -426,7 +438,10 @@ def test_a_save_as_whose_file_waits_for_a_restart_says_so(browser, monkeypatch):
     on a volume (for the restart), then Save as from the library: the line's
     title says the rig plays as it was loaded until it restarts. The desk
     offers no Restart on its line (the old test pressed the activity
-    zone's)."""
+    zone's). Since #315 the line holds "Not playing yet" while the file's
+    map waits, and the save's own words are in Messages beside it; the
+    recorder is made ready, as test_ui_desk_messages.py's are, so the
+    stand-in's old run is not what the line says."""
     from pathlib import Path
 
     import ui_fake
@@ -440,11 +455,17 @@ def test_a_save_as_whose_file_waits_for_a_restart_says_so(browser, monkeypatch):
     with Served(save=True, pedals=True) as s:
         page = lib_page(browser, s, edit=True)
         p = page.page
+        recorder_ready(p)
         status, answer = agent_client.ask(s.url, "POST", "/rig/midi/assign", {"control": "pedal", "volume": "board"})
         assert status == 200 and answer["how"] == "restart", answer
         save_as(p, "foo")
-        expect(line(p)).to_have_text("Saved as foo")
-        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape("It plays as it was loaded until it restarts (")))
+        expect(line(p)).to_have_text("Not playing yet")
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape("Sushi loads them when foo restarts")))
+        closed_panel(p)
+        said = messages(p).filter(has_text="Saved as foo")
+        expect(said).to_have_count(1)
+        expect(said).to_contain_text("It plays as it was loaded until it restarts (")
+        p.unroute_all(behavior="wait")
         page.close()
 
 
@@ -472,10 +493,15 @@ def test_a_sweep_refused_for_unsaved_work_says_save_first_and_writes_nothing(bro
     pedal on a volume while a dial is unsaved is refused, "save first" in
     the line's title, nothing written. On the desk the owner saves (the
     Save key) and assigns again; the old activity zone's Save & assign is
-    not on the desk (REPLACED-TESTS.md)."""
+    not on the desk (REPLACED-TESTS.md). Since #315 the line then holds
+    "Not playing yet" while the file's map waits, and the assignment's own
+    words are in Messages beside it; the recorder is made ready, as
+    test_ui_desk_messages.py's are, so the stand-in's old run is not what
+    the line says."""
     s = pedals_served
     page = pedal_desk(browser, s)
     p = page.page
+    recorder_ready(p)
     assert agent_client.ask(s.url, "POST", "/live/parameter",
                             {"processor": "overdrive", "parameter": "Drive", "value": 0.4})[0] == 200
     channel_pedal(p, "vocal").get_by_label("vocal volume").select_option("pedal")
@@ -487,7 +513,13 @@ def test_a_sweep_refused_for_unsaved_work_says_save_first_and_writes_nothing(bro
     expect(line(p)).to_have_text("Saved electric_board")
     channel_pedal(p, "vocal").get_by_label("vocal volume").select_option("pedal")
     until(lambda: (midi_of(s) or {}).get("controls") == [{"control": "pedal", "volume": "vocal"}])
-    expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape("It plays when electric_board restarts")))
+    expect(line(p)).to_have_text("Not playing yet")
+    expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape("Sushi loads them when electric_board restarts")))
+    closed_panel(p)
+    said = messages(p).filter(has_text="Assigned pedal: vocal volume")
+    expect(said).to_have_count(1)
+    expect(said).to_contain_text("It plays when electric_board restarts")
+    p.unroute_all(behavior="wait")
     page.close()
 
 

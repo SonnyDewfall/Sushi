@@ -23,7 +23,8 @@ import pytest
 pytest.importorskip("aiohttp")
 
 from test_ui import Page, browser, expect, post, served, slider  # noqa: E402,F401
-from test_ui_desk import LONG_ARM_MS, desk_page, until  # noqa: E402
+from test_ui_desk import LONG_ARM_MS, desk_page, recorder_ready, until  # noqa: E402
+from test_ui_desk_mix import line  # noqa: E402
 from test_ui_desk_rack import PROFILED, dial_names, rack_drawn  # noqa: E402
 from ui_fake import Served, UiLifecycle, describe_up  # noqa: E402
 
@@ -358,18 +359,37 @@ def test_a_wheel_over_a_knobs_label_or_text_is_the_pages(browser, served):
 
 
 def test_a_blended_faders_wheel_is_the_pages(browser):
+    """The old rack's rule, the wheel over a fader a blend drives is the
+    page's, holds on the desk for a wheel not meant for it (the pointer just
+    arrived on it). Since #315 a wheel meant for it, the pointer rested on
+    it, is taken to say "Pedal sets it", and nothing is sent
+    (test_ui_desk_messages.py's rule; REPLACED-TESTS.md: ported (part)).
+    The recorder is made ready, as there, so the stand-in's old run is not
+    what the line says."""
     with Served(save=True) as served:
         path = served.save.root / "config" / "rigs" / "electric_board.yaml"
         path.write_text(path.read_text() + "midi:\n  controller: pedalboard\n  controls:\n"
                         "  - control: expression\n    blend: [board, vocal]\n")
         page = desk_page(browser, served, unlocked=True, unlock_ms=LONG_ARM_MS)
         p = page.page
+        recorder_ready(p)
         fader = p.locator('.desk-strip[data-channel="board"] .desk-fader')
         expect(fader).to_have_attribute("title", re.compile("Driven by expression"))
         p.evaluate("""() => { window.prevented = []; window.addEventListener('wheel',
           (e) => window.prevented.push(e.defaultPrevented), {passive: true}); }""")
-        rest_on(p, fader.locator(".desk-fader-cap").bounding_box())  # not a cuff (#222)
-        p.mouse.wheel(0, -100)
+        gain = lambda: served.rig.info["board_send"]["gain"]["value"]  # noqa: E731
+        before = gain()
+        box = fader.locator(".desk-fader-cap").bounding_box()  # not a cuff (#222)
+        p.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        p.mouse.wheel(0, -100)  # at once: not meant
         time.sleep(0.3)
-        assert p.evaluate("() => window.prevented") == [False], "not settable: never taken"
+        assert p.evaluate("() => window.prevented") == [False], "not meant: the page's"
+        assert line(p).inner_text() != "Pedal sets it"
+        rest_on(p, box)
+        p.mouse.wheel(0, -100)
+        expect(line(p)).to_have_text("Pedal sets it")
+        assert p.evaluate("() => window.prevented") == [False, True], "meant: taken, to say so"
+        time.sleep(0.3)
+        assert gain() == before, "nothing sent"
+        p.unroute_all(behavior="wait")
         page.close()
