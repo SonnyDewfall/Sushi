@@ -10622,3 +10622,162 @@ no song before it has its rig there, not that it is the first whose rig
 is; Next is asserted 84x48 exactly; and the phone's stacked walk, over a
 checkout now, walks Back's two states as well. **Not run** on the rig.
 *(2026-12-06)*
+
+**The switch: the desk is the page (step 14), in part.** `/` opens the
+desk at every width. `#rack` and `#stage` open the desk as it is, and
+`#new-rig` opens the Rigs tab with New rig's form in Edit (Play holds the
+form). Each address is put back to `/` (`R.deskAddress`). The manifest
+starts at `/` and keeps its `id`, so an installed app stays the same app.
+There is no service worker, and the page and its files are `no-cache`.
+The rack, the stage and New rig's screen are gone from app.js (3,972
+lines), and their rules from style.css (843 lines; `cssprune`, by the
+classes the scripts still name). The lock's 19 checks: six went with the
+screens, one was a comment, and the twelve under calls the desk makes now
+ask `R.playHeld`. Play holds everything the lock refused, so no guard
+went. `R.lockRefusal` and `LOCK_OPS` stay, because the desk's tests read
+them and reachable code still names `lockRefusal`: the amp card
+(`R.ampCard`, its Amp on and amp-model reasons, rig.js:2512 and 2551) and
+`R.addAmpOffer` (rig.js:2577), which the desk calls with no `locked`, so
+what it shows in Play is `R.playHeld`'s; `R.addBlocked` and
+`R.setlistEditBlocked` called it too until the review of #318, and now say
+Play's words. Twenty-six top-level rig.js declarations only the old
+screens reached stay too (about 162 lines; 29 and 176 counting
+`channelLevels`, `eqX` and `eqOctave`, unreachable on master already),
+because pure tests with no desk counterpart test them: `mixValueOf`,
+`summaryOf`, `unitRow`, `unitTapped`, `bypassSeen`, `tabLeft`,
+`isDismissed`, `rigSelect`, `rigSelected`, `lastSaveText`,
+`VOLUME_HOLD_MS`, `VOLUME_REPEAT_MS`, `VOLUME_REPEAT_MAX`,
+`VOLUME_SAME_DB`, `volumeNudged`, `stageAmp`, `takeTyped`,
+`addChannelCall`, `cuffPercent`, `ACTIVITY_SHOWN`, `activityView`,
+`gapAt`, `setlistActs`, `rigMatch`, `jumpCall` and `bandSongs` (a
+reachability pass from app.js's calls; the count was 33 and 240 lines
+when this was first written, which was wrong). `docs/guide/*` and
+`docs/reference/web-ui.md` still describe the old screens (the stage, the
+rack, the Lock, Add channel) until the plan's step 15, and the desk's
+Help links to the guide: `docs/guide/README.md`, `building-a-rig.md`,
+`channel-from-another-rig.md`, `effects.md`, `getting-started.md`,
+`mixing.md`, `playing-live.md`, `playing-out.md`, `recording.md`,
+`saving.md`, `shaping-a-sound.md`, `string-machine.md` and
+`troubleshooting.md` (`audio-interface.md` names none of them).
+Screenshots of the desk before and after, at 1280x800 and 390x844, in
+Play, in Edit and with a panel open, are pixel-identical apart from the
+message line's clock. The desk's suites pass, with the edits
+`tests/REPLACED-TESTS.md` lists: 492 old-page test ids removed or ported,
+each beside its desk replacement or the reason it went. The owner decided
+the gaps on 5 Dec 2026: SONGGUARD and RUNGUARD are done on the desk (#314)
+and their six ids ported; HELDSLOT's four ids are dropped, the held dial
+freezing the rack (#314); the message line's offers (OFFERS), naming a
+take (TAKENAME), Save & assign (SAVEASSIGN), the stage's half-dB steps
+(STEPS) and Add channel (ADDCHAN) are dropped, "leave it": 42 ids, 40 of
+them removed now with their rows (Save & assign's two went in the switch). **Not finished** when this was written (all of it since
+done on the desk and mapped, in the two entries after this one): 24 old-page browser tests
+still drove the gone screens and failed, each a feature being built (the
+broken state, Not playing yet and driven-by-pedal as messages on the line,
+on another branch; Back, the tab marks, sound not measured, the phone's
+address, a half-typed volume, the mono mark, the setlist drag, and the
+plugin's name and the strip's tab unless the owner says no). They are
+listed at the table's end, not deleted. Agent routes the page no longer
+calls: `POST /rig/setlist/back` (called again since #317, by the Song
+plate's Back), `POST /rig/setlist/song` (the band's
+jump) and `POST /rigs/<rig>/channels/add`. They are flagged here, not
+removed. By the owner's decision the last of those, Add channel's, is now
+unused for good, and so are Save & assign's paths: `saveThenAssign` in
+app.js and the `saveThen` it reads off a refusal `unsaved` (the pedal
+panel's offer, which the desk never draws); and `R.addChannelCall`, which
+names the route. Flagged, not removed.
+**Not tested:** a real
+phone, an installed app's upgrade to the new start, and an evening's
+playing. *(2026-12-05)*
+
+**The switch after the desk's messages and additions (#315, #316).**
+With master merged in, the broken state, Not playing yet and
+driven-by-pedal (#315, as messages on the line) and the tab marks, sound
+not measured, the phone's address, a half-typed level, the mono mark,
+the plugin's name, the strip's tab and the setlist drag (#316) are done
+on the desk. The 22 of their old-page ids still in the tree move to
+section 1 of `tests/REPLACED-TESTS.md`, one replaced and 21 ported (part),
+each naming the desk test that holds it and what the desk does
+differently (Broken is a message with no keys, as the owner dropped keys
+in messages; "Unmeasured" is a word beside Up; the phone's address is in
+Help; the master has no strip; a rig is carried by the Add key, not
+dragged from a library drawer). Their old tests are removed in the same
+commits: the table held 514 ids then, and section 4 two, Back's.
+`POST /rigs/<rig>/channels/add` and `POST /rig/setlist/song` stay flagged. *The merge's own fixes.*
+Four of the switch's ported tests read the line as it was before #315.
+Three assigned or saved a pedal map that waits for a restart and read the
+result on the line; since #315 the line holds "Not playing yet" while it
+waits and the result is in Messages, and the stand-in's old run puts
+"Record: no recorder" over results by turns, so they failed or passed by
+timing. They now make the recorder ready and read "Not playing yet" on the
+line and the result's own words in Messages, as #315's tests do. The
+fourth held the old rack's rule that the wheel over a fader a blend
+drives is the page's; since #315 a wheel meant for a driven fader (rested
+on, or focused) is taken to say "Pedal sets it". It now holds the old rule
+for a wheel not meant and #315's for one rested on, and its row in
+`REPLACED-TESTS.md` is ported (part). **Not run** on the rig or on a
+phone. *(2026-12-06)*
+
+**The switch after Back (#317).** With master merged in, Back is on
+the Song plate, under Next. Its two old-page ids move to section 1 of
+`tests/REPLACED-TESTS.md`, both ported (part), and their old tests are
+removed with their rows. `test_back_goes_to_the_song_before_and_round_from_the_first`:
+the song before, the skip over a missing song and not an Undo step are
+held by `test_ui_desk_back.py`; the round is not, because the desk's Back
+stops at the first song (the owner was told and has not asked for it to
+go round). `test_back_and_leave_in_the_slim_row_keep_the_focus`: Back's
+focus is held; Leave's is not, the desk's Leave being the Setlists tab's.
+The table holds 516 ids and section 4 none: no old-page test is left
+failing. `POST /rig/setlist/back` is used again, by #317's Back, so it is
+no longer flagged as a route the page does not call; `POST
+/rig/setlist/song` and `POST /rigs/<rig>/channels/add` stay flagged.
+`freeze_health` in `test_ui_song_band.py`, which the switch had removed
+with its last users, is back for #317's tests. **Not run** on the rig or
+on a phone. *(2026-12-06)*
+
+**The switch after the review of #318.** *320 px.* `PHONES` starts at
+320x568 now, so every stacked-desk test that walks the phones runs there.
+Before the fix six of them failed at 320 (the mix scrolled sideways with
+six channels, the rack's seven tabs fell in rows of 3, 3 and 1, the
+panel's and the amp's value fields were 40 px, and the walk could not
+reach strip 6). Below six strips across (`DESK_MIX_ROW`), the Mix wraps
+into even rows (`R.deskMixGrid`: six channels at 320 are two rows of
+three, each strip 46 px or more, the 44 px keys kept), and the plate grows
+by a row's height so nothing below it moves under a press. The rack's tab
+rows are shared out evenly, the longer first (`R.deskTabRowStarts`: seven
+tabs in three rows are 3, 2 and 2). A panel's controls are two a row
+where three would make a value field narrower than two thumbs (320); 360
+is unchanged at three. Turning a phone re-lays the desk out (an
+`orientation` listener), since 320 to 568 crosses no width query. At 320x568
+`test_a_phone_gets_the_desk_stacked_with_what_is_played_first[320]` wants
+the Song plate's Next on the first screen, and the four top rows (Rig,
+Status, Load and Master, Mode) took 472 px, so Next ended at 629. The
+owner's call: below 360 px those rows are tighter (96 px, not 112: each
+plate's padding 6 px above and below, its legend 4 px over what it holds,
+Status's lamps 24 px tall rather than 30, from the top, so the Pedals
+lamp's key still ends at the plate's foot), every plate, lamp and its
+words kept and every key at its size, and Next ends at 565. With Next in sight the same test found the message line
+120 px wide at 320, under the 160 it keeps for its words, so below 360 px
+the band's Undo is 64 px wide and Mute 60 (88 and 80 above), each a thumb
+with "Undo?" and "Mute" whole: the line is 164. Nothing at 360 px and over
+changes, and a 320 px phone turned sideways is over it. *Smaller
+fixes.* Amp on from the panel says Play's refusal
+first, as the amp card does (not reachable from the page today, since
+Play closes the panel). Applying a setlist, making one and deleting one
+say Play's words where they said the lock's. A key armed while the page
+draws (a new rig followed by the agent's revert question, kept) is drawn
+armed after that draw, not by a draw inside it. An old address followed from the desk
+goes back rather than leaving a second history entry for Back. Undo's
+`screen` defaults to the desk, and `saveThenDrop`, uncalled, is gone.
+*Tests.* The refused-change test also has the line's words with the vocal
+tab open and a recorder crash lighting the Record lamp; the drawer's add
+is ported, and names what it does not hold (the units after the new one
+are rebuilt one place down; Add is not marked busy); Play's hold on a
+fader adds a tap on the lane and the wheel each way; a channel's removal
+keeps board's MIDI control `a`. In `tests/REPLACED-TESTS.md` the 122
+rows whose note was a matched word ("holds \"…\"") now say what the desk
+test asserts: 33 cite another test (7 of them also reclassified), 31 are
+ported (part) with what is missing named, 65 keep their test with a
+precise note. The [320] rows cite tests that run at 320. The table is
+176 replaced, 177 ported, 99 ported (part), 18 dropped by design, 42
+dropped by the owner and 4 for #314: 516 ids. **Not run** on the rig or
+on a phone. *(2026-12-06)*

@@ -39,7 +39,8 @@ pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
-from test_ui_desk import LONG_ARM_MS, agent_silent, engine_down, modes, muted, switching, until  # noqa: E402
+from test_ui import recorder_crash  # noqa: E402
+from test_ui_desk import LONG_ARM_MS, agent_silent, engine_down, lamp, modes, muted, recorder_ready, switching, until  # noqa: E402
 from test_ui_desk_phone import phone_page  # noqa: E402
 from ui_fake import MDA_DELAY, Served, fixture_library  # noqa: E402
 
@@ -176,9 +177,15 @@ def test_an_amp_whose_models_cannot_be_listed_marks_its_tab(browser):
 
 
 def test_a_refused_change_marks_its_plugins_tab(browser):
+    """The refusal marks its plugin's tab and is said on the line, its
+    reason in the title, whatever tab is open; a recorder that exits, with
+    that tab closed, lights the Record lamp (the old rack's
+    `test_a_refusal_and_a_crash_are_seen_whatever_tab_is_open`); a change
+    that goes through takes the mark off."""
     with Served() as s:
         page = sized(browser, s, LAPTOP, edit=True)
         p = page.page
+        recorder_ready(p)
         s.rig.refuse[("delay", "Feedback")] = "refused (test)"
         dial = p.locator('.desk-unit[data-unit="delay"] .desk-dial[aria-label="delay Feedback"]')
         dial.focus()
@@ -186,7 +193,16 @@ def test_a_refused_change_marks_its_plugins_tab(browser):
         expect(tab(p, "board")).to_have_class(MARKED)
         expect(tab(p, "board")).to_have_attribute("title", "board\nA change to delay was refused.")
         tab(p, "vocal").click()
+        expect(tab(p, "vocal")).to_have_attribute("aria-selected", "true")
         expect(tab(p, "board")).to_have_class(MARKED)
+        expect(tab(p, "vocal")).not_to_have_class(MARKED)
+        expect(p.locator(".desk-msg-text")).to_have_text("Not changed: delay · Feedback")
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(r"refused \(test\)"))
+        up = s.state["describe"]()
+        s.agent.supervisor.crashed.append(recorder_crash(pgid=up["pgid"], started_at=up["started_at"]))
+        expect(lamp(p, "record")).to_have_attribute("data-state", "bad")
+        expect(lamp(p, "record")).to_have_attribute("aria-label", re.compile(r"^Record: exited"))
+        expect(tab(p, "vocal")).to_have_attribute("aria-selected", "true")
         del s.rig.refuse[("delay", "Feedback")]
         tab(p, "board").click()
         dial.focus()

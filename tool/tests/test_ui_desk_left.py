@@ -494,24 +494,6 @@ def test_next_is_held_while_the_agent_is_busy_and_says_so(browser):
         s.close()
 
 
-def test_the_rack_says_a_desk_next_in_its_own_words(browser):
-    """The desk's line says "Song 4 · electric-delay"; the old rack's zone,
-    which adds the rig and the song, keeps its "Playing", "song 4"."""
-    s = setlist_served()
-    try:
-        s.save.keep_setlist(("friday-crown", 2))
-        page = left_page(browser, s)
-        p = page.page
-        p.locator(".desk-next").click()
-        expect(p.locator(".desk-msg-text")).to_have_text("Song 4 · electric-delay")
-        p.evaluate("() => { location.hash = '#rack'; }")
-        expect(p.locator(".activity .setlist-said strong")).to_have_text("Playing")
-        expect(p.locator(".activity .setlist-said .said")).to_have_text("song 4")
-        page.close()
-    finally:
-        s.close()
-
-
 def test_next_makes_the_call_pedal_c_makes_and_lands_where_c_does(browser):
     """The same step from song 3, once by the desk's Next and once by C on
     the stand-in board, each over a fresh stand-in: the same song after it,
@@ -622,46 +604,34 @@ def test_with_no_setlist_the_plate_keeps_its_size_and_next_is_held_with_why(brow
 
 
 def test_record_and_stop_send_what_the_stages_record_bar_sends(browser):
-    """The same take on the stage (its name untouched) and on the desk, each
-    over a fresh stand-in with a recorder: the same POSTs, the same take
-    written; and neither is an Undo step."""
-    got = {}
-    for screen in ("stage", "desk"):
-        s = setlist_served(record=True)
-        try:
-            if screen == "stage":
-                page = Page(browser, s.url + "/#stage", width=1280, height=800)
-                p = page.page
-                expect(p.get_by_label("Take name")).to_have_value(FIRST)
-                start = p.get_by_role("button", name="Record", exact=True)
-                stop = p.get_by_role("button", name="Stop", exact=True)
-                undo = p.locator("button.undo")
-            else:
-                page = left_page(browser, s)
-                p = page.page
-                expect(p.locator(".desk-rec-state")).to_have_text("Ready · take 01")
-                start = stop = p.locator(".desk-rec")
-                undo = p.locator(".desk-undo")
-            before = undo.get_attribute("title")
-            sent = posts(p, "/record/")
-            with p.expect_request(lambda r: r.method == "POST" and r.url.endswith("/record/start")):
-                start.click()
-            if screen == "desk":
-                expect(stop).to_have_text("Stop")
-                expect(p.locator(".desk-rec-state")).to_have_text("Recording · take 01")
-            expect(stop).to_be_enabled()
-            with p.expect_request(lambda r: r.method == "POST" and r.url.endswith("/record/stop")):
-                stop.click()
-            until(lambda: (s.recorder.takes / FIRST / "take.yaml").is_file())
-            if screen == "desk":
-                expect(p.locator(".desk-msg-text")).to_have_text(f"Recorded {FIRST}")
-                expect(p.locator(".desk-rec-state")).to_have_text("Ready · take 02")
-            assert undo.get_attribute("title") == before, "a take is not an Undo step"
-            got[screen] = sent
-            page.close()
-        finally:
-            s.close()
-    assert got["desk"] == got["stage"] == [("record/start", {}), ("record/stop", {})]
+    """The same take as on the stage (its name untouched), over a stand-in
+    with a recorder: the same POSTs as the stage's record bar sent (they
+    are written out below, as the stage's half of this test found them
+    before the switch), the take written; and it is not an Undo step."""
+    s = setlist_served(record=True)
+    try:
+        page = left_page(browser, s)
+        p = page.page
+        expect(p.locator(".desk-rec-state")).to_have_text("Ready · take 01")
+        start = stop = p.locator(".desk-rec")
+        undo = p.locator(".desk-undo")
+        before = undo.get_attribute("title")
+        sent = posts(p, "/record/")
+        with p.expect_request(lambda r: r.method == "POST" and r.url.endswith("/record/start")):
+            start.click()
+        expect(stop).to_have_text("Stop")
+        expect(p.locator(".desk-rec-state")).to_have_text("Recording · take 01")
+        expect(stop).to_be_enabled()
+        with p.expect_request(lambda r: r.method == "POST" and r.url.endswith("/record/stop")):
+            stop.click()
+        until(lambda: (s.recorder.takes / FIRST / "take.yaml").is_file())
+        expect(p.locator(".desk-msg-text")).to_have_text(f"Recorded {FIRST}")
+        expect(p.locator(".desk-rec-state")).to_have_text("Ready · take 02")
+        assert undo.get_attribute("title") == before, "a take is not an Undo step"
+        page.close()
+    finally:
+        s.close()
+    assert sent == [("record/start", {}), ("record/stop", {})]
 
 
 @pytest.mark.parametrize("mode", ["Play", "Edit"])

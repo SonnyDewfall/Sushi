@@ -33,9 +33,10 @@ import yaml
 pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
+from old_rack_values import RECORDED, plain  # noqa: E402
 from test_ui import Page, blank, browser, expect, profiles_root, rigjs, served  # noqa: E402,F401
 from test_ui_desk import DESK, LONG_ARM_MS, desk_page, until  # noqa: E402
-from test_ui_desk_keys import PITCH, calls, drag, key, midi_of, plugins, rack  # noqa: E402
+from test_ui_desk_keys import PITCH, calls, drag, key, midi_of, plugins  # noqa: E402
 from test_ui_desk_rack import PROFILED, boxes, dial_names, rack_drawn, who  # noqa: E402
 from ui_fake import LONG_NAME, Served, harder_rig  # noqa: E402
 
@@ -147,30 +148,6 @@ PARTS = """(root) => [...root.querySelectorAll(
      e.getAttribute('aria-label') || e.textContent.trim()])"""
 
 
-def rack_row(p, name):
-    """The old rack's row for `name`, opened as a player opens it: its name
-    pressed until all its controls show (one press for a bypassed row)."""
-    row = p.locator(f'article.unit[data-unit="{name}"]')
-    detail = row.locator(".detail")
-    for _ in range(3):
-        if detail.count():
-            break
-        name_key = row.locator("button.name")
-        was = name_key.get_attribute("aria-expanded")
-        # By the keyboard: a long name's button sits under its neighbours.
-        name_key.focus()
-        name_key.press("Enter")
-        until(lambda: detail.count() or name_key.get_attribute("aria-expanded") != was)
-    expect(detail).to_be_visible()
-    return detail
-
-
-def old_page(browser, s):
-    page = rack(browser, s)
-    page.page.wait_for_selector('article.unit[data-unit="overdrive"] .knob')
-    return page
-
-
 def parts(locator, first):
     """`locator`'s controls, once the first of them is `first` (the profiles
     read, so the groups drawn)."""
@@ -189,44 +166,34 @@ SHOWN = {
 def test_every_control_the_old_racks_open_row_shows_is_in_the_panel(browser, rig):
     """Profiled (grouped and labelled by the profile, its advanced ones under
     "More") and unprofiled (every port, plainly), on and off: the same
-    controls, headings and value fields, in the same order, as the old row.
-    A profile that hides some has the old row's All, which shows the same
-    ones, and is the desk's own: pressed on the desk, the old row's is not."""
+    controls, headings and value fields, in the same order, as the old row
+    (as recorded before the switch: `old_rack_values`). A profile that hides
+    some has the old row's All, which shows the same ones."""
     got = {}
-    for screen in ("rack", "desk"):
-        with Served(harder_rig() if rig == "harder" else None) as s:
-            names = [n for n in plugins(s)]
-            page = old_page(browser, s) if screen == "rack" else desk(browser, s, names=names)
-            p = page.page
-            for name, first in SHOWN[rig]:
-                if screen == "rack":
-                    where = rack_row(p, name)
-                else:
-                    opened(p, name)
-                    where = p.locator(".desk-panel-body .detail")
-                got[(screen, name)] = parts(where, first)
-                all_key = where.locator("button.row-act.all")
-                if all_key.count():
-                    all_key.click()
-                    expect(all_key).to_have_attribute("aria-pressed", "true")
-                    got[(screen, name, "All")] = parts(where, first)
-                    all_key.click()
-                    expect(all_key).to_have_attribute("aria-pressed", "false")
-            if screen == "desk":
-                # The desk's All, pressed on hall, leaves the old row's alone.
-                if rig == "harder":
-                    opened(p, "hall")
-                    p.locator(".desk-panel-body button.row-act.all").click()
-                    p.evaluate("() => { location.hash = '#rack'; }")
-                    row = rack_row(p, "hall")
-                    expect(row.locator("button.row-act.all")).to_have_attribute("aria-pressed", "false")
-            page.close()
+    with Served(harder_rig() if rig == "harder" else None) as s:
+        names = [n for n in plugins(s)]
+        page = desk(browser, s, names=names)
+        p = page.page
+        for name, first in SHOWN[rig]:
+            opened(p, name)
+            where = p.locator(".desk-panel-body .detail")
+            got[name] = parts(where, first)
+            all_key = where.locator("button.row-act.all")
+            if all_key.count():
+                all_key.click()
+                expect(all_key).to_have_attribute("aria-pressed", "true")
+                got[f"{name} All"] = parts(where, first)
+                all_key.click()
+                expect(all_key).to_have_attribute("aria-pressed", "false")
+        page.close()
+    rack = RECORDED[f"test_every_control_the_old_racks_open_row_shows_is_in_the_panel[{rig}]"]
     for name, _ in SHOWN[rig]:
-        assert got[("desk", name)] == got[("rack", name)], name
-        assert got[("desk", name)], name
-        assert (("desk", name, "All") in got) == (("rack", name, "All") in got), name
-        if ("rack", name, "All") in got:
-            assert got[("desk", name, "All")] == got[("rack", name, "All")], name
+        assert plain(got[name]) == rack[name], name
+        assert got[name], name
+        assert (f"{name} All" in got) == (f"{name} All" in rack), name
+        if f"{name} All" in rack:
+            assert plain(got[f"{name} All"]) == rack[f"{name} All"], name
+    got = {("desk", *k.rsplit(" ", 1)) if k.endswith(" All") else ("desk", k): v for k, v in got.items()}
     if rig == "plain":
         # Profiled: the profile's groups; unprofiled: every port, no group.
         assert [x[2] for x in got[("desk", "overdrive")] if x[0] == "h3"] == ["Drive and tone", "Output"]
@@ -298,38 +265,29 @@ def gestures(p, where, light, s):
 
 
 def test_each_control_in_the_panel_sends_what_the_old_racks_sends(browser, tmp_path):
-    """The same gestures on the old row and in the panel, each over a fresh
-    stand-in: the same POSTs, to the same routes with the same bodies, and
-    the same calls at Sushi."""
+    """The same gestures as on the old row: the same POSTs, to the same
+    routes with the same bodies, and the same calls at Sushi (the old row's,
+    as recorded before the switch: `old_rack_values`)."""
     root = delay_root(tmp_path)
     got = {}
-    for screen in ("rack", "desk"):
-        with Served(root=root) as s:
-            if screen == "rack":
-                page = old_page(browser, s)
-                p = page.page
-                where = rack_row(p, "delay")
-                expect(where.locator("h3").first).to_have_text("Time")
-                light = p.get_by_role("button", name="Bypass delay")
-            else:
-                page = desk(browser, s)
-                p = page.page
-                opened(p, "delay")
-                where = p.locator(".desk-panel-body")
-                expect(where.locator("h3").first).to_have_text("Time")
-                light = p.locator(".desk-panel-light .desk-light")
-                expect(light).to_have_attribute("aria-pressed", "true")
-            assert parts(where, "Time")
-            sent = calls(p)
-            gestures(p, where, light, s)
-            until(lambda: len([c for c in sent if c[0].startswith("live/")]) == 5)
-            got[screen] = ([c for c in sent if c[0].startswith("live/")], s.rig.writes()[-5:])
-            if screen == "desk":
-                expect(panel(p)).to_be_visible()
-                # The rack's own light shows what the panel's did.
-                expect(p.locator('.desk-unit[data-unit="delay"] .desk-light')).to_have_attribute("aria-pressed", "false")
-            page.close()
-    assert got["desk"] == got["rack"]
+    with Served(root=root) as s:
+        page = desk(browser, s)
+        p = page.page
+        opened(p, "delay")
+        where = p.locator(".desk-panel-body")
+        expect(where.locator("h3").first).to_have_text("Time")
+        light = p.locator(".desk-panel-light .desk-light")
+        expect(light).to_have_attribute("aria-pressed", "true")
+        assert parts(where, "Time")
+        sent = calls(p)
+        gestures(p, where, light, s)
+        until(lambda: len([c for c in sent if c[0].startswith("live/")]) == 5)
+        got["desk"] = ([c for c in sent if c[0].startswith("live/")], s.rig.writes()[-5:])
+        expect(panel(p)).to_be_visible()
+        # The rack's own light shows what the panel's did.
+        expect(p.locator('.desk-unit[data-unit="delay"] .desk-light')).to_have_attribute("aria-pressed", "false")
+        page.close()
+    assert plain(got["desk"]) == RECORDED["test_each_control_in_the_panel_sends_what_the_old_racks_sends"]
     assert [path for path, _ in got["desk"][0]] == ["live/parameter"] * 4 + ["live/bypass"]
     assert got["desk"][0][-1][1] == {"processor": "delay", "bypassed": True}
     assert [w[:3] for w in got["desk"][1][:4]] == [("set_parameter", "delay", n) for n in
@@ -673,16 +631,7 @@ def another_rig(s, p):
     expect(p.locator(".desk-rig-name")).to_have_text("accustomed")
 
 
-def another_screen(s, p):
-    p.evaluate("() => { location.hash = '#rack'; }")
-    p.wait_for_selector('article.unit[data-unit="delay"]')
-    # Not the old rack's row: the panel's state is its own.
-    expect(p.locator('article.unit[data-unit="delay"] .detail')).to_have_count(0)
-    p.evaluate("() => { location.hash = '#desk'; }")
-    rack_drawn(p, CHAIN)
-
-
-@pytest.mark.parametrize("cause", [remove_elsewhere, remove_here, another_tab, another_rig, another_screen],
+@pytest.mark.parametrize("cause", [remove_elsewhere, remove_here, another_tab, another_rig],
                          ids=lambda f: f.__name__)
 def test_the_panel_closes_when_its_plugin_goes_or_the_view_changes(browser, cause):
     with Served() as s:
@@ -696,18 +645,6 @@ def test_the_panel_closes_when_its_plugin_goes_or_the_view_changes(browser, caus
         if "delay" in [u for u, _ in who(p)]:
             # And it opens again where asked.
             opened(p, "delay")
-        page.close()
-
-
-def test_the_old_racks_open_row_does_not_open_the_panel(browser):
-    with Served() as s:
-        page = old_page(browser, s)
-        p = page.page
-        rack_row(p, "delay")
-        p.evaluate("() => { location.hash = '#desk'; }")
-        rack_drawn(p, CHAIN)
-        p.wait_for_timeout(1200)
-        closed(p)
         page.close()
 
 
@@ -751,46 +688,39 @@ def test_a_refused_send_is_marked_as_on_the_racks_dials(browser, tmp_path):
 
 def test_the_pedal_settings_are_in_the_panel_and_assign_as_the_old_row_does(browser):
     """`pedalPanelIn`, the old row's panel, in the panel's Pedal section: a
-    choice there sends what the old row's sends and writes the same rig
-    file; the panel stays open, the focus on the choice; the gear's popover
-    is as it was."""
+    choice there sends what the old row's sent (as recorded before the
+    switch: `old_rack_values`) and writes the same rig file; the panel stays
+    open, the focus on the choice; the gear's popover is as it was."""
     got = {}
-    for screen in ("rack", "desk"):
-        with Served(save=True, pedals=True) as s:
-            page = rack(browser, s) if screen == "rack" else desk(browser, s)
-            p = page.page
-            sent = calls(p)
-            if screen == "rack":
-                p.locator('.pedal-badge[aria-label^="Pedal for overdrive:"]').click()
-                p.get_by_role("group", name="Pedal for overdrive").get_by_label("overdrive on/off").select_option("a")
-                until(lambda: midi_of(s) is not None)
-                expect(p.locator(".activity .pedal-result")).to_contain_text("Assigned A: board/overdrive on/off")
-            else:
-                opened(p, "overdrive")
-                section = p.locator(".desk-panel-pedal")
-                expect(section).to_be_visible()
-                expect(section.locator("h3")).to_have_text("Pedal")
-                group = panel(p).get_by_role("group", name="Pedal for overdrive")
-                onoff = group.get_by_label("overdrive on/off")
-                expect(onoff.locator("option")).to_have_text(["none", "A", "B", "C · Next", "D · Mute all"])
-                onoff.focus()
-                onoff.select_option("a")
-                until(lambda: midi_of(s) is not None)
-                expect(p.locator(".desk-msg-text")).to_have_text("Assigned A: board/overdrive on/off")
-                expect(panel(p)).to_be_visible()
-                expect(p.locator(".desk-pedal-pop")).to_be_hidden()
-                expect(panel(p).get_by_label("overdrive on/off")).to_be_focused()
-                expect(key(p, "overdrive", "pedal")).to_have_class(re.compile(r"\blit\b"))
-                # The gear's popover is still the gear's.
-                key(p, "overdrive", "pedal").click()
-                expect(p.locator(".desk-pedal-pop").get_by_role("group", name="Pedal for overdrive")).to_be_visible()
-                p.keyboard.press("Escape")
-                expect(p.locator(".desk-pedal-pop")).to_be_hidden()
-                # Escape is the popover's: the panel stays.
-                expect(panel(p)).to_be_visible()
-            got[screen] = ([c for c in sent if c[0] == "rig/midi/assign"], midi_of(s))
-            page.close()
-    assert got["desk"] == got["rack"]
+    with Served(save=True, pedals=True) as s:
+        page = desk(browser, s)
+        p = page.page
+        sent = calls(p)
+        opened(p, "overdrive")
+        section = p.locator(".desk-panel-pedal")
+        expect(section).to_be_visible()
+        expect(section.locator("h3")).to_have_text("Pedal")
+        group = panel(p).get_by_role("group", name="Pedal for overdrive")
+        onoff = group.get_by_label("overdrive on/off")
+        expect(onoff.locator("option")).to_have_text(["none", "A", "B", "C · Next", "D · Mute all"])
+        onoff.focus()
+        onoff.select_option("a")
+        until(lambda: midi_of(s) is not None)
+        expect(p.locator(".desk-msg-text")).to_have_text("Assigned A: board/overdrive on/off")
+        expect(panel(p)).to_be_visible()
+        expect(p.locator(".desk-pedal-pop")).to_be_hidden()
+        expect(panel(p).get_by_label("overdrive on/off")).to_be_focused()
+        expect(key(p, "overdrive", "pedal")).to_have_class(re.compile(r"\blit\b"))
+        # The gear's popover is still the gear's.
+        key(p, "overdrive", "pedal").click()
+        expect(p.locator(".desk-pedal-pop").get_by_role("group", name="Pedal for overdrive")).to_be_visible()
+        p.keyboard.press("Escape")
+        expect(p.locator(".desk-pedal-pop")).to_be_hidden()
+        # Escape is the popover's: the panel stays.
+        expect(panel(p)).to_be_visible()
+        got["desk"] = ([c for c in sent if c[0] == "rig/midi/assign"], midi_of(s))
+        page.close()
+    assert plain(got["desk"]) == RECORDED["test_the_pedal_settings_are_in_the_panel_and_assign_as_the_old_row_does"]
     assert got["desk"][1] == {"controller": "fbv", "controls": [{"control": "a", "bypass": "board/overdrive"}]}
 
 

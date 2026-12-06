@@ -41,6 +41,7 @@ import yaml
 pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
+from old_rack_values import RECORDED, plain  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
 from test_ui_desk import DESK, LONG_ARM_MS, until  # noqa: E402
 from test_ui_desk_keys import calls, drag  # noqa: E402
@@ -52,7 +53,9 @@ from sushi_rig.rigfile import gain_to_level, level_to_gain  # noqa: E402
 
 SPARE = RIG_FILE.replace("name: electric_board", "name: spare").replace("- name: board", "- name: lead")
 LONG_CHANNEL = "a_vocal_channel_with_a_very_long_name"
-MAPPED = RIG_FILE + "midi:\n  controller: fbv\n  controls:\n  - {control: b, mute: vocal}\n"
+# The vocal's mute on b, and the board's delay on a, which a removal of
+# the vocal keeps (the old test_ui_channel_remove.py's map).
+MAPPED = RIG_FILE + "midi:\n  controller: fbv\n  controls:\n  - {control: b, mute: vocal}\n  - {control: a, bypass: board/delay}\n"
 
 # --------------------------------------------------------------------------- #
 # rig.js: the decisions
@@ -471,20 +474,14 @@ def test_a_strip_per_channel_two_in_sight_and_the_rest_scrolled_to(browser, n):
 KEYS = ["ArrowUp", "ArrowRight", "PageDown", "Shift+ArrowDown", "ArrowLeft", "PageUp", "End", "End", "Home", "ArrowUp"]
 
 
-def keys_sent(browser, old):
-    """The gain POSTs for the vocal's volume as `KEYS` are pressed on its
-    fader: the old strip's on the rack (`old`), else the desk's; each press
-    waited for, so one does not coalesce with the next."""
+def keys_sent(browser):
+    """The gain POSTs for the vocal's volume as `KEYS` are pressed on the
+    desk's fader; each press waited for, so one does not coalesce with the
+    next."""
     with Served() as s:
-        if old:
-            page = Page(browser, s.url + "/#rack", width=1280, height=900)
-            p = page.page
-            target = p.locator('input[name="volume-vocal_send"]')
-            expect(target).to_be_enabled()
-        else:
-            page = mix_page(browser, s)
-            p = page.page
-            target = fader(p, "vocal")
+        page = mix_page(browser, s)
+        p = page.page
+        target = fader(p, "vocal")
         sent = calls(p)
         done = []
         p.on("requestfinished", lambda r: done.append(r) if r.method == "POST" and "/live/parameter" in r.url else None)
@@ -505,10 +502,11 @@ def keys_sent(browser, old):
 
 def test_the_faders_keys_send_what_the_old_strips_fader_sends(browser):
     """POST for POST, the same body: the same control, the same scale, the
-    same steps, sent through the same sender."""
-    old, old_end = keys_sent(browser, old=True)
-    new, new_end = keys_sent(browser, old=False)
-    assert new == old
+    same steps, sent through the same sender (the old strip's, as recorded
+    before the switch: `old_rack_values`)."""
+    old, old_end = RECORDED["test_the_faders_keys_send_what_the_old_strips_fader_sends"]
+    new, new_end = keys_sent(browser)
+    assert plain(new) == old
     assert len(new) >= 8 and new_end == old_end
     assert {b["processor"] for b in new} == {"vocal_send"} and {b["parameter"] for b in new} == {"gain"}
     assert new[0]["value"] == pytest.approx(level_to_gain(-5.5))
@@ -608,6 +606,19 @@ def test_play_holds_the_faders_and_more_says_edit_first_and_mute_and_master_stay
         at = cap.bounding_box()
         drag(p, cap, -120)
         assert cap.bounding_box() == at
+        # A tap on the lane above the cap, and the wheel resting on the
+        # fader, each way: nothing sent, the cap where it was (as the locked
+        # stage's volumes took no tap and no wheel; a level typed in Play is
+        # test_ui_desk_adds.py's).
+        lane = fader(p, "vocal").bounding_box()
+        p.mouse.click(lane["x"] + lane["width"] / 2, lane["y"] + 6)
+        assert cap.bounding_box() == at
+        p.mouse.move(lane["x"] + lane["width"] / 2, lane["y"] + lane["height"] / 2)
+        p.mouse.wheel(0, -300)
+        p.mouse.wheel(0, 300)
+        settled(p)
+        assert cap.bounding_box() == at
+        assert gain_posts(sent, "vocal_send") == []
         # More: said, the panel shut.
         press_held(p, more(p, "vocal"))
         closed(p)
@@ -732,14 +743,7 @@ def another_rig(s, p):
     expect(p.locator(".desk-rig-name")).to_have_text("spare")
 
 
-def another_screen(s, p):
-    p.evaluate("() => { location.hash = '#rack'; }")
-    p.wait_for_selector('input[name="volume-vocal_send"]')
-    p.evaluate("() => { location.hash = '#desk'; }")
-    expect(strip(p, "vocal")).to_have_count(1)
-
-
-@pytest.mark.parametrize("cause", [removed_elsewhere, another_rig, another_screen], ids=lambda f: f.__name__)
+@pytest.mark.parametrize("cause", [removed_elsewhere, another_rig], ids=lambda f: f.__name__)
 def test_a_channels_panel_closes_when_its_channel_goes_or_the_rig_or_screen_changes(browser, cause):
     """As a plugin's panel closes when its plugin goes, the rig switches or
     the screen changes; vocal is in both rigs, so the rig's switch is what
@@ -1023,6 +1027,7 @@ def test_midi_on_the_channel_is_named_and_dropped_on_the_armed_press(browser):
         p = page.page
         opened(p, "vocal")
         expect(p.locator(".desk-chan-goes")).to_have_text("vocal · 1 plugin · 1 MIDI")
+        expect(p.locator(".desk-chan-goes")).to_have_attribute("title", re.compile(r", and MIDI b \(mute vocal\) go\.$"))
         remove = chan_key(p, "remove")
         remove.click()
         remove.click()
@@ -1030,7 +1035,9 @@ def test_midi_on_the_channel_is_named_and_dropped_on_the_armed_press(browser):
         expect(line(p)).to_have_text("MIDI b names vocal: press Remove again to drop it and remove")
         remove.click()
         expect(line(p)).to_have_text("Removed vocal")
-        assert "midi" not in rig_file(s) or not rig_file(s)["midi"].get("controls")
+        # The vocal's control dropped; the board's kept.
+        assert [c["name"] for c in rig_file(s)["channels"]] == ["board"]
+        assert rig_file(s)["midi"]["controls"] == [{"control": "a", "bypass": "board/delay"}]
         # Its pedal section, the old strip's (`pedalPanelIn`): its labels in sentence case.
         opened(p, "board")
         labels = p.locator(".desk-panel-pedal .pedal-pick .label")

@@ -166,41 +166,12 @@ code { font-family: var(--mono); font-size: 0.92em; }
 h1, h2, h3 { margin: 0; font-weight: 600; }
 .booting, .empty { padding: 24px 20px; color: var(--muted); }
 
-.spacer { flex: 1; }
 .icon { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; flex: none; }
 
 /* ---------------------------------------------------------------- shared */
 
 .status { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
-.tone-up .dot, .dot.tone-up { background: var(--accent); }
-.tone-up { color: var(--accent-soft); }
-.tone-busy .dot, .dot.tone-busy { background: var(--muted); }
-.tone-busy { color: var(--muted); }
-.tone-down .dot, .dot.tone-down { background: var(--refused); }
-.tone-down { color: var(--refused); }
-/* A rig that is not running is a state, not a failure (#111): muted, not red. */
-/* Mute all (#224): the master is silent, so the state is red, not amber. */
-.tone-muted .dot, .dot.tone-muted { background: var(--recording); box-shadow: 0 0 8px var(--recording); }
-.tone-muted { color: var(--refused); }
-.tone-off .dot, .dot.tone-off { background: var(--lamp-off); }
-.tone-off { color: var(--muted); }
-
-.tile { display: inline-flex; align-items: baseline; gap: 8px; min-height: 36px; padding: 6px 12px; border-radius: 18px; background: var(--card); }
-.tile .k { font-size: 12px; color: var(--muted); letter-spacing: .08em; }
-.tile .v { font-family: var(--mono); font-size: 13px; }
-.tile .s { font-size: 11px; color: var(--muted); }
-/* The rack's tiles sit in the bar as if the bar held them directly. */
-.tile-row { display: contents; }
-.tile.warn .v, .tile.warn .s { color: var(--accent-soft); }
-.tile.over .v, .tile.over .s, .tile.failed .s { color: var(--refused); }
-.tile.over, .tile.failed { border: 1px solid var(--refused-edge); }
-/* LOAD and XRUNS in the rack's header hold the width of a reading from the
-   start ("26% of 21.3 ms", "0 since opened"), so the reading's arrival does
-   not rewrap the header and move Stage, Help and Lock (#139: Instrument Sans,
-   narrower than the fallback, put a 1200 px header on that edge). Below
-   640 px they are a row of thirds instead (below). */
-@media (min-width: 641px) { .bar .tile-row .tile:not(:last-child) { min-width: 164px; } }
 
 /* The rig picker (#111): config/rigs/ as the mockups' S1 lists it, the rig
    that is up in the accent, and the start, switch and stop under it. */
@@ -217,46 +188,25 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .rig.up .n { font-weight: 600; }
 .rig.chosen { background: var(--accent-ground); border-color: var(--accent); }
 .rig:not(.chosen):hover { border-color: var(--edge); }
-.rig-actions, .confirm { display: flex; flex-wrap: wrap; gap: 8px; }
-.confirm p { flex: 1 0 100%; margin: 0; font-size: 14px; color: var(--refused); }
+
 .rig-act { min-height: 48px; flex: 1 1 auto; padding: 0 14px; border-radius: 12px; background: transparent; border: 1px solid var(--edge); cursor: pointer; }
 .rig-act.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
-.rig-act.danger { background: var(--refused-ground); border-color: var(--refused); color: var(--refused); font-weight: 600; }
+
 .rig-act:disabled { opacity: .5; cursor: default; }
-.rig-busy { margin: 0; font-size: 13px; color: var(--accent-soft); }
+
 .rig-problem { margin: 0; font-size: 13px; color: var(--refused); }
 /* The rack's picker: Delete on each row (#129), quiet until hovered, and
    off with its reason on the running rig's; its confirm and Undo under the list. */
-.rig-row { display: flex; align-items: center; gap: 4px; }
-.rig-row .rig { flex: 1 1 auto; min-width: 0; }
-.rig-del { min-height: 44px; flex: 0 0 auto; padding: 0 10px; border-radius: 10px; background: transparent; border: 1px solid transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
-.rig-del:hover:not(:disabled) { border-color: var(--refused-edge); color: var(--refused); }
-.rig-del:disabled { opacity: .45; cursor: default; }
-.rig-del-why { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
-/* The rig box (#257): at the top of the rack's RIGS, under its heading,
-   Start or Switch, Stop and New rig… over Save, Save as… and Revert…, with
-   the last save's time and the guide's link under them; Save as's form and
-   Revert's list open in it. Each row's buttons share its width. On a laptop
-   it is small (below), so the five are in view without scrolling with a
-   dozen rigs listed; on a phone each keeps a thumb's height. */
-.rig-box { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 12px; background: var(--card); border: 1px solid var(--edge); }
-.rig-box-row { display: flex; flex-wrap: wrap; gap: 6px; }
-.rig-box-row .rig-actions { display: contents; }
-.rig-box .rig-act, .rig-box .save-acts .save-act { flex: 1 1 auto; }
-.rig-box .save { gap: 6px; padding-top: 0; border-top: none; }
-.rig-box .save-acts { gap: 6px; }
-.save-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
-.save-foot .sub { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
-.save-foot .help-link { margin-left: auto; }
+
 @media (min-width: 641px) {
-  .rig-box .rig-act, .rig-box .save-acts .save-act { min-height: 34px; padding: 0 8px; border-radius: 9px; font-size: 13px; }
-  .rig-box .save-foot .help-link { min-height: 24px; }
-  .rig-box .save-as input { min-height: 34px; font-size: 14px; }
-  .rig-box .revert-point { min-height: 38px; }
+
+  
+
+  
   /* The list under it a little tighter than a phone's. */
   .rigs .rig { min-height: 36px; }
   .rigs .rig .n { font-size: 14px; }
-  .rigs .rig-del { min-height: 36px; }
+
   .rigs .rig-list { gap: 2px; }
 }
 
@@ -307,7 +257,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .knob.failed .value-field { border-color: var(--refused); }
 .knob.inert { opacity: .7; }
 /* On the stage a knob's typed value is a thumb's target too (#182). */
-.stage-screen .knob .value-field { min-height: 44px; }
+
 .knob.inert .dial { cursor: default; }
 .knob.inert .arc { stroke: var(--muted); }
 
@@ -339,10 +289,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
   flex: none; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--edge-strong); background: var(--line);
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0;
 }
-.bypass.b-big { width: 56px; height: 56px; }
-.bypass .led { width: 12px; height: 12px; border-radius: 50%; background: var(--led-off); }
-.bypass.b-big .led { width: 16px; height: 16px; }
-.bypass.on .led { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+
 .bypass.failed { border-color: var(--refused); }
 .bypass:disabled { cursor: not-allowed; opacity: .5; }
 
@@ -350,58 +297,31 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 
 /* ---------------------------------------------------------------- the rack (S1) */
 
-.rack-screen { max-width: 1280px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; padding: 10px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
-.bar .mark { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; }
-.bar .rig-name { font-family: var(--display); font-size: 22px; }
 
-.rack-body { flex: 1; display: flex; flex-wrap: wrap; min-height: 0; }
 .channels { flex: 0 1 232px; border-right: 1px solid var(--line); background: var(--panel); padding: 18px 14px; display: flex; flex-direction: column; gap: 8px; }
-.channels h2, .send .k, .levels .k, .cards .track h2 {
+.channels h2, .send .k, .levels .k {
   font-family: var(--display); font-size: 14px; font-weight: 500; letter-spacing: .1em; color: var(--muted); text-transform: uppercase;
 }
 .channel { min-height: 56px; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 12px; border-radius: 10px; text-decoration: none; border: 1px solid var(--edge); color: var(--text); }
 .channel .n { font-size: 15px; font-weight: 600; }
 .channel .s, .channels .agent { font-size: 12px; color: var(--muted); line-height: 1.5; }
 .channels .agent { margin-top: auto; }
-.channel-list { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; flex: 1; }
+
 /* The stage's rig dropdown (#182): the header's title, beside the Lock
    button, one line cut short with an ellipsis (its title has the whole
    name), never broken inside a word. Off while locked: no border and its
    arrow dimmed. Start, Stop and the confirm under the tiles, unlocked. */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-.stage-head .pick-slot { display: flex; flex: 1 1 auto; min-width: 0; }
-.rig-select {
-  flex: 1 1 auto; width: 100%; min-width: 0; min-height: 44px; padding: 0 30px 0 8px; margin-left: -8px;
-  border-radius: 12px; border: 1px solid var(--edge); background-color: transparent; color: var(--text);
-  font-family: var(--display); font-size: 24px; font-weight: 600; line-height: 1;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  appearance: none; -webkit-appearance: none; cursor: pointer;
-  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-  background-position: right 15px center, right 10px center; background-size: 5px 5px; background-repeat: no-repeat;
-}
-.rig-select:disabled { opacity: 1; cursor: default; border-color: transparent; background-image: none; }
-.rig-select option { font-family: var(--body); font-size: 15px; font-weight: 400; }
-.stage-rigs:not(:empty) { gap: 8px; }
-.rig-row-stage { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.rig-row-stage .rig-actions, .rig-row-stage .confirm { flex: 1 1 auto; }
-.rig-row-stage .help-link { align-self: center; }
 
-.rack-main { flex: 999 1 560px; min-width: 0; padding: 14px 20px 24px; }
 .rack { display: flex; flex-direction: column; gap: 6px; }
 .track { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
-.track-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 28px; }
-.track-head .hint { margin-left: auto; font-size: 12px; color: var(--muted); }
+
 /* The master's limiter (#137): the compiler's, one read-only line after the chain. */
 .track .limiter { margin: 10px 0 0; padding: 8px 10px; border-left: 3px solid var(--muted); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .track .limiter.warn { border-left-color: var(--refused); color: var(--refused); }
 .chain { display: flex; flex-direction: column; gap: 6px; }
 
-/* The tabs (#135): one chain at a time. A tab is a thumb high, and as wide
-   whether it is the open one or not (one weight, one border), so choosing
-   one moves nothing. They wrap rather than push the page wider than a phone. */
-.tabs { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
-.tabs[hidden], .amp-card[hidden] { display: none; }
 .tab {
   min-height: 44px; min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 8px; padding: 0 16px;
   border: 1px solid transparent; border-bottom: none; border-radius: 10px 10px 0 0; background: transparent; cursor: pointer;
@@ -412,8 +332,6 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* What a tab says of what is behind it (R.tabMarks): a mark of its own size
    that is always there, shown or not. */
-.tab-mark { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--refused); visibility: hidden; }
-.tab.marked .tab-mark { visibility: visible; }
 
 .unit {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 60px; padding: 0 12px 0 0;
@@ -425,17 +343,13 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
    switch, in its place in the chain. Its controls are still there, hidden,
    so a bypass arriving rebuilds nothing; the name keeps the column the
    other rows' names are in (the steps' width). */
-.unit.minimised { min-height: 46px; padding-left: 48px; cursor: pointer; }
-.unit.minimised > .steps, .unit.minimised .sub, .unit.minimised > .knobs, .unit.minimised > .detail { display: none; }
-.unit.minimised .swatch { margin: 8px 0; }
-.unit.minimised .who { flex: 1 1 auto; width: auto; min-width: 0; }
-.unit.minimised .name { font-size: 17px; }
+
 .unit .steps { display: flex; flex-direction: column; margin-left: 4px; }
 .step { width: 44px; height: 30px; border: none; background: transparent; color: var(--dim); cursor: pointer; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; }
 .step:disabled { opacity: .25; cursor: default; }
 .step.locked { color: var(--muted); }
 .unit .who { width: 190px; display: flex; flex-direction: column; gap: 2px; }
-.unit .name, .card .open-card {
+.unit .name {
   background: none; border: none; padding: 0; text-align: left; cursor: pointer; min-height: 44px; display: flex; flex-direction: column; justify-content: center;
 }
 .unit .name { font-family: var(--display); font-size: 20px; font-weight: 600; line-height: 1.05; }
@@ -446,44 +360,22 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .group h3 { font-family: var(--display); font-size: 13px; font-weight: 500; letter-spacing: .08em; color: var(--muted); margin-bottom: 6px; }
 .missing { margin: 0; font-size: 13px; color: var(--refused); }
 
-
 /* The right column: the rigs, with the rig box (#257), then the takes folder (S8). */
 .side { flex: 0 1 320px; border-left: 1px solid var(--line); background: var(--panel); padding: 18px 16px; display: flex; flex-direction: column; gap: 12px; }
 .change { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: var(--card-low); }
 .change .where { font-size: 13px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
-.change .diff { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+
 .change s { color: var(--refused-soft); }
 .change b { color: var(--accent-soft); font-weight: 500; }
-.badge { font-family: var(--mono); font-size: 11px; color: var(--note); background: var(--note-ground); border-radius: 6px; padding: 2px 6px; }
+
 .warn { margin: 0; font-size: 13px; color: var(--accent-soft); }
 /* The one Undo (#209), in each screen's header beside the Lock: the
    button, then what its last press said in a few words. */
-.undo-slot { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
 .undo { min-height: 44px; padding: 0 16px; border-radius: 22px; background: transparent; border: 1px solid var(--edge); cursor: pointer; font-size: 14px; }
 .undo:disabled { color: var(--muted); cursor: default; }
 .undo.cant { border-style: dashed; color: var(--muted); }
-.undo-said { font-size: 13px; color: var(--muted); white-space: nowrap; }
-.undo-said.refused { color: var(--refused); }
-/* A confirm that is still asked: a word or two, Yes and No, in a line. */
-.confirm { align-items: center; }
-.confirm .q { font-size: 14px; color: var(--refused); font-weight: 600; }
 
-/* The amp (Carla's, in front of the board): its model, its faders, and the
-   picker. Values are what was last sent, so nothing here looks measured. */
-.amp-card { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; padding: 12px 14px 14px 0;
-  border-radius: 12px; background: var(--card); border: 1px solid var(--edge); }
-.amp-card:empty { display: none; }
-.amp-card > :not(.amp-head) { margin-left: 26px; }
-.amp-card h2, .stage-amp h2 { font-family: var(--display); font-size: 14px; font-weight: 500; letter-spacing: .1em; color: var(--muted); }
-.amp-head { display: flex; align-items: stretch; gap: 12px; }
-.amp-head .swatch { margin: 2px 0 2px 10px; }
-.amp-head .who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.amp-model { font-family: var(--display); font-size: 20px; font-weight: 600; line-height: 1.1; overflow-wrap: anywhere; }
-.amp-card .sub { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
-.amp-declared { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
-.amp-none { margin: 0 0 0 26px; font-size: 13px; color: var(--muted); }
-.amp-about summary { cursor: pointer; font-size: 13px; color: var(--muted); min-height: 32px; display: flex; align-items: center; }
-.amp-about pre { margin: 6px 0 0; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
 .faders { display: flex; flex-wrap: wrap; gap: 10px 18px; }
 .fader { flex: 1 1 220px; display: grid; grid-template-columns: auto 1fr 6.5em; align-items: center; gap: 4px 10px; min-height: 48px; }
 .fader .label, .shown .label { font-size: 13px; color: var(--muted); }
@@ -495,61 +387,27 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .fader.failed .note { color: var(--refused); }
 .shown { flex: 1 1 220px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px 10px; min-height: 48px; }
 /* The card's model picker, and Add amp's (#246) for a rig whose file has no amp. */
-.amp-picker, .amp-add-pick { display: flex; flex-direction: column; gap: 8px; }
-.amp-picker .selector, .amp-add-pick .selector { display: flex; flex-direction: row; align-items: center; gap: 10px; }
-.amp-picker .selector .label, .amp-add-pick .selector .label { font-size: 13px; }
-.amp-picker select, .amp-add-pick select { min-height: 44px; flex: 1 1 auto; max-width: 360px; padding: 0 10px; border-radius: 10px; background: var(--ground); border: 1px solid var(--edge); }
 
 /* ---------------------------------------------------------------- the stage (S5) */
 
-.stage-screen { max-width: 520px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; }
-.stage-head { padding: 16px 16px 14px; display: flex; flex-direction: column; gap: 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.stage-head .row { display: flex; align-items: center; gap: 10px; }
-.stage-head .dot { width: 14px; height: 14px; }
-.stage-head .rig-name { font-family: var(--display); font-size: 26px; line-height: 1; overflow-wrap: anywhere; }
-.stage-head .detail-line { font-size: 13px; }
-.stage-head .tiles { display: flex; gap: 8px; }
-.stage-head .tile { flex: 1; flex-direction: column; gap: 2px; border-radius: 10px; padding: 8px 10px; min-width: 0; }
-.stage-head .tile .v { font-size: 15px; overflow-wrap: anywhere; }
-/* The header's height in CSS pixels, not in whatever font the device falls
-   back to (CI on PR #184: with DejaVu Sans for Inter, "since opened" took two
-   lines at 320 px and the header grew 10 px): each line of it a fixed
-   height, and a tile's lines one line each, cut short with an ellipsis
-   (the tile's title says it all). */
-.stage-head .detail-line { line-height: 16px; }
-.stage-head .tile .k, .stage-head .tile .v, .stage-head .tile .s { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.stage-head .tile .k { line-height: 15px; }
-.stage-head .tile .v { line-height: 18px; }
-.stage-head .tile .s { line-height: 14px; }
-.stage-screen .problems { padding: 12px 16px 0; }
 .levels { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px 0; }
 .levels:empty { display: none; }
 .level { display: inline-flex; gap: 6px; align-items: center; min-height: 44px; padding: 2px 6px 2px 10px; border-radius: 10px; background: var(--card); }
 .level .n { font-size: 13px; }
-.stage-amp { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 12px 16px 0; padding: 8px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--edge); }
-.stage-amp:empty { display: none; }
-.stage-amp .fader { flex: 1 0 100%; }
 
-.cards { flex: 1; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
-.cards .track { gap: 10px; margin: 0; }
-.cards .track h2 { padding-left: 4px; }
 .card {
   display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 68px; padding: 0 10px 0 0;
   border-radius: 14px; background: var(--card); border: 1px solid var(--edge);
 }
 .card .swatch { width: 5px; margin: 12px 0 12px 10px; }
-.card .open-card { flex: 1; min-width: 0; gap: 3px; min-height: 64px; }
+
 .card .name { font-family: var(--display); font-size: 20px; font-weight: 600; line-height: 1.05; }
 /* One line, cut short: the values change, and a line that wrapped as they
    did moved every card under it. */
-.card .vals { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 .card.bypassed { opacity: .55; }
 .card.open { border-color: var(--accent); }
 .card .detail { flex: 1 0 100%; padding: 0 0 12px 27px; }
-
-.stage-nav { position: sticky; bottom: 0; padding: 10px 16px 18px; display: flex; gap: 8px; background: var(--panel); border-top: 1px solid var(--line); }
-.stage-nav a { flex: 1; min-height: 52px; display: flex; align-items: center; justify-content: center; border-radius: 12px; color: var(--muted); text-decoration: none; font-size: 13px; }
-.stage-nav a.here { background: var(--line); color: var(--text); font-weight: 600; }
 
 @media (max-width: 640px) {
   .bar { padding: 10px 16px; }
@@ -560,14 +418,14 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
      reading" to "LOAD 26% of 21.3 ms" moved Stage, Help and Lock to another
      row and the header 8 px, so everything under it moved while the rack
      drew (CI on PR #186, with a wider fallback font). */
-  .bar .tile-row { display: flex; gap: 8px; flex: 1 1 100%; min-width: 0; }
-  .bar .tile { flex: 1 1 0; min-width: 0; flex-direction: column; align-items: stretch; gap: 2px; border-radius: 10px; padding: 8px 10px; }
-  .bar .tile .k, .bar .tile .v, .bar .tile .s { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .bar .tile .k { line-height: 15px; }
-  .bar .tile .v { line-height: 18px; }
-  .bar .tile .s { line-height: 14px; }
+
+  
+
+  
+
+  
   .channels, .side { flex: 1 1 100%; border: none; }
-  .rack-main { padding: 12px 16px; }
+
   .unit .who { width: auto; flex: 1 1 140px; }
   .unit .detail { padding-left: 12px; }
 }
@@ -578,9 +436,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .save-act { min-height: 48px; flex: 1 1 auto; padding: 0 14px; border-radius: 12px; background: transparent; border: 1px solid var(--edge); cursor: pointer; }
 .save-act.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .save-act:disabled { background: transparent; border-color: var(--edge); color: var(--muted); cursor: default; font-weight: 400; }
-.save-as { display: flex; flex-direction: column; gap: 8px; }
-.save-as label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
-.save-as input { min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--edge); color: var(--text); font-family: var(--mono); font-size: 15px; }
+
 .save-check { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
 .save-check.bad { color: var(--refused); }
 .save-result { display: flex; flex-direction: column; gap: 4px; padding: 10px 52px 10px 12px; border-radius: 10px; font-size: 13px; line-height: 1.5; position: relative; }
@@ -590,129 +446,21 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .save-result .commit { color: var(--accent-soft); }
 .save-result .dismiss { position: absolute; top: 4px; right: 4px; }
 
-/* ---------------------------------------------------------------- recording (S7, S8) */
-.record-bar { display: flex; flex-direction: column; gap: 10px; margin: 12px 16px 0; padding: 14px 16px; border-radius: 16px; background: var(--card); border: 1px solid var(--edge); }
-.record-bar.recording { background: var(--recording-ground); border: 2px solid var(--recording); }
-.record-head { display: flex; align-items: center; gap: 10px; }
-.record-head h2 { font-family: var(--display); font-size: 22px; }
-.rec-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--lamp-off); flex: none; }
-.record-bar.recording .rec-dot { background: var(--recording); box-shadow: 0 0 12px var(--recording); }
-.record-elapsed { font-family: var(--mono); font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.take-now { display: flex; flex-direction: column; gap: 2px; }
-.take-now .k, .take-name span { font-size: 12px; color: var(--muted); }
-.record-bar.recording .take-now .k { color: var(--recording-soft); }
-.take-now .v { font-family: var(--mono); font-size: 16px; overflow-wrap: anywhere; }
-.take-name { display: flex; flex-direction: column; gap: 6px; }
-.take-name input { min-height: 48px; box-sizing: border-box; padding: 0 12px; border-radius: 10px; background: var(--ground); border: 1px solid var(--edge); color: var(--text); }
-/* The name field's type, and the ruler's that measures a name in it (`nameCut` in app.js): one rule, so they cannot differ. Everything that sets a text's width is said, since the ruler inherits where the field does not. */
-.take-name input, .take-rule span { font-family: var(--mono); font-size: 16px; font-weight: 400; font-style: normal; font-stretch: normal; font-variant: normal; letter-spacing: normal; word-spacing: normal; text-transform: none; text-indent: 0; }
-/* The ruler: out of the flow, no size of its own and clipped to it, so it moves nothing and widens nothing; its text is one unwrapped line. */
-.take-rule { position: absolute; width: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
-.take-rule span { display: inline-block; white-space: pre; }
-/* The name in full, when the field cuts it (`drawNameWhole`): it wraps anywhere, so the take's number is always on the page. */
-.take-whole { margin: -4px 0 0; padding: 0 12px; font-family: var(--mono); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
-.take-whole:empty { display: none; }
-.record-note { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
-.record-note:empty { display: none; }
-.record-note.bad { color: var(--refused); }
-.record-bar.recording .record-note { color: var(--recording-soft); }
-.record-stems { margin: 0; font-size: 12px; color: var(--muted); font-family: var(--mono); overflow-wrap: anywhere; }
-.record-acts { display: flex; gap: 10px; }
-.record-act { flex: 1; min-height: 64px; border-radius: 14px; font-family: var(--display); font-size: 22px; font-weight: 700; cursor: pointer; border: 1px solid var(--edge); background: transparent; }
-.record-act.rec:not(:disabled) { background: var(--recording); border-color: var(--recording); color: var(--white); }
-.record-act.stop:not(:disabled) { background: var(--text); border-color: var(--text); color: var(--ground); }
-.record-act:disabled { color: var(--muted); cursor: default; opacity: .6; }
-.record-result { display: flex; flex-direction: column; gap: 4px; padding: 10px 52px 10px 12px; border-radius: 10px; font-size: 13px; line-height: 1.5; position: relative; background: var(--ground); border: 1px solid var(--edge); }
-.record-result.refused { background: var(--refused-ground); border-color: var(--refused-edge); color: var(--refused); }
-.record-result strong { color: var(--text); }
-.record-result .dismiss { position: absolute; top: 4px; right: 4px; }
-.record-result .take-folder { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
-
 .takes { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .takes h2 { font-family: var(--display); font-size: 14px; font-weight: 500; letter-spacing: .1em; color: var(--muted); }
 /* No list (#189): the line naming the folder, Open folder on the laptop, and what an open said. */
-.takes-dir { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
-.takes .open-takes { align-self: flex-start; }
-.takes-acts { display: flex; margin-top: -4px; }
-.takes-acts .rig-act { flex: 0 0 auto; }
-.side .take-player { margin-top: 8px; }
 
-/* ---------------------------------------------------------------- the record bar's meters, space and takes (#139) */
-/* One meter a stem, as the canvas's Record frame draws them: a thin bar on
-   a dark track with the stem under it, the hold a tick, red at a clip.
-   Drawn in place from GET /record/levels; faded when a read failed. */
-.meters { display: flex; gap: 8px; }
-.meters.stale { opacity: .45; }
 .meter { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.meter-track { position: relative; height: 8px; border-radius: 4px; background: var(--recording-track); overflow: hidden; }
-.meter-fill { position: absolute; inset: 0; border-radius: 4px; background: var(--refused-soft); transform: scaleX(0); transform-origin: left; }
-/* The hold: a full-width layer moved along (translateX of its own width),
-   its tick at its left edge. */
-.meter-hold { position: absolute; inset: 0; transform: translateX(0); }
-.meter-hold::before { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: var(--recording-soft); }
-.meter-label { font-size: 11px; color: var(--recording-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.meter.clip .meter-fill, .meter.clip .meter-hold::before { background: var(--recording); }
-.meter.clip .meter-track { box-shadow: 0 0 0 1px var(--recording); }
-.meter.clip .meter-label { color: var(--white); font-weight: 600; }
-.record-foot { display: flex; align-items: center; gap: 10px; }
-.record-foot .takes-open { flex: 0 0 auto; min-height: 44px; margin-left: auto; }
-.record-space { font-family: var(--mono); font-size: 13px; color: var(--muted); }
-.record-bar.recording .record-space { color: var(--recording-soft); }
-.record-space.tone-warn { color: var(--accent-soft); }
-.record-space.tone-over, .record-bar.recording .record-space.tone-over { color: var(--refused); font-weight: 600; }
-/* A take's stems, each in the browser's own audio element, with Save. */
-.take-player[hidden] { display: none; }
-.take-player { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px; background: var(--card); border: 1px solid var(--edge); }
-.stage-screen .take-player { margin: 8px 16px 0; }
-.player-head { display: flex; gap: 8px; align-items: center; }
-.take-pick { flex: 1; min-width: 0; min-height: 44px; padding: 0 10px; border-radius: 10px; background: var(--ground); border: 1px solid var(--edge); }
-.player-head .player-reread { flex: 0 0 44px; padding: 0; }
-.player-none { flex: 1; color: var(--muted); font-size: 13px; }
+
 .stems { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .stem { display: grid; grid-template-columns: minmax(48px, 7em) minmax(0, 1fr) auto; align-items: center; gap: 8px; }
-.stem-label { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .stem audio { width: 100%; min-width: 0; height: 36px; }
-.stem-save { font-size: 13px; min-height: 44px; display: inline-flex; align-items: center; padding: 0 6px; }
 
-/* ---------------------------------------------------------------- Broken (S9, #139) */
-/* A band held at the foot of both screens (sticky, over the page and above
-   the screens' bar; app.js sets its `bottom`), in the canvas's S9 red: what
-   is wrong in a word or two, the log, the one fix. In the flow only at the
-   page's end, so nothing above it moves when it comes. The header takes the
-   red too, as S9's does, so the screen reads as broken from across the room. */
-.broken { position: sticky; z-index: 25; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 12px 16px 8px; padding: 14px 16px;
-  border-radius: 16px; background: var(--recording-ground); border: 2px solid var(--recording); box-shadow: 0 -6px 24px var(--shadow-deep); }
-.broken[hidden] { display: none; }
-.broken-dot { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--recording); box-shadow: 0 0 12px var(--recording); }
-.broken-what { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.broken-word { font-family: var(--display); font-size: 22px; line-height: 1.15; }
-.broken-more { font-family: var(--mono); font-size: 14px; color: var(--recording-soft); font-weight: 500; }
-.broken-log { font-size: 12px; color: var(--recording-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.broken-acts { display: flex; gap: 10px; flex: 1 1 220px; }
-.broken-act { flex: 1; min-height: 56px; padding: 0 16px; border-radius: 14px; font-family: var(--display); font-size: 20px; font-weight: 700; cursor: pointer;
-  background: transparent; border: 1px solid var(--edge); }
-.broken-act.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.broken-act:disabled { opacity: .5; cursor: default; }
-/* The band's × (#261), last: after the fix on the rack at a laptop's width;
-   beside the word on a phone and on the stage, whose column is narrow. */
-.broken-dismiss { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0;
-  border-radius: 50%; border: 1px solid transparent; background: transparent; color: var(--recording-soft); cursor: pointer; }
-.broken-dismiss::before { content: "\00D7"; font-size: 26px; line-height: 1; }
-.broken-dismiss:hover, .broken-dismiss:focus-visible { border-color: var(--edge); color: var(--text); }
-.stage-screen .broken-what { order: 1; flex-basis: 120px; }
-.stage-screen .broken-dismiss { order: 2; }
-.stage-screen .broken-acts { order: 3; }
-@media (max-width: 640px) {
-  .broken-what { order: 1; flex-basis: 120px; }
-  .broken-dismiss { order: 2; }
-  .broken-acts { order: 3; }
-}
-.is-broken .stage-head, .is-broken .bar.zones { background: var(--recording-ground); border-bottom-color: var(--recording-edge); }
-.rack-screen .broken { margin: 12px 20px 8px; }
-
-/* ---------------------------------------------------------------- rig files (the New rig screen) */
-/* The New rig screen (#new-rig) and the rack's inputs: forms in the Save
-   form's style, a channel per fieldset, and the agent's answer in place. */
+/* ---------------------------------------------------------------- rig files (New rig's form) */
+/* New rig's form (the Rigs tab's, #new-rig) and a channel's input: forms in
+   the Save form's style, a channel per fieldset, and the agent's answer in
+   place. */
 a.rig-act { display: inline-flex; align-items: center; justify-content: center; color: var(--text); text-decoration: none; }
 .rig-act.small { min-height: 44px; flex: 0 0 auto; font-size: 13px; }
 .new-rig { padding: 18px 20px 32px; max-width: 760px; display: flex; flex-direction: column; gap: 14px; }
@@ -737,33 +485,18 @@ a.rig-act { display: inline-flex; align-items: center; justify-content: center; 
 .wiring { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
 .wiring:empty { display: none; }
 .wiring h2 { font-family: var(--display); font-size: 14px; font-weight: 500; letter-spacing: .1em; color: var(--muted); }
-.wiring-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--edge); }
-.wiring-row .n { font-size: 15px; font-weight: 600; }
-.wiring-row .s { flex: 1; font-family: var(--mono); font-size: 12px; color: var(--muted); }
-.wiring-row.editing { flex-direction: column; align-items: stretch; border-color: var(--accent); }
-.add-channel-form { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; border: 1px solid var(--accent); }
-.add-channel-form h3 { font-size: 13px; color: var(--muted); font-weight: 500; }
+
 /* A select is as wide as its longest option (a role's ports), which pushed
    the rack's left column, and a phone's page, wider than they are: each
    picker takes the width it is given instead. */
 .channels { min-width: 0; }
-.channel-draft .selector, .wiring .selector, .add-channel-form .selector { flex: 1 1 200px; min-width: 0; max-width: 100%; }
-.channel-draft .selector select, .wiring .selector select, .add-channel-form .selector select { width: 100%; min-width: 0; }
+.channel-draft .selector, .wiring .selector { flex: 1 1 200px; min-width: 0; max-width: 100%; }
+.channel-draft .selector select, .wiring .selector select { width: 100%; min-width: 0; }
 .wiring code { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .new-rig { padding: 14px 16px 24px; }
 }
-.programs-moved { display: flex; flex-direction: column; gap: 6px; margin: 4px 0; }
-.programs-moved table { border-collapse: collapse; font-size: 12px; }
-.programs-moved th, .programs-moved td { text-align: left; padding: 2px 12px 2px 0; }
-.programs-moved th { color: var(--muted); font-weight: 500; }
-.programs-moved td { font-family: var(--mono); }
 
-/* ---------------------------------------------------------------- volume (2026-11-06) */
-/* The master's on both headers, after the rig's name and before what changes
-   width; each channel's at the top of its row and in the stage's levels.
-   Fixed widths throughout, so a value changing moves nothing. */
-.status-slot, .lock-slot { display: contents; }
 .volume { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 6px 0 12px; border-radius: 22px; background: var(--card); border: 1px solid var(--edge); }
 .volume .k { font-size: 12px; color: var(--muted); letter-spacing: .08em; }
 .volume input[type=range] { width: 160px; min-height: 32px; accent-color: var(--accent); }
@@ -777,40 +510,20 @@ a.rig-act { display: inline-flex; align-items: center; justify-content: center; 
    fader and +0.5; locked, the lock's icon in the cell and a dim fader. A
    note ("over the top", "driven by") takes a line of its own under it. */
 .volume-stage { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; flex: 1; min-width: 0; padding: 0 6px; border-radius: 14px; }
-.vol-cell { position: relative; flex: none; width: 70px; height: 44px; }
-.vol-label { position: absolute; top: 5px; left: 5px; right: 2px; display: flex; align-items: center; gap: 4px; pointer-events: none; font-size: 10px; line-height: 1; white-space: nowrap; overflow: hidden; }
-.vol-label .k, .vol-label .n { font-size: 10px; letter-spacing: .08em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
-.vol-label .icon { width: 11px; height: 11px; }
-.volume-stage .vol-cell .value-field { width: 100%; height: 44px; padding: 15px 4px 0 4px; font-size: 12px; text-align: left; }
+
 .volume-stage input[type=range] { flex: 1 1 0; width: auto; min-width: 0; min-height: 44px; margin: 0; }
 .volume-stage .driven { flex: 1 0 100%; padding: 0 0 6px 5px; }
-.vol-step { flex: none; width: 46px; min-height: 44px; border-radius: 12px; background: var(--ground); border: 1px solid var(--edge); font-family: var(--mono); font-size: 13px; cursor: pointer;
-  touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-.vol-step:disabled { opacity: .35; cursor: default; }
-.volume .vol-lock { display: none; color: var(--accent-soft); }
-.volume.is-locked .vol-lock { display: inline-flex; }
-.volume.is-locked input[type=range] { opacity: .4; }
+
 .levels .level { flex: 1 1 100%; padding: 0; }
 .levels .level .volume { border: none; background: transparent; }
 
-/* The count of unsaved changes on Save: a box of fixed width, always there. */
-.save-main { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
-.save-dot { display: inline-block; min-width: 1.6em; height: 1.6em; line-height: 1.6em; border-radius: .8em; font-family: var(--mono); font-size: 11px; text-align: center; visibility: hidden; }
-.save-dot.has { visibility: visible; background: var(--on-accent); color: var(--accent-soft); }
-.save-act:disabled .save-dot.has { background: var(--well); color: var(--muted); }
 .spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* Revert to a previous save: the points, newest first, and the confirm. */
 .revert { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; border: 1px solid var(--accent); }
 .revert h3 { font-size: 13px; color: var(--muted); font-weight: 500; }
-.revert-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; }
-.revert-point { width: 100%; min-height: 48px; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 4px 10px; border-radius: 10px; border: 1px solid var(--edge); background: transparent; cursor: pointer; text-align: left; }
-.revert-point.chosen { background: var(--accent-ground); border-color: var(--accent); }
-.revert-point .n { font-size: 14px; display: flex; gap: 8px; align-items: baseline; }
-.revert-point .s { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-.revert-point .tag { font-family: var(--mono); font-size: 11px; color: var(--accent-soft); }
-.revert-confirm .lost { flex: 1 0 100%; margin: 0; padding-left: 18px; font-size: 13px; color: var(--text); line-height: 1.5; }
-.revert .sub, .inputs-why { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+
+.revert .sub { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
 
 /* ---------------------------------------------------------------- the rack as a mixing desk (2026-11-06) */
 /* Left, the channel strips: name, a quiet input line, the volume large.
@@ -821,9 +534,9 @@ a.rig-act { display: inline-flex; align-items: center; justify-content: center; 
    earlier phone rule and left the strips a 260 px column beside the chains,
    pushing the page wider than the phone on CI's fonts (2026-11-07). */
 @media (max-width: 640px) {
-  .channels, .rack-main, .side { flex: 1 1 100%; min-width: 0; }
+  .channels, .side { flex: 1 1 100%; min-width: 0; }
 }
-.rig-problem, .problem span, .inputs-why, .takes code, .strips code, .files code { overflow-wrap: anywhere; }
+.rig-problem, .problem span, .takes code, .files code { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   /* The header's master takes the bar's width and its fader shrinks, so no
      font makes the bar wider than the phone. */
@@ -833,28 +546,7 @@ a.rig-act { display: inline-flex; align-items: center; justify-content: center; 
 }
 .files { gap: 14px; }
 .files .agent { margin-top: auto; font-size: 12px; color: var(--muted); line-height: 1.5; }
-.strips h2 { font-family: var(--display); font-size: 14px; font-weight: 500; letter-spacing: .1em; color: var(--muted); }
-.strip { display: flex; flex-direction: column; gap: 6px; padding: 10px 10px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--edge); }
-.strip-name { font-family: var(--display); font-size: 18px; font-weight: 600; color: var(--text); text-decoration: none; }
-/* A strip opens its channel's tab (#135): its name is the button, a thumb
-   high, and the open tab's strip is marked. */
-button.strip-name { min-height: 44px; margin: -6px 0; padding: 0; background: none; border: none; text-align: left; cursor: pointer; }
-/* A channel's name is one word as long as it likes (keyboards_and_synth_pads):
-   it breaks anywhere rather than push a phone's page wider (review of #135). */
-.strip-name { overflow-wrap: anywhere; min-width: 0; }
-button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
-.strip.open { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
-.strip .wiring-row { padding: 0; border: none; gap: 6px; }
-.strip .wiring-row .s { font-size: 11px; }
-/* A strip's Load… panel (#208): a channel of another rig onto this one. */
-.load-panel { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding: 10px; border-radius: 10px; border: 1px solid var(--accent); min-width: 0; }
-.load-panel .selector { flex: none; min-width: 0; max-width: 100%; }
-.load-panel .selector select { width: 100%; min-width: 0; }
-.load-panel .load-notes { margin: 4px 0 0 16px; font-size: 12px; }
-.load-panel .save-result { overflow-wrap: anywhere; }
-.strip .wiring-row .rig-act.small { min-height: 36px; padding: 0 10px; font-size: 12px; opacity: .8; }
-.strip .wiring-row.editing { padding: 8px; border: 1px solid var(--accent); }
-.strip-input { font-size: 11px !important; }
+
 .volume-strip { display: grid; grid-template-columns: 1fr 6em; grid-template-areas: "k field" "fader fader" "driven driven";
   align-items: center; gap: 4px 8px; padding: 8px 10px; border-radius: 12px; }
 .volume-strip .k { grid-area: k; }
@@ -864,43 +556,15 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 /* A blended channel's cuffs (#222), on its fader's own track: while it is
    blended the track is the pedal's travel (heel at the left), the thumb is
    put away, and the two cuffs are slim marks a thumb high to grab. */
-.vol-track { grid-area: fader; position: relative; display: block; min-width: 0; }
-.vol-track > input[type=range] { display: block; margin: 0; }
-.has-cuffs .vol-track > input[type=range] { -webkit-appearance: none; appearance: none; opacity: 1;
-  background: linear-gradient(var(--well), var(--well)) center / 100% 4px no-repeat; }
-.has-cuffs .vol-track > input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 0; height: 0; }
-.has-cuffs .vol-track > input[type=range]::-moz-range-thumb { width: 0; height: 0; border: 0; background: transparent; }
-.has-cuffs .vol-track > input[type=range]::-moz-range-progress { background: transparent; }
-.cuff-span { position: absolute; top: 50%; height: 4px; margin-top: -2px; pointer-events: none;
-  background: linear-gradient(to right, transparent, var(--toe)); }
-.cuff-span.heel { background: linear-gradient(to right, var(--accent), transparent); }
-.cuff-pedal { position: absolute; top: 12px; bottom: 12px; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; }
+
 .cuff { position: absolute; top: 0; width: 28px; height: 44px; margin-left: -14px; cursor: ew-resize; touch-action: none; }
 .cuff::before { content: ""; position: absolute; left: 12px; top: 12px; width: 4px; height: 20px; border-radius: 2px; background: var(--toe); }
 .cuff.heel::before { background: var(--accent); }
 .cuff:focus-visible { outline: none; }
 .cuff:focus-visible::before { box-shadow: 0 0 0 2px var(--text); }
 .cuff[aria-disabled=true] { cursor: default; opacity: .5; }
-.cuff[hidden], .cuff-span[hidden], .cuff-pedal[hidden] { display: none; }
-.cuff-pct { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); padding: 1px 4px; border-radius: 4px;
-  font: 11px var(--mono); background: var(--card); color: var(--text); white-space: nowrap; pointer-events: none; visibility: hidden; }
-.cuff:hover .cuff-pct, .cuff:focus .cuff-pct, .cuff.dragging .cuff-pct, .cuff.keyed .cuff-pct { visibility: visible; }
+.cuff[hidden] { display: none; }
 
-/* A plugin the compiler copies to stereo after: "mono", small, in its name's
-   line; amber where it follows a stereo plugin and collapses its width. */
-.name-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.badge-slot { display: contents; }
-.mono-badge { flex: none; font-family: var(--mono); font-size: 10px; font-weight: 400; letter-spacing: 0; line-height: 1; padding: 2px 5px;
-  border-radius: 5px; border: 1px solid var(--edge); color: var(--muted); vertical-align: middle; cursor: help; }
-.mono-badge.warn { border-color: var(--accent); color: var(--accent-soft); }
-.card .name .mono-badge { margin-left: 8px; }
-
-/* ---------------------------------------------------------------- the Library drawer (#130)
-   A place to add a plugin sits at the start of the chain and under each
-   unit, and goes where its unit goes. It is always there, the same height
-   whatever it says, so nothing below it moves when an add starts or ends. */
-.unit-place { display: flex; flex-direction: column; gap: 6px; }
-.add-slot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .add {
   min-height: 32px; max-width: 100%; padding: 0 12px; border-radius: 8px; border: 1px dashed var(--edge);
   background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; text-align: left; overflow-wrap: anywhere;
@@ -909,64 +573,27 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 .add:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .add[aria-disabled="true"] { cursor: default; opacity: .6; }
 .add.working { opacity: 1; color: var(--accent-soft); border-style: solid; border-color: var(--accent); }
-.add-said { flex: 1 1 220px; font-size: 13px; color: var(--refused); overflow-wrap: anywhere; }
+
 .dismiss.small { min-width: 32px; min-height: 32px; }
-.browse { margin: 0; padding: 0 20px; }
 
 /* A unit's Remove, at the foot of its open row, and its confirm in place. */
 .row-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .row-act { min-height: 40px; padding: 0 14px; border-radius: 10px; background: transparent; border: 1px solid var(--edge); cursor: pointer; font-size: 14px; }
-.row-act.danger { background: var(--refused-ground); border-color: var(--refused); color: var(--refused); font-weight: 600; }
+
 .row-act:disabled { opacity: .6; cursor: default; }
-.row-said { flex: 1 1 100%; margin: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
-.row-said.refused { color: var(--refused); }
-.row-acts [hidden], .add-slot [hidden] { display: none; }
+
+.row-acts [hidden] { display: none; }
 
 /* The drawer: a panel over the page, and a sheet from the bottom at a
    phone's width, never a column beside the rack. Its list scrolls inside
    it; nothing in it is wider than the screen. */
 .drawer[hidden] { display: none; }
 .drawer { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding: 56px 16px 16px; }
-.drawer-back { position: absolute; inset: 0; background: var(--backdrop); }
-.drawer-sheet:focus { outline: none; }
-.drawer-sheet {
-  position: relative; width: min(560px, 100%); max-height: calc(100vh - 72px); display: flex; flex-direction: column;
-  background: var(--panel); border: 1px solid var(--edge); border-radius: 14px; overflow: hidden; box-shadow: 0 18px 48px var(--shadow);
-}
-.drawer-head { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
-.drawer-title { display: flex; align-items: center; gap: 12px; }
-.drawer-title h2 { flex: 1; font-family: var(--display); font-size: 14px; font-weight: 500; letter-spacing: .1em; color: var(--muted); }
-.drawer-close { min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--edge); background: transparent; cursor: pointer; }
-.drawer-where { margin: 0; font-family: var(--display); font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
-.drawer-head input[type=search] {
-  min-height: 44px; width: 100%; padding: 0 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--edge);
-  color: var(--text); font-size: 16px; /* under 16, a phone's browser zooms the page */
-}
-.drawer-why { margin: 0; font-size: 13px; color: var(--accent-soft); overflow-wrap: anywhere; }
-.drawer-why[hidden] { display: none; }
-.drawer-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px 16px; display: flex; flex-direction: column; gap: 14px; }
-.drawer-none { margin: 12px 0; font-size: 14px; color: var(--muted); }
-.lib-group { display: flex; flex-direction: column; gap: 6px; }
-.lib-group[hidden], .lib-entry[hidden], .drawer-none[hidden] { display: none; }
-.lib-group h3 { position: sticky; top: 0; padding: 10px 0 4px; background: var(--panel); font-family: var(--display); font-size: 13px; font-weight: 500; letter-spacing: .08em; color: var(--muted); }
-.lib-entry {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 52px; width: 100%; padding: 8px 12px;
-  border-radius: 10px; background: var(--card); border: 1px solid var(--edge); cursor: pointer; text-align: left;
-}
-.lib-entry:hover:not(:disabled) { border-color: var(--accent); }
-.lib-entry:disabled { cursor: default; }
-.lib-entry:disabled .lib-name { color: var(--muted); }
-.lib-line { display: flex; align-items: center; gap: 8px; max-width: 100%; }
-.lib-name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-.lib-bundle { font-family: var(--mono); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-.lib-note { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-.lib-note:empty { display: none; }
-.lib-note.warn { color: var(--accent-soft); }
 
 @media (max-width: 640px) {
   .drawer { padding: 0; align-items: flex-end; }
-  .drawer-sheet { width: 100%; max-height: 88vh; border-radius: 14px 14px 0 0; border-bottom: none; }
-  .browse { padding: 0 16px; }
+
+  
 }
 
 /* ---------------------------------------------------------------- the user guide (#167)
@@ -977,17 +604,6 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
    into more lines and pushed every card down (review of PR #168); the
    stage's Help opens Playing live, which has the lock. */
 .go.help { color: var(--muted); }
-.stage-nav a.help { flex: 0 0 auto; padding: 0 16px; }
-.help-link { align-self: flex-start; display: inline-flex; align-items: center; min-height: 44px; font-size: 12px;
-  color: var(--muted); text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; }
-.help-link:hover, .help-link:focus-visible { color: var(--accent-soft); }
-/* In the record head, where the clock goes while recording: the full
-   44 px to tap, but no taller in the row than the heading beside it (the
-   negative margins), so the head is the height it was without the link, and
-   Record moves nothing below it more than the clock always did. One line,
-   so it never takes the heading's width. 20 px in the row: Newsreader's
-   line at 22 px is 22 (#139), where the system serif's was over 24. */
-.record-head .help-link { margin: -12px 0 -12px auto; white-space: nowrap; flex: none; }
 
 /* ---------------------------------------------------------------- the visualiser (#176) */
 
@@ -1036,22 +652,18 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
 .pedal-panel-slot:empty { display: none; }
 .pedal-panel { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin: 0 0 10px 58px; padding: 10px;
   border-radius: 10px; border: 1px solid var(--accent); min-width: 0; }
-.pedal-panel > .sub, .pedal-panel > .confirm, .pedal-panel > .row-said, .pedal-panel > .lock-says { flex: 1 0 100%; margin: 0; }
+.pedal-panel > .sub, .pedal-panel > .lock-says { flex: 1 0 100%; margin: 0; }
 .pedal-panel .sub { font-size: 12px; color: var(--muted); line-height: 1.5; }
-.pedal-panel .confirm p { flex: 1 0 100%; margin: 0; font-size: 13px; }
+
 .pedal-pick { min-width: 0; max-width: 100%; }
 .pedal-pick select { min-width: 9em; max-width: 100%; }
 .lock-says { display: flex; align-items: center; gap: 6px; }
-.strip-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
-.strip .pedal-panel { margin: 0; }
+
 .pedals { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); min-width: 0; }
 .pedals[hidden] { display: none; }
 .pedals .sub { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
 .pedal-device { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; overflow-wrap: anywhere; }
-.pedal-device.state-listening .dot { background: var(--accent); }
-.pedal-device.state-absent .dot, .pedal-device.state-off .dot { background: var(--lamp-off); }
-.pedal-device.state-waiting, .pedal-device.state-failed { color: var(--refused); }
-.pedal-device.state-waiting .dot, .pedal-device.state-failed .dot { background: var(--refused); }
+
 .pedal-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .pedal-row { display: grid; grid-template-columns: 10px 3.2em minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 30px; font-size: 13px; }
 .pedal-row .heard { width: 10px; height: 10px; border-radius: 50%; background: var(--led-off); }
@@ -1064,204 +676,67 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
   .pedal-panel { margin-left: 12px; }
 }
 
-/* ---------------------------------------------------------------- the three zones (#245) */
-/* The top of each screen: the status (what the rig is, read only), the
-   controls (the master, the Lock, the links), and under them the activity
-   (what happened and what waits for an answer, with Undo), pinned to the
-   top once the header has scrolled away. */
-.bar.zones { flex-wrap: nowrap; align-items: center; gap: 10px 20px; }
-/* One line, whatever the readings say: what does not fit is cut short, the
-   whole on hover, so a reading coming in never makes the header taller. */
-.zone-status { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: nowrap; align-items: center; gap: 8px 12px; overflow: hidden; }
-.zone-status .rig-name { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.zone-status .problems { flex: none; }
-.bar.zones .zone-status .tile { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
-.bar.zones .zone-status .tile .s { overflow: hidden; text-overflow: ellipsis; }
-.zone-status .status .status-more { display: none; }
-/* On a laptop the rig's name and its state are never cut (#245's review):
-   the tiles give way first, their second words into their titles, the amp's
-   last, since its model is what it says. */
-@media (min-width: 641px) {
-  .zone-status .rig-name, .zone-status .status-slot { flex: none; }
-  .bar.zones .zone-status .tile .s { display: none; }
-  .bar.zones .zone-status .tile:last-child { flex-shrink: 0.2; }
-}
-@media (min-width: 641px) and (max-width: 1360px) {
-  .zone-controls .volume-rack input[type=range] { width: 96px; }
-}
-.zone-controls { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; }
-.zone-controls .volume-rack input[type=range] { width: 120px; }
-/* The status line: a plain line on a laptop, a tap on a phone (below). */
-.zone-status .status-slot { display: inline-flex; align-items: center; min-height: 36px; padding: 0; margin: 0;
-  background: none; border: none; color: inherit; font: inherit; text-align: left; cursor: default; }
-.zone-status .status { white-space: nowrap; }
-/* The rig's problems in a word or two (#245), the whole on hover. */
-.zone-status .problems, .stage-head .problems, .new-rig-screen .problems { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; }
-.new-rig-screen .problems:not(:empty) { padding: 10px 20px 0; }
-.zone-status .problems:empty, .stage-head .problems:empty { display: none; }
-.zone-status .problem, .stage-head .problem, .new-rig-screen .problem { display: inline-flex; align-items: center; min-height: 32px; padding: 0 10px;
-  border-radius: 16px; font-size: 13px; white-space: nowrap; }
-.zone-status .problem strong, .stage-head .problem strong, .new-rig-screen .problem strong { color: inherit; font-weight: 600; }
-.zone-status .problem .at, .stage-head .problem .at, .new-rig-screen .problem .at { margin-left: 6px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
-.zone-status .problem.agent, .stage-head .problem.agent, .new-rig-screen .problem.agent { color: var(--refused); }
-/* A box's × (#261): hides it in this browser until it happens again. The
-   × is drawn by CSS, so the box's text is still its words alone. */
-.problem-dismiss { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
-  margin: 0 -6px 0 auto; padding: 0 0 0 0; border: none; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; opacity: .75; }
-.problem-dismiss::before { content: "\00D7"; font-size: 18px; line-height: 1; }
-.problem-dismiss:hover, .problem-dismiss:focus-visible { opacity: 1; background: var(--hover-wash); }
-.problem-dismiss:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* "Show N hidden": only while the rig is broken and all of it is hidden. */
-.problems-hidden { flex: none; min-height: 32px; padding: 0 6px; border: none; background: none; color: var(--refused); font-size: 13px;
-  text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; white-space: nowrap; }
-/* "File changed" (#142): the running rig's file differs from what plays. */
-.zone-status .problem.file, .stage-head .problem.file { color: var(--accent-soft); background: var(--accent-ground); border-color: var(--accent); }
-/* A strip's move up and down (#142), beside its other edits. */
-.wiring-row .channel-move { min-width: 32px; padding-left: 0; padding-right: 0; }
-/* On a laptop Stage and Help are in the controls; on a phone at the foot. */
-.rack-nav { display: none; }
-
 /* The activity zone. */
 .activity { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 10px; min-height: 56px;
   padding: 6px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.stage-screen .activity { padding: 6px 16px; }
-.act-msg { position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 14px; }
-.activity .undo-slot { flex: none; margin-left: auto; align-self: flex-start; }
-.act-busy { display: inline-flex; align-items: center; gap: 8px; color: var(--accent-soft); font-size: 14px; }
-.act-busy .pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-halo); flex: none; }
-/* A question: in the refused colours, as a confirm has always been. */
-.act-ask { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 12px;
-  background: var(--refused-ground); border: 1px solid var(--refused-edge); }
-.act-ask .what, .act-item .what { font-size: 13px; color: var(--muted); }
-.act-ask .confirm { flex-wrap: nowrap; }
-.act-ask .rig-act.small { min-height: 44px; min-width: 44px; padding: 0 12px; }
-.act-results { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; min-width: 0; }
-/* A result: a line, not a box. Its words, then its buttons. */
-.activity .act-item, .activity .act-item.save-result, .activity .act-item.problem, .activity .act-item.notice {
-  display: inline-flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; padding: 0; margin: 0;
-  background: none; border: none; border-radius: 0; position: static; color: var(--text); font-size: 14px; line-height: 1.4; }
-.activity .act-item strong { color: var(--text); font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
-.activity .act-item.refused strong, .activity .act-item.refused .said { color: var(--refused); }
-.activity .act-item .said { color: var(--muted); font-size: 13px; }
-.activity .act-item.older strong { color: var(--muted); font-weight: 400; }
-.activity .act-item .t { font-family: var(--mono); font-size: 12px; color: var(--muted); }
-.activity .act-item .dismiss { position: static; min-width: 44px; min-height: 44px; }
-.activity .act-item .rig-act, .activity .act-item .act { min-height: 44px; min-width: 44px; flex: none; padding: 0 12px; margin: 0; font-size: 13px; }
-.activity .act-item details { flex: 1 0 100%; }
-.act-chan { flex: none; min-height: 44px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--edge); background: transparent;
-  font-family: var(--display); font-weight: 600; font-size: 15px; color: var(--text); cursor: pointer; }
-.act-more { flex: none; min-height: 44px; min-width: 44px; padding: 0 8px; border-radius: 18px; border: 1px solid var(--edge); background: transparent;
-  font-family: var(--mono); font-size: 12px; color: var(--muted); cursor: pointer; }
-.act-more[aria-expanded="true"] { border-color: var(--accent); color: var(--accent-soft); }
-/* The rest, "+n": a list dropped down over the page, newest first. */
-.act-list { position: absolute; left: -20px; right: -20px; top: calc(100% + 7px); z-index: 31; display: flex; flex-direction: column;
-  max-height: 60vh; overflow-y: auto; background: var(--panel); border-bottom: 1px solid var(--line); box-shadow: 0 8px 24px var(--shadow-soft); }
-.act-list[hidden] { display: none; }
-.act-list > * { padding: 6px 20px; min-height: 44px; border-top: 1px solid var(--line); }
-.act-list > .act-ask { border-radius: 0; border-width: 1px 0 0; }
-.activity .act-list .act-item { display: flex; }
-.act-list .act-item.past strong { font-weight: 400; color: var(--muted); }
-.act-list .rchan { font-family: var(--display); font-weight: 600; font-size: 15px; }
+
 /* A change this page did not make (#242's pushes), tagged as such. */
 .activity .from { flex: none; font-size: 12px; color: var(--note); background: var(--note-ground); border-radius: 6px; padding: 2px 6px; }
 /* The strip a question came from, marked in place (#245). */
-.strip.asking { border-color: var(--refused-edge); box-shadow: inset 3px 0 0 var(--refused); }
+
 /* A chip's strip, shown below the pinned zone, not under it. */
-.strip, .cards .track, .levels .level { scroll-margin-top: 72px; }
+.levels .level { scroll-margin-top: 72px; }
 /* The panels a question used to stand in. */
-.remove-panel .remove-close { align-self: flex-start; min-height: 40px; flex: none; }
 
 @media (max-width: 640px) {
   /* Two rows when idle: the status and the controls in one (the name, its
      dot, the master and the Lock), the activity in the other. */
-  .bar.zones { padding: 8px 16px; gap: 8px; }
-  .zone-status { flex-wrap: nowrap; gap: 8px; }
-  .zone-status .mark { display: none; }
-  .zone-status .rig-name { font-size: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .zone-status .status-slot { cursor: pointer; min-width: 32px; min-height: 44px; justify-content: center; flex: none; }
-  .zone-status .status .status-text { display: none; }
-  .zone-status .tile-row { display: none; }
-  .zone-controls { flex-wrap: nowrap; gap: 6px; }
-  .zone-controls .volume-rack { flex: 0 1 160px; min-width: 0; padding-left: 8px; }
-  .zone-controls .volume-rack .k { display: none; }
-  .zone-controls .volume-rack input[type=range] { flex: 1 1 auto; width: auto; min-width: 40px; }
-  .zone-controls .volume-rack .value-field { width: 4.6em; flex: none; }
-  .zone-controls .lock { font-size: 0; gap: 0; padding: 0 12px; }
-  .zone-controls a.go { display: none; }
-  .zone-status .problem { min-height: 28px; padding: 0 8px; font-size: 12px; }
-  /* A tap on the dot: the status's words and the tiles, a row under it. */
-  .bar.zones.status-open { flex-wrap: wrap; }
-  .bar.zones.status-open .zone-status { flex-wrap: wrap; flex: 1 1 100%; }
-  .bar.zones.status-open .status .status-text { display: inline; white-space: normal; }
-  .bar.zones.status-open .tile-row { display: flex; }
-  .rack-nav { display: flex; }
+
+  
+
+  
+
+  
+
+  
+
+  
+
+  
+
+  
+
+  
+
+  
+
   .activity { padding: 6px 16px; }
-  .activity .act-item .t { display: none; }
-  /* The question, then "+n", in one line: what it is about is the chip's
-     and the question's title. A result is said whole (a take's name is
-     the take's), wrapping if it must. */
-  .act-ask .what { display: none; }
-  /* A question, "+n" and Undo in one row at 390 px (#245's review). */
-  .act-msg { gap: 6px; }
+
   .activity { gap: 6px; }
-  .act-ask { flex-wrap: nowrap; flex: none; gap: 4px; padding: 2px 4px; }
-  .act-ask .rig-act.small { padding: 0 8px; }
-  .act-chan { padding: 0 6px; font-size: 14px; }
-  .act-ask .confirm { gap: 4px; }
-  .act-ask .confirm .q { font-size: 13px; }
-  .act-more { padding: 0 6px; }
+
+  
+
+  
+
+  
   .activity .undo { padding: 0 10px; }
-  .act-results { flex: 1 1 0; min-width: 0; }
-  .act-list { left: -16px; right: -16px; }
-  .act-list > * { padding: 6px 16px; }
+
+  
+
 }
 
-/* ---------------------------------------------------------------- Mute all (#224) */
-/* Unmissable at a glance, on both screens: a red band over the head with the
-   pedal that did it and a one-tap Unmute, a red rule under the head, MASTER
-   reading "Muted" with its fader greyed, and "Muted" in the status. */
-.muted-band-slot:empty { display: none; }
-.muted-band { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px;
-  background: var(--muted-ground); border: 2px solid var(--recording); color: var(--on-muted-soft); }
-.rack-screen > .muted-band-slot { padding: 10px 20px 0; }
-.muted-band .muted-by { flex: none; width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
-  background: var(--recording); color: var(--on-recording); font-family: var(--mono); font-weight: 700; box-shadow: 0 0 12px var(--recording); }
-.muted-band .muted-word { flex: none; font-family: var(--display); font-size: 34px; line-height: 1; letter-spacing: .08em; font-weight: 700; }
-.muted-band .unmute { flex: 1 1 auto; max-width: 20em; margin-left: auto; min-height: 48px; min-width: 7em; border-radius: 12px; background: var(--muted-well); border: 1px solid var(--muted-edge);
-  color: var(--on-muted); font-weight: 600; font-size: 17px; cursor: pointer; }
-.muted-band .unmute:disabled { opacity: .5; cursor: default; }
-.muted-band .unmute:focus-visible { outline: 2px solid var(--on-muted); outline-offset: 2px; }
-.is-muted .stage-head, .is-muted .bar.zones { border-bottom: 3px solid var(--recording); }
 .volume .vol-muted { font-size: 13px; font-weight: 700; color: var(--refused); font-family: var(--mono); }
 .volume .vol-muted[hidden] { display: none; }
 .volume.is-muted { border-color: var(--recording); }
 .volume.is-muted input[type=range] { opacity: .35; filter: grayscale(1); }
 .volume-stage .vol-muted { position: absolute; left: 5px; bottom: 6px; pointer-events: none; }
-.volume-stage.is-muted .vol-cell .value-field { color: transparent; }
-.mute-slot { display: contents; }
+
 .mute-all { min-height: 44px; min-width: 44px; padding: 0 14px; border-radius: 22px; background: transparent; border: 1px solid var(--edge);
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 14px; cursor: pointer; white-space: nowrap; }
 .mute-all:hover:not(:disabled) { border-color: var(--recording); }
 .mute-all.on { background: var(--recording); border-color: var(--recording); color: var(--on-recording); font-weight: 700; }
 .mute-all:disabled { opacity: .45; cursor: default; }
 /* On a phone's rack the band's Unmute is the one: the header keeps its room. */
-@media (max-width: 640px) {
-  .is-muted .zone-controls .mute-all { display: none; }
-  .zone-controls .mute-all, .stage-head .mute-all { padding: 0; flex: none; }
-  .zone-controls .mute-all .mute-word, .stage-head .mute-all .mute-word { display: none; }
-}
-.act-item.muted-said strong { color: var(--refused); }
-.muted-band .muted-tuning { flex: none; font-size: 17px; font-weight: 600; color: var(--on-muted-soft); }
-/* A phone muted by D with the tuner shown (#58): the pedal's disc, MUTED,
-   Tuning and Unmute were 400 px in a band of 260 to 330, and Unmute went
-   past the screen's edge (found with #224's part 4). Smaller there, and on
-   the narrowest Tuning is left to the big tuner itself. */
-@media (max-width: 640px) {
-  .muted-band { gap: 8px; }
-  .muted-band .muted-word { font-size: 26px; }
-  .muted-band .unmute { min-width: 4.5em; padding: 0 10px; }
-}
-@media (max-width: 360px) { .muted-band .muted-tuning { display: none; } }
 
 /* ---------------------------------------------------------------- the tuner (#58) */
 /* GxTuner on the guitar before the amp, always on: the note and octave, the
@@ -1270,103 +745,12 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
    beside MASTER on a laptop's rack, a band on the stage, a strip on a phone,
    and big under the MUTED band while muted. */
 .tuner { color: var(--tuner-none); }
-.tuner.tone-in { color: var(--in-tune); }
-.tuner.tone-off { color: var(--accent); }
-.tuner-note { display: inline-flex; align-items: baseline; font-family: var(--display); font-weight: 600; line-height: 1; }
-.tuner-octave { font-family: var(--mono); font-weight: 400; color: var(--muted); margin-left: 2px; }
-.tuner-dial { position: relative; min-width: 0; }
-.tuner-scale { position: relative; }
-.tuner-scale > span { position: absolute; }
-.tuner-rail { left: 0; right: 0; top: calc(50% - 1px); height: 2px; background: var(--well); }
-.tuner-zone { left: 47%; width: 6%; top: 25%; height: 50%; border-radius: 4px; background: var(--in-tune-ground); }
-.tuner-centre { left: 50%; top: 10%; height: 80%; width: 1px; background: var(--tuner-none); }
-.tuner-tick { top: 32%; height: 36%; width: 2px; margin-left: -1px; background: var(--tuner-none); }
-.tuner-tick.major { top: 18%; height: 64%; }
-.tuner-needle { top: 0; height: 100%; width: 4px; margin-left: -2px; border-radius: 2px; background: currentColor; }
-.tuner-needle[hidden] { display: none; }
-.tuner-read { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-.tuner-cents { font-family: var(--mono); white-space: nowrap; }
-.tuner-verdict { font-size: 15px; white-space: nowrap; }
-.tuner-labels { position: relative; height: 18px; font-family: var(--mono); font-size: 13px; color: var(--muted); }
-.tuner-labels span { position: absolute; transform: translateX(-50%); }
 
-/* Beside MASTER, the size of the master's own pill. */
-.tuner-slot { display: contents; }
-.tuner-pill { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px 0 12px; border-radius: 22px;
-  background: var(--card); border: 1px solid var(--edge); }
-.tuner-pill.tone-in { border-color: var(--in-tune-edge); }
-.tuner-pill .tuner-note { min-width: 2.2em; font-size: 24px; }
-.tuner-pill .tuner-octave { font-size: 11px; }
-.tuner-pill .tuner-dial { width: 120px; }
-.tuner-pill .tuner-scale { height: 22px; }
-.tuner-pill .tuner-cents { display: inline-block; width: 3.4em; text-align: right; font-size: 13px; }
-/* The rig's name and its state are never cut (#245's review), and the
-   header is full: so the pill carries no word (its title and its accessible
-   name say "Tuner"), its needle narrows, and below 1241 px it gives way to the strip
-   under the head, as on a phone. While muted it goes, the big tuner under
-   the band in its place. Measured in Chromium at every 40 px. */
-@media (min-width: 1241px) and (max-width: 1280px) { .tuner-pill .tuner-dial { width: 64px; } }
-.is-muted .tuner-pill { display: none; }
-
-/* A band: the stage's, a phone's strip, and the big one while muted. */
-.tuner-band-slot { padding: 12px 16px 0; }
-.tuner-band-slot:empty { display: none; }
-.tuner-band { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "note dial read";
-  align-items: center; gap: 12px 28px; padding: 16px 24px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line); }
-.tuner-band.tone-in { border-color: var(--in-tune-edge); }
-.tuner-band .tuner-note { grid-area: note; min-width: 1.3em; font-size: 88px; }
-.tuner-band .tuner-octave { font-size: 22px; margin-left: 4px; }
-.tuner-band .tuner-dial { grid-area: dial; display: flex; flex-direction: column; gap: 8px; }
-.tuner-band .tuner-scale { height: 56px; }
-.tuner-band .tuner-needle { width: 8px; margin-left: -4px; border-radius: 4px; }
-.tuner-band .tuner-read { grid-area: read; min-width: 3.4em; }
-.tuner-band .tuner-cents { font-size: 40px; font-weight: 500; }
-.tuner-band .tuner-verdict { display: none; }
-/* The rack's band is a phone's strip, and a narrow laptop's, and the big
-   tuner while muted. */
-@media (min-width: 1241px) { .rack-screen:not(.is-muted) .rack-tuner { display: none; } }
-@media (max-width: 1240px) { .tuner-pill { display: none; } }
-@media (max-width: 640px) {
-  .tuner-band { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "note read" "dial dial"; gap: 8px 12px; padding: 12px 16px; }
-  .tuner-band .tuner-note { font-size: 56px; }
-  .tuner-band .tuner-octave { font-size: 16px; }
-  .tuner-band .tuner-scale { height: 40px; }
-  .tuner-band .tuner-needle { width: 6px; margin-left: -3px; }
-  .tuner-band .tuner-cents { font-size: 30px; }
-  .tuner-band .tuner-labels { display: none; }
-}
-/* The rack's strip, unmuted: one line, the rack's room is the chains'. */
-.rack-screen:not(.is-muted) .rack-tuner .tuner-band { grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: "note dial read"; gap: 8px 16px; padding: 8px 16px; border-radius: 14px; }
-.rack-screen:not(.is-muted) .rack-tuner .tuner-note { font-size: 40px; }
-.rack-screen:not(.is-muted) .rack-tuner .tuner-octave { font-size: 14px; }
-.rack-screen:not(.is-muted) .rack-tuner .tuner-scale { height: 32px; }
-.rack-screen:not(.is-muted) .rack-tuner .tuner-needle { width: 5px; margin-left: -2.5px; }
-.rack-screen:not(.is-muted) .rack-tuner .tuner-cents { font-size: 24px; }
-.rack-screen:not(.is-muted) .rack-tuner .tuner-labels { display: none; }
-/* Muted (#224's Mute all, D or the page's): the time to tune, so the tuner
-   is big, under the MUTED band, on both screens. */
-.is-muted .tuner-band { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "note read" "dial dial";
-  gap: 20px 24px; padding: 24px 32px; border-radius: 24px; }
-.is-muted .tuner-band .tuner-note { font-size: 200px; line-height: .85; }
-.is-muted .tuner-band .tuner-octave { font-size: 40px; margin-left: 8px; }
-.is-muted .tuner-band .tuner-scale { height: 96px; }
-.is-muted .tuner-band .tuner-needle { width: 12px; margin-left: -6px; border-radius: 6px; }
-.is-muted .tuner-band .tuner-cents { font-size: 80px; line-height: 1; }
-.is-muted .tuner-band .tuner-verdict { display: block; font-size: 20px; }
-.is-muted .tuner-band .tuner-labels { display: block; font-size: 15px; }
-@media (max-width: 640px) {
-  .is-muted .tuner-band { padding: 16px; gap: 12px; }
-  .is-muted .tuner-band .tuner-note { font-size: 120px; }
-  .is-muted .tuner-band .tuner-octave { font-size: 28px; }
-  .is-muted .tuner-band .tuner-cents { font-size: 48px; }
-  .is-muted .tuner-band .tuner-scale { height: 64px; }
-}
 /* PEDALS: a switch's job (#224), the same on every rig (#266), and under it a rig file's old line on it, not used, with its Drop. */
 .pedal-row .does .tag { margin-left: 6px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--edge);
   font-family: var(--mono); font-size: 10px; color: var(--muted); vertical-align: 1px; white-space: nowrap; }
 .pedal-row .pedal-stale { grid-column: 3 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; }
-.pedal-row .pedal-stale .stale-said { font-size: 12px; font-weight: 600; color: var(--refused); white-space: nowrap; }
+
 .pedal-row .pedal-drop { min-height: 44px; min-width: 44px; padding: 0 10px; font-size: 12px; }
 /* A strip's Blend row (#222): the control, the other channel and Swap, on a line of their own under On/off and Volume. */
 .pedal-blend { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; min-width: 0; }
@@ -1379,232 +763,6 @@ button.strip-name:focus-visible { outline: 2px solid var(--accent); outline-offs
    what it is (now, missing, added), ↑ ↓ and ×; then Add rigs…, Play or
    Leave, More… and New setlist…. */
 .rigs > [hidden] { display: none; }
-.column-switch { display: flex; gap: 4px; margin: 0; }
-.column-side {
-  min-height: 40px; padding: 0 12px; border-radius: 10px; background: transparent; border: 1px solid transparent; cursor: pointer;
-  font-family: var(--display); font-size: 14px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
-}
-.column-side[aria-pressed="true"] { background: var(--card); border-color: var(--edge); color: var(--text); }
-/* On a laptop the switch is no taller than the heading it replaced (#257's
-   box stays in view at the top of the column), its buttons reaching into
-   the gap around it to keep a comfortable click. */
-@media (min-width: 641px) {
-  .column-switch { margin: -6px 0 -6px -8px; }
-  .column-side { min-height: 30px; padding: 0 8px; border-radius: 8px; }
-}
-.column-side:hover { color: var(--text); }
-.column-side:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.setlist-panel { display: flex; flex-direction: column; gap: 8px; }
-.setlist-head { display: flex; align-items: center; gap: 8px; }
-.setlist-pick {
-  flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--edge);
-  font-family: var(--display); font-size: 17px; font-weight: 600;
-}
-.setlist-pick option { font-family: var(--body); font-size: 15px; font-weight: 400; }
-.setlist-tag { flex: none; font-family: var(--mono); font-size: 11px; color: var(--accent-soft); }
-.setlist-none { margin: 0; font-size: 13px; color: var(--muted); }
-.setlist-none.refused { color: var(--refused); }
-.setlist-songs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; min-height: 8px; }
-.setlist-songs[aria-busy="true"] { opacity: .7; }
-.song-row {
-  display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 4px 0 2px; border-radius: 10px; border: 1px solid transparent;
-}
-.song-row.current { background: var(--accent-ground); border-color: var(--accent); }
-.song-row.current .song-name { font-weight: 600; }
-.song-row.chosen:not(.current) { border-color: var(--edge); background: var(--card); }
-.song-row.just { border-color: var(--accent); }
-.song-row.missing .song-name { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--refused-edge); }
-.song-row.missing .song-tag { color: var(--refused); }
-.song-grip { flex: none; width: 22px; text-align: center; color: var(--muted); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
-.song-grip.off { cursor: default; opacity: .35; }
-.song-n { flex: none; min-width: 22px; text-align: right; font-family: var(--mono); font-size: 12px; color: var(--muted); }
-.song-name {
-  flex: 1 1 auto; min-width: 0; min-height: 40px; padding: 0 6px; background: none; border: none; text-align: left; cursor: pointer;
-  font-size: 15px; overflow-wrap: anywhere;
-}
-.song-name:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
-.song-tag { flex: none; font-family: var(--mono); font-size: 11px; color: var(--accent-soft); }
-.song-step, .song-del {
-  flex: none; min-width: 36px; min-height: 36px; padding: 0; border-radius: 9px; background: transparent; border: 1px solid var(--edge); cursor: pointer;
-}
-.song-del { border-color: transparent; color: var(--muted); }
-.song-del:hover:not(:disabled) { border-color: var(--refused-edge); color: var(--refused); }
-.song-step:disabled, .song-del:disabled { opacity: .35; cursor: default; }
-/* A drag: the song moved stays where it was, faded; the gap it (or a rig
-   from the Library) would land in opens between the songs, dashed. */
-.song-row.drag-moving { opacity: .35; }
-.song-gap {
-  min-height: 40px; display: flex; align-items: center; padding: 0 12px; border-radius: 10px; border: 1px dashed var(--accent);
-  background: var(--accent-ground); color: var(--accent-soft); font-size: 14px; list-style: none;
-}
-.drag-ghost {
-  position: fixed; left: 0; top: 0; z-index: 2000; pointer-events: none; display: flex; flex-direction: column; gap: 2px; padding: 8px 14px;
-  border-radius: 10px; background: var(--card); border: 1px solid var(--accent); box-shadow: 0 12px 32px var(--shadow); max-width: 320px;
-}
-.setlist-add {
-  min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px dashed var(--edge); background: transparent; color: var(--muted);
-  font-size: 13px; text-align: left; cursor: pointer;
-}
-.setlist-add:hover { color: var(--text); border-color: var(--accent); }
-.setlist-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.setlist-acts { display: flex; flex-wrap: wrap; gap: 6px; }
-.setlist-acts .rig-act { flex: 1 1 0; }
-.setlist-new-open { flex: none; }
-.setlist-new { display: flex; flex-direction: column; gap: 6px; }
-.setlist-new-name { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
-.setlist-name {
-  min-height: 44px; width: 100%; padding: 0 12px; border-radius: 10px; background: var(--ground); border: 1px solid var(--edge);
-  color: var(--text); font-size: 16px; /* under 16, a phone's browser zooms the page */
-}
-.setlist-hint { margin: 0; font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-.setlist-hint.refused { font-family: var(--body); color: var(--refused); }
-.activity .act-item.setlist-said .what { color: var(--accent-soft); padding: 2px 8px; border: 1px solid var(--accent); border-radius: 8px; }
-@media (min-width: 641px) {
-  .setlist-panel .rig-act { min-height: 38px; padding: 0 8px; border-radius: 9px; font-size: 13px; }
-  .song-row { min-height: 38px; }
-  .song-name { min-height: 34px; font-size: 14px; }
-}
-
-/* The Library's tabs, Plugins | Rigs, between its heading and Close; and
-   the Rigs tab: Place, then each rig as a card a mouse drags (a finger
-   scrolls it), with what it is in the setlist and its Add. Docked on a
-   laptop: beside the rig column, which stays in reach, under the activity
-   zone, with no shade over either; the rest of the rack is faded. */
-.drawer-title { flex-wrap: wrap; }
-.drawer-title h2 { flex: 0 0 auto; order: 0; }
-.drawer-tabs { order: 1; flex: 1 1 auto; display: flex; gap: 4px; }
-.drawer-title .drawer-close { order: 2; }
-.drawer-tab {
-  min-height: 40px; padding: 0 12px; border-radius: 10px; background: transparent; border: 1px solid transparent; cursor: pointer;
-  font-size: 15px; color: var(--muted);
-}
-@media (max-width: 640px) { .drawer-tab { padding: 0 8px; } .drawer-title { gap: 8px; } }
-.drawer-tab[aria-selected="true"] { background: var(--card); border-color: var(--edge); color: var(--text); font-weight: 600; }
-.drawer-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.drawer-place { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); }
-.drawer-place select {
-  flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--edge);
-  color: var(--text); font-size: 16px;
-}
-.lib-rig {
-  display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 6px 6px 6px 8px; border-radius: 10px; background: var(--card);
-  border: 1px solid var(--edge); user-select: none; -webkit-user-select: none;
-}
-.lib-rig[hidden] { display: none; }
-.lib-rig.grab { cursor: grab; }
-.lib-rig.grab:hover { border-color: var(--accent); }
-.lib-rig.just { border-color: var(--accent); }
-.lib-rig.drag-source { opacity: .45; }
-.lib-grip { flex: none; color: var(--muted); }
-.drawer:not(.docked) .lib-grip { display: none; }
-.lib-rig-who { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.lib-count { font-size: 12px; color: var(--muted); }
-.lib-in { flex: none; font-family: var(--mono); font-size: 12px; color: var(--muted); }
-.lib-rig.just .lib-in { color: var(--accent-soft); }
-.lib-add { flex: none; min-height: 44px; min-width: 64px; padding: 0 14px; border-radius: 10px; background: transparent; border: 1px solid var(--edge); cursor: pointer; }
-.lib-add:hover:not(:disabled) { border-color: var(--accent); }
-.lib-add:disabled { opacity: .5; cursor: default; }
-.drawer.docked { pointer-events: none; justify-content: flex-end; align-items: flex-start;
-  padding: var(--dock-top, 56px) calc(var(--dock-right, 320px) + 12px) 16px 16px; }
-.drawer.docked .drawer-back { display: none; }
-.drawer.docked .drawer-sheet { pointer-events: auto; max-height: calc(100vh - var(--dock-top, 56px) - 16px); }
-.rack-screen.docking .rack-body > :not(.side) { opacity: .45; }
-
-/* ---------------------------------------------------------------- the song band (#224, part 4)
-   While a setlist plays, under the stage's first row: "3 / 12" in the
-   accent's chip and the song in the display face, then C's disc, NEXT and
-   the song it goes to (the mock-ups' 3a). On a phone C's Next comes first
-   and the count and the song sit at the right, small (5a). Unlocked the
-   song is a button, with a chevron, that opens the songs over the page
-   (3d); Back and Leave join Stop in the slim row (3e). Every line one line,
-   cut short with an ellipsis: the titles say it all. */
-.song-band-slot { position: relative; }
-.song-band-slot:empty { display: none; }
-.song-band {
-  display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 3px 12px 3px 4px; border-radius: 14px;
-  background: var(--card); border: 1px solid var(--edge);
-}
-.song-here {
-  flex: 1 1 auto; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 8px;
-  border-radius: 10px; background: none; border: 1px solid transparent; color: var(--text); text-align: left; font: inherit;
-}
-button.song-here { cursor: pointer; }
-button.song-here:hover, button.song-here[aria-expanded="true"] { border-color: var(--edge); background: var(--card-open); }
-button.song-here[aria-expanded="true"] .song-chevron { transform: rotate(180deg); }
-button.song-here:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.song-count {
-  flex: none; padding: 2px 8px; border-radius: 8px; background: var(--accent-ground); border: 1px solid var(--accent-edge); color: var(--accent-soft);
-  font-family: var(--mono); font-size: 14px; font-weight: 600; line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums;
-}
-.song-title {
-  flex: 1 1 auto; min-width: 0; font-family: var(--display); font-size: 20px; font-weight: 600; line-height: 24px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.song-chevron { flex: none; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.song-next { flex: 0 1 auto; min-width: 0; max-width: 50%; display: flex; align-items: center; gap: 8px; }
-.song-key {
-  flex: none; width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
-  background: var(--accent); color: var(--on-accent); font-family: var(--mono); font-size: 15px; font-weight: 700;
-}
-.song-next-words { display: flex; flex-direction: column; min-width: 0; }
-.song-next-k { font-size: 11px; line-height: 14px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
-.song-next-v { font-size: 16px; font-weight: 600; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.song-next.none .song-next-v { color: var(--muted); font-weight: 400; }
-.song-band.missing .song-title { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--refused-edge); }
-.song-band.problem .song-title { color: var(--refused); }
-@media (max-width: 640px) {
-  .song-band { gap: 8px; padding: 3px 4px 3px 10px; }
-  .song-next { order: -1; flex: 1 1 auto; max-width: none; }
-  .song-here {
-    flex: 0 1 auto; max-width: 46%; display: grid; grid-template-columns: auto auto; justify-content: end; justify-items: end;
-    align-items: center; column-gap: 4px; row-gap: 2px; padding: 2px 8px;
-  }
-  .song-here .song-count { grid-column: 1; grid-row: 1; font-size: 13px; line-height: 18px; padding: 1px 6px; }
-  .song-here .song-chevron { grid-column: 2; grid-row: 1; }
-  .song-here .song-title {
-    grid-column: 1 / -1; grid-row: 2; max-width: 100%; font-family: var(--body); font-size: 13px; font-weight: 400; line-height: 16px;
-    color: var(--muted);
-  }
-}
-/* Muted (#224): the MUTED band over it and the big tuner under the activity
-   zone, so the song band gives up height, never its words. */
-.is-muted .song-band { min-height: 44px; padding-top: 0; padding-bottom: 0; }
-.is-muted .song-key { width: 26px; height: 26px; font-size: 13px; }
-.is-muted .song-title { font-size: 17px; }
-.is-muted .song-next-k { display: none; }
-.is-muted .song-next-v::before { content: "Next "; font-weight: 400; color: var(--muted); }
-@media (max-width: 640px) {
-  .is-muted .song-here { display: flex; gap: 6px; }
-  .is-muted .song-here .song-title { display: none; }
-}
-/* The songs, over the page under the band, as a dropdown (3d): each a row
-   to tap, the one playing marked "now", a missing one struck through and
-   off, and Leave at the foot. */
-.song-list {
-  position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 60; display: flex; flex-direction: column; gap: 8px;
-  padding: 8px; border-radius: 14px; background: var(--card); border: 1px solid var(--edge); box-shadow: 0 16px 40px var(--shadow-deep);
-  max-height: min(70vh, 640px);
-}
-/* The songs scroll, Leave stays in view at the foot. */
-.song-list-songs {
-  list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-height: 0;
-  overflow-y: auto; overscroll-behavior: contain;
-}
-.song-go {
-  width: 100%; min-height: 48px; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 6px; border-radius: 10px;
-  border: 1px solid transparent; background: none; color: var(--text); text-align: left; font-size: 16px; cursor: pointer;
-}
-.song-go:hover:not(:disabled) { background: var(--card-open); border-color: var(--edge); }
-.song-go:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.song-go:disabled { cursor: default; }
-.song-go.current { background: var(--accent-ground); border-color: var(--accent); font-weight: 600; }
-.song-go.missing .song-t { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--refused-edge); }
-.song-go.missing .song-tag { color: var(--refused); }
-.song-go .song-t { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.song-list-leave { flex: none; }
-/* Back and Leave before Stop in the slim row, unlocked (3e). */
-.rig-row-stage .song-acts { display: flex; gap: 8px; flex: 1 1 auto; }
-.rig-row-stage .song-acts .rig-act { flex: 1 1 0; }
 
 /* ---------------------------------------------------------------- the desk (#desk)
    The new screen, built beside the rack and the stage (the UI plan of 2 Dec
@@ -2640,13 +1798,33 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
   .desk-stacked .volume-desk input[type=range] { pointer-events: none; }
 }
 .desk-stacked .volume-desk .value-field { width: 6em; height: var(--control); }
+/* Under 360 px wide (a 320 px phone, upright) the four top rows are 16 px
+   shorter each, so the Song plate's Next is on the first screen at
+   320x568: each plate's padding above and below 6 px rather than 12, and
+   its legend 4 px over what it holds rather than 8. Its keys, wells and
+   fader keep their size. Status's lamps are rows of 24 px from the top of
+   their row, so the Pedals lamp's key (a thumb high from the lamp's top)
+   still ends at the plate's foot, as it does at 112 px. Nothing at 360 px
+   and over changes; turned sideways a 320 px phone is over it. */
+@media (max-width: 359.98px) {
+  .desk-stacked .desk-top { grid-auto-rows: 96px; }
+  .desk-stacked .desk-top > .desk-plate { padding-top: 6px; padding-bottom: 6px; gap: var(--space-1); }
+  .desk-stacked .desk-status .desk-lamps { grid-template-rows: repeat(2, 24px); align-content: start; }
+  /* The band's Undo and Mute narrower (64 and 60 px, each still a thumb
+     and its longest word whole: "Undo?", "Mute"), so the line keeps
+     160 px for what it says. */
+  .desk-stacked .desk-undo { width: 64px; }
+  .desk-stacked .desk-line .desk-mute { width: 60px; }
+}
 
 /* Song, Tuner and Record, the rack and the mix, one under another. */
 .desk-stacked .desk-body { flex-direction: column; height: auto; gap: var(--space-2); }
 .desk-stacked .desk-left { width: auto; gap: var(--space-2); }
 .desk-stacked .desk-song { order: -1; }
 .desk-stacked .desk-rack, .desk-stacked .desk-mix { width: auto; }
-.desk-stacked .desk-mix { height: 320px; }
+/* A row of strips, and a row's height again (its strips, 262 px, and the
+   gap) for each row past the first where they wrap (`R.deskMixGrid`). */
+.desk-stacked .desk-mix { height: calc(320px + (var(--desk-rows, 1) - 1) * (262px + var(--space-2))); }
 
 /* The rack's head: its legend, its tabs in rows of equal tabs (as many rows
    as the rig's channels need: `R.deskTabGrid`), then Add and the count. */
@@ -2711,9 +1889,13 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 .desk-stacked .desk-dial-pointer { top: 11px; }
 .desk-stacked .desk-dial-text { height: var(--control); }
 
-/* The mix: every channel in sight, up to what fits (`R.deskMixColumns`). */
+/* The mix: every channel in sight, up to what fits (`R.deskMixGrid`); on a
+   phone too narrow for a row of six, in rows, read across. */
 .desk-stacked .desk-mix-frame {
   grid-auto-columns: calc((100% - (var(--desk-cols, 2) - 1) * var(--space-2)) / var(--desk-cols, 2));
+}
+.desk-stacked .desk-mix-frame.desk-mix-rows {
+  grid-auto-flow: row; grid-template-columns: repeat(var(--desk-cols, 2), minmax(0, 1fr));
 }
 .desk-stacked .desk-strip-fader { grid-template-columns: minmax(0, 1fr) var(--control) minmax(0, 1fr); }
 /* A cuff a thumb along the lane as well as across it (app.js deskCuffGrab:
@@ -2751,6 +1933,13 @@ html.desk-still { overflow: hidden; }
 .desk-stacked .desk-panel { padding: var(--space-2); }
 .desk-stacked .desk-panel .desk-dial-text { height: auto; }
 .desk-stacked .desk-panel .value-field.desk-dial-value { flex: none; height: var(--control); }
+/* Three controls a row where a third of the row holds a control with its
+   value a thumb across (the dial's 44, the pair's gap, and the value's
+   field, 5 px wider than its text: 91 px); narrower (a 320 px phone), two. */
+.desk-stacked .desk-panel .knobs {
+  grid-template-columns: repeat(auto-fill, minmax(max(calc(2 * var(--control) + var(--space-2) - 5px),
+    calc((100% - 2 * var(--space-3)) / 3 - 0.5px)), 1fr));
+}
 .desk-stacked .desk-lib-row, .desk-stacked .desk-chan-row, .desk-stacked .desk-amp-offer-section .desk-amp-row {
   flex-wrap: wrap; height: auto; min-height: var(--control); row-gap: var(--space-2);
 }

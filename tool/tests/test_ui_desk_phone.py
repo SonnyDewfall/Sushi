@@ -52,9 +52,10 @@ from ui_fake import LONG_NAME, MDA_DELAY, Served, UiLifecycle, fixture_library, 
 
 from sushi_rig import agent_client  # noqa: E402
 
-# A phone upright, the narrowest in use and two common ones, and the
-# largest held sideways: the widths the stacked desk is held at.
-PHONES = [pytest.param((360, 780), id="360"), pytest.param((390, 844), id="390"),
+# A phone upright, the narrowest in use (320, as the old stage's tests held)
+# and three common ones, and the largest held sideways: the widths the
+# stacked desk is held at.
+PHONES = [pytest.param((320, 568), id="320"), pytest.param((360, 780), id="360"), pytest.param((390, 844), id="390"),
           pytest.param((430, 932), id="430"), pytest.param((844, 390), id="844-sideways")]
 LONG_RIG = "a_rig_with_a_very_long_name_on_a_phone"
 # With board and vocal, six channels: the most the plan's rigs have.
@@ -260,6 +261,23 @@ def test_tabs_wrap_into_even_rows_decided_by_their_count_and_the_rows_width(blan
     assert got["unknown"] == {"cols": 1, "rows": 4}
 
 
+def test_tabs_in_three_rows_are_shared_out_evenly_the_longer_rows_first(blank):
+    # A 320 px phone's rack (278 px) holds three tabs a row: seven in three
+    # rows of three, two and two, not three, three and one; where the grid
+    # fills its rows evenly anyway, the rows begin where it begins them.
+    got = rigjs(blank, """
+      const at = (n, w) => R.deskTabRowStarts(n, R.deskTabGrid(n, w));
+      return { grid: R.deskTabGrid(7, 278), seven: at(7, 278), six: at(6, 278), sevenWide: at(7, 328),
+               eight: at(8, 328), one: R.deskTabRowStarts(1, {cols: 4, rows: 2}), none: R.deskTabRowStarts(0, null) };""")
+    assert got["grid"] == {"cols": 3, "rows": 3}
+    assert got["seven"] == [0, 3, 5]
+    assert got["six"] == [0, 3]
+    assert got["sevenWide"] == [0, 4]
+    assert got["eight"] == [0, 4]
+    assert got["one"] == [0]
+    assert got["none"] == []
+
+
 def test_the_mix_shows_every_channel_that_fits_and_never_fewer_than_the_laptops_two(blank):
     got = rigjs(blank, """
       const m = (n, w) => R.deskMixColumns(n, w);
@@ -273,6 +291,25 @@ def test_the_mix_shows_every_channel_that_fits_and_never_fewer_than_the_laptops_
     assert got["slots"] == ["a", None]
     # Six in sight say nothing more; nine, the three past them.
     assert got["count"] == ["", "+3 more"]
+
+
+def test_on_a_phone_too_narrow_for_six_strips_across_they_wrap_into_even_rows(blank):
+    # A 320 px phone's Mix frame is 278 px: five strips across at the
+    # narrowest. Six wrap into two rows of three, every one in sight; nine
+    # into two of five; five or fewer, and any count where a row holds six
+    # (360 px and up), are one row as before, past what fits scrolling.
+    got = rigjs(blank, """
+      const g = (n, w) => R.deskMixGrid(n, w);
+      return { row: R.DESK_MIX_ROW, narrow: [g(1, 278), g(5, 278), g(6, 278), g(7, 278), g(9, 278), g(0, 278)],
+               wide: [g(6, 318), g(9, 328), g(2, 318)], unknown: g(6, null),
+               count: R.deskMixCount(Array.from({length: 6}, (_, i) => ({name: `c${i}`})), 6).label };""")
+    assert got["row"] == 6
+    assert got["narrow"] == [{"cols": 2, "rows": 1}, {"cols": 5, "rows": 1}, {"cols": 3, "rows": 2},
+                             {"cols": 4, "rows": 2}, {"cols": 5, "rows": 2}, {"cols": 2, "rows": 1}]
+    assert got["wide"] == [{"cols": 6, "rows": 1}, {"cols": 6, "rows": 1}, {"cols": 2, "rows": 1}]
+    assert got["unknown"] == {"cols": 2, "rows": 1}
+    # Six in two rows of three are all in sight: nothing more to say.
+    assert got["count"] == ""
 
 
 def test_what_a_rig_laid_out_is_kept_while_none_is_loaded(blank):
@@ -401,9 +438,13 @@ def test_a_phone_gets_the_desk_stacked_with_what_is_played_first(browser, size):
         page.close()
 
 
-def test_a_window_wider_than_a_phone_gets_the_laptops_desk_and_slash_is_as_it_was(browser):
+def test_a_window_wider_than_a_phone_gets_the_laptops_desk_and_slash_on_a_phone_opens_it_stacked(browser):
     """At 933 px and up the desk is the laptop's, 1280 px across, none of
-    the phone's columns set; and `/` on a phone opens what it opened."""
+    the phone's columns set; and `/` on a phone opens the desk (step 14),
+    stacked, the address left at `/`, drawn as `/#desk` draws it. Read once
+    the desk has drawn (the rig's word), so nothing here holds by being
+    counted before the first draw: the line this replaces, from before the
+    switch, said `/` drew no desk, and held only by that race."""
     with Served(harder_rig()) as s:
         for width in (933, 1280):
             page = Page(browser, s.url + "/#desk", width=width, height=800)
@@ -419,9 +460,21 @@ def test_a_window_wider_than_a_phone_gets_the_laptops_desk_and_slash_is_as_it_wa
             assert p.locator("#desk-panel").evaluate("e => e.style.getPropertyValue('--desk-cols')") == ""
             assert p.locator(".desk-top").evaluate("e => e.inert") is False
             page.close()
-        page = Page(browser, s.url + "/", width=390, height=844)
-        expect(page.page.locator(".desk-screen")).to_have_count(0)
-        page.close()
+        drawn = {}
+        for address in ("/", "/#desk"):
+            page = Page(browser, s.url + address, width=390, height=844)
+            p = page.page
+            expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+            expect(p.locator(".desk-screen")).to_have_count(1)
+            expect(p.locator(".desk-screen")).to_have_class(STACKED)
+            expect(p.locator(".desk-rack .desk-tab").first).to_have_text("board")
+            if address == "/":
+                assert p.evaluate("() => location.pathname + location.search + location.hash") == "/"
+            drawn[address] = p.evaluate("""() => [...document.querySelectorAll(
+                '.desk-rig-name, .desk-rack .desk-tab, .desk-mix .desk-strip-name, .desk-lamps .desk-lamp-label')]
+                .map((e) => e.textContent)""")
+            page.close()
+        assert drawn["/"] == drawn["/#desk"] and "board" in drawn["/"], drawn
 
 
 @pytest.mark.parametrize("channels", [1, 4, 6])
@@ -467,7 +520,7 @@ def test_nothing_scrolls_sideways_with_one_four_or_six_channels_and_long_names(b
 def test_six_channels_tabs_wrap_into_rows_of_thumbs_and_turning_the_phone_lays_them_out_again(browser, size):
     """Six channels and Master: seven tabs, each a thumb tall and at least
     72 px across, in as many even rows as the rack's width needs (two
-    upright), all inside the rack's head; the long channel's name cut with
+    upright, three at 320 px), all inside the rack's head; the long channel's name cut with
     its title. Turned, the same page lays them out for its new width."""
     with Served(harder_rig()) as s:
         for name in FOUR_MORE:
@@ -489,7 +542,11 @@ def test_six_channels_tabs_wrap_into_rows_of_thumbs_and_turning_the_phone_lays_t
                 assert head["x"] <= b["x"] and b["x"] + b["width"] <= head["x"] + head["width"] + 0.5, (b, head)
             per_row = [sum(1 for b in boxes if round(b["y"]) == t) for t in tops]
             assert max(per_row) - min(per_row) <= 1, per_row
-            if width < 500:
+            if width < 340:
+                # 320 px: three a row at 72 px, in rows of three, two and two.
+                assert want == {"cols": 3, "rows": 3}
+                assert per_row == [3, 2, 2], per_row
+            elif width < 500:
                 assert want == {"cols": 4, "rows": 2}
             assert_fits(p, f"seven tabs at {width}")
 
