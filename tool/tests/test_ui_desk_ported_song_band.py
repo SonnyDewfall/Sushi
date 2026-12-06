@@ -5,9 +5,8 @@ the band's list was, the tab's Leave where the band's was, and the Mute
 key in the phone's band where the stage's MUTED band was.
 
 Not here: a song pressed from a list that has changed since it was shown.
-The desk's Go sends no record of what its list showed, so the three old
-tests of that stay in test_ui_song_band.py, failing (REPLACED-TESTS.md,
-SONGGUARD).
+The desk does that since #314, in test_ui_desk_library.py
+(REPLACED-TESTS.md, SONGGUARD).
 
 Each keeps the old test's name. tool/tests/REPLACED-TESTS.md lists each
 beside the one it came from, with what did not come across.

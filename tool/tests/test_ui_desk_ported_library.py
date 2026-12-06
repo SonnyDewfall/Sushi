@@ -6,10 +6,9 @@ where a refusal was said in place.
 
 Not here: a dial held while another device adds a plugin ahead of it.
 The desk leaves the held unit's place as it was until the dial is let go,
-so the rack shows a name twice; the old test stays in
-test_ui_library.py, failing (REPLACED-TESTS.md, HELDSLOT). Nor a
-library opened for one run adding nothing to the next: the Plugins tab
-follows the rig up, so the two old tests of that stay there too
+so the rack shows a name twice; the old test was dropped
+(REPLACED-TESTS.md, HELDSLOT). Nor a library opened for one run adding
+nothing to the next: the desk does that since #314, in its own tests
 (RUNGUARD).
 
 Each keeps the old test's name. tool/tests/REPLACED-TESTS.md lists each

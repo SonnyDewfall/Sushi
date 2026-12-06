@@ -10647,14 +10647,16 @@ and their six ids ported; HELDSLOT's four ids are dropped, the held dial
 freezing the rack (#314); the message line's offers (OFFERS), naming a
 take (TAKENAME), Save & assign (SAVEASSIGN), the stage's half-dB steps
 (STEPS) and Add channel (ADDCHAN) are dropped, "leave it": 42 ids, 40 of
-them removed now with their rows (Save & assign's two went in the switch). **Not finished:** 24 old-page browser tests
-still drive the gone screens and fail, each a feature being built (the
+them removed now with their rows (Save & assign's two went in the switch). **Not finished** when this was written (all of it since
+done on the desk and mapped, in the two entries after this one): 24 old-page browser tests
+still drove the gone screens and failed, each a feature being built (the
 broken state, Not playing yet and driven-by-pedal as messages on the line,
 on another branch; Back, the tab marks, sound not measured, the phone's
 address, a half-typed volume, the mono mark, the setlist drag, and the
 plugin's name and the strip's tab unless the owner says no). They are
 listed at the table's end, not deleted. Agent routes the page no longer
-calls: `POST /rig/setlist/back`, `POST /rig/setlist/song` (the band's
+calls: `POST /rig/setlist/back` (called again since #317, by the Song
+plate's Back), `POST /rig/setlist/song` (the band's
 jump) and `POST /rigs/<rig>/channels/add`. They are flagged here, not
 removed. By the owner's decision the last of those, Add channel's, is now
 unused for good, and so are Save & assign's paths: `saveThenAssign` in
@@ -10677,15 +10679,8 @@ differently (Broken is a message with no keys, as the owner dropped keys
 in messages; "Unmeasured" is a word beside Up; the phone's address is in
 Help; the master has no strip; a rig is carried by the Add key, not
 dragged from a library drawer). Their old tests are removed in the same
-commits: the table holds 514 ids, and section 4 two. Those two are
-Back's, being built in #317. The desk's Back stops at the first song
-where the old stage's went round to the last, so
-`test_back_goes_to_the_song_before_and_round_from_the_first` can be
-ported only in part. `POST /rig/setlist/back` is no longer to be
-flagged as a route the page does not call once #317 merges, since its
-Back key posts it; #317 has not merged as this is written, so until it
-does the route is still unused here. `POST /rig/setlist/song` and
-`POST /rigs/<rig>/channels/add` stay flagged. *The merge's own fixes.*
+commits: the table held 514 ids then, and section 4 two, Back's.
+`POST /rigs/<rig>/channels/add` and `POST /rig/setlist/song` stay flagged. *The merge's own fixes.*
 Four of the switch's ported tests read the line as it was before #315.
 Three assigned or saved a pedal map that waits for a restart and read the
 result on the line; since #315 the line holds "Not playing yet" while it
@@ -10699,3 +10694,20 @@ on, or focused) is taken to say "Pedal sets it". It now holds the old rule
 for a wheel not meant and #315's for one rested on, and its row in
 `REPLACED-TESTS.md` is ported (part). **Not run** on the rig or on a
 phone. *(2026-12-06)*
+
+**The switch after Back (#317).** With master merged in, Back is on
+the Song plate, under Next. Its two old-page ids move to section 1 of
+`tests/REPLACED-TESTS.md`, both ported (part), and their old tests are
+removed with their rows. `test_back_goes_to_the_song_before_and_round_from_the_first`:
+the song before, the skip over a missing song and not an Undo step are
+held by `test_ui_desk_back.py`; the round is not, because the desk's Back
+stops at the first song (the owner was told and has not asked for it to
+go round). `test_back_and_leave_in_the_slim_row_keep_the_focus`: Back's
+focus is held; Leave's is not, the desk's Leave being the Setlists tab's.
+The table holds 516 ids and section 4 none: no old-page test is left
+failing. `POST /rig/setlist/back` is used again, by #317's Back, so it is
+no longer flagged as a route the page does not call; `POST
+/rig/setlist/song` and `POST /rigs/<rig>/channels/add` stay flagged.
+`freeze_health` in `test_ui_song_band.py`, which the switch had removed
+with its last users, is back for #317's tests. **Not run** on the rig or
+on a phone. *(2026-12-06)*

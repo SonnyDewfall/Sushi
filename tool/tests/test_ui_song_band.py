@@ -1,18 +1,15 @@
-"""The stage's song band while a setlist plays (#224, part 4).
+"""The stage's song band while a setlist plays (#224, part 4): rig.js's
+decisions (`songBand`, `bandSongs`, `nextControl`) imported into a bare
+page, as test_ui.py has them.
 
-Two layers, as test_ui.py has them: rig.js's decisions (`songBand`,
-`bandSongs`, `nextControl`) imported into a bare page, then the stage driven
-in Chromium against a real agent over `ui_fake.py` with a checkout in a
-temporary folder (`Served(save=True)`), whose setlist routes, song routes and
-/health band are the agent's own, reading real files there. With
-`pedals=True` the machine file has the FBV, C's job Next and D's Mute all,
-on a fake port the agent's real listener reads: a press of C here is that.
-
-What stands in for what, as in test_ui_setlists.py: the rigs beside the
-fake's own (`electric_board`, up) are `ui_fake.RIG_FILE` under other names,
-and a switch to one is `UiLifecycle.switch_held`'s, live. "A phone" is a
-viewport 390 px (and 320 px) wide, a tap is a click: no real touch screen,
-no real FBV, no Sushi, and nothing here has run on the rig.
+The stage went with the switch (step 14). Its Back is the desk's now, on
+the Song plate (#317, test_ui_desk_back.py; REPLACED-TESTS.md, BACK), and
+the rest of its band the Song plate's and the Setlists tab's
+(test_ui_desk_ported_song_band.py).
+`checkout`, `SONGS`, `health` and `freeze_health` stay here for the desk
+tests that import them. The bare page is served from a checkout in a
+temporary folder (`Served(save=True)`), where the rigs beside the fake's
+own (`electric_board`, up) are `ui_fake.RIG_FILE` under other names.
 """
 
 from __future__ import annotations
@@ -23,15 +20,13 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from test_ui import Page, blank, browser, expect, rigjs  # noqa: E402,F401
-from test_ui_setlists import until  # noqa: E402
+from test_ui import blank, browser, expect, rigjs  # noqa: E402,F401
 from ui_fake import RIG_FILE, Served  # noqa: E402
 
 RIGS = ("clean", "electric-chorus", "electric-delay", "fuzz-lead", "slapback", "ambient-swell", "vocal-only")
 # Twelve songs, as the mock-ups: song 3 is the rig up, song 7's rig is gone.
 SONGS = ("clean", "electric-chorus", "electric_board", "electric-delay", "fuzz-lead", "slapback", "gone-rig",
          "ambient-swell", "electric_board", "clean", "electric-delay", "vocal-only")
-WIDTHS = [320, 390, 1280]  # the stage's header widths (test_ui_stage.py)
 
 
 def checkout(s, songs=SONGS):
@@ -49,34 +44,6 @@ def served():
     with Served(save=True) as s:
         checkout(s)
         yield s
-
-
-@pytest.fixture
-def pedals_served():
-    with Served(save=True, pedals=True) as s:
-        checkout(s)
-        yield s
-
-
-def stage(browser, s, locked=True, width=1280, height=900):
-    page = Page(browser, s.url + "/#stage", width=width, height=height)
-    p = page.page
-    p.evaluate(f"localStorage.setItem('sushi-rig.locked', '{'on' if locked else 'off'}')")
-    p.reload()
-    p.wait_for_selector(".stage-screen .card")
-    return page
-
-
-def band(p):
-    return p.locator(".stage-head .song-band")
-
-
-def playing(s):
-    return s.save.state.get("setlist")
-
-
-def undo_title(p):
-    return p.locator("button.undo").get_attribute("title")
 
 
 def freeze_health(p):
@@ -223,61 +190,4 @@ def test_the_band_list_plays_any_song_but_the_current_and_the_missing(blank):
     assert (solo["tag"], solo["disabled"], solo["n"]) == (None, False, 3)
     assert solo["why"] == "Go to song 3 of gig, Solo (on lead): switches to lead where it is not up. Not an Undo step."
     assert items["busy"][2]["disabled"] and items["busy"][2]["why"] == "Wait: a song change is under way."
-
-
-# --------------------------------------------------------------------------- #
-# The stage, in the browser
-# --------------------------------------------------------------------------- #
-
-
-def test_back_goes_to_the_song_before_and_round_from_the_first(browser, served):
-    served.save.keep_setlist(("friday-crown", 1))
-    page = stage(browser, served, locked=False)
-    p = page.page
-    before = undo_title(p)
-    back = p.locator(".rig-row-stage button.song-back")
-    expect(back).to_have_text("Back")
-    expect(back).to_have_attribute("title", re.compile("^Back to song 1 of 12, clean: "))
-    back.click()
-    until(lambda: playing(served) == {"name": "friday-crown", "song": 0})
-    assert served.save.state["config_name"] == "clean"
-    expect(band(p).locator(".song-count")).to_have_text("1 / 12")
-    expect(p.locator(".activity .setlist-said strong")).to_have_text("Back")
-    # From song 1, round to the last, as C goes round the other way.
-    expect(back).to_have_attribute("title", re.compile("^Back to song 12 of 12, vocal-only, round from the first song to the last"))
-    back.click()
-    until(lambda: playing(served) == {"name": "friday-crown", "song": 11})
-    expect(band(p).locator(".song-count")).to_have_text("12 / 12")
-    # And over the missing song 7, from 8.
-    served.save.keep_setlist(("friday-crown", 7))
-    expect(back).to_have_attribute("title", re.compile("^Back to song 6 of 12, slapback, skipping 1 missing song"))
-    back.click()
-    until(lambda: playing(served) == {"name": "friday-crown", "song": 5})
-    assert undo_title(p) == before, "Back is not an Undo step"
-    page.close()
-
-
-def test_back_and_leave_in_the_slim_row_keep_the_focus(browser, served):
-    """The row is drawn again while the song change runs: the focus went to
-    the page. It comes back to Back, and after Leave (Back and Leave gone)
-    to Stop, the next button in the row."""
-    served.save.keep_setlist(("friday-crown", 2))
-    page = stage(browser, served, locked=False)
-    p = page.page
-    back = p.locator(".rig-row-stage button.song-back")
-    back.click()
-    until(lambda: playing(served) == {"name": "friday-crown", "song": 1})
-    expect(band(p).locator(".song-count")).to_have_text("2 / 12")
-    expect(back).to_be_enabled()
-    expect(back).to_be_focused()
-    # A key goes on from there: Enter is Back again.
-    p.keyboard.press("Enter")
-    until(lambda: playing(served) == {"name": "friday-crown", "song": 0})
-    expect(back).to_be_focused()
-    p.locator(".rig-row-stage button.song-leave").click()
-    until(lambda: playing(served) is None)
-    expect(band(p)).to_have_count(0)
-    expect(p.get_by_role("button", name="Stop clean")).to_be_focused()
-    page.close()
-
 
