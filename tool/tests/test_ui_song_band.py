@@ -79,6 +79,24 @@ def undo_title(p):
     return p.locator("button.undo").get_attribute("title")
 
 
+def freeze_health(p):
+    """/health answered with what it said when this is called, for as long
+    as the route stays: the page goes on showing the band as it was while
+    something changes under it, as it does between two polls."""
+    frozen = {}
+
+    def answer(route):
+        if "body" not in frozen:
+            r = route.fetch()
+            frozen.update(body=r.text(), status=r.status)
+        route.fulfill(status=frozen["status"], body=frozen["body"], content_type="application/json")
+
+    pattern = re.compile(r"/health$")
+    with p.expect_response(pattern):
+        p.route(pattern, answer)
+    return pattern
+
+
 # --------------------------------------------------------------------------- #
 # The decisions, pure (rig.js)
 # --------------------------------------------------------------------------- #
