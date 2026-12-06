@@ -375,9 +375,25 @@ function noteElsewhere(log, agentStart) {
 
 function fail(title, result, action = null) {
   state.failures.unshift({ title, reason: result.reason, code: result.code || null, action, at: new Date(), lock: !!result.lock,
-    // The desk's own few words for it, where it has them (`R.deskLifecycleWords`).
-    words: result.words || null });
+    // The desk's own few words for it, where it has them (`R.deskLifecycleWords`),
+    // and a lifecycle refusal's op, for when it is over (`R.deskRefusalOver`);
+    // a restart's words for when it is seen to have left no rig up (`downWords`).
+    words: result.words || null, op: result.op || null, downWords: result.downWords || null });
   state.failures.length = Math.min(state.failures.length, 4);
+}
+
+// A refused start or restart of this page's, as each poll sees the rig
+// after it (`R.deskRefusalOver`): no rig up, noted, and a restart's words
+// then say Start, as the agent's record of it does; a rig up since, over,
+// so it goes from the line to Messages' past, as the lamp's own item does.
+function noteRefusalsOver(health) {
+  for (const f of [...state.failures]) {
+    const over = R.deskRefusalOver(f, health);
+    if (over === "down") {
+      f.down = true;
+      if (f.downWords) f.words = f.downWords;
+    } else if (over === "over") state.failures.splice(state.failures.indexOf(f), 1);
+  }
 }
 
 // Which rig this is, beyond its processors' names: a switch can bring up a
@@ -556,6 +572,8 @@ async function refreshMidi(force = false) {
   const answer = await request("GET", "/midi");
   if (state.midiFor !== run) return false;
   state.midi = answer;
+  // The run it answered for: one read before a restart says what waited then.
+  state.midiRun = run;
   return true;
 }
 
@@ -677,6 +695,7 @@ async function poll() {
     const another = !!due && due.rig !== state.pluginsRig;
     state.health = health;
     noteLastRig(health);
+    noteRefusalsOver(health);
     // Each control's light, from /health's counts (#192): a count that moved since the last poll lights it.
     state.pedalUi.lights = R.pedalLights(state.pedalUi.lights, health, pedalBoard().controller, Date.now());
     state.live = live;
@@ -975,6 +994,12 @@ function valueField(aria, commit, name = null) {
     // from the field: leaving it commits what was typed, as a blur does,
     // and the field then follows the value again.
     release() { if (document.activeElement === input) input.blur(); },
+    // What was typed, forgotten unsent: for a field about to be taken out
+    // of the page, its text given to the field built in its place.
+    forget() { dirty = false; delete input.dataset.typed; },
+    // What was typed, dropped: the field shows the value again, and a blur
+    // after sends nothing (a strip kept across a change of rig).
+    drop() { refresh(); },
     show(text) {
       shown = text;
       if (document.activeElement !== input) { input.value = text; clearBad(); }
@@ -1098,14 +1123,26 @@ window.addEventListener("scroll", () => { pageScrolledAt = Date.now(); }, { capt
 
 // The wheel over `el`, given to `turn(event)` when `R.takesWheel` says it is
 // the control's, and left to the page (no preventDefault) when not.
-function wheelControl(el, settable, turn) {
+// `refused`, where given: for a wheel meant for the control (as the rule
+// above has it, were it settable) while it is not, what to say instead
+// (`{text, title}`), or null. Said, the wheel is the control's ("Pedal
+// sets it" on a fader a pedal drives, as a press and a key say it);
+// nothing to say, it is the page's, as ever: a fader held in Play, say,
+// is scrolled past under a thumb.
+function wheelControl(el, settable, turn, refused = null) {
   let enteredAt = null;
   el.addEventListener("pointerenter", () => { enteredAt = Date.now(); });
   el.addEventListener("pointerleave", () => { enteredAt = null; });
   el.addEventListener("wheel", (event) => {
     const now = Date.now();
     if (enteredAt === null) enteredAt = now;  // arrived under a still pointer: the rest starts now
-    if (!R.takesWheel({ settable: settable(), focused: document.activeElement === el, now, enteredAt, scrolledAt: pageScrolledAt })) {
+    const meant = { focused: document.activeElement === el, now, enteredAt, scrolledAt: pageScrolledAt };
+    if (!R.takesWheel({ settable: settable(), ...meant })) {
+      const no = refused && R.takesWheel({ settable: true, ...meant }) ? refused() : null;
+      if (no) {
+        event.preventDefault();
+        deskRefuse(no);
+      }
       return;
     }
     event.preventDefault();
@@ -1802,7 +1839,8 @@ async function lifecycle(op, name, opts = {}) {
     // dropping them is a second, deliberate tap, never the default.
     const discard = op === "restart" && answer.code === "unsaved"
       ? { label: "Restart anyway", run: () => lifecycle("restart", name, { ...opts, discard: true }) } : null;
-    fail(said.title, { reason: said.reason, code: answer.code, words: R.deskLifecycleWords(op, name, answer) }, discard);
+    fail(said.title, { reason: said.reason, code: answer.code, words: R.deskLifecycleWords(op, name, answer), op,
+      downWords: op === "restart" ? R.deskLifecycleWords(op, name, answer, { down: true }) : null }, discard);
   }
   render();
   kick();
@@ -3820,10 +3858,14 @@ function deskFrame() {
   const regions = { lamps: new Map() };
   regions.rigName = h("span", { class: "desk-rig-name" });
   regions.rigWord = h("span", { class: "desk-rig-word" });
+  // Beside Up, "Unmeasured" (`R.deskMeasured`), at the line's right in a
+  // place of its own, so it coming and going moves nothing.
+  regions.rigMeasured = h("span", { class: "desk-rig-measured" });
   // The Rig plate's well is a key (the plan's pull request 10): pressed, the
   // panel opens on the rigs. Its place and size are the well's, as they were.
   regions.rigWell = h("button", { type: "button", class: "desk-well desk-rig-well", "data-opener": "rig",
-    "aria-controls": "desk-panel", onclick: () => deskLibraryPress("rig") }, regions.rigName, regions.rigWord);
+    "aria-controls": "desk-panel", onclick: () => deskLibraryPress("rig") }, regions.rigName,
+  h("span", { class: "desk-rig-line" }, regions.rigWord, regions.rigMeasured));
   const lamps = R.DESK_LAMPS.map(([key, label]) => {
     const el = h("span", { class: "desk-lamp", role: "listitem", "data-lamp": key },
       h("span", { class: "desk-led", "aria-hidden": "true" }), h("span", { class: "desk-lamp-label" }, label));
@@ -3852,7 +3894,10 @@ function deskFrame() {
   regions.edit = deskKey("desk-edit", "Edit", { "aria-pressed": "false",
     onclick: () => modeDo(R.modePress(state.locked, state.armed, "edit")) });
   regions.msgTime = h("span", { class: "desk-msg-time" });
-  regions.msgText = h("span", { class: "desk-msg-text" });
+  // The words in a span of their own, so a phone can clamp them to two
+  // lines and keep them in the middle of the text's fixed box.
+  regions.msgWords = h("span", { class: "desk-msg-clamp" });
+  regions.msgText = h("span", { class: "desk-msg-text" }, regions.msgWords);
   // The live region is the words alone (time and text), so the key laid
   // over the line, its title and aria-expanded changing, is not in it.
   regions.msg = h("div", { class: "desk-well desk-msg" },
@@ -4277,8 +4322,12 @@ function deskRackPlate(regions) {
   // one to the open chain. Past the tabs, before the count, in its own place.
   regions.rackAdd = deskKey("desk-rack-add", "Add", { "data-opener": "add", "aria-controls": "desk-panel",
     onclick: () => deskLibraryPress("add") });
+  // What each marked tab's dot is about, in words, for its accessible
+  // description (TABMARKS; the review of #316): never drawn, and outside
+  // the tabs, so a tab's name and text are its own.
+  regions.rackTabNotes = h("div", { class: "desk-tab-notes", hidden: true });
   regions.rackHead = h("div", { class: "desk-rack-head" }, h("span", { class: "desk-legend", "aria-hidden": "true" }, "Rack"),
-    regions.rackTabs, regions.rackAdd, regions.rackCount);
+    regions.rackTabs, regions.rackAdd, regions.rackCount, regions.rackTabNotes);
   regions.rackPlate = h("section", { class: "desk-plate desk-rack", "aria-label": "Rack" },
     regions.rackHead,
     // The panel before the frame in the page, though drawn over it: what
@@ -4483,8 +4532,10 @@ function deskPanelClose(refocus) {
 // value back). The focus goes back to More from the panel, More, or nowhere.
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.defaultPrevented || state.screen !== "desk" || !state.deskPanel.open) return;
-  // A unit being dragged: Escape is the drag's, which lets it go.
+  // A unit being dragged, or a rig carried into a setlist: Escape is the
+  // drag's, which lets it go.
   if (deskDrag && deskDrag.phase === "drag") return;
+  if (deskSongDrag && deskSongDrag.moved) return;
   event.preventDefault();
   const active = document.activeElement;
   const regions = state.regions;
@@ -4750,12 +4801,30 @@ function renderDeskRack(regions) {
         // itself: the tab taken is brought wholly into sight.
         el.scrollIntoView({ block: "nearest", inline: "nearest" });
       },
-    }, t.label)));
+    }, t.label, h("span", { class: "desk-tab-mark", "aria-hidden": "true" }))));
+    regions.rackTabNotes.replaceChildren(...tabs.map((t) => h("span", { id: `desk-tab-note-${encodeURIComponent(t.id)}` })));
   }
+  // What each tab says of what is behind it, open or not (TABMARKS, the old
+  // rack's `tabMarks`): an amp fault on the amp's tab, a refused change on
+  // its plugin's. A dot of its own place, always there, so one coming or
+  // going moves nothing; what it is about is in the tab's title.
+  const place = kept.model ? deskAmpPlace(regions, tabs, kept.run) : null;
+  const marks = R.deskTabMarks(tabs, kept.model, { failed: state.failed.keys(), amp: deskAmpCard(),
+    ampOn: place && !place.waiting ? place.on : null });
   for (const el of regions.rackTabs.children) {
     const on = el.dataset.tab === open;
     el.setAttribute("aria-selected", String(on));
     el.tabIndex = on ? 0 : -1;
+    const mark = marks[el.dataset.tab];
+    el.classList.toggle("marked", !!mark && mark.marked);
+    if (mark && el.title !== mark.title) el.title = mark.title;
+    // What the dot is about, the tab's accessible description (the dot is
+    // hidden; its words are read through `aria-describedby`, hidden or not).
+    const words = document.getElementById(`desk-tab-note-${encodeURIComponent(el.dataset.tab)}`);
+    const note = mark && mark.marked ? mark.title.split("\n").slice(1).join(" ") : "";
+    if (words) deskText(words, note);
+    if (note && words) el.setAttribute("aria-describedby", words.id);
+    else el.removeAttribute("aria-describedby");
   }
   // On a phone the tabs wrap into rows (`R.deskTabGrid`), decided by how
   // many there are and the row's width: a rig loading with other channels,
@@ -4957,6 +5026,8 @@ function deskUnitSlot(slot, unit, i, track) {
   // Its keys and ears, drawn in place every time: a neighbour moved or
   // added from elsewhere changes where it can go, and must not rebuild it.
   else if (slot.keys) drawDeskKeys(slot, unit, track, i);
+  // And what it is (mono after a stereo plugin moved before it).
+  if (unit && slot.mono) drawDeskLabel(slot, unit);
 }
 
 function deskUnitParts(slot, unit, dials) {
@@ -4964,7 +5035,7 @@ function deskUnitParts(slot, unit, dials) {
   const parts = [
     left,
     h("span", { class: "desk-unit-tape", style: `background:${swatch(unit)}`, "aria-hidden": "true" }),
-    h("span", { class: "desk-unit-name", title: unit.name }, unit.name),
+    deskUnitLabel(slot, unit),
     h("div", { class: "desk-dials" }, dials.map((c) => deskDial(unit, c))),
     deskUnitKeys(slot, unit),
     deskLight(unit, slot),
@@ -4972,6 +5043,44 @@ function deskUnitParts(slot, unit, dials) {
   ];
   slot.keys.ears = [left, right];
   return parts;
+}
+
+// A unit's name, and under it a line of what it is: the plugin's own name
+// (PLUGNAME, `R.deskPluginName`: the library's, which may come after the
+// rack is drawn) and its mono mark (MONOMARK, `R.deskMono`), each in a
+// place always there, drawn in place by `drawDeskLabel` as the library
+// answers and the chain round it changes: never a rebuild.
+function deskUnitLabel(slot, unit) {
+  slot.plugin = h("span", { class: "desk-unit-plugin" });
+  slot.mono = h("span", { class: "desk-unit-mono" });
+  const el = h("span", { class: "desk-unit-label" },
+    h("span", { class: "desk-unit-name", title: unit.name }, unit.name),
+    h("span", { class: "desk-unit-sub" }, slot.plugin, slot.mono));
+  drawDeskLabel(slot, unit);
+  return el;
+}
+
+function drawDeskLabel(slot, unit) {
+  const plugin = R.deskPluginName(unit, state.names);
+  deskText(slot.plugin, plugin.text);
+  if (slot.plugin.title !== plugin.title) slot.plugin.title = plugin.title;
+  const mono = R.deskMono(unit.monoNote);
+  deskText(slot.mono, mono.label);
+  slot.mono.classList.toggle("mono-on", mono.shown);
+  slot.mono.classList.toggle("mono-warn", mono.warn);
+  // Shown, an image named by its title (a span's aria-label alone is not
+  // read: the review of #316); hidden, nothing to a screen reader.
+  if (mono.shown) {
+    slot.mono.title = mono.title;
+    slot.mono.setAttribute("role", "img");
+    slot.mono.setAttribute("aria-label", mono.title);
+    slot.mono.removeAttribute("aria-hidden");
+  } else {
+    slot.mono.removeAttribute("title");
+    slot.mono.removeAttribute("role");
+    slot.mono.removeAttribute("aria-label");
+    slot.mono.setAttribute("aria-hidden", "true");
+  }
 }
 
 // A unit's ear: its handle (the owner, 2 Dec 2026: "Drag should be on the
@@ -5203,6 +5312,151 @@ document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || !deskDrag || deskDrag.phase !== "drag" || event.defaultPrevented) return;
   event.preventDefault();
   deskDragCancel();
+});
+
+// A rig dragged into a setlist (SETLISTDRAG, the old drawer's drag into the
+// song list): the Setlists tab's Add, the rig chosen, taken by the desk's
+// drag rules: a press is a drag once it has gone DESK_DRAG_START px (on a
+// phone, once held still a moment, `deskTouchHeld`, so a swipe scrolls);
+// held in Play, as Add is (a press says why, and no drag starts); while it
+// is held, the gap it would land in is drawn over the songs
+// (`R.deskSongGap`), the panel scrolling near its edges
+// (`R.deskDragScroll`); let go over the songs, it is added there, one Undo
+// step (`setlistApply`, as Add); let go elsewhere, or Escape, nothing is
+// sent. A press let go unmoved is Add, at the place chosen.
+let deskSongDrag = null;
+// The click that ends a drag, or follows one Escape let go, is not an Add.
+// Set as the drag ends; cleared by the next press, so a click that never
+// came (a finger's drag sends none) does not eat the next tap's, and by
+// the next Enter or Space; a key's click is never eaten
+// (`R.deskSongDragEats`, the re-review of #316).
+let deskSongDragAte = false;
+
+function deskSongDragBind(s, key) {
+  key.addEventListener("pointerdown", (event) => {
+    deskSongDragAte = false;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (deskSongDrag || deskDrag) return;
+    if (deskTouch(event)) { deskTouchHeld(key, event, (e) => deskSongDragStart(s, key, e, true)); return; }
+    deskSongDragStart(s, key, event, false);
+  });
+  key.addEventListener("pointermove", (event) => {
+    const d = deskSongDrag;
+    if (!d || event.pointerId !== d.pointer) return;
+    d.x = event.clientX;
+    d.y = event.clientY;
+    if (!d.moved && Math.hypot(d.x - d.x0, d.y - d.y0) < DESK_DRAG_START) return;
+    if (!d.moved) deskSongDragLift(d);
+    deskSongDragDraw(d);
+  });
+  key.addEventListener("pointerup", (event) => {
+    const d = deskSongDrag;
+    if (!d || event.pointerId !== d.pointer) return;
+    if (!d.moved) { deskSongDragClear(); return; }   // a press: Add, by its click
+    deskSongDragAte = true;
+    const at = d.over ? d.gap : null;
+    deskSongDragClear();
+    if (at !== null) setlistApply({ op: "add", rig: d.rig, at }, d.open);
+    else render();
+  });
+  key.addEventListener("pointercancel", () => deskSongDragClear());
+  key.addEventListener("lostpointercapture", () => { if (deskSongDrag && deskSongDrag.key === key) deskSongDragClear(); });
+  key.addEventListener("touchmove", (event) => { if (deskSongDrag && deskSongDrag.moved) event.preventDefault(); }, { passive: false });
+  key.addEventListener("click", (event) => {
+    if (!R.deskSongDragEats(deskSongDragAte, event.detail)) return;
+    deskSongDragAte = false;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+  }, true);
+}
+
+// Taken only where Add would act now: a rig chosen, a setlist open, in
+// Edit, nothing else being written (its view, `R.deskSetlistKeys`).
+function deskSongDragStart(s, key, event, held) {
+  const got = state.regions && state.regions.libViews ? state.regions.libViews.get("s:add") : null;
+  const open = openSetlist();
+  const rig = state.deskLib.addRig;
+  const gate = R.deskSongDragGate(got ? got.view : null, { open, rig });
+  if (!gate.ok) {
+    if (held && gate.say) deskRefuse(gate.say);   // held on a phone: said as a press is
+    return;
+  }
+  try { key.setPointerCapture(event.pointerId); } catch { /* a synthetic pointer */ }
+  deskSongDrag = { s, key, pointer: event.pointerId, rig, open, x0: event.clientX, y0: event.clientY,
+    x: event.clientX, y: event.clientY, moved: false, over: false, gap: 0, frame: null };
+  if (held) { deskSongDragLift(deskSongDrag); deskSongDragDraw(deskSongDrag); }
+}
+
+function deskSongDragLift(d) {
+  d.moved = true;
+  d.key.classList.add("lifted");
+  d.s.songs.classList.add("dragging");
+  deskSongDragScrolling();
+}
+
+// The gap under the pointer, over the songs; none elsewhere.
+function deskSongDragDraw(d) {
+  const songs = d.s.songs;
+  const section = songs.closest(".desk-lib-section");
+  const rows = [...songs.children].filter((el) => el.matches(".desk-lib-song"));
+  const box = section.getBoundingClientRect();
+  const first = rows.length ? rows[0].getBoundingClientRect() : songs.getBoundingClientRect();
+  const row = rows.length ? first.height : 0;
+  const pitch = rows.length > 1 ? rows[1].getBoundingClientRect().top - first.top : row + 8;
+  // Over the Songs section, and the space under its last song.
+  d.over = R.deskSongOver(d.x, d.y, box, pitch, row);
+  if (!d.over) { d.s.gap.hidden = true; return; }
+  d.gap = R.deskSongGap(d.y, first.top, pitch, row, rows.length);
+  const says = R.deskSongGapSays(d.gap, d.rig, d.open.name);
+  const line = d.s.gap.firstChild;
+  deskText(line, says.label);
+  d.s.gap.title = says.title;
+  // Centred on the space between two songs (before the first, after the last).
+  const y = first.top - box.top + d.gap * pitch - (pitch - row) / 2;
+  d.s.gap.style.top = `${Math.round(rows.length ? y : first.top - box.top)}px`;
+  d.s.gap.hidden = false;
+}
+
+// Near the panel's top or bottom, it scrolls, a little each frame.
+function deskSongDragScrolling() {
+  const d = deskSongDrag;
+  if (!d || !d.moved) return;
+  const frame = d.s.songs.closest(".desk-panel-scroll");
+  if (frame) {
+    const box = frame.getBoundingClientRect();
+    const by = R.deskDragScroll(d.y, box.top, box.bottom);
+    if (by) {
+      const was = frame.scrollTop;
+      frame.scrollTop = was + by;
+      if (frame.scrollTop !== was) deskSongDragDraw(d);
+    }
+  }
+  d.frame = requestAnimationFrame(deskSongDragScrolling);
+}
+
+function deskSongDragClear() {
+  const d = deskSongDrag;
+  if (!d) return;
+  deskSongDrag = null;
+  cancelAnimationFrame(d.frame);
+  try { if (d.key.hasPointerCapture(d.pointer)) d.key.releasePointerCapture(d.pointer); } catch { /* gone */ }
+  d.key.classList.remove("lifted");
+  d.s.songs.classList.remove("dragging");
+  d.s.gap.hidden = true;
+}
+
+// A key that clicks clears it, as a press does: the click it would have
+// eaten was never coming, and a key's own click is Add.
+document.addEventListener("keydown", (event) => {
+  if (R.DESK_SONG_DRAG_KEYS.includes(event.key)) deskSongDragAte = false;
+}, true);
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !deskSongDrag || !deskSongDrag.moved || event.defaultPrevented) return;
+  event.preventDefault();
+  deskSongDragClear();
+  // Let go after, over Add, it is still no Add (the review of #316).
+  deskSongDragAte = true;
+  render();
 });
 
 // A dial: a knob's gestures and calls (`bindGestures`; `parameterIo` or
@@ -5979,6 +6233,9 @@ async function deskAmpOfferPress() {
 // The cap's height in px (style.css, `.desk-fader-cap`): the fader's travel
 // is its box less the cap, the cap's middle on the value.
 const DESK_CAP = 24;
+// How long a level half typed into a strip taken out waits for its
+// channel's strip to come back, to be given to it (TYPEDVOL): rig.js's.
+const DESK_GIVE_BACK_MS = R.DESK_GIVE_BACK_MS;
 
 function deskMixPlate(regions) {
   regions.mixCount = h("span", { class: "desk-mix-count", role: "status" });
@@ -6014,6 +6271,9 @@ function deskBlankStrip() {
     h("span", { class: "desk-socket desk-strip-db" }), h("span", { class: "desk-socket desk-strip-more" }));
 }
 
+// A strip's own parts (`R.DESK_STRIP_OWN`): a press on them is theirs, not its tab's.
+const DESK_STRIP_OWN = R.DESK_STRIP_OWN.join(", ");
+
 // A channel's strip, built once for the channel `{name, send}`.
 function deskStrip(ch) {
   const s = { name: ch.name, send: ch.send };
@@ -6026,11 +6286,36 @@ function deskStrip(ch) {
   // lane PR 9 kept beside the track, its height the fader's travel: empty,
   // its room kept, where the channel is in no blend (`deskCuffLane`).
   s.cuffs = h("span", { class: "desk-fader-cuffs", "aria-hidden": "true" });
-  s.db = h("span", { class: "desk-well desk-strip-db", "aria-hidden": "true" });
+  // Its level, a field to type one into (TYPEDVOL, the old strip's): what
+  // is typed is the player's until it is left or entered, whatever is drawn
+  // meanwhile (`valueField` never writes into a field that has the focus),
+  // and the strip is kept by its channel's name, so a redraw keeps it.
+  s.dbField = valueField(`${ch.name} volume value`, (text) => s.typed(text), `desk-volume-${ch.name}`);
+  s.db = s.dbField.input;
+  s.db.classList.add("desk-well", "desk-strip-db");
+  s.db.dataset.focus = "db";
   s.more = deskKey("desk-strip-more", R.DESK_MORE_WORDS, { "data-focus": "more", "aria-controls": "desk-panel",
     onclick: () => deskMorePress(ch.name, "channel") });
   s.el = h("section", { class: "desk-strip", "data-channel": ch.name, "aria-label": `${ch.name} channel` },
     s.label, h("div", { class: "desk-strip-fader" }, s.cuffs, s.fader), s.db, s.more);
+  // A press on the strip off its own controls opens its chain's tab
+  // (STRIPTAB, `R.deskStripTab`): pressed and let go there, so a fader drag
+  // let go over the strip, or a press on the level, its cuffs or More, does
+  // what it does and nothing else. A swipe on a phone scrolls (no click).
+  // Which parts are its own, and the rule, are rig.js's (`R.DESK_STRIP_OWN`,
+  // `R.deskStripPressOpens`); the press is seen as it starts, before any
+  // part (the level's field) keeps it to itself.
+  let down = null;
+  s.el.addEventListener("pointerdown", (event) => { down = !!event.target.closest(DESK_STRIP_OWN); }, true);
+  s.el.addEventListener("click", (event) => {
+    const from = down;
+    down = null;
+    if (!R.deskStripPressOpens(from, !!event.target.closest(DESK_STRIP_OWN))) return;
+    const regions = state.regions;
+    const at = R.deskStripTab(s.name, R.rackTabs(regions && regions.rackKept ? regions.rackKept.model : null),
+      regions ? regions.rackOpen : null);
+    if (at.tab && !at.current) chooseTab(at.tab);
+  });
   deskFaderBind(s);
   deskCuffLane(s);
   return s;
@@ -6245,14 +6530,16 @@ function deskFaderBind(s) {
     s.fader.setAttribute("aria-valuenow", String(R.volumeSlider(live ? dbNow() : null, max)));
     s.fader.setAttribute("aria-valuetext", d.valuetext);
     s.fader.setAttribute("aria-label", d.aria);
-    deskText(s.db, d.text);
+    s.dbField.show(d.text);
     const failed = state.failed.get(key);
     deskHold(s.fader, d.held);
     if (!d.held && d.off) s.fader.setAttribute("aria-disabled", "true");
     s.fader.classList.toggle("off", !d.held && !!d.off);
     s.fader.classList.toggle("failed", !!failed);
     s.fader.title = failed ? `${d.title}\nRefused: ${failed}` : d.title;
-    s.db.title = s.fader.title;
+    // The field's own title while what was typed in it is not a level
+    // (`valueField`'s why), the fader's otherwise.
+    if (!s.db.hasAttribute("aria-invalid")) s.db.title = s.fader.title;
   };
   // A level sent as the old fader sends it: one sender per control, the
   // newest value winning, never two in flight. A drag sends where the
@@ -6330,19 +6617,40 @@ function deskFaderBind(s) {
     if (!next.unchanged) set(next.db);
   });
   // The wheel, when settable and meant (`wheelControl`), as the old fader's.
+  // Not settable, only a fader a pedal drives says so to it ("Pedal sets
+  // it"); held in Play, or with no rig, the wheel is the page's.
   wheelControl(s.fader, () => !refusal(), (event) => {
+    // A level half typed is committed first (`R.DESK_TYPED_ON_GESTURE`), so
+    // the wheel moves on from it and no blur after sends it over the wheel.
+    if (R.DESK_TYPED_ON_GESTURE.wheel === "commit") s.dbField.release();
     const { notches, rest } = R.wheelNotches(wheelRest, event.deltaY, event.deltaMode);
     wheelRest = rest;
     if (!notches) return;
     const next = R.volumeStepped(dbNow(), notches, event.shiftKey, null, max, false);
     if (!next.unchanged) set(next.db);
-  });
+  }, () => { const v = view(); return driven && !v.held ? v.off : null; });
+  // A level typed into its field (`R.deskVolumeTyped`): sent as a key's is;
+  // held in Play, said on the line, nothing sent.
+  s.typed = (text) => {
+    const said = R.deskVolumeTyped(text, view(), max);
+    if (!said.ok) {
+      if (said.refused) deskRefuse(said.refused);
+      return { ok: false, why: said.why };
+    }
+    set(said.db);
+    return { ok: true, text: view().text };
+  };
+  // The fader's own gestures take the value from the field: what was typed
+  // is committed first, as the old fader's do.
+  s.fader.addEventListener("pointerdown", () => { if (R.DESK_TYPED_ON_GESTURE.press === "commit") s.dbField.release(); }, true);
+  s.fader.addEventListener("keydown", () => { if (R.DESK_TYPED_ON_GESTURE.key === "commit") s.dbField.release(); }, true);
   s.redraw = () => { draw(current); if (s.drawCuffs) s.drawCuffs(); };
   s.update = (ctx) => {
     live = !!ctx.live;
     s.live = live;
     if (s.drawCuffs) s.drawCuffs();
-    driven = live ? blendOf(s.name) : null;
+    // Which pedal, and how, for its title: GET /midi's map beside the file's.
+    driven = live ? R.deskDriver(s.name, blendOf(s.name), pedalBoard()) : null;
     if (ctx.live) ctrl = R.gainControl(ctx.live, s.send);
     // Mid-drag, with a value on its way, the cap stays under the hand.
     if (drag && sender.busy(key)) { draw(current); return; }
@@ -6358,12 +6666,29 @@ function renderDeskMix(regions) {
   const channels = R.deskMixChannels(regions.rackKept.model);
   const strips = regions.mixStrips;
   const frame = regions.mixFrame;
+  // Another run (a switch, a restart, the rig down): what was typed into a
+  // strip is dropped, the strips being kept by channel and send, so it is
+  // never sent to the rig after (`R.deskTypedKept`, the review of #316).
+  // Only between two answers heard: a /health that failed is no new run
+  // (`R.deskRunHeard`, the re-review).
+  const run = R.deskRunHeard(state.health, regions.mixRun);
+  if (!R.deskTypedKept(regions.mixRun ?? run, run)) for (const s of strips.values()) s.dbField.drop();
+  regions.mixRun = run;
   const active = document.activeElement;
   const from = active && frame.contains(active) ? active.closest(".desk-strip") : null;
   const keep = from && from.dataset.channel ? { channel: from.dataset.channel, focus: active.dataset.focus || null } : null;
+  // A level half typed into a strip that must be built again (its send is
+  // another now): given to the new strip's field, still to commit.
+  const typing = keep && keep.focus === "db" && active.dataset.typed === "1" ? active.value : null;
   for (const [name, s] of [...strips]) {
     const ch = channels.find((c) => c.name === name);
     if (ch && ch.send === s.send) continue;
+    // Its typed level is not sent to the send that has gone as the strip
+    // leaves (Chrome blurs a field it takes out): it is given back below.
+    if (typing !== null && keep.channel === name) {
+      s.dbField.forget();
+      regions.mixGiveBack = { channel: name, value: typing, run, until: performance.now() + DESK_GIVE_BACK_MS };
+    }
     s.el.remove();
     strips.delete(name);
     state.unitUpdaters.delete(`mix ${name}`);
@@ -6397,6 +6722,26 @@ function renderDeskMix(regions) {
     const again = s ? s.el.querySelector(`[data-focus="${CSS.escape(keep.focus)}"]`) : null;
     if (again) again.focus({ preventScroll: true });
   }
+  // The level half typed into a strip taken out, given to its channel's new
+  // strip, where nothing else has taken the focus since: in this render, or
+  // the next ones a moment after (the channel can be missing from a read in
+  // between, its strip gone and back).
+  // Whether to give it, wait or drop it is rig.js's (`R.deskGiveBack`): the
+  // moment, the run it was typed on, and where the focus is.
+  const give = regions.mixGiveBack;
+  const idle = document.activeElement === document.body || document.activeElement === null;
+  const giving = R.deskGiveBack(give, { now: performance.now(), run, idle, has: strips.has(give ? give.channel : null),
+    onField: !!give && strips.has(give.channel) && document.activeElement === strips.get(give.channel).db });
+  if (giving === "drop") {
+    regions.mixGiveBack = null;
+  } else if (giving === "give") {
+    regions.mixGiveBack = null;
+    const field = strips.get(give.channel).db;
+    field.focus({ preventScroll: true });
+    field.value = give.value;
+    field.dispatchEvent(new Event("input"));  // typed: committed when it is left
+    field.setSelectionRange(give.value.length, give.value.length);
+  }
   const count = R.deskMixCount(channels, shown);
   deskText(regions.mixCount, count.label);
   regions.mixCount.title = count.title;
@@ -6415,7 +6760,14 @@ function deskStripInSight(regions, el) {
 // Each strip's More, once the panel is settled: held in Play, open while
 // the panel shows its channel (`R.deskChannelMore`).
 function drawDeskMixKeys(regions) {
+  const tabs = R.rackTabs(regions.rackKept.model);
   for (const s of regions.mixStrips.values()) {
+    // The open tab's strip marked (STRIPTAB), its title saying a press opens it.
+    const at = R.deskStripTab(s.name, tabs, regions.rackOpen);
+    s.el.classList.toggle("chain-open", at.current);
+    if (at.current) s.el.setAttribute("aria-current", "true");
+    else s.el.removeAttribute("aria-current");
+    if (s.label.title !== at.title) s.label.title = at.title;
     const more = R.deskChannelMore(s.name, { locked: state.locked, open: R.deskPanelShows(state.deskPanel.open, "channel", s.name) });
     deskHold(s.more, more.held);
     s.more.classList.toggle("open", more.open);
@@ -6848,11 +7200,15 @@ function deskLibraryBody() {
   s.rig = h("div", { class: "desk-lib-pick" });
   s.place = h("div", { class: "desk-lib-pick desk-lib-place" });
   s.add = key("s:add", "desk-lib-mid");
+  deskSongDragBind(s, s.add);
+  // Where a rig dragged by Add would land (SETLISTDRAG): over the songs,
+  // drawn over them, so nothing moves for it.
+  s.gap = h("div", { class: "desk-song-gap", "aria-hidden": "true", hidden: true }, h("span", { class: "desk-song-gap-says" }));
   s.name = field("desk-setlist-name", "New setlist's name", "e.g. friday-crown", (v) => { state.setlistUi.newName = v; });
   s.create = key("s:create", "desk-lib-wide");
   s.el = h("div", { class: "desk-lib-tab", "data-tab": "setlists" },
     section("Setlist", "setlist", row(s.pick, s.leave, s.del), s.says),
-    section("Songs", "songs", s.songs),
+    section("Songs", "songs", s.songs, s.gap),
     section("Add a song", "add", row(s.rig, s.place, s.add)),
     section("New setlist", "new", row(s.name, s.create)));
 
@@ -6911,7 +7267,12 @@ function deskLibraryBody() {
     R.deskHelpLinks().map((l) => h("li", { class: "desk-help-item" },
       h("a", { class: "desk-key desk-help-link", href: l.href, title: l.title, "data-help": l.which }, l.label))));
   hp.vis = deskVisualiserParts();
-  hp.el = h("div", { class: "desk-lib-tab", "data-tab": "help" }, section("User guide", "guide", hp.list), hp.vis.el);
+  // The address to open on a phone (PHONEURL, the old rack's "Agent on …"
+  // line), last, so nothing above it moves for it: a row a key high, each
+  // address a link, or a word where there is none (`R.deskPhone`).
+  hp.phone = h("div", { class: "desk-lib-row desk-phone-row", role: "group", "aria-label": "Phone" });
+  hp.el = h("div", { class: "desk-lib-tab", "data-tab": "help" }, section("User guide", "guide", hp.list), hp.vis.el,
+    section("Phone", "phone", hp.phone));
 
   lib.el = h("div", { class: "desk-lib", hidden: true }, r.el, s.el, g.el, t.el, d.el, m.el, hp.el);
   return lib;
@@ -6969,7 +7330,7 @@ function deskLibraryDraw(regions, tab, track) {
   else if (tab === "plugins") deskPluginsDraw(lib, views, track);
   else if (tab === "takes") deskTakesDraw(lib, views);
   else if (tab === "pedals") deskPedalsDraw(lib, views);
-  else if (tab === "help") deskVisualiserDraw(lib.help.vis);
+  else if (tab === "help") { deskVisualiserDraw(lib.help.vis); deskPhoneDraw(lib.help.phone); }
   // Messages is drawn once the line's own are gathered (`deskMessagesDraw`,
   // at `renderDesk`'s end); Help's guide is built once and does not change.
   const shown = lib[tab].el;
@@ -6978,6 +7339,18 @@ function deskLibraryDraw(regions, tab, track) {
     if (got) deskLibKeyDraw(el, got.view);
   }
   regions.libArmed = [...views.values()].some((v) => v.view.armed);
+}
+
+// Help's Phone row (PHONEURL): what the agent last said of where it
+// listens, kept while it does not answer.
+function deskPhoneDraw(el) {
+  if (!state.health || !state.health.ok) return;
+  const view = R.deskPhone((state.health.body.agent || {}).listen ?? null, location.host);
+  el.title = view.title;
+  patch(el, JSON.stringify(view), () => (view.word
+    ? h("span", { class: "desk-well desk-phone-word" }, view.word)
+    : view.urls.map((u) => h("a", { class: "desk-key desk-phone-link", href: u.url, title: `${u.label ? `${u.label}: ` : ""}${view.title}` },
+      u.url))));
 }
 
 document.addEventListener("sushi-rig:visualiser", (event) => {
@@ -7747,7 +8120,10 @@ function renderDesk(regions, model = null, unsaved = null) {
   if (rigBody.config_name) deskLastName = rigBody.config_name;
   deskText(regions.rigName, rig.name);
   deskText(regions.rigWord, rig.word);
-  regions.rigWell.title = `${rig.title}\n${regions.rigWell.dataset.opens}`;
+  const measured = R.deskMeasured(health, live);
+  deskText(regions.rigMeasured, measured.label);
+  regions.rigMeasured.title = measured.title;
+  regions.rigWell.title = [rig.title, measured.title, regions.rigWell.dataset.opens].filter(Boolean).join("\n");
   regions.rigWell.dataset.tone = rig.tone;
   renderDeskRigKeys(regions, unsaved);
 
@@ -7854,8 +8230,17 @@ function renderDesk(regions, model = null, unsaved = null) {
   }
   if (state.newRig.result) actResult({ id: actId(state.newRig.result, "r"), ...rigFileWords(state.newRig.result) });
   if (deskHeldSaid) actResult({ id: actId(deskHeldSaid, "h"), ok: false, title: deskHeldSaid.text, detail: deskHeldSaid.title });
-  // What a pedal's assignment said, as the Pedals section says it on the rack.
-  if (state.pedalUi.result) actResult({ id: actId(state.pedalUi.result, "q"), ...rigFileWords(state.pedalUi.result) });
+  // The rig file's pedal settings waiting for a restart, while they wait:
+  // the old Pedals section's words, without its Restart.
+  const behind = R.deskPedalBehind(pedalBoard(), { current: state.midiRun === runKey() });
+  // What a pedal's assignment said, as the Pedals section says it on the
+  // rack: while what it wrote waits, it is what waits, as "Not playing yet"
+  // is (`R.deskMessage`: never over a failure that holds).
+  if (state.pedalUi.result) {
+    const words = rigFileWords(state.pedalUi.result);
+    actResult({ id: actId(state.pedalUi.result, "q"), ...words, ...(behind && words.ok ? { tone: behind.tone } : {}) });
+  }
+  if (behind) actResult(behind);
   // What the Takes tab's calls said, as the old takes folder and player say
   // it: Open folder's answer, and the takes not read.
   if (state.takesOpen.result) {
@@ -7891,7 +8276,13 @@ function renderDesk(regions, model = null, unsaved = null) {
       : armTell ? { tell: armTell.tell, at: armTell.at } : null;
   const said = R.deskMessage(items, { ask, busy });
   deskText(regions.msgTime, said.at ? clock(said.at) : "");
-  deskText(regions.msgText, said.text);
+  // The words' span back in the line where anything took it out, emptied,
+  // so the line is drawn from what is said now, as a line set bare would be.
+  if (regions.msgWords.parentNode !== regions.msgText) {
+    regions.msgWords.textContent = "";
+    regions.msgText.replaceChildren(regions.msgWords);
+  }
+  deskText(regions.msgWords, said.text);
   regions.msg.title = said.title;
   regions.msg.dataset.tone = said.tone;
   if (deskLibTab() === "messages") deskMessagesDraw(regions, items);

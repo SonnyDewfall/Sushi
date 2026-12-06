@@ -10425,6 +10425,163 @@ turn it sent. The old page's four HELDSLOT tests
 asserted the new chain drawn while the dial was held, which the owner's
 choice rules out. **Not run** on the rig. *(2026-12-05)*
 
+**The desk's messages: a failed rig, a pedal not playing yet, a fader a
+pedal sets.** The owner asked (5 Dec 2026) for all three in the existing
+messages box: each is said on the message line and in Messages, with no
+new band, badge or mark, and no key inside a message; it says in words
+what to press, and the player presses the desk's own key. *A failed
+rig:* the desk already said most of this through its lamps, so that
+voice says more rather than a second one starting. A failure a restart
+brings back, on a rig that is up and not busy, is said on the line by
+what failed and the keys (`R.deskBroken`): "Amp exited · Stop, then
+Start" (a crash recorded for the amp, or an amp the run's warnings say
+did not start), "Sushi unreachable · Stop, then Start" (Sushi not
+answering while the rig is up), and "<part> not running"; the title and
+the Messages entry give the cause and "To bring it back, press Stop (it
+asks: press it again), then Start, which starts <rig> again". What a
+restart cannot mend, or is mending, is said as before. A refused Start,
+and a restart refused with the rig left down, add "Press Start to try
+again." to their title (`R.deskRefusalWords`), not where the cause is a
+rig already running or a file gone; the page's own refusal goes from the
+line to Messages' past once a rig has come up since (`R.deskRefusalOver`),
+as the lamp's items do. A meter read failing already fades the meters
+and says nothing; a test now holds that. *Not playing yet:* a pedal
+setting written to the rig file that waits for a restart is a message,
+"Not playing yet", its title the old Pedals section's words and
+"Restart to play it: press Stop (it asks: press it again), then Start,
+which starts <rig> again" (`R.deskPedalBehind`); it goes once the rig
+has started again from its file. The old offer keys are not on the desk.
+*A fader a pedal sets:* a channel whose volume a pedal drives was
+already held on the desk but its title called the pedal "a MIDI blend".
+Its title now names the device and the pedal and how it drives the
+fader ("Driven by fbv's pedal, the pedal on vocal's volume: it follows
+the pedal, so it is not set from here …", `R.deskDriver`); touched,
+dragged, keyed or wheeled, the line says "Pedal sets it" and nothing is
+sent, and the cap
+stays where the pedal put it. No mark on the fader. Tests:
+`test_ui_desk_messages.py` (the decisions' cases; in Chromium the amp
+exited, Sushi not answering, a Start refused, the meters faded, a pedal
+setting waiting and one assigned from the desk's pedal key, the driven
+fader dragged, keyed and wheeled, and a nothing-moves walk through the
+pedal messages at 1280 and 390 px); the amp exited, Sushi not answering
+and a Start refused added to the laptop's nothing-moves walk, the first
+two to the phone's, and the refused Start to the phone's rig-down walk
+(on the phone the rack's units go with the rig, so it is walked where
+they are not watched). Every new test fails on master but the meters'
+guard. *Known gap:* which channels a pedal drives is read from the rig
+file, so a pedal moved off a channel's volume in the file frees its
+fader before the restart that frees it in Sushi; that was so before.
+**Not run** on the rig: crashes, Sushi refusing, a refused start, a
+restart compiling the pedals and the pedal moving a volume were all the
+stand-ins'. *(2026-12-05)*
+
+**The desk's messages: the review's fixes.** *The phone cut them:* at
+390 px the line's words had 114 px beside its clock ("Not playing y…",
+"Amp exited · …"), at 360 px even "Pedal sets it" was cut. On a phone the
+line has no clock now (Messages has the time) and its words wrap to two
+lines of 14 px on 18 in a box of fixed height inside the 48 px line,
+clamped, a one-line message in its middle; the laptop's line is as it
+was. A refused start's few words are whole at 360; the agent's cause after
+them is cut at the end of the second line where it is long, whole in
+Messages and the title. *What waits hid a failure:* the amp silent, then a
+sweep assigned, and the line said "Not playing yet". What waits ("Not
+playing yet", tone "info", plain: the accent is a key waiting for its
+second press) never holds the line over a red lamp's failure
+(`R.deskMessage`, the lamp's items `holds`); a press refused, a moment's,
+does not hold it over what waits. *Sushi's exit said "Engine: 2
+problems":* the supervisor restarts nothing, so its crash record and the
+failed read after it, and the agent's record of that read, are one
+failure, "Sushi exited · Stop, then Start", the read's words in its
+title. *The wheel said nothing* on a fader a pedal drives: a wheel meant
+for it (focused, or rested on) says "Pedal sets it", as a press and a
+key do; only there: held in Play, the wheel over a fader is the page's
+again, and scrolls it under a thumb (the re-review: at 390 px in Play a
+wheel resting on the board's fader stopped the page and said "Edit
+first"). *A fader's "Not playing yet" could be wrong:* GET /midi's
+`behind` is the whole file's (any mapping new, only ranges moved, a
+blend's curve) and does not say which control's mapping waits, so the
+fader no longer says it; the line's message says what waits, for the
+file. The page's own restart refused, once a poll sees no rig up after
+it, says "Press Start to try again", as the agent's record of it does
+(`R.deskLifecycleWords`'s `down`); that bookkeeping is the poll's now, not
+the draw's. Tests: Sushi's exit with and without the agent's record of
+the read; what waits under a failure, in rig.js and in Chromium; the
+fader's title on a whole-file `behind`, ranges and a curve; each way into
+a driven fader from a line saying nothing (a drag, a key, the wheel, a
+finger's tap); a wheel over a held fader, and over the blank strips with
+no rig up, scrolling the page, the line as it was, nothing sent (the held
+one fails on the commit before; the blank strips' never took the wheel,
+and a channel fader's "No rig" is only drawn before its first /live); each message whole on a phone's line at 360 and 390 px;
+the pedal walk at 360 too. Each fails on the commit before, but for the
+drag and the key (they said it already), the tap (not reached there: the
+wheel fails first) and the 360 walk (not run there). The line's clock is no longer one
+of the phone walk's parts. Two of this entry's own tests were corrected:
+the tone, and the fader's claim. `test_ui_desk.py`'s engine down said
+"^Engine: "; it now says "Sushi exited · Stop, then Start". **Not run**
+on the rig, nor on a phone's own browser: Chromium's emulation of one.
+*(2026-12-05)*
+
+**The owner's small desk additions** (the owner, 5 Dec 2026): eight of
+the old page's touches, on the desk, each in its own commit with desk
+tests in `tool/tests/test_ui_desk_adds.py` that fail on master and pass
+after, and each new state in a nothing-moves walk at 1280x800 and
+390x844. *TABMARKS.* An amp fault or a refused change is a dot on its
+chain's tab, in a place always there; what it is about is the tab's
+title under its name (`R.deskTabMarks`, the old `tabMarks`).
+*NOTMEASURED.* "Unmeasured" beside Up on the Rig plate when the rig's
+sound was not measured, the old glance's words in its title
+(`R.deskMeasured`); the word beside it is whole up to "Up 9 h 59 min",
+longer uptimes cut with all of it in the title. *PHONEURL.* The address
+to open on a phone, as links, or "Localhost only", "No network" or "Not
+said", in Help, a Phone section last, so nothing above it moves
+(`R.deskPhone`); on the laptop it is below Help's fold. *TYPEDVOL.* A
+strip's level is a field to type into, as the old strip's was; what is
+half typed survives a redraw, and is given back to the new strip when
+its channel's strip must be rebuilt (`R.deskVolumeTyped`). On a phone
+the field is a thumb high, its fader 12 px shorter. *MONOMARK.* A mono
+plugin's unit is marked "Mono" under its name, a warning where a stereo
+plugin comes before it (`R.deskMono`). *PLUGNAME.* The plugin's own
+name, from the library, else its profile, else its URI's end, under the
+unit's name, written in place when the library answers late
+(`R.deskPluginName`). *STRIPTAB.* A press on a channel's strip, off its
+fader, cuffs, level and More, opens its chain's tab, in Play as in Edit;
+the open tab's strip is marked, as the tab is, and a fader dragged and
+let go over the strip moves the fader only (`R.deskStripTab`). The
+master has no strip on the desk. *SETLISTDRAG.* In the Setlists tab, in
+Edit, Add carries the rig chosen into a gap among the songs, by the
+desk's drag rules (4 px, or a hold on a phone; Escape or a drop
+elsewhere sends nothing); the gap is drawn over the songs with the song
+it would be, nothing moving for it (`R.deskSongGap`). *BACK*, a key to
+go back a song, is not built: the Song plate's well and Next fill it,
+and it would not fit without moving one. Existing tests changed for the
+level now being a field (the mix and phone suites read it as a value),
+a unit's name now inside a label (the rack suite finds its dials from
+the unit), and a strip name's title now two lines (the mix suite reads
+its first). *The review of #316.* A finger's drag sends no click after it,
+so the click it was to eat waited for the next tap on Add and ate that: a
+press now clears it. Escape, then a release over Add, added the rig: the
+click after an Escape is eaten too. The wheel over a fader did not take
+the value from a half-typed level, so the blur after sent the typed level
+over the wheel: a press, a key and the wheel each commit it first
+(`R.DESK_TYPED_ON_GESTURE`). A half-typed level crossed a switch (the
+strips are kept by channel and send) and was sent to the rig switched to,
+and a level waiting to be given back was given on the new run: what was
+typed is dropped on another run (`R.deskTypedKept`, `R.deskGiveBack`).
+The level is 44 px on the laptop too, the fader 12 px shorter, the Mix
+plate as it was. A level that is not one keeps its why in the field's
+title through redraws; the mono mark is an image named by its title; a
+marked tab's fault is its accessible description. The give-back's
+window, the drag's gate and drop, and a strip's own parts are rig.js's.
+Each has a test that fails on the branch before it. *The re-review of
+#316.* One failed `/health` poll was a new run (`[null, null]`), so a
+half-typed level was dropped by a blip and Enter set nothing: runs are
+compared only between two answers heard (`R.deskRunHeard`). After Escape
+and a release over the songs, the click Escape set to be eaten never came,
+so it ate the next Enter on Add: only a pointer's click is eaten
+(`R.deskSongDragEats`), and Enter or Space clears it, as a press does.
+Each has a test that fails on the commit before. **Not run** on the
+rig. *(2026-12-05)*
+
 **The switch: the desk is the page (step 14), in part.** `/` opens the
 desk at every width. `#rack` and `#stage` open the desk as it is, and
 `#new-rig` opens the Rigs tab with New rig's form in Edit (Play holds the

@@ -1214,10 +1214,11 @@ def test_a_problem_lights_its_lamp_and_the_line_says_it_in_a_few_words(browser):
         s.agent.supervisor.problems.clear()
         expect(lamp(p, "agent")).to_have_attribute("data-state", "ok")
         expect(p.locator(".desk-rig-well")).to_have_attribute("data-tone", "ok")
-        # The engine down, in the words the rig's header showed raw.
+        # The engine down, in the words the rig's header showed raw: Sushi's
+        # exit, the reads failing after it one failure with it, and what to press.
         down = engine_down(s)
         down[0](p)
-        expect(p.locator(".desk-msg-text")).to_have_text(re.compile(r"^Engine: "))
+        expect(p.locator(".desk-msg-text")).to_have_text("Sushi exited · Stop, then Start")
         # Up, but no Sushi: the Rig plate says so, not its uptime.
         expect(p.locator(".desk-rig-word")).to_have_text("No sound")
         assert "SushiUnavailableError" not in p.locator(".desk-screen").inner_text()
@@ -1449,6 +1450,62 @@ def engine_down(s):
     return enter, leave
 
 
+def amp_exited(s):
+    """The amp (Carla) of the run up exited, as the supervisor records a
+    crash (`exit_record`): the line says so, and what to press."""
+    def enter(p):
+        up = s.state["describe"]()
+        s.agent.supervisor.crashed[:] = [exit_record(
+            "amp", 4244, -11, at="2026-12-02T21:08:22+00:00", phase="running", config_name=up["config_name"],
+            log=Path("/run/user/1000/sushi-rig/logs/amp.log"), pgid=up["pgid"], started_at=up["started_at"])]
+        expect(lamp(p, "amp")).to_have_attribute("data-state", "bad")
+        expect(p.locator(".desk-msg-text")).to_have_text("Amp exited · Stop, then Start")
+
+    def leave(p):
+        s.agent.supervisor.crashed.clear()
+        expect(lamp(p, "amp")).not_to_have_attribute("data-state", "bad")
+
+    return {"the amp exited": (enter, leave)}
+
+
+def sushi_silent(s):
+    """Sushi not answering while the rig is up (every connection refused),
+    with no crash recorded: the line says so, and what to press."""
+    def refuse(*_):
+        raise LiveError(GONE)
+
+    def enter(p):
+        s.rig.connect = refuse
+        expect(lamp(p, "engine")).to_have_attribute("data-state", "bad")
+        expect(p.locator(".desk-msg-text")).to_have_text("Sushi unreachable · Stop, then Start")
+
+    def leave(p):
+        del s.rig.connect
+        expect(lamp(p, "engine")).to_have_attribute("data-state", "ok")
+
+    return {"Sushi not answering": (enter, leave)}
+
+
+def start_refused(s):
+    """The rig stopped, then the desk's Start refused (`up` failing as the
+    stand-in's lifecycle fails it), then Start pressed again once it starts."""
+    def enter(p):
+        agent_client.ask(s.url, "POST", "/rig/down", {})
+        expect(p.locator(".desk-power")).to_have_text("Start")
+        s.lifecycle.refuse_up = "no machine file for this host (test)"
+        p.locator(".desk-power").click()
+        expect(p.locator(".desk-msg-text")).to_have_text("Not started · no machine file for this host")
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape("Press Start to try again.")))
+
+    def leave(p):
+        s.lifecycle.refuse_up = None
+        p.locator(".desk-power").click()
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        expect(p.locator(".desk-msg-text")).not_to_have_text(re.compile("^Not started"))
+
+    return {"a start refused": (enter, leave)}
+
+
 def agent_silent():
     """The agent not answering: every /health refused before it arrives."""
     def enter(p):
@@ -1520,7 +1577,8 @@ def test_nothing_moves_on_the_desk_in_any_state(browser, rig):
         page = desk_page(browser, s, unlock_ms=LONG_ARM_MS)
         p = page.page
         states = {**muted(), **problems(s, 1), **problems(s, 2), **plugin_off(s), **question(), **switching(s),
-                  "the engine down": engine_down(s), **agent_silent(), **modes(), **held_in_play(s)}
+                  "the engine down": engine_down(s), **amp_exited(s), **sushi_silent(s), **start_refused(s),
+                  **agent_silent(), **modes(), **held_in_play(s)}
         assert len(DESK) == 30
         hold = assert_holds(p, DESK, states)
         assert hold.never_seen == [] and set(hold.seen) == {*states, *(f"after {name}" for name in states)}

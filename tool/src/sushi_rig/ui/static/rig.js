@@ -69,6 +69,29 @@ export function monoNote(units, index) {
     : { badge: "mono", warn: false, title: "mono: processes the left side and its output is copied to both" };
 }
 
+// A desk unit's mono mark (MONOMARK): the old row's badge (`monoNote`) as
+// the desk draws it, under the unit's name, in a place of its own that is
+// always there, shown only for a mono plugin, so it coming or going moves
+// nothing. A warning where it follows a stereo plugin whose width it
+// collapses. `{shown, label, warn, title}`.
+export function deskMono(note) {
+  if (!note) return { shown: false, label: "Mono", warn: false, title: "" };
+  const title = note.warn ? `Mono, ${note.title}` : `Mono: ${String(note.title).replace(/^mono: /, "")}`;
+  return { shown: true, label: "Mono", warn: !!note.warn, title };
+}
+
+// The plugin's own name under a desk unit's (PLUGNAME), as the old row's
+// `.sub` says it: the library's (its bundle's doap:name, `names` by URI,
+// GET /library's, which may answer after the rack is drawn), else the
+// profile's, else the URI's last part; for a plugin Sushi did not name the
+// URI of, that it is not known. `{text, title}`, the title all of it.
+export function deskPluginName(unit, names = null) {
+  if (!unit || !unit.uri) return { text: "Not known", title: "Sushi did not say which plugin this is." };
+  const known = names && typeof names[unit.uri] === "string" && names[unit.uri] ? names[unit.uri] : null;
+  const text = known || (unit.profile && unit.profile.name) || unit.uri.split("/").filter(Boolean).pop();
+  return { text, title: `${text}\n${unit.uri}` };
+}
+
 // ---------------------------------------------------------------- values
 // Sushi normalises every parameter linearly over its domain and ignores the
 // LV2 logarithmic hint (found on the rig, for the retired Open Stage Control
@@ -927,6 +950,20 @@ export function tabMarks(tabs, model, { failed = [], amp = null, ampOn = null } 
       if (refused.has(unit.name)) notes.push(`A change to ${unit.name} was refused.`);
     }
     out[tab.id] = notes.length ? notes.join(" ") : null;
+  }
+  return out;
+}
+
+// The desk's rack tabs, marked as the old rack's are (TABMARKS): what
+// `tabMarks` says of each tab, a dot in a place of its own on the tab and
+// the note in its title after the tab's name (the name is cut where the
+// tab is narrow, so it comes first). {tab id: {marked, title}}.
+export function deskTabMarks(tabs, model, opts = {}) {
+  const notes = tabMarks(tabs, model, opts);
+  const out = {};
+  for (const tab of tabs) {
+    const note = notes[tab.id];
+    out[tab.id] = { marked: !!note, title: note ? `${tab.label}\n${note}` : tab.label };
   }
   return out;
 }
@@ -4147,6 +4184,20 @@ export function agentLine(listen, here) {
     title: `Agent on ${here}. On a phone on the same network, open one of these. ${same} No password: anyone on the network can change it.` };
 }
 
+// The address to open on a phone, in the desk's Help (PHONEURL): the old
+// rack's "Agent on …" line (`agentLine`) as the desk says it. `{word, urls,
+// title}`: each URL to open, `{url, label}` (its interface, for its title),
+// or, where there is none, a word or two ("Localhost only", "No network",
+// "Not said" for an agent too old to say), the detail in `title`.
+export function deskPhone(listen, here) {
+  const line = agentLine(listen, here);
+  const word = line.urls.length ? null
+    : line.text === "This machine only" ? "Localhost only" : line.text === "No network" ? "No network" : "Not said";
+  const title = word === "Not said"
+    ? `The agent did not say where it listens: this page is on ${here}. ${line.title}` : line.title;
+  return { word, urls: line.urls, title };
+}
+
 // ---------------------------------------------------------------- pedals (#192)
 // Assigning a device control (a footswitch, the expression pedal) to a target
 // on the rack: an effect's on/off (`bypass`), a channel's on/off (`mute`) or
@@ -5438,8 +5489,10 @@ function deskRead(health, live = null, record = null) {
   const busy = busyWord(agent.busy);
   const faults = Object.fromEntries(DESK_LAMPS.map(([key]) => [key, []]));
   // `tell`: the line's own words for it, where a refused start, stop,
-  // switch or restart has a known cause (`deskLastErrorWords`).
+  // switch or restart has a known cause (`deskLastErrorWords`), or the
+  // rig has failed in a way a restart brings back (`deskBroken`).
   const fault = (key, word, said, tell = null) => faults[key].push({ word, said, tell });
+  const broken = (word) => deskBroken(word, rig, busy);
   // What is past, or never lights a lamp: in a lamp's title, under "Also".
   const over = Object.fromEntries(DESK_LAMPS.map(([key]) => [key, []]));
   const past = [];
@@ -5455,8 +5508,13 @@ function deskRead(health, live = null, record = null) {
       past.push({ id: `past:crash:${problemKey(problem)}`, ok: false, title: CHILD_QUIET[record.name], detail: said });
       continue;
     }
-    fault(key, "exited", said);
+    fault(key, "exited", said, broken(`${childWord(record.name)} exited`));
   }
+  // Sushi's exit, this run's: the supervisor restarts nothing, so every read
+  // of /live fails after it, and the agent records that read. One failure,
+  // "Sushi exited", the read's words in its title, not a second fault.
+  const sushiGone = crashes.some((r) => r && r.name === "sushi" && !retiredChild(r)
+    && !crashProblem(r, rig).kind) ? faults.engine.find((f) => f.word === "exited") : null;
   // A child the state file says is not alive, where no crash record says so
   // (a rig this agent did not start: `status` reads it from its pid).
   const children = rig.children && typeof rig.children === "object" ? rig.children : {};
@@ -5464,14 +5522,19 @@ function deskRead(health, live = null, record = null) {
     for (const [name, child] of Object.entries(children)) {
       const key = CHILD_LAMP[name];
       if (key && !CHILD_QUIET[name] && child && child.alive === false && !faults[key].length) {
-        fault(key, "not running", `${capital(name)} is not running (its process ${child.pid ?? "?"} is gone).`);
+        fault(key, "not running", `${capital(name)} is not running (its process ${child.pid ?? "?"} is gone).`,
+          broken(`${childWord(name)} not running`));
       }
     }
   }
   for (const p of Array.isArray((agent.supervisor || {}).problems) ? agent.supervisor.problems : []) {
     if (p && typeof p === "object") fault("agent", "a problem", `The rig's supervisor: ${p.message || p.kind || "a problem with no message"}`);
   }
-  if (up && live && !live.ok) fault("engine", "not answering", `The rig is up, but Sushi did not answer: ${live.reason}`);
+  if (up && live && !live.ok) {
+    const said = `The rig is up, but Sushi did not answer: ${live.reason}`;
+    if (sushiGone) sushiGone.said += `\n${said}`;
+    else fault("engine", "not answering", said, broken("Sushi unreachable"));
+  }
   if (agent.master_down) {
     fault("engine", "master down", `The master was left down: ${agent.master_down.message || "set the master volume again"}`);
   }
@@ -5482,7 +5545,8 @@ function deskRead(health, live = null, record = null) {
     const lit = lastErrorLamp(e, rig, live);
     // The same fault said once: /live's failure and the agent's record of
     // it, or the master down and its record.
-    const same = lit && faults[lit.key].find((f) => f.word === lit.word);
+    const same = lit && (faults[lit.key].find((f) => f.word === lit.word)
+      || (lit.key === "engine" && lit.word === "not answering" ? sushiGone : null));
     if (same) same.said += `\n${said}`;
     else if (lit) fault(lit.key, lit.word, said, deskLastErrorWords(e, rig));
     else {
@@ -5495,7 +5559,7 @@ function deskRead(health, live = null, record = null) {
   const unwired = wiringTag(agent.amp_wiring);
   if (unwired) fault("amp", "not wired", unwired.title);
   for (const line of boxedWarnings(agent.warnings)) {
-    if (NO_AMP.test(line)) fault("amp", "not started", line);
+    if (NO_AMP.test(line)) fault("amp", "not started", line, AMP_GONE.test(line) ? broken("No amp") : null);
     else if (UNWIRED.test(line)) { if (!unwired) fault("amp", "not wired", line); }
     else if (UNLINKED.test(line)) fault("links", "not made", line);
   }
@@ -5539,7 +5603,16 @@ function deskRead(health, live = null, record = null) {
     const word = list.length === 1 ? list[0].word : `${list.length} problems`;
     const bad = { ...lamp(key, "bad", word, [`${label[key]}: ${word}.`, ...list.map((f) => f.said)].join("\n") + after),
       kinds: list.map((f) => f.word) };
-    return list.length === 1 && list[0].tell ? { ...bad, tell: list[0].tell.text, tellTitle: list[0].tell.title } : bad;
+    if (list.length === 1 && list[0].tell) {
+      const t = list[0].tell;
+      // A failure's title is what failed, all the lamp has of it (a failed
+      // read's record said with it), then what to do on the desk.
+      return { ...bad, tell: t.text, tellTitle: t.title || [`${t.head}.`, list[0].said, t.todo].join("\n") };
+    }
+    // Several faults on one lamp: said as the lamp's count, and where any
+    // of them is one a restart brings back, what to do, after the rest.
+    const todo = list.map((f) => f.tell && f.tell.todo).find(Boolean);
+    return todo ? { ...bad, todo } : bad;
   });
   return { lamps, past };
 }
@@ -5571,12 +5644,40 @@ export function deskPast(health, live = null, record = null) {
 // is known (its `tell`) says that cause in the words the page's own refusal
 // is said in, "Interface not connected · plug it in", not "Agent: last
 // error": the line shows whichever it saw last.
+// A lamp red for a failure a restart brings back (`deskBroken`) says what
+// failed and what to do the same way, "Amp exited · Stop, then Start"; with
+// several faults on it, its count, and what to do at the end of its title.
 export function deskLampItems(lamps) {
   return lamps.filter((l) => l.state === "bad").map((l) => ({
-    id: `lamp:${l.key}:${l.tell || (l.kinds || [l.word]).join(" + ")}`, ok: false, title: l.tell || `${l.label}: ${l.word}`,
-    detail: l.tell ? l.tellTitle : l.title,
+    id: `lamp:${l.key}:${l.tell || (l.kinds || [l.word]).join(" + ")}`, ok: false, holds: true, title: l.tell || `${l.label}: ${l.word}`,
+    detail: l.tell ? l.tellTitle : [l.title, l.todo].filter(Boolean).join("\n"),
   }));
 }
+
+// The rig has failed, and a restart is what brings it back (the old page's
+// Broken band, `brokenView`, said it with Restart and Stop beside it): a
+// child of this run that exited or is not running, Sushi not answering,
+// the amp not started. The desk has no Restart key and no key inside a
+// message (the owner, 5 Dec 2026), so the line says what failed and which
+// of the desk's own keys bring it back, Stop on the Rig plate and then
+// Start, in words: `{text, head, todo}`, `text` for the line, `head` what
+// failed, `todo` the sentence after its detail. Null while the agent is
+// busy (a restart or a switch may be what is bringing it back) or no rig
+// is up (Start is then what to press, and the lamps say why not).
+const DESK_RESTART_KEYS = "Stop, then Start";
+export function deskBroken(word, rig = null, busy = null) {
+  if (busy || !rig || !rig.running) return null;
+  const name = rig.config_name || "the rig";
+  return { text: `${word} · ${DESK_RESTART_KEYS}`, head: word,
+    todo: `To bring it back, press Stop (it asks: press it again), then Start, which starts ${name} again.` };
+}
+
+// A child of the rig in a word, for "<it> exited" (`brokenView`'s words).
+function childWord(name) {
+  return CHILD_WORD[name] || capital(String(name ?? "?"));
+}
+// The amp itself gone at a start (`up`'s warnings), not its settings.
+const AMP_GONE = /NO AMP|^amp did not start|^amp exited/i;
 
 // The Rig plate: the rig's name and its state in a word or two, `{name,
 // word, tone, title}`. `tone` is "ok" (green: up, every lamp that is lit
@@ -5617,6 +5718,19 @@ export function deskRig(health, live = null, { last = null, pending = null, reco
   if (live && !live.ok) return { name, word: "No sound", tone: "bad", title };
   const up = duration(rig.uptime_seconds);
   return { name, word: up ? `Up ${up}` : "Up", tone: bad ? "bad" : mutedNow(health, live) ? "muted" : "ok", title };
+}
+
+// Beside Up on the Rig plate, what the old glance said after it ("Up 12 min
+// · sound not measured", `rigStatus`; NOTMEASURED): nothing measures the
+// rig's sound yet (#49), so an up rig is up, never "fine". Said where the
+// old line said it, a rig up whose Sushi answers, muted or not; else
+// nothing, its place kept. `{label, title}`, the label a word.
+export const DESK_SOUND_NOTE = "Nothing measures the rig's sound yet (#49). Load and xruns say whether the rig keeps up with "
+  + "its blocks, not whether it sounds right.";
+export function deskMeasured(health, live = null) {
+  const status = rigStatus(health, live);
+  const said = /sound not measured$/.test(status.detail || "") && !status.measured;
+  return said ? { label: "Unmeasured", title: `Sound not measured. ${DESK_SOUND_NOTE}` } : { label: "", title: "" };
 }
 
 // The Load plate: what the rack's LOAD and XRUNS tiles show (`loadTiles`'s
@@ -5863,10 +5977,18 @@ export function deskUndo(view, ask = null) {
 // the result's title alone, the page's own few words ("Not muted"); what
 // the agent said (`said`, `detail`: "500 Internal Server Error") is in the
 // title only, never on the line.
+// What waits or asks (an item of `tone` "info" or "ask": a pedal setting
+// not playing yet) never holds the line over a failure that holds (`holds`,
+// a red lamp's item, `deskLampItems`: the amp silent): the newest of those
+// is said instead, and Messages has both. A refused press (a moment's, not
+// the rig's state) and every other result are said newest first, as ever.
+const DESK_WAITS = new Set(["info", "ask"]);
 export function deskMessage(items, { ask = null, busy = null } = {}) {
   if (ask) return { text: ask.tell, title: ask.tell, tone: ask.tone || "bad", at: ask.at ?? null };
   if (busy) return { text: busy, title: busy, tone: "busy", at: null };
-  const newest = [...items].sort(newestFirst)[0];
+  const sorted = [...items].sort(newestFirst);
+  const failing = sorted.find((i) => i.holds && i.ok === false);
+  const newest = failing && sorted[0] && DESK_WAITS.has(sorted[0].tone) ? failing : sorted[0];
   if (!newest) return { text: "", title: "", tone: "rest", at: null };
   const text = newest.title;
   return { text, title: [text, newest.said, newest.detail].filter(Boolean).join("\n"),
@@ -6579,6 +6701,29 @@ export function deskMixChannels(model) {
   return tracks.filter((t) => t && t.send && !t.isMaster).map((t) => ({ name: t.name, send: t.send.name }));
 }
 
+// A channel's strip and the rack's tabs (STRIPTAB, the old strip's opener,
+// #135): a press on the strip, off its fader, cuffs, level and More, opens
+// its chain's tab; the strip of the open tab is marked, as the tab is. The
+// master has no strip on the desk (it is the Master plate). Its title is
+// its name, all of it, then what a press does.
+export function deskStripTab(name, tabs, open) {
+  const tab = (Array.isArray(tabs) ? tabs : []).find((t) => t && t.id === name && !t.master) || null;
+  const current = !!tab && tab.id === open;
+  const said = !tab ? "" : current ? "Its chain is open in the rack." : "Press to open its chain in the rack.";
+  return { tab: tab ? tab.id : null, current, title: said ? `${name}\n${said}` : String(name) };
+}
+
+// A strip's own parts (STRIPTAB): a press on one of them is its own (the
+// fader, its blend's cuffs, its level, More), not the strip's tab.
+export const DESK_STRIP_OWN = [".desk-fader", ".desk-fader-cuffs", ".desk-strip-db", ".desk-strip-more"];
+
+// Whether a press on a strip opens its tab: pressed and let go off its own
+// parts (`down`, `up`: whether each was on one), so a drag of its fader let
+// go over the strip does not, nor does a press on a part let go beside it.
+export function deskStripPressOpens(down, up) {
+  return down === false && up === false;
+}
+
 // The plate's places: the channels in order, then a blank strip (null) for
 // each place left of the two in sight.
 export function deskMixSlots(channels, shown = DESK_STRIPS) {
@@ -6635,25 +6780,104 @@ export function deskFaderMoved(db, now) {
 // A strip's fader: `{held, off, at, text, valuetext, title, aria}`. Held in
 // Play by the one rule (`held`, `playHeld`'s "channel_volume": the stage
 // held them, the rack did not, DESIGN-REVIEW.md 4.1); `off` where it cannot
-// be set in either mode: no rig up, or a MIDI blend drives it (`driven`,
-// `blendedBy`'s control), whose press says so on the message line in two
-// words (`text`) with the why (`title`), as a held press does. `at` is the
-// travel (`deskFaderAt`), `text` the well's, `valuetext` the old fader's
-// words for a screen reader.
+// be set in either mode: no rig up, or a pedal drives it (`driven`), whose
+// press says so on the message line in two words (`text`) with the why
+// (`title`), as a held press does. `at` is the travel (`deskFaderAt`),
+// `text` the well's, `valuetext` the old fader's words for a screen reader.
+// `driven` is `deskDriver`'s `{control, binding, controller}`, or
+// `blendedBy`'s control alone, a blend's.
 export function deskFader(name, { locked = false, live = true, driven = null, db = null, max = VOLUME_MAX_DB } = {}) {
   const held = playHeld(locked, "channel_volume");
   const said = live ? volumeText(db) : "—";
   let off = null;
   if (!live) off = { text: "No rig", title: "No rig is up to set it on." };
-  else if (driven) {
-    off = { text: "Pedal sets it",
-      title: `Driven by ${driven}, a MIDI blend: it follows the pedal, so it is not set from here (and a save does not write it).` };
-  }
+  else if (driven) off = { text: "Pedal sets it", title: drivenTitle(name, driven) };
   const over = live && !driven ? overTopNote(db, max) : null;
   const how = `-∞, then -60 to +${max} dB: drag, scroll, or the arrow keys, PageUp and PageDown, Home and End. Saved as its level.`;
   const why = held ? held.title : off ? off.title : over ? `${over[0].toUpperCase()}${over.slice(1)}.` : how;
   return { held, off, at: deskFaderAt(live ? db : null, max), text: live ? deskDbText(db) : "—", valuetext: said,
     title: `${name} volume: ${said}\n${why}`, aria: `${name} volume` };
+}
+
+// A level typed into a strip's value (TYPEDVOL), the old strip's typed
+// field on the desk: what leaving it, or Enter, does with `text`, given the
+// fader as drawn (`deskFader`'s view). Held in Play, or off (no rig, a
+// pedal drives it): refused, `refused` the hold to say on the line, nothing
+// sent. Else the level read as the old field reads it (`parseVolume`):
+// `{ok: true, db}`, or `{ok: false, why}` where it is not a level.
+export function deskVolumeTyped(text, view, max = VOLUME_MAX_DB) {
+  const no = view ? view.held || view.off : null;
+  if (no) return { ok: false, why: no.title, refused: no };
+  const said = parseVolume(text, max);
+  return said.ok ? { ok: true, db: said.db } : { ok: false, why: said.why };
+}
+
+// A level half typed into a strip's field, when the fader is pressed, its
+// keys used or its wheel turned (the review of #316): each takes the value
+// from the field, and what was typed is committed first, as leaving the
+// field would commit it, so the gesture moves on from it and a later blur
+// sends nothing over it. The same for all three, as the old fader's.
+export const DESK_TYPED_ON_GESTURE = { press: "commit", key: "commit", wheel: "commit" };
+
+// A strip's typed level across a change of run (`runKey`: a switch, a
+// restart, the rig down): the strips are kept by channel and send, so a
+// field could outlive the rig it was typed for; what was typed is kept
+// only on the run it was typed on.
+export function deskTypedKept(typedOn, now) {
+  return typedOn === now;
+}
+
+// The run a strip's typed level is kept on, heard from /health (`runKey`'s
+// `[rig up or null, started_at]`), or `was` when /health did not answer
+// ok: one failed poll is the agent not heard, not a new run, so it drops
+// nothing typed (the re-review of #316). Runs are compared only between
+// two answers that were heard.
+export function deskRunHeard(health, was) {
+  if (!health || !health.ok) return was;
+  const rig = health.body.rig || {};
+  return JSON.stringify([rig.running ? rig.config_name : null, rig.started_at ?? null]);
+}
+
+// The level half typed into a strip taken out (its send another), held to
+// give to its channel's new strip (`give`: {channel, run, until}): "give"
+// to the strip there now, "wait" for it (the channel can be missing from a
+// read in between), or "drop". Dropped after its moment (`until`), on
+// another run than it was typed on, or once the focus has gone anywhere
+// but nowhere (`idle`) or the new strip's field (`onField`).
+export const DESK_GIVE_BACK_MS = 5000;
+export function deskGiveBack(give, { now, run, idle, onField, has }) {
+  if (!give) return "drop";
+  if (!(now <= give.until) || !deskTypedKept(give.run, run) || !(idle || onField)) return "drop";
+  return has ? "give" : "wait";
+}
+
+// Which pedal drives a channel's volume, and how (the review's "the title
+// explains which pedal"): a pedal on its volume (`binding` "volume") or a
+// blend; `controller` the device. Not set from here: a fader moved would be
+// undone by the pedal's next move, and a save does not write a driven
+// channel's gain (`blendedBy`). Whether its own mapping waits for a restart
+// is not said here: GET /midi's `behind` is the whole file's (any mapping
+// new, ranges moved, a blend's curve) and does not say which control's, so
+// the line's "Not playing yet" (`deskPedalBehind`) says it, for the file.
+function drivenTitle(name, driven) {
+  const blend = typeof driven === "string";
+  const d = blend ? { control: driven, binding: "blend" } : driven;
+  const by = blend ? driven : `${d.controller ? `${d.controller}'s ` : ""}${pedalName(d.control)}`;
+  const how = d.binding === "volume" ? `, the pedal on ${name}'s volume`
+    : d.binding === "blend" ? ", a MIDI blend" : "";
+  return `Driven by ${by}${how}: it follows the pedal, so it is not set from here (and a save does not write it).`;
+}
+
+// What drives channel `name`'s volume, for its fader (`deskFader`):
+// `blendedBy`'s control (the running rig's file, which the agent reads),
+// with how and on which device from GET /midi's map (`board`, `volumeDriver`)
+// where that names the same control; null where nothing drives it.
+export function deskDriver(name, control, board = null) {
+  if (!control) return null;
+  const ok = !!(board && board.ok);
+  const found = ok ? volumeDriver(board, name) : null;
+  const same = found && found.control === control ? found : null;
+  return { control, binding: same ? same.binding : null, controller: ok ? board.controller || null : null };
 }
 
 // A strip's More (the design's title): `held` in Play (`channel_panel`), or
@@ -7087,6 +7311,58 @@ export function deskGoCall({ setlist, songs, playing = null }, index) {
     json: { setlist, song: index, base: { songs: songsBody(songs), playing: playing ? playing.name : null } } };
 }
 
+// A rig dragged into a setlist (SETLISTDRAG, the old drawer's drag into
+// the song list, #224), by the Setlists tab's Add, the rig chosen: the gap
+// it would land in. `y`, the pointer; `top`, the first song's top; `pitch`,
+// one song and the space under it; `row`, a song's height; `count`, the
+// songs. Before a song while the pointer is above its middle, after it
+// below; 0 where there are none.
+export function deskSongGap(y, top, pitch, row, count) {
+  const n = Number.isInteger(count) && count > 0 ? count : 0;
+  if (!n || !(pitch > 0) || !isNumber(y) || !isNumber(top)) return 0;
+  const half = isNumber(row) && row > 0 ? row / 2 : pitch / 2;
+  return Math.min(n, Math.max(0, Math.ceil((y - top - half) / pitch)));
+}
+
+// Whether a press on Add may carry its rig (SETLISTDRAG): only where Add
+// would act now (`view`, its key's: not held in Play, not off, not busy),
+// with a setlist open and a rig chosen. `{ok}`, or `{ok: false, say}`,
+// `say` the key's own refusal to say for a hold on a phone (null where
+// there is nothing to say: a rig or setlist missing says it on the key).
+export function deskSongDragGate(view, { open = null, rig = null } = {}) {
+  if (!view) return { ok: false, say: null };
+  const no = view.held || view.off || null;
+  if (no) return { ok: false, say: no };
+  if (view.busy || !open || !rig) return { ok: false, say: null };
+  return { ok: true };
+}
+
+// Whether the click after a drag (or after Escape let go over Add) is
+// eaten (`ate`, set as the drag ends): only a pointer's click, whose
+// `detail` counts its presses; a key's click on Add (Enter, Space: `detail`
+// 0) is always Add (the re-review of #316). The keys whose press clears
+// what is to be eaten, as a pointer's press does: those that click a key.
+export function deskSongDragEats(ate, detail) {
+  return !!ate && detail !== 0;
+}
+export const DESK_SONG_DRAG_KEYS = ["Enter", " "];
+
+// Whether a carried rig is over the songs, where a release adds it: the
+// Songs section's box (`box`, {left, right, top, bottom}) and the space
+// under its last song (`pitch` less `row`).
+export function deskSongOver(x, y, box, pitch, row) {
+  if (!box || !isNumber(x) || !isNumber(y)) return false;
+  const under = isNumber(pitch) && isNumber(row) && pitch > row ? pitch - row : 0;
+  return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom + under;
+}
+
+// What the gap says while a rig is held over it: the song it would be, and
+// the rig, as the old gap did ("2 fuzz-lead"); all of it in its title.
+export function deskSongGapSays(gap, rig, setlist) {
+  const n = (Number.isInteger(gap) && gap >= 0 ? gap : 0) + 1;
+  return { label: `${n} ${rig}`, title: `Let go to add ${rig} to ${setlist} as song ${n}. Undo takes it out.` };
+}
+
 // The setlist's own keys: Leave (live: the rig stays up), Add (a song, the
 // rig chosen at the place chosen), New setlist (named in its field),
 // Delete. `open` is the setlist shown, or null; `rig` the rig chosen to add.
@@ -7102,7 +7378,7 @@ export function deskSetlistKeys({ open = null, locked = false, playing = null, p
   const add = libKey("Add", rig && open ? `Add ${rig} to ${open}` : "Add a song", {
     action: "setlist", locked, busy: busyEdit,
     off: noList || (!rig ? { text: "Choose first", title: "Choose a rig to add as a song first." } : null),
-    title: rig && open ? `Add ${rig} to ${open} at the place chosen. Undo takes it out.` : null });
+    title: rig && open ? `Add ${rig} to ${open} at the place chosen, or drag it into a gap among the songs. Undo takes it out.` : null });
   const check = checkSetlistName(name, taken);
   const create = libKey("New setlist", name && !check ? `Make the setlist ${name}` : "Make a new setlist", {
     action: "setlist", locked, busy: busyEdit,
@@ -7345,16 +7621,27 @@ const REFUSAL_CAUSES = [
   { key: "timeout", test: (s, code, status) => status === 504 || /did not finish within/.test(s), text: "Took too long · try again",
     why: () => "The agent stopped waiting for it, and stopped what it had started." },
 ];
-export function deskRefusalWords(op, name, answer) {
+// A refused start, or a restart that left no rig up (`down`), says what to
+// press once it is put right: Start, the Rig plate's or the rig's own in
+// Rigs, where its cause's words have not said so already. Not for a rig
+// up already, or a rig file gone, whose words say what to do instead.
+const START_NOT_AGAIN = new Set(["running", "gone"]);
+export function deskRefusalWords(op, name, answer, { down = false } = {}) {
   if (!answer || answer.ok) return null;
   const head = `${REFUSED_HEADS[op] || "Not done"}${name ? `: ${name}` : ""}`;
-  const again = { start: "press Start again", switch: "switch again", restart: "restart again" }[op] || "try again";
+  const startAgain = op === "start" || (op === "restart" && down);
+  const again = startAgain ? "press Start again" : { switch: "switch again", restart: "restart again" }[op] || "try again";
   const reason = typeof answer.reason === "string" ? answer.reason : "";
   const whole = reason || "the agent gave no reason";
   // `up`'s warnings come first, a line each (`_with_warnings`); the CLI's
   // runner starts its refusal "error: ".
   const said = reason.split("\n").filter((l) => !/^warning: /.test(l)).join("\n").trim().replace(/^error: /, "");
-  const title = (why) => `${head}.\n${why ? `${why}\n` : ""}\nThe agent said:\n${whole}`;
+  const title = (why, cause = null) => {
+    const then = startAgain && !START_NOT_AGAIN.has(cause) && !/press Start|\bStart again\b/.test(why || "")
+      ? `${why ? "Then press" : "Press"} Start to try again.` : null;
+    const told = [why, then].filter(Boolean).join("\n");
+    return `${head}.\n${told ? `${told}\n` : ""}\nThe agent said:\n${whole}`;
+  };
   if (answer.status === 0) {
     return { cause: "no_agent", text: "No agent · try again", title: title("The page could not reach the agent, so nothing was done.") };
   }
@@ -7366,18 +7653,21 @@ export function deskRefusalWords(op, name, answer) {
     return { cause: "setlist", text: "Setlist gone · choose another", title: title("The setlist asked for is no longer in config/setlists/.") };
   }
   const found = REFUSAL_CAUSES.find((c) => c.test(said, answer.code, answer.status));
-  if (found) return { cause: found.key, text: found.text, title: title(found.why(said, again)) };
-  return { cause: "agent", text: `${REFUSED_HEADS[op] || "Not done"} · ${shortSaid(said) || "no reason given"}`, title: title(null) };
+  if (found) return { cause: found.key, text: found.text, title: title(found.why(said, again), found.key) };
+  return { cause: "agent", text: `${REFUSED_HEADS[op] || "Not done"} · ${shortSaid(said) || "no reason given"}`,
+    title: title(null, "agent") };
 }
 
 // What the desk's line says for a lifecycle refusal of this page's
 // (`lifecycle`): the words above where a cause is known, and for a start
 // or a stop where none is, the agent's own first words; null for a switch
 // or restart whose cause is not known, which the line says as before.
-export function deskLifecycleWords(op, name, answer) {
-  const words = deskRefusalWords(op, name, answer);
+// `down`: a restart refused that is seen to have left no rig up, said as the
+// agent's record of it is (`deskLastErrorWords`): Start, whatever the cause.
+export function deskLifecycleWords(op, name, answer, { down = false } = {}) {
+  const words = deskRefusalWords(op, name, answer, { down });
   if (!words) return null;
-  return words.cause !== "agent" || op === "start" || op === "stop" ? words : null;
+  return words.cause !== "agent" || op === "start" || op === "stop" || (op === "restart" && down) ? words : null;
 }
 
 // The same words for the agent's own record of a refused start, stop,
@@ -7400,6 +7690,9 @@ export function deskLastErrorWords(e, rig = null) {
   const name = (op === "start" || op === "switch") && typeof command[1] === "string" ? command[1]
     : (rig && rig.config_name) || null;
   const reason = [e.message, ...(Array.isArray(e.also) ? e.also : [])].filter(Boolean).join("\n");
+  // A restart that failed leaves no rig up (the old page's "Restart failed"):
+  // what to do is Start, whatever the cause, said as a start's is.
+  if (op === "restart") return deskRefusalWords(op, name, { ok: false, reason }, { down: true });
   return deskLifecycleWords(op, name, { ok: false, reason });
 }
 
@@ -7454,6 +7747,39 @@ export function deskTakes(health, open = {}, player = {}, { recording = null, lo
 export function deskDropKey(stale, { locked = false, pending = false } = {}) {
   return libKey(stale.drop.label, stale.drop.title, { action: "pedal", locked, busy: pending ? "Writing the rig's file…" : null,
     aria: `Drop ${stale.drop.what}` });
+}
+
+// The rig file's pedal settings that wait for a restart to play (#210, GET
+// /midi's `behind`), said on the message line and so in Messages, for as
+// long as they wait: the old Pedals section's words (`pedalBehind`), "Not
+// playing yet", "Ranges changed" or "New blend curve", and in the title
+// why, then "Restart to play it" on the desk's own keys. The old section's
+// Restart is not drawn (the owner, 5 Dec 2026: no keys inside a message).
+// `{id, ok, tone, title, detail}` as the line takes results, its tone
+// "info" (plain: not the accent of a key waiting for its second press, and
+// never over a failure, `deskMessage`), its id the
+// rig and the words, so it keeps its place while it waits; null when
+// nothing waits. `current`: whether the answer is for the run up now (an
+// answer read before a restart says what the restart has since played).
+export function deskPedalBehind(board, { current = true } = {}) {
+  const behind = current ? pedalBehind(board) : null;
+  if (!behind) return null;
+  return { id: `pedals:behind:${board.rig}:${behind.text}`, ok: true, tone: "info", title: behind.text,
+    detail: `${behind.title}\nRestart to play it: press Stop (it asks: press it again), then Start, which starts ${board.rig} again.` };
+}
+
+// The page's own refused start, or restart, standing on the line: over
+// once a rig has come up since the page saw none up after it (`down`, kept
+// on the refusal), as the old Broken band went once something started. A
+// refusal made while a rig was up (a rig up already, unsaved work) is
+// kept: no rig came up since. Returns "down" (none up: note it), "over"
+// (drop it: Messages keeps it, past), or null (as it is).
+export function deskRefusalOver(refusal, health) {
+  if (!refusal || (refusal.op !== "start" && refusal.op !== "restart")) return null;
+  if (!health || !health.ok) return null;
+  if ((health.body.agent || {}).busy) return null;
+  if (!(health.body.rig || {}).running) return "down";
+  return refusal.down ? "over" : null;
 }
 
 // What the Pedals tab says where it has no list: no device, the agent's

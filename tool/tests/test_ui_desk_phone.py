@@ -38,8 +38,8 @@ pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
-from test_ui_desk import (DESK, LONG_ARM_MS, agent_silent, engine_down, modes, muted, plugin_off,  # noqa: E402
-                          problems, question, switching)
+from test_ui_desk import (DESK, LONG_ARM_MS, agent_silent, amp_exited, engine_down, modes, muted,  # noqa: E402
+                          plugin_off, problems, question, start_refused, sushi_silent, switching)
 from test_ui_desk import held_in_play as play_held  # noqa: E402
 from test_ui_desk import until  # noqa: E402
 from test_ui_desk_keys import plugins  # noqa: E402
@@ -825,21 +825,21 @@ def test_a_swipe_over_a_fader_scrolls_and_its_cap_or_a_hold_takes_it(browser, si
         sent = posts(p, "/live/parameter")
         finger = Finger(p)
         lane, level = fader(p, "board"), well(p, "board")
-        expect(level).not_to_have_text("—")
-        was = level.text_content()
+        expect(level).not_to_have_value("—")
+        was = level.input_value()
         # The mix is the page's foot: a finger drawn down scrolls it back up.
         assert swiped(p, finger, lane, 0, 150, at=(0.5, 0.92)) < -40
         assert swiped(p, finger, lane, 3, 150, at=(0.5, 0.92)) < -40
         p.wait_for_timeout(300)
-        assert sent == [] and level.text_content() == was
+        assert sent == [] and level.input_value() == was
         assert swiped(p, finger, lane, 0, -40, hold=400, at=(0.5, 0.92)) == 0
         pumped(p, lambda: sent)
-        expect(level).not_to_have_text(was)
+        expect(level).not_to_have_value(was)
         sent.clear()
-        now = level.text_content()
+        now = level.input_value()
         assert swiped(p, finger, lane.locator(".desk-fader-cap"), 0, 30) == 0
         pumped(p, lambda: sent)
-        expect(level).not_to_have_text(now)
+        expect(level).not_to_have_value(now)
         p.locator(".desk-play").click()
         expect(p.locator(".desk-play")).to_have_class(re.compile(r"\blit\b"))
         sent.clear()
@@ -1113,12 +1113,13 @@ def test_a_phones_browser_lays_the_desk_out_at_the_screens_width_from_the_first(
 # More.
 def phone_controls(n):
     """The laptop walk's parts as a phone has them: no Mute plate (Mute is in
-    the band), and Master's fader the box a finger presses, as the range in
+    the band), no clock on the line (its words have the room; Messages has
+    the time), and Master's fader the box a finger presses, as the range in
     it takes no pointer there (`deskRangeAcross`), and the range itself,
     measured but not hit-tested (`PASS_THROUGH`), so it cannot move inside
     an unchanged box unseen."""
     return {
-        **{name: sel for name, sel in DESK.items() if name != "Mute plate"},
+        **{name: sel for name, sel in DESK.items() if name not in ("Mute plate", "message time")},
         "master fader": ".desk-master .volume-desk",
         "master slider": '.desk-master input[type="range"]',
         "band": ".desk-line",
@@ -1147,7 +1148,9 @@ FIRST_UNIT = {f"first unit's {part}": f'.desk-unit[data-slot="0"] {sel}'
 def test_nothing_moves_on_the_stacked_desk_in_any_state(browser, size):
     """REAL-RIG.md section 3 on a phone: the laptop walk's states (muted, a
     problem and two, a plugin off, a question, a rig switching, the engine
-    down, the agent silent, Play and Edit, a press Play holds) over the
+    down, the amp exited, Sushi not answering, the agent silent, Play and
+    Edit, a press Play holds; a start refused is walked with the rig down,
+    below) over the
     harder stand-in, every part where it was and the size it was.
     `assert_holds`, strict but for one opt-out by name: the page is taller
     than the window, so a press scrolls it to what it presses, and the
@@ -1157,7 +1160,8 @@ def test_nothing_moves_on_the_stacked_desk_in_any_state(browser, size):
         page = phone_page(browser, s, size)
         p = page.page
         states = {**muted(), **problems(s, 1), **problems(s, 2), **plugin_off(s), **question(), **switching(s),
-                  "the engine down": engine_down(s), **agent_silent(), **modes(), **play_held(s)}
+                  "the engine down": engine_down(s), **amp_exited(s), **sushi_silent(s),
+                  **agent_silent(), **modes(), **play_held(s)}
         controls = {**phone_controls(8), **STRIPS, **FIRST_UNIT}
         hold = assert_holds(p, controls, states, restore_scroll=True, pass_through=PASS_THROUGH)
         assert hold.never_seen == [] and set(hold.seen) == {*states, *(f"after {name}" for name in states)}
@@ -1171,7 +1175,8 @@ def test_nothing_moves_through_the_rig_down_and_up_recording_a_song_a_message_an
     and the rack's three units' height kept while none is loaded), a plugin
     added in Edit past that height (it scrolls in the frame; the mix stays),
     recording and no recorder, Next pressed and no setlist, a message
-    arriving, Stop armed, and Play and Edit. `assert_holds`, the same
+    arriving, Stop armed, a start refused and Start pressed again once it
+    starts, and Play and Edit. `assert_holds`, the same
     opt-out as above."""
     s = setlist_served(record=True, library=fixture_library)
     try:
@@ -1228,8 +1233,10 @@ def test_nothing_moves_through_the_rig_down_and_up_recording_a_song_a_message_an
                 expect(p.locator(".desk-power")).to_have_text("Stop")
             return {"Stop armed": (enter, leave)}
 
-        states = {**down_and_up(), **added_in_edit(), **record_states(), **song_states(s), **problems(s, 1),
-                  **stop_armed(), **modes()}
+        # A start refused is the rig down too, so it is walked here, where
+        # the rack's units are not watched (they go with the rig).
+        states = {**down_and_up(), **start_refused(s), **added_in_edit(), **record_states(), **song_states(s),
+                  **problems(s, 1), **stop_armed(), **modes()}
         hold = assert_holds(p, {**phone_controls(3), **SIX_STRIPS}, states, restore_scroll=True,
                             pass_through=PASS_THROUGH)
         assert hold.never_seen == [] and set(hold.seen) == {*states, *(f"after {name}" for name in states)}
