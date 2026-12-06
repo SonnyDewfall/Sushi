@@ -8176,10 +8176,23 @@ function deskPanelPlate(regions) {
   regions.panelPedalSlot = h("div", { class: "pedal-panel-slot" });
   regions.panelPedal = h("section", { class: "desk-panel-pedal", hidden: true },
     h("h3", {}, "Pedal"), regions.panelPedalSlot);
+  const scroll = h("div", { class: "desk-panel-scroll" }, regions.panelBody, regions.chan.el, regions.lib.el, regions.ampPanel.el,
+    regions.panelPedal);
   regions.panel = h("section", { class: "desk-panel", id: "desk-panel", role: "region", hidden: true },
   h("div", { class: "desk-panel-head" }, regions.panelTabs, regions.panelTape, regions.panelName, regions.panelLight,
     regions.panelClose),
-  h("div", { class: "desk-panel-scroll" }, regions.panelBody, regions.chan.el, regions.lib.el, regions.ampPanel.el, regions.panelPedal));
+  scroll);
+  // The room the panel's body has, as it is laid out (`--desk-room`, its
+  // height inside its padding): the Rigs tab's list takes what of it New
+  // rig, Save as and Revert's first save leave, and scrolls in itself past
+  // that (RIGBOX, style.css), so the three are in sight with a dozen rigs.
+  // Set before the panel is painted, again only when its size changes.
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver((seen) => {
+      const room = `${Math.floor(seen[seen.length - 1].contentRect.height)}px`;
+      if (regions.panel.style.getPropertyValue("--desk-room") !== room) regions.panel.style.setProperty("--desk-room", room);
+    }).observe(scroll);
+  }
   return regions.panel;
 }
 
