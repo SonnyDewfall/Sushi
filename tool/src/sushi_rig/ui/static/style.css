@@ -1798,6 +1798,24 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
   .desk-stacked .volume-desk input[type=range] { pointer-events: none; }
 }
 .desk-stacked .volume-desk .value-field { width: 6em; height: var(--control); }
+/* Under 360 px wide (a 320 px phone, upright) the four top rows are 16 px
+   shorter each, so the Song plate's Next is on the first screen at
+   320x568: each plate's padding above and below 6 px rather than 12, and
+   its legend 4 px over what it holds rather than 8. Its keys, wells and
+   fader keep their size. Status's lamps are rows of 24 px from the top of
+   their row, so the Pedals lamp's key (a thumb high from the lamp's top)
+   still ends at the plate's foot, as it does at 112 px. Nothing at 360 px
+   and over changes; turned sideways a 320 px phone is over it. */
+@media (max-width: 359.98px) {
+  .desk-stacked .desk-top { grid-auto-rows: 96px; }
+  .desk-stacked .desk-top > .desk-plate { padding-top: 6px; padding-bottom: 6px; gap: var(--space-1); }
+  .desk-stacked .desk-status .desk-lamps { grid-template-rows: repeat(2, 24px); align-content: start; }
+  /* The band's Undo and Mute narrower (64 and 60 px, each still a thumb
+     and its longest word whole: "Undo?", "Mute"), so the line keeps
+     160 px for what it says. */
+  .desk-stacked .desk-undo { width: 64px; }
+  .desk-stacked .desk-line .desk-mute { width: 60px; }
+}
 
 /* Song, Tuner and Record, the rack and the mix, one under another. */
 .desk-stacked .desk-body { flex-direction: column; height: auto; gap: var(--space-2); }
