@@ -10622,3 +10622,39 @@ no song before it has its rig there, not that it is the first whose rig
 is; Next is asserted 84x48 exactly; and the phone's stacked walk, over a
 checkout now, walks Back's two states as well. **Not run** on the rig.
 *(2026-12-06)*
+
+**Three desk gaps** (the owner, 6 Dec 2026): what the old screens did
+that the desk did not yet. *The rig box (#257).* With a dozen rigs, New
+rig, Save as and Revert are in sight in the Rigs tab without scrolling, at
+1440x900, 390x844 and 320x568 (the old `test_ui_rig_box.py`'s spec and
+its `twelve`). The rig list has its own scroll box, the three under it as
+they were; the other choice, the keys above the list, was not taken
+because it moves more: every save adds a Revert point and would push the
+rigs down, and the New rig form opens under its key either way. The box
+is as tall as the panel's room (`--desk-room`, read off the panel's
+scroll by a ResizeObserver) less the three, never less than one key, so
+with few rigs it is whole and nothing changes; its scrollbar's gutter is
+kept so nothing moves sideways as rigs come and go. Revert's first key's
+bottom: 758 of the panel's 771 at 1440x900, 827 of 836 at 390x844, 551 of
+560 at 320x568. *The amp on its own.* With no chain of this run read
+(Sushi not answering from the first poll, or a new run's first polls) and
+the rig with an amp, the rack frame shows the amp's unit at its head and
+seven blank places, no tabs, its levels turning (`R.deskAmpAlone`;
+`R.deskRackPins(null, {alone: true})`); the desk's amp updaters now run
+without `/live` too. When the chains come the amp is in its tab, in the
+same place when that tab opens, and a hand on its dial keeps it alone
+until let go (the old `test_ui_tabs.py`'s two tests of it). *Add where its
+place has gone.* A place chosen in Plugins is kept with its chain and run
+(`R.deskAddChosen`); when it is no longer on the chain, the select keeps it
+(off, "After delay"), the list, the scroll and the focus stay, each Add is
+off with the sentence ("delay is no longer on board: choose another
+place.") in its title, the says line and Messages say "Place gone", and
+nothing is added; choosing another place clears it, and with nothing ever
+chosen Add stays at the chain's end (`R.deskAddPlaces`' `gone`). The old
+drawer said "close this and choose another place."; on the desk nothing
+needs closing. Tests in `tool/tests/test_ui_desk_gaps.py`, each feature's
+failing on the commit before it (the rig box's few-rigs test, the
+no-choice test and the other-chain test are guards that pass there too).
+`test_ui_desk_library.py`'s `test_a_plugins_place_and_its_add` asserted
+the fallback to the end this changes; it now asserts the place kept and
+gone. **Not run** on the rig, a phone or Carla. *(2026-12-06)*
