@@ -13,15 +13,14 @@ and revert are test_agent_revert.py's, against real rig files.
 
 from __future__ import annotations
 
-import re
 import time
 
 import pytest
 
 pytest.importorskip("aiohttp")
 
-from test_ui import Page, Watched, blank, browser, expect, post, rigjs, served, slider, unsaved_count, until  # noqa: E402,F401
-from ui_fake import Served, UiLifecycle, describe_up  # noqa: E402
+from test_ui import Page, Watched, blank, browser, expect, rigjs, served, slider, unsaved_count  # noqa: E402,F401
+from ui_fake import UiLifecycle, describe_up  # noqa: E402
 
 LEVEL = "{automatable: true, value: 0, min_domain_value: -20, max_domain_value: 4}"  # gxts9's Level, no unit
 
@@ -344,49 +343,6 @@ def test_live_plugins_says_each_plugins_width_from_the_ports_table(served):
     assert processors["overdrive_to_stereo"]["role"] == "stereo"
 
 
-@pytest.mark.parametrize("screen", ["rack", "stage"])
-def test_a_copy_given_a_null_role_is_nowhere_and_its_plugin_is_marked_mono(browser, served, screen):
-    """/live/plugins is made to say the copy is a plain plugin (role null, no
-    uid): it is still recognised by its reserved suffix, shown nowhere on
-    either screen, and its plugin carries the badge, a warning here since a
-    stereo reverb comes first."""
-    import json
-
-    copies_rig(served)
-    page = Page(browser, served.url + f"/#{screen}", width=1280 if screen == "rack" else 390)
-    p = page.page
-
-    def null_role(route):
-        response = route.fetch()
-        body = response.json()
-        body["processors"]["overdrive_to_stereo"].update(role=None, uid=None)
-        route.fulfill(response=response, body=json.dumps(body))
-
-    p.route("**/live/plugins", null_role)
-    p.reload()
-    p.wait_for_selector(".unit" if screen == "rack" else ".card")
-    expect(p.locator(f'[data-unit="verb"]')).to_have_count(1)
-    expect(p.get_by_text("overdrive_to_stereo")).to_have_count(0)
-    expect(p.locator('[data-unit="overdrive_to_stereo"]')).to_have_count(0)
-    assert "overdrive_to_stereo" not in p.locator("#app").inner_text()
-    badge = p.locator('[data-unit="overdrive"] .mono-badge')
-    expect(badge).to_have_text("mono")
-    expect(badge).to_have_attribute("title", "after verb: this collapses its stereo width")
-    expect(badge).to_have_class(re.compile(r"\bwarn\b"))
-    expect(p.locator('[data-unit="verb"] .mono-badge')).to_have_count(0)
-    page.close()
-
-
-def test_a_mono_plugin_with_nothing_stereo_before_it_is_marked_mono_quietly(browser, served):
-    copies_rig(served)
-    served.rig.chains["board"].remove("verb")
-    page = rack_page(browser, served)
-    badge = page.page.locator('[data-unit="overdrive"] .mono-badge')
-    expect(badge).to_have_attribute("title", "mono: processes the left side and its output is copied to both")
-    expect(badge).not_to_have_class(re.compile(r"\bwarn\b"))
-    page.close()
-
-
 # --------------------------------------------------------------------------- #
 # Review of the branch (2026-11-07)
 # --------------------------------------------------------------------------- #
@@ -432,50 +388,6 @@ def test_every_notch_and_key_moves_through_a_float32_read_back(blank):
     stuck = [r for r in out if r[4]]
     assert stuck == [], stuck
     assert len(out) == 16
-
-
-def test_a_half_typed_volume_survives_a_master_chain_change(browser):
-    from ui_fake import MDA_DELAY, fixture_library
-
-    with Served(library=fixture_library) as served:
-        page = rack_page(browser, served)
-        p = page.page
-        master = p.locator("nav.channels .strip-master")
-        expect(master).to_contain_text("0 plugins")
-        field = p.locator("nav.channels").get_by_role("textbox", name="vocal volume value")
-        field.click()
-        p.keyboard.type("-12")
-        handle = field.element_handle()
-        answer = post(served, "/live/add", {"track": "master", "uri": MDA_DELAY, "name": "bus_delay"})
-        assert answer["ok"], answer
-        expect(master).to_contain_text("1 plugin")  # drawn in place
-        assert handle.evaluate("(e) => e.isConnected && document.activeElement === e"), "not rebuilt"
-        expect(field).to_have_value("-12")
-        p.keyboard.press("Enter")
-        until(lambda: abs(served.rig.info["vocal_send"]["gain"]["value"] - 108 / 144) < 1e-6)
-        page.close()
-
-
-def test_a_half_typed_volume_is_given_back_when_the_strips_must_be_rebuilt(browser):
-    """A channel more on the rig (here a track the fake gains, as a restart
-    into an edited file brings one) is a strip more, a rebuild: the field
-    being typed in gets its focus and its text back, still to commit."""
-    with Served() as served:
-        page = rack_page(browser, served)
-        p = page.page
-        field = p.locator("nav.channels").get_by_role("textbox", name="vocal volume value")
-        field.click()
-        p.keyboard.type("-9")
-        before = field.element_handle()
-        served.rig.add_track("keys")
-        expect(p.locator('nav.channels .strip[data-channel="keys"]')).to_be_visible()
-        assert before.evaluate("(e) => !e.isConnected"), "the strips were rebuilt"
-        field = p.locator("nav.channels").get_by_role("textbox", name="vocal volume value")
-        expect(field).to_have_value("-9")
-        expect(field).to_be_focused()
-        p.locator("body").click(position={"x": 5, "y": 5})  # leaving commits what was typed
-        until(lambda: abs(served.rig.info["vocal_send"]["gain"]["value"] - 111 / 144) < 1e-6)
-        page.close()
 
 
 def test_a_removed_copy_known_only_by_its_uid_is_not_listed_as_removed(blank):

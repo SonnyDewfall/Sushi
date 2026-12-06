@@ -6,11 +6,11 @@ were.
 
 Not here: a dial held while another device adds or moves a plugin
 ahead of it (three old tests). The desk leaves the held unit's place as
-it was until the dial is let go, so the rack shows a name twice; nor a
-strip opening its tab, which a desk strip does not; nor the plugin's own
-name under a unit's, which the desk does not draw. Those old tests stay
-in test_ui_tabs.py, failing (REPLACED-TESTS.md: HELDSLOT, STRIPTAB,
-PLUGNAME).
+it was until the dial is let go, so the rack shows a name twice; those
+were dropped (REPLACED-TESTS.md: HELDSLOT). A strip opening its tab, the
+plugin's own name under a unit's and a tab's marks came to the desk in
+#316, and their tests are test_ui_desk_adds.py's (STRIPTAB, PLUGNAME,
+TABMARKS).
 
 Each keeps the old test's name. tool/tests/REPLACED-TESTS.md lists each
 beside the one it came from, with what did not come across.
@@ -417,8 +417,9 @@ def test_a_v1_run_has_a_tab_per_track_and_no_master(browser):
 
 
 def test_a_rig_of_one_channel_still_has_its_tab_and_master(browser):
-    """The strip of the tab open is not marked on the desk
-    (REPLACED-TESTS.md: ported (part), STRIPTAB)."""
+    """The desk has no master strip (Master is its own plate), so with
+    Master open no strip is marked: the old "Master's strip marked open"
+    has no counterpart (REPLACED-TESTS.md: ported (part), STRIPTAB)."""
     from test_ui_tabs import one_track
 
     with Served(one_track("guitar", ["overdrive", "delay"], master=True)) as served:

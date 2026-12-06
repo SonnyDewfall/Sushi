@@ -1085,35 +1085,6 @@ def edits_served():
         yield served
 
 
-# -- the stage screen (S5) ------------------------------------------------------------
-
-@pytest.fixture
-def stage(browser, served):
-    # A phone, and no #stage: at phone width the stage screen is the default.
-    page = Page(browser, served.url + "/", width=390, height=844)
-    page.page.wait_for_selector(".card")
-    yield page.page
-    page.close()
-
-
-def test_one_glance_says_which_rig_whether_it_is_up_and_what_is_not_measured(stage):
-    expect(stage.locator(".stage-head .rig-name")).to_have_text("electric_board")
-    expect(stage.locator(".stage-head .detail-line")).to_have_text("Up 12 min · sound not measured")
-    # Up and unmeasured: the up colour, never the measured one (#49).
-    expect(stage.locator(".stage-head .dot")).to_have_class("dot tone-up")
-    # From pw-top (fixtures/pw-top-b-n2.txt): sushi 3 % and NAM 23 % of a
-    # 1024-sample block at 48 kHz, which Sushi's driver states; 2 xruns
-    # before the page looked, so none since.
-    expect(stage.locator(".tile")).to_have_text(["LOAD26%of 21.3 ms", "XRUNS0since opened", "AMPnone"])
-    expect(stage.locator(".detail-line")).to_have_attribute("title", re.compile(r"^Nothing measures the rig's sound yet"))
-    expect(stage.locator(".level .n")).to_have_text(["board", "vocal"])
-    expect(stage.get_by_role("textbox", name="board volume value")).to_have_value("0.0 dB")
-    expect(stage.get_by_role("textbox", name="vocal volume value")).to_have_value("−6.0 dB")
-    expect(stage.locator(".card .name")).to_have_text(["overdrive", "octave", "delay", "vocal_delay"])
-    expect(stage.locator('.card[data-unit="overdrive"] .vals')).to_have_text("Drive 0.62 · Level −3.0 · Tone 480")
-    expect(stage.locator(".problem")).to_have_count(0)
-
-
 # -- a child of the rig that exited (the rig, 2026-11-02) ---------------------------------
 #
 # After `kill` of a child (the tuner the rig then ran), /health, `status` and the agent's terminal all said

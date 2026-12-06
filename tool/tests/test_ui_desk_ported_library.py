@@ -102,7 +102,7 @@ def msg(p):
 
 
 def test_a_mono_plugin_comes_with_its_hidden_copy_and_its_remove_takes_both(browser, lib):
-    """The rack's "mono" badge on the unit is not drawn on the desk
+    """The unit's mono mark is test_ui_desk_adds.py's, not this test's
     (REPLACED-TESTS.md: ported (part), MONOMARK)."""
     page = library_page(browser, lib)
     p = page.page
@@ -127,8 +127,8 @@ def test_a_mono_plugin_comes_with_its_hidden_copy_and_its_remove_takes_both(brow
 
 def test_the_collapse_warning_is_shown_before_a_mono_plugin_follows_a_stereo_one(browser, lib):
     """The desk's word for it is "Narrows", the whole warning its title.
-    Once added, the rack's badge saying the same is not drawn on the desk
-    (REPLACED-TESTS.md: ported (part), MONOMARK)."""
+    Once added, the unit's mono mark saying the same is test_ui_desk_adds.py's,
+    not this test's (REPLACED-TESTS.md: ported (part), MONOMARK)."""
     page = library_page(browser, lib)
     p = page.page
     plugins(p)

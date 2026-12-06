@@ -1,35 +1,25 @@
-"""The setlist panel and the Library's Rigs tab (#224, part 3).
+"""The setlist panel and the Library's Rigs tab (#224, part 3): rig.js's
+decisions imported into a bare page, as test_ui.py has them.
 
-Two layers, as test_ui.py has them: rig.js's decisions imported into a bare
-page, then the rack driven in Chromium against a real agent over the fake of
-`ui_fake.py` with a checkout in a temporary folder (`Served(save=True)`): the
-agent's real setlist routes, song routes, Undo and rig bin read and write
-real files there (`config/setlists/`, `config/rigs/`), and its state file is
-the fake's, in memory, which a song change writes as the real switch does
-(`UiSave.keep_setlist`).
-
-What stands in for what. The rigs beside the fake's own (`electric_board`,
-the running rig) are `ui_fake.RIG_FILE` under other names: a setlist only
-names them, so what is in them is nothing here but their channels' names. A
-switch to another rig is `UiLifecycle.switch_held`'s, live. "A drag" is
-Playwright's mouse (pointer events, as a mouse's are); "a phone" is a
-viewport 390 px wide, where a tap is a click: no real touch screen, and no
-touch drag, which the page does not offer from the Library (Add and Place
-are the touch path). Nothing here is the rig machine, a pedal or a live
-Sushi.
+The page's half, the rack driven in Chromium, went with the old screens:
+its tests are test_ui_desk_ported_setlists.py's, and the drag of a rig into
+a gap is test_ui_desk_adds.py's (REPLACED-TESTS.md, SETLISTDRAG).
+`FRIDAY`, `OTHER_RIGS`, `Hold` and `until` stay here for the files that
+import them. The bare page is served from a checkout in a temporary
+folder (`Served(save=True)`), where the rigs beside the fake's own
+(`electric_board`, the running rig) are `ui_fake.RIG_FILE` under other
+names: a setlist only names them.
 """
 
 from __future__ import annotations
 
-import re
 import time
 
 import pytest
-import yaml
 
 pytest.importorskip("aiohttp")
 
-from test_ui import Page, blank, browser, expect, rigjs  # noqa: E402,F401
+from test_ui import blank, browser, rigjs  # noqa: E402,F401
 from ui_fake import RIG_FILE, Served  # noqa: E402
 
 OTHER_RIGS = ("clean", "electric-delay", "fuzz-lead")
@@ -63,61 +53,6 @@ def until(check, timeout=8.0):
             return
         time.sleep(0.05)
     assert check()
-
-
-def songs_of(served, name="friday"):
-    path = served.save.root / "config" / "setlists" / f"{name}.yaml"
-    return [s["rig"] for s in yaml.safe_load(path.read_text())["songs"]] if path.exists() else None
-
-
-def open_page(browser, served, locked=False, width=1280, height=900, side="setlists"):
-    page = Page(browser, served.url + "/#rack", width=width, height=height)
-    p = page.page
-    p.evaluate(f"localStorage.setItem('sushi-rig.locked', '{'on' if locked else 'off'}');"
-               f"localStorage.setItem('sushi-rig.column', '{side}')")
-    p.reload()
-    p.wait_for_selector(".unit")
-    return page
-
-
-def panel(p):
-    return p.locator(".setlist-panel")
-
-
-def rows(p):
-    return panel(p).locator(".song-row")
-
-
-def names(p):
-    return panel(p).locator(".song-row .song-name")
-
-
-def undo_button(p):
-    return p.locator("button.undo")
-
-
-def said(p):
-    return p.locator(".activity .setlist-said")
-
-
-def drag(p, source, to_x, to_y):
-    """A mouse drag, pointer events as a mouse sends them: pressed on
-    `source`'s middle, moved past the threshold, then on to (to_x, to_y) in
-    steps, and released there."""
-    expect(source).to_be_visible()
-    box = source.bounding_box()
-    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-    p.mouse.move(x, y)
-    p.mouse.down()
-    p.mouse.move(x + 8, y + 8, steps=2)
-    p.mouse.move(to_x, to_y, steps=12)
-    p.mouse.up()
-
-
-def between(p, index):
-    """A point just above the middle of row `index` (from 0): the gap before it."""
-    box = rows(p).nth(index).bounding_box()
-    return box["x"] + box["width"] / 2, box["y"] + 4
 
 
 # --------------------------------------------------------------------------- #
@@ -251,60 +186,6 @@ def test_play_leave_and_go_and_what_the_lock_holds(blank):
 # --------------------------------------------------------------------------- #
 # The rack, in the browser
 # --------------------------------------------------------------------------- #
-
-
-def test_a_rig_dragged_from_the_library_lands_in_the_gap_and_undo_takes_it_out(browser, served):
-    page = open_page(browser, served, width=1440, height=900)
-    p = page.page
-    expect(names(p)).to_have_count(3)
-    panel(p).get_by_role("button", name="Add rigs…").click()
-    sheet = p.locator(".drawer-sheet")
-    expect(sheet.get_by_role("tab", name="Rigs")).to_have_attribute("aria-selected", "true")
-    expect(sheet.locator(".drawer-where")).to_have_text("Add to friday")
-    expect(p.locator(".drawer")).to_have_class(re.compile("docked"))
-    # Docked: the rig column stays in reach beside it.
-    assert p.evaluate("() => !document.querySelector('.side').closest('[inert]')")
-    fuzz = sheet.locator('.lib-rig[data-rig="fuzz-lead"]')
-    expect(fuzz.locator(".lib-count")).to_have_text("2 channels")
-    expect(fuzz.locator(".lib-rig-who")).to_have_attribute("title", re.compile(r"^board \(guitar-in, mono\): overdrive"))
-    expect(sheet.locator('.lib-rig[data-rig="clean"] .lib-in')).to_have_text("in")
-    # The gap opens between songs 1 and 2 while it moves, then it is dropped.
-    box = fuzz.locator(".lib-rig-who").bounding_box()
-    x, y = box["x"] + 20, box["y"] + box["height"] / 2
-    p.mouse.move(x, y)
-    p.mouse.down()
-    p.mouse.move(x + 10, y, steps=2)
-    tx, ty = between(p, 1)
-    p.mouse.move(tx, ty, steps=12)
-    expect(panel(p).locator(".song-gap")).to_have_text("2 fuzz-lead")
-    p.mouse.up()
-    until(lambda: songs_of(served) == ["electric_board", "fuzz-lead", "clean", "electric-delay"])
-    expect(names(p)).to_have_text(["Opener", "fuzz-lead", "clean", "electric-delay"])
-    expect(panel(p).locator(".song-gap")).to_have_count(0)
-    expect(said(p).locator(".what")).to_have_text("fuzz-lead")
-    expect(said(p).locator("strong")).to_have_text("Added")
-    expect(said(p).locator(".said")).to_have_text("song 2")
-    expect(sheet.locator('.lib-rig[data-rig="fuzz-lead"] .lib-in')).to_have_text("song 2")
-    expect(undo_button(p)).to_have_attribute("title", "Undo songs of friday")
-    undo_button(p).click()
-    until(lambda: songs_of(served) == ["electric_board", "clean", "electric-delay"])
-    expect(names(p)).to_have_text(["Opener", "clean", "electric-delay"])
-    page.close()
-
-
-def test_a_drag_let_go_away_from_the_setlist_adds_nothing(browser, served):
-    page = open_page(browser, served, width=1440, height=900)
-    p = page.page
-    panel(p).get_by_role("button", name="Add rigs…").click()
-    fuzz = p.locator('.lib-rig[data-rig="fuzz-lead"] .lib-rig-who')
-    # Its channels read: the list is drawn as it will stay.
-    expect(fuzz.locator(".lib-count")).to_have_text("2 channels")
-    drag(p, fuzz, 200, 300)
-    expect(panel(p).locator(".song-gap")).to_have_count(0)
-    time.sleep(0.3)
-    assert songs_of(served) == ["electric_board", "clean", "electric-delay"]
-    expect(names(p)).to_have_count(3)
-    page.close()
 
 
 # --------------------------------------------------------------------------- #

@@ -28,9 +28,8 @@ from rig_fixtures import frozen  # noqa: E402
 from test_ui import Page, blank, browser, expect, post, recorder_crash, rigjs, served, slider, unsaved_count, until  # noqa: E402,F401
 from test_ui_knobs import boxes, copies_rig  # noqa: E402
 from test_ui_knobs import rack_page as drawn_rack  # noqa: E402
-from ui_fake import Served, UiLifecycle, UiRig, describe_up, rig_of, strip  # noqa: E402
+from ui_fake import UiLifecycle, UiRig, describe_up, rig_of, strip  # noqa: E402
 
-MARKED = re.compile(r"\bmarked\b")
 OPEN = re.compile(r"\bopen\b")
 
 
@@ -73,17 +72,6 @@ def pedal(served, name, bypassed):
     docstring): the next poll is the first any page hears of it."""
     with served.rig.lock:
         served.rig.bypassed[name] = bypassed
-
-
-def is_selected(p, name):
-    expect(tab(p, name)).to_have_attribute("aria-selected", "true")
-
-
-def boxes_of(p, selector):
-    """The boxes of what `selector` matches, in order."""
-    return p.evaluate("""(selector) => [...document.querySelectorAll(selector)].map((e) => {
-      const b = e.getBoundingClientRect(); return [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)]; })""",
-                      selector)
 
 
 # --------------------------------------------------------------------------- #
@@ -242,47 +230,6 @@ def test_a_row_is_slim_when_bypassed_and_opens_by_its_switch_or_a_tap(blank):
 # The tabs, in Chromium
 # --------------------------------------------------------------------------- #
 
-@pytest.fixture
-def rack(browser, served):
-    page = rack_page(browser, served)
-    yield page.page
-    page.close()
-
-
-def test_a_strip_opens_its_tab_and_the_open_tabs_strip_is_marked(rack, served):
-    strips = rack.locator("nav.channels .strip")
-    marked = rack.locator("nav.channels .strip.open")
-    expect(marked).to_have_attribute("data-channel", "board")
-    opener = lambda name: rack.locator("nav.channels").get_by_role("button", name=name, exact=True)  # noqa: E731
-    expect(opener("board")).to_have_attribute("aria-current", "true")
-    opener("vocal").click()
-    is_selected(rack, "vocal")
-    expect(shown(rack)).to_have_text(["vocal_delay"])
-    expect(marked).to_have_count(1)
-    expect(marked).to_have_attribute("data-channel", "vocal")
-    expect(opener("vocal")).to_have_attribute("aria-current", "true")
-    assert opener("board").get_attribute("aria-current") is None
-    # A strip's fader is the volume and nothing else: moving the board's
-    # does not take the middle column away from the vocal's chain.
-    fader = strips.first.get_by_role("slider", name="board volume")
-    fader.focus()
-    rack.keyboard.press("ArrowDown")
-    until(lambda: abs(served.rig.info["board_send"]["gain"]["value"] - 119.5 / 144) < 1e-6)
-    fader.click()
-    is_selected(rack, "vocal")
-    # A tap on the strip itself, off its name, opens it too.
-    strips.first.click(position={"x": 200, "y": 14})
-    is_selected(rack, "board")
-    expect(marked).to_have_attribute("data-channel", "board")
-    # The master's strip opens Master: one behaviour, the tab's.
-    opener("master").click()
-    is_selected(rack, "Master")
-    expect(marked).to_have_attribute("data-channel", "master")
-    # And the tabs mark the strips the same way.
-    tab(rack, "vocal").click()
-    expect(marked).to_have_attribute("data-channel", "vocal")
-
-
 # --------------------------------------------------------------------------- #
 # Minimised rows
 # --------------------------------------------------------------------------- #
@@ -296,25 +243,6 @@ def test_a_strip_opens_its_tab_and_the_open_tabs_strip_is_marked(rack, served):
 # --------------------------------------------------------------------------- #
 # Nothing that matters is behind a closed tab
 # --------------------------------------------------------------------------- #
-
-
-def test_an_amp_that_stops_is_said_on_its_tab_while_another_is_open(browser):
-    with Served(amp=True) as served:
-        page = Page(browser, served.url + "/#rack")
-        p = page.page
-        p.wait_for_selector(".amp-card .fader")
-        tab(p, "vocal").click()
-        amp = p.locator(".amp-card")
-        expect(amp).to_be_hidden()
-        expect(tab(p, "board")).not_to_have_class(MARKED)
-        widths = boxes_of(p, ".tab")
-        served.amp.alive = False
-        expect(tab(p, "board")).to_have_class(MARKED)
-        expect(tab(p, "board")).to_have_attribute("title", "Carla is not running: restart the rig to bring the amp back.")
-        assert boxes_of(p, ".tab") == widths, "the mark has a place of its own: no tab moved"
-        tab(p, "board").click()
-        expect(amp.locator(".missing")).to_have_attribute("title", "Carla is not running: restart the rig to bring the amp back.")
-        page.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -399,24 +327,6 @@ def roles_answer(used_by):
     return {"ok": True, "machine": "machines/fake.yaml", "output": "monitor-out", "ceiling": None, "wiring_note": None,
             "running": {"rig": "electric_board", "file": "config/rigs/electric_board.yaml"},
             "roles": [role("guitar-in", used_by), role("vocal-in", [c for c in ("board", "vocal") if c not in used_by])]}
-
-
-def test_an_amp_whose_models_cannot_be_listed_marks_its_tab(browser):
-    """Finding 7: every fault the card shows is on its tab."""
-    with Served(amp=True) as served:
-        page = Page.__new__(Page)
-        page.page = browser.new_page(viewport={"width": 1280, "height": 900})
-        page.errors = []
-        p = page.page
-        p.on("pageerror", lambda error: page.errors.append(str(error)))
-        p.route("**/amp/models", lambda route: route.fulfill(status=500, json={"ok": False, "reason": "amp/models is unreadable (test)"}))
-        p.goto(served.url + "/#rack")
-        expect(p.locator(".amp-card .fader").first).to_be_visible()
-        tab(p, "vocal").click()
-        expect(tab(p, "board")).to_have_class(MARKED)
-        expect(tab(p, "board")).to_have_attribute("title", "The amp's models could not be listed: amp/models is unreadable (test)")
-        expect(tab(p, "vocal")).not_to_have_class(MARKED)
-        page.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -515,29 +425,6 @@ ROW_CONTROLS = [
     ("slim", "the switch", lambda p: unit(p, "overdrive").locator("button.bypass")),
     ("slim", "the name", lambda p: name_of(p, "overdrive")),
 ]
-
-
-def test_the_plugins_names_arriving_late_change_a_rows_text_and_nothing_else(browser):
-    """The plugin's name under a unit's is the library's, which may answer
-    after the rows are drawn: it is written in place, not by a rebuild."""
-    from ui_fake import fixture_library
-
-    with Served(library=fixture_library) as served:
-        page = Page.__new__(Page)
-        page.page = browser.new_page(viewport={"width": 1280, "height": 900})
-        page.errors = []
-        p = page.page
-        p.on("pageerror", lambda error: page.errors.append(str(error)))
-        release = hold(p, "**/library")
-        p.goto(served.url + "/#rack")
-        p.wait_for_selector(".unit")
-        sub = unit(p, "delay").locator(".sub")
-        before = sub.inner_text()
-        dial = slider(p, "delay Feedback").element_handle()
-        release()
-        expect(sub).not_to_have_text(before, timeout=5000)
-        assert dial.evaluate("(e) => e.isConnected"), "the row was not rebuilt for its text"
-        page.close()
 
 
 def test_a_switch_in_a_restarted_agents_log_is_counted_however_its_entries_are_numbered(blank):

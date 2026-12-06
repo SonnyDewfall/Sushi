@@ -10623,3 +10623,26 @@ names the route. Flagged, not removed.
 **Not tested:** a real
 phone, an installed app's upgrade to the new start, and an evening's
 playing. *(2026-12-05)*
+
+**The switch after the desk's messages and additions (#315, #316).**
+With master merged in, the broken state, Not playing yet and
+driven-by-pedal (#315, as messages on the line) and the tab marks, sound
+not measured, the phone's address, a half-typed level, the mono mark,
+the plugin's name, the strip's tab and the setlist drag (#316) are done
+on the desk. The 22 of their old-page ids still in the tree move to
+section 1 of `tests/REPLACED-TESTS.md`, one replaced and 21 ported (part),
+each naming the desk test that holds it and what the desk does
+differently (Broken is a message with no keys, as the owner dropped keys
+in messages; "Unmeasured" is a word beside Up; the phone's address is in
+Help; the master has no strip; a rig is carried by the Add key, not
+dragged from a library drawer). Their old tests are removed in the same
+commits: the table holds 514 ids, and section 4 two. Those two are
+Back's, being built in #317. The desk's Back stops at the first song
+where the old stage's went round to the last, so
+`test_back_goes_to_the_song_before_and_round_from_the_first` can be
+ported only in part. `POST /rig/setlist/back` is no longer to be
+flagged as a route the page does not call once #317 merges, since its
+Back key posts it; #317 has not merged as this is written, so until it
+does the route is still unused here. `POST /rig/setlist/song` and
+`POST /rigs/<rig>/channels/add` stay flagged. **Not run** on the rig or
+on a phone. *(2026-12-06)*
