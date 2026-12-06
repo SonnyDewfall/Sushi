@@ -46,6 +46,7 @@ from test_ui_desk_keys import plugins  # noqa: E402
 from test_ui_desk_left import posts, record_states, setlist_served, settled, song_states  # noqa: E402
 from test_ui_desk_library import lib_served  # noqa: E402
 from test_ui_desk_mix import LONG_CHANNEL, fader, strip, well  # noqa: E402
+from test_ui_song_band import checkout  # noqa: E402
 from test_ui_desk_rest import KEYS_FILE, assign, fades  # noqa: E402
 from ui_fake import LONG_NAME, MDA_DELAY, Served, UiLifecycle, fixture_library, harder_rig  # noqa: E402
 
@@ -1144,24 +1145,47 @@ FIRST_UNIT = {f"first unit's {part}": f'.desk-unit[data-slot="0"] {sel}'
                                 ("pedal", ".desk-pedal"), ("light", ".desk-light"), ("name", ".desk-unit-name"))}
 
 
+def back_states(s):
+    """Back's states of `song_states` (pressed from song 3, and held at the
+    first song), each from a setlist played at song 3 and back to none
+    after: the walk's other states are walked with no setlist, as before."""
+    def played(enter):
+        def go(p):
+            s.save.keep_setlist(("friday-crown", 2))
+            expect(p.locator(".desk-song-count")).to_have_text("3 / 12 · friday-crown")
+            enter(p)
+        return go
+
+    def none(p):
+        s.save.keep_setlist(None)
+        expect(p.locator(".desk-song-count")).to_have_text("No setlist")
+
+    return {name: (played(enter), none) for name, (enter, _) in song_states(s).items() if "Back" in name}
+
+
 @pytest.mark.parametrize("size", PHONES)
 def test_nothing_moves_on_the_stacked_desk_in_any_state(browser, size):
     """REAL-RIG.md section 3 on a phone: the laptop walk's states (muted, a
     problem and two, a plugin off, a question, a rig switching, the engine
     down, the amp exited, Sushi not answering, the agent silent, Play and
     Edit, a press Play holds; a start refused is walked with the rig down,
-    below) over the
+    below), and Back's (a song changed by Back, Back held at the first
+    song: a setlist played for each and left after, so the rest are walked
+    with none, as before) over the
     harder stand-in, every part where it was and the size it was.
     `assert_holds`, strict but for one opt-out by name: the page is taller
     than the window, so a press scrolls it to what it presses, and the
     window is put back before each measurement (`restore_scroll`); the
     page's scroll size is compared all the same."""
-    with Served(harder_rig()) as s:
+    # A checkout to play a setlist from (`save`): a song's switch leaves
+    # the stand-in's chains as they are, so the harder rig stays loaded.
+    with Served(harder_rig(), save=True) as s:
+        checkout(s)
         page = phone_page(browser, s, size)
         p = page.page
         states = {**muted(), **problems(s, 1), **problems(s, 2), **plugin_off(s), **question(), **switching(s),
                   "the engine down": engine_down(s), **amp_exited(s), **sushi_silent(s),
-                  **agent_silent(), **modes(), **play_held(s)}
+                  **agent_silent(), **modes(), **play_held(s), **back_states(s)}
         controls = {**phone_controls(8), **STRIPS, **FIRST_UNIT}
         hold = assert_holds(p, controls, states, restore_scroll=True, pass_through=PASS_THROUGH)
         assert hold.never_seen == [] and set(hold.seen) == {*states, *(f"after {name}" for name in states)}

@@ -10614,5 +10614,11 @@ held at the first song) are in the left column's and the phone's
 nothing-moves walks. `test_ui_desk_left.py` asserted Next 84x96; it now
 asserts 84x48 and Back 84x44. The old stage's two Back tests
 (`test_ui_song_band.py`) are as they were. *Tabs.* The owner chose on 6
-Dec 2026 to leave the laptop's channel tabs 36 px tall. **Not run** on
-the rig. *(2026-12-06)*
+Dec 2026 to leave the laptop's channel tabs 36 px tall. *Review.* Two
+quick presses on a slow switch send one call, for Back and for Next (each
+failing with its press's `busy` guard taken out); held at the first song
+past missing ones, where the song playing is missing too, the title says
+no song before it has its rig there, not that it is the first whose rig
+is; Next is asserted 84x48 exactly; and the phone's stacked walk, over a
+checkout now, walks Back's two states as well. **Not run** on the rig.
+*(2026-12-06)*

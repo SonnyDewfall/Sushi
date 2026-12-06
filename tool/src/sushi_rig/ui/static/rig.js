@@ -6651,10 +6651,14 @@ export function deskBack(health, { pending = false, locked = false } = {}) {
   if (!raw || !Number.isInteger(raw.song)) return key(band.back.title, { text: "No song before", title: band.back.title });
   // The agent's `back` goes round; from past the end (the file shortened)
   // one back is the last song, not round.
+  // Past the first song, every song before it is missing; where the song
+  // playing is missing too, it is not "the first whose rig is there".
   if (raw.song >= Math.min(band.song, band.count)) {
     const first = Math.min(band.song, band.count - 1) === 0;
-    const why = `${band.title} is the first song of ${band.name}${first ? "" : " whose rig is there"}:`
-      + " Back stops here, and does not go round.";
+    const where = first ? `${band.title} is the first song of ${band.name}`
+      : band.missing ? `No song before ${band.title} in ${band.name} has its rig there`
+        : `${band.title} is the first song of ${band.name} whose rig is there`;
+    const why = `${where}: Back stops here, and does not go round.`;
     return key(why, { text: "First song", title: why });
   }
   return key(band.back.title);

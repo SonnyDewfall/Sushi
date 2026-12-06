@@ -79,8 +79,17 @@ def test_back_is_off_at_the_first_song_and_held_where_next_is(blank):
     assert first["title"] == "Back a song.\n" + first["held"]["title"]
     # The first whose rig is there: every song before it missing.
     after = back(blank, band_health(2, back=(11, "vocal-only")))
-    assert after["held"]["text"] == "First song"
-    assert after["held"]["title"].startswith("electric_board is the first song of friday-crown whose rig is there:")
+    assert after["held"] == {"text": "First song", "title": "electric_board is the first song of friday-crown"
+                             " whose rig is there: Back stops here, and does not go round."}
+    # Every song before it missing, and its own rig missing too: not "the
+    # first whose rig is there", which it is not.
+    gone = back(blank, band_health(2, missing=True, on_song=False, back=(11, "vocal-only")))
+    assert gone["held"] == {"text": "First song", "title": "No song before electric_board in friday-crown"
+                            " has its rig there: Back stops here, and does not go round."}
+    assert "whose rig is there" not in gone["title"]
+    # At song 1 its own rig missing changes nothing: it is the first song.
+    lone = back(blank, band_health(0, title="clean", rig="clean", missing=True, on_song=False, back=(11, "vocal-only")))
+    assert lone["held"]["title"] == "clean is the first song of friday-crown: Back stops here, and does not go round."
     # No other song at all.
     alone = back(blank, band_health(0, count=2, title="clean", rig="clean", nxt=None, back=None))
     assert alone["held"] == {"text": "No song before", "title": "No song to go back to: only song"}
@@ -118,7 +127,7 @@ def song_page(browser, s, size, unlocked=False):
 
 @pytest.mark.parametrize("size", SIZES)
 def test_back_is_under_next_a_thumb_high_and_the_plate_is_as_it_was(browser, size):
-    """Layout (a): Next 84 across and about 50 high on top, Back 84x44
+    """Layout (a): Next 84x48 on top, Back 84x44
     under it, together the height Next had; the well, the plate and the
     column's other plates where they were. On a phone the Song plate is the
     first of the column, under Mode, and Back is on the first screen."""
@@ -131,7 +140,7 @@ def test_back_is_under_next_a_thumb_high_and_the_plate_is_as_it_was(browser, siz
         next_key, back_key = box(p.locator(".desk-next")), box(p.locator(".desk-back"))
         well, plate = box(p.locator(".desk-song-well")), box(p.locator(".desk-song"))
         assert (back_key["width"], back_key["height"]) == (84, 44), back_key
-        assert next_key["width"] == 84 and 44 <= next_key["height"] <= 50, next_key
+        assert (next_key["width"], next_key["height"]) == (84, 48), next_key
         assert next_key["x"] == back_key["x"] and next_key["y"] + next_key["height"] < back_key["y"]
         # The two in the height Next had, top and foot with the well's.
         assert next_key["y"] == well["y"] and back_key["y"] + back_key["height"] == well["y"] + well["height"]
@@ -207,6 +216,42 @@ def test_back_works_in_play_and_in_edit_with_one_press(browser, mode):
         until(lambda: playing(s) == {"name": "friday-crown", "song": 1})
         assert sent == [("rig/setlist/back", {})], "one press, never a second"
         expect(p.locator(".desk-msg-text")).not_to_have_text("Edit first")
+        page.close()
+    finally:
+        s.close()
+
+
+@pytest.mark.parametrize("which,call,lands", [
+    pytest.param(".desk-back", "rig/setlist/back", 1, id="Back"),
+    pytest.param(".desk-next", "rig/setlist/next", 3, id="Next"),
+])
+def test_two_quick_presses_on_a_slow_switch_send_one_call(browser, which, call, lands):
+    """A double press while the switch is slow (the stand-in's held four
+    seconds): the first press sends the call, and the second, finding its
+    own change under way (`busy`), sends nothing, so the setlist moves one
+    song, not two. /health is frozen as it was, so the page never hears
+    the agent is busy and holds the key "Waiting": only the press's own
+    guard stands between the two presses."""
+    s = setlist_served()
+    try:
+        s.save.keep_setlist(("friday-crown", 2))
+        page = left_page(browser, s)
+        p = page.page
+        key = p.locator(which)
+        expect(key).not_to_have_attribute("aria-disabled", "true")
+        freeze_health(p)
+        s.lifecycle.delay = 4.0
+        sent = posts(p, "/rig/")
+        b = key.bounding_box()
+        p.mouse.dblclick(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+        settled(p)
+        assert sent == [(call, {})], "two presses, one call"
+        until(lambda: playing(s) == {"name": "friday-crown", "song": lands})
+        s.lifecycle.delay = 0.0
+        p.unroute_all(behavior="wait")
+        expect(p.locator(".desk-song-count")).to_have_text(f"{lands + 1} / 12 · friday-crown")
+        settled(p)
+        assert sent == [(call, {})] and playing(s) == {"name": "friday-crown", "song": lands}, "one song, not two"
         page.close()
     finally:
         s.close()
