@@ -223,7 +223,8 @@ def test_adding_is_off_with_the_reason_and_browsing_never_is(blank):
         R.addBlocked({health: up, track: t, slot: gone, locked: false}),
       ];""")
     assert out[0] is None
-    assert out[1].startswith("Locked: adding a plugin changes the rig's structure")
+    # Play holds an add, in the desk's words, not the old lock's.
+    assert out[1] == "Held in Play: adding a plugin changes the rig's shape. Edit to change it."
     assert out[2] == "No rig is running, so nothing can be added: start one under RIGS."
     assert out[3] == "switch is running: adding waits until it is done."
     assert "not answering" in out[4]

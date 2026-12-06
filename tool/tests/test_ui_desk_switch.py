@@ -163,6 +163,26 @@ def test_an_old_address_reached_from_the_desk_keeps_it_as_it_is(browser, served)
     page.close()
 
 
+def test_an_old_address_followed_from_the_desk_leaves_no_second_entry_for_back(browser, served):  # noqa: F811
+    """The review of #318 (N4): `#rack`, `#stage` or `#new-rig` reached on
+    the desk at `/` (a link followed, or typed) does what it means and is
+    put back to `/` with no second `/` entry after the first, so one Back
+    press leaves the page, as it would have before the link."""
+    for address in ("#rack", "#stage", "#new-rig"):
+        page = desk_at(browser, served, "", edit=True)
+        p = page.page
+        assert p.evaluate("() => location.hash") == ""
+        p.evaluate(f"() => {{ location.hash = '{address}'; }}")
+        p.wait_for_function("() => location.hash === ''")
+        if address == "#new-rig":
+            expect(rigs_tab(p)).to_have_attribute("aria-selected", "true")
+            expect(p.locator("#desk-panel .desk-newrig")).to_be_visible()
+        expect(p.locator(OLD_FRAMES)).to_have_count(0)
+        p.go_back()
+        p.wait_for_function("() => location.href === 'about:blank'")
+        page.close()
+
+
 def test_the_installed_start_opens_the_desk_on_a_phone(browser):
     """The manifest's start (`/`), on a phone's browser at 390x844, with the
     rig up: the stacked desk, every plate drawn, nothing of the stage."""

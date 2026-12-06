@@ -1144,8 +1144,9 @@ export function addWarning(track, slot, entry, shown = "the new plugin") {
 
 // Why the drawer cannot add anything now, or null: no rig to add to (the
 // agent's routes need a running rig, and a command running holds them), the place it was opened for gone (the
-// plugin it was to follow removed, here or from elsewhere), or the lock.
-// The drawer still opens and lists everything, to browse.
+// plugin it was to follow removed, here or from elsewhere), or Play, which
+// holds an add (`playHeld`, "add"), said in the desk's words. The drawer
+// still opens and lists everything, to browse.
 export function addBlocked({ health, track, slot, locked }) {
   if (!health || !health.ok) return "The agent is not answering, so nothing can be added.";
   const rig = health.body.rig || {}, agent = health.body.agent || {};
@@ -1155,7 +1156,8 @@ export function addBlocked({ health, track, slot, locked }) {
   if (slot && !slot.first && !track.units.some((u) => u.name === slot.after)) {
     return `${slot.after} is no longer on ${track.name}: close this and choose another place.`;
   }
-  return lockRefusal(locked, "add");
+  const held = playHeld(locked, "add");
+  return held ? held.title : null;
 }
 
 // What an add's answer says, for its slot: the plugin added, or the agent's
@@ -4779,8 +4781,9 @@ const UNDO_LOCKED_ACTS = ["pedal", "load", "revert", "remove_channel", "add_amp"
   "setlist_new", "setlist_songs", "setlist_rename", "setlist_delete"];
 
 // The button: `{disabled, title, cant}`. `answer` is GET /undo's (request's
-// shape), `screen` "rack" or "stage": on the stage it is for the live edits.
-export function undoButton(answer, { locked = false, screen = "rack", pending = false } = {}) {
+// shape). `screen` "desk" (the default) or "stage": the old stage's Undo was
+// for the live edits alone; nothing passes "stage" since the switch.
+export function undoButton(answer, { locked = false, screen = "desk", pending = false } = {}) {
   if (pending) return { disabled: true, title: "Undoing…", cant: false };
   if (!answer || !answer.ok) return { disabled: true, title: "Undo unknown", cant: false };
   const next = answer.body.next;
@@ -5183,9 +5186,10 @@ export function setlistRows(songs, current = null) {
   }));
 }
 
-// What an edit is refused for before it is sent, or null.
+// What an edit is refused for before it is sent, or null: Play holds it
+// (`playHeld`, "setlist"), said in the desk's words.
 export function setlistEditBlocked({ locked = false, pending = false } = {}) {
-  if (locked) return lockRefusal(true, "setlist");
+  if (locked) return playHeld(true, "setlist").title;
   if (pending) return "One setlist change at a time: the last is still being written.";
   return null;
 }
@@ -8141,6 +8145,24 @@ export function deskTabGrid(count, width, min = DESK_TAB_MIN, gap = DESK_GAP) {
   return { cols, rows };
 }
 
+// Where each row of `count` tabs laid out in `grid` (`deskTabGrid`) begins,
+// as the indices of the tabs that begin one: the rows shared out evenly,
+// the longer first (seven in three rows of three, two and two, not three,
+// three and one). A grid fills its rows in order, so where that already
+// shares them out evenly (seven in rows of four and three), these are where
+// it begins them anyway.
+export function deskTabRowStarts(count, grid) {
+  const n = Number.isInteger(count) && count > 0 ? count : 0;
+  const rows = Math.max(1, Math.min((grid && grid.rows) || 1, n || 1));
+  const base = Math.floor(n / rows), extra = n % rows;
+  const starts = [];
+  for (let r = 0, i = 0; r < rows && i < n; r++) {
+    starts.push(i);
+    i += base + (r < extra ? 1 : 0);
+  }
+  return starts;
+}
+
 // The phone's Mix plate: how many strips are in sight across `width` px.
 // Every channel, up to as many as fit at the narrowest strip; never fewer
 // than the laptop's two, so one channel leaves a blank strip as it does
@@ -8150,6 +8172,29 @@ export function deskMixColumns(count, width, min = DESK_STRIP_MIN, gap = DESK_GA
   const n = Number.isInteger(count) && count > 0 ? count : 0;
   const most = isNumber(width) && width > 0 ? Math.max(DESK_STRIPS, Math.floor((width + gap) / (min + gap))) : DESK_STRIPS;
   return Math.min(Math.max(n, DESK_STRIPS), most);
+}
+
+// How many strips a row of the phone's Mix is laid out to hold: what the
+// narrowest common phone (360 px upright) holds across at the narrowest
+// strip.
+export const DESK_MIX_ROW = 6;
+
+// The phone's Mix plate as a grid, `{cols, rows}`: one row of
+// `deskMixColumns` where a row holds `DESK_MIX_ROW` strips or every
+// channel (past what fits, the frame scrolls sideways, as before). On a
+// phone narrower than that (320 px holds five) with more channels than a
+// row holds, the strips wrap into as many rows as they need, shared out
+// evenly (six in two rows of three), as the rack's tabs do, so none is out
+// of sight and no strip is under a thumb; the plate grows a row for each.
+// Decided by the count and the width alone.
+export function deskMixGrid(count, width, min = DESK_STRIP_MIN, gap = DESK_GAP) {
+  const n = Number.isInteger(count) && count > 0 ? count : 0;
+  const one = { cols: deskMixColumns(count, width, min, gap), rows: 1 };
+  if (!(isNumber(width) && width > 0)) return one;
+  const most = Math.max(DESK_STRIPS, Math.floor((width + gap) / (min + gap)));
+  if (most >= DESK_MIX_ROW || n <= most) return one;
+  const rows = Math.ceil(n / most);
+  return { cols: Math.ceil(n / rows), rows };
 }
 
 // What is laid out by count is kept while no rig is loaded: a rig going

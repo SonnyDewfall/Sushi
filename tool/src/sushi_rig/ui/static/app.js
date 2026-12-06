@@ -1,7 +1,7 @@
 // The web UI's DOM and network (#31). Every decision is rig.js's; this file
 // asks the agent, hands the answers to rig.js, and draws what comes back.
-// Two screens: the rack (S1, the default) and the stage screen (S5, #stage,
-// and the default at phone width).
+// One screen, the desk (step 14), at every width: `/`, and `#rack`,
+// `#stage` and `#new-rig` put back to `/` (`R.deskAddress`).
 
 import * as R from "./rig.js";
 
@@ -1607,7 +1607,7 @@ function undoPressStops(shown, screen, held) {
 // The one Undo (#209): POST /undo, and what it said beside the button for
 // R.NOTICE_MS. Whatever it put back may be a rig file, the bin or the
 // pedals, so everything they show is read again.
-async function undo(opts = {}, step = null, { screen = "rack", held = null } = {}) {
+async function undo(opts = {}, step = null, { screen = "desk", held = null } = {}) {
   const u = state.undo;
   if (u.pending) return;
   u.pending = true;
@@ -2581,7 +2581,7 @@ async function setlistApply(edit, base = openSetlist()) {
   const verb = { add: "added", remove: "removed", move: "moved" }[edit.op];
   const refusal = R.setlistEditBlocked({ locked: state.locked });
   if (refusal) {
-    ui.said = { ok: false, title: `Not ${verb}`, said: "Locked", detail: refusal, rig: edit.rig || null };
+    ui.said = { ok: false, title: `Not ${verb}`, said: R.PLAY_HELD_WORDS, detail: refusal, rig: edit.rig || null };
     render();
     return;
   }
@@ -2682,7 +2682,7 @@ function drawNewSetlist() {
   if (!parts) return;
   const taken = state.setlists && state.setlists.ok ? state.setlists.body.setlists.map((s) => s.name) : [];
   const check = R.checkSetlistName(ui.newName, taken);
-  const why = state.locked ? R.SETLIST_LOCKED : ui.pending ? "Creating…" : check;
+  const why = state.locked ? playRefusal("setlist") : ui.pending ? "Creating…" : check;
   const hint = ui.newName && check ? R.shortSaid(check, 60) : `config/setlists/${ui.newName || "<name>"}.yaml · new`;
   if (parts.hint.textContent !== hint) parts.hint.textContent = hint;
   parts.hint.title = check || "";
@@ -2729,7 +2729,7 @@ async function createSetlist() {
 async function deleteSetlist(name) {
   const ui = state.setlistUi;
   if (ui.pending) return;
-  if (state.locked) { ui.said = { ok: false, title: "Not deleted", said: "Locked", detail: R.SETLIST_LOCKED }; render(); return; }
+  if (state.locked) { ui.said = { ok: false, title: "Not deleted", said: R.PLAY_HELD_WORDS, detail: playRefusal("setlist") }; render(); return; }
   ui.pending = "edit";
   // As a new setlist's: a read from before would open the setlist deleted.
   ui.version += 1;
@@ -3254,10 +3254,10 @@ async function dropPedalLine(drop) {
   } finally {
     pu.pending = null;
   }
-  // Refused for unsaved work (a Drop that needs a restart, which would drop
-  // that work): offered as Save, then Drop, as an assignment's is.
+  // Refused (for unsaved work too, a Drop that needs a restart): said with
+  // the agent's reason.
   pu.result = answer.ok ? { ...R.pedalOutcome(drop.what, answer), title: `Dropped ${drop.what}` }
-    : { ok: false, title: `Not dropped: ${drop.what}`, reason: answer.reason, saveThenDrop: answer.code === "unsaved" ? drop : null };
+    : { ok: false, title: `Not dropped: ${drop.what}`, reason: answer.reason };
   pu.restartConfirm = false;
   if (answer.ok) await refreshMidi(true);
   render();
@@ -3275,12 +3275,11 @@ async function saveThenAssign(t, choice) {
 }
 
 // ---------------------------------------------------------------- rig files
-// The New rig screen (#new-rig, from the rack's picker) and, on the rack, the
-// running rig's inputs: "Add channel" and a channel's input change. Each
-// writes a file of config/rigs through the agent, which compiles it first and
-// refuses with the compiler's reason, shown in place; what the page checks
-// before sending is a hint from the agent's own answers (R.newRigView).
-// Nothing here is on the stage screen.
+// New rig's form (the Rigs tab's, `#new-rig`) and a channel's input
+// change, in the channel's panel. Each writes a file of config/rigs through
+// the agent, which compiles it first and refuses with the compiler's
+// reason, shown in place; what the page checks before sending is a hint
+// from the agent's own answers (R.newRigView).
 
 // A text field whose typing updates `state` and redraws the checks in place
 // (`draw`), never through a rebuild, so a poll cannot take the field from
@@ -3960,6 +3959,11 @@ deskPhone.addEventListener("change", () => { if (state.screen === "desk") render
 // stacked desk's rack tabs out again for the new width
 // (test_ui_desk_phone.py's six channels turned). Kept as it was.
 matchMedia("(min-width: 641px)").addEventListener("change", () => render());
+// A phone turned that does not cross 641 px (320 by 568 turned is 568
+// across) brings no render that way: its turn does, so what the stacked
+// desk lays out by width (the rack's tabs, the Mix's strips) is laid out
+// again for the new width.
+matchMedia("(orientation: portrait)").addEventListener("change", () => { if (state.screen === "desk") render(); });
 
 // A grid's columns (and rows, where its last place is Close's), set on `el`
 // as `--desk-cols` and `--desk-rows` where they changed: the phone's rack
@@ -3967,6 +3971,17 @@ matchMedia("(min-width: 641px)").addEventListener("change", () => render());
 function deskCols(el, cols, rows = 0) {
   deskVar(el, "--desk-cols", cols);
   deskVar(el, "--desk-rows", rows);
+}
+
+// The tabs in `row` that begin a row of its grid (`R.deskTabRowStarts`)
+// put at its first column, so the rows are shared out evenly; the others,
+// and every tab on the laptop (none given), placed in turn.
+function deskTabRows(row, starts) {
+  const begin = new Set(starts.filter((i) => i > 0));
+  [...row.children].forEach((el, i) => {
+    const want = begin.has(i) ? "1" : "";
+    if (el.style.gridColumnStart !== want) el.style.gridColumnStart = want;
+  });
 }
 
 // A count set on `el` as the custom property `name` where it changed; none
@@ -4856,11 +4871,13 @@ function renderDeskRack(regions) {
     regions.rackGrid = R.deskKeptGrid(tabs.length, regions.rackGrid,
       () => R.deskTabGrid(tabs.length, regions.rackTabs.clientWidth));
     deskCols(regions.rackTabs, regions.rackGrid.cols, regions.rackGrid.rows);
+    deskTabRows(regions.rackTabs, R.deskTabRowStarts(tabs.length, regions.rackGrid));
     regions.rackTabWidth = null;
     deskVar(regions.rackTabs, "--desk-tab-w", 0);
   } else {
     regions.rackGrid = null;
     deskCols(regions.rackTabs, 0);
+    deskTabRows(regions.rackTabs, []);
     regions.rackTabWidth = R.deskKeptGrid(tabs.length, regions.rackTabWidth,
       () => R.deskTabWidth(tabs.length, regions.rackTabs.clientWidth));
     deskVar(regions.rackTabs, "--desk-tab-w", regions.rackTabWidth === R.DESK_TAB_WIDE ? 0 : regions.rackTabWidth);
@@ -6218,8 +6235,14 @@ async function deskAmpOfferPress() {
   const discard = armed.what === "discard" ? { discard: true } : {};
   const channel = v.name;
   const before = state.failures[0];
-  if (offer.which === "ampon") await lifecycle("restart", offer.rig, { amp: true, ...discard });
-  else await addAmp(offer.rig, offer.value, discard);
+  if (offer.which === "ampon") {
+    // Play holds it (`amp_on`), as Add amp's own guard does in `addAmp`:
+    // the key is held in Play and Play closes the panel, so this is the
+    // backstop for a press that got past both.
+    const refusal = playRefusal("amp_on");
+    if (refusal) { fail(`Amp not on: ${offer.rig}`, { reason: refusal }); render(); return; }
+    await lifecycle("restart", offer.rig, { amp: true, ...discard });
+  } else await addAmp(offer.rig, offer.value, discard);
   const said = state.failures[0];
   if (said && said !== before && said.code === "unsaved" && !discard.discard
     && R.deskPanelShows(state.deskPanel.open, "channel", channel)) deskArmSet({ key: k.armKey, what: "discard" });
@@ -6714,14 +6737,21 @@ function renderDeskMix(regions) {
     state.unitUpdaters.set(`mix ${ch.name}`, [s.update]);
   }
   const blanks = regions.mixBlanks;
-  // On a phone, every channel in sight up to what fits (`R.deskMixColumns`),
-  // decided by the count and the frame's width; on the laptop, two.
+  // On a phone, every channel in sight up to what fits (`R.deskMixGrid`):
+  // one row, or on a phone too narrow for a row of six, rows; decided by
+  // the count and the frame's width. On the laptop, two.
   // Kept while no rig is loaded (`R.deskKeptGrid`), as the rack's tabs are.
-  regions.mixShown = deskIsStacked()
-    ? R.deskKeptGrid(channels.length, regions.mixShown, () => R.deskMixColumns(channels.length, frame.clientWidth))
+  regions.mixGrid = deskIsStacked()
+    ? R.deskKeptGrid(channels.length, regions.mixGrid, () => R.deskMixGrid(channels.length, frame.clientWidth))
     : null;
-  const shown = regions.mixShown ?? R.DESK_STRIPS;
-  deskCols(frame, regions.mixShown ?? 0);
+  const grid = regions.mixGrid;
+  const shown = grid ? grid.cols * grid.rows : R.DESK_STRIPS;
+  deskCols(frame, grid ? grid.cols : 0);
+  // Rows: the strips flow across them in order, and the plate is a row
+  // taller for each past the first (style.css `.desk-mix-rows`).
+  const rows = grid && grid.rows > 1 ? grid.rows : 0;
+  frame.classList.toggle("desk-mix-rows", rows > 0);
+  deskVar(regions.mixPlate, "--desk-rows", rows);
   const places = R.deskMixSlots(channels, shown);
   const want = places.filter((c) => c === null).length;
   while (blanks.length < want) blanks.push(deskBlankStrip());
@@ -7048,7 +7078,11 @@ function deskArmSet(arm) {
   clearTimeout(deskArmTimer);
   state.deskArm = { ...arm, at: Date.now(), tell: null };
   deskArmTimer = setTimeout(() => { deskArmTimer = null; deskArmLetGo(); }, DESK_ARM_MS);
-  render();
+  // Armed during a draw (an old address's Rigs tab opened in `openAddress`,
+  // with a revert question still kept for it): drawn once that draw ends,
+  // never by a draw inside it.
+  if (renderDepth > 0) queueMicrotask(render);
+  else render();
 }
 function deskArmClear() {
   clearTimeout(deskArmTimer);
@@ -8184,7 +8218,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   const undoHeld = u.pending ? null : R.deskUndoHeld(u.answer, state.locked);
   // A held Undo stands only for the step it held, and while Undo can be
   // pressed at all (R.deskAskStands); else it is let go, not answered.
-  const pressable = R.undoButton(u.answer, { locked: state.locked, screen: "rack" });
+  const pressable = R.undoButton(u.answer, { locked: state.locked });
   if (u.ask && !u.pending && (deskDropping
     || !R.deskAskStands(u.ask, u.answer, undoHeld ? { ...pressable, disabled: true } : pressable))) {
     u.ask = null;
@@ -8192,7 +8226,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   // While a drop's steps go, held (`R.deskUndoMoving`): a press between
   // two steps would take part of the run back, and the rest land after it.
   const key = deskDropping ? R.deskUndoMoving(deskDropping)
-    : R.deskUndo(R.undoButton(u.answer, { locked: state.locked, screen: "rack", pending: u.pending }),
+    : R.deskUndo(R.undoButton(u.answer, { locked: state.locked, pending: u.pending }),
       u.ask ? u.ask.what : null);
   const heldNow = key.armed || deskDropping ? null : undoHeld;
   deskText(regions.undo, key.label);
@@ -8428,9 +8462,23 @@ window.addEventListener("storage", (event) => {
   render();
 });
 
-// An old screen's address reached from the desk (`takeAddress`).
-window.addEventListener("hashchange", () => {
-  takeAddress();
+// An old screen's address reached from the desk (`takeAddress`). Where it
+// was reached from the page's own `/` (a link followed or the address typed
+// on the desk), the browser has just added an entry for it: put back to `/`
+// in place, that entry would be a second `/` after the first, and Back
+// would seem to do nothing. So the page goes back to the `/` it came from
+// instead, doing what the address meant all the same.
+window.addEventListener("hashchange", (event) => {
+  const said = R.deskAddress(location.hash);
+  const here = location.pathname + location.search;
+  let from = null;
+  try { from = new URL(event.oldURL); } catch { from = null; }
+  if (said && from && from.origin === location.origin && from.pathname + from.search === here && !from.hash) {
+    addressDue = said;
+    history.back();
+  } else {
+    takeAddress();
+  }
   render();
 });
 setInterval(tickElapsed, TICK_MS);

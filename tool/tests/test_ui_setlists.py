@@ -174,7 +174,9 @@ def test_play_leave_and_go_and_what_the_lock_holds(blank):
     assert out["hereSame"]["go"] is None, "no Go to the song already playing"
     assert out["busy"] is True
     assert out["locked"].startswith("Locked: editing a setlist") and out["unlocked"] is None
-    assert out["blocked"][0] == out["locked"] and out["blocked"][1] is None
+    # Play holds an edit, in the desk's words, not the old lock's.
+    assert out["blocked"][0] == "Held in Play: editing a setlist changes what C steps through. Edit to change it."
+    assert out["blocked"][1] is None
     assert out["names"][0].startswith("Name the setlist") and "lowercase" in out["names"][1]
     assert "already exists" in out["names"][2] and out["names"][3] is None
     assert out["deleted"]["setlists"] == ["friday", "saturday"]

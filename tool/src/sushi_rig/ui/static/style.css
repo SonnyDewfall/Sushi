@@ -457,9 +457,10 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 
 .stem audio { width: 100%; min-width: 0; height: 36px; }
 
-/* ---------------------------------------------------------------- rig files (the New rig screen) */
-/* The New rig screen (#new-rig) and the rack's inputs: forms in the Save
-   form's style, a channel per fieldset, and the agent's answer in place. */
+/* ---------------------------------------------------------------- rig files (New rig's form) */
+/* New rig's form (the Rigs tab's, #new-rig) and a channel's input: forms in
+   the Save form's style, a channel per fieldset, and the agent's answer in
+   place. */
 a.rig-act { display: inline-flex; align-items: center; justify-content: center; color: var(--text); text-decoration: none; }
 .rig-act.small { min-height: 44px; flex: 0 0 auto; font-size: 13px; }
 .new-rig { padding: 18px 20px 32px; max-width: 760px; display: flex; flex-direction: column; gap: 14px; }
@@ -1803,7 +1804,9 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 .desk-stacked .desk-left { width: auto; gap: var(--space-2); }
 .desk-stacked .desk-song { order: -1; }
 .desk-stacked .desk-rack, .desk-stacked .desk-mix { width: auto; }
-.desk-stacked .desk-mix { height: 320px; }
+/* A row of strips, and a row's height again (its strips, 262 px, and the
+   gap) for each row past the first where they wrap (`R.deskMixGrid`). */
+.desk-stacked .desk-mix { height: calc(320px + (var(--desk-rows, 1) - 1) * (262px + var(--space-2))); }
 
 /* The rack's head: its legend, its tabs in rows of equal tabs (as many rows
    as the rig's channels need: `R.deskTabGrid`), then Add and the count. */
@@ -1868,9 +1871,13 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 .desk-stacked .desk-dial-pointer { top: 11px; }
 .desk-stacked .desk-dial-text { height: var(--control); }
 
-/* The mix: every channel in sight, up to what fits (`R.deskMixColumns`). */
+/* The mix: every channel in sight, up to what fits (`R.deskMixGrid`); on a
+   phone too narrow for a row of six, in rows, read across. */
 .desk-stacked .desk-mix-frame {
   grid-auto-columns: calc((100% - (var(--desk-cols, 2) - 1) * var(--space-2)) / var(--desk-cols, 2));
+}
+.desk-stacked .desk-mix-frame.desk-mix-rows {
+  grid-auto-flow: row; grid-template-columns: repeat(var(--desk-cols, 2), minmax(0, 1fr));
 }
 .desk-stacked .desk-strip-fader { grid-template-columns: minmax(0, 1fr) var(--control) minmax(0, 1fr); }
 /* A cuff a thumb along the lane as well as across it (app.js deskCuffGrab:
@@ -1908,6 +1915,13 @@ html.desk-still { overflow: hidden; }
 .desk-stacked .desk-panel { padding: var(--space-2); }
 .desk-stacked .desk-panel .desk-dial-text { height: auto; }
 .desk-stacked .desk-panel .value-field.desk-dial-value { flex: none; height: var(--control); }
+/* Three controls a row where a third of the row holds a control with its
+   value a thumb across (the dial's 44, the pair's gap, and the value's
+   field, 5 px wider than its text: 91 px); narrower (a 320 px phone), two. */
+.desk-stacked .desk-panel .knobs {
+  grid-template-columns: repeat(auto-fill, minmax(max(calc(2 * var(--control) + var(--space-2) - 5px),
+    calc((100% - 2 * var(--space-3)) / 3 - 0.5px)), 1fr));
+}
 .desk-stacked .desk-lib-row, .desk-stacked .desk-chan-row, .desk-stacked .desk-amp-offer-section .desk-amp-row {
   flex-wrap: wrap; height: auto; min-height: var(--control); row-gap: var(--space-2);
 }
