@@ -6713,6 +6713,17 @@ export function deskStripTab(name, tabs, open) {
   return { tab: tab ? tab.id : null, current, title: said ? `${name}\n${said}` : String(name) };
 }
 
+// A strip's own parts (STRIPTAB): a press on one of them is its own (the
+// fader, its blend's cuffs, its level, More), not the strip's tab.
+export const DESK_STRIP_OWN = [".desk-fader", ".desk-fader-cuffs", ".desk-strip-db", ".desk-strip-more"];
+
+// Whether a press on a strip opens its tab: pressed and let go off its own
+// parts (`down`, `up`: whether each was on one), so a drag of its fader let
+// go over the strip does not, nor does a press on a part let go beside it.
+export function deskStripPressOpens(down, up) {
+  return down === false && up === false;
+}
+
 // The plate's places: the channels in order, then a blank strip (null) for
 // each place left of the two in sight.
 export function deskMixSlots(channels, shown = DESK_STRIPS) {
@@ -6799,6 +6810,34 @@ export function deskVolumeTyped(text, view, max = VOLUME_MAX_DB) {
   if (no) return { ok: false, why: no.title, refused: no };
   const said = parseVolume(text, max);
   return said.ok ? { ok: true, db: said.db } : { ok: false, why: said.why };
+}
+
+// A level half typed into a strip's field, when the fader is pressed, its
+// keys used or its wheel turned (the review of #316): each takes the value
+// from the field, and what was typed is committed first, as leaving the
+// field would commit it, so the gesture moves on from it and a later blur
+// sends nothing over it. The same for all three, as the old fader's.
+export const DESK_TYPED_ON_GESTURE = { press: "commit", key: "commit", wheel: "commit" };
+
+// A strip's typed level across a change of run (`runKey`: a switch, a
+// restart, the rig down): the strips are kept by channel and send, so a
+// field could outlive the rig it was typed for; what was typed is kept
+// only on the run it was typed on.
+export function deskTypedKept(typedOn, now) {
+  return typedOn === now;
+}
+
+// The level half typed into a strip taken out (its send another), held to
+// give to its channel's new strip (`give`: {channel, run, until}): "give"
+// to the strip there now, "wait" for it (the channel can be missing from a
+// read in between), or "drop". Dropped after its moment (`until`), on
+// another run than it was typed on, or once the focus has gone anywhere
+// but nowhere (`idle`) or the new strip's field (`onField`).
+export const DESK_GIVE_BACK_MS = 5000;
+export function deskGiveBack(give, { now, run, idle, onField, has }) {
+  if (!give) return "drop";
+  if (!(now <= give.until) || !deskTypedKept(give.run, run) || !(idle || onField)) return "drop";
+  return has ? "give" : "wait";
 }
 
 // Which pedal drives a channel's volume, and how (the review's "the title
@@ -7272,6 +7311,28 @@ export function deskSongGap(y, top, pitch, row, count) {
   if (!n || !(pitch > 0) || !isNumber(y) || !isNumber(top)) return 0;
   const half = isNumber(row) && row > 0 ? row / 2 : pitch / 2;
   return Math.min(n, Math.max(0, Math.ceil((y - top - half) / pitch)));
+}
+
+// Whether a press on Add may carry its rig (SETLISTDRAG): only where Add
+// would act now (`view`, its key's: not held in Play, not off, not busy),
+// with a setlist open and a rig chosen. `{ok}`, or `{ok: false, say}`,
+// `say` the key's own refusal to say for a hold on a phone (null where
+// there is nothing to say: a rig or setlist missing says it on the key).
+export function deskSongDragGate(view, { open = null, rig = null } = {}) {
+  if (!view) return { ok: false, say: null };
+  const no = view.held || view.off || null;
+  if (no) return { ok: false, say: no };
+  if (view.busy || !open || !rig) return { ok: false, say: null };
+  return { ok: true };
+}
+
+// Whether a carried rig is over the songs, where a release adds it: the
+// Songs section's box (`box`, {left, right, top, bottom}) and the space
+// under its last song (`pitch` less `row`).
+export function deskSongOver(x, y, box, pitch, row) {
+  if (!box || !isNumber(x) || !isNumber(y)) return false;
+  const under = isNumber(pitch) && isNumber(row) && pitch > row ? pitch - row : 0;
+  return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom + under;
 }
 
 // What the gap says while a rig is held over it: the song it would be, and

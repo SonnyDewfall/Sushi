@@ -10521,7 +10521,7 @@ the tone, and the fader's claim. `test_ui_desk.py`'s engine down said
 on the rig, nor on a phone's own browser: Chromium's emulation of one.
 *(2026-12-05)*
 
-**The owner's small desk additions** (the owner, 5 Dec 2026): seven of
+**The owner's small desk additions** (the owner, 5 Dec 2026): eight of
 the old page's touches, on the desk, each in its own commit with desk
 tests in `tool/tests/test_ui_desk_adds.py` that fail on master and pass
 after, and each new state in a nothing-moves walk at 1280x800 and
@@ -10557,4 +10557,20 @@ and it would not fit without moving one. Existing tests changed for the
 level now being a field (the mix and phone suites read it as a value),
 a unit's name now inside a label (the rack suite finds its dials from
 the unit), and a strip name's title now two lines (the mix suite reads
-its first). **Not run** on the rig. *(2026-12-05)*
+its first). *The review of #316.* A finger's drag sends no click after it,
+so the click it was to eat waited for the next tap on Add and ate that: a
+press now clears it. Escape, then a release over Add, added the rig: the
+click after an Escape is eaten too. The wheel over a fader did not take
+the value from a half-typed level, so the blur after sent the typed level
+over the wheel: a press, a key and the wheel each commit it first
+(`R.DESK_TYPED_ON_GESTURE`). A half-typed level crossed a switch (the
+strips are kept by channel and send) and was sent to the rig switched to,
+and a level waiting to be given back was given on the new run: what was
+typed is dropped on another run (`R.deskTypedKept`, `R.deskGiveBack`).
+The level is 44 px on the laptop too, the fader 12 px shorter, the Mix
+plate as it was. A level that is not one keeps its why in the field's
+title through redraws; the mono mark is an image named by its title; a
+marked tab's fault is its accessible description. The give-back's
+window, the drag's gate and drop, and a strip's own parts are rig.js's.
+Each has a test that fails on the branch before it. **Not run** on the
+rig. *(2026-12-05)*

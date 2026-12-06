@@ -2275,11 +2275,14 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-fader.held, .desk-fader.off { opacity: var(--fade); cursor: default; }
 .desk-fader.failed .desk-fader-cap { border-color: var(--refused); }
 .desk-strip-db {
-  flex: none; height: 32px; display: flex; align-items: center; justify-content: center; padding: 0 var(--space-1);
+  flex: none; height: var(--control); display: flex; align-items: center; justify-content: center; padding: 0 var(--space-1);
   font-family: var(--mono); font-size: var(--size-body); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden;
 }
 /* The strip's level is a field to type one into (TYPEDVOL): the well as it
-   was, its text centred; the accent's edge while typed into. */
+   was, its text centred; the accent's edge while typed into. A control, so
+   a key high (44 px, as `.desk-strip-db` and so a blank strip's socket), on
+   the laptop as on a phone: the fader above it, the strip's one flexible
+   part, 12 px shorter (the review of #316). */
 .desk-strip-db.value-field { width: 100%; text-align: center; color: var(--text); }
 .desk-strip-db.value-field:focus { border-color: var(--accent); }
 .desk-strip-more { width: 100%; height: var(--control); padding: 0; }
@@ -2708,8 +2711,6 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
   grid-auto-columns: calc((100% - (var(--desk-cols, 2) - 1) * var(--space-2)) / var(--desk-cols, 2));
 }
 .desk-stacked .desk-strip-fader { grid-template-columns: minmax(0, 1fr) var(--control) minmax(0, 1fr); }
-/* The level a field a thumb high (TYPEDVOL): the fader above it 12 px shorter. */
-.desk-stacked .desk-strip-db.value-field { height: var(--control); }
 /* A cuff a thumb along the lane as well as across it (app.js deskCuffGrab:
    two closer than that are picked by the first move, as the old pair is). */
 .desk-stacked .desk-cuff { height: var(--control); margin-bottom: calc(var(--control) / -2); }

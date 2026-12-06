@@ -1063,6 +1063,9 @@ function valueField(aria, commit, name = null) {
     // What was typed, forgotten unsent: for a field about to be taken out
     // of the page, its text given to the field built in its place.
     forget() { dirty = false; delete input.dataset.typed; },
+    // What was typed, dropped: the field shows the value again, and a blur
+    // after sends nothing (a strip kept across a change of rig).
+    drop() { refresh(); },
     show(text) {
       shown = text;
       if (document.activeElement !== input) { input.value = text; clearBad(); }
@@ -8048,8 +8051,12 @@ function deskRackPlate(regions) {
   // one to the open chain. Past the tabs, before the count, in its own place.
   regions.rackAdd = deskKey("desk-rack-add", "Add", { "data-opener": "add", "aria-controls": "desk-panel",
     onclick: () => deskLibraryPress("add") });
+  // What each marked tab's dot is about, in words, for its accessible
+  // description (TABMARKS; the review of #316): never drawn, and outside
+  // the tabs, so a tab's name and text are its own.
+  regions.rackTabNotes = h("div", { class: "desk-tab-notes", hidden: true });
   regions.rackHead = h("div", { class: "desk-rack-head" }, h("span", { class: "desk-legend", "aria-hidden": "true" }, "Rack"),
-    regions.rackTabs, regions.rackAdd, regions.rackCount);
+    regions.rackTabs, regions.rackAdd, regions.rackCount, regions.rackTabNotes);
   regions.rackPlate = h("section", { class: "desk-plate desk-rack", "aria-label": "Rack" },
     regions.rackHead,
     // The panel before the frame in the page, though drawn over it: what
@@ -8528,6 +8535,7 @@ function renderDeskRack(regions) {
         el.scrollIntoView({ block: "nearest", inline: "nearest" });
       },
     }, t.label, h("span", { class: "desk-tab-mark", "aria-hidden": "true" }))));
+    regions.rackTabNotes.replaceChildren(...tabs.map((t) => h("span", { id: `desk-tab-note-${encodeURIComponent(t.id)}` })));
   }
   // What each tab says of what is behind it, open or not (TABMARKS, the old
   // rack's `tabMarks`): an amp fault on the amp's tab, a refused change on
@@ -8543,6 +8551,13 @@ function renderDeskRack(regions) {
     const mark = marks[el.dataset.tab];
     el.classList.toggle("marked", !!mark && mark.marked);
     if (mark && el.title !== mark.title) el.title = mark.title;
+    // What the dot is about, the tab's accessible description (the dot is
+    // hidden; its words are read through `aria-describedby`, hidden or not).
+    const words = document.getElementById(`desk-tab-note-${encodeURIComponent(el.dataset.tab)}`);
+    const note = mark && mark.marked ? mark.title.split("\n").slice(1).join(" ") : "";
+    if (words) deskText(words, note);
+    if (note && words) el.setAttribute("aria-describedby", words.id);
+    else el.removeAttribute("aria-describedby");
   }
   // On a phone the tabs wrap into rows (`R.deskTabGrid`), decided by how
   // many there are and the row's width: a rig loading with other channels,
@@ -8786,9 +8801,19 @@ function drawDeskLabel(slot, unit) {
   deskText(slot.mono, mono.label);
   slot.mono.classList.toggle("mono-on", mono.shown);
   slot.mono.classList.toggle("mono-warn", mono.warn);
-  if (mono.shown) { slot.mono.title = mono.title; slot.mono.setAttribute("aria-label", mono.title); }
-  else { slot.mono.removeAttribute("title"); slot.mono.setAttribute("aria-hidden", "true"); slot.mono.removeAttribute("aria-label"); }
-  if (mono.shown) slot.mono.removeAttribute("aria-hidden");
+  // Shown, an image named by its title (a span's aria-label alone is not
+  // read: the review of #316); hidden, nothing to a screen reader.
+  if (mono.shown) {
+    slot.mono.title = mono.title;
+    slot.mono.setAttribute("role", "img");
+    slot.mono.setAttribute("aria-label", mono.title);
+    slot.mono.removeAttribute("aria-hidden");
+  } else {
+    slot.mono.removeAttribute("title");
+    slot.mono.removeAttribute("role");
+    slot.mono.removeAttribute("aria-label");
+    slot.mono.setAttribute("aria-hidden", "true");
+  }
 }
 
 // A unit's ear: its handle (the owner, 2 Dec 2026: "Drag should be on the
@@ -9033,10 +9058,14 @@ document.addEventListener("keydown", (event) => {
 // step (`setlistApply`, as Add); let go elsewhere, or Escape, nothing is
 // sent. A press let go unmoved is Add, at the place chosen.
 let deskSongDrag = null;
+// The click that ends a drag, or follows one Escape let go, is not an Add.
+// Set as the drag ends; cleared by the next press, so a click that never
+// came (a finger's drag sends none) does not eat the next tap's.
+let deskSongDragAte = false;
 
 function deskSongDragBind(s, key) {
-  let ate = false;
   key.addEventListener("pointerdown", (event) => {
+    deskSongDragAte = false;
     if (event.pointerType === "mouse" && event.button !== 0) return;
     if (deskSongDrag || deskDrag) return;
     if (deskTouch(event)) { deskTouchHeld(key, event, (e) => deskSongDragStart(s, key, e, true)); return; }
@@ -9055,7 +9084,7 @@ function deskSongDragBind(s, key) {
     const d = deskSongDrag;
     if (!d || event.pointerId !== d.pointer) return;
     if (!d.moved) { deskSongDragClear(); return; }   // a press: Add, by its click
-    ate = true;
+    deskSongDragAte = true;
     const at = d.over ? d.gap : null;
     deskSongDragClear();
     if (at !== null) setlistApply({ op: "add", rig: d.rig, at }, d.open);
@@ -9064,10 +9093,9 @@ function deskSongDragBind(s, key) {
   key.addEventListener("pointercancel", () => deskSongDragClear());
   key.addEventListener("lostpointercapture", () => { if (deskSongDrag && deskSongDrag.key === key) deskSongDragClear(); });
   key.addEventListener("touchmove", (event) => { if (deskSongDrag && deskSongDrag.moved) event.preventDefault(); }, { passive: false });
-  // The click that ends a drag is not an Add.
   key.addEventListener("click", (event) => {
-    if (!ate) return;
-    ate = false;
+    if (!deskSongDragAte) return;
+    deskSongDragAte = false;
     event.stopImmediatePropagation();
     event.preventDefault();
   }, true);
@@ -9079,8 +9107,9 @@ function deskSongDragStart(s, key, event, held) {
   const got = state.regions && state.regions.libViews ? state.regions.libViews.get("s:add") : null;
   const open = openSetlist();
   const rig = state.deskLib.addRig;
-  if (!got || got.view.held || got.view.off || got.view.busy || !open || !rig) {
-    if (held && got) deskLibPress("s:add");   // held on a phone: said as a press is
+  const gate = R.deskSongDragGate(got ? got.view : null, { open, rig });
+  if (!gate.ok) {
+    if (held && gate.say) deskRefuse(gate.say);   // held on a phone: said as a press is
     return;
   }
   try { key.setPointerCapture(event.pointerId); } catch { /* a synthetic pointer */ }
@@ -9106,7 +9135,7 @@ function deskSongDragDraw(d) {
   const row = rows.length ? first.height : 0;
   const pitch = rows.length > 1 ? rows[1].getBoundingClientRect().top - first.top : row + 8;
   // Over the Songs section, and the space under its last song.
-  d.over = d.x >= box.left && d.x <= box.right && d.y >= box.top && d.y <= box.bottom + (pitch - row);
+  d.over = R.deskSongOver(d.x, d.y, box, pitch, row);
   if (!d.over) { d.s.gap.hidden = true; return; }
   d.gap = R.deskSongGap(d.y, first.top, pitch, row, rows.length);
   const says = R.deskSongGapSays(d.gap, d.rig, d.open.name);
@@ -9151,6 +9180,8 @@ document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || !deskSongDrag || !deskSongDrag.moved || event.defaultPrevented) return;
   event.preventDefault();
   deskSongDragClear();
+  // Let go after, over Add, it is still no Add (the review of #316).
+  deskSongDragAte = true;
   render();
 });
 
@@ -9930,8 +9961,8 @@ async function deskAmpOfferPress() {
 // is its box less the cap, the cap's middle on the value.
 const DESK_CAP = 24;
 // How long a level half typed into a strip taken out waits for its
-// channel's strip to come back, to be given to it (TYPEDVOL).
-const DESK_GIVE_BACK_MS = 5000;
+// channel's strip to come back, to be given to it (TYPEDVOL): rig.js's.
+const DESK_GIVE_BACK_MS = R.DESK_GIVE_BACK_MS;
 
 function deskMixPlate(regions) {
   regions.mixCount = h("span", { class: "desk-mix-count", role: "status" });
@@ -9967,8 +9998,8 @@ function deskBlankStrip() {
     h("span", { class: "desk-socket desk-strip-db" }), h("span", { class: "desk-socket desk-strip-more" }));
 }
 
-// A strip's own controls: a press on them is theirs, not its tab's.
-const DESK_STRIP_OWN = ".desk-fader, .desk-fader-cuffs, .desk-strip-db, .desk-strip-more";
+// A strip's own parts (`R.DESK_STRIP_OWN`): a press on them is theirs, not its tab's.
+const DESK_STRIP_OWN = R.DESK_STRIP_OWN.join(", ");
 
 // A channel's strip, built once for the channel `{name, send}`.
 function deskStrip(ch) {
@@ -9998,12 +10029,15 @@ function deskStrip(ch) {
   // (STRIPTAB, `R.deskStripTab`): pressed and let go there, so a fader drag
   // let go over the strip, or a press on the level, its cuffs or More, does
   // what it does and nothing else. A swipe on a phone scrolls (no click).
-  let opening = false;
-  s.el.addEventListener("pointerdown", (event) => { opening = !event.target.closest(DESK_STRIP_OWN); });
+  // Which parts are its own, and the rule, are rig.js's (`R.DESK_STRIP_OWN`,
+  // `R.deskStripPressOpens`); the press is seen as it starts, before any
+  // part (the level's field) keeps it to itself.
+  let down = null;
+  s.el.addEventListener("pointerdown", (event) => { down = !!event.target.closest(DESK_STRIP_OWN); }, true);
   s.el.addEventListener("click", (event) => {
-    const from = opening;
-    opening = false;
-    if (!from || event.target.closest(DESK_STRIP_OWN)) return;
+    const from = down;
+    down = null;
+    if (!R.deskStripPressOpens(from, !!event.target.closest(DESK_STRIP_OWN))) return;
     const regions = state.regions;
     const at = R.deskStripTab(s.name, R.rackTabs(regions && regions.rackKept ? regions.rackKept.model : null),
       regions ? regions.rackOpen : null);
@@ -10230,7 +10264,9 @@ function deskFaderBind(s) {
     s.fader.classList.toggle("off", !d.held && !!d.off);
     s.fader.classList.toggle("failed", !!failed);
     s.fader.title = failed ? `${d.title}\nRefused: ${failed}` : d.title;
-    s.db.title = s.fader.title;
+    // The field's own title while what was typed in it is not a level
+    // (`valueField`'s why), the fader's otherwise.
+    if (!s.db.hasAttribute("aria-invalid")) s.db.title = s.fader.title;
   };
   // A level sent as the old fader sends it: one sender per control, the
   // newest value winning, never two in flight. A drag sends where the
@@ -10311,6 +10347,9 @@ function deskFaderBind(s) {
   // Not settable, only a fader a pedal drives says so to it ("Pedal sets
   // it"); held in Play, or with no rig, the wheel is the page's.
   wheelControl(s.fader, () => !refusal(), (event) => {
+    // A level half typed is committed first (`R.DESK_TYPED_ON_GESTURE`), so
+    // the wheel moves on from it and no blur after sends it over the wheel.
+    if (R.DESK_TYPED_ON_GESTURE.wheel === "commit") s.dbField.release();
     const { notches, rest } = R.wheelNotches(wheelRest, event.deltaY, event.deltaMode);
     wheelRest = rest;
     if (!notches) return;
@@ -10330,7 +10369,8 @@ function deskFaderBind(s) {
   };
   // The fader's own gestures take the value from the field: what was typed
   // is committed first, as the old fader's do.
-  for (const type of ["pointerdown", "keydown"]) s.fader.addEventListener(type, () => s.dbField.release(), true);
+  s.fader.addEventListener("pointerdown", () => { if (R.DESK_TYPED_ON_GESTURE.press === "commit") s.dbField.release(); }, true);
+  s.fader.addEventListener("keydown", () => { if (R.DESK_TYPED_ON_GESTURE.key === "commit") s.dbField.release(); }, true);
   s.redraw = () => { draw(current); if (s.drawCuffs) s.drawCuffs(); };
   s.update = (ctx) => {
     live = !!ctx.live;
@@ -10353,6 +10393,12 @@ function renderDeskMix(regions) {
   const channels = R.deskMixChannels(regions.rackKept.model);
   const strips = regions.mixStrips;
   const frame = regions.mixFrame;
+  // Another run (a switch, a restart, the rig down): what was typed into a
+  // strip is dropped, the strips being kept by channel and send, so it is
+  // never sent to the rig after (`R.deskTypedKept`, the review of #316).
+  const run = runKey();
+  if (!R.deskTypedKept(regions.mixRun ?? run, run)) for (const s of strips.values()) s.dbField.drop();
+  regions.mixRun = run;
   const active = document.activeElement;
   const from = active && frame.contains(active) ? active.closest(".desk-strip") : null;
   const keep = from && from.dataset.channel ? { channel: from.dataset.channel, focus: active.dataset.focus || null } : null;
@@ -10366,7 +10412,7 @@ function renderDeskMix(regions) {
     // leaves (Chrome blurs a field it takes out): it is given back below.
     if (typing !== null && keep.channel === name) {
       s.dbField.forget();
-      regions.mixGiveBack = { channel: name, value: typing, until: performance.now() + DESK_GIVE_BACK_MS };
+      regions.mixGiveBack = { channel: name, value: typing, run, until: performance.now() + DESK_GIVE_BACK_MS };
     }
     s.el.remove();
     strips.delete(name);
@@ -10405,11 +10451,15 @@ function renderDeskMix(regions) {
   // strip, where nothing else has taken the focus since: in this render, or
   // the next ones a moment after (the channel can be missing from a read in
   // between, its strip gone and back).
+  // Whether to give it, wait or drop it is rig.js's (`R.deskGiveBack`): the
+  // moment, the run it was typed on, and where the focus is.
   const give = regions.mixGiveBack;
   const idle = document.activeElement === document.body || document.activeElement === null;
-  if (give && (performance.now() > give.until || !(idle || document.activeElement === (strips.get(give.channel) || {}).db))) {
+  const giving = R.deskGiveBack(give, { now: performance.now(), run, idle, has: strips.has(give ? give.channel : null),
+    onField: !!give && strips.has(give.channel) && document.activeElement === strips.get(give.channel).db });
+  if (giving === "drop") {
     regions.mixGiveBack = null;
-  } else if (give && strips.has(give.channel)) {
+  } else if (giving === "give") {
     regions.mixGiveBack = null;
     const field = strips.get(give.channel).db;
     field.focus({ preventScroll: true });

@@ -1297,3 +1297,305 @@ def test_a_wheel_over_a_held_fader_scrolls_the_page_and_opens_no_tab(browser, si
         assert gain(s) == was
         is_open(p, "board")
         page.close()
+
+
+# --------------------------------------------------------------------------- #
+# The review of #316: should-fixes and nits, each failing on d7b699c
+# --------------------------------------------------------------------------- #
+
+from test_ui_desk_mix import gain_db  # noqa: E402
+from test_ui_desk_rest import KEYS_FILE, assign  # noqa: E402
+
+
+def blur(p):
+    p.locator("body").click(position={"x": 5, "y": 5})
+
+
+# 1. A finger's drag eats no later tap.
+
+@pytest.mark.parametrize("size", TOUCH)
+def test_on_a_phone_a_tap_on_add_after_a_finger_drags_a_rig_in_adds(browser, size):
+    """A finger's drag sends no click after it, so what ate that click must
+    not wait for the next: carried into the gap after song 1, then a tap on
+    Add adds the rig again, at the place chosen (the end)."""
+    with Served(save=True) as s:
+        checked_out(s)
+        page = phone_page(browser, s, size, edit=True)
+        p = page.page
+        set_open(p)
+        finger = Finger(p)
+        add = lib(p, "s:add")
+        add.evaluate("e => e.scrollIntoView({block: 'end'})")
+        p.wait_for_timeout(200)
+        b = add.bounding_box()
+        x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+        tx, ty = between(p, 1)
+        finger.send("touchStart", x, y)
+        p.wait_for_timeout(500)
+        for i in range(1, 13):
+            finger.send("touchMove", x + (tx - x) * i / 12, y + (ty - y) * i / 12)
+        finger.send("touchEnd")
+        until(lambda: songs_of(s) == ["electric_board", "fuzz-lead", "clean", "electric-delay"])
+        expect(songs(p)).to_have_count(4)
+        add.evaluate("e => e.scrollIntoView({block: 'center'})")
+        p.wait_for_timeout(300)
+        b = add.bounding_box()
+        finger.send("touchStart", b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+        p.wait_for_timeout(80)
+        finger.send("touchEnd")
+        until(lambda: songs_of(s) == ["electric_board", "fuzz-lead", "clean", "electric-delay", "fuzz-lead"])
+        page.close()
+
+
+# 2. The wheel takes the value from a half-typed field, as a press and a key do.
+
+def test_a_half_typed_level_is_committed_before_a_press_a_key_or_the_wheel(blank):
+    got = rigjs(blank, "return R.DESK_TYPED_ON_GESTURE;")
+    assert got == {"press": "commit", "key": "commit", "wheel": "commit"}
+
+
+def test_the_wheel_over_a_fader_moves_on_from_a_half_typed_level_and_no_blur_undoes_it(browser):
+    """Typed -20 into the vocal's level, not entered; the wheel turned up
+    over its fader: -20 is committed first and the wheel moves on from it,
+    and leaving the field after sends nothing over the wheel. On d7b699c the
+    wheel sent -5.5 from -6, and the blur then sent -20 over it."""
+    with Served() as s:
+        page = sized(browser, s, LAPTOP, edit=True)
+        p = page.page
+        field = level(p, "vocal")
+        field.click()
+        p.keyboard.type("-20")
+        f = strip(p, "vocal").locator(".desk-fader")
+        b = f.bounding_box()
+        p.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+        p.wait_for_timeout(500)  # rested on it: the wheel is the fader's
+        p.mouse.wheel(0, -100)
+        until(lambda: -20 < gain_db(s, "vocal_send") < -15)
+        turned = gain_db(s, "vocal_send")
+        blur(p)
+        p.wait_for_timeout(800)
+        assert gain_db(s, "vocal_send") == pytest.approx(turned, abs=1e-4)
+        expect(field).not_to_have_value("-20")
+        page.close()
+
+
+# 3. A half-typed level never crosses a change of rig.
+
+def test_a_typed_level_is_kept_only_on_its_run_and_given_back_only_there_and_then(blank):
+    got = rigjs(blank, """
+      const g = {channel: 'vocal', run: 'a', until: 100};
+      const at = (o) => R.deskGiveBack(g, {now: 50, run: 'a', idle: true, onField: false, has: true, ...o});
+      return {kept: [R.deskTypedKept('a', 'a'), R.deskTypedKept('a', 'b'), R.deskTypedKept(null, 'a')],
+              ms: R.DESK_GIVE_BACK_MS,
+              give: [at({}), at({has: false}), at({now: 101}), at({run: 'b'}), at({idle: false}), at({idle: false, onField: true}),
+                     R.deskGiveBack(null, {now: 0, run: 'a', idle: true, onField: false, has: true})]};""")
+    assert got["kept"] == [True, False, False]
+    assert got["ms"] == 5000
+    assert got["give"] == ["give", "wait", "drop", "drop", "drop", "give", "drop"]
+
+
+def test_a_level_half_typed_on_one_rig_is_dropped_by_a_switch_and_sends_nothing_to_the_next(browser):
+    """Typed -30 into the vocal's level on electric_board, not entered; the
+    rig switched to clean, whose vocal has the same send: the field shows
+    clean's level again, and leaving it sends nothing. On
+    d7b699c it kept -30 and the blur set clean's vocal to -30."""
+    with Served(save=True) as s:
+        checked_out(s)
+        page = sized(browser, s, LAPTOP, edit=True)
+        p = page.page
+        field = level(p, "vocal")
+        field.click()
+        p.keyboard.type("-30")
+        status, answer = agent_client.ask(s.url, "POST", "/rig/switch", {"config_name": "clean"})
+        assert status == 200 and answer["ok"], answer
+        expect(p.locator(".desk-rig-name")).to_have_text("clean")
+        expect(field).to_have_value("−6.0")
+        blur(p)
+        p.wait_for_timeout(800)
+        assert gain_db(s, "vocal_send") == pytest.approx(-6, abs=1e-4)
+        page.close()
+
+
+def test_a_level_waiting_to_be_given_back_is_dropped_by_a_switch(browser):
+    """Typed -9 into the vocal's level; the vocal gone from a read (its
+    strip out, the level held to give back); the rig switched to clean; the
+    vocal back within the moment: its new strip is not given -9, and
+    nothing is sent. On d7b699c it was given -9, focused, and the blur sent it."""
+    with Served(save=True) as s:
+        checked_out(s)
+        page = sized(browser, s, LAPTOP, edit=True)
+        p = page.page
+        level(p, "vocal").click()
+        p.keyboard.type("-9")
+        s.rig.remove_track(None, "vocal")
+        expect(strip(p, "vocal")).to_have_count(0)
+        status, answer = agent_client.ask(s.url, "POST", "/rig/switch", {"config_name": "clean"})
+        assert status == 200 and answer["ok"], answer
+        expect(p.locator(".desk-rig-name")).to_have_text("clean")
+        s.rig.add_track("vocal")
+        expect(strip(p, "vocal")).to_have_count(1)
+        was = gain_db(s, "vocal_send")
+        p.wait_for_timeout(1200)  # renders enough for a give-back
+        expect(level(p, "vocal")).not_to_have_value("-9")
+        expect(level(p, "vocal")).not_to_be_focused()
+        blur(p)
+        p.wait_for_timeout(800)
+        assert gain_db(s, "vocal_send") == pytest.approx(was, abs=1e-4)
+        page.close()
+
+
+# 4. The level a key high on the laptop.
+
+@pytest.mark.parametrize("width,height", [(1280, 800), (1440, 900)], ids=["1280", "1440"])
+def test_a_strips_level_is_a_key_high_on_the_laptop_and_the_mix_still_fits(browser, width, height):
+    """The level is a control: 44 px high, as every key; the fader above it
+    gives up the room, and the Mix plate, its frame and the page are as
+    tall as they were, nothing past them."""
+    with Served() as s:
+        page = Page(browser, s.url + "/#desk", width=width, height=height)
+        p = page.page
+        expect(strip(p, "vocal").locator(".desk-fader")).to_be_visible()
+        got = p.evaluate("""() => {
+          const box = (e) => e.getBoundingClientRect();
+          const plate = box(document.querySelector('.desk-mix')), frame = document.querySelector('.desk-mix-frame');
+          return {levels: [...document.querySelectorAll('.desk-strip[data-channel] .desk-strip-db')].map((e) => [box(e).width, box(e).height]),
+                  mores: [...document.querySelectorAll('.desk-strip-more')].map((e) => box(e).bottom <= plate.bottom),
+                  frame: frame.scrollHeight - frame.clientHeight, page: document.documentElement.scrollHeight - innerHeight,
+                  plate: [plate.top, plate.height]}; }""")
+        assert got["levels"] and all(w >= 44 and h >= 44 - 0.5 for w, h in got["levels"]), got
+        assert all(got["mores"]) and got["frame"] == 0 and got["page"] <= 0, got
+        assert got["plate"] == [200, 584], "the plate as it was"
+        page.close()
+
+
+# 5. Escape, then a release over Add: nothing added.
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_carried_rig_escaped_and_let_go_over_add_adds_nothing(browser, size):
+    with Served(save=True) as s:
+        checked_out(s)
+        page = sized(browser, s, size, edit=True)
+        p = page.page
+        set_open(p)
+        carried(p, between(p, 1))
+        expect(gap_line(p)).to_be_visible()
+        p.keyboard.press("Escape")
+        expect(gap_line(p)).to_be_hidden()
+        b = lib(p, "s:add").bounding_box()
+        p.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2, steps=6)
+        p.mouse.up()
+        p.wait_for_timeout(500)
+        assert songs_of(s) == ["electric_board", "clean", "electric-delay"]
+        expect(panel_open(p)).to_be_visible()
+        # The next press is Add again.
+        lib(p, "s:add").click()
+        until(lambda: songs_of(s) == ["electric_board", "clean", "electric-delay", "fuzz-lead"])
+        page.close()
+
+
+def panel_open(p):
+    return p.locator("#desk-panel")
+
+
+# Nits.
+
+def test_a_level_that_is_not_one_keeps_its_why_in_the_fields_title_through_redraws(browser):
+    """Typed "loud" and entered: the field is marked, its title saying why,
+    and the redraws after (a poll or two) leave that title, where on d7b699c
+    the fader's title was written over it at the next draw."""
+    with Served() as s:
+        page = sized(browser, s, LAPTOP, edit=True)
+        p = page.page
+        field = level(p, "vocal")
+        field.click()
+        p.keyboard.type("loud")
+        p.keyboard.press("Enter")
+        expect(field).to_have_attribute("aria-invalid", "true")
+        why = field.get_attribute("title")
+        assert why and "not a level" in why, why
+        p.wait_for_timeout(1500)  # a poll or more: the strip drawn again
+        expect(field).to_have_attribute("title", why)
+        p.keyboard.press("Escape")
+        expect(field).to_have_attribute("title", re.compile(r"^vocal volume: "))
+        page.close()
+
+
+def test_a_mono_mark_is_an_image_named_by_its_title(browser):
+    with Served() as s:
+        mono_rig(s)
+        page = sized(browser, s, LAPTOP)
+        p = page.page
+        unit = p.locator('.desk-unit[data-unit="overdrive"]')
+        expect(unit.get_by_role("img", name="Mono, after verb: this collapses its stereo width")).to_have_count(1)
+        expect(p.locator('.desk-unit[data-unit="delay"]').get_by_role("img")).to_have_count(0)
+        page.close()
+
+
+def test_a_marked_tabs_fault_is_its_accessible_description(browser):
+    with Served() as s:
+        page = sized(browser, s, LAPTOP, edit=True)
+        p = page.page
+        expect(tab(p, "board")).not_to_have_accessible_description(re.compile("refused"))
+        s.rig.refuse[("delay", "Feedback")] = "refused (test)"
+        dial = p.locator('.desk-unit[data-unit="delay"] .desk-dial[aria-label="delay Feedback"]')
+        dial.focus()
+        p.keyboard.press("ArrowUp")
+        expect(tab(p, "board")).to_have_class(MARKED)
+        expect(tab(p, "board")).to_have_accessible_description("A change to delay was refused.")
+        expect(tab(p, "board")).to_have_accessible_name("board")
+        expect(tab(p, "board")).to_have_text("board")
+        del s.rig.refuse[("delay", "Feedback")]
+        dial.focus()
+        p.keyboard.press("ArrowUp")
+        expect(tab(p, "board")).not_to_have_class(MARKED)
+        expect(tab(p, "board")).not_to_have_accessible_description(re.compile("refused"))
+        page.close()
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_press_on_a_strips_cuffs_or_more_opens_no_tab(browser, size):
+    """Board blended into keys, the vocal's chain open, in Edit: a press on
+    a board cuff, and on board's More (its panel opening), leave the
+    vocal's tab open; a press on board's name opens board's."""
+    with Served(save=True, pedals=True, rig_file=KEYS_FILE) as s:
+        s.rig.add_track("keys")
+        assign(s, {"control": "pedal", "blend": ["board", "keys"], "fades": {"board": [20, 80], "keys": [30, 100]}})
+        page = sized(browser, s, size, edit=True)
+        p = page.page
+        strip(p, "vocal").locator(".desk-strip-name").click()
+        is_open(p, "vocal")
+        cuff = strip(p, "board").get_by_role("slider", name="board fade end")
+        cuff.evaluate("e => e.scrollIntoView({block: 'center'})")
+        cuff.click()
+        p.wait_for_timeout(300)
+        is_open(p, "vocal")
+        strip(p, "board").locator(".desk-strip-more").click()
+        expect(p.locator("#desk-panel")).to_be_visible()
+        p.wait_for_timeout(300)
+        is_open(p, "vocal")
+        page.close()
+
+
+def test_which_strip_parts_are_its_own_and_when_a_press_opens_its_tab(blank):
+    got = rigjs(blank, """return {own: R.DESK_STRIP_OWN,
+      opens: [R.deskStripPressOpens(false, false), R.deskStripPressOpens(true, false), R.deskStripPressOpens(false, true),
+              R.deskStripPressOpens(null, false)]};""")
+    assert got["own"] == [".desk-fader", ".desk-fader-cuffs", ".desk-strip-db", ".desk-strip-more"]
+    assert got["opens"] == [True, False, False, False], "a click with no press seen (a key's) opens nothing"
+
+
+def test_when_add_may_carry_its_rig_and_where_a_release_adds_it(blank):
+    got = rigjs(blank, """
+      const ok = {held: null, off: null, busy: null};
+      const held = {text: 'Edit first', title: 'Held in Play'};
+      const gate = (v, o = {open: {name: 'friday'}, rig: 'clean'}) => R.deskSongDragGate(v, o);
+      const box = {left: 0, right: 100, top: 0, bottom: 200};
+      return {gate: [gate(ok), gate({...ok, held}), gate({...ok, off: held}), gate({...ok, busy: 'Writing'}),
+                     gate(ok, {open: null, rig: 'clean'}), gate(ok, {open: {name: 'friday'}, rig: ''}), gate(null)],
+              over: [R.deskSongOver(50, 100, box, 52, 44), R.deskSongOver(50, 207, box, 52, 44), R.deskSongOver(50, 209, box, 52, 44),
+                     R.deskSongOver(101, 100, box, 52, 44), R.deskSongOver(50, -1, box, 52, 44), R.deskSongOver(null, 1, box, 52, 44)]};""")
+    assert got["gate"][0] == {"ok": True}
+    assert got["gate"][1] == {"ok": False, "say": {"text": "Edit first", "title": "Held in Play"}}
+    assert got["gate"][2]["say"]["text"] == "Edit first"
+    assert got["gate"][3:] == [{"ok": False, "say": None}] * 4
+    assert got["over"] == [True, True, False, False, False, False]
