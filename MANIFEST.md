@@ -10581,3 +10581,44 @@ so it ate the next Enter on Add: only a pointer's click is eaten
 (`R.deskSongDragEats`), and Enter or Space clears it, as a press does.
 Each has a test that fails on the commit before. **Not run** on the
 rig. *(2026-12-05)*
+
+**Back on the Song plate** (the owner, 6 Dec 2026, layout (a)). The
+Song plate has Back under Next: Next's height is shared, Next 84x48 on
+top and Back 84x44 under it, 4 px apart as the Mode plate's keys, so the
+column is the 96 px Next was and the well, the plate and the column are
+where they were (on a phone the Song plate is still first under Mode, and
+Back is on the first screen upright). Back goes back one song in the
+setlist playing, missing songs skipped, one press in Play or Edit as Next
+and pedal C (`PLAY_RULE`'s new "back", live), by the agent's back route
+with no body, `POST /rig/setlist/back` (`R.DESK_BACK_CALL`): the route
+the switch (step 14) flagged as no longer called is called again. With no
+body the agent stops at the first song, where the old stage's Back
+(`round: true`) went round to the last: at the first song whose rig is
+there the key is off, as it is with no setlist, an unreadable one, the
+agent busy (another page's switch, pedal C's), aria-disabled and held in
+place with why in its title, a press saying it on the line and sending
+nothing (`R.deskBack`, its rule worked out from `/health`'s
+`rig.setlist.back`, which the agent works out round: one at or after the
+song playing is round, so off). Its word is "Back" alone; the song it goes
+to, and any missing songs it skips, are in its title, and the line says
+the song it went to ("Song 2 · electric-chorus"), as Next's. Next has no
+"Changed elsewhere" guard (it sends no `base`) and neither does Back: a
+Back pressed on a song changed elsewhere is the agent's to refuse (409
+`first` at the first song), said as "Not back". Tests in
+`tool/tests/test_ui_desk_back.py` (the decision's cases; the sizes at
+1280x800 and 390x844; the call and the song it lands on, over a missing
+one; Play and Edit; held at the first song and with no setlist; held
+while the agent is busy; refused after a change elsewhere; the focus
+kept), each failing on the branch before it; Back's states (pressed, and
+held at the first song) are in the left column's and the phone's
+nothing-moves walks. `test_ui_desk_left.py` asserted Next 84x96; it now
+asserts 84x48 and Back 84x44. The old stage's two Back tests
+(`test_ui_song_band.py`) are as they were. *Tabs.* The owner chose on 6
+Dec 2026 to leave the laptop's channel tabs 36 px tall. *Review.* Two
+quick presses on a slow switch send one call, for Back and for Next (each
+failing with its press's `busy` guard taken out); held at the first song
+past missing ones, where the song playing is missing too, the title says
+no song before it has its rig there, not that it is the first whose rig
+is; Next is asserted 84x48 exactly; and the phone's stacked walk, over a
+checkout now, walks Back's two states as well. **Not run** on the rig.
+*(2026-12-06)*
