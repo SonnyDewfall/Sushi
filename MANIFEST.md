@@ -10695,3 +10695,70 @@ framecount)`, lines 295 to 300 and 345); guitarix has no release past
 0.47.0 and nothing on `detune` since. The qpwgraph row called #14 open; it
 was closed on 2026-09-21. Still unreadable: GitHub's release pages and REST
 API outside this repository, and gareus.org (403). *(2026-12-07)*
+
+**qpwgraph 1.0.5, prepared for the rig (#321).** The owner said yes to
+moving the patchbay from apt's 0.9.9 to upstream's 1.0.5, built from
+source. `scripts/install-qpwgraph.sh` builds the tag `v1.0.5` (commit
+`60aba1e`, the same on GitHub and gitlab.freedesktop.org; `46dc7a1` is in
+it, and not in `v0.9.9`) into `/opt/qpwgraph-1.0.5`, links
+`/usr/local/bin/qpwgraph` to it, and `--revert` removes both; the rig
+starts `qpwgraph` by name, so PATH decides ([Environment](docs/reference/environment.md#qpwgraph-105-built-here-321)).
+*Read from the source, `v0.9.9..v1.0.5`:* `qpwgraph_patchbay.cpp` is the
+same file in both tags. Loading never reads the `version` attribute (it
+is compared with "0.5.0" only under `CONFIG_CLEANUP_NODE_NAMES`, which
+`qpwgraph_canvas.h` undefines), and the file is written only by Save (or
+the quit prompt), with the running version in it; so a `version="0.9.9"`
+file loads unchanged and `patchbay.PATCHBAY_VERSION` stays. Exclusive
+mode, link maintenance and `-a` (`--activated`, a switch: the file is the
+positional argument) and `-m` are unchanged; `-h` and `--help-all` are
+gone (`-?`, `--help`), `-r`/`--remote` is new. The single-instance name
+gained the PipeWire remote in 1.0.1 (`/tmp/qpwgraph:<user>:pipewire-0@<host>`,
+commits `2c9795b`, `7624c06`), which the rig's `/tmp/qpwgraph:*` still
+matches. `46dc7a1` adds one branch to `setupServer`: when the shared
+memory can be neither created nor attached, it asks the socket, and with
+nothing answering it takes over. Nothing on the session manager. Also a
+use-after-free when a port goes away (`050d247`). "Qt >= 6.11" in the
+ChangeLog is upstream's packaging (the rpm spec); the source still builds
+against Qt 5 or 6, and did against 26.04's Qt 6.10.2 and PipeWire 1.6.2.
+*Tried in an ubuntu:26.04 container*, headless (offscreen Qt, a session
+bus, PipeWire 1.6.2 and WirePlumber 0.5.13), with stand-ins named as the
+rig's: two virtual nodes with the iD14's description and port aliases, and
+a JACK client called `sushi` with Sushi's port names, through `pw-jack`.
+Each of apt's 0.9.9-1, a 1.0.4 built the same way (the release before
+`46dc7a1`) and 1.0.5 was started as the rig starts it (`-a <copy of
+Patchbay/rig.qpwgraph> -m`), from a clean slate each time, against the
+same Qt and PipeWire:
+
+| | 0.9.9 | 1.0.4 | 1.0.5 |
+|---|---|---|---|
+| makes the file's six links | 6/6 | | 6/6 |
+| puts back a link removed with `pw-link -d` | yes | | yes |
+| leaves a link not in its file (not exclusive) | yes | | yes |
+| next start after SIGKILL, nothing cleared | exit 2, then up | exit 2, then up | up |
+| next start after SIGTERM, nothing cleared | exit 2, then up | exit 2, then up | up |
+| after SIGKILL, only `/tmp/qpwgraph:*` removed | exit 2 | | up |
+| a second instance beside a running one | refused (2) | refused (2) | refused (2) |
+| the same, after a recovery from a stale key | refused (2) | refused (2) | **both run** |
+| the patchbay file afterwards | unchanged | unchanged | unchanged |
+
+The failed start is what clears the stale key in 0.9.9. That 1.0.5 comes
+up shows that after a kill both create and attach fail (the branch
+`46dc7a1` adds), and 0.9.9's code is the same but for that branch; the
+0.9.9 start that exits 2 leaves neither the key file nor the segment
+behind (seen), so the start after it works. The rig's own
+`start_qpwgraph`, run unchanged in the same container, took 2 attempts
+after a SIGKILL and 2 after a SIGTERM with 0.9.9, and 1 each with 1.0.5.
+Two things here differ from the #14 entry above, which is left as it was:
+removing the socket alone did not let 0.9.9 start, and a retry always
+did. That entry's "relaunch → dies; delete the socket first → survives"
+would also follow if the relaunch that died had cleared the key itself;
+whether it did on the rig is not known. SIGTERM, which `pkill -x` sends,
+leaves the key exactly as SIGKILL does. A 1.0.5 that has recovered runs
+with no key file and no segment (seen), so until it exits a second 1.0.5
+creates them, starts beside it and, by the code, takes the socket's name; the rig stops every
+qpwgraph before starting its own, so only one started by hand beside a
+rig could do it. **Not run on the rig**: a real session (Wayland, a
+session manager, the tray), the agent's systemd PATH, the iD14, Sushi, and
+whether 1.0.5 starts first time there; the socket clearing, the
+`SESSION_MANAGER` drop and the retries stay until it has. `sushi-rig doctor`
+does not report qpwgraph's version, so nothing there changes. *(2026-12-07)*
