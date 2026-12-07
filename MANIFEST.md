@@ -10676,3 +10676,22 @@ the fallback to the end this changes; it now asserts the place kept and
 gone. Five of its desk tests press Save as… or Revert… before using what
 is under them; nothing they assert changed. **Not run** on the rig, a phone
 or Carla. *(2026-12-07)*
+
+**The weekly dependency check (#143).** `docs/reference/dependencies.md`
+checked again; nothing was upgraded and no pinned version changed. New
+upstream since 2026-11-30: Ardour 9.11 (nothing under `libs/plugins/`
+changed from 9.10, so `a-reverb` is the same), Playwright 1.65.3 (its driver
+1.65.2, a lockfile bump for advisories and Node 26.14.0; Chromium
+unchanged), and a rebuilt `ubuntu:24.04` image (2026-12-03). Release notes
+read for the first time, all with nothing the rig relies on: lilv 0.26.4 and
+0.28.0 (the duplicate-bundle change is for equal versions only, so the
+higher Rubber Band still wins), python-osc 1.10.3 (the rig only sends an int
+and a float over UDP), numpy 2.5.5, and Calf 0.90.4 to 0.90.9. Ubuntu 26.04
+ships Calf 0.90.9 and x42-plugins 20251025, so the rig likely runs those,
+not the versions recorded. Read from the source: Sushi's `master` and
+`develop` are still 1.4.0, whose `jack_frontend.cpp` still gets each port's
+buffer for 64 frames once per chunk (`jack_port_get_buffer(port,
+framecount)`, lines 295 to 300 and 345); guitarix has no release past
+0.47.0 and nothing on `detune` since. The qpwgraph row called #14 open; it
+was closed on 2026-09-21. Still unreadable: GitHub's release pages and REST
+API outside this repository, and gareus.org (403). *(2026-12-07)*
