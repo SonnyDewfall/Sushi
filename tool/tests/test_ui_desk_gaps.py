@@ -39,7 +39,7 @@ from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
 from test_ui_desk import LONG_ARM_MS, until  # noqa: E402
 from test_ui_desk_left import posts, press_held, settled  # noqa: E402
-from test_ui_desk_library import lib_page, lib_served  # noqa: E402
+from test_ui_desk_library import lib_page, lib_served, pumped_until  # noqa: E402
 from test_ui_desk_phone import phone_page  # noqa: E402
 from ui_fake import MDA_DELAY, Served, fixture_library  # noqa: E402
 
@@ -296,7 +296,7 @@ def test_with_a_dozen_rigs_new_rig_save_as_and_revert_each_work_as_they_did(brow
     name.fill("board-two")
     key(p, "r:saveas").click()
     until(lambda: (rigs / "board-two.yaml").exists())
-    assert ("rig/save", {"name": "board-two"}) in sent
+    pumped_until(p, lambda: ("rig/save", {"name": "board-two"}) in sent)
     expect(p.locator('#desk-panel [data-rig="board-two"]')).to_have_count(1)
     expect(p.locator(".desk-rig-name")).to_have_text("board-two")
     expect(name).to_have_value("")
@@ -474,7 +474,11 @@ def test_the_amps_more_is_off_while_it_is_alone_and_plays_reason_comes_first(bla
 
 def silent_live(p):
     """GET /live answered as a Sushi that does not answer (a 502 with the
-    agent's reason), until the returned function is called."""
+    agent's reason), until the returned function is called. The route is
+    matched by a function of this test's, so every request the page makes
+    waits for Python to match it: a wait on what such a request does (a
+    level reaching Carla) pumps Playwright (`pumped_until`), never sleeps,
+    or a request made after the last Playwright call waits for ever."""
     on = {"fail": True}
 
     def live(route):
@@ -543,7 +547,7 @@ def test_with_sushi_silent_from_the_first_the_amp_is_on_its_own_and_its_levels_t
         dial = amp(p).get_by_role("slider", name="amp Output Lvl")
         dial.focus()
         p.keyboard.press("PageUp")
-        until(lambda: s.amp.carla.values().get("Output Lvl", -3.0) > -3.0)
+        pumped_until(p, lambda: s.amp.carla.values().get("Output Lvl", -3.0) > -3.0)
         before = amp(p).bounding_box()
         handle = dial.element_handle()
         recover()
@@ -625,7 +629,7 @@ def test_a_hand_on_the_amps_dial_keeps_it_alone_until_let_go_as_the_chains_come(
         assert frame_rows(p) == ["amp"] + ["-"] * 7
         p.mouse.move(x, y - 48, steps=4)
         p.mouse.up()
-        until(lambda: s.amp.carla.values().get("Output Lvl", -3.0) > -3.0)
+        pumped_until(p, lambda: s.amp.carla.values().get("Output Lvl", -3.0) > -3.0)
         expect(p.locator(".desk-rack .desk-tab")).to_have_text(["vocal", "guitar", "Master"], timeout=5000)
         expect(p.locator('.desk-rack .desk-tab[data-tab="vocal"]')).to_have_attribute("aria-selected", "true")
         expect(amp(p)).to_be_hidden()
@@ -681,7 +685,7 @@ def test_the_focus_on_the_amp_alone_goes_to_its_tab_when_the_chains_come_with_an
         dial = amp(p).get_by_role("slider", name="amp Output Lvl")
         dial.focus()
         p.keyboard.press("PageUp")
-        until(lambda: s.amp.carla.values().get("Output Lvl", -3.0) > -3.0)
+        pumped_until(p, lambda: s.amp.carla.values().get("Output Lvl", -3.0) > -3.0)
         recover()
         expect(p.locator(".desk-rack .desk-tab")).to_have_text(["vocal", "guitar", "Master"], timeout=5000)
         expect(p.locator('.desk-rack .desk-tab[data-tab="vocal"]')).to_have_attribute("aria-selected", "true")
@@ -753,12 +757,12 @@ def test_nothing_moves_on_the_amp_alone_through_a_level_turned_and_the_chains_co
         def turned(p):
             amp(p).get_by_role("slider", name="amp Output Lvl").focus()
             p.keyboard.press("PageUp")
-            until(lambda: s.amp.carla.values().get("Output Lvl", -3.0) > -3.0)
+            pumped_until(p, lambda: s.amp.carla.values().get("Output Lvl", -3.0) > -3.0)
 
         def back(p):
             amp(p).get_by_role("slider", name="amp Output Lvl").focus()
             p.keyboard.press("PageDown")
-            until(lambda: abs(s.amp.carla.values()["Output Lvl"] - -3.0) < 1e-6)
+            pumped_until(p, lambda: abs(s.amp.carla.values()["Output Lvl"] - -3.0) < 1e-6)
 
         def chains(p):
             recover()
@@ -1016,7 +1020,7 @@ def test_add_is_refused_where_its_chosen_place_has_gone_and_nothing_in_the_tab_m
         expect(place(p).locator("option")).to_have_text(["At the start", "After overdrive", "After slap"])
         expect(add).not_to_have_attribute("aria-disabled", "true")
         add.click()
-        until(lambda: len(sent) == 1)
+        pumped_until(p, lambda: len(sent) == 1)
         assert sent[0][1]["uri"] == MDA_DELAY and sent[0][1]["after"] == "overdrive"
         page.close()
     finally:
@@ -1038,7 +1042,7 @@ def test_with_no_place_chosen_add_stays_at_the_chains_end_as_its_plugins_go(brow
         expect(says(p)).to_have_text("")
         expect(plugin_add(p)).not_to_have_attribute("aria-disabled", "true")
         plugin_add(p).click()
-        until(lambda: len(sent) == 1)
+        pumped_until(p, lambda: len(sent) == 1)
         assert sent[0][1]["after"] == "octave"
         expect(line(p)).to_have_text(re.compile(r"^Added "))
         page.close()
