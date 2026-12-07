@@ -7310,10 +7310,41 @@ export function deskRigFile(save, { locked = false, name = "", newOpen = false }
     action: "rig_file", locked, busy,
     off: blocked || (problem ? { text: name ? "Check name" : "Name first", title: problem } : null),
     title: `Save ${running} as ${name}: a new rig of what plays, which is then the rig up. ${running}'s own file is left as it is.` });
-  const newRig = libKey(newOpen ? "Close form" : "New rig", newOpen ? "Close the new rig's form" : "Make a new rig", {
+  const newRig = { ...libKey(newOpen ? "Close form" : "New rig", newOpen ? "Close the new rig's form" : "Make a new rig", {
     action: "rig_file", locked,
-    title: newOpen ? "Close the new rig's form: what is typed in it is kept." : "Make a new rig: a name and its channels." });
+    title: newOpen ? "Close the new rig's form: what is typed in it is kept." : "Make a new rig: a name and its channels." }),
+  expanded: !!newOpen };
   return { running, saveAs, newRig, problem, revertOff: blocked };
+}
+
+// The Rigs tab's row of three (RIGBOX, #257, the old rig box's, "together
+// at the top of the rigs section in a smaller box"): New rig, Save as…
+// and Revert…, one row above the list of rigs, each opening its part under
+// the row (New rig's form, Save as's name and key, the running rig's saves
+// with their Reverts) and closing it again, one part open at a time.
+// `open` is the part open: "new", "saveas", "revert" or null. Opening a
+// part is looking, so Save as… and Revert… are live in Play, where what is
+// in their parts is held as it was; New rig is held there, as it was.
+export const DESK_RIG_PARTS = ["new", "saveas", "revert"];
+
+// The part open once `press`'s key is pressed with `open` open.
+export function deskRigOpen(open, press) {
+  if (!DESK_RIG_PARTS.includes(press)) return DESK_RIG_PARTS.includes(open) ? open : null;
+  return open === press ? null : press;
+}
+
+// Save as… and Revert…'s keys for `running` (the rig up, or null), with
+// `open` open: each says what it opens, and that it is open.
+export function deskRigOpeners(open, { running = null } = {}) {
+  const rig = running || "the rig";
+  const key = (part, label, aria, what) => {
+    const shown = open === part;
+    return { ...libKey(label, aria, { title: shown ? `${what}\nOpen: press to close.` : what }), expanded: shown };
+  };
+  return {
+    saveAs: key("saveas", "Save as…", "Save as a new rig", `Save ${rig} as a new rig: its name and Save as, under these keys.`),
+    revert: key("revert", "Revert…", "Revert to a save", `${running || "The rig"}'s saves, each with its Revert, under these keys.`),
+  };
 }
 
 // What a revert's refusal arms its key with (`revertOutcome`'s `code`), or null.

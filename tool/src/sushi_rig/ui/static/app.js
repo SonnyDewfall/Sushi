@@ -249,13 +249,14 @@ const state = {
   // add in its channel's panel (`add`). Reset as the panels open.
   deskAmp: { choice: null, add: null },
   // The library in the panel (the plan's pull request 10): what is typed in
-  // Save as's name, whether New rig's form is open, the rig chosen to add
+  // Save as's name, the Rigs tab's part open under its row of keys ("new",
+  // "saveas", "revert" or null: `R.deskRigOpen`), the rig chosen to add
   // as a song, the place on the chain a plugin is added at (the plugin it
   // follows, kept with the chain and run it was chosen on, or null for the
   // end: `R.deskAddChosen`), the plugins' search, and a revert's
   // question the agent asked while another tab showed (`deskRevert`).
   // `pluginsRun`: the run the Plugins tab was opened on (RUNGUARD, `R.deskPluginsRun`).
-  deskLib: { saveAs: "", newOpen: false, addRig: "", place: null, query: "", revertAsk: null, pluginsRun: null },
+  deskLib: { saveAs: "", rigOpen: null, addRig: "", place: null, query: "", revertAsk: null, pluginsRun: null },
   // The rack's tabs and rows (#135):
   tab: { rig: null, id: null },  // the tab the player chose (or the one remembered), and the rig it is for
   peeked: new Set(),         // bypassed units opened without switching them on, by name (R.unitRow)
@@ -803,7 +804,7 @@ async function poll() {
     // rig's form is open the roles too, as the New rig screen reads them.
     if (deskLibTab() === "rigs") {
       inBackground("rig channels", refreshAllRigChannels);
-      if (state.deskLib.newOpen) inBackground("roles", refreshRoles);
+      if (state.deskLib.rigOpen === "new") inBackground("roles", refreshRoles);
       deskSavesRead(false);
     }
   } finally {
@@ -8177,23 +8178,10 @@ function deskPanelPlate(regions) {
   regions.panelPedalSlot = h("div", { class: "pedal-panel-slot" });
   regions.panelPedal = h("section", { class: "desk-panel-pedal", hidden: true },
     h("h3", {}, "Pedal"), regions.panelPedalSlot);
-  const scroll = h("div", { class: "desk-panel-scroll" }, regions.panelBody, regions.chan.el, regions.lib.el, regions.ampPanel.el,
-    regions.panelPedal);
   regions.panel = h("section", { class: "desk-panel", id: "desk-panel", role: "region", hidden: true },
   h("div", { class: "desk-panel-head" }, regions.panelTabs, regions.panelTape, regions.panelName, regions.panelLight,
     regions.panelClose),
-  scroll);
-  // The room the panel's body has, as it is laid out (`--desk-room`, its
-  // height inside its padding): the Rigs tab's list takes what of it New
-  // rig, Save as and Revert's first save leave, and scrolls in itself past
-  // that (RIGBOX, style.css), so the three are in sight with a dozen rigs.
-  // Set before the panel is painted, again only when its size changes.
-  if (typeof ResizeObserver === "function") {
-    new ResizeObserver((seen) => {
-      const room = `${Math.floor(seen[seen.length - 1].contentRect.height)}px`;
-      if (regions.panel.style.getPropertyValue("--desk-room") !== room) regions.panel.style.setProperty("--desk-room", room);
-    }).observe(scroll);
-  }
+  h("div", { class: "desk-panel-scroll" }, regions.panelBody, regions.chan.el, regions.lib.el, regions.ampPanel.el, regions.panelPedal));
   return regions.panel;
 }
 
@@ -10966,17 +10954,28 @@ function deskLibraryBody() {
   };
   const says = () => h("p", { class: "desk-lib-says", role: "status" });
 
+  // Rigs (RIGBOX, #257): New rig, Save as… and Revert… in one row at the
+  // top, each opening its part under the row, then the rigs; the panel
+  // scrolls as a whole, so the row is in sight however many rigs there are.
   const r = lib.rigs = {};
   r.list = h("div", { class: "desk-lib-list", role: "list", "aria-label": "Rigs in config/rigs" });
-  r.newRig = key("r:newrig", "desk-lib-wide");
-  r.form = h("div", { class: "desk-newrig", hidden: true });
+  r.newRig = key("r:newrig", "desk-rig-opener");
+  r.newRig.setAttribute("aria-controls", "desk-rig-new");
+  r.openSaveAs = key("r:open:saveas", "desk-rig-opener");
+  r.openSaveAs.setAttribute("aria-controls", "desk-rig-saveas");
+  r.openRevert = key("r:open:revert", "desk-rig-opener");
+  r.openRevert.setAttribute("aria-controls", "desk-rig-revert");
+  r.form = h("div", { class: "desk-newrig", id: "desk-rig-new", hidden: true });
   r.name = field("desk-save-as", "New rig's name", "e.g. electric-board-2", (v) => { state.deskLib.saveAs = v; });
   r.saveAs = key("r:saveas", "desk-lib-wide");
+  r.saveBox = h("div", { class: "desk-lib-part desk-lib-saveas", id: "desk-rig-saveas", role: "group", "aria-label": "Save as",
+    hidden: true }, row(r.name, r.saveAs));
   r.points = h("div", { class: "desk-lib-list", role: "list", "aria-label": "Saves" });
+  r.revertBox = h("div", { class: "desk-lib-part desk-lib-revert", id: "desk-rig-revert", role: "group", "aria-label": "Revert",
+    hidden: true }, r.points);
   r.el = h("div", { class: "desk-lib-tab", "data-tab": "rigs" },
-    section("Rigs", "rigs", r.list, row(r.newRig)), r.form,
-    section("Save as", "saveas", row(r.name, r.saveAs)),
-    section("Revert", "revert", r.points));
+    section("Rigs", "rigs", h("div", { class: "desk-rig-keys", role: "group", "aria-label": "Rig actions" },
+      r.newRig, r.openSaveAs, r.openRevert), r.form, r.saveBox, r.revertBox, r.list));
 
   const s = lib.setlists = {};
   s.pick = h("div", { class: "desk-lib-pick" });
@@ -11097,6 +11096,11 @@ function deskLibKeyDraw(el, k) {
   deskHold(el, k.held);
   if (!k.held && (k.off || k.busy)) el.setAttribute("aria-disabled", "true");
   el.classList.toggle("armed", k.armed);
+  // A key that opens a part under it (the Rigs tab's row): open, outlined.
+  if (typeof k.expanded === "boolean") {
+    el.setAttribute("aria-expanded", String(k.expanded));
+    el.classList.toggle("open", k.expanded);
+  }
   if (el.title !== k.title) el.title = k.title;
   el.setAttribute("aria-label", k.armed ? `${k.label} ${k.aria}` : k.aria);
   if (k.armed && state.deskArm) state.deskArm.tell = k.tell;
@@ -11258,16 +11262,23 @@ function deskRigsDraw(lib, views) {
     views.set(`r:del:${x.name}`, { view: x.del, run: () => deskDeleteRig(x.name) });
   }
 
-  // New rig: the New rig screen's own form, in the panel, while it is open
-  // in Edit (Play holds making a rig, and the form with it).
-  const formOpen = dl.newOpen && !state.locked;
+  // The part open under the row (`R.deskRigOpen`), one at a time. New
+  // rig: the New rig screen's own form, in the panel, while it is open in
+  // Edit (Play holds making a rig, and the form with it).
+  const formOpen = dl.rigOpen === "new" && !state.locked;
   const save = R.saveView(state.health, null, state.saving, state.log, clock);
   const file = R.deskRigFile(save, { locked: state.locked, name: dl.saveAs, newOpen: formOpen });
   views.set("r:newrig", { view: file.newRig, run: () => {
-    dl.newOpen = !formOpen;
-    if (dl.newOpen) { inBackground("roles", refreshRoles); inBackground("rig channels", () => refreshAllRigChannels(true)); }
+    dl.rigOpen = formOpen ? null : "new";
+    if (dl.rigOpen === "new") { inBackground("roles", refreshRoles); inBackground("rig channels", () => refreshAllRigChannels(true)); }
     render();
   } });
+  const openers = R.deskRigOpeners(dl.rigOpen, { running: save.running });
+  for (const [id, part, view] of [["r:open:saveas", "saveas", openers.saveAs], ["r:open:revert", "revert", openers.revert]]) {
+    views.set(id, { view, run: () => { dl.rigOpen = R.deskRigOpen(dl.rigOpen, part); render(); } });
+  }
+  r.saveBox.hidden = dl.rigOpen !== "saveas";
+  r.revertBox.hidden = dl.rigOpen !== "revert";
   r.form.hidden = !formOpen;
   if (formOpen) {
     const nr = state.newRig;

@@ -2395,7 +2395,7 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-rack-add { width: 64px; height: var(--control); }
 .desk-rack-add.open { background: var(--accent-ground); border-color: var(--accent); color: var(--accent); }
 .desk-lib[hidden], .desk-lib-tab[hidden], .desk-newrig[hidden], .desk-lib-says[hidden], .desk-lib-plugin[hidden],
-.desk-lib-group[hidden] { display: none; }
+.desk-lib-group[hidden], .desk-lib-part[hidden] { display: none; }
 .desk-lib-tab { display: flex; flex-direction: column; gap: var(--space-4); }
 .desk-lib-section { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .desk-lib-section h3, .desk-lib-group h3 {
@@ -2403,24 +2403,18 @@ button.desk-well.open { border-color: var(--accent); }
   letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
 }
 .desk-lib-list { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
-/* The Rigs tab's list (RIGBOX, #257): New rig under it, Save as and
-   Revert's first save after, in sight without scrolling however many rigs
-   there are. The list takes the room the panel's body has (`--desk-room`,
-   app.js) less theirs (three headings, three rows a key high, the gaps
-   between them), never less than a row, and past that scrolls in itself.
-   With fewer rigs than fill it nothing changes; the three stay where they
-   are under it, in the same order, and a save added to Revert's list moves
-   nothing above it. Its scrollbar's room kept, so a rig coming or going
-   never moves the keys sideways; a key's focus ring kept inside it (room
-   either side, given back by the margin, so nothing moves for it, and a
-   key the keyboard brings into sight brought in clear of the edge). */
-.desk-lib-rigs > .desk-lib-list {
-  max-height: max(var(--control), calc(var(--desk-room, 100vh) - 3 * var(--size-small) - 3 * var(--control)
-    - 4 * var(--space-2) - 2 * var(--space-4)));
-  overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-gutter: stable;
-  scrollbar-color: var(--dim) var(--card-low);
-  margin-inline: calc(-1 * var(--space-1)); padding-inline: var(--space-1); scroll-padding-block: var(--space-1);
+/* The Rigs tab's row of three (RIGBOX, #257): New rig, Save as… and
+   Revert… across the section's width, each a third of it, a thumb high,
+   at the top of the tab above the rigs, so they are in sight however many
+   rigs there are; each opens its part under the row (New rig's form, Save
+   as's name and key, the saves), the row and all above it where they were.
+   Open, in the accent's outline, as More's. Their words cut, never wrapped. */
+.desk-rig-keys { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); flex: none; }
+.desk-rig-keys > .desk-lib-key {
+  width: auto; min-width: 0; padding-inline: var(--space-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.desk-lib-key.open { background: var(--accent-ground); border-color: var(--accent); color: var(--accent); }
+.desk-lib-part { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .desk-lib-row, .desk-lib-item, .desk-lib-song {
   display: flex; align-items: center; gap: var(--space-2); height: var(--control); min-width: 0; flex: none;
 }

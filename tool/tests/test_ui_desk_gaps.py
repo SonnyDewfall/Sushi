@@ -5,10 +5,11 @@ called where there is one, then the desk in Chromium against a real agent
 over the stand-ins (`ui_fake`), then the rule the desk is built to
 (REAL-RIG.md section 3, "nothing moves"): `assert_holds`, strict.
 
-- RIGBOX (#257): New rig, Save as and Revert in sight without scrolling in
-  the Rigs tab with a dozen rigs, on a laptop (1440x900) and on a phone
-  (390x844, 320x568), each working as it did. The old rig box's tests
-  (test_ui_rig_box.py, its `twelve`) on the desk.
+- RIGBOX (#257): New rig, Save as… and Revert… one row at the top of the
+  Rigs tab, above the rigs, in sight without scrolling with a dozen rigs on
+  a laptop and on a phone, each opening its part under the row and working
+  as it did. The old rig box's tests (test_ui_rig_box.py, its `twelve`) on
+  the desk.
 - AMPALONE: the amp's unit on its own while no chain of this run has been
   read (Sushi not answering from the first poll, or a new run's first
   polls), its levels still turned; in its tab once the chains come, never
@@ -45,8 +46,6 @@ from ui_fake import MDA_DELAY, Served, fixture_library  # noqa: E402
 from sushi_rig import agent_client  # noqa: E402
 
 LAPTOP = (1440, 900)
-SIZES = [pytest.param(LAPTOP, id="1440x900"), pytest.param((390, 844), id="390x844"),
-         pytest.param((320, 568), id="320x568")]
 
 
 def gaps_page(browser, s, size, edit=False):
@@ -84,7 +83,7 @@ def no_sideways(p):
 
 
 # --------------------------------------------------------------------------- #
-# RIGBOX: New rig, Save as and Revert in sight with a dozen rigs
+# RIGBOX: New rig, Save as… and Revert… one row above a dozen rigs
 # --------------------------------------------------------------------------- #
 
 # Eleven more rigs beside the stand-in's electric_board: twelve listed, as
@@ -105,7 +104,7 @@ def twelve():
 
 def rigs_open(p):
     """The Rigs tab opened from the Rig plate's well, its twelve rigs and
-    the running rig's saves drawn."""
+    the running rig's saves read."""
     p.locator('[data-opener="rig"]').click()
     expect(panel(p)).to_be_visible()
     expect(p.locator('.desk-panel-tab[data-tab="rigs"]')).to_have_attribute("aria-selected", "true")
@@ -113,27 +112,67 @@ def rigs_open(p):
     expect(p.locator('#desk-panel [data-key^="r:rev:"]').first).to_have_text("Revert", timeout=10000)
 
 
-# The three, by what each is: New rig's key, Save as's field and key, and
-# Revert's heading and the key of its newest save.
+# The row of three, by what each is.
 THREE = {
     "New rig": '#desk-panel [data-key="r:newrig"]',
-    "Save as's name": '#desk-panel input[name="desk-save-as"]',
-    "Save as": '#desk-panel [data-key="r:saveas"]',
-    "Revert's heading": "#desk-panel .desk-lib-revert h3",
-    "Revert": "#desk-panel .desk-lib-revert .desk-lib-list > :first-child .desk-lib-key",
+    "Save as…": '#desk-panel [data-key="r:open:saveas"]',
+    "Revert…": '#desk-panel [data-key="r:open:revert"]',
 }
+ROW = "#desk-panel .desk-rig-keys"
+RIG_LIST = "#desk-panel .desk-lib-rigs > .desk-lib-list"
+FIRST_SAVE = "#desk-panel .desk-lib-revert .desk-lib-list > :first-child .desk-lib-key"
+ALL_SIZES = [(1440, 900), (1280, 800), (390, 844), (375, 667), (360, 640), (320, 568), (320, 480), (844, 390)]
 
 
-@pytest.mark.parametrize("size", SIZES)
-def test_new_rig_save_as_and_revert_are_in_sight_without_scrolling_with_a_dozen_rigs(browser, twelve, size):
+def test_the_rigs_tabs_row_opens_one_part_at_a_time_and_says_which(blank):
+    """RIGBOX's decision (the review of #319, S4: the old rig box's row):
+    New rig, Save as… and Revert…, one part open under them at a time, a
+    second press closing it; Save as… and Revert… live in Play, each
+    saying what it opens and that it is open."""
+    got = rigjs(blank, """
+      const O = (open, press) => R.deskRigOpen(open, press);
+      const save = {running: 'electric_board', blocked: null, note: null, saveAs: {disabled: false}};
+      return {
+        parts: R.DESK_RIG_PARTS,
+        open: [O(null, 'saveas'), O('saveas', 'saveas'), O('saveas', 'revert'), O('new', 'saveas'), O('revert', 'new'),
+               O('revert', 'nothing'), O('nothing', 'nothing')],
+        shut: R.deskRigOpeners(null, {running: 'electric_board'}),
+        saveAs: R.deskRigOpeners('saveas', {running: 'electric_board'}),
+        noRig: R.deskRigOpeners('revert'),
+        newRig: [R.deskRigFile(save, {}).newRig, R.deskRigFile(save, {newOpen: true}).newRig],
+      };""")
+    assert got["parts"] == ["new", "saveas", "revert"]
+    assert got["open"] == ["saveas", None, "revert", "saveas", "new", "revert", None]
+    shut, opened, no_rig = got["shut"], got["saveAs"], got["noRig"]
+    assert (shut["saveAs"]["label"], shut["revert"]["label"]) == ("Save as…", "Revert…")
+    assert (shut["saveAs"]["expanded"], shut["revert"]["expanded"]) == (False, False)
+    assert shut["saveAs"]["title"] == "Save electric_board as a new rig: its name and Save as, under these keys."
+    assert shut["revert"]["title"] == "electric_board's saves, each with its Revert, under these keys."
+    assert (opened["saveAs"]["expanded"], opened["revert"]["expanded"]) == (True, False)
+    assert opened["saveAs"]["title"].endswith("\nOpen: press to close.")
+    assert no_rig["revert"]["expanded"] is True and no_rig["revert"]["title"].startswith("The rig's saves")
+    for k in (shut["saveAs"], shut["revert"]):
+        assert k["held"] is None and k["off"] is None, "looking is live, in Play too"
+    assert [k["expanded"] for k in got["newRig"]] == [False, True]
+    assert [k["label"] for k in got["newRig"]] == ["New rig", "Close form"]
+
+
+def boxes(p, sels):
+    return {name: p.locator(sel).bounding_box() for name, sel in sels.items()}
+
+
+@pytest.mark.parametrize("size", ALL_SIZES, ids=[f"{w}x{h}" for w, h in ALL_SIZES])
+def test_new_rig_save_as_and_revert_are_one_row_in_sight_above_a_dozen_rigs(browser, twelve, size):
     """The old rig box's two tests of where the keys are
     (test_on_a_laptop_the_five_are_in_view_without_scrolling_with_a_dozen_rigs,
     test_at_phone_width_the_box_keeps_a_thumbs_height_and_fits), on the
-    desk, in the Rigs tab once it is open: New rig, Save as and Revert's
-    newest save on the screen and in the panel's sight, nothing scrolled, a
-    thumb high, and nothing past the window's side. The list of rigs takes
-    what is left and scrolls in itself, a row of it at least in sight. On
-    master the three were under the twelve, below the window."""
+    desk, in the Rigs tab once it is open, at a laptop's sizes, a phone's
+    upright and one on its side: New rig, Save as… and Revert… one row at
+    the top of the tab, above the twelve, on the screen and in the panel's
+    sight with nothing scrolled, each a thumb high and a third of the row,
+    their words whole, and nothing past the window's side. The list has no
+    scroll of its own: the panel scrolls to its last rig. On master the
+    three were under the twelve, below the window."""
     width, height = size
     page = gaps_page(browser, twelve, size)
     p = page.page
@@ -142,57 +181,58 @@ def test_new_rig_save_as_and_revert_are_in_sight_without_scrolling_with_a_dozen_
     sight = scroll.evaluate("(e) => { const r = e.getBoundingClientRect(); return {top: r.top, bottom: r.bottom}; }")
     assert p.evaluate("() => scrollY") == 0
     assert scroll.evaluate("(e) => e.scrollTop") == 0
-    for name, sel in THREE.items():
-        b = p.locator(sel).bounding_box()
-        assert b is not None, name
+    expect(p.locator(f"{ROW} > .desk-lib-key")).to_have_text(["New rig", "Save as…", "Revert…"])
+    got = boxes(p, THREE)
+    row = p.locator(ROW).bounding_box()
+    for name, b in got.items():
         assert b["x"] >= 0 and b["x"] + b["width"] <= width + 0.5, (name, b)
         assert b["y"] >= 0 and b["y"] + b["height"] <= height + 0.5, (name, b)
         assert b["y"] >= sight["top"] - 0.5 and b["y"] + b["height"] <= sight["bottom"] + 0.5, (name, b, sight)
-        if name != "Revert's heading":
-            assert b["height"] >= 44, (name, b)
-    # The list scrolls in itself, a whole row of it in sight at least.
-    rigs = p.locator("#desk-panel .desk-lib-rigs > .desk-lib-list")
-    got = rigs.evaluate("""(e) => { const r = e.getBoundingClientRect();
-        const rows = [...e.querySelectorAll('[data-rig]')].map((x) => x.getBoundingClientRect());
-        return {scrolls: e.scrollHeight > e.clientHeight + 1, whole: rows.filter((x) => x.top >= r.top - 0.5 && x.bottom <= r.bottom + 0.5).length}; }""")
-    assert got["scrolls"] and got["whole"] >= 1, got
-    # The last of the twelve is reached in the list, the panel not scrolled for it.
+        assert b["height"] >= 44 and b["width"] >= 44, (name, b)
+    new, save_as, revert = got.values()
+    assert new["y"] == save_as["y"] == revert["y"], "one row"
+    assert new["x"] < save_as["x"] < revert["x"]
+    assert max(b["width"] for b in got.values()) - min(b["width"] for b in got.values()) <= 1, "a third each"
+    assert abs(new["x"] - row["x"]) <= 0.5 and abs(revert["x"] + revert["width"] - (row["x"] + row["width"])) <= 0.5
+    rigs = p.locator(RIG_LIST)
+    lb = rigs.bounding_box()
+    assert abs(row["x"] - lb["x"]) <= 0.5 and abs(row["width"] - lb["width"]) <= 0.5, "the row is the list's width"
+    assert row["y"] + row["height"] <= p.locator('#desk-panel [data-rig="acoustic_di"]').bounding_box()["y"], "above the rigs"
+    assert p.eval_on_selector_all(f"{ROW} > .desk-lib-key", "(els) => els.every((e) => e.scrollWidth <= e.clientWidth)"), "words whole"
+    # No scroll of the list's own: the panel scrolls to the last rig.
+    assert rigs.evaluate("(e) => getComputedStyle(e).overflowY === 'visible' && e.scrollHeight <= e.clientHeight + 1")
     last = p.locator('#desk-panel [data-rig="vocal_only"] [data-key="r:go:vocal_only"]')
     last.scroll_into_view_if_needed()
     b = last.bounding_box()
     assert b["y"] >= sight["top"] - 0.5 and b["y"] + b["height"] <= sight["bottom"] + 0.5, b
-    assert scroll.evaluate("(e) => e.scrollTop") == 0
-    assert p.evaluate("() => scrollY") == 0
-    for name, sel in THREE.items():
-        b = p.locator(sel).bounding_box()
-        assert b["y"] + b["height"] <= sight["bottom"] + 0.5, ("still in sight", name, b)
     no_sideways(p)
     page.close()
 
 
-def test_with_few_rigs_the_list_is_whole_and_the_three_under_it_as_before(browser):
-    """Fewer rigs than fill the room: the list does not scroll, and New rig,
-    Save as and Revert are under it, in that order, as they were."""
+def test_with_one_rig_the_row_and_the_rigs_keys_end_at_the_same_edge(browser):
+    """The review of #319 (N1): with one rig, the row of three and the
+    rig's own keys end at the section's right edge, together, as they do
+    with a dozen; nothing ragged for a scrollbar's room."""
     with Served(save=True) as s:
         page = gaps_page(browser, s, LAPTOP)
         p = page.page
         p.locator('[data-opener="rig"]').click()
         expect(p.locator("#desk-panel .desk-lib-rigs .desk-lib-item[data-rig]")).to_have_count(1)
-        expect(p.locator('#desk-panel [data-key^="r:rev:"]').first).to_have_text("Revert", timeout=10000)
-        rigs = p.locator("#desk-panel .desk-lib-rigs > .desk-lib-list")
-        assert rigs.evaluate("(e) => e.scrollHeight <= e.clientHeight")
-        ys = [p.locator(sel).bounding_box()["y"] for sel in (
-            '#desk-panel [data-rig="electric_board"]', THREE["New rig"], THREE["Save as"], THREE["Revert"])]
-        assert ys == sorted(ys), ys
+        right = lambda sel: (lambda b: b["x"] + b["width"])(p.locator(sel).bounding_box())  # noqa: E731
+        edge = right(RIG_LIST)
+        assert abs(right(THREE["Revert…"]) - edge) <= 0.5
+        assert abs(right('#desk-panel [data-key="r:del:electric_board"]') - edge) <= 0.5
         page.close()
 
 
 @pytest.mark.parametrize("size", [pytest.param(LAPTOP, id="1440x900"), pytest.param((320, 568), id="320x568")])
 def test_with_a_dozen_rigs_new_rig_save_as_and_revert_each_work_as_they_did(browser, twelve, size):
     """The old box's three tests of what each does, on the desk with twelve
-    rigs: New rig opens its form under it, nothing above it moving, and
-    closes it; Revert reverts the file to its commit at one press; Save as
-    writes a new rig, which is then the one up, and is listed."""
+    rigs: each key opens its part under the row, nothing above the part
+    moving, says it is open, and a second press closes it; one part at a
+    time. New rig: its form. Revert…: the saves, Revert reverting the file
+    to its commit at one press. Save as…: its name and key, Save as writing
+    a new rig, which is then the one up, and is listed."""
     rigs = twelve.save.root / "config" / "rigs"
     path = rigs / "electric_board.yaml"
     # A save, so the file differs from its commit.
@@ -206,64 +246,121 @@ def test_with_a_dozen_rigs_new_rig_save_as_and_revert_each_work_as_they_did(brow
     sent = posts(p, "/r")
     rigs_open(p)
     scroll = p.locator("#desk-panel .desk-panel-scroll")
-    # New rig: its form, opened under it.
-    above = {"New rig": THREE["New rig"], "list": "#desk-panel .desk-lib-rigs > .desk-lib-list"}
-    before = {name: p.locator(sel).bounding_box() for name, sel in above.items()}
+    above = {**THREE, "rigs tab": '.desk-panel-tab[data-tab="rigs"]', "close": "#desk-panel .desk-panel-close"}
+    before = boxes(p, above)
+    row_bottom = p.locator(ROW).bounding_box()
+    row_bottom = row_bottom["y"] + row_bottom["height"]
+    form, save_part, revert_part = (p.locator(sel) for sel in (
+        "#desk-panel .desk-newrig", "#desk-panel .desk-lib-saveas", "#desk-panel .desk-lib-revert"))
+    for part in (form, save_part, revert_part):
+        expect(part).to_be_hidden()
+
+    def under_the_row(part):
+        b = part.bounding_box()
+        assert b["y"] >= row_bottom, b
+        assert b["y"] + b["height"] <= p.locator('#desk-panel [data-rig="acoustic_di"]').bounding_box()["y"]
+        assert boxes(p, above) == before, "nothing above it moved"
+
+    # New rig: its form, opened under the row, and closed.
     new = key(p, "r:newrig")
     new.click()
-    expect(p.locator("#desk-panel .desk-newrig")).to_be_visible()
+    expect(form).to_be_visible()
     expect(new).to_have_text("Close form")
-    assert {name: p.locator(sel).bounding_box() for name, sel in above.items()} == before
-    assert p.locator("#desk-panel .desk-newrig").bounding_box()["y"] > before["New rig"]["y"]
+    expect(new).to_have_attribute("aria-expanded", "true")
+    assert new.evaluate("(e) => e.scrollWidth <= e.clientWidth"), "Close form whole"
+    under_the_row(form)
     new.click()
-    expect(p.locator("#desk-panel .desk-newrig")).to_be_hidden()
-    assert scroll.evaluate("(e) => e.scrollTop") == 0
-    # Revert: to the commit, at one press.
+    expect(form).to_be_hidden()
+    expect(new).to_have_attribute("aria-expanded", "false")
+    # Revert…: the saves; Revert to the commit at one press.
+    opener = key(p, "r:open:revert")
+    opener.click()
+    expect(revert_part).to_be_visible()
+    expect(opener).to_have_attribute("aria-expanded", "true")
+    expect(opener).to_have_class(re.compile(r"\bopen\b"))
+    under_the_row(revert_part)
     commit = p.locator("#desk-panel .desk-lib-revert [data-point]", has_text="Commit").first.locator(".desk-lib-key")
     expect(commit).to_have_text("Revert")
     commit.click()
     until(lambda: path.read_bytes() != saved)
     expect(line(p)).to_have_text(re.compile(r"^Reverted electric_board"))
-    # Save as: a new rig of what plays, at once; listed, and the rig up.
-    p.locator(THREE["Save as's name"]).fill("board-two")
+    # Save as…: one part at a time, the saves closed as it opens.
+    opener = key(p, "r:open:saveas")
+    opener.click()
+    expect(save_part).to_be_visible()
+    expect(revert_part).to_be_hidden()
+    expect(key(p, "r:open:revert")).to_have_attribute("aria-expanded", "false")
+    expect(opener).to_have_attribute("aria-expanded", "true")
+    under_the_row(save_part)
+    name = p.locator('#desk-panel input[name="desk-save-as"]')
+    name.fill("board-two")
     key(p, "r:saveas").click()
     until(lambda: (rigs / "board-two.yaml").exists())
     assert ("rig/save", {"name": "board-two"}) in sent
     expect(p.locator('#desk-panel [data-rig="board-two"]')).to_have_count(1)
     expect(p.locator(".desk-rig-name")).to_have_text("board-two")
-    expect(p.locator(THREE["Save as's name"])).to_have_value("")
+    expect(name).to_have_value("")
+    opener.click()
+    expect(save_part).to_be_hidden()
+    assert scroll.evaluate("(e) => e.scrollTop") == 0
+    assert boxes(p, above) == before
     page.close()
 
 
 @pytest.mark.parametrize("size", [pytest.param(LAPTOP, id="1440x900"), pytest.param((390, 844), id="390x844")])
 def test_nothing_moves_in_the_rigs_tab_with_a_dozen_rigs(browser, twelve, size):
-    """The three, the list and the rows in sight, where they were and the
-    size they were, through Save as named, Play and Edit (on the laptop),
-    and a new rig
-    saved (a row more in the list, Revert's list read again for it).
-    `assert_holds`, strict; on a phone the window put back before each
-    measurement."""
+    """`assert_holds`, strict; on a phone the window put back before each
+    measurement. The tab's head and the row of three, where they were and
+    the size they were, through each part opened and closed, Save as named,
+    Play and Edit (on the laptop), and a new rig saved. Then Save as open,
+    the row and the rows of rigs in sight through Save as named, Play and
+    Edit, and a new rig saved (a row more, after the two walked)."""
     page = gaps_page(browser, twelve, size, edit=True)
     p = page.page
     rigs_open(p)
-    field = p.locator(THREE["Save as's name"])
-    points = p.locator("#desk-panel .desk-lib-revert [data-point]")
-    expect(points.first).to_be_visible()
+    field = p.locator('#desk-panel input[name="desk-save-as"]')
+
+    def opened(id_, part):
+        def enter(p):
+            key(p, id_).click()
+            expect(p.locator(part)).to_be_visible()
+
+        def leave(p):
+            key(p, id_).click()
+            expect(p.locator(part)).to_be_hidden()
+        return enter, leave
+
+    def up(p):
+        return p.locator(".desk-rig-name").inner_text()
 
     def named(p):
         field.fill("fresh")
-        expect(key(p, "r:saveas")).to_have_attribute("aria-label", "Save electric_board as fresh")
+        expect(key(p, "r:saveas")).to_have_attribute("aria-label", f"Save {up(p)} as fresh")
 
     def unnamed(p):
         field.fill("")
-        expect(key(p, "r:saveas")).to_have_attribute("aria-label", "Save electric_board as a new rig")
+        expect(key(p, "r:saveas")).to_have_attribute("aria-label", f"Save {up(p)} as a new rig")
 
-    def saved_as(p):
-        field.fill("board-two")
-        key(p, "r:saveas").click()
-        expect(p.locator('#desk-panel [data-rig="board-two"]')).to_have_count(1)
-        expect(p.locator(".desk-rig-name")).to_have_text("board-two")
-        expect(points.first).to_contain_text("Saved", timeout=10000)
+    def open_and_named(p):
+        opened("r:open:saveas", "#desk-panel .desk-lib-saveas")[0](p)
+        named(p)
+
+    def unnamed_and_shut(p):
+        unnamed(p)
+        opened("r:open:saveas", "#desk-panel .desk-lib-saveas")[1](p)
+
+    def saved_as(name):
+        def go(p):
+            field.fill(name)
+            key(p, "r:saveas").click()
+            expect(p.locator(f'#desk-panel [data-rig="{name}"]')).to_have_count(1)
+            expect(p.locator(".desk-rig-name")).to_have_text(name)
+        return go
+
+    def open_saved_shut(p):
+        opened("r:open:saveas", "#desk-panel .desk-lib-saveas")[0](p)
+        saved_as("board-two")(p)
+        opened("r:open:saveas", "#desk-panel .desk-lib-saveas")[1](p)
 
     def play(p):
         p.locator(".desk-play").click()
@@ -274,14 +371,23 @@ def test_nothing_moves_in_the_rigs_tab_with_a_dozen_rigs(browser, twelve, size):
         p.locator(".desk-edit").click()
         expect(key(p, "r:del:acoustic_di")).not_to_have_class(re.compile(r"\bheld\b"))
 
-    controls = {**THREE, "rigs": "#desk-panel .desk-lib-rigs > .desk-lib-list",
-                **{f"{w} {n}": f'#desk-panel [data-key="r:{k}:{n}"]' for n in ("acoustic_di", "ambient_pads")
-                   for w, k in (("go", "go"), ("delete", "del"))}}
     how = {} if size == LAPTOP else {"restore_scroll": True}
     # (On a phone the panel is over the window and the page under it inert:
     # Play is not pressed there with it open.)
     play_edit = {"Play": (play, edit)} if size == LAPTOP else {}
-    got = assert_holds(p, controls, {"Save as named": (named, unnamed), **play_edit, "saved as a new rig": saved_as}, **how)
+    head = {**THREE, "rigs tab": '.desk-panel-tab[data-tab="rigs"]', "close": "#desk-panel .desk-panel-close",
+            "heading": "#desk-panel .desk-lib-rigs h3"}
+    got = assert_holds(p, head, {"New rig open": opened("r:newrig", "#desk-panel .desk-newrig"),
+                                 "Revert… open": opened("r:open:revert", "#desk-panel .desk-lib-revert"),
+                                 "Save as… open and named": (open_and_named, unnamed_and_shut), **play_edit,
+                                 "saved as a new rig": open_saved_shut}, **how)
+    assert got.never_seen == [], got.never_seen
+    key(p, "r:open:saveas").click()
+    expect(field).to_be_visible()
+    rows = {**head, **{f"{w} {n}": f'#desk-panel [data-key="r:{k}:{n}"]' for n in ("acoustic_di", "ambient_pads")
+                       for w, k in (("go", "go"), ("delete", "del"))}}
+    got = assert_holds(p, rows, {"Save as named": (named, unnamed), **play_edit, "saved as a new rig": saved_as("board-three")},
+                       **how)
     assert got.never_seen == [], got.never_seen
     page.close()
 
