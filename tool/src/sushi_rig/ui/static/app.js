@@ -8250,13 +8250,14 @@ document.addEventListener("keydown", (event) => {
   want.focus({ preventScroll: true });
 }, true);
 
-// More, pressed: held in Play ("Edit first"); on what the panel shows, it
+// More, pressed: held in Play ("Edit first"), the amp's off while it is on
+// its own ("Not yet", `R.deskAmpMore`); on what the panel shows, it
 // closes; else the panel shows this plugin (`kind` "plugin", a unit's More)
 // or this channel ("channel", a strip's), and the focus goes into it, on
 // Close. A plugin and a channel may share a name: the kind tells them apart.
 function deskMorePress(name, kind = "plugin") {
-  const held = kind === "amp" ? R.deskAmpMore({ locked: state.locked }).held
-    : R.playHeld(state.locked, kind === "channel" ? "channel_panel" : "panel");
+  const amp = kind === "amp" ? R.deskAmpMore({ locked: state.locked, alone: !!state.regions.ampAlone }) : null;
+  const held = amp ? amp.held || amp.off : R.playHeld(state.locked, kind === "channel" ? "channel_panel" : "panel");
   if (held) { deskRefuse(held); return; }
   const p = state.deskPanel;
   if (R.deskPanelShows(p.open, kind, name)) { deskPanelClose(true); return; }
@@ -9710,8 +9711,10 @@ function drawDeskAmp(regions, show) {
     patch(a.dials, key, () => deskUpdaters("desk amp", () => view.dials.map((f) => deskAmpDial(f))));
   }
   drawShownLight(a.light, view.light);
-  const more = R.deskAmpMore({ locked: state.locked, open: R.deskPanelShows(state.deskPanel.open, "amp", R.DESK_AMP) });
+  const more = R.deskAmpMore({ locked: state.locked, open: R.deskPanelShows(state.deskPanel.open, "amp", R.DESK_AMP),
+    alone: !!regions.ampAlone });
   deskHold(a.more, more.held);
+  if (more.off) a.more.setAttribute("aria-disabled", "true");
   a.more.classList.toggle("open", more.open);
   a.more.setAttribute("aria-expanded", String(more.open));
   a.more.setAttribute("aria-label", more.aria);

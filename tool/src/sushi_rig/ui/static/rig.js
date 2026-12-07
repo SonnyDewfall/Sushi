@@ -6411,14 +6411,21 @@ export function deskAmpUnit(card) {
 }
 
 // The amp's More: as a plugin's (`deskMoreKey`), held in Play by the same
-// row ("panel": the panel opens in Edit), in the amp's own words.
-export function deskAmpMore({ locked = false, open = false } = {}) {
+// row ("panel": the panel opens in Edit), in the amp's own words. Off while
+// the amp is on its own (`alone`, `deskAmpAlone`): its panel is a run's,
+// and no chain of this run is read, so it would close as it opened; Play's
+// reason comes first, as on every key. Its word stays More; a press says
+// "Not yet" on the line, why in its title.
+export function deskAmpMore({ locked = false, open = false, alone = false } = {}) {
   const held = playHeld(locked, "panel") ? { text: PLAY_HELD_WORDS,
     title: "Held in Play: the amp's model is changed in Edit; its levels are on its unit. Edit to change it." } : null;
-  const shown = !held && !!open;
+  const off = !held && alone ? { text: "Not yet",
+    title: "Sushi is not answering: the amp's panel opens once its chain is read. Its levels are on its unit." } : null;
+  const shown = !held && !off && !!open;
+  const stop = held || off;
   return {
-    label: DESK_MORE_WORDS, held, open: shown, aria: "The amp's model and levels",
-    title: held ? `The amp's model and levels.\n${held.title}`
+    label: DESK_MORE_WORDS, held, off, open: shown, aria: "The amp's model and levels",
+    title: stop ? `The amp's model and levels.\n${stop.title}`
       : shown ? "The amp's model and levels are open. Press to close them."
         : "The amp's model, its levels and the model picker.",
   };

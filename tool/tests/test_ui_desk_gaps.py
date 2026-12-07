@@ -343,6 +343,29 @@ def test_the_amp_alone_stays_through_a_poll_unanswered_and_a_busy_spell_of_its_o
     assert got["busyOtherRun"] is False and got["down"] is False and got["read"] is False and got["unknownKept"] is False
     assert got["answering"] is False, "Sushi answering, not held back, no hand: in its tab"
 
+
+MORE_OFF = "Sushi is not answering: the amp's panel opens once its chain is read. Its levels are on its unit."
+
+
+def test_the_amps_more_is_off_while_it_is_alone_and_plays_reason_comes_first(blank):
+    """The review of the amp on its own (S1): its panel is a run's, so More
+    on the amp alone would close as it opened. Off there, its word More, a
+    press saying "Not yet", why in its title; Play's hold first; once in
+    its tab, as it was."""
+    got = rigjs(blank, """return {
+        alone: R.deskAmpMore({alone: true}),
+        aloneOpen: R.deskAmpMore({alone: true, open: true}),
+        aloneInPlay: R.deskAmpMore({alone: true, locked: true}),
+        inTab: R.deskAmpMore({}),
+      };""")
+    alone = got["alone"]
+    assert alone["label"] == "More" and alone["held"] is None and alone["open"] is False
+    assert alone["off"] == {"text": "Not yet", "title": MORE_OFF}
+    assert alone["title"] == "The amp's model and levels.\n" + MORE_OFF
+    assert got["aloneOpen"]["open"] is False, "off, never shown open"
+    assert got["aloneInPlay"]["held"]["text"] == "Edit first" and got["aloneInPlay"]["off"] is None
+    assert got["inTab"]["off"] is None and got["inTab"]["held"] is None
+
 def silent_live(p):
     """GET /live answered as a Sushi that does not answer (a 502 with the
     agent's reason), until the returned function is called."""
@@ -563,6 +586,41 @@ def test_the_focus_on_the_amp_alone_goes_to_its_tab_when_the_chains_come_with_an
         p.keyboard.press("Enter")
         expect(p.locator('.desk-rack .desk-tab[data-tab="guitar"]')).to_have_attribute("aria-selected", "true")
         expect(amp(p)).to_be_visible()
+        page.close()
+
+
+def test_the_amps_more_says_not_yet_while_it_is_alone_and_opens_its_panel_once_in_its_tab(browser):
+    """The review of the amp on its own (S1): More on the amp alone is off,
+    why in its title; a press says "Not yet" on the line and opens nothing,
+    and the focus stays on it. Sushi answering, the amp in its tab: More is
+    live and opens the amp's panel. On the branch before this test, More
+    looked live and its press did nothing."""
+    with Served(amp=True) as s:
+        page, recover = silent_page(browser, s, (1280, 800))
+        p = page.page
+        expect(amp(p).locator(".desk-dial-name")).to_have_text(["Input", "Output"])
+        more = amp(p).locator(".desk-amp-more")
+        expect(more).to_have_text("More")
+        expect(more).to_have_attribute("aria-disabled", "true")
+        expect(more).to_have_attribute("title", "The amp's model and levels.\n" + MORE_OFF)
+        box = more.bounding_box()
+        p.evaluate("() => { document.querySelector('.desk-msg-text').textContent = ''; }")
+        press_held(p, more)
+        expect(line(p)).to_have_text("Not yet")
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape(MORE_OFF)))
+        settled(p)
+        expect(panel(p)).to_be_hidden()
+        expect(more).to_be_focused()
+        assert more.bounding_box() == box
+        recover()
+        expect(p.locator(".desk-rack .desk-tab")).to_have_text(["board", "vocal", "Master"], timeout=5000)
+        expect(more).not_to_have_attribute("aria-disabled", "true")
+        expect(more).to_have_attribute("title", "The amp's model, its levels and the model picker.")
+        assert more.bounding_box() == box
+        more.click()
+        expect(panel(p)).to_be_visible()
+        expect(p.locator("#desk-panel .desk-amp")).to_be_visible()
+        expect(more).to_have_attribute("aria-expanded", "true")
         page.close()
 
 AMP_ALONE = {
