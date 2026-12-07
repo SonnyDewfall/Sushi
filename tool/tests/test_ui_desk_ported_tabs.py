@@ -245,6 +245,8 @@ def test_a_fader_drag_and_the_save_as_name_survive_a_pedal_and_a_tab_switch(brow
         p = page.page
         # The name being typed for Save as, in the Rigs tab.
         p.locator('[data-opener="rig"]').click()
+        # Save as's name and key, under the Rigs tab's row (RIGBOX, #257).
+        p.locator('#desk-panel [data-key="r:open:saveas"]').click()
         name = p.locator('#desk-panel input[name="desk-save-as"]')
         name.click()
         p.keyboard.type("board-2")

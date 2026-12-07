@@ -10781,3 +10781,57 @@ precise note. The [320] rows cite tests that run at 320. The table is
 176 replaced, 177 ported, 99 ported (part), 18 dropped by design, 42
 dropped by the owner and 4 for #314: 516 ids. **Not run** on the rig or
 on a phone. *(2026-12-06)*
+
+**Three desk gaps** (the owner, 6 Dec 2026): what the old screens did
+that the desk did not yet. *The rig box (#257).* New rig, Save as… and
+Revert… are one row at the top of the Rigs tab, above the rigs, as the old
+rig box had them ("together at the top of the rigs section in a smaller
+box"): each a third of the row's width and a thumb high, each opening its
+part under the row (New rig's form, Save as's name and key, the running
+rig's saves with their Reverts) and closing it again, one part open at a
+time (`R.deskRigOpen`, `R.deskRigOpeners`); the row and everything above
+it stay where they are as a part opens. Save as… and Revert… are live in
+Play (opening is looking); Save as and each save's Revert are held there
+as before, and New rig too. The rigs scroll with the panel, as before, with
+no scroll of their own, so with few rigs the keys end at one edge. With a
+dozen rigs the row is in sight without scrolling at 1440x900, 1280x800,
+390x844, 375x667, 360x640, 320x568, 320x480 and 844x390, and the rows of
+rigs wholly in sight on opening are 6 at 1280x800, 7 at 390x844 and 3 at
+320x568. (A first version, before the review, gave the list a scroll box of
+its own with the three under it; it showed about two rows at 1280x800.)
+*The amp on its own.* With no chain of this run read (Sushi not answering
+from the first poll, or a new run's first polls) and the rig with an amp,
+the rack frame shows the amp's unit at its head and seven blank places, no
+tabs, its levels turning (`R.deskAmpAlone`; `R.deskRackPins(null, {alone:
+true})`). It stays alone through a poll unanswered (/health failing) and
+through a busy spell of the agent on the run it went alone on; only
+another run, the rig going down or a chain read takes it away. Its dials
+are drawn without `/live` only while it is alone and `GET /amp` answered,
+so in its tab, with the agent busy or not answering, they say what they
+last said. Its More is off while it is alone (its panel is a run's): its
+word stays More, a press says "Not yet", why in its title
+(`R.deskAmpMore`'s `alone`). When the chains come it is in its tab, in the
+same place when that tab opens; a hand on its dial keeps it alone until let
+go, and with the focus on it and its tab not the one open the focus goes
+to its tab. *Add where its place has gone.* A place chosen in Plugins is
+kept with its chain and run (`R.deskAddChosen`); when it is no longer on
+the chain, the select keeps it (off, "After delay"), the list, the scroll
+and the focus stay, each Add is off with the sentence ("delay is no longer
+on board: choose another place.") in its title, and the tab's line says
+"Place gone"; a press of Add says it on the message line and in Messages
+and adds nothing. Nothing is pushed to the line by the drawing itself.
+Choosing another place clears it, and with nothing ever chosen Add stays
+at the chain's end (`R.deskAddPlaces`' `gone`). The tab's line is now
+always there, 20 px, saying nothing until there is something to say, so
+nothing under it moves as it comes and goes. A plugin of the gone one's
+name added anywhere on the chain makes the place good again (Add then puts
+the new one after it); that is left as it is. The old drawer said "close
+this and choose another place."; on the desk nothing needs closing. 32
+tests in `tool/tests/test_ui_desk_gaps.py` (14 for the rig box, 12 for the
+amp, 6 for Add), each failing on the commit before its change (the
+no-choice and other-chain tests are guards that pass there too).
+`test_ui_desk_library.py`'s `test_a_plugins_place_and_its_add` asserted
+the fallback to the end this changes; it now asserts the place kept and
+gone. Five of its desk tests press Save as… or Revert… before using what
+is under them; nothing they assert changed. **Not run** on the rig, a phone
+or Carla. *(2026-12-07)*

@@ -159,6 +159,7 @@ def test_a_revert_point_that_would_restart_sushi_asks_restart_first(browser, ser
     assert status == 200, body
     with_keys = path.read_bytes()
     open_tab(p, "rig", "rigs")
+    lib_key(p, "r:open:revert").click()  # the saves, under the row (RIGBOX, #257)
     commit = p.locator("#desk-panel [data-point]", has_text="Commit").first.locator(".desk-lib-key")
     commit.click()
     expect(commit).to_have_text("Restart?")

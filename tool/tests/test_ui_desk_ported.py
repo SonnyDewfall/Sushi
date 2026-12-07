@@ -429,6 +429,7 @@ def test_at_phone_width_the_pedal_keys_and_panels_fit(browser, pedals_served, fo
 def save_as(p, name):
     """Save as, from the library's Rigs tab, as test_ui_desk_library.py does it."""
     open_tab(p, "rig", "rigs")
+    lib_key(p, "r:open:saveas").click()  # Save as's name and key, under the row (RIGBOX, #257)
     p.locator('#desk-panel input[name="desk-save-as"]').fill(name)
     lib_key(p, "r:saveas").click()
 

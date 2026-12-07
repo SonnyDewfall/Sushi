@@ -419,8 +419,10 @@ def test_a_plugins_place_and_its_add(blank):
     """)
     assert [c["label"] for c in got["end"]["choices"]] == ["At the start", "After overdrive", "After delay"]
     assert got["end"]["value"] == "delay" and got["end"]["slot"]["index"] == 2
-    assert got["kept"] == "overdrive" and got["gone"] == "delay"
-    assert got["none"] == {"choices": [], "value": None, "slot": None}
+    # A place chosen that has gone is kept, and refused (PLACEGONE,
+    # test_ui_desk_gaps.py), no longer taken to the end.
+    assert got["kept"] == "overdrive" and got["gone"] == "octave"
+    assert got["none"] == {"choices": [], "value": None, "slot": None, "gone": None}
     k = got["key"]
     assert (k["label"], k["asks"], k["held"], k["aria"]) == ("Add", None, None, "Add MDA Delay")
     assert k["title"] == "Add MDA Delay to board after delay"
@@ -562,6 +564,9 @@ def test_play_holds_what_changes_files_or_the_rig_each_press_refused_and_nothing
         p = page.page
         sent = posts(p, "/")
         open_tab(p, "rig", "rigs")
+        # Save as… opens Save as's name and key under the Rigs tab's row
+        # (RIGBOX, #257): looking, so live in Play.
+        key(p, "r:open:saveas").click()
         p.locator('#desk-panel input[name="desk-save-as"]').fill("fresh")
         expect(key(p, "r:saveas")).to_have_attribute("aria-label", "Save electric_board as fresh")
         for id_ in HELD_RIGS:
@@ -970,6 +975,8 @@ def test_rigs_switch_on_a_second_press_and_delete_save_as_and_revert_act_at_once
         until(lambda: rig_path(s, "fuzz-lead").exists())
         expect(key(p, "r:go:fuzz-lead")).to_have_text("Switch")
         # Save as: at once, a new rig of what plays, which is then the rig up.
+        # (Its name and key under the row, opened by Save as…: RIGBOX, #257.)
+        key(p, "r:open:saveas").click()
         field = p.locator('#desk-panel input[name="desk-save-as"]')
         field.fill("fresh")
         key(p, "r:saveas").click()
@@ -1014,6 +1021,7 @@ def test_revert_acts_at_once_and_the_agents_question_over_unsaved_work_arms_its_
         assert status == 200 and answer["ok"], answer
         saved = path.read_bytes()
         open_tab(p, "rig", "rigs")
+        key(p, "r:open:revert").click()  # the saves, under the row (RIGBOX, #257)
         points = p.locator("#desk-panel [data-point]")
         expect(points.first).to_be_visible()
         commit = p.locator("#desk-panel [data-point]", has_text="Commit").first.locator(".desk-lib-key")
@@ -1334,6 +1342,8 @@ def test_nothing_moves_through_play_an_armed_key_and_a_song_playing(browser):
         p = page.page
         open_tab(p, "rig", "rigs")
         expect(key(p, "r:go:clean")).to_have_text("Switch")
+        key(p, "r:open:saveas").click()  # Save as's name and key, under the row (RIGBOX, #257)
+        expect(key(p, "r:saveas")).to_be_visible()
 
         def play(p):
             to_play(p)
@@ -1598,6 +1608,7 @@ def test_a_revert_question_asked_while_another_tab_shows_is_said_and_kept(browse
         expect(line(p)).to_have_text("Saved")
         expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(r"Not from this page"))
         open_tab(p, "rig", "rigs")
+        key(p, "r:open:revert").click()  # the saves, under the row (RIGBOX, #257)
         commit = p.locator("#desk-panel [data-point]", has_text="Commit").first.locator(".desk-lib-key")
         expect(commit).to_have_text("Revert")
         held = []
@@ -1641,6 +1652,7 @@ def test_new_rig_followed_with_a_revert_question_kept_arms_its_key_with_no_draw_
         saved = path.read_bytes()
         expect(line(p)).to_have_text("Saved")
         open_tab(p, "rig", "rigs")
+        key(p, "r:open:revert").click()  # the saves, under the row (RIGBOX, #257)
         commit = p.locator("#desk-panel [data-point]", has_text="Commit").first.locator(".desk-lib-key")
         expect(commit).to_have_text("Revert")
         held = []

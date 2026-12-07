@@ -6321,11 +6321,40 @@ export function deskHasAmp(health) {
   return !!rig.running && !!(rig.amp_model || (rig.children || {}).amp);
 }
 
+// The amp's unit on its own (AMPALONE; the old rack's card on its own,
+// #135): while no chain of this run has been read there are no tabs, and
+// with none the amp would be nowhere, so Carla's levels could not be
+// turned. It stands at the head of the frame where the rig has an amp
+// (`has`, /health's word), no chain of this run is kept (`kept`), and
+// Sushi was asked for the chains and did not answer (`failed`: the rig up,
+// the agent not busy, GET /live failing), from the first poll or a new
+// run's first polls. A restart's own while (the agent busy) is held blank,
+// as it was. Once alone (`was`) it stays so while the agent does not
+// answer (`known` false: /health failing, nothing known of the rig) and
+// while the agent is busy (`busy`) on the run it went alone on (`sameRun`),
+// as the chains are kept through both (`deskKeep`): only another run, or
+// the rig going down or without an amp, takes it away. And once a chain is
+// read, it stays so while that chain is held back for its first draw
+// (`held`) or a hand is on its dial (`pressed`): it never goes and comes
+// back, nor goes from under a press. Then it is in its own tab, as the rack
+// decides (`placeAmp`): where that is the tab open, in the same place.
+export function deskAmpAlone({ known = true, has = false, kept = false, failed = false, busy = false, sameRun = false,
+  held = false, pressed = false, was = false } = {}) {
+  if (kept) return false;
+  if (!known) return !!was;
+  if (!has) return false;
+  if (failed) return true;
+  return !!was && ((!!busy && !!sameRun) || !!held || !!pressed);
+}
+
 // What the rack's open `tab` (`rackTabs`') pins: the amp at its head where
 // it is the amp's tab (`ampOn`, the old rack's `placeAmp`) and the rig has
 // an amp (`amp`), the limiter at the foot of Master. `places`: the chain's
 // places in sight beside them, each pinned unit taking one of the eight.
-export function deskRackPins(tab, { ampOn = null, amp = false } = {}) {
+// `alone`: the amp on its own (`deskAmpAlone`), before any tab: the amp
+// and seven blank places.
+export function deskRackPins(tab, { ampOn = null, amp = false, alone = false } = {}) {
+  if (alone) return { amp: true, limiter: false, places: DESK_UNITS - 1 };
   const pinAmp = !!tab && !tab.master && !!amp && tab.id === ampOn;
   const limiter = !!tab && !!tab.master;
   return { amp: pinAmp, limiter, places: DESK_UNITS - (pinAmp ? 1 : 0) - (limiter ? 1 : 0) };
@@ -6386,14 +6415,21 @@ export function deskAmpUnit(card) {
 }
 
 // The amp's More: as a plugin's (`deskMoreKey`), held in Play by the same
-// row ("panel": the panel opens in Edit), in the amp's own words.
-export function deskAmpMore({ locked = false, open = false } = {}) {
+// row ("panel": the panel opens in Edit), in the amp's own words. Off while
+// the amp is on its own (`alone`, `deskAmpAlone`): its panel is a run's,
+// and no chain of this run is read, so it would close as it opened; Play's
+// reason comes first, as on every key. Its word stays More; a press says
+// "Not yet" on the line, why in its title.
+export function deskAmpMore({ locked = false, open = false, alone = false } = {}) {
   const held = playHeld(locked, "panel") ? { text: PLAY_HELD_WORDS,
     title: "Held in Play: the amp's model is changed in Edit; its levels are on its unit. Edit to change it." } : null;
-  const shown = !held && !!open;
+  const off = !held && alone ? { text: "Not yet",
+    title: "Sushi is not answering: the amp's panel opens once its chain is read. Its levels are on its unit." } : null;
+  const shown = !held && !off && !!open;
+  const stop = held || off;
   return {
-    label: DESK_MORE_WORDS, held, open: shown, aria: "The amp's model and levels",
-    title: held ? `The amp's model and levels.\n${held.title}`
+    label: DESK_MORE_WORDS, held, off, open: shown, aria: "The amp's model and levels",
+    title: stop ? `The amp's model and levels.\n${stop.title}`
       : shown ? "The amp's model and levels are open. Press to close them."
         : "The amp's model, its levels and the model picker.",
   };
@@ -7278,10 +7314,41 @@ export function deskRigFile(save, { locked = false, name = "", newOpen = false }
     action: "rig_file", locked, busy,
     off: blocked || (problem ? { text: name ? "Check name" : "Name first", title: problem } : null),
     title: `Save ${running} as ${name}: a new rig of what plays, which is then the rig up. ${running}'s own file is left as it is.` });
-  const newRig = libKey(newOpen ? "Close form" : "New rig", newOpen ? "Close the new rig's form" : "Make a new rig", {
+  const newRig = { ...libKey(newOpen ? "Close form" : "New rig", newOpen ? "Close the new rig's form" : "Make a new rig", {
     action: "rig_file", locked,
-    title: newOpen ? "Close the new rig's form: what is typed in it is kept." : "Make a new rig: a name and its channels." });
+    title: newOpen ? "Close the new rig's form: what is typed in it is kept." : "Make a new rig: a name and its channels." }),
+  expanded: !!newOpen };
   return { running, saveAs, newRig, problem, revertOff: blocked };
+}
+
+// The Rigs tab's row of three (RIGBOX, #257, the old rig box's, "together
+// at the top of the rigs section in a smaller box"): New rig, Save as…
+// and Revert…, one row above the list of rigs, each opening its part under
+// the row (New rig's form, Save as's name and key, the running rig's saves
+// with their Reverts) and closing it again, one part open at a time.
+// `open` is the part open: "new", "saveas", "revert" or null. Opening a
+// part is looking, so Save as… and Revert… are live in Play, where what is
+// in their parts is held as it was; New rig is held there, as it was.
+export const DESK_RIG_PARTS = ["new", "saveas", "revert"];
+
+// The part open once `press`'s key is pressed with `open` open.
+export function deskRigOpen(open, press) {
+  if (!DESK_RIG_PARTS.includes(press)) return DESK_RIG_PARTS.includes(open) ? open : null;
+  return open === press ? null : press;
+}
+
+// Save as… and Revert…'s keys for `running` (the rig up, or null), with
+// `open` open: each says what it opens, and that it is open.
+export function deskRigOpeners(open, { running = null } = {}) {
+  const rig = running || "the rig";
+  const key = (part, label, aria, what) => {
+    const shown = open === part;
+    return { ...libKey(label, aria, { title: shown ? `${what}\nOpen: press to close.` : what }), expanded: shown };
+  };
+  return {
+    saveAs: key("saveas", "Save as…", "Save as a new rig", `Save ${rig} as a new rig: its name and Save as, under these keys.`),
+    revert: key("revert", "Revert…", "Revert to a save", `${running || "The rig"}'s saves, each with its Revert, under these keys.`),
+  };
 }
 
 // What a revert's refusal arms its key with (`revertOutcome`'s `code`), or null.
@@ -7452,25 +7519,51 @@ export function deskSetlistKeys({ open = null, locked = false, playing = null, p
 
 // The Plugins tab's places on the open chain (`addSlots`), the start and
 // after each plugin, as a select's choices, the one chosen kept by the
-// plugin it follows; at the end when none is chosen or it has gone.
+// plugin it follows; at the end when none is chosen. One chosen that has
+// gone (PLACEGONE: its plugin removed, here or from another device) is
+// kept, as the old drawer kept the place it was opened for, and refused:
+// it stays the select's value, a choice of its own after the rest that
+// cannot be chosen again, with no slot, so nothing is added, and `gone`
+// says why in two words, the sentence in its title, until another place
+// is chosen (or the plugin comes back). With none chosen the end stays
+// the place, whatever is removed.
 export function deskAddPlaces(track, chosen = null) {
   const slots = addSlots(track);
   const choices = slots.map((s) => ({ value: s.key, label: s.first ? "At the start" : `After ${s.after}` }));
-  const value = choices.some((c) => c.value === chosen) ? chosen : choices.length ? choices[choices.length - 1].value : null;
-  return { choices, value, slot: slots.find((s) => s.key === value) || null };
+  if (track && chosen !== null && chosen !== undefined && !choices.some((c) => c.value === chosen)) {
+    const chain = track.isMaster ? "Master" : track.name;
+    return {
+      choices: [...choices, { value: chosen, label: `After ${chosen}`, gone: true }], value: chosen, slot: null,
+      gone: { text: "Place gone", title: `${chosen} is no longer on ${chain}: choose another place.` },
+    };
+  }
+  const value = choices.length ? choices[choices.length - 1].value : null;
+  const kept = choices.some((c) => c.value === chosen) ? chosen : value;
+  return { choices, value: kept, slot: slots.find((s) => s.key === kept) || null, gone: null };
+}
+
+// The place chosen in Plugins, kept as `{key, chain, run}`: its key where
+// it was chosen on this chain (`chain`, the rack's open tab's) for the run
+// the tab adds to (`run`, RUNGUARD's), else none, so a place chosen on one
+// chain is never taken as gone from another, nor from another run's.
+export function deskAddChosen(kept, chain, run) {
+  if (!kept || typeof kept !== "object" || kept.key === undefined) return null;
+  return kept.chain === chain && kept.run === run ? kept.key : null;
 }
 
 // A plugin of the library's Add, at the place chosen: held in Play, off
 // where nothing can be added now (`addBlocked`'s reason) or the library
 // says it cannot be, busy while an add from this place is in flight.
+// `gone`: the place chosen has gone (`deskAddPlaces`), said as it says it.
 export function deskPluginKey(entry, { locked = false, blocked = null, adding = null, chain = null, place = null,
-  changed = null } = {}) {
+  changed = null, gone = null } = {}) {
   const view = libraryEntry(entry);
   const where = place ? ` ${place.toLowerCase()}` : "";
   return libKey("Add", `Add ${view.name}${chain ? ` to ${chain}` : ""}${where}`, {
     action: "add", locked, busy: adding ? `Adding ${adding}…` : null,
     off: changed ? { text: "Rig changed", title: changed }
-      : blocked ? { text: "Can't add", title: blocked } : !view.addable ? { text: "Can't add", title: `Cannot be added: ${view.why}` } : null,
+      : blocked ? { text: "Can't add", title: blocked } : gone ? { text: gone.text, title: gone.title }
+        : !view.addable ? { text: "Can't add", title: `Cannot be added: ${view.why}` } : null,
     aria: `Add ${view.name}` });
 }
 

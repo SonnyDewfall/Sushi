@@ -137,6 +137,7 @@ def test_a_name_the_rule_refuses_is_said_before_sending_and_a_taken_one_by_the_a
     page = knob_page(browser, save_served)
     p = page.page
     open_tab(p, "rig", "rigs")
+    key(p, "r:open:saveas").click()  # Save as's name and key, under the row (RIGBOX, #257)
     name = p.locator('#desk-panel input[name="desk-save-as"]')
     name.fill("Board Two")
     save_as = key(p, "r:saveas")
