@@ -10762,3 +10762,34 @@ session manager, the tray), the agent's systemd PATH, the iD14, Sushi, and
 whether 1.0.5 starts first time there; the socket clearing, the
 `SESSION_MANAGER` drop and the retries stay until it has. `sushi-rig doctor`
 does not report qpwgraph's version, so nothing there changes. *(2026-12-07)*
+
+**qpwgraph 1.0.5: the review's fixes (#321).** *apt could upgrade the
+rig.* Each `-dev` package the build needs wants its library at its own
+exact version, so on a machine behind the archive, installing them
+upgrades PipeWire, ALSA or Qt as a side effect: the first container run
+of the script had already upgraded three packages that way (`libssl3t64`,
+`openssl-provider-legacy`, `perl-base`) without a word. The script now asks
+apt first (`apt-get -s`) and, if any installed package would be upgraded,
+lists it with both versions and installs nothing; `--allow-upgrades` goes
+ahead after the list, `--yes` never does, and a removal is always refused.
+Tried in two fresh ubuntu:26.04 containers. One was set behind the
+archive, with PipeWire's libraries held at 1.6.2-1ubuntu1.1 against the
+archive's 1ubuntu1.3, as the rig records 1ubuntu1.2: `--yes` refused and
+listed six upgrades (the three PipeWire packages among them), and nothing
+was installed; `--allow-upgrades --yes` then installed, and apt reported
+exactly those six upgraded. The other was upgraded first: no upgrades, 0
+upgraded, installed. *The rest:* the built binary's whole first
+`--version` line must be `qpwgraph 1.0.5` (a binary saying
+`qpwgraph 1.0.5 [HEAD]` is refused); a reinstall keeps a copy of the old
+prefix aside and points the link at it in one rename while the prefix is
+replaced (4.6 million checks of the link during a reinstall found it
+pointing at nothing none of the times); `--revert` also removes what a run
+stopped mid-way leaves (`.new`, `.old`); nothing is removed without the
+script's `BUILT-FROM` in it; apt's `/usr/bin/qpwgraph` must be there before
+anything is done; and the agent's PATH is read from the running agent's
+process (its systemd main pid, or the pid in `agent.json`), else the user
+manager's, with a warning when it finds another qpwgraph than the shell's
+(tried with a stand-in process). `/usr/local/bin` before `/usr/bin` is now
+written as expected and checked, not as fact. **Not run**: the refusal of a
+removal (no state that makes one was found), and anything on the rig.
+*(2026-12-07)*
