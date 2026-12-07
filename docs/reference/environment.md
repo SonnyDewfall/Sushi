@@ -87,21 +87,46 @@ scripts/install-qpwgraph.sh            # build 1.0.5 and switch the rig to it
 scripts/install-qpwgraph.sh --revert   # back to apt's 0.9.9
 ```
 
-Run it as yourself; it uses sudo where it must. It first prints the build
-packages apt will install, and apt asks before installing them. It builds
-the pinned commit in a temporary folder (20 s of compiling in a test
-container), installs it in
-`/opt/qpwgraph-1.0.5`, and links `/usr/local/bin/qpwgraph` to it. The rig
-starts `qpwgraph` by name, and `/usr/local/bin` comes before `/usr/bin` on
-PATH, so the rig's next start runs 1.0.5: stop the rig and start it again.
-The agent need not be restarted. The script ends by saying which qpwgraph
-PATH finds and its version, and which one the agent's PATH (the systemd user
-manager's) finds. `--revert` removes the link and `/opt/qpwgraph-1.0.5` and
-nothing else, so PATH finds apt's `/usr/bin/qpwgraph` again. The build
-packages stay installed. Neither touches apt's qpwgraph, PipeWire,
-WirePlumber, the machine files or the interface's routing.
+Run it as yourself; it uses sudo where it must. apt's qpwgraph must be
+installed (`sudo apt install qpwgraph`), since that is what `--revert` goes
+back to; the script refuses without it.
 
-`qpwgraph --version` says which one a shell finds (it prints to stderr). A
+**It stops rather than upgrade anything.** Each `-dev` package it needs
+wants its library at the very same version (`libpipewire-0.3-dev` wants
+`libpipewire-0.3-0t64` at its own version, `libasound2-dev` wants
+`libasound2t64`, Qt's likewise), so if the archive has moved on since the
+machine was last upgraded, installing them would upgrade PipeWire, ALSA or
+Qt as well. The script asks apt first (`apt-get -s`), and if any installed
+package would be upgraded it lists them with their versions and installs
+nothing. Then upgrade the system on its own (`sudo apt upgrade`), check the
+rig, and run the script again; or pass `--allow-upgrades` to take the
+upgrades with the build packages. `--yes` only stops apt asking; it never
+allows an upgrade. A removal is always refused.
+
+Otherwise it prints the packages apt will install, and apt asks before
+installing them. It builds the pinned commit in a temporary folder (20 s of
+compiling in a test container), installs it in `/opt/qpwgraph-1.0.5`, and
+links `/usr/local/bin/qpwgraph` to it. The rig starts `qpwgraph` by name,
+so PATH decides which one runs; `/usr/local/bin` is expected to come before
+`/usr/bin`, as it does in Ubuntu's default PATH, and the script checks
+rather than assumes. It ends by saying which qpwgraph this shell's PATH
+finds and its version, and which one the agent's PATH finds: the running
+agent's own (read from its process), or with no agent running, the systemd
+user manager's. If the agent's finds another, it says so; restart the agent
+from a shell or service whose PATH finds `/usr/local/bin/qpwgraph`.
+Otherwise stop the rig and start it again: its next start runs 1.0.5, and
+the agent need not be restarted.
+
+`--revert` removes the link and `/opt/qpwgraph-1.0.5` (and anything a run
+stopped mid-way left beside it), and only what carries the script's own
+`BUILT-FROM` file, so PATH finds apt's `/usr/bin/qpwgraph` again. The build
+packages stay installed. Neither the install nor the revert touches apt's
+qpwgraph, WirePlumber, the PipeWire configuration, the machine files or the
+interface's routing; the only packages they change are the build packages,
+and with `--allow-upgrades` what those need upgraded.
+
+`qpwgraph --version` says which one a shell finds (it prints to stderr; over
+SSH, with no display, put `QT_QPA_PLATFORM=offscreen` in front of it). A
 shell that ran qpwgraph before the switch may remember the old path: run
 `hash -r` or open a new terminal.
 
