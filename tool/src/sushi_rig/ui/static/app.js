@@ -249,12 +249,14 @@ const state = {
   // add in its channel's panel (`add`). Reset as the panels open.
   deskAmp: { choice: null, add: null },
   // The library in the panel (the plan's pull request 10): what is typed in
-  // Save as's name, whether New rig's form is open, the rig chosen to add
+  // Save as's name, the Rigs tab's part open under its row of keys ("new",
+  // "saveas", "revert" or null: `R.deskRigOpen`), the rig chosen to add
   // as a song, the place on the chain a plugin is added at (the plugin it
-  // follows, or null for the end), the plugins' search, and a revert's
+  // follows, kept with the chain and run it was chosen on, or null for the
+  // end: `R.deskAddChosen`), the plugins' search, and a revert's
   // question the agent asked while another tab showed (`deskRevert`).
   // `pluginsRun`: the run the Plugins tab was opened on (RUNGUARD, `R.deskPluginsRun`).
-  deskLib: { saveAs: "", newOpen: false, addRig: "", place: null, query: "", revertAsk: null, pluginsRun: null },
+  deskLib: { saveAs: "", rigOpen: null, addRig: "", place: null, query: "", revertAsk: null, pluginsRun: null },
   // The rack's tabs and rows (#135):
   tab: { rig: null, id: null },  // the tab the player chose (or the one remembered), and the rig it is for
   peeked: new Set(),         // bypassed units opened without switching them on, by name (R.unitRow)
@@ -802,7 +804,7 @@ async function poll() {
     // rig's form is open the roles too, as the New rig screen reads them.
     if (deskLibTab() === "rigs") {
       inBackground("rig channels", refreshAllRigChannels);
-      if (state.deskLib.newOpen) inBackground("roles", refreshRoles);
+      if (state.deskLib.rigOpen === "new") inBackground("roles", refreshRoles);
       deskSavesRead(false);
     }
   } finally {
@@ -8237,13 +8239,14 @@ document.addEventListener("keydown", (event) => {
   want.focus({ preventScroll: true });
 }, true);
 
-// More, pressed: held in Play ("Edit first"); on what the panel shows, it
+// More, pressed: held in Play ("Edit first"), the amp's off while it is on
+// its own ("Not yet", `R.deskAmpMore`); on what the panel shows, it
 // closes; else the panel shows this plugin (`kind` "plugin", a unit's More)
 // or this channel ("channel", a strip's), and the focus goes into it, on
 // Close. A plugin and a channel may share a name: the kind tells them apart.
 function deskMorePress(name, kind = "plugin") {
-  const held = kind === "amp" ? R.deskAmpMore({ locked: state.locked }).held
-    : R.playHeld(state.locked, kind === "channel" ? "channel_panel" : "panel");
+  const amp = kind === "amp" ? R.deskAmpMore({ locked: state.locked, alone: !!state.regions.ampAlone }) : null;
+  const held = amp ? amp.held || amp.off : R.playHeld(state.locked, kind === "channel" ? "channel_panel" : "panel");
   if (held) { deskRefuse(held); return; }
   const p = state.deskPanel;
   if (R.deskPanelShows(p.open, kind, name)) { deskPanelClose(true); return; }
@@ -8507,7 +8510,10 @@ function deskKeep(regions, model) {
   // And, with an amp, until its tab is decided (`placeAmp`, a bounded
   // while), so the amp is pinned once, never drawn on one tab and moved.
   const ampWaits = !!model && R.deskHasAmp(state.health) && deskAmpPlace(regions, R.rackTabs(model), run).waiting;
-  const held = !!model && (chainReading() || profilesDue() || ampWaits);
+  // And while a hand is on the dial of an amp on its own (AMPALONE): the
+  // chains come once it is let go (the dial's end draws the page again).
+  const ampHand = !!regions.ampAlone && dragging(regions.amp.el);
+  const held = !!model && (chainReading() || profilesDue() || ampWaits || ampHand);
   kept.fresh = !!model && !held;
   if (kept.fresh) {
     kept.model = model; kept.run = run;
@@ -8517,6 +8523,14 @@ function deskKeep(regions, model) {
     const names = new Set(model.tracks.flatMap((t) => t.units.map((u) => u.name)));
     for (const [name, now] of [...state.removing]) if (now.done && !names.has(name)) state.removing.delete(name);
   } else if (known && (!rig.running || kept.run !== run)) { kept.model = null; kept.run = null; }
+  // The amp on its own while no chain of this run is read and Sushi does
+  // not answer (`R.deskAmpAlone`), kept through a poll unanswered and a
+  // busy spell of the run it went alone on.
+  const agent = known ? state.health.body.agent || {} : {};
+  regions.ampAlone = R.deskAmpAlone({ known, has: R.deskHasAmp(state.health), kept: !!kept.model,
+    failed: R.readsLive(state.health) && !!state.live && !state.live.ok, busy: !!agent.busy,
+    sameRun: regions.ampAloneRun === run, held, pressed: ampHand, was: !!regions.ampAlone });
+  if (known) regions.ampAloneRun = regions.ampAlone ? run : null;
 }
 
 function renderDeskRack(regions) {
@@ -8627,7 +8641,14 @@ function renderDeskRack(regions) {
   };
   // What the tab pins (the amp, the limiter), each taking one of the eight.
   const pins = deskPins(regions, tab);
+  // The amp going from the frame with the focus in it (alone until now,
+  // its tab not the one open): the focus to its tab, not the page's foot.
+  const ampFocus = !pins.amp && !regions.amp.el.hidden && regions.amp.el.contains(document.activeElement);
   drawDeskAmp(regions, pins.amp);
+  if (ampFocus) {
+    const to = place && place.on ? regions.rackTabs.querySelector(`.desk-tab[data-tab="${CSS.escape(place.on)}"]`) : null;
+    if (to) to.focus({ preventScroll: true });
+  }
   drawDeskLimiter(regions, pins.limiter ? track : null);
   // On a phone the frame is as tall as the rig loaded needs, decided as it
   // loads and kept until another loads (`R.deskRackUnits`); its places are
@@ -9643,6 +9664,7 @@ function deskAmpPlace(regions, tabs, run) {
 
 // What the rack's open `tab` pins (`R.deskRackPins`), for the chain drawn.
 function deskPins(regions, tab) {
+  if (regions.ampAlone) return R.deskRackPins(null, { alone: true });
   const kept = regions.rackKept;
   if (!kept.model || !tab) return R.deskRackPins(null);
   const place = deskAmpPlace(regions, R.rackTabs(kept.model), kept.run);
@@ -9654,6 +9676,9 @@ function deskPins(regions, tab) {
 function deskAmpCard() {
   return R.ampCard(state.amp, state.ampModels, { pending: state.ampPending });
 }
+
+// The keys the amp's dials' updaters are kept under: its unit's and its panel's.
+const DESK_AMP_UPDATERS = ["desk amp", "desk amp panel"];
 
 // The amp's unit drawn, or hidden off its tab. While GET /amp says nothing
 // it can show (the agent busy), what it last showed stays. Its dials are
@@ -9675,8 +9700,10 @@ function drawDeskAmp(regions, show) {
     patch(a.dials, key, () => deskUpdaters("desk amp", () => view.dials.map((f) => deskAmpDial(f))));
   }
   drawShownLight(a.light, view.light);
-  const more = R.deskAmpMore({ locked: state.locked, open: R.deskPanelShows(state.deskPanel.open, "amp", R.DESK_AMP) });
+  const more = R.deskAmpMore({ locked: state.locked, open: R.deskPanelShows(state.deskPanel.open, "amp", R.DESK_AMP),
+    alone: !!regions.ampAlone });
   deskHold(a.more, more.held);
+  if (more.off) a.more.setAttribute("aria-disabled", "true");
   a.more.classList.toggle("open", more.open);
   a.more.setAttribute("aria-expanded", String(more.open));
   a.more.setAttribute("aria-label", more.aria);
@@ -10927,17 +10954,28 @@ function deskLibraryBody() {
   };
   const says = () => h("p", { class: "desk-lib-says", role: "status" });
 
+  // Rigs (RIGBOX, #257): New rig, Save as… and Revert… in one row at the
+  // top, each opening its part under the row, then the rigs; the panel
+  // scrolls as a whole, so the row is in sight however many rigs there are.
   const r = lib.rigs = {};
   r.list = h("div", { class: "desk-lib-list", role: "list", "aria-label": "Rigs in config/rigs" });
-  r.newRig = key("r:newrig", "desk-lib-wide");
-  r.form = h("div", { class: "desk-newrig", hidden: true });
+  r.newRig = key("r:newrig", "desk-rig-opener");
+  r.newRig.setAttribute("aria-controls", "desk-rig-new");
+  r.openSaveAs = key("r:open:saveas", "desk-rig-opener");
+  r.openSaveAs.setAttribute("aria-controls", "desk-rig-saveas");
+  r.openRevert = key("r:open:revert", "desk-rig-opener");
+  r.openRevert.setAttribute("aria-controls", "desk-rig-revert");
+  r.form = h("div", { class: "desk-newrig", id: "desk-rig-new", hidden: true });
   r.name = field("desk-save-as", "New rig's name", "e.g. electric-board-2", (v) => { state.deskLib.saveAs = v; });
   r.saveAs = key("r:saveas", "desk-lib-wide");
+  r.saveBox = h("div", { class: "desk-lib-part desk-lib-saveas", id: "desk-rig-saveas", role: "group", "aria-label": "Save as",
+    hidden: true }, row(r.name, r.saveAs));
   r.points = h("div", { class: "desk-lib-list", role: "list", "aria-label": "Saves" });
+  r.revertBox = h("div", { class: "desk-lib-part desk-lib-revert", id: "desk-rig-revert", role: "group", "aria-label": "Revert",
+    hidden: true }, r.points);
   r.el = h("div", { class: "desk-lib-tab", "data-tab": "rigs" },
-    section("Rigs", "rigs", r.list, row(r.newRig)), r.form,
-    section("Save as", "saveas", row(r.name, r.saveAs)),
-    section("Revert", "revert", r.points));
+    section("Rigs", "rigs", h("div", { class: "desk-rig-keys", role: "group", "aria-label": "Rig actions" },
+      r.newRig, r.openSaveAs, r.openRevert), r.form, r.saveBox, r.revertBox, r.list));
 
   const s = lib.setlists = {};
   s.pick = h("div", { class: "desk-lib-pick" });
@@ -11058,6 +11096,11 @@ function deskLibKeyDraw(el, k) {
   deskHold(el, k.held);
   if (!k.held && (k.off || k.busy)) el.setAttribute("aria-disabled", "true");
   el.classList.toggle("armed", k.armed);
+  // A key that opens a part under it (the Rigs tab's row): open, outlined.
+  if (typeof k.expanded === "boolean") {
+    el.setAttribute("aria-expanded", String(k.expanded));
+    el.classList.toggle("open", k.expanded);
+  }
   if (el.title !== k.title) el.title = k.title;
   el.setAttribute("aria-label", k.armed ? `${k.label} ${k.aria}` : k.aria);
   if (k.armed && state.deskArm) state.deskArm.tell = k.tell;
@@ -11219,16 +11262,23 @@ function deskRigsDraw(lib, views) {
     views.set(`r:del:${x.name}`, { view: x.del, run: () => deskDeleteRig(x.name) });
   }
 
-  // New rig: the New rig screen's own form, in the panel, while it is open
-  // in Edit (Play holds making a rig, and the form with it).
-  const formOpen = dl.newOpen && !state.locked;
+  // The part open under the row (`R.deskRigOpen`), one at a time. New
+  // rig: the New rig screen's own form, in the panel, while it is open in
+  // Edit (Play holds making a rig, and the form with it).
+  const formOpen = dl.rigOpen === "new" && !state.locked;
   const save = R.saveView(state.health, null, state.saving, state.log, clock);
   const file = R.deskRigFile(save, { locked: state.locked, name: dl.saveAs, newOpen: formOpen });
   views.set("r:newrig", { view: file.newRig, run: () => {
-    dl.newOpen = !formOpen;
-    if (dl.newOpen) { inBackground("roles", refreshRoles); inBackground("rig channels", () => refreshAllRigChannels(true)); }
+    dl.rigOpen = formOpen ? null : "new";
+    if (dl.rigOpen === "new") { inBackground("roles", refreshRoles); inBackground("rig channels", () => refreshAllRigChannels(true)); }
     render();
   } });
+  const openers = R.deskRigOpeners(dl.rigOpen, { running: save.running });
+  for (const [id, part, view] of [["r:open:saveas", "saveas", openers.saveAs], ["r:open:revert", "revert", openers.revert]]) {
+    views.set(id, { view, run: () => { dl.rigOpen = R.deskRigOpen(dl.rigOpen, part); render(); } });
+  }
+  r.saveBox.hidden = dl.rigOpen !== "saveas";
+  r.revertBox.hidden = dl.rigOpen !== "revert";
   r.form.hidden = !formOpen;
   if (formOpen) {
     const nr = state.newRig;
@@ -11389,18 +11439,29 @@ function deskPluginsDraw(lib, views, track) {
   const dl = state.deskLib;
   const chain = track ? (track.isMaster ? "Master" : track.name) : null;
   deskText(g.head, chain ? `Add to ${chain}` : "Add");
-  const places = R.deskAddPlaces(track, dl.place);
-  deskLibPatch(g.place, JSON.stringify([places.choices, places.value]), () => h("select", { name: "desk-add-place",
-    class: "desk-lib-select", "aria-label": "Place", title: "Where Add puts the plugin on the chain", disabled: !places.choices.length,
-    onchange: (event) => { dl.place = event.target.value; render(); } },
-  places.choices.length ? places.choices.map((c) => h("option", { value: c.value, selected: c.value === places.value }, c.label))
-    : h("option", { value: "" }, "No chain")));
   // Opened on another run than the one up now (a switch, a restart), it
   // adds nothing until it is opened again (RUNGUARD).
   const run = R.deskPluginsRun(dl.pluginsRun, deskAddRun(), shownRigName());
   dl.pluginsRun = run.run;
+  // The place chosen, kept for its chain and run (`R.deskAddChosen`); one
+  // that has gone kept and refused (PLACEGONE, `R.deskAddPlaces`).
+  const on = track ? track.name : null;
+  const places = R.deskAddPlaces(track, R.deskAddChosen(dl.place, on, run.run));
+  deskLibPatch(g.place, JSON.stringify([places.choices, places.value]), () => h("select", { name: "desk-add-place",
+    class: "desk-lib-select", "aria-label": "Place", title: "Where Add puts the plugin on the chain", disabled: !places.choices.length,
+    onchange: (event) => { dl.place = { key: event.target.value, chain: on, run: dl.pluginsRun }; render(); } },
+  places.choices.length ? places.choices.map((c) => h("option", { value: c.value, selected: c.value === places.value,
+    disabled: !!c.gone, title: c.gone ? places.gone.title : null }, c.label))
+    : h("option", { value: "" }, "No chain")));
   const blocked = run.changed || R.addBlocked({ health: state.health, track, slot: places.slot, locked: false });
-  deskLibSays(g.says, run.changed ? "Rig changed" : blocked ? R.shortSaid(blocked, 60) : "", blocked || "");
+  const gone = blocked ? null : places.gone;
+  // Said in the tab's own line while it stands, as "Rig changed" is, and by
+  // Add's title and a press of it (on the message line and in Messages).
+  // That line keeps its place whether it says anything or not, so nothing
+  // under it moves as it comes and goes.
+  deskLibSays(g.says, run.changed ? "Rig changed" : blocked ? R.shortSaid(blocked, 60) : gone ? gone.text : "",
+    blocked || (gone ? gone.title : ""));
+  g.says.hidden = false;
   deskLibPatch(g.list, JSON.stringify([state.library ? state.library.plugins.map((x) => x.uri) : null, state.libraryError]), () => {
     if (!state.library) {
       return h("p", { class: "desk-lib-says", title: state.libraryError || "" }, state.libraryError ? "Library unreadable" : "Reading…");
@@ -11420,7 +11481,7 @@ function deskPluginsDraw(lib, views, track) {
   const flying = namesInFlight();
   const place = places.choices.find((c) => c.value === places.value);
   for (const entry of state.library ? state.library.plugins : []) {
-    views.set(`p:add:${entry.uri}`, { view: R.deskPluginKey(entry, { locked: state.locked, blocked, changed: run.changed,
+    views.set(`p:add:${entry.uri}`, { view: R.deskPluginKey(entry, { locked: state.locked, blocked, changed: run.changed, gone,
       adding: adding && !adding.done ? adding.shown : null, chain, place: place ? place.label : null }),
     run: () => deskAddPlugin(entry, track, places.slot) });
   }
@@ -12112,6 +12173,13 @@ function renderOnce() {
     if (live) {
       const units = [...state.unitUpdaters.values()].flat();
       for (const update of [...state.updaters, ...units, ...state.ampUpdaters, ...state.levelUpdaters, ...state.stripUpdaters]) update(ctx);
+    } else if (screen === "desk" && state.regions.ampAlone && state.amp && state.amp.ok) {
+      // The amp on its own (AMPALONE): its levels are Carla's, read from
+      // GET /amp, not /live, so drawn, and turned, while Sushi does not
+      // answer. Only while it is alone and GET /amp answered: with the agent
+      // busy or not answering the poll asks nothing of the amp, and its
+      // dials say what they last said, as every other's do.
+      for (const update of DESK_AMP_UPDATERS.flatMap((k) => state.unitUpdaters.get(k) || [])) update(ctx);
     }
     // The master is drawn with no rig too: there, and off, saying so.
     for (const update of state.masterUpdaters) update(ctx);
