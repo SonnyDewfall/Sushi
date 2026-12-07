@@ -8534,9 +8534,13 @@ function deskKeep(regions, model) {
     for (const [name, now] of [...state.removing]) if (now.done && !names.has(name)) state.removing.delete(name);
   } else if (known && (!rig.running || kept.run !== run)) { kept.model = null; kept.run = null; }
   // The amp on its own while no chain of this run is read and Sushi does
-  // not answer (`R.deskAmpAlone`).
-  regions.ampAlone = R.deskAmpAlone({ has: R.deskHasAmp(state.health), kept: !!kept.model,
-    failed: R.readsLive(state.health) && !!state.live && !state.live.ok, held, pressed: ampHand, was: !!regions.ampAlone });
+  // not answer (`R.deskAmpAlone`), kept through a poll unanswered and a
+  // busy spell of the run it went alone on.
+  const agent = known ? state.health.body.agent || {} : {};
+  regions.ampAlone = R.deskAmpAlone({ known, has: R.deskHasAmp(state.health), kept: !!kept.model,
+    failed: R.readsLive(state.health) && !!state.live && !state.live.ok, busy: !!agent.busy,
+    sameRun: regions.ampAloneRun === run, held, pressed: ampHand, was: !!regions.ampAlone });
+  if (known) regions.ampAloneRun = regions.ampAlone ? run : null;
 }
 
 function renderDeskRack(regions) {
@@ -8647,7 +8651,14 @@ function renderDeskRack(regions) {
   };
   // What the tab pins (the amp, the limiter), each taking one of the eight.
   const pins = deskPins(regions, tab);
+  // The amp going from the frame with the focus in it (alone until now,
+  // its tab not the one open): the focus to its tab, not the page's foot.
+  const ampFocus = !pins.amp && !regions.amp.el.hidden && regions.amp.el.contains(document.activeElement);
   drawDeskAmp(regions, pins.amp);
+  if (ampFocus) {
+    const to = place && place.on ? regions.rackTabs.querySelector(`.desk-tab[data-tab="${CSS.escape(place.on)}"]`) : null;
+    if (to) to.focus({ preventScroll: true });
+  }
   drawDeskLimiter(regions, pins.limiter ? track : null);
   // On a phone the frame is as tall as the rig loaded needs, decided as it
   // loads and kept until another loads (`R.deskRackUnits`); its places are

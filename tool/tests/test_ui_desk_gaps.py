@@ -318,6 +318,31 @@ def test_the_amp_is_alone_only_while_no_chain_of_this_run_is_read_and_sushi_did_
     assert got["pinsNone"] == {"amp": False, "limiter": False, "places": 8}
 
 
+
+def test_the_amp_alone_stays_through_a_poll_unanswered_and_a_busy_spell_of_its_own_run(blank):
+    """The review of the amp on its own (S2): once alone it is kept while
+    nothing is known (/health failing) and while the agent is busy on the
+    run it went alone on, as the chains are kept through both; another run,
+    the rig down or without an amp, or a chain read, takes it away. Never
+    first shown for either."""
+    got = rigjs(blank, """
+      const A = (o) => R.deskAmpAlone(o);
+      return {
+        unknown: A({known: false, was: true}),
+        unknownFirst: A({known: false, was: false}),
+        unknownKept: A({known: false, kept: true, was: true}),
+        busy: A({has: true, busy: true, sameRun: true, was: true}),
+        busyFirst: A({has: true, busy: true, sameRun: true, was: false}),
+        busyOtherRun: A({has: true, busy: true, sameRun: false, was: true}),
+        down: A({has: false, busy: true, sameRun: true, was: true}),
+        read: A({has: true, kept: true, busy: true, sameRun: true, was: true}),
+        answering: A({has: true, sameRun: true, was: true}),
+      };""")
+    assert got["unknown"] is True and got["busy"] is True, "kept through both"
+    assert got["unknownFirst"] is False and got["busyFirst"] is False, "never first shown for either"
+    assert got["busyOtherRun"] is False and got["down"] is False and got["read"] is False and got["unknownKept"] is False
+    assert got["answering"] is False, "Sushi answering, not held back, no hand: in its tab"
+
 def silent_live(p):
     """GET /live answered as a Sushi that does not answer (a 502 with the
     agent's reason), until the returned function is called."""
@@ -479,6 +504,66 @@ def test_a_hand_on_the_amps_dial_keeps_it_alone_until_let_go_as_the_chains_come(
         expect(amp(p)).to_be_visible()
         page.close()
 
+
+
+def test_the_amp_alone_never_hides_for_a_poll_unanswered_or_a_busy_spell(browser):
+    """The review of the amp on its own (S2): the amp alone, /health then
+    failing for two polls and the agent busy for three, Sushi still not
+    answering after: the amp's unit is never hidden, the frame the same
+    throughout, no tab comes. On the branch before this test, one 502
+    hid the amp and showed it again, and so did a busy spell."""
+    with Served(amp=True) as s:
+        page, recover = silent_page(browser, s, (1280, 800))
+        p = page.page
+        expect(amp(p).locator(".desk-dial-name")).to_have_text(["Input", "Output"])
+        box = amp(p).bounding_box()
+        p.evaluate("""() => { window.__hidden = []; const el = document.querySelector('.desk-amp-unit');
+          new MutationObserver(() => window.__hidden.push(el.hidden)).observe(el, {attributes: true, attributeFilter: ['hidden']});
+          const frame = document.querySelector('.desk-rack-frame');
+          window.__rows = () => [...frame.children].filter((e) => !e.hidden).map((e) => e.dataset.pinned || e.dataset.unit || '-'); }""")
+        on = health_as(p)
+        served_for(p, on, "fail", 2)
+        assert p.evaluate("() => window.__rows()") == ["amp"] + ["-"] * 7
+        served_for(p, on, "busy", 3)
+        assert p.evaluate("() => window.__rows()") == ["amp"] + ["-"] * 7
+        served_for(p, on, "ok", 2)
+        settled(p)
+        assert p.evaluate("() => window.__hidden") == [], "never hidden"
+        assert amp(p).is_visible() and amp(p).bounding_box() == box
+        assert p.locator(".desk-rack .desk-tab").count() == 0
+        recover()
+        expect(p.locator(".desk-rack .desk-tab")).to_have_text(["board", "vocal", "Master"], timeout=5000)
+        assert amp(p).bounding_box() == box, "and in its tab, where it was"
+        page.close()
+
+
+def test_the_focus_on_the_amp_alone_goes_to_its_tab_when_the_chains_come_with_another_open(browser, tmp_path):
+    """The review of the amp on its own (N2): the focus on the amp's Output
+    dial, a level turned by the keyboard, and the chains coming with the
+    vocal's tab open (the amp's is the guitar's): the amp goes with its
+    tab, and the focus goes to that tab, not to the page. On the branch
+    before this test it fell to <body>."""
+    from test_ui_desk_amp import vocal_first
+
+    with vocal_first(tmp_path) as s:
+        page, recover = silent_page(browser, s, (1280, 800))
+        p = page.page
+        expect(amp(p).locator(".desk-dial-name")).to_have_text(["Input", "Output"])
+        dial = amp(p).get_by_role("slider", name="amp Output Lvl")
+        dial.focus()
+        p.keyboard.press("PageUp")
+        until(lambda: s.amp.carla.values().get("Output Lvl", -3.0) > -3.0)
+        recover()
+        expect(p.locator(".desk-rack .desk-tab")).to_have_text(["vocal", "guitar", "Master"], timeout=5000)
+        expect(p.locator('.desk-rack .desk-tab[data-tab="vocal"]')).to_have_attribute("aria-selected", "true")
+        expect(amp(p)).to_be_hidden()
+        expect(p.locator('.desk-rack .desk-tab[data-tab="guitar"]')).to_be_focused()
+        # And from there the keyboard reaches it: Enter opens the guitar's
+        # tab, the amp in it.
+        p.keyboard.press("Enter")
+        expect(p.locator('.desk-rack .desk-tab[data-tab="guitar"]')).to_have_attribute("aria-selected", "true")
+        expect(amp(p)).to_be_visible()
+        page.close()
 
 AMP_ALONE = {
     "rack frame": ".desk-rack-frame",

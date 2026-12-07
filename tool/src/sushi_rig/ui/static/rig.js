@@ -6325,15 +6325,22 @@ export function deskHasAmp(health) {
 // Sushi was asked for the chains and did not answer (`failed`: the rig up,
 // the agent not busy, GET /live failing), from the first poll or a new
 // run's first polls. A restart's own while (the agent busy) is held blank,
-// as it was. Once a chain is read, an amp already alone (`was`) stays so
-// while that chain is held back for its first draw (`held`) or a hand is
-// on its dial (`pressed`): it never goes and comes back, nor goes from
-// under a press. Then it is in its own tab, as the rack decides
-// (`placeAmp`): where that is the tab open, in the same place.
-export function deskAmpAlone({ has = false, kept = false, failed = false, held = false, pressed = false, was = false } = {}) {
-  if (!has || kept) return false;
+// as it was. Once alone (`was`) it stays so while the agent does not
+// answer (`known` false: /health failing, nothing known of the rig) and
+// while the agent is busy (`busy`) on the run it went alone on (`sameRun`),
+// as the chains are kept through both (`deskKeep`): only another run, or
+// the rig going down or without an amp, takes it away. And once a chain is
+// read, it stays so while that chain is held back for its first draw
+// (`held`) or a hand is on its dial (`pressed`): it never goes and comes
+// back, nor goes from under a press. Then it is in its own tab, as the rack
+// decides (`placeAmp`): where that is the tab open, in the same place.
+export function deskAmpAlone({ known = true, has = false, kept = false, failed = false, busy = false, sameRun = false,
+  held = false, pressed = false, was = false } = {}) {
+  if (kept) return false;
+  if (!known) return !!was;
+  if (!has) return false;
   if (failed) return true;
-  return !!was && (!!held || !!pressed);
+  return !!was && ((!!busy && !!sameRun) || !!held || !!pressed);
 }
 
 // What the rack's open `tab` (`rackTabs`') pins: the amp at its head where
