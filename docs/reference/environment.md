@@ -61,7 +61,8 @@ Untracked but required at run time: Sushi 1.3.0 itself, as `./sushi` at the
 repository root (the AppImage, or a symlink to it), and `plugins/`
 ([Plugins and portability](plugins.md)), which needs Rubber Band 4.0 built
 into it for the octave ([the commands](plugins.md#rubber-band-40-built-for-the-octave)). The amp needs Carla and the neural amp
-modeler's LV2 plugin, and the patchbay needs qpwgraph. The rig no longer
+modeler's LV2 plugin, and the patchbay needs qpwgraph (apt's 0.9.9, or 1.0.5
+built here: [below](#qpwgraph-105-built-here-321)). The rig no longer
 starts a tuner process (#262): fmit, the one it ran, is not needed. Its
 replacement is GxTuner inside Sushi (#58), from guitarix-lv2, which the rig
 already installs, assembled into `plugins/` with the rest of the manifest.
@@ -73,6 +74,68 @@ Two snags this hit in practice. **`lv2-dev` alone is not enough** —
 is shipped by `liblilv-dev`, not `lv2-dev`; without it, `import lilv` fails with
 `OSError: liblilv-0.so: cannot open shared object file`. And a venv will not see
 the system `python3-lilv` at all unless created with `--system-site-packages`.
+
+## qpwgraph 1.0.5, built here (#321)
+
+Ubuntu 26.04 packages qpwgraph 0.9.9-1. Upstream's 1.0.5 starts again after
+a qpwgraph was killed, where 0.9.9 exits 2 on the next start, which is the
+first cause of #14. [`scripts/install-qpwgraph.sh`](../../scripts/install-qpwgraph.sh)
+builds it beside apt's. Not yet run on the rig.
+
+```bash
+scripts/install-qpwgraph.sh            # build 1.0.5 and switch the rig to it
+scripts/install-qpwgraph.sh --revert   # back to apt's 0.9.9
+```
+
+Run it as yourself; it uses sudo where it must. apt's qpwgraph must be
+installed (`sudo apt install qpwgraph`), since that is what `--revert` goes
+back to; the script refuses without it.
+
+**It stops rather than upgrade anything.** Each `-dev` package it needs
+wants its library at the very same version (`libpipewire-0.3-dev` wants
+`libpipewire-0.3-0t64` at its own version, `libasound2-dev` wants
+`libasound2t64`, Qt's likewise), so if the archive has moved on since the
+machine was last upgraded, installing them would upgrade PipeWire, ALSA or
+Qt as well. The script asks apt first (`apt-get -s`), and if any installed
+package would be upgraded it lists them with their versions and installs
+nothing. Then upgrade the system on its own (`sudo apt upgrade`), check the
+rig, and run the script again; or pass `--allow-upgrades` to take the
+upgrades with the build packages. `--yes` only stops apt asking; it never
+allows an upgrade. A removal is always refused.
+
+Otherwise it prints the packages apt will install, and apt asks before
+installing them. It builds the pinned commit in a temporary folder (20 s of
+compiling in a test container), installs it in `/opt/qpwgraph-1.0.5`, and
+links `/usr/local/bin/qpwgraph` to it. The rig starts `qpwgraph` by name,
+so PATH decides which one runs; `/usr/local/bin` is expected to come before
+`/usr/bin`, as it does in Ubuntu's default PATH, and the script checks
+rather than assumes. It ends by saying which qpwgraph this shell's PATH
+finds and its version, and which one the agent's PATH finds: the running
+agent's own (read from its process), or with no agent running, the systemd
+user manager's. If the agent's finds another, it says so; restart the agent
+from a shell or service whose PATH finds `/usr/local/bin/qpwgraph`.
+Otherwise stop the rig and start it again: its next start runs 1.0.5, and
+the agent need not be restarted.
+
+`--revert` removes the link and `/opt/qpwgraph-1.0.5` (and anything a run
+stopped mid-way left beside it), and only what carries the script's own
+`BUILT-FROM` file, so PATH finds apt's `/usr/bin/qpwgraph` again. The build
+packages stay installed. Neither the install nor the revert touches apt's
+qpwgraph, WirePlumber, the PipeWire configuration, the machine files or the
+interface's routing; the only packages they change are the build packages,
+and with `--allow-upgrades` what those need upgraded.
+
+`qpwgraph --version` says which one a shell finds (it prints to stderr; over
+SSH, with no display, put `QT_QPA_PLATFORM=offscreen` in front of it). A
+shell that ran qpwgraph before the switch may remember the old path: run
+`hash -r` or open a new terminal.
+
+The committed patchbays say `version="0.9.9"`, and 1.0.5 reads them as they
+are: it never reads that attribute. It writes a patchbay only when told to
+save one, with its own version in it. The rig's own safeguards (clearing
+the socket, dropping `SESSION_MANAGER`, three attempts) stay as they are
+until 1.0.5 has run on the rig. What was found in a container, and what
+only the rig can show: MANIFEST.md, "qpwgraph 1.0.5".
 
 ## Preflight
 

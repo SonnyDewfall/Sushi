@@ -28,8 +28,12 @@ from dataclasses import dataclass
 from typing import Any, Collection, Mapping
 from xml.sax.saxutils import quoteattr
 
-# What qpwgraph wrote in the committed file. Copied, not understood: whether
-# qpwgraph checks it on load is not established.
+# What qpwgraph 0.9.9 wrote in the committed file, copied so a generated file
+# is what qpwgraph itself would write. qpwgraph does not check it on load:
+# read from the source of 0.9.9 and 1.0.5 (`qpwgraph_patchbay.cpp`, the same
+# file in both), it is compared with "0.5.0" only under
+# CONFIG_CLEANUP_NODE_NAMES, which `qpwgraph_canvas.h` undefines. So 1.0.5
+# loads these files as they are (#321), and this need not follow its version.
 PATCHBAY_VERSION = "0.9.9"
 
 SUSHI_NODE = "sushi"
