@@ -12149,9 +12149,12 @@ function renderOnce() {
     if (live) {
       const units = [...state.unitUpdaters.values()].flat();
       for (const update of [...state.updaters, ...units, ...state.ampUpdaters, ...state.levelUpdaters, ...state.stripUpdaters]) update(ctx);
-    } else if (screen === "desk") {
-      // The desk amp's levels are Carla's, read from GET /amp, not /live:
-      // drawn, and so turned, while Sushi does not answer (AMPALONE).
+    } else if (screen === "desk" && state.regions.ampAlone && state.amp && state.amp.ok) {
+      // The amp on its own (AMPALONE): its levels are Carla's, read from
+      // GET /amp, not /live, so drawn, and turned, while Sushi does not
+      // answer. Only while it is alone and GET /amp answered: with the agent
+      // busy or not answering the poll asks nothing of the amp, and its
+      // dials say what they last said, as every other's do.
       for (const update of DESK_AMP_UPDATERS.flatMap((k) => state.unitUpdaters.get(k) || [])) update(ctx);
     }
     // The master is drawn with no rig too: there, and off, saying so.

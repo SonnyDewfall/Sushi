@@ -521,6 +521,85 @@ def test_nothing_moves_on_the_amp_alone_through_a_level_turned_and_the_chains_co
         page.close()
 
 
+
+def health_as(p):
+    """GET /health answered as asked: `on["mode"]` "ok" (as it is), "busy"
+    (the agent's answer with `agent.busy` "MIDI"), or "fail" (a 502, the
+    agent not answering); `on["served"]` counts each mode's answers."""
+    import json
+
+    on = {"mode": "ok", "served": {"ok": 0, "busy": 0, "fail": 0}}
+
+    def health(route):
+        mode = on["mode"]
+        on["served"][mode] += 1
+        if mode == "fail":
+            route.fulfill(status=502, body="bad gateway")
+        elif mode == "busy":
+            answer = route.fetch()
+            body = answer.json()
+            body.setdefault("agent", {})["busy"] = "MIDI"
+            route.fulfill(response=answer, body=json.dumps(body))
+        else:
+            route.continue_()
+
+    p.route(lambda url: url.endswith("/health"), health)
+    return on
+
+
+def served_for(p, on, mode, n):
+    """`mode` held until /health has answered `n` polls in it."""
+    on["mode"] = mode
+    start = on["served"][mode]
+    for _ in range(200):
+        if on["served"][mode] - start >= n:
+            return
+        p.wait_for_timeout(50)
+    raise AssertionError(f"/health answered {on['served'][mode] - start} polls {mode}, not {n}")
+
+
+def watched(p, selector):
+    """Every change to the aria value of what `selector` finds, recorded
+    from now (`window.__changed`): a value written again as it was is none."""
+    p.evaluate("""(sel) => { window.__changed = [];
+      for (const el of document.querySelectorAll(sel)) new MutationObserver((seen) => {
+        for (const m of seen) {
+          const now = el.getAttribute(m.attributeName);
+          if (now !== m.oldValue) window.__changed.push([el.getAttribute('aria-label'), m.attributeName, m.oldValue, now]);
+        }
+      }).observe(el, {attributes: true, attributeOldValue: true, attributeFilter: ['aria-valuetext', 'aria-valuenow']}); }""", selector)
+
+
+def test_the_amps_levels_in_its_tab_stay_as_they_are_while_the_agent_is_busy_or_does_not_answer(browser):
+    """The review of the amp on its own (B1): its levels are drawn without
+    /live only while it is alone. In its own tab, the chains read, the
+    agent busy (GET /amp not asked) for three polls and then not answering
+    for two: each dial says what it said, never "not sent" at the bottom
+    of its travel, and the amp stays where it is; then answering, the same.
+    On the branch before this test, the busy polls dropped Output to its
+    minimum."""
+    with Served(amp=True) as s:
+        page = gaps_page(browser, s, (1280, 800), edit=True)
+        p = page.page
+        dials = ".desk-amp-unit [role=slider]"
+        output = amp(p).get_by_role("slider", name="amp Output Lvl")
+        expect(output).to_have_attribute("aria-valuetext", re.compile(r"^.3\.0 dB$"))
+        before = p.eval_on_selector_all(dials, "(els) => els.map((e) => [e.getAttribute('aria-label'), e.getAttribute('aria-valuetext'), e.getAttribute('aria-valuenow')])")
+        box = amp(p).bounding_box()
+        on = health_as(p)
+        watched(p, dials)
+        served_for(p, on, "busy", 3)
+        assert amp(p).is_visible() and amp(p).bounding_box() == box
+        served_for(p, on, "fail", 2)
+        assert amp(p).is_visible() and amp(p).bounding_box() == box
+        served_for(p, on, "ok", 2)
+        settled(p)
+        assert p.evaluate("() => window.__changed") == [], "no level moved"
+        after = p.eval_on_selector_all(dials, "(els) => els.map((e) => [e.getAttribute('aria-label'), e.getAttribute('aria-valuetext'), e.getAttribute('aria-valuenow')])")
+        assert after == before
+        assert page.errors == []
+        page.close()
+
 # --------------------------------------------------------------------------- #
 # PLACEGONE: Add refused where the place chosen has gone
 # --------------------------------------------------------------------------- #
