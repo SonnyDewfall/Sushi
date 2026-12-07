@@ -818,11 +818,12 @@ def test_add_is_refused_where_its_chosen_place_has_gone_and_nothing_in_the_tab_m
     on the desk. "After delay" chosen, the search typed and the tab
     scrolled: another device adds above the place and removes elsewhere on
     the chain, and nothing in the open tab moves or is rebuilt. It removes
-    delay: the place is kept, said gone in the tab's line, on the message
-    line and in Messages, and Add is off, "Place gone", the sentence in its
-    title; a press adds nothing. Another place chosen and Add adds there.
-    On master the place went to the chain's end, said nothing, and Add
-    added there."""
+    delay: the place is kept, said gone in the tab's line (nothing pushed
+    to the message line by the draw), and Add is off, the sentence in its
+    title; a press adds nothing and says "Place gone" on the message line
+    and in Messages, once, however often the tab is drawn again. Another
+    place chosen and Add adds there. On master the place went to the
+    chain's end, said nothing, and Add added there."""
     s = lib_served(library=fixture_library)
     try:
         page = plugins_open(browser, s, size)
@@ -863,26 +864,44 @@ def test_add_is_refused_where_its_chosen_place_has_gone_and_nothing_in_the_tab_m
         expect(add).to_have_attribute("aria-disabled", "true")
         expect(add).to_have_text("Add")
         expect(add).to_have_attribute("title", f"Add MDA Delay to board after delay\n{GONE}")
-        expect(line(p)).to_have_text("Place gone")
         settled(p)
+        expect(line(p)).not_to_have_text("Place gone")  # the draw pushes nothing to the line
         # Nothing in the open tab moved or was rebuilt; the focus stayed.
         assert handle.evaluate("(e) => e.isConnected && document.activeElement === e"), "the search keeps the focus"
         expect(search).to_have_value("mda")
         assert p.evaluate("() => [...document.querySelectorAll('#desk-panel .desk-lib-plugin')].every((e) => e.__kept)")
         assert {"scroll": scroll.evaluate("(e) => e.scrollTop"), "boxes": p.evaluate(measured),
                 "panel": panel(p).bounding_box()} == before
-        # A press adds nothing, and says why.
+        # A press adds nothing, and says why: on the line, where it did not
+        # say it before.
         press_held(p, add)
         expect(line(p)).to_have_text("Place gone")
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape(GONE)))
         settled(p)
         assert sent == [], "no add sent"
         assert [w[1] for w in s.rig.writes()[writes:] if w[0] == "add"] == ["slap"], "only the other device's"
         assert s.rig.chains["board"][:2] == ["overdrive", "slap"]
-        # Messages has it, the sentence whole.
+        # The tab drawn again, twice: another chain's tab and back on the
+        # laptop (on a phone the page under the panel is inert), Setlists
+        # and back on both. Said nothing more.
+        for _ in range(2):
+            if size[0] > 932:
+                p.locator('.desk-rack .desk-tab[data-tab="vocal"]').click()
+                expect(p.locator("#desk-panel .desk-lib-target h3")).to_have_text("Add to vocal")
+                p.locator('.desk-rack .desk-tab[data-tab="board"]').click()
+                expect(says(p)).to_have_text("Place gone")
+            p.locator('.desk-panel-tab[data-tab="setlists"]').click()
+            expect(panel(p)).to_have_attribute("aria-label", "Setlists")
+            p.locator('.desk-panel-tab[data-tab="plugins"]').click()
+            expect(says(p)).to_have_text("Place gone")
+        settled(p)
+        # Messages has the press's, once, the sentence whole.
         p.locator('.desk-panel-tab[data-tab="messages"]').click()
-        row = p.locator("#desk-panel .desk-msg-row[data-msg]").filter(has=p.locator("strong", has_text=re.compile(r"^Place gone$")))
-        expect(row.first).to_be_visible()
-        expect(row.first.locator(".desk-msg-whole")).to_have_text(GONE)
+        rows = p.locator("#desk-panel .desk-msg-row[data-msg]")
+        expect(rows.first).to_be_visible()
+        row = rows.filter(has=p.locator("strong", has_text=re.compile(r"^Place gone$")))
+        expect(row).to_have_count(1)
+        expect(row.locator(".desk-msg-whole")).to_have_text(GONE)
         # Back to Plugins: still kept and refused; another place clears it.
         p.locator('.desk-panel-tab[data-tab="plugins"]').click()
         expect(says(p)).to_have_text("Place gone")

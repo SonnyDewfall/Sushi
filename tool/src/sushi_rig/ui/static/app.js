@@ -251,10 +251,11 @@ const state = {
   // The library in the panel (the plan's pull request 10): what is typed in
   // Save as's name, whether New rig's form is open, the rig chosen to add
   // as a song, the place on the chain a plugin is added at (the plugin it
-  // follows, or null for the end), the plugins' search, and a revert's
+  // follows, kept with the chain and run it was chosen on, or null for the
+  // end: `R.deskAddChosen`), the plugins' search, and a revert's
   // question the agent asked while another tab showed (`deskRevert`).
   // `pluginsRun`: the run the Plugins tab was opened on (RUNGUARD, `R.deskPluginsRun`).
-  deskLib: { saveAs: "", newOpen: false, addRig: "", place: null, goneSaid: null, query: "", revertAsk: null, pluginsRun: null },
+  deskLib: { saveAs: "", newOpen: false, addRig: "", place: null, query: "", revertAsk: null, pluginsRun: null },
   // The rack's tabs and rows (#135):
   tab: { rig: null, id: null },  // the tab the player chose (or the one remembered), and the rig it is for
   peeked: new Set(),         // bypassed units opened without switching them on, by name (R.unitRow)
@@ -11443,12 +11444,10 @@ function deskPluginsDraw(lib, views, track) {
     : h("option", { value: "" }, "No chain")));
   const blocked = run.changed || R.addBlocked({ health: state.health, track, slot: places.slot, locked: false });
   const gone = blocked ? null : places.gone;
-  // Said on the line once as it goes (Messages keeps it), and in the tab's
-  // own line while it stands. That line keeps its place whether it says
-  // anything or not, so nothing under it moves as it comes and goes.
-  const goneKey = gone ? JSON.stringify([on, places.value, run.run]) : null;
-  if (goneKey && dl.goneSaid !== goneKey) state.notice = { ...gone };
-  dl.goneSaid = goneKey;
+  // Said in the tab's own line while it stands, as "Rig changed" is, and by
+  // Add's title and a press of it (on the message line and in Messages).
+  // That line keeps its place whether it says anything or not, so nothing
+  // under it moves as it comes and goes.
   deskLibSays(g.says, run.changed ? "Rig changed" : blocked ? R.shortSaid(blocked, 60) : gone ? gone.text : "",
     blocked || (gone ? gone.title : ""));
   g.says.hidden = false;
