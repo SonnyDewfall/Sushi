@@ -368,10 +368,11 @@ def adds(p):
 
 
 def test_another_device_adding_and_removing_moves_nothing_in_the_open_drawer(browser, lib):
-    """The Plugins tab where the drawer was. The place it was opened for,
-    taken away from elsewhere, is not refused on the desk: the place goes
-    to the chain's end, and Add adds there (REPLACED-TESTS.md: ported
-    (part))."""
+    """The Plugins tab where the drawer was, with no place chosen: the
+    chain's end, which follows the chain when its last plugin is taken
+    away from elsewhere. A place chosen and taken away is refused
+    (PLACEGONE): test_ui_desk_gaps.py's
+    test_add_is_refused_where_its_chosen_place_has_gone_and_nothing_in_the_tab_moves."""
     page = library_page(browser, lib)
     p = page.page
     plugins(p)

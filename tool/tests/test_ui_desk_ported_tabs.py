@@ -439,9 +439,9 @@ def test_a_rig_of_one_channel_still_has_its_tab_and_master(browser):
 def test_a_failed_live_keeps_the_amp_card_where_it_is_and_a_drag_on_its_fader(browser):
     """Finding 1: with Sushi not answering, the amp is Carla's and still
     works; one failed poll must not take its unit away from under a dial.
-    With no chain ever read, the desk draws no tabs and no amp unit: the old
-    rack's card shown on its own has no counterpart (REPLACED-TESTS.md:
-    ported (part), AMPALONE)."""
+    With no chain ever read, no tabs; the amp's unit on its own there
+    (AMPALONE) is test_ui_desk_gaps.py's
+    test_with_sushi_silent_from_the_first_the_amp_is_on_its_own_and_its_levels_turn."""
     from test_ui_desk import lamp
     from test_ui_desk_amp import amp_desk, amp_drawn
     from test_ui_desk_amp import unit as amp_unit
@@ -531,9 +531,9 @@ def test_the_amps_tab_waits_for_the_new_runs_own_tabs(browser):
     """A restart with a channel more, whose first polls find Sushi not
     answering: the run before's tabs are not kept for it, so the amp is not
     placed against them; it is placed with the new run's own, in the new
-    channel. With no tabs the desk draws no amp unit, where the old rack
-    showed its card on its own (REPLACED-TESTS.md: ported (part),
-    AMPALONE)."""
+    channel. The amp's unit on its own while there are no tabs (AMPALONE)
+    is test_ui_desk_gaps.py's
+    test_a_new_runs_first_polls_show_the_amp_on_its_own_then_in_its_own_tab."""
     from datetime import datetime, timezone
 
     from test_ui_desk_amp import unit as amp_unit

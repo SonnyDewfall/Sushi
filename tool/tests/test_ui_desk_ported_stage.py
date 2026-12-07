@@ -221,8 +221,9 @@ def twelve():
 @pytest.mark.parametrize("size", [(1440, 900), (1280, 800)], ids=["1440x900", "1280x800"])
 def test_on_a_laptop_the_five_are_in_view_without_scrolling_with_a_dozen_rigs(browser, twelve, size):
     """Stop and Save are the Rig plate's, in view whatever the panel shows;
-    New rig, Save as and Revert are the Rigs tab's, under its list of rigs
-    (REPLACED-TESTS.md: ported (part))."""
+    New rig, Save as… and Revert… are the Rigs tab's row above its list of
+    rigs, in sight (RIGBOX, #257: test_ui_desk_gaps.py), but not in the top
+    third (REPLACED-TESTS.md: ported (part))."""
     width, height = size
     page = lib_page(browser, twelve, edit=True)
     p = page.page
