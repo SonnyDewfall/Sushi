@@ -8,6 +8,7 @@ http://calf.sourceforge.net/plugins/MultiChorus
 http://distrho.sf.net/plugins/3BandEQ
 http://distrho.sf.net/plugins/MaGigaverb
 http://distrho.sf.net/plugins/MVerb
+http://drobilla.net/plugins/fomp/triple_chorus
 http://drobilla.net/plugins/mda/Ambience
 http://drobilla.net/plugins/mda/Bandisto
 http://drobilla.net/plugins/mda/BeatBox
@@ -66,4 +67,6 @@ http://jpcima.sdf1.org/lv2/string-machine-chorus
 http://plugin.org.uk/swh-plugins/lcrDelay
 http://plugin.org.uk/swh-plugins/revdelay
 http://zynaddsubfx.sourceforge.net/fx#Chorus
+https://hannesbraun.net/ns/lv2/airwindows/glitchshifter
 urn:ardour:a-reverb
+urn:brummer:bluesbreaker

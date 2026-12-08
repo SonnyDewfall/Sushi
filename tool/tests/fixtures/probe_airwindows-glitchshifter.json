@@ -1,0 +1,73 @@
+{
+  "uri": "https://hannesbraun.net/ns/lv2/airwindows/glitchshifter",
+  "name": "GlitchShifter",
+  "class": "Pitch Shifter Plugin",
+  "bundle": "/opt/glitchshifter/lv2/airwindows-glitchshifter.lv2",
+  "audio_in": 2,
+  "audio_out": 2,
+  "atom_ports": 0,
+  "optional_atom_ports": 0,
+  "output_atom_ports": 0,
+  "patch_writables": [],
+  "state_interface": false,
+  "config_drivable": true,
+  "parameters": [
+    {
+      "symbol": "note",
+      "name": "Note",
+      "min": -12.0,
+      "max": 12.0,
+      "default": 0.0,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false,
+      "unit": "semi"
+    },
+    {
+      "symbol": "trim",
+      "name": "Trim",
+      "min": -1.0,
+      "max": 1.0,
+      "default": 0.0,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false
+    },
+    {
+      "symbol": "tighten",
+      "name": "Tighten",
+      "min": 0.0,
+      "max": 1.0,
+      "default": 0.5,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false
+    },
+    {
+      "symbol": "feedback",
+      "name": "Feedback",
+      "min": 0.0,
+      "max": 1.0,
+      "default": 0.0,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false
+    },
+    {
+      "symbol": "dryWet",
+      "name": "Dry/Wet",
+      "min": 0.0,
+      "max": 1.0,
+      "default": 0.5,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false
+    }
+  ],
+  "version": "2.0"
+}

@@ -10918,3 +10918,38 @@ fixture was, it is clean; the Envelope Filter's does the same. **Not run**:
 anything heard; PipeWire at the rig's quantum; a real FBV through a mapping;
 the rig's own packages, which are likely Ubuntu 26.04's (guitarix 0.47.0,
 calf 0.90.9) and not CI's. *(2026-12-08)*
+
+**The three alternatives: bluesbreaker, Airwindows GlitchShifter, fomp's
+Triple chorus (#325, #326, #327).** Each is in `plugin-manifest.txt` and
+`plugin-ports.txt` (1 1, 2 2, 1 3) and has a profile written from its probe
+in CI's image (frozen in `tool/tests/fixtures/`), every judgement draft and
+each version pin checked. Two are built here, in the pattern of
+`build-string-machine-chorus.sh`: `scripts/build-bluesbreaker.sh DIR`
+compiles bluesbreaker's DSP alone at commit 3ec021c (no X11 interface, no
+submodule), with the repository's MOD Turtle; `scripts/build-glitchshifter.sh
+DIR` configures airwindows-lv2's tag v34.0 (commit 1dfdf28) with meson and
+builds GlitchShifter's library alone, in a bundle of its own. Each pins and
+checks its source, keeps the bundle DIR had if it fails, installs nothing
+outside DIR, and takes `--revert DIR`, which removes only a bundle carrying
+its `BUILT-FROM`. `plugins.BUILT` names both, so `up`, `add` and `check` say
+which script to run. The Triple chorus comes from the `fomp` package. CI's
+image installs `fomp` and builds both in stages of their own; the image
+itself was not built here (each stage's packages and script were run in a
+fresh ubuntu:24.04 container, and the final stage's assemble, check and
+`BUILT-FROM` lines in a container of CI's image). Panels: the Bluesbreaker's
+Gain, Tone and Level, the pedal on Level, its own `lv2:enabled` switch
+hidden at 1; GlitchShifter's Interval, Feedback (the pedal), Tighten (its
+own name: up is less glitchy) and Mix; the Triple chorus's Depth (the
+pedal), Rate and Delay, saying it is wet only. *Found:* the Bluesbreaker's
+Level is not silent at 0 (-54.6 dBFS, the guitar alone -24.6) and does most
+of its rising in its first quarter, so its description says so; its Gain
+moves the level under 1 dB. The compiler takes a `1 3` line as stereo: no
+copy after the Triple chorus. Docs: plugins.md has the rig's steps, which
+ask apt first and stop if anything installed would be upgraded or removed,
+and their revert. **Until those steps run on the rig, `plugins check`
+fails and `plugins add` refuses**, naming these three.
+`tests/test_bluesbreaker_glitchshifter_triple_chorus.py`: 21 fast (each
+fails without the change), 7 slow, run in a container of CI's image with
+the builds in plugins/. **Not run**: anything heard; PipeWire at the rig's
+quantum; a real FBV; the steps on the rig; fomp 1.2.4 (26.04's: CI has
+1.2.2); CI's image build itself. *(2026-12-08)*

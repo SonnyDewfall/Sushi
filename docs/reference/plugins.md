@@ -78,15 +78,19 @@ it on every startup, while a comment-only file parses cleanly and stays quiet â€
 which keeps a real plugin-loading error visible instead of buried in known
 noise.
 
-To rebuild `plugins/` from distro packages and the two plugins built here
-(Rubber Band 4.0, [below](#rubber-band-40-built-for-the-octave), and
-string-machine chorus, [below](#string-machine-chorus-built-for-the-string-machine)),
+To rebuild `plugins/` from distro packages and the plugins built here
+(Rubber Band 4.0, [below](#rubber-band-40-built-for-the-octave),
+string-machine chorus, [below](#string-machine-chorus-built-for-the-string-machine),
+and bluesbreaker and GlitchShifter, [below](#bluesbreaker-glitchshifter-and-the-triple-chorus-the-alternatives)),
 and to prove it is self-contained:
 
 ```bash
 scripts/build-rubberband4.sh ~/rubberband-4.0.0/lv2
 scripts/build-string-machine-chorus.sh ~/string-machine-chorus/lv2
+scripts/build-bluesbreaker.sh ~/bluesbreaker/lv2
+scripts/build-glitchshifter.sh ~/glitchshifter/lv2
 sushi-rig plugins assemble --from ~/rubberband-4.0.0/lv2 --from ~/string-machine-chorus/lv2 \
+    --from ~/bluesbreaker/lv2 --from ~/glitchshifter/lv2 \
     --from /usr/lib/lv2 --from /usr/lib/x86_64-linux-gnu/lv2 --to plugins \
     --waive http://github.com/mikeoliphant/neural-amp-modeler-lv2
 sushi-rig plugins check --waive http://github.com/mikeoliphant/neural-amp-modeler-lv2
@@ -308,6 +312,91 @@ In order:
   plugin under this machine's Sushi; they need numpy, as the octave's do.
   The fast suite does not include them.
 - `up --rig string-machine` starts it; `--rig synth-lead` starts the other.
+
+## bluesbreaker, GlitchShifter and the Triple chorus: the alternatives
+
+Three plugins the rig did not have, each an alternative to one already on it
+(#325 to #327), each with a profile in `tool/examples/profiles/`:
+
+- **bluesbreaker** (`urn:brummer:bluesbreaker`, 1 in, 1 out), brummer's
+  Bluesbreaker-style overdrive, an alternative to GxTape. No distribution
+  packages it. `scripts/build-bluesbreaker.sh` builds it from
+  brummer10/bluesbreaker.lv2 at commit
+  `3ec021c878a9cc9b9586db27cb7301bacf9de43f` (the repository has no tags),
+  fetched by commit and checked. Only its DSP, one C++ file, is compiled; its
+  makefile's X11 interface and the libxputty submodule it needs are not. The
+  bundle takes the repository's MOD Turtle, which declares no interface.
+  Licence 0BSD. Its own `Bypass` port is `lv2:enabled`: 1 is on, 0 bypasses
+  it, so its profile keeps it hidden, at its default 1. The pedal goes on
+  Volume (Level).
+- **Airwindows GlitchShifter**
+  (`https://hannesbraun.net/ns/lv2/airwindows/glitchshifter`, 2 in, 2 out), a
+  pitch shifter with feedback, an alternative to SWH Reverse Delay. No
+  distribution packages airwindows-lv2. `scripts/build-glitchshifter.sh`
+  builds it from hannesbraun/airwindows-lv2's tag `v34.0`, which must be the
+  commit `1dfdf2839166809701654bd44b2a3a018ec21bf1`. meson configures the
+  project with upstream's options and builds GlitchShifter's library alone;
+  the bundle, `airwindows-glitchshifter.lv2`, holds it, its Turtle and a
+  manifest naming it alone, not upstream's `Airwindows.lv2` of over 300
+  plugins. The two must not both be in `plugins/`: they declare the same URI.
+  Licence MIT.
+- **fomp's Triple chorus** (`http://drobilla.net/plugins/fomp/triple_chorus`,
+  1 in, 3 out), Fons Adriaensen's three-line chorus, an alternative to Calf
+  Multi Chorus, from the `fomp` package (Ubuntu 26.04: 1.2.4-1build1; CI's
+  24.04: 1.2.2-2; the plugin's LV2 version is 2.0 in both). It is wet only.
+  On a stereo track Sushi gives it its first two outputs, so the compiler
+  puts no copy to stereo after it (`plugin-ports.txt` says `1 3`).
+
+Each build script leaves its bundle in the folder it is given and nothing
+anywhere else, needs no root, and keeps the bundle that folder had if it
+fails, as the two above do. Each takes `--revert DIR`, which removes the
+bundle it built from DIR and nothing else: a bundle of that name without the
+script's `BUILT-FROM` is refused, and left. CI's image builds both, and
+installs `fomp`.
+
+**On the rig machine**, once, and again whenever `plugins/` is rebuilt. The
+first two lines ask apt what it would do and stop if it would upgrade or
+remove anything already installed, so the rig changes one thing at a time:
+
+```bash
+cd ~/Sushi &&
+plan=$(LC_ALL=C apt-get install -s --no-install-recommends fomp git g++ gcc libc6-dev meson ninja-build pkg-config lv2-dev) &&
+if grep -E '^Inst [^ ]+ \[|^Remv ' <<<"$plan"; then echo "stop: apt would upgrade or remove the packages above"; false; fi &&
+sudo apt-get install --no-install-recommends fomp git g++ gcc libc6-dev meson ninja-build pkg-config lv2-dev &&
+sushi-rig down &&
+scripts/build-bluesbreaker.sh ~/Sushi/plugins &&
+scripts/build-glitchshifter.sh ~/Sushi/plugins &&
+sushi-rig plugins add &&
+sushi-rig plugins check &&
+(cd tool && .venv/bin/python -m pytest tests/test_bluesbreaker_glitchshifter_triple_chorus.py -rs) &&
+sushi-rig restart
+```
+
+Until it has run, `plugins check` fails and `plugins add` refuses, naming
+these three: the manifest lists them. Each build takes seconds, with network
+to github.com. `plugins add` copies `fomp.lv2` from where apt put it. To take
+them out again:
+
+```bash
+cd ~/Sushi &&
+sushi-rig down &&
+scripts/build-bluesbreaker.sh --revert ~/Sushi/plugins &&
+scripts/build-glitchshifter.sh --revert ~/Sushi/plugins &&
+rm -r ~/Sushi/plugins/fomp.lv2 &&
+sudo apt remove fomp &&
+sushi-rig restart
+```
+
+after which `plugins check` names the three as missing for as long as the
+manifest lists them. The build packages stay installed.
+
+Measured under Sushi 1.3.0 here (2026-12-08, offline, in CI's image, not on
+the rig; `tool/tests/test_bluesbreaker_glitchshifter_triple_chorus.py`):
+the Bluesbreaker's Level is low but not silent at 0 (-54.6 dBFS against the
+guitar's -24.6), and most of its rise is in its first quarter (-18.8 at 25 %,
+-7.0 at 100 %); its Gain moves the level under 1 dB; its own switch at 0
+passes the guitar untouched. GlitchShifter's repeats, a fifth up, die away
+even at Feedback 100 %. The Triple chorus is wet only and stereo.
 
 ## Choosing a plugin
 

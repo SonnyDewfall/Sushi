@@ -16,7 +16,11 @@
 # string-machine chorus's, built by scripts/build-string-machine-chorus.sh,
 # 2026-11-18; and GxTuner's (#58), the guitar's tuner, which the compiler puts on
 # a track of its own and never on a chain, 2026-11-30; and GxTape's, SWH
-# Reverse Delay's and Calf Multi Chorus's (#325-#327), 2026-12-08. CI checks every line
+# Reverse Delay's and Calf Multi Chorus's (#325-#327), 2026-12-08; and fomp's
+# Triple chorus's, bluesbreaker's (scripts/build-bluesbreaker.sh) and
+# GlitchShifter's (scripts/build-glitchshifter.sh), 2026-12-08. The Triple
+# chorus has three outputs: on a stereo track Sushi gives it the first two,
+# and the compiler puts no copy after it. CI checks every line
 # against lilv over plugins/ (tests/test_stereo.py
 # `test_the_port_table_is_what_lilv_reads`), so a package update that changes a
 # plugin's ports fails the build rather than the right channel.
@@ -37,6 +41,7 @@
 2 2 http://distrho.sf.net/plugins/3BandEQ
 2 2 http://distrho.sf.net/plugins/MaGigaverb
 2 2 http://distrho.sf.net/plugins/MVerb
+1 3 http://drobilla.net/plugins/fomp/triple_chorus
 2 2 http://drobilla.net/plugins/mda/Ambience
 2 2 http://drobilla.net/plugins/mda/Bandisto
 2 2 http://drobilla.net/plugins/mda/BeatBox
@@ -94,4 +99,6 @@
 2 2 http://plugin.org.uk/swh-plugins/lcrDelay
 1 1 http://plugin.org.uk/swh-plugins/revdelay
 2 2 http://zynaddsubfx.sourceforge.net/fx#Chorus
+2 2 https://hannesbraun.net/ns/lv2/airwindows/glitchshifter
 2 2 urn:ardour:a-reverb
+1 1 urn:brummer:bluesbreaker
