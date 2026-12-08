@@ -10871,3 +10871,34 @@ question kept for the Rigs tab arms its save's Revert, which is in the
 Revert… part; `#new-rig` followed while it is kept opens New rig's part
 instead, so the armed key is drawn shut away. **Not run** on the rig, a phone or Carla.
 *(2026-12-07)*
+
+**Words and pictures for the desk (step 15, #224 part 5, #21).** The
+guides, the reference and the README describe the desk, the one screen,
+in its own labels: the plates (Rig, Status, Load, Master, Mute, Mode), the
+message line and Undo, Tuner, Song and Record, the rack and its units, the
+mix and a channel's panel, and the panel's seven tabs. Nothing in them
+names the old rack, the stage, the lock, the New rig screen, the Library
+drawer, RIGS, PEDALS or the song band, except as the history of a route or
+a measurement. *New.* `docs/guide/setlists.md`, #224's part 5: the Song
+plate, making, playing and changing a setlist, songs whose rig has gone,
+the phone, and what goes wrong; the guides' README and the root README
+link it. `troubleshooting.md` gains "From a terminal" (#21: `status`,
+`up`, `down`, `restart`, the PATH and "a rig is already running");
+`sushi-rig logs` and `up --headless`, which #21 names, are not commands
+now and are not written. *Changed.* `web-ui.md` goes from 2,526 lines to
+1,334: the old screens' sections are gone, and it says what the desk is, with the phone's layout, the dials
+and faders, and a note that every run on the rig it records was made on
+the screens the desk replaced. `midi.md`'s "Assigning from the rack (#192)"
+is "Assigning from the page (#192)", and its links and `agent.md`'s follow.
+`docs/ui/rack.png` and `docs/ui/stage.png`, which nothing links now, are
+gone. *Pictures.* `tests/guide_shots.py` takes them all from the fake rig
+in Chromium at 1280x800 and 390x844, at twice the density: desk,
+desk-phone, setlists, setlists-phone, start-a-rig, shaping-a-sound, amp,
+add-a-plugin, save-and-revert, recording, channel and pedals; rack,
+stage-phone, library and new-rig are gone. *Left as it is.* New rig's form
+in the Rigs tab draws its fields about 142 px tall, on master and on the
+switch alike, so it has no picture; `guide.py`'s docstrings still name the
+old screens' `from` values. No Help key leads to the Setlists guide yet
+(the User guide key does). **Not run** on the rig, a phone or Carla: every
+word was checked against the page over the fake rig only.
+*(2026-12-08)*

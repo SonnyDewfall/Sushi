@@ -1,157 +1,146 @@
 # Building a rig
 
-This is how you make a new rig, add a channel to the one that is playing,
-change which input a channel listens to, remove a channel, and delete a rig
-you no longer play.
+This is how you make a new rig, change which input a channel listens to,
+change the order of the channels, remove a channel, play a change to the
+rig's file, and delete a rig you no longer play.
 
 A **rig** is one saved setup. A **channel** is one input with its own effects: a
 guitar, a microphone. A rig has between one and three channels, and they all mix
 into one **master** that goes to the monitors.
 
-These screens are on the rack only, and work whether or not the page is
-locked, except **Remove**, which needs the page unlocked.
+All of this is held in Play: go into Edit first
+([Play and Edit](playing-live.md#play-and-edit)).
 
 ## Make a new rig
 
-1. On the rack, under **RIGS** on the right, click **New rig…**. The
-   **New rig** screen opens.
-2. Type a name under **Rig name**, such as `two-guitars`. Names are lowercase
+1. Press the rig's name on the **RIG** plate. The **Rigs** tab opens.
+2. Press **New rig**. A form opens under it (the key now reads **Close
+   form**; what you have typed is kept if you close it).
+3. Type a name under **Rig name**, such as `two-guitars`. Names are lowercase
    letters, digits, `-` and `_`. The line under the box tells you the file it
    will write, or what is wrong with the name.
-3. Fill in **Channel 1**:
-   - **Channel 1 name**: what to call it, such as `guitar`. This name is also
+4. Fill in **Channel 1**:
+   - its **name**: what to call it, such as `guitar`. This name is also
      the name of its file in a recording.
    - **Input**: where it listens. Each choice is an input's name and the socket
      behind it, such as `guitar-in` or `vocal-in`.
    - **Width**: **mono** for one socket, **stereo** for a pair. If an input
-     cannot give one of them, that choice is greyed out and a line under the
-     channel says why.
+     cannot give one of them, that choice is greyed out; hover over it for why.
    - **Start from**: leave it at **Nothing: an empty chain** for a channel with
      no effects, or pick a channel of another rig, listed as `rig / channel`,
      to copy its effects and its volume
      ([Use a channel from another rig](channel-from-another-rig.md)).
-4. For another channel, click **Add channel** and fill it in the same way.
-   Each channel then has a button to take it out again, **Remove channel 1**,
-   **Remove channel 2** and so on. The count beside **CHANNELS** shows
-   how many you have, of at most three.
-5. Click **Create** and the rig's name.
+5. For another channel, press **Add channel** and fill it in the same way.
+   Each channel then has a key to take it out again, **Remove channel 1**,
+   **Remove channel 2** and so on. Beside **Channels**, **1 of at most 3**
+   says how many you have.
+6. Press **Create**.
+
+The line says **Made** and the rig's name; hover over it for the file and
+what git thinks of it. The new rig is in the list under the form: press
+**Switch** beside it (twice: it asks, as a switch always does), or **Start**
+if no rig is up.
 
 A rig with a channel on `guitar-in` gets the guitar's tuner by itself: you
 do not add it, and it is not in the rig's file
 ([Tune](playing-live.md#tune)).
 
-A box headed **Made** confirms the file, and offers a button to play it:
-**Start** and its name if nothing is running, **Switch to** and its name if a
-rig is. **Back to the rack**, at the top right, leaves the screen.
+## A channel's panel
 
-![The New rig screen: the rig name two-guitars, then two channels, each with a name, an Input, a Width and a Start from list, the second copying another rig's chain](img/new-rig.png)
+Everything else about a channel is in its panel. Press **More** under the
+channel's fader, in the **MIX** plate. The panel opens over the rack:
 
-## Add a channel to the rig that is playing
+![The vocal channel's panel over the rack: Input, with vocal-in · mono, Apply, and the Input and Width lists; Order, with Left and Right; Reload, saying No change; Load, with From, Load and With amp; Remove, saying vocal · 1 plugin; and Pedal, with On/off and Volume](img/channel.png)
 
-1. Save first if you have unsaved changes: the rig plays a new channel only
-   once it reloads its file, which would drop them, and the page will refuse
-   the edit until you have saved.
-2. On the rack, at the bottom of the left column, click **Add channel**.
-3. Fill in **New channel name**, **Input**, **Width** and **Start from**, as
-   above.
-4. Click **Add** and the channel's name.
-5. **Added**, in the bar at the top, confirms it. The channel is now in the
-   rig's file but not yet in the sound; the strip says **Needs reload**, and
-   the status at the top says **File changed**. Beside **Added** the bar says
-   **Restart?**: a new channel is a restart. Unlock the page (the **Lock**
-   button), then click **Reload**; the bar asks **Restart?**: click **Yes**.
-   The sound stops for a few seconds while the rig comes back. **No** puts it
-   off; the channel then plays the next time the rig reloads or starts.
-6. Changed your mind? **Undo**, at the top of the page, takes the channel out
-   of the file again. Once you have reloaded, one **Undo** takes back the
-   reload and the channel with it.
+**Close**, **More** again or Escape closes it.
 
 ## Change a channel's input
 
+1. Save first if you have unsaved changes: the rig plays a new input only
+   once it restarts from its file, which would drop them.
+2. In the channel's panel, under **Input**, the box says what it listens to
+   now, such as **vocal-in · mono**. Pick the new **Input**, and the
+   **Width** if that changes too.
+3. Press **Apply**. The line says **Changed** and the channel's input.
+4. The channel is changed in the rig's file but not yet in the sound: an input
+   is wired only when the rig starts. Press **Reload** (below) to play it.
+   **Undo** puts the old input back.
+
+## Change the order of the channels
+
+The channels' order is their order in the rig's file, left to right in the
+**MIX** plate.
+
 1. Save first, as above.
-2. On the rack, in the channel's strip on the left, click **Change input**.
-3. Pick the new **Input**, and the **Width** if that changes too.
-4. Click **Apply**, or **Cancel**.
-5. Unlock the page, click **Reload**, then **Yes**: an input is wired only
-   when the rig starts, so this is a restart too. **Undo** puts the old
-   input back.
-
-## Move a channel up or down
-
-1. Unlock the page, and save first, as above.
-2. On the rack, in the channel's strip on the left, click **↑** or **↓**.
-   The first channel has no **↑**, the last no **↓**.
-3. **Moved**, in the bar at the top, confirms it: the channel and its
-   comments moved in the rig's file, and nothing else in it changed. The
-   strips stay in the order the rig plays until it is reloaded.
-4. The bar says **Restart?** beside it: a channel's place is its place in the
-   sound engine, along with the inputs and outputs it is given, so moving one
-   is never played live. Click **Reload**, then **Yes**. **Undo** moves it
-   back.
+2. In the channel's panel, under **Order**, press **Left** or **Right**. The
+   first channel's **Left** and the last one's **Right** read **First** and
+   **Last**, and do nothing.
+3. The channel and its comments moved in the rig's file, and nothing else in
+   it changed. A channel's place is its place in the sound engine, so moving
+   one is never played live: press **Reload** (below) to play it. **Undo**
+   moves it back.
 
 ## Play a change to the rig's file: Reload
 
-When the rig's file no longer says what is playing, the status at the top
-of the page says **File changed** (hover over it for what a reload would
-do), and the bar offers **Reload**. That happens after an edit on the rack
-and after you edit the file by hand in a text editor.
+When the rig's file no longer says what is playing (after a change of input
+or order, or after you edit the file by hand in a text editor), **Reload**,
+in any channel's panel, plays it. The box beside it says what a reload would
+do:
 
-- Beside it, **Live** means the reload plays the file with no gap: a
-  plugin's settings, its on/off, a plugin added, removed or moved.
-- **Restart?** means the rig has to restart to play it, which stops the
-  sound for a few seconds: a channel added, removed or moved, an input
-  changed, the pedals' map, the amp's model. Click **Reload** and the bar
-  asks **Restart?** before anything happens.
+- **Live**: the reload plays the file with no gap: a plugin's settings, its
+  on/off, a plugin added, removed or moved.
+- **Restarts**: the rig has to restart to play it, which stops the sound for
+  a few seconds: a channel added, removed or moved, an input changed, the
+  pedals' map, the amp's model.
+- **No change**: the file says what is playing. **Won't load**: the file does
+  not load; hover over it for why, and fix the file.
 
-With unsaved changes on the rig, **Reload** says **Not reloaded** and offers
-**Reload anyway**, which drops them. A file that does not load says **Won't
-load** beside **File changed**; hover over it for why, and fix the file.
-**Reloaded** and **Live** or **Restarted** confirm it; **Undo** puts the
-file and the sound back as they were before the reload. Reload is behind the
-lock.
+Hover over the box for what would change. A live reload happens at once. One
+that restarts asks on its own key first, **Restart?**, and one that would drop
+unsaved changes asks **Drop?**: press again to go ahead, or leave it.
+**Undo** puts the file and the sound back as they were before the reload.
 
 ## Remove a channel
 
-1. Unlock the page (the **Lock** button at the top): taking a channel out
-   changes the rig, so the lock holds it, as it holds **Load…**.
-2. On the rack, in the channel's strip on the left, click **Remove**.
-3. The bar at the top asks **Remove?**, and the strip gets a red edge. A line
-   in the strip says what goes: the channel,
-   how many plugins its chain has and, if any, how many pedal assignments
-   name it (**MIDI**). Hover over the line for each one by name.
-4. Click **Yes**, or **No** to keep it.
-5. The rig has to restart to lose the channel, so the bar asks
-   **Restart?** first, and nothing has changed yet. **Yes** removes it; the
-   sound stops for a few seconds while the rig comes back. A channel you
-   added and have not yet restarted to play is simply taken out of the file,
-   with no restart.
-6. The strip goes, and **Removed** and the channel's name are shown in the bar
-   at the top. **Undo**, at its right end, puts the channel back, with its
-   chain and its pedals; that needs a restart, which it asks about.
+1. In the channel's panel, under **Remove**, the box says what goes: the
+   channel, how many plugins its chain has and, if any, how many pedal
+   assignments name it (**MIDI**). Hover over it for each one by name.
+2. Press **Remove**. It turns red and reads **Sure?**, and the line says
+   "Press Remove again to remove vocal and its chain".
+3. Press it again within eight seconds, or leave it to keep the channel.
+4. Where the agent needs to know more, the key asks again: **Restart?** when
+   the rig has to restart to lose the channel (the sound stops for a few
+   seconds), **Drop?** when there are unsaved changes, or pedal assignments
+   that name the channel (the line says which). Press again to go ahead.
 
-If a pedal is assigned to the channel (an effect's on/off or a knob on it, its
-on/off, its volume, or a blend of it and another channel), the bar says
-**Not removed** and names the pedal controls: click **Drop** and the number
-**and remove** to take them out of the rig with the channel. With unsaved
-changes it offers **Remove anyway**, which drops them. A rig's only channel
-cannot be removed: the strip says **Last channel**. If the channel has gone
-from the file but the rig could not be made to play it, the bar says
-**Not switched**: hover over it for why, then restart the rig.
+The strip goes, and the line says **Removed** and the channel's name.
+**Undo** puts the channel back, with its chain and its pedals; it asks first
+where that needs a restart.
+
+A rig's only channel cannot be removed: **Remove** reads **Last channel**.
+
+## Add a channel
+
+The desk has no way to add a channel to a rig that is up. Make a new rig
+with the channels you want instead (**Start from** copies any channel of any
+rig), or add the channel to the rig's file by hand
+([The rig file](../reference/rig-file.md)) and press **Reload**.
 
 ## Delete a rig
 
-1. On the rack, under **RIGS** on the right, click **Delete** beside the rig.
-   The rig that is playing has its **Delete** greyed out; hover over it for
-   why: switch to another rig, or stop it, first.
+1. In the **Rigs** tab, press **Delete** beside the rig. The rig that is
+   playing has its **Delete** faded; hover over it for why: switch to another
+   rig, or stop it, first.
 
-The rig goes at once, with no question: **Undo**, at the top of the page,
-puts it back. Beside it the bar says **Undone: delete** and the rig's name.
-Undo is there after a reload too, and on any other page of the same agent,
-until the agent restarts.
+The rig goes at once, with no question: the line says **Deleted** and its
+name, and **Undo** puts it back. Undo is there after a reload too, and on
+any other page of the same agent, until the agent restarts.
 
 The file is not gone: it is moved into `config/rigs/.deleted/`, a folder the
 page, the pedal numbers and git all leave alone. If the rig was committed to
 git, `git checkout HEAD -- config/rigs/<name>.yaml` brings it back too.
+A setlist with a song on that rig keeps the song, marked **Missing**
+([Setlists](setlists.md#songs-whose-rig-has-gone)).
 
 ### Put a deleted rig back by hand
 
@@ -172,32 +161,32 @@ folder's `.gitignore` where it is.
 
 ## Things that may surprise you
 
-- **Adding, moving a channel or changing an input needs the rig to restart**,
+- **Moving a channel or changing an input needs the rig to restart**,
   which is a few seconds of silence. Nothing changes in the sound until you
   **Reload**. So does **removing** a channel, and putting it back with
   **Undo**. A setting changed by hand in the file reloads live.
-- **A new channel with an empty chain has no effects.** Add them on the rack
+- **A new channel with an empty chain has no effects.** Add them in the rack
   once the rig is running ([Shaping a sound](shaping-a-sound.md#add-a-plugin)),
   or use **Start from** to copy another channel's chain.
 - **Two channels in one rig cannot both be copied from the same rig's
   channel.** Every plugin in a rig needs a name of its own, and a second copy
-  would repeat the first's names. The page refuses it and says so. **Load…**
-  on the rack names the plugins for the channel they land on instead
+  would repeat the first's names. The page refuses it and says so. **Load**,
+  in a channel's panel, names the plugins for the channel they land on instead
   ([Use a channel from another rig](channel-from-another-rig.md)).
 - **Three channels is the most a rig can have.** Asking for a fourth is refused
   with the reason.
 - **The inputs on offer come from the machine's own file**, which lists the
   sockets on this laptop's interface. The page never changes that file. If a
-  rig needs an input it does not list, the page shows the lines to add to it by
-  hand ([The machine file](../reference/machine-file.md)).
-- **Nothing here is committed to git.** Each box tells you what git thinks of
-  the file; the commit is yours to make. Pushing a new rig leaves the checks
+  rig needs an input it does not list, the refusal gives the lines to add to
+  it by hand (hover over it, or open **Messages**) ([The machine file](../reference/machine-file.md)).
+- **Nothing here is committed to git.** Hover over **Made** or **Saved** on
+  the line for what git thinks of the file; the commit is yours to make. Pushing a new rig leaves the checks
   green, with a warning and a sound reference for it to commit
   ([Saving](saving.md#when-you-push-a-saved-rig)).
 - **A new rig can move the other rigs' pedal numbers.** If you switch rigs by
   program change from a pedal, the rigs are numbered in name order, so a new
-  name can shift the ones after it. The **Made** box shows a table of which
-  moved.
+  name can shift the ones after it. Hover over **Made** on the line, or open
+  **Messages**, for which moved.
 - **Deleting a rig moves the pedal numbers of the rigs after it** down by one,
   as a new rig moves them up. **Undo** moves them back.
 - **Undo cannot put a rig back if a rig of that name has been made since**, so
@@ -211,27 +200,27 @@ folder's `.gitignore` where it is.
   is still in `config/rigs/.deleted/` for anyone to move back.
 - The page has no way to rename a rig. A rig is one file in the project's
   `config/rigs/` folder.
-- Adding a channel from the page and restarting to play it has been done on the
-  rig: a vocal channel was added to a guitar rig that way. Making a whole new
-  rig on the **New rig** screen, **Change input**, **Remove**, **Delete**,
-  moving a channel and **Reload** are not yet recorded as tried on the rig.
+- A vocal channel was added to a guitar rig from the page before the desk,
+  and played after a restart, on the rig. Making a new rig, changing an
+  input, **Remove**, **Delete**, moving a channel and **Reload** are not yet
+  recorded as tried on the rig, and the desk's own keys for them have been
+  tried only against a stand-in.
 
 ## If something goes wrong
 
-- **"Not deleted"** in the bar at the top. Hover over it for the reason:
-  usually it is the rig that is playing, switched to from another page or a
-  pedal meanwhile (switch away, then try again), or the agent was busy with
-  another command, such as a rig starting (try again in a moment).
-- **"Can't undo"** in the bar, beside **Undo**. Hover over **Undo** before pressing it to
-  see why: a rig of that name is there again (the deleted one is still in
-  `config/rigs/.deleted/`), or the deleted file is no longer there. The next
-  press goes on to the change before.
-- **"Not made" (on the New rig screen), or "Not added" or "Not changed" (in
-  the bar at the top).** The agent checks
-  that the rig would really run before it writes anything, and refused. Hover
-  over it for the reason; nothing was written.
-- **It mentions unsaved changes.** Save, then try again.
-- **The restart is refused because of changes since.** The bar offers
-  **Restart anyway**, which drops them. Save instead if you want to keep them.
-- **The left column says no rig is running**, or that the rig was started from a "v1 config" (before an update).
-  Start a rig from the list under **RIGS** first.
+- **The line says "Edit first".** All of this is held in Play.
+- **The line says "Not deleted".** Hover over it for the reason: usually it is
+  the rig that is playing, switched to from another page or a pedal meanwhile
+  (switch away, then try again), or the agent was busy with another command,
+  such as a rig starting (try again in a moment).
+- **"Can't undo", when you hover over Undo.** A rig of that name is there
+  again (the deleted one is still in `config/rigs/.deleted/`), or the deleted
+  file is no longer there. The next press goes on to the change before.
+- **The line says "Not made", "Not changed" or "Not removed".** The agent
+  checks that the rig would really run before it writes anything, and
+  refused. Hover over it for the reason; nothing was written.
+- **It mentions unsaved changes.** Save, then try again, or press again to
+  drop them where the key asks **Drop?**.
+- **A key in the channel's panel reads "No rig" or "No file".** No rig is
+  running, or it was started from a "v1 config" before an update. Start a rig
+  from the **Rigs** tab first.

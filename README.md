@@ -6,7 +6,7 @@ amp and a chain of LV2 plugins, and back out, with no DAW in the signal path.
 You play it, shape it, save it and record it from a web page on a laptop or a
 phone.
 
-![The rack: the master volume in the header, a strip for each channel on the left, a tab for each channel and Master in the middle with the open channel's plugins under them, a dashed Add button above and below each, and the rigs and Save on the right](docs/guide/img/rack.png)
+![The desk: along the top the rig with Stop and Save, six status lamps, the load, the master, Mute, and Play and Edit; down the left the tuner, the song and Record; in the middle the rack, a tab for each channel and Master with a unit for each plugin; on the right a fader for each channel](docs/guide/img/desk.png)
 
 ## What it is
 
@@ -16,9 +16,9 @@ phone.
 - **The agent** (`sushi-rig agent`) is the one program that owns the rig. It
   starts and stops it, changes it while it plays, saves it, records it, and
   serves the page.
-- **The page** has two screens: the **rack**, laid out like a mixing desk, for
-  shaping a sound; and the **stage**, for playing, which is what a phone-sized
-  screen opens.
+- **The page** is one screen, the **desk**, laid out like a mixing desk, with
+  a **Play** mode for playing and an **Edit** mode for building. A phone gets
+  the same desk, stacked to fit.
 - **`sushi-rig`**, the Python tool under `tool/`, is everything else: the
   compiler that turns a rig file into what Sushi loads, the checks, the
   recorder, and the commands.
@@ -48,8 +48,8 @@ sushi-rig doctor     # once, or when in doubt: is this machine fit to run the ri
 sushi-rig agent      # leave this running
 ```
 
-Then open <http://127.0.0.1:8029/>, click a rig under **RIGS**, and click
-**Start**. The first guide, [Getting started](docs/guide/getting-started.md),
+Then open <http://127.0.0.1:8029/>, press the rig's name at the top left to
+see the rigs, and press **Start** beside one. The first guide, [Getting started](docs/guide/getting-started.md),
 walks through it, including how to reach it from a phone.
 
 After a `git pull`, stop the agent and start it again: it keeps running the
@@ -69,9 +69,10 @@ For playing the rig. Plain steps, a few minutes each.
 | Guide | What it covers |
 |---|---|
 | [Getting started](docs/guide/getting-started.md) | Start the agent, open the page, start a rig |
-| [Playing live](docs/guide/playing-live.md) | The stage screen, switching rigs, the lock, pedals |
+| [Playing live](docs/guide/playing-live.md) | The desk, Play and Edit, the tuner, Mute, switching rigs, pedals |
+| [Setlists](docs/guide/setlists.md) | The songs of a set in order: make one, play it, Next and Back |
 | [Playing out](docs/guide/playing-out.md) | The phone at home or on its hotspot, when it cannot reach the laptop, the lid closed |
-| [Shaping a sound](docs/guide/shaping-a-sound.md) | Plugins, knobs, bypass, the amp, undo |
+| [Shaping a sound](docs/guide/shaping-a-sound.md) | Plugins, dials, the light, the amp, undo |
 | [Mixing](docs/guide/mixing.md) | Channel volumes and the master |
 | [Saving and going back](docs/guide/saving.md) | Save, Save as, Revert |
 | [Building a rig](docs/guide/building-a-rig.md) | A new rig, channels and inputs, deleting a rig |
@@ -80,7 +81,7 @@ For playing the rig. Plain steps, a few minutes each.
 | [String machine and synth lead](docs/guide/string-machine.md) | The string-machine and synth-lead rigs, and what to try on each |
 | [Recording](docs/guide/recording.md) | Takes, what is in a take's folder, names |
 | [The audio interface](docs/guide/audio-interface.md) | The iD14's volume fix, and one side going quiet |
-| [When something's wrong](docs/guide/troubleshooting.md) | No sound, restarting the agent after an update, `doctor` |
+| [When something's wrong](docs/guide/troubleshooting.md) | No sound, restarting the agent after an update, `doctor`, the terminal commands |
 
 [The guides' index](docs/guide/README.md) has the few words they all use.
 

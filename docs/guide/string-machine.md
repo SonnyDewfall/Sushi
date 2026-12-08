@@ -14,8 +14,9 @@ the rig yet. Every figure below comes from renders on a computer, through the
 same engine the rig runs, with a made-up guitar signal, and every setting is a
 guess to turn from.
 
-To start one: on the rack, under **RIGS**, pick **string-machine** or
-**synth-lead** and click **Start** or **Switch**. They need a plugin
+To start one: press the rig's name on the **RIG** plate, and in the **Rigs**
+tab press **Start** or **Switch** beside **string-machine** or
+**synth-lead** (Switch asks: press it again). They need a plugin
 built, and five installed, on the rig machine first, then copied into the
 rig's own plugins folder. Once, in a terminal on the rig machine:
 
@@ -35,7 +36,7 @@ into the folder by hand and is not there yet, run it as
 (and likewise `--waive` for anything else it names that you do not use). The reference's
 [Plugins](../reference/plugins.md#string-machine-chorus-built-for-the-string-machine)
 has the whole of it, with the checks to run after. Until they are there, a
-start or a switch to either rig is refused: the box says which plugin is
+start or a switch to either rig is refused: the message line says which plugin is
 missing and what to run, and whatever was playing keeps playing.
 
 ## string-machine
@@ -70,7 +71,7 @@ because the swells are off.
 - **The hall's Mix**: 0 % is no hall, 50 % the guitar and the hall equal,
   100 % the hall alone, with none of the guitar's own sound in it. It
   starts at 35 %.
-- **Swells**: click the round button on **swell** and **octave_swell** to
+- **Swells**: press the light on **swell** and **octave_swell** to
   switch them on. A note played after a gap then fades in over about half a
   second, like a bowed string. A note played while the last one still rings
   is not swelled: the gate is already open. **Swell** sets how slowly it
@@ -118,8 +119,8 @@ is the pick's: the renders put it under 10 ms behind the guitar.
     loud as the guitar across the neck (4 dB over it on the renders' guitar).
     For more than that, after switching to a band-pass say, raise the fuzz's
     **Volume** or the channel's fader instead: the filter's own gain knobs
-    reach 64 times, and are not on the card. A filter added from the
-    Library starts past Level's top, at the plugin's own setting, about
+    reach 64 times, and its profile leaves them out. A filter added from the
+    **Plugins** tab starts past Level's top, at the plugin's own setting, about
     10 dB louder: turn Level down to bring it onto the knob.
   - Under **More**: **Attack** and **Release**, how fast it opens and closes;
     **Response**, the sweep's curve; and **Mix**, the filter against the

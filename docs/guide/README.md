@@ -9,63 +9,67 @@ A few words used throughout:
 
 - A **rig** is one saved setup: its channels, the effects on each, and the amp.
 - A **channel** is one input (a guitar, a microphone) with its own row of effects.
-- A **plugin** is one effect. The page also calls a plugin's box a "unit".
+- A **plugin** is one effect. On the page each plugin is a **unit** in the rack.
 - The **agent** is the small program that runs the rig and serves the page you
   control it from.
-- The **rack** is the main page, laid out like a mixing desk. The **stage** is
-  the simpler page for playing, and what a phone-sized screen opens.
+- The **desk** is the page: one screen, laid out like a mixing desk, made of
+  **plates** with their names on them (**RIG**, **STATUS**, **RACK**,
+  **MIX** and the rest). On a phone the same plates are stacked one under
+  another.
+- **Play** and **Edit** are the page's two modes. Play is for playing: what
+  could change the rig's shape by accident is held. Edit is for building. See
+  [Playing live](playing-live.md#play-and-edit).
+- The **panel** opens over the rack with the rest: the rigs, setlists,
+  plugins, takes, pedals, messages and help, each a tab, and a plugin's or a
+  channel's whole set of controls.
 
 The page's messages use a few names of their own:
 
 - **Sushi** is the effects engine: the program the plugins run in. "Sushi
-  exited", "nothing is running in Sushi" and "Up, but Sushi did not answer" are
-  all about that program.
+  exited" and "Sushi did not answer" are about that program.
 - **Carla** is the program the amp runs in. "Carla is not running" means the amp
   has stopped.
 - **Stems** are a take's sound files, one for each thing recorded: "5 stems"
   is five files.
 
+![The desk at a laptop's size: along the top the RIG plate with Stop, the rig's name and Save, then STATUS with six lamps, LOAD, MASTER, MUTE and MODE with Play lit; under them the message line and Undo; down the left TUNER, SONG and RECORD; in the middle the RACK with a tab for each channel and Master, and a unit for each plugin with its dials, More, a remove key, a pedal key and its light; on the right MIX with a fader for each channel](img/desk.png)
+
 ## Where the page tells you things
 
-The top of the rack and of the stage screen has three parts:
+- **The RIG plate**, at the top left: the rig's name, and under it whether it
+  is up and for how long (**Up 12 min**). **Unmeasured** beside it is normal:
+  nothing in the rig listens to its own sound yet, so the page says the rig
+  is up but never claims it sounds right.
+- **The STATUS plate**: six lamps, **Agent**, **Engine**, **Amp**, **Links**,
+  **Pedals** and **Record**. Green is up and well, red is something wrong,
+  dark is off or not known. Hover over a lamp for what it means.
+- **The message line**, under the top row. Every answer to something you did
+  is said there: what worked ("Saved electric_board"), what was refused, and
+  what a second press of a key would do. It is one line; hover over it for
+  all of it, or press it to open **Messages**, which lists everything said,
+  whole, with its time. **Undo** is at its right.
 
-- **The rig**, at the top left: its name, a dot that says whether it is up
-  and, on a laptop, for how long, the **LOAD**, **XRUNS** and **AMP**
-  readings, and any problem in a word or two, such as **No amp**. Hover over
-  any of them for the whole of it. On a phone only the name and the dot
-  show: tap the dot for the rest.
-- **What you can change**, at the top right: **MASTER**, the **Lock**, and
-  the **Stage** and **Help** links (at the foot of the page on a phone).
-- **What happened**, in the bar under them. Every answer to something you
-  did is said there: what worked ("Saved electric_board"), what was refused
-  ("Not removed"), and anything waiting for your answer, such as
-  **Restart?** with **Yes** and **No**. **Undo** is at its right end. The bar
-  stays at the top of the window when you scroll, so you never have to go
-  looking for a question. The channel's name beside a message is a button:
-  tap it to go to that channel. The strip a question is about has a red edge
-  while it waits. When more has happened than fits, a **+** and a number
-  opens the rest, with what has gone by. A change made from another phone or
-  page, such as a switch of rig, shows there too, marked **elsewhere**. A message that worked goes by itself after a while or
-  stays until the next one; one that was refused stays until you close it
-  with **×**.
+The page never asks a question in a box. Where a press could lose something
+that **Undo** cannot bring back, the key itself asks: **Stop** turns red and
+reads **Sure?**, and the message line says what a second press does. Press it
+again within eight seconds to go ahead, or leave it and it lets go.
 
 | Guide | What it covers |
 |---|---|
 | [Getting started](getting-started.md) | Start the agent, open the page, start a rig, reach it from a phone |
-| [Playing live](playing-live.md) | The stage screen, switching rigs, the lock, pedals |
+| [Playing live](playing-live.md) | Play and Edit, the tuner, Mute, switching rigs, pedals, the visualiser |
+| [Setlists](setlists.md) | The songs of a set in order: make one, play it, Next and Back |
 | [Playing out](playing-out.md) | The phone at home, on its hotspot or the laptop's, when it cannot reach the laptop, the lid closed |
-| [Shaping a sound](shaping-a-sound.md) | Plugins, knobs, bypass, the amp, undo |
+| [Shaping a sound](shaping-a-sound.md) | Plugins, dials, the light, the amp, undo |
 | [Mixing](mixing.md) | Each channel's volume, and the master |
 | [Saving and going back](saving.md) | Save, Save as, Revert |
-| [Building a rig](building-a-rig.md) | A new rig, adding a channel, changing an input, deleting a rig |
+| [Building a rig](building-a-rig.md) | A new rig, a channel's input and order, removing a channel, deleting a rig |
 | [Use a channel from another rig](channel-from-another-rig.md) | Any rig's channel, loaded onto a channel of yours |
 | [Tremolo, flanger, tape echo and shimmer](effects.md) | Four effects: what each knob does, and how to try one |
 | [String machine and synth lead](string-machine.md) | The string-machine and synth-lead rigs, and what to try on each |
 | [Recording](recording.md) | Takes, what is in a take's folder, names |
 | [The audio interface](audio-interface.md) | The iD14's volume fix, and what to do if one side goes quiet |
-| [When something's wrong](troubleshooting.md) | No sound, restarting the agent after an update, `doctor` |
-
-![The rack: the master volume in the header, a strip for each channel on the left, a tab for each channel and Master in the middle with the open channel's plugins under them, a dashed Add button above and below each, and the rigs and Save on the right](img/rack.png)
+| [When something's wrong](troubleshooting.md) | No sound, restarting the agent after an update, `doctor`, the terminal commands |
 
 The pictures in these guides are of the real page, run against a stand-in rig,
 so the rig's name, its plugins and its values are examples. Yours will differ.

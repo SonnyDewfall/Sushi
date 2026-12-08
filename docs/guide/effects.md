@@ -2,9 +2,9 @@
 
 Four effects you can put on any channel, like stomp boxes on a board: a
 **tremolo**, a **flanger**, a **tape echo** and a **shimmer** reverb, whose
-tail climbs in pitch. Each is a plugin like the others on the rack, with its
+tail climbs in pitch. Each is a plugin like the others in the rack, with its
 own knobs, and the rig **pedals** has all four set up, so you can hear them
-in a few clicks. (The foot pedals of a MIDI controller are another
+in a few presses. (The foot pedals of a MIDI controller are another
 thing: see [Playing live](playing-live.md).)
 
 None of the four has been heard on the rig yet. Everything below about how they
@@ -29,23 +29,22 @@ plugin any rig uses, so if it stops saying the neural amp
 (`http://github.com/mikeoliphant/neural-amp-modeler-lv2`) has no provider,
 because the amp is carried into the folder by hand and is not there yet, run
 it as `sushi-rig plugins add --waive http://github.com/mikeoliphant/neural-amp-modeler-lv2`. Until then, starting
-or switching to a rig with a pedal in it is refused: the message at the top says which
+or switching to a rig with a pedal in it is refused: the message line says which
 plugin is missing and what to run, and whatever was playing keeps playing. (The
 detail is in [Plugins and portability](../reference/plugins.md).)
 
 ## Try one
 
-The quickest way to hear all four: under **RIGS**, pick the rig **pedals**
-and click **Start** or **Switch**. It has the four in a row on the guitar,
-after the amp: the tape echo and the shimmer on, the tremolo and the flanger
-off. Click a pedal's round button to bring it in or take it out.
+The quickest way to hear all four: press the rig's name on the **RIG**
+plate, and in the **Rigs** tab press **Start** or **Switch** beside the rig
+**pedals** (Switch asks: press it again). It has the four in a row on the
+guitar, after the amp: the tape echo and the shimmer on, the tremolo and the
+flanger off. Press a pedal's light to bring it in or take it out.
 
-To hear one on its own, switch the other three off with their round
-buttons.
+To hear one on its own, switch the other three off with their lights.
 
 To put a pedal on the rig you are playing, beside what is already there,
-click one of the dashed **Add** buttons in the channel's chain and pick it
-from the **LIBRARY**: **GxTremolo** and **GxFlanger** under **Mod**,
+press **Add** in the rack, in Edit, and pick it from the **Plugins** tab: **GxTremolo** and **GxFlanger** under **Mod**,
 **GxEchoCat** under **Delay**, **Gxshimmizita** under **Reverb** (see [Add a
 plugin](shaping-a-sound.md#add-a-plugin)). It arrives at the plugin's own
 settings, not the pedals rig's: for the echo that means no echo at all
@@ -57,8 +56,9 @@ the channel's whole chain with the four.
 
 ## What the knobs do
 
-Open a pedal's card on the rack to see its knobs. The ones you would reach
-for while playing are at the top; the rest are under **More**. Values are in
+A pedal's unit in the rack shows three of its knobs as dials; press its
+**More** (in Edit) to see them all. The ones you would reach for while
+playing are at the top; the rest are under **More** in that panel. Values are in
 the plugin's own range.
 
 **Tremolo** (GxTremolo): the volume pulses.
@@ -135,21 +135,21 @@ still set them to anything, and nothing stops it yet.
   reverb's two sides to be up to 4 dB apart, and every other plugin 1 dB, so
   a rig you save and commit with the shimmer in it passes them: anywhere on
   its Mix the sides measured at most 3.8 dB apart. One way past it: a
-  shimmer added from the Library starts beyond Mix (below), and turned part
+  shimmer added from the **Plugins** tab starts beyond Mix (below), and turned part
   way down from there, with both decays at their shortest, its sides
   measured 4.1 dB apart; a committed rig saved like that fails the check,
   which says so. A side that goes silent still fails, reverb or not.
-- **The tape echo, added from the Library, has no echoes and is quieter.**
+- **The tape echo, added from the Plugins tab, has no echoes and is quieter.**
   At the plugin's own settings every head is off, Mix and Repeats are at
   0 % and Level at 62 %, about 5 dB under the guitar. Turn **Head 1** to 1,
   raise **Mix** and **Repeats**, and under **More** turn **Level** to 100 %.
   The pedals rig already has Head 1 on, Mix at 50 %, Repeats and Level at 100 %.
-- **The shimmer, added from the Library, is loud.** It starts at the
+- **The shimmer, added from the Plugins tab, is loud.** It starts at the
   plugin's own settings, which are wetter than Mix's 100 %: about 11 dB
   louder than the guitar. Mix shows 100 % with a note that it is off its
   curve. Turn Mix down first: from there it comes down to the dry guitar,
   and once it is back on its curve it stays inside the 6 dB. Or use the
-  pedals rig's, which has Mix at 100 %. (The Library cannot yet set a
+  pedals rig's, which has Mix at 100 %. (The page cannot yet set a
   plugin's starting values; that is why.)
 
 For the files behind this: the rig is `config/rigs/pedals.yaml`, with its

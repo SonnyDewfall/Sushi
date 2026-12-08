@@ -6,69 +6,65 @@ mix you heard, and a copy of the rig's files.
 
 The page calls a take's sound files **stems**.
 
-Recording is on the **stage** screen, and works while the page is **Locked**.
+Recording is on the **RECORD** plate, at the foot of the desk's left column
+(under the tuner on a phone), and works in Play and in Edit.
 
-<img src="img/recording.png" alt="The stage screen while recording: the Record bar turned red, reading Recording with the time 0:47, the take name electric_board-2026-11-19-take-01 that the rig gave it, the five stems it is writing, and the Stop button" width="420">
+<img src="img/recording.png" alt="The RECORD plate while recording: the Stop key lit red, and beside it Recording · take 01, the time 0:47, a meter for each of the five stems, and 5 stems · 9 h left" width="420">
 
 ## Record a take
 
-1. Start a rig from the page, if one is not playing
+1. Start a rig, if one is not playing
    ([Getting started](getting-started.md)).
-2. Open the stage screen: on the laptop, click **Stage** at the top of the
-   rack.
-3. Look at the box under **Take name**. It already holds the name this take
-   will get: the rig, the date and a take number, such as
-   `electric-clean-2026-11-14-take-03`. To keep it, leave the box alone. To use
-   your own, tap the box and type: the whole name is selected, so typing
-   replaces it. Names are lowercase letters, digits, `-` and `_`. On a phone
-   the box is too short for most names, so the whole name is also written out
-   just under it, take number and all.
-4. Look at the small line just above **Record**. It lists the stems this take
-   will write, for example
-   `5 stems: board.wav, board-dry.wav, vocal.wav, vocal-dry.wav, master.wav`.
-5. Tap **Record**. The bar turns red and reads **Recording**, with the take's
-   name and a running clock.
-6. Play. Under the name there is a **meter** for each stem: the bar is how
-   loud it is, the thin mark the loudest it was a moment ago. A meter that
-   turns **red** clipped: that input is too hot. Turn its gain down on the
-   interface and record again. Hover over a meter for its level in dBFS.
-7. Tap **Stop**. There is no second question, because stopping loses nothing.
+2. Look at the **RECORD** plate. Beside **Record** it says **Ready** and the
+   take's number, such as **Ready · take 03**: the take will be named after
+   the rig, the day and that number, such as
+   `electric-clean-2026-11-14-take-03`. Hover over **Record** for the whole
+   name. Under the time, **5 stems** is how many sound files it will write;
+   hover over it for their names, for example
+   `board.wav, board-dry.wav, vocal.wav, vocal-dry.wav, master.wav`.
+3. Press **Record**. The key turns red and reads **Stop**, and the plate says
+   **Recording** and the take's number, with a running clock.
+4. Play. Beside the clock there is a **meter** for each stem: the bar is how
+   loud it is. A meter that turns **red** clipped: that input is too hot.
+   Turn its gain down on the interface and record again.
+5. Press **Stop**. There is no second question, because stopping loses
+   nothing. It is the take's Stop, not the rig's: the rig plays on.
 
-**Recorded** and the take's name, in the bar under the header, gives the
-verdict; hover over it for the take's folder and the rest. If all is well that reads like
-`0:47 · Whole · 5 stems · nothing lost`: the length, that the take is whole,
-how many stems, and that no sound was dropped. A message like that goes by itself
-after about 15 seconds. If not, it is red, and it gives the number of
-problems; a red one stays until you close it with **×**,
-so a take with problems is never missed. Any of them closes with **×**.
+**Recorded** and the take's name, on the message line, gives the verdict;
+hover over it for the take's folder and the rest: the length, whether the take
+is whole, how many stems, and whether any sound was dropped. If the take has
+problems, the message is red, and stays in **Messages** with them.
+
+The plate is then **Ready** for the next take, its number one more.
 
 ## How much room is left
 
-At the foot of the record bar, **41 h left** (or **50 min left**) is how long
-a take of the stems it would record now fits in the space left on the disk
-the takes go to. Hover over it for the free space, the folder, and how much a
-second of take takes. It turns yellow under an hour and red under ten
-minutes. **Space unknown** means the disk could not be read; hover over it for
-why (most often, the drive the takes go to is not plugged in).
+On the **RECORD** plate, **9 h left** (or **50 min left**) is how long a take
+of the stems it would record now fits in the space left on the disk the takes
+go to. Hover over it for the free space and how much a second of take takes.
+It turns yellow under an hour and red under ten minutes. **Space unknown**
+means the disk could not be read; hover over it for why (most often, the drive
+the takes go to is not plugged in).
 
 ## Play or save a take
 
-**Takes**, beside the room left, opens the takes under the bar: choose one
-(the newest is chosen for you), and each of its stems has a player and
-**Save**, which downloads the file. This works on a phone too. On the rack,
-**Takes** is under **TAKES** on the right.
+Press the **RECORD** plate's well (the take's state, its time and meters).
+The **Takes** tab opens over the rack. Under **Takes**, choose a take (the
+newest is chosen for you); each of its stems has a player and **Save**, which
+downloads the file. **Read again** reads the takes afresh. This works on a
+phone too, and in Play.
 
 ## Find your takes
 
 Takes go in a folder called `sushi-rig-takes` in your home folder on the rig's
-laptop, one folder for each take. The rack names the folder on the right,
-under **TAKES**. The page does not list the takes: look at them in the folder.
+laptop, one folder for each take. The **Takes** tab names the folder under
+**Folder**.
 
-On the laptop itself, **Open folder** under it opens the folder in the
-laptop's file manager. It is there only when the page is open on the laptop
-at `localhost` (or `127.0.0.1`), not on a phone, nor on the laptop by its
-network address. If the laptop has nothing that opens folders (`xdg-open` or
-`gio`), the page says so and gives the folder's path.
+On the laptop itself, **Open folder**, beside it, opens the folder in the
+laptop's file manager. It works only when the page is open on the laptop at
+`localhost` (or `127.0.0.1`): on a phone, or on the laptop by its network
+address, it reads **Not here**. If the laptop has nothing that opens folders
+(`xdg-open` or `gio`), the line says so and gives the folder's path.
 
 To work with the takes in your recording software, open them from the
 folder.
@@ -115,26 +111,17 @@ Things worth knowing about these files:
 
 ## Names
 
-- **The name you are given** is the rig's name, the day, and a take number: the
-  third take of `electric-clean` on 14 November is
-  `electric-clean-2026-11-14-take-03`. After each take the number in the box
-  moves on. When the box is too short to show a whole name, the whole name is
-  written out under the box, so the number can always be read.
-- **A name you type stays in the box** until you record with it or clear it.
-  Empty the box and the given name comes back.
+- **A take is named** after the rig, the day, and a take number: the third
+  take of `electric-clean` on 14 November is
+  `electric-clean-2026-11-14-take-03`. The page does not name takes any other
+  way.
 - **The number is one more than the highest so far** for that rig on that day,
   counting takes that were moved to `_archive`. So numbers run in the order you
   played, and a gap is never filled; but if you delete the newest take, the
   next one gets its number.
-- A take recorded under the given name never replaces another take.
-- Recording under a name you typed that is already used does not overwrite the
-  earlier take. The earlier one is moved into a folder called `_archive` inside
-  the takes folder, and the bar warns you before you start:
-  **Will replace the earlier …, which moves to _archive/…**.
-- Takes named the older way, `take-` and a date and time, are still listed and
-  still work.
-- A name the rules do not allow is refused before the take starts, with the
-  rule shown under the box.
+- A take never replaces another take.
+- Takes named the older way, `take-` and a date and time, or by a name typed
+  on the page before the desk, are still listed and still work.
 
 ## Things that may surprise you
 
@@ -142,26 +129,29 @@ Things worth knowing about these files:
   recording finishes the take first** (not yet tried on the rig). The take is
   kept, up to that moment.
 - **Recording needs a rig started the way the page starts one.** A rig started
-  from a terminal in an older way cannot be recorded here. If the bar reads
-  **Recording is off**, the line under it says why.
+  from a terminal in an older way cannot be recorded here: the plate says
+  **Old run**, and hovering over it says why.
+- **Muting does not stop a take.** **Mute** silences the monitors; every
+  channel goes on being recorded.
 - **The meters, the room left and the takes' players have not been tried on
   the rig yet**, nor on a phone's own browser: they are tested in Chromium
-  against a stand-in for the recorder and its sound. The meters show only
-  while a take runs, on the stage screen.
+  against a stand-in for the recorder and its sound.
 - **Open folder has not been tried on the rig's desktop yet.** If it says the
-  opener failed, open the folder named on the rack by hand.
+  opener failed, open the folder named in the **Takes** tab by hand.
 - Takes have been recorded from the page on the rig with a one-channel rig and
   with a two-channel one, guitar and vocal, whose `master.wav` was listened
   back.
 
 ## If something goes wrong
 
-- **The bar reads "Recording is off".** Read the reason under it. Most often no
-  rig is running.
-- **A line headed "Not recording".** The take did not start; the reason
-  follows.
-- **The verdict names a problem**, or a take in the **TAKES** list has a
-  warning. For the full story, run this in a terminal, with the take's name:
+- **Record is faded and the plate says why in a word or two**, such as
+  **No rig**, **No recorder** or **Not answering**. Hover over it for the
+  reason. Most often no rig is running. The **Record** lamp is red while a rig
+  is up and nothing can be recorded.
+- **The line starts "Not recording".** The take did not start; hover over it
+  for the reason.
+- **The verdict names a problem.** For the full story, run this in a terminal,
+  with the take's name:
 
   ```bash
   sushi-rig take check ~/sushi-rig-takes/riff-idea

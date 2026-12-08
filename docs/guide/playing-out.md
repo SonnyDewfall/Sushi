@@ -4,7 +4,8 @@ How to control the rig from your phone, at home or anywhere else: start the
 agent for the phone, get the phone and the laptop onto one network, and keep
 the laptop playing with its lid closed.
 
-The phone opens the **stage** screen: see [Playing live](playing-live.md).
+The phone opens the same desk as the laptop, stacked to fit: see
+[Playing live](playing-live.md).
 The laptop does the sound; the phone is only a remote control, so a phone
 that drops off the network for a moment leaves the rig playing.
 
@@ -29,8 +30,8 @@ No password: anyone on these networks can open the page and change the rig.
 ```
 
 Type the address into the phone's browser exactly as printed, starting
-`http://`. The rack page on the laptop shows the same addresses, at the bottom
-of its right-hand column ("Agent on …"); it says "for this machine only" when
+`http://`. The page on the laptop shows the same addresses in its **Help** tab
+(press the **LOAD** plate), under **Phone**; it says **Localhost only** when
 the agent was started without `--phone`.
 
 Docker's, virtual machines' and VPNs' networks are left out of the list: a
@@ -98,7 +99,7 @@ anywhere, with no venue Wi-Fi.
    **Hotspot and tethering** on Android).
 2. Join the laptop to the phone's hotspot like any Wi-Fi network.
 3. Start the agent with `--phone` (or, if it was already running for the
-   phone, look at the rack page on the laptop), and open the address it gives
+   phone, look under **Phone** in the page's **Help** on the laptop), and open the address it gives
    on the phone itself.
 
 The address is on the hotspot's own network:
@@ -293,8 +294,8 @@ these files are read in alphabetical order and the last one wins, so
 
 A shut laptop cools less well. Stand it on something hard, with the vents
 clear, never on a cushion or in a closed bag. If it gets too hot it slows
-itself down, and the sound starts to drop out: watch **XRUNS** on the stage
-screen while you play. If it starts rising, open the lid or give the laptop
+itself down, and the sound starts to drop out: watch **xruns** on the **LOAD**
+plate while you play. If it starts rising, open the lid or give the laptop
 air.
 
 ### Start the agent before you close the lid
@@ -308,11 +309,11 @@ the laptop and needs no terminal:
 
 Before a gig, once:
 
-1. Start the rig, and open the stage screen on the phone.
+1. Start the rig, and open the page on the phone.
 2. Close the lid.
 3. Play for five minutes.
-4. Check: the sound never stopped; a change on the phone (a bypass, the master
-   volume) still takes; **XRUNS** has not climbed.
+4. Check: the sound never stopped; a change on the phone (a plugin's light, the master
+   volume) still takes; **xruns** on the **LOAD** plate has not climbed.
 
 If any of those fails, open the lid and look at what `sushi-rig doctor` says.
 

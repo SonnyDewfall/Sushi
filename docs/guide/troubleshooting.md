@@ -4,32 +4,37 @@ What to check when there is no sound, what to do after an update, and how to ask
 the rig what it thinks is wrong.
 
 One habit helps with all of it: **read the top of the page**. When the rig
-refuses to do something, the bar under the header says so; when a part of it
-stops, a box at the top left says so, beside the rig's name. Each is a word
-or two; hover over it for the rest, usually with what to do next.
+refuses to do something, the message line under the top row says so; when a
+part of it stops, a lamp on the **STATUS** plate turns red and the line says
+which. Each is a word or two; hover over it for the rest, usually with what to
+do next, or press the line to open **Messages**, which has all of it, whole,
+with what was said before.
 
 ## No sound
 
 Work down this list. Stop at the first thing that is wrong.
 
-1. **Is a rig up?** Look at the top left of the page. If it reads **Rig down**,
-   start one ([Getting started](getting-started.md)). If it reads
-   **Agent not answering**, see
-   [The page says "Agent not answering"](#the-page-says-agent-not-answering).
-2. **Is there a red box beside the rig's name?** If a part of the rig has stopped, it says
-   which. See [A part of the rig has stopped](#a-part-of-the-rig-has-stopped).
-3. **Are the volumes up?** Check **MASTER** in the header and each channel's
-   **VOLUME**. Silence shows as **−∞** ([Mixing](mixing.md)).
-4. **Is an effect swallowing the sound?** Bypass the channel's plugins one at a
-   time ([Shaping a sound](shaping-a-sound.md)).
-5. **Is it the interface?** Check its monitor knob, the cables, and that the
+1. **Is a rig up?** Look at the **RIG** plate. If it reads **Off**, start one
+   ([Getting started](getting-started.md)). If it reads **Not answering**,
+   see [The page says "Not answering"](#the-page-says-not-answering).
+2. **Is a lamp red?** If a part of the rig has stopped, the lamp and the line
+   say which. See
+   [A part of the rig has stopped](#a-part-of-the-rig-has-stopped).
+3. **Is it muted?** **Mute** lit red, and **MASTER** greyed, mean everything
+   is muted: press **Mute** ([Playing live](playing-live.md#mute)).
+4. **Are the volumes up?** Check **MASTER** and each channel's fader in the
+   **MIX** plate. Silence shows as **−∞** ([Mixing](mixing.md)).
+5. **Is an effect swallowing the sound?** Switch the channel's plugins off
+   one at a time with their lights
+   ([Shaping a sound](shaping-a-sound.md)).
+6. **Is it the interface?** Check its monitor knob, the cables, and that the
    guitar's input gain is up. Sound from one side only is its own problem: see
    [The audio interface](audio-interface.md).
-6. **Did the start warn you?** The line that appears when a rig starts ends
-   with **Warnings:** if a connection between the interface and the rig could
-   not be made, or the amp did not come up. Stop the rig and start it again,
-   and read that line.
-7. **Ask the rig.** Run `sushi-rig doctor` (below).
+7. **Did the start warn you?** If a connection between the interface and the
+   rig could not be made, or the amp did not come up, the **Links** or
+   **Amp** lamp is red. Hover over it, and open **Messages** for what the
+   start said. Stop the rig and start it again.
+8. **Ask the rig.** Run `sushi-rig doctor` (below).
 
 ## After an update
 
@@ -41,7 +46,8 @@ fail or behave oddly.
 To restart cleanly:
 
 1. Save anything you want to keep ([Saving and going back](saving.md)).
-2. Stop the rig: under **RIGS**, **Stop** and its name, then **Yes**.
+2. Stop the rig: **Stop** on the **RIG** plate, and **Stop** again when it
+   asks **Sure?**.
 3. In the terminal where the agent is running, press Ctrl+C. Then start it
    again:
 
@@ -56,18 +62,19 @@ To restart cleanly:
 You can restart the agent without stopping the rig, and the rig keeps playing.
 But the new agent did not start that rig, and it shows:
 
-- It does not watch the rig. If a part of the rig stops, **no box appears** to
-  tell you.
+- It does not watch the rig. If a part of the rig stops, **no lamp turns
+  red** to tell you.
 - **Undo** has nothing to take back (it remembers only what this agent saw),
-  and the number on **Save** starts again from nothing.
+  and **Save** does not light for changes made before.
 - It cannot change the amp's model.
 
 All of that lasts until the rig is next started from the new agent. Stopping
 and starting the rig as well, as above, avoids it.
 
-## The page says "Agent not answering"
+## The page says "Not answering"
 
-The agent has stopped, or the laptop is not reachable from the device you are
+The **RIG** plate reads **Not answering** and the **Agent** lamp is red: the
+agent has stopped, or the laptop is not reachable from the device you are
 on. The rig itself may still be playing.
 
 - On the laptop, start the agent again: `sushi-rig agent`.
@@ -83,7 +90,8 @@ with `.local`. This stops a web page elsewhere from reading or changing your
 rig.
 
 - Open the page by the laptop's address instead: `sushi-rig agent --phone`
-  prints it, and the rack page shows it.
+  prints it, and the page on the laptop shows it in **Help**, under
+  **Phone**.
 - If you reach the laptop by another name, such as a VPN's or a proxy's,
   start the agent with that name allowed, the name alone with no `http://`
   or port: `sushi-rig agent --phone --allow-host <that name>`.
@@ -91,36 +99,33 @@ rig.
 ## A part of the rig has stopped
 
 The rig is several programs working together: the effects engine, the amp,
-the connections between them, and the recorder. If one stops, a box
-appears beside the rig's name saying which one **exited**; hover over it for
-what that means for the sound, and where its log is. **Nothing restarts by itself.** That is on purpose: a rig that
-quietly patched itself up could be running wrong without you knowing.
+the connections between them, and the recorder. If one stops, its lamp on the
+**STATUS** plate turns red (**Engine**, **Amp**, **Links** or **Record**), and
+the message line says what failed and what to do, such as **Amp exited ·
+Stop, then Start**. Hover over the lamp or the line for what that means for
+the sound, and where its log is; **Messages** keeps all of it. **Nothing
+restarts by itself.** That is on purpose: a rig that quietly patched itself
+up could be running wrong without you knowing.
 
-The page turns red at the top, and a red band at the foot of the page says
-what is wrong in a word or two (**Amp exited**, **Sushi unreachable**, **No amp**, **Links not
-made**, **Start failed**), with the log's path under it. Hover over the words
-for the whole story. The band's buttons are the fix:
+To bring it back, restart the rig from its file: press **Stop** (it asks
+**Sure?**: press it again), then **Start**, which starts the same rig again.
+That drops changes you have not saved, so press **Save** first if you want
+them. After a start that failed, the line says why and what to put right,
+such as **Interface not connected · plug it in**; then press **Start** again.
 
-- **Restart** restarts the rig from its file. It asks **Restart?** first,
-  since the sound stops while it comes back, and works while the page is
-  Locked. If you have unsaved changes it says so, and offers to restart
-  anyway.
-- **Stop** stops the rig, after **Stop?**.
-- **Start again**, after a start that failed, tries the same rig again.
-
-In a terminal, `sushi-rig restart` does the same as **Restart**. It refuses if
+In a terminal, `sushi-rig restart` restarts the rig in one go. It refuses if
 you have unsaved changes, and tells you how to go ahead anyway.
 
 A restart takes about five seconds.
 
 ## Crackles and dropouts
 
-Look at **LOAD** and **XRUNS** at the top of the page.
+Look at the **LOAD** plate.
 
-- **LOAD** is how much of its time budget the rig is using. As it nears 100%
-  the sound breaks up.
-- **XRUNS** counts dropouts since you opened the page. **rising** means they
-  are happening now.
+- The percentage is how much of its time budget the rig is using. As it nears
+  100% the sound breaks up.
+- **xruns** counts dropouts since you opened the page. If it keeps rising,
+  they are happening now.
 
 Run `sushi-rig doctor`: it checks the things that have caused this before, such
 as another device setting the pace for the sound system. For a closer look at
@@ -151,28 +156,55 @@ Two more commands that help:
 
 `doctor` does not check the interface's volume fix
 ([The audio interface](audio-interface.md)), and nothing checks the sound
-itself: that is why the page always says **sound not measured**.
+itself: that is why the **RIG** plate always says **Unmeasured**.
 
 ## Other things you may see
 
-- **"Not changed:", "Not moved:", "Not saved", "Not started:" or
-  "Not switched to" in the bar at the top.** The agent refused. The reason
-  follows, in a few words; hover for all of it.
-- **A box saying plugins "are not in" a plugins folder, or "cannot be
-  loaded from" it.** The rig loads a plugin the rig's own plugins folder
-  does not have yet, or has a broken copy of, so it was not started,
-  switched to, restarted, reverted or given another rig's channel: whatever was
-  playing keeps playing, and a rig file is left as it was. The box names
-  each one and says what to run, usually `sushi-rig plugins add` in a
-  terminal on the rig machine, or a script under `scripts/` for a plugin no
-  package has. Run it, then try again.
-- **"busy", or a line saying something "is running".** The rig is in the middle
-  of starting, stopping or switching. Wait for it to finish.
-- **The middle of the rack reads "The rig is changing".** The same: wait.
-- **"Recording is off".** See [Recording](recording.md).
+- **"Not changed", "Not moved", "Not saved", "Not started" or "Not switched"
+  on the message line.** The agent refused. The reason follows, in a few
+  words; hover for all of it.
+- **"Edit first" on the message line.** What you pressed is held in Play:
+  see [Play and Edit](playing-live.md#play-and-edit).
+- **The line says plugins "are not in" a plugins folder, or "cannot be
+  loaded from" it** (**Plugins missing · add them**). The rig loads a plugin
+  the rig's own plugins folder does not have yet, or has a broken copy of, so
+  it was not started, switched to, restarted, reverted or given another rig's
+  channel: whatever was playing keeps playing, and a rig file is left as it
+  was. Hover over it, or open **Messages**: it names each one and says what to
+  run, usually `sushi-rig plugins add` in a terminal on the rig machine, or a
+  script under `scripts/` for a plugin no package has. Run it, then try again.
+- **"Busy", "Waiting", or a key that reads what the rig is doing**, such as
+  **Switching**. The rig is in the middle of starting, stopping or switching.
+  Wait for it to finish.
+- **The RECORD plate says "No recorder" or "Old run".** See
+  [Recording](recording.md).
 - **The page shows "The page failed to draw the rig".** Reload the page. If
   this started after an update, restart the agent as in
   [After an update](#after-an-update).
+
+## From a terminal
+
+The page is not the only way in. On the rig's laptop, these work whether or
+not the page is open:
+
+- `sushi-rig status`: what is running, and where each part's log is.
+- `sushi-rig up <rig>`: start a rig by its name, such as
+  `sushi-rig up electric-clean`.
+- `sushi-rig down`: stop the rig.
+- `sushi-rig restart`: stop the rig and start it again from its file.
+
+A few things that have gone wrong before:
+
+- **`sushi-rig: command not found`.** The command is installed in
+  `~/.local/bin`, which is not on the terminal's path. Add it (for bash,
+  `export PATH="$HOME/.local/bin:$PATH"` in `~/.bashrc`) and open a new
+  terminal.
+- **"a rig is already running".** A rig is up already, started from the page,
+  another terminal or a pedal. Use that one, or `sushi-rig down` it first.
+  The page says **A rig is up already** for the same thing.
+- **"process group still has members"**, or **Old rig left · run sushi-rig
+  down** on the page. A rig that crashed left programs behind:
+  `sushi-rig down` stops them, then start again.
 
 If none of this helps, the detail is in the [reference](../reference/README.md),
 starting with [Environment](../reference/environment.md) for the laptop and

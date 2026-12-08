@@ -157,7 +157,7 @@ workflows because no single runner has everything:
   `tests/test_tuner.py` (the compiler's track and settings, the patchbay's
   dry link, `verify`, the cents against A4 = 440 Hz and their edges, the
   agent's reader and its lease against a fake Sushi) and
-  `tests/test_ui_tuner.py` (the page's states on the rack, the stage, a
+  `tests/test_ui_tuner.py` (the desk's Tuner plate's states, on a laptop, a
   phone and muted, in Chromium). What the dummy frontend cannot show, and
   nothing here does: the JACK frontend's input 7 under PipeWire, a real
   string, and the amp in front of the guitar and not the tuner.

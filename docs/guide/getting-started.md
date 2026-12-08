@@ -25,25 +25,37 @@ has had its one-time volume fix (see [The audio interface](audio-interface.md)).
    `sushi-rig agent … on http://127.0.0.1:8029  (Ctrl+C to stop)`. Leave that
    terminal open: closing it, or pressing Ctrl+C, stops the agent.
 3. In a browser on the laptop, open <http://127.0.0.1:8029/>. This is the
-   **rack**. With nothing playing, the top left reads **Rig down**.
-4. On the right, under **RIGS**, click the rig you want in the list.
-5. Click **Start**, in the box at the top of **RIGS** (hover over it to see
-   the rig it starts). It takes about five seconds; the bar under the top of
-   the page says **Starting …** meanwhile. When it is done, the bar says
-   **Started …**, the top left shows the
-   rig's name, and beside it you see **Up** and how long.
+   **desk**. With nothing playing, the **RIG** plate at the top left says
+   **Off**, and only the **Agent** lamp is lit.
+4. Press **Start**, at the left of the **RIG** plate.
+   - If this browser has had a rig up before, its name is beside **Start**,
+     and **Start** starts it. Hover over **Start** to see which rig it is.
+   - If not, **Start** opens the **Rigs** tab, a list of your rigs. Press
+     **Start** beside the one you want.
+
+   To start a different rig from the one shown, press the rig's name in the
+   **RIG** plate: that opens the **Rigs** tab too.
+5. It takes about five seconds. When it is done, the message line under the
+   top row says **Started** and the rig's name, the **RIG** plate shows the
+   name with **Up** and how long, and the lamps turn green.
 6. Turn the monitors up and play.
 
-![The rack with no rig running: Rig down at the top left, in the middle a line saying no rig is running and a Browse the library button, on the right under RIGS a box with Start, New rig, and Save, Save as and Revert greyed out, then the list of rigs with electric-clean chosen](img/start-a-rig.png)
+![The desk with no rig running: Start and Off on the RIG plate, only the Agent lamp lit, and the Rigs tab open over the rack, listing the rigs, each with Start](img/start-a-rig.png)
 
-**sound not measured** is normal. Nothing in the rig listens to its own sound
-yet, so the page tells you the rig is up but never claims it sounds right.
+**Unmeasured**, beside **Up**, is normal. Nothing in the rig listens to its
+own sound yet, so the page tells you the rig is up but never claims it sounds
+right.
 
 ## Stop the rig
 
-1. In the box at the top of **RIGS**, click **Stop**.
-2. The page asks **Stop?**, because stopping cuts the sound. Click **Yes**
-   within a few seconds, or **No**.
+1. Press **Stop**, at the left of the **RIG** plate.
+2. The key turns red and reads **Sure?**, because stopping cuts the sound. The
+   message line says what a second press does: "Press Stop again to stop
+   electric_board: the sound stops".
+3. Press **Stop** again within eight seconds. Leave it, and it lets go.
+
+The message line says **Stopped**, and the plate shows the rig's name and
+**Off**, with **Start** to bring the same rig back.
 
 Stopping throws away any changes you have not saved. See
 [Saving and going back](saving.md).
@@ -64,16 +76,20 @@ phone:
    ```
 
 2. It prints the address to open, one for each network the laptop is on
-   (Wi-Fi, ethernet), such as `http://192.168.1.150:8029/`. The rack page on
-   the laptop shows it too, at the bottom of its right-hand column.
+   (Wi-Fi, ethernet), such as `http://192.168.1.150:8029/`. The page on the
+   laptop shows it too: open **Help** (press the **LOAD** plate) and look under
+   **Phone**.
 3. On the phone, on the same network, open that address, starting `http://`.
 
 If the agent you forgot to stop is still running, step 1 says so, and gives
 the command that stops it.
 
-A phone-sized screen opens on the **stage** screen, which is made for playing:
-see [Playing live](playing-live.md). Every device shows the same rig, and a
-change on one appears on the others within a second.
+A phone gets the same desk, its plates stacked one under another, with the
+message line, **Undo** and **Mute** held at the top of the screen. Every
+device shows the same rig, and a change on one appears on the others within
+a second.
+
+<img src="img/desk-phone.png" alt="The desk at a phone's width: the message line, Undo and Mute at the top, then the RIG plate with Stop, the rig's name and Save, the six STATUS lamps, LOAD and MASTER, MODE with Play lit, then SONG and the TUNER" width="320">
 
 If the phone cannot open it, or you are playing away from home, read
 [Playing out](playing-out.md): the phone's hotspot, a router that keeps Wi-Fi
@@ -86,10 +102,12 @@ rig. There is no password. Use it on a network you trust.
 
 ## If something goes wrong
 
-- **The page will not open, or the top left reads "Agent not answering".** The
+- **The page will not open, or the RIG plate reads "Not answering".** The
   agent is not running. Start it (step 2).
-- **"Not started:" appears in the bar at the top.** The agent refused, and it says
-  why in its own words: a few on the page, the whole on hover. Read that first.
+- **The message line starts "Not started".** The agent refused, and the line
+  says why and what to do in a few words, such as **Interface not connected ·
+  plug it in**. Hover over it, or press it to open **Messages**, for all of
+  it.
 - **The rig says it is up but you hear nothing, or only one side.** See
   [When something's wrong](troubleshooting.md).
 - **You pulled an update and the page behaves oddly.** The agent keeps running

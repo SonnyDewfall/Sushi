@@ -124,8 +124,8 @@ third take of electric-clean on 12 November.
   moves an existing take to the archive. Only a name typed does that.
 
 The agent works the name out, not the page: `GET /record` offers it while idle
-(`default_name`) and the record bar shows it in the name field, so two pages
-show the same one, and `POST /record/start` with no name asks the same function
+(`default_name`) and the desk's Record plate shows it ("Ready · take 01",
+the whole name in its `title`), so two pages show the same one, and `POST /record/start` with no name asks the same function
 again. The name shown is therefore the name used, unless a take was made in
 between (from another page, or midnight passed), when the start gets the next
 number instead of a name a take already has. A name typed is used as it is.

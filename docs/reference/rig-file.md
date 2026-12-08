@@ -62,7 +62,7 @@ and the line ("C is Next on every rig (its job in the machine file), so this
 rig's `{control: c, bypass: lead/drive}` is not used: …"). What such a line
 names is not checked (a plugin or channel gone, say), so it never stops the
 rig: a map's targets are checked when it is compiled against the machine
-file's controller. PEDALS says "Old line" under that switch and offers Drop,
+file's controller. The Pedals tab says "Old line" under that switch and offers Drop,
 which takes the line out. Only the machine file changes a job
 ([MIDI](midi.md#c-is-next-and-d-is-mute-all-224)).
 
@@ -120,7 +120,7 @@ it. Not yet run with the amp. Processor names are the whole rig's, so the second
 channel's plugins carry its name (`octave_compressor`, `octave_hall`).
 
 A rig of channels can be made, and a channel added, moved to another
-input or removed, from the web UI's New rig screen and the rack
+input or removed, from the web UI's Rigs tab (New rig) and a channel's panel
 ([the agent](agent.md#new-rigs-and-channel-edits),
 [removing a channel](agent.md#removing-a-channel)). Those write these files, in place and keeping their
 comments, and only once the rig compiles and wires against the machine file
@@ -171,7 +171,7 @@ master. It is the compiler's, as the limiter is: never written in a rig file
 (a channel or plugin of either name is refused), never saved into one, never
 rendered, and the agent never moves, removes, bypasses or retunes it. It
 replaces fmit, the external tuner the rig ran until #262. **Always on**, never
-bypassed. The page shows it wherever the rack or the stage is in view
+bypassed. The page shows it on the desk's Tuner plate
 while a rig is up, and the agent reads it only then, on a lease that each
 of the page's asks renews ([the agent](agent.md#the-guitars-tuner-58),
 [the web UI](web-ui.md)): with no page asking, nothing reads it.
