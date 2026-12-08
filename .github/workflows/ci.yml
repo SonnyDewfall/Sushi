@@ -53,9 +53,10 @@ jobs:
       # skip here too, and that is fine only because rig-container.yml runs the
       # whole suite in an image that has both and fails on any skip. Keep it so.
       # `python -m`, not the `pytest` script: elkpy 1.3.0 compiles Sushi's
-      # proto into the working directory and imports it from there, which
-      # only `-m` puts on sys.path.
+      # proto when a controller is constructed, into the working directory,
+      # and imports it from there, which only `-m` puts on sys.path.
       - name: Run the fast test suite
+        id: fast
         working-directory: tool
         run: |
           set -o pipefail
@@ -64,10 +65,14 @@ jobs:
       # Where elkpy is installed, a test that skips for want of it means the
       # install is broken, and the job would be green while testing less.
       # Anchored on pytest's summary lines, as rig-container.yml's skip check is.
+      # It runs whenever the suite ran, failed or not, so an elkpy that broke
+      # both ways is still named; a missing log is a failure, not "no match"
+      # (grep's exit 2 would read as one).
       - name: No elkpy test skipped
-        if: ${{ matrix.live }}
+        if: ${{ !cancelled() && matrix.live && (steps.fast.outcome == 'success' || steps.fast.outcome == 'failure') }}
         working-directory: tool
         run: |
+          test -f fast.log || { echo "::error title=No fast.log::the suite's log is missing, so its skips cannot be checked"; exit 1; }
           if grep '^SKIPPED.*elkpy' fast.log; then
             echo "::error title=elkpy tests skipped on the rig's Python::$(grep '^SKIPPED.*elkpy' fast.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
             exit 1

@@ -60,8 +60,9 @@ def _controller(address: str):
         from elkpy import sushicontroller as sc
     except ImportError:
         raise ElkpyMissing(
-            "elkpy not found. Install it into the tool's venv: "
-            "pip install elkpy (see docs/reference/environment.md)"
+            "elkpy not found. Install the pinned one into the tool's venv, "
+            'from the checkout: pip install -e "tool[live]" '
+            "(see docs/reference/environment.md)"
         ) from None
     # Asked for by name: elkpy 1.3.0 subscribes to Sushi's notices of async
     # commands by default, 1.4.0 does not (the `live` extra pins the rig's

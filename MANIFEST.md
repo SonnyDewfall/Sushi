@@ -10806,9 +10806,10 @@ with `live`, run here in chunks: 7759 passed, and the only skips left are
 for lilv, Sushi and plugins/; CI's 3.13 on master: 7732 passed, 80 skipped,
 27 of them for elkpy. The files that use elkpy, on 3.13 without `live` then
 on 3.14 with it: 681 passed and 27 skipped, then 708 passed. The pin moves the container to 1.3.0, and
-1.3.0 compiles Sushi's proto when imported, into the working directory or
-beside the running script, and imports it from `sys.path`. Under the
-`pytest` script neither is there, and in the container 6 tests failed and
+1.3.0 compiles Sushi's proto each time a controller is constructed (not
+when it is imported), into the working directory or beside the running
+script, and imports it from `sys.path`. Under the `pytest` script neither
+is there, and in the container 6 tests failed and
 5 errored with "No module named 'sushi_rpc_pb2'"; as `python -m pytest`
 the same files passed (719), so the container runs the suite that way, as
 `ci.yml` and the rig already do. In the container built from this change,
@@ -10819,7 +10820,10 @@ skip check and the container's invocation to them. **Not run here**: the
 browser tests in the container on 1.3.0 (they do not import elkpy but one
 pure test), and the jobs on GitHub's runners. The 3.14 leg takes 3.14's
 newest release, not the rig's 3.14.4, and grpcio and protobuf are
-whatever pip resolves; the rig's are not recorded. The spread table's
-command in `testing.md` (`pytest -rs -m spread`) is left as it is: its 14
-tests import no elkpy (none of the compiled modules was written anywhere),
-and they passed under the `pytest` script in the image. *(2026-12-08)*
+whatever pip resolves; the rig's are not recorded. The spread table's 14
+tests construct no elkpy controller (none of the compiled modules was
+written anywhere) and passed under the `pytest` script in the image; its
+command in `testing.md` says `python -m pytest` all the same, as does every
+other way of running the suite written down. `ElkpyMissing`'s hint was
+`pip install elkpy`, which gives Python 3.12 1.4.0 against the pin; it now
+says `pip install -e "tool[live]"`. *(2026-12-08)*

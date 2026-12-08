@@ -49,7 +49,7 @@ sushi_rig = ["ui/static/*.html", "ui/static/*.css", "ui/static/*.js", "ui/static
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # The deep config checks each start a real Sushi and take about six seconds.
-# Run the fast suite with:  pytest -m "not slow"
+# Run the fast suite with:  python -m pytest -m "not slow"
 markers = [
     "slow: starts a real Sushi and takes seconds, not milliseconds",
     "spread: the 520-render investigation of 2026-11-03 (test_render_spread.py); deselected unless SUSHI_RIG_SPREAD=1",

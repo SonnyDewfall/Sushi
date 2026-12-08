@@ -1451,14 +1451,17 @@ def test_a_missing_elkpy_is_the_agents_install_not_sushi_and_is_not_a_bad_gatewa
     from sushi_rig.live import ElkpyMissing
 
     agent, fake = live_agent()
-    fake.fail = ElkpyMissing("elkpy not found. Install it into the tool's venv: pip install elkpy")
+    fake.fail = ElkpyMissing(
+        "elkpy not found. Install the pinned one into the tool's venv, "
+        'from the checkout: pip install -e "tool[live]"'
+    )
     for method, path, body in [
         ("GET", "/live", None),
         ("POST", "/live/bypass", {"processor": "drive", "bypassed": True}),
     ]:
         status, answer = call(agent, method, path, json=body)
         assert status == 500
-        assert "pip install elkpy" in answer["reason"]
+        assert 'pip install -e "tool[live]"' in answer["reason"]
     assert call(agent, "GET", "/rig")[0] == 200, "and the agent is still serving"
     assert call(agent, "GET", "/health")[1]["agent"]["last_error"]["kind"] == "live"
     fake.fail = None
