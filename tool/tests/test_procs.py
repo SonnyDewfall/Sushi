@@ -429,6 +429,43 @@ def test_a_member_still_stopped_after_sigcont_is_killed_half_a_second_later(tmp_
         child.stdout.close()
 
 
+def test_a_hung_stop_kills_a_stopped_member_at_half_a_second(tmp_path, monkeypatch):
+    """`HUNG_STEPS`' SIGINT step is FROZEN_GRACE long, so the half-second
+    check for a stopped member falls at its end: SIGKILL comes at half a
+    second, and a SIGCONT, when one goes out at all, goes with it, too late
+    to act on, as recorder_process.serve's docstring says (#330's
+    re-review)."""
+    signals_file = tmp_path / "signals"
+    child = _handles(signals_file)
+    sent: list[str] = []
+    killpg = procs.os.killpg
+
+    def recording(pgid, sig):
+        if sig:  # 0 asks whether the group is there
+            sent.append(signal.Signals(sig).name)
+        return killpg(pgid, sig)
+
+    try:
+        assert child.stdout.readline().strip() == "ready"
+        _seen_as(monkeypatch, child.pid, "t")
+        monkeypatch.setattr(procs.os, "killpg", recording)
+        started = time.monotonic()
+        assert procs.stop_group(child.pid, procs.HUNG_STEPS, poll=child.poll, interval=0.02)
+        took = time.monotonic() - started
+        monkeypatch.undo()
+        assert child.returncode == -signal.SIGKILL
+        assert procs.HUNG_STEPS[0] == (signal.SIGINT, procs.FROZEN_GRACE)
+        # The check can land on the step's last tick (5 runs in 7 here sent
+        # none): a SIGCONT then goes out with SIGKILL, too late to act on.
+        assert sent in (["SIGINT", "SIGKILL"], ["SIGINT", "SIGCONT", "SIGKILL"]), sent
+        assert procs.FROZEN_GRACE <= took < 2 * procs.FROZEN_GRACE, f"{took:.2f}s"
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        child.stdout.close()
+
+
 def test_a_member_in_uninterruptible_sleep_is_not_killed_early(tmp_path, monkeypatch):
     """B5's review: D counted as frozen, so a recorder finishing its take on
     SIGINT (fsyncs, the WAV read back), seen in D at any tick, sent the group

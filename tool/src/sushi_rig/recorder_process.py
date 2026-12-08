@@ -654,11 +654,13 @@ def serve(path: Path, core: RecorderCore, *, poll: float = 0.2) -> int:
     stop: `down` sends SIGINT and, three seconds later, SIGTERM
     (`procs.SHUTDOWN_STEPS`), and a take finishing then is not interrupted by
     the second signal, though one still finishing at SIGKILL is cut off and
-    left saying it is unfinished (`take repair`, then `take check`). When
-    Sushi is not answering, the stop is `procs.HUNG_STEPS`: SIGINT, then
-    SIGKILL half a second later, so a take running then is cut off; and a
+    left saying it is unfinished (`take repair`, then `take check`). A
     group with a stopped member is sent SIGCONT half a second after SIGINT,
-    then SIGKILL half a second later if one is still stopped (B5)."""
+    then SIGKILL half a second later if one is still stopped (B5). When
+    Sushi is not answering, the stop is `procs.HUNG_STEPS`, whose SIGINT step
+    lasts exactly half a second: SIGKILL comes then, so a take still running
+    is cut off, and a SIGCONT, if one goes out, goes with the SIGKILL, too
+    late to act on."""
     stopping = threading.Event()
 
     def stop(signum, frame) -> None:

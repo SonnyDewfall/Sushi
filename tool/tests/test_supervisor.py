@@ -1855,6 +1855,64 @@ def test_with_qpwgraph_gone_a_linked_carla_plays_and_a_look_that_fails_is_unlink
         assert dry["links"] == [list(GUITAR_DRY)]
 
 
+def test_an_unlinked_carla_that_would_not_stop_is_not_linked_dry_beside(dry_world):
+    """#330's re-review: an unlinked Carla that would not stop was linked dry
+    beside, so a later link of it doubled the guitar. Not linked dry; said
+    SILENT, with POST /rig/restart."""
+    world = dry_world
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await crash_the_amp(supervisor)
+        world.events.clear()
+        world.wired = {"wired": False, "problems": ["not linked: guitar:out -> NAM:Input"]}
+        stopping = supervisor_module.stop_child
+        supervisor_module.stop_child = lambda proc, steps: world.events.append(("stop", proc.pid)) or [proc.pid]
+        try:
+            result = await supervisor.restart_amp("<old project/>", {}, model=None, override=None)
+        finally:
+            supervisor_module.stop_child = stopping
+        out = (result, supervisor.dry, list(supervisor.problems))
+        await supervisor.down()
+        return out
+
+    result, dry, problems = run(go())
+    assert not result.ok and result.code == "not_linked" and result.pid is None, result
+    assert [e[0] for e in world.events] == ["unlink", "carla", "stop"], "not linked dry beside it"
+    assert not (dry or {}).get("links")
+    assert "would not stop" in result.reason and "SILENT" in result.reason
+    assert "POST /rig/restart is needed" in result.reason and "linked dry again" not in result.reason
+    assert problems[-1]["kind"] == "no_amp" and "SILENT" in problems[-1]["message"]
+
+
+def test_with_qpwgraph_gone_a_patchbay_file_that_cannot_be_read_is_unlinked(dry_world):
+    """#330's re-review: with qpwgraph down, `read_links` answering None (the
+    amp's patchbay file gone) was taken as linked, and the restarted Carla
+    healed with the dry links gone: the guitar silent, as before B5's
+    review. Now it is `not_linked`, the Carla stopped, the guitar dry."""
+    world = dry_world
+    world.links_now = None
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        os.kill(supervisor.held.children["qpwgraph"].proc.pid, signal.SIGKILL)
+        await settle_until(lambda: supervisor.held.children["qpwgraph"].exit is not None)
+        await crash_the_amp(supervisor)
+        world.events.clear()
+        result = await supervisor.restart_amp("<old project/>", {}, model=None, override=None)
+        out = (result, supervisor.dry)
+        await supervisor.down()
+        return out
+
+    result, dry = run(go())
+    assert not result.ok and result.code == "not_linked", result
+    assert "the amp's patchbay file could not be read" in result.reason
+    assert [e[0] for e in world.events] == ["unlink", "carla", "stop", "link"]
+    assert dry["links"] == [list(GUITAR_DRY)]
+
+
 def test_a_carla_that_would_not_stop_leaves_the_guitar_linked_dry_as_it_was(dry_world):
     """B5's review: the dry links now go before Carla is stopped, so a Carla
     that would not stop (`would_not_stop`) left the guitar silent. The dry

@@ -1002,8 +1002,8 @@ class Supervisor:
 
         With no qpwgraph running (it exits on its own, #14), nothing makes
         the links: one look with no wait (`World.amp_links_now`), and a look
-        that fails is taken as unlinked too, since nothing would have linked
-        it (B5's review: Carla restarted with qpwgraph dead was healed, the
+        that fails, or a patchbay file that cannot be read, is taken as
+        unlinked too, since nothing would have linked it (B5's review: Carla restarted with qpwgraph dead was healed, the
         dry links gone, the guitar silent)."""
         amp = held.children.get("amp")
         running = {name for name, child in list(held.children.items())
@@ -1017,8 +1017,12 @@ class Supervisor:
                 said = await asyncio.to_thread(self.world.amp_links_now, patchbay)
             except Exception as exc:  # noqa: BLE001 -- said as the reason
                 said = {"wired": None, "problems": [f"{type(exc).__name__}: {exc}"]}
-            if said is None or said.get("wired") is True:
-                return None  # no patchbay to read (`up` warned), or linked
+            if said is not None and said.get("wired") is True:
+                return None
+            if said is None:
+                # No patchbay file to read: nothing says the links are there,
+                # and nothing runs to make them (#330's re-review).
+                said = {"problems": ["the amp's patchbay file could not be read"]}
             return ["qpwgraph is not running, so nothing links Carla"
                     + (": " + "; ".join(said["problems"]) if said.get("problems") else "")]
         self.doing = "waiting for the patchbay to link the new Carla"
@@ -1037,20 +1041,28 @@ class Supervisor:
         """Carla came up, but the patchbay did not link it: that Carla is
         stopped again, useless unlinked, so nothing that links it later sums
         it with the dry guitar (B5's review); the guitar is linked dry again
-        (`_go_dry`), an earlier exit of the amp stays in `crashed`, and the
+        (`_go_dry`; not beside a Carla that would not stop, which leaves it
+        silent until a rig restart), an earlier exit of the amp stays in `crashed`, and the
         restart answers not-ok (`not_linked`), with no Carla (`pid` None) and
         `restored` as given. Called inside `restart_amp`, so the stop is the
         restart's and not a crash."""
         child = held.children["amp"]
         self.doing = f"stopping the unlinked Carla (pid {child.proc.pid})"
         left = await asyncio.to_thread(stop_child, child.proc, self.world.shutdown_steps)
-        await self._go_dry(held, None)
-        dry = bool((self.dry or {}).get("links"))
-        said = ("Carla started, but its links were not made (" + "; ".join(unwired) + "), so it was stopped "
-                "again" + (f" (pid(s) {', '.join(map(str, left))} would not stop)" if left else "")
-                + " and the guitar "
-                + ("is linked dry again, straight into Sushi" if dry else "is SILENT (it could not be linked dry)")
-                + ": POST /amp/restart tries again, POST /rig/restart restarts the rig")
+        if left:
+            # A Carla that would not stop is not linked dry beside: anything
+            # that links it later would double the guitar (#330's
+            # re-review). Silent, said, and only a rig restart clears it.
+            said = ("Carla started, but its links were not made (" + "; ".join(unwired) + "), and it would "
+                    f"not stop: pid(s) {', '.join(map(str, left))} are still running, so the guitar was not "
+                    "linked dry beside it and is SILENT. POST /rig/restart is needed")
+        else:
+            await self._go_dry(held, None)
+            dry = bool((self.dry or {}).get("links"))
+            said = ("Carla started, but its links were not made (" + "; ".join(unwired) + "), so it was "
+                    "stopped again and the guitar "
+                    + ("is linked dry again, straight into Sushi" if dry else "is SILENT (it could not be linked dry)")
+                    + ": POST /amp/restart tries again, POST /rig/restart restarts the rig")
         self._say(said)
         self.problems.append({"kind": "no_amp", "at": _now(), "message": said})
         return AmpRestart(False, f"{failure}; and {said}" if failure else said,
