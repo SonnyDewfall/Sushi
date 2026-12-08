@@ -41,13 +41,16 @@ def quanta_asked(children: list[dict]) -> dict[str, str]:
 # The default, and the one line that sets it
 # --------------------------------------------------------------------------- #
 
-def test_the_default_is_128_and_is_one_line_in_rig_py():
+def test_the_default_is_one_line_in_rig_py():
     """The owner's step back to 256 is one line: `QUANTUM = 256`. Pinned so
-    that it stays one assignment, not a value spread across files."""
+    that it stays one assignment, not a value spread across files, and not
+    its value: with that line changed, every test here still passes (#334's
+    review)."""
     source = Path(rig.__file__).read_text()
     assigned = [node for node in ast.parse(source).body if isinstance(node, ast.Assign)
                 and any(getattr(t, "id", None) == "QUANTUM" for t in node.targets)]
-    assert len(assigned) == 1 and ast.literal_eval(assigned[0].value) == 128 == QUANTUM
+    assert len(assigned) == 1 and ast.literal_eval(assigned[0].value) == QUANTUM
+    assert QUANTUM in QUANTA
     assert "QUANTUM = 256" in source, "the comment names the line to go back with"
     assert QUANTA == (64, 128, 256, 512) and RATE == 48000
 
@@ -57,10 +60,34 @@ def test_every_child_in_the_audio_path_asks_for_the_same_quantum(tmp_path):
     kwargs = dict(amp_project=tmp_path / "amp.carxp", patchbay=tmp_path / "rig.qpwgraph",
                   recorder_socket=tmp_path / "recorder.sock")
     assert quanta_asked(plan_children(tmp_path, config, **kwargs)) == {
-        "recorder": "128/48000", "sushi": "128/48000", "amp": "128/48000"}
+        "recorder": f"{QUANTUM}/48000", "sushi": f"{QUANTUM}/48000", "amp": f"{QUANTUM}/48000"}
     for quantum in QUANTA:
         asked = quanta_asked(plan_children(tmp_path, config, quantum=quantum, **kwargs))
         assert set(asked.values()) == {f"{quantum}/48000"} and len(asked) == 3
+
+
+def test_prepare_launch_asks_every_audio_child_for_the_quantum_it_was_given(runtime, monkeypatch, tmp_path,
+                                                                          frozen_root):
+    """#334's review: nothing showed that `prepare_launch` hands its quantum
+    to `plan_children`; without it the state file said 64 while Sushi, Carla
+    and the recorder ran at the default. A real frozen rig with an amp,
+    compiled and wired against the captured graph."""
+    from rig_fixtures import FROZEN_MACHINE, stand_in_plugins
+
+    from sushi_rig import patchbay
+
+    dump = (Path(__file__).parent / "fixtures" / "pw-dump-rig.json").read_text()
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: dump)
+    monkeypatch.setattr(rig, "checkout_root", lambda: frozen_root)
+    monkeypatch.setattr(rig, "port_is_open", lambda *a, **k: False)
+    folder = stand_in_plugins(tmp_path / "plugins")
+    monkeypatch.setattr(rig, "plugins_folder", lambda root: folder)
+    launch = prepare_launch("electric-clean", amp=True, warn=lambda w: None, machine=str(FROZEN_MACHINE),
+                            quantum=64)
+    asked = quanta_asked(launch.children)
+    assert {"sushi", "amp", "recorder"} <= set(asked), asked
+    assert set(asked.values()) == {"64/48000"}
+    assert launch.quantum == 64 and launch.quantum_requested == 64
 
 
 @pytest.mark.parametrize("bad", [100, 0, 1024, "128", 128.0, True])
@@ -99,7 +126,7 @@ def record_of(launched: Launch) -> dict:
 
 def test_the_state_file_records_the_quantum_and_whether_it_was_asked_for():
     default = record_of(launch(quantum=QUANTUM))
-    assert default["quantum"] == 128 and "quantum_requested" not in default
+    assert default["quantum"] == QUANTUM and "quantum_requested" not in default
     asked = record_of(launch(quantum=64, quantum_requested=64))
     assert asked["quantum"] == 64 and asked["quantum_requested"] == 64
     described = describe_rig(asked, alive=lambda pid: True, group_alive=lambda pgid: True, tap_record={})
@@ -185,9 +212,23 @@ def test_the_cli_takes_quantum_on_up_and_restart_and_acts_on_it_directly(monkeyp
 def test_doctor_checks_sushi_against_the_quantum_the_running_rig_asked_for():
     assert doctor.expected_quantum({"running": True, "quantum": 64}, QUANTUM) == 64
     assert doctor.expected_quantum({"running": False, "quantum": 64}, QUANTUM) == QUANTUM
-    assert doctor.expected_quantum({"running": False}, QUANTUM) == 128
+    assert doctor.expected_quantum({"running": False}, QUANTUM) == QUANTUM
     assert doctor.expected_quantum({"running": True}, QUANTUM) == 256, (
         "a rig left up across the change was started at 256, before the quantum was recorded")
+
+
+def test_doctor_reads_an_orphaned_rigs_quantum_from_its_state_file():
+    """#334's review: `describe_rig` says nothing of an orphaned rig but
+    that it is, so doctor expected the default and blamed an override for a
+    rig still playing at the quantum it was started with."""
+    state = {**STATE, "quantum": 64, "supervisor_pid": 4000}
+    orphaned = describe_rig(state, alive=lambda pid: False, group_alive=lambda pgid: True, tap_record={})
+    assert orphaned["verdict"] == "orphaned" and "quantum" not in orphaned
+    assert doctor.expected_quantum(orphaned, QUANTUM, state) == 64
+    unrecorded = {k: v for k, v in state.items() if k != "quantum"}
+    assert doctor.expected_quantum(orphaned, QUANTUM, unrecorded) == 256, "started before it was recorded"
+    gone = describe_rig(state, alive=lambda pid: False, group_alive=lambda pgid: False, tap_record={})
+    assert doctor.expected_quantum(gone, QUANTUM, state) == QUANTUM, "a rig that is not up: the default"
 
 
 def test_the_play_log_says_the_quantum_a_start_asked_for():
