@@ -642,6 +642,51 @@ def test_a_model_change_restarts_carla_alone_with_the_new_project_and_the_values
     assert [e["op"] for e in log["log"]] == ["amp", "amp_model"]
 
 
+def test_a_dead_amp_is_restarted_alone_on_its_model_with_the_knobs_last_sent(root, capsys):
+    """POST /amp/restart (the rig review of 4 Dec, B1): an amp that exited,
+    while the guitar plays dry, is started again alone, on the model it
+    played (recorded as no change: `model` None) with the knobs as last
+    sent. Carla being dead is the point, so `carla_down` is not a refusal
+    here as it is for a model change; nothing goes into Undo's log."""
+    agent, world, supervisor = model_agent(root, world=World(root, alive=False))
+    (status, body), (_, log) = calls(agent, ("POST", "/amp/restart", {}), ("GET", "/live/log", {}))
+    assert status == 200 and body["ok"] and body["pid"] == 99, body
+    (asked,) = supervisor.calls
+    assert f"<Value>{root / 'amp/models/First.nam'}</Value>" in asked["project"]
+    assert asked["values"] == {"Input Lvl": -2.0, "Output Lvl": 6.0}
+    assert (asked["model"], asked["override"]) == (None, None)
+    assert "plays First.nam again" in body["message"]
+    assert "THE SOUND STOPS while Carla starts" in capsys.readouterr().err
+    assert log["log"] == []
+
+
+def test_an_amp_restart_is_refused_with_the_guitar_as_it_is_when_the_model_or_the_rig_is_not_there(root):
+    gone = World(root, alive=False)
+    (root / "amp" / "models" / "First.nam").unlink()
+    agent, _, supervisor = model_agent(root, world=gone)
+    [(status, body)] = calls(agent, ("POST", "/amp/restart", {}))
+    assert (status, body["code"]) == (409, "model_missing"), body
+    assert "the guitar plays on as it is" in body["reason"] and "First.nam" in body["reason"]
+    assert supervisor.calls == []
+
+    agent, _, supervisor = model_agent(root, world=World(root, amp=False))
+    assert calls(agent, ("POST", "/amp/restart", {}))[0][1]["code"] == "no_amp"
+    agent, _, supervisor = model_agent(root, world=World(root, alive=False))
+    supervisor.held = None
+    assert calls(agent, ("POST", "/amp/restart", {}))[0][1]["code"] == "not_held"
+    assert supervisor.calls == []
+
+
+def test_an_amp_restart_that_fails_is_502_with_what_became_of_the_guitar_and_remembered(root):
+    failed = AmpRestart(False, "Carla exited as it started; and the guitar is playing dry", restored=False,
+                        code="did_not_start")
+    agent, _, supervisor = model_agent(root, failed, world=World(root, alive=False))
+    (status, body), (_, health) = calls(agent, ("POST", "/amp/restart", {}), ("GET", "/health", {}))
+    assert status == 502 and body["code"] == "did_not_start" and body["restored"] is False
+    assert body["reason"] == "the amp was not restarted: Carla exited as it started; and the guitar is playing dry"
+    assert health["agent"]["last_error"]["command"] == ["POST", "/amp/restart"]
+
+
 AMP_EXITED = ("amp exited during startup (status 1) — see /run/logs/amp.log; the rig is playable but "
               "there is NO AMP in the signal path, so the guitar is running dry")
 

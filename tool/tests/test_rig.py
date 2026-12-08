@@ -297,6 +297,35 @@ def test_up_says_an_amp_that_is_not_wired(up_world, monkeypatch, tmp_path, capsy
     assert heard == ["THE AMP IS NOT WIRED: rig-amp.qpwgraph has no link"]
 
 
+def test_a_rig_whose_amp_model_is_missing_starts_without_the_amp_on_the_dry_patchbay(
+        runtime, monkeypatch, tmp_path, frozen_root):
+    """The rig review of 4 Dec (B1): a model file missing at start refused
+    the whole rig, so there was no sound at all. A real frozen rig with an
+    amp, compiled and wired against the captured graph, with its model not
+    in amp/models: the plan has no Carla, qpwgraph loads the rig's own
+    patchbay (the guitar straight into Sushi), the amp is still recorded as
+    asked for (a restart tries it again), and the warning says NO AMP."""
+    from sushi_rig import patchbay
+
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: CAPTURED_DUMP)
+    monkeypatch.setattr(rig, "checkout_root", lambda: frozen_root)
+    monkeypatch.setattr(rig, "port_is_open", lambda *a, **k: False)
+    folder = stand_in_plugins(tmp_path / "plugins")
+    monkeypatch.setattr(rig, "plugins_folder", lambda root: folder)
+    present = rig.prepare_launch("electric-clean", amp=True, warn=lambda w: None, machine=str(MACHINE))
+    assert [c["name"] for c in present.children if c["name"] == "amp"] == ["amp"], "with its model: Carla"
+    (frozen_root / "amp" / "models" / "Neve 2.nam").unlink()
+    heard: list[str] = []
+    launch = rig.prepare_launch("electric-clean", amp=True, warn=heard.append, machine=str(MACHINE))
+    assert [c["name"] for c in launch.children if c["name"] == "amp"] == []
+    qpwgraph = rig._patchbay_in(launch.children, frozen_root)
+    assert qpwgraph.name == "electric-clean.qpwgraph", "the rig's own patchbay, not the amp's"
+    assert "NAM:Input" not in qpwgraph.read_text()
+    assert launch.amp_requested is True and launch.amp_model is None
+    [no_amp] = [w for w in heard if w.startswith("NO AMP")]
+    assert "the guitar plays DRY" in no_amp and "amp model not found" in no_amp
+
+
 def test_the_machine_file_is_recorded_as_an_absolute_path(tmp_path, monkeypatch):
     """The listener resolves it from its own directory, which is not where
     `up` was run: a relative path would fail every SAVE check."""

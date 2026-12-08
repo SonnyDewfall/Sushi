@@ -1289,6 +1289,172 @@ def amp_world(world, runtime):
             pass
 
 
+GUITAR_DRY = ("guitar:out", "sushi:audio_input_0")
+
+
+@pytest.fixture
+def dry_world(amp_world, monkeypatch):
+    """`amp_world`, with the dry links stood in (`World.link_dry`,
+    `unlink_dry`, whose effects test_amp.py shows with a stand-in pw-link),
+    and every step in `events` in the order it was taken: each link, each
+    unlink, each Carla started, each `stop_child`. `dry_result` is what
+    linking dry answers."""
+    world = amp_world
+    world.events = []
+    world.dry_result = {"links": [GUITAR_DRY], "problems": []}
+    spawn = world.world.spawn
+
+    def link_dry(patchbay):
+        world.events.append(("link", patchbay))
+        return world.dry_result
+
+    def unlink_dry(links):
+        world.events.append(("unlink", [tuple(link) for link in links]))
+        return []
+
+    def spawning(command, **kwargs):
+        if list(command[:2]) == ["pw-jack", "carla"]:
+            world.events.append(("carla",))
+        return spawn(command, **kwargs)
+
+    real_stop = supervisor_module.stop_child
+
+    def stop_child(proc, steps):
+        world.events.append(("stop", proc.pid))
+        return real_stop(proc, steps)
+
+    monkeypatch.setattr(supervisor_module, "stop_child", stop_child)
+    world.world = dataclasses.replace(world.world, link_dry=link_dry, unlink_dry=unlink_dry, spawn=spawning)
+    return world
+
+
+async def crash_the_amp(supervisor):
+    """SIGKILL the held rig's Carla by its pid, as the review killed it, and
+    wait until the guitar has been linked dry."""
+    os.kill(supervisor.held.children["amp"].proc.pid, signal.SIGKILL)
+    await settle_until(lambda: supervisor.dry is not None)
+
+
+def test_an_amp_that_exits_leaves_the_guitar_playing_dry_and_says_so_loudly(dry_world):
+    """The rig review of 4 Dec (B1): Carla killed, and the guitar went
+    silent within 0.5 s with the rest of the rig healthy. Now the guitar is
+    linked straight into the Sushi inputs the amp fed, from the patchbay
+    qpwgraph loaded, and that is said: on stderr, in /health's
+    `amp_dry`, and in the exit record's `means`, which the page shows."""
+    world = dry_world
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await crash_the_amp(supervisor)
+        crashed = [dict(record) for record in supervisor.crashed]
+        described = supervisor.describe()
+        await supervisor.down()
+        return crashed, described, supervisor.describe()
+
+    crashed, described, after = run(go())
+    planned = rig._patchbay_in(world.state["launch"]().children, world.root)
+    assert world.events[-1] == ("link", planned)
+    [record] = crashed
+    assert record["name"] == "amp" and record["signal"] == "SIGKILL" and record["dry"] is True
+    assert record["means"].startswith("the guitar is playing DRY, linked straight into Sushi with no amp")
+    assert "POST /amp/restart" in record["means"]
+    assert described["amp_dry"]["links"] == [list(GUITAR_DRY)] and described["amp_dry"]["problems"] == []
+    assert any(line.startswith("THE AMP IS GONE: the guitar is playing DRY") and "guitar:out -> sushi" in line
+               for line in lines)
+    assert after["amp_dry"] is None, "the dry links went with the rig"
+
+
+def test_an_amp_that_exits_and_cannot_be_linked_dry_says_the_guitar_is_silent(dry_world):
+    world = dry_world
+    world.dry_result = {"links": [], "problems": ["the guitar's port (Audient iD14:capture_AUX0) is not in the graph"]}
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await crash_the_amp(supervisor)
+        crashed = [dict(record) for record in supervisor.crashed]
+        await supervisor.down()
+        return crashed
+
+    [record] = run(go())
+    assert record["dry"] is False
+    assert record["means"].startswith("the guitar through the amp is SILENT: linking it dry failed (the guitar's port")
+
+
+def test_the_amp_restarted_after_it_exited_takes_the_dry_links_away_first(dry_world):
+    """POST /amp/restart's step (B1): the dry links go before the new Carla
+    starts, so the dry guitar never sounds under the amped one; the dead
+    Carla is not signalled (its pid may be another process's); the exit
+    leaves `crashed`, and only the pid is recorded."""
+    world = dry_world
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await crash_the_amp(supervisor)
+        world.events.clear()
+        result = await supervisor.restart_amp("<old project/>", {"Output Lvl": 6.0}, model=None, override=None)
+        held = supervisor.held
+        alive = held.children["amp"].proc.poll() is None
+        recorded = state_file.read_state()
+        out = (result, alive, recorded, list(supervisor.crashed), supervisor.dry, held.children["amp"].proc.pid)
+        await supervisor.down()
+        return out
+
+    result, alive, recorded, crashed, dry, pid = run(go())
+    assert result.ok, result
+    assert world.events == [("unlink", [GUITAR_DRY]), ("carla",)], "unlinked first, and nothing stopped"
+    assert alive and recorded["children"]["amp"] == pid
+    assert recorded["amp_model"] == "amp/models/Old.nam", "the model it played"
+    assert crashed == [] and dry is None
+
+
+def test_an_amp_restart_that_brings_no_amp_back_links_the_guitar_dry_again(dry_world):
+    world = dry_world
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await crash_the_amp(supervisor)
+        world.events.clear()
+        world.replay_fails = 2  # neither Carla's OSC answers
+        result = await supervisor.restart_amp("<old project/>", {}, model=None, override=None)
+        out = (result, supervisor.dry, list(supervisor.problems))
+        await supervisor.down()
+        return out
+
+    result, dry, problems = run(go())
+    assert not result.ok and result.restored is False
+    assert [e[0] for e in world.events] == ["unlink", "carla", "stop", "carla", "stop", "link"]
+    assert dry["links"] == [list(GUITAR_DRY)]
+    assert "the guitar is playing dry, linked straight into Sushi" in problems[-1]["message"]
+
+
+def test_an_amp_that_exits_while_the_rig_starts_leaves_the_guitar_dry_once_it_is_up(dry_world):
+    """An amp that exits during the start (a model Carla cannot load) left
+    the rig up with the guitar wired only into it: silent, while the start's
+    warning said "the guitar is running dry". Now it is."""
+    world = dry_world
+    world.spawner.carlas = [crasher(1, after=0.0)]
+    world.world = dataclasses.replace(world.world, sushi_ready=lambda alive: time.sleep(0.6) or True)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        await settle_until(lambda: supervisor.dry is not None)
+        out = (outcome, [dict(r) for r in supervisor.crashed])
+        await supervisor.down()
+        return out
+
+    outcome, crashed = run(go())
+    assert outcome.ok and "NO AMP in the signal path" in outcome.stderr
+    [record] = crashed
+    assert record["phase"] == "startup" and record["dry"] is True
+    assert [e[0] for e in world.events][-1] == "link"
+
+
 def test_the_amp_alone_is_restarted_on_a_new_project_in_the_held_group(amp_world):
     world = amp_world
     supervisor = Supervisor(world.world, say=lambda m: None)

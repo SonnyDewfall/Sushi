@@ -53,6 +53,8 @@ its listener are retired (#139, #218); the page is the control surface.
     GET  /amp/models    amp/models, each model's rate and whether it can be played
     POST /amp/parameter {"name", "value"}   value in the parameter's own unit (dB), clamped and said
     POST /amp/model     {"model"} -- restarts Carla alone, so THE SOUND STOPS for a moment
+    POST /amp/restart   {} -- Carla alone again on its model, after it exited (the guitar plays
+                        dry until then); THE SOUND STOPS for a moment
     POST /rig/save      {"name"?} -- the running rig into its own rig file, or as a new one (S4);
                         written, never committed
     GET  /record        the recorder: idle (and the name a take without one would get), recording (name, started, elapsed, stems), or unavailable and why
@@ -6606,6 +6608,7 @@ class Agent:
         app.router.add_get("/amp/models", self.amp_models_route)
         app.router.add_post("/amp/parameter", self.amp_parameter_route)
         app.router.add_post("/amp/model", self.amp_model_route)
+        app.router.add_post("/amp/restart", self.amp_restart_route)
         app.router.add_post("/amp/add", self.amp_add_route)
 
     def _amp_root(self) -> Path:
@@ -6921,6 +6924,68 @@ class Agent:
             raise self._amp_http(amp_live.AmpRefused(wrong, 400, "wrong_rate"))
         answer = await self._change_model(request, override, path)
         return web.json_response(answer, status=200 if answer["ok"] else 502)
+
+    async def amp_restart_route(self, request):
+        """`POST /amp/restart`: start Carla again alone, on the model it
+        plays, with the knobs last sent (`Supervisor.restart_amp`), for an
+        amp that exited, while the guitar plays dry (the rig review of 4
+        Dec, B1), or one that misbehaves. **The sound stops** while Carla
+        starts: the dry links go first, so the dry guitar never sounds
+        under the amped one. The rest of the rig plays on, and nothing is
+        logged for Undo, since nothing about the rig changes. Refused before
+        anything is touched: 409 `busy`, `no_rig`, `no_amp`, `not_held` (a
+        rig this agent did not start), `model_missing` (the model's file is
+        gone: the guitar plays on as it is). A restart that fails is 502,
+        with `restored` and what became of the guitar in `reason`."""
+        from .amp import AmpError, carla_project, resolve_model
+
+        self._refuse_while_busy()
+        async with self._lock:
+            self.busy = "amp_restart"
+            try:
+                async with self._amp_lock:
+                    try:
+                        amp, _, _ = await self._amp_now(writing=False)
+                    except amp_live.AmpRefused as exc:
+                        raise self._amp_http(exc)
+                    if self.supervisor is None or not self._amp_held():
+                        raise self._amp_http(amp_live.AmpRefused(
+                            "this agent did not start the running rig (it was started with 'up --direct', or "
+                            "by an agent before this one), so it cannot restart its Carla alone: restart the "
+                            "rig (POST /rig/restart)", 409, "not_held"))
+                    try:
+                        path = resolve_model(amp.model or "", self._amp_root())
+                    except AmpError as exc:
+                        raise self._amp_http(amp_live.AmpRefused(
+                            f"the amp was not restarted, and the guitar plays on as it is: "
+                            f"{str(exc).splitlines()[0]}", 409, "model_missing"))
+                    started = self.clock()
+                    print("sushi-rig agent: restarting the amp alone: THE SOUND STOPS while Carla starts",
+                          file=sys.stderr, flush=True)
+                    result = await self.supervisor.restart_amp(
+                        carla_project(path), dict(amp.values), model=None, override=None)
+                    seconds = round(self.clock() - started, 3)
+                    if result.ok or result.restored:
+                        self._amp_restarted_warnings(list(result.problems))
+                    if not result.ok and result.restored is None and result.pid is None:
+                        raise self._amp_http(amp_live.AmpRefused(result.reason, 409, result.code))
+                    self._playlog_call("event", "amp_restart", seconds=seconds, ok=result.ok,
+                                       problems=len(result.problems))
+                    self._playlog_call("graph_changed", "amp_restart")
+                    if not result.ok:
+                        said = f"the amp was not restarted: {result.reason}"
+                        print(f"sushi-rig agent: {said}", file=sys.stderr, flush=True)
+                        self._remember([request.method, request.path], said, kind="lifecycle")
+                        return web.json_response({
+                            "ok": False, "status": 502, "code": result.code, "reason": said,
+                            "restored": result.restored, "problems": list(result.problems), "seconds": seconds,
+                        }, status=502)
+                    return web.json_response({
+                        "ok": True, "pid": result.pid, "problems": list(result.problems), "seconds": seconds,
+                        "message": f"the amp plays {path.name} again. The sound stopped for {seconds:g} s while "
+                                   "Carla started; the rest of the rig played on"})
+            finally:
+                self.busy = None
 
     async def amp_add_route(self, request):
         """`POST /amp/add {"model", "rig"?, "discard"?}` (#246's cause 1):

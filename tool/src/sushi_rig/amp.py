@@ -390,6 +390,25 @@ def dry_inputs_of(config: dict[str, Any], sushi_node: str = "sushi") -> list[str
     ]
 
 
+def dry_ports(patchbay_xml: str) -> tuple[list[str], list[str]]:
+    """`(guitar ports, Sushi inputs)` of an amp patchbay (`amp_patchbay`'s):
+    the ports that feed `NAM:Input` (the guitar's, once per profile it is
+    saved under) and the inputs `NAM:Output` feeds. Linking the one to the
+    other is the guitar played dry, as the base patchbay played it: what
+    the supervisor does when Carla exits (the rig review of 4 Dec, B1).
+    Pure; each list in file order, without repeats."""
+    from .patchbay import parse_patchbay
+
+    guitars: list[str] = []
+    inputs: list[str] = []
+    for link in parse_patchbay(patchbay_xml):
+        if link.in_port == AMP_INPUT and link.out_port not in guitars:
+            guitars.append(link.out_port)
+        if link.out_port == AMP_OUTPUT and link.in_port not in inputs:
+            inputs.append(link.in_port)
+    return guitars, inputs
+
+
 def unwired_amp(patchbay_xml: str) -> list[str]:
     """Which of the amp's two sides a patchbay leaves unlinked: `[]` when it
     is wired, else `into NAM:Input`, `out of NAM:Output` or both.
@@ -640,9 +659,21 @@ def prepare(
         # A bare filename means amp/models/, which is where they live.
         model = override_model if "/" in override_model else f"amp/models/{override_model}"
 
+    try:
+        resolved = resolve_model(model, root)
+    except AmpError as exc:
+        # The rig without the amp, on the base patchbay, which feeds the
+        # guitar straight into Sushi: playing dry, and said loudly. Until
+        # the rig review of 4 Dec (B1) this refused the whole rig, so a model
+        # renamed or deleted was no sound at all. `amp_requested` stays as
+        # asked, so the next restart tries the model again.
+        return {"warnings": [
+            f"NO AMP: the rig started without it, and the guitar plays DRY (straight into Sushi), because "
+            f"{str(exc).splitlines()[0]}. Put the model back, or point the rig's amp at another, then "
+            "restart the rig"]}
     runtime.mkdir(parents=True, exist_ok=True)
     project = runtime / "amp.carxp"
-    project.write_text(carla_project(resolve_model(model, root)))
+    project.write_text(carla_project(resolved))
 
     # qpwgraph maintains whatever patch it loaded, so the amp needs its own file
     # rather than extra connections layered onto the saved one — otherwise the
