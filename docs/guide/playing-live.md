@@ -321,7 +321,7 @@ stand-in.
 
 ## The visualiser
 
-Leave the laptop alone for a few seconds while a rig is running and the page
+Leave the laptop alone for half a minute while a rig is running and the page
 turns into a visualisation that moves with your playing, like a screensaver.
 Touch the screen, move the mouse or press a key and the page comes straight
 back. That touch or key does nothing else: it will not press the key under
@@ -361,7 +361,7 @@ Its settings are in the **Help** tab (press the **LOAD** plate), under
 
 - **Visualiser**: switch it off, or on. This browser remembers.
 - **Idle time**: how many seconds without a touch before it shows, 3 to 600.
-  10 to start with.
+  30 to start with. If this browser kept a time of its own before, it keeps it.
 - **Show now**: try it straight away.
 - **Input**: **Automatic** (the rig's output, else the guitar's input) or
   another input; **Channel**, which of a chosen input's channels it hears.

@@ -897,7 +897,8 @@ page saying so and where it looked (`guide.py` says why they are not hidden).
 ## The visualiser
 
 A screensaver for the laptop (#176): after a spell with no pointer, touch or
-key on the page (10 s unless set otherwise), a visualisation fills
+key on the page (30 s unless set otherwise; 10 s before 8 Dec 2026,
+and a browser that kept its own time keeps it), a visualisation fills
 the window and moves with the guitar. Any input puts the page back at once,
 and that input reaches nothing under it. Its settings are the Visualiser
 section of the panel's Help tab, kept in this browser (`sushi-rig.visualiser`

@@ -3707,7 +3707,10 @@ export function helpLink(which, screen) {
 // decisions.
 
 export const VISUALISER = {
-  idleDefault: 10,     // seconds without input before it starts
+  // Seconds without input before it starts: 30 since 8 Dec 2026, the owner's
+  // (10 before). A browser that kept its own idle time keeps it
+  // (`visualiserSettings` reads what was kept first).
+  idleDefault: 30,
   idleMin: 3,
   idleMax: 600,
   minWidth: 900,       // CSS px: a phone's stage screen is never covered
@@ -3732,6 +3735,10 @@ export const VISUALISER = {
   // not the wall.
   flashGap: 0.55,
   flashFrames: 16,
+  // Shown while a rig is brought up (#230) for at most this many seconds: a
+  // start that hangs is not hidden behind it. A restart's silence is about
+  // five seconds; a start that fails says so long before this.
+  restartMax: 60,
 };
 
 // The idle time a field was given, in whole seconds within the bounds, or
@@ -3763,6 +3770,33 @@ export function visualiserSettings(text) {
 // Whether /health says a rig is running: the visualiser runs only then.
 export function visualiserRigRunning(health) {
   return !!(health && health.ok && health.body && (health.body.rig || {}).running);
+}
+
+// Whether the agent is bringing a rig up (#230): a command runs (`busy`)
+// and no rig is up yet. That is a restart's or a switch's silence between
+// its down and its up, and a Start; not a switch that goes live (the rig
+// stays up throughout), a restart refused before anything stopped (#324:
+// "Nothing was stopped", the rig up throughout), nor a Stop (the rig is up
+// until the command is done, and then nothing runs). Over the moment the
+// command ends, however it ended: the rig back, the previous rig brought
+// back (#324), or the failure, which the desk then shows.
+export function visualiserRestarting(health) {
+  if (!(health && health.ok && health.body)) return false;
+  const busy = (health.body.agent || {}).busy;
+  return typeof busy === "string" && busy !== "" && !(health.body.rig || {}).running;
+}
+
+// Whether it may show for a rig being brought up: `visualiserGate`, but
+// for the rig (there is none yet, which is the point) and the microphone
+// (it hears nothing then: see screensaver.js).
+export function visualiserRestartGate(s) {
+  return visualiserGate({ ...s, running: true, permission: null });
+}
+
+// Whether a showing for a rig being brought up, begun at `since` (ms), has
+// lasted long enough (`VISUALISER.restartMax`) to give the desk back.
+export function visualiserRestartOver(since, now) {
+  return typeof since === "number" && now - since >= VISUALISER.restartMax * 1000;
 }
 
 // A WebGL renderer's name that is software: drawing in it takes the CPU,

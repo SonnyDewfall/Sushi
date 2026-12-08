@@ -712,8 +712,10 @@ async function poll() {
     if (state.undo.writes === undoWrites && (readsUndo || !health.ok)) undoSettled(undoNext);
     state.switches = switches;
     state.seq = seq;
-    // The visualiser (screensaver.js, #176) runs only while a rig is up.
-    document.dispatchEvent(new CustomEvent("sushi-rig:health", { detail: { running: R.visualiserRigRunning(health) } }));
+    // The visualiser (screensaver.js, #176) runs only while a rig is up, and
+    // shows while one is brought up (#230).
+    document.dispatchEvent(new CustomEvent("sushi-rig:health", { detail: {
+      running: R.visualiserRigRunning(health), restarting: R.visualiserRestarting(health) } }));
     if (another) {
       Object.assign(state, { plugins: null, pluginsError: null, pluginsFor: null, pluginsRig: due.rig });
       state.reading = { rig: due.rig, since: Date.now() };

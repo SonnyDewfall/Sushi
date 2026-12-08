@@ -142,14 +142,17 @@ def test_the_idle_time_is_whole_seconds_within_bounds(blank):
 
 def test_the_settings_kept_are_read_without_trusting_them(blank):
     out = rigjs(blank, """const r = (t) => R.visualiserSettings(t);
-      return [r(null), r('not json'), r('[1]'), r('{"on": false, "idle": 30}'), r('{"on": "no", "idle": "x"}'),
-              r('{"input": {"deviceId": "abc", "label": "iD14"}, "channel": 1}'), r('{"input": {"deviceId": ""}, "channel": 2}')];""")
-    default = {"on": True, "idle": 10, "input": None, "channel": None, "look": "random"}
+      return [r(null), r('not json'), r('[1]'), r('{"on": false, "idle": 45}'), r('{"on": "no", "idle": "x"}'),
+              r('{"input": {"deviceId": "abc", "label": "iD14"}, "channel": 1}'), r('{"input": {"deviceId": ""}, "channel": 2}'),
+              r('{"idle": 10}'), R.VISUALISER.idleDefault];""")
+    default = {"on": True, "idle": 30, "input": None, "channel": None, "look": "random"}
+    assert out[8] == 30, "the idle default is 30 s (the owner's, 8 Dec 2026; it was 10)"
     assert out[:3] == [default] * 3
-    assert out[3] == {**default, "on": False, "idle": 30}
+    assert out[3] == {**default, "on": False, "idle": 45}
     assert out[4] == default, "only false turns it off"
     assert out[5] == {**default, "input": {"deviceId": "abc", "label": "iD14"}, "channel": 1}
     assert out[6] == default
+    assert out[7] == {**default, "idle": 10}, "a browser that kept the old default keeps it"
 
 
 def test_the_gate_says_why_in_the_order_the_player_can_do_least_about(blank):
@@ -1638,3 +1641,183 @@ def test_a_close_while_the_agent_answers_leaves_nothing_renewing(opened):
     p.wait_for_timeout(1500)
     assert agent.count("tap") == 1, "never renewed"
     assert v.state()["tap"]["holding"] is False
+
+
+# --------------------------------------------------------------------------- #
+# While a rig is brought up (#230)
+# --------------------------------------------------------------------------- #
+
+def test_a_rig_being_brought_up_is_a_command_running_with_no_rig_up(blank):
+    out = rigjs(blank, """
+      const h = (busy, running, ok = true) => ({ok, body: {agent: {busy}, rig: {running}}});
+      const r = R.visualiserRestarting;
+      return {restart: r(h('restart', false)), start: r(h('up', false)), switching: r(h('switch', false)),
+              live: r(h('switch', true)), refused: r(h('restart', true)), idle: r(h(null, false)), empty: r(h('', false)),
+              unanswered: r(h('restart', false, false)), none: r(null), bare: r({ok: true, body: {}})};""")
+    assert out["restart"] and out["start"] and out["switching"], "a restart's, a start's or a switch's silence"
+    assert not out["live"], "a switch that goes live keeps the rig up: nothing to cover"
+    assert not out["refused"], "a restart refused before anything stopped (#324) keeps the rig up"
+    assert not any(out[k] for k in ("idle", "empty", "unanswered", "none", "bare"))
+
+
+def test_while_a_rig_is_brought_up_the_gate_asks_neither_for_a_rig_nor_the_microphone(blank):
+    out = rigjs(blank, """
+      const ok = {on: true, reducedMotion: false, secure: true, media: true, webgl: true, renderer: 'Mesa Intel(R) Graphics (ADL GT2)',
+                  permission: 'granted', width: 1280, running: false};
+      const g = (over) => R.visualiserRestartGate({...ok, ...over});
+      return {ok: g({}), denied: g({permission: 'denied'}), off: g({on: false}).why, reduced: g({reducedMotion: true}).why,
+              narrow: g({width: 899}).why, tripped: g({stopped: 'Stopped: the rig glitched'}).why,
+              soft: g({renderer: 'llvmpipe (LLVM 17.0.6, 256 bits)'}).why, idle: R.visualiserGate(ok).why,
+              max: R.VISUALISER.restartMax,
+              over: [R.visualiserRestartOver(0, 59999), R.visualiserRestartOver(0, 60000), R.visualiserRestartOver(null, 1e9)]};""")
+    assert out["ok"] == {"ok": True, "why": None} and out["denied"]["ok"] is True
+    assert out["idle"] == "Starts only while a rig is running.", "the idle showing still waits for a rig"
+    assert out["off"] == "Off." and "reduced motion" in out["reduced"] and "900 px" in out["narrow"]
+    assert out["tripped"].startswith("Stopped") and "software" in out["soft"]
+    assert out["max"] == 60 and out["over"] == [False, True, False]
+
+
+def held_up(served):
+    """The agent as it is between a restart's down and its up: a command
+    running (`busy`) and no rig. Returns what puts the rig back up and ends
+    it (`fail`: ended with no rig and the agent's record of the failure)."""
+    describe = served.state["describe"]
+    on_loop(served, _set_busy(served.agent, "restart"))
+    down(served)
+
+    def end(fail=False):
+        if fail:
+            served.agent.last_error = {"kind": "lifecycle", "command": ["restart"], "at": "2026-12-08T21:00:00+00:00",
+                                       "message": "sushi exited before it answered (the test's)"}
+        else:
+            served.state["describe"] = describe
+        on_loop(served, _set_busy(served.agent, None))
+    return end
+
+
+async def _set_busy(agent, value):
+    agent.busy = value
+
+
+def on_loop(served, coroutine):
+    return asyncio.run_coroutine_threadsafe(coroutine, served._loop).result(10)
+
+
+def drawing_unheard(v, before=0):
+    """Until it is up for a rig being brought up, drawing, and hearing nothing."""
+    v.until(f"""() => {{ const v = sushiRigVisualiser(); const s = v.session;
+      return v.phase === 'shown' && v.cause === 'restart' && s && s.drawing && !s.listening && s.frames > {before + 2}; }}""")
+    return v.state()
+
+
+def test_while_a_rig_is_brought_up_it_shows_hearing_nothing_and_the_desk_comes_back_when_it_is_up(opened, served):
+    """1280x800, the idle time far off: the restart's silence shows it at
+    once, drawing on silence (no capture, no tap asked for); the rig back up,
+    the desk comes back by itself (and the page raised no error: VPage.close)."""
+    v = opened(width=1280, height=800, settings={"idle": 600})
+    p = v.page
+    expect(p.locator(".desk-load-value")).to_have_text(re.compile(r"^\d+%$"))
+    end = held_up(served)
+    state = drawing_unheard(v)
+    assert state["pick"] is None and state["tap"]["holding"] is False and state["restartShows"] == 1
+    assert p.locator(".visualiser").is_visible()
+    vis_settings_note = p.evaluate("document.querySelector('.visualiser-note').textContent")
+    assert vis_settings_note.startswith("Shown while the rig starts")
+    end()
+    state = v.off()
+    assert state["restarting"] is False and state["running"] is True and state["restartShows"] == 1
+    expect(p.locator(".visualiser")).to_be_hidden()
+    expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+
+
+def test_a_rig_brought_up_after_its_showing_was_put_away_is_not_shown_again_for_it(opened, served):
+    """A touch during the restart puts the desk back, as ever, reaching
+    nothing under it; it does not come back for that restart; the next one
+    shows it again."""
+    v = opened(width=1280, height=800, settings={"idle": 600})
+    p = v.page
+    end = held_up(served)
+    drawing_unheard(v)
+    x, y = help_key_at(p)
+    p.mouse.click(x, y)
+    v.off()
+    assert help_shut(p), "the click that put the desk back reached nothing"
+    p.wait_for_timeout(2500)
+    state = v.state()
+    assert state["phase"] == "off" and state["restarting"] and state["restartLeft"] and state["restartShows"] == 1
+    end()
+    v.until("() => !sushiRigVisualiser().restarting && sushiRigVisualiser().running")
+    end = held_up(served)
+    state = drawing_unheard(v, v.state()["session"]["frames"])
+    assert state["restartShows"] == 2
+    end()
+    v.off()
+
+
+def test_a_showing_that_listens_lets_its_input_go_when_a_restart_begins_and_waits_a_whole_idle_spell_after(opened, served):
+    """Shown on its idle time and hearing, a restart begins: the input is
+    let go and it draws on, unheard. The rig up again, the desk is back, and
+    stays back for the idle time: it does not show again at once because
+    the page was left alone through the restart."""
+    v = opened(width=1280, height=800, settings={"idle": 3})
+    first = v.shown()
+    assert first["cause"] == "idle"
+    end = held_up(served)
+    v.until("""() => { const v = sushiRigVisualiser(); return v.restarting && v.phase === 'shown' && !v.session.listening; }""")
+    frames = v.state()["session"]["frames"]
+    v.until(f"() => sushiRigVisualiser().session.drawing && sushiRigVisualiser().session.frames > {frames + 2}")
+    assert v.state()["pick"] is None
+    end()
+    v.off()
+    p = v.page
+    p.wait_for_timeout(2000)
+    assert v.state()["phase"] == "off", "a whole idle spell (3 s) after the desk came back"
+    v.shown()
+
+
+def test_a_restart_that_fails_brings_the_desk_back_at_once_with_the_failure_on_it(opened, served):
+    v = opened(width=1280, height=800, settings={"idle": 600})
+    p = v.page
+    end = held_up(served)
+    drawing_unheard(v)
+    end(fail=True)
+    state = v.off()
+    assert state["running"] is False and state["restarting"] is False
+    expect(p.locator(".visualiser")).to_be_hidden()
+    expect(p.locator(".desk-msg-text")).not_to_have_text("")
+    expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile("the test's"))
+    p.wait_for_timeout(1500)
+    assert v.state()["phase"] == "off", "not shown again over the failure"
+
+
+def test_a_start_that_hangs_gives_the_desk_back_after_its_ceiling(opened, served):
+    """On the fake clock: shown for the start, and put away at
+    `restartMax` (60 s) though the start has not ended; not again for it."""
+    v = opened(width=1280, height=800, settings={"idle": 600}, clock=True)
+    held_up(served)
+    drawing_unheard(v)
+    v.advance(55000)
+    assert v.state()["phase"] == "shown"
+    v.advance(6000)
+    state = v.off()
+    assert state["restarting"] and state["restartLeft"] and state["restartShows"] == 1
+    v.advance(3000)
+    assert v.state()["phase"] == "off"
+
+
+def test_starting_a_rig_from_the_desk_shows_it_until_the_rig_is_up(opened, served):
+    """The real path: the agent's own `busy` while its start runs (held 3 s
+    by the stand-in), from the desk's Start, with no rig up."""
+    v = opened(width=1280, height=800, settings={"idle": 600})
+    p = v.page
+    expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+    served.lifecycle.rig = None
+    v.until("() => !sushiRigVisualiser().running")
+    expect(p.locator(".desk-power")).to_have_text("Start")
+    served.lifecycle.delay = 3.0
+    p.locator(".desk-power").click()
+    state = drawing_unheard(v)
+    assert state["running"] is False
+    state = v.off()
+    assert state["running"] is True and served.lifecycle.rig == "electric_board"
+    expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))

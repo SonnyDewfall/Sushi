@@ -218,7 +218,7 @@ def test_the_visualisers_settings_are_a_word_or_two_each_with_the_detail_in_the_
         openers: R.DESK_OPENERS.load, tabs: R.DESK_LIBRARY_TABS.length,
       };""")
     n = out["none"]
-    assert n["ready"] is False and n["on"]["checked"] is True and n["idle"]["value"] == "10"
+    assert n["ready"] is False and n["on"]["checked"] is True and n["idle"]["value"] == "30"
     assert n["input"]["options"] == [["", "Automatic"]] and n["channel"]["disabled"] is True
     assert n["channel"]["options"] == [["", "Both"], ["0", "Left"], ["1", "Right"]]
     assert [n[k]["label"] for k in ("on", "idle", "input", "channel", "look", "show")] == [
@@ -1148,7 +1148,7 @@ def test_the_load_plate_opens_help_where_the_visualisers_settings_are_each_a_wor
                    v.locator("[name=desk-vis-channel]"), v.locator("[name=desk-vis-look]")]:
             assert el.bounding_box()["height"] >= 44
         expect(v.locator("[name=desk-vis-channel]")).to_be_disabled()
-        expect(v.locator("[name=desk-vis-idle]")).to_have_value("10")
+        expect(v.locator("[name=desk-vis-idle]")).to_have_value("30")
         # The plate's well keeps its words; its key's title says what it opens.
         expect(p.locator(".desk-load-value")).to_have_text(re.compile(r"^\d+%$"))
         expect(p.locator(".desk-hit[data-opener='load']")).to_have_attribute(
@@ -1322,7 +1322,7 @@ def test_nothing_moves_in_help_as_each_setting_changes_and_play_comes(browser):
         hold = assert_holds(p, {**OUTSIDE, **VIS}, {
             "on": (on, off), "a look by name": (look(v.locator("[name=desk-vis-look] option").nth(5).get_attribute("value")),
                                                 look("random")),
-            "idle of 600": (idle(600), idle(10)), "Show now": shown_now, "Play": (play, edit)})
+            "idle of 600": (idle(600), idle(30)), "Show now": shown_now, "Play": (play, edit)})
         assert hold.never_seen == []
         page.close()
 
