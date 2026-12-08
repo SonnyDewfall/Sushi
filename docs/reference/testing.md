@@ -187,7 +187,7 @@ workflows because no single runner has everything:
   the check run as a warning. The 520-render table that found all this is
   opt-in (marker `spread`, deselected unless `SUSHI_RIG_SPREAD=1`); every run
   has a five-render guard of the octave up instead. To print the table again:
-  `docker run --rm -e SUSHI_RIG_SPREAD=1 sushi-rig-ci pytest -rs -m spread`.
+  `docker run --rm -e SUSHI_RIG_SPREAD=1 sushi-rig-ci python -m pytest -rs -m spread`.
 
 Only `-m slow` used to run in the container, so the lilv- and Sushi-guarded
 tests ran in neither workflow and nothing said so. If a test genuinely cannot
