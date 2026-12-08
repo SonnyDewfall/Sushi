@@ -28,6 +28,7 @@ from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
 from sushi_rig import amp_live  # noqa: E402
 from sushi_rig.agent import MODEL_NAME, Agent, Switching  # noqa: E402
+from sushi_rig.rig import startup_exit_problem  # noqa: E402
 from sushi_rig.supervisor import AmpRestart, Outcome  # noqa: E402
 
 from carla_fake import FakeCarla, OscCarla  # noqa: E402
@@ -706,12 +707,21 @@ def test_an_amp_restart_whose_model_came_back_at_the_second_try_is_a_success_for
     assert health["agent"]["last_error"] is None
 
 
+# What `Supervisor.restart_amp` answers when Carla came up unlinked: it was
+# stopped again, so no pid (B5's review), and the guitar linked dry again.
+UNLINKED = ("Carla started, but its links were not made (not linked: g -> NAM:Input), so it was stopped "
+            "again and the guitar is linked dry again, straight into Sushi")
+
+
 def test_an_amp_restart_whose_carla_is_not_linked_is_502_with_the_guitar_dry(root):
-    unlinked = AmpRestart(False, "Carla started, but its links were not made (not linked: g -> NAM:Input), so "
-                                 "the guitar is linked dry again", pid=97, code="not_linked")
+    """B5's review: the unlinked Carla is stopped, so there is no pid and
+    nothing restored, which the route took for a refusal before Carla was
+    touched (409, nothing remembered)."""
+    unlinked = AmpRestart(False, UNLINKED, code="not_linked")
     agent, _, _ = model_agent(root, unlinked, world=World(root, alive=False))
     (status, body), (_, health) = calls(agent, ("POST", "/amp/restart", {}), ("GET", "/health", {}))
     assert status == 502 and body["code"] == "not_linked" and "linked dry again" in body["reason"], body
+    assert body["restored"] is None and "pid" not in body, body
     assert health["agent"]["last_error"]["command"] == ["POST", "/amp/restart"]
 
 
@@ -720,8 +730,7 @@ def test_a_model_change_whose_carla_is_not_linked_is_made_and_502(root):
     the supervisor, but unlinked: the change is logged (Undo puts the old
     model back), GET /amp names the new model, and the answer is a 502
     saying the guitar is dry again."""
-    unlinked = AmpRestart(False, "Carla started, but its links were not made (not linked: g -> NAM:Input), so "
-                                 "the guitar is linked dry again", pid=97, code="not_linked")
+    unlinked = AmpRestart(False, UNLINKED, code="not_linked")
     agent, world, supervisor = model_agent(root, unlinked)
     (status, body), (_, amp), (_, log) = calls(
         agent, ("POST", "/amp/model", {"json": {"model": "Second.nam"}}), ("GET", "/amp", {}),
@@ -732,8 +741,24 @@ def test_a_model_change_whose_carla_is_not_linked_is_made_and_502(root):
     assert [e["op"] for e in log["log"]] == ["amp_model"]
 
 
-AMP_EXITED = ("amp exited during startup (status 1) — see /run/logs/amp.log; the rig is playable but "
-              "there is NO AMP in the signal path, so the guitar is running dry")
+def test_a_model_change_whose_old_model_came_back_unlinked_does_not_say_it_was_brought_back(root):
+    """B5's review: the new model did not start, the old one came back but
+    unlinked and was stopped again (`not_linked`, `restored` True): the
+    answer said "the previous model was brought back" while the guitar was
+    dry and no Carla ran. Not changed, a 502, and not said brought back."""
+    unlinked = AmpRestart(False, "Carla exited as it started; and " + UNLINKED, restored=True, code="not_linked")
+    agent, _, _ = model_agent(root, unlinked)
+    (status, body), (_, amp), (_, log) = calls(
+        agent, ("POST", "/amp/model", {"json": {"model": "Second.nam"}}), ("GET", "/amp", {}),
+        ("GET", "/live/log", {}))
+    assert status == 502 and body["code"] == "not_linked" and body["restored"] is True, body
+    assert "changed" not in body and "brought back" not in body["reason"], body
+    assert body["reason"].startswith("the amp's model was not changed to Second.nam: Carla exited"), body
+    assert amp["model"]["name"] == "First" and log["log"] == []
+
+
+# What `up` says of an amp that exited as the rig came up, in its own words.
+AMP_EXITED = startup_exit_problem("amp", 1, Path("/run/logs"))
 
 
 @pytest.mark.parametrize("result, kept", [

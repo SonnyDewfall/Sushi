@@ -118,8 +118,9 @@ linked dry again. It answers `409` with nothing touched when no rig is held or
 the model file is gone, or when a dry link could not be removed (`dry_stuck`:
 Carla is not started next to it, and the guitar is linked dry again), and `502`
 with what became of the guitar when Carla does not start, or starts and the
-patchbay does not link it within its settle (`not_linked`: the guitar is linked
-dry again). The model it had coming back at the second try is a `200` with
+patchbay does not link it within its settle (`not_linked`: that Carla is
+stopped again and the guitar is linked dry again; with no qpwgraph running,
+the links are looked at once, with no wait). The model it had coming back at the second try is a `200` with
 `"restored": true`. The dry links are looked at again a second after they are
 made, and one taken away is said in `amp_dry.problems`; qpwgraph is started
 with `-n` (non-exclusive) so that it leaves them alone. The dry link is made
@@ -176,7 +177,17 @@ and exec; only a process that *ignores* one (started that way by a script, a
 service wrapper or a non-interactive shell's `&`, and not yet handling it) gives
 its children `procs.stop_signals_preexec`, which resets the two and does
 nothing else. A stop step whose signal every member left in the group ignores
-is not waited out either: the next signal is sent at once.
+is not waited out either: the next signal is sent at once. Nor is one a frozen member cannot
+act on: half a second after SIGINT or SIGTERM, a group with a stopped member
+is sent SIGCONT once, so the member can act on the signal pending for it, and
+SIGKILL if one is still stopped half a second later (`procs.frozen_members`).
+A member in uninterruptible sleep is not counted: it acts on its signal once it
+leaves it, and SIGKILL would reach it no sooner. And while a call to
+Sushi has timed out and not returned (`stuck_live_calls` in /health), a `down`
+or `restart` stops the rig with `procs.HUNG_STEPS`: SIGINT, half a second for
+the rest of the group to let go, then SIGKILL; a call that never returns keeps
+it so until the agent is restarted. The rig review of 4 Dec saw a frozen Sushi
+take 9.3 s to restart.
 
 ## The rig outlives the agent
 

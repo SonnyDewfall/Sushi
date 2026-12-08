@@ -10910,6 +10910,63 @@ says to restart the rig, and does not yet read `amp_dry` or offer the amp
 restart. An amp that starts but plays nothing (a model that will not load)
 is not covered. *(2026-12-08)*
 
+**A Sushi that does not answer is killed after half a second, not six (rig
+review of 4 Dec, B5).** *Before:* every stop sent SIGINT and waited 3 s,
+then SIGTERM and 3 s, then SIGKILL. The review froze Sushi with SIGSTOP, and
+Restart took 9.3 s, waiting out two signals it could not act on. *Now:*
+`stop_group` reads the group's states from /proc while it waits. From
+half a second after a polite signal, a stopped member (T, t) gets the group
+SIGCONT, once, so it can act on the signal pending for it; one still
+stopped half a second after that sends the group straight to the last
+step, SIGKILL. A member that acts on SIGINT has had it first. A member in
+uninterruptible sleep (D) is not counted: a recorder finishing its take, or
+Sushi paging from the disk, is in D for a moment and acts on its signal
+after, and SIGKILL reaches it no sooner (corrected in its review: the first
+version counted D, on every look until the escalation's end, so a take
+finishing on SIGINT could be cut off). Through the agent, a `down` or
+`restart` while a call to Sushi has timed out and not returned
+(`stuck_live_calls`) uses `HUNG_STEPS`: SIGINT, half a second, then SIGKILL,
+and says so in the stop's output. That covers a hung Sushi that is not
+stopped but deadlocked, which /proc cannot tell from a sleeping one. Tested
+with real processes: a group with one stopped member and one that writes a
+file on SIGINT (the second exits cleanly, the first is killed, in under 2 s
+where it took over 6), and the supervisor stopping a stand-in Sushi whose
+SIGINT handler never returns (under 2 s hung, at least 3 s as before when
+not), and a member stopped for good (killed within 2 s), stopped and
+continued (it acts on SIGINT and exits cleanly), and read as D by a
+stand-in state reader (not killed early; it exits on its own after 1.5 s).
+**Not run**: real Sushi, and whether PipeWire frees a SIGKILLed Sushi's
+JACK ports on the rig as it did in the review's container. A Sushi hung
+in D for good waits out the full escalation, as before B5. *(2026-12-08)*
+
+**The amp restarted alone, made safe without qpwgraph (review of B5).**
+*Before:* with qpwgraph not running (it exits on its own, #14), the new
+Carla's links were not looked at and taken as made: an amp restarted
+after a crash was healed and answered ok, its dry links gone, and the
+guitar silent. A Carla that came up unlinked was left running beside the
+dry links, so anything that linked it later summed the dry guitar with the
+amped one. The dry links go before Carla is stopped, so a Carla that would
+not stop left the guitar silent. `POST /amp/model` said "the previous model
+was brought back" of one that came back unlinked. *Now:* with no qpwgraph,
+one look at the amp's links, with no wait (`amp_live.read_links`); not
+linked, or a look that fails, is `not_linked`. A Carla that comes up
+unlinked is stopped again before the guitar is linked dry, and the answer
+has no pid; the agent tells a refusal from that by the answer's code
+(`AmpRestart.refused`), not by its missing pid. A Carla that would not stop
+has the dry links made again before the answer. The model route says the
+previous model came back unlinked only as the reason does. Also: the
+recorder's stop docstring names the hung stop; the stopped-member check
+reads /proc once per member, pgrp and state from one `stat`, so a reused
+pid is not misjudged. Tested with the supervisor's real process groups
+(qpwgraph killed, then Carla, then the amp restarted with its links
+unmade, made, and not looked at; an unlinked Carla stopped; a Carla that
+would not stop) and the agent's routes over a stand-in supervisor. Each
+test was shown failing with its fix taken out. **Not run**: real qpwgraph,
+Carla and Sushi together, and anything on the rig. A Carla linked by hand
+while qpwgraph is down is seen by the one look only if the link is made
+before it. A call to Sushi that never returns keeps the next stop on
+`HUNG_STEPS` until the agent restarts. *(2026-12-08)*
+
 **The amp's dry link, made to hold (review of PR #329).** *Before:* an
 amp restarted alone whose own links qpwgraph did not make was healed and
 answered ok, the dry links already gone, so the guitar was silent while
