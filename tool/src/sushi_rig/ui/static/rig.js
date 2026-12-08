@@ -3678,6 +3678,7 @@ export const HELP = {
   loadChannel: { page: "channel-from-another-rig", label: "Help" },
   amp: { page: "shaping-a-sound", anchor: "set-the-amp", label: "About the amp" },
   pedals: { page: "playing-live", anchor: "pedals", label: "About pedals" },
+  setlists: { page: "setlists", label: "About setlists" },
 };
 
 // The screens the guide can go back to, by the page's screen (`currentScreen`).
@@ -8112,10 +8113,12 @@ export function deskProblemRows(all = [], dismissed = null) {
 // Help: the old page's links into the guide (`HELP`), opened from the desk
 // so the guide's "Back to the rig" comes back to it, each named in a word
 // or two of its own (the old page's "About switching rigs" is three).
+// Setlists last (step 15's guide, which no key led to before): the twelfth,
+// it fills the fourth row of three, so nothing else moves.
 export const DESK_HELP = [
   ["guide", "User guide"], ["stage", "Playing live"], ["pedals", "Pedals"], ["record", "Recording"],
   ["takes", "Takes"], ["save", "Saving"], ["rigs", "Rigs"], ["stageRigs", "Switching rigs"],
-  ["newRig", "New rig"], ["loadChannel", "Load channel"], ["amp", "The amp"],
+  ["newRig", "New rig"], ["loadChannel", "Load channel"], ["amp", "The amp"], ["setlists", "Setlists"],
 ];
 export function deskHelpLinks() {
   return DESK_HELP.map(([which, label]) => {

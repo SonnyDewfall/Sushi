@@ -228,7 +228,10 @@ def test_the_guides_pages_from_the_desk_come_back_to_it(blank):
     got = rigjs(blank, "return [R.deskHelpLinks(), Object.keys(R.HELP)];")
     links, known = got
     assert [l["label"] for l in links] == ["User guide", "Playing live", "Pedals", "Recording", "Takes", "Saving",
-                                           "Rigs", "Switching rigs", "New rig", "Load channel", "The amp"]
+                                           "Rigs", "Switching rigs", "New rig", "Load channel", "The amp", "Setlists"]
+    # The setlists' guide, last: its own page, from the desk.
+    assert links[-1] == {"which": "setlists", "label": "Setlists", "href": "/help/setlists?from=desk",
+                         "title": "About setlists, in the user guide. Its Back comes here."}
     for link in links:
         assert link["which"] in known
         assert re.match(r"^/help/[^?]*\?from=desk(#[\w-]+)?$", link["href"]), link
@@ -670,12 +673,12 @@ def test_help_opens_the_guide_and_its_back_comes_back_to_the_desk(browser):
         p.locator(PARTS["msg"]).click()
         tab(p, "help").click()
         links = p.locator("#desk-panel .desk-help-link")
-        expect(links).to_have_count(11)
+        expect(links).to_have_count(12)
         for href in links.evaluate_all("(ls) => ls.map((l) => l.getAttribute('href'))"):
             assert "from=desk" in href
             status = p.evaluate("(u) => fetch(u).then((r) => r.status)", href)
             assert status == 200, href
-        for i in range(11):
+        for i in range(12):
             b = links.nth(i).bounding_box()
             assert b["height"] >= 44 and b["width"] >= 44
         p.locator('#desk-panel [data-help="pedals"]').click()
@@ -685,6 +688,16 @@ def test_help_opens_the_guide_and_its_back_comes_back_to_the_desk(browser):
         back.click()
         expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
         assert p.url.endswith("/#desk")
+        # Setlists, the last key: the setlists' guide, and Back to the desk.
+        p.locator(PARTS["msg"]).click()
+        tab(p, "help").click()
+        setlists = p.locator('#desk-panel [data-help="setlists"]')
+        expect(setlists).to_have_text("Setlists")
+        setlists.click()
+        p.wait_for_url(re.compile(r"/help/setlists\?from=desk$"))
+        expect(p.locator("main.guide h1")).to_have_text("Setlists")
+        p.locator(".guide-bar").get_by_role("link", name="← Back to the rig").click()
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
         page.close()
 
 

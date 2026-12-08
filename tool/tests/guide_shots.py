@@ -6,8 +6,8 @@ Not a test: run it by hand after the page changes, from `tool/`:
     PYTHONPATH=src:tests python tests/guide_shots.py desk_shots setlists   # only these
 
 A picture is named by the function that takes it (desk_shots, setlists,
-start_a_rig, shaping, add_a_plugin, saving, channel, pedals); a name it does
-not know is refused with the list.
+start_a_rig, new_rig, shaping, add_a_plugin, saving, channel, pedals); a name
+it does not know is refused with the list.
 
 Each picture is the real page, the desk, served by a real agent over the
 stand-in rig of `ui_fake.py` and driven with Playwright's Chromium (the
@@ -225,6 +225,28 @@ def start_a_rig(browser, shoot):
         expect(page.locator('#desk-panel [data-key^="r:go:"]').first).to_be_visible()
         time.sleep(STILL)
         shoot(page, "start-a-rig.png")
+        context.close()
+
+
+@picture
+def new_rig(browser, shoot):
+    """In Edit, the Rigs tab's New rig: its form, a name typed and Channel 1
+    filled from the machine file's first input, scrolled to Create."""
+    with Served(save=True) as served:
+        checkout(served, setlist=False)
+        context, page = desk(browser, served, edit=True, ready=True)
+        opener(page, "rig")
+        key(page, "r:newrig").click()
+        form = page.locator("#desk-panel .desk-newrig")
+        expect(form).to_be_visible()
+        expect(page.get_by_label("Channel 1 input")).to_have_value("guitar-in")
+        page.get_by_label("Rig name").fill("two-guitars")
+        expect(page.locator('[data-check="new-rig-name"]')).to_have_text("")
+        expect(page.get_by_role("button", name="Create two-guitars")).to_be_visible()
+        page.get_by_label("Rig name").blur()
+        form.locator(".save-acts").evaluate("(e) => e.scrollIntoView({ block: 'end' })")
+        time.sleep(STILL)
+        shoot(page, "new-rig.png", clip=rack(page))
         context.close()
 
 
