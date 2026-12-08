@@ -667,6 +667,26 @@ def test_a_lifecycle_event_has_its_phases_and_a_failures_last_line():
     assert event["reason"] == "Sushi exited during startup"
 
 
+def test_a_restart_that_brought_the_rig_back_logs_why_as_well_as_what_became_of_it():
+    """Review of PR #324: the last line of a restart that failed and brought
+    the rig back says only that it was brought back; why it failed is the
+    failed start's first line that is not a warning (`cause`). And a run
+    began, which the next sample counts from (`started`)."""
+    log = PlayLog(Path("/nonexistent"), say=lambda m: None)
+    log.lifecycle("restart", ok=False, seconds=3.0, marks=[], rig="board",
+                  reason="warning: a link\nSushi exited during startup\nThe restart did not take, so board was "
+                         "brought back as it was before the restart: it plays on.",
+                  cause="warning: a link\nSushi exited during startup — see ~/x/failed-restart/sushi.log",
+                  started=True)
+    event = json.loads(log._pending[-1])
+    assert event["reason"].endswith("it plays on.")
+    assert event["cause"] == "Sushi exited during startup — see ~/x/failed-restart/sushi.log"
+    assert log._started_here is True
+    log._started_here = False
+    log.lifecycle("restart", ok=False, seconds=1.0, marks=[], rig="board", reason="refused")
+    assert "cause" not in json.loads(log._pending[-1]) and log._started_here is False
+
+
 def test_the_queue_drops_its_oldest_past_its_most_and_counts_them(tmp_path, monkeypatch):
     monkeypatch.setattr(playlog, "QUEUE_MAX", 3)
     log = PlayLog(tmp_path, say=lambda m: None, today=lambda: "2026-12-05")
