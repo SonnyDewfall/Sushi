@@ -59,8 +59,11 @@ a front page (under 200 lines). It reads only `README.md` and `docs/`.
 **Every test must run somewhere, and a skip counts as a failure.** CI is two
 workflows because no single runner has everything:
 
-- `ci.yml` runs the fast suite on a bare runner. Tests that need `python3-lilv`
-  or `./sushi` skip there — expected, and not a pass.
+- `ci.yml` runs the fast suite on a bare runner, on Python 3.11, 3.13 and
+  3.14. Tests that need `python3-lilv` or `./sushi` skip there — expected,
+  and not a pass. The 3.14 leg is the rig's Python with the rig's elkpy (the
+  `live` extra, pinned to 1.3.0), so the tests that need elkpy run there, and
+  that leg fails if any of them skips. The other legs have no elkpy.
 - `rig-container.yml` builds `ci/Dockerfile` (system lilv, the distro plugins,
   a real Sushi 1.3.0) and runs the **whole** suite in it, failing the job on any
   `SKIPPED`. That is what makes the first workflow's skips safe. Its

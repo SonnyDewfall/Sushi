@@ -10793,3 +10793,30 @@ manager's, with a warning when it finds another qpwgraph than the shell's
 written as expected and checked, not as fact. **Not run**: the refusal of a
 removal (no state that makes one was found), and anything on the rig.
 *(2026-12-07)*
+
+**CI runs the rig's Python and elkpy (review A1).** `ci.yml`'s fast suite
+ran on Python 3.11 and 3.13 without the `live` extra, so the 27 tests
+guarded by `pytest.importorskip("elkpy")` skipped there, and the container
+ran Python 3.12 with whatever elkpy pip chose (1.4.0); the rig runs Python
+3.14 with elkpy 1.3.0. A third leg now runs the fast suite on 3.14 with
+`live`, which is pinned to `elkpy==1.3.0`, and fails if any test skips for
+want of elkpy; 3.11 and 3.13 stay as they were. elkpy 1.3.0 installs on
+3.14 from wheels (grpcio-tools has `cp314` wheels). The fast suite on 3.14
+with `live`, run here in chunks: 7759 passed, and the only skips left are
+for lilv, Sushi and plugins/; CI's 3.13 on master: 7732 passed, 80 skipped,
+27 of them for elkpy. The files that use elkpy, on 3.13 without `live` then
+on 3.14 with it: 681 passed and 27 skipped, then 708 passed. The pin moves the container to 1.3.0, and
+1.3.0 compiles Sushi's proto when imported, into the working directory or
+beside the running script, and imports it from `sys.path`. Under the
+`pytest` script neither is there, and in the container 6 tests failed and
+5 errored with "No module named 'sushi_rpc_pb2'"; as `python -m pytest`
+the same files passed (719), so the container runs the suite that way, as
+`ci.yml` and the rig already do. In the container built from this change,
+on 1.3.0: every slow test (294), the non-UI fast tests, `verify --all` and
+`nulltest --all` passed. `tests/test_ci_rig_python.py` reads the rig's
+Python and elkpy from `dependencies.md` and holds the matrix, the pin, the
+skip check and the container's invocation to them. **Not run here**: the
+browser tests in the container on 1.3.0 (they do not import elkpy but one
+pure test), and the jobs on GitHub's runners. The 3.14 leg takes 3.14's
+newest release, not the rig's 3.14.4, and grpcio and protobuf are
+whatever pip resolves; the rig's are not recorded. *(2026-12-08)*
