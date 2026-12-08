@@ -74,8 +74,11 @@ and starting the rig as well, as above, avoids it.
 ## The page says "Not answering"
 
 The **RIG** plate reads **Not answering** and the **Agent** lamp is red: the
-agent has stopped, or the laptop is not reachable from the device you are
-on. The rig itself may still be playing.
+agent has stopped or hung, or the laptop is not reachable from the device you
+are on. The rig itself may still be playing. Beside **Not answering** the
+plate counts how long ago the agent was last heard, such as **12 s ago**, and
+the keys that would change the rig are faded until it answers again. The page
+says this when the agent has not answered for 4 seconds.
 
 - On the laptop, start the agent again: `sushi-rig agent`.
 - On a phone, check you are on the same network as the laptop, and that the

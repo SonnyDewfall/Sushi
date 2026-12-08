@@ -1586,3 +1586,119 @@ def test_nothing_moves_on_the_desk_in_any_state(browser, rig):
         hold = assert_holds(p, DESK, states)
         assert hold.never_seen == [] and set(hold.seen) == {*states, *(f"after {name}" for name in states)}
         page.close()
+
+
+# --------------------------------------------------------------------------- #
+# The agent not answering (the rig review of 4 Dec 2026, B2a and B2b)
+# --------------------------------------------------------------------------- #
+
+def test_a_get_waits_four_seconds_for_health_and_thirty_for_the_rest_and_a_write_as_long_as_it_takes(blank):
+    out = rigjs(blank, """return [R.requestTimeout('GET', '/health'), R.requestTimeout('GET', '/live'),
+      R.requestTimeout('GET', '/record'), R.requestTimeout('POST', '/live/bypass'), R.requestTimeout('POST', '/rig/switch')];""")
+    assert out == [4000, 30000, 30000, None, None]
+    assert out[1] > 20000, "longer than the agent's own limit on a read of Sushi, so a slow Sushi is said in its words"
+
+
+def test_the_agent_last_heard_is_said_while_it_is_not_answering_and_only_then(blank):
+    out = rigjs(blank, """
+      const down = {ok: false, status: 0, body: null, reason: 'the agent did not answer (no answer in 4 s)'};
+      const up = {ok: true, status: 200, body: {agent: {}, rig: {running: false}}};
+      const at = 1000000;
+      const heard = R.deskHeard(down, at, at + 5400);
+      return {
+        answering: R.deskHeard(up, at, at + 9000), asking: R.deskHeard(null, null, at),
+        never: R.deskHeard(down, null, at), heard,
+        minutes: R.deskHeard(down, at, at + 125000).label, hours: R.deskHeard(down, at, at + 7300000).label,
+        lamp: R.deskLamps(down, null, null, heard).find((l) => l.key === 'agent'),
+        plain: R.deskLamps(down).find((l) => l.key === 'agent'),
+      };""")
+    assert out["answering"] is None and out["asking"] is None
+    assert out["never"] == {"label": "Never", "title": "The agent has not answered since this page opened."}
+    assert out["heard"] == {"label": "5 s ago", "title": "Last heard from the agent 5 s ago."}
+    assert out["minutes"] == "2 min ago" and out["hours"] == "2 h ago"
+    # The lamp's word, and so the line's, stays as it was: the time is in its title.
+    assert out["lamp"]["word"] == out["plain"]["word"] == "not answering" and out["lamp"]["state"] == "bad"
+    assert out["lamp"]["title"] == out["plain"]["title"] + " Last heard from the agent 5 s ago."
+
+
+def hang_health(p):
+    """Every /health from now on left unanswered, as a hung agent leaves it
+    (the page's own limit ends each). Returns what answers them again: the
+    ones held are let go, and the rest reach the agent."""
+    held = []
+    p.route("**/health", lambda route: held.append(route))
+
+    def answer():
+        p.unroute("**/health")
+        for route in held:
+            try:
+                route.abort()
+            except Exception:  # noqa: BLE001 - the page gave it up already
+                pass
+    return answer
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (390, 844)], ids=["laptop", "phone"])
+def test_a_hung_agent_reads_not_answering_with_when_it_was_last_heard_and_what_writes_fades(browser, size):
+    """B2a: the page froze on "Up" while the agent hung (its fetch had no
+    limit). /health unanswered for 4 s: the Rig plate says Not answering,
+    and beside it when the agent was last heard, counting; the Agent lamp is
+    red; Start and Save are faded. Answered again, the rig is Up again."""
+    with Served() as s:
+        if size[0] > 932:
+            page = desk_page(browser, s)
+        else:
+            from test_ui_desk_phone import phone_page
+            page = phone_page(browser, s, size)
+        p = page.page
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        expect(p.locator(".desk-rig-measured")).to_have_text("Unmeasured")
+        hung_at = time.monotonic()
+        answer = hang_health(p)
+        expect(p.locator(".desk-rig-word")).to_have_text("Not answering", timeout=9000)
+        assert time.monotonic() - hung_at < 7, "within a poll and the 4 s limit"
+        said = p.locator(".desk-rig-measured")
+        expect(said).to_have_text(re.compile(r"^\d+ s ago$"))
+        first = int(said.inner_text().split()[0])
+        assert 4 <= first <= 7, first
+        until(lambda: int(said.inner_text().split()[0]) >= first + 2, timeout=4)  # counting
+        expect(lamp(p, "agent")).to_have_attribute("data-state", "bad")
+        expect(lamp(p, "agent")).to_have_attribute("title", re.compile(r"no answer in 4 s\)\. Last heard from the agent \d+ s ago\.$"))
+        expect(p.locator(".desk-rig-well")).to_have_attribute("title", re.compile(r"Last heard from the agent \d+ s ago\."))
+        expect(p.locator(".desk-power")).to_have_attribute("aria-disabled", "true")
+        expect(p.locator(".desk-save")).to_have_attribute("aria-disabled", "true")
+        answer()
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "), timeout=9000)
+        expect(p.locator(".desk-rig-measured")).to_have_text("Unmeasured")
+        page.close()
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (390, 844)], ids=["laptop", "phone"])
+def test_a_child_of_the_run_that_is_gone_with_no_crash_record_is_shown_on_the_laptop_and_the_phone(browser, size):
+    """B2b: after the agent restarts and adopts the rig, a child that died is
+    in the state file (`alive: false`) but in no crash record; the old
+    screens showed it only on the desk. The desk is every screen now, laid
+    out for a laptop or stacked for a phone: both say it."""
+    with Served() as s:
+        up = s.state["describe"]
+
+        def adopted():
+            rig = up()
+            return {**rig, "children": {"sushi": {"pid": 4243, "alive": True}, "recorder": {"pid": 4245, "alive": False}}}
+        s.state["describe"] = adopted
+        if size[0] > 932:
+            page = desk_page(browser, s)
+        else:
+            from test_ui_desk_phone import phone_page
+            page = phone_page(browser, s, size)
+        p = page.page
+        # The recorder's own answer is a recorder ready (`recorder_ready`), so
+        # what is red is the child gone, and that alone.
+        p.route("**/record", lambda route: route.fulfill(json={"ok": True, "state": "idle", "stems": []})
+                if route.request.method == "GET" else route.continue_())
+        expect(lamp(p, "record")).to_have_attribute("data-state", "bad")
+        expect(lamp(p, "record")).to_have_attribute("title", re.compile(r"Recorder is not running \(its process 4245 is gone\)"))
+        expect(p.locator(".desk-msg-text")).to_contain_text("Recorder not running")
+        expect(p.locator(".desk-rig-well")).to_have_attribute("data-tone", "bad")
+        p.unroute_all(behavior="wait")
+        page.close()

@@ -289,6 +289,7 @@ const state = {
   pollSeq: 0, seq: 0, timer: null, polling: false,
   pollAgain: false,          // a push or a kick came while a poll was in flight: poll again when it ends
   stream: null, streamed: false,  // the EventSource (#139), and whether it has opened once
+  heardAt: null,  // when /health last had an answer of any kind (B2a, `R.deskHeard`)
   // This page's own writes in flight and when the last ended; a push waiting,
   // its timer, and when a push last read the rig: see `pushed`.
   writing: 0, lastWriteEnd: -Infinity, pushWaiting: false, pushTimer: null, pushedAt: -Infinity,
@@ -317,12 +318,17 @@ const PAGE_ID = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toS
 async function request(method, path, body) {
   const writes = method !== "GET";
   if (writes) state.writing += 1;
+  // Never waits for ever (B2a, `R.requestTimeout`): /health 4 s, any other
+  // GET 30 s; a write as long as the agent takes.
+  const limit = R.requestTimeout(method, path);
   try {
     const response = await fetch(path, {
       method, cache: "no-store",
       headers: { "x-sushi-rig-page": PAGE_ID, ...(body ? { "content-type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
+      signal: limit && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(limit) : undefined,
     });
+    if (path === "/health") state.heardAt = Date.now();
     let data = null;
     try { data = await response.json(); } catch { /* not JSON: said below */ }
     // A write of this page's that the agent logged: kept, so the log's entry
@@ -339,7 +345,8 @@ async function request(method, path, body) {
     };
   } catch (error) {
     if (writes) state.elsewhereBlindUntil = Date.now() + ELSEWHERE_BLIND_MS;
-    return { ok: false, status: 0, body: null, reason: `the agent did not answer (${error.message})` };
+    const said = error && error.name === "TimeoutError" ? `no answer in ${limit / 1000} s` : error.message;
+    return { ok: false, status: 0, body: null, reason: `the agent did not answer (${said})` };
   } finally {
     if (writes) { state.writing -= 1; state.lastWriteEnd = Date.now(); undoPressesGo(); }
   }
@@ -8236,6 +8243,16 @@ function deskPastItems(past) {
   return shown;
 }
 
+// When the agent was last heard (B2a), drawn again as each second passes
+// while it is not answering (looked at twice a second, so none is skipped):
+// the polls that fail come only every five.
+let deskHeardDrawn = null;
+setInterval(() => {
+  if (state.screen !== "desk" || !deskHeardDrawn) return;
+  const heard = R.deskHeard(state.health, state.heardAt, Date.now());
+  if ((heard && heard.label) !== deskHeardDrawn) render();
+}, 500);
+
 function renderDesk(regions, model = null, unsaved = null) {
   const health = state.health;
   const live = state.live;
@@ -8288,14 +8305,18 @@ function renderDesk(regions, model = null, unsaved = null) {
   if (rigBody.config_name) deskLastName = rigBody.config_name;
   deskText(regions.rigName, rig.name);
   deskText(regions.rigWord, rig.word);
-  const measured = R.deskMeasured(health, live);
+  // While the agent is not answering, when it was last heard, in
+  // "Unmeasured"'s place (B2a): a stale page says how stale it is.
+  const heard = R.deskHeard(health, state.heardAt, Date.now());
+  deskHeardDrawn = heard ? heard.label : null;
+  const measured = heard || R.deskMeasured(health, live);
   deskText(regions.rigMeasured, measured.label);
   regions.rigMeasured.title = measured.title;
   regions.rigWell.title = [rig.title, measured.title, regions.rigWell.dataset.opens].filter(Boolean).join("\n");
   regions.rigWell.dataset.tone = rig.tone;
   renderDeskRigKeys(regions, unsaved);
 
-  const lamps = R.deskLamps(health, live, record);
+  const lamps = R.deskLamps(health, live, record, heard);
   for (const l of lamps) {
     const el = regions.lamps.get(l.key);
     el.dataset.state = l.state;

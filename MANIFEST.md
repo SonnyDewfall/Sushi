@@ -11170,3 +11170,23 @@ setlists.md (`HELP.setlists`, "About setlists"), last, filling the fourth
 row of three, so no key moved. Tests: the decision (`deskHelpLinks`,
 `helpLink`) and the key in Chromium to the guide and Back to the desk.
 **Not run** on the rig or a phone. *(2026-12-08)*
+
+**The agent not answering, said and timed (the rig review of 4 Dec 2026,
+B2a and B2b, the page's half).** *Fixed.* The page's `fetch` had no limit,
+so a hung agent, or the laptop's Wi-Fi gone, left the desk on "Up" for as
+long as it lasted (observed in the review: 30 s of a stopped clock). A GET
+now has one (`R.requestTimeout`): /health 4 s, any other 30 s, longer than
+the agent's own 20 s for a read of Sushi so that a slow Sushi is said in
+its words; a write has none. With /health unanswered the Rig plate reads
+Not answering, and beside it, in "Unmeasured"'s place, when the agent was
+last heard ("5 s ago", counting; `R.deskHeard`), also in the Agent lamp's
+title; the line's words stay "Agent: not answering", so it is one message
+while it lasts. What writes is faded, as the agent being gone already made
+it. *Held.* A child of the run gone with no crash record, as after an agent
+restarted and adopted the rig, was shown only on the old desk; the desk is
+every screen now, and a test holds it red on the laptop and the phone.
+Tests: the limits, the words, a hung /health at 1280x800 and 390x844
+(Not answering within 7 s, counting, Start and Save faded, Up again once
+answered), and the dead child at both; each fails without its fix.
+**Not run** on the rig: the hang was a /health left unanswered in Chromium,
+not a stopped agent or a dropped Wi-Fi. *(2026-12-08)*

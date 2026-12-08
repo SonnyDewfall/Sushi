@@ -1354,6 +1354,36 @@ export function duration(seconds) {
   return `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
+// How long a GET may wait for the agent (the rig review of 4 Dec 2026, B2a:
+// a hung agent, or the laptop's Wi-Fi gone, left the page frozen on "Up",
+// as `fetch` has no limit of its own). /health, the poll's first question,
+// 4 s: past it the agent is not answering, and the page says so and fades
+// what writes. Every other GET 30 s, longer than the agent's own 20 s for
+// a read of Sushi (/live), so a slow Sushi is said in the agent's words,
+// not as an agent gone; and never for ever. A write has no limit: what it
+// asks (a switch, a restart) can take its time, and it is the agent's to
+// end. In ms, or null for none.
+export const HEALTH_TIMEOUT_MS = 4000;
+export const GET_TIMEOUT_MS = 30000;
+export function requestTimeout(method, path) {
+  if (method !== "GET") return null;
+  return path === "/health" ? HEALTH_TIMEOUT_MS : GET_TIMEOUT_MS;
+}
+
+// When the agent was last heard from (B2a): `heardAt`, the time (ms) /health
+// last had an answer of any kind, shown while /health is not answering, so
+// a stale page says how stale it is. In the Rig plate's place beside its
+// state (where "Unmeasured" goes with a rig up): "5 s ago", "2 min ago";
+// "Never" where no answer came since the page opened. Null while the agent
+// answers, or before the first question has had its answer or failure.
+export function deskHeard(health, heardAt, now) {
+  if (!health || health.ok) return null;
+  if (!isNumber(heardAt)) return { label: "Never", title: "The agent has not answered since this page opened." };
+  const s = Math.max(0, Math.floor((now - heardAt) / 1000));
+  const ago = s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`;
+  return { label: `${ago} ago`, title: `Last heard from the agent ${ago} ago.` };
+}
+
 // Whether to ask /live at all (#111). Only for a rig the agent says is up and
 // not changing: with none up, /live can only answer 503, and asking once a
 // second filled the console with errors (110 in one session on the rig
@@ -5518,13 +5548,16 @@ function lastErrorLamp(e, rig, live) {
 // from /health and /live themselves, and from GET /record (`record`, the
 // page's answer, null when not read). A lamp is red whatever was dismissed
 // on the rack (#261 hides what is said there, never that it is so).
-function deskRead(health, live = null, record = null) {
+function deskRead(health, live = null, record = null, heard = null) {
   const label = Object.fromEntries(DESK_LAMPS);
   const lamp = (key, state, word, title) => ({ key, label: label[key], state, word, title });
   if (!health || !health.ok) {
     const why = health ? `The agent is not answering: ${health.reason || "no reason given"}` : "Asking the agent for the rig";
+    // When it was last heard (B2a), in the title: the lamp's word, and so
+    // the line's, stays the same while it lasts.
+    const when = heard ? ` ${heard.title}` : "";
     return { past: [], lamps: DESK_LAMPS.map(([key]) => key === "agent"
-      ? lamp(key, health ? "bad" : "off", health ? "not answering" : "asking", `Agent: ${health ? "not answering" : "asking"}. ${why}.`)
+      ? lamp(key, health ? "bad" : "off", health ? "not answering" : "asking", `Agent: ${health ? "not answering" : "asking"}. ${why}.${when}`)
       : lamp(key, "off", "not known", `${label[key]}: not known. ${why}.`)) };
   }
   const agent = health.body.agent || {};
@@ -5661,8 +5694,8 @@ function deskRead(health, live = null, record = null) {
   return { lamps, past };
 }
 
-export function deskLamps(health, live = null, record = null) {
-  return deskRead(health, live, record).lamps;
+export function deskLamps(health, live = null, record = null, heard = null) {
+  return deskRead(health, live, record, heard).lamps;
 }
 
 // What is said once on the message line and lights nothing, `[{id, ok,
