@@ -514,3 +514,18 @@ def test_every_link_inside_the_served_guide_resolves_and_keeps_the_screen(screen
     pictures = {f"/help/img/{p.name}" for p in (GUIDE / "img").iterdir()}
     assert pictures <= set(checked), "every picture of the guide is shown on a page"
     assert checked.get("/ui/guide.css") == 200
+
+
+def test_the_from_the_page_sends_is_the_one_guide_py_says_and_takes():
+    """guide.py's docstrings described the old screens' `from`s after the
+    desk replaced them. Held to the page: every link the page makes into the
+    guide is made from `desk` (`helpLink(…, "desk")`), every `from` rig.js can
+    put on one is one `BACK` takes, and the module's docstring names `desk`
+    as the one the page sends."""
+    static = Path(guide.__file__).parent / "ui" / "static"
+    source = (static / "rig.js").read_text() + (static / "app.js").read_text()
+    calls = re.findall(r"(?<!function )helpLink\(\s*[^,()]+,\s*([^)]+)\)", source)
+    assert calls and set(calls) == {'"desk"'}, calls
+    help_from = re.search(r"const HELP_FROM = \{([^}]*)\}", source).group(1)
+    assert set(re.findall(r':\s*"([^"]+)"', help_from)) <= set(guide.BACK)
+    assert "The page sends one: `desk`." in guide.__doc__
