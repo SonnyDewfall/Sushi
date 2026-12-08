@@ -86,8 +86,12 @@ From the top:
   (past 999% and 9999 xruns, ">999%" and ">9999", the count in the title), and beside them,
   on the laptop only, the **Visualiser** key: one press shows the visualiser now, as Help's
   Show now does; where it cannot start here it is faded in place, its title says why and a
-  press says it on the message line (`deskVisualiserKey`, from screensaver.js's `why`). A phone
-  has none: the visualiser needs a window at least 900 px wide. The owner chose this layout
+  press says it on the message line (`deskVisualiserKey`, from screensaver.js's `why`). The
+  desk stacked has none (932 px wide or less). A phone could never show it, held either way
+  (sideways, 912 to 932 px is wide enough): it opens the agent over the network, which is no
+  secure context, so it cannot hear the rig. A laptop window 900 to 932 px wide is stacked, so
+  it has no key, but still shows the visualiser after the idle time and from Help's Show now.
+  The owner chose this layout
   on 8 Dec 2026: Load 216 px, Status 234 and Master 126 (they were 126, 270 and 180), the Rig
   plate as it was, every lamp's word, the load and the master's value whole.
   **Master**: the master fader and its value (below, under Dials and faders). **Mute**: Mute all,
@@ -903,8 +907,10 @@ page saying so and where it looked (`guide.py` says why they are not hidden).
 ## The visualiser
 
 A screensaver for the laptop (#176): after a spell with no pointer, touch or
-key on the page (30 s unless set otherwise; 10 s before 8 Dec 2026,
-and a browser that kept its own time keeps it), a visualisation fills
+key on the page (30 s unless set otherwise; 10 s before 8 Dec 2026. The
+whole setting was always kept, so a browser holding 10 s it was never asked
+for waits 30 s now; a time typed in Help is kept, marked `idleSet`), a
+visualisation fills
 the window and moves with the guitar. Any input puts the page back at once,
 and that input reaches nothing under it. Its settings are the Visualiser
 section of the panel's Help tab, kept in this browser (`sushi-rig.visualiser`
@@ -1079,16 +1085,27 @@ release went to another window, as with Alt+Tab or Ctrl+T, is never seen to
 come up), and a ceiling ends it whatever is held. Found in review: without
 both, the invisible visualiser took every click until a reload.
 
-**While a rig is brought up (#230).** When `/health` says a command runs
-(`agent.busy`) and no rig is up (`R.visualiserRestarting`: a restart's or a
-switch's silence between its down and its up, or a Start), the laptop shows
+**While a rig is brought up (#230).** When `/health` says a command that
+brings a rig up runs (`agent.busy`) and no rig is up
+(`R.visualiserRestarting`): a Start (`up`), or one that can restart a rig
+(`R.VISUALISER_RESTARTS`: a restart, a switch, a reload, Add amp, a revert,
+an undo, a song change, a channel loaded or removed) between its down and
+its up, when a rig was up as it began (`R.visualiserCommand`, kept from one
+answer to the next; a page opened during one takes it as not). Any other
+command (a setlist's or a rig file's edit, a save, the amp's model) and any
+command run with no rig (each is refused at once, `no_rig`) show nothing,
+so nothing covers the desk and swallows a press (#333's review). One
+/health that goes unanswered changes nothing, so a showing is not closed
+and opened again with a fresh ceiling. Then the laptop shows
 it at once, without the idle time, if it is on and can run here
 (`R.visualiserRestartGate`: the gate without the rig, which is not up yet,
 and without the microphone, which it does not use). It hears nothing then:
 no capture is opened and no tap asked for, so nothing is added to the graph
 the start is wiring, and an interface that goes and comes back mid-restart
 has nothing open to break; it draws its look on silence. One that was
-showing and listening lets its input go and draws on. When the command
+showing and listening lets its input go and draws on, as does one still
+opening its input when the command begins: once it opens it is stopped, and
+the tap is let go. When the command
 ends, however it ended (the rig up, the previous rig brought back by #324,
 or the failure), the desk is back at once, so a failure is on the message
 line, never behind it; then a whole idle time passes before it can show
@@ -1096,7 +1113,8 @@ again. After `R.VISUALISER.restartMax` (60 s) it gives the desk back
 whatever the start does. A touch or a key puts it away as ever, and it is
 not shown again for that start. A switch that goes live (the rig up
 throughout), a restart refused before anything stopped (#324) and a Stop
-(the rig up until the command is done) show nothing. The Help tab's note
+(the rig up until the command is done, and `down` is never one that brings
+a rig up) show nothing. The Help tab's note
 says "Shown while the rig starts" while it does. `test_ui_visualiser.py`
 holds it, with the agent held between a restart's down and up, and the
 desk's own Start against the stand-in's start held 3 s.
@@ -1107,7 +1125,14 @@ page is reloaded or the **Visualiser** switch is turned on again; the note says 
 browser takes the WebGL context away (`webglcontextlost`), it stops, says so,
 and starts afresh on a new canvas next time; a second loss leaves it off
 until a reload. A stop that comes while the context is still resuming wins:
-nothing is drawn after it.
+nothing is drawn after it. Help's note says either in a few words of its own,
+"Stopped by a glitch" or "Could not start here" (`R.visualiserShort`), not
+"Stopped" or "Off", which read as switched off. On a window at least 900 px
+wide with it on, WebGL is probed once (a canvas of its own, let go at once)
+and the microphone's permission read from `navigator.permissions` (which
+never prompts) as the page loads, so a software renderer, no WebGL 2 or a
+refused microphone fades the key with its reason from the start; a Show now
+the gate refuses only at its start says the reason on the message line.
 
 **The library.** [butterchurn](https://github.com/jberg/butterchurn) 2.6.7,
 MIT, vendored byte for byte under `ui/static/vendor/butterchurn-2.6.7/` with

@@ -3755,16 +3755,23 @@ export function visualiserIdle(value) {
 }
 
 // The settings kept in this browser (localStorage), from what was kept:
-// `{on, idle, input: {deviceId, label} | null, channel: 0 | 1 | null, look}`,
-// `look` one of `lookChoices()`'s values (random unless one was picked).
-// On unless turned off; anything unreadable is the default, never a throw.
+// `{on, idle, idleSet, input: {deviceId, label} | null, channel: 0 | 1 | null,
+// look}`, `look` one of `lookChoices()`'s values (random unless one was
+// picked). On unless turned off; anything unreadable is the default, never
+// a throw. `idleSet`: the idle time was set by hand (Help's Idle time). The
+// whole object was always kept, so most browsers hold the old default, 10
+// s, as if chosen: one not set by hand is taken as the default now (30 s,
+// #333's review), and kept so at the next write.
+export const VISUALISER_OLD_IDLE = 10;
 export function visualiserSettings(text) {
-  const out = { on: true, idle: VISUALISER.idleDefault, input: null, channel: null, look: "random" };
+  const out = { on: true, idle: VISUALISER.idleDefault, idleSet: false, input: null, channel: null, look: "random" };
   let kept = null;
   try { kept = JSON.parse(text); } catch { return out; }
   if (!kept || typeof kept !== "object" || Array.isArray(kept)) return out;
   if (kept.on === false) out.on = false;
+  out.idleSet = kept.idleSet === true;
   out.idle = visualiserIdle(kept.idle) ?? out.idle;
+  if (!out.idleSet && out.idle === VISUALISER_OLD_IDLE) out.idle = VISUALISER.idleDefault;
   if (kept.input && typeof kept.input.deviceId === "string" && kept.input.deviceId)
     out.input = { deviceId: kept.input.deviceId, label: typeof kept.input.label === "string" ? kept.input.label : "" };
   if (kept.channel === 0 || kept.channel === 1) out.channel = kept.channel;
@@ -3777,18 +3784,48 @@ export function visualiserRigRunning(health) {
   return !!(health && health.ok && health.body && (health.body.rig || {}).running);
 }
 
-// Whether the agent is bringing a rig up (#230): a command runs (`busy`)
-// and no rig is up yet. That is a restart's or a switch's silence between
-// its down and its up, and a Start; not a switch that goes live (the rig
-// stays up throughout), a restart refused before anything stopped (#324:
-// "Nothing was stopped", the rig up throughout), nor a Stop (the rig is up
-// until the command is done, and then nothing runs). Over the moment the
-// command ends, however it ended: the rig back, the previous rig brought
-// back (#324), or the failure, which the desk then shows.
-export function visualiserRestarting(health) {
+// The agent's commands (its `busy`) that bring a rig up. A Start (`up`)
+// brings one from nothing. The rest can take a rig down and bring it, or
+// the next, back (agent.py: each runs a restart or a switch by restart),
+// so they bring a rig up only when one was up as they began: with none,
+// each is refused at once ("nothing to restart", `no_rig`). Every other
+// command (a Stop, a setlist's or a rig file's edit, a save, the amp's
+// model, the pedals followed) never brings a rig up, and runs with none.
+export const VISUALISER_STARTS = ["up"];
+export const VISUALISER_RESTARTS = ["restart", "switch", "reload", "amp add", "revert", "undo",
+  "song change", "channel load", "channel remove"];
+
+// Whether the agent is bringing a rig up (#230): a command that does so
+// runs and no rig is up yet. `wasUp`: whether a rig was up as the command
+// began (`visualiserCommand`). That is a restart's or a switch's silence
+// between its down and its up, and a Start; not a switch that goes live
+// (the rig stays up throughout), a restart refused before anything stopped
+// (#324: "Nothing was stopped", the rig up throughout), a Stop (the rig is
+// up until the command is done, and then nothing runs), nor any command
+// run with no rig. Over the moment the command ends, however it ended: the
+// rig back, the previous rig brought back (#324), or the failure, which
+// the desk then shows.
+export function visualiserRestarting(health, wasUp = false) {
   if (!(health && health.ok && health.body)) return false;
   const busy = (health.body.agent || {}).busy;
-  return typeof busy === "string" && busy !== "" && !(health.body.rig || {}).running;
+  if (typeof busy !== "string" || (health.body.rig || {}).running) return false;
+  return VISUALISER_STARTS.includes(busy) || (wasUp === true && VISUALISER_RESTARTS.includes(busy));
+}
+
+// The page's account of the agent's command, from one /health answer to
+// the next: `{busy, wasUp, running, restarting}`, `prior` the last one
+// (null at first). `wasUp` is whether a rig was up at the last answer
+// before the command was seen; a page opened during one takes it as not.
+// An answer that did not come keeps the last account whole, so one missed
+// poll does not close a showing and open another with a fresh ceiling.
+export function visualiserCommand(prior, health) {
+  const none = { busy: null, wasUp: false, running: false, restarting: false };
+  if (!(health && health.ok && health.body)) return prior || none;
+  const raw = (health.body.agent || {}).busy;
+  const busy = typeof raw === "string" && raw !== "" ? raw : null;
+  const running = !!(health.body.rig || {}).running;
+  const wasUp = !busy ? false : prior && prior.busy === busy ? prior.wasUp : !!(prior && prior.running);
+  return { busy, wasUp, running, restarting: visualiserRestarting(health, wasUp) };
 }
 
 // Whether it may show for a rig being brought up: `visualiserGate`, but
@@ -8297,13 +8334,31 @@ export function deskVisualiser(v) {
   };
 }
 
+// The visualiser's reason in a few words, for Help's note and the key's
+// press. Stopped by a glitch, or unable to start here, has words of its
+// own: cut as a refusal is (`shortSaid`), they would read "Stopped" and
+// "Off", as if it had been switched off (#333's review).
+export const VISUALISER_TRIPPED_SHORT = "Stopped by a glitch";
+export const VISUALISER_BROKEN_SHORT = "Could not start here";
+export function visualiserShort(why, max = 40) {
+  if (typeof why !== "string" || !why) return "";
+  if (why.startsWith("Stopped: the rig glitched")) return VISUALISER_TRIPPED_SHORT;
+  if (why.startsWith("Off: ")) return VISUALISER_BROKEN_SHORT;
+  return shortSaid(why, max);
+}
+
 // The Load plate's Visualiser key (the owner's choice of 8 Dec 2026: the
 // Load plate wider, the key beside its well, Status and Master narrower).
 // One press shows the visualiser now, as Help's Show now does. Drawn on the
 // laptop always, in one place at one size: where the visualiser cannot
 // start here it is faded, its title says why, and a press says it on the
-// message line. A phone has none (`stacked`: null): the visualiser needs a
-// window at least VISUALISER.minWidth wide, which a phone's never is.
+// message line. The desk stacked has none (`stacked`: null): up to
+// DESK_PHONE_MAX px wide, a phone held either way (sideways, 912 to 932
+// px, wider than VISUALISER.minWidth) and a laptop window that narrow. A
+// phone could never show it: it opens the agent over the network, not at
+// localhost, so it is no secure context and cannot hear the rig. A laptop
+// window 900 to 932 px wide is stacked, so it has no key, but still shows
+// the visualiser after its idle time and from Help's Show now.
 // `v` is what screensaver.js last said (`{settings, devices, note, phase,
 // why}`), or null before it has: `why`, its gate's reason, or null.
 const DESK_VIS_KEY_TITLE = "Show the visualiser now, rather than after the idle time. Its settings are in Help, which Load opens.";
@@ -8312,7 +8367,7 @@ export function deskVisualiserKey(v, stacked) {
   let off = null;
   if (!v) off = { text: "Not ready", title: "The visualiser has not loaded yet." };
   else if (v.why === "Off.") off = { text: "Visualiser off", title: "The visualiser is off: turn it on in Help, which Load opens." };
-  else if (v.why) off = { text: shortSaid(v.why, 60).replace(/\.$/, ""), title: v.why };
+  else if (v.why) off = { text: visualiserShort(v.why, 60).replace(/\.$/, ""), title: v.why };
   return { label: "Visualiser", aria: "Show the visualiser", off, title: off ? `${DESK_VIS_KEY_TITLE}\n${off.title}` : DESK_VIS_KEY_TITLE };
 }
 
