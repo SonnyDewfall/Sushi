@@ -1299,8 +1299,12 @@ def test_nothing_moves_through_the_rig_down_and_up_recording_a_song_a_message_an
                 expect(p.locator(".desk-rack .desk-tab")).to_have_count(0)
 
             def leave(p):
-                agent_client.ask(s.url, "POST", "/rig/up", {"config_name": "electric_board", "rig": True})
+                # Up as the walk found it: `up` follows only the setlist it
+                # is asked for (none without), as the desk's Start now asks.
+                agent_client.ask(s.url, "POST", "/rig/up", {"config_name": "electric_board", "rig": True,
+                                                           "setlist": "friday-crown", "song": 2})
                 expect(p.locator(".desk-power")).to_have_text("Stop")
+                expect(p.locator(".desk-song-count")).to_have_text("3 / 12 · friday-crown")
                 expect(p.locator(".desk-rack .desk-tab")).to_have_count(7)
             return {"the rig down": (enter, leave)}
 

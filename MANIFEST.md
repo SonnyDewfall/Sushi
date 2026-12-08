@@ -10891,7 +10891,7 @@ of that rig sends `setlist` and `song` with it (`R.deskStartResume`), its
 title saying so; a Leave, or another rig started, drops what was kept, and
 a Start the agent refuses as `gone` drops it too. The stand-in's `up` now
 follows only the setlist it is asked for (`UiSave.came_up`), as `up` does,
-which it did not model before. *Being in one.* While a setlist plays the
+which it did not model before; the phone's walk through the rig down and up (`test_ui_desk_phone.py`) now brings the rig up in the setlist it found it in, as the desk's Start does, since its song states that follow need one playing. *Being in one.* While a setlist plays the
 Song plate's legend says "Setlist" (else "Song"), the well is lit amber
 and its count bold amber (`R.deskSong`'s `playing` and `legend`), and its
 title says how to leave: the well opens the Setlists tab, whose Leave is
