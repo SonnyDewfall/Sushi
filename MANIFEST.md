@@ -11092,6 +11092,48 @@ the FBV, so whether a reopened client reads again after a real -ENOSPC is
 from the review's reading of ALSA, not seen. A link to Sushi taken down by
 hand is made again by a reopen, as it is by a restart. *(2026-12-08)*
 
+**The quantum's one-line rollback made one line, and what was left of it
+(review of the quantum piece).** *Before:* four tests in `test_quantum.py`
+pinned a literal 128, so `QUANTUM = 256` turned CI red; nothing showed that
+`prepare_launch` hands its quantum to `plan_children` (taken out, every test
+still passed, and the state file would say 64 while the rig ran at the
+default); doctor expected the default of an orphaned rig, whose quantum
+`describe_rig` does not say, and blamed an override; an unlinked Carla that
+would not stop was answered with `pid` None, as if none ran; `quantum_requested`
+outliving a later change of `QUANTUM` was not said; and a few figures still
+spoke of 256. *Now:* those tests are written in terms of `QUANTUM`, and the
+pin checks only that it is one of `QUANTA`; with `QUANTUM = 256` the whole
+non-UI suite passed (the one failure, `test_rigfile`'s midi-map load, needs a
+`./sushi` this checkout lacks, and fails at 128 alike). A test calls the real
+`prepare_launch` with `quantum=64` on a frozen rig and finds 64 asked of Sushi,
+the amp and the recorder. Doctor reads an orphaned rig's quantum from the
+state file (256 when it has none). The surviving Carla's pid is returned.
+commands.md says a quantum asked for stays asked for, and that `down` then
+`up` clears it. The ramp's margin, the design note's buffer, the take offset
+(measured at 256) and the play log's `event` row are worded for 128; the hung
+stop's bound is 1.5 s. Each new test was shown failing with its change taken
+out. **Not run**: anything on the rig. *(2026-12-08)*
+
+**The MIDI reopen said each fault, and kept its link (review of B7).**
+*Before:* what the reopen had said was kept for the whole listening, so after
+one fault and its recovery a second fault was silent, and the last line on
+stderr said "read again" over dead pedals; a reopen that found the pedal
+unplugged kept `reopen_in` while it waited, and never said "read again" once
+it was plugged in; nothing showed the reopen asked for the link to Sushi
+again. *Now:* a fault is said at the listener's first failure, which starts
+again only after 30 s of reading, and its recovery once, from whether the
+failure was said rather than from the port's state; waiting for an unplugged
+pedal clears `reopen_in`. A link to Sushi taken down by hand comes back with
+the reopened port, as it does with a restart: said in `AlsaPort`'s docstring,
+its problem text and the docs. Tested: fault, recovery, fault, recovery as
+four lines and a flap as none; an unplugged reopen waiting untimed and said
+when it reads; the reopen asking for the same link, through the listener and
+the agent; and a reopened `AlsaPort` subscribing to the FBV again through the
+stand-in for alsa-midi. The first two were shown failing on the code
+before; the link tests with the link dropped from the reopen, and the
+`AlsaPort` one with the reopen taken out.
+**Not run**: a real sequencer and the FBV. *(2026-12-08)*
+
 **The laptop kept awake while a rig is up (rig review of 4 Dec, B6).**
 *Before:* nothing held logind off while a rig played, so the laptop sleeping,
 idling into suspend or suspending when its lid closed stopped the sound;

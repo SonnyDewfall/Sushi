@@ -1417,7 +1417,9 @@ class AlsaPort:
       is not made again for that Sushi (`_by_hand`, its client number): a
       Sushi that goes, or a Sushi of another client number, lifts it, so the
       next Sushi is linked whichever ALSA announces first, the link going
-      or Sushi going (#210's review).
+      or Sushi going (#210's review). It is this port's: a port the
+      listener opens again after a read error (B7) is a new one, and makes
+      the link again, so a link taken down by hand comes back then.
 
     The link outlives the port: it is the pedal's and Sushi's, and goes when
     either does. `linked` is whether the pedal reaches an input of Sushi's,
@@ -1524,7 +1526,8 @@ class AlsaPort:
             said.append(f"the agent's own link {where(dest)} taken down, as it is not asked for now")
         if target is not None and target[0] == self._by_hand and target not in held:
             problem = ("the link was taken down (by hand?), and is left down while that Sushi runs; it is "
-                       "made again for the next Sushi, or when the rig is next brought up, restarted or switched")
+                       "made again for the next Sushi, when the rig is next brought up, restarted or switched, "
+                       "or when the pedal's port is opened again after a read error")
         elif target is not None and target in held:
             how = ("linked by the agent" if _made(source, target)
                    else "linked already, not by this agent, and left as it is")

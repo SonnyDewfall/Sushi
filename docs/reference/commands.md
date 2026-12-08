@@ -73,7 +73,11 @@ at 128 and 15.7 ms at 64, and an empty Sushi added nothing measurable. Lower is
 less latency and more wakeups, so more xruns on a busy laptop. `restart
 --quantum N` brings the rig back at another; a plain `restart` and a switch by
 restart keep one asked for, and a start that asked for none comes back on what
-`QUANTUM` says then. The state file, `status` and the agent's `GET /rig` say
+`QUANTUM` says then. One asked for stays asked for, even when it is the
+default: after `restart --quantum 128` the state file keeps
+`quantum_requested: 128`, so every later restart and switch by restart comes
+back at 128 even once `QUANTUM` says 256. To let a rig take `QUANTUM` again,
+`down` and then `up` without `--quantum`. The state file, `status` and the agent's `GET /rig` say
 the quantum the run asked for (`quantum`); the agent's play log says it at each
 start and restart, and its samples say the one PipeWire granted. `doctor` checks Sushi's node
 against the running rig's. Going back to 256 for every start is the one line

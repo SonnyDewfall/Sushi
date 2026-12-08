@@ -279,7 +279,8 @@ guitar's audio, not a hex pickup), pluck to synth note was:
   10–20 ms on the low E, and less on the high strings. That's an estimate, not
   a measurement. Premier Guitar puts the TriplePlay level with Roland's
   current systems, or slightly faster.
-- **The rig's own buffer** (about 5 ms) and **the synth's attack** add to
+- **The rig's own buffer** (about 5 ms at a quantum of 256, about 2.7 ms at
+  128, the default since 8 Dec 2026) and **the synth's attack** add to
   that.
 - **Layering under dry guitar** should hide much of it, as the dry channel
   does for the octave. That's expected, not yet heard.

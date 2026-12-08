@@ -890,9 +890,13 @@ controller and what ALSA does list, and not retried until the next `up` or
 port that fails to read once open (the sequencer's input overflowing, say) is
 closed and opened again after 1 s, then 2 s, then every 5 s, the pedals off
 meanwhile: `failed`, with the wait (`reopen_in`) and the count
-(`read_failures`, which stays once it reads again). Said once on stderr, and
-once when it reads again, however many tries it takes; a port that reads for
-30 s starts again at 1 s. Shown with stand-in ports, not yet with a real
+(`read_failures`, which stays once it reads again); a try that finds the
+pedal unplugged waits for it, `reopen_in` null. Each fault is said once on
+stderr, and once when it reads again, however many tries it takes; a port
+that reads for 30 s starts again at 1 s, and a failure before then is the
+same fault, counted and not said again. The port opened again subscribes to
+the pedal again and asks for the same link to Sushi, so a link taken down by
+hand is made again. Shown with stand-in ports, not yet with a real
 sequencer.
 `heard` and `last` (the last message and what it did) are what to
 read when a pedal seems to do nothing. Channels are counted from 0 there, as

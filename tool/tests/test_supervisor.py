@@ -1956,7 +1956,9 @@ def test_an_unlinked_carla_that_would_not_stop_is_not_linked_dry_beside(dry_worl
         return out
 
     result, dry, problems = run(go())
-    assert not result.ok and result.code == "not_linked" and result.pid is None, result
+    stopped = [e[1] for e in world.events if e[0] == "stop"]
+    assert not result.ok and result.code == "not_linked", result
+    assert result.pid == stopped[0], "the Carla still running, not None (#334's review)"
     assert [e[0] for e in world.events] == ["unlink", "carla", "stop"], "not linked dry beside it"
     assert not (dry or {}).get("links")
     assert "would not stop" in result.reason and "SILENT" in result.reason

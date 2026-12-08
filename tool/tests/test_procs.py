@@ -458,7 +458,9 @@ def test_a_hung_stop_kills_a_stopped_member_at_half_a_second(tmp_path, monkeypat
         # The check can land on the step's last tick (5 runs in 7 here sent
         # none): a SIGCONT then goes out with SIGKILL, too late to act on.
         assert sent in (["SIGINT", "SIGKILL"], ["SIGINT", "SIGCONT", "SIGKILL"]), sent
-        assert procs.FROZEN_GRACE <= took < 2 * procs.FROZEN_GRACE, f"{took:.2f}s"
+        # Under the SIGKILL step's own 2 s, with room for a loaded runner
+        # (#334's review): a SIGKILL that waited out the escalation fails.
+        assert procs.FROZEN_GRACE <= took < 3 * procs.FROZEN_GRACE, f"{took:.2f}s"
     finally:
         if child.poll() is None:
             child.kill()

@@ -601,6 +601,72 @@ def test_a_listener_told_to_stop_while_it_waits_to_reopen_stops_at_once():
     assert events.empty(), "no second open"
 
 
+def test_a_reopen_asks_for_the_link_to_sushi_again():
+    """#336's review: the port opened again after a read error is asked for
+    the same link to Sushi's input as the first, so the pedal reaches Sushi
+    again however its link went."""
+    asked: queue.Queue = queue.Queue()
+    first = FakePort()
+    handed = iter([first, FakePort()])
+
+    def open_port(name, link=None):
+        asked.put((name, link))
+        return next(handed)
+
+    listener = ml.Listener("FBV:FBV 1", open_port, post=lambda fn, *args: fn(*args), link=3,
+                           on_open=lambda: None, on_message=lambda m: None, on_failure=lambda exc, opened: None,
+                           on_reopen=lambda exc, failures, wait: None, reopen=(0.05,), poll=0.01)
+    listener.start()
+    try:
+        assert asked.get(timeout=2) == ("FBV:FBV 1", 3)
+        first.inbox.put(PortError("overflow"))
+        assert asked.get(timeout=2) == ("FBV:FBV 1", 3), "the link asked for again"
+    finally:
+        assert listener.stop(2)
+
+
+def test_a_reopened_alsa_port_subscribes_to_the_pedal_again(monkeypatch):
+    """#336's review: the reopen is a new `AlsaPort`, which subscribes to the
+    FBV by its name again (a new sequencer client, so the old subscription
+    is gone with the old one), and is given the link to Sushi asked for.
+    Through the stand-in for alsa-midi, with a read error from ALSA."""
+    import sys
+
+    alsa = FakeAlsa()
+    reading = alsa.SequencerClient.event_input
+
+    def event_input(self, prefer_bytes, timeout):
+        event = reading(self, prefer_bytes, timeout)
+        if isinstance(event, Exception):
+            raise event
+        return event
+
+    alsa.SequencerClient.event_input = event_input
+    alsa.ports.append(("FBV", "FBV 1", 24, 0))
+    monkeypatch.setitem(sys.modules, "alsa_midi", alsa)
+    opened: queue.Queue = queue.Queue()
+
+    def open_port(name, link=None):
+        port = ml.AlsaPort(name, link)
+        opened.put(port)
+        return port
+
+    listener = ml.Listener("FBV:FBV 1", open_port, post=lambda fn, *args: fn(*args), link=0,
+                           on_open=lambda: None, on_message=lambda m: None, on_failure=lambda exc, opened: None,
+                           on_reopen=lambda exc, failures, wait: None, reopen=(0.05,), poll=0.01)
+    listener.start()
+    try:
+        first = opened.get(timeout=2)
+        assert alsa.subscribed.count((24, 0)) == 1
+        alsa.events.put(alsa.ALSAError("No space left on device"))
+        second = opened.get(timeout=2)
+        assert second is not first and second.attached
+        assert alsa.subscribed.count((24, 0)) == 2, "subscribed to the FBV again"
+        assert second._sushi_port == 0, "and asked for the same link to Sushi"
+    finally:
+        assert listener.stop(2)
+
+
 def test_a_rig_to_switch_to_is_checked_to_compile_from_its_files(tmp_path, monkeypatch):
     """What a switch checks before taking the running rig down: the real
     files, through the real compiler, without a pw-dump or a Sushi. One
