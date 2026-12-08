@@ -83,7 +83,13 @@ From the top:
   so. Beside the rig's state, "Unmeasured" says that up is not proof of
   sound (#49, #316).
   **Load**: the load and xruns pw-top reads (`/rig/load`), on a plate of their own, never cut
-  (past 999% and 9999 xruns, ">999%" and ">9999", the count in the title).
+  (past 999% and 9999 xruns, ">999%" and ">9999", the count in the title), and beside them,
+  on the laptop only, the **Visualiser** key: one press shows the visualiser now, as Help's
+  Show now does; where it cannot start here it is faded in place, its title says why and a
+  press says it on the message line (`deskVisualiserKey`, from screensaver.js's `why`). A phone
+  has none: the visualiser needs a window at least 900 px wide. The owner chose this layout
+  on 8 Dec 2026: Load 216 px, Status 234 and Master 126 (they were 126, 270 and 180), the Rig
+  plate as it was, every lamp's word, the load and the master's value whole.
   **Master**: the master fader and its value (below, under Dials and faders). **Mute**: Mute all,
   lit red while muted. **Mode**: Play and Edit (below).
 - **The message line, with Undo.** One line of fixed height that tells:

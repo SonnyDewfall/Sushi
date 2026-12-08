@@ -110,7 +110,9 @@ def checkout(served, setlist=True):
 
 def desk(browser, served, size=LAPTOP, edit=False, ready=False, up=True, tuner=False, now=None):
     """The desk over `served`, drawn: in Play, or in Edit where `edit`. The
-    visualiser is off in this browser, so it never covers a picture. Waits
+    visualiser is on, as it is on a laptop, but kept to its longest idle
+    time (600 s), so it never covers a picture and the Load plate's key
+    reads as it would, ready with a rig up and faded with none. Waits
     until what every picture shows is drawn: the rig (`up`: up, else off),
     its load, the Record plate ready, and the tuner's note (`tuner`). `now`:
     the page's clock fixed there, in UTC."""
@@ -124,7 +126,7 @@ def desk(browser, served, size=LAPTOP, edit=False, ready=False, up=True, tuner=F
         page.route("**/record", lambda route: route.fulfill(json=READY)
                    if route.request.method == "GET" else route.continue_())
     page.goto(served.url + "/")
-    page.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
+    page.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: true, idle: 600 }))")
     page.evaluate(f"() => localStorage.setItem('sushi-rig.locked', '{'off' if edit else 'on'}')")
     page.reload()
     if up:
@@ -134,6 +136,8 @@ def desk(browser, served, size=LAPTOP, edit=False, ready=False, up=True, tuner=F
         expect(page.locator(".desk-rec-foot")).to_have_text(re.compile(r"^5 stems · 9 h left$"))
     else:
         expect(page.locator(".desk-power")).to_have_text("Start")
+    if size == LAPTOP:
+        expect(page.locator(".desk-vis-key")).to_have_attribute("aria-disabled", "false" if up else "true")
     if tuner:
         expect(page.locator(".desk-tuner-note")).to_have_text("A")
     time.sleep(STILL)

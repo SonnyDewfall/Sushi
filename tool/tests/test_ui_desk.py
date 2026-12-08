@@ -669,9 +669,11 @@ def test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions(brow
             else:
                 assert REGIONS[i] in ("Tuner", "Song", "Record"), REGIONS[i]
                 assert text.split("\n")[0] == REGIONS[i].lower()
-        # The mock-up's widths, and one screen: nothing scrolls.
+        # The mock-up's widths, and one screen: nothing scrolls. Status,
+        # Load and Master as the owner chose on 8 Dec 2026 for the Load
+        # plate's Visualiser key (they were 270, 126 and 180).
         widths = p.evaluate("() => [...document.querySelectorAll('.desk-top > .desk-plate')].map((e) => e.getBoundingClientRect().width)")
-        assert widths == [372, 270, 126, 180, 104, 136]
+        assert widths == [372, 234, 216, 126, 104, 136]
         assert p.evaluate("() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]") == [1280, 800]
         # The stand-in's run is an old one to the recorder (GET /record: v1):
         # the Record lamp is red, as the owner decided on 2 Dec, and so the
@@ -713,7 +715,8 @@ def test_load_is_never_crushed_and_reads_red_over_its_budget(browser):
             p = page.page
             fits = "(e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= e.parentElement.getBoundingClientRect().right"
             assert p.locator(".desk-load-value").evaluate(fits) and p.locator(".desk-xruns").evaluate(fits)
-            assert p.locator(".desk-load").bounding_box()["width"] == 126
+            assert p.locator(".desk-load").bounding_box()["width"] == 216
+            assert p.locator(".desk-load-well").bounding_box()["width"] == 100
 
             samples = []
 

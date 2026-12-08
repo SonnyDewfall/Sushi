@@ -27,7 +27,8 @@
 // The desk (#desk) hides the foot line and shows the same settings in its
 // panel's Help (the plan's pull request 12, its third part). After each
 // draw of the line this says what it holds (the "sushi-rig:visualiser"
-// event: `{settings, devices, note, phase}`), and a change there comes back
+// event: `{settings, devices, note, phase, why}`, `why` the gate's reason
+// it cannot start, or null: the Load plate's key reads it), and a change there comes back
 // as "sushi-rig:visualiser-set" (`{update}`, `{show: true}` or `{inputs:
 // true}`), made by the same functions as the line's own, so the one
 // setting, kept once, shows on both.
@@ -555,7 +556,8 @@ function drawSettings() {
   note.title = why;
   footer.dataset.phase = state.phase;
   document.dispatchEvent(new CustomEvent("sushi-rig:visualiser", { detail: {
-    settings: { ...s }, devices: devices.map((d) => ({ ...d })), note: { text: note.textContent, title: why }, phase: state.phase } }));
+    settings: { ...s }, devices: devices.map((d) => ({ ...d })), note: { text: note.textContent, title: why }, phase: state.phase,
+    why: state.why || null } }));
 }
 
 function changed(update) {

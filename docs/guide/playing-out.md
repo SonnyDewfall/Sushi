@@ -31,8 +31,8 @@ No password: anyone on these networks can open the page and change the rig.
 
 Type the address into the phone's browser exactly as printed, starting
 `http://`. The page on the laptop shows the same addresses in its **Help** tab
-(press the **LOAD** plate), under **Phone**; it says **Localhost only** when
-the agent was started without `--phone`.
+(press the load figures on the **LOAD** plate), under **Phone**; it says
+**Localhost only** when the agent was started without `--phone`.
 
 Docker's, virtual machines' and VPNs' networks are left out of the list: a
 phone is not on those.

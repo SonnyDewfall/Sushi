@@ -364,8 +364,12 @@ this time, choose the one that keeps it for this site instead, and in Firefox
 tick **Remember this decision** first. Then it will not ask again. Whatever input the question offers, the page then
 picks **Sushi rig output**, or the guitar's own input from the rig's machine file.
 
-Its settings are in the **Help** tab (press the **LOAD** plate), under
-**Visualiser**:
+On a laptop, the **Visualiser** key on the **LOAD** plate, beside the load,
+shows it straight away. Faded, it cannot start here: hover over it for why,
+or press it and the message line says.
+
+Its settings are in the **Help** tab (press the load figures on the **LOAD**
+plate), under **Visualiser**:
 
 - **Visualiser**: switch it off, or on. This browser remembers.
 - **Idle time**: how many seconds without a touch before it shows, 3 to 600.

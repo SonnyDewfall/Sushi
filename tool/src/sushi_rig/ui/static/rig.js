@@ -8223,6 +8223,25 @@ export function deskVisualiser(v) {
   };
 }
 
+// The Load plate's Visualiser key (the owner's choice of 8 Dec 2026: the
+// Load plate wider, the key beside its well, Status and Master narrower).
+// One press shows the visualiser now, as Help's Show now does. Drawn on the
+// laptop always, in one place at one size: where the visualiser cannot
+// start here it is faded, its title says why, and a press says it on the
+// message line. A phone has none (`stacked`: null): the visualiser needs a
+// window at least VISUALISER.minWidth wide, which a phone's never is.
+// `v` is what screensaver.js last said (`{settings, devices, note, phase,
+// why}`), or null before it has: `why`, its gate's reason, or null.
+const DESK_VIS_KEY_TITLE = "Show the visualiser now, rather than after the idle time. Its settings are in Help, which Load opens.";
+export function deskVisualiserKey(v, stacked) {
+  if (stacked) return null;
+  let off = null;
+  if (!v) off = { text: "Not ready", title: "The visualiser has not loaded yet." };
+  else if (v.why === "Off.") off = { text: "Visualiser off", title: "The visualiser is off: turn it on in Help, which Load opens." };
+  else if (v.why) off = { text: shortSaid(v.why, 60).replace(/\.$/, ""), title: v.why };
+  return { label: "Visualiser", aria: "Show the visualiser", off, title: off ? `${DESK_VIS_KEY_TITLE}\n${off.title}` : DESK_VIS_KEY_TITLE };
+}
+
 // ---------------------------------------------------------------- the desk on a phone (#desk)
 // The desk stacked for a narrow screen (the UI plan of 2 Dec 2026, its pull
 // request 13; the owner: "a phone always gets Option 1, stacked"; the
