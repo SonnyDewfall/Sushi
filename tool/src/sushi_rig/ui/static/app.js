@@ -101,6 +101,23 @@ function noteLastRig(health) {
   lastRig = next;
   try { localStorage.setItem(R.DESK_LAST_RIG_KEY, next); } catch { /* kept for this page only */ }
 }
+// The setlist the rig up was playing (`R.deskSetlistKept`), kept as the
+// last rig is, so Start after a Stop plays on in it.
+function readKeptSetlist() {
+  try { return R.deskSetlistKeptRead(localStorage.getItem(R.DESK_LAST_SETLIST_KEY)); } catch { return null; }
+}
+let keptSetlist = readKeptSetlist();
+function noteKeptSetlist(health) {
+  keepSetlist(R.deskSetlistKept(keptSetlist, health));
+}
+function keepSetlist(next) {
+  if (JSON.stringify(next) === JSON.stringify(keptSetlist)) return;
+  keptSetlist = next;
+  try {
+    if (next) localStorage.setItem(R.DESK_LAST_SETLIST_KEY, JSON.stringify(next));
+    else localStorage.removeItem(R.DESK_LAST_SETLIST_KEY);
+  } catch { /* kept for this page only */ }
+}
 
 // The problems dismissed in this browser (#261), as R.readDismissed reads
 // them: hidden until they happen again, kept across reloads, as the lock
@@ -697,6 +714,7 @@ async function poll() {
     const another = !!due && due.rig !== state.pluginsRig;
     state.health = health;
     noteLastRig(health);
+    noteKeptSetlist(health);
     noteRefusalsOver(health);
     // Each control's light, from /health's counts (#192): a count that moved since the last poll lights it.
     state.pedalUi.lights = R.pedalLights(state.pedalUi.lights, health, pedalBoard().controller, Date.now());
@@ -1823,7 +1841,9 @@ async function lifecycle(op, name, opts = {}) {
   state.confirming = false;
   state.pending = { op, name };
   render();
-  const call = R.lifecycleCall(op, name, opts);
+  // A Start of the rig a setlist was playing on plays on in it (`R.deskStartResume`).
+  const resume = op === "start" ? R.deskStartResume(keptSetlist, name) : null;
+  const call = R.lifecycleCall(op, name, { ...opts, resume });
   let answer;
   try {
     answer = await request("POST", call.path, call.json);
@@ -1831,6 +1851,9 @@ async function lifecycle(op, name, opts = {}) {
     state.pending = null;
   }
   const said = R.lifecycleOutcome(op, name, answer);
+  // The setlist kept is gone from config/setlists/ (409 `gone`): forgotten,
+  // so the next Start starts the rig following none.
+  if (resume && !answer.ok && answer.code === "gone") keepSetlist(null);
   if (said.ok) {
     state.notice = { text: said.title, title: said.text };
     // Follow the rig that is up now; after a stop, keep the one stopped, so
@@ -4138,10 +4161,13 @@ function deskLeftPlates(regions) {
   // Pressed, the well opens Takes in the panel (the plan's pull request 12),
   // a key laid over it, so its meters and clock keep their own roles.
   regions.recHit = deskHitKey(regions.recWell, "takes", "Takes");
+  const songPlate = deskPlate("desk-song", "Song", h("div", { class: "desk-left-row" }, regions.songWell,
+    h("div", { class: "desk-song-keys" }, regions.next, regions.back)));
+  // Its legend says "Setlist" while one plays (`R.deskSong`'s `legend`).
+  regions.songLegend = songPlate.querySelector(".desk-legend");
   return [
     deskPlate("desk-tuner", "Tuner", regions.tunerWell),
-    deskPlate("desk-song", "Song", h("div", { class: "desk-left-row" }, regions.songWell,
-      h("div", { class: "desk-song-keys" }, regions.next, regions.back))),
+    songPlate,
     deskPlate("desk-record", "Record", h("div", { class: "desk-left-row" }, regions.rec, regions.recWell)),
   ];
 }
@@ -4205,8 +4231,11 @@ function renderDeskLeft(regions) {
   deskText(regions.songCount, song.count);
   deskText(regions.songNow, song.now);
   deskText(regions.songNext, song.next);
-  regions.songWell.title = `${song.title}\n${R.deskOpener("song", { locked: state.locked, open: state.deskPanel.open }).title}`;
-  regions.songWell.dataset.playing = String(!!R.setlistPlaying(state.health));
+  regions.songWell.title = [song.title, song.leave, R.deskOpener("song", { locked: state.locked, open: state.deskPanel.open }).title]
+    .filter(Boolean).join("\n");
+  // A setlist playing: the well lit, the legend "Setlist" (the owner, 8 Dec 2026).
+  regions.songWell.dataset.playing = String(song.playing);
+  deskText(regions.songLegend, song.legend);
   regions.songNow.title = song.now;
   deskLeftKey(regions.next, song.key);
   deskLeftKey(regions.back, song.back);
@@ -7538,7 +7567,7 @@ function deskRigsDraw(lib, views) {
   const key = lib.key;
   const dl = state.deskLib;
   const list = R.deskRigRows(state.health, state.rigs, { byRig: state.rigChannels, locked: state.locked, pending: state.pending,
-    arm: state.deskArm, deleting: state.bin.pending });
+    arm: state.deskArm, deleting: state.bin.pending, setlist: keptSetlist });
   // Rebuilt only when the rigs listed change; their words drawn in place, so
   // no key is rebuilt under a finger as each rig's channels are read.
   deskLibPatch(r.list, JSON.stringify([list.rows.map((x) => [x.name, x.up]), list.problem, list.none, !!state.rigs]), () => {
@@ -8067,7 +8096,7 @@ async function deskAddPlugin(entry, track, slot) {
 
 function deskPowerView() {
   return R.deskPowerKey(state.health, { last: lastRig, rigs: state.rigs, pending: state.pending, arm: state.deskArm,
-    locked: state.locked });
+    locked: state.locked, setlist: keptSetlist });
 }
 
 function deskSaveView(unsaved = null) {

@@ -1003,6 +1003,17 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-song-count { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: var(--size-small); line-height: 14px; color: var(--accent-soft); }
 /* No setlist: said, not lit. */
 .desk-song-well[data-playing="false"] .desk-song-count { color: var(--muted); }
+/* A setlist playing (the owner, 8 Dec 2026: "hard to tell that I was in a
+   setlist"): the well lit amber, and its first line, the song's number and
+   the setlist, in the sans, bright. Only colours and the face change: the
+   lines keep their rows, so nothing moves. */
+.desk-song-well[data-playing="true"] {
+  border-color: var(--accent); background: var(--accent-ground);
+  box-shadow: inset 0 2px 5px var(--well-shade), 0 0 10px var(--accent-halo);
+}
+.desk-song-well[data-playing="true"] .desk-song-count {
+  font-family: var(--body); font-weight: 600; font-size: var(--size-body); color: var(--accent);
+}
 .desk-song-now { font-family: var(--display); font-weight: 600; font-size: var(--size-name); line-height: 24px; }
 .desk-song-next { font-size: var(--size-body); line-height: 16px; color: var(--muted); }
 /* Next over Back, sharing what was Next's height (the owner's layout (a),

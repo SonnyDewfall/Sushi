@@ -48,7 +48,9 @@ the answer of a switch (`switch_held`), shaped as `Agent._switch_held`
 builds one -- `how`, `why` as `RestartReason.as_dict` gives it, `seconds` --
 but decided by the test, not by `rigfile.diff`; a song change's switch
 (#224) hands it the setlist, which `UiSave.keep_setlist` writes into the
-state file with the rig, as the real switch does. GET /rig/load answers with
+state file with the rig, as the real switch does; an `up` (a Start) writes
+the state file's setlist afresh from its `--setlist NAME --song N`, none
+without (`UiSave.came_up`), as `rig.state_record` does. GET /rig/load answers with
 `fixtures/pw-top-b-n2.txt`, which is test_top.py's sample of `pw-top -b -n 2`
 (said there to be real output, trimmed) copied as it is.
 
@@ -752,6 +754,7 @@ class UiSave:
         lifecycle.on_restart = self.restarted
         lifecycle.on_switch = self.switched
         lifecycle.on_setlist = self.keep_setlist
+        lifecycle.on_up = self.came_up
         # Recording (`UiRecorder`): a machine file and the config `up --rig`
         # compiles, at real paths the state file names, and a recorder.
         self.recorder = UiRecorder(self.root, self.state) if record else None
@@ -801,6 +804,18 @@ class UiSave:
     def keep_setlist(self, held):
         """The playing setlist a song change's switch leaves in the state
         file (#224): `(name, song)`, as `setlist.with_playing` writes it."""
+        self.state = setlist_module.with_playing(self.state, held)
+
+    def came_up(self, args):
+        """An `up` (a Start): the state file `up` writes afresh follows the
+        setlist its `--setlist NAME --song N` asks for, and none without
+        (`rig.state_record`), whatever the run before it followed; the rest
+        of the state is kept, as the fake's `up` keeps it (invented)."""
+        held = None
+        if "--setlist" in args:
+            at = args.index("--setlist")
+            song = int(args[args.index("--song") + 1]) if "--song" in args else 0
+            held = (args[at + 1], song)
         self.state = setlist_module.with_playing(self.state, held)
 
     def switched(self, name):
@@ -1179,6 +1194,7 @@ class UiLifecycle:
         self.on_restart = None  # `UiSave.restarted`, when there is a rig file
         self.on_switch = None  # `UiSave.switched`, likewise
         self.on_setlist = None  # `UiSave.keep_setlist`, likewise: a song change's setlist (#224)
+        self.on_up = None  # `UiSave.came_up`, likewise: the setlist an `up` asks for, or none
         # What `up` warns of on stderr as an `up` or a restart brings a rig
         # up (#246), one line each, as `Supervisor._start` writes them.
         self.warnings: list[str] = []
@@ -1197,6 +1213,8 @@ class UiLifecycle:
             if self.rig is not None:
                 return Outcome(False, 1, "", f"error: a rig is already running ({self.rig}); 'sushi-rig down' first\n")
             self.rig, self.started = args[1], datetime.now(timezone.utc).replace(microsecond=0)
+            if self.on_up:
+                self.on_up(args)
             return Outcome(True, 0, f"Rig up: {self.rig}\n", self._warned())
         if args[0] == "down":
             if self.rig is None:
