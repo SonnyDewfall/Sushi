@@ -191,6 +191,32 @@ def test_health_reports_the_agent_and_the_rig_in_one_answer():
     assert body["agent"]["last_error"] is None
 
 
+def test_health_says_what_closing_the_lid_does_and_looks_again_when_the_sleep_lock_changes():
+    """B6: doctor's `lid` check in /health, the one a page can poll, as
+    /doctor gives it. Looked at once per LID_REFRESH, not per poll, but at
+    once when the rig's sleep lock starts or goes. A stand-in for logind."""
+    from sushi_rig.doctor import OK, Check
+
+    looks: list[int] = []
+
+    def lid():
+        looks.append(1)
+        return Check("lid", OK, f"look {len(looks)}")
+
+    rig = {"running": True, "children": {"sushi": {"pid": 10, "alive": True}}}
+    agent = Agent(describe=lambda: dict(rig))
+    agent.lid_check = lid
+    assert call(agent, "GET", "/health")[1]["agent"]["lid"] == \
+        {"name": "lid", "state": OK, "message": "look 1", "remedy": ""}
+    assert call(agent, "GET", "/health")[1]["agent"]["lid"]["message"] == "look 1", "not looked at per poll"
+    rig["children"] = {**rig["children"], "sleep-lock": {"pid": 11, "alive": True}}
+    assert call(agent, "GET", "/health")[1]["agent"]["lid"]["message"] == "look 2", "the lock started"
+    rig["children"]["sleep-lock"] = {"pid": 11, "alive": False}
+    assert call(agent, "GET", "/health")[1]["agent"]["lid"]["message"] == "look 3", "the lock went"
+    agent.LID_REFRESH = 0.0
+    assert call(agent, "GET", "/health")[1]["agent"]["lid"]["message"] == "look 4", "and in time anyway"
+
+
 def test_rig_is_what_status_would_say_as_data():
     assert call(Agent(describe=lambda: dict(DOWN)), "GET", "/rig") == (200, DOWN)
 

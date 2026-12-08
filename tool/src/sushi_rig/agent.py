@@ -2430,6 +2430,10 @@ class Agent:
                 # Where it listens, and the URLs a phone opens (#181): what
                 # the rack's "Agent on" line says.
                 "listen": self.listen_status(),
+                # Doctor's `lid` check (B6): what closing the lid does now,
+                # and whether the rig's sleep lock holds it, the one check
+                # of doctor's a page has no other way to read in time.
+                "lid": await self.lid_status(rig),
                 # The takes folder, for the rack's line naming it (#189), and
                 # whether this request came from this machine, the one peer
                 # POST /takes/open serves: only then is Open folder offered.
@@ -2469,6 +2473,30 @@ class Agent:
             found = self._listen_seen[1]
         return {"host": host, "port": port, "network": network,
                 "urls": reach.phone_urls(host, port, found)}
+
+    # Doctor's `lid` check for /health (B6), looked at again once LID_REFRESH
+    # seconds have passed, or at once when the rig's sleep lock has started
+    # or gone: three `busctl` calls are too many for every poll. `lid_check`
+    # is what looks (`doctor.lid_now` when None); the tests' stand-in for
+    # logind.
+    LID_REFRESH = 30.0
+    _lid_seen: tuple[float, Any, dict] | None = None
+    lid_check: Callable[[], Any] | None = None
+
+    async def lid_status(self, rig: dict) -> dict:
+        """`{name, state, message, remedy}`, doctor's `lid` check as /doctor
+        gives it, for `rig` (`describe`'s answer). Off the loop: it blocks."""
+        from .rig import SLEEP_LOCK
+
+        lock = (rig.get("children") or {}).get(SLEEP_LOCK) if rig.get("running") else None
+        key = (lock or {}).get("pid"), (lock or {}).get("alive")
+        now = time.monotonic()
+        if self._lid_seen is None or now - self._lid_seen[0] >= self.LID_REFRESH or self._lid_seen[1] != key:
+            from .doctor import lid_now
+
+            check = await asyncio.to_thread(self.lid_check or lid_now)
+            self._lid_seen = (now, key, check.as_dict())
+        return self._lid_seen[2]
 
     async def rig(self, request):
         return web.json_response(await self._rig_answer())

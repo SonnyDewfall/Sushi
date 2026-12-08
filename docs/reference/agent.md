@@ -137,6 +137,21 @@ would not stop, named by pid and still held, so `down` can be asked again. A
 child that exits during a start that fails is part of that failure's answer,
 not a crash, since there is no rig to restart.
 
+**The laptop is kept awake while a rig is up** (the rig review's B6). The
+first child planned is the sleep lock, `sleep-lock` in the state file:
+`systemd-inhibit --what=sleep:idle:handle-lid-switch --who=sushi-rig
+--why="a rig is up" --mode=block sleep infinity`, in the rig's group, so
+`down` releases it with the rest. It is optional, as the patchbay is: one
+that will not start, or that logind refuses (polkit, or no logind), leaves a
+rig that plays, said as a warning or as a crash whose `means` is that nothing
+now stops the machine sleeping. `/health`'s `agent.lid` is doctor's `lid`
+check (`{name, state, message, remedy}`, as `/doctor` gives it), looked at
+again every 30 s and at once when the sleep lock starts or goes; with the
+lock held it says so, and a desktop that holds the lid switch itself is
+still named, since its own setting can still act. **Not yet tried on the
+rig**: in particular whether polkit grants the lock to the agent running as
+a user service, which is in no login session.
+
 **No lifecycle step holds the agent for ever.** `up`, `down` and `restart` are
 each given two minutes (`supervisor.LIFECYCLE_TIMEOUT`): past it the answer is `504`, saying what was still running (compiling the
 rig, clearing a stale qpwgraph, waiting for Sushi...), and what the step had

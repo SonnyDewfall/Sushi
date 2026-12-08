@@ -247,6 +247,9 @@ CHILD_ROLES: dict[str, tuple[str, str]] = {
     "recorder": ("the recorder",
                  "sound is unaffected, but Record cannot start a take, and a take it was "
                  "recording is cut off"),
+    rig_module.SLEEP_LOCK: ("the sleep lock (systemd-inhibit)",
+                            "the sound is unaffected, but nothing now stops this machine sleeping, or "
+                            "suspending when its lid closes, while the rig is up: its log says why"),
     "group holder": ("the rig's group holder",
                      "the children play on, but `status` reads the rig as orphaned"),
     vistap.CHILD: ("the visualiser tap (pw-loopback)",

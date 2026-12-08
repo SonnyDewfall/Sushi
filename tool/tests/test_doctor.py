@@ -1160,6 +1160,34 @@ def test_a_desktop_holding_the_lid_switch_is_said_to_decide_instead_of_logind():
     assert "Power Management" in check.remedy and "GNOME" in check.remedy and "playing-out.md" in check.remedy
 
 
+def test_the_rigs_own_sleep_lock_is_not_taken_for_a_desktops():
+    """The sleep lock (B6) holds the lid switch as `sushi-rig`. Taken for a
+    desktop's, the check would send the player to the desktop's power
+    settings for a lid that does nothing while the rig is up. Beside a
+    desktop's, the desktop is still named alone: its own setting can still
+    act."""
+    lid = (("HandleLidSwitch", "suspend"), ("HandleLidSwitchExternalPower", "suspend"))
+    check = doctor.check_lid(environment(lid_actions=lid, lid_inhibitors=("sushi-rig",)))
+    assert check.state == OK
+    assert check.message.startswith("the rig's sleep lock holds the lid switch and sleep while the rig is up, "
+                                    "so closing the lid leaves it playing")
+    assert "HandleLidSwitch=suspend" in check.message and check.remedy == ""
+    both = doctor.check_lid(environment(lid_actions=lid, lid_inhibitors=("sushi-rig", "PowerDevil")))
+    assert both.message.startswith("PowerDevil holds the lid switch")
+
+
+def test_lid_now_is_check_lid_on_what_logind_says(monkeypatch):
+    """`lid_now` (the agent's /health): the lid check alone, on this
+    machine's logind."""
+    monkeypatch.setattr(doctor, "_lid_actions", lambda: (("HandleLidSwitch", "ignore"),
+                                                         ("HandleLidSwitchExternalPower", "")))
+    monkeypatch.setattr(doctor, "_lid_inhibitors", lambda: ("sushi-rig",))
+    check = doctor.lid_now()
+    assert check.name == "lid" and check.message.startswith("the rig's sleep lock holds")
+    monkeypatch.setattr(doctor, "_lid_actions", lambda: None)
+    assert doctor.lid_now().state == UNCHECKED
+
+
 def test_who_holds_the_lid_is_read_from_list_inhibitors_block_mode_only():
     # As `busctl call ... ListInhibitors` prints it: written from busctl's
     # documented format, not captured on a laptop.

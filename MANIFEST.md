@@ -11091,3 +11091,28 @@ change taken out. **Not run**: a real sequencer (no /dev/snd/seq here) and
 the FBV, so whether a reopened client reads again after a real -ENOSPC is
 from the review's reading of ALSA, not seen. A link to Sushi taken down by
 hand is made again by a reopen, as it is by a restart. *(2026-12-08)*
+
+**The laptop kept awake while a rig is up (rig review of 4 Dec, B6).**
+*Before:* nothing held logind off while a rig played, so the laptop sleeping,
+idling into suspend or suspending when its lid closed stopped the sound;
+doctor's `lid` check said what the lid would do, but only `/doctor` and the
+command showed it. *Now:* `up` and the agent plan a first child, the sleep
+lock (`sleep-lock` in the state file): `systemd-inhibit
+--what=sleep:idle:handle-lid-switch --who=sushi-rig --why="a rig is up"
+--mode=block sleep infinity`, in the rig's group, so `down` releases it with
+the rest. It is optional: one that will not start is a warning, and one that
+logind refuses exits and is said as a crash whose `means` is that nothing now
+stops the machine sleeping; the rig plays either way. Doctor's `lid` check
+tells the rig's own lock from a desktop's, and `/health`'s `agent.lid` is
+that check, looked at again every 30 s and at once when the lock starts or
+goes. Tested with stand-ins: the plan (first, optional, the exact command,
+none without asking), `prepare_launch` planning it for a real frozen rig, the
+lock in the agent's group and released by `down`, a refused lock and a
+missing `systemd-inhibit` each leaving a rig that plays, the lid check with
+the rig's lock alone and beside a desktop's, and `/health` looking again
+when the lock changes. **Not run**: a real logind. Whether polkit grants the
+lock to the agent as a user service, which is in no login session (this
+machine's polkit defaults give `inhibit-block-sleep` and
+`inhibit-handle-lid-switch` to active and inactive sessions only), whether
+`systemd-inhibit` lets go on `down`'s SIGINT, and what closing the lid then
+does, all need the real rig. *(2026-12-08)*

@@ -1048,7 +1048,13 @@ def check_lid(environment: Environment) -> Check:
     first = actions[0][1] if actions else ""
     actions = tuple((name, value or first) for name, value in actions)
     said = ", ".join(f"{name}={value}" for name, value in actions)
-    holders = environment.lid_inhibitors
+    # The rig's own sleep lock (`rig.SLEEP_LOCK`, B6) is not a desktop's:
+    # while it holds the lid switch logind does nothing on the lid closing,
+    # and a desktop's own setting is all that could still act.
+    from .rig import SLEEP_LOCK_WHO
+
+    holders = tuple(h for h in environment.lid_inhibitors or () if h != SLEEP_LOCK_WHO)
+    locked = SLEEP_LOCK_WHO in (environment.lid_inhibitors or ())
     if holders:
         # A desktop program has taken the lid from logind (review of PR
         # #185): what HandleLidSwitch says does not happen; its setting does.
@@ -1058,6 +1064,12 @@ def check_lid(environment: Environment) -> Check:
             f"own power settings decide what closing the lid does, not logind's ({said})",
             "set it in the desktop's power settings (KDE: System Settings, Power Management, "
             f"\"When laptop lid closed\"; GNOME: Settings, Power); see {LID_GUIDE}",
+        )
+    if locked:
+        return Check(
+            "lid", OK,
+            "the rig's sleep lock holds the lid switch and sleep while the rig is up, so closing the lid "
+            f"leaves it playing; once it is down, logind's own settings act again ({said})",
         )
     if any(value in LID_STOPS for _, value in actions):
         return Check(
@@ -1142,6 +1154,15 @@ def _pulse_threads() -> dict[int, tuple[tuple[str, int, int], ...]] | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return {pid: threads_of(pid) for pid in (int(line) for line in result.stdout.split() if line.strip().isdigit())}
+
+
+def lid_now() -> Check:
+    """`check_lid` alone, on this machine as it is now: what the agent's
+    /health says of the lid (B6), without the rest of doctor. Blocks on
+    `busctl`."""
+    return check_lid(Environment(pw_jack=None, carla=None, jackd_pids=None, fuse2=False,
+                                 sushi_is_appimage=None, lid_actions=_lid_actions(),
+                                 lid_inhibitors=_lid_inhibitors()))
 
 
 def _lid_actions() -> tuple[tuple[str, str], ...] | None:
