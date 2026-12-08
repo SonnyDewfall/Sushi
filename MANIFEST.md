@@ -10970,7 +10970,10 @@ mapping's absence from a list that never showed it. A range end Sushi lists
 now matches within the old tolerance or as its whole part
 (`live.cc_range_reads_as`); in `cc_disagreement` each listed entry counts
 for one add at most, so a range moved from 0.5-0.8 to 0.6-0.9, which lists
-0-0 before and after, is still caught when the old one stays. What the
+0-0 before and after, is still caught when the old one stays. After an
+undo (review of #337) every listed entry no add claims is reported, so a
+copy left beside the running config's is caught, and an undo Sushi refuses
+leaves the mappings marked not known, so the next switch restarts. What the
 read-back cannot do is tell two ranges with the same whole parts apart:
 said where it is defined. SaveSession's `midi_state` carries the floats, but
 its answer did not parse on the same binary ("Exception deserializing
