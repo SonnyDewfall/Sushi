@@ -1742,8 +1742,13 @@ const VERBS = { start: "Starting", stop: "Stopping", switch: "Switching to", res
 
 // The request for a lifecycle gesture. A start is a rig of channels
 // (config/rigs/, `rig: true`).
-export function lifecycleCall(op, name, { discard = false, amp = false } = {}) {
-  if (op === "start") return { path: "/rig/up", json: { config_name: name, rig: true } };
+export function lifecycleCall(op, name, { discard = false, amp = false, resume = null } = {}) {
+  // `resume` (`deskStartResume`): the setlist the rig plays on in, and its
+  // song, as `up --setlist --song`.
+  if (op === "start") {
+    return { path: "/rig/up", json: { config_name: name, rig: true,
+      ...(resume ? { setlist: resume.setlist, song: resume.song } : {}) } };
+  }
   if (op === "stop") return { path: "/rig/down", json: {} };
   if (op === "switch") return { path: "/rig/switch", json: { config_name: name } };
   // Offered after an edit of the running rig's file (the rig files below):
@@ -6619,7 +6624,13 @@ export function deskTuner(answer) {
 // and Next is held, why in its title. `control` is `nextControl`'s ("C").
 // `back` is the key under Next (the owner's layout (a), 6 Dec 2026), the
 // same shape, by `deskBack`.
+// While a setlist plays (the owner, 8 Dec 2026: "it was hard to tell that
+// I was in a setlist"), `playing` is true, which lights the well, and the
+// plate's legend says `legend`, "Setlist" ("Song" with none); `leave` is
+// how to leave it, for the well's title (the well opens the Setlists tab,
+// whose Leave is live in Play). Only words and lights: nothing moves.
 export const DESK_NEXT_WORDS = "Next";
+export const DESK_SONG_LEGENDS = { playing: "Setlist", none: "Song" };
 export function deskSong(health, { control = null, pending = false, locked = false } = {}) {
   const pedal = control ? ` Pedal ${control} does the same.` : "";
   const band = songBand(health, { control, locked: true, pending });
@@ -6632,26 +6643,37 @@ export function deskSong(health, { control = null, pending = false, locked = fal
     const why = !health || !health.ok ? "The agent is not answering, so no setlist is known."
       : !rig.running ? "No rig is up: start one, then play a setlist."
         : "No setlist is playing: play one, and Next steps through its songs.";
-    return { count: "No setlist", now: "—", next: "Next · —", title: why, key: key(why, { text: "No setlist", title: why }), back };
+    return { count: "No setlist", now: "—", next: "Next · —", title: why, key: key(why, { text: "No setlist", title: why }), back,
+      playing: false, legend: DESK_SONG_LEGENDS.none, leave: "" };
   }
+  const shown = deskSongShown(band, health);
   const count = `${band.countText} · ${band.name}`;
   if (band.problem) {
     return { count, now: "Unreadable", next: "Next · —", title: band.hereTitle,
-      key: key(band.next.title, { text: "Unreadable", title: band.next.title }), back };
+      key: key(band.next.title, { text: "Unreadable", title: band.next.title }), back, ...shown };
   }
   const next = `Next · ${band.next.value}`;
-  if (pending) return { count, now: band.title, next, title: band.hereTitle, key: key("Wait: a song change is under way.", null, true), back };
+  if (pending) return { count, now: band.title, next, title: band.hereTitle, key: key("Wait: a song change is under way.", null, true), back, ...shown };
   // Another page, or pedal C, mid-switch: the agent would refuse (409), so
   // Next waits, held, as Record does.
   const busy = (health.body.agent || {}).busy;
   if (busy) {
     const why = `${busy} is running: Next waits for it.`;
-    return { count, now: band.title, next, title: band.hereTitle, key: key(why, { text: "Waiting", title: why }), back };
+    return { count, now: band.title, next, title: band.hereTitle, key: key(why, { text: "Waiting", title: why }), back, ...shown };
   }
   if (band.next.song === null) {
-    return { count, now: band.title, next, title: band.hereTitle, key: key(band.next.title, { text: "No next song", title: band.next.title }), back };
+    return { count, now: band.title, next, title: band.hereTitle, key: key(band.next.title, { text: "No next song", title: band.next.title }), back, ...shown };
   }
-  return { count, now: band.title, next, title: band.hereTitle, key: key(`${band.next.title} Not an Undo step.`), back };
+  return { count, now: band.title, next, title: band.hereTitle, key: key(`${band.next.title} Not an Undo step.`), back, ...shown };
+}
+
+// What a setlist playing adds to the Song plate (`deskSong`): its light, its
+// legend, and how to leave it.
+function deskSongShown(band, health) {
+  const rig = health && health.ok ? health.body.rig || {} : {};
+  return { playing: true, legend: DESK_SONG_LEGENDS.playing,
+    leave: `Playing the setlist ${band.name}. To leave it, press here, then Leave: ${rig.config_name || "the rig up"} `
+      + "stays up, and C goes back to stepping through every rig." };
 }
 
 // The Song plate's Back (the owner, 6 Dec 2026; the old stage's, #224's
@@ -7272,7 +7294,8 @@ function libKey(label, base, { action = null, locked = false, off = null, busy =
 // running rig's, which the agent refuses). `byRig` is every rig's GET
 // /rigs/<rig>/channels, for the words; `pending` this page's lifecycle
 // command, `deleting` a delete in flight.
-export function deskRigRows(health, rigsAnswer, { byRig = null, locked = false, pending = null, arm = null, deleting = false } = {}) {
+export function deskRigRows(health, rigsAnswer, { byRig = null, locked = false, pending = null, arm = null, deleting = false,
+  setlist = null } = {}) {
   const view = rigPicker(health, rigsAnswer, null, pending);
   const agentUp = !!(health && health.ok);
   const rig = agentUp ? health.body.rig || {} : {};
@@ -7289,7 +7312,8 @@ export function deskRigRows(health, rigsAnswer, { byRig = null, locked = false, 
       off: !agentUp ? { text: "No agent", title: view.problem } : r.up ? { text: "Up now", title: `${name} is the rig up now.` } : null,
       busy: view.busy ? `${view.busy}: wait for it to finish.` : null,
       tells: () => `Press Switch again to switch to ${name}`,
-      title: op === "start" ? `Start ${name}.` : `Switch to ${name}: ${running} stops, live where it can. Undo cannot switch back, `
+      title: op === "start" ? `Start ${name}.${resumeWords(deskStartResume(setlist, name))}`
+        : `Switch to ${name}: ${running} stops, live where it can. Undo cannot switch back, `
         + `and what ${running} has unsaved goes. Press twice: a first press asks.` });
     const del = deleteAction(name, listed, deleting);
     const remove = libKey("Delete", `Delete ${name}`, {
@@ -7615,6 +7639,52 @@ export function deskLastRig(prev, health) {
   return (rig.running ? deskLastRigRead(rig.config_name) : null) || deskLastRigRead(prev);
 }
 
+// The setlist the rig up was playing, kept in this browser as the last rig
+// is, so that Start of that rig after a Stop plays on in the setlist at
+// the song it was on (the owner's evening of 8 Dec 2026). A Stop and a
+// Start was the desk's only restart, and the Start, sent with no setlist,
+// came up following none: pedal C then stepped through every rig in
+// config/rigs/, songs that were never put in the setlist. The agent's own
+// restart and every switch keep the setlist (the state file's); a Stop
+// clears the state file, so the page remembers it.
+// `{rig, setlist, song}`: kept while a rig is up and a setlist plays; none
+// once a rig is up with no setlist (Leave, or a Start of another rig);
+// what was kept while no rig is up or the agent does not answer.
+export const DESK_LAST_SETLIST_KEY = "sushi-rig.last-setlist";
+export function deskSetlistKeptRead(raw) {
+  let v = raw;
+  if (typeof raw === "string") {
+    try { v = JSON.parse(raw); } catch { return null; }
+  }
+  if (!v || typeof v !== "object") return null;
+  const rig = deskLastRigRead(v.rig);
+  const setlist = deskLastRigRead(v.setlist);
+  return rig && setlist && Number.isInteger(v.song) && v.song >= 0 ? { rig, setlist, song: v.song } : null;
+}
+export function deskSetlistKept(prev, health) {
+  const kept = deskSetlistKeptRead(prev);
+  if (!health || !health.ok) return kept;
+  const rig = health.body.rig || {};
+  if (!rig.running) return kept;
+  const band = rig.setlist;
+  return band && typeof band === "object" ? deskSetlistKeptRead({ rig: rig.config_name, setlist: band.name, song: band.song })
+    : null;
+}
+
+// What a Start of rig `name` plays on in: `{setlist, song}` where the
+// setlist kept (`deskSetlistKept`) was playing on that rig, else null (a
+// Start of another rig follows no setlist, as it always has).
+export function deskStartResume(kept, name) {
+  const k = deskSetlistKeptRead(kept);
+  return k && name && k.rig === name ? { setlist: k.setlist, song: k.song } : null;
+}
+
+// Start's words for what it plays on in, or "".
+function resumeWords(resume) {
+  return resume ? ` It plays on in the setlist ${resume.setlist}, at song ${resume.song + 1}, where it was when the rig `
+    + "stopped: Leave, on the Setlists tab, stops following it." : "";
+}
+
 // Start or Stop: `{op, name, label, held, off, busy, armed, armKey, asks,
 // tell, title, aria, tone}`, as the library's keys are (`libKey`). `op`:
 //  - "stop" with a rig up: "Stop", the rig's name in its title and never
@@ -7633,7 +7703,8 @@ export function deskLastRig(prev, health) {
 // (`pending`, the agent's `busy`). Start and Stop are live in Play
 // (`PLAY_RULE`), Stop asking there as in Edit. `tone`: "go" (green) for a
 // Start that starts at once, "stop" while Stop is armed, else null.
-export function deskPowerKey(health, { last = null, rigs = null, pending = null, arm = null, locked = false } = {}) {
+export function deskPowerKey(health, { last = null, rigs = null, pending = null, arm = null, locked = false,
+  setlist = null } = {}) {
   if (!health) {
     return { ...libKey("Start", "Start", { off: { text: "Asking", title: "Asking the agent whether a rig is up." } }),
       op: null, name: null, tone: null };
@@ -7659,9 +7730,12 @@ export function deskPowerKey(health, { last = null, rigs = null, pending = null,
   const listed = rigs && rigs.ok && rigs.body && Array.isArray(rigs.body.rigs) ? rigs.body.rigs : null;
   const kept = deskLastRigRead(last);
   if (kept && (!listed || listed.includes(kept))) {
+    // `setlist`, the setlist kept (`deskSetlistKept`): played on in, where
+    // it was playing on this rig.
+    const resume = deskStartResume(setlist, kept);
     const k = libKey("Start", `Start ${kept}`, { action: "start", locked, busy,
-      title: `Start ${kept}, the last rig up in this browser. For another, press the rig's name.` });
-    return { ...k, op: "start", name: kept, tone: k.busy ? null : "go" };
+      title: `Start ${kept}, the last rig up in this browser.${resumeWords(resume)} For another, press the rig's name.` });
+    return { ...k, op: "start", name: kept, tone: k.busy ? null : "go", resume };
   }
   const why = kept ? `${kept}, the last rig up in this browser, is no longer in config/rigs/`
     : "No rig has been up in this browser yet";
