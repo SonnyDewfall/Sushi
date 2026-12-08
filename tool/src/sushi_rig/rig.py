@@ -1587,8 +1587,9 @@ def down(
 
     `hung` is the agent's word that Sushi is not answering (its calls to it
     have timed out): the polite signal gets half a second, then SIGKILL
-    (`HUNG_STEPS`, the rig review of 4 Dec, B5). `stop_group` does the same
-    by itself for a member it sees stopped or in uninterruptible sleep.
+    (`HUNG_STEPS`, the rig review of 4 Dec, B5). `stop_group` does much the
+    same by itself for a member it sees stopped: SIGCONT first, then SIGKILL
+    if it stays stopped (`procs.frozen_members`).
 
     `state` is the rig to stop when the caller knows it better than the file:
     the agent's record of a rig it holds, whose state file is gone or was

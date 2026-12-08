@@ -330,13 +330,16 @@ def test_stop_group_lets_permission_errors_through_for_the_caller_to_word(monkey
         procs.stop_group(os.getpgrp() + 1000)
 
 
-def test_a_group_with_a_frozen_member_goes_to_sigkill_after_half_a_second_and_the_rest_still_get_sigint(tmp_path):
+def test_a_group_with_a_stopped_member_is_continued_after_half_a_second_and_the_rest_still_get_sigint(tmp_path):
     """The rig review of 4 Dec (B5), observed: a Sushi frozen by SIGSTOP
     took 9.3 s to restart, sitting through 3 s of SIGINT and 3 s of SIGTERM
     it could not act on. A member stopped like that is seen in /proc, and
-    after `FROZEN_GRACE` the last step is sent; a member that acts on
-    SIGINT still gets it first, and its clean exit."""
+    `FROZEN_GRACE` after the polite signal the group is sent SIGCONT (B5's
+    review), so the stopped one acts on the SIGINT pending for it, as Sushi
+    would to let go of its ports; a member that acts on SIGINT has it first,
+    and its clean exit."""
     clean = tmp_path / "clean"
+    woke = tmp_path / "woke"
     polite = subprocess.Popen(
         [sys.executable, "-c",
          "import signal, sys, time\n"
@@ -345,8 +348,13 @@ def test_a_group_with_a_frozen_member_goes_to_sigkill_after_half_a_second_and_th
          "time.sleep(60)\n"],
         stdout=subprocess.PIPE, text=True, process_group=0,
     )
-    frozen = subprocess.Popen([sys.executable, "-c", "import time; print('ready', flush=True); time.sleep(60)"],
-                              stdout=subprocess.PIPE, text=True, process_group=polite.pid)
+    frozen = subprocess.Popen(
+        [sys.executable, "-c",
+         "import signal, sys, time\n"
+         f"signal.signal(signal.SIGINT, lambda *_: (open({str(woke)!r}, 'w').write('yes'), sys.exit(0)))\n"
+         "print('ready', flush=True)\n"
+         "time.sleep(60)\n"],
+        stdout=subprocess.PIPE, text=True, process_group=polite.pid)
     try:
         assert polite.stdout.readline().strip() == "ready" and frozen.stdout.readline().strip() == "ready"
         os.kill(frozen.pid, signal.SIGSTOP)
@@ -362,7 +370,7 @@ def test_a_group_with_a_frozen_member_goes_to_sigkill_after_half_a_second_and_th
         started = time.monotonic()
         assert procs.stop_group(polite.pid, procs.SHUTDOWN_STEPS, poll=reap, interval=0.02)
         took = time.monotonic() - started
-        assert frozen.returncode == -signal.SIGKILL
+        assert frozen.returncode == 0 and woke.read_text() == "yes", "continued, it acted on its SIGINT"
         assert polite.returncode == 0 and clean.read_text() == "yes", "SIGINT first, for the one that acts on it"
         assert procs.FROZEN_GRACE <= took < 2.0, f"{took:.2f}s"
     finally:
@@ -371,6 +379,75 @@ def test_a_group_with_a_frozen_member_goes_to_sigkill_after_half_a_second_and_th
                 proc.kill()
                 proc.wait()
             proc.stdout.close()
+
+
+def _seen_as(monkeypatch, pid, state):
+    """/proc read as it is, but for `pid`, which reads as `state`: a state
+    that cannot be held on cue (D), or one that outlasts SIGCONT (t, traced)."""
+    real = procs._states
+
+    def states(pgid):
+        return [(member, state if member == pid else seen) for member, seen in real(pgid)]
+
+    monkeypatch.setattr(procs, "_states", states)
+
+
+def _handles(signals_file, exit_after=None):
+    """A process in its own group that notes each SIGINT or SIGTERM it gets in
+    `signals_file`, and exits `exit_after` seconds after the first, or never."""
+    return subprocess.Popen(
+        [sys.executable, "-c",
+         "import signal, sys, time\n"
+         "def got(sig, _):\n"
+         f"    open({str(signals_file)!r}, 'a').write(signal.Signals(sig).name + '\\n')\n"
+         + (f"    time.sleep({exit_after}); sys.exit(0)\n" if exit_after is not None else "")
+         + "signal.signal(signal.SIGINT, got)\n"
+         "signal.signal(signal.SIGTERM, got)\n"
+         "print('ready', flush=True)\n"
+         "while True: time.sleep(60)\n"],
+        stdout=subprocess.PIPE, text=True, process_group=0)
+
+
+def test_a_member_still_stopped_after_sigcont_is_killed_half_a_second_later(tmp_path, monkeypatch):
+    """One SIGCONT does not move (a traced Sushi, t): it acts on no signal but
+    SIGKILL, which goes to the group FROZEN_GRACE after the SIGCONT."""
+    signals_file = tmp_path / "signals"
+    child = _handles(signals_file)
+    try:
+        assert child.stdout.readline().strip() == "ready"
+        _seen_as(monkeypatch, child.pid, "t")
+        started = time.monotonic()
+        assert procs.stop_group(child.pid, procs.SHUTDOWN_STEPS, poll=child.poll, interval=0.02)
+        took = time.monotonic() - started
+        assert child.returncode == -signal.SIGKILL
+        assert 2 * procs.FROZEN_GRACE <= took < 2.0, f"{took:.2f}s"
+        assert signals_file.read_text().split() == ["SIGINT"], "no SIGTERM step waited out"
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        child.stdout.close()
+
+
+def test_a_member_in_uninterruptible_sleep_is_not_killed_early(tmp_path, monkeypatch):
+    """B5's review: D counted as frozen, so a recorder finishing its take on
+    SIGINT (fsyncs, the WAV read back), seen in D at any tick, sent the group
+    to SIGKILL and cut the take off. A member read as D the whole time, that
+    takes 1.5 s over its SIGINT, exits on it."""
+    signals_file = tmp_path / "signals"
+    child = _handles(signals_file, exit_after=1.5)
+    try:
+        assert child.stdout.readline().strip() == "ready"
+        _seen_as(monkeypatch, child.pid, "D")
+        assert procs.frozen_members(child.pid) == []
+        assert procs.stop_group(child.pid, procs.SHUTDOWN_STEPS, poll=child.poll, interval=0.02)
+        assert child.returncode == 0, "it finished on SIGINT"
+        assert signals_file.read_text().split() == ["SIGINT"]
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        child.stdout.close()
 
 
 def test_a_group_with_no_frozen_member_has_none():
