@@ -267,8 +267,9 @@ back.
   the rest, such as a plugin moved: hover over it for why.
 - It remembers until the agent restarts, so reloading the page keeps it, and
   your phone and laptop share it.
-- There is no redo. A **Save as**, a rig switch, a song change and **Mute**
-  are not steps.
+- There is no redo. A rig switch, a song change and **Mute** are not steps.
+  A **Save as** is one that cannot be taken back: **Undo** then says
+  **Can't undo**.
 - **A rig switch, a stop or a start ends the steps before it that changed
   what played** (dials, lights, plugins added or moved): they were made to
   another run. What changed a file (a save, a rig deleted, an input changed)
@@ -298,13 +299,14 @@ dial: see [Saving and going back](saving.md).
   over it for why. If it says the rig is using a percentage, the rig is too
   busy for one more: see
   [When the rig is too busy to add a plugin](#when-the-rig-is-too-busy-to-add-a-plugin).
-- **An Add in the Plugins tab reads "Can't add".** That plugin cannot go in a
-  chain at all, or not now: hover over it for why. The amp, for one, has its
+- **An Add in the Plugins tab is faded, and a press says "Can't add".** That
+  plugin cannot go in a chain at all, or not now: hover over it for why. The amp, for one, has its
   own unit.
-- **The Plugins tab's Adds read "Rig changed".** The rig was switched or
-  restarted while the tab was open. Close it and press **Add** again: it adds
+- **The Plugins tab says "Rig changed", and its Adds are faded.** The rig
+  was switched or restarted while the tab was open. Close it and press **Add** again: it adds
   only to the rig it was opened on.
-- **The place reads "Place gone".** The plugin you were adding after was
+- **The Plugins tab says "Place gone", and its Adds are faded.** The plugin
+  you were adding after was
   taken out, from another phone or laptop. Choose another place.
 - **The sound went away after a plugin was added, taken out or moved, and
   MASTER reads −∞.** The dip could not put the level back. Set **MASTER**

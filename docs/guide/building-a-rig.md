@@ -73,8 +73,8 @@ The channels' order is their order in the rig's file, left to right in the
 
 1. Save first, as above.
 2. In the channel's panel, under **Order**, press **Left** or **Right**. The
-   first channel's **Left** and the last one's **Right** read **First** and
-   **Last**, and do nothing.
+   first channel's **Left** and the last one's **Right** are faded: pressing
+   one says **First** or **Last** on the message line, and does nothing.
 3. The channel and its comments moved in the rig's file, and nothing else in
    it changed. A channel's place is its place in the sound engine, so moving
    one is never played live: press **Reload** (below) to play it. **Undo**
@@ -117,7 +117,8 @@ The strip goes, and the line says **Removed** and the channel's name.
 **Undo** puts the channel back, with its chain and its pedals; it asks first
 where that needs a restart.
 
-A rig's only channel cannot be removed: **Remove** reads **Last channel**.
+A rig's only channel cannot be removed: its **Remove** is faded, and
+pressing it says **Last channel** on the message line. Hover over it for why.
 
 ## Add a channel
 
@@ -221,6 +222,6 @@ folder's `.gitignore` where it is.
   refused. Hover over it for the reason; nothing was written.
 - **It mentions unsaved changes.** Save, then try again, or press again to
   drop them where the key asks **Drop?**.
-- **A key in the channel's panel reads "No rig" or "No file".** No rig is
-  running, or it was started from a "v1 config" before an update. Start a rig
+- **The channel's panel is faded, and a press says "No rig" or "No file".**
+  No rig is running, or it was started from a "v1 config" before an update. Start a rig
   from the **Rigs** tab first.

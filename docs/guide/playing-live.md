@@ -56,8 +56,9 @@ The **MODE** plate's two keys; the lit one is the mode the page is in.
 - **Edit** is for building. In Play these are held: adding, removing or
   moving a plugin, its other controls (**More**), a pedal's assignment, the
   amp's model, a channel's volume and its **More**, switching rig from the
-  **Rigs** tab, a setlist's edits, **New rig**, **Save as…**, **Revert…** and
-  **Delete**.
+  **Rigs** tab, a setlist's edits, **New rig**, **Delete**, and the **Save
+  as** and **Revert** keys. **Save as…** and **Revert…** themselves open in
+  Play, since looking changes nothing.
 
 A key Play holds stays where it is, faded. Press it and nothing happens: the
 message line says **Edit first**, and hovering over the key says why it is
@@ -198,7 +199,9 @@ plugin, and lit while one does. Press it and a small panel opens under the
 unit:
 
 - **On/off**: the footswitch that turns the plugin on and off;
-- **Pedal sweeps**: which of the plugin's controls the pedal sweeps.
+- **Pedal sweeps**: which of the plugin's controls the pedal sweeps. With a
+  wah control on the board, a **Wah sweeps** row follows: one row for each
+  control that sweeps.
 
 ![The rack with the overdrive's pedal key pressed: a small panel under it with On/off set to A and Pedal sweeps set to none](img/pedals.png)
 

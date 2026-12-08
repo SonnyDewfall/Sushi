@@ -116,7 +116,7 @@ From the top:
 
   | In Play | Actions |
   |---|---|
-  | Live, as in Edit | a dial (a plugin's or the amp's levels), a plugin's light, Mute, the master, Undo, Record and Stop the take, the tuner, Next (pedal C's job, which never asks twice), picking a song from a setlist (the library's Go: one press, even where it switches rig, the owner's of 3 Dec 2026), Save, Start, Stop (which asks on its own key), dismissing a problem, leaving a setlist, opening the library (looking changes nothing) |
+  | Live, as in Edit | a dial (a plugin's or the amp's levels), a plugin's light, Mute, the master, Undo, Record and Stop the take, the tuner, Next (pedal C's job, which never asks twice), Back (a song back, one press, as Next), picking a song from a setlist (the library's Go: one press, even where it switches rig, the owner's of 3 Dec 2026), Save, Start, Stop (which asks on its own key), dismissing a problem, leaving a setlist, opening the library (looking changes nothing) |
   | Held | adding, removing or moving a plugin; a pedal's assignment; the amp's model, turning it on, adding one; a channel's volume; a plugin's other controls (#280.3); a pedal's blend; adding, loading, removing or moving a channel, or changing its input; a reload; a setlist's edits; switching rig from the rigs; Revert; New rig, Save as, rename and Delete |
 
   An action not in the table is held. Play holds everything the old lock
@@ -447,7 +447,7 @@ From the top:
   **Plugins**: the old Library's list by kind, searchable, a plugin's
   bundle under its name and "Narrows" or "Mono" beside it, each with
   **Add**, onto the rack's open chain at the place chosen ("After delay",
-  the end unless another is chosen), through the drawer's own add
+  the end unless another is chosen), through the old drawer's own add
   (`addPlugin`), said on the line ("Added mda_delay").
   **Play holds** Switch, Delete, New rig, Save as, Revert, every setlist
   edit (Up, Down, Remove, Add, a new setlist, Delete) and every plugin's

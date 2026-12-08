@@ -50,7 +50,8 @@ Making and changing a setlist is held in Play: go into Edit first
 6. Press **Add**. The line says **Added**.
 
 You can also drag the **Add** key into the list of songs and let go in the
-gap where the song should go.
+gap where the song should go. That works in Edit, with a rig chosen. On a
+phone, hold **Add** still for a moment first, then drag.
 
 A song takes its rig's name. To give it a name of its own, such as
 **Opener**, write it into the setlist's file by hand (`name:`, see
