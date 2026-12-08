@@ -489,7 +489,7 @@ could not be read is the URI's last segment, marked `name_from: "uri"` with a
 (drive, mod, delay, reverb, dynamics, EQ, or null) is read from the plugin's
 own LV2 classes in its bundle (`classes`, null where the bundle was not read),
 never from its name, and the answer's `kinds` lists them in the order the
-drawer groups by (`library.KINDS`). It is built once,
+Plugins tab groups by (`library.KINDS`). It is built once,
 on first use, and kept until the agent restarts. The amp is listed but
 `addable: false`: it runs in Carla, and on a Sushi chain it would have no model.
 An add needs a manifest URI and a track; with no `name` it is named from the
@@ -1298,8 +1298,8 @@ curl localhost:8029/health | jq '.rig.muted, .agent.mute'    # true, and its las
   read. A mute the file missed (its write failed, a call that timed out after
   Sushi took it, a `POST /live/parameter` on the master's `mute`) still shows
   as muted, with Unmute, and the title says what the file says instead.
-- **Not an Undo step**, and not logged: D, or Unmute, is the way back. Not
-  behind the page's lock either, which is the page's. `verify` compares the
+- **Not an Undo step**, and not logged: D, or the desk's **Mute** key, is the
+  way back. Not held in Play either (Play and Edit are the page's own). `verify` compares the
   master's mute with the config, as any parameter, so a config started muted
   whose mute did not apply is found; given the state file's `muted`
   (`diff_state(..., muted=)`), with that instead. (`POST /live/parameter` on
@@ -1414,7 +1414,7 @@ edit"`), as a rig file edit is:
   delete. Answers `{name, file, how: "deleted", binned: {file}, note}`.
 
 **Editing the playing setlist** is allowed. The agent holds no lock of the
-page's: the page's Lock decides what it lets a player change, as it does for a
+page's: the page's Play decides what it lets a player change, as it does for a
 rig file. When a save of its songs moves or removes the current song, the
 current song follows its entry (`setlist.follow`): songs are matched first
 by order, along a longest common subsequence of the two lists (so of [A, B,

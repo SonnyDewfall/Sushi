@@ -63,7 +63,7 @@ laptop, one folder for each take. The **Takes** tab names the folder under
 On the laptop itself, **Open folder**, beside it, opens the folder in the
 laptop's file manager. It works only when the page is open on the laptop at
 `localhost` (or `127.0.0.1`): on a phone, or on the laptop by its network
-address, it reads **Not here**. If the laptop has nothing that opens folders
+address, it is faded, and pressing it says **Not here** on the message line. If the laptop has nothing that opens folders
 (`xdg-open` or `gio`), the line says so and gives the folder's path.
 
 To work with the takes in your recording software, open them from the

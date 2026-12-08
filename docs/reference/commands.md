@@ -48,8 +48,9 @@ surface, and every run is what used to be called headless (`--headless` is
 still taken, and changes nothing).
 
 `up --muted` starts the rig with the master muted (Mute all, #224): nothing
-reaches the monitors until it is unmuted, from D on the pedals or the desk's **Mute** key, and takes still record every channel. `restart` and a rig switch
-bring a muted rig back muted by themselves, from the state file.
+reaches the monitors until it is unmuted, from D on the pedals or the desk's
+**Mute** key, and takes still record every channel. `restart` and a rig
+switch bring a muted rig back muted by themselves, from the state file.
 
 `up --setlist NAME --song N` starts the rig following the setlist
 `config/setlists/NAME.yaml` at song N (#224, [the setlist

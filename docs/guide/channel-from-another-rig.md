@@ -103,5 +103,6 @@ When you make a new rig
   reason: unsaved changes or MIDI mappings that would work nothing (the key
   then asks **Drop?**), a rig file that cannot be read, a plugin that is not
   installed, or a plugin name that another channel of the rig already uses.
-- **Load reads "Choose first".** Pick a channel under **From** first.
+- **Load is faded, and a press says "Choose first".** Pick a channel under
+  **From** first.
 - **The line says "Edit first".** Loading is held in Play.

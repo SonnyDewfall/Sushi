@@ -102,7 +102,10 @@ The rig is several programs working together: the effects engine, the amp,
 the connections between them, and the recorder. If one stops, its lamp on the
 **STATUS** plate turns red (**Engine**, **Amp**, **Links** or **Record**), and
 the message line says what failed and what to do, such as **Amp exited ·
-Stop, then Start**. Hover over the lamp or the line for what that means for
+Stop, then Start**. The connections are kept by the patchbay (qpwgraph): if
+it stops, or never starts, the **Links** lamp is red and the line says
+**Patchbay exited**, and the sound can stop although everything else looks
+up. Hover over the lamp or the line for what that means for
 the sound, and where its log is; **Messages** keeps all of it. **Nothing
 restarts by itself.** That is on purpose: a rig that quietly patched itself
 up could be running wrong without you knowing.
@@ -202,6 +205,9 @@ A few things that have gone wrong before:
 - **"a rig is already running".** A rig is up already, started from the page,
   another terminal or a pedal. Use that one, or `sushi-rig down` it first.
   The page says **A rig is up already** for the same thing.
+- **Sushi run by hand (`./sushi -c …`) stops at once.** It needs `LV2_PATH`
+  set to the project's `plugins/` folder, which `sushi-rig up` sets for you:
+  see [Plugins](../reference/plugins.md#lv2_path).
 - **"process group still has members"**, or **Old rig left · run sushi-rig
   down** on the page. A rig that crashed left programs behind:
   `sushi-rig down` stops them, then start again.

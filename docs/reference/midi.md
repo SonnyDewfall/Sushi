@@ -263,8 +263,8 @@ It is the page's Mute all too (`POST /rig/mute`, [the agent](agent.md#mute-all-2
   (`muted`). A live switch never sets the master's mute; a switch by restart,
   and a restart, start the next Sushi with it already set (`up --muted`), so a
   muted rig never comes back loud.
-- **It is not an Undo step**: D, or the page's Unmute, is the way back. Nor is
-  it behind the page's lock: being stuck silent is worse than a stray tap.
+- **It is not an Undo step**: D, or the desk's **Mute** key, is the way back.
+  Nor is it held in Play: being stuck silent is worse than a stray tap.
 - A press while a lifecycle command or a switch runs is refused and said, as
   a step is.
 
@@ -297,8 +297,8 @@ always wins:
   that it is not read as the job not being used, the line in its title, with
   a one-tap **Drop** that takes the line out of the file: `POST
   /rig/midi/assign` with `none`, which is never refused for a job (and takes
-  out each of the control's lines), so it is one Undo step, and behind the
-  page's lock as every pedal edit is. `GET /midi`'s `ignored` lists the lines,
+  out each of the control's lines), so it is one Undo step, and held in
+  Play as every pedal edit is. `GET /midi`'s `ignored` lists the lines,
   even when what they name is gone.
 - **To give C or D to a rig**, change its job in the machine file: give it
   another job, or none (take the `job:` key out). That is the one place a job

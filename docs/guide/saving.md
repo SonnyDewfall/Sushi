@@ -24,7 +24,7 @@ over it for the file and what git thinks of it. **Save** goes dark.
 **Undo** puts the file back as it was before the save.
 
 Saving works in Play and in Edit, and does not interrupt the sound. With no
-rig up, **Save** reads **No rig**.
+rig up, **Save** is faded, and pressing it says **No rig** on the message line.
 
 ## Save under a new name
 
@@ -34,8 +34,9 @@ held in Play: go into Edit first.
 1. Press the rig's name to open the **Rigs** tab, and press **Save as…**. A
    name field opens under it.
 2. Type a name. Names are lowercase letters, digits, `-` and `_`, such as
-   `electric-board-2`. Until the name will do, **Save as** beside it says what
-   is wrong: **Name first**, or **Check name** (hover over it for why).
+   `electric-board-2`. Until the name will do, **Save as** beside it is faded,
+   and pressing it says what is wrong on the message line: **Name first**, or
+   **Check name**. Hover over it for why.
 3. Press **Save as**.
 
 The line says **Saved as** and the name. The new rig is in the list, and it
@@ -43,7 +44,7 @@ becomes the rig that is playing: from now on **Save** writes to the new name,
 and the old rig is left as it was at its last save. **Undo** cannot take a
 Save as back: delete the new rig instead if you did not want it.
 
-<img src="img/save-and-revert.png" alt="The Rigs tab with Revert… open: New rig, Save as… and Revert… in a row, then the saves, Saved 07:59 PM marked Now, another Saved 07:59 PM and Commit e8e6479, each with Revert; then the rigs, each with its channels, Switch and Delete, electric_board marked Up now" width="480">
+<img src="img/save-and-revert.png" alt="The Rigs tab with Revert… open: New rig, Save as… and Revert… in a row, then the saves, newest first, each with Revert: the latest save marked Now, an earlier save, and a commit; then the rigs, each with its channels, Switch and Delete, electric_board marked Up now" width="480">
 
 ## Go back to an earlier save
 
@@ -102,8 +103,10 @@ and none of those reaches it.
 
 ## Things that may surprise you
 
-- **Switching to another rig, or stopping the rig, throws away unsaved changes
-  without asking.** Save first.
+- **Switching to another rig, or stopping the rig, throws away unsaved
+  changes.** The Rigs tab's **Switch** asks first (**Switch?**), and so does
+  **Stop** (**Sure?**). Pedal C, **Go** on a song, **Next** and **Back**
+  switch without asking. Save first.
 - **A save writes the file and does not commit it.** If you use git to keep the
   project's history, or to move rigs between machines, the commit is yours to
   make. Hover over **Saved** on the line for what git thinks of the file.
@@ -124,9 +127,9 @@ and none of those reaches it.
 
 - **The line says "Not saved" or "Not saved as".** The agent refused; hover
   over it for the reason. A name that another rig already has is refused.
-- **Save reads "No rig".** No rig is running. If it reads **No file**, the
-  rig was started in a way that has no file to save to, before an update:
-  stop it and start it from the page.
+- **Save is faded, and a press says "No rig".** No rig is running. If it
+  says **No file**, the rig was started in a way that has no file to save
+  to, before an update: stop it and start it from the page.
 - **The line says "Edit first".** Save as and Revert are held in Play.
 - **The line says "Not reverted".** Nothing was changed; hover over it for
   why. If it asks about unsaved changes or a restart, open **Revert…** again:
