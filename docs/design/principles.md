@@ -83,6 +83,13 @@ amp comes back only when asked, alone (`POST /amp/restart`) or with the rig.
 The same holds at start: a model file that is gone starts the rig without the
 amp, dry, with a NO AMP warning, rather than no rig at all.
 
+The dry link is made only for a rig the agent started and holds. A rig started
+with `up --direct`, one an earlier agent started and this one adopted, and a
+start whose Carla could not be spawned at all (an `OSError`, so there is no exit
+to see) get no dry link: there the guitar, patched through the amp, is silent
+until the rig is restarted, and the NO AMP warning says only that there is no
+amp. A dry link taken away again within a second is said, not counted.
+
 ### Where these disagree
 
 They are not all compatible, and pretending otherwise would make them useless in

@@ -1840,7 +1840,20 @@ def test_up_whose_failed_start_will_not_stop_says_so_and_keeps_a_state_file_that
         assert "the state file names it: sushi-rig down tries again" in said
         assert state_file.read_state()["pgid"] == 4242
     else:
+        # Review of #329: `_supervise` writes no state file before a FAIL, so
+        # this is the path a failed `up` takes, and `down` cannot see it.
+        assert "no state file names it, so sushi-rig down cannot stop it" in said
         assert "kill -KILL -- -4242" in said and state_file.read_state() is None
+
+
+def test_a_restart_not_brought_back_over_a_stuck_start_says_how_to_stop_it_per_path():
+    """Review of #329: the CLI said "no state file ... kill -KILL -- -N" and
+    then "stop that first (POST /rig/down, or sushi-rig down)", which cannot
+    see a group no state file names. The agent holds its stuck group, so
+    its `down` is the way there."""
+    cli = rig.not_brought_back_stuck("board")
+    assert "sushi-rig down" not in cli and "POST /rig/down" not in cli and "as said above" in cli
+    assert "POST /rig/down" in rig.not_brought_back_stuck("board", held=True)
 
 
 def test_the_rig_bytes_a_restart_brings_back_are_read_before_its_up_writes_over_the_config(

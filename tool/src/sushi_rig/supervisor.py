@@ -393,9 +393,11 @@ class AmpRestart:
     `restored` whether the previous model was brought back (True), could not
     be (False), or was never taken away (None: refused before Carla was
     touched). `code` says which refusal or failure, for the agent's answer:
-    `not_held`, `no_amp`, `project_unreadable`, `no_state` (refused);
-    `would_not_stop`, `did_not_start` (failed). `problems` are said either
-    way: links the patchbay did not remake, a log to read."""
+    `not_held`, `no_amp`, `project_unreadable`, `no_state`, `dry_stuck`
+    (refused); `would_not_stop`, `did_not_start`, `not_linked` (failed:
+    Carla plays, `pid`, but its links were not made, so the guitar is linked
+    dry again). `problems` are said either way: links the patchbay did not
+    remake, a log to read."""
 
     ok: bool
     reason: str | None = None
@@ -460,6 +462,13 @@ class World:
     # own links come back (`amp_live.link_dry`, `unlink_dry`).
     link_dry: Callable[[Path], dict] = amp_live.link_dry
     unlink_dry: Callable[[list], list] = amp_live.unlink_dry
+    # The dry links looked at again this long after they were made, and
+    # those gone said (`amp_live.dry_links_gone`; the review of #329).
+    dry_gone: Callable[[list], list] = amp_live.dry_links_gone
+    dry_recheck: float = 1.0
+    # The new Carla's own links, waited for after an amp restart
+    # (`amp_live.wait_amp_links`).
+    amp_wired: Callable[[Path], "dict | None"] = amp_live.wait_amp_links
     log_dir: Callable[[], Path] = log_dir
     holder: tuple[str, ...] = HOLDER
     shutdown_steps: tuple = SHUTDOWN_STEPS
@@ -833,7 +842,11 @@ class Supervisor:
         5. Then the patchbay's links are checked (`World.link_problems`,
            which waits for them): qpwgraph keeps its patch, so it should wire
            the new Carla's ports as they appear, and a link it did not remake
-           is a guitar that is dry or silent, said in `problems`.
+           is a guitar that is dry or silent, said in `problems`. The
+           amp's own two links, which that check leaves out (#274), are
+           waited for (`World.amp_wired`): a Carla that plays unlinked is not
+           healed, the guitar is linked dry again, and the answer is not-ok,
+           `not_linked` (the review of #329).
         6. On success the state file is rewritten (`rig.amp_restarted_state`)
            when it names the held group, and the held launch follows, so
            `restart` keeps the model and /health names the new pid.
@@ -842,8 +855,10 @@ class Supervisor:
         /amp/restart, after it exited): only the pid is recorded. A Carla
         that has already exited is not signalled (its pid may be another
         process's by now). The dry links made when it exited (`_go_dry`)
-        are removed before Carla is started, so they never sound under its
-        own; and if no amp comes back, the guitar is linked dry again.
+        are removed before Carla is stopped or started, so they never sound
+        under its own; one that cannot be removed refuses the restart
+        (`dry_stuck`), with the guitar linked dry again. If no amp comes
+        back, the guitar is linked dry again.
 
         The caller holds the agent's lifecycle lock; this bounds itself by the
         shutdown escalation and replay_amp's own wait, twice at most."""
@@ -876,6 +891,16 @@ class Supervisor:
         named = model or "its model"
         held.restarting.add("amp")
         try:
+            unlinked = await self._undry(held)
+            if unlinked:
+                # Carla started next to a dry link plays the dry guitar under
+                # the amped one (the review of #329): refused, and the guitar
+                # linked dry again, whole, as it was.
+                await self._go_dry(held, None)
+                return AmpRestart(False, (
+                    "the dry links could not all be removed (" + "; ".join(unlinked) + "), so no Carla was "
+                    "started next to them: the dry guitar would sound under the amped one. The guitar is "
+                    "linked dry again; POST /rig/restart restarts the rig"), code="dry_stuck")
             left = []
             if child.exit is None:
                 self.doing = f"stopping the amp (Carla, pid {child.proc.pid})"
@@ -886,25 +911,26 @@ class Supervisor:
                     f"Carla would not stop: pid(s) {', '.join(map(str, left))} are still running, so "
                     "no new Carla was started over it. The amp may be half there: POST /rig/restart"),
                     restored=False, code="would_not_stop")
-            unlinked = await self._undry(held)
-            if unlinked:
-                self._say("the dry links could not all be removed before the amp came back, so the dry "
-                          "guitar may sound under the amped one: " + "; ".join(unlinked))
             failure = await self._start_amp(held, planned, env, path, project, values)
             if failure is None:
                 problems = await self._amp_links(held)
                 await self._record_amp(held, recorded, model=model, override=override)
+                unwired = await self._amp_unwired(held)
+                if unwired is not None:
+                    return await self._played_unlinked(held, unwired, problems, restored=None)
                 self._healed(held)
-                return AmpRestart(True, pid=held.children["amp"].proc.pid,
-                                  problems=tuple(unlinked) + tuple(problems))
+                return AmpRestart(True, pid=held.children["amp"].proc.pid, problems=tuple(problems))
             self._say(f"the amp did not come up on {named}: {failure}; putting the previous model back")
             back = await self._start_amp(held, planned, env, path, previous, values)
             if back is None:
                 problems = await self._amp_links(held)
                 await self._record_amp(held, recorded, model=None, override=None)
+                unwired = await self._amp_unwired(held)
+                if unwired is not None:
+                    return await self._played_unlinked(held, unwired, problems, restored=True, failure=failure)
                 self._healed(held)
                 return AmpRestart(False, failure, pid=held.children["amp"].proc.pid, restored=True,
-                                  problems=tuple(unlinked) + tuple(problems), code="did_not_start")
+                                  problems=tuple(problems), code="did_not_start")
             await self._go_dry(held, None)
             dry = bool((self.dry or {}).get("links"))
             said = (f"the amp did not come back on its previous model either: {back}. There is NO AMP "
@@ -920,6 +946,48 @@ class Supervisor:
             self._sweep(held)
             held.restarting.discard("amp")
             self.doing = None
+
+    async def _amp_unwired(self, held: Held) -> "list[str] | None":
+        """What of the new Carla's own links is missing once qpwgraph has had
+        its settle to make them (`World.amp_wired`): None when the guitar
+        goes into NAM and NAM into Sushi, or when that cannot be told (no
+        qpwgraph running, a look that failed: `_amp_links` and the page's
+        own look say so). `link_problems` leaves the amp's links out (#274),
+        so without this an amp restarted unlinked was healed and said
+        playing while the guitar was silent (the review of #329)."""
+        amp = held.children.get("amp")
+        running = {name for name, child in list(held.children.items())
+                   if child.exit is None and child.proc.poll() is None}
+        if amp is None or "amp" not in running or "qpwgraph" not in running:
+            return None
+        self.doing = "waiting for the patchbay to link the new Carla"
+        patchbay = rig_module._patchbay_in(held.launch.children, held.launch.root)
+        try:
+            said = await asyncio.to_thread(self.world.amp_wired, patchbay)
+        except Exception:  # noqa: BLE001 -- cannot tell: not a reason to go dry
+            return None
+        if said is None or said.get("wired") is not False:
+            return None
+        return list(said.get("problems") or ["the amp's links were not made"])
+
+    async def _played_unlinked(
+        self, held: Held, unwired: list[str], problems: list[str], *, restored: "bool | None",
+        failure: str | None = None,
+    ) -> AmpRestart:
+        """Carla came up, but the patchbay did not link it: the guitar is
+        linked dry again (`_go_dry`), the amp's exit stays in `crashed`, and
+        the restart answers not-ok (`not_linked`), with the pid of the Carla
+        that plays unlinked."""
+        await self._go_dry(held, None)
+        dry = bool((self.dry or {}).get("links"))
+        said = ("Carla started, but its links were not made (" + "; ".join(unwired) + "), so the guitar "
+                + ("is linked dry again, straight into Sushi" if dry else "is SILENT (it could not be linked dry)")
+                + ": POST /amp/restart tries again, POST /rig/restart restarts the rig")
+        self._say(said)
+        self.problems.append({"kind": "no_amp", "at": _now(), "message": said})
+        return AmpRestart(False, f"{failure}; and {said}" if failure else said,
+                          pid=held.children["amp"].proc.pid, restored=restored,
+                          problems=tuple(problems), code="not_linked")
 
     def _healed(self, held: Held) -> None:
         """An amp playing again after it exited: its exits in this run are
@@ -1085,7 +1153,7 @@ class Supervisor:
             # Its group is held, and said in /health, for `down` to stop: a
             # rig started now would replace it there (review of PR #324).
             return Outcome(False, started.returncode, said + stopped.stdout + started.stdout,
-                           _joined(stopped.stderr + started.stderr, rig_module.not_brought_back_stuck(config_name)),
+                           _joined(stopped.stderr + started.stderr, rig_module.not_brought_back_stuck(config_name, held=True)),
                            cause=started.reason)
         # The failed start's logs, kept from the children brought back.
         logs = self.world.log_dir()
@@ -1205,10 +1273,26 @@ class Supervisor:
             done = await asyncio.to_thread(self.world.link_dry, patchbay)
         except Exception as exc:  # noqa: BLE001 -- said, never the watch's end
             done = {"links": [], "problems": [f"linking the guitar dry failed: {type(exc).__name__}: {exc}"]}
-        if self.held is not held or held.stopping:
-            return  # the rig is going: its links go with Sushi
         links = [list(link) for link in done.get("links") or []]
         problems = list(done.get("problems") or [])
+        if links and not (self.held is not held or held.stopping):
+            # Looked at again a moment later (the review of #329): a qpwgraph
+            # that is exclusive after all (its own config, not `-n`) takes a
+            # link its file does not name away, and the guitar is silent
+            # while this says dry.
+            await asyncio.sleep(self.world.dry_recheck)
+            try:
+                gone = await asyncio.to_thread(self.world.dry_gone, [tuple(link) for link in links])
+            except Exception as exc:  # noqa: BLE001 -- said, the links kept as made
+                problems.append(f"the dry links could not be looked at again: {type(exc).__name__}: {exc}")
+                gone = []
+            if gone:
+                gone = [tuple(link) for link in gone]
+                links = [link for link in links if tuple(link) not in gone]
+                problems.append("taken away again within a second, by qpwgraph or another patchbay: "
+                                + ", ".join(f"{a} -> {b}" for a, b in gone))
+        if self.held is not held or held.stopping:
+            return  # the rig is going: its links go with Sushi
         self.dry = {"at": _now(), "links": links, "problems": problems,
                     "pgid": held.pgid, "started_at": (held.record or {}).get("started_at")}
         if links and not problems:

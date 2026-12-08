@@ -10830,8 +10830,11 @@ when its Sushi or amp is not alive, "but it is NOT playing: …"; or
 "Bringing X back as it was playing failed too: …". A start whose processes
 did not all stop is not brought back beside: the agent keeps that group
 held and in `/health` for `down`, and the CLI's `up` now says the group is
-left (`StuckStart`) and keeps a state file that names it, instead of
-clearing it. For the agent, a restart that brought the rig back is a start
+left (`StuckStart`) and how to stop it: with `ps` and `kill` on the group,
+since its supervisor writes the state file only once the rig is up, so a
+failed start leaves none for `down` to find. (Corrected in the review of
+PR #329: this said the state file that names the group was kept, which
+that path never reaches.) For the agent, a restart that brought the rig back is a start
 like any other: its warnings are kept for `/health` (`agent.warnings`), the
 master dip and the measured block of the run before are dropped, Mute all
 is checked against Sushi, and the play log records the failed start's first
@@ -10927,3 +10930,45 @@ not). **Not run**: real Sushi, and whether PipeWire frees a SIGKILLed
 Sushi's JACK ports on the rig as it did in the review's container. A
 process briefly in D for disk I/O at the half-second mark is killed too.
 *(2026-12-08)*
+
+**The amp's dry link, made to hold (review of PR #329).** *Before:* an
+amp restarted alone whose own links qpwgraph did not make was healed and
+answered ok, the dry links already gone, so the guitar was silent while
+everything said it played (the patchbay check leaves the amp's links out,
+#274). A `pw-link` that hung while linking dry lost the links already
+made, so they could not be taken away before Carla came back; a dry link
+that could not be removed was said, and Carla started beside it anyway.
+qpwgraph ran with `-m`, which is only `--minimized`: whether it took a link
+its file does not name away was up to the user's own `qpwgraph.conf`.
+`POST /amp/restart` answered 502 and left a last error when the model came
+back at the second try and played; GET /amp said "its config has no _amp"
+of a rig started with its model missing; Carla down said only `POST
+/rig/restart`; and an amp that exited as the rig started was said to leave
+"the guitar running dry", which only a rig the agent holds makes true.
+After a failed restart whose start would not stop, the CLI said both "no
+state file … kill -KILL" and "stop that first (POST /rig/down, or sushi-rig
+down)". *Now:* after Carla is restarted alone its two links are waited for
+(`amp_live.wait_amp_links`, the patchbay's settle); without them the guitar
+is linked dry again, the amp's exit stays, and the answer is 502
+`not_linked` (a model change made that way is logged, so Undo puts the old
+model back). `link_dry` catches each `pw-link`, as `unlink_dry` does. A dry
+link that cannot be removed refuses the restart (409 `dry_stuck`), with the
+guitar linked dry again. qpwgraph is started with `-n` (`--nonexclusive`),
+read in its option parser at the v0.9.9 and v1.0.5 tags; and the dry links
+are looked at again a second after they are made, one taken away said and
+not counted. The model coming back at the second try is a 200 with
+`"restored": true`. GET /amp tells a missing model from no `_amp` by the
+running config; Carla down names `POST /amp/restart`; the start's warning
+says the guitar is silent unless it is linked dry. The stuck-start advice
+follows the path: `kill` by group for the CLI, `POST /rig/down` for the
+agent, which still holds the group. The principles page and the agent
+reference say the dry link is for the agent's held rig only. Tested with
+the supervisor's real process groups (an amp restarted unlinked, a dry
+link that will not go, a dry link taken away again), `link_dry` with a
+stand-in `pw-link` that hangs on the second sink, `dry_links_gone` on a
+stand-in listing, the agent's routes over a stand-in supervisor, and the
+wording. **Not run**: real qpwgraph with `-n` (the source was read, not
+run; qpwgraph may write `Exclusive=false` back to its own config when it
+saves its state), real Carla, Sushi and qpwgraph together, and anything on
+the rig. Linking dry while an unlinked Carla runs doubles the guitar if
+qpwgraph makes Carla's links later than its settle. *(2026-12-08)*

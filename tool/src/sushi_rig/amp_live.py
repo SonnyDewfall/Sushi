@@ -153,13 +153,18 @@ def seed(state: dict[str, Any] | None, config: dict[str, Any] | None) -> AmpStat
     return AmpState(run_of(state), model, values, {name: REPLAYED for name in values})
 
 
-def amp_problem(state: dict[str, Any] | None, described: dict[str, Any], *, writing: bool) -> AmpRefused | None:
+def amp_problem(state: dict[str, Any] | None, described: dict[str, Any], *, writing: bool,
+                config: dict[str, Any] | None = None) -> AmpRefused | None:
     """Why the running rig's amp cannot be read (or with `writing`, changed)
-    now, or None. Pure over the state file and `describe_rig`'s answer.
+    now, or None. Pure over the state file and `describe_rig`'s answer, and
+    the running rig's compiled `config` when the caller has read it.
 
     - no rig up: 409 `no_rig`;
     - no amp child: 409 `no_amp` (started with --no-amp, a config with no
-      `_amp`, or a Carla that did not start, which `up` warned of);
+      `_amp`, a model whose file was missing at the start, which started
+      the rig dry (`amp.prepare`, B1; told from the config's `_amp` or the
+      override in the state), or a Carla that did not start, which `up`
+      warned of);
     - writing to a run an older `up` started with the retired panel: 409
       `panel` (`rig.started_with_panel`; the module docstring says why);
     - writing to an amp child that is dead: 502 `carla_down`, since Carla is
@@ -175,7 +180,11 @@ def amp_problem(state: dict[str, Any] | None, described: dict[str, Any], *, writ
         if state.get("amp_requested") is False:
             why = "it was started with --no-amp"
         elif not state.get("amp_model"):
-            why = "its config has no _amp"
+            asked = state.get("amp_model_requested") or (read_amp(config or {}) or {}).get("model")
+            why = (f"its model ({asked}) could not be found when it started, so it started without Carla and "
+                   "the guitar plays dry (the start's NO AMP warning said why): put the model back, or point "
+                   "the rig's amp at another, then restart the rig (POST /rig/restart)"
+                   if asked else "its config has no _amp")
         else:
             why = "Carla did not start with it (see the warnings of the up that started it, and amp.log)"
         return AmpRefused(f"the running rig has no amp: {why}", 409, "no_amp")
@@ -187,7 +196,8 @@ def amp_problem(state: dict[str, Any] | None, described: dict[str, Any], *, writ
     if writing and children["amp"].get("alive") is not True:
         return AmpRefused(
             f"Carla (pid {children['amp'].get('pid')}) is not running, so the amp cannot be set: "
-            "POST /rig/restart brings it back", 502, "carla_down")
+            "POST /amp/restart starts Carla alone again, the rest of the rig playing on (for a rig this "
+            "agent started); POST /rig/restart restarts the whole rig", 502, "carla_down")
     return None
 
 
@@ -581,8 +591,14 @@ def link_dry(patchbay: Path) -> dict[str, Any]:
         why = f"{sink} is not in the graph"
         for target in names.get(sink) or []:
             for source in sources:
-                result = subprocess.run(["pw-link", source, target], capture_output=True, text=True,
-                                        check=False, timeout=PATCHBAY_TIMEOUT)
+                try:
+                    result = subprocess.run(["pw-link", source, target], capture_output=True, text=True,
+                                            check=False, timeout=PATCHBAY_TIMEOUT)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    # Per call, as `unlink_dry`: the links already made are
+                    # kept and said, so they can be taken away again.
+                    why = f"pw-link {source} {target}: {exc}"
+                    continue
                 if result.returncode == 0 or "exists" in result.stderr.lower():
                     made.append((source, target))
                     break
@@ -593,6 +609,43 @@ def link_dry(patchbay: Path) -> dict[str, Any]:
         else:
             problems.append(f"not linked dry: {why}")
     return {"links": made, "problems": problems}
+
+
+def dry_links_gone(links: list) -> list[tuple[str, str]]:
+    """Of the links `link_dry` made, those `pw-link -l` no longer lists: one
+    look, taken a moment after they were made (`World.dry_recheck`), since
+    something in the graph (qpwgraph in exclusive mode, say) could take them
+    away again. Raises `OSError` or `TimeoutExpired` when it cannot look.
+    Blocking."""
+    import subprocess
+
+    from .qpwgraph import PATCHBAY_TIMEOUT, GraphUnreadable, listed_links
+
+    result = subprocess.run(["pw-link", "-l"], capture_output=True, text=True, check=False,
+                            timeout=PATCHBAY_TIMEOUT)
+    if result.returncode != 0:
+        raise GraphUnreadable(f"pw-link -l exited {result.returncode}: {result.stderr.strip() or 'no output'}")
+    listed = listed_links(result.stdout)
+    return [(source, sink) for source, sink in links if (source, sink) not in listed]
+
+
+def wait_amp_links(patchbay: Path, settle: float | None = None, every: float = 0.5) -> dict[str, Any] | None:
+    """The amp's wiring once a new Carla has had `settle` seconds (the
+    patchbay's settle, `qpwgraph.PATCHBAY_SETTLE`) for qpwgraph to link it:
+    `read_links`'s answer, the moment it says wired, or could not look, or
+    the last look when the time is up. What `Supervisor.restart_amp` decides
+    on: an amp that plays unlinked leaves the guitar silent (the review of
+    #329). Blocking."""
+    import time
+
+    from .qpwgraph import PATCHBAY_SETTLE
+
+    deadline = time.monotonic() + (PATCHBAY_SETTLE if settle is None else settle)
+    while True:
+        said = read_links(patchbay)
+        if said is None or said.get("wired") is not False or time.monotonic() >= deadline:
+            return said
+        time.sleep(every)
 
 
 def unlink_dry(links: list) -> list[str]:

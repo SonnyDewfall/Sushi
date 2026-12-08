@@ -615,7 +615,16 @@ def plan_children(
 
     children.append({
         "name": "qpwgraph",
-        "command": ["qpwgraph", "-a", str(patchbay or root / "Patchbay" / "rig.qpwgraph"), "-m"],
+        # `-n` (--nonexclusive): qpwgraph leaves alone a link its file does
+        # not name, whatever the user's qpwgraph.conf says (`Exclusive=`,
+        # which `-a` alone takes as given). The guitar linked dry when Carla
+        # exits (`amp_live.link_dry`) is such a link, and an exclusive
+        # patchbay would take it away again (the review of #329). In
+        # qpwgraph's parser in v0.9.9 and v1.0.5 alike (src/qpwgraph.cpp,
+        # read at both tags); it is applied after the config is read
+        # (`apply_args`), and qpwgraph can store it back in that config when
+        # it saves its state (its window hidden or closed, in v1.0.5).
+        "command": ["qpwgraph", "-a", str(patchbay or root / "Patchbay" / "rig.qpwgraph"), "-n", "-m"],
         "optional": True,
         # qpwgraph is a Qt app that registers with the desktop session manager
         # over ICE. The supervisor runs in its own session (see `_supervise`),
@@ -782,9 +791,15 @@ def startup_exit_problem(name: str, returncode: int | None, logs: Path) -> str:
         f"see {logs / f'{name}.log'}"
     )
     if name == "amp":
+        # Not "running dry": the guitar is patched through the amp, so it is
+        # silent unless something links it dry, which only a rig the agent
+        # holds does, and says in its own words (`Supervisor._go_dry`; the
+        # review of #329).
         problem += (
-            "; the rig is playable but there is NO AMP in the signal "
-            "path, so the guitar is running dry"
+            "; the rig is up but there is NO AMP in the signal path: the "
+            "guitar, patched through it, is silent unless it is linked dry "
+            "(a rig the agent started is, and /health's amp_dry says so) "
+            "or the amp is restarted"
         )
     return problem
 
@@ -1434,7 +1449,12 @@ def up(
     bringing back the rig that was playing when its `up` failed. `warn`, if
     given, also hears each warning printed, as `restart` does for the rig it
     brings back. A start whose group does not stop when it fails raises
-    `StuckStart`, and keeps a state file that names that group.
+    `StuckStart`, saying how to stop that group. The forked supervisor
+    writes the state file only once its children are up (`_supervise`), so
+    a start that fails leaves none, and the advice is `ps` and `kill` by the
+    group (the review of #329 corrected this: it said a state file was
+    kept); a state file that does name the group (a failure after it was
+    written) is kept, and `down` is the advice.
     """
     def said(message: str) -> None:
         print(f"warning: {message}", file=sys.stderr)
@@ -1468,8 +1488,10 @@ def up(
         if left is None:
             clear_state()
             raise RigError(outcome or "the rig failed to start")
-        # Its group did not stop: a state file that names it is kept, for
-        # `down` to stop it, and nothing is started beside it (review of PR #324).
+        # Its group did not stop, and nothing is started beside it (review of
+        # PR #324). Which advice depends on the state file: `_supervise`
+        # writes it only once the children are up, so after a FAIL there is
+        # normally none, and `down` cannot see the group (review of #329).
         recorded = read_state()
         if not (recorded and recorded.get("pgid") == left):
             clear_state()
@@ -1477,8 +1499,8 @@ def up(
             f"{outcome or 'the rig failed to start'}\n"
             f"What it had started did NOT all stop: process group {left} still has members"
             + (", and the state file names it: sushi-rig down tries again" if recorded and recorded.get("pgid") == left
-               else f", with no state file. Look at them with: ps -o pid,stat,args -g {left}; "
-                    f"stop them with: kill -KILL -- -{left}"))
+               else f", and no state file names it, so sushi-rig down cannot stop it. Look at them with: "
+                    f"ps -o pid,stat,args -g {left}; stop them with: kill -KILL -- -{left}"))
 
     state = read_state() or {}
     print(up_summary(config_name, state), end="")
@@ -1833,12 +1855,17 @@ def not_brought_back(config_name: str, why: Any) -> str:
     return f"Bringing {config_name} back as it was playing failed too: {why}"
 
 
-def not_brought_back_stuck(config_name: str) -> str:
+def not_brought_back_stuck(config_name: str, *, held: bool = False) -> str:
     """Why a restart whose `up` failed did not bring the rig back: what that
     start had started did not all stop (said before this), and a rig
-    started beside it would lose track of it (review of PR #324)."""
+    started beside it would lose track of it (review of PR #324). How to
+    stop it differs (review of #329): the agent still holds that group
+    (`held`), so its `down` tries again; the CLI's `up` said above how, by
+    `down` only when a state file names the group, else by `kill`."""
+    how = ("POST /rig/down, which stops the group the agent still holds" if held
+           else "as said above")
     return (f"{config_name} was not brought back, because what the failed start had started did not all "
-            f"stop (above): stop that first (POST /rig/down, or sushi-rig down), then start {config_name}.")
+            f"stop (above): stop that first ({how}), then start {config_name}.")
 
 
 def restart_heading(config_name: str) -> str:

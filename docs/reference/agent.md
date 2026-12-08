@@ -115,9 +115,19 @@ on stderr. `POST /amp/restart` restarts Carla alone, on the model it had and
 with the parameters last sent: the dry links are taken away first, so the dry
 guitar never sounds under the amped one, and if no amp comes back the guitar is
 linked dry again. It answers `409` with nothing touched when no rig is held or
-the model file is gone, and `502` with what became of the guitar when Carla
-does not start. A rig whose amp model file is gone starts without the amp,
-dry, with a `NO AMP` warning. What is wrong
+the model file is gone, or when a dry link could not be removed (`dry_stuck`:
+Carla is not started next to it, and the guitar is linked dry again), and `502`
+with what became of the guitar when Carla does not start, or starts and the
+patchbay does not link it within its settle (`not_linked`: the guitar is linked
+dry again). The model it had coming back at the second try is a `200` with
+`"restored": true`. The dry links are looked at again a second after they are
+made, and one taken away is said in `amp_dry.problems`; qpwgraph is started
+with `-n` (non-exclusive) so that it leaves them alone. The dry link is made
+only for a rig this agent started and holds: not for `up --direct`, not for a
+rig an earlier agent started, and not when Carla could not be spawned at all as
+the rig came up (an `OSError`: there is no exit to see). There the guitar,
+patched through the amp, is silent until the rig is restarted. A rig whose amp
+model file is gone starts without the amp, dry, with a `NO AMP` warning. What is wrong
 beyond a child, `agent.supervisor.problems` says (and `status`, as `PROBLEM`):
 the group holder dying on its own (the rig plays on, but `status` reads it as
 orphaned and `up` refuses until `down`), or a failed start whose processes
