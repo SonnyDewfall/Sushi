@@ -4738,9 +4738,10 @@ class Agent:
         # Why each port's pedal is not plugged in, by feed, while it is not:
         # said again if a swapped plan changes whether the rig needs it.
         self._midi_absence: dict[int, str] = {}
-        # What of a port's reopening (B7) has been said on stderr, by feed:
-        # "failed" and "reopened", each once while these listeners run.
-        self._midi_reopen_said: dict[int, set[str]] = {}
+        # The ports whose read failure (B7) was said on stderr and whose
+        # reading again is still to be said, by feed: each fault and each
+        # recovery is said once, whatever state the port is in by then.
+        self._midi_recovery_owed: set[int] = set()
         # The ports the plans since the rig came up asked to link to Sushi
         # (#210's review): one a re-plan drops has its agent link taken down.
         self._midi_links: set[str] = set()
@@ -4957,7 +4958,7 @@ class Agent:
         self._midi_plan = plan
         self._midi_switches = {}
         self._midi_absence = {}
-        self._midi_reopen_said = {}
+        self._midi_recovery_owed = set()
         self._midi.update(
             state="opening", reason=None, rig=plan.rig, controller=plan.controller, port=plan.port,
             bindings=[b.describe() for feed in plan.feeds for b in feed.bindings.controls],
@@ -5031,15 +5032,14 @@ class Agent:
         if generation == self._midi_generation:
             self._midi_absence.pop(feed, None)
             entry = self._midi["feeds"][feed]
-            said = self._midi_reopen_said.setdefault(feed, set())
-            if entry.get("state") == "failed" and entry.get("read_failures"):
-                # Read again after `_midi_reopening`: said the first time, as
-                # the failure was; `read_failures` keeps the count.
-                if "reopened" not in said:
-                    said.add("reopened")
-                    port, _ = self._midi_who(feed)
-                    self._midi_say(f"MIDI port {port!r} is read again, reopened after "
-                                   f"{entry['read_failures']} failed read(s)")
+            if feed in self._midi_recovery_owed:
+                # Read again after `_midi_reopening` said it failed, whether
+                # straight from `failed` or from waiting for a pedal a reopen
+                # found unplugged; `read_failures` keeps the count.
+                self._midi_recovery_owed.discard(feed)
+                port, _ = self._midi_who(feed)
+                self._midi_say(f"MIDI port {port!r} is read again, reopened after "
+                               f"{entry.get('read_failures', 0)} failed read(s)")
             entry.update(state="listening", problem=None, reason=None, reopen_in=None)
             self._midi_feed_state()
 
@@ -5048,9 +5048,11 @@ class Agent:
         """Port `feed` failed to read, or to open again after that: its
         listener closed it and opens it again in `wait` seconds (B7: one read
         error, the sequencer's input overflowing say, turned the pedals off
-        until a restart). Said once on stderr, the first time in this rig's
-        listening, and counted after (`read_failures`, in /health), so a port
-        that fails for good is not a line every 5 s."""
+        until a restart). Said on stderr at the first failure of a fault, the
+        listener's `failures` 1, and counted after (`read_failures`, in
+        /health), so a port that fails for good is not a line every 5 s. The
+        listener starts `failures` again only after a good while reading, so
+        a port that flaps is said once too."""
         if generation != self._midi_generation:
             return
         entry = self._midi["feeds"][feed]
@@ -5060,9 +5062,8 @@ class Agent:
                    f"({entry['read_failures']} failed read(s) or reopen(s) so far); bypass and rig switching "
                    "from the pedals on it are off until it reads again")
         entry.update(state="failed", problem=problem, reopen_in=wait)
-        said = self._midi_reopen_said.setdefault(feed, set())
-        if "failed" not in said:
-            said.add("failed")
+        if failures == 1:
+            self._midi_recovery_owed.add(feed)
             self._midi_say(problem)
         self._midi_feed_state()
 
@@ -5100,6 +5101,8 @@ class Agent:
             return
         self._midi_absence[feed] = reason  # what to say again if the plan's `required` changes
         entry = self._midi["feeds"][feed]
+        if "reopen_in" in entry:
+            entry["reopen_in"] = None  # a reopen found it unplugged: no longer timed, waited for
         if not entry["required"]:
             entry.update(state="absent", reason=f"not connected: {reason}", problem=None)
         else:
