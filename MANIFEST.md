@@ -10794,6 +10794,72 @@ written as expected and checked, not as fact. **Not run**: the refusal of a
 removal (no state that makes one was found), and anything on the rig.
 *(2026-12-07)*
 
+**A restart no longer leaves the rig down (rig review of 4 Dec, B3: the
+agent's restart and the CLI's).** *Before:* a restart checked only that its
+rig's plugins were in plugins/, and let a rig that would not compile or wire
+through, for `up` to refuse "in its own words" once `down` had already
+stopped the rig. The review saw it with a broken machine file (Restart
+pressed, the rig stopped, `up` refused, no rig at all), and the same follows
+from the code with the interface unplugged or the amp's model file renamed.
+*Now:* before anything is stopped, the restart compiles its rig and wires it
+against the run's machine file and the live graph (`check_rig`,
+`prepare_rig`'s compile and wiring with nothing written), finds the amp's
+model file when the restart asks for the amp (`amp.resolve_model`,
+read-only), then checks the plugins as before. A rig that fails is refused
+with "X was not restarted: …", the reason in `prepare_rig`'s or
+`resolve_model`'s words, and what became of the rig left as it was:
+"Nothing was stopped: X plays on." only when its group runs and its Sushi
+and amp are alive; "Nothing was stopped, but X is NOT playing: sushi (pid N)
+has exited; its log is …" when the holder outlived a crash of either (the
+agent reads what its watch saw, the CLI the recorded pids); "Nothing was
+stopped." when its group is gone. If `up` still fails after `down` (a child
+that will not start, a file edited since), a rig whose group was running is
+brought back as it was running: compiled from the rig file bytes its
+compiled config records (#142's `_meta`, read before `down`), with the
+options it ran with, so neither an edit of the file since nor `restart
+--amp` is in it. That includes a rig whose Sushi or amp had crashed, which
+bringing back can only make sound again; a rig whose group is gone is not
+brought back, and its restart fails as before. Before bringing it back, the
+failed start's logs are moved to `logs/failed-restart/` (an earlier
+failure's emptied first), and the failure names them there. The answer is
+still the restart's failure, then "The restart did not take, so X was
+brought back as it was before the restart: it plays on." when nothing says
+otherwise; when the start that brought it back warned (an amp that did not
+start, a link not made), its warnings follow and "plays on" is not said;
+when its Sushi or amp is not alive, "but it is NOT playing: …"; or
+"Bringing X back as it was playing failed too: …". A start whose processes
+did not all stop is not brought back beside: the agent keeps that group
+held and in `/health` for `down`, and the CLI's `up` now says the group is
+left (`StuckStart`) and keeps a state file that names it, instead of
+clearing it. For the agent, a restart that brought the rig back is a start
+like any other: its warnings are kept for `/health` (`agent.warnings`), the
+master dip and the measured block of the run before are dropped, Mute all
+is checked against Sushi, and the play log records the failed start's first
+line (`cause`) beside the last line of the answer, and counts the run from
+its start. `/health` names the rig a failed restart was for
+(`last_error.rig`) only when no rig is running after it, since a Start
+offered for a rig that plays on would be refused. The whole restart, the
+bringing back included, is one LIFECYCLE_TIMEOUT (120 s); a restart that
+runs out while bringing the rig back says the failure it was bringing it
+back for in its 504. Tested with the supervisor's real process groups (a
+restart whose Sushi will not start, brought back; one whose start warns
+as it comes back; both failing; a start whose group will not stop, not
+brought back; the failed start's logs kept; a Sushi killed and a restart
+refused; a restart abandoned while bringing back), the real compile and
+wiring of a frozen rig against the captured graph (a broken machine file;
+an empty graph for the interface gone; a model renamed or named and gone),
+and the CLI's `restart` with `down` and `up` stood in. With the source of
+the first commit reverted and the three stand-ins of `check_rig` taken out,
+10 of the first 13 tests fail (the other three check what must not change);
+with the review fixes reverted, 18 of the 22 tests added for them fail; of
+the other four, three (the rig bytes handed on by `up` and `prepare_launch`,
+and read before `up`) fail when that forwarding is dropped or the read is
+moved after `up`, and one is the control of a model that is there. **Not run**: real Sushi, qpwgraph or
+Carla through a restart that fails and comes back, the iD14 unplugged on
+the rig, and a 504 while bringing back in anything but a stand-in. The
+page's band, its reason and its Start button are not part of this.
+*(2026-12-08)*
+
 **CI runs the rig's Python and elkpy (review A1).** `ci.yml`'s fast suite
 ran on Python 3.11 and 3.13 without the `live` extra, so the 27 tests
 guarded by `pytest.importorskip("elkpy")` skipped there, and the container
