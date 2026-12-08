@@ -60,6 +60,7 @@ curl localhost:8029/amp              # the amp as last SENT to Carla: its model,
 curl localhost:8029/amp/models       # amp/models, each model's rate and whether it can be played
 curl -X POST localhost:8029/amp/parameter -d '{"name": "Output Lvl", "value": -3}'   # dB, clamped and said
 curl -X POST localhost:8029/amp/model -d '{"model": "Some Model.nam"}'   # restarts Carla alone: the sound stops for a moment
+curl -X POST localhost:8029/amp/restart     # Carla alone, on the model it had, after it exited: the sound stops for a moment
 curl -X POST localhost:8029/rig/save                                # the running rig into its own rig file, in place (S4)
 curl -X POST localhost:8029/rig/save -d '{"name": "electric-board-2"}'   # save as a new rig, which becomes the running one
 curl localhost:8029/rigs/electric_board/saves                       # the points a rig can be reverted to: its saves, and its file's commits
@@ -105,7 +106,29 @@ killed it, when, and its log), on the agent's stderr, and as `CRASHED` in
 `sushi-rig status`. Each child is judged on its own, so a group signalled from
 outside the agent (`down --direct`, a `kill`) shows its children's exits there
 too, by signal. It is **not restarted** ([principle 9](../design/principles.md)): the agent heals nothing
-on its own, and the way back is `restart`, which you ask for. What is wrong
+on its own, and the way back is `restart`, which you ask for. The amp is the one
+exception in part: when Carla exits, the guitar is linked straight into the
+Sushi inputs the amp fed (from the patchbay the run loaded, with `pw-link`), so
+it plays dry rather than not at all. That is said in `agent.supervisor.amp_dry`
+(when, the links made, what could not be linked), in the crash's `means`, and
+on stderr. `POST /amp/restart` restarts Carla alone, on the model it had and
+with the parameters last sent: the dry links are taken away first, so the dry
+guitar never sounds under the amped one, and if no amp comes back the guitar is
+linked dry again. It answers `409` with nothing touched when no rig is held or
+the model file is gone, or when a dry link could not be removed (`dry_stuck`:
+Carla is not started next to it, and the guitar is linked dry again), and `502`
+with what became of the guitar when Carla does not start, or starts and the
+patchbay does not link it within its settle (`not_linked`: that Carla is
+stopped again and the guitar is linked dry again; with no qpwgraph running,
+the links are looked at once, with no wait). The model it had coming back at the second try is a `200` with
+`"restored": true`. The dry links are looked at again a second after they are
+made, and one taken away is said in `amp_dry.problems`; qpwgraph is started
+with `-n` (non-exclusive) so that it leaves them alone. The dry link is made
+only for a rig this agent started and holds: not for `up --direct`, not for a
+rig an earlier agent started, and not when Carla could not be spawned at all as
+the rig came up (an `OSError`: there is no exit to see). There the guitar,
+patched through the amp, is silent until the rig is restarted. A rig whose amp
+model file is gone starts without the amp, dry, with a `NO AMP` warning. What is wrong
 beyond a child, `agent.supervisor.problems` says (and `status`, as `PROBLEM`):
 the group holder dying on its own (the rig plays on, but `status` reads it as
 orphaned and `up` refuses until `down`), or a failed start whose processes
@@ -154,7 +177,17 @@ and exec; only a process that *ignores* one (started that way by a script, a
 service wrapper or a non-interactive shell's `&`, and not yet handling it) gives
 its children `procs.stop_signals_preexec`, which resets the two and does
 nothing else. A stop step whose signal every member left in the group ignores
-is not waited out either: the next signal is sent at once.
+is not waited out either: the next signal is sent at once. Nor is one a frozen member cannot
+act on: half a second after SIGINT or SIGTERM, a group with a stopped member
+is sent SIGCONT once, so the member can act on the signal pending for it, and
+SIGKILL if one is still stopped half a second later (`procs.frozen_members`).
+A member in uninterruptible sleep is not counted: it acts on its signal once it
+leaves it, and SIGKILL would reach it no sooner. And while a call to
+Sushi has timed out and not returned (`stuck_live_calls` in /health), a `down`
+or `restart` stops the rig with `procs.HUNG_STEPS`: SIGINT, half a second for
+the rest of the group to let go, then SIGKILL; a call that never returns keeps
+it so until the agent is restarted. The rig review of 4 Dec saw a frozen Sushi
+take 9.3 s to restart.
 
 ## The rig outlives the agent
 
