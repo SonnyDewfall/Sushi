@@ -11180,8 +11180,10 @@ channel's name field says Name under its Channel N legend, its accessible
 name unchanged. A test holds every field 44 px high beside its word, with
 two channels, at 1280x800 and 390x844 (fits, no sideways scroll); it fails
 without the fix (157 and 177 px). *New.* `docs/guide/img/new-rig.png`
-(`guide_shots.py`'s new_rig: the form with a name typed, scrolled to
-Create) in building-a-rig.md. Help's twelfth key, Setlists, opens
+(`guide_shots.py`'s new_rig: the form with a name typed, from Rig name to
+Create; at 1280x800 the panel is 8 px short of holding the row of Close
+form, Save as… and Revert… whole as well, so the picture starts below it
+rather than show it cut by the tabs) in building-a-rig.md. Help's twelfth key, Setlists, opens
 setlists.md (`HELP.setlists`, "About setlists"), last, filling the fourth
 row of three, so no key moved. Tests: the decision (`deskHelpLinks`,
 `helpLink`) and the key in Chromium to the guide and Back to the desk.

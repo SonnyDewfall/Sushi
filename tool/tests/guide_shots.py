@@ -241,7 +241,7 @@ def start_a_rig(browser, shoot):
 @picture
 def new_rig(browser, shoot):
     """In Edit, the Rigs tab's New rig: its form, a name typed and Channel 1
-    filled from the machine file's first input, scrolled to Create."""
+    filled from the machine file's first input, from Rig name to Create."""
     with Served(save=True) as served:
         checkout(served, setlist=False)
         context, page = desk(browser, served, edit=True, ready=True)
@@ -255,8 +255,17 @@ def new_rig(browser, shoot):
         expect(page.get_by_role("button", name="Create two-guitars")).to_be_visible()
         page.get_by_label("Rig name").blur()
         form.locator(".save-acts").evaluate("(e) => e.scrollIntoView({ block: 'end' })")
+        # The panel at 1280x800 is 8 px short of holding the row of Close
+        # form, Save as… and Revert… and Create whole at once, so the row,
+        # half under the tabs at the form's end, is left out: the picture
+        # starts below it, at Rig name, and ends below Create.
+        whole = """(e) => { const s = e.closest('.desk-panel-scroll').getBoundingClientRect(), r = e.getBoundingClientRect();
+          return r.top >= s.top && r.bottom <= s.bottom; }"""
+        assert page.get_by_role("button", name="Create two-guitars").evaluate(whole), "Create is whole"
+        plate, row = rack(page), key(page, "r:newrig").bounding_box()
+        top = row["y"] + row["height"] + 4
         time.sleep(STILL)
-        shoot(page, "new-rig.png", clip=rack(page))
+        shoot(page, "new-rig.png", clip={**plate, "y": top, "height": plate["y"] + plate["height"] - top})
         context.close()
 
 
@@ -296,9 +305,7 @@ def add_a_plugin(browser, shoot):
 def saving(browser, shoot):
     """Two saves and a change since, the Rigs tab's Revert… open: the saves
     made at `SAVED_AT`, the commit at `COMMITTED`, the page's clock at
-    `NOW`. (No picture of New rig's form: in the panel its fields are drawn
-    far taller than they should be, a fault of the page to mend before it is
-    pictured.)"""
+    `NOW`."""
     times = iter(SAVED_AT)
     keep = saves.keep
     saves.keep = lambda root, rig, data, said, now=None, **kw: keep(root, rig, data, said, now=now or next(times, None), **kw)
