@@ -11126,13 +11126,18 @@ run; a stand-in with no recorder answers GET /record as the real recorder
 does for its rig. Troubleshooting adds the patchbay (qpwgraph, the Links
 lamp) and `LV2_PATH` for a hand-run Sushi (#21); #21's crossover note is
 left out (no rig's plugin with bands and crossovers was found to check it
-against), and HOWTO.md is the guide. **Not run** on the rig, a phone or
-Carla: every word was checked against the page over the fake rig only.
+against), and HOWTO.md is the guide. Mute all is released, never Unmuted
+(the desk's key always reads Mute), and xruns are the Load plate's; a test
+keeps the old screen's MUTED band, XRUNS tile and Unmute out of every page.
+**Not run** on the rig, a phone or Carla: every word was checked against
+the page over the fake rig only.
 *(2026-12-08)*
 
 **The visualiser: 30 s, a rig starting, and the Load plate's key (#230).**
 *Idle time.* It shows after 30 s with no touch unless set otherwise; it was
-10 s, and a browser that kept a time of its own keeps it. *While a rig is
+10 s. The whole setting was always kept, so a browser holding 10 s it was
+never asked for waits 30 s now; a time typed in Help is kept (`idleSet`).
+*While a rig is
 brought up (#230).* A command running with no rig up (a restart between
 its down and its up, a Start) shows it at once, hearing nothing: no
 capture and no tap, so nothing is added to the graph being wired. It goes
@@ -11140,13 +11145,24 @@ as soon as the command ends, whether the rig came up, the previous one
 came back or it failed, with the failure on the line, and after 60 s
 whatever happens; a touch puts it away for that start, and a whole idle
 spell follows before it shows by itself. A live switch, a refused restart
-and a Stop show nothing. *The Load plate's key.* As the owner chose on 8
+and a Stop show nothing. *After review.* Only a Start, or a command that
+can restart a rig (restart, switch, reload, Add amp, revert, undo, a song
+change, a channel loaded or removed) begun with a rig up, counts: a
+setlist's edit with no rig showed it and swallowed the next press. One
+unanswered /health no longer closes and reopens it. A showing still
+opening its input as a restart begins stops the capture and lets the tap
+go. WebGL and the microphone's permission are read as the page loads, so
+the key is faded with its reason from the start; a Show now refused at its
+start says why on the line. Help's note says "Stopped by a glitch" and
+"Could not start here", not "Stopped" and "Off". *The Load plate's key.* As the owner chose on 8
 Dec 2026: Load 216 px, Status 234 and Master 126 (they were 126, 270 and
 180), the Rig plate as it was. Beside the load, on the laptop only, a
 **Visualiser** key shows it now, as Help's Show now does; where it cannot
 start here it is faded in place, its title says why (screensaver.js now
 says its gate's reason as `why`), and a press says it on the line
-(`R.deskVisualiserKey`). A phone has none. A lamp's sides are 4 px on the
+(`R.deskVisualiserKey`). The desk stacked (932 px or less) has none: a
+phone is no secure context, so it could never show it; a laptop window 900
+to 932 px wide has no key but still shows it. A lamp's sides are 4 px on the
 laptop, so Record is whole; the master's value is capped at its plate.
 Tests hold every lamp's word, the master's widest values ("−60.0 dB",
 "−∞ dB"), the key's word and the Rig plate's name and state whole at 1280
@@ -11164,8 +11180,10 @@ channel's name field says Name under its Channel N legend, its accessible
 name unchanged. A test holds every field 44 px high beside its word, with
 two channels, at 1280x800 and 390x844 (fits, no sideways scroll); it fails
 without the fix (157 and 177 px). *New.* `docs/guide/img/new-rig.png`
-(`guide_shots.py`'s new_rig: the form with a name typed, scrolled to
-Create) in building-a-rig.md. Help's twelfth key, Setlists, opens
+(`guide_shots.py`'s new_rig: the form with a name typed, from Rig name to
+Create; at 1280x800 the panel is 8 px short of holding the row of Close
+form, Save as… and Revert… whole as well, so the picture starts below it
+rather than show it cut by the tabs) in building-a-rig.md. Help's twelfth key, Setlists, opens
 setlists.md (`HELP.setlists`, "About setlists"), last, filling the fourth
 row of three, so no key moved. Tests: the decision (`deskHelpLinks`,
 `helpLink`) and the key in Chromium to the guide and Back to the desk.

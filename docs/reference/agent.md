@@ -1271,10 +1271,10 @@ curl localhost:8029/health | jq '.rig.muted, .agent.mute'    # true, and its las
   get, and nothing upstream: each channel's stem plays on, and takes keep
   recording every channel (the take's `master.wav` is what reached the
   monitors, so it is silent while muted). A channel's own mute is its send
-  bypassed (#210), another switch: Unmute leaves it as it was. Measured on
-  a running Sushi 1.3.0 with the rig's own compiled guitar_vocal
+  bypassed (#210), another switch: releasing Mute all leaves it as it was.
+  Measured on a running Sushi 1.3.0 with the rig's own compiled guitar_vocal
   (`tool/spikes/master_mute/`): the master to digital silence, both stems at
-  their level, a vocal muted alone still muted after Unmute.
+  their level, a vocal muted alone still muted once Mute all was released.
 - **Kept in the state file** (`muted: true`, only while muted), written under
   the live lock so a live switch cannot write the file between the two, and
   in the agent's own record of the rig it holds (`Supervisor.keep_muted`),
@@ -1297,7 +1297,8 @@ curl localhost:8029/health | jq '.rig.muted, .agent.mute'    # true, and its las
   reads it, and the state file's `rig.muted` only where Sushi could not be
   read. A mute the file missed (its write failed, a call that timed out after
   Sushi took it, a `POST /live/parameter` on the master's `mute`) still shows
-  as muted, with Unmute, and the title says what the file says instead.
+  as muted, Mute lit to release it, and the title says what the file says
+  instead.
 - **Not an Undo step**, and not logged: D, or the desk's **Mute** key, is the
   way back. Not held in Play either (Play and Edit are the page's own). `verify` compares the
   master's mute with the config, as any parameter, so a config started muted
@@ -1319,11 +1320,11 @@ curl localhost:8029/health | jq '.rig.muted, .agent.mute'    # true, and its las
   `{"muted": true|false}`; `502` or `504` as any change Sushi fails. Each
   change is pushed as `mute` (#139).
 
-**The tuner grows big while muted** (#58): Mute all is when to tune, so the
-page shows the guitar's tuner big under the MUTED band, and Unmute, or D
-again, puts it back. That is the page's alone: the agent's mute is this one,
-not a second, and the tuner reads the guitar before the amp whether muted or
-not ([the guitar's tuner](#the-guitars-tuner-58)).
+**Tuning while muted** (#58): Mute all is when to tune. The desk's Tuner
+plate goes on reading the guitar while muted, the same size as unmuted; the
+big tuner under a MUTED band went with the stage and the rack. The agent's
+mute is this one, not a second, and the tuner reads the guitar before the
+amp whether muted or not ([the guitar's tuner](#the-guitars-tuner-58)).
 
 **Not run on the rig**: no monitor has been heard muted. The agent's side is
 tested against the fake Sushi (`tool/tests/test_mute_all.py`), and the page's
@@ -2095,7 +2096,7 @@ It is `playlog.py`; its docstring has the detail.
 
 | Line | When | What |
 |---|---|---|
-| `sample` | every 10 s while a rig is up | the rig, its run and the setlist's song; from pw-top, when the sample has a run (below): quantum and rate as granted, DSP load, the rig's xruns since the last run (`xruns`, the nodes the page's XRUNS tile counts) and the audio device's apart (`device_xruns`); CPU% and RSS from `/proc` for Sushi, Carla, the recorder, PipeWire and the agent; from `/sys` only cheap files: the CPU governor and clock, and the CPU's own temperature (coretemp, k10temp or zenpower hwmon) if there is one; pages connected, a count and total handler time per route (by its path pattern; anything else is `other`), MIDI messages heard, whether a take records; and `cost`, the sample's own CPU time and which pw-top run it had |
+| `sample` | every 10 s while a rig is up | the rig, its run and the setlist's song; from pw-top, when the sample has a run (below): quantum and rate as granted, DSP load, the rig's xruns since the last run (`xruns`, the nodes the Load plate's xruns count) and the audio device's apart (`device_xruns`); CPU% and RSS from `/proc` for Sushi, Carla, the recorder, PipeWire and the agent; from `/sys` only cheap files: the CPU governor and clock, and the CPU's own temperature (coretemp, k10temp or zenpower hwmon) if there is one; pages connected, a count and total handler time per route (by its path pattern; anything else is `other`), MIDI messages heard, whether a take records; and `cost`, the sample's own CPU time and which pw-top run it had |
 | `sys` | at a run's start and end, at an xrun burst (at most once a minute), and every 5 min | what is read through ACPI or the embedded controller, which can stall a CPU: mains, the battery's percent and status, the ACPI thermal zones. At a run's start also each rig process's thread scheduling, read once: thread count, policies and the highest realtime priority (are Sushi's audio threads SCHED_FIFO?) |
 | `latency` | at each start, switch, amp restart and graph change (a node or the quantum changed between samples), once a pw-top run has shown the granted quantum; with the requested one, saying why, if pw-top does not list the rig's nodes or has not run a minute after the run began | the chain from the guitar's capture port to the monitors' playback port, read from one `pw-dump` (read-only): each device's ALSA period, period count and headroom, the latency PipeWire states on each port, the quantum, each plugin's declared latency (an LV2 latency port, which Sushi shows as a parameter named `latency`), and the predicted round trip in frames and ms. `quantum_from` says whether the quantum and rate are pw-top's (the graph's grant) or, with no pw-top run of that rig to go on, the requested ones and why. **Labelled "reported, not measured"**: the interface's converters and USB are in no report, and only a loopback cable measures them |
 | `event` | as it happens | starts, stops and restarts with their phases (prepare, qpwgraph, each child's spawn, Sushi's gRPC up, the links checked, the amp's knobs) and their time; switches with how they went; amp model restarts; a child's exit, at the next sample; a problem the page's Broken band would show, raised and cleared; an xrun burst (more than 3 of the rig's in a sample); a take started and stopped; the agent's start and stop |
