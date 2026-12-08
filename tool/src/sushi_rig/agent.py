@@ -2632,8 +2632,11 @@ class Agent:
         listener stopped: `_run_lifecycle` itself, and a rig switch (#93) that
         restarts after deciding it cannot switch live."""
         restored = ""
+        restarting = None
         for step, args in enumerate(steps):
             began, was = time.monotonic(), self._playlog_rig_before(args)
+            if args[:1] == ["restart"]:
+                restarting = self._restarting_rig()
             outcome = await self.run(args)
             self._playlog_lifecycle(args, outcome, began, was)
             if not outcome.ok:
@@ -2642,7 +2645,12 @@ class Agent:
                     restored = (f"; {fallback[1]} was brought back" if back.ok else
                                 f"; bringing {fallback[1]} back failed too: {back.reason}")
                 break
-        if outcome.ok:
+        # A restart that failed and brought the rig back as it was
+        # (`Supervisor.restart`) started a run all the same: kept as any
+        # start's is (review of PR #324).
+        back = getattr(outcome, "back", None)
+        started = outcome if outcome.ok else back
+        if started is not None:
             # A rig started or stopped afresh: no master is left down by a
             # dip, and the block pw-top measured belonged to the run before.
             self._master_back()
@@ -2654,7 +2662,7 @@ class Agent:
             # to answer, and an amp that did not start or is not wired was
             # said once, on a stream nobody reads.
             if args[:1] in (["up"], ["restart"]):
-                self._start_warnings = (_warned_run(self.describe()), up_warnings(outcome.stderr))
+                self._start_warnings = (_warned_run(self.describe()), up_warnings(started.stderr))
         if outcome.ok and (self.last_error or {}).get("kind") == "lifecycle":
             # A later success supersedes the old failure: left in place,
             # a healthy agent reports a refused request forever and
@@ -2665,9 +2673,16 @@ class Agent:
             self.last_error = None
         if not outcome.ok:
             self._remember(args, outcome.reason + restored, kind="lifecycle")
+            if restarting and not self.describe().get("running"):
+                # Which rig the restart was for, which `command` cannot say:
+                # what a Start offered after a restart that failed and left
+                # no rig up starts (the rig review of 4 Dec, B3). Not when a
+                # rig plays on or was brought back, which a Start would be
+                # refused for (review of PR #324).
+                self.last_error["rig"] = restarting
             if restored:
                 outcome = Outcome(False, outcome.returncode, outcome.stdout, outcome.stderr.strip() + restored)
-        elif args[:1] in (["up"], ["restart"]):
+        if started is not None and args[:1] in (["up"], ["restart"]):
             await self._muted_after_start()
         return outcome, args
 
@@ -3874,6 +3889,14 @@ class Agent:
         except Exception:  # noqa: BLE001
             pass
 
+    def _restarting_rig(self) -> str | None:
+        """The name of the rig a restart is about to bring back, or None."""
+        try:
+            name = self.describe().get("config_name")
+        except Exception:  # noqa: BLE001 -- only ever a name for /health
+            return None
+        return name if isinstance(name, str) and name else None
+
     def _playlog_rig_before(self, args: Sequence[str]) -> str | None:
         """The rig a stop or restart acts on, named before it runs."""
         if self.playlog is None or args[0] == "up":
@@ -3895,7 +3918,9 @@ class Agent:
                 args[0], ok=outcome.ok, seconds=time.monotonic() - began,
                 marks=list(getattr(self.supervisor, "marks", None) or []) if mine else [],
                 rig=args[1] if args[0] == "up" and len(args) > 1 else was,
-                reason=None if outcome.ok else outcome.reason)
+                reason=None if outcome.ok else outcome.reason,
+                cause=getattr(outcome, "cause", None),
+                started=outcome.ok or getattr(outcome, "back", None) is not None)
         except Exception:  # noqa: BLE001 -- never the agent's problem
             pass
 
