@@ -141,8 +141,11 @@ RUN ./Sushi.AppImage --appimage-extract >/dev/null \
 # them in the wrong place.
 #
 # --system-site-packages is how the venv sees apt's python3-lilv, which has no
-# PyPI wheel. `elkpy` installs cleanly on Ubuntu's Python 3.12 (checked in this
-# image; docs/reference/environment.md reports 3.14 too). `audio` brings numpy, without which the
+# PyPI wheel. `live` pins elkpy to the rig's 1.3.0, which installs cleanly on
+# Ubuntu's Python 3.12 (checked in this image; ci.yml's 3.14 leg installs it
+# too). 1.3.0 compiles Sushi's proto at import, into the working directory or
+# beside the script that is running, and imports it from sys.path, so the
+# suite is run as `python -m pytest` (CMD below). `audio` brings numpy, without which the
 # signal and analysis tests skip -- and a skip fails the job. `agent` brings
 # aiohttp, for the same reason, and `capture` brings JACK-Client, which needs the
 # libjack the apt line above installs: without both the capture tests skip.
@@ -238,4 +241,4 @@ RUN test -x /rig/sushi \
     && /rig/sushi --version | tee /dev/stderr | grep -qi lv2
 
 WORKDIR /rig/tool
-CMD ["pytest", "-rs"]
+CMD ["python", "-m", "pytest", "-rs"]
