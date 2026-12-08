@@ -119,8 +119,8 @@ async function permission() {
   return state.permission;
 }
 
-// The gate as it stands. `full` asks WebGL and the permission too, which is
-// done only when it would start, never on load.
+// The gate as it stands. `full` asks WebGL and the permission too: when it
+// would start, and on a page wide enough for it with it on (`refreshWhy`).
 async function gate(full, restart = false) {
   const p = full ? probe() : state.probe || {};
   return (restart ? R.visualiserRestartGate : R.visualiserGate)({
@@ -204,11 +204,16 @@ async function listenAndRun(V, generation) {
   // hears nothing, so the tap is given back here (shown again, it asks again).
   if (generation !== state.generation) return false;
   if (document.hidden) { T.release(); return false; }
+  // A rig began to be brought up while the agent answered: the tap goes
+  // with it, and the showing draws on silence (#333's review).
+  if (state.restarting) { T.release(); return unheard(generation); }
   const opened = await V.listen(state.settings, await guitar(), output);
   if (opened.pick.how !== "output") T.release();
-  if (generation !== state.generation || !state.session || document.hidden) {
+  if (generation !== state.generation || !state.session || document.hidden || state.restarting) {
     for (const t of opened.stream.getTracks()) t.stop();
     if (generation === state.generation) T.release();
+    // Begun while the input opened: none is attached, as above.
+    if (generation === state.generation && state.session && !document.hidden && state.restarting) return unheard(generation);
     return false;
   }
   // An input that goes while it is heard (the tap stopped, the interface
@@ -219,6 +224,13 @@ async function listenAndRun(V, generation) {
   state.session.attach(opened);
   state.base = state.xruns;
   await state.session.run();
+  return generation === state.generation;
+}
+
+// A showing begun to hear, while a rig is brought up: drawn on silence.
+async function unheard(generation) {
+  state.pick = null;
+  if (state.session) await state.session.run();
   return generation === state.generation;
 }
 
@@ -244,7 +256,13 @@ async function start(now = false, cause = now ? "now" : "idle") {
   if (restart && !(state.restarting && !state.restartLeft)) return;
   if (!now && !restart && !R.idleDue(state.last, performance.now(), state.settings.idle)) { drawSettings(); return; }
   if (!restart) state.attempts += 1;
-  if (!g.ok) { drawSettings(); return; }
+  if (!g.ok) {
+    drawSettings();
+    // Asked for now (Show now, the desk's key) and refused: said on the
+    // desk's line at the first press, not left to the key's fading.
+    if (cause === "now") document.dispatchEvent(new CustomEvent("sushi-rig:visualiser-refused", { detail: { why: g.why } }));
+    return;
+  }
   const generation = ++state.generation;
   state.cause = cause;
   if (restart) state.restartShows += 1;
@@ -526,8 +544,15 @@ async function fillInputs() {
 }
 
 // The line's reason, again, after anything it depends on changed.
+// On a page wide enough for it, with it on, WebGL is probed (once, on a
+// canvas let go at once) and the microphone's permission asked of
+// `navigator.permissions` (which never prompts), so that a software
+// renderer, no WebGL 2 or a refused microphone fades the key with its
+// reason from the start, not after a first press that said nothing (#333's
+// review). Narrower, or off, they wait for a start, as before.
 function refreshWhy() {
-  gate(false).then((g) => { state.why = g.why; drawSettings(); });
+  const full = state.settings.on && window.innerWidth >= R.VISUALISER.minWidth;
+  gate(full).then((g) => { state.why = g.why; drawSettings(); });
 }
 
 function drawSettings() {
@@ -550,7 +575,7 @@ function drawSettings() {
   const why = state.error || state.why || "";
   const words = [];
   if (state.cause === "restart" && state.phase === "shown") words.push("Shown while the rig starts");
-  else if (why) words.push(R.shortSaid(why));
+  else if (why) words.push(R.visualiserShort(why));
   if (state.pick) words.push(`Heard: ${R.inputWords(state.pick)}`);
   note.textContent = words.join(" · ");
   note.title = why;
@@ -578,7 +603,7 @@ const setOn = (on) => {
 // A number of seconds as typed: kept where it is one, else the setting stays.
 const setIdle = (typed) => {
   const idle = R.visualiserIdle(typed);
-  if (idle != null) changed({ idle }); else drawSettings();
+  if (idle != null) changed({ idle, idleSet: true }); else drawSettings();
 };
 const setInput = (deviceId) => {
   const d = devices.find((x) => x.deviceId === deviceId);

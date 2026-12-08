@@ -256,9 +256,10 @@ It is the page's Mute all too (`POST /rig/mute`, [the agent](agent.md#mute-all-2
   monitors, is silent while muted, as the monitors are). Measured on a running
   Sushi 1.3.0: the master to digital silence, both stems at their level
   (`tool/spikes/master_mute/`).
-- **A channel muted on its own stays muted after Unmute.** A channel's mute is
-  its send bypassed ([above](#a-mute-is-the-channels-send-bypassed-210)), a
-  switch of its own, which Mute all never touches.
+- **A channel muted on its own stays muted when Mute all is released.** A
+  channel's mute is its send bypassed
+  ([above](#a-mute-is-the-channels-send-bypassed-210)), a switch of its own,
+  which Mute all never touches.
 - **It holds across a rig switch and a restart**, kept in the state file
   (`muted`). A live switch never sets the master's mute; a switch by restart,
   and a restart, start the next Sushi with it already set (`up --muted`), so a

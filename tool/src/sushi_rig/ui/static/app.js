@@ -153,6 +153,7 @@ const state = {
   load: null, loadView: null, xruns: null, xrunsFor: null, loadTimer: null,  // GET /rig/load, every LOAD_MS
   rigs: null, rigsAt: 0,     // GET /rigs: kept once it answers, read again after a lifecycle command
   amp: null,                 // GET /amp, with /live: what the agent last sent Carla
+  command: null,             // the agent's command, for the visualiser (R.visualiserCommand, #230)
   ampModels: null, ampModelsAt: 0,  // GET /amp/models: kept once it answers, read again after a model change
   ampChoice: null,           // the model picked in the amp card, awaiting its confirm
   // The amp card's Add amp (#246), for a rig whose file has no amp: open
@@ -739,8 +740,9 @@ async function poll() {
     state.seq = seq;
     // The visualiser (screensaver.js, #176) runs only while a rig is up, and
     // shows while one is brought up (#230).
+    state.command = R.visualiserCommand(state.command, health);
     document.dispatchEvent(new CustomEvent("sushi-rig:health", { detail: {
-      running: R.visualiserRigRunning(health), restarting: R.visualiserRestarting(health) } }));
+      running: R.visualiserRigRunning(health), restarting: state.command.restarting } }));
     if (another) {
       Object.assign(state, { plugins: null, pluginsError: null, pluginsFor: null, pluginsRig: due.rig });
       state.reading = { rig: due.rig, since: Date.now() };
@@ -7498,6 +7500,14 @@ document.addEventListener("sushi-rig:visualiser", (event) => {
   if (state.screen === "desk" && (deskLibTab() === "help" || key !== deskVisKeyDrawn)) {
     if (renderDepth > 0) queueMicrotask(render); else render();
   }
+});
+
+// Show now refused (by the desk's key or Help's): the reason on the line,
+// as a faded key's press says it, so the first press is never silent.
+document.addEventListener("sushi-rig:visualiser-refused", (event) => {
+  const why = event.detail && event.detail.why;
+  const view = why ? R.deskVisualiserKey({ why }, false) : null;
+  if (state.screen === "desk" && view && view.off) deskRefuse(view.off);
 });
 
 // The Load plate's Visualiser key, drawn (`view`, R.deskVisualiserKey's;
