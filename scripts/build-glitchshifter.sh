@@ -27,6 +27,8 @@
 #
 # --revert removes DIR/airwindows-glitchshifter.lv2 only when it carries this
 # script's BUILT-FROM; anything else under that name is left alone, and said.
+# It also removes a staging folder a run that died left, unless that holds
+# old.lv2, a previous bundle a failed restore kept, which is said and left.
 # While plugin-manifest.txt lists the plugin, `sushi-rig plugins check` then
 # reports it missing.
 #
@@ -59,7 +61,14 @@ if [ "$revert" -eq 1 ]; then
         echo "$me: $out/$NAME.lv2 has no BUILT-FROM of this script's: not made by it, left alone" >&2
         exit 1
     fi
-    rm -rf "$out/.$NAME-staging"
+    # A staging folder left by a run that died: removed, unless it holds the
+    # bundle a failed restore kept there (old.lv2), which is said instead.
+    if [ -d "$out/.$NAME-staging/old.lv2" ]; then
+        echo "$me: kept $out/.$NAME-staging: it holds old.lv2, a previous bundle a failed run" \
+             "could not put back; move it to $out/$NAME.lv2 or remove it by hand" >&2
+    else
+        rm -rf "$out/.$NAME-staging"
+    fi
     exit 0
 fi
 

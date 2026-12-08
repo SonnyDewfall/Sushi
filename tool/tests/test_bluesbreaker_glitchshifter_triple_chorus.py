@@ -169,6 +169,24 @@ def test_revert_leaves_a_bundle_it_did_not_build(tmp_path, uri):
     assert (bundle / "manifest.ttl").read_text() == "# the bundle there before\n"
 
 
+@pytest.mark.parametrize("uri", BUILDS, ids=BUILD_IDS.get)
+def test_revert_keeps_a_staging_folder_that_holds_a_bundle_a_failed_restore_kept(tmp_path, uri):
+    """Review of #338: a run that could not put the previous bundle back
+    leaves it in the staging folder as old.lv2 and says so; --revert must
+    not delete it with the folder. An empty leftover folder still goes."""
+    stage = tmp_path / "lv2" / f".{BUILDS[uri][1][:-len('.lv2')]}-staging"
+    (stage / "old.lv2").mkdir(parents=True)
+    (stage / "old.lv2" / "manifest.ttl").write_text("# the bundle a failed restore kept\n")
+    done, out, bundle = _run(tmp_path, uri, "--revert", bundle=None)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (stage / "old.lv2" / "manifest.ttl").is_file(), "the kept bundle was deleted"
+    assert f"kept {stage}" in done.stderr, done.stderr
+    (stage / "old.lv2" / "manifest.ttl").unlink()
+    (stage / "old.lv2").rmdir()
+    done, out, bundle = _run(tmp_path, uri, "--revert", bundle=None)
+    assert done.returncode == 0 and not stage.exists(), done.stdout + done.stderr
+
+
 # --- the inventory ------------------------------------------------------------
 
 @pytest.mark.parametrize("uri", PLUGINS_OF, ids=IDS.get)

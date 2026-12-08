@@ -349,33 +349,55 @@ Three plugins the rig did not have, each an alternative to one already on it
 
 Each build script leaves its bundle in the folder it is given and nothing
 anywhere else, needs no root, and keeps the bundle that folder had if it
-fails, as the two above do. Each takes `--revert DIR`, which removes the
-bundle it built from DIR and nothing else: a bundle of that name without the
-script's `BUILT-FROM` is refused, and left. CI's image builds both, and
-installs `fomp`.
+fails, as the two above do. Each takes `--revert DIR`, which removes from
+DIR the bundle it built and a staging folder (`.bluesbreaker-staging`,
+`.airwindows-glitchshifter-staging`) a run that died left there, and nothing
+else: a bundle of that name without the script's `BUILT-FROM` is refused, and
+left; a staging folder holding `old.lv2`, the previous bundle a run that
+failed could not put back, is left too, and said, for you to move back to
+the bundle's name or remove. CI's image builds both, and installs `fomp`.
 
 **On the rig machine**, once, and again whenever `plugins/` is rebuilt. The
-first two lines ask apt what it would do and stop if it would upgrade or
-remove anything already installed, so the rig changes one thing at a time:
+second and third lines ask apt what it would do and stop if it would
+upgrade or remove anything already installed, so the rig changes one thing at
+a time. `--no-upgrade` keeps apt from upgrading the named packages the rig
+already has (git, g++ and the like) just because a newer version is out; an
+upgrade another package forces still stops it:
 
 ```bash
 cd ~/Sushi &&
-plan=$(LC_ALL=C apt-get install -s --no-install-recommends fomp git g++ gcc libc6-dev meson ninja-build pkg-config lv2-dev) &&
+plan=$(LC_ALL=C apt-get install -s --no-upgrade --no-install-recommends fomp git g++ gcc libc6-dev meson ninja-build pkg-config lv2-dev) &&
 if grep -E '^Inst [^ ]+ \[|^Remv ' <<<"$plan"; then echo "stop: apt would upgrade or remove the packages above"; false; fi &&
-sudo apt-get install --no-install-recommends fomp git g++ gcc libc6-dev meson ninja-build pkg-config lv2-dev &&
+sudo apt-get install --no-upgrade --no-install-recommends fomp git g++ gcc libc6-dev meson ninja-build pkg-config lv2-dev &&
 sushi-rig down &&
 scripts/build-bluesbreaker.sh ~/Sushi/plugins &&
 scripts/build-glitchshifter.sh ~/Sushi/plugins &&
 sushi-rig plugins add &&
 sushi-rig plugins check &&
-(cd tool && .venv/bin/python -m pytest tests/test_bluesbreaker_glitchshifter_triple_chorus.py -rs) &&
+(cd tool && .venv/bin/python -m pytest tests/test_bluesbreaker_glitchshifter_triple_chorus.py tests/test_tape_reverse_chorus.py -rs) &&
 sushi-rig restart
 ```
 
-Until it has run, `plugins check` fails and `plugins add` refuses, naming
-these three: the manifest lists them. Each build takes seconds, with network
-to github.com. `plugins add` copies `fomp.lv2` from where apt put it. To take
-them out again:
+If it prints `stop:`, nothing has been installed or changed. The lines above
+it are the packages apt would upgrade (`Inst name [installed version]`) or
+remove (`Remv`). Leave the rig as it is and send them on; do not run
+`apt upgrade` to get past it, which would change the rig's packages all at
+once. Run the steps again once they are settled, by an upgrade done on its
+own and checked on its own.
+
+Until it has run, `plugins check` fails, naming these three, and GxTape and
+SWH Reverse Delay until `plugins add` has copied them; `plugins add` refuses,
+naming these three: the manifest lists them. That refusal is for every
+`plugins add`, not only these: from the day this is in the repository, a
+`plugins add` for anything else refuses too until the two builds have run.
+To add other bundles first, waive the three by name:
+
+```bash
+sushi-rig plugins add --waive http://drobilla.net/plugins/fomp/triple_chorus --waive urn:brummer:bluesbreaker --waive https://hannesbraun.net/ns/lv2/airwindows/glitchshifter
+```
+
+Each build takes seconds, with network to github.com. `plugins add` copies
+`fomp.lv2` from where apt put it. To take them out again:
 
 ```bash
 cd ~/Sushi &&

@@ -562,8 +562,35 @@ def test_a_cards_all_leaves_out_the_plugins_own_bypass_or_on_switch(blank):
       const own = (name, symbol) => R.ownSwitch({name, symbol});
       return [own('BYPASS', 'BYPASS'), own('Bypass', 'bypass'), own('Enable', 'enable'),
               own('Enabled', 'lv2_enabled'), own('On', 'lv2_enabled'), own('Fx Bypass', null),
-              own('Bypassed', 'byp'), own('Enabler', 'x'), own('Tone', 'fslider1_'), own('Level', null)];""")
-    assert out == [True, True, True, True, True, True, False, False, False, False]
+              own('Bypassed', 'byp'), own('Enabler', 'x'), own('Tone', 'fslider1_'), own('Level', null),
+              own('On', 'on'), own('Active', 'on'), own('LFO Active', null), own('Online', 'online'),
+              own('Inactive', 'x'), own('Tone', 'tone')];""")
+    assert out == [True, True, True, True, True, True, False, False, False, False,
+                   True, True, True, False, False, False]
+
+
+@pytest.mark.parametrize("uri, switch", [
+    ("http://guitarix.sourceforge.net/plugins/gxtape#tape", "On"),
+    ("http://calf.sourceforge.net/plugins/MultiChorus", "Active"),
+], ids=["gxtape", "calf-multichorus"])
+def test_a_cards_all_leaves_out_gxtapes_on_and_the_choruss_active(blank, uri, switch):
+    """Review of #338: GxTape's On and Calf Multi Chorus's Active (symbol
+    `on`) are the plugins' own switches, hidden by their profiles. Set to 0
+    from All, either silences or bypasses the plugin while the rack shows it
+    on, so All leaves them out, as it does a BYPASS; the rest of what each
+    profile hides stays in it."""
+    profile = rigjs(blank, "return (await (await fetch('/profiles')).json()).profiles[arg];", uri)
+    out = rigjs(blank, """
+      const info = {};
+      for (const e of arg.parameters) {
+        info[e.name] = {automatable: true, value: 0.5, min_domain_value: 0, max_domain_value: 1};
+      }
+      return {hidden: R.unitPanel(info, arg).hidden.map((c) => c.name),
+              profileHides: arg.parameters.filter((e) => e.visibility === 'hidden').map((e) => e.name)};""",
+                profile)
+    assert switch in out["profileHides"]
+    assert switch not in out["hidden"], out
+    assert sorted(out["hidden"]) == sorted(n for n in out["profileHides"] if n != switch)
 
 
 def test_a_hidden_parameter_the_plugin_names_the_values_of_is_a_selector_of_them(blank):

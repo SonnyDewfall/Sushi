@@ -11044,4 +11044,12 @@ fails and `plugins add` refuses**, naming these three.
 fails without the change), 7 slow, run in a container of CI's image with
 the builds in plugins/. **Not run**: anything heard; PipeWire at the rig's
 quantum; a real FBV; the steps on the rig; fomp 1.2.4 (26.04's: CI has
-1.2.2); CI's image build itself. *(2026-12-08)*
+1.2.2); CI's image build itself. *Review of #338:* a card's All list and a
+unit's dials leave out GxTape's On and the chorus's Active, as they did a
+plugin's bypass, so neither can be set to 0 while the rack shows it on; the
+rig steps' apt guard takes `--no-upgrade`, so an installed git or g++ with
+an update out no longer stops it, and the steps say what to do when it
+does, and how to waive the three for a `plugins add` before the builds;
+`--revert` keeps a staging folder that holds `old.lv2`; the reverse reverb
+says why its hall is the stereo Zita (guitarix-lv2 ships no mono one).
+*(2026-12-08)*
