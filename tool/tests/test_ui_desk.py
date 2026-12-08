@@ -356,6 +356,9 @@ def test_the_mode_plate_is_play_and_edit_the_lock_on_and_off(blank):
     assert got["play"]["play"]["title"].startswith("Play: dials, a plugin's light, Mute, the master and Undo work")
     assert got["play"]["edit"]["title"].startswith("Edit: two presses")
     assert got["edit"]["play"]["title"].startswith("Back to Play: one press")
+    # A sentence after the full stop starts with a capital (B8).
+    assert got["edit"]["play"]["title"].startswith(
+        "Back to Play: one press. Dials, a plugin's light, Mute, the master and Undo work")
     assert not got["armed"]["tell"].endswith("?"), "the line tells; the key asks"
 
 

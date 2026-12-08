@@ -170,6 +170,17 @@ def test_the_page_asks_about_ten_times_a_second_on_its_own_route_and_never_throu
     assert settled - reads <= 30
 
 
+def test_mute_alls_titles_no_longer_promise_a_big_tuner(blank):
+    """The big tuner while muted went with the stage and the rack (the test
+    below), so neither Mute's key nor D's job says the tuner is shown big
+    (B8)."""
+    out = rigjs(blank, """const board = {machine: 'box.yaml', controls: [{name: 'd', job: 'mute-all'}], assignments: [], ignored: []};
+      return [R.MUTE_TITLE, R.pedalSummary(board, null, 0)[0].title];""")
+    for title in out:
+        assert "Mute all" in title and "Takes keep recording every channel" in title, title
+        assert "tuner" not in title and "big" not in title, title
+
+
 def test_muted_by_a_pedal_or_the_key_the_tuner_reads_on_in_its_place(browser):
     """The stage and the rack made the tuner big while muted, for tuning
     in silence. The desk keeps every plate where it is (the plan's "nothing
