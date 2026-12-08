@@ -201,6 +201,10 @@ def parse_lifecycle(args: Sequence[str]) -> tuple[str, dict[str, Any]]:
             elif rest[i] == "--song" and i + 1 < len(rest) and rest[i + 1].isdigit():
                 options["song"] = int(rest[i + 1])
                 i += 2
+            elif rest[i] == "--quantum" and i + 1 < len(rest) and _quantum_arg(rest[i + 1]) is not None:
+                # `up --quantum N`, one of `rig.QUANTA`: said only when asked.
+                options["quantum"] = _quantum_arg(rest[i + 1])
+                i += 2
             else:
                 raise ValueError(f"'up' does not take {rest[i]!r}")
         if "song" in options and "setlist" not in options:
@@ -208,9 +212,27 @@ def parse_lifecycle(args: Sequence[str]) -> tuple[str, dict[str, Any]]:
         return "up", options
     if command == "down" and rest in ([], ["--force"]):
         return "down", {"force": rest == ["--force"]}
-    if command == "restart" and rest in ([], ["--amp"]):
-        return "restart", {"amp": True} if rest else {}
+    if command == "restart":
+        options = {}
+        if rest[:1] == ["--amp"]:
+            options["amp"] = True
+            rest = rest[1:]
+        if len(rest) == 2 and rest[0] == "--quantum" and _quantum_arg(rest[1]) is not None:
+            # `restart --quantum N`: the rig back at another quantum.
+            options["quantum"] = _quantum_arg(rest[1])
+            rest = []
+        if not rest:
+            return "restart", options
     raise ValueError(f"not a lifecycle command: {' '.join(args)!r}")
+
+
+def _quantum_arg(text: str) -> int | None:
+    """`--quantum`'s value as `lifecycle_arguments` writes it: one of
+    `rig.QUANTA` in decimal digits, or None."""
+    if not text.isdigit():
+        return None
+    value = int(text)
+    return value if rig_module.quantum_refusal(value) is None else None
 
 
 # What each of the rig's processes is to a player, and what its exit means for
@@ -666,6 +688,7 @@ class Supervisor:
         amp: bool = True, amp_model: str | None = None,
         machine: str | None = None, visualiser_tap: bool = True, muted: bool = False,
         setlist: str | None = None, song: int = 0, rig_bytes: bytes | None = None,
+        quantum: int | None = None,
     ) -> Outcome:
         """Start a rig and hold it. Refused, compiled and planned by
         `rig.prepare_launch`, which refuses a second rig (the agent's own
@@ -690,6 +713,7 @@ class Supervisor:
                 **({"muted": True} if muted else {}),
                 **({"setlist": setlist, "song": song} if setlist else {}),
                 **({"rig_bytes": rig_bytes} if rig_bytes is not None else {}),
+                **({"quantum": quantum} if quantum is not None else {}),
             )
         except Exception as exc:
             if not _plain(exc):
@@ -1104,13 +1128,14 @@ class Supervisor:
             record = {k: v for k, v in held.record.items() if k != "setlist"}
             held.record = {**record, "setlist": {"name": name, "song": song}} if name else record
 
-    async def restart(self, amp: bool = False) -> Outcome:
+    async def restart(self, amp: bool = False, quantum: int | None = None) -> Outcome:
         """`rig.restart`'s steps with the agent's own `down` and `up`, and its
         words. What to bring back is read from the state file first, as the
         CLI reads it -- a live switch (#93) rewrites the file to the rig it
         switched to -- and from the agent's record of a held rig whose file
         is gone. `amp` (`restart --amp`, #246) brings the amp back on a run
-        started with --no-amp; the rest is as the run was asked for.
+        started with --no-amp; `quantum` (`restart --quantum N`) brings it
+        back at that quantum; the rest is as the run was asked for.
 
         Refused before `down` for a rig `up` would refuse
         (`World.restart_refusal`: compiled, wired, its amp's model found and
@@ -1131,6 +1156,8 @@ class Supervisor:
         previous = dict(options)
         if amp:
             options["amp"] = True
+        if quantum is not None:
+            options["quantum"] = quantum
         playing = rig_module.restart_is_playing(state)
         silent = self._not_sounding(state) if playing else []
         # Before `down`, so a rig `up` would refuse is never taken away for it.

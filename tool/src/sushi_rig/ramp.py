@@ -38,14 +38,16 @@ after it arrives, and the gain's set and the edit could otherwise land one
 block closer together in audio than they were sent. The block is the one
 pw-top last measured for the rig (the budget `GET /rig/load` reads, which the
 agent keeps from every sample it reads), and where none has been measured,
-`MARGIN_BLOCK`: 1024 samples at 48 kHz, 21.3 ms. The rig asks for 256
-(`rig.QUANTUM`), but its own captured pw-top sample (`tests/fixtures/
-pw-top-b-n2.txt`) ran at 1024, and a JACK client keeps the quantum the graph
-had when it started (`rig.py`), so 256 is not assumed. The wait is then about
-37 ms at 256 and about 53 ms unmeasured or at 1024 (`SETTLE`, the unmeasured
-wait). Then the edit and its read-back, then the gain is set back and returns
-with no wait: the level is within 1 dB about 20 ms later. So the master is more
-than 1 dB down for the wait + 20 ms, about 57 ms at 256 and 73 ms at 1024,
+`MARGIN_BLOCK`: 1024 samples at 48 kHz, 21.3 ms. The rig asks for 128
+(`rig.QUANTUM`; 256 until 8 Dec 2026, and `up --quantum` asks for another),
+but its own captured pw-top sample (`tests/fixtures/pw-top-b-n2.txt`) ran at
+1024, and a JACK client keeps the quantum the graph had when it started
+(`rig.py`), so the asked one is not assumed. The wait is then about 34 ms at
+128, 37 ms at 256 and about 53 ms unmeasured or at 1024 (`SETTLE`, the
+unmeasured wait). Then the edit and its read-back, then the gain is set back
+and returns with no wait: the level is within 1 dB about 20 ms later. So the
+master is more than 1 dB down for the wait + 20 ms, about 54 ms at 128, 57 ms
+at 256 and 73 ms at 1024,
 plus the edit's own commands and read-back, which have not been timed on the
 rig (a whole live switch took 0.4 to 1.2 s there on 2026-11-02, every step of
 it). A live switch dips once around all of its structural steps, not once per

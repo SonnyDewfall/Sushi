@@ -675,10 +675,11 @@ millisecond, is 30 dB down when the edit goes in, and is back within 1 dB about
 the block after it arrives: the block pw-top last measured (any `GET /rig/load`,
 or the load read before an add, keeps it until a lifecycle command), and
 1024 samples at 48 kHz where none has been measured, since the rig's own
-captured pw-top sample ran at 1024 though the rig asks for 256. So the wait is
-about 37 ms at 256 and 53 ms at 1024 or unmeasured (the answer's
-`dip.wait_ms`), and the master is more than 1 dB down for about 57 or 73 ms
-plus the edit's own commands, which have not been timed on the rig.
+captured pw-top sample ran at 1024 though the rig asks for 128 (256 until
+8 Dec 2026). So the wait is about 34 ms at 128, 37 ms at 256 and 53 ms at 1024
+or unmeasured (the answer's `dip.wait_ms`), and the master is more than 1 dB
+down for about 54, 57 or 73 ms plus the edit's own commands, which have not
+been timed on the rig.
 The undo of an add, a remove or a move dips as the route does, and so does the
 remove that takes back a plugin an undo could not set as it was; parameters, bypasses and
 the volumes never dip. A live switch dips once, around all its structural steps

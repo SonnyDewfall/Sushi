@@ -1427,7 +1427,9 @@ def run(root: Path, machine_file: Path | None = None,
     checks += graph_checks(
         nodes,
         clients,
-        expected_quantum=QUANTUM,
+        # The quantum the running rig asked for (`up --quantum`, recorded in
+        # the state file), else the one a start takes now.
+        expected_quantum=(rig.get("quantum") if rig.get("running") else None) or QUANTUM,
         expected_rate=EXPECTED_RATE,
         reason=why,
     )

@@ -362,7 +362,13 @@ class RecorderCore:
 
     def _session(self, run: Run, amp: dict[str, Any] | None):
         """`record_session` for `run`, with the amp `amp` says (see
-        `parse_amp`): planned now, from the files as they are now."""
+        `parse_amp`): planned now, from the files as they are now. At the
+        quantum this run asked for, which `plan_children` set on this process
+        as on Sushi (`rig.quantum_of`); `rig.QUANTUM` only for a recorder
+        started without it. The engine refuses a take planned for another."""
+        from .rig import quantum_of
+
+        quantum = quantum_of(os.environ.get("PIPEWIRE_QUANTUM"))
         session = self._session_for(
             Path(run.rig) if run.rig else None, Path(run.config) if run.config else None,
             machine_file=Path(run.machine) if run.machine else None,
@@ -370,6 +376,7 @@ class RecorderCore:
             root=Path(run.root) if run.root else None,
             amp_model=(amp or {}).get("model"), amp_parameters=dict((amp or {}).get("parameters") or {}),
             engine=self._engine,
+            **({"quantum": quantum} if quantum is not None else {}),
         )
         if amp is None and hasattr(session, "amend_config"):
             # The amp's model is not known: the config keeps the `_amp` it was

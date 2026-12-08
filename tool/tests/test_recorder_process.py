@@ -196,7 +196,9 @@ def test_a_status_makes_no_engine_and_one_engine_serves_every_take(duo):
     for name in ("one", "two"):
         asked(recorder, {"op": "start", "name": name, "run": duo, "amp": None})
         asked(recorder, {"op": "stop"})
-    assert made == [(48000, 256)]
+    from sushi_rig.rig import QUANTUM
+
+    assert made == [(48000, QUANTUM)], "the rig's quantum (rig.QUANTUM), with none in the environment"
 
 
 def test_a_take_from_start_to_stop_is_whole_and_says_how_long(duo):
@@ -211,7 +213,9 @@ def test_a_take_from_start_to_stop_is_whole_and_says_how_long(duo):
     stopped = asked(recorder, {"op": "stop"})
     assert stopped["ok"] and stopped["name"] == "riff-idea" and stopped["by"] == "request"
     assert stopped["problems"] == [] and stopped["complete"] is True
-    assert stopped["seconds"] == round(40 * 256 / 48000, 3), "the stems' own length, not the clock's"
+    from sushi_rig.rig import QUANTUM
+
+    assert stopped["seconds"] == round(40 * QUANTUM / 48000, 3), "the stems' own length, not the clock's"
     assert check_take(load_take(Path(duo["takes_dir"]) / "riff-idea")) == []
     assert asked(recorder, {"op": "status", "run": duo})["state"] == "idle"
 
