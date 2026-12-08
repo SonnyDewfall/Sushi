@@ -64,9 +64,10 @@ def _controller(address: str):
             "pip install elkpy (see docs/reference/environment.md)"
         ) from None
     # Asked for by name: elkpy 1.3.0 subscribes to Sushi's notices of async
-    # commands by default, 1.4.0 (what pip gives Python 3.12, the rig
-    # container's) does not, and without the subscription no strict command
-    # is ever confirmed by its notice (#241).
+    # commands by default, 1.4.0 does not (the `live` extra pins the rig's
+    # 1.3.0, but a venv can still hold 1.4.0, as the rig container's did
+    # before the pin), and without the subscription no strict command is
+    # ever confirmed by its notice (#241).
     controller = sc.SushiController(address, auto_update_async_command_responses=True)
     # Before any command is sent on it, so no response is registered yet.
     controller.command_responses = Confirmations()

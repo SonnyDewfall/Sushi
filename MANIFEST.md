@@ -10819,4 +10819,7 @@ skip check and the container's invocation to them. **Not run here**: the
 browser tests in the container on 1.3.0 (they do not import elkpy but one
 pure test), and the jobs on GitHub's runners. The 3.14 leg takes 3.14's
 newest release, not the rig's 3.14.4, and grpcio and protobuf are
-whatever pip resolves; the rig's are not recorded. *(2026-12-08)*
+whatever pip resolves; the rig's are not recorded. The spread table's
+command in `testing.md` (`pytest -rs -m spread`) is left as it is: its 14
+tests import no elkpy (none of the compiled modules was written anywhere),
+and they passed under the `pytest` script in the image. *(2026-12-08)*
