@@ -1,0 +1,75 @@
+# A reverse reverb (#326, from its research): two channels take the guitar.
+# `guitar` is the guitar alone. `reverse` runs a hall fully wet (GxZita_rev1)
+# into SWH Reverse Delay with its dry turned all the way down, so what it adds
+# is the hall played backwards in 0.6 s slices: it swells up where a hall dies
+# away. What its knobs do is in its profile (tool/examples/profiles/swh-revdelay.yaml).
+#
+# Feedback is 30 %. A pedal on it should stop at 90 %: Wet Level is inside the
+# reverse delay's loop, so at Feedback 100 % with Wet at 0 dB the repeats never
+# die (measured, tests/test_tape_reverse_chorus.py).
+#
+# Settings are Sushi's normalised 0 to 1: the hall at Mix 100 % (dry/wet 1),
+# both decays 3 s, the rest at the plugin's own; the reverse delay at 0.6 s,
+# Wet 0 dB, Dry -70 dB, its edges at its own 1,250 samples. The reverse channel
+# 3 dB under the guitar. Not tuned by ear.
+
+kind: rig
+schema_version: 1
+name: reverse-reverb
+description: Electric guitar with a reverse reverb beside it — a hall played backwards
+meta:
+  status: draft
+host:
+  samplerate: 48000
+amp:
+  plugin: nam
+  model: amp/models/Neve 2.nam
+  parameters:
+    Input Lvl: 0.0
+    Output Lvl: -0.4
+    Quality: 1.0
+channels:
+- name: guitar
+  input: guitar-in
+  width: mono
+  strip:
+    gain: 0.833333
+    pan: 0.5
+    mute: 0.0
+  chain: []
+- name: reverse
+  input: guitar-in
+  width: mono
+  strip:
+    gain: 0.833333
+    pan: 0.5
+    mute: 0.0
+  chain:
+  - name: reverse_hall
+    uri: http://guitarix.sourceforge.net/plugins/gx_zita_rev1_stereo#_zita_rev1_stereo
+    bypassed: false
+    parameters:
+      LEVEL: 0.9375
+      EQ2_FREQ: 0.136179
+      EQ1_LEVEL: 0.5
+      EQ1_FREQ: 0.111789
+      IN_DELAY: 0.5
+      LOW_RT60: 0.285714
+      LF_X: 0.157895
+      HF_DAMPING: 0.20436
+      MID_RT60: 0.285714
+      DRY_WET_MIX: 1.0
+      EQ2_LEVEL: 0.5
+  - name: reverse_delay
+    uri: http://plugin.org.uk/swh-plugins/revdelay
+    bypassed: false
+    parameters:
+      Delay Time (s): 0.12
+      Dry Level (dB): 0.0
+      Wet Level (dB): 1.0
+      Feedback: 0.3
+      Crossfade samples: 0.25
+  level: -3.0
+master:
+  output: monitor-out
+  chain: []

@@ -15,7 +15,8 @@
 # (scripts/build-rubberband4.sh): the #livemono line, 2026-11-17; and
 # string-machine chorus's, built by scripts/build-string-machine-chorus.sh,
 # 2026-11-18; and GxTuner's (#58), the guitar's tuner, which the compiler puts on
-# a track of its own and never on a chain, 2026-11-30. CI checks every line
+# a track of its own and never on a chain, 2026-11-30; and GxTape's, SWH
+# Reverse Delay's and Calf Multi Chorus's (#325-#327), 2026-12-08. CI checks every line
 # against lilv over plugins/ (tests/test_stereo.py
 # `test_the_port_table_is_what_lilv_reads`), so a package update that changes a
 # plugin's ports fails the build rather than the right channel.
@@ -32,6 +33,7 @@
 2 2 http://breakfastquay.com/rdf/lv2-rubberband#r3stereo
 2 2 http://breakfastquay.com/rdf/lv2-rubberband#stereo
 4 2 http://calf.sourceforge.net/plugins/EnvelopeFilter
+2 2 http://calf.sourceforge.net/plugins/MultiChorus
 2 2 http://distrho.sf.net/plugins/3BandEQ
 2 2 http://distrho.sf.net/plugins/MaGigaverb
 2 2 http://distrho.sf.net/plugins/MVerb
@@ -84,10 +86,12 @@
 1 1 http://guitarix.sourceforge.net/plugins/gx_tremolo#_tremolo
 2 2 http://guitarix.sourceforge.net/plugins/gx_zita_rev1_stereo#_zita_rev1_stereo
 1 1 http://guitarix.sourceforge.net/plugins/gxechocat#echocat
+1 1 http://guitarix.sourceforge.net/plugins/gxtape#tape
 1 1 http://guitarix.sourceforge.net/plugins/gxts9#ts9sim
 1 1 http://guitarix.sourceforge.net/plugins/gxtuner#tuner
 1 1 http://hippie.lt/lv2/gate
 1 2 http://jpcima.sdf1.org/lv2/string-machine-chorus
 2 2 http://plugin.org.uk/swh-plugins/lcrDelay
+1 1 http://plugin.org.uk/swh-plugins/revdelay
 2 2 http://zynaddsubfx.sourceforge.net/fx#Chorus
 2 2 urn:ardour:a-reverb

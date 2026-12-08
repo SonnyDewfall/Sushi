@@ -10806,8 +10806,9 @@ over `GetAllCCInputConnections` and `GetCCInputConnectionsForProcessor`; 0
 and 1 list as themselves. `live._holds_cc` and the agent's
 `cc_disagreement` compared what Sushi listed with the mapping's own floats,
 so a volume pedal's mapping, always fractional, was "not there" after
-every live assignment: undone, and answered as a restart (the same run
-showed it). And a disconnect whose notice was lost was confirmed by the
+every live assignment: undone, and answered as a restart (on the real
+binary's list, `cc_disagreement` said "not there" before the fix and
+nothing after). And a disconnect whose notice was lost was confirmed by the
 mapping's absence from a list that never showed it. A range end Sushi lists
 now matches within the old tolerance or as its whole part
 (`live.cc_range_reads_as`); in `cc_disagreement` each listed entry counts
@@ -10820,3 +10821,34 @@ response!", 30 of 30 calls over 10 starts; one other run's parsed), so it is
 no way round, and the agent's add, remove and move, which read
 `SaveSession`, are worth a look of their own. **Not run**: a live assignment
 on the rig, and a real pedal through a live mapping. *(2026-12-08)*
+
+**Three plugins from packages the rig has: GxTape, SWH Reverse Delay, Calf
+Multi Chorus (#325, #326, #327).** Each is in `plugin-manifest.txt` and
+`plugin-ports.txt` (1 1, 1 1, 2 2) and has a profile, written from its probe
+in CI's image (frozen in `tool/tests/fixtures/`), every judgement draft. GxTape:
+Drive and Level shown; Drive is the level too, silent at 0, and its
+description gives a pedal 35 to 75 %; Hiss is under More and says it is on
+at 0.4 (a profile holds no values, so a GxTape added from the library
+hisses until it is turned down). Reverse Delay: Time, Feedback, Wet, Dry;
+Time starts at 0, which does nothing, and says so. Calf Multi Chorus: Depth
+(the pedal's), Rate, Voices, Wet, Dry; its x64 gains and its own switch
+hidden. *Found:* the reverse delay's Wet Level is inside its feedback loop.
+At Feedback 100 % and Wet 0 dB its repeats hold at one level, about -17
+dBFS, for as long as nothing is played (24 s here, 0.6 s and 0.25 s slices
+alike); at Wet -1 dB they fall, and at -3 dB, the research's setting, they
+die as it said. So the profile says a pedal on Feedback stops at 90 %,
+where they die at Wet 0 dB. `config/rigs/reverse-reverb.yaml`, a draft rig
+in the pattern of `pedals`, shows the reverse reverb: the guitar on one
+channel, and beside it GxZita_rev1 fully wet into the reverse delay wet
+only; its two references are calibrated in CI's image, and `nulltest --all`
+there says every rig sounds the same. `tests/test_tape_reverse_chorus.py`:
+15 fast, 6 slow (GxTape silent at Drive 0 and over 6 dB louder at 75 % than
+35 %, hissing at its default; the reverse delay swelling, dying at 90 % and
+holding at 100 %, and after a wet hall; the chorus stereo). *Found on the
+way:* with `LV2_PATH` set to `plugins/` alone, probe reports no Calf units
+(lilv has no units vocabulary there), so validating a Calf profile that way
+fails on its restated units; validated against the system path, as its
+fixture was, it is clean; the Envelope Filter's does the same. **Not run**:
+anything heard; PipeWire at the rig's quantum; a real FBV through a mapping;
+the rig's own packages, which are likely Ubuntu 26.04's (guitarix 0.47.0,
+calf 0.90.9) and not CI's. *(2026-12-08)*
