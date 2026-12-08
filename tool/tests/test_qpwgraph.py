@@ -72,6 +72,18 @@ def test_qpwgraph_is_detached_from_the_desktop_session_manager():
     assert "SESSION_MANAGER" in qpwgraph["env_unset"]
 
 
+def test_qpwgraph_is_started_non_exclusive_so_it_leaves_the_dry_links_alone():
+    """Review of #329: `-m` is --minimized, and exclusivity came from the
+    user's qpwgraph.conf, so an exclusive one would take away the guitar's
+    dry link (`amp_live.link_dry`), which its file does not name. `-n`
+    (--nonexclusive) is in qpwgraph's option parser at v0.9.9 and v1.0.5;
+    the patchbay file stays the one positional argument
+    (`stereo_check.patchbay_of` reads it so)."""
+    children = plan_children(Path("/rig"), Path("/rig/config/x.json"), patchbay=Path("/run/rig-amp.qpwgraph"))
+    qpwgraph = next(c for c in children if c["name"] == "qpwgraph")
+    assert qpwgraph["command"] == ["qpwgraph", "-a", "/run/rig-amp.qpwgraph", "-n", "-m"]
+
+
 def test_nothing_else_has_its_environment_stripped():
     """Sushi, Carla and the recorder have no business losing environment; keep the
     workaround aimed at the one thing that needs it."""
