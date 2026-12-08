@@ -166,7 +166,13 @@ and exec; only a process that *ignores* one (started that way by a script, a
 service wrapper or a non-interactive shell's `&`, and not yet handling it) gives
 its children `procs.stop_signals_preexec`, which resets the two and does
 nothing else. A stop step whose signal every member left in the group ignores
-is not waited out either: the next signal is sent at once.
+is not waited out either: the next signal is sent at once. Nor is one a frozen member cannot
+act on: a member seen stopped or in uninterruptible sleep half a second after
+SIGINT or SIGTERM is sent SIGKILL (`procs.frozen_members`). And while a call to
+Sushi has timed out and not returned (`stuck_live_calls` in /health), a `down`
+or `restart` stops the rig with `procs.HUNG_STEPS`: SIGINT, half a second for
+the rest of the group to let go, then SIGKILL. The rig review of 4 Dec saw a
+frozen Sushi take 9.3 s to restart.
 
 ## The rig outlives the agent
 

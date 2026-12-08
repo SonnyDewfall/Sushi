@@ -2200,6 +2200,10 @@ class Agent:
         self.playlog = playlog
         # A crash the supervisor sees is pushed to the open pages (#139).
         self.supervisor.changed = lambda: self.events.publish("supervisor")
+        # A Sushi whose calls have timed out and not returned is not
+        # answering: a `down` or `restart` kills it after half a second
+        # rather than waiting out six of signals it will not act on (B5).
+        self.supervisor.sushi_hung = lambda: self.stuck_live_calls > 0
         # A lifecycle step is CLI arguments (`lifecycle_arguments`), run by the
         # supervisor in this process (#29); a test stands in a runner instead.
         self.run = run or self.supervisor.run

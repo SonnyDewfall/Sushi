@@ -1095,6 +1095,36 @@ def test_up_hands_prepare_the_rig_bytes_it_is_given(world):
     assert [a["rig_bytes"] for a in asked] == [b"name: t\n"]
 
 
+@pytest.mark.parametrize("hung", [True, False])
+def test_a_down_while_sushi_is_not_answering_kills_it_after_half_a_second(hung, world):
+    """The rig review of 4 Dec (B5): a hung Sushi was given 3 s of SIGINT
+    and 3 s of SIGTERM before SIGKILL. With the agent's calls to it timed
+    out (`sushi_hung`), a `down` gives SIGINT half a second
+    (`procs.HUNG_STEPS`). The stand-in Sushi handles SIGINT and never
+    exits, as a hung one does; the control waits out the whole SIGINT."""
+    world.spawner.scripts["pw-jack"] = [
+        sys.executable, "-c",
+        "import signal, time\nsignal.signal(signal.SIGINT, lambda *_: time.sleep(60))\ntime.sleep(60)"]
+    supervisor = Supervisor(world.world, say=lambda m: None)
+    supervisor.sushi_hung = lambda: hung
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await asyncio.sleep(0.3)  # its handler is in place
+        started = time.monotonic()
+        stopped = await supervisor.down()
+        return stopped, time.monotonic() - started
+
+    stopped, took = run(go())
+    assert stopped.ok and "Rig offline." in stopped.stdout
+    if hung:
+        assert "Sushi is not answering" in stopped.stdout
+        assert took < 2.0, f"{took:.2f}s"
+    else:
+        assert "Sushi is not answering" not in stopped.stdout
+        assert took >= 3.0, f"the polite stop, as before: {took:.2f}s"
+
+
 def test_restart_with_nothing_running_refuses_and_says_how_to_start(world):
     outcome = run(Supervisor(world.world, say=lambda m: None).restart())
     assert not outcome.ok and "nothing to restart" in outcome.reason

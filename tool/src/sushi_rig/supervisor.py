@@ -576,6 +576,10 @@ class Supervisor:
         # A restart's failed `up`, once it is bringing the rig back: what a
         # step abandoned during that bringing back still says (a 504).
         self.first_failure: str | None = None
+        # Whether Sushi is not answering now (the agent's calls to it have
+        # timed out): a `down` then gives the polite signal half a second,
+        # not six (`procs.HUNG_STEPS`, B5). The agent sets it; never by default.
+        self.sushi_hung: Callable[[], bool] = lambda: False
         self._say = say or (lambda message: print(f"sushi-rig agent: {message}", file=sys.stderr, flush=True))
 
     # ------------------------------------------------------------- the runner
@@ -774,8 +778,12 @@ class Supervisor:
         # watch on the loop meanwhile, since a zombie still counts as a member
         # of its group and the escalation would otherwise run in full.
         code = None
+        hung = self._hung()
+        if hung:
+            print("Sushi is not answering, so it is not waited for: SIGKILL after half a second.", file=out)
         try:
-            code = await asyncio.to_thread(lambda: rig_module.down(force, out=out, err=err, state=state))
+            code = await asyncio.to_thread(lambda: rig_module.down(
+                force, out=out, err=err, state=state, **({"hung": True} if hung else {})))
         finally:
             # A stop that failed, or was abandoned at LIFECYCLE_TIMEOUT (the
             # await is cancelled, so nothing after it runs), leaves the rig
@@ -789,6 +797,14 @@ class Supervisor:
             self.problems = [p for p in self.problems if p["kind"] != "stuck"]
             self.dry = None
         return Outcome(code == 0, code, out.getvalue(), err.getvalue())
+
+    def _hung(self) -> bool:
+        """`sushi_hung`, and False if asking it fails: a stop is never refused
+        for it."""
+        try:
+            return bool(self.sushi_hung())
+        except Exception:  # noqa: BLE001 -- the polite stop, as before
+            return False
 
     async def restart_amp(
         self, project: str, values: dict[str, float], *, model: str | None, override: str | None,

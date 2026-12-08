@@ -46,7 +46,7 @@ from typing import Any, Callable, Sequence
 
 from .paths import checkout_root, log_dir, recorder_socket, runtime_dir, state_path
 from .procs import (
-    SHUTDOWN_STEPS, pgid_alive, pid_alive, port_is_open, stop_group, stop_signals_preexec, wait_for_grpc,
+    HUNG_STEPS, SHUTDOWN_STEPS, pgid_alive, pid_alive, port_is_open, stop_group, stop_signals_preexec, wait_for_grpc,
 )
 from .qpwgraph import QPWGRAPH_ATTEMPTS, start_qpwgraph
 from .state import RETIRED_CHILDREN, clear_state, is_real_id, liveness, read_state, write_state
@@ -1546,7 +1546,7 @@ def _kill_group_of(pid: int) -> int | None:
 
 def down(
     force: bool = False, *, out: Any = None, err: Any = None,
-    state: dict[str, Any] | None = None,
+    state: dict[str, Any] | None = None, hung: bool = False,
 ) -> int:
     """Stop the rig, then verify it is actually stopped.
 
@@ -1562,6 +1562,11 @@ def down(
     `out` and `err` are where it speaks, the process's own streams unless
     given: the agent runs this in a worker thread (#29), and swapping
     `sys.stdout` there would capture every other thread's output too.
+
+    `hung` is the agent's word that Sushi is not answering (its calls to it
+    have timed out): the polite signal gets half a second, then SIGKILL
+    (`HUNG_STEPS`, the rig review of 4 Dec, B5). `stop_group` does the same
+    by itself for a member it sees stopped or in uninterruptible sleep.
 
     `state` is the rig to stop when the caller knows it better than the file:
     the agent's record of a rig it holds, whose state file is gone or was
@@ -1613,7 +1618,8 @@ def down(
             file=out,
         )
 
-    steps = ((signal.SIGKILL, 2.0),) if (force or verdict == "invalid") else SHUTDOWN_STEPS
+    steps = (((signal.SIGKILL, 2.0),) if (force or verdict == "invalid")
+             else HUNG_STEPS if hung else SHUTDOWN_STEPS)
     print(f"Stopping {state.get('config_name')}...", file=out)
     try:
         gone = stop_group(pgid, steps)

@@ -10906,3 +10906,24 @@ guitar is not level-matched to the amp's output. The page's band still
 says to restart the rig, and does not yet read `amp_dry` or offer the amp
 restart. An amp that starts but plays nothing (a model that will not load)
 is not covered. *(2026-12-08)*
+
+**A Sushi that does not answer is killed after half a second, not six (rig
+review of 4 Dec, B5).** *Before:* every stop sent SIGINT and waited 3 s,
+then SIGTERM and 3 s, then SIGKILL. The review froze Sushi with SIGSTOP, and
+Restart took 9.3 s, waiting out two signals it could not act on. *Now:*
+`stop_group` reads the group's states from /proc while it waits, and a
+member stopped (T, t) or in uninterruptible sleep (D) half a second after a
+polite signal sends the group straight to the last step, SIGKILL; a member
+that acts on SIGINT has had it first. Through the agent, a `down` or
+`restart` while a call to Sushi has timed out and not returned
+(`stuck_live_calls`) uses `HUNG_STEPS`: SIGINT, half a second, then SIGKILL,
+and says so in the stop's output. That covers a hung Sushi that is not
+stopped but deadlocked, which /proc cannot tell from a sleeping one. Tested
+with real processes: a group with one stopped member and one that writes a
+file on SIGINT (the second exits cleanly, the first is killed, in under 2 s
+where it took over 6), and the supervisor stopping a stand-in Sushi whose
+SIGINT handler never returns (under 2 s hung, at least 3 s as before when
+not). **Not run**: real Sushi, and whether PipeWire frees a SIGKILLed
+Sushi's JACK ports on the rig as it did in the review's container. A
+process briefly in D for disk I/O at the half-second mark is killed too.
+*(2026-12-08)*

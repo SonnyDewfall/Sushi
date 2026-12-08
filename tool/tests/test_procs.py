@@ -330,6 +330,60 @@ def test_stop_group_lets_permission_errors_through_for_the_caller_to_word(monkey
         procs.stop_group(os.getpgrp() + 1000)
 
 
+def test_a_group_with_a_frozen_member_goes_to_sigkill_after_half_a_second_and_the_rest_still_get_sigint(tmp_path):
+    """The rig review of 4 Dec (B5), observed: a Sushi frozen by SIGSTOP
+    took 9.3 s to restart, sitting through 3 s of SIGINT and 3 s of SIGTERM
+    it could not act on. A member stopped like that is seen in /proc, and
+    after `FROZEN_GRACE` the last step is sent; a member that acts on
+    SIGINT still gets it first, and its clean exit."""
+    clean = tmp_path / "clean"
+    polite = subprocess.Popen(
+        [sys.executable, "-c",
+         "import signal, sys, time\n"
+         f"signal.signal(signal.SIGINT, lambda *_: (open({str(clean)!r}, 'w').write('yes'), sys.exit(0)))\n"
+         "print('ready', flush=True)\n"
+         "time.sleep(60)\n"],
+        stdout=subprocess.PIPE, text=True, process_group=0,
+    )
+    frozen = subprocess.Popen([sys.executable, "-c", "import time; print('ready', flush=True); time.sleep(60)"],
+                              stdout=subprocess.PIPE, text=True, process_group=polite.pid)
+    try:
+        assert polite.stdout.readline().strip() == "ready" and frozen.stdout.readline().strip() == "ready"
+        os.kill(frozen.pid, signal.SIGSTOP)
+        deadline = time.monotonic() + 5
+        while procs.frozen_members(polite.pid) != [frozen.pid]:
+            assert time.monotonic() < deadline, "never seen stopped"
+            time.sleep(0.01)
+
+        def reap():
+            polite.poll()
+            frozen.poll()
+
+        started = time.monotonic()
+        assert procs.stop_group(polite.pid, procs.SHUTDOWN_STEPS, poll=reap, interval=0.02)
+        took = time.monotonic() - started
+        assert frozen.returncode == -signal.SIGKILL
+        assert polite.returncode == 0 and clean.read_text() == "yes", "SIGINT first, for the one that acts on it"
+        assert procs.FROZEN_GRACE <= took < 2.0, f"{took:.2f}s"
+    finally:
+        for proc in (frozen, polite):
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            proc.stdout.close()
+
+
+def test_a_group_with_no_frozen_member_has_none():
+    child = _spawn_group()
+    try:
+        assert child.stdout.readline().strip() == "ready"
+        assert procs.frozen_members(child.pid) == []
+    finally:
+        child.kill()
+        child.wait()
+        child.stdout.close()
+
+
 def test_stop_group_gives_each_step_its_grace_before_the_next(monkeypatch):
     """With the clock stood in for: the second signal is not sent before the
     first one's whole wait has passed."""
