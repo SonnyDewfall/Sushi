@@ -33,6 +33,23 @@ SHUTDOWN_STEPS: tuple[tuple[signal.Signals, float], ...] = (
 # The signals a stop sends that a process can ignore. SIGKILL cannot be.
 STOP_SIGNALS: tuple[signal.Signals, ...] = (signal.SIGINT, signal.SIGTERM)
 
+# A rig whose Sushi is not answering (the agent's calls to it have timed out):
+# the rest of the group still gets SIGINT, and its moment to let go of its
+# ports, and Sushi, which will not act on it, SIGKILL half a second later
+# instead of six (the rig review of 4 Dec, B5: a frozen Sushi took 9.3 s to
+# restart). PipeWire frees a killed client's ports; the restarts the review
+# saw after a SIGKILL came up clean.
+HUNG_STEPS: tuple[tuple[signal.Signals, float], ...] = (
+    (signal.SIGINT, 0.5),
+    (signal.SIGKILL, 2.0),
+)
+
+# How long a polite signal is given before a group with a stopped member
+# (`frozen_members`) is sent SIGCONT, so it can act on the signal pending for
+# it; and how long after that one still stopped is given before the group is
+# sent the last step's, SIGKILL (B5, and its review).
+FROZEN_GRACE = 0.5
+
 
 def default_stop_signals() -> None:
     """Put SIGINT and SIGTERM back to their defaults, in a child between fork
@@ -80,9 +97,11 @@ def ignores(pid: int, sig: signal.Signals) -> bool | None:
         return None
 
 
-def group_members(pgid: int) -> list[int]:
-    """Every process in group `pgid`, from /proc: what is left when a group
-    would not stop, said by pid. Empty where /proc cannot be read."""
+def _states(pgid: int) -> list[tuple[int, str]]:
+    """`(pid, state)` of every process in group `pgid`, from one read of each
+    /proc/<pid>/stat, which holds both: a pid reused between two reads
+    cannot be judged by another process's state. Empty where /proc cannot
+    be read."""
     members = []
     try:
         entries = os.listdir("/proc")
@@ -99,8 +118,25 @@ def group_members(pgid: int) -> list[int]:
         except (OSError, IndexError):
             continue
         if len(fields) > 2 and fields[2] == str(pgid):
-            members.append(int(entry))
+            members.append((int(entry), fields[0]))
     return sorted(members)
+
+
+def group_members(pgid: int) -> list[int]:
+    """Every process in group `pgid`, from /proc: what is left when a group
+    would not stop, said by pid. Empty where /proc cannot be read."""
+    return [pid for pid, _ in _states(pgid)]
+
+
+def frozen_members(pgid: int) -> list[int]:
+    """The members of group `pgid` that are stopped: state T (by SIGSTOP or a
+    terminal) or t (by a debugger), from /proc. A stopped process holds
+    SIGINT and SIGTERM pending until it is continued. Not D, uninterruptible
+    sleep (B5's review): a recorder finishing its take on SIGINT, or Sushi
+    paging from the disk, is seen in D for a moment and acts on its signal
+    once it leaves it, and SIGKILL reaches a process in D no sooner. Empty
+    where /proc cannot be read."""
+    return [pid for pid, state in _states(pgid) if state in ("T", "t")]
 
 
 def group_ignores(pgid: int, sig: signal.Signals) -> bool:
@@ -178,6 +214,15 @@ def stop_group(
     so this is for a process that ignores it itself, or one started before
     that (#236).
 
+    A group with a stopped member (`frozen_members`: T or t) at any tick
+    from `FROZEN_GRACE` after a polite signal is sent SIGCONT, once, so a
+    Sushi frozen by SIGSTOP acts on the SIGINT pending for it and lets go of
+    its ports as it would have; one still stopped `FROZEN_GRACE` after that
+    (traced, or stopped again) sends the group straight to the last step,
+    SIGKILL. Waiting the polite steps out took a frozen Sushi 9.3 s to
+    restart (the rig review of 4 Dec, B5). A member in uninterruptible
+    sleep (D) is waited for like any other (B5's review).
+
     A group that vanishes between steps (ProcessLookupError) is gone, not an
     error. `PermissionError` propagates: whether a group that is not ours is a
     message (`down`) or something to shrug off (a failed-start cleanup) is the
@@ -187,12 +232,18 @@ def stop_group(
     """
     if pgid <= 1 or pgid == os.getpgrp():
         raise ValueError(f"refusing to signal process group {pgid}")
-    for sig, wait in steps:
+    last = len(steps) - 1
+    frozen = False
+    continued: float | None = None  # when SIGCONT was sent, once
+    for index, (sig, wait) in enumerate(steps):
+        if frozen and index < last:
+            continue  # straight to the last step: a frozen member acts on no other
         try:
             os.killpg(pgid, sig)
         except ProcessLookupError:
             return True
-        deadline = time.monotonic() + wait
+        sent = time.monotonic()
+        deadline = sent + wait
         while time.monotonic() < deadline:
             if poll is not None:
                 poll()
@@ -200,6 +251,19 @@ def stop_group(
                 return True
             if sig in STOP_SIGNALS and group_ignores(pgid, sig):
                 break  # nothing left in it will act on this one (#236)
+            if (sig in STOP_SIGNALS and index < last and time.monotonic() - sent >= FROZEN_GRACE
+                    and frozen_members(pgid)):
+                if continued is None:
+                    # B5's review: continued, a stopped member acts on the
+                    # signal pending for it, and exits as it would have.
+                    try:
+                        os.killpg(pgid, signal.SIGCONT)
+                    except ProcessLookupError:
+                        return True
+                    continued = time.monotonic()
+                elif time.monotonic() - continued >= FROZEN_GRACE:
+                    frozen = True
+                    break  # B5: still stopped, so it will act on nothing but SIGKILL
             time.sleep(interval)
         if poll is not None:
             poll()

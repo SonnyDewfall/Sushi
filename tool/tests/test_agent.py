@@ -313,6 +313,21 @@ def test_a_restart_that_brought_the_rig_back_keeps_its_start_as_any_starts_and_n
     assert agent._block_s is None and agent._master_capped is None
 
 
+def test_the_supervisor_is_told_sushi_is_hung_while_a_call_to_it_has_not_returned():
+    """B5: what makes a `down` kill a hung Sushi after half a second is the
+    agent's own count of calls it stopped waiting for."""
+    import concurrent.futures
+
+    agent = Agent(describe=lambda: dict(UP))
+    assert agent.supervisor.sushi_hung() is False
+    stuck = concurrent.futures.Future()
+    agent._abandon(stuck)
+    assert agent.supervisor.sushi_hung() is True
+    stuck.set_result(None)
+    agent._abandoned.discard(stuck)  # what its done-callback does once it returns
+    assert agent.supervisor.sushi_hung() is False
+
+
 def test_a_success_clears_the_last_error():
     """Otherwise one refused request is reported by a healthy agent forever."""
     refused = Outcome(False, 1, "", "a rig is already running: electric_board.\n")
@@ -2410,6 +2425,8 @@ def test_the_agent_runs_the_lifecycle_itself_through_its_supervisor():
     _, health = call(agent, "GET", "/health")
     assert health["agent"]["supervisor"] == {
         "holds": None, "crashed": [], "problems": [], "note": None,
+        # The guitar linked dry after the amp exited (the rig review's B1): not.
+        "amp_dry": None,
         # The visualiser's tap (#195): none, with no rig held.
         "visualiser_tap": {"offered": None, "running": False, "pid": None, "pages": 0, "stops_in": None,
                            "refused": None, "stopped": None, "agent_pid": os.getpid(), "orphan": None}}
