@@ -108,6 +108,15 @@ def checkout(served, setlist=True):
         served.save.keep_setlist(("friday", 0))
 
 
+# The rig's laptop draws WebGL on its GPU; headless Chromium draws it in
+# software (SwiftShader), which the page reads as it loads and fades the
+# Load plate's key for. Renamed, as test_ui_visualiser.py's GPU does, so the
+# key reads as it does on the laptop.
+GPU = """(() => { const real = WebGL2RenderingContext.prototype.getParameter;
+  WebGL2RenderingContext.prototype.getParameter = function (p) {
+    return p === 0x9246 ? 'Test GPU (renamed by the guide pictures)' : real.call(this, p); }; })();"""
+
+
 def desk(browser, served, size=LAPTOP, edit=False, ready=False, up=True, tuner=False, now=None):
     """The desk over `served`, drawn: in Play, or in Edit where `edit`. The
     visualiser is on, as it is on a laptop, but kept to its longest idle
@@ -119,6 +128,7 @@ def desk(browser, served, size=LAPTOP, edit=False, ready=False, up=True, tuner=F
     context = browser.new_context(viewport=size, device_scale_factor=2, timezone_id="UTC" if now else None)
     if now:
         context.clock.set_fixed_time(now)
+    context.add_init_script(GPU)
     page = context.new_page()
     page.errors = []
     page.on("pageerror", lambda e: page.errors.append(str(e)))
