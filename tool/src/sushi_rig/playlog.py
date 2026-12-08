@@ -1074,16 +1074,27 @@ class PlayLog:
             pass
 
     def lifecycle(self, command: str, *, ok: bool, seconds: float, marks: Sequence[tuple[str, float]],
-                  rig: str | None, reason: str | None = None) -> None:
-        """A start, stop or restart the agent ran, with its phases."""
+                  rig: str | None, reason: str | None = None, cause: str | None = None,
+                  started: bool | None = None) -> None:
+        """A start, stop or restart the agent ran, with its phases. `reason`'s
+        last line is what became of it; `cause`, a restart's failed start in
+        its own words, why (its first line that is not a warning). `started`
+        is whether a run began, which a restart that failed and brought the
+        rig back did too; by default, a start or restart that worked."""
         try:
             fields: dict[str, Any] = {"ok": ok, "seconds": round(seconds, 3), "phases": phases(marks)}
             if rig:
                 fields["rig"] = rig
             if not ok and reason and reason.strip():
                 fields["reason"] = reason.strip().splitlines()[-1][:300]
+            if not ok and cause:
+                said = [line for line in cause.strip().splitlines() if line and not line.startswith("warning: ")]
+                if said:
+                    fields["cause"] = said[0][:300]
             self.event({"up": "start", "down": "stop"}.get(command, command), **fields)
-            if ok and command in ("up", "restart"):
+            if started is None:
+                started = ok
+            if started and command in ("up", "restart"):
                 self._started_here = True  # the next run seen is one this agent watched begin
         except Exception:  # noqa: BLE001
             pass

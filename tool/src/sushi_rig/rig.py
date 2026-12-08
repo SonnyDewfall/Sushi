@@ -42,7 +42,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from .paths import checkout_root, log_dir, recorder_socket, runtime_dir, state_path
 from .procs import (
@@ -172,35 +172,142 @@ def check_plugins(
 
 def restart_plugins_refusal(
     config_name: str, options: dict[str, Any], root: Path | None = None, *, running: bool = True,
+    silent: Sequence[str] = (),
 ) -> str | None:
     """Why the rig `restart` would bring back (`restart_arguments`) must not
-    be stopped for it, or None: `plugins_refusal` on its config, read or
-    compiled now, before `down`. A restart that `up` would then refuse left
-    no rig at all (review of PR #198); refused here, the running one plays
-    on. A config that cannot be read or compiled now is not refused here:
-    `up` says why, as it always has. `running` is whether the rig to be
-    stopped is playing (`restart_is_playing`): the agent restarts a rig that
-    crashed too, and only one that plays "plays on" (review of PR #198)."""
+    be stopped for it, or None, decided before `down`: whether it compiles
+    and can be wired on the run's machine file against the live graph
+    (`check_rig`), whether the amp it asks for has its model
+    (`amp.resolve_model`), then `plugins_refusal` on its config. A restart
+    that `up` would then refuse left no rig at all (review of PR #198, for a
+    plugin; the rig review of 4 Dec, for a broken machine file and for the
+    interface unplugged; the review of PR #324, for an amp model renamed);
+    refused here, the running one is left as it is. `running` is whether
+    the rig to be stopped has its group up (`restart_is_playing`), and
+    `silent` what of it is not sounding (`not_sounding`): only a rig whose
+    group is up and whose Sushi and amp are alive "plays on" (review of PR
+    #198, and of PR #324).
+
+    Until 4 Dec a rig that would not compile or wire was let through here,
+    for `up` to "refuse in its own words", which it did once `down` had
+    taken the rig away. Its words are kept: they follow the heading."""
     root = root if root is not None else checkout_root()
+    heading = f"{config_name} was not restarted"
+    nothing = nothing_stopped(config_name, running, silent)
+    machine = options.get("machine")
     try:
-        machine = options.get("machine")
-        config = compile_named_rig(config_name, root, Path(machine) if machine else None)
-    except Exception:  # noqa: BLE001 -- the restart's `up` refuses it in its own words
-        return None
+        config = check_rig(config_name, root, Path(machine) if machine else None)
+    except RigError as exc:
+        return f"{heading}: {exc}\n{nothing} Put that right, then restart it again."
     if not isinstance(config, dict):
         return None
-    refusal, _ = plugins_refusal(
-        config, root, config_name, amp=False,
-        words=(f"{config_name} was not restarted",
-               f"Nothing was stopped: {config_name} plays on." if running else "Nothing was stopped.",
-               "restart it again"))
+    missing = _amp_model_missing(config, root, options)
+    if missing:
+        return f"{heading}: {missing}\n{nothing} Put that right, then restart it again."
+    refusal, _ = plugins_refusal(config, root, config_name, amp=False,
+                                 words=(heading, nothing, "restart it again"))
     return refusal
 
 
+def _amp_model_missing(config: dict[str, Any], root: Path, options: dict[str, Any]) -> str | None:
+    """Why the amp the restart asks for (`options`: `amp`, `amp_model`) on
+    compiled `config` could not be prepared, in `amp.resolve_model`'s first
+    line, or None: `amp.prepare` raises on it after `down`. Reads nothing
+    but the model's path."""
+    if not options.get("amp", True):
+        return None
+    from .amp import AmpError, model_path, read_amp, resolve_model
+
+    override = options.get("amp_model")
+    # As `amp.prepare` reads it: an override on a rig with no amp still gets one.
+    model = model_path(read_amp(config) or ({"model": override} if override else None), override)
+    if model is None:
+        return None
+    try:
+        resolve_model(model, root)
+    except AmpError as exc:
+        return str(exc).splitlines()[0]
+    return None
+
+
+def nothing_stopped(config_name: str, running: bool, silent: Sequence[str] = ()) -> str:
+    """What a restart refused before `down` says of the rig left as it was:
+    that it plays on only when it does (its group up, nothing in `silent`)."""
+    if not running:
+        return "Nothing was stopped."
+    if silent:
+        return f"Nothing was stopped, but {config_name} is NOT playing: {'; '.join(silent)}."
+    return f"Nothing was stopped: {config_name} plays on."
+
+
+# The children without which a running rig makes no sound: Sushi, and the
+# amp when it runs one (the guitar goes through it).
+SOUNDING_CHILDREN = ("sushi", "amp")
+
+
+def not_sounding(state: dict[str, Any], alive: Callable[[int], bool] | None = None) -> list[str]:
+    """What of the run `state` describes is not alive though the rig needs
+    it to sound (`SOUNDING_CHILDREN`, by the pids the state file records),
+    one line each; [] when they all are. The holder outlives a crash of
+    Sushi or Carla, so a group that runs is not a rig that plays (review of
+    PR #324)."""
+    alive = alive or pid_alive
+    children = state.get("children")
+    if not isinstance(children, dict):
+        return []
+    return [f"{name} (pid {children[name]}) is not running"
+            for name in SOUNDING_CHILDREN
+            if name in children and is_real_id(children[name]) and not alive(children[name])]
+
+
+def playing_bytes(state: dict[str, Any]) -> bytes | None:
+    """The bytes of the rig file the run `state` describes is playing, as
+    its compiled config records them (`stamp_source`), or None when it
+    records none or cannot be read. Read before a restart's `down`, since
+    the `up` after it writes over that config: what a restart whose `up`
+    failed brings back (`up(rig_bytes=...)`), the rig as it was playing
+    rather than its file as it is now."""
+    path = state.get("config")
+    if not isinstance(path, str) or not path:
+        return None
+    try:
+        config = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+    return playing_source(config)[1]
+
+
 def restart_is_playing(state: dict[str, Any]) -> bool:
-    """Whether the rig a restart would stop, as `state` records it, is
-    running now (`liveness`), as against crashed or gone."""
+    """Whether the rig a restart would stop, as `state` records it, has its
+    group running now (`liveness`), as against gone: the rig a restart whose
+    `up` failed brings back. Its holder outlives a crash of Sushi or Carla,
+    so this is not that it sounds (`not_sounding`): a rig whose Sushi
+    crashed is brought back too, which can only bring its sound back."""
     return liveness(state, pid_alive, pgid_alive) == "running"
+
+
+def keep_failed_logs(logs: Path) -> Path:
+    """Move the children's logs a failed start left in `logs` to
+    `logs/failed-restart/`, emptied of an earlier one's first, before a
+    restart brings the rig back, whose children write over `logs/<name>.log`
+    (review of PR #324: the failure named a sushi.log that then held the
+    healthy run's). Where they went."""
+    kept = logs / "failed-restart"
+    if kept.is_dir():
+        for old in kept.iterdir():
+            if old.is_file():
+                old.unlink()
+    kept.mkdir(parents=True, exist_ok=True)
+    for log in logs.glob("*.log"):
+        if log.is_file():
+            log.replace(kept / log.name)
+    return kept
+
+
+def logs_moved(said: str, logs: Path, kept: Path) -> str:
+    """`said` with each path into `logs` pointing into `kept`
+    (`keep_failed_logs`)."""
+    return said.replace(f"{logs}/", f"{kept}/")
 
 
 # --- paths ------------------------------------------------------------------
@@ -214,6 +321,7 @@ def prepare_rig(
     machine_file: Path | None = None,
     dump: str | None = None,
     muted: bool = False,
+    rig_bytes: bytes | None = None,
 ) -> dict[str, Any]:
     """Everything a run of a v2 rig needs, written out: the compiled config and
     the patchbay generated for it (#30's last slice).
@@ -236,25 +344,17 @@ def prepare_rig(
     (`rigfile.muted_master`), so not a sample reaches the monitors before
     the agent could have muted it. Raises `RigError` with the reason, since
     a rig whose channels cannot be wired must not come up half-wired.
+
+    `rig_bytes` compiles those bytes in place of the rig file's: a restart
+    whose `up` failed bringing back the rig that was playing
+    (`playing_bytes`), whatever the file says now.
     """
-    from .patchbay import PatchbayError, patchbay_for, read_pw_dump
     from .rigfile import ignored_warnings, muted_master
 
-    path, machine_file, machine, spec, compiled = _compile_named_rig(name, root, machine_file)
+    path, machine_file, machine, spec, compiled = _compile_named_rig(name, root, machine_file, rig_bytes)
     if muted:
         compiled = muted_master(compiled)
-
-    if dump is None:
-        try:
-            dump = read_pw_dump()
-        except PatchbayError as exc:
-            raise RigError("cannot read the PipeWire graph to wire the rig: " + "; ".join(exc.problems)) from exc
-    try:
-        xml, warnings = patchbay_for(
-            spec, machine, dump, rig_name=path.name,
-        )
-    except PatchbayError as exc:
-        raise RigError(f"{path.name} cannot be wired on this machine:\n  " + "\n  ".join(exc.problems)) from exc
+    xml, warnings = _wire(path, machine, spec, dump)
 
     # Unconditional, as it was before the compile was shared: the provenance
     # is the rig file's, whatever `_meta` turned out to be.
@@ -274,8 +374,34 @@ def prepare_rig(
     }
 
 
+def check_rig(name: str, root: Path, machine_file: Path | None = None, *, dump: str | None = None) -> dict[str, Any]:
+    """The config `up` would run for rig `name`, compiled and wired as
+    `prepare_rig` does, against `dump` (None reads the live graph), with
+    nothing written; or `RigError`, in `prepare_rig`'s words. What a
+    restart asks before it stops anything (`restart_plugins_refusal`)."""
+    path, _, machine, spec, compiled = _compile_named_rig(name, root, machine_file)
+    _wire(path, machine, spec, dump)
+    return compiled
+
+
+def _wire(path: Path, machine: Any, spec: Any, dump: str | None) -> tuple[str, list[str]]:
+    """`(patchbay, warnings)` for rig file `path`'s `spec` on `machine`,
+    against `dump` (None reads the live graph), or `RigError`."""
+    from .patchbay import PatchbayError, patchbay_for, read_pw_dump
+
+    if dump is None:
+        try:
+            dump = read_pw_dump()
+        except PatchbayError as exc:
+            raise RigError("cannot read the PipeWire graph to wire the rig: " + "; ".join(exc.problems)) from exc
+    try:
+        return patchbay_for(spec, machine, dump, rig_name=path.name)
+    except PatchbayError as exc:
+        raise RigError(f"{path.name} cannot be wired on this machine:\n  " + "\n  ".join(exc.problems)) from exc
+
+
 def _compile_named_rig(
-    name: str, root: Path, machine_file: Path | None = None,
+    name: str, root: Path, machine_file: Path | None = None, data: bytes | None = None,
 ) -> tuple[Path, Path, Any, Any, dict[str, Any]]:
     """`(rig file, machine file, machine, spec, compiled config)` for rig
     `name` of config/rigs, or `RigError` with the reason: everything
@@ -288,10 +414,13 @@ def _compile_named_rig(
     A switch refuses on a `RigError` with the running rig left playing, and
     anything else escaped it as a bare 500 with nothing in /health (found by
     review); `midi_listener.rig_problem`, which this replaced, caught them
-    all too."""
+    all too.
+
+    `data`, when given, is compiled as the file's bytes, and the file is
+    not read (`prepare_rig`'s `rig_bytes`)."""
     path = root / "config" / "rigs" / f"{name}.yaml"
     try:
-        return _compile_named_rig_unguarded(name, root, path, machine_file)
+        return _compile_named_rig_unguarded(name, root, path, machine_file, data)
     except RigError:
         raise
     except Exception as exc:  # noqa: BLE001 -- said, with its type, as a refusal
@@ -299,16 +428,17 @@ def _compile_named_rig(
 
 
 def _compile_named_rig_unguarded(
-    name: str, root: Path, path: Path, machine_file: Path | None,
+    name: str, root: Path, path: Path, machine_file: Path | None, data: bytes | None = None,
 ) -> tuple[Path, Path, Any, Any, dict[str, Any]]:
     import yaml
 
     from .rigfile import RigFileError, parse_rig
 
-    if not path.is_file():
-        raise RigError(f"no such rig: {path}")
-    # Read once: the bytes compiled are the bytes recorded (`stamp_source`).
-    data = path.read_bytes()
+    if data is None:
+        if not path.is_file():
+            raise RigError(f"no such rig: {path}")
+        # Read once: the bytes compiled are the bytes recorded (`stamp_source`).
+        data = path.read_bytes()
     try:
         loaded = parse_rig(yaml.safe_load(data.decode("utf-8")))
     except RigFileError as exc:
@@ -1158,6 +1288,7 @@ def prepare_launch(
     muted: bool = False,
     setlist: str | None = None,
     song: int = 0,
+    rig_bytes: bytes | None = None,
 ) -> Launch:
     """Everything `up` does before it starts a process: refuse a second rig,
     compile a rig of channels, prepare the amp, plan the children.
@@ -1167,7 +1298,8 @@ def prepare_launch(
     stays the one planner. Raises `RigError` (or `AmpError`) for what the
     player must fix. `warn` hears each warning as it is found, in order;
     `up` prints them, the agent returns them, and both still have the ones
-    said before a refusal.
+    said before a refusal. `rig_bytes` is `prepare_rig`'s: the rig as it was
+    playing, for a restart whose `up` failed.
     """
     if warn is None:
         def warn(message: str) -> None:
@@ -1235,7 +1367,8 @@ def prepare_launch(
     # Every run is a rig of channels, `config/rigs/<name>.yaml`, since the v1
     # configs were retired (#218).
     prepared_rig = prepare_rig(config_name, root, runtime_dir(),
-                               machine_file=Path(machine) if machine else None, muted=muted)
+                               machine_file=Path(machine) if machine else None, muted=muted,
+                               **({"rig_bytes": rig_bytes} if rig_bytes is not None else {}))
     config = prepared_rig["config"]
     rig_patchbay = prepared_rig["patchbay"]
     rig_source = prepared_rig["source"]
@@ -1290,6 +1423,8 @@ def up(
     muted: bool = False,
     setlist: str | None = None,
     song: int = 0,
+    rig_bytes: bytes | None = None,
+    warn: Callable[[str], None] | None = None,
 ) -> int:
     """Start the rig and return to the prompt.
 
@@ -1317,11 +1452,23 @@ def up(
     `setlist` and `song` are `--setlist NAME --song N` (#224): the setlist
     the agent follows, recorded in the state file, which `restart` and a
     switch by restart pass on as they pass Mute all.
+
+    `rig_bytes` compiles the rig from those bytes, not its file: `restart`
+    bringing back the rig that was playing when its `up` failed. `warn`, if
+    given, also hears each warning printed, as `restart` does for the rig it
+    brings back. A start whose group does not stop when it fails raises
+    `StuckStart`, and keeps a state file that names that group.
     """
+    def said(message: str) -> None:
+        print(f"warning: {message}", file=sys.stderr)
+        if warn is not None:
+            warn(message)
+
     launch = prepare_launch(
-        config_name, amp=amp, amp_model=amp_model,
+        config_name, amp=amp, amp_model=amp_model, warn=said,
         machine=machine, visualiser_tap=visualiser_tap, muted=muted,
         **({"setlist": setlist, "song": song} if setlist else {}),
+        **({"rig_bytes": rig_bytes} if rig_bytes is not None else {}),
     )
     pid, ready_r = _fork_supervisor(lambda ready_w: _supervise(launch, ready_w=ready_w))
     outcome = ""
@@ -1329,7 +1476,7 @@ def up(
         for line in pipe:
             line = line.strip()
             if line.startswith("WARN "):
-                print(f"warning: {line[5:]}", file=sys.stderr)
+                said(line[5:])
             elif line.startswith("FAIL "):
                 outcome = line[5:]
                 break
@@ -1340,9 +1487,21 @@ def up(
     if outcome != "READY":
         # The supervisor gives up on its own; make sure nothing it did manage to
         # start is left behind.
-        _kill_group_of(pid)
-        clear_state()
-        raise RigError(outcome or "the rig failed to start")
+        left = _kill_group_of(pid)
+        if left is None:
+            clear_state()
+            raise RigError(outcome or "the rig failed to start")
+        # Its group did not stop: a state file that names it is kept, for
+        # `down` to stop it, and nothing is started beside it (review of PR #324).
+        recorded = read_state()
+        if not (recorded and recorded.get("pgid") == left):
+            clear_state()
+        raise StuckStart(
+            f"{outcome or 'the rig failed to start'}\n"
+            f"What it had started did NOT all stop: process group {left} still has members"
+            + (", and the state file names it: sushi-rig down tries again" if recorded and recorded.get("pgid") == left
+               else f", with no state file. Look at them with: ps -o pid,stat,args -g {left}; "
+                    f"stop them with: kill -KILL -- -{left}"))
 
     state = read_state() or {}
     print(up_summary(config_name, state), end="")
@@ -1369,8 +1528,15 @@ def _link_pedals_once(state: dict[str, Any]) -> None:
         print(f"  pedals     {line}")
 
 
-def _kill_group_of(pid: int) -> None:
+class StuckStart(RigError):
+    """A start that failed and whose group did not stop when told to: a
+    restart brings nothing back beside it (`restart`)."""
+
+
+def _kill_group_of(pid: int) -> int | None:
     """Best-effort teardown of a supervisor's group, used on a failed start.
+    The group if it is still there afterwards, None if it is gone (or was
+    never ours to stop).
 
     `pid` is our own child, and is reaped as the group is polled. A supervisor
     that has already given up (it reports FAIL and exits) is a zombie until
@@ -1387,18 +1553,18 @@ def _kill_group_of(pid: int) -> None:
     try:
         pgid = os.getpgid(pid)
     except ProcessLookupError:
-        return
+        return None
     if pgid == os.getpgrp():
         # The supervisor died before its `setsid`, so it is still in *our*
         # group, and signalling that would kill the command reporting the
         # failure. Nothing was started yet if it never got that far.
-        return
+        return None
     try:
-        stop_group(pgid, poll=reap)
+        gone = stop_group(pgid, poll=reap)
     except PermissionError:
-        # Already a failure path; there is nothing better to say than the error
-        # that brought us here.
-        return
+        # Already a failure path: whether the group is left is what is said.
+        gone = False
+    return None if gone or not pgid_alive(pgid) else pgid
 
 
 def down(
@@ -1604,23 +1770,55 @@ def restart(amp: bool = False) -> int:
     Takes its arguments from the state file rather than from the caller, which
     is the point: after a crash you may well not remember the config or
     whether the amp was running.
+
+    Refused before `down` for a rig `up` would refuse
+    (`restart_plugins_refusal`); and if `up` still fails after `down`, the
+    rig whose group was running is brought back as it was (`playing_bytes`,
+    with the options it ran with), unless the failed start's group did not
+    stop (`StuckStart`), after the failed start's logs are moved aside
+    (`keep_failed_logs`), and the failure said with what became of it
+    (`brought_back`). The rig review of 4 Dec found a restart that left no
+    rig at all.
     """
+    from .amp import AmpError
+
     state = read_state()
     if not state:
         raise RigError(NOTHING_TO_RESTART)
 
     config_name, options = restart_arguments(state)
+    previous = dict(options)
     if amp:
         options["amp"] = True
-    refusal = restart_plugins_refusal(config_name, options, running=restart_is_playing(state))
+    playing = restart_is_playing(state)
+    refusal = restart_plugins_refusal(config_name, options, running=playing,
+                                      silent=not_sounding(state) if playing else ())
     if refusal:
         raise RigError(refusal)
+    back = playing_bytes(state) if playing else None
 
     print(restart_heading(config_name))
     outcome = down()
     if outcome != 0:
         raise RigError(NOT_RESTARTED)
-    return up(config_name, **options)
+    try:
+        return up(config_name, **options)
+    except StuckStart as exc:
+        if back is None:
+            raise
+        raise RigError(f"{exc}\n{not_brought_back_stuck(config_name)}") from exc
+    except (RigError, AmpError) as exc:
+        if back is None:
+            raise
+        logs = log_dir()
+        failed = logs_moved(str(exc), logs, keep_failed_logs(logs))
+        warnings: list[str] = []
+        try:
+            up(config_name, **previous, rig_bytes=back, warn=warnings.append)
+        except (RigError, AmpError) as again:
+            raise RigError(f"{failed}\n{not_brought_back(config_name, again)}") from exc
+        silent = not_sounding(read_state() or {})
+        raise RigError(f"{failed}\n{brought_back(config_name, silent=silent, warnings=warnings)}") from exc
 
 
 # `restart`'s words, shared with the agent's (#29), which takes the same steps
@@ -1630,6 +1828,34 @@ NOTHING_TO_RESTART = (
     "Start one with: sushi-rig up <config>"
 )
 NOT_RESTARTED = "could not stop the running rig, so it was not restarted"
+
+
+def brought_back(config_name: str, *, silent: Sequence[str] = (), warnings: Sequence[str] = ()) -> str:
+    """What a restart says when its `up` failed and the rig that was playing
+    came back as it was: that it plays on only when nothing says otherwise.
+    `silent` is what of it is not sounding (`not_sounding`), `warnings`
+    what its start warned of, each said after (review of PR #324: an amp
+    that died as the rig came back was not said)."""
+    came = f"The restart did not take, so {config_name} was brought back as it was before the restart"
+    if silent:
+        said = f"{came}, but it is NOT playing: {'; '.join(silent)}."
+    elif warnings:
+        said = f"{came}. Its start warned of what follows, so it may not sound as it did:"
+    else:
+        return f"{came}: it plays on."
+    return said + "".join(f"\n  {w}" for w in warnings)
+
+
+def not_brought_back(config_name: str, why: Any) -> str:
+    return f"Bringing {config_name} back as it was playing failed too: {why}"
+
+
+def not_brought_back_stuck(config_name: str) -> str:
+    """Why a restart whose `up` failed did not bring the rig back: what that
+    start had started did not all stop (said before this), and a rig
+    started beside it would lose track of it (review of PR #324)."""
+    return (f"{config_name} was not brought back, because what the failed start had started did not all "
+            f"stop (above): stop that first (POST /rig/down, or sushi-rig down), then start {config_name}.")
 
 
 def restart_heading(config_name: str) -> str:

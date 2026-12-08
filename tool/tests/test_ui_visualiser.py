@@ -38,7 +38,11 @@ from sushi_rig.patchbay import GUITAR_ROLE  # noqa: E402
 from sushi_rig.ui import UI_DIR  # noqa: E402
 
 from test_ui import blank, browser, expect, rigjs, served, ui_agent  # noqa: E402,F401
-from ui_fake import UiRig  # noqa: E402
+from layout_hold import assert_holds  # noqa: E402
+from test_ui_desk import DESK, desk_page  # noqa: E402
+from test_ui_desk_left import press_held  # noqa: E402
+from test_ui_desk_phone import STACKED, phone_page  # noqa: E402
+from ui_fake import Served, UiRig  # noqa: E402
 
 VENDOR = UI_DIR / "vendor" / "butterchurn-2.6.7"
 SHA256 = {
@@ -1821,3 +1825,185 @@ def test_starting_a_rig_from_the_desk_shows_it_until_the_rig_is_up(opened, serve
     state = v.off()
     assert state["running"] is True and served.lifecycle.rig == "electric_board"
     expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+
+
+# --------------------------------------------------------------------------- #
+# The Load plate's Visualiser key (the owner's choice of 8 Dec 2026)
+# --------------------------------------------------------------------------- #
+
+def test_the_load_plates_key_shows_it_now_says_why_not_where_it_cannot_and_a_phone_has_none(blank):
+    out = rigjs(blank, """
+      const said = (why) => ({settings: R.visualiserSettings(null), devices: [], note: {text: '', title: why || ''}, phase: 'off', why});
+      return {
+        phone: R.deskVisualiserKey(said(null), true), phoneNone: R.deskVisualiserKey(null, true),
+        ready: R.deskVisualiserKey(said(null), false), unsaid: R.deskVisualiserKey(null, false),
+        off: R.deskVisualiserKey(said('Off.'), false), down: R.deskVisualiserKey(said('Starts only while a rig is running.'), false),
+        far: R.deskVisualiserKey(said(R.visualiserGate({on: true, secure: false, media: true}).why), false),
+      };""")
+    assert out["phone"] is None and out["phoneNone"] is None
+    keys = [out[k] for k in ("ready", "unsaid", "off", "down", "far")]
+    # One word, the same whatever it can do: its place and size never change.
+    assert {k["label"] for k in keys} == {"Visualiser"} and {k["aria"] for k in keys} == {"Show the visualiser"}
+    base = "Show the visualiser now, rather than after the idle time. Its settings are in Help, which Load opens."
+    assert out["ready"] == {"label": "Visualiser", "aria": "Show the visualiser", "off": None, "title": base}
+    assert out["unsaid"]["off"] == {"text": "Not ready", "title": "The visualiser has not loaded yet."}
+    assert out["off"]["off"] == {"text": "Visualiser off", "title": "The visualiser is off: turn it on in Help, which Load opens."}
+    assert out["down"]["off"] == {"text": "Starts only while a rig is running", "title": "Starts only while a rig is running."}
+    assert out["far"]["off"]["text"] == "Only on the rig's own laptop, at http://localhost"
+    assert out["far"]["off"]["title"].startswith("Only on the rig's own laptop, at http://localhost: ")
+    for k in keys[1:]:
+        assert k["title"] == f"{base}\n{k['off']['title']}"
+
+
+def vis_key(p):
+    return p.locator(".desk-load .desk-vis-key")
+
+
+def test_the_load_plates_key_shows_it_at_once_beside_the_well(opened):
+    """1280x800, the idle time far off: one press, and it is up and hearing,
+    as Help's Show now has it; Help is not opened, and the well's own press
+    still opens Help."""
+    v = opened(width=1280, height=800, settings={"idle": 600})
+    p = v.page
+    key = vis_key(p)
+    expect(key).to_have_text("Visualiser")
+    expect(key).to_have_attribute("aria-disabled", "false")
+    expect(key).to_have_attribute("aria-label", "Show the visualiser")
+    well = p.locator(".desk-load-well").bounding_box()
+    box = key.bounding_box()
+    assert box["width"] == 82 and box["height"] == 64 and box["y"] == well["y"]
+    assert box["x"] == well["x"] + well["width"] + 8, "beside the well, the plate's gap between"
+    before = v.state()["attempts"]
+    key.click()
+    state = v.shown()
+    assert state["cause"] == "now" and state["attempts"] == before + 1
+    assert help_shut(p)
+    p.mouse.click(10, 10)
+    v.off()
+    help_key(p).click()
+    help_opened(p)
+
+
+def test_where_it_cannot_start_the_key_is_faded_its_title_says_why_and_a_press_says_it(opened, served):
+    v = opened(width=1280, height=800, settings={"idle": 600})
+    p = v.page
+    key = vis_key(p)
+    expect(key).to_have_attribute("aria-disabled", "false")
+    down(served)
+    v.until("() => !sushiRigVisualiser().running")
+    expect(key).to_have_attribute("aria-disabled", "true")
+    expect(key).to_have_text("Visualiser")
+    expect(key).to_have_attribute("title", re.compile(r"\nStarts only while a rig is running\.$"))
+    before = v.state()["attempts"]
+    press_held(p, key)
+    expect(p.locator(".desk-msg-text")).to_have_text("Starts only while a rig is running")
+    p.wait_for_timeout(600)  # past Show now's own wait (QUIET_MS): nothing was asked
+    assert v.state()["attempts"] == before and v.state()["phase"] == "off"
+    assert help_shut(p)
+    # Turned off in Help: said so, and where to turn it on.
+    vis_settings(p)
+    switched(p, False)
+    expect(key).to_have_attribute("title", re.compile(r"\nThe visualiser is off: turn it on in Help, which Load opens\.$"))
+    press_held(p, key)
+    expect(p.locator(".desk-msg-text")).to_have_text("Visualiser off")
+
+
+def vis_set(p, update):
+    p.evaluate("(u) => document.dispatchEvent(new CustomEvent('sushi-rig:visualiser-set', { detail: { update: u } }))", update)
+
+
+def test_nothing_moves_as_the_key_can_and_cannot_show_it_and_is_pressed(opened, served):
+    v = opened(width=1280, height=800, settings={"idle": 600})
+    p = v.page
+    key = vis_key(p)
+    expect(key).to_have_attribute("aria-disabled", "false")
+    describe = served.state["describe"]
+
+    def rig_down(p):
+        down(served)
+        expect(key).to_have_attribute("aria-disabled", "true")
+
+    def rig_up(p):
+        served.state["describe"] = describe
+        expect(key).to_have_attribute("aria-disabled", "false")
+
+    def turned_off(p):
+        vis_set(p, {"on": False})
+        expect(key).to_have_attribute("title", re.compile(r"is off"))
+
+    def turned_on(p):
+        vis_set(p, {"on": True})
+        expect(key).to_have_attribute("aria-disabled", "false")
+
+    def pressed_off(p):
+        turned_off(p)
+        press_held(p, key)
+        expect(p.locator(".desk-msg-text")).to_have_text("Visualiser off")
+
+    hold = assert_holds(p, {**DESK, "Visualiser key": ".desk-load .desk-vis-key", "load well": ".desk-load-well"}, {
+        "no rig up": (rig_down, rig_up), "turned off": (turned_off, turned_on), "pressed while off": (pressed_off, turned_on)})
+    assert hold.never_seen == []
+
+
+# Whether `e`'s words are whole in its own box: an input's value measured in
+# its font, anything else its text's extent, against its box less its
+# padding; and its box within its plate's.
+WHOLE = """(e) => {
+  const cs = getComputedStyle(e);
+  const room = e.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  let width;
+  if (e.tagName === 'INPUT') {
+    const c = document.createElement('canvas').getContext('2d');
+    c.font = cs.font;
+    width = c.measureText(e.value).width;
+  } else {
+    const r = document.createRange();
+    r.selectNodeContents(e);
+    width = r.getBoundingClientRect().width;
+  }
+  // And the box itself inside its plate's padding, so nothing of it is clipped.
+  const plate = e.closest('.desk-plate');
+  const pcs = getComputedStyle(plate);
+  const b = e.getBoundingClientRect(), pb = plate.getBoundingClientRect();
+  const inside = b.left >= pb.left + parseFloat(pcs.paddingLeft) - 0.5 && b.right <= pb.right - parseFloat(pcs.paddingRight) + 0.5;
+  return { words: e.tagName === 'INPUT' ? e.value : e.textContent, width, room, inside,
+    whole: inside && width <= room + 0.5 && e.scrollWidth <= e.clientWidth };
+}"""
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (1440, 900)], ids=["1280", "1440"])
+def test_in_the_narrower_status_and_master_plates_every_lamp_the_masters_value_and_the_rig_are_whole(browser, size):
+    """Status 234 px and Master 126 (they were 270 and 180), for the Load
+    plate's key: each lamp's word, the master's widest values, the key's
+    word and the Rig plate's name and state, each whole."""
+    with Served() as s:
+        page = desk_page(browser, s, width=size[0], height=size[1])
+        p = page.page
+        seen = [p.locator(sel).evaluate(WHOLE) for sel in (".desk-rig-name", ".desk-rig-word", ".desk-load-value", ".desk-xruns",
+                                                            ".desk-load .desk-vis-key")]
+        seen += [el.evaluate(WHOLE) for el in p.locator(".desk-lamp-label").all()]
+        assert [w["words"] for w in seen[5:]] == ["Agent", "Engine", "Amp", "Links", "Pedals", "Record"]
+        field = p.locator(".desk-master .value-field")
+        expect(field).to_have_value("0.0 dB")
+        seen.append(field.evaluate(WHOLE))
+        # The widest it says: the fader's foot, and off.
+        for db in ("-60", "-Infinity"):
+            seen.append(field.evaluate(
+                f"async (e) => {{ const R = await import('/ui/rig.js'); e.value = R.volumeText({db}); return ({WHOLE})(e); }}"))
+        assert [w["words"] for w in seen[-2:]] == ["−60.0 dB", "−∞ dB"]
+        assert [w for w in seen if not w["whole"]] == [], seen
+        page.close()
+
+
+@pytest.mark.parametrize("size", [(390, 844), (932, 430)], ids=["390x844", "932x430"])
+def test_a_phone_has_no_visualiser_key_and_its_load_plate_is_as_it_was(browser, size):
+    with Served() as s:
+        page = phone_page(browser, s, size)
+        p = page.page
+        key = p.locator(".desk-vis-key")
+        expect(key).to_have_attribute("hidden", "")
+        expect(key).to_be_hidden()
+        well = p.locator(".desk-load-well").bounding_box()
+        plate = p.locator(".desk-load").bounding_box()
+        assert abs((well["x"] + well["width"]) - (plate["x"] + plate["width"] - 13)) <= 0.5, "the well fills the plate"
+        page.close()

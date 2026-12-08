@@ -101,6 +101,23 @@ function noteLastRig(health) {
   lastRig = next;
   try { localStorage.setItem(R.DESK_LAST_RIG_KEY, next); } catch { /* kept for this page only */ }
 }
+// The setlist the rig up was playing (`R.deskSetlistKept`), kept as the
+// last rig is, so Start after a Stop plays on in it.
+function readKeptSetlist() {
+  try { return R.deskSetlistKeptRead(localStorage.getItem(R.DESK_LAST_SETLIST_KEY)); } catch { return null; }
+}
+let keptSetlist = readKeptSetlist();
+function noteKeptSetlist(health) {
+  keepSetlist(R.deskSetlistKept(keptSetlist, health));
+}
+function keepSetlist(next) {
+  if (JSON.stringify(next) === JSON.stringify(keptSetlist)) return;
+  keptSetlist = next;
+  try {
+    if (next) localStorage.setItem(R.DESK_LAST_SETLIST_KEY, JSON.stringify(next));
+    else localStorage.removeItem(R.DESK_LAST_SETLIST_KEY);
+  } catch { /* kept for this page only */ }
+}
 
 // The problems dismissed in this browser (#261), as R.readDismissed reads
 // them: hidden until they happen again, kept across reloads, as the lock
@@ -697,6 +714,7 @@ async function poll() {
     const another = !!due && due.rig !== state.pluginsRig;
     state.health = health;
     noteLastRig(health);
+    noteKeptSetlist(health);
     noteRefusalsOver(health);
     // Each control's light, from /health's counts (#192): a count that moved since the last poll lights it.
     state.pedalUi.lights = R.pedalLights(state.pedalUi.lights, health, pedalBoard().controller, Date.now());
@@ -1825,7 +1843,9 @@ async function lifecycle(op, name, opts = {}) {
   state.confirming = false;
   state.pending = { op, name };
   render();
-  const call = R.lifecycleCall(op, name, opts);
+  // A Start of the rig a setlist was playing on plays on in it (`R.deskStartResume`).
+  const resume = op === "start" ? R.deskStartResume(keptSetlist, name) : null;
+  const call = R.lifecycleCall(op, name, { ...opts, resume });
   let answer;
   try {
     answer = await request("POST", call.path, call.json);
@@ -1833,6 +1853,9 @@ async function lifecycle(op, name, opts = {}) {
     state.pending = null;
   }
   const said = R.lifecycleOutcome(op, name, answer);
+  // The setlist kept is gone from config/setlists/ (409 `gone`): forgotten,
+  // so the next Start starts the rig following none.
+  if (resume && !answer.ok && answer.code === "gone") keepSetlist(null);
   if (said.ok) {
     state.notice = { text: said.title, title: said.text };
     // Follow the rig that is up now; after a stop, keep the one stopped, so
@@ -3889,6 +3912,10 @@ function deskFrame() {
   // visualiser, and its load what the visualiser costs. A key over the
   // well, as over the Record well; nothing in the plate moves.
   regions.loadHit = deskHitKey(regions.loadWell, "load", "Help and visualiser");
+  // Beside the well, the Visualiser key: one press shows it now, as Help's
+  // Show now does (`R.deskVisualiserKey`). The laptop's alone; at its place
+  // and size whatever it can do, faded where it cannot.
+  regions.visKey = deskKey("desk-vis-key", "Visualiser", { onclick: deskVisKeyPress });
   // Mute all (#224), the rack's call: not behind the lock, one press either way.
   regions.mute = deskKey("desk-mute", "Mute", { "aria-pressed": "false",
     onclick: () => setMuted(!R.muteView(state.health, state.live).muted) });
@@ -3927,7 +3954,7 @@ function deskFrame() {
   const top = h("div", { class: "desk-top" },
     deskPlate("desk-rig", "Rig", h("div", { class: "desk-row" }, regions.power, regions.rigWell, regions.save)),
     deskPlate("desk-status", "Status", h("div", { class: "desk-row desk-lamps", role: "list" }, lamps)),
-    deskPlate("desk-load", "Load", h("div", { class: "desk-row" }, regions.loadWell)),
+    deskPlate("desk-load", "Load", h("div", { class: "desk-row" }, regions.loadWell, regions.visKey)),
     deskPlate("desk-master", "Master", h("div", { class: "desk-row" }, masterFader("desk"))),
     deskPlate("desk-mute-plate", "Mute", h("div", { class: "desk-row" }, regions.mute)),
     deskPlate("desk-mode", "Mode", h("div", { class: "desk-row desk-mode-keys" }, regions.play, regions.edit)));
@@ -4142,10 +4169,13 @@ function deskLeftPlates(regions) {
   // Pressed, the well opens Takes in the panel (the plan's pull request 12),
   // a key laid over it, so its meters and clock keep their own roles.
   regions.recHit = deskHitKey(regions.recWell, "takes", "Takes");
+  const songPlate = deskPlate("desk-song", "Song", h("div", { class: "desk-left-row" }, regions.songWell,
+    h("div", { class: "desk-song-keys" }, regions.next, regions.back)));
+  // Its legend says "Setlist" while one plays (`R.deskSong`'s `legend`).
+  regions.songLegend = songPlate.querySelector(".desk-legend");
   return [
     deskPlate("desk-tuner", "Tuner", regions.tunerWell),
-    deskPlate("desk-song", "Song", h("div", { class: "desk-left-row" }, regions.songWell,
-      h("div", { class: "desk-song-keys" }, regions.next, regions.back))),
+    songPlate,
     deskPlate("desk-record", "Record", h("div", { class: "desk-left-row" }, regions.rec, regions.recWell)),
   ];
 }
@@ -4209,8 +4239,11 @@ function renderDeskLeft(regions) {
   deskText(regions.songCount, song.count);
   deskText(regions.songNow, song.now);
   deskText(regions.songNext, song.next);
-  regions.songWell.title = `${song.title}\n${R.deskOpener("song", { locked: state.locked, open: state.deskPanel.open }).title}`;
-  regions.songWell.dataset.playing = String(!!R.setlistPlaying(state.health));
+  regions.songWell.title = [song.title, song.leave, R.deskOpener("song", { locked: state.locked, open: state.deskPanel.open }).title]
+    .filter(Boolean).join("\n");
+  // A setlist playing: the well lit, the legend "Setlist" (the owner, 8 Dec 2026).
+  regions.songWell.dataset.playing = String(song.playing);
+  deskText(regions.songLegend, song.legend);
   regions.songNow.title = song.now;
   deskLeftKey(regions.next, song.key);
   deskLeftKey(regions.back, song.back);
@@ -7452,11 +7485,33 @@ document.addEventListener("sushi-rig:visualiser", (event) => {
   state.visualiser = event.detail || null;
   // Said in answer to Help's own ask (`deskVisualiserDraw`, before the first
   // word from screensaver.js), it arrives inside a render: drawn once that
-  // render is over, never one render inside another.
-  if (state.screen === "desk" && deskLibTab() === "help") {
+  // render is over, never one render inside another. Drawn for Help, or
+  // where the Load plate's key would change.
+  const key = JSON.stringify(R.deskVisualiserKey(state.visualiser, deskIsStacked()));
+  if (state.screen === "desk" && (deskLibTab() === "help" || key !== deskVisKeyDrawn)) {
     if (renderDepth > 0) queueMicrotask(render); else render();
   }
 });
+
+// The Load plate's Visualiser key, drawn (`view`, R.deskVisualiserKey's;
+// null on a phone, where there is none) and pressed: it shows the
+// visualiser now, through Help's Show now, or says on the line why not.
+let deskVisKeyDrawn = null;
+function deskVisKeyDraw(el, view) {
+  deskVisKeyDrawn = JSON.stringify(view);
+  el.hidden = !view;
+  if (!view) return;
+  deskText(el, view.label);
+  if (el.title !== view.title) el.title = view.title;
+  el.setAttribute("aria-label", view.aria);
+  el.setAttribute("aria-disabled", String(!!view.off));
+}
+function deskVisKeyPress() {
+  const view = R.deskVisualiserKey(state.visualiser, deskIsStacked());
+  if (!view) return;
+  if (view.off) deskRefuse(view.off);
+  else deskVisualiserSet({ show: true });
+}
 
 // The visualiser's settings in Help (the plan's pull request 12, its third
 // part; the review's observation 27): the old foot line's controls, one a
@@ -7542,7 +7597,7 @@ function deskRigsDraw(lib, views) {
   const key = lib.key;
   const dl = state.deskLib;
   const list = R.deskRigRows(state.health, state.rigs, { byRig: state.rigChannels, locked: state.locked, pending: state.pending,
-    arm: state.deskArm, deleting: state.bin.pending });
+    arm: state.deskArm, deleting: state.bin.pending, setlist: keptSetlist });
   // Rebuilt only when the rigs listed change; their words drawn in place, so
   // no key is rebuilt under a finger as each rig's channels are read.
   deskLibPatch(r.list, JSON.stringify([list.rows.map((x) => [x.name, x.up]), list.problem, list.none, !!state.rigs]), () => {
@@ -8071,7 +8126,7 @@ async function deskAddPlugin(entry, track, slot) {
 
 function deskPowerView() {
   return R.deskPowerKey(state.health, { last: lastRig, rigs: state.rigs, pending: state.pending, arm: state.deskArm,
-    locked: state.locked });
+    locked: state.locked, setlist: keptSetlist });
 }
 
 function deskSaveView(unsaved = null) {
@@ -8254,6 +8309,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   regions.loadValue.dataset.tone = load.loadTone;
   regions.xruns.dataset.tone = load.xrunsTone;
   regions.loadWell.title = load.title;
+  deskVisKeyDraw(regions.visKey, R.deskVisualiserKey(state.visualiser, stacked));
 
   const mute = R.muteView(health, live);
   const ui = state.muteUi;

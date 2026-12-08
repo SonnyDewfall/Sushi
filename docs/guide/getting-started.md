@@ -77,8 +77,8 @@ phone:
 
 2. It prints the address to open, one for each network the laptop is on
    (Wi-Fi, ethernet), such as `http://192.168.1.150:8029/`. The page on the
-   laptop shows it too: open **Help** (press the **LOAD** plate) and look under
-   **Phone**.
+   laptop shows it too: open **Help** (press the load figures on the **LOAD**
+   plate) and look under **Phone**.
 3. On the phone, on the same network, open that address, starting `http://`.
 
 If the agent you forgot to stop is still running, step 1 says so, and gives
