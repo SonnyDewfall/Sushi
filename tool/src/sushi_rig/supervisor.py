@@ -1093,10 +1093,15 @@ class Supervisor:
         held = self.held
         if held is None or (state is not None and state.get("pgid") != held.pgid):
             return rig_module.not_sounding(state or {})
+        dry = self.dry is not None and self.dry.get("pgid") == held.pgid and self.dry.get("links") \
+            and not self.dry.get("problems")
         return [f"{name} (pid {child.proc.pid}) has exited; its log is {child.log}"
                 for name in rig_module.SOUNDING_CHILDREN
                 if (child := held.children.get(name)) is not None
-                and (child.exit is not None or child.proc.poll() is not None)]
+                and (child.exit is not None or child.proc.poll() is not None)
+                # An amp gone with the guitar linked dry still sounds (B1):
+                # `amp_dry` in /health says how.
+                and not (name == "amp" and dry)]
 
     # -------------------------------------------------------------- watching
 

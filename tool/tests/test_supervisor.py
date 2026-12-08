@@ -1570,6 +1570,35 @@ def test_an_amp_that_exits_leaves_the_guitar_playing_dry_and_says_so_loudly(dry_
     assert after["amp_dry"] is None, "the dry links went with the rig"
 
 
+@pytest.mark.parametrize("linked", [True, False])
+def test_a_refused_restart_with_the_amp_gone_says_plays_on_only_when_the_guitar_is_linked_dry(
+        linked, dry_world, monkeypatch):
+    """A refused restart says "plays on" only of a rig that sounds (review
+    of PR #324): with the amp gone and the guitar linked dry it does, and
+    /health's `amp_dry` says how; with the dry link failed it does not."""
+    world = dry_world
+    if not linked:
+        world.dry_result = {"links": [], "problems": ["not linked dry: no port"]}
+    monkeypatch.setattr(rig, "check_rig", lambda name, root, machine_file=None, **kw: (
+        _ for _ in ()).throw(rig.RigError(f"{name}.yaml cannot be wired on this machine")))
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        amp = supervisor.held.children["amp"]
+        await crash_the_amp(supervisor)
+        outcome = await supervisor.restart()
+        await supervisor.down()
+        return outcome, amp
+
+    outcome, amp = run(go())
+    if linked:
+        assert "Nothing was stopped: t plays on." in outcome.reason
+    else:
+        assert (f"Nothing was stopped, but t is NOT playing: amp (pid {amp.proc.pid}) has exited; "
+                f"its log is {amp.log}.") in outcome.reason
+
+
 def test_an_amp_that_exits_and_cannot_be_linked_dry_says_the_guitar_is_silent(dry_world):
     world = dry_world
     world.dry_result = {"links": [], "problems": ["the guitar's port (Audient iD14:capture_AUX0) is not in the graph"]}

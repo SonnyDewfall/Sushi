@@ -238,8 +238,7 @@ def parameter_message(name: str, value: float) -> tuple[str, list[Any]]:
 def model_path(described: dict[str, Any] | None, override_model: str | None = None) -> str | None:
     """The model `prepare` plays for a config's amp section `described`
     (`read_amp`) and `--amp-model` `override_model`, as a path to
-    `resolve_model`, or None for no amp. A restart checks it before it stops
-    anything (`rig.restart_plugins_refusal`)."""
+    `resolve_model`, or None for no amp."""
     if not described or not described.get("model"):
         return None
     if override_model:

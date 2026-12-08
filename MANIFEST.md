@@ -10859,3 +10859,50 @@ Carla through a restart that fails and comes back, the iD14 unplugged on
 the rig, and a 504 while bringing back in anything but a stand-in. The
 page's band, its reason and its Start button are not part of this.
 *(2026-12-08)*
+
+**When the amp dies, the guitar plays dry, and the amp comes back alone (rig
+review of 4 Dec, B1).** *Before:* the review killed Carla and the guitar went
+silent within half a second, with the rest of the rig healthy and nothing
+done about it until the whole rig was restarted; a manual `pw-link` of the
+guitar into Sushi brought the sound back, and qpwgraph left that link alone.
+A rig whose amp model file was gone was refused outright, so a renamed model
+was no sound at all. *Now:* when the amp exits, while the rig plays or as it
+starts, the agent's supervisor links the guitar's port straight into the
+Sushi inputs the amp fed, read off the amp patchbay the run loaded
+(`amp.dry_ports`) and linked by the live names with `pw-link`
+(`amp_live.link_dry`). It says so loudly: "THE AMP IS GONE: …" on stderr,
+the crash record's `means` ("the guitar is playing DRY, linked straight into
+Sushi with no amp, until the amp is restarted alone (POST /amp/restart) or
+the rig is", or that the guitar is SILENT when the link could not be made),
+and `agent.supervisor.amp_dry` in `/health` (when, the links, the problems).
+Nothing is restarted on its own (principle 9; its page now records this
+exception). `POST /amp/restart` restarts Carla alone, on the model it had
+and with the parameters last sent: it takes the dry links away first, so
+the dry guitar never sounds under the amped one, clears the amp's crash
+once it plays, and links the guitar dry again if no amp comes back. It is
+refused with nothing touched (409) when no rig is held or the model file is
+gone, and answers 502 with what became of the guitar when Carla does not
+start. A rig whose model file is gone at start now starts without the amp,
+on the dry patchbay, with a NO AMP warning; a restart is no longer refused
+for it (the check before `down` added in the restart change would have
+refused it), since the rig it brings back plays dry rather than not at
+all. A refused restart's "plays on" counts an amp gone with the guitar
+linked dry as sounding. Tested with the supervisor's real process groups (a
+stand-in Carla killed by SIGKILL while up and while starting; linked dry,
+or not; restarted alone after it, the dry links taken away before Carla
+starts; a restart that brings no amp back, linked dry again), the agent's
+route over the supervisor, `link_dry` and `unlink_dry` with a stand-in
+`pw-link`, and `prepare_launch` on a frozen rig with its model file
+deleted. Observed with a private PipeWire and JACK stand-ins for the
+guitar, Sushi and NAM (Input to Output, 0.8 gain), with the amp patchbay
+`amp_patchbay` makes: through the amp Sushi's inputs peaked 0.40; NAM
+killed, 0.00; after `link_dry` by the real `pw-dump` and `pw-link`, 0.50
+on both inputs (the dry guitar); after `unlink_dry` and the amp's links
+back, 0.40 (no doubling, which would read 0.90). **Not run**: real Carla,
+real Sushi, qpwgraph and the agent together in that graph, and anything
+on the rig. "Restart on its own" is read as one request that restarts the
+amp alone, not an automatic restart, which principle 9 rules out. The dry
+guitar is not level-matched to the amp's output. The page's band still
+says to restart the rig, and does not yet read `amp_dry` or offer the amp
+restart. An amp that starts but plays nothing (a model that will not load)
+is not covered. *(2026-12-08)*

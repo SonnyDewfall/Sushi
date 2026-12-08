@@ -177,12 +177,13 @@ def restart_plugins_refusal(
     """Why the rig `restart` would bring back (`restart_arguments`) must not
     be stopped for it, or None, decided before `down`: whether it compiles
     and can be wired on the run's machine file against the live graph
-    (`check_rig`), whether the amp it asks for has its model
-    (`amp.resolve_model`), then `plugins_refusal` on its config. A restart
-    that `up` would then refuse left no rig at all (review of PR #198, for a
+    (`check_rig`), then `plugins_refusal` on its config. A restart that
+    `up` would then refuse left no rig at all (review of PR #198, for a
     plugin; the rig review of 4 Dec, for a broken machine file and for the
-    interface unplugged; the review of PR #324, for an amp model renamed);
-    refused here, the running one is left as it is. `running` is whether
+    interface unplugged); refused here, the running one is left as it is.
+    An amp whose model file is gone is not refused: `up` starts the rig
+    without it, the guitar dry, and says so (`amp.prepare`, B1), which a
+    rig whose Sushi crashed is better off with than a refusal. `running` is whether
     the rig to be stopped has its group up (`restart_is_playing`), and
     `silent` what of it is not sounding (`not_sounding`): only a rig whose
     group is up and whose Sushi and amp are alive "plays on" (review of PR
@@ -201,33 +202,9 @@ def restart_plugins_refusal(
         return f"{heading}: {exc}\n{nothing} Put that right, then restart it again."
     if not isinstance(config, dict):
         return None
-    missing = _amp_model_missing(config, root, options)
-    if missing:
-        return f"{heading}: {missing}\n{nothing} Put that right, then restart it again."
     refusal, _ = plugins_refusal(config, root, config_name, amp=False,
                                  words=(heading, nothing, "restart it again"))
     return refusal
-
-
-def _amp_model_missing(config: dict[str, Any], root: Path, options: dict[str, Any]) -> str | None:
-    """Why the amp the restart asks for (`options`: `amp`, `amp_model`) on
-    compiled `config` could not be prepared, in `amp.resolve_model`'s first
-    line, or None: `amp.prepare` raises on it after `down`. Reads nothing
-    but the model's path."""
-    if not options.get("amp", True):
-        return None
-    from .amp import AmpError, model_path, read_amp, resolve_model
-
-    override = options.get("amp_model")
-    # As `amp.prepare` reads it: an override on a rig with no amp still gets one.
-    model = model_path(read_amp(config) or ({"model": override} if override else None), override)
-    if model is None:
-        return None
-    try:
-        resolve_model(model, root)
-    except AmpError as exc:
-        return str(exc).splitlines()[0]
-    return None
 
 
 def nothing_stopped(config_name: str, running: bool, silent: Sequence[str] = ()) -> str:

@@ -1691,10 +1691,15 @@ def test_restart_of_a_rig_that_is_not_playing_brings_nothing_back(runtime, monke
 
 
 @pytest.mark.parametrize("model", ["there", "renamed", "named on the command line and gone"])
-def test_a_restart_whose_amp_model_is_gone_is_refused_before_down(model, runtime, monkeypatch, tmp_path, frozen_root):
-    """Review of PR #324: the check before `down` did not resolve the amp's
-    model, so a renamed .nam passed it, `down` ran, and both `up`s raised,
-    leaving no rig. The model is resolved first, read-only."""
+def test_a_restart_whose_amp_model_is_gone_goes_ahead_to_start_the_rig_dry(
+        model, runtime, monkeypatch, tmp_path, frozen_root):
+    """Review of PR #324 found a renamed .nam passing the check before
+    `down`, and both `up`s then raising, leaving no rig; it was refused
+    before `down`. Since a missing model starts the rig without its amp,
+    the guitar dry and said (B1, `amp.prepare`), `up` no longer raises on
+    it, and the restart goes ahead whatever the model: a rig whose Sushi
+    had crashed comes back dry rather than staying silent behind a
+    refusal. That it starts dry is `prepare_launch`'s test."""
     from sushi_rig import patchbay
 
     monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: CAPTURED_DUMP)
@@ -1709,19 +1714,11 @@ def test_a_restart_whose_amp_model_is_gone_is_refused_before_down(model, runtime
         amp_model_requested="Gone.nam" if model.startswith("named") else None))
     monkeypatch.setattr(rig, "pid_alive", lambda pid: True)
     monkeypatch.setattr(rig, "pgid_alive", lambda pgid: True)
-    if model == "there":
-        monkeypatch.setattr(rig, "down", lambda force=False: 0)
-        monkeypatch.setattr(rig, "up", lambda name, **kw: 0)
-        assert rig.restart() == 0
-        return
-    monkeypatch.setattr(rig, "down", lambda force=False: pytest.fail("stopped a rig the restart would not bring back"))
-    with pytest.raises(rig.RigError) as refused:
-        rig.restart()
-    said = str(refused.value)
-    gone = "Neve 2.nam" if model == "renamed" else "Gone.nam"
-    assert said.startswith(f"electric-clean was not restarted: amp model not found: ")
-    assert said.splitlines()[0].endswith(gone)
-    assert said.endswith("Nothing was stopped: electric-clean plays on. Put that right, then restart it again.")
+    steps = []
+    monkeypatch.setattr(rig, "down", lambda force=False: steps.append("down") or 0)
+    monkeypatch.setattr(rig, "up", lambda name, **kw: steps.append(("up", name, kw["amp"], kw["amp_model"])) or 0)
+    assert rig.restart() == 0
+    assert steps == ["down", ("up", "electric-clean", True, "Gone.nam" if model.startswith("named") else None)]
 
 
 def test_a_refused_restart_of_a_rig_whose_sushi_died_does_not_say_it_plays_on(runtime, monkeypatch, tmp_path):

@@ -74,6 +74,15 @@ It also settles a design question: the supervisor deliberately does **not**
 restart children. Under this principle that is right, and the effort belongs in
 making restart fast and faithful instead.
 
+One exception, made after the rig review of 4 Dec: when the amp (Carla) exits,
+the supervisor links the guitar straight into the Sushi inputs the amp fed, so
+the guitar plays dry rather than not at all, and says so loudly (on stderr, in
+the crash's record and in `/health` as `agent.supervisor.amp_dry`). Nothing is
+restarted and nothing is hidden: the sound is plainly not the amp's, and the
+amp comes back only when asked, alone (`POST /amp/restart`) or with the rig.
+The same holds at start: a model file that is gone starts the rig without the
+amp, dry, with a NO AMP warning, rather than no rig at all.
+
 ### Where these disagree
 
 They are not all compatible, and pretending otherwise would make them useless in
