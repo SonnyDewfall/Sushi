@@ -120,7 +120,8 @@ DEPTH_DB = 30.0
 FALL = DEPTH_DB / -falling_db_per_second()
 
 # The block assumed where pw-top has measured none: 1024 at 48 kHz, the
-# quantum the rig's own captured sample shows, four times what it asks for.
+# quantum the rig's own captured sample shows, four times the 256 it asked
+# for then, eight times the 128 it asks for now (`rig.QUANTUM`).
 MARGIN_BLOCK = 1024 / 48000
 
 

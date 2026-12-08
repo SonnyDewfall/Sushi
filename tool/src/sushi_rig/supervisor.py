@@ -418,7 +418,9 @@ class AmpRestart:
     `not_held`, `no_amp`, `project_unreadable`, `no_state`, `dry_stuck`
     (refused, `refused`); `would_not_stop`, `did_not_start`, `not_linked`
     (failed: Carla started, but its links were not made, so it was stopped
-    again, `pid` None, and the guitar linked dry again; `restored` None
+    again, `pid` None, and the guitar linked dry again; or, when it would
+    not stop, `pid` the Carla still running and the guitar silent beside
+    it, not linked dry; `restored` None
     there means the new model was recorded, True that the previous one came
     back, unlinked). `problems` are said either way: links the patchbay did
     not remake, a log to read."""
@@ -1043,9 +1045,10 @@ class Supervisor:
         it with the dry guitar (B5's review); the guitar is linked dry again
         (`_go_dry`; not beside a Carla that would not stop, which leaves it
         silent until a rig restart), an earlier exit of the amp stays in `crashed`, and the
-        restart answers not-ok (`not_linked`), with no Carla (`pid` None) and
-        `restored` as given. Called inside `restart_amp`, so the stop is the
-        restart's and not a crash."""
+        restart answers not-ok (`not_linked`), with `restored` as given and
+        `pid` None once that Carla has stopped, or its pid when it would not
+        stop and still runs (#334's review). Called inside `restart_amp`, so
+        the stop is the restart's and not a crash."""
         child = held.children["amp"]
         self.doing = f"stopping the unlinked Carla (pid {child.proc.pid})"
         left = await asyncio.to_thread(stop_child, child.proc, self.world.shutdown_steps)
@@ -1066,6 +1069,7 @@ class Supervisor:
         self._say(said)
         self.problems.append({"kind": "no_amp", "at": _now(), "message": said})
         return AmpRestart(False, f"{failure}; and {said}" if failure else said,
+                          pid=child.proc.pid if left else None,
                           restored=restored, problems=tuple(problems), code="not_linked")
 
     def _healed(self, held: Held) -> None:
