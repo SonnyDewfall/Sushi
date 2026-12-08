@@ -1073,6 +1073,28 @@ release went to another window, as with Alt+Tab or Ctrl+T, is never seen to
 come up), and a ceiling ends it whatever is held. Found in review: without
 both, the invisible visualiser took every click until a reload.
 
+**While a rig is brought up (#230).** When `/health` says a command runs
+(`agent.busy`) and no rig is up (`R.visualiserRestarting`: a restart's or a
+switch's silence between its down and its up, or a Start), the laptop shows
+it at once, without the idle time, if it is on and can run here
+(`R.visualiserRestartGate`: the gate without the rig, which is not up yet,
+and without the microphone, which it does not use). It hears nothing then:
+no capture is opened and no tap asked for, so nothing is added to the graph
+the start is wiring, and an interface that goes and comes back mid-restart
+has nothing open to break; it draws its look on silence. One that was
+showing and listening lets its input go and draws on. When the command
+ends, however it ended (the rig up, the previous rig brought back by #324,
+or the failure), the desk is back at once, so a failure is on the message
+line, never behind it; then a whole idle time passes before it can show
+again. After `R.VISUALISER.restartMax` (60 s) it gives the desk back
+whatever the start does. A touch or a key puts it away as ever, and it is
+not shown again for that start. A switch that goes live (the rig up
+throughout), a restart refused before anything stopped (#324) and a Stop
+(the rig up until the command is done) show nothing. The Help tab's note
+says "Shown while the rig starts" while it does. `test_ui_visualiser.py`
+holds it, with the agent held between a restart's down and up, and the
+desk's own Start against the stand-in's start held 3 s.
+
 **When it cannot run.** If butterchurn cannot be made (no WebGL on its
 canvas, say), its AudioContext is closed and it is not tried again until the
 page is reloaded or the **Visualiser** switch is turned on again; the note says why. If the
