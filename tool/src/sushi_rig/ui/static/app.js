@@ -3288,12 +3288,14 @@ async function saveThenAssign(t, choice) {
 // A text field whose typing updates `state` and redraws the checks in place
 // (`draw`), never through a rebuild, so a poll cannot take the field from
 // under the fingers; a rebuild for another reason puts the focus back.
-function textField(label, name, value, onInput, placeholder = null) {
+// `shown`: the word drawn beside it, where `label` (its accessible name) is
+// longer than a word or two (a channel's Name, under its Channel N legend).
+function textField(label, name, value, onInput, placeholder = null, shown = null) {
   const input = h("input", { name, type: "text", autocomplete: "off", spellcheck: "false", autocapitalize: "none",
     placeholder, "aria-label": label });
   input.value = value;
   input.addEventListener("input", () => onInput(input.value));
-  return h("label", { class: "text-field" }, h("span", {}, label), input);
+  return h("label", { class: "text-field" }, h("span", {}, shown || label), input);
 }
 
 function focusedName(el) {
@@ -3454,7 +3456,7 @@ function channelDraft(el, c, i, view, sources, quiet = false) {
   const touch = () => { nr.touched = true; nr.addRefused = null; };
   return h("fieldset", { class: "channel-draft" },
     h("legend", {}, `Channel ${i + 1}`),
-    textField(`Channel ${i + 1} name`, `ch-name-${i}`, c.name, (v) => { c.name = v; touch(); drawNewRigChecks(el); }, "e.g. guitar"),
+    textField(`Channel ${i + 1} name`, `ch-name-${i}`, c.name, (v) => { c.name = v; touch(); drawNewRigChecks(el); }, "e.g. guitar", "Name"),
     inputPicker(view.choices, c.input, (v) => { c.input = v; fitWidth(view.choices, c); touch(); render(); }, `Channel ${i + 1} input`),
     ...pickersThenReasons(widthPicker(view.channels[i].widths, c.width, (v) => { c.width = v; touch(); render(); }, `Channel ${i + 1} width`, quiet),
       sourcePicker(sources, c.from, (from) => { c.from = from; touch(); render(); }, `Channel ${i + 1} starts from`)),

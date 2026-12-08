@@ -1639,8 +1639,12 @@ button.desk-well.open { border-color: var(--accent); }
    sizes, the width's reasons in its title (the review's observation 45). */
 .desk-newrig .new-rig-form { display: flex; flex-direction: column; gap: var(--space-2); }
 .desk-newrig .draft-head h2 { font-family: var(--display); font-size: var(--size-small); letter-spacing: .1em; color: var(--muted); }
-.desk-newrig .channel-draft { margin: 0; padding: var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-box); display: flex; flex-direction: column; gap: var(--space-2); }
-.desk-newrig .text-field, .desk-newrig .selector { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.desk-newrig .channel-draft { margin: 0; padding: var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-box); display: flex; flex-direction: column; align-items: stretch; gap: var(--space-2); }
+/* A field a row of its own, its word then its control: never the old
+   screen's column (`.text-field`, `.selector`) nor its share of a wrapping
+   row (`.channel-draft`'s 180 and 200 px), which in this column were a
+   height, the inputs drawn 142 px tall and the pickers 177. */
+.desk-newrig .text-field, .desk-newrig .selector { display: flex; flex-direction: row; flex: none; align-items: center; gap: var(--space-2); min-width: 0; }
 .desk-newrig .text-field > span, .desk-newrig .selector .label { flex: none; width: 80px; font-size: var(--size-small); color: var(--muted); }
 .desk-newrig input, .desk-newrig select {
   flex: 1; min-width: 0; height: var(--control); padding: 0 var(--space-2); border-radius: var(--radius-box);

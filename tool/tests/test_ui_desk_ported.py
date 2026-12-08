@@ -616,6 +616,53 @@ def test_add_channel_on_the_desks_form_refuses_past_the_ceiling_with_the_compile
     page.close()
 
 
+def new_rig_rows(p):
+    """Each field of the open New rig form: its word's box, its control's
+    box and the word drawn."""
+    return p.evaluate("""() => [...document.querySelectorAll(
+        '#desk-panel .desk-newrig .text-field, #desk-panel .desk-newrig .selector')].map((f) => {
+      const word = f.querySelector(':scope > span').getBoundingClientRect();
+      const control = f.querySelector('input, select').getBoundingClientRect();
+      return { said: f.querySelector(':scope > span').textContent, name: f.querySelector('input, select').getAttribute('aria-label'),
+        word: [word.left, word.top, word.right, word.bottom], control: [control.left, control.top, control.right, control.bottom] };
+    })""")
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (390, 844)], ids=["laptop", "phone"])
+def test_the_desks_new_rig_form_draws_each_field_a_thumb_high_on_a_row_beside_its_word(browser, files_served, size):
+    """The New rig screen's form, in the panel: its name fields and pickers
+    were drawn 142 and 177 px tall, the old screen's share of a wrapping
+    row taken as a height in the panel's column. Each is the desk's thumb,
+    44 px, its word to its left on the same row, a word or two, and they
+    hold there as channels are added and its fields are typed in."""
+    if size[0] > 932:
+        page = new_rig_desk(browser, files_served)
+        p = page.page
+    else:
+        page = phone_page(browser, files_served, size, edit=True)
+        p = page.page
+        p.locator('[data-opener="rig"]').click()
+        p.locator('#desk-panel [data-key="r:newrig"]').click()
+        expect(p.get_by_label("Channel 1 input")).to_have_value("guitar-in")
+    p.get_by_role("button", name="Add channel").click()
+    expect(p.locator(".channel-draft")).to_have_count(2)
+    p.get_by_label("Rig name").fill("two-guitars")
+    p.get_by_label("Channel 2 name").fill("dirty")
+    rows = new_rig_rows(p)
+    assert [r["name"] for r in rows] == ["Rig name"] + [f"Channel {i} {part}" for i in (1, 2)
+                                                         for part in ("name", "input", "width", "starts from")]
+    assert [r["said"] for r in rows] == ["Rig name"] + ["Name", "Input", "Width", "Start from"] * 2
+    assert [r["control"][3] - r["control"][1] for r in rows] == [44] * 9, rows
+    for r in rows:
+        left, top, right, bottom = r["control"]
+        assert r["word"][2] <= left, r  # the word to the control's left
+        assert top <= r["word"][1] and r["word"][3] <= bottom, r  # on its row
+        assert right <= size[0], r
+    if size[0] <= 932:
+        assert_fits(p, "the New rig form")
+    page.close()
+
+
 def test_the_agents_refusals_of_a_new_rig_are_shown_in_place_on_the_desk(browser, files_served):
     rigs = files_served.save.root / "config" / "rigs"
     page = new_rig_desk(browser, files_served)
