@@ -10913,3 +10913,42 @@ Node 24 major and `dependencies.md` to the versions and files the workflows
 use; its row said setup-python was used by the container job too, which
 it is not. **Not run**: either upload step on v7. They run only when a
 committed rig is STALE or `nulltest --all` fails. *(2026-12-08)*
+
+**The browser tests run once, in shards (review A15, A14).** Each
+of `ci.yml`'s fast legs and the container job ran every browser test, the
+ones that drive the page in Chromium, and those were nearly all of each
+job's time: on master's run of 2026-12-07 (dc660cd), read from the log's
+timestamps, 64 of the 3.13 leg's 73 minutes, 58 of the 3.11 leg's 66 and 58
+of the container's 66. The browser tests now run once, in `ci.yml`'s
+`browser-tests`, on the rig's Python with everything the 3.14 leg installs,
+split over six runners by `--shard K/N` (conftest: every N-th test of the
+sorted selection from the K-th, so the shards are disjoint and together are
+all of it), and fail on any skip as the container does. The fast legs run
+`-m "not slow and not browser"`, and the container `-m "not browser or
+slow"`. The marker `browser` is given by conftest to every test that uses
+the `browser` fixture, never by hand. The job collects only
+`tests/test_ui*.py`, so `test_probe.py`'s skip for want of lilv is not
+counted against it; every module that can have the fixture is held to that
+name. Collection took 81 s of every run (here; 1.5 to 2.5 minutes on
+GitHub's runners), almost all of it `test_ui_mix.py` reading every profile
+600 times for one module-level table; it reads the hall's once now, and the
+whole suite collects in 3 s. A test of `blank` alone, which only imports
+rig.js, no longer starts a stand-in agent of its own: it opens a page from
+a server of the page's own files, shared by the session, which answers
+nothing else, so a test that does need the agent fails rather than
+passing; 23 tests that read the agent's `/profiles` or `/help` ask for
+`served` now, by name. pip's downloads are cached between runs
+(`cache: pip`), and Chromium under the playwright version
+(`actions/cache@v6`). Collected ids, before and after, per job: every id
+that ran before runs after, the six shards share none, no browser test runs
+in two jobs, and the only new ids are the 16 added here
+(`tests/test_ci_split.py`, one in `test_ci_rig_python.py`); in the
+container image as well, where `test_probe.py` collects too.
+`tests/test_ci_split.py` holds the three selections to running every kind
+of test (quick, slow, browser, slow browser) in a job that can run it, and
+the shards, the skip check and the cache to the workflow. **Changed by
+this**: the browser tests ran on Python 3.11, 3.12, 3.13 and 3.14; they run
+on 3.14 only now. The Python they exercise is the agent's, which the fast
+legs still test on every Python without the page. **Not run here**: the
+workflows on GitHub's runners, so every time after the change is an
+estimate. *(2026-12-08)*

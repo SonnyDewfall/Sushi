@@ -55,6 +55,10 @@ def fast_job() -> dict:
     return yaml.safe_load(CI.read_text())["jobs"]["fast-tests"]
 
 
+def browser_job() -> dict:
+    return yaml.safe_load(CI.read_text())["jobs"]["browser-tests"]
+
+
 def legs(job: dict) -> list[dict]:
     """Each leg of the matrix, with what `include` adds to it."""
     matrix = job["strategy"]["matrix"]
@@ -69,7 +73,7 @@ def legs(job: dict) -> list[dict]:
 
 def step(job: dict, name: str) -> dict:
     found = [s for s in job["steps"] if s.get("name") == name]
-    assert len(found) == 1, f"ci.yml's fast-tests has {len(found)} steps named {name!r}"
+    assert len(found) == 1, f"the job has {len(found)} steps named {name!r}"
     return found[0]
 
 
@@ -112,6 +116,17 @@ def test_only_the_rigs_python_has_live_and_the_others_have_everything_else():
         assert have - {"live"} == everything, (version, have)
         assert ("live" in have) == (version == rig_python()), (version, have)
     assert min(by_leg, key=lambda v: tuple(map(int, v.split(".")))) == "3.11", "the floor still runs"
+
+
+def test_the_browser_tests_run_on_the_rigs_python_with_what_its_leg_installs():
+    """They moved out of the fast legs (review A15), so they run on the rig's
+    Python, with elkpy, and nothing less than the 3.14 leg has."""
+    job = browser_job()
+    setup = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/setup-python@"))
+    assert str(setup["with"]["python-version"]) == rig_python()
+    rig_leg = next(leg for leg in legs(fast_job()) if leg["python-version"] == rig_python())
+    assert extras(job, {"live": "live"}) == extras(fast_job(), rig_leg)
+    assert step(job, "Run the browser tests")["working-directory"] == "tool"
 
 
 def test_the_skip_check_reads_the_suites_log_wherever_the_suite_ran():

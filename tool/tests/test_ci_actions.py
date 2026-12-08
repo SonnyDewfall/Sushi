@@ -21,12 +21,13 @@ DEPENDENCIES = ROOT / "docs" / "reference" / "dependencies.md"
 # The first major of each action whose action.yml has `runs.using: node24`,
 # read from each one's tags with git (2026-12-08): checkout's v4 is node20 and
 # v5 node24; setup-python's v5 node20 and v6 node24; upload-artifact's v4 and
-# v5 node20 and v6 node24. An action from `actions/` not in this table fails
+# v5 node20 and v6 node24; cache's v4 node20 and v5 node24. An action from `actions/` not in this table fails
 # below until its first Node 24 major is looked up and added.
 NODE24_FROM = {
     "actions/checkout": 5,
     "actions/setup-python": 6,
     "actions/upload-artifact": 6,
+    "actions/cache": 5,
 }
 
 

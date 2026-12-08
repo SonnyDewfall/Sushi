@@ -60,13 +60,26 @@ a front page (under 200 lines). It reads only `README.md` and `docs/`.
 workflows because no single runner has everything:
 
 - `ci.yml` runs the fast suite on a bare runner, on Python 3.11, 3.13 and
-  3.14. Tests that need `python3-lilv` or `./sushi` skip there — expected,
-  and not a pass. The 3.14 leg is the rig's Python with the rig's elkpy (the
-  `live` extra, pinned to 1.3.0), so the tests that need elkpy run there, and
-  that leg fails if any of them skips. The other legs have no elkpy.
+  3.14, less the browser tests. Tests that need `python3-lilv` or `./sushi`
+  skip there — expected, and not a pass. The 3.14 leg is the rig's Python
+  with the rig's elkpy (the `live` extra, pinned to 1.3.0), so the tests that
+  need elkpy run there, and that leg fails if any of them skips. The other
+  legs have no elkpy.
+- `ci.yml`'s `browser-tests` runs the browser tests, the ones that drive the
+  page in Chromium, on the rig's Python with everything the 3.14 leg has,
+  split over six runners, and fails on any skip. The marker `browser` is
+  given by `conftest.py` to every test that uses the `browser` fixture, so
+  it is never written by hand. `--shard K/N` keeps every N-th test of the
+  sorted selection, from the K-th, so the shards are disjoint and together
+  are the whole selection. To run one as CI does:
+  `python -m pytest -m "browser and not slow" --shard 2/6`.
 - `rig-container.yml` builds `ci/Dockerfile` (system lilv, the distro plugins,
-  a real Sushi 1.3.0) and runs the **whole** suite in it, failing the job on any
-  `SKIPPED`. That is what makes the first workflow's skips safe. Its
+  a real Sushi 1.3.0) and runs the whole suite in it **less the browser
+  tests** (`-m "not browser or slow"`: a browser test that is also slow
+  needs Sushi and stays here; there are none), failing the job on any
+  `SKIPPED`. That is what makes the first workflow's skips safe.
+  `tests/test_ci_split.py` holds the three jobs' selections to running
+  every kind of test somewhere that can run it. Its
   plugins include Rubber Band 4.0, built by `scripts/build-rubberband4.sh`,
   and `tests/test_octave.py` checks there that `plugins/` holds that build and
   that the octave it plays under Sushi is in tune and finite; its numbers
