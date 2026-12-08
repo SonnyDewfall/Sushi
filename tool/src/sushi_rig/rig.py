@@ -174,27 +174,49 @@ def restart_plugins_refusal(
     config_name: str, options: dict[str, Any], root: Path | None = None, *, running: bool = True,
 ) -> str | None:
     """Why the rig `restart` would bring back (`restart_arguments`) must not
-    be stopped for it, or None: `plugins_refusal` on its config, read or
-    compiled now, before `down`. A restart that `up` would then refuse left
-    no rig at all (review of PR #198); refused here, the running one plays
-    on. A config that cannot be read or compiled now is not refused here:
-    `up` says why, as it always has. `running` is whether the rig to be
-    stopped is playing (`restart_is_playing`): the agent restarts a rig that
-    crashed too, and only one that plays "plays on" (review of PR #198)."""
+    be stopped for it, or None, decided before `down`: whether it compiles
+    and can be wired on the run's machine file against the live graph
+    (`check_rig`), then `plugins_refusal` on its config. A restart that `up`
+    would then refuse left no rig at all (review of PR #198, for a plugin;
+    the rig review of 4 Dec, for a broken machine file and for the
+    interface unplugged); refused here, the running one plays on. `running`
+    is whether the rig to be stopped is playing (`restart_is_playing`): the
+    agent restarts a rig that crashed too, and only one that plays "plays
+    on" (review of PR #198).
+
+    Until 4 Dec a rig that would not compile or wire was let through here,
+    for `up` to "refuse in its own words", which it did once `down` had
+    taken the rig away. Its words are kept: they follow the heading."""
     root = root if root is not None else checkout_root()
+    heading = f"{config_name} was not restarted"
+    nothing = f"Nothing was stopped: {config_name} plays on." if running else "Nothing was stopped."
+    machine = options.get("machine")
     try:
-        machine = options.get("machine")
-        config = compile_named_rig(config_name, root, Path(machine) if machine else None)
-    except Exception:  # noqa: BLE001 -- the restart's `up` refuses it in its own words
-        return None
+        config = check_rig(config_name, root, Path(machine) if machine else None)
+    except RigError as exc:
+        return f"{heading}: {exc}\n{nothing} Put that right, then restart it again."
     if not isinstance(config, dict):
         return None
-    refusal, _ = plugins_refusal(
-        config, root, config_name, amp=False,
-        words=(f"{config_name} was not restarted",
-               f"Nothing was stopped: {config_name} plays on." if running else "Nothing was stopped.",
-               "restart it again"))
+    refusal, _ = plugins_refusal(config, root, config_name, amp=False,
+                                 words=(heading, nothing, "restart it again"))
     return refusal
+
+
+def playing_bytes(state: dict[str, Any]) -> bytes | None:
+    """The bytes of the rig file the run `state` describes is playing, as
+    its compiled config records them (`stamp_source`), or None when it
+    records none or cannot be read. Read before a restart's `down`, since
+    the `up` after it writes over that config: what a restart whose `up`
+    failed brings back (`up(rig_bytes=...)`), the rig as it was playing
+    rather than its file as it is now."""
+    path = state.get("config")
+    if not isinstance(path, str) or not path:
+        return None
+    try:
+        config = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+    return playing_source(config)[1]
 
 
 def restart_is_playing(state: dict[str, Any]) -> bool:
@@ -214,6 +236,7 @@ def prepare_rig(
     machine_file: Path | None = None,
     dump: str | None = None,
     muted: bool = False,
+    rig_bytes: bytes | None = None,
 ) -> dict[str, Any]:
     """Everything a run of a v2 rig needs, written out: the compiled config and
     the patchbay generated for it (#30's last slice).
@@ -236,25 +259,17 @@ def prepare_rig(
     (`rigfile.muted_master`), so not a sample reaches the monitors before
     the agent could have muted it. Raises `RigError` with the reason, since
     a rig whose channels cannot be wired must not come up half-wired.
+
+    `rig_bytes` compiles those bytes in place of the rig file's: a restart
+    whose `up` failed bringing back the rig that was playing
+    (`playing_bytes`), whatever the file says now.
     """
-    from .patchbay import PatchbayError, patchbay_for, read_pw_dump
     from .rigfile import ignored_warnings, muted_master
 
-    path, machine_file, machine, spec, compiled = _compile_named_rig(name, root, machine_file)
+    path, machine_file, machine, spec, compiled = _compile_named_rig(name, root, machine_file, rig_bytes)
     if muted:
         compiled = muted_master(compiled)
-
-    if dump is None:
-        try:
-            dump = read_pw_dump()
-        except PatchbayError as exc:
-            raise RigError("cannot read the PipeWire graph to wire the rig: " + "; ".join(exc.problems)) from exc
-    try:
-        xml, warnings = patchbay_for(
-            spec, machine, dump, rig_name=path.name,
-        )
-    except PatchbayError as exc:
-        raise RigError(f"{path.name} cannot be wired on this machine:\n  " + "\n  ".join(exc.problems)) from exc
+    xml, warnings = _wire(path, machine, spec, dump)
 
     # Unconditional, as it was before the compile was shared: the provenance
     # is the rig file's, whatever `_meta` turned out to be.
@@ -274,8 +289,34 @@ def prepare_rig(
     }
 
 
+def check_rig(name: str, root: Path, machine_file: Path | None = None, *, dump: str | None = None) -> dict[str, Any]:
+    """The config `up` would run for rig `name`, compiled and wired as
+    `prepare_rig` does, against `dump` (None reads the live graph), with
+    nothing written; or `RigError`, in `prepare_rig`'s words. What a
+    restart asks before it stops anything (`restart_plugins_refusal`)."""
+    path, _, machine, spec, compiled = _compile_named_rig(name, root, machine_file)
+    _wire(path, machine, spec, dump)
+    return compiled
+
+
+def _wire(path: Path, machine: Any, spec: Any, dump: str | None) -> tuple[str, list[str]]:
+    """`(patchbay, warnings)` for rig file `path`'s `spec` on `machine`,
+    against `dump` (None reads the live graph), or `RigError`."""
+    from .patchbay import PatchbayError, patchbay_for, read_pw_dump
+
+    if dump is None:
+        try:
+            dump = read_pw_dump()
+        except PatchbayError as exc:
+            raise RigError("cannot read the PipeWire graph to wire the rig: " + "; ".join(exc.problems)) from exc
+    try:
+        return patchbay_for(spec, machine, dump, rig_name=path.name)
+    except PatchbayError as exc:
+        raise RigError(f"{path.name} cannot be wired on this machine:\n  " + "\n  ".join(exc.problems)) from exc
+
+
 def _compile_named_rig(
-    name: str, root: Path, machine_file: Path | None = None,
+    name: str, root: Path, machine_file: Path | None = None, data: bytes | None = None,
 ) -> tuple[Path, Path, Any, Any, dict[str, Any]]:
     """`(rig file, machine file, machine, spec, compiled config)` for rig
     `name` of config/rigs, or `RigError` with the reason: everything
@@ -288,10 +329,13 @@ def _compile_named_rig(
     A switch refuses on a `RigError` with the running rig left playing, and
     anything else escaped it as a bare 500 with nothing in /health (found by
     review); `midi_listener.rig_problem`, which this replaced, caught them
-    all too."""
+    all too.
+
+    `data`, when given, is compiled as the file's bytes, and the file is
+    not read (`prepare_rig`'s `rig_bytes`)."""
     path = root / "config" / "rigs" / f"{name}.yaml"
     try:
-        return _compile_named_rig_unguarded(name, root, path, machine_file)
+        return _compile_named_rig_unguarded(name, root, path, machine_file, data)
     except RigError:
         raise
     except Exception as exc:  # noqa: BLE001 -- said, with its type, as a refusal
@@ -299,16 +343,17 @@ def _compile_named_rig(
 
 
 def _compile_named_rig_unguarded(
-    name: str, root: Path, path: Path, machine_file: Path | None,
+    name: str, root: Path, path: Path, machine_file: Path | None, data: bytes | None = None,
 ) -> tuple[Path, Path, Any, Any, dict[str, Any]]:
     import yaml
 
     from .rigfile import RigFileError, parse_rig
 
-    if not path.is_file():
-        raise RigError(f"no such rig: {path}")
-    # Read once: the bytes compiled are the bytes recorded (`stamp_source`).
-    data = path.read_bytes()
+    if data is None:
+        if not path.is_file():
+            raise RigError(f"no such rig: {path}")
+        # Read once: the bytes compiled are the bytes recorded (`stamp_source`).
+        data = path.read_bytes()
     try:
         loaded = parse_rig(yaml.safe_load(data.decode("utf-8")))
     except RigFileError as exc:
@@ -1158,6 +1203,7 @@ def prepare_launch(
     muted: bool = False,
     setlist: str | None = None,
     song: int = 0,
+    rig_bytes: bytes | None = None,
 ) -> Launch:
     """Everything `up` does before it starts a process: refuse a second rig,
     compile a rig of channels, prepare the amp, plan the children.
@@ -1167,7 +1213,8 @@ def prepare_launch(
     stays the one planner. Raises `RigError` (or `AmpError`) for what the
     player must fix. `warn` hears each warning as it is found, in order;
     `up` prints them, the agent returns them, and both still have the ones
-    said before a refusal.
+    said before a refusal. `rig_bytes` is `prepare_rig`'s: the rig as it was
+    playing, for a restart whose `up` failed.
     """
     if warn is None:
         def warn(message: str) -> None:
@@ -1235,7 +1282,8 @@ def prepare_launch(
     # Every run is a rig of channels, `config/rigs/<name>.yaml`, since the v1
     # configs were retired (#218).
     prepared_rig = prepare_rig(config_name, root, runtime_dir(),
-                               machine_file=Path(machine) if machine else None, muted=muted)
+                               machine_file=Path(machine) if machine else None, muted=muted,
+                               **({"rig_bytes": rig_bytes} if rig_bytes is not None else {}))
     config = prepared_rig["config"]
     rig_patchbay = prepared_rig["patchbay"]
     rig_source = prepared_rig["source"]
@@ -1290,6 +1338,7 @@ def up(
     muted: bool = False,
     setlist: str | None = None,
     song: int = 0,
+    rig_bytes: bytes | None = None,
 ) -> int:
     """Start the rig and return to the prompt.
 
@@ -1317,11 +1366,15 @@ def up(
     `setlist` and `song` are `--setlist NAME --song N` (#224): the setlist
     the agent follows, recorded in the state file, which `restart` and a
     switch by restart pass on as they pass Mute all.
+
+    `rig_bytes` compiles the rig from those bytes, not its file: `restart`
+    bringing back the rig that was playing when its `up` failed.
     """
     launch = prepare_launch(
         config_name, amp=amp, amp_model=amp_model,
         machine=machine, visualiser_tap=visualiser_tap, muted=muted,
         **({"setlist": setlist, "song": song} if setlist else {}),
+        **({"rig_bytes": rig_bytes} if rig_bytes is not None else {}),
     )
     pid, ready_r = _fork_supervisor(lambda ready_w: _supervise(launch, ready_w=ready_w))
     outcome = ""
@@ -1604,23 +1657,43 @@ def restart(amp: bool = False) -> int:
     Takes its arguments from the state file rather than from the caller, which
     is the point: after a crash you may well not remember the config or
     whether the amp was running.
+
+    Refused before `down` for a rig `up` would refuse
+    (`restart_plugins_refusal`); and if `up` still fails after `down`, the
+    rig that was playing is brought back as it was (`playing_bytes`, with
+    the options it ran with), and the failure said with that. The rig
+    review of 4 Dec found a restart that left no rig at all.
     """
+    from .amp import AmpError
+
     state = read_state()
     if not state:
         raise RigError(NOTHING_TO_RESTART)
 
     config_name, options = restart_arguments(state)
+    previous = dict(options)
     if amp:
         options["amp"] = True
-    refusal = restart_plugins_refusal(config_name, options, running=restart_is_playing(state))
+    playing = restart_is_playing(state)
+    refusal = restart_plugins_refusal(config_name, options, running=playing)
     if refusal:
         raise RigError(refusal)
+    back = playing_bytes(state) if playing else None
 
     print(restart_heading(config_name))
     outcome = down()
     if outcome != 0:
         raise RigError(NOT_RESTARTED)
-    return up(config_name, **options)
+    try:
+        return up(config_name, **options)
+    except (RigError, AmpError) as exc:
+        if back is None:
+            raise
+        try:
+            up(config_name, **previous, rig_bytes=back)
+        except (RigError, AmpError) as again:
+            raise RigError(f"{exc}\n{not_brought_back(config_name, again)}") from exc
+        raise RigError(f"{exc}\n{brought_back(config_name)}") from exc
 
 
 # `restart`'s words, shared with the agent's (#29), which takes the same steps
@@ -1630,6 +1703,16 @@ NOTHING_TO_RESTART = (
     "Start one with: sushi-rig up <config>"
 )
 NOT_RESTARTED = "could not stop the running rig, so it was not restarted"
+
+
+def brought_back(config_name: str) -> str:
+    """What a restart says when its `up` failed and the rig that was playing
+    came back as it was."""
+    return f"The restart did not take, so {config_name} was brought back as it was playing: it plays on."
+
+
+def not_brought_back(config_name: str, why: Any) -> str:
+    return f"Bringing {config_name} back as it was playing failed too: {why}"
 
 
 def restart_heading(config_name: str) -> str:

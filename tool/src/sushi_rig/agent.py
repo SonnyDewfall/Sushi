@@ -2632,8 +2632,11 @@ class Agent:
         listener stopped: `_run_lifecycle` itself, and a rig switch (#93) that
         restarts after deciding it cannot switch live."""
         restored = ""
+        restarting = None
         for step, args in enumerate(steps):
             began, was = time.monotonic(), self._playlog_rig_before(args)
+            if args[:1] == ["restart"]:
+                restarting = self._restarting_rig()
             outcome = await self.run(args)
             self._playlog_lifecycle(args, outcome, began, was)
             if not outcome.ok:
@@ -2665,6 +2668,11 @@ class Agent:
             self.last_error = None
         if not outcome.ok:
             self._remember(args, outcome.reason + restored, kind="lifecycle")
+            if restarting:
+                # Which rig the restart was for, which `command` cannot say:
+                # what a Start offered after a restart that failed and left
+                # no rig up starts (the rig review of 4 Dec, B3).
+                self.last_error["rig"] = restarting
             if restored:
                 outcome = Outcome(False, outcome.returncode, outcome.stdout, outcome.stderr.strip() + restored)
         elif args[:1] in (["up"], ["restart"]):
@@ -3873,6 +3881,14 @@ class Agent:
             await self.playlog.stop(app)
         except Exception:  # noqa: BLE001
             pass
+
+    def _restarting_rig(self) -> str | None:
+        """The name of the rig a restart is about to bring back, or None."""
+        try:
+            name = self.describe().get("config_name")
+        except Exception:  # noqa: BLE001 -- only ever a name for /health
+            return None
+        return name if isinstance(name, str) and name else None
 
     def _playlog_rig_before(self, args: Sequence[str]) -> str | None:
         """The rig a stop or restart acts on, named before it runs."""

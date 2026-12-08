@@ -265,6 +265,34 @@ def test_a_command_the_cli_refuses_is_a_conflict_and_is_remembered():
     assert health["agent"]["last_error"]["message"].startswith("a rig is already running")
 
 
+def test_a_restart_that_failed_names_the_rig_it_was_for_in_health():
+    """The rig review of 4 Dec (B3): a restart that failed and left no rig
+    up showed "Restart failed" with nothing to press, and `command`
+    (`["restart"]`) does not say which rig a Start should bring back. The
+    agent remembers it beside the reason, as the rig named before the
+    restart ran."""
+    described = dict(UP)
+    failed = Outcome(False, 1, "", "Sushi exited during startup — see /x/sushi.log\n")
+
+    async def runner(args):
+        described.clear()
+        described.update(DOWN)  # what a failed restart leaves
+        return failed
+
+    agent = Agent(describe=lambda: dict(described), run=runner)
+    status, body = call(agent, "POST", "/rig/restart")
+    assert status == 409 and body["reason"].startswith("Sushi exited during startup")
+    _, health = call(agent, "GET", "/health")
+    error = health["agent"]["last_error"]
+    assert error["command"] == ["restart"] and error["kind"] == "lifecycle"
+    assert error["message"].startswith("Sushi exited during startup")
+    assert error["rig"] == "electric_board"
+
+    refused = Agent(describe=lambda: dict(UP), run=FakeRunner(Outcome(False, 1, "", "a rig is already running\n")))
+    call(refused, "POST", "/rig/up", json={"config_name": "electric_board"})
+    assert "rig" not in call(refused, "GET", "/health")[1]["agent"]["last_error"], "only a restart's"
+
+
 def test_a_success_clears_the_last_error():
     """Otherwise one refused request is reported by a healthy agent forever."""
     refused = Outcome(False, 1, "", "a rig is already running: electric_board.\n")

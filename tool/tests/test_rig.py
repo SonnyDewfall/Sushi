@@ -1386,6 +1386,8 @@ def stand_in_rigs(monkeypatch, tmp_path):
 
     monkeypatch.setattr(rig, "prepare_rig", prepare)
     monkeypatch.setattr(rig, "compile_named_rig", compile_named)
+    # A restart's check before `down`: compiled, and wired as standing in.
+    monkeypatch.setattr(rig, "check_rig", lambda name, root, machine_file=None, **kw: compile_named(name, root))
 
 
 @pytest.fixture
@@ -1562,6 +1564,118 @@ def test_restart_whose_rig_up_would_refuse_refuses_before_down_and_the_rig_plays
         rig.restart()
     said = str(refused.value)
     assert "Nothing was stopped. To fix it" in said and "plays on" not in said
+
+
+@pytest.mark.parametrize("case", ["machine file broken", "interface unplugged", "nothing wrong"])
+def test_a_restart_is_compiled_and_wired_before_down_and_one_that_cannot_be_is_refused(
+        case, runtime, monkeypatch, tmp_path, frozen_root):
+    """The rig review of 4 Dec (B3), observed: a broken machine file, then
+    Restart, stopped the rig and `up` refused it, leaving no rig; the same
+    with the interface unplugged. The restart's rig is now compiled and
+    wired, for real, against the run's machine file and the live graph
+    (the captured one; an empty graph for the interface gone) before
+    anything is stopped."""
+    from sushi_rig import patchbay
+
+    machine = tmp_path / "machine.yaml"
+    machine.write_text(MACHINE.read_text() + ("\nroles: [\n" if case == "machine file broken" else ""))
+    dump = "[]" if case == "interface unplugged" else CAPTURED_DUMP
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: dump)
+    monkeypatch.setattr(rig, "checkout_root", lambda: frozen_root)
+    folder = stand_in_plugins(tmp_path / "plugins")
+    monkeypatch.setattr(rig, "plugins_folder", lambda root: folder)
+    state_file.write_state(running_state(
+        config_name="guitar_vocal", rig="config/rigs/guitar_vocal.yaml", machine=str(machine)))
+    monkeypatch.setattr(rig, "pid_alive", lambda pid: True)
+    monkeypatch.setattr(rig, "pgid_alive", lambda pgid: True)
+    if case == "nothing wrong":
+        monkeypatch.setattr(rig, "down", lambda force=False: 0)
+        monkeypatch.setattr(rig, "up", lambda name, **kw: 0)
+        assert rig.restart() == 0
+        return
+    monkeypatch.setattr(rig, "down", lambda force=False: pytest.fail("stopped a rig the restart would not bring back"))
+    monkeypatch.setattr(rig, "up", lambda *a, **k: pytest.fail("started"))
+    with pytest.raises(rig.RigError) as refused:
+        rig.restart()
+    said = str(refused.value)
+    assert said.startswith("guitar_vocal was not restarted: ")
+    assert ("machine file" if case == "machine file broken" else "cannot be wired on this machine") in said
+    assert said.endswith("Nothing was stopped: guitar_vocal plays on. Put that right, then restart it again.")
+    assert state_file.read_state() is not None, "the running rig is still recorded"
+
+
+def playing_state(tmp_path, played: bytes) -> dict:
+    """A running rig whose compiled config records that it plays rig file
+    bytes `played` (`rig.stamp_source`), as every compiled config does."""
+    config = tmp_path / "playing.json"
+    config.write_text(json.dumps(rig.stamp_source({"tracks": []}, played)))
+    return running_state(config=str(config))
+
+
+@pytest.mark.parametrize("comes_back", [True, False])
+def test_restart_whose_up_fails_brings_back_the_rig_that_was_playing(comes_back, runtime, monkeypatch, tmp_path):
+    """The rig review of 4 Dec (B3): if `up` fails after `down`, the rig
+    that was playing comes back as it was playing, from the bytes its
+    compiled config records and with the options it ran with (no amp here,
+    whatever `restart --amp` asked). The failure is still what is raised,
+    with what became of the rig after it."""
+    whole_plugins(tmp_path, monkeypatch)
+    played = b"name: electric_board\n"
+    state_file.write_state(playing_state(tmp_path, played))
+    monkeypatch.setattr(rig, "pid_alive", lambda pid: True)
+    monkeypatch.setattr(rig, "pgid_alive", lambda pgid: True)
+    monkeypatch.setattr(rig, "down", lambda force=False: 0)
+    calls = []
+
+    def up(name, **kw):
+        calls.append(kw)
+        if "rig_bytes" not in kw:
+            raise rig.RigError("Sushi exited during startup — see /x/sushi.log")
+        if not comes_back:
+            raise rig.RigError("Sushi exited during startup again")
+        return 0
+
+    monkeypatch.setattr(rig, "up", up)
+    with pytest.raises(rig.RigError) as failed:
+        rig.restart(amp=True)
+    said = str(failed.value)
+    assert said.startswith("Sushi exited during startup — see /x/sushi.log\n")
+    assert said.endswith(rig.brought_back("electric_board") if comes_back
+                         else rig.not_brought_back("electric_board", "Sushi exited during startup again"))
+    assert [(kw["amp"], kw.get("rig_bytes")) for kw in calls] == [(True, None), (False, played)]
+
+
+def test_restart_of_a_rig_that_is_not_playing_brings_nothing_back(runtime, monkeypatch, tmp_path):
+    whole_plugins(tmp_path, monkeypatch)
+    state_file.write_state(playing_state(tmp_path, b"name: electric_board\n"))
+    monkeypatch.setattr(rig, "pid_alive", lambda pid: False)
+    monkeypatch.setattr(rig, "pgid_alive", lambda pgid: False)
+    monkeypatch.setattr(rig, "down", lambda force=False: 0)
+    calls = []
+    monkeypatch.setattr(rig, "up", lambda name, **kw: calls.append(kw) or (_ for _ in ()).throw(rig.RigError("no")))
+    with pytest.raises(rig.RigError, match="^no$"):
+        rig.restart()
+    assert len(calls) == 1
+
+
+def test_playing_bytes_are_the_ones_the_compiled_config_records(tmp_path):
+    played = b"name: x\n"
+    assert rig.playing_bytes(playing_state(tmp_path, played)) == played
+    assert rig.playing_bytes(running_state(config=str(tmp_path / "gone.json"))) is None
+    (tmp_path / "old.json").write_text(json.dumps({"tracks": []}))
+    assert rig.playing_bytes(running_state(config=str(tmp_path / "old.json"))) is None, "compiled before #142"
+
+
+def test_prepare_rig_compiles_the_bytes_it_is_handed_not_the_file(tmp_path, frozen_root):
+    """What a restart's bringing back the rig as it was playing compiles:
+    the bytes, recorded as what the run plays, whatever the file says now."""
+    played = (frozen_root / "config" / "rigs" / "guitar_vocal.yaml").read_bytes()
+    (frozen_root / "config" / "rigs" / "guitar_vocal.yaml").write_text("kind: rig\nnot: [a rig\n")
+    out = rig.prepare_rig("guitar_vocal", frozen_root, tmp_path / "run",
+                          machine_file=MACHINE, dump=CAPTURED_DUMP, rig_bytes=played)
+    config = json.loads(out["config"].read_text())
+    assert rig.playing_source(config)[1] == played
+    assert [t["name"] for t in config["tracks"]] == ["guitar", "vocal", "tuner", "master"]
 
 
 def test_up_exits_nonzero_when_sushi_exits_during_startup(up_world):

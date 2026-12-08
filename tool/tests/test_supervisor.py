@@ -88,8 +88,12 @@ class Spawner:
 @pytest.fixture
 def world(runtime, tmp_path, monkeypatch):
     """A World whose processes are stand-ins, a real state file in a private
-    runtime dir, and teardown that kills every group a test left behind."""
+    runtime dir, and teardown that kills every group a test left behind.
+    A restart's check before `down` (`rig.check_rig`, compiling and wiring
+    the rig against the live graph) stands in as passing, as the patchbay
+    check does; a test of the check says otherwise."""
     monkeypatch.setattr(rig, "port_is_open", lambda *a, **k: False)
+    monkeypatch.setattr(rig, "check_rig", lambda name, root, machine_file=None, **kw: {})
     spawner = Spawner()
     asked: list[dict] = []
     root = tmp_path / "checkout"
@@ -166,6 +170,7 @@ def as_rig_of_channels(monkeypatch, world):
         return json.loads((root / "config" / f"{name}.json").read_text())
 
     monkeypatch.setattr(rig, "compile_named_rig", compile_named)
+    monkeypatch.setattr(rig, "check_rig", lambda name, root, machine_file=None, **kw: compile_named(name, root))
     monkeypatch.setattr(rig, "prepare_rig", lambda name, root, runtime, **kw: {
         "config": root / "config" / f"{name}.json", "patchbay": None, "source": f"config/rigs/{name}.yaml",
         "warnings": [], "machine": None})
@@ -766,6 +771,121 @@ def test_a_restart_whose_up_would_refuse_is_refused_before_down_and_the_rig_play
     outcome, still = run(go())
     assert not outcome.ok
     assert outcome.reason.startswith(f"t was not restarted: 1 plugin(s) it loads are not in {world.root / 'plugins'}")
+    assert "Nothing was stopped: t plays on." in outcome.reason
+    assert still, "the running rig was left as it was"
+    assert len(world.asked) == 1, "no second up"
+
+
+def playing_world(world):
+    """The world's rig t, its compiled config saying it plays rig file bytes
+    PLAYED (`rig.stamp_source`), and a `prepare` that records what each `up`
+    asked, `rig_bytes` included. Sushi's command (`pw-jack`) is refused for
+    every `up` not handed those bytes once `world.fail` is set: a restart
+    whose `up` fails, by a child that would not start, and whose bringing
+    back the rig as it was playing works. `world.fail_back` refuses that
+    too."""
+    played = b"name: t\nkind: rig\n"
+    (world.root / "config" / "t.json").write_text(json.dumps(rig.stamp_source({"tracks": []}, played)))
+    world.fail = world.fail_back = False
+    asked = []
+
+    def prepare(config_name, *, warn, rig_bytes=None, **kwargs):
+        asked.append({"config_name": config_name, "rig_bytes": rig_bytes, **kwargs})
+        world.spawner.refuse.discard("pw-jack")
+        if (world.fail and rig_bytes is None) or (world.fail_back and rig_bytes is not None):
+            world.spawner.refuse.add("pw-jack")
+        return world.state["launch"](config_name, visualiser_tap_requested=kwargs["visualiser_tap"])
+
+    world.world = dataclasses.replace(world.world, prepare=prepare)
+    return played, asked
+
+
+def test_a_restart_whose_up_fails_brings_back_the_rig_that_was_playing(world):
+    """The rig review of 4 Dec (B3): a restart whose `up` failed after
+    `down` left no rig at all. Now the rig that was playing is brought back
+    as it was playing (the bytes its compiled config records, with the
+    options it ran with: no amp here, whatever `restart --amp` asked), and
+    the answer is still the failure, with that said after it."""
+    played, asked = playing_world(world)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t", amp=False)).ok
+        first = supervisor.held
+        world.fail = True
+        outcome = await supervisor.run(["restart", "--amp"])
+        held = supervisor.held
+        up = held is not None and held is not first and held.holder.poll() is None and held.ready
+        described = rig.describe_rig()
+        await supervisor.down()
+        return outcome, up, described
+
+    outcome, up, described = run(go())
+    assert not outcome.ok
+    assert "sushi did not start" in outcome.reason
+    assert outcome.reason.endswith(rig.brought_back("t"))
+    assert up, "a rig is held and up after the restart that failed"
+    assert described["verdict"] == "running" and described["config_name"] == "t"
+    assert [(a["amp"], a["rig_bytes"]) for a in asked] == [(False, None), (True, None), (False, played)]
+
+
+def test_a_restart_whose_up_fails_and_whose_rig_will_not_come_back_says_both(world):
+    played, asked = playing_world(world)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t", amp=False)).ok
+        world.fail = world.fail_back = True
+        return await supervisor.restart()
+
+    outcome = run(go())
+    assert not outcome.ok
+    assert "sushi did not start" in outcome.reason
+    assert "Bringing t back as it was playing failed too: " in outcome.reason
+    assert supervisor.held is None and state_file.read_state() is None
+    assert [a["rig_bytes"] for a in asked] == [None, None, played]
+
+
+def test_a_restart_of_a_rig_that_is_not_playing_brings_nothing_back(world, monkeypatch):
+    """Only a rig that was playing is brought back: one that crashed had no
+    sound to keep, and its restart's failure is said as it always was."""
+    played, asked = playing_world(world)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+    monkeypatch.setattr(rig, "restart_is_playing", lambda state: False)
+
+    async def go():
+        assert (await supervisor.up("t", amp=False)).ok
+        world.fail = True
+        return await supervisor.restart()
+
+    outcome = run(go())
+    assert not outcome.ok and "sushi did not start" in outcome.reason
+    assert "brought back" not in outcome.reason
+    assert [a["rig_bytes"] for a in asked] == [None, None]
+
+
+def test_a_restart_whose_rig_cannot_be_wired_is_refused_before_down_and_the_rig_plays_on(world, monkeypatch):
+    """The rig review of 4 Dec (B3): with the machine file broken, or the
+    interface unplugged, the restart stopped the rig and `up` then refused
+    to wire it. The wiring is now checked first (`rig.check_rig`, its own
+    tests in test_rig.py), and the rig is left playing."""
+    def unwireable(name, root, machine_file=None, **kw):
+        raise rig.RigError(f"{name}.yaml cannot be wired on this machine:\n  role 'guitar-in': no live port")
+
+    monkeypatch.setattr(rig, "check_rig", unwireable)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t", amp=False)).ok
+        held = supervisor.held
+        outcome = await supervisor.restart()
+        still = supervisor.held is held and held.holder.poll() is None
+        await supervisor.down()
+        return outcome, still
+
+    outcome, still = run(go())
+    assert not outcome.ok
+    assert outcome.reason.startswith("t was not restarted: t.yaml cannot be wired on this machine:")
     assert "Nothing was stopped: t plays on." in outcome.reason
     assert still, "the running rig was left as it was"
     assert len(world.asked) == 1, "no second up"

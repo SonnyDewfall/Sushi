@@ -10793,3 +10793,39 @@ manager's, with a warning when it finds another qpwgraph than the shell's
 written as expected and checked, not as fact. **Not run**: the refusal of a
 removal (no state that makes one was found), and anything on the rig.
 *(2026-12-07)*
+
+**A restart no longer leaves the rig down (rig review of 4 Dec, B3, the
+agent's half).** *Before:* a restart checked only that its rig's plugins
+were in plugins/, and let a rig that would not compile or wire through,
+for `up` to refuse "in its own words" once `down` had already stopped
+the rig. The review saw it with a broken machine file (Restart pressed,
+the rig stopped, `up` refused, no rig at all), and the same follows from
+the code with the interface unplugged. *Now:* before anything is stopped,
+the restart compiles its rig and wires it against the run's machine file
+and the live graph (`check_rig`, `prepare_rig`'s compile and wiring with
+nothing written), then checks the plugins as before. A rig that fails is
+refused with "X was not restarted: …", the reason in `prepare_rig`'s
+words, and "Nothing was stopped: X plays on." If `up` still fails after
+`down` (a child that will not start, an amp that will not prepare, a file
+edited since), a rig that was playing is brought back as it was playing:
+compiled from the rig file bytes its compiled config records (#142's
+`_meta`, read before `down`), with the options it ran with, so neither an
+edit of the file since nor `restart --amp` is in it. The answer is still
+the restart's failure, with "The restart did not take, so X was brought
+back as it was playing: it plays on." after it, or "Bringing X back as it
+was playing failed too: …". A rig that was not playing (one that crashed)
+is not brought back: its restart fails as before. The agent's `/health`
+now names the rig a failed restart was for (`last_error.rig`), which
+`command`, `["restart"]`, does not: what a Start offered after a restart
+that left no rig up would start. The agent's supervisor and the CLI's
+`restart` take the same steps. Tested with the supervisor's real process
+groups (a restart whose Sushi will not start, brought back; both failing;
+a rig that cannot be wired, refused before `down`), the real compile and
+wiring of a frozen rig against the captured graph (a broken machine file;
+an empty graph for the interface gone), and the CLI's `restart` with
+`down` and `up` stood in. **Not run**: real Sushi, qpwgraph or Carla
+through a restart that fails and comes back, and the iD14 unplugged on
+the rig. The bringing back skips what the agent does after a start that
+works (the check that Mute all applied, keeping the start's warnings for
+`/health`), as the fallback of a switch by restart always has. The page's
+band, its reason and its Start button are not part of this. *(2026-12-08)*

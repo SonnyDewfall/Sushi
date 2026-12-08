@@ -626,14 +626,16 @@ class Supervisor:
         self, config_name: str, *,
         amp: bool = True, amp_model: str | None = None,
         machine: str | None = None, visualiser_tap: bool = True, muted: bool = False,
-        setlist: str | None = None, song: int = 0,
+        setlist: str | None = None, song: int = 0, rig_bytes: bytes | None = None,
     ) -> Outcome:
         """Start a rig and hold it. Refused, compiled and planned by
         `rig.prepare_launch`, which refuses a second rig (the agent's own
         included, through the state file it wrote) before anything starts.
         `visualiser_tap` False is `--no-visualiser-tap`; `muted` is
         `--muted`, the master started muted (Mute all, #224); `setlist` and
-        `song` are `--setlist --song`, the setlist the agent follows (#224)."""
+        `song` are `--setlist --song`, the setlist the agent follows (#224).
+        `rig_bytes`, never a CLI argument, is the rig as it was playing, for
+        a restart whose `up` failed (`restart`)."""
         warnings: list[str] = []
         # Python 3.11 is the package's floor because of `process_group`: without
         # it a child cannot be put into the holder's group except by running
@@ -648,6 +650,7 @@ class Supervisor:
                 visualiser_tap=visualiser_tap, **({"machine": machine} if machine else {}),
                 **({"muted": True} if muted else {}),
                 **({"setlist": setlist, "song": song} if setlist else {}),
+                **({"rig_bytes": rig_bytes} if rig_bytes is not None else {}),
             )
         except Exception as exc:
             if not _plain(exc):
@@ -960,25 +963,41 @@ class Supervisor:
         CLI reads it -- a live switch (#93) rewrites the file to the rig it
         switched to -- and from the agent's record of a held rig whose file
         is gone. `amp` (`restart --amp`, #246) brings the amp back on a run
-        started with --no-amp; the rest is as the run was asked for."""
+        started with --no-amp; the rest is as the run was asked for.
+
+        Refused before `down` for a rig `up` would refuse
+        (`World.restart_refusal`: compiled, wired and its plugins checked).
+        If `up` fails all the same, a rig that was playing is brought back as
+        it was playing (`rig.playing_bytes`, with the options it ran with):
+        the answer is still the failure, with that said after it. The rig
+        review of 4 Dec found a restart that left no rig at all."""
         held = self.held
         state = read_state() or (held.record if held is not None else None)
         if not state:
             return Outcome(False, 1, "", rig_module.NOTHING_TO_RESTART)
         config_name, options = rig_module.restart_arguments(state)
+        previous = dict(options)
         if amp:
             options["amp"] = True
+        playing = rig_module.restart_is_playing(state)
         # Before `down`, so a rig `up` would refuse is never taken away for it.
-        refusal = await asyncio.to_thread(
-            self.world.restart_refusal, config_name, options, running=rig_module.restart_is_playing(state))
+        refusal = await asyncio.to_thread(self.world.restart_refusal, config_name, options, running=playing)
         if refusal:
             return Outcome(False, 1, "", refusal)
+        # Read before `down`: the `up` after it writes over the config.
+        back = await asyncio.to_thread(rig_module.playing_bytes, state) if playing else None
         said = rig_module.restart_heading(config_name) + "\n"
         stopped = await self.down()
         if not stopped.ok:
             return Outcome(False, stopped.returncode, said + stopped.stdout,
                            _joined(stopped.stderr, rig_module.NOT_RESTARTED))
         started = await self.up(config_name, **options)
+        if not started.ok and not started.abandoned and back is not None:
+            again = await self.up(config_name, **previous, rig_bytes=back)
+            after = (rig_module.brought_back(config_name) if again.ok
+                     else rig_module.not_brought_back(config_name, again.reason))
+            return Outcome(False, started.returncode, said + stopped.stdout + started.stdout + again.stdout,
+                           _joined(stopped.stderr + started.stderr, after))
         return Outcome(started.ok, started.returncode, said + stopped.stdout + started.stdout,
                        stopped.stderr + started.stderr)
 
