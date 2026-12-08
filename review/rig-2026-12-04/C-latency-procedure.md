@@ -466,16 +466,34 @@ the repo.
 vocal inputs are test-tone ports, so **the rig never listens to Input 1**, and
 the monitors are the iD14 as usual. You are not editing it, only naming it.
 
-**3.1** Start a rig. electric-clean is first:
+**3.0** Start the test tones first, once, and leave them running for all of
+step 3. Without them the guitar's port `stereo-check-guitar:output_MONO` does
+not exist, and `up` refuses to start anything (this is what stopped step 3 on
+8 Dec). Note the pid it prints, so you can stop it at the end:
 
 ```
 cd ~/Sushi
+python3 -I tool/spikes/live_rig/stereo_check.py tones &
+echo "TONES=$!"
+```
+
+Your machine file needs the FBV entry in `machines/loopback-test.yaml` for
+rigs that name the FBV. That comes with the quantum change (#334). Until it
+has merged, a rig that uses the FBV is refused with a message naming the
+missing controller.
+
+**3.1** Start a rig. electric-clean is first:
+
+```
 ~/Sushi/tool/.venv/bin/sushi-rig up electric-clean --machine machines/loopback-test.yaml --direct
 ```
 
-It will take about 10 seconds and warn that links from
-`stereo-check-guitar:output_MONO` were not made. **That is expected**: the
-measuring script feeds the rig itself.
+It will take about 10 seconds. The measuring script feeds the rig directly
+(step 3.3), so the tones themselves are never measured.
+
+**Buffer size.** Once #334 has merged, `up` starts at **128** by default. To
+measure a rig at the old size, add `--quantum 256` to the `up` line, and put
+the size in the label in 3.3 (for example `s3-electric-clean-q256`).
 
 **3.2** Find where the guitar enters the rig. It is the amp if the rig has
 one, otherwise Sushi's first input:
@@ -498,7 +516,10 @@ The longer gap lets reverb and echo tails die away between bursts.
 ```
 
 **3.5** Repeat 3.1 to 3.4 for each rig you play, changing the name in 3.1 and
-in the label in 3.3. At least do these:
+in the label in 3.3. When you have finished, stop the tones with
+`kill "$TONES"`, using the pid from 3.0. Where they exist in `config/rigs/`,
+do at least these. If one has been deleted, skip it and pick a rig you play
+that has a similar chain:
 
 - `electric-octave`
 - `pedals`
