@@ -235,6 +235,19 @@ def parameter_message(name: str, value: float) -> tuple[str, list[Any]]:
     )
 
 
+def model_path(described: dict[str, Any] | None, override_model: str | None = None) -> str | None:
+    """The model `prepare` plays for a config's amp section `described`
+    (`read_amp`) and `--amp-model` `override_model`, as a path to
+    `resolve_model`, or None for no amp. A restart checks it before it stops
+    anything (`rig.restart_plugins_refusal`)."""
+    if not described or not described.get("model"):
+        return None
+    if override_model:
+        # A bare filename means amp/models/, which is where they live.
+        return override_model if "/" in override_model else f"amp/models/{override_model}"
+    return str(described["model"])
+
+
 def amp_from_config_file(config_path: Path) -> dict[str, Any] | None:
     try:
         return read_amp(json.loads(Path(config_path).read_text()))
@@ -651,13 +664,9 @@ def prepare(
         # --amp-model against a config with no amp section still gets an amp:
         # auditioning a model on a rig that has never had one is reasonable.
         described = {"model": override_model, "parameters": {}}
-    if not described or not described.get("model"):
+    model = model_path(described, override_model)
+    if model is None:
         return {}
-
-    model = described["model"]
-    if override_model:
-        # A bare filename means amp/models/, which is where they live.
-        model = override_model if "/" in override_model else f"amp/models/{override_model}"
 
     try:
         resolved = resolve_model(model, root)

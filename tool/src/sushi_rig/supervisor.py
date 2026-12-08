@@ -143,6 +143,10 @@ class Outcome:
     returncode: int | None
     stdout: str
     stderr: str
+    # A restart whose `up` failed: that failure, in its own words (`cause`),
+    # and the `up` that brought the rig back as it was, when one did (`back`).
+    cause: str | None = None
+    back: "Outcome | None" = None
 
     @property
     def abandoned(self) -> bool:
@@ -569,6 +573,9 @@ class Supervisor:
         self.tap_stopped: dict[str, Any] | None = None
         self.tap_orphan: dict[str, Any] | None = None  # one an earlier agent left, stopped at start
         self._torn: str | None = None  # what a cancelled start's teardown said
+        # A restart's failed `up`, once it is bringing the rig back: what a
+        # step abandoned during that bringing back still says (a 504).
+        self.first_failure: str | None = None
         self._say = say or (lambda message: print(f"sushi-rig agent: {message}", file=sys.stderr, flush=True))
 
     # ------------------------------------------------------------- the runner
@@ -593,6 +600,7 @@ class Supervisor:
         said = " ".join(args)
         self.doing = f"running '{said}'"
         self.marks = []
+        self.first_failure = None
         task = asyncio.ensure_future(self._dispatch(command, options))
         try:
             done, _ = await asyncio.wait({task}, timeout=self.timeout)
@@ -621,6 +629,8 @@ class Supervisor:
             f"for it. It was {doing}, which cannot be interrupted from here and is left to "
             "finish on its own; nothing it does now is kept. "
             + (torn or ("Nothing had been started." if command == "up" else ""))
+            + (f" Before that, the restart's own start had failed, and the rig was being brought back as it "
+               f"was: {self.first_failure}" if self.first_failure else "")
             + " Read /rig."
         ))
 
@@ -1019,11 +1029,16 @@ class Supervisor:
         started with --no-amp; the rest is as the run was asked for.
 
         Refused before `down` for a rig `up` would refuse
-        (`World.restart_refusal`: compiled, wired and its plugins checked).
-        If `up` fails all the same, a rig that was playing is brought back as
-        it was playing (`rig.playing_bytes`, with the options it ran with):
-        the answer is still the failure, with that said after it. The rig
-        review of 4 Dec found a restart that left no rig at all."""
+        (`World.restart_refusal`: compiled, wired, its amp's model found and
+        its plugins checked), saying "plays on" only of a rig whose Sushi and
+        amp are alive (`_not_sounding`). If `up` fails all the same, a rig
+        whose group was running is brought back as it was
+        (`rig.playing_bytes`, with the options it ran with), unless the
+        failed start's group is stuck, after its logs are moved aside
+        (`rig.keep_failed_logs`): the answer is still the failure, with what
+        became of the rig after it, and the `up` that brought it back as
+        `back`, whose warnings the agent keeps as any start's. The rig review
+        of 4 Dec found a restart that left no rig at all."""
         held = self.held
         state = read_state() or (held.record if held is not None else None)
         if not state:
@@ -1033,8 +1048,10 @@ class Supervisor:
         if amp:
             options["amp"] = True
         playing = rig_module.restart_is_playing(state)
+        silent = self._not_sounding(state) if playing else []
         # Before `down`, so a rig `up` would refuse is never taken away for it.
-        refusal = await asyncio.to_thread(self.world.restart_refusal, config_name, options, running=playing)
+        refusal = await asyncio.to_thread(self.world.restart_refusal, config_name, options,
+                                          running=playing, silent=silent)
         if refusal:
             return Outcome(False, 1, "", refusal)
         # Read before `down`: the `up` after it writes over the config.
@@ -1045,14 +1062,41 @@ class Supervisor:
             return Outcome(False, stopped.returncode, said + stopped.stdout,
                            _joined(stopped.stderr, rig_module.NOT_RESTARTED))
         started = await self.up(config_name, **options)
-        if not started.ok and not started.abandoned and back is not None:
-            again = await self.up(config_name, **previous, rig_bytes=back)
-            after = (rig_module.brought_back(config_name) if again.ok
-                     else rig_module.not_brought_back(config_name, again.reason))
+        if started.ok or started.abandoned or back is None:
+            return Outcome(started.ok, started.returncode, said + stopped.stdout + started.stdout,
+                           stopped.stderr + started.stderr)
+        if self.held is not None and self.held.stuck:
+            # Its group is held, and said in /health, for `down` to stop: a
+            # rig started now would replace it there (review of PR #324).
+            return Outcome(False, started.returncode, said + stopped.stdout + started.stdout,
+                           _joined(stopped.stderr + started.stderr, rig_module.not_brought_back_stuck(config_name)),
+                           cause=started.reason)
+        # The failed start's logs, kept from the children brought back.
+        logs = self.world.log_dir()
+        kept = await asyncio.to_thread(rig_module.keep_failed_logs, logs)
+        failed = rig_module.logs_moved(stopped.stderr + started.stderr, logs, kept)
+        cause = rig_module.logs_moved(started.reason, logs, kept)
+        self.first_failure = cause
+        again = await self.up(config_name, **previous, rig_bytes=back)
+        if not again.ok:
             return Outcome(False, started.returncode, said + stopped.stdout + started.stdout + again.stdout,
-                           _joined(stopped.stderr + started.stderr, after))
-        return Outcome(started.ok, started.returncode, said + stopped.stdout + started.stdout,
-                       stopped.stderr + started.stderr)
+                           _joined(failed, rig_module.not_brought_back(config_name, again.reason)), cause=cause)
+        after = rig_module.brought_back(config_name, silent=self._not_sounding(), warnings=_warning_lines(again.stderr))
+        return Outcome(False, started.returncode, said + stopped.stdout + started.stdout + again.stdout,
+                       _joined(failed, after), cause=cause, back=again)
+
+    def _not_sounding(self, state: dict[str, Any] | None = None) -> list[str]:
+        """What of the rig is not alive though it needs it to sound
+        (`rig.SOUNDING_CHILDREN`): of the rig this agent holds by what its
+        watch knows, when `state` is that run's or is None; of any other by
+        the pids `state` records (`rig.not_sounding`)."""
+        held = self.held
+        if held is None or (state is not None and state.get("pgid") != held.pgid):
+            return rig_module.not_sounding(state or {})
+        return [f"{name} (pid {child.proc.pid}) has exited; its log is {child.log}"
+                for name in rig_module.SOUNDING_CHILDREN
+                if (child := held.children.get(name)) is not None
+                and (child.exit is not None or child.proc.poll() is not None)]
 
     # -------------------------------------------------------------- watching
 
@@ -1593,6 +1637,11 @@ def _with_warnings(warnings: list[str], reason: str) -> str:
     """A failure's reason, after the warnings said on the way to it, as the
     CLI's stderr would have shown them."""
     return "".join(f"warning: {w}\n" for w in warnings) + reason
+
+
+def _warning_lines(stderr: str) -> list[str]:
+    """The `warning: ` lines of a start's stderr (`_with_warnings`, `_start`), bare."""
+    return [line[len("warning: "):] for line in stderr.splitlines() if line.startswith("warning: ")]
 
 
 def _joined(first: str, then: str) -> str:

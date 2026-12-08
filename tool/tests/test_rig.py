@@ -40,7 +40,7 @@ from sushi_rig.rig import (
     format_uptime,
     plan_children,
 )
-from sushi_rig import procs, rig, state as state_file
+from sushi_rig import amp as amp_module, procs, rig, state as state_file
 from sushi_rig.state import liveness
 from pathlib import Path
 
@@ -1346,6 +1346,9 @@ def test_restart_hands_up_what_the_state_says_was_asked_for(runtime, monkeypatch
     failed to start, a model named on the command line and a declined
     visualiser tap all survive."""
     whole_plugins(tmp_path, monkeypatch)
+    # The model named is in no checkout this runs in; a restart refused for
+    # a missing model is the check's own test.
+    monkeypatch.setattr(amp_module, "resolve_model", lambda model, root: root / model)
     state_file.write_state(running_state(
         amp_requested=True,
         amp_model="amp/models/Other.nam", amp_model_requested="amp/models/Other.nam",
@@ -1685,6 +1688,204 @@ def test_restart_of_a_rig_that_is_not_playing_brings_nothing_back(runtime, monke
     with pytest.raises(rig.RigError, match="^no$"):
         rig.restart()
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("model", ["there", "renamed", "named on the command line and gone"])
+def test_a_restart_whose_amp_model_is_gone_is_refused_before_down(model, runtime, monkeypatch, tmp_path, frozen_root):
+    """Review of PR #324: the check before `down` did not resolve the amp's
+    model, so a renamed .nam passed it, `down` ran, and both `up`s raised,
+    leaving no rig. The model is resolved first, read-only."""
+    from sushi_rig import patchbay
+
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: CAPTURED_DUMP)
+    monkeypatch.setattr(rig, "checkout_root", lambda: frozen_root)
+    folder = stand_in_plugins(tmp_path / "plugins")
+    monkeypatch.setattr(rig, "plugins_folder", lambda root: folder)
+    if model == "renamed":
+        (frozen_root / "amp" / "models" / "Neve 2.nam").rename(frozen_root / "amp" / "models" / "Neve 3.nam")
+    state_file.write_state(running_state(
+        config_name="electric-clean", rig="config/rigs/electric-clean.yaml", machine=str(MACHINE),
+        amp_requested=True, children={"sushi": 4002, "amp": 4004},
+        amp_model_requested="Gone.nam" if model.startswith("named") else None))
+    monkeypatch.setattr(rig, "pid_alive", lambda pid: True)
+    monkeypatch.setattr(rig, "pgid_alive", lambda pgid: True)
+    if model == "there":
+        monkeypatch.setattr(rig, "down", lambda force=False: 0)
+        monkeypatch.setattr(rig, "up", lambda name, **kw: 0)
+        assert rig.restart() == 0
+        return
+    monkeypatch.setattr(rig, "down", lambda force=False: pytest.fail("stopped a rig the restart would not bring back"))
+    with pytest.raises(rig.RigError) as refused:
+        rig.restart()
+    said = str(refused.value)
+    gone = "Neve 2.nam" if model == "renamed" else "Gone.nam"
+    assert said.startswith(f"electric-clean was not restarted: amp model not found: ")
+    assert said.splitlines()[0].endswith(gone)
+    assert said.endswith("Nothing was stopped: electric-clean plays on. Put that right, then restart it again.")
+
+
+def test_a_refused_restart_of_a_rig_whose_sushi_died_does_not_say_it_plays_on(runtime, monkeypatch, tmp_path):
+    """Review of PR #324: the holder outlives a crash of Sushi, so a refused
+    restart said "plays on" of a silent rig. The children it needs to sound
+    are read by their recorded pids."""
+    whole_plugins(tmp_path, monkeypatch)
+    monkeypatch.setattr(rig, "check_rig", lambda name, root, machine_file=None, **kw: (
+        _ for _ in ()).throw(rig.RigError(f"{name}.yaml cannot be wired on this machine")))
+    state_file.write_state(running_state(children={"sushi": 4002, "amp": 4004, "qpwgraph": 4005}))
+    monkeypatch.setattr(rig, "pid_alive", lambda pid: pid != 4002)
+    monkeypatch.setattr(rig, "pgid_alive", lambda pgid: True)
+    monkeypatch.setattr(rig, "down", lambda force=False: pytest.fail("stopped"))
+    with pytest.raises(rig.RigError) as refused:
+        rig.restart()
+    said = str(refused.value)
+    assert "plays on" not in said
+    assert "Nothing was stopped, but electric_board is NOT playing: sushi (pid 4002) is not running." in said
+
+
+def test_not_sounding_names_the_children_a_rig_needs_that_are_gone():
+    state = running_state(children={"sushi": 4002, "amp": 4004, "qpwgraph": 4005, "recorder": 4006})
+    assert rig.not_sounding(state, alive=lambda pid: True) == []
+    assert rig.not_sounding(state, alive=lambda pid: pid > 4004) == [
+        "sushi (pid 4002) is not running", "amp (pid 4004) is not running"]
+    assert rig.not_sounding(running_state(children={"sushi": 4002}), alive=lambda pid: True) == [], "no amp"
+
+
+@pytest.mark.parametrize("after", ["warned", "sushi gone"])
+def test_a_restart_that_brings_the_rig_back_says_plays_on_only_when_nothing_says_otherwise(
+        after, runtime, monkeypatch, tmp_path):
+    """Review of PR #324: the rig brought back was said to play on whatever
+    its start warned of, or whatever had died as it came up."""
+    whole_plugins(tmp_path, monkeypatch)
+    state_file.write_state(playing_state(tmp_path, b"name: electric_board\n"))
+    monkeypatch.setattr(rig, "pid_alive", lambda pid: True)
+    monkeypatch.setattr(rig, "pgid_alive", lambda pgid: True)
+    monkeypatch.setattr(rig, "down", lambda force=False: 0)
+
+    def up(name, **kw):
+        if "rig_bytes" not in kw:
+            raise rig.RigError("Sushi exited during startup")
+        if after == "warned":
+            kw["warn"]("amp exited during startup (status 1)")
+        else:
+            monkeypatch.setattr(rig, "pid_alive", lambda pid: pid != 4002)
+        state_file.write_state(running_state())
+        return 0
+
+    monkeypatch.setattr(rig, "up", up)
+    with pytest.raises(rig.RigError) as failed:
+        rig.restart()
+    said = str(failed.value)
+    assert "plays on" not in said
+    if after == "warned":
+        assert said.endswith(rig.brought_back("electric_board", warnings=["amp exited during startup (status 1)"]))
+    else:
+        assert said.endswith(rig.brought_back("electric_board", silent=["sushi (pid 4002) is not running"]))
+
+
+def test_a_restart_that_brings_the_rig_back_keeps_the_failed_starts_logs(runtime, monkeypatch, tmp_path):
+    """Review of PR #324: the rig brought back wrote over the failed start's
+    logs, which its failure named."""
+    whole_plugins(tmp_path, monkeypatch)
+    state_file.write_state(playing_state(tmp_path, b"name: electric_board\n"))
+    monkeypatch.setattr(rig, "pid_alive", lambda pid: True)
+    monkeypatch.setattr(rig, "pgid_alive", lambda pgid: True)
+    monkeypatch.setattr(rig, "down", lambda force=False: 0)
+    logs = rig.log_dir()
+    logs.mkdir(parents=True)
+
+    def up(name, **kw):
+        (logs / "sushi.log").write_text("brought back" if "rig_bytes" in kw else "first")
+        if "rig_bytes" not in kw:
+            raise rig.RigError(f"Sushi exited during startup — see {logs / 'sushi.log'}")
+        return 0
+
+    monkeypatch.setattr(rig, "up", up)
+    with pytest.raises(rig.RigError) as failed:
+        rig.restart()
+    kept = logs / "failed-restart"
+    assert str(failed.value).startswith(f"Sushi exited during startup — see {kept / 'sushi.log'}\n")
+    assert (kept / "sushi.log").read_text() == "first" and (logs / "sushi.log").read_text() == "brought back"
+
+
+def test_a_restart_whose_start_will_not_stop_brings_nothing_back(runtime, monkeypatch, tmp_path):
+    """Review of PR #324: the CLI's `up` stopped a failed start's group as
+    best it could and cleared the state file either way, and a restart then
+    started the rig beside whatever was left."""
+    whole_plugins(tmp_path, monkeypatch)
+    state_file.write_state(playing_state(tmp_path, b"name: electric_board\n"))
+    monkeypatch.setattr(rig, "pid_alive", lambda pid: True)
+    monkeypatch.setattr(rig, "pgid_alive", lambda pgid: True)
+    monkeypatch.setattr(rig, "down", lambda force=False: 0)
+    calls = []
+
+    def up(name, **kw):
+        calls.append(kw)
+        raise rig.StuckStart("Sushi exited during startup\nWhat it had started did NOT all stop: process group 77")
+
+    monkeypatch.setattr(rig, "up", up)
+    with pytest.raises(rig.RigError) as failed:
+        rig.restart()
+    assert str(failed.value).endswith(rig.not_brought_back_stuck("electric_board"))
+    assert len(calls) == 1, "nothing brought back"
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_up_whose_failed_start_will_not_stop_says_so_and_keeps_a_state_file_that_names_it(
+        recorded, up_world, monkeypatch):
+    up_world.say("FAIL Sushi exited during startup",
+                 then_write=running_state(supervisor_pid=4242, pgid=4242) if recorded else None)
+    monkeypatch.setattr(rig, "_kill_group_of", lambda pid: 4242)
+    with pytest.raises(rig.StuckStart) as stuck:
+        rig.up(amp=False)
+    said = str(stuck.value)
+    assert said.startswith("Sushi exited during startup\nWhat it had started did NOT all stop: process group 4242")
+    if recorded:
+        assert "the state file names it: sushi-rig down tries again" in said
+        assert state_file.read_state()["pgid"] == 4242
+    else:
+        assert "kill -KILL -- -4242" in said and state_file.read_state() is None
+
+
+def test_the_rig_bytes_a_restart_brings_back_are_read_before_its_up_writes_over_the_config(
+        runtime, monkeypatch, tmp_path):
+    """Review of PR #324: `up` writes the compiled config the state file
+    names; read after it, the bytes brought back would be the failed rig's."""
+    whole_plugins(tmp_path, monkeypatch)
+    played = b"name: electric_board\n"
+    state = playing_state(tmp_path, played)
+    state_file.write_state(state)
+    monkeypatch.setattr(rig, "pid_alive", lambda pid: True)
+    monkeypatch.setattr(rig, "pgid_alive", lambda pgid: True)
+    monkeypatch.setattr(rig, "down", lambda force=False: 0)
+    calls = []
+
+    def up(name, **kw):
+        calls.append(kw.get("rig_bytes"))
+        if "rig_bytes" not in kw:
+            Path(state["config"]).write_text(json.dumps(rig.stamp_source({"tracks": []}, b"broken: [\n")))
+            raise rig.RigError("no")
+        return 0
+
+    monkeypatch.setattr(rig, "up", up)
+    with pytest.raises(rig.RigError):
+        rig.restart()
+    assert calls == [None, played]
+
+
+def test_up_and_prepare_launch_hand_on_the_rig_bytes(up_world, monkeypatch, tmp_path):
+    """Review of PR #324: dropping `rig_bytes` in `up` or in
+    `prepare_launch` failed no test."""
+    handed = []
+    prepare = rig.prepare_rig
+
+    def recording(name, root, runtime, **kw):
+        handed.append(kw.get("rig_bytes"))
+        return prepare(name, root, runtime, **kw)
+
+    monkeypatch.setattr(rig, "prepare_rig", recording)
+    up_world.say("READY", then_write=running_state(supervisor_pid=4242, pgid=4242))
+    assert rig.up("electric_board", amp=False, rig_bytes=b"name: electric_board\n") == 0
+    assert handed == [b"name: electric_board\n"]
 
 
 def test_playing_bytes_are_the_ones_the_compiled_config_records(tmp_path):
