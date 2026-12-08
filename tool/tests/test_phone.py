@@ -522,7 +522,10 @@ def test_playing_out_covers_what_the_issue_lists_and_keeps_the_no_password_warni
         assert heading in said, heading
     for words in ("sushi-rig agent --phone", "172.20.10.", "nmcli device wifi hotspot", "http://10.42.0.1:8029/",
                   "guest network", "sudo ufw allow 8029/tcp", "Private Relay", "HandleLidSwitch=ignore",
-                  "Automatic Suspend", "set power_save off", "wifi.powersave = 2", "XRUNS",
+                  "Automatic Suspend", "set power_save off", "wifi.powersave = 2",
+                  # The xruns to watch with the lid shut: the desk's Load plate
+                  # says them ("0 xruns"), where the old stage's tile was XRUNS.
+                  "watch **xruns** on the **LOAD**", "**xruns** on the **LOAD** plate has not climbed",
                   "install-service --phone", "five minutes", "anyone on the same network"):
         assert words in text, words
     assert "None of this is\nyet tried on a real laptop" in text, "the lid section says it is untested"
