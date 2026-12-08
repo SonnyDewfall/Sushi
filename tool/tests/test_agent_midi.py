@@ -582,6 +582,52 @@ def test_a_port_that_dies_mid_set_is_reported():
     served(agent, test)
 
 
+def test_a_port_that_fails_to_read_is_opened_again_and_the_pedals_work_again(capsys):
+    """B7 (the rig review of 4 Dec): a read error turned the pedals off
+    "until the rig is next brought up or restarted". Now the port is opened
+    again a second later: /health says so meanwhile, and once it reads the
+    pedals act again, said on stderr once each way."""
+    agent, fake, world, *_ = midi_agent()
+
+    async def test(client):
+        port = await started(agent, world, client)
+        port.inbox.put(PortError("reading the controller failed: No space left on device"))
+        await until(lambda: agent._midi["state"] == "failed")
+        status = await health(client)
+        assert "Opening it again in 1 s" in status["problem"] and "No space left" in status["problem"]
+        assert status["feeds"][0]["read_failures"] == 1 and status["feeds"][0]["reopen_in"] == 1.0
+        await until(lambda: len(world.ports) == 2 and agent._midi["state"] == "listening", timeout=3)
+        assert world.opened == [PORT_NAME, PORT_NAME]
+        status = await health(client)
+        assert status["problem"] is None and status["feeds"][0]["read_failures"] == 1
+        world.ports[1].send(0x90, 36, 100)  # pad1 down, on the port opened again
+        await until(lambda: ("set_bypass", "drive", False) in fake.writes())
+
+    served(agent, test)
+    err = capsys.readouterr().err
+    assert err.count("stopped reading MIDI port") == 1 and err.count("is read again") == 1
+
+
+def test_a_port_that_keeps_failing_is_said_once_and_counted():
+    """B7's "what could break": a port failing for good logged every 5 s.
+    Said once on stderr; /health counts the failures and says the wait."""
+    agent, fake, world, *_ = midi_agent()
+    said: list[str] = []
+
+    async def test(client):
+        await started(agent, world, client)
+        agent._midi_say = said.append
+        generation = agent._midi_generation
+        for failures, wait in ((1, 1.0), (2, 2.0), (3, 5.0), (4, 5.0)):
+            agent._midi_reopening(generation, 0, PortError("No such device"), failures, wait)
+        status = await health(client)
+        assert status["state"] == "failed" and status["feeds"][0]["read_failures"] == 4
+        assert "Opening it again in 5 s (4 failed read(s) or reopen(s) so far)" in status["problem"]
+        assert len([line for line in said if "stopped reading" in line]) == 1
+
+    served(agent, test)
+
+
 def test_bindings_the_agent_cannot_read_are_a_problem_at_start():
     world = FakeWorld(raw=[dict(PAD_BYPASS, note=300)])
     agent, *_ = midi_agent(world)
