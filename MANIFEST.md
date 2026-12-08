@@ -10903,3 +10903,186 @@ the plate at 1280x800 and 390x844 with Leave pressed from it. *Left as it
 is.* Mute all is lost through a Stop and a Start the same way. A Leave key
 on the plate itself would need room the column does not have. **Not run**
 on the rig, a real FBV or a phone. *(2026-12-08)*
+
+**The weekly dependency check (#143).** `docs/reference/dependencies.md`
+checked again; nothing was upgraded and no pinned version changed. New
+upstream since 2026-11-30: Ardour 9.11 (nothing under `libs/plugins/`
+changed from 9.10, so `a-reverb` is the same), Playwright 1.65.3 (its driver
+1.65.2, a lockfile bump for advisories and Node 26.14.0; Chromium
+unchanged), and a rebuilt `ubuntu:24.04` image (2026-12-03). Release notes
+read for the first time, all with nothing the rig relies on: lilv 0.26.4 and
+0.28.0 (the duplicate-bundle change is for equal versions only, so the
+higher Rubber Band still wins), python-osc 1.10.3 (the rig only sends an int
+and a float over UDP), numpy 2.5.5, and Calf 0.90.4 to 0.90.9. Ubuntu 26.04
+ships Calf 0.90.9 and x42-plugins 20251025, so the rig likely runs those,
+not the versions recorded. Read from the source: Sushi's `master` and
+`develop` are still 1.4.0, whose `jack_frontend.cpp` still gets each port's
+buffer for 64 frames once per chunk (`jack_port_get_buffer(port,
+framecount)`, lines 295 to 300 and 345); guitarix has no release past
+0.47.0 and nothing on `detune` since. The qpwgraph row called #14 open; it
+was closed on 2026-09-21. Still unreadable: GitHub's release pages and REST
+API outside this repository, and gareus.org (403). *(2026-12-07)*
+
+**qpwgraph 1.0.5, prepared for the rig (#321).** The owner said yes to
+moving the patchbay from apt's 0.9.9 to upstream's 1.0.5, built from
+source. `scripts/install-qpwgraph.sh` builds the tag `v1.0.5` (commit
+`60aba1e`, the same on GitHub and gitlab.freedesktop.org; `46dc7a1` is in
+it, and not in `v0.9.9`) into `/opt/qpwgraph-1.0.5`, links
+`/usr/local/bin/qpwgraph` to it, and `--revert` removes both; the rig
+starts `qpwgraph` by name, so PATH decides ([Environment](docs/reference/environment.md#qpwgraph-105-built-here-321)).
+*Read from the source, `v0.9.9..v1.0.5`:* `qpwgraph_patchbay.cpp` is the
+same file in both tags. Loading never reads the `version` attribute (it
+is compared with "0.5.0" only under `CONFIG_CLEANUP_NODE_NAMES`, which
+`qpwgraph_canvas.h` undefines), and the file is written only by Save (or
+the quit prompt), with the running version in it; so a `version="0.9.9"`
+file loads unchanged and `patchbay.PATCHBAY_VERSION` stays. Exclusive
+mode, link maintenance and `-a` (`--activated`, a switch: the file is the
+positional argument) and `-m` are unchanged; `-h` and `--help-all` are
+gone (`-?`, `--help`), `-r`/`--remote` is new. The single-instance name
+gained the PipeWire remote in 1.0.1 (`/tmp/qpwgraph:<user>:pipewire-0@<host>`,
+commits `2c9795b`, `7624c06`), which the rig's `/tmp/qpwgraph:*` still
+matches. `46dc7a1` adds one branch to `setupServer`: when the shared
+memory can be neither created nor attached, it asks the socket, and with
+nothing answering it takes over. Nothing on the session manager. Also a
+use-after-free when a port goes away (`050d247`). "Qt >= 6.11" in the
+ChangeLog is upstream's packaging (the rpm spec); the source still builds
+against Qt 5 or 6, and did against 26.04's Qt 6.10.2 and PipeWire 1.6.2.
+*Tried in an ubuntu:26.04 container*, headless (offscreen Qt, a session
+bus, PipeWire 1.6.2 and WirePlumber 0.5.13), with stand-ins named as the
+rig's: two virtual nodes with the iD14's description and port aliases, and
+a JACK client called `sushi` with Sushi's port names, through `pw-jack`.
+Each of apt's 0.9.9-1, a 1.0.4 built the same way (the release before
+`46dc7a1`) and 1.0.5 was started as the rig starts it (`-a <copy of
+Patchbay/rig.qpwgraph> -m`), from a clean slate each time, against the
+same Qt and PipeWire:
+
+| | 0.9.9 | 1.0.4 | 1.0.5 |
+|---|---|---|---|
+| makes the file's six links | 6/6 | | 6/6 |
+| puts back a link removed with `pw-link -d` | yes | | yes |
+| leaves a link not in its file (not exclusive) | yes | | yes |
+| next start after SIGKILL, nothing cleared | exit 2, then up | exit 2, then up | up |
+| next start after SIGTERM, nothing cleared | exit 2, then up | exit 2, then up | up |
+| after SIGKILL, only `/tmp/qpwgraph:*` removed | exit 2 | | up |
+| a second instance beside a running one | refused (2) | refused (2) | refused (2) |
+| the same, after a recovery from a stale key | refused (2) | refused (2) | **both run** |
+| the patchbay file afterwards | unchanged | unchanged | unchanged |
+
+The failed start is what clears the stale key in 0.9.9. That 1.0.5 comes
+up shows that after a kill both create and attach fail (the branch
+`46dc7a1` adds), and 0.9.9's code is the same but for that branch; the
+0.9.9 start that exits 2 leaves neither the key file nor the segment
+behind (seen), so the start after it works. The rig's own
+`start_qpwgraph`, run unchanged in the same container, took 2 attempts
+after a SIGKILL and 2 after a SIGTERM with 0.9.9, and 1 each with 1.0.5.
+Two things here differ from the #14 entry above, which is left as it was:
+removing the socket alone did not let 0.9.9 start, and a retry always
+did. That entry's "relaunch → dies; delete the socket first → survives"
+would also follow if the relaunch that died had cleared the key itself;
+whether it did on the rig is not known. SIGTERM, which `pkill -x` sends,
+leaves the key exactly as SIGKILL does. A 1.0.5 that has recovered runs
+with no key file and no segment (seen), so until it exits a second 1.0.5
+creates them, starts beside it and, by the code, takes the socket's name; the rig stops every
+qpwgraph before starting its own, so only one started by hand beside a
+rig could do it. **Not run on the rig**: a real session (Wayland, a
+session manager, the tray), the agent's systemd PATH, the iD14, Sushi, and
+whether 1.0.5 starts first time there; the socket clearing, the
+`SESSION_MANAGER` drop and the retries stay until it has. `sushi-rig doctor`
+does not report qpwgraph's version, so nothing there changes. *(2026-12-07)*
+
+**qpwgraph 1.0.5: the review's fixes (#321).** *apt could upgrade the
+rig.* Each `-dev` package the build needs wants its library at its own
+exact version, so on a machine behind the archive, installing them
+upgrades PipeWire, ALSA or Qt as a side effect: the first container run
+of the script had already upgraded three packages that way (`libssl3t64`,
+`openssl-provider-legacy`, `perl-base`) without a word. The script now asks
+apt first (`apt-get -s`) and, if any installed package would be upgraded,
+lists it with both versions and installs nothing; `--allow-upgrades` goes
+ahead after the list, `--yes` never does, and a removal is always refused.
+Tried in two fresh ubuntu:26.04 containers. One was set behind the
+archive, with PipeWire's libraries held at 1.6.2-1ubuntu1.1 against the
+archive's 1ubuntu1.3, as the rig records 1ubuntu1.2: `--yes` refused and
+listed six upgrades (the three PipeWire packages among them), and nothing
+was installed; `--allow-upgrades --yes` then installed, and apt reported
+exactly those six upgraded. The other was upgraded first: no upgrades, 0
+upgraded, installed. *The rest:* the built binary's whole first
+`--version` line must be `qpwgraph 1.0.5` (a binary saying
+`qpwgraph 1.0.5 [HEAD]` is refused); a reinstall keeps a copy of the old
+prefix aside and points the link at it in one rename while the prefix is
+replaced (4.6 million checks of the link during a reinstall found it
+pointing at nothing none of the times); `--revert` also removes what a run
+stopped mid-way leaves (`.new`, `.old`); nothing is removed without the
+script's `BUILT-FROM` in it; apt's `/usr/bin/qpwgraph` must be there before
+anything is done; and the agent's PATH is read from the running agent's
+process (its systemd main pid, or the pid in `agent.json`), else the user
+manager's, with a warning when it finds another qpwgraph than the shell's
+(tried with a stand-in process). `/usr/local/bin` before `/usr/bin` is now
+written as expected and checked, not as fact. **Not run**: the refusal of a
+removal (no state that makes one was found), and anything on the rig.
+*(2026-12-07)*
+
+**A restart no longer leaves the rig down (rig review of 4 Dec, B3: the
+agent's restart and the CLI's).** *Before:* a restart checked only that its
+rig's plugins were in plugins/, and let a rig that would not compile or wire
+through, for `up` to refuse "in its own words" once `down` had already
+stopped the rig. The review saw it with a broken machine file (Restart
+pressed, the rig stopped, `up` refused, no rig at all), and the same follows
+from the code with the interface unplugged or the amp's model file renamed.
+*Now:* before anything is stopped, the restart compiles its rig and wires it
+against the run's machine file and the live graph (`check_rig`,
+`prepare_rig`'s compile and wiring with nothing written), finds the amp's
+model file when the restart asks for the amp (`amp.resolve_model`,
+read-only), then checks the plugins as before. A rig that fails is refused
+with "X was not restarted: …", the reason in `prepare_rig`'s or
+`resolve_model`'s words, and what became of the rig left as it was:
+"Nothing was stopped: X plays on." only when its group runs and its Sushi
+and amp are alive; "Nothing was stopped, but X is NOT playing: sushi (pid N)
+has exited; its log is …" when the holder outlived a crash of either (the
+agent reads what its watch saw, the CLI the recorded pids); "Nothing was
+stopped." when its group is gone. If `up` still fails after `down` (a child
+that will not start, a file edited since), a rig whose group was running is
+brought back as it was running: compiled from the rig file bytes its
+compiled config records (#142's `_meta`, read before `down`), with the
+options it ran with, so neither an edit of the file since nor `restart
+--amp` is in it. That includes a rig whose Sushi or amp had crashed, which
+bringing back can only make sound again; a rig whose group is gone is not
+brought back, and its restart fails as before. Before bringing it back, the
+failed start's logs are moved to `logs/failed-restart/` (an earlier
+failure's emptied first), and the failure names them there. The answer is
+still the restart's failure, then "The restart did not take, so X was
+brought back as it was before the restart: it plays on." when nothing says
+otherwise; when the start that brought it back warned (an amp that did not
+start, a link not made), its warnings follow and "plays on" is not said;
+when its Sushi or amp is not alive, "but it is NOT playing: …"; or
+"Bringing X back as it was playing failed too: …". A start whose processes
+did not all stop is not brought back beside: the agent keeps that group
+held and in `/health` for `down`, and the CLI's `up` now says the group is
+left (`StuckStart`) and keeps a state file that names it, instead of
+clearing it. For the agent, a restart that brought the rig back is a start
+like any other: its warnings are kept for `/health` (`agent.warnings`), the
+master dip and the measured block of the run before are dropped, Mute all
+is checked against Sushi, and the play log records the failed start's first
+line (`cause`) beside the last line of the answer, and counts the run from
+its start. `/health` names the rig a failed restart was for
+(`last_error.rig`) only when no rig is running after it, since a Start
+offered for a rig that plays on would be refused. The whole restart, the
+bringing back included, is one LIFECYCLE_TIMEOUT (120 s); a restart that
+runs out while bringing the rig back says the failure it was bringing it
+back for in its 504. Tested with the supervisor's real process groups (a
+restart whose Sushi will not start, brought back; one whose start warns
+as it comes back; both failing; a start whose group will not stop, not
+brought back; the failed start's logs kept; a Sushi killed and a restart
+refused; a restart abandoned while bringing back), the real compile and
+wiring of a frozen rig against the captured graph (a broken machine file;
+an empty graph for the interface gone; a model renamed or named and gone),
+and the CLI's `restart` with `down` and `up` stood in. With the source of
+the first commit reverted and the three stand-ins of `check_rig` taken out,
+10 of the first 13 tests fail (the other three check what must not change);
+with the review fixes reverted, 18 of the 22 tests added for them fail; of
+the other four, three (the rig bytes handed on by `up` and `prepare_launch`,
+and read before `up`) fail when that forwarding is dropped or the read is
+moved after `up`, and one is the control of a model that is there. **Not run**: real Sushi, qpwgraph or
+Carla through a restart that fails and comes back, the iD14 unplugged on
+the rig, and a 504 while bringing back in anything but a stand-in. The
+page's band, its reason and its Start button are not part of this.
+*(2026-12-08)*
