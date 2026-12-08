@@ -11008,3 +11008,46 @@ run; qpwgraph may write `Exclusive=false` back to its own config when it
 saves its state), real Carla, Sushi and qpwgraph together, and anything on
 the rig. Linking dry while an unlinked Carla runs doubles the guitar if
 qpwgraph makes Carla's links later than its settle. *(2026-12-08)*
+
+**The quantum: 128 by default, another per start (`--quantum`), and the
+loopback machine file's FBV.** *Before:* every start asked PipeWire for 256
+samples (`rig.QUANTUM`), with no way to ask for another short of editing
+the code; nothing recorded the quantum a run asked for, so `doctor` checked
+Sushi against the constant and the play log's events did not say it. The
+loopback test's machine file described the MPD218 alone, so a rig whose
+`midi:` names the FBV was refused there (the live run of 8 Dec, its Step
+3). *Now:* `QUANTUM = 128` in `tool/src/sushi_rig/rig.py`, from the owner's
+loopback measurements (the interface alone at 28 to 29.5 ms round trip at
+256, 20.4 ms at 128, 15.7 ms at 64; an empty Sushi added nothing
+measurable); going back to 256 for every start is that one line. `up
+--quantum N` and `restart --quantum N` (64, 128, 256 or 512; anything else
+refused before anything starts or stops), with `"quantum"` on `POST
+/rig/up` and `/rig/restart`, ask for another, on Sushi, the amp and the
+recorder alike. The state file records the quantum asked of PipeWire
+(`quantum`) and one asked for (`quantum_requested`): a restart and a switch
+by restart keep an asked one, and a start that asked for none comes back on
+what `QUANTUM` says then. `status` and `GET /rig` say it; the agent's play
+log says it at each start and restart; `doctor` checks Sushi's node against
+the running rig's (256 for a rig left up from before it was recorded); the
+recorder plans its takes at its own `PIPEWIRE_QUANTUM`. Tests and
+docstrings that took 256 for the default read `rig.QUANTUM`; measurements
+taken at 256 stay as measured. The loopback machine file has the FBV,
+copied control for control from the laptop's own file. Step 3's order is
+the tones first (`stereo_check.py tones &`), then `sushi-rig up`: without
+them the guitar's port is not there and nothing starts, which is the
+refusal as it should be. Tested: each layer as data (the plan, the
+refusals, the state file, restart's and a switch's arguments, the agent's
+and the supervisor's options, the CLI direct and through the agent, the
+play log, doctor's expected quantum, the recorder's engine), the
+supervisor's real process groups through up, restart and `restart
+--quantum`, and the loopback file compiling and wiring a rig that names the
+FBV against a captured graph with the tones' ports added, and refused
+without them. Each test was shown failing with its change taken out.
+Observed: real Sushi 1.3.0 under a private PipeWire, started from
+`plan_children`'s own command and environment, ran at 64, 128, 256 and 512
+as asked (pw-top's QUANT, and Sushi's `node.force-quantum` with
+`node.lock-quantum`), with no errors over the two samples. **Not run**:
+anything on the rig: whether 128 plays without xruns through the iD14 with
+NAM and a full chain on the laptop, and NAM in real Carla at 128. The
+loopback file's header still shows `--no-tuner`, which `up` takes and
+ignores. *(2026-12-08)*

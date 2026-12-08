@@ -64,6 +64,21 @@ restart pass on, as they pass `--muted`; to follow a setlist on a rig that is
 already up, the agent's Play (`POST /rig/setlist/play`) does it with no
 restart.
 
+`up --quantum N` asks PipeWire for a block of N samples at 48 kHz, one of 64,
+128, 256 or 512, on Sushi, the amp and the recorder alike (any other is refused
+before anything starts). Without it a start takes `QUANTUM` in
+`tool/src/sushi_rig/rig.py`, **128** since 8 Dec 2026 (256 before): the
+loopback measured the interface's round trip at 28 to 29.5 ms at 256, 20.4 ms
+at 128 and 15.7 ms at 64, and an empty Sushi added nothing measurable. Lower is
+less latency and more wakeups, so more xruns on a busy laptop. `restart
+--quantum N` brings the rig back at another; a plain `restart` and a switch by
+restart keep one asked for, and a start that asked for none comes back on what
+`QUANTUM` says then. The state file, `status` and the agent's `GET /rig` say
+the quantum the run asked for (`quantum`); the agent's play log says it at each
+start and restart, and its samples say the one PipeWire granted. `doctor` checks Sushi's node
+against the running rig's. Going back to 256 for every start is the one line
+`QUANTUM = 256` in rig.py.
+
 `up --no-visualiser-tap` means the rig's output is never offered to the web
 page's visualiser (#195). `up` itself never starts the visualiser's tap: the
 agent starts it on demand, a `pw-loopback` in the rig's group (the child

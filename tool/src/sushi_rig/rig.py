@@ -1857,6 +1857,8 @@ def restart(amp: bool = False, quantum: int | None = None) -> int:
     """
     from .amp import AmpError
 
+    if quantum is not None and quantum_refusal(quantum):
+        raise RigError(f"{quantum_refusal(quantum)}. Nothing was stopped.")
     state = read_state()
     if not state:
         raise RigError(NOTHING_TO_RESTART)
@@ -1866,8 +1868,6 @@ def restart(amp: bool = False, quantum: int | None = None) -> int:
     if amp:
         options["amp"] = True
     if quantum is not None:
-        if quantum_refusal(quantum):
-            raise RigError(f"{quantum_refusal(quantum)}. Nothing was stopped.")
         options["quantum"] = quantum
     playing = restart_is_playing(state)
     refusal = restart_plugins_refusal(config_name, options, running=playing,
@@ -2075,6 +2075,8 @@ def status_lines(described: dict[str, Any]) -> list[str]:
     if described.get("machine"):
         lines.append(f"  machine    {described['machine']}")
     lines.append(f"  group      {described['pgid']}")
+    if described.get("quantum"):
+        lines.append(f"  quantum    {described['quantum']} samples at {RATE} Hz (asked of PipeWire)")
     for name, child in described["children"].items():
         if isinstance(name, str) and name in RETIRED_CHILDREN:
             continue

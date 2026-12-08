@@ -36,7 +36,7 @@ import pytest
 from sushi_rig import rig, supervisor as supervisor_module
 from sushi_rig import state as state_file
 from sushi_rig.procs import pgid_alive
-from sushi_rig.rig import Launch, plan_children
+from sushi_rig.rig import QUANTUM, Launch, plan_children
 from sushi_rig.supervisor import (
     Outcome, Supervisor, World, crash_message, exit_record, parse_lifecycle,
 )
@@ -738,6 +738,50 @@ def test_restart_with_the_amp_on_brings_the_amp_to_a_run_started_without_it(worl
     assert [a["amp"] for a in world.asked] == [False, False, True]
     assert world.asked[2] == dict(
         config_name="t", amp=True, amp_model=None, visualiser_tap=True)
+
+
+def test_up_quantum_reaches_sushis_environment_and_restarts_keep_it(world):
+    """`up --quantum N` (8 Dec 2026, the default 128): asked of `prepare`,
+    set on Sushi as `PIPEWIRE_QUANTUM`, recorded in the state file, kept by
+    a plain restart, replaced by `restart --quantum`."""
+    asked: list = []
+    envs: list = []
+
+    def prepare(config_name, *, amp, amp_model, warn, visualiser_tap, quantum=None):
+        asked.append(quantum)
+        planned = QUANTUM if quantum is None else quantum
+        return world.state["launch"](config_name, children=plan_children(
+            world.root, world.root / "config" / "t.json", quantum=planned),
+            quantum=planned, quantum_requested=quantum)
+
+    spawn = world.world.spawn
+
+    def spawning(command, **kwargs):
+        if list(command[:2]) == ["pw-jack", "./sushi"]:
+            envs.append(kwargs["env"].get("PIPEWIRE_QUANTUM"))
+        return spawn(command, **kwargs)
+
+    supervisor = Supervisor(dataclasses.replace(world.world, prepare=prepare, spawn=spawning),
+                            say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.run(["up", "t", "--quantum", "64"])).ok
+        recorded = [state_file.read_state()["quantum"]]
+        assert (await supervisor.run(["restart"])).ok
+        recorded.append(state_file.read_state()["quantum"])
+        assert (await supervisor.run(["restart", "--quantum", "256"])).ok
+        assert (await supervisor.run(["restart"])).ok
+        recorded.append(state_file.read_state()["quantum"])
+        await supervisor.down()
+        assert (await supervisor.up("t")).ok
+        recorded.append(state_file.read_state()["quantum"])
+        await supervisor.down()
+        return recorded
+
+    recorded = run(go())
+    assert asked == [64, 64, 256, 256, None]
+    assert envs == ["64/48000", "64/48000", "256/48000", "256/48000", f"{QUANTUM}/48000"]
+    assert recorded == [64, 64, 256, QUANTUM]
 
 
 def test_a_restart_whose_up_would_refuse_is_refused_before_down_and_the_rig_plays_on(world, monkeypatch, tmp_path):

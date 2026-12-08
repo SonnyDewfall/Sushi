@@ -398,6 +398,22 @@ def check_rate(nodes: dict[int, dict], expected: int = EXPECTED_RATE) -> Check:
     return Check("rate", OK, f"Sushi asked for {asked} Hz")
 
 
+# What every start asked for before the state file recorded its quantum
+# (until 8 Dec 2026, when the default went from 256 to 128).
+QUANTUM_UNRECORDED = 256
+
+
+def expected_quantum(rig: dict[str, Any], default: int) -> int:
+    """The quantum Sushi's node should be forced to: the one the running rig
+    asked for (`up --quantum`, or the default then; `describe_rig` reads it
+    from the state file), else `default`, the one a start takes now. A
+    running rig whose state file names none was started before it was
+    recorded, at 256, so a rig left up across the change is not a fault."""
+    if not rig.get("running"):
+        return default
+    return rig.get("quantum") or QUANTUM_UNRECORDED
+
+
 def graph_checks(
     nodes: dict[int, dict] | None,
     clients: set[str],
@@ -1427,9 +1443,7 @@ def run(root: Path, machine_file: Path | None = None,
     checks += graph_checks(
         nodes,
         clients,
-        # The quantum the running rig asked for (`up --quantum`, recorded in
-        # the state file), else the one a start takes now.
-        expected_quantum=(rig.get("quantum") if rig.get("running") else None) or QUANTUM,
+        expected_quantum=expected_quantum(rig, QUANTUM),
         expected_rate=EXPECTED_RATE,
         reason=why,
     )
