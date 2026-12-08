@@ -734,13 +734,13 @@ that is down is shown as a state, in grey, not as an error a second in the
 console (#111), while a `/live` failure with the rig up is still shown as the
 failure it is. Load and xruns come from `GET /rig/load`, asked every two seconds
 while a rig is up: one `pw-top -b -n 2` at a time, its sample shared by every page
-asking within 1.5 s, so two pages do not keep pw-top running beside the rig. LOAD is the rig's nodes' share of the
+asking within 1.5 s, so two pages do not keep pw-top running beside the rig. The Load plate's load is the rig's nodes' share of the
 block (B/Q, summed as `sushi-rig top` sums it) against the block's length from
-Sushi's driver, XRUNS how many since the page opened, counted per node, marked
+Sushi's driver, its xruns how many since the page opened, counted per node, marked
 when rising. A
 pw-top that is missing or fails shows as "unreadable" with the reason. The
 same sample is what the agent reads before an add (#137), so the figure in an
-`over_budget` refusal is the one LOAD showed. Read during the master's dip
+`over_budget` refusal is the one the Load plate showed. Read during the master's dip
 around an add, a remove or a move (#137, [the agent](agent.md#the-dip-around-a-chain-edit)),
 `/live` gives the master's `gain` as the level the dip puts back, so the
 MASTER fader does not flick to −∞ and back. Each

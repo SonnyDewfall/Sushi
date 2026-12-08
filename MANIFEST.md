@@ -11126,8 +11126,11 @@ run; a stand-in with no recorder answers GET /record as the real recorder
 does for its rig. Troubleshooting adds the patchbay (qpwgraph, the Links
 lamp) and `LV2_PATH` for a hand-run Sushi (#21); #21's crossover note is
 left out (no rig's plugin with bands and crossovers was found to check it
-against), and HOWTO.md is the guide. **Not run** on the rig, a phone or
-Carla: every word was checked against the page over the fake rig only.
+against), and HOWTO.md is the guide. Mute all is released, never Unmuted
+(the desk's key always reads Mute), and xruns are the Load plate's; a test
+keeps the old screen's MUTED band, XRUNS tile and Unmute out of every page.
+**Not run** on the rig, a phone or Carla: every word was checked against
+the page over the fake rig only.
 *(2026-12-08)*
 
 **The visualiser: 30 s, a rig starting, and the Load plate's key (#230).**
