@@ -10793,3 +10793,23 @@ manager's, with a warning when it finds another qpwgraph than the shell's
 written as expected and checked, not as fact. **Not run**: the refusal of a
 removal (no state that makes one was found), and anything on the rig.
 *(2026-12-07)*
+
+**The workflows' actions on Node 24 (#322).** `actions/checkout@v4`,
+`actions/setup-python@v5` and `actions/upload-artifact@v4` target Node 20;
+the runner already forced them onto Node 24 and warned so in every job
+(master's run of 2026-12-07: "Node.js 20 is deprecated … forced to run on
+Node.js 24: actions/checkout@v4, actions/setup-python@v5" in fast-tests,
+and checkout in the container job, where neither upload ran). All three
+are now `@v7`, whose `action.yml` runs on `node24`. Read from each action's
+tags with git: the inputs the workflows pass (`python-version`; `name`,
+`path`, `if-no-files-found`) are the same in v7, which adds optional ones
+only; upload-artifact's new `archive` defaults to `true`, so each upload
+is still a zip under the same name. Nothing in the repository downloads
+the artifacts (no `download-artifact`): they are read from the run's page
+or the API, and printed in the log as well. checkout v7 refuses a fork's
+PR under `pull_request_target` and `workflow_run`, which neither workflow
+uses. `tests/test_ci_actions.py` holds every `actions/` action to its first
+Node 24 major and `dependencies.md` to the versions and files the workflows
+use; its row said setup-python was used by the container job too, which
+it is not. **Not run**: either upload step on v7. They run only when a
+committed rig is STALE or `nulltest --all` fails. *(2026-12-08)*
