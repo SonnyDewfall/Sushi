@@ -6976,8 +6976,8 @@ class Agent:
         gone: the guitar plays on as it is), `dry_stuck` (a dry link would
         not go, so no Carla was started beside it). A restart that fails is
         502, with `restored` and what became of the guitar in `reason`,
-        `not_linked` among them (Carla plays, unlinked, the guitar dry
-        again); the model it played coming back at the second try is 200,
+        `not_linked` among them (Carla started unlinked and was stopped
+        again, the guitar dry again); the model it played coming back at the second try is 200,
         `"restored": true` (the review of #329)."""
         from .amp import AmpError, carla_project, resolve_model
 
@@ -7010,7 +7010,7 @@ class Agent:
                     if result.pid is not None:
                         # A Carla this restart started plays (`AmpRestart.pid`).
                         self._amp_restarted_warnings(list(result.problems))
-                    if not result.ok and result.restored is None and result.pid is None:
+                    if result.refused:
                         raise self._amp_http(amp_live.AmpRefused(result.reason, 409, result.code))
                     # The model it played came back at the second try: for
                     # this route, which asks for nothing else, the amp plays
@@ -7249,12 +7249,15 @@ class Agent:
                         self._amp_restarted_warnings(list(result.problems))
                     unlinked = not result.ok and result.code == "not_linked" and result.restored is None
                     if not result.ok and not unlinked:
-                        if result.restored is None and result.pid is None:
+                        if result.refused:
                             # Refused before Carla was touched, each with its own code
                             # (`AmpRestart.code`): nothing changed, nothing to remember.
                             raise self._amp_http(amp_live.AmpRefused(result.reason, 409, result.code))
+                        # A previous model that came back unlinked was stopped
+                        # again (`not_linked`): not "brought back" (B5's review).
+                        back = result.restored and result.code != "not_linked"
                         said = (f"the amp's model was not changed to {path.name}: {result.reason}"
-                                + ("; the previous model was brought back" if result.restored else ""))
+                                + ("; the previous model was brought back" if back else ""))
                         print(f"sushi-rig agent: {said}", file=sys.stderr, flush=True)
                         self._remember([origin.method, origin.path], said, kind="lifecycle")
                         return {"ok": False, "status": 502, "code": result.code, "reason": said,
@@ -7271,9 +7274,10 @@ class Agent:
                                        problems=len(result.problems))
                     self._playlog_call("graph_changed", "amp_restart")
                     if unlinked:
-                        # Carla plays the new model, recorded as the rig's,
-                        # but unlinked: the change is made (and undone as
-                        # one), the guitar is dry again (the review of #329).
+                        # The new model is recorded as the rig's, but Carla
+                        # came up unlinked and was stopped again: the change
+                        # is made (and undone as one), the guitar is dry
+                        # again (the reviews of #329 and B5).
                         said = f"the amp's model was changed to {path.name}: {result.reason}"
                         print(f"sushi-rig agent: {said}", file=sys.stderr, flush=True)
                         self._remember([origin.method, origin.path], said, kind="lifecycle")

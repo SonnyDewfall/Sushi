@@ -416,10 +416,12 @@ class AmpRestart:
     be (False), or was never taken away (None: refused before Carla was
     touched). `code` says which refusal or failure, for the agent's answer:
     `not_held`, `no_amp`, `project_unreadable`, `no_state`, `dry_stuck`
-    (refused); `would_not_stop`, `did_not_start`, `not_linked` (failed:
-    Carla plays, `pid`, but its links were not made, so the guitar is linked
-    dry again). `problems` are said either way: links the patchbay did not
-    remake, a log to read."""
+    (refused, `refused`); `would_not_stop`, `did_not_start`, `not_linked`
+    (failed: Carla started, but its links were not made, so it was stopped
+    again, `pid` None, and the guitar linked dry again; `restored` None
+    there means the new model was recorded, True that the previous one came
+    back, unlinked). `problems` are said either way: links the patchbay did
+    not remake, a log to read."""
 
     ok: bool
     reason: str | None = None
@@ -427,6 +429,15 @@ class AmpRestart:
     restored: bool | None = None
     problems: tuple[str, ...] = ()
     code: str | None = None
+
+    @property
+    def refused(self) -> bool:
+        """Refused before Carla was touched: nothing about the amp changed."""
+        return self.code in AMP_REFUSALS
+
+
+# `AmpRestart.code`s that refuse before Carla is touched.
+AMP_REFUSALS = ("not_held", "no_amp", "project_unreadable", "no_state", "dry_stuck")
 
 
 def _stop_left_tap(pid: int, started: int | None, steps: tuple) -> list[int]:
@@ -491,6 +502,9 @@ class World:
     # The new Carla's own links, waited for after an amp restart
     # (`amp_live.wait_amp_links`).
     amp_wired: Callable[[Path], "dict | None"] = amp_live.wait_amp_links
+    # One look at them, no waiting, when no qpwgraph runs to make them
+    # (`amp_live.read_links`; B5's review of the amp's dry links).
+    amp_links_now: Callable[[Path], "dict | None"] = amp_live.read_links
     log_dir: Callable[[], Path] = log_dir
     holder: tuple[str, ...] = HOLDER
     shutdown_steps: tuple = SHUTDOWN_STEPS
@@ -915,6 +929,7 @@ class Supervisor:
         named = model or "its model"
         held.restarting.add("amp")
         try:
+            had_dry = bool((self.dry or {}).get("links"))
             unlinked = await self._undry(held)
             if unlinked:
                 # Carla started next to a dry link plays the dry guitar under
@@ -931,6 +946,11 @@ class Supervisor:
                 left = await asyncio.to_thread(stop_child, child.proc, world.shutdown_steps)
             self._sweep(held)
             if left:
+                if had_dry:
+                    # The dry links went first: back as they were, or the
+                    # guitar is silent beside a Carla that would not stop
+                    # (B5's review).
+                    await self._go_dry(held, None)
                 return AmpRestart(False, (
                     f"Carla would not stop: pid(s) {', '.join(map(str, left))} are still running, so "
                     "no new Carla was started over it. The amp may be half there: POST /rig/restart"),
@@ -974,18 +994,34 @@ class Supervisor:
     async def _amp_unwired(self, held: Held) -> "list[str] | None":
         """What of the new Carla's own links is missing once qpwgraph has had
         its settle to make them (`World.amp_wired`): None when the guitar
-        goes into NAM and NAM into Sushi, or when that cannot be told (no
-        qpwgraph running, a look that failed: `_amp_links` and the page's
-        own look say so). `link_problems` leaves the amp's links out (#274),
-        so without this an amp restarted unlinked was healed and said
-        playing while the guitar was silent (the review of #329)."""
+        goes into NAM and NAM into Sushi, or when a look with qpwgraph
+        running fails (`_amp_links` and the page's own look say so).
+        `link_problems` leaves the amp's links out (#274), so without this
+        an amp restarted unlinked was healed and said playing while the
+        guitar was silent (the review of #329).
+
+        With no qpwgraph running (it exits on its own, #14), nothing makes
+        the links: one look with no wait (`World.amp_links_now`), and a look
+        that fails is taken as unlinked too, since nothing would have linked
+        it (B5's review: Carla restarted with qpwgraph dead was healed, the
+        dry links gone, the guitar silent)."""
         amp = held.children.get("amp")
         running = {name for name, child in list(held.children.items())
                    if child.exit is None and child.proc.poll() is None}
-        if amp is None or "amp" not in running or "qpwgraph" not in running:
+        if amp is None or "amp" not in running:
             return None
-        self.doing = "waiting for the patchbay to link the new Carla"
         patchbay = rig_module._patchbay_in(held.launch.children, held.launch.root)
+        if "qpwgraph" not in running:
+            self.doing = "looking at the new Carla's links (no qpwgraph runs to make them)"
+            try:
+                said = await asyncio.to_thread(self.world.amp_links_now, patchbay)
+            except Exception as exc:  # noqa: BLE001 -- said as the reason
+                said = {"wired": None, "problems": [f"{type(exc).__name__}: {exc}"]}
+            if said is None or said.get("wired") is True:
+                return None  # no patchbay to read (`up` warned), or linked
+            return ["qpwgraph is not running, so nothing links Carla"
+                    + (": " + "; ".join(said["problems"]) if said.get("problems") else "")]
+        self.doing = "waiting for the patchbay to link the new Carla"
         try:
             said = await asyncio.to_thread(self.world.amp_wired, patchbay)
         except Exception:  # noqa: BLE001 -- cannot tell: not a reason to go dry
@@ -998,20 +1034,27 @@ class Supervisor:
         self, held: Held, unwired: list[str], problems: list[str], *, restored: "bool | None",
         failure: str | None = None,
     ) -> AmpRestart:
-        """Carla came up, but the patchbay did not link it: the guitar is
-        linked dry again (`_go_dry`), the amp's exit stays in `crashed`, and
-        the restart answers not-ok (`not_linked`), with the pid of the Carla
-        that plays unlinked."""
+        """Carla came up, but the patchbay did not link it: that Carla is
+        stopped again, useless unlinked, so nothing that links it later sums
+        it with the dry guitar (B5's review); the guitar is linked dry again
+        (`_go_dry`), an earlier exit of the amp stays in `crashed`, and the
+        restart answers not-ok (`not_linked`), with no Carla (`pid` None) and
+        `restored` as given. Called inside `restart_amp`, so the stop is the
+        restart's and not a crash."""
+        child = held.children["amp"]
+        self.doing = f"stopping the unlinked Carla (pid {child.proc.pid})"
+        left = await asyncio.to_thread(stop_child, child.proc, self.world.shutdown_steps)
         await self._go_dry(held, None)
         dry = bool((self.dry or {}).get("links"))
-        said = ("Carla started, but its links were not made (" + "; ".join(unwired) + "), so the guitar "
+        said = ("Carla started, but its links were not made (" + "; ".join(unwired) + "), so it was stopped "
+                "again" + (f" (pid(s) {', '.join(map(str, left))} would not stop)" if left else "")
+                + " and the guitar "
                 + ("is linked dry again, straight into Sushi" if dry else "is SILENT (it could not be linked dry)")
                 + ": POST /amp/restart tries again, POST /rig/restart restarts the rig")
         self._say(said)
         self.problems.append({"kind": "no_amp", "at": _now(), "message": said})
         return AmpRestart(False, f"{failure}; and {said}" if failure else said,
-                          pid=held.children["amp"].proc.pid, restored=restored,
-                          problems=tuple(problems), code="not_linked")
+                          restored=restored, problems=tuple(problems), code="not_linked")
 
     def _healed(self, held: Held) -> None:
         """An amp playing again after it exited: its exits in this run are

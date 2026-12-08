@@ -131,9 +131,11 @@ out of a randomly-named AppImage mount), Carla and the recorder are all group
 members, so none of them need a pattern to match
 and none get left behind. It sends SIGINT, then SIGTERM, then SIGKILL, each
 given a few seconds, and goes on to the next at once when everything left in the
-group ignores the one sent. A member that is stopped (SIGSTOP, a debugger) or
-in uninterruptible sleep acts on neither SIGINT nor SIGTERM, so once one is
-seen, half a second after a polite signal, SIGKILL is sent. Through the agent,
+group ignores the one sent. A member that is stopped (SIGSTOP, a debugger)
+acts on neither SIGINT nor SIGTERM until it is continued, so once one is seen,
+half a second after a polite signal, the group is sent SIGCONT, and SIGKILL if
+one is still stopped half a second later. A member in uninterruptible sleep
+(disk I/O) is left to finish. Through the agent,
 a `down` or `restart` while Sushi is not answering (a call to it has timed out
 and not returned) gives SIGINT half a second, then SIGKILL. It then checks, and
 tells you if anything survived.
