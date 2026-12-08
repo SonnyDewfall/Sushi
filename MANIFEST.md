@@ -10951,3 +10951,30 @@ run; qpwgraph may write `Exclusive=false` back to its own config when it
 saves its state), real Carla, Sushi and qpwgraph together, and anything on
 the rig. Linking dry while an unlinked Carla runs doubles the guitar if
 qpwgraph makes Carla's links later than its settle. *(2026-12-08)*
+
+**Sushi lists a pedal's ranges as whole numbers (found while researching
+#325-#327).** *Every live CC mapping with a fractional range was refused.*
+Sushi 1.3.0 plays a `cc_mappings` range as floats
+(`midi_dispatcher.cpp:122`) but lists it through `static_cast<int>`
+(`src/engine/controller/midi_controller.cpp:59-60`, into
+`control::MidiCCConnection`'s int fields; 1.4.0 still does). Seen on the
+real binary from the CI image, with elkpy 1.3.0 and 1.4.0: a config's
+0.25-0.75 mapping, and one connected live at 0.3-0.6, both list as 0 and 0
+over `GetAllCCInputConnections` and `GetCCInputConnectionsForProcessor`; 0
+and 1 list as themselves. `live._holds_cc` and the agent's
+`cc_disagreement` compared what Sushi listed with the mapping's own floats,
+so a volume pedal's mapping, always fractional, was "not there" after
+every live assignment: undone, and answered as a restart (the same run
+showed it). And a disconnect whose notice was lost was confirmed by the
+mapping's absence from a list that never showed it. A range end Sushi lists
+now matches within the old tolerance or as its whole part
+(`live.cc_range_reads_as`); in `cc_disagreement` each listed entry counts
+for one add at most, so a range moved from 0.5-0.8 to 0.6-0.9, which lists
+0-0 before and after, is still caught when the old one stays. What the
+read-back cannot do is tell two ranges with the same whole parts apart:
+said where it is defined. SaveSession's `midi_state` carries the floats, but
+its answer did not parse on the same binary ("Exception deserializing
+response!", 30 of 30 calls over 10 starts; one other run's parsed), so it is
+no way round, and the agent's add, remove and move, which read
+`SaveSession`, are worth a look of their own. **Not run**: a live assignment
+on the rig, and a real pedal through a live mapping. *(2026-12-08)*
