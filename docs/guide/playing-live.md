@@ -330,6 +330,11 @@ Touch the screen, move the mouse or press a key and the page comes straight
 back. That touch or key does nothing else: it will not press the key under
 your finger.
 
+It also shows by itself while a rig starts or restarts, such as a switch
+that cannot happen live: the few seconds of silence. It does not listen
+then, so it moves calmly on its own. The desk comes back as soon as the rig
+is up, or at once if the start failed, so you see what went wrong.
+
 It only runs on the rig's own laptop, in a browser open at
 `http://localhost:8029/` (or `http://127.0.0.1:8029/`), in a window at least
 900 pixels wide. Phones do not get it: they are for working the rig.
