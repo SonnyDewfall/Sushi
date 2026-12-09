@@ -179,18 +179,23 @@ stopping or stuck. It is kept through an amp restarted alone, whose links are
 not among them. A change is said on stderr and pushed to the pages:
 
 - links missing ("not linked now in …", at most six named, then "and N
-  more") once a second look `supervisor.LINKS_SETTLE` (2 s) after the first
-  finds the same ones missing, so a link qpwgraph remakes at once, or a
-  device gone for a moment, is not said. The advice follows qpwgraph: running,
-  a device that comes back is linked again by it, otherwise restart the rig;
-  gone, restart the rig (Save first if you've changed it);
-- "every link in … is made again" only when a look over the same children
-  finds them made: a child that exits takes its links out of the wanted ones,
-  and that is the crash's to say, not links made.
+  more"). `missing` holds only links missing from two looks in a row: a link
+  one look finds missing is looked at again `supervisor.LINKS_SETTLE` (2 s)
+  later, so a link qpwgraph remakes at once, or a device gone for a moment,
+  is not said, and one that comes and goes beside a link really gone does
+  not hold that one back. Looks go back to every 10 s once nothing waits to
+  be seen again. The advice follows qpwgraph: running, a device that comes
+  back is linked again by it, otherwise restart the rig; gone, restart the
+  rig (Save first if you've changed it);
+- "every link in … is made again" only of links that were said missing, and
+  only when a look over the same children finds them made: a child that exits
+  takes its links out of the wanted ones, and that is the crash's to say, not
+  links made.
 
 A look whose children changed while it was under way is dropped. Links the
-start already warned of ("… link(s) in … were not made") are kept on the
-first look without being said again. No look is taken while a child is
+start already warned of ("N link(s) in … were not made"; not the amp's own,
+"N of the amp's link(s) …") are kept, once two looks find them, without
+being said again, and their being made is not said either. No look is taken while a child is
 restarted alone, and a drop seen once before it is looked at afresh after.
 It says, it does not remake: with qpwgraph running a dropped link comes back
 in about 0.2 s; with it gone, a restart makes them. The page does not read

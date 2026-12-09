@@ -11320,13 +11320,15 @@ qpwgraph loaded (`rig.patchbay_links_now`: one `pw-link -l` and one
 `up` leaves them out, and the amp's own left to `amp_wiring`. /health's
 `supervisor.links` has the last look: `linked`, the `missing` links, the
 `patchbay` file and `at`, or `linked: null` with the `problem` when it could
-not be looked at. A drop is said in the log and pushed once a second look
-2 s later finds the same links missing (one look is not a drop: qpwgraph
-remakes a link in about 0.2 s), named six at most, with advice by whether
-qpwgraph still runs; links made again are said only when the same children
-are looked at, so a crash is not "made again"; a look whose children changed
-under it is dropped; links the start warned of are not said again on the
-first look; and `links` is null while the rig stops or is stuck. It says; it
+not be looked at. A link is kept as missing, said in the log and pushed
+once two looks in a row find it missing, the second 2 s after the first
+(one look is not a drop: qpwgraph remakes a link in about 0.2 s; and a link
+flapping beside it does not hold a real drop back), named six at most, with
+advice by whether qpwgraph still runs; links made again are said only when
+they were said missing and the same children are looked at, so a crash is
+not "made again"; a look whose children changed under it is dropped; links
+the start warned of (not the amp's own) are kept without being said again;
+and `links` is null while the rig stops or is stuck. It says; it
 does not remake. Each part was shown failing with it taken out.
 **Not run**: a real PipeWire and qpwgraph; tested with a stand-in
 `pw-link -l` and looks stood in. The 2 s settle is a guess, not measured.

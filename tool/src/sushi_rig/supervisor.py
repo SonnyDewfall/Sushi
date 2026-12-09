@@ -130,8 +130,8 @@ GRAPH_MISSES = 2
 # (the review), well inside a look.
 LINKS_EVERY = amp_live.WIRING_EVERY
 # A look finding links missing that the last did not is looked at again this
-# long after, and said only if that look finds the same ones missing (#347's
-# review): qpwgraph remakes a dropped link in about 0.2 s (the review of 4
+# long after, and each is kept as missing only if that look finds it missing
+# too (#347's review): qpwgraph remakes a dropped link in about 0.2 s (the review of 4
 # Dec), and a device re-enumerating or changing profile is gone for a moment.
 # Ten times the remake, and a drop is still said within about 12 s. A guess
 # with room in it, not measured on the rig.
@@ -193,8 +193,10 @@ def sushi_graph_problem(timeout: float = GRAPH_TIMEOUT) -> str | None:
             "the rig is SILENT until it is started again: restart the rig (Save first if you've changed it)")
 
 
-# The start's warning of links not made (`rig._unmade_link_problems`).
-_LINKS_NOT_MADE = re.compile(r"link\(s\) in .* were not made")
+# The start's warning of the patchbay's links not made
+# (`rig._unmade_link_problems`), and not of the amp's own ("N of the amp's
+# link(s) in ..."), which are not among the links looked at here.
+_LINKS_NOT_MADE = re.compile(r"\d+ link\(s\) in .* were not made")
 
 
 def _links_now(patchbay: Path, running: set[str]) -> dict[str, Any]:
@@ -680,11 +682,13 @@ class Held:
     links_task: "asyncio.Task | None" = None
     links_next: float = 0.0
     links: dict[str, Any] | None = None
-    # The children the look kept as `links` was of, a drop seen once and
-    # waiting to be seen again (`LINKS_SETTLE`), and whether the start
-    # warned of links not made (#347's review).
+    # The children of the look that last changed `links`; the links one
+    # look found missing, waiting for the next (`LINKS_SETTLE`); whether the
+    # links `links` has missing were said; and whether the start warned of
+    # links not made (#347's review).
     links_running: frozenset = frozenset()
-    links_pending: dict[str, Any] | None = None
+    links_pending: list = field(default_factory=list)
+    links_said: bool = False
     start_link_warned: bool = False
 
     @property
@@ -899,7 +903,7 @@ class Supervisor:
                 # warned of above, and now a rig's crashes like any other,
                 # since there is a state file for `restart` to bring back.
                 self._sweep(held)
-                held.start_link_warned = any(_LINKS_NOT_MADE.search(p) for p in problems)
+                held.start_link_warned = any(_LINKS_NOT_MADE.match(p) for p in problems)
                 held.ready = True
                 for exited in held.startup_exits:
                     # Seen before the state file existed: stamped with the run now.
@@ -1864,7 +1868,7 @@ class Supervisor:
         and no child of it is being restarted alone (its links are coming
         and going)."""
         if held.restarting:
-            held.links_pending = None  # a drop seen before is not of the rig after
+            held.links_pending = []  # a drop seen before is not of the rig after
         if held.stopping or not held.ready or held.restarting:
             return
         if held.links_task is not None and not held.links_task.done():
@@ -1884,12 +1888,20 @@ class Supervisor:
         #274). A look that fails is no finding, and one whose children
         changed while it looked is of a rig that is not there any more.
 
-        Said and pushed (#347's review): a drop once a look `links_settle`
-        seconds later finds the same links missing, not on one look; links
-        made again only when a look over the children that found them missing
-        finds them made, so a child that exits does not make its links "made
-        again"; and not a first look's links the start warned of already.
-        The same answer again is kept quietly."""
+        `missing` has the links missing from two looks in a row (#347's
+        review): a link one look finds missing is looked at again
+        `links_settle` seconds later and kept only if that look finds it
+        missing too, so a link qpwgraph remakes at once, or a device gone for
+        a moment, is not a drop, and one that comes and goes beside a link
+        really gone does not hold that one back. Looks go back to their own
+        pace once nothing waits to be seen again.
+
+        Said and pushed: links newly missing ("not linked now"), unless they
+        are the first found after a start that warned of links not made,
+        which are kept without a word; "every link … is made again" only of
+        links that were said missing, and only from a look over the children
+        that found them missing, so a child that exits does not make its
+        links "made again". The same again is kept quietly."""
         running = self._links_children(held)
         patchbay = rig_module._patchbay_in(held.launch.children, held.launch.root)
         try:
@@ -1905,28 +1917,39 @@ class Supervisor:
         if looked.get("problem"):
             said["problem"] = looked["problem"]
         before = held.links
-        if said["linked"] is False and not (before is not None and before["linked"] is False
-                                             and before["missing"] == said["missing"]):
-            quiet = before is None and held.start_link_warned
-            pending = held.links_pending
-            if not quiet and (pending is None or pending["missing"] != said["missing"]):
-                held.links_pending = said
-                held.links_next = min(held.links_next, self.world.clock() + self.world.links_settle)
-                return
-            held.links_pending = None
-            held.links, held.links_running = said, running
-            if not quiet:
-                self._say(f"not linked now in {patchbay.name}: {rig_module._links_shown(said['missing'])}. "
-                          f"A channel fed by one is silent; {self._links_advice(held)}")
-            self.changed()
+        if said["linked"] is None:
+            # No finding either way: kept for /health, and what waited is
+            # looked at afresh.
+            held.links_pending, held.links = [], said
+            if before is not None and before["linked"] is not None:
+                self.changed()
             return
-        held.links_pending = None
-        held.links, made_by = said, held.links_running
+        kept = list(before["missing"]) if before is not None and before["linked"] is False else []
+        new = [pair for pair in said["missing"] if pair not in kept]
+        sure = [pair for pair in new if pair in held.links_pending]
+        held.links_pending = [pair for pair in new if pair not in sure]
+        if held.links_pending:
+            held.links_next = min(held.links_next, self.world.clock() + self.world.links_settle)
+        missing = [pair for pair in kept if pair in said["missing"]] + sure
+        if before is None and not missing and held.links_pending:
+            return  # the first look's finding waits for the next
+        held.links = {**said, "linked": not missing, "missing": missing}
+        if before is not None and before["linked"] is not None and missing == kept:
+            return  # the same again
+        made_by, was_said = held.links_running, held.links_said
         held.links_running = running
-        if before is None or (before["linked"], before["missing"]) == (said["linked"], said["missing"]):
-            return
-        if said["linked"] is True and before["linked"] is False and made_by <= running:
-            self._say(f"every link in {patchbay.name} is made again")
+        if before is None and not missing:
+            return  # every link made at the first look: nothing new to push
+        if sure:
+            quiet = before is None and held.start_link_warned
+            held.links_said = was_said or not quiet
+            if not quiet:
+                self._say(f"not linked now in {patchbay.name}: {rig_module._links_shown(missing)}. "
+                          f"A channel fed by one is silent; {self._links_advice(held)}")
+        elif not missing:
+            if before["linked"] is False and was_said and made_by <= running:
+                self._say(f"every link in {patchbay.name} is made again")
+            held.links_said = False
         self.changed()
 
     @staticmethod
