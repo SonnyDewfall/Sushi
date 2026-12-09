@@ -11146,3 +11146,17 @@ for the second press's POST with `until`, which holds only if the click
 returns after the POST has reached the handler. With that POST sent
 300 ms after the click it timed out; with `pumped_until` it passed (3 of
 3), and 20 runs of 20 under 4 busy loops. *(2026-12-09)*
+
+*A read held, then answered 503, let through as it came.*
+`test_a_stale_press_whose_read_fails_says_so_sends_nothing_and_the_key_comes_back`
+held the page's reads of /undo in a route, stopped holding, then answered
+those held 503. The press's own read reaches the route only while
+Playwright is pumped, which can be after the click has returned; one that
+came after the holding stopped went through to the agent, was answered
+as Sushi would, and the drag was undone ("Undone: pedal", once in a full
+run). Each read held is now answered 503 until the press is over, and
+only then are reads let go. With the page's read of /undo sent 300 ms
+after the click, the old test failed 2 runs of 2 and the new one passed
+3 of 3; 20 runs of 20 under 4 busy loops. The other two tests that hold
+these reads let them through (`fallback`), as a late one goes anyway, so
+they have no such race. *(2026-12-09)*
