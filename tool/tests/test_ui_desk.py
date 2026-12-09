@@ -1603,8 +1603,9 @@ def test_a_get_waits_fifteen_seconds_for_health_forty_five_for_live_thirty_for_t
     out = rigjs(blank, """return [R.requestTimeout('GET', '/health'), R.requestTimeout('GET', '/live'),
       R.requestTimeout('GET', '/live/plugins'), R.requestTimeout('GET', '/live/log'),
       R.requestTimeout('GET', '/record'), R.requestTimeout('POST', '/live/bypass'), R.requestTimeout('POST', '/rig/switch'),
-      R.HEALTH_SLOW_MS];""")
-    assert out == [15000, 45000, 45000, 30000, 30000, None, None, 4000]
+      R.HEALTH_SLOW_MS, R.requestTimeout('POST', '/rig/mute')];""")
+    # Mute all's press 15 s (the re-review of #345): a hung one held the key faded, unsaid.
+    assert out == [15000, 45000, 45000, 30000, 30000, None, None, 4000, 15000]
     assert out[1] > 40000, "longer than the agent's own limits on reaching Sushi and its snapshot, so a slow Sushi is said in its words"
 
 
@@ -1620,7 +1621,7 @@ def test_the_agent_last_heard_is_said_while_it_is_not_answering_and_only_then(bl
         minutes: R.deskHeard(down, at, at + 125000).label, hours: R.deskHeard(down, at, at + 7300000).label,
         lamp: R.deskLamps(down, null, null, heard).find((l) => l.key === 'agent'),
         plain: R.deskLamps(down).find((l) => l.key === 'agent'),
-        // A /health still waiting: nothing to say for 4 s, then slow, counting.
+        // A poll still running: nothing to say for 4 s, then slow, counting.
         prompt: R.deskHeard(up, at, at + 9000, at + 5400), slow: R.deskHeard(up, at, at + 9000, at + 2600),
         slower: R.deskHeard(up, at, at + 80000, at + 5000).label,
         // Given up, it is when the agent was last heard, whatever is asked since.
@@ -1635,36 +1636,46 @@ def test_the_agent_last_heard_is_said_while_it_is_not_answering_and_only_then(bl
     assert out["lamp"]["title"] == out["plain"]["title"] + " Last heard from the agent 5 s ago."
     assert out["prompt"] is None
     assert out["slow"] == {"label": "Slow · 6 s", "slow": True, "title": (
-        "The agent has not answered for 6 s. The desk shows what it said last and keeps its keys; "
-        "past 15 s it is said not to answer.")}
+        "The agent has not answered for 6 s. The desk shows what it said last and keeps its keys.")}
     assert out["slower"] == "Slow · 1 min"
     assert out["downAsked"] == out["heard"]
 
 
-def test_mute_all_and_the_rig_shown_keep_to_what_the_agent_last_said_while_it_is_not_heard(blank):
+def test_mute_all_keeps_to_what_the_agent_last_said_while_it_is_not_heard(blank):
     """Review of #345: a /health not answered took Mute all to faded and
-    unlit ("No rig is up to mute") on a muted rig, and the Sender's rig to
-    no rig, dropping a fader's last move. Not heard is not an answer: an
-    answer that refuses (a status) is."""
+    unlit ("No rig is up to mute") on a muted rig. Not heard is not an
+    answer: an answer that refuses (a status) is."""
     out = rigjs(blank, """
       const up = {ok: true, status: 200, body: {agent: {}, rig: {running: true, muted: true, config_name: 'electric_board'}}};
       const unheard = {ok: false, status: 0, body: null, reason: 'the agent did not answer (no answer in 15 s)'};
       const refused = {ok: false, status: 500, body: null, reason: 'no'};
       const kept = {health: up, live: null};
       return {
-        heard: R.healthHeard(unheard, up) === up, refusedKept: R.healthHeard(refused, up) === up,
-        fresh: R.healthHeard(up, null) === up,
         unheard: R.agentUnheard(unheard), refused: R.agentUnheard(refused), answered: R.agentUnheard(up), none: R.agentUnheard(null),
         mute: R.muteView(unheard, null, kept), plain: R.muteView(up, null),
         refusedMute: R.muteView(refused, null, kept), noKept: R.muteView(unheard, null, null),
       };""")
-    assert out["heard"] and out["refusedKept"] and out["fresh"]
     assert (out["unheard"], out["refused"], out["answered"], out["none"]) == (True, False, False, False)
-    assert out["mute"]["muted"] is True and out["mute"]["can"] is True and out["mute"]["unheard"] is True
+    assert out["mute"]["muted"] is True and out["mute"]["can"] is True
     assert out["mute"]["title"] == out["plain"]["title"] + " The agent is not answering: this is as it last said, and a press is still sent."
     # An answer that refused is the agent's word, said as it was.
     assert out["refusedMute"]["can"] is False and out["refusedMute"]["muted"] is False
     assert out["noKept"]["can"] is False
+
+
+def test_a_mute_press_past_its_limit_is_said_not_confirmed_as_it_may_have_landed(blank):
+    """The re-review of #345: a hung POST /rig/mute held the key faded with
+    no words, and landed whenever the agent got to it. Past 15 s the press
+    is said not confirmed: it may or may not have landed."""
+    out = rigjs(blank, """
+      const late = {ok: false, status: 0, body: null, timedOut: true, reason: 'the agent did not answer (no answer in 15 s)'};
+      const gone = {ok: false, status: 0, body: null, reason: 'the agent did not answer (Failed to fetch)'};
+      return [R.muteOutcome(true, late), R.muteOutcome(false, late), R.muteOutcome(true, gone)];""")
+    assert out[0] == {"ok": False, "title": "Not confirmed", "reason": (
+        "the agent did not answer in 15 s, so Mute all may or may not have landed: the key shows what the agent says next")}
+    assert out[1]["title"] == "Not confirmed" and "so the unmute may or may not have landed" in out[1]["reason"]
+    # Refused at once (the agent gone), it did not land: said as before.
+    assert out[2] == {"ok": False, "title": "Not muted", "reason": "the agent did not answer (Failed to fetch)"}
 
 
 def hang_health(p):
@@ -1819,6 +1830,99 @@ def test_an_agent_slow_to_answer_keeps_the_desk_as_it_last_said_and_says_it_is_s
         assert running and all(running), running
         expect(p.locator(".desk-rig-measured")).not_to_have_text(re.compile(r"^Slow"), timeout=9000)
         p.unroute_all(behavior="wait")
+        page.close()
+
+
+def waited(p, check, timeout=5.0):
+    """Wait for `check` on what a route or event handler has seen, the
+    page's own wait between checks so Playwright delivers them."""
+    deadline = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < deadline, "not within the time"
+        p.wait_for_timeout(20)
+
+
+def let_go(routes):
+    for route in routes:
+        try:
+            route.abort()
+        except Exception:  # noqa: BLE001 - the page gave it up already
+            pass
+
+
+def test_a_polls_slow_health_is_said_slow_though_a_pushs_own_health_was_answered_meanwhile(browser):
+    """The re-review of #345: a push's own read of /health (a pedal's
+    "midi", `readLights`) answered while the poll's still waited, and the
+    one slot both kept was cleared by it: Up and Unmeasured for 15 s, no
+    Slow, then Not answering. Slow is the poll's."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        held = []
+        p.route("**/health", lambda route: held.append(route))
+        waited(p, lambda: len(held) == 1)
+        held[0].continue_()  # a poll's: it ends, and the next is a second away
+        p.wait_for_timeout(300)
+        s.agent.events.publish("midi")  # its own /health, then the next poll's
+        waited(p, lambda: len(held) == 3)
+        asked = time.monotonic()
+        held[1].continue_()  # the push's, answered; the poll's still waits
+        said = p.locator(".desk-rig-measured")
+        expect(said).to_have_text(re.compile(r"^Slow · \d+ s$"), timeout=9000)
+        assert time.monotonic() - asked < 7, "from 4 s of the poll"
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        p.unroute("**/health")
+        let_go(held[2:])
+        page.close()
+
+
+def test_a_poll_held_on_live_is_said_slow_from_four_seconds(browser):
+    """The re-review of #345: a poll held on GET /live (the agent stuck on
+    a read of Sushi) said nothing for its 45 s: Up, unchanged. Slow is
+    the poll's, every question of it."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        held = []
+        p.route("**/live", lambda route: held.append(route) if route.request.method == "GET" else route.continue_())
+        waited(p, lambda: len(held) == 1)
+        asked = time.monotonic()
+        said = p.locator(".desk-rig-measured")
+        expect(said).to_have_text(re.compile(r"^Slow · \d+ s$"), timeout=9000)
+        assert time.monotonic() - asked < 7, "from 4 s of the poll"
+        until(lambda: int(said.inner_text().split()[-2]) >= 6, timeout=4)  # counting
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        p.unroute("**/live")
+        let_go(held)
+        expect(said).not_to_have_text(re.compile(r"^Slow"), timeout=9000)
+        page.close()
+
+
+def test_a_mute_press_the_agent_does_not_answer_says_sending_then_not_confirmed(browser):
+    """The re-review of #345: a POST /rig/mute left unanswered held Mute all
+    faded with no words, for as long as it lasted. Now the line says
+    Sending while it waits, and at 15 s Not confirmed, that it may or may
+    not have landed; the key is pressable again."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        mute = p.locator(".desk-mute")
+        expect(mute).to_have_attribute("aria-pressed", "false")
+        held = []
+        p.route("**/rig/mute", lambda route: held.append(route))
+        pressed = time.monotonic()
+        mute.click()
+        waited(p, lambda: len(held) == 1)
+        assert held[0].request.post_data_json == {"muted": True}
+        line = p.locator(".desk-msg-text")
+        expect(line).to_have_text("Sending…")
+        expect(mute).to_be_disabled()
+        expect(line).to_have_text("Not confirmed", timeout=20000)
+        assert 14 <= time.monotonic() - pressed < 19, "at its 15 s limit"
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(r"Mute all may or may not have landed"))
+        expect(mute).to_be_enabled()
+        p.unroute("**/rig/mute")
+        let_go(held)
         page.close()
 
 
