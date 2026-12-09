@@ -276,7 +276,7 @@ const state = {
     stale: false, writes: 0, timer: null, reading: false, waiting: [] },
   // Mute all (#224): a tap in flight, and what the last tap said (with its
   // time, gone after R.NOTICE_MS when it worked).
-  muteUi: { pending: false, said: null },
+  muteUi: { pending: false, asked: null, said: null },
   // Setlists (#224, part 3): the rig column's side ("rigs" or "setlists"),
   // GET /setlists (when, and for what it was read: `setlistsDue`), and the
   // panel: the setlist open and its GET /setlists/<name>, the song chosen
@@ -293,12 +293,12 @@ const state = {
   liveAt: null, liveAsked: true,
   pollAgain: false,          // a push or a kick came while a poll was in flight: poll again when it ends
   stream: null, streamed: false,  // the EventSource (#139), and whether it has opened once
-  // When /health last had an answer of any kind, and when the one still
-  // waiting was asked (null for none), by `performance.now()` (B2a,
-  // `R.deskHeard`). `heard`: the last answered poll's {health, live}
-  // (`R.healthHeard`), what Mute all and the Sender keep to while the
-  // agent is not heard (review of #345).
-  heardAt: null, healthAskedAt: null, heard: { health: null, live: null },
+  // When /health last had an answer of any kind, and when the poll still
+  // running began (null for none), by `performance.now()` (B2a,
+  // `R.deskHeard`). `heard`: the last answered poll's {health, live}, what
+  // Mute all and the Sender keep to while the agent is not heard (review of
+  // #345).
+  heardAt: null, pollAt: null, heard: { health: null, live: null },
   // This page's own writes in flight and when the last ended; a push waiting,
   // its timer, and when a push last read the rig: see `pushed`.
   writing: 0, lastWriteEnd: -Infinity, pushWaiting: false, pushTimer: null, pushedAt: -Infinity,
@@ -336,7 +336,6 @@ async function request(method, path, body) {
   const control = limit ? new AbortController() : null;
   let timedOut = false;
   const timer = control ? setTimeout(() => { timedOut = true; control.abort(); }, limit) : null;
-  if (path === "/health") state.healthAskedAt = performance.now();
   try {
     const response = await fetch(path, {
       method, cache: "no-store",
@@ -362,10 +361,9 @@ async function request(method, path, body) {
   } catch (error) {
     if (writes) state.elsewhereBlindUntil = Date.now() + ELSEWHERE_BLIND_MS;
     const said = timedOut ? `no answer in ${limit / 1000} s` : error.message;
-    return { ok: false, status: 0, body: null, reason: `the agent did not answer (${said})` };
+    return { ok: false, status: 0, body: null, timedOut, reason: `the agent did not answer (${said})` };
   } finally {
     clearTimeout(timer);
-    if (path === "/health") state.healthAskedAt = null;
     if (writes) { state.writing -= 1; state.lastWriteEnd = Date.now(); undoPressesGo(); }
   }
 }
@@ -377,7 +375,7 @@ async function request(method, path, body) {
 // the rig changes cannot be stopped here.
 const sender = new R.Sender((call) => request("POST", call.path, call.json), {
   pollSeq: () => state.pollSeq,
-  // The rig last heard (`R.healthHeard`): a /health not answered is not
+  // The rig last heard (`state.heard`): a /health not answered is not
   // another rig, and drops no queued move (review of #345).
   run: () => JSON.stringify(rigIdentity(state.heard.health)),
   onFailure: (key, result) => {
@@ -705,6 +703,9 @@ function freshWiring() {
 async function poll() {
   if (state.polling) return;
   state.polling = true;
+  // Slow is the poll's, every question of it (`R.deskHeard`): only it sets
+  // and clears this, so a push's own /health ending meanwhile hides nothing.
+  state.pollAt = performance.now();
   clearTimeout(state.timer);
   const seq = ++state.pollSeq;
   try {
@@ -810,6 +811,7 @@ async function poll() {
     }
   } finally {
     state.polling = false;
+    state.pollAt = null;
     state.timer = setTimeout(poll, POLL_MS);
     // A change pushed or kicked while this poll was reading may be newer than
     // what it read: read again now, not in a second. A microtask, not a
@@ -1506,6 +1508,7 @@ async function setMuted(muted) {
   const ui = state.muteUi;
   if (ui.pending) return;
   ui.pending = true;
+  ui.asked = muted;
   render();
   let answer;
   try {
@@ -1516,7 +1519,8 @@ async function setMuted(muted) {
   }
   const said = R.muteOutcome(muted, answer);
   if (!said.ok) {
-    fail(said.title, answer);
+    // Past its limit (`R.MUTE_TIMEOUT_MS`) the press may have landed: said so.
+    fail(said.title, { ...answer, reason: said.reason });
     ui.said = null;
   } else {
     // A mute is said by the band while it holds; an Unmute, or a mute
@@ -8292,7 +8296,7 @@ function deskPastItems(past) {
 let deskHeardDrawn = null;
 setInterval(() => {
   if (state.screen !== "desk" || !state.health) return;
-  const heard = R.deskHeard(state.health, state.heardAt, performance.now(), state.healthAskedAt);
+  const heard = R.deskHeard(state.health, state.heardAt, performance.now(), state.pollAt);
   if ((heard ? heard.label : null) !== deskHeardDrawn) render();
 }, 500);
 
@@ -8350,7 +8354,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   deskText(regions.rigWord, rig.word);
   // While the agent is not answering, when it was last heard, in
   // "Unmeasured"'s place (B2a): a stale page says how stale it is.
-  const heard = R.deskHeard(health, state.heardAt, performance.now(), state.healthAskedAt);
+  const heard = R.deskHeard(health, state.heardAt, performance.now(), state.pollAt);
   deskHeardDrawn = heard ? heard.label : null;
   const measured = heard || R.deskMeasured(health, live);
   deskText(regions.rigMeasured, measured.label);
@@ -8388,6 +8392,11 @@ function renderDesk(regions, model = null, unsaved = null) {
       title: mute.by ? `Muted by ${mute.by}` : "Muted", detail: mute.title });
   }
   if (ui.said) actResult({ id: actId(ui.said, "m"), ok: ui.said.ok, title: ui.said.title, detail: ui.said.detail });
+  // A press still waiting for the agent (up to `R.MUTE_TIMEOUT_MS`), said.
+  if (ui.pending) {
+    actResult({ id: actId(`mute sending ${ui.asked}`, "m"), ok: true, title: "Sending…",
+      detail: `${ui.asked ? "Mute all" : "Unmute"}: waiting for the agent's answer.` });
+  }
 
   const mode = R.deskMode(state.locked, state.armed);
   for (const [el, m] of [[regions.play, mode.play], [regions.edit, mode.edit]]) {
