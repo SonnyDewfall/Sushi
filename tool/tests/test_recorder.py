@@ -117,10 +117,11 @@ def test_a_stalled_writer_loses_frames_from_every_stem_alike_and_says_so(tmp_pat
     share one ring — which is what the take's offset relies on."""
     import threading
 
-    release = threading.Event()
+    release, stalled_now = threading.Event(), threading.Event()
     real_write = signals.WavWriter.write
 
     def stalled(self, block):
+        stalled_now.set()
         release.wait()
         real_write(self, block)
 
@@ -128,7 +129,15 @@ def test_a_stalled_writer_loses_frames_from_every_stem_alike_and_says_so(tmp_pat
     audio = source(1.0, 2)
     rec = Recorder([(tmp_path / "a.wav", 1), (tmp_path / "b.wav", 1)], SR, Q, headroom_s=0.1)
     rec.start()
-    for block in blocks(audio):
+    # The writer stalls on the take's first block, so the ring fills and
+    # what is pushed past it is dropped: one dropout, at the end. Pushed all
+    # at once, a writer thread slow to start took its first block only once
+    # the ring had overflowed, the producer kept what fitted after it, and
+    # the files held a second stretch from later in the take.
+    pushed = blocks(audio)
+    rec.push(next(pushed))
+    assert stalled_now.wait(10), "the writer took the first block"
+    for block in pushed:
         rec.push(block)
     release.set()
     result = rec.stop()
