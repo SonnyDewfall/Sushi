@@ -11117,3 +11117,21 @@ state file's setlist and its `up` names the rig it brings up, as the real
 ones do; every test's kept record is written to its own folder (conftest).
 Tests: `test_agent_setlist_kept.py` (18) and `test_ui_desk_in_setlist.py`.
 **Not run** on the rig, a real FBV or a phone. *(2026-12-08)*
+
+**Flaky desk tests: values read once from a page that redraws.** *A
+profile on another plugin of the same name (#328's CI run).*
+`test_a_rig_with_the_same_names_and_another_plugin_gets_that_plugins_profile_on_the_desk`
+took what the delay should show from the overdrive's dial names, read
+once (`all_inner_texts`) right after the rig changed. A page that has
+seen another rig holds every unit back until that rig's plugins are
+read, so both units are empty for a moment, then drawn together; read
+in that moment, the names were none, and once the moment was over the
+delay's Drive, Level and Tone never matched them (CI: "expected [] ...
+14 x resolved to 3 elements"). The names are now read before the change,
+once drawn, and both units are waited for to show them after it.
+Reproduced by holding the first plugins read after the change back for
+a second and taking the names inside that moment: the old test failed
+as on CI (by rig name and by start time); the new one passed 3 runs of
+3. 20 runs of the old test and 20 of the new under 4 busy loops: 60 of
+60 passed each (the old one failed once of 3 here on a cold first
+run). *(2026-12-09)*
