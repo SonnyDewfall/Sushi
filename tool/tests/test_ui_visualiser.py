@@ -193,12 +193,15 @@ def test_stopped_by_a_glitch_or_unable_to_start_has_its_own_few_words(blank):
     as if the visualiser had been switched off."""
     out = rigjs(blank, """const t = R.visualiserTripped({count: 2, run: 'a'}, {count: 3, run: 'a'});
       const broken = 'Off: butterchurn could not draw here (no WebGL 2). Reload the page to try again.';
+      const lost = "Off: the browser took the visualiser's graphics away twice (WebGL context lost). Reload the page to try again.";
       return {tripped: R.visualiserShort(t), broken: R.visualiserShort(broken), off: R.visualiserShort('Off.'),
+              lost: R.visualiserShort(lost), keyLost: R.deskVisualiserKey({why: lost}, false).off.text,
               other: R.visualiserShort('Starts only while a rig is running.'),
               keyTripped: R.deskVisualiserKey({why: t}, false).off.text,
               keyBroken: R.deskVisualiserKey({why: broken}, false).off.text};""")
     assert out["tripped"] == out["keyTripped"] == "Stopped by a glitch"
     assert out["broken"] == out["keyBroken"] == "Could not start here"
+    assert out["lost"] == out["keyLost"] == "Graphics lost", "it started: not 'could not start' (#333's re-review)"
     assert out["off"] == "Off.", "the setting, switched off"
     assert out["other"] == "Starts only while a rig is running."
 
@@ -1735,6 +1738,9 @@ def test_whether_a_rig_was_up_is_kept_from_before_the_command_was_seen(blank):
         missed: step([h(null, true), h('restart', false), h(null, false, false), h('restart', false), h(null, true)]),
         firstMissed: R.visualiserCommand(null, h(null, false, false)),
         opened: step([h('restart', false)]),
+        afterStop: step([h(null, true), h('down', true), h('undo', false), h('undo', false), h(null, false)]),
+        afterStopRevert: step([h(null, true), h('down', true), h('revert', false), h(null, false)]),
+        afterSave: step([h(null, true), h('save', true), h('restart', false), h(null, true)]),
       };""")
     assert out["restart"] == [False, True, True, False]
     assert out["seenUp"] == [False, False, True, False], "seen first while the rig was still up"
@@ -1743,6 +1749,10 @@ def test_whether_a_rig_was_up_is_kept_from_before_the_command_was_seen(blank):
     assert out["missed"] == [False, True, True, True, False], "one unanswered poll keeps the showing (#333's review)"
     assert out["firstMissed"] == {"busy": None, "wasUp": False, "running": False, "restarting": False}
     assert out["opened"] == [False], "a page opened mid-command does not know a rig was up"
+    # #333's re-review: an answer read mid-Stop, the rig still up, is no answer between commands.
+    assert out["afterStop"] == [False] * 5, "an undo after a Stop, with no rig, brings none up"
+    assert out["afterStopRevert"] == [False] * 4
+    assert out["afterSave"] == [False] * 4, "not known: only an answer between commands says"
 
 
 def test_while_a_rig_is_brought_up_the_gate_asks_neither_for_a_rig_nor_the_microphone(blank):
@@ -2094,6 +2104,28 @@ def test_a_browser_that_cannot_show_it_fades_the_key_from_the_start(opened, why)
     expect(p.locator(".desk-msg-text")).to_have_text(re.compile("software" if why == "software" else "told not to"))
     p.wait_for_timeout(600)
     assert v.state()["attempts"] == 0 and v.state()["phase"] == "off"
+
+
+# The microphone's permission refused, and a test can change it as the
+# browser's site settings would: `window.allowMic()` fires its onchange.
+DENIED_THEN = """(() => { const real = navigator.permissions.query.bind(navigator.permissions);
+  const status = {state: 'denied', onchange: null};
+  window.allowMic = () => { status.state = 'granted'; if (status.onchange) status.onchange(); };
+  navigator.permissions.query = (d) => d && d.name === 'microphone' ? Promise.resolve(status) : real(d); })();"""
+
+
+def test_a_microphone_allowed_after_the_page_loaded_brings_the_key_back(opened):
+    """#333's re-review: refused at load, the key is faded; allowed then in
+    the browser's settings, the key is pressable again without a reload."""
+    v = opened(width=1280, height=800, settings={"idle": 600}, init=[DENIED_THEN])
+    p = v.page
+    key = vis_key(p)
+    expect(key).to_have_attribute("aria-disabled", "true")
+    expect(key).to_have_attribute("title", re.compile("told not to let this page hear"))
+    p.evaluate("window.allowMic()")
+    expect(key).to_have_attribute("aria-disabled", "false")
+    key.click()
+    assert v.shown()["cause"] == "now"
 
 
 def test_a_show_now_refused_at_its_start_says_why_on_the_line(opened):

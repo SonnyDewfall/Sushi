@@ -3787,8 +3787,10 @@ export function visualiserRigRunning(health) {
 // The agent's commands (its `busy`) that bring a rig up. A Start (`up`)
 // brings one from nothing. The rest can take a rig down and bring it, or
 // the next, back (agent.py: each runs a restart or a switch by restart),
-// so they bring a rig up only when one was up as they began: with none,
-// each is refused at once ("nothing to restart", `no_rig`). Every other
+// so they bring a rig up only when one was up as they began. With none,
+// none of them brings one: a restart or a switch is refused ("nothing to
+// restart", `no_rig`), and a revert, or an undo of a file's write, writes
+// the file alone, which can take a moment. Every other
 // command (a Stop, a setlist's or a rig file's edit, a save, the amp's
 // model, the pedals followed) never brings a rig up, and runs with none.
 export const VISUALISER_STARTS = ["up"];
@@ -3824,7 +3826,11 @@ export function visualiserCommand(prior, health) {
   const raw = (health.body.agent || {}).busy;
   const busy = typeof raw === "string" && raw !== "" ? raw : null;
   const running = !!(health.body.rig || {}).running;
-  const wasUp = !busy ? false : prior && prior.busy === busy ? prior.wasUp : !!(prior && prior.running);
+  // Only an answer between commands says whether a rig was up as this one
+  // began: one read in another command's middle (a Stop's, the rig still up)
+  // says nothing of it, so not up (#333's review).
+  const wasUp = !busy ? false : prior && prior.busy === busy ? prior.wasUp
+    : !!(prior && prior.busy === null && prior.running);
   return { busy, wasUp, running, restarting: visualiserRestarting(health, wasUp) };
 }
 
@@ -8340,9 +8346,13 @@ export function deskVisualiser(v) {
 // "Off", as if it had been switched off (#333's review).
 export const VISUALISER_TRIPPED_SHORT = "Stopped by a glitch";
 export const VISUALISER_BROKEN_SHORT = "Could not start here";
+export const VISUALISER_LOST_SHORT = "Graphics lost";
 export function visualiserShort(why, max = 40) {
   if (typeof why !== "string" || !why) return "";
   if (why.startsWith("Stopped: the rig glitched")) return VISUALISER_TRIPPED_SHORT;
+  // It started, and the browser took its graphics away twice (screensaver.js's
+  // `lostContext`): not "could not start".
+  if (why.startsWith("Off: the browser took the visualiser's graphics away")) return VISUALISER_LOST_SHORT;
   if (why.startsWith("Off: ")) return VISUALISER_BROKEN_SHORT;
   return shortSaid(why, max);
 }
