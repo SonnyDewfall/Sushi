@@ -28,7 +28,7 @@ import pytest
 pytest.importorskip("aiohttp")
 
 from test_ui import (  # noqa: E402,F401
-    FIRST, Watched, blank, browser, expect, no_sideways_scroll, record_served, rigjs, served,
+    FIRST, Watched, blank, browser, count_fetches, expect, no_sideways_scroll, record_served, rigjs, served,
     stage_page,
 )
 from test_ui_rigbin import pause_clock  # noqa: E402
@@ -53,6 +53,7 @@ def rack(browser, served, width=1280, clock=False):
     page.page.on("request", lambda r: page.asked.append(r.url[len(served.url):]))
     if clock:
         page.page.clock.install()
+        count_fetches(page.page)
     page.page.goto(served.url + "/#rack")
     page.page.wait_for_selector("section.takes h2")
     if clock:

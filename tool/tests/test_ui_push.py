@@ -25,7 +25,7 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from test_ui import browser, count_fetches, expect, run_clock, served, slider, until  # noqa: E402,F401
+from test_ui import browser, count_fetches, expect, fetches_settled, run_clock, served, slider, until  # noqa: E402,F401
 from ui_fake import Served  # noqa: E402
 
 from sushi_rig import agent_client  # noqa: E402
@@ -56,8 +56,11 @@ class Watching:
         self.page.goto(served.url + url)
 
     def freeze(self):
+        # Nothing in flight as the clock is moved to the pause, and the pause
+        # a millisecond on: Playwright's Python clock takes seconds.
+        fetches_settled(self.page)
         now = self.page.evaluate("() => Date.now()")
-        self.page.clock.pause_at(now + 1)
+        self.page.clock.pause_at((now + 1) / 1000)
         self.wait(500)  # a poll already reading when the clock stopped ends
         self.asked.clear()
 

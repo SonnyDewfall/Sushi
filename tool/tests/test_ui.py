@@ -20,6 +20,7 @@ import copy
 import re
 import time
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -1170,10 +1171,12 @@ parameters:
 # the clock is installed, before the page loads.
 
 # What the page has in flight that a jump could abort: each fetch given a
-# signal (a GET, with its time limit; a write has none, and may be held as
-# long as a test likes), from the moment it is asked until its body has come
-# or it failed. EventSource is not a fetch, so the push stream (#139), which
-# never ends, is not counted.
+# signal, which the page aborts by a timer of its own (a GET's limit,
+# `R.requestTimeout`; Mute all's press; the visualiser's tap, POST
+# /visualiser/tap), from the moment it is asked until its body has come or it
+# failed. A fetch with no signal (most writes, which may be held as long as a
+# test likes) no jump can cut off, so it is not counted. EventSource is not a
+# fetch, so the push stream (#139), which never ends, is not counted.
 COUNT_FETCHES = """(() => {
   if (window.__fetching) return;
   const fetching = window.__fetching = new Map();
@@ -1200,14 +1203,13 @@ def count_fetches(target):
 
 def fetches_settled(page, held=(), timeout=10.0):
     """Wait, in real time, for every fetch the page has in flight that a
-    jump could abort (`COUNT_FETCHES`) to come back, but those to a path in
-    `held`, which the test holds itself (a
-    `route` it never answers). The page's clock does not move meanwhile."""
+    jump could abort (`COUNT_FETCHES`) to come back, but those whose path is
+    one in `held`, which the test holds itself (a `route` it never answers). The page's clock does not move meanwhile."""
     deadline = time.monotonic() + timeout
     while True:
         flying = page.evaluate("() => window.__fetching ? [...window.__fetching.values()] : null")
         assert flying is not None, "the page counts no fetches: count_fetches(it) before it loads"
-        left = [url for url in flying if not any(url.split("?")[0].endswith(path) for path in held)]
+        left = [url for url in flying if urlsplit(urljoin(page.url, url)).path not in held]
         if not left:
             return
         assert time.monotonic() < deadline, f"still in flight: {left}"
@@ -1810,6 +1812,7 @@ def stage_page(browser, served, clock=False):
     page.page.on("pageerror", lambda error: page.errors.append(str(error)))
     if clock:
         page.page.clock.install()
+        count_fetches(page.page)
     page.page.goto(served.url + "/#stage")
     return page
 

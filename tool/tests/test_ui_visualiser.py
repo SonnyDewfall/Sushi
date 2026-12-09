@@ -732,8 +732,8 @@ class VPage:
         the fake clock leaves the page's resource timing empty)."""
         return [url.split("?")[0].split("/")[-1] for url in self.requested]
 
-    def advance(self, ms):
-        run_clock(self.page, ms)
+    def advance(self, ms, held=()):
+        run_clock(self.page, ms, held=held)
 
     def until(self, condition, timeout=15000):
         """Until `condition` (a function's source) holds in the page: polled
@@ -1525,16 +1525,15 @@ def test_a_broken_shader_is_caught(opened):
 
 
 def test_the_random_order_on_the_clock_never_repeats_and_keeps_its_times(opened):
-    """On the fake clock, paused once the page is up so that only the test
-    moves it (an installed clock runs on with the wall between calls: PR
-    #201's review), seeded: each look's time is between 30 and 60 s; 400 ms
+    """On the fake clock, paused once the page is up (`VPage`) so that only
+    the test moves it (an installed clock runs on with the wall between
+    calls: PR #201's review), seeded: each look's time is between 30 and 60 s; 400 ms
     before it is up the look is still on, and within a frame or two of it
     the next is, never the same one. The long stretch is jumped
     (fast_forward, paused still): run_for over it would draw some 1400 of
     butterchurn's frames a look in software."""
     v = opened(clock=True, init=[seeded(7)])
     v.shown()
-    v.page.clock.pause_at((v.page.evaluate("Date.now()") + 1000) / 1000)  # seconds, in Playwright's Python
     v.advance(100)
     shown = []
     for _ in range(8):
