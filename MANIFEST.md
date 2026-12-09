@@ -11165,3 +11165,21 @@ from a recorded `pw-dump` and stand-ins, not a PipeWire restarted under a
 rig; no disk has been filled under a real take. The page shows the graph
 problem as the supervisor's fault on the Agent lamp and does not yet word
 the record bar's `error` or `space`. *(2026-12-08)*
+
+**Every patchbay link looked at while a rig plays (rig review of 4 Dec,
+B2e).** *Before:* the agent looked at the amp's two links every 10 s and at
+nothing else. A link dropped while qpwgraph was not running (the monitors,
+say) was never made again, the channel it fed was silent, and /health said
+the amp was wired and nothing more. *Now:* every 10 s while a rig the agent
+holds plays, the supervisor takes one look at every link of the patchbay
+qpwgraph loaded (`rig.patchbay_links_now`: one `pw-link -l` and one
+`pw-dump`, no waiting), with the links of children not running left out as
+`up` leaves them out, and the amp's own left to `amp_wiring`. /health's
+`supervisor.links` has the last look: `linked`, the `missing` links, the
+`patchbay` file and `at`, or `linked: null` with the `problem` when it could
+not be looked at. A change is said in the log and pushed to the pages. It
+says; it does not remake. Each part was shown failing with it taken out.
+**Not run**: a real PipeWire and qpwgraph; tested with a stand-in
+`pw-link -l` and looks stood in. The page does not read `links` yet: it is
+for the Links lamp. A rig the agent did not start is not looked at.
+*(2026-12-08)*
