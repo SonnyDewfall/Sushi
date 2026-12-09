@@ -538,6 +538,7 @@ def test_a_half_typed_level_is_kept_through_a_poll_a_channel_added_and_given_bac
         handle = field.element_handle()
         p.wait_for_timeout(1500)  # a poll or more
         s.rig.add_track("keys")
+        s.push()  # as the agent pushes the restart that brings it
         expect(p.locator('.desk-strip[data-channel="keys"]')).to_be_attached()
         assert handle.evaluate("(e) => e.isConnected && document.activeElement === e"), "kept, with the focus"
         expect(field).to_have_value("-9")
@@ -546,6 +547,7 @@ def test_a_half_typed_level_is_kept_through_a_poll_a_channel_added_and_given_bac
             s.rig.chains["vocal"] = [x if x != "vocal_send" else "vocal_send2" for x in s.rig.chains["vocal"]]
             for table in (s.rig.info, s.rig.bypassed, s.rig.classes):
                 table["vocal_send2"] = table.pop("vocal_send")
+        s.push()
         until(lambda: handle.evaluate("(e) => !e.isConnected"))
         field = level(p, "vocal")
         expect(field).to_have_value("-9")
@@ -731,6 +733,7 @@ def test_nothing_moves_as_a_mono_mark_comes_and_goes(browser, size):
                     chain = [x for x in s.rig.chains["board"] if x != "verb"]
                     chain.insert(0 if where == "first" else chain.index("delay"), "verb")
                     s.rig.chains["board"] = chain
+                s.push()  # as the agent pushes the restart that moves it
             return go
 
         def after(p):

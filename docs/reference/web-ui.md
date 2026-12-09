@@ -764,7 +764,9 @@ and a push reads `/live` at once, as does a gesture of the page's own. With
 the stream down, or no good answer of this run held, it reads it every
 second as before. A change Sushi makes that the agent neither makes nor
 hears (a MIDI device linked to Sushi by hand, which the agent does not
-listen to) shows up to 5 s late. Load and xruns come from `GET /rig/load`, asked every two seconds
+listen to) shows up to 5 s late, and so does Sushi going quiet
+("Sushi unreachable"), which no one pushes: a crash the supervisor records
+is pushed. Load and xruns come from `GET /rig/load`, asked every two seconds
 while a rig is up: one `pw-top -b -n 2` at a time, its sample shared by every page
 asking within 1.5 s, so two pages do not keep pw-top running beside the rig. The Load plate's load is the rig's nodes' share of the
 block (B/Q, summed as `sushi-rig top` sums it) against the block's length from

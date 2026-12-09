@@ -123,6 +123,7 @@ def test_a_channel_that_leaves_the_rig_leaves_its_tab_for_the_first(browser, ser
     is_selected(p, "keys")
     with served.rig.lock:
         del served.rig.chains["keys"]
+    served.push()  # as the agent pushes the restart that takes it
     expect(p.locator(".desk-rack").get_by_role("tab")).to_have_text(["board", "vocal", "Master"])
     is_selected(p, "board")
     expect(shown(p)).to_have_text(["overdrive", "octave", "delay"])

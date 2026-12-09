@@ -386,7 +386,10 @@ def test_sushi_not_answering_says_so_and_what_to_press_until_it_answers(browser)
             raise LiveError(GONE)
 
         s.rig.connect = refuse
-        expect(line(p)).to_have_text("Sushi unreachable · Stop, then Start")
+        # Sushi gone quiet is nothing the agent pushes: with the push stream
+        # open the page's next read of /live, within 5 s and its poll's
+        # second (A3), is the first to hear it.
+        expect(line(p)).to_have_text("Sushi unreachable · Stop, then Start", timeout=7000)
         title = p.locator(".desk-msg").get_attribute("title")
         assert "SushiUnavailableError" in title and title.endswith(f"\n{TODO}"), title
         assert "SushiUnavailableError" not in p.locator(".desk-screen").inner_text()

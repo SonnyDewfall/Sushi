@@ -11266,5 +11266,14 @@ CC the running rig's cc_mappings map (`moves_sushi`, read in the code). The
 agent's half, one held Sushi connection instead of one per request, is
 not in this. Tests: the decision; a page's reads over 10 s of its clock,
 one to three of `/live` with the stream open (ten without the change) and
-ten with it refused, as before. **Not run** on the rig: the saving in CPU is not
+ten with it refused, as before; and a change at Sushi that nothing pushes
+(the delay bypassed at the fake, as something outside the agent would)
+shown within 5 s of the page's clock with the stream open, so the slower
+path stays in sight. The browser tests that changed the fake Sushi
+directly, standing in for a pedal, a restart or a crash, leaned on the
+second's read; they now push as the agent does for those (`Served.push`:
+`live`, or `supervisor` for a crash recorded), found by running them all
+with the stream's read at 60 s. One stands for what no agent pushes,
+Sushi gone quiet: its line waits 7 s for "Sushi unreachable", the 5 s and
+a poll's second. **Not run** on the rig: the saving in CPU is not
 measured. *(2026-12-09)*
