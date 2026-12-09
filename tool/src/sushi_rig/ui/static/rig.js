@@ -3712,7 +3712,10 @@ export function helpLink(which, screen) {
 // decisions.
 
 export const VISUALISER = {
-  idleDefault: 10,     // seconds without input before it starts
+  // Seconds without input before it starts: 30 since 8 Dec 2026, the owner's
+  // (10 before). A browser that kept its own idle time keeps it
+  // (`visualiserSettings` reads what was kept first).
+  idleDefault: 30,
   idleMin: 3,
   idleMax: 600,
   minWidth: 900,       // CSS px: a phone's stage screen is never covered
@@ -3737,6 +3740,10 @@ export const VISUALISER = {
   // not the wall.
   flashGap: 0.55,
   flashFrames: 16,
+  // Shown while a rig is brought up (#230) for at most this many seconds: a
+  // start that hangs is not hidden behind it. A restart's silence is about
+  // five seconds; a start that fails says so long before this.
+  restartMax: 60,
 };
 
 // The idle time a field was given, in whole seconds within the bounds, or
@@ -3748,16 +3755,23 @@ export function visualiserIdle(value) {
 }
 
 // The settings kept in this browser (localStorage), from what was kept:
-// `{on, idle, input: {deviceId, label} | null, channel: 0 | 1 | null, look}`,
-// `look` one of `lookChoices()`'s values (random unless one was picked).
-// On unless turned off; anything unreadable is the default, never a throw.
+// `{on, idle, idleSet, input: {deviceId, label} | null, channel: 0 | 1 | null,
+// look}`, `look` one of `lookChoices()`'s values (random unless one was
+// picked). On unless turned off; anything unreadable is the default, never
+// a throw. `idleSet`: the idle time was set by hand (Help's Idle time). The
+// whole object was always kept, so most browsers hold the old default, 10
+// s, as if chosen: one not set by hand is taken as the default now (30 s,
+// #333's review), and kept so at the next write.
+export const VISUALISER_OLD_IDLE = 10;
 export function visualiserSettings(text) {
-  const out = { on: true, idle: VISUALISER.idleDefault, input: null, channel: null, look: "random" };
+  const out = { on: true, idle: VISUALISER.idleDefault, idleSet: false, input: null, channel: null, look: "random" };
   let kept = null;
   try { kept = JSON.parse(text); } catch { return out; }
   if (!kept || typeof kept !== "object" || Array.isArray(kept)) return out;
   if (kept.on === false) out.on = false;
+  out.idleSet = kept.idleSet === true;
   out.idle = visualiserIdle(kept.idle) ?? out.idle;
+  if (!out.idleSet && out.idle === VISUALISER_OLD_IDLE) out.idle = VISUALISER.idleDefault;
   if (kept.input && typeof kept.input.deviceId === "string" && kept.input.deviceId)
     out.input = { deviceId: kept.input.deviceId, label: typeof kept.input.label === "string" ? kept.input.label : "" };
   if (kept.channel === 0 || kept.channel === 1) out.channel = kept.channel;
@@ -3768,6 +3782,69 @@ export function visualiserSettings(text) {
 // Whether /health says a rig is running: the visualiser runs only then.
 export function visualiserRigRunning(health) {
   return !!(health && health.ok && health.body && (health.body.rig || {}).running);
+}
+
+// The agent's commands (its `busy`) that bring a rig up. A Start (`up`)
+// brings one from nothing. The rest can take a rig down and bring it, or
+// the next, back (agent.py: each runs a restart or a switch by restart),
+// so they bring a rig up only when one was up as they began. With none,
+// none of them brings one: a restart or a switch is refused ("nothing to
+// restart", `no_rig`), and a revert, or an undo of a file's write, writes
+// the file alone, which can take a moment. Every other
+// command (a Stop, a setlist's or a rig file's edit, a save, the amp's
+// model, the pedals followed) never brings a rig up, and runs with none.
+export const VISUALISER_STARTS = ["up"];
+export const VISUALISER_RESTARTS = ["restart", "switch", "reload", "amp add", "revert", "undo",
+  "song change", "channel load", "channel remove"];
+
+// Whether the agent is bringing a rig up (#230): a command that does so
+// runs and no rig is up yet. `wasUp`: whether a rig was up as the command
+// began (`visualiserCommand`). That is a restart's or a switch's silence
+// between its down and its up, and a Start; not a switch that goes live
+// (the rig stays up throughout), a restart refused before anything stopped
+// (#324: "Nothing was stopped", the rig up throughout), a Stop (the rig is
+// up until the command is done, and then nothing runs), nor any command
+// run with no rig. Over the moment the command ends, however it ended: the
+// rig back, the previous rig brought back (#324), or the failure, which
+// the desk then shows.
+export function visualiserRestarting(health, wasUp = false) {
+  if (!(health && health.ok && health.body)) return false;
+  const busy = (health.body.agent || {}).busy;
+  if (typeof busy !== "string" || (health.body.rig || {}).running) return false;
+  return VISUALISER_STARTS.includes(busy) || (wasUp === true && VISUALISER_RESTARTS.includes(busy));
+}
+
+// The page's account of the agent's command, from one /health answer to
+// the next: `{busy, wasUp, running, restarting}`, `prior` the last one
+// (null at first). `wasUp` is whether a rig was up at the last answer
+// before the command was seen; a page opened during one takes it as not.
+// An answer that did not come keeps the last account whole, so one missed
+// poll does not close a showing and open another with a fresh ceiling.
+export function visualiserCommand(prior, health) {
+  const none = { busy: null, wasUp: false, running: false, restarting: false };
+  if (!(health && health.ok && health.body)) return prior || none;
+  const raw = (health.body.agent || {}).busy;
+  const busy = typeof raw === "string" && raw !== "" ? raw : null;
+  const running = !!(health.body.rig || {}).running;
+  // Only an answer between commands says whether a rig was up as this one
+  // began: one read in another command's middle (a Stop's, the rig still up)
+  // says nothing of it, so not up (#333's review).
+  const wasUp = !busy ? false : prior && prior.busy === busy ? prior.wasUp
+    : !!(prior && prior.busy === null && prior.running);
+  return { busy, wasUp, running, restarting: visualiserRestarting(health, wasUp) };
+}
+
+// Whether it may show for a rig being brought up: `visualiserGate`, but
+// for the rig (there is none yet, which is the point) and the microphone
+// (it hears nothing then: see screensaver.js).
+export function visualiserRestartGate(s) {
+  return visualiserGate({ ...s, running: true, permission: null });
+}
+
+// Whether a showing for a rig being brought up, begun at `since` (ms), has
+// lasted long enough (`VISUALISER.restartMax`) to give the desk back.
+export function visualiserRestartOver(since, now) {
+  return typeof since === "number" && now - since >= VISUALISER.restartMax * 1000;
 }
 
 // A WebGL renderer's name that is software: drawing in it takes the CPU,
@@ -8261,6 +8338,47 @@ export function deskVisualiser(v) {
     show: { label: "Show now", title: "Show it now rather than after the idle time, where it can start here." },
     note: { text: note.text || "", title: note.title || note.text || "" },
   };
+}
+
+// The visualiser's reason in a few words, for Help's note and the key's
+// press. Stopped by a glitch, or unable to start here, has words of its
+// own: cut as a refusal is (`shortSaid`), they would read "Stopped" and
+// "Off", as if it had been switched off (#333's review).
+export const VISUALISER_TRIPPED_SHORT = "Stopped by a glitch";
+export const VISUALISER_BROKEN_SHORT = "Could not start here";
+export const VISUALISER_LOST_SHORT = "Graphics lost";
+export function visualiserShort(why, max = 40) {
+  if (typeof why !== "string" || !why) return "";
+  if (why.startsWith("Stopped: the rig glitched")) return VISUALISER_TRIPPED_SHORT;
+  // It started, and the browser took its graphics away twice (screensaver.js's
+  // `lostContext`): not "could not start".
+  if (why.startsWith("Off: the browser took the visualiser's graphics away")) return VISUALISER_LOST_SHORT;
+  if (why.startsWith("Off: ")) return VISUALISER_BROKEN_SHORT;
+  return shortSaid(why, max);
+}
+
+// The Load plate's Visualiser key (the owner's choice of 8 Dec 2026: the
+// Load plate wider, the key beside its well, Status and Master narrower).
+// One press shows the visualiser now, as Help's Show now does. Drawn on the
+// laptop always, in one place at one size: where the visualiser cannot
+// start here it is faded, its title says why, and a press says it on the
+// message line. The desk stacked has none (`stacked`: null): up to
+// DESK_PHONE_MAX px wide, a phone held either way (sideways, 912 to 932
+// px, wider than VISUALISER.minWidth) and a laptop window that narrow. A
+// phone could never show it: it opens the agent over the network, not at
+// localhost, so it is no secure context and cannot hear the rig. A laptop
+// window 900 to 932 px wide is stacked, so it has no key, but still shows
+// the visualiser after its idle time and from Help's Show now.
+// `v` is what screensaver.js last said (`{settings, devices, note, phase,
+// why}`), or null before it has: `why`, its gate's reason, or null.
+const DESK_VIS_KEY_TITLE = "Show the visualiser now, rather than after the idle time. Its settings are in Help, which Load opens.";
+export function deskVisualiserKey(v, stacked) {
+  if (stacked) return null;
+  let off = null;
+  if (!v) off = { text: "Not ready", title: "The visualiser has not loaded yet." };
+  else if (v.why === "Off.") off = { text: "Visualiser off", title: "The visualiser is off: turn it on in Help, which Load opens." };
+  else if (v.why) off = { text: visualiserShort(v.why, 60).replace(/\.$/, ""), title: v.why };
+  return { label: "Visualiser", aria: "Show the visualiser", off, title: off ? `${DESK_VIS_KEY_TITLE}\n${off.title}` : DESK_VIS_KEY_TITLE };
 }
 
 // ---------------------------------------------------------------- the desk on a phone (#desk)

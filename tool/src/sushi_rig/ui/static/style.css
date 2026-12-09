@@ -796,9 +796,14 @@ html.on-desk .visualiser-settings { display: none; }
   letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
 }
 .desk-rig { width: 372px; }
-.desk-status { width: 270px; }
-.desk-load { width: 126px; }
-.desk-master { width: 180px; }
+/* Status, Load and Master as the owner chose on 8 Dec 2026 (they were
+   270, 126 and 180): Load wide enough for the Visualiser key beside its
+   well, the width taken from Status and Master, the Rig plate's name and
+   state untouched. Every lamp's word, the load and the master's value
+   stay whole (test_ui_visualiser.py). */
+.desk-status { width: 234px; }
+.desk-load { width: 216px; }
+.desk-master { width: 126px; }
 .desk-mute-plate { width: 104px; }
 .desk-mode { width: 136px; }
 .desk-tuner { height: 230px; }
@@ -883,6 +888,9 @@ button.desk-well.open { border-color: var(--accent); }
   display: flex; align-items: center; gap: var(--space-1); min-width: 0; padding: 0 var(--space-2);
   border-radius: var(--radius-box); background: var(--card); border: 1px solid var(--rack-shadow);
 }
+/* On the laptop, a lamp's sides 4 px, so its longest word (Record) is
+   whole in the narrower Status plate. */
+.desk-screen:not(.desk-stacked) .desk-lamp { padding: 0 var(--space-1); }
 .desk-led { width: 10px; height: 10px; flex: none; border-radius: var(--radius-round); border: 1px solid var(--rack-shadow); background: var(--led-off); }
 .desk-lamp-label { font-size: var(--size-small); font-weight: 600; line-height: 1; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .desk-lamp[data-state="ok"] .desk-led { background: var(--ok); box-shadow: 0 0 8px var(--glow-ok); }
@@ -895,6 +903,11 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-load-well { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: var(--space-1); padding: 0 var(--space-2); font-family: var(--mono); }
 .desk-load-value { font-size: var(--size-name); line-height: 1.2; white-space: nowrap; }
 .desk-xruns { font-size: var(--size-small); line-height: 1.2; color: var(--muted); white-space: nowrap; }
+/* The Visualiser key, beside the well: its word whole, its width fixed
+   whether it can act or not. None on a phone. */
+.desk-vis-key { width: 82px; padding: 0 var(--space-1); }
+.desk-vis-key[aria-disabled="true"] { opacity: var(--fade); cursor: default; }
+.desk-vis-key[hidden], .desk-stacked .desk-vis-key { display: none; }
 .desk-load-value[data-tone="bad"], .desk-xruns[data-tone="bad"] { color: var(--refused); }
 .desk-load-value[data-tone="off"] { color: var(--muted); }
 
@@ -907,7 +920,7 @@ button.desk-well.open { border-color: var(--accent); }
 }
 .desk-screen .volume-desk .k, .desk-screen .volume-desk .vol-muted, .desk-screen .volume-desk .driven { display: none; }
 .desk-screen .volume-desk input[type=range] { width: 100%; min-height: 32px; margin: 0; }
-.desk-screen .volume-desk .value-field { justify-self: end; width: 8em; font-size: var(--size-body); text-align: right; }
+.desk-screen .volume-desk .value-field { justify-self: end; width: 8em; max-width: 100%; font-size: var(--size-body); text-align: right; }
 
 /* Mute: one key the plate's width, red while muted. */
 .desk-mute { width: 100%; }

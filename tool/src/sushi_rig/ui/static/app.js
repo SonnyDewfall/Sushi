@@ -153,6 +153,7 @@ const state = {
   load: null, loadView: null, xruns: null, xrunsFor: null, loadTimer: null,  // GET /rig/load, every LOAD_MS
   rigs: null, rigsAt: 0,     // GET /rigs: kept once it answers, read again after a lifecycle command
   amp: null,                 // GET /amp, with /live: what the agent last sent Carla
+  command: null,             // the agent's command, for the visualiser (R.visualiserCommand, #230)
   ampModels: null, ampModelsAt: 0,  // GET /amp/models: kept once it answers, read again after a model change
   ampChoice: null,           // the model picked in the amp card, awaiting its confirm
   // The amp card's Add amp (#246), for a rig whose file has no amp: open
@@ -730,8 +731,11 @@ async function poll() {
     if (state.undo.writes === undoWrites && (readsUndo || !health.ok)) undoSettled(undoNext);
     state.switches = switches;
     state.seq = seq;
-    // The visualiser (screensaver.js, #176) runs only while a rig is up.
-    document.dispatchEvent(new CustomEvent("sushi-rig:health", { detail: { running: R.visualiserRigRunning(health) } }));
+    // The visualiser (screensaver.js, #176) runs only while a rig is up, and
+    // shows while one is brought up (#230).
+    state.command = R.visualiserCommand(state.command, health);
+    document.dispatchEvent(new CustomEvent("sushi-rig:health", { detail: {
+      running: R.visualiserRigRunning(health), restarting: state.command.restarting } }));
     if (another) {
       Object.assign(state, { plugins: null, pluginsError: null, pluginsFor: null, pluginsRig: due.rig });
       state.reading = { rig: due.rig, since: Date.now() };
@@ -3909,6 +3913,10 @@ function deskFrame() {
   // visualiser, and its load what the visualiser costs. A key over the
   // well, as over the Record well; nothing in the plate moves.
   regions.loadHit = deskHitKey(regions.loadWell, "load", "Help and visualiser");
+  // Beside the well, the Visualiser key: one press shows it now, as Help's
+  // Show now does (`R.deskVisualiserKey`). The laptop's alone; at its place
+  // and size whatever it can do, faded where it cannot.
+  regions.visKey = deskKey("desk-vis-key", "Visualiser", { onclick: deskVisKeyPress });
   // Mute all (#224), the rack's call: not behind the lock, one press either way.
   regions.mute = deskKey("desk-mute", "Mute", { "aria-pressed": "false",
     onclick: () => setMuted(!R.muteView(state.health, state.live).muted) });
@@ -3947,7 +3955,7 @@ function deskFrame() {
   const top = h("div", { class: "desk-top" },
     deskPlate("desk-rig", "Rig", h("div", { class: "desk-row" }, regions.power, regions.rigWell, regions.save)),
     deskPlate("desk-status", "Status", h("div", { class: "desk-row desk-lamps", role: "list" }, lamps)),
-    deskPlate("desk-load", "Load", h("div", { class: "desk-row" }, regions.loadWell)),
+    deskPlate("desk-load", "Load", h("div", { class: "desk-row" }, regions.loadWell, regions.visKey)),
     deskPlate("desk-master", "Master", h("div", { class: "desk-row" }, masterFader("desk"))),
     deskPlate("desk-mute-plate", "Mute", h("div", { class: "desk-row" }, regions.mute)),
     deskPlate("desk-mode", "Mode", h("div", { class: "desk-row desk-mode-keys" }, regions.play, regions.edit)));
@@ -7478,11 +7486,41 @@ document.addEventListener("sushi-rig:visualiser", (event) => {
   state.visualiser = event.detail || null;
   // Said in answer to Help's own ask (`deskVisualiserDraw`, before the first
   // word from screensaver.js), it arrives inside a render: drawn once that
-  // render is over, never one render inside another.
-  if (state.screen === "desk" && deskLibTab() === "help") {
+  // render is over, never one render inside another. Drawn for Help, or
+  // where the Load plate's key would change.
+  const key = JSON.stringify(R.deskVisualiserKey(state.visualiser, deskIsStacked()));
+  if (state.screen === "desk" && (deskLibTab() === "help" || key !== deskVisKeyDrawn)) {
     if (renderDepth > 0) queueMicrotask(render); else render();
   }
 });
+
+// Show now refused (by the desk's key or Help's): the reason on the line,
+// as a faded key's press says it, so the first press is never silent.
+document.addEventListener("sushi-rig:visualiser-refused", (event) => {
+  const why = event.detail && event.detail.why;
+  const view = why ? R.deskVisualiserKey({ why }, false) : null;
+  if (state.screen === "desk" && view && view.off) deskRefuse(view.off);
+});
+
+// The Load plate's Visualiser key, drawn (`view`, R.deskVisualiserKey's;
+// null on a phone, where there is none) and pressed: it shows the
+// visualiser now, through Help's Show now, or says on the line why not.
+let deskVisKeyDrawn = null;
+function deskVisKeyDraw(el, view) {
+  deskVisKeyDrawn = JSON.stringify(view);
+  el.hidden = !view;
+  if (!view) return;
+  deskText(el, view.label);
+  if (el.title !== view.title) el.title = view.title;
+  el.setAttribute("aria-label", view.aria);
+  el.setAttribute("aria-disabled", String(!!view.off));
+}
+function deskVisKeyPress() {
+  const view = R.deskVisualiserKey(state.visualiser, deskIsStacked());
+  if (!view) return;
+  if (view.off) deskRefuse(view.off);
+  else deskVisualiserSet({ show: true });
+}
 
 // The visualiser's settings in Help (the plan's pull request 12, its third
 // part; the review's observation 27): the old foot line's controls, one a
@@ -8280,6 +8318,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   regions.loadValue.dataset.tone = load.loadTone;
   regions.xruns.dataset.tone = load.xrunsTone;
   regions.loadWell.title = load.title;
+  deskVisKeyDraw(regions.visKey, R.deskVisualiserKey(state.visualiser, stacked));
 
   const mute = R.muteView(health, live);
   const ui = state.muteUi;

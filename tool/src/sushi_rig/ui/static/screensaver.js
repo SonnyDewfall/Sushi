@@ -11,10 +11,24 @@
 // event). The drawing (visualiser.js and butterchurn) is loaded the first
 // time it starts. The decisions are rig.js's.
 //
+// While the agent brings a rig up (#230: a restart's or a switch's
+// silence, or a Start; `R.visualiserRestarting`), it shows at once, if it
+// is on and can run here, and hears nothing: it draws its look on silence.
+// The rig's output is silent then by definition, and the guitar's input
+// may go and come back as the interface is let go and wired again, so no
+// capture is opened, no tap asked for, and nothing is added to the graph
+// the start is wiring. One that was showing and listening lets its input
+// go and draws on. When the command ends, however it ended, the desk comes
+// back at once, so a failure is shown on it, never hidden; and after
+// `R.VISUALISER.restartMax` seconds whatever happens, so a hang is not
+// either. Any input brings the desk back as ever, and it does not show
+// again for that start.
+//
 // The desk (#desk) hides the foot line and shows the same settings in its
 // panel's Help (the plan's pull request 12, its third part). After each
 // draw of the line this says what it holds (the "sushi-rig:visualiser"
-// event: `{settings, devices, note, phase}`), and a change there comes back
+// event: `{settings, devices, note, phase, why}`, `why` the gate's reason
+// it cannot start, or null: the Load plate's key reads it), and a change there comes back
 // as "sushi-rig:visualiser-set" (`{update}`, `{show: true}` or `{inputs:
 // true}`), made by the same functions as the line's own, so the one
 // setting, kept once, shows on both.
@@ -70,6 +84,11 @@ const state = {
   broken: null,            // why it cannot be made here, the same
   lost: 0,                 // WebGL contexts the browser took away
   reopened: 0,             // inputs heard again after one ended: for the tests
+  restarting: false,       // the agent is bringing a rig up (#230), as the last poll said
+  restartSince: null,      // when that began (ms)
+  restartLeft: false,      // the player put the desk back during it: not shown again for it
+  cause: null,             // why it is up: "idle", "now" (Show now) or "restart"
+  restartShows: 0,         // how often it was shown for one: for the tests
 };
 
 // ---------------------------------------------------------------- what the page is
@@ -93,18 +112,20 @@ async function permission() {
   try {
     const status = await navigator.permissions.query({ name: "microphone" });
     state.permission = status.state;
-    status.onchange = () => { state.permission = status.state; drawSettings(); };
+    // Allowed or refused later, in the browser's site settings: the reason,
+    // and so the key's fading, is read again (#333's review).
+    status.onchange = () => { state.permission = status.state; refreshWhy(); };
   } catch {
     state.permission = "unknown";
   }
   return state.permission;
 }
 
-// The gate as it stands. `full` asks WebGL and the permission too, which is
-// done only when it would start, never on load.
-async function gate(full) {
+// The gate as it stands. `full` asks WebGL and the permission too: when it
+// would start, and on a page wide enough for it with it on (`refreshWhy`).
+async function gate(full, restart = false) {
   const p = full ? probe() : state.probe || {};
-  return R.visualiserGate({
+  return (restart ? R.visualiserRestartGate : R.visualiserGate)({
     on: state.settings.on, stopped: state.tripped || state.broken, reducedMotion: reduced.matches,
     running: state.running, width: window.innerWidth, secure: window.isSecureContext,
     media: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia),
@@ -185,11 +206,16 @@ async function listenAndRun(V, generation) {
   // hears nothing, so the tap is given back here (shown again, it asks again).
   if (generation !== state.generation) return false;
   if (document.hidden) { T.release(); return false; }
+  // A rig began to be brought up while the agent answered: the tap goes
+  // with it, and the showing draws on silence (#333's review).
+  if (state.restarting) { T.release(); return unheard(generation); }
   const opened = await V.listen(state.settings, await guitar(), output);
   if (opened.pick.how !== "output") T.release();
-  if (generation !== state.generation || !state.session || document.hidden) {
+  if (generation !== state.generation || !state.session || document.hidden || state.restarting) {
     for (const t of opened.stream.getTracks()) t.stop();
     if (generation === state.generation) T.release();
+    // Begun while the input opened: none is attached, as above.
+    if (generation === state.generation && state.session && !document.hidden && state.restarting) return unheard(generation);
     return false;
   }
   // An input that goes while it is heard (the tap stopped, the interface
@@ -203,8 +229,17 @@ async function listenAndRun(V, generation) {
   return generation === state.generation;
 }
 
+// A showing begun to hear, while a rig is brought up: drawn on silence.
+async function unheard(generation) {
+  state.pick = null;
+  if (state.session) await state.session.run();
+  return generation === state.generation;
+}
+
 function reheard(generation) {
   if (generation !== state.generation || state.phase !== "shown" || document.hidden || !state.session) return;
+  // A rig being brought up: the input went with it, and none is opened then.
+  if (state.restarting) return;
   state.reopened += 1;
   import("./visualiser.js").then((V) => listenAndRun(V, generation)).catch((error) => {
     state.error = `The visualiser lost its input and could not hear another: ${error && error.message || error}`;
@@ -212,15 +247,27 @@ function reheard(generation) {
   });
 }
 
-async function start(now = false) {
+// `cause`: "idle" (the page left long enough), "now" (Show now) or
+// "restart" (a rig being brought up, which hears nothing).
+async function start(now = false, cause = now ? "now" : "idle") {
   if (state.phase !== "off") return;
-  const g = await gate(true);
-  state.why = g.why;
+  const restart = cause === "restart";
+  const g = await gate(true, restart);
+  if (!restart) state.why = g.why;
   if (state.phase !== "off") return;
-  if (!now && !R.idleDue(state.last, performance.now(), state.settings.idle)) { drawSettings(); return; }
-  state.attempts += 1;
-  if (!g.ok) { drawSettings(); return; }
+  if (restart && !(state.restarting && !state.restartLeft)) return;
+  if (!now && !restart && !R.idleDue(state.last, performance.now(), state.settings.idle)) { drawSettings(); return; }
+  if (!restart) state.attempts += 1;
+  if (!g.ok) {
+    drawSettings();
+    // Asked for now (Show now, the desk's key) and refused: said on the
+    // desk's line at the first press, not left to the key's fading.
+    if (cause === "now") document.dispatchEvent(new CustomEvent("sushi-rig:visualiser-refused", { detail: { why: g.why } }));
+    return;
+  }
   const generation = ++state.generation;
+  state.cause = cause;
+  if (restart) state.restartShows += 1;
   state.phase = "starting";
   state.error = null;
   catchAll(true);
@@ -237,7 +284,11 @@ async function start(now = false) {
     state.session.resize(window.innerWidth, window.innerHeight);
     state.session.choose(state.settings.look);
     state.phase = "shown";
-    if (!document.hidden && !(await listenAndRun(V, generation))) return;
+    if (state.restarting) {
+      // Hears nothing while a rig is brought up (above): draws on silence.
+      if (!document.hidden) await state.session.run();
+      if (generation !== state.generation) return;
+    } else if (!document.hidden && !(await listenAndRun(V, generation))) return;
     requestAnimationFrame(() => { if (generation === state.generation) overlay.classList.add("in"); });
   } catch (error) {
     // Said on the line, and not tried again until the page has been left
@@ -264,6 +315,8 @@ async function start(now = false) {
 async function close(atOnce = false) {
   state.generation += 1;
   if (state.phase === "off") return;
+  // Put away during a start: not shown again for it.
+  if (state.restarting) state.restartLeft = true;
   if (state.phase !== "closing") state.closingSince = performance.now();
   state.phase = "closing";
   overlay.classList.remove("in", "showing");
@@ -280,6 +333,7 @@ function finish() {
   overlay.hidden = true;
   overlay.classList.remove("closing");
   state.phase = "off";
+  state.cause = null;
   state.held.clear();
   state.closingSince = null;
   catchAll(false);
@@ -370,6 +424,11 @@ function letGo() {
 window.addEventListener("blur", letGo);
 
 setInterval(() => {
+  // Shown for a start long enough: the desk back, whatever the start does.
+  if (state.restarting && R.visualiserRestartOver(state.restartSince, performance.now())) {
+    if (state.phase === "starting" || state.phase === "shown") close(true);
+    state.restartLeft = true;
+  }
   if (state.phase === "off" && !document.hidden && R.idleDue(state.last, performance.now(), state.settings.idle)) {
     state.due += 1;
     start();
@@ -382,6 +441,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) letGo();
   if (!state.session || state.phase !== "shown") return;
   if (document.hidden) { T.release(); state.session.stop(); return; }
+  if (state.restarting) { state.session.run(); return; }
   const generation = state.generation;
   import("./visualiser.js").then((V) => listenAndRun(V, generation)).catch((error) => {
     state.error = `The visualiser could not hear the input again: ${error && error.message || error}`;
@@ -399,11 +459,32 @@ reduced.addEventListener("change", () => { if (reduced.matches) close(true); ref
 
 document.addEventListener("sushi-rig:health", (event) => {
   const running = !!(event.detail && event.detail.running);
+  const restarting = !!(event.detail && event.detail.restarting);
+  if (restarting && !state.restarting) {
+    state.restarting = true;
+    state.restartSince = performance.now();
+    state.restartLeft = false;
+    // Showing and listening: the input goes with the rig, so it is let go
+    // now, and the look drawn on silence (above).
+    if (state.session && (state.phase === "shown" || state.phase === "starting")) {
+      state.session.unhear();
+      T.release();
+      state.pick = null;
+    }
+  } else if (!restarting && state.restarting) {
+    state.restarting = false;
+    state.restartSince = null;
+    // Up, back, or failed: the desk at once, to show which, and for a whole
+    // idle spell before it can show again.
+    state.last = performance.now();
+    close(true);
+  }
   if (running !== state.running) {
     state.running = running;
-    if (!running) close(true);
+    if (!running && !state.restarting) close(true);
     refreshWhy();
   }
+  if (state.restarting && !state.restartLeft && state.phase === "off" && !document.hidden) start(true, "restart");
 });
 
 // The rig's xruns, after each pw-top sample. If they rise while the capture
@@ -465,8 +546,15 @@ async function fillInputs() {
 }
 
 // The line's reason, again, after anything it depends on changed.
+// On a page wide enough for it, with it on, WebGL is probed (once, on a
+// canvas let go at once) and the microphone's permission asked of
+// `navigator.permissions` (which never prompts), so that a software
+// renderer, no WebGL 2 or a refused microphone fades the key with its
+// reason from the start, not after a first press that said nothing (#333's
+// review). Narrower, or off, they wait for a start, as before.
 function refreshWhy() {
-  gate(false).then((g) => { state.why = g.why; drawSettings(); });
+  const full = state.settings.on && window.innerWidth >= R.VISUALISER.minWidth;
+  gate(full).then((g) => { state.why = g.why; drawSettings(); });
 }
 
 function drawSettings() {
@@ -488,13 +576,15 @@ function drawSettings() {
   // whole reason on hover.
   const why = state.error || state.why || "";
   const words = [];
-  if (why) words.push(R.shortSaid(why));
+  if (state.cause === "restart" && state.phase === "shown") words.push("Shown while the rig starts");
+  else if (why) words.push(R.visualiserShort(why));
   if (state.pick) words.push(`Heard: ${R.inputWords(state.pick)}`);
   note.textContent = words.join(" · ");
   note.title = why;
   footer.dataset.phase = state.phase;
   document.dispatchEvent(new CustomEvent("sushi-rig:visualiser", { detail: {
-    settings: { ...s }, devices: devices.map((d) => ({ ...d })), note: { text: note.textContent, title: why }, phase: state.phase } }));
+    settings: { ...s }, devices: devices.map((d) => ({ ...d })), note: { text: note.textContent, title: why }, phase: state.phase,
+    why: state.why || null } }));
 }
 
 function changed(update) {
@@ -515,7 +605,7 @@ const setOn = (on) => {
 // A number of seconds as typed: kept where it is one, else the setting stays.
 const setIdle = (typed) => {
   const idle = R.visualiserIdle(typed);
-  if (idle != null) changed({ idle }); else drawSettings();
+  if (idle != null) changed({ idle, idleSet: true }); else drawSettings();
 };
 const setInput = (deviceId) => {
   const d = devices.find((x) => x.deviceId === deviceId);
@@ -564,6 +654,7 @@ window.sushiRigVisualiser = () => ({
   phase: state.phase, why: state.why, error: state.error, loaded: state.loaded, running: state.running,
   idle: state.settings.idle, on: state.settings.on, look: state.settings.look, pick: state.pick, held: [...state.held],
   due: state.due, attempts: state.attempts, tripped: state.tripped, broken: state.broken, lost: state.lost,
-  reopened: state.reopened, tap: { holding: T.isHolding(), reason: T.reason(), page: T.page },
+  reopened: state.reopened, restarting: state.restarting, restartLeft: state.restartLeft, cause: state.cause,
+  restartShows: state.restartShows, tap: { holding: T.isHolding(), reason: T.reason(), page: T.page },
   session: state.session ? state.session.stats() : null,
 });

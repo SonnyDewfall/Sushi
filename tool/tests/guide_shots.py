@@ -108,15 +108,27 @@ def checkout(served, setlist=True):
         served.save.keep_setlist(("friday", 0))
 
 
+# The rig's laptop draws WebGL on its GPU; headless Chromium draws it in
+# software (SwiftShader), which the page reads as it loads and fades the
+# Load plate's key for. Renamed, as test_ui_visualiser.py's GPU does, so the
+# key reads as it does on the laptop.
+GPU = """(() => { const real = WebGL2RenderingContext.prototype.getParameter;
+  WebGL2RenderingContext.prototype.getParameter = function (p) {
+    return p === 0x9246 ? 'Test GPU (renamed by the guide pictures)' : real.call(this, p); }; })();"""
+
+
 def desk(browser, served, size=LAPTOP, edit=False, ready=False, up=True, tuner=False, now=None):
     """The desk over `served`, drawn: in Play, or in Edit where `edit`. The
-    visualiser is off in this browser, so it never covers a picture. Waits
+    visualiser is on, as it is on a laptop, but kept to its longest idle
+    time (600 s), so it never covers a picture and the Load plate's key
+    reads as it would, ready with a rig up and faded with none. Waits
     until what every picture shows is drawn: the rig (`up`: up, else off),
     its load, the Record plate ready, and the tuner's note (`tuner`). `now`:
     the page's clock fixed there, in UTC."""
     context = browser.new_context(viewport=size, device_scale_factor=2, timezone_id="UTC" if now else None)
     if now:
         context.clock.set_fixed_time(now)
+    context.add_init_script(GPU)
     page = context.new_page()
     page.errors = []
     page.on("pageerror", lambda e: page.errors.append(str(e)))
@@ -124,7 +136,7 @@ def desk(browser, served, size=LAPTOP, edit=False, ready=False, up=True, tuner=F
         page.route("**/record", lambda route: route.fulfill(json=READY)
                    if route.request.method == "GET" else route.continue_())
     page.goto(served.url + "/")
-    page.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
+    page.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: true, idle: 600 }))")
     page.evaluate(f"() => localStorage.setItem('sushi-rig.locked', '{'off' if edit else 'on'}')")
     page.reload()
     if up:
@@ -134,6 +146,8 @@ def desk(browser, served, size=LAPTOP, edit=False, ready=False, up=True, tuner=F
         expect(page.locator(".desk-rec-foot")).to_have_text(re.compile(r"^5 stems · 9 h left$"))
     else:
         expect(page.locator(".desk-power")).to_have_text("Start")
+    if size == LAPTOP:
+        expect(page.locator(".desk-vis-key")).to_have_attribute("aria-disabled", "false" if up else "true")
     if tuner:
         expect(page.locator(".desk-tuner-note")).to_have_text("A")
     time.sleep(STILL)

@@ -324,11 +324,16 @@ stand-in.
 
 ## The visualiser
 
-Leave the laptop alone for a few seconds while a rig is running and the page
+Leave the laptop alone for half a minute while a rig is running and the page
 turns into a visualisation that moves with your playing, like a screensaver.
 Touch the screen, move the mouse or press a key and the page comes straight
 back. That touch or key does nothing else: it will not press the key under
 your finger.
+
+It also shows by itself while a rig starts or restarts, such as a switch
+that cannot happen live: the few seconds of silence. It does not listen
+then, so it moves calmly on its own. The desk comes back as soon as the rig
+is up, or at once if the start failed, so you see what went wrong.
 
 It only runs on the rig's own laptop, in a browser open at
 `http://localhost:8029/` (or `http://127.0.0.1:8029/`), in a window at least
@@ -359,12 +364,16 @@ this time, choose the one that keeps it for this site instead, and in Firefox
 tick **Remember this decision** first. Then it will not ask again. Whatever input the question offers, the page then
 picks **Sushi rig output**, or the guitar's own input from the rig's machine file.
 
-Its settings are in the **Help** tab (press the **LOAD** plate), under
-**Visualiser**:
+On a laptop, the **Visualiser** key on the **LOAD** plate, beside the load,
+shows it straight away. Faded, it cannot start here: hover over it for why,
+or press it and the message line says.
+
+Its settings are in the **Help** tab (press the load figures on the **LOAD**
+plate), under **Visualiser**:
 
 - **Visualiser**: switch it off, or on. This browser remembers.
 - **Idle time**: how many seconds without a touch before it shows, 3 to 600.
-  10 to start with.
+  30 to start with. If this browser kept a time of its own before, it keeps it.
 - **Show now**: try it straight away.
 - **Input**: **Automatic** (the rig's output, else the guitar's input) or
   another input; **Channel**, which of a chosen input's channels it hears.
