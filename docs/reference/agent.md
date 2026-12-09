@@ -142,12 +142,16 @@ agent holds plays and its Sushi runs, the supervisor runs `pw-dump` every 5 s
 (`supervisor.GRAPH_EVERY`, allowed 2 s) off its watch, and two looks in a row
 that find Sushi missing from the graph, or PipeWire not answering, are a
 problem of `kind: graph`, said on stderr and pushed to the pages: "Sushi is
-not in the audio graph, though it is running … stop the rig and start it
-again" (PipeWire restarted: every child alive, no ports), "the audio graph is
-not answering … PipeWire may be stalled" (it did not answer in time), or
-"PipeWire is not running" (`pw-dump` could not reach it). For the last two
-the words say to restart PipeWire (`systemctl --user restart pipewire`) and
-then the rig: a rig restart is refused while PipeWire does not answer. A look
+not in the audio graph, though it is running … restart the rig (Save first if
+you've changed it)" (PipeWire restarted: every child alive, no ports), "the
+audio graph is not answering … PipeWire may be stalled" (it did not answer in
+time), or "PipeWire is not running" (`pw-dump` could not reach it). For the
+last two the words say to restart PipeWire (`systemctl --user restart
+pipewire`), then restart the rig, and if that start is refused as cannot be
+wired, to wait a moment and try again (WirePlumber may not have the interface
+back yet): a rig restart is refused while PipeWire does not answer. A Restart,
+never Stop and Start, which reloads the rig file and loses unsaved changes
+with no guard. A look
 that finds it right again takes the problem away, said, since a stalled
 PipeWire comes back by itself; while it stands, a look that finds it wrong
 another way changes its words without saying it again, and a clean stop takes

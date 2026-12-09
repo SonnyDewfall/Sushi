@@ -6927,14 +6927,17 @@ class Agent:
 
     async def _amp_wiring_once(self, key: tuple) -> dict[str, Any] | None:
         """One look at the amp's links for the Carla run `key`, kept for the
-        next callers (`_amp_wiring_seen`). Never raises."""
+        next callers (`_amp_wiring_seen`), stamped with when it began: what
+        it says is of the graph from then on, which is what "taken after the
+        warnings were kept" asks (`_run_warnings`). Never raises."""
+        began = self.clock()
         try:
             said = await asyncio.to_thread(self.carla.links)
         except Exception as exc:  # noqa: BLE001 -- a look that fails is "cannot tell", said
             said = amp_live.wiring_said(None, checked=False,
                                         why=f"the amp's links could not be looked at: {type(exc).__name__}: {exc}")
         if said is not None:
-            self._amp_wiring_seen = (key, self.clock(), said)
+            self._amp_wiring_seen = (key, began, said)
         return said
 
     async def _amp_wiring_decided(self, described: dict[str, Any]) -> dict[str, Any] | None:

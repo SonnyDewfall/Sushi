@@ -3176,6 +3176,10 @@ def test_a_graph_problem_goes_with_a_stop(world):
 # The real default look, taken before conftest stands in for it.
 _REAL_GRAPH_NOW = supervisor_module._graph_now
 
+# What the graph's words say to do about PipeWire (#344's re-review): a
+# Restart, which guards unsaved work, once PipeWire answers.
+RESTART_PIPEWIRE = 'restart PipeWire (systemctl --user restart pipewire), then restart the rig; if the start is refused as cannot be wired, wait a moment and try again'
+
 
 def test_a_supervisor_looks_at_the_graph_through_sushi_graph_problem_by_default(monkeypatch):
     """`World()`'s look is `sushi_graph_problem`, through the module's name
@@ -3207,9 +3211,13 @@ def test_what_the_graph_says_is_read_off_pw_dump(monkeypatch):
     monkeypatch.setattr(patchbay_module, "read_pw_dump", slow)
     stalled = sushi_graph_problem()
     assert stalled.startswith("the audio graph is not answering (pw-dump did not answer within 2s)")
-    assert "systemctl --user restart pipewire" in stalled, "a rig restart is refused while it is stalled"
+    assert stalled.endswith("If it goes on, " + RESTART_PIPEWIRE), "a rig restart is refused while it is stalled"
     monkeypatch.setattr(patchbay_module, "read_pw_dump", lambda timeout: json.dumps(objects))
-    assert "POST /rig/restart" not in sushi_graph_problem(), "a player's words, not the API's"
+    absent = sushi_graph_problem()
+    assert "POST /rig/restart" not in absent, "a player's words, not the API's"
+    assert absent.endswith("restart the rig (Save first if you've changed it)"), (
+        "a Restart, which guards unsaved work; a Stop and Start reloads the rig file and loses it")
+    assert "stop the rig" not in absent
 
 
 def test_pipewire_down_is_said_and_only_a_look_that_cannot_be_made_says_nothing(monkeypatch):
@@ -3228,7 +3236,7 @@ def test_pipewire_down_is_said_and_only_a_look_that_cannot_be_made_says_nothing(
     monkeypatch.setattr(patchbay_module, "read_pw_dump", down)
     said = sushi_graph_problem()
     assert said.startswith("PipeWire is not running (pw-dump failed (exit 255): can't connect: Host is down)")
-    assert "systemctl --user restart pipewire" in said
+    assert said.endswith(RESTART_PIPEWIRE) and "stop the rig" not in said
     for problem in ("pw-dump is not installed, so the live graph cannot be read",
                     "pw-dump could not be run: [Errno 13] Permission denied"):
         def cannot(timeout, problem=problem):
