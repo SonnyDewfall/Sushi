@@ -25,6 +25,7 @@ from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 from sushi_rig import doctor  # noqa: E402
 from sushi_rig.agent import take_file  # noqa: E402
 from sushi_rig.recorder import Meter, Recorder, column_peaks, peak_dbfs  # noqa: E402
+from sushi_rig.rig import QUANTUM  # noqa: E402
 from sushi_rig.recorder_process import RecorderCore, RequestError, bytes_per_second, parse_request  # noqa: E402
 from sushi_rig.signals import wav_info  # noqa: E402
 
@@ -198,7 +199,7 @@ def test_get_record_levels_is_the_recorders_answer_while_a_take_runs(root):
     Held.last.play(0.5, 0.5, 0.5, 1.0)
     drained(link.core)
     status, body = call(agent, "GET", "/record/levels")
-    assert status == 200 and body["state"] == "recording" and body["frames"] == 256
+    assert status == 200 and body["state"] == "recording" and body["frames"] == QUANTUM
     assert body["stems"][0]["peaks_dbfs"][0] == pytest.approx(-6.02, abs=0.01)
     assert link.asked[-1] == {"op": "levels"}, "no run, no files: the levels are the take's alone"
 
