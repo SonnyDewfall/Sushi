@@ -11281,4 +11281,16 @@ of 3 on the earlier limits, again on the current ones); through
 limits the jump alone also said "Agent: not answering" (3 of 3). The
 three tests that jump furthest, 20 runs under 4 busy loops: 60 of 60
 passed, before and after the current limits came in. The visualiser's
-128 tests take no longer than before. **Not run**: CI. *(2026-12-09)*
+128 tests take no longer than before. After review: the push tests'
+pause was given milliseconds where Playwright's Python clock takes
+seconds, which moved the clock some 57,000 years and fired every timer the
+page had; it is now a millisecond on, with the page's fetches let come
+back first. A fetch is counted where it has a signal, the visualiser's tap
+(a POST) among them. desk-b2's tests of Slow from 4 s (a push's /health, a
+held /live) and of Mute all's "Not confirmed" at 15 s timed the page by
+the wall clock (under 7 s; 14 to 19 s), which a loaded runner stretches;
+they run on the paused fake clock (`desk_page(clock=True)`) and check the
+page's own times (not Slow at 3.9 s, Slow by 6.9; Sending at 14 s, Not
+confirmed by 15.5), each failing on the page code before #345's
+re-review; 20 runs of the three under 4 busy loops, 60 of 60. **Not
+run**: CI. *(2026-12-09)*
