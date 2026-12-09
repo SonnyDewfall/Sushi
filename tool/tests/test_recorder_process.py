@@ -196,7 +196,29 @@ def test_a_status_makes_no_engine_and_one_engine_serves_every_take(duo):
     for name in ("one", "two"):
         asked(recorder, {"op": "start", "name": name, "run": duo, "amp": None})
         asked(recorder, {"op": "stop"})
-    assert made == [(48000, 256)]
+    from sushi_rig.rig import QUANTUM
+
+    assert made == [(48000, QUANTUM)], "the rig's quantum (rig.QUANTUM), with none in the environment"
+
+
+@pytest.mark.parametrize("environment, quantum", [("64/48000", 64), ("512/48000", 512), ("100/48000", None)])
+def test_the_recorder_plans_its_takes_at_the_quantum_its_run_asked_for(duo, monkeypatch, environment, quantum):
+    """`plan_children` sets `PIPEWIRE_QUANTUM` on the recorder as on Sushi
+    (`up --quantum`): the engine and the take are made for that one, not for
+    `rig.QUANTUM` as it reads now. One it does not run at is not read."""
+    from sushi_rig.rig import QUANTUM
+
+    monkeypatch.setenv("PIPEWIRE_QUANTUM", environment)
+    made = []
+
+    def engine(rate, block):
+        made.append((rate, block))
+        return Pushing(rate, block)
+
+    recorder = RecorderCore(engine=engine, clock=FakeClock(), say=lambda m: None)
+    asked(recorder, {"op": "start", "name": "riff", "run": duo, "amp": None})
+    asked(recorder, {"op": "stop"})
+    assert made == [(48000, quantum or QUANTUM)]
 
 
 def test_a_take_from_start_to_stop_is_whole_and_says_how_long(duo):
@@ -211,7 +233,9 @@ def test_a_take_from_start_to_stop_is_whole_and_says_how_long(duo):
     stopped = asked(recorder, {"op": "stop"})
     assert stopped["ok"] and stopped["name"] == "riff-idea" and stopped["by"] == "request"
     assert stopped["problems"] == [] and stopped["complete"] is True
-    assert stopped["seconds"] == round(40 * 256 / 48000, 3), "the stems' own length, not the clock's"
+    from sushi_rig.rig import QUANTUM
+
+    assert stopped["seconds"] == round(40 * QUANTUM / 48000, 3), "the stems' own length, not the clock's"
     assert check_take(load_take(Path(duo["takes_dir"]) / "riff-idea")) == []
     assert asked(recorder, {"op": "status", "run": duo})["state"] == "idle"
 

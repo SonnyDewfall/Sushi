@@ -72,17 +72,50 @@ GRPC_TIMEOUT = 15.0
 #
 # So the rig states it rather than inheriting it, for the same reason it states
 # `LV2_PATH`: a number this audible should come from the repository and not
-# from the machine. 256 measures at 5.35 ms through Sushi with the chain at 2%
-# of its budget and no xruns, which leaves a wide margin for the amp. Lower is
-# available — 128 and 64 both run — but below about 256 the interface's own
-# 512-sample headroom dominates, so the gain gets small and the risk does not.
-QUANTUM = 256
+# from the machine. 256 measured 5.35 ms through Sushi with the chain at 2%
+# of its budget and no xruns, and was the default until 8 Dec 2026.
+#
+# 128 is the default since: the owner's loopback measured the iD14 alone, rig
+# down, at 28-29.5 ms round trip at 256, 20.4 ms at 128 and 15.7 ms at 64, and
+# an empty Sushi added nothing measurable at 256 or 128. So 128 takes about
+# 9 ms off what the player hears, for twice the wakeups. `up --quantum N`
+# (one of QUANTA) asks for another on one start, and a restart or a switch
+# keeps it.
+#
+# Going back to 256 for every start is this one line: QUANTUM = 256.
+QUANTUM = 128
+
+# The quanta a start may ask for (`up --quantum`), at RATE: 1.3, 2.7, 5.3 and
+# 10.7 ms a block. Smaller starves a laptop; larger is the latency 128 removes.
+QUANTA = (64, 128, 256, 512)
 
 # The graph rate the rig asks PipeWire for, beside the quantum in every
 # `PIPEWIRE_QUANTUM` it sets. Every config here declares 48000; a take is
 # planned only for a config at this rate (`transport.plan_for_run`), since the
 # capture engine refuses a graph running at another.
 RATE = 48000
+
+
+def quantum_refusal(quantum: Any) -> str | None:
+    """Why `quantum` is not one a start may ask for (`QUANTA`), or None."""
+    if isinstance(quantum, bool) or not isinstance(quantum, int) or quantum not in QUANTA:
+        return (f"a quantum of {quantum!r} is not one the rig runs at: one of "
+                + ", ".join(map(str, QUANTA)) + f" samples at {RATE} Hz")
+    return None
+
+
+def quantum_of(value: str | None) -> int | None:
+    """The quantum in a `PIPEWIRE_QUANTUM` value (`"128/48000"`), as
+    `plan_children` sets it on each child, or None for anything else. What
+    the recorder plans a take for: its own environment says the quantum the
+    run asked for, whatever `QUANTUM` says now."""
+    if not value:
+        return None
+    head, _, rate = value.partition("/")
+    if not head.isdigit() or (rate and rate != str(RATE)):
+        return None
+    quantum = int(head)
+    return quantum if quantum in QUANTA else None
 
 
 def child_environment(
@@ -592,8 +625,17 @@ def plan_children(
     amp_project: Path | None = None,
     patchbay: Path | None = None,
     recorder_socket: Path | None = None,
+    quantum: int | None = None,
 ) -> list[dict[str, Any]]:
     """The children to start, in order, as data.
+
+    `quantum` is the block size the run asks PipeWire for (`QUANTUM` when
+    None), the same on every child in the audio path, the recorder, Sushi
+    and the amp: two JACK clients each locking another is a fight nobody
+    wins. Nothing else in the chain has a block size of its own to keep in
+    step: the limiter and the tuner run inside Sushi, which takes the JACK
+    period (`-j`) and hands its plugins 64-sample chunks whatever it is, and
+    NAM in Carla is given Carla's JACK period as its block.
 
     Never the visualiser's tap (`vistap`): the agent starts that on demand,
     while the page's visualiser listens, and `up` from the command line
@@ -612,6 +654,7 @@ def plan_children(
     tuner in the rig is to replace it (#58, not built yet).
     """
     children: list[dict[str, Any]] = []
+    asked = {"PIPEWIRE_QUANTUM": f"{QUANTUM if quantum is None else quantum}/{RATE}"}
 
     children.append({
         "name": "qpwgraph",
@@ -659,14 +702,14 @@ def plan_children(
                 "--socket", str(recorder_socket),
             ],
             "optional": True,
-            "env_set": {"PIPEWIRE_QUANTUM": f"{QUANTUM}/{RATE}"},
+            "env_set": dict(asked),
         })
 
     children.append({
         "name": "sushi",
         "command": ["pw-jack", "./sushi", "-j", "-c", str(config)],
         "optional": False,
-        "env_set": {"PIPEWIRE_QUANTUM": f"{QUANTUM}/{RATE}"},
+        "env_set": dict(asked),
     })
 
     if amp_project is not None:
@@ -689,7 +732,7 @@ def plan_children(
             "optional": True,
             # The same quantum as Sushi. Two JACK clients each locking a
             # different one is a fight nobody wins.
-            "env_set": {"PIPEWIRE_QUANTUM": f"{QUANTUM}/{RATE}"},
+            "env_set": dict(asked),
         })
 
     return children
@@ -769,6 +812,12 @@ def state_record(
         # agent rewrites it as the songs change, and a restart or a switch
         # by restart passes it on (`up --setlist --song`). Only while one plays.
         **({"setlist": {"name": launch.setlist, "song": launch.song}} if launch.setlist else {}),
+        # The quantum the run asked for (`plan_children`), which `doctor`
+        # checks Sushi's node against, and `up --quantum N` when it was asked
+        # for, which a restart and a switch keep. Not the one granted: the
+        # play log's pw-top samples say that.
+        "quantum": QUANTUM if launch.quantum is None else launch.quantum,
+        **({"quantum_requested": launch.quantum_requested} if launch.quantum_requested is not None else {}),
     }
 
 
@@ -1267,6 +1316,12 @@ class Launch:
     # restart or a switch by restart keeps following it.
     setlist: str | None = None
     song: int = 0
+    # The quantum the run asks PipeWire for (`plan_children`), and whether
+    # it was asked for (`up --quantum N`) rather than `QUANTUM`'s: only an
+    # asked one is kept by a restart, so the line in `QUANTUM` decides every
+    # start that did not ask. None plans `QUANTUM`.
+    quantum: int | None = None
+    quantum_requested: int | None = None
 
 
 def prepare_launch(
@@ -1281,6 +1336,7 @@ def prepare_launch(
     setlist: str | None = None,
     song: int = 0,
     rig_bytes: bytes | None = None,
+    quantum: int | None = None,
 ) -> Launch:
     """Everything `up` does before it starts a process: refuse a second rig,
     compile a rig of channels, prepare the amp, plan the children.
@@ -1291,8 +1347,11 @@ def prepare_launch(
     player must fix. `warn` hears each warning as it is found, in order;
     `up` prints them, the agent returns them, and both still have the ones
     said before a refusal. `rig_bytes` is `prepare_rig`'s: the rig as it was
-    playing, for a restart whose `up` failed.
+    playing, for a restart whose `up` failed. `quantum` is `up --quantum N`,
+    one of `QUANTA`; None is `QUANTUM`.
     """
+    if quantum is not None and quantum_refusal(quantum):
+        raise RigError(f"{quantum_refusal(quantum)}. Nothing was started.")
     if warn is None:
         def warn(message: str) -> None:
             print(f"warning: {message}", file=sys.stderr)
@@ -1393,7 +1452,7 @@ def prepare_launch(
 
     children_plan = plan_children(
         root, config, amp_project=amp_project, patchbay=amp_patch,
-        recorder_socket=recorder_socket(),
+        recorder_socket=recorder_socket(), quantum=QUANTUM if quantum is None else quantum,
     )
 
     return Launch(
@@ -1402,6 +1461,7 @@ def prepare_launch(
         amp_requested=amp, amp_model_requested=amp_model,
         rig_source=rig_source, machine_file=rig_machine, visualiser_tap_requested=visualiser_tap,
         muted=muted, setlist=setlist, song=song if setlist else 0,
+        quantum=QUANTUM if quantum is None else quantum, quantum_requested=quantum,
     )
 
 
@@ -1417,6 +1477,7 @@ def up(
     song: int = 0,
     rig_bytes: bytes | None = None,
     warn: Callable[[str], None] | None = None,
+    quantum: int | None = None,
 ) -> int:
     """Start the rig and return to the prompt.
 
@@ -1464,6 +1525,7 @@ def up(
     launch = prepare_launch(
         config_name, amp=amp, amp_model=amp_model, warn=said,
         machine=machine, visualiser_tap=visualiser_tap, muted=muted,
+        **({"quantum": quantum} if quantum is not None else {}),
         **({"setlist": setlist, "song": song} if setlist else {}),
         **({"rig_bytes": rig_bytes} if rig_bytes is not None else {}),
     )
@@ -1752,6 +1814,11 @@ def restart_arguments(state: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         # The playing setlist (#224): a restart keeps following it, at the
         # song it was on. Only while one plays.
         **_setlist_option(state),
+        # `up --quantum N`, kept as the amp's override is: only one asked
+        # for, so a start that took `QUANTUM` comes back on what `QUANTUM`
+        # says then, and that one line goes on deciding.
+        **({"quantum": state["quantum_requested"]}
+           if quantum_refusal(state.get("quantum_requested")) is None else {}),
     }
 
 
@@ -1762,11 +1829,13 @@ def _setlist_option(state: dict[str, Any]) -> dict[str, Any]:
     return {"setlist": held[0], "song": held[1]} if held else {}
 
 
-def restart(amp: bool = False) -> int:
+def restart(amp: bool = False, quantum: int | None = None) -> int:
     """Stop the rig and bring the same one straight back.
 
     `amp` (`restart --amp`, #246) brings the amp back on a rig started with
-    --no-amp, which a plain restart keeps off.
+    --no-amp, which a plain restart keeps off. `quantum` (`restart --quantum
+    N`) brings it back at that quantum, kept by the restarts after it; a
+    plain restart keeps one asked for before, or takes `QUANTUM`.
 
     Recovery is the whole answer to a failure here — the rig is allowed to die
     as long as it returns with what it had — so it should be one command, not
@@ -1788,6 +1857,8 @@ def restart(amp: bool = False) -> int:
     """
     from .amp import AmpError
 
+    if quantum is not None and quantum_refusal(quantum):
+        raise RigError(f"{quantum_refusal(quantum)}. Nothing was stopped.")
     state = read_state()
     if not state:
         raise RigError(NOTHING_TO_RESTART)
@@ -1796,6 +1867,8 @@ def restart(amp: bool = False) -> int:
     previous = dict(options)
     if amp:
         options["amp"] = True
+    if quantum is not None:
+        options["quantum"] = quantum
     playing = restart_is_playing(state)
     refusal = restart_plugins_refusal(config_name, options, running=playing,
                                       silent=not_sounding(state) if playing else ())
@@ -1961,6 +2034,11 @@ def describe_rig(
         # Mute all (#224): the master out to the monitors is muted, and the
         # takes still record every channel.
         described["muted"] = True
+    if quantum_refusal(state.get("quantum")) is None:
+        # The quantum the run asked PipeWire for; a state file from before it
+        # was recorded asked for 256 (the default until 8 Dec 2026), which
+        # this does not guess.
+        described["quantum"] = state["quantum"]
     from .setlist import playing, record
 
     held = playing(state)
@@ -1997,6 +2075,8 @@ def status_lines(described: dict[str, Any]) -> list[str]:
     if described.get("machine"):
         lines.append(f"  machine    {described['machine']}")
     lines.append(f"  group      {described['pgid']}")
+    if described.get("quantum"):
+        lines.append(f"  quantum    {described['quantum']} samples at {RATE} Hz (asked of PipeWire)")
     for name, child in described["children"].items():
         if isinstance(name, str) and name in RETIRED_CHILDREN:
             continue
