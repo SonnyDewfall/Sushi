@@ -2950,13 +2950,13 @@ document.addEventListener("visibilitychange", () => metersFollow());
 
 // ---------------------------------------------------------------- the tuner (#58)
 // GxTuner on the guitar's port, before the amp, always on. Read from GET
-// /tuner every R.tunerPollMs while a rig is up and the rack or the stage is
-// in view, never through /live or the poll (the agent reads it on a lease,
-// so a page that stops asking costs nothing). Drawn in place, ten times a
-// second, as the meters are: only the words, the needle and the tone change.
-// Where it is (R.tunerView says what): small beside MASTER on a laptop's
-// rack, a band the stage's width, a strip on a phone, always; big while
-// muted, under the MUTED band, on both screens.
+// /tuner every R.tunerPollMs while a rig is up and the desk is in view,
+// never through /live or the poll (the agent reads it on a lease, so a page
+// that stops asking costs nothing). Drawn in place, ten times a second, as
+// the meters are: only the words, the needle and the tone change. Where it
+// is (R.tunerView says what): the desk's Tuner plate, on the laptop and the
+// phone, the same size muted or not (the big tuner under the MUTED band went
+// with the stage and the rack).
 
 function tunerWanted() {
   const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};

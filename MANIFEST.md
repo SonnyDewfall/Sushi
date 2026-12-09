@@ -11212,7 +11212,8 @@ not a stopped agent or a dropped Wi-Fi. *(2026-12-08)*
 **Words that were wrong (the rig review of 4 Dec 2026, B8, the page's
 half).** *Fixed.* Mute's key and D's Mute all job said the guitar's tuner is
 shown big while muted; the big tuner went with the stage and the rack, and
-the Tuner plate reads on the same size, so neither says it now. Play's title in Edit read "Back to Play: one press.
+the Tuner plate reads on the same size, so neither says it now, nor do
+app.js's and style.css's comments on the tuner. Play's title in Edit read "Back to Play: one press.
 dials, …"; the sentence now starts with a capital. The visualiser, stopped
 by a glitch or unable to start, said to tick its box again; the box went
 with the foot line, so it says to switch Visualiser off and on again in
