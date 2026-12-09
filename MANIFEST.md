@@ -11276,3 +11276,16 @@ deprecated and goes in 3.16: 34 warnings in that file's run. It asks
 member of `PlayLog` (8 coroutines, checked one by one on 3.14). The file:
 9 passed and 34 warnings before, 9 passed and none after (3.14, with
 `-W always`); 9 passed on 3.13. *(2026-12-09)*
+
+**Flaky tests on master: a second counted from the page's load.**
+`test_the_meters_are_read_only_while_a_take_runs_on_the_stage_and_cost_nothing_after`
+counted the record bar's reads of `/record/levels` over "one second" from
+every request the page had made since it loaded, so the reads made while
+the meters appeared, and any while the test's thread was behind the page,
+were counted too (CI, #341's browser shard 3: 14 where 5 to 12 is the
+claim). It now counts by the page's own clock: the reads whose start falls
+within a second from the moment the meters show (resource timing, cleared
+then). The claim is unchanged, 5 to 12. With the test's thread held 0.5 s
+behind the page, the old count was 15 in 2 runs of 2; the new one passed
+(9 or 10 reads, also at 1 s behind), and 20 runs of 20 under 4 busy loops.
+*(2026-12-09)*
