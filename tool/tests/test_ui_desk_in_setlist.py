@@ -120,21 +120,46 @@ def test_start_says_where_the_agent_will_play_on_and_sends_no_setlist(blank):
     k = got["key"]
     assert (k["op"], k["name"], k["label"], k["tone"]) == ("start", "clean", "Start", "go"), "the word stays Start"
     assert k["resume"] == {"setlist": "test", "song": 2, "title": "clean", "refusal": None}
-    assert k["title"] == ("Start clean, the last rig up in this browser. It plays on in the setlist test, at song 3, "
-                          "where it was when the rig stopped: Leave, on the Setlists tab, starts it following none. "
-                          "For another, press the rig's name.")
+    assert k["title"] == ("Start clean, the last rig up, which stopped in the setlist test. It plays on in the setlist "
+                          "test, at song 3, where it was when the rig stopped: Leave, on the Setlists tab, starts it "
+                          "following none. For another, press the rig's name.")
     assert got["keyNone"]["resume"] is None
     # One the agent will not play on in (the record's review): Start says
     # so and why, and promises nothing.
     assert got["refused"] == {"setlist": "test", "song": 2, "title": None, "refusal": REFUSAL}
     assert got["keyRefused"]["title"] == (
-        "Start clean, the last rig up in this browser. It won't play on in the setlist test, where it was at song 3 "
-        f"when it stopped: {REFUSAL}. It starts following none. For another, press the rig's name.")
+        "Start clean, the last rig up, which stopped in the setlist test. It won't play on in the setlist test, where "
+        f"it was at song 3 when it stopped: {REFUSAL}. It starts following none. For another, press the rig's name.")
     assert "plays on" not in got["keyRefused"]["title"]
     assert got["keyNone"]["title"] == "Start clean, the last rig up in this browser. For another, press the rig's name."
     assert got["rowClean"].startswith("Start clean. It plays on in the setlist test, at song 3,")
     assert got["rowOther"] == "Start slapback."
     assert got["stored"], "no copy of the setlist is kept in the browser"
+
+
+def test_start_is_the_rig_the_setlist_was_kept_for_whatever_this_browser_last_had(blank):
+    """The review of #318: a phone whose own last rig was another showed
+    nothing of the setlist kept, and its Start started its own rig, which
+    dropped the record without a word. While a setlist is kept, Start (and
+    the Song plate) is the rig it was kept for, where config/rigs/ lists it."""
+    got = rigjs(blank, """
+      const listed = {ok: true, body: {rigs: ['clean', 'slapback']}};
+      return {
+        start: R.deskStartRig(arg.kept, 'slapback', listed), unread: R.deskStartRig(arg.kept, 'slapback', null),
+        gone: R.deskStartRig(arg.kept, 'slapback', {ok: true, body: {rigs: ['slapback']}}),
+        none: R.deskStartRig(arg.down, 'slapback', listed), junk: R.deskStartRig(arg.junk, 'slapback', listed),
+        key: R.deskPowerKey(arg.kept, {last: 'slapback', rigs: listed}),
+        own: R.deskPowerKey(arg.down, {last: 'slapback', rigs: listed}),
+      };""", {"kept": kept_health("clean", "test", 2, "clean"), "down": health(),
+             "junk": kept_health("../x", "test", 2, "clean")})
+    assert got["start"] == {"name": "clean", "kept": True} and got["unread"] == {"name": "clean", "kept": True}
+    for name in ("gone", "none", "junk"):
+        assert got[name] == {"name": "slapback", "kept": False}, name
+    k = got["key"]
+    assert (k["op"], k["name"]) == ("start", "clean") and k["resume"]["setlist"] == "test"
+    assert k["title"].startswith("Start clean, the last rig up, which stopped in the setlist test. It plays on")
+    assert (got["own"]["name"], got["own"]["title"]) == (
+        "slapback", "Start slapback, the last rig up in this browser. For another, press the rig's name.")
 
 
 def test_the_start_says_it_played_on_or_why_not(blank):
@@ -350,6 +375,35 @@ def test_a_start_after_a_leave_follows_no_setlist(browser, pedals_served):
     power.click()
     expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
     expect(p.locator(".desk-song-count")).to_have_text("No setlist")
+    page.close()
+
+
+def test_a_phone_whose_last_rig_was_another_starts_the_rig_the_setlist_was_kept_for(browser, pedals_served):
+    """The review of #318, from a second device: the setlist was kept for
+    chorus-wide, stopped from elsewhere; this browser's own last rig is
+    clean. The plate names chorus-wide, the Song plate says where Start
+    plays on, and Start starts chorus-wide, playing on."""
+    from test_ui_desk_rig import down_page
+
+    s = pedals_served
+    s.save.keep_setlist(("test", 0))
+    for _ in range(2):
+        assert agent_client.ask(s.url, "POST", "/rig/setlist/next", {})[0] == 200
+    assert agent_client.ask(s.url, "POST", "/rig/down", {})[0] == 200
+    assert s.save.kept["rig"] == "chorus-wide"
+    page = down_page(browser, s, last="clean")
+    p = page.page
+    ups = []
+    p.on("request", lambda r: ups.append(r.post_data_json) if r.method == "POST" and r.url.endswith("/rig/up") else None)
+    power = p.locator(".desk-power")
+    expect(p.locator(".desk-rig-name")).to_have_text("chorus-wide")
+    expect(p.locator(".desk-song-count")).to_have_text("Setlist test · song 3 at Start")
+    expect(power).to_have_attribute("title", re.compile(r"^Start chorus-wide, the last rig up, which stopped in the setlist test\."))
+    power.click()
+    expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+    assert ups == [{"config_name": "chorus-wide", "rig": True}]
+    expect(p.locator(".desk-song-count")).to_have_text("3 / 4 · test")
+    assert s.save.kept is None
     page.close()
 
 

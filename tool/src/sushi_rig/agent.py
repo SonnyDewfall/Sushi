@@ -711,6 +711,11 @@ LOG_LIMIT = 500
 DIRECTIONS = {"up": -1, "down": 1}
 
 
+# `_keep_after`'s word for a `down` or restart run with no rig up: nothing
+# was stopped, so the setlist kept through an earlier stop stays kept.
+_NOTHING_UP = object()
+
+
 class AgentError(Exception):
     """A request the agent will not act on, with the reason."""
 
@@ -2705,8 +2710,13 @@ class Agent:
             began, was = time.monotonic(), self._playlog_rig_before(args)
             if args[:1] == ["restart"]:
                 restarting = self._restarting_rig()
-            stopping = (await asyncio.to_thread(self._kept_if_stopped) if args[:1] in (["down"], ["restart"])
-                        else None)
+            # What a `down` or a restart would keep, read before it runs: with
+            # no rig up there is nothing to stop, and the record is left as it
+            # is (a second device's Stop, a `down` "to make sure", a stale
+            # page's Restart: the review of #318).
+            stopping = (None if args[:1] not in (["down"], ["restart"])
+                        else _NOTHING_UP if not self.describe().get("running")
+                        else await asyncio.to_thread(self._kept_if_stopped))
             outcome = await self.run(args)
             self._playlog_lifecycle(args, outcome, began, was)
             # A restart that failed and left no rig up stopped the rig as a
@@ -8745,7 +8755,7 @@ class Agent:
             pass
         return setlist_module.kept_record(rig, name, song, song_rig, self.wall_clock())
 
-    def _keep_after(self, args: list[str], outcome: Outcome, stopping: dict[str, Any] | None,
+    def _keep_after(self, args: list[str], outcome: Outcome, stopping: "dict[str, Any] | None | object",
                     left: bool = False) -> None:
         """After a lifecycle step: a `down` that stopped the rig, or a
         restart that failed and `left` no rig up, keeps the setlist it was
@@ -8753,8 +8763,13 @@ class Agent:
         without the agent, then stopped through it, leaves no older record
         behind); an `up` that brought a rig up drops what was kept,
         whichever setlist it follows now, a record that will not read too.
-        Off the loop; a failure to keep is said on stderr, never the
-        step's."""
+        A `down` or restart with no rig up (`stopping` is `_NOTHING_UP`)
+        stopped nothing, and leaves the record as it is: the real `down`
+        answers 0, "No rig is running.", and the restart fails with no rig
+        left up, as one that took a rig down does. Off the loop; a failure
+        to keep is said on stderr, never the step's."""
+        if stopping is _NOTHING_UP:
+            return
         try:
             if (args[:1] == ["down"] and outcome.ok) or (args[:1] == ["restart"] and left):
                 self.switching.write_kept(stopping)

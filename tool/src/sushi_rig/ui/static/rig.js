@@ -7690,6 +7690,22 @@ export function deskLastRigRead(raw) {
   return typeof raw === "string" && raw.length <= 128 && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(raw) && !raw.includes("..")
     ? raw : null;
 }
+// The rig the desk's Start starts while none is up: `{name, kept}`. The
+// rig the agent kept a setlist for when it stopped (/health's
+// `rig.kept_setlist`), where config/rigs/ still lists it (or GET /rigs is
+// not read yet), `kept` true; else the last rig up in this browser
+// (`last`). The record is only kept while no rig has come up since, through
+// any device, so its rig is the last one up anywhere: a phone whose own last
+// rig was another starts it and plays on, rather than start its own and
+// drop the setlist without a word (the review of #318: "from any device").
+export function deskStartRig(health, last, rigs = null) {
+  const rig = health && health.ok ? health.body.rig || {} : {};
+  const listed = rigs && rigs.ok && rigs.body && Array.isArray(rigs.body.rigs) ? rigs.body.rigs : null;
+  const k = !rig.running && rig.kept_setlist && typeof rig.kept_setlist === "object"
+    ? deskLastRigRead(rig.kept_setlist.rig) : null;
+  if (k && (!listed || listed.includes(k))) return { name: k, kept: true };
+  return { name: deskLastRigRead(last), kept: false };
+}
 export function deskLastRig(prev, health) {
   const rig = health && health.ok ? health.body.rig || {} : {};
   return (rig.running ? deskLastRigRead(rig.config_name) : null) || deskLastRigRead(prev);
@@ -7765,12 +7781,15 @@ export function deskPowerKey(health, { last = null, rigs = null, pending = null,
     return { ...k, op: "stop", name, tone: k.armed ? "stop" : null };
   }
   const listed = rigs && rigs.ok && rigs.body && Array.isArray(rigs.body.rigs) ? rigs.body.rigs : null;
-  const kept = deskLastRigRead(last);
+  const start = deskStartRig(health, last, rigs);
+  const kept = start.name;
   if (kept && (!listed || listed.includes(kept))) {
     // The setlist the agent kept for this rig (`deskStartResume`).
     const resume = deskStartResume(health, kept);
+    const which = start.kept ? `the last rig up, which stopped in the setlist ${resume ? resume.setlist : ""}`.trimEnd()
+      : "the last rig up in this browser";
     const k = libKey("Start", `Start ${kept}`, { action: "start", locked, busy,
-      title: `Start ${kept}, the last rig up in this browser.${resumeWords(resume)} For another, press the rig's name.` });
+      title: `Start ${kept}, ${which}.${resumeWords(resume)} For another, press the rig's name.` });
     return { ...k, op: "start", name: kept, tone: k.busy ? null : "go", resume };
   }
   const why = kept ? `${kept}, the last rig up in this browser, is no longer in config/rigs/`

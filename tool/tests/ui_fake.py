@@ -1256,7 +1256,8 @@ class UiLifecycle:
             return Outcome(True, 0, f"Rig up: {self.rig}\n", self._warned())
         if args[0] == "down":
             if self.rig is None:
-                return Outcome(False, 1, "", "error: no rig is running\n")
+                # As `rig.down` answers with no rig up: 0, said on stdout.
+                return Outcome(True, 0, "No rig is running.\n", "")
             self.rig = None
             if self.on_down:
                 self.on_down()

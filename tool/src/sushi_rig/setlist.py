@@ -38,6 +38,7 @@ The agent (`agent.py`'s setlists block) does the locking and the answers.
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -281,6 +282,9 @@ def with_playing(state: dict[str, Any], held: tuple[str, int] | None) -> dict[st
 # left from days before would be played on in). The runtime dir is cleared at
 # a reboot, but not where a session lingers, nor in ~/.cache's stand-in.
 KEPT_FOR_S = 12 * 3600
+# A record kept up to this far "ahead" of the clock is taken as kept now (a
+# clock corrected by a few seconds); further ahead, it is refused.
+KEPT_AHEAD_S = 60
 
 
 @dataclass(frozen=True)
@@ -316,21 +320,28 @@ def kept(raw: Any) -> Kept | None:
         return None
     song_rig, at = raw.get("song_rig"), raw.get("at")
     return Kept(rig, name, song, song_rig if plain_rig(song_rig) else None,
-                float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else None)
+                float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at) else None)
 
 
 def resume_refusal(kept: Kept, songs: Sequence[Song] | None, now: float | None = None) -> str | None:
     """Why the rig `kept` names may not play on in its setlist at its song,
-    or None when it may: kept too long (`KEPT_FOR_S`, from `now`), the
+    or None when it may: kept too long (`KEPT_FOR_S`, from `now`), or kept
+    more than `KEPT_AHEAD_S` ahead of `now`, whose age is not known; the
     setlist gone (`songs` None), or changed so that the song is no longer
     there or no longer names the rig it named when the rig stopped
     (`song_rig`; the rig itself for a record that did not say). Never a
     resume into a song other than the one that was playing; never a refusal
     of a rig that was off its song, since the setlist did not change. Pure."""
     name, song = kept.name, kept.song
-    if now is not None and kept.at is not None and now - kept.at > KEPT_FOR_S:
-        hours = int((now - kept.at) // 3600)
+    at = kept.at if kept.at is not None and math.isfinite(kept.at) else None
+    if now is not None and at is not None and now - at > KEPT_FOR_S:
+        hours = int((now - at) // 3600)
         return f"it stopped {hours} h ago, and a setlist is played on in for {KEPT_FOR_S // 3600} h at most"
+    if now is not None and at is not None and at - now > KEPT_AHEAD_S:
+        # Kept "later" than now: a clock set back, or a hand edit. Its age
+        # cannot be known, and a record that never ages is the one the age
+        # is there to stop (the review of #318).
+        return "it was kept with a time ahead of this machine's clock, so how long ago it stopped is not known"
     if songs is None:
         return f"the setlist {name} is no longer in config/setlists/"
     if song >= len(songs):

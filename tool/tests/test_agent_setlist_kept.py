@@ -83,6 +83,23 @@ def test_a_resume_is_refused_only_when_the_setlist_changed_or_the_record_is_old(
     assert S.resume_refusal(S.Kept("chorus-wide", "test", 2, "chorus-wide"), songs, now=10 ** 10) is None
 
 
+def test_a_kept_time_that_is_not_a_time_or_ahead_of_the_clock_does_not_crash_or_never_age():
+    """The review of #318: an `at` of -Infinity (json reads it) made Start a
+    500 and hid `kept_setlist`; one far ahead of the clock never aged."""
+    songs = S.load_text(setlist_text(SONGS))
+    for bad in (float("-inf"), float("inf"), float("nan")):
+        k = S.kept({"rig": "chorus-wide", "name": "test", "song": 2, "song_rig": "chorus-wide", "at": bad})
+        assert k is not None and k.at is None, bad
+        assert S.resume_refusal(k, songs, now=1000.0) is None
+        # A Kept made by hand with it all the same.
+        assert S.resume_refusal(S.Kept("chorus-wide", "test", 2, "chorus-wide", bad), songs, now=1000.0) is None
+    ahead = S.Kept("chorus-wide", "test", 2, "chorus-wide", 1000.0 + 3600)
+    assert S.resume_refusal(ahead, songs, now=1000.0) == (
+        "it was kept with a time ahead of this machine's clock, so how long ago it stopped is not known")
+    # A clock corrected by a few seconds is not that.
+    assert S.resume_refusal(S.Kept("chorus-wide", "test", 2, "chorus-wide", 1000.0 + 5), songs, now=1000.0) is None
+
+
 def test_the_record_is_a_file_the_next_agent_reads(tmp_path):
     """Outliving the agent: written by one Switching's default, read by a
     fresh one's, as an agent started again reads it (the conftest points
@@ -286,6 +303,36 @@ def test_a_restart_that_fails_and_brings_the_rig_back_keeps_nothing(s):
     status, body = ask(s, "POST", "/rig/restart", {"discard": True})
     assert status == 409 and rig_health(s)["running"], body
     assert playing(s) == {"name": "test", "song": 0} and s.save.kept is None
+
+
+def test_a_stop_with_no_rig_up_keeps_the_record(s):
+    """The review of #318 (blocker): a second device's Stop, or a
+    `sushi-rig down` "to make sure", after the rig stopped in a setlist.
+    `rig.down` answers 0, "No rig is running." (as the stand-in now does):
+    nothing was stopped, so the record stays, and the next Start plays on."""
+    at_chorus_wide_and_down(s)
+    status, body = ask(s, "POST", "/rig/down", {})
+    assert status == 200 and "No rig is running." in body["output"], body
+    assert s.save.kept == rec("chorus-wide", "test", 2)
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
+    assert status == 200 and body["resumed"]["said"] == "plays on in setlist test, song 3", body
+
+
+def test_a_restart_with_no_rig_up_keeps_the_record(s):
+    """A stale page's Restart, refused with no rig to restart: nothing was
+    taken down, so the record stays."""
+    at_chorus_wide_and_down(s)
+    status, body = ask(s, "POST", "/rig/restart", {"discard": True})
+    assert status == 409, body
+    assert s.save.kept == rec("chorus-wide", "test", 2)
+
+
+def test_a_record_whose_time_is_not_a_number_still_plays_on(s):
+    at_chorus_wide_and_down(s)
+    s.save.kept = {**rec("chorus-wide", "test", 2), "at": float("-inf")}
+    assert rig_health(s)["kept_setlist"]["refusal"] is None
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
+    assert status == 200 and body["resumed"]["said"] == "plays on in setlist test, song 3", body
 
 
 def test_a_stop_with_no_setlist_playing_keeps_nothing(s):

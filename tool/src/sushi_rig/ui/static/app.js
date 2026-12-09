@@ -4160,7 +4160,7 @@ function deskLeftPlates(regions) {
 
 function deskSongView() {
   return R.deskSong(state.health, { control: R.nextControl(pedalBoard()), locked: state.locked,
-    pending: !!state.setlistUi.pending || !!state.pending, start: lastRig });
+    pending: !!state.setlistUi.pending || !!state.pending, start: R.deskStartRig(state.health, lastRig, state.rigs).name });
 }
 
 function deskRecordView() {
@@ -8267,7 +8267,9 @@ function renderDesk(regions, model = null, unsaved = null) {
 
   const record = R.readsLive(health) ? state.record : null;
   // With no rig up, the name the plate shows is the one Start starts.
-  const rig = R.deskRig(health, live, { last: deskLastName || lastRig, pending: state.pending, record });
+  const start = R.deskStartRig(health, null, state.rigs);
+  const rig = R.deskRig(health, live, { last: (start.kept ? start.name : null) || deskLastName || lastRig,
+    pending: state.pending, record });
   if (rigBody.config_name) deskLastName = rigBody.config_name;
   deskText(regions.rigName, rig.name);
   deskText(regions.rigWord, rig.word);
