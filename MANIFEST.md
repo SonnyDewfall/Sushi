@@ -11042,3 +11042,18 @@ command in `testing.md` says `python -m pytest` all the same, as does every
 other way of running the suite written down. `ElkpyMissing`'s hint was
 `pip install elkpy`, which gives Python 3.12 1.4.0 against the pin; it now
 says `pip install -e "tool[live]"`. *(2026-12-08)*
+
+**"Sushi gone while up" said once an outage, whatever elkpy's words (found
+by the 3.14 leg, #331).** *Before:* the agent printed the line again
+whenever elkpy's message differed from the last one it printed, and gRPC's
+"failed to connect" names whichever address it tried last,
+`ipv6:%5B::1%5D:<port>` on one poll and `ipv4:127.0.0.1:<port>` on the next,
+so a dead Sushi was announced at each change (three times in three polls on
+CI). *Now:* it is printed once per outage, in the words the outage began
+with, and printed again only after Sushi has answered or the rig has gone
+down, as before; /health's record still follows the latest words. A new
+test varies the words between polls and saw the line 4 times in 4 polls
+without the change. With it, `test_agent.py` passed on 3.14 with elkpy
+(293) and on 3.13 without (282, and 11 skipped for elkpy), and the
+real-elkpy test that failed on CI passed 25 times in 25. **Not run**: the
+rig. *(2026-12-09)*
