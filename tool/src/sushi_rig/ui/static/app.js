@@ -325,8 +325,8 @@ async function request(method, path, body) {
   const writes = method !== "GET";
   if (writes) state.writing += 1;
   // Never waits for ever (B2a, `R.requestTimeout`): /health 15 s (said
-  // slow from 4 s), /live 45 s, any other GET 30 s; a write as long as the
-  // agent takes. An AbortController and a timer, not `AbortSignal.timeout`,
+  // slow from 4 s), /live 45 s, any other GET 30 s; Mute all's press 15 s;
+  // any other write as long as the agent takes. An AbortController and a timer, not `AbortSignal.timeout`,
   // which Safari before iOS 16 does not have. The limit covers the body:
   // one cut off by it is the agent not answering, not the status before it.
   const limit = R.requestTimeout(method, path);
