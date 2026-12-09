@@ -1,0 +1,309 @@
+"""The setlist a rig was playing when it stopped, kept by the agent (the
+owner's evening of 8 Dec 2026, its play log): a Stop and a Start of the rig
+came up following no setlist, since `down` clears the state file and `up`
+writes it afresh, and C then stepped through every rig in config/rigs/.
+
+The agent now keeps `{rig, setlist, song}` when a `down` it runs stops a rig
+playing a setlist (`state.KEPT_SETLIST`, in the runtime dir beside the state
+file, which `down` clears and this outlives, as it outlives the agent), and
+a later `up` of that rig that asks for no setlist plays on in it at that
+song, whoever sent it: the desk's Start, a phone, `sushi-rig up` through the
+agent. Dropped by any `up` that brings a rig up (`"setlist": null`, or
+`up --no-setlist`, asks for none), by Leave, and by the start that finds the
+setlist gone, unreadable or no longer that rig at that song, which its
+answer says; never a resume into another song. A start that fails keeps it
+for the next. A switch whose next rig fails and whose previous rig is
+brought back keeps none, since that rig is up.
+
+First the pure checks and the file, then the agent's routes over the
+stand-in rig (`ui_fake`), whose `down` clears the state file's setlist and
+whose `up` follows only the setlist it is asked for, as the real ones do.
+Not here: the real rig's `down` and `up`, and `sushi-rig up --direct`, which
+runs without the agent and so plays on in nothing.
+"""
+
+from __future__ import annotations
+
+import pytest
+import yaml
+
+pytest.importorskip("aiohttp")
+
+from sushi_rig import agent_client  # noqa: E402
+from sushi_rig import setlist as S  # noqa: E402
+from sushi_rig import state as state_module  # noqa: E402
+from sushi_rig.agent import Switching, lifecycle_arguments, AgentError  # noqa: E402
+from ui_fake import RIG_FILE, Served  # noqa: E402
+
+# The evening's shape: a setlist of four whose third song is chorus-wide.
+RIGS = ("clean", "chorus-wide", "chorus", "clean-delay", "fuzz-lead")
+SONGS = ["electric_board", "clean", "chorus-wide", "fuzz-lead"]
+
+
+def setlist_text(songs):
+    return "kind: setlist\nschema_version: 1\nsongs:\n" + "".join(f"- rig: {r}\n" for r in songs)
+
+
+# --------------------------------------------------------------------------- #
+# Pure, and the file
+# --------------------------------------------------------------------------- #
+
+def test_a_kept_record_is_read_only_when_it_is_one():
+    assert S.kept(S.kept_record("chorus-wide", "test", 2)) == ("chorus-wide", "test", 2)
+    for bad in (None, [], {"rig": "chorus-wide", "name": "test"}, {"rig": "../x", "name": "test", "song": 0},
+                {"rig": "clean", "name": "a/b", "song": 0}, {"rig": "clean", "name": "test", "song": -1},
+                {"rig": "clean", "name": "test", "song": True}, {"rig": "clean", "name": "test", "song": "2"}):
+        assert S.kept(bad) is None, bad
+
+
+def test_a_resume_is_refused_unless_that_song_still_names_that_rig():
+    songs = S.load_text(setlist_text(SONGS))
+    assert S.resume_refusal("chorus-wide", "test", 2, songs) is None
+    assert S.resume_refusal("chorus-wide", "test", 2, None) == "the setlist test is no longer in config/setlists/"
+    assert S.resume_refusal("chorus-wide", "test", 2, S.load_text(setlist_text(["clean", "chorus-wide"]))) == (
+        "the setlist test has 2 songs now, so song 3, where it was, is not there")
+    moved = S.load_text(setlist_text(["electric_board", "chorus-wide", "fuzz-lead", "clean"]))
+    assert S.resume_refusal("chorus-wide", "test", 2, moved) == "song 3 of test is fuzz-lead now, not chorus-wide"
+
+
+def test_the_record_is_a_file_the_next_agent_reads(tmp_path):
+    """Outliving the agent: written by one Switching's default, read by a
+    fresh one's, as an agent started again reads it (the conftest points
+    the file into this test's folder); dropped by None."""
+    state_module.write_kept_setlist(S.kept_record("chorus-wide", "test", 2))
+    assert state_module.kept_setlist_path().parent.parent == tmp_path
+    assert Switching().read_kept() == {"rig": "chorus-wide", "name": "test", "song": 2}
+    Switching().write_kept(None)
+    assert Switching().read_kept() is None and not state_module.kept_setlist_path().exists()
+    Switching().write_kept(None)  # none to drop: nothing
+
+
+def test_an_up_may_ask_for_no_setlist_by_name():
+    assert lifecycle_arguments("up", {"config_name": "clean", "setlist": None}) == ["up", "clean"]
+    with pytest.raises(AgentError, match="'setlist' is null"):
+        lifecycle_arguments("up", {"config_name": "clean", "setlist": None, "song": 1})
+
+
+# --------------------------------------------------------------------------- #
+# The agent
+# --------------------------------------------------------------------------- #
+
+@pytest.fixture
+def s():
+    with Served(save=True) as served:
+        rigs = served.save.root / "config" / "rigs"
+        for name in RIGS:
+            (rigs / f"{name}.yaml").write_text(RIG_FILE)
+        folder = served.save.root / "config" / "setlists"
+        folder.mkdir(parents=True)
+        (folder / "test.yaml").write_text(setlist_text(SONGS))
+        (folder / "other.yaml").write_text(setlist_text(["clean", "chorus-wide"]))
+        yield served
+
+
+def ask(s, method, path, body=None):
+    return agent_client.ask(s.url, method, path, body)
+
+
+def rig_health(s):
+    return ask(s, "GET", "/health")[1]["rig"]
+
+
+def playing(s):
+    return s.save.state.get("setlist")
+
+
+def at_chorus_wide_and_down(s):
+    """The evening up to its Stop: the setlist played and moved on to its
+    third song, chorus-wide; then the rig stopped."""
+    s.save.keep_setlist(("test", 0))
+    for _ in range(2):
+        status, body = ask(s, "POST", "/rig/setlist/next", {})
+        assert status == 200, body
+    assert playing(s) == {"name": "test", "song": 2} and s.save.state["config_name"] == "chorus-wide"
+    status, body = ask(s, "POST", "/rig/down", {})
+    assert status == 200, body
+    assert playing(s) is None, "down clears the state file, its setlist with it"
+
+
+def test_a_start_with_no_setlist_plays_on_where_the_rig_stopped(s):
+    """The owner's path, the start sent as a phone or `sushi-rig up` sends
+    it: the rig's name alone. It plays on in the setlist at song 3, says so,
+    and C's Next goes on through the setlist's songs."""
+    at_chorus_wide_and_down(s)
+    assert s.save.kept == {"rig": "chorus-wide", "name": "test", "song": 2}
+    assert rig_health(s)["kept_setlist"] == {"rig": "chorus-wide", "name": "test", "song": 2, "title": "chorus-wide"}
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
+    assert status == 200, body
+    assert body["resumed"] == {"name": "test", "song": 2, "title": "chorus-wide",
+                               "said": "plays on in setlist test, song 3"}
+    assert "not_resumed" not in body
+    assert body["command"] == ["up", "chorus-wide", "--setlist", "test", "--song", "2"]
+    assert playing(s) == {"name": "test", "song": 2}
+    assert s.save.kept is None, "the record is only kept while no rig is up"
+    health = rig_health(s)
+    assert "kept_setlist" not in health and health["setlist"]["name"] == "test"
+    for want in ("fuzz-lead", "electric_board", "clean", "chorus-wide"):
+        assert ask(s, "POST", "/rig/setlist/next", {})[0] == 200
+        assert s.save.state["config_name"] == want and s.save.state["config_name"] in SONGS
+
+
+def test_a_restart_keeps_the_setlist_and_keeps_no_record(s):
+    s.save.keep_setlist(("test", 2))
+    s.save.state.update(config_name="chorus-wide", rig="config/rigs/chorus-wide.yaml")
+    status, body = ask(s, "POST", "/rig/restart", {"discard": True})
+    assert status == 200, body
+    assert playing(s) == {"name": "test", "song": 2} and s.save.kept is None
+
+
+def test_a_stop_with_no_setlist_playing_keeps_nothing(s):
+    assert ask(s, "POST", "/rig/down", {})[0] == 200
+    assert s.save.kept is None and "kept_setlist" not in rig_health(s)
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "electric_board"})
+    assert status == 200 and "resumed" not in body and "not_resumed" not in body
+    assert playing(s) is None
+
+
+def test_leave_while_the_rig_is_down_drops_the_record(s):
+    at_chorus_wide_and_down(s)
+    status, body = ask(s, "POST", "/rig/setlist/leave", {})
+    assert status == 200 and body["how"] == "left" and body["was"] == {"name": "test", "song": 2}
+    assert s.save.kept is None and "kept_setlist" not in rig_health(s)
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
+    assert status == 200 and "resumed" not in body and playing(s) is None
+
+
+def test_starting_another_rig_drops_the_record(s):
+    at_chorus_wide_and_down(s)
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "clean"})
+    assert status == 200 and "resumed" not in body and "not_resumed" not in body
+    assert playing(s) is None and s.save.kept is None
+    assert ask(s, "POST", "/rig/down", {})[0] == 200
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
+    assert status == 200 and "resumed" not in body and playing(s) is None
+
+
+def test_an_up_that_asks_for_another_setlist_or_for_none_follows_that(s):
+    at_chorus_wide_and_down(s)
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide", "setlist": "other", "song": 1})
+    assert status == 200 and "resumed" not in body
+    assert playing(s) == {"name": "other", "song": 1} and s.save.kept is None
+
+    assert ask(s, "POST", "/rig/down", {})[0] == 200
+    assert s.save.kept == {"rig": "chorus-wide", "name": "other", "song": 1}
+    # Song 2 of other is chorus-wide: without the null, this would play on.
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide", "setlist": None})
+    assert status == 200 and "resumed" not in body and "not_resumed" not in body
+    assert body["command"] == ["up", "chorus-wide"]
+    assert playing(s) is None and s.save.kept is None
+
+
+@pytest.mark.parametrize("change, why", [
+    (["electric_board", "clean", "fuzz-lead", "chorus-wide"], "song 3 of test is fuzz-lead now, not chorus-wide"),
+    (["electric_board", "clean"], "the setlist test has 2 songs now, so song 3, where it was, is not there"),
+    (None, "the setlist test is no longer in config/setlists/"),
+    ("songs: [", "the setlist test cannot be read: "),
+], ids=["moved", "shorter", "gone", "unreadable"])
+def test_a_setlist_changed_under_the_record_is_not_played_on_in_and_the_start_says_why(s, change, why):
+    at_chorus_wide_and_down(s)
+    path = s.save.root / "config" / "setlists" / "test.yaml"
+    if change is None:
+        path.unlink()
+    else:
+        path.write_text(change if isinstance(change, str) else setlist_text(change))
+    if change is not None:
+        assert rig_health(s)["kept_setlist"]["title"] is None, "no title for a song that is not that rig's"
+    said = (f"chorus-wide started following no setlist: it was playing test at song 3 when it stopped, and {why}")
+    # A start refused or failed says so, and keeps the record for the next.
+    s.lifecycle.refuse_up = "Sushi never came up"
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
+    assert status == 409 and body["not_resumed"].startswith(said), body
+    assert s.save.kept == {"rig": "chorus-wide", "name": "test", "song": 2}
+    s.lifecycle.refuse_up = None
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
+    assert status == 200, body
+    assert "resumed" not in body
+    assert body["not_resumed"].startswith(said)
+    if isinstance(change, list) or change is None:
+        assert body["not_resumed"] == said
+    assert body["command"] == ["up", "chorus-wide"]
+    assert playing(s) is None and s.save.kept is None
+    if isinstance(change, list):
+        assert [x["rig"] for x in yaml.safe_load(path.read_text())["songs"]] == change, "the file is not written"
+    elif change is not None:
+        assert path.read_text() == change, "the file is not written"
+
+
+def test_a_start_that_fails_keeps_the_record_and_the_next_plays_on(s):
+    at_chorus_wide_and_down(s)
+    s.lifecycle.refuse_up = "Sushi never came up"
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
+    assert status == 409 and body["resumed"]["said"] == "plays on in setlist test, song 3"
+    assert s.save.kept == {"rig": "chorus-wide", "name": "test", "song": 2}
+    s.lifecycle.refuse_up = None
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
+    assert status == 200 and body["resumed"]["said"] == "plays on in setlist test, song 3"
+    assert playing(s) == {"name": "test", "song": 2} and s.save.kept is None
+
+
+# --------------------------------------------------------------------------- #
+# The CLI through the agent
+# --------------------------------------------------------------------------- #
+
+def test_sushi_rig_up_through_the_agent_plays_on_says_so_and_no_setlist_says_none(s, monkeypatch, capsys):
+    """`sushi-rig up NAME` sends no setlist (`agent_client.lifecycle_request`),
+    so it plays on as the desk's Start does, and prints where; `--no-setlist`
+    sends `"setlist": null`, which starts the rig following none."""
+    from sushi_rig import cli
+
+    monkeypatch.setattr(agent_client, "find_agent", lambda: (s.url, "as the test gives it"))
+    at_chorus_wide_and_down(s)
+    capsys.readouterr()
+    assert cli._main(["up", "chorus-wide"]) == 0
+    assert "sushi-rig: plays on in setlist test, song 3\n" in capsys.readouterr().err
+    assert playing(s) == {"name": "test", "song": 2} and s.save.kept is None
+
+    assert ask(s, "POST", "/rig/down", {})[0] == 200
+    assert s.save.kept == {"rig": "chorus-wide", "name": "test", "song": 2}
+    assert cli._main(["up", "chorus-wide", "--no-setlist"]) == 0
+    assert "plays on" not in capsys.readouterr().err
+    assert playing(s) is None and s.save.kept is None
+
+    with pytest.raises(SystemExit, match="--no-setlist is none"):
+        cli._main(["up", "chorus-wide", "--no-setlist", "--setlist", "test"])
+
+
+def test_the_cli_says_a_resume_refused_as_the_agent_said_it():
+    why = "chorus-wide started following no setlist: it was playing test at song 3 when it stopped, and x"
+    assert agent_client.lifecycle_result(200, {"ok": True, "output": "up\n", "not_resumed": why, "warnings": ["w"]}) == (
+        0, "up\n", f"sushi-rig: {why}\nwarning: w\n")
+    assert agent_client.lifecycle_result(200, {"ok": True, "output": "", "resumed": "nonsense"}) == (0, "", "")
+
+
+# --------------------------------------------------------------------------- #
+# A switch by restart whose next rig fails
+# --------------------------------------------------------------------------- #
+
+def test_a_switch_that_brings_the_previous_rig_back_keeps_no_record():
+    """A Program Change switch by restart is `down` then `up`: the `down`
+    keeps the setlist, and the `up` of the next rig drops it; when that `up`
+    fails and the previous rig is brought back, that rig is up, playing on in
+    the setlist, and nothing is kept for a start."""
+    from sushi_rig.agent import Outcome
+    from test_agent import NO_AMP, FakeRunner, call, switch_agent
+
+    class UpOfNextFails(FakeRunner):
+        async def __call__(self, args):
+            self.calls.append(list(args))
+            if args[:2] == ["up", "electric-chorus-2"]:
+                return Outcome(False, 1, "", "Sushi never came up")
+            return Outcome(True, 0, "", "")
+
+    runner = UpOfNextFails()
+    agent, _, _, _ = switch_agent("electric_board", runner=runner,
+                                  state=S.with_playing(dict(NO_AMP), ("test", 1)))
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "electric-chorus-2"})
+    assert status == 409 and body["how"] == "restart" and "was brought back" in body["reason"], body
+    assert runner.calls[0] == ["down"] and runner.calls[-1][:2] == ["up", "electric_board"]
+    assert "--setlist" in runner.calls[-1], "brought back in the setlist"
+    assert state_module.read_kept_setlist() is None

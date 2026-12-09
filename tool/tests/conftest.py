@@ -105,6 +105,17 @@ def _the_play_log_writes_to_the_tests_own_folder(tmp_path, monkeypatch):
     monkeypatch.setenv("SUSHI_RIG_PLAY_LOG_DIR", str(tmp_path / "playlogs"))
 
 
+@pytest.fixture(autouse=True)
+def _the_setlist_kept_through_a_stop_is_the_tests_own(tmp_path, monkeypatch):
+    """The setlist an agent keeps when a rig stops while playing one
+    (`state.KEPT_SETLIST`) is written to, and read from, the test's own
+    folder: no test reads or drops a record in the real runtime dir, whatever
+    stand-in for the state file its agent was given."""
+    from sushi_rig import state
+
+    monkeypatch.setattr(state, "kept_setlist_path", lambda: tmp_path / "kept" / state.KEPT_SETLIST)
+
+
 @pytest.fixture
 def real_dump() -> dict:
     """The real `--dump-plugins` output captured from Sushi 1.3.0.

@@ -273,6 +273,43 @@ def with_playing(state: dict[str, Any], held: tuple[str, int] | None) -> dict[st
 
 
 # --------------------------------------------------------------------------- #
+# Kept through a stop: the setlist a rig was playing when it went down
+# --------------------------------------------------------------------------- #
+
+def kept_record(rig: str, name: str, song: int) -> dict[str, Any]:
+    """What the agent keeps when rig `rig` stops while setlist `name` plays
+    at `song` (`state.write_kept_setlist`), for a later `up` of that rig to
+    play on in it."""
+    return {"rig": rig, "name": name, "song": song}
+
+
+def kept(raw: Any) -> tuple[str, str, int] | None:
+    """`(rig, name, song)` of a kept record, or None: none, or one that is
+    not one (a hand edit), which is no setlist to resume."""
+    if not isinstance(raw, dict):
+        return None
+    rig, name, song = raw.get("rig"), raw.get("name"), raw.get("song")
+    if not plain_rig(rig) or not plain_name(name) or not isinstance(song, int) or isinstance(song, bool) or song < 0:
+        return None
+    return rig, name, song
+
+
+def resume_refusal(rig: str, name: str, song: int, songs: Sequence[Song] | None) -> str | None:
+    """Why rig `rig` may not play on in setlist `name` at `song`, or None
+    when it may: the setlist gone (`songs` None), or changed so that song is
+    no longer there or no longer names `rig`. Never a resume into a song that
+    is not the one that was playing. Pure."""
+    if songs is None:
+        return f"the setlist {name} is no longer in config/setlists/"
+    if song >= len(songs):
+        return (f"the setlist {name} has {len(songs)} song{'' if len(songs) == 1 else 's'} now, so song {song + 1}, "
+                "where it was, is not there")
+    if songs[song].rig != rig:
+        return f"song {song + 1} of {name} is {songs[song].rig} now, not {rig}"
+    return None
+
+
+# --------------------------------------------------------------------------- #
 # Stepping: Next (C), Back, Go to, Play
 # --------------------------------------------------------------------------- #
 

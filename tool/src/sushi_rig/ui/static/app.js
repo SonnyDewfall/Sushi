@@ -101,23 +101,10 @@ function noteLastRig(health) {
   lastRig = next;
   try { localStorage.setItem(R.DESK_LAST_RIG_KEY, next); } catch { /* kept for this page only */ }
 }
-// The setlist the rig up was playing (`R.deskSetlistKept`), kept as the
-// last rig is, so Start after a Stop plays on in it.
-function readKeptSetlist() {
-  try { return R.deskSetlistKeptRead(localStorage.getItem(R.DESK_LAST_SETLIST_KEY)); } catch { return null; }
-}
-let keptSetlist = readKeptSetlist();
-function noteKeptSetlist(health) {
-  keepSetlist(R.deskSetlistKept(keptSetlist, health));
-}
-function keepSetlist(next) {
-  if (JSON.stringify(next) === JSON.stringify(keptSetlist)) return;
-  keptSetlist = next;
-  try {
-    if (next) localStorage.setItem(R.DESK_LAST_SETLIST_KEY, JSON.stringify(next));
-    else localStorage.removeItem(R.DESK_LAST_SETLIST_KEY);
-  } catch { /* kept for this page only */ }
-}
+// A copy of the playing setlist this page kept for a while, before the agent
+// kept it itself (/health's `rig.kept_setlist`): dropped, so nothing reads a
+// stale one.
+try { localStorage.removeItem("sushi-rig.last-setlist"); } catch { /* none to drop */ }
 
 // The problems dismissed in this browser (#261), as R.readDismissed reads
 // them: hidden until they happen again, kept across reloads, as the lock
@@ -714,7 +701,6 @@ async function poll() {
     const another = !!due && due.rig !== state.pluginsRig;
     state.health = health;
     noteLastRig(health);
-    noteKeptSetlist(health);
     noteRefusalsOver(health);
     // Each control's light, from /health's counts (#192): a count that moved since the last poll lights it.
     state.pedalUi.lights = R.pedalLights(state.pedalUi.lights, health, pedalBoard().controller, Date.now());
@@ -1841,9 +1827,7 @@ async function lifecycle(op, name, opts = {}) {
   state.confirming = false;
   state.pending = { op, name };
   render();
-  // A Start of the rig a setlist was playing on plays on in it (`R.deskStartResume`).
-  const resume = op === "start" ? R.deskStartResume(keptSetlist, name) : null;
-  const call = R.lifecycleCall(op, name, { ...opts, resume });
+  const call = R.lifecycleCall(op, name, opts);
   let answer;
   try {
     answer = await request("POST", call.path, call.json);
@@ -1851,9 +1835,6 @@ async function lifecycle(op, name, opts = {}) {
     state.pending = null;
   }
   const said = R.lifecycleOutcome(op, name, answer);
-  // The setlist kept is gone from config/setlists/ (409 `gone`): forgotten,
-  // so the next Start starts the rig following none.
-  if (resume && !answer.ok && answer.code === "gone") keepSetlist(null);
   if (said.ok) {
     state.notice = { text: said.title, title: said.text };
     // Follow the rig that is up now; after a stop, keep the one stopped, so
@@ -2649,6 +2630,13 @@ async function setlistApply(edit, base = openSetlist()) {
 
 // Play (from song 1, or the song chosen), Go (to the song chosen, while it
 // plays) and Leave: the agent's song routes, not Undo steps.
+// The setlist the agent kept for the rig that stopped, while none is up
+// (/health's `rig.kept_setlist`), or null.
+function deskKeptSetlist() {
+  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  return !rig.running && rig.kept_setlist && typeof rig.kept_setlist === "object" ? rig.kept_setlist : null;
+}
+
 async function setlistSong(kind, song = null) {
   const ui = state.setlistUi;
   const open = openSetlist();
@@ -7567,7 +7555,7 @@ function deskRigsDraw(lib, views) {
   const key = lib.key;
   const dl = state.deskLib;
   const list = R.deskRigRows(state.health, state.rigs, { byRig: state.rigChannels, locked: state.locked, pending: state.pending,
-    arm: state.deskArm, deleting: state.bin.pending, setlist: keptSetlist });
+    arm: state.deskArm, deleting: state.bin.pending });
   // Rebuilt only when the rigs listed change; their words drawn in place, so
   // no key is rebuilt under a finger as each rig's channels are read.
   deskLibPatch(r.list, JSON.stringify([list.rows.map((x) => [x.name, x.up]), list.problem, list.none, !!state.rigs]), () => {
@@ -7717,7 +7705,7 @@ function deskSetlistsDraw(lib, views) {
 
   const taken = list && list.ok ? list.body.setlists.map((x) => x.name) : [];
   const keys = R.deskSetlistKeys({ open: open ? open.name : null, locked: state.locked, playing, pending, editing,
-    rig: dl.addRig || null, name: ui.newName, taken });
+    rig: dl.addRig || null, name: ui.newName, taken, kept: deskKeptSetlist() });
   if (document.activeElement !== s.name && s.name.value !== ui.newName) s.name.value = ui.newName;
   views.set("s:leave", { view: keys.leave, run: () => setlistSong("leave") });
   views.set("s:delete", { view: keys.del, run: async () => { await deleteSetlist(open.name); ui.focus = null; } });
@@ -8096,7 +8084,7 @@ async function deskAddPlugin(entry, track, slot) {
 
 function deskPowerView() {
   return R.deskPowerKey(state.health, { last: lastRig, rigs: state.rigs, pending: state.pending, arm: state.deskArm,
-    locked: state.locked, setlist: keptSetlist });
+    locked: state.locked });
 }
 
 function deskSaveView(unsaved = null) {

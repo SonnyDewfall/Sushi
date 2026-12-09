@@ -1067,6 +1067,11 @@ def _main(argv: list[str] | None = None) -> int:
         help="with --setlist: the song it is at, from 0 (default 0)",
     )
     p.add_argument(
+        "--no-setlist", action="store_true",
+        help="follow no setlist. Without --setlist, an up through the agent of the rig that stopped while "
+        "playing one plays on in it at the song it was on; this starts it following none, and forgets it",
+    )
+    p.add_argument(
         "--amp-model",
         metavar="NAME",
         help="use this model instead of the one in the config — a filename in "
@@ -1714,6 +1719,8 @@ def _setlist_args(args: argparse.Namespace, root: Path | None = None) -> dict:
     from .paths import checkout_root
 
     setlist, song = getattr(args, "setlist", None), getattr(args, "song", None)
+    if getattr(args, "no_setlist", False) and (setlist is not None or song is not None):
+        sys.exit("sushi-rig: --no-setlist is none: not with --setlist or --song. Nothing was done.")
     if setlist is None:
         if song is not None:
             sys.exit("sushi-rig: --song is the song of a --setlist; give the setlist too. Nothing was done.")

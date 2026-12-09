@@ -1742,13 +1742,10 @@ const VERBS = { start: "Starting", stop: "Stopping", switch: "Switching to", res
 
 // The request for a lifecycle gesture. A start is a rig of channels
 // (config/rigs/, `rig: true`).
-export function lifecycleCall(op, name, { discard = false, amp = false, resume = null } = {}) {
-  // `resume` (`deskStartResume`): the setlist the rig plays on in, and its
-  // song, as `up --setlist --song`.
-  if (op === "start") {
-    return { path: "/rig/up", json: { config_name: name, rig: true,
-      ...(resume ? { setlist: resume.setlist, song: resume.song } : {}) } };
-  }
+export function lifecycleCall(op, name, { discard = false, amp = false } = {}) {
+  // A start names no setlist: the agent plays on in the one the rig was
+  // playing when it stopped (`deskStartResume`), whatever page sent it.
+  if (op === "start") return { path: "/rig/up", json: { config_name: name, rig: true } };
   if (op === "stop") return { path: "/rig/down", json: {} };
   if (op === "switch") return { path: "/rig/switch", json: { config_name: name } };
   // Offered after an edit of the running rig's file (the rig files below):
@@ -1893,8 +1890,19 @@ export function lifecycleOutcome(op, name, answer) {
       reason: answer.reason + (body.how === "restart" && why ? `. It restarted because ${why}` : "") };
   }
   if (op === "start") {
-    return answer.ok ? { ok: true, ...tagged(`Started ${name}`, `Started ${name}.`) }
-      : { ok: false, title: `Not started: ${name}`, reason: answer.reason };
+    if (!answer.ok) return { ok: false, title: `Not started: ${name}`, reason: answer.reason };
+    // Played on in the setlist the rig was playing when it stopped, or not,
+    // and why (the agent's `resumed`, `not_resumed`).
+    const r = body.resumed;
+    if (r && typeof r === "object") {
+      return { ok: true, ...tagged(`Plays on in setlist ${r.name}, song ${r.song + 1}`,
+        `Started ${name}: it plays on in the setlist ${r.name}, song ${r.song + 1}${r.title ? ` (${r.title})` : ""}, `
+        + "where it was when the rig stopped.") };
+    }
+    if (typeof body.not_resumed === "string") {
+      return { ok: true, ...tagged(`Started ${name} · no setlist`, `Started ${name}. ${body.not_resumed}.`) };
+    }
+    return { ok: true, ...tagged(`Started ${name}`, `Started ${name}.`) };
   }
   if (op === "restart") {
     return answer.ok ? { ok: true, ...tagged(`Restarted ${name}`, `Restarted ${name} from its file.`) }
@@ -7294,8 +7302,7 @@ function libKey(label, base, { action = null, locked = false, off = null, busy =
 // running rig's, which the agent refuses). `byRig` is every rig's GET
 // /rigs/<rig>/channels, for the words; `pending` this page's lifecycle
 // command, `deleting` a delete in flight.
-export function deskRigRows(health, rigsAnswer, { byRig = null, locked = false, pending = null, arm = null, deleting = false,
-  setlist = null } = {}) {
+export function deskRigRows(health, rigsAnswer, { byRig = null, locked = false, pending = null, arm = null, deleting = false } = {}) {
   const view = rigPicker(health, rigsAnswer, null, pending);
   const agentUp = !!(health && health.ok);
   const rig = agentUp ? health.body.rig || {} : {};
@@ -7312,7 +7319,7 @@ export function deskRigRows(health, rigsAnswer, { byRig = null, locked = false, 
       off: !agentUp ? { text: "No agent", title: view.problem } : r.up ? { text: "Up now", title: `${name} is the rig up now.` } : null,
       busy: view.busy ? `${view.busy}: wait for it to finish.` : null,
       tells: () => `Press Switch again to switch to ${name}`,
-      title: op === "start" ? `Start ${name}.${resumeWords(deskStartResume(setlist, name))}`
+      title: op === "start" ? `Start ${name}.${resumeWords(deskStartResume(health, name))}`
         : `Switch to ${name}: ${running} stops, live where it can. Undo cannot switch back, `
         + `and what ${running} has unsaved goes. Press twice: a first press asks.` });
     const del = deleteAction(name, listed, deleting);
@@ -7516,15 +7523,20 @@ export function deskSongGapSays(gap, rig, setlist) {
 // The setlist's own keys: Leave (live: the rig stays up), Add (a song, the
 // rig chosen at the place chosen), New setlist (named in its field),
 // Delete. `open` is the setlist shown, or null; `rig` the rig chosen to add.
+// `kept`, with no rig up, is the setlist the agent kept for the rig that
+// stopped (`deskStartResume`'s): Leave is live for it, and drops it.
 export function deskSetlistKeys({ open = null, locked = false, playing = null, pending = false, editing = false,
-  rig = null, name = "", taken = [] } = {}) {
+  rig = null, name = "", taken = [], kept = null } = {}) {
   const here = !!open && !!playing && playing.name === open;
   const busyEdit = editing ? "One setlist change at a time: the last is still being written." : null;
   const noList = !open ? { text: "No setlist", title: "Pick a setlist first, or make one." } : null;
-  const leave = libKey("Leave", playing ? `Leave ${playing.name}` : "Leave the setlist", {
+  const held = !playing && kept && typeof kept === "object" && kept.name ? kept : null;
+  const leave = libKey("Leave", playing ? `Leave ${playing.name}` : held ? `Leave ${held.name}` : "Leave the setlist", {
     action: "leave", locked, busy: pending ? "Wait: a song change is under way." : null,
-    off: !playing ? { text: "Not playing", title: "No setlist is playing." } : null,
-    title: playing ? `Leave ${playing.name}: the rig up stays up, and C steps through every rig again.` : null });
+    off: !playing && !held ? { text: "Not playing", title: "No setlist is playing." } : null,
+    title: playing ? `Leave ${playing.name}: the rig up stays up, and C steps through every rig again.`
+      : held ? `Leave ${held.name}: ${held.rig} was playing it at song ${held.song + 1} when it stopped, and its next `
+        + "Start follows no setlist." : null });
   const add = libKey("Add", rig && open ? `Add ${rig} to ${open}` : "Add a song", {
     action: "setlist", locked, busy: busyEdit,
     off: noList || (!rig ? { text: "Choose first", title: "Choose a rig to add as a song first." } : null),
@@ -7639,50 +7651,23 @@ export function deskLastRig(prev, health) {
   return (rig.running ? deskLastRigRead(rig.config_name) : null) || deskLastRigRead(prev);
 }
 
-// The setlist the rig up was playing, kept in this browser as the last rig
-// is, so that Start of that rig after a Stop plays on in the setlist at
-// the song it was on (the owner's evening of 8 Dec 2026). A Stop and a
-// Start was the desk's only restart, and the Start, sent with no setlist,
-// came up following none: pedal C then stepped through every rig in
-// config/rigs/, songs that were never put in the setlist. The agent's own
-// restart and every switch keep the setlist (the state file's); a Stop
-// clears the state file, so the page remembers it.
-// `{rig, setlist, song}`: kept while a rig is up and a setlist plays; none
-// once a rig is up with no setlist (Leave, or a Start of another rig);
-// what was kept while no rig is up or the agent does not answer.
-export const DESK_LAST_SETLIST_KEY = "sushi-rig.last-setlist";
-export function deskSetlistKeptRead(raw) {
-  let v = raw;
-  if (typeof raw === "string") {
-    try { v = JSON.parse(raw); } catch { return null; }
-  }
-  if (!v || typeof v !== "object") return null;
-  const rig = deskLastRigRead(v.rig);
-  const setlist = deskLastRigRead(v.setlist);
-  return rig && setlist && Number.isInteger(v.song) && v.song >= 0 ? { rig, setlist, song: v.song } : null;
-}
-export function deskSetlistKept(prev, health) {
-  const kept = deskSetlistKeptRead(prev);
-  if (!health || !health.ok) return kept;
-  const rig = health.body.rig || {};
-  if (!rig.running) return kept;
-  const band = rig.setlist;
-  return band && typeof band === "object" ? deskSetlistKeptRead({ rig: rig.config_name, setlist: band.name, song: band.song })
-    : null;
-}
-
-// What a Start of rig `name` plays on in: `{setlist, song}` where the
-// setlist kept (`deskSetlistKept`) was playing on that rig, else null (a
-// Start of another rig follows no setlist, as it always has).
-export function deskStartResume(kept, name) {
-  const k = deskSetlistKeptRead(kept);
-  return k && name && k.rig === name ? { setlist: k.setlist, song: k.song } : null;
+// What a Start of rig `name` plays on in: `{setlist, song, title}` where
+// the agent kept the setlist that rig was playing when it stopped (/health's
+// `rig.kept_setlist`, while no rig is up), else null. The agent plays on in
+// it whoever sends the start (the owner's evening of 8 Dec 2026: a Stop and
+// a Start came up following no setlist, and C stepped through every rig);
+// this is only what Start says.
+export function deskStartResume(health, name) {
+  const rig = health && health.ok ? health.body.rig || {} : {};
+  const k = !rig.running ? rig.kept_setlist : null;
+  return k && typeof k === "object" && name && k.rig === name && typeof k.name === "string" && Number.isInteger(k.song)
+    ? { setlist: k.name, song: k.song, title: k.title || null } : null;
 }
 
 // Start's words for what it plays on in, or "".
 function resumeWords(resume) {
   return resume ? ` It plays on in the setlist ${resume.setlist}, at song ${resume.song + 1}, where it was when the rig `
-    + "stopped: Leave, on the Setlists tab, stops following it." : "";
+    + "stopped: Leave, on the Setlists tab, starts it following none." : "";
 }
 
 // Start or Stop: `{op, name, label, held, off, busy, armed, armKey, asks,
@@ -7703,8 +7688,7 @@ function resumeWords(resume) {
 // (`pending`, the agent's `busy`). Start and Stop are live in Play
 // (`PLAY_RULE`), Stop asking there as in Edit. `tone`: "go" (green) for a
 // Start that starts at once, "stop" while Stop is armed, else null.
-export function deskPowerKey(health, { last = null, rigs = null, pending = null, arm = null, locked = false,
-  setlist = null } = {}) {
+export function deskPowerKey(health, { last = null, rigs = null, pending = null, arm = null, locked = false } = {}) {
   if (!health) {
     return { ...libKey("Start", "Start", { off: { text: "Asking", title: "Asking the agent whether a rig is up." } }),
       op: null, name: null, tone: null };
@@ -7730,9 +7714,8 @@ export function deskPowerKey(health, { last = null, rigs = null, pending = null,
   const listed = rigs && rigs.ok && rigs.body && Array.isArray(rigs.body.rigs) ? rigs.body.rigs : null;
   const kept = deskLastRigRead(last);
   if (kept && (!listed || listed.includes(kept))) {
-    // `setlist`, the setlist kept (`deskSetlistKept`): played on in, where
-    // it was playing on this rig.
-    const resume = deskStartResume(setlist, kept);
+    // The setlist the agent kept for this rig (`deskStartResume`).
+    const resume = deskStartResume(health, kept);
     const k = libKey("Start", `Start ${kept}`, { action: "start", locked, busy,
       title: `Start ${kept}, the last rig up in this browser.${resumeWords(resume)} For another, press the rig's name.` });
     return { ...k, op: "start", name: kept, tone: k.busy ? null : "go", resume };
