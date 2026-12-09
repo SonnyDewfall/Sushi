@@ -1,0 +1,77 @@
+{
+  "uri": "http://drobilla.net/plugins/fomp/triple_chorus",
+  "name": "Triple chorus",
+  "class": "Chorus Plugin",
+  "bundle": "/usr/lib/lv2/fomp.lv2",
+  "audio_in": 1,
+  "audio_out": 3,
+  "atom_ports": 0,
+  "optional_atom_ports": 0,
+  "output_atom_ports": 0,
+  "patch_writables": [],
+  "state_interface": false,
+  "config_drivable": true,
+  "parameters": [
+    {
+      "symbol": "delay",
+      "name": "Delay",
+      "min": 0.0,
+      "max": 30.0,
+      "default": 1.0,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false,
+      "unit": "ms"
+    },
+    {
+      "symbol": "mod_freq_1",
+      "name": "Mod Frequency 1",
+      "min": 0.003000000026077032,
+      "max": 10.0,
+      "default": 0.25,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": true,
+      "unit": "Hz"
+    },
+    {
+      "symbol": "mod_amp_1",
+      "name": "Mod Amplitude 1",
+      "min": 0.0,
+      "max": 10.0,
+      "default": 1.0,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false,
+      "unit": "ms"
+    },
+    {
+      "symbol": "mod_freq_2",
+      "name": "Mod Frequency 2",
+      "min": 0.009999999776482582,
+      "max": 30.0,
+      "default": 0.125,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": true,
+      "unit": "Hz"
+    },
+    {
+      "symbol": "mod_amp_2",
+      "name": "Mod Amplitude 2",
+      "min": 0.0,
+      "max": 3.0,
+      "default": 0.5,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false,
+      "unit": "ms"
+    }
+  ],
+  "version": "2.0"
+}

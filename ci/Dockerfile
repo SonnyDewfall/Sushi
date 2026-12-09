@@ -8,8 +8,10 @@
 #
 # What this reproduces from docs/reference/ (environment.md, plugins.md), and how:
 #   plugins/   assembled from distro packages, Rubber Band 4.0.0 (built by
-#              scripts/build-rubberband4.sh) and string-machine chorus (built by
-#              scripts/build-string-machine-chorus.sh), each as on the rig, by
+#              scripts/build-rubberband4.sh), string-machine chorus (built by
+#              scripts/build-string-machine-chorus.sh), bluesbreaker (built by
+#              scripts/build-bluesbreaker.sh) and Airwindows GlitchShifter
+#              (built by scripts/build-glitchshifter.sh), each as on the rig, by
 #              `sushi-rig plugins assemble`, then proven self-contained by
 #              `sushi-rig plugins check` (which runs with LV2_PATH set to
 #              plugins/ alone, as the rig does)
@@ -64,6 +66,31 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY scripts/build-string-machine-chorus.sh /build/build-string-machine-chorus.sh
 RUN /build/build-string-machine-chorus.sh /opt/string-machine-chorus/lv2
 
+# --- bluesbreaker and Airwindows GlitchShifter, built (#325, #326) ----------
+#
+# Two alternatives no distribution packages: brummer's Bluesbreaker-style
+# overdrive (urn:brummer:bluesbreaker) and Airwindows GlitchShifter
+# (https://hannesbraun.net/ns/lv2/airwindows/glitchshifter). Each is built
+# here by the same script, at the same pinned commit, that builds it on the
+# rig machine (scripts/build-bluesbreaker.sh, scripts/build-glitchshifter.sh;
+# docs/reference/plugins.md), in a stage of its own so the compilers stay out
+# of the image. Their bundles go into plugins/ below, through `plugins assemble`.
+FROM ubuntu:24.04 AS bluesbreaker
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates git g++ libc6-dev lv2-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/build-bluesbreaker.sh /build/build-bluesbreaker.sh
+RUN /build/build-bluesbreaker.sh /opt/bluesbreaker/lv2
+
+FROM ubuntu:24.04 AS glitchshifter
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates git gcc libc6-dev meson ninja-build pkg-config lv2-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/build-glitchshifter.sh /build/build-glitchshifter.sh
+RUN /build/build-glitchshifter.sh /opt/glitchshifter/lv2
+
 FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -72,11 +99,12 @@ ENV DEBIAN_FRONTEND=noninteractive
 #
 # The first group is the plugin set: together these packages provide every URI
 # in plugin-manifest.txt except the neural amp's, which is waived below, and
-# the two plugins built above: Rubber Band 4.0's Live shifter and
-# string-machine chorus. libfftw3-double3 and libsamplerate0 are what the
-# Rubber Band build links at run time. swh-lv2 and ardour-lv2-plugins are there for
+# the plugins built above: Rubber Band 4.0's Live shifter, string-machine
+# chorus, bluesbreaker and GlitchShifter. libfftw3-double3 and libsamplerate0
+# are what the Rubber Band build links at run time. swh-lv2 and ardour-lv2-plugins are there for
 # `lcrDelay` and `urn:ardour:a-reverb`, which the configs load; calf-plugins
-# and abgate for Calf's Envelope Filter and abGate (#177). Checked with
+# and abgate for Calf's Envelope Filter and abGate (#177); fomp for its Triple
+# chorus (#327). Checked with
 # `sushi-rig plugins check` against a real Ubuntu 24.04 LV2 tree, not assumed.
 #
 # The second group is what the tool needs. `liblilv-dev` and `lv2-dev` are both
@@ -85,7 +113,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 #
 RUN apt-get update && apt-get install -y --no-install-recommends \
         guitarix-lv2 mda-lv2 dpf-plugins-lv2 x42-plugins zynaddsubfx-lv2 \
-        rubberband-lv2 swh-lv2 ardour-lv2-plugins calf-plugins abgate \
+        rubberband-lv2 swh-lv2 ardour-lv2-plugins calf-plugins abgate fomp \
         libfftw3-double3 libsamplerate0 \
         # Sushi is built with JACK and ALSA support and links those libraries
         # dynamically, and AppImages usually leave them out. With them, the
@@ -210,15 +238,23 @@ RUN ln -s /opt/sushi/squashfs-root/AppRun /rig/sushi
 ARG NAM_URI=http://github.com/mikeoliphant/neural-amp-modeler-lv2
 COPY --from=rubberband /opt/rubberband-4.0.0/lv2 /opt/rubberband-4.0.0/lv2
 COPY --from=string-machine-chorus /opt/string-machine-chorus/lv2 /opt/string-machine-chorus/lv2
+COPY --from=bluesbreaker /opt/bluesbreaker/lv2 /opt/bluesbreaker/lv2
+COPY --from=glitchshifter /opt/glitchshifter/lv2 /opt/glitchshifter/lv2
 RUN sushi-rig plugins assemble --from /opt/rubberband-4.0.0/lv2 \
-        --from /opt/string-machine-chorus/lv2 --from /usr/lib/lv2 \
+        --from /opt/string-machine-chorus/lv2 --from /opt/bluesbreaker/lv2 \
+        --from /opt/glitchshifter/lv2 --from /usr/lib/lv2 \
         --to /rig/plugins --waive "$NAM_URI" \
     && sushi-rig plugins check /rig/plugins --waive "$NAM_URI" \
     && grep -q 'Rubber Band v4.0.0' /rig/plugins/rubberband.lv2/BUILT-FROM \
     && ! ldd /rig/plugins/rubberband.lv2/lv2-rubberband.so | grep 'not found' \
     && grep -q 'string-machine commit 7050cb1516fbaf5aaaa2c6cc9999fe5ac100d746' \
         /rig/plugins/string-machine-chorus.lv2/BUILT-FROM \
-    && ! ldd /rig/plugins/string-machine-chorus.lv2/string-machine-chorus.so | grep 'not found'
+    && ! ldd /rig/plugins/string-machine-chorus.lv2/string-machine-chorus.so | grep 'not found' \
+    && grep -q 'commit 3ec021c878a9cc9b9586db27cb7301bacf9de43f' /rig/plugins/bluesbreaker.lv2/BUILT-FROM \
+    && ! ldd /rig/plugins/bluesbreaker.lv2/bluesbreaker.so | grep 'not found' \
+    && grep -q 'airwindows-lv2 v34.0, commit 1dfdf2839166809701654bd44b2a3a018ec21bf1' \
+        /rig/plugins/airwindows-glitchshifter.lv2/BUILT-FROM \
+    && ! ldd /rig/plugins/airwindows-glitchshifter.lv2/GlitchShifter.so | grep 'not found'
 
 # --- the rig machine's layout, for tests/test_probe.py ----------------------
 #
