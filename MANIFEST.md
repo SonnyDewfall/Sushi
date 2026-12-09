@@ -11128,7 +11128,8 @@ lamp) and `LV2_PATH` for a hand-run Sushi (#21); #21's crossover note is
 left out (no rig's plugin with bands and crossovers was found to check it
 against), and HOWTO.md is the guide. Mute all is released, never Unmuted
 (the desk's key always reads Mute), and xruns are the Load plate's; a test
-keeps the old screen's MUTED band, XRUNS tile and Unmute out of every page.
+keeps the old screen's MUTED band, XRUNS tile and Unmute out of every page;
+the Master fader's title while muted says Mute all too.
 **Not run** on the rig, a phone or Carla: every word was checked against
 the page over the fake rig only.
 *(2026-12-08)*
@@ -11153,8 +11154,11 @@ unanswered /health no longer closes and reopens it. A showing still
 opening its input as a restart begins stops the capture and lets the tap
 go. WebGL and the microphone's permission are read as the page loads, so
 the key is faded with its reason from the start; a Show now refused at its
-start says why on the line. Help's note says "Stopped by a glitch" and
-"Could not start here", not "Stopped" and "Off". *The Load plate's key.* As the owner chose on 8
+start says why on the line, and a microphone allowed later brings the
+key back. Help's note says "Stopped by a glitch", "Graphics lost" and
+"Could not start here", not "Stopped" and "Off". Whether a rig was up is
+taken only from an answer between commands, so an undo after a Stop does
+not count. *The Load plate's key.* As the owner chose on 8
 Dec 2026: Load 216 px, Status 234 and Master 126 (they were 126, 270 and
 180), the Rig plate as it was. Beside the load, on the laptop only, a
 **Visualiser** key shows it now, as Help's Show now does; where it cannot
