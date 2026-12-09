@@ -3711,3 +3711,98 @@ def test_a_drop_found_first_after_the_amps_start_warning_is_said(world):
 
     run(go())
     assert len([line for line in lines if line.startswith("not linked now in ")]) == 1, lines
+
+
+COULD_NOT_LOOK = {"linked": None, "missing": [], "problem": "could not look at t.qpwgraph's links (test)"}
+
+
+def test_a_look_that_could_not_be_made_during_a_drop_does_not_turn_it_green(world):
+    """A look that fails (a `pw-dump` timing out, PipeWire stalled) during a
+    drop said already forgot it: the next look found the link missing as if
+    for the first time, and /health was pushed every link made, then the drop
+    was said again. A look that cannot be made is no finding either way."""
+    said = [DROPPED, DROPPED, COULD_NOT_LOOK, DROPPED, DROPPED, DROPPED]
+    looks = _links_world(world, said)
+    world.world = dataclasses.replace(world.world, links_every=0.05, links_settle=0.05)
+    lines: list[str] = []
+    pushed: list = []
+    supervisor = Supervisor(world.world, say=lines.append)
+    supervisor.changed = lambda: pushed.append(dict(supervisor.describe()["links"] or {}))
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: len(looks) >= 8)
+        await supervisor.down()
+
+    run(go())
+    shown = [(p.get("linked"), p.get("missing")) for p in pushed]
+    assert (True, []) not in shown, shown
+    assert shown[-1] == (False, DROPPED["missing"]), shown
+    assert len([line for line in lines if line.startswith("not linked now in ")]) == 1, lines
+
+
+def test_links_missing_in_turn_go_back_to_their_own_pace(world):
+    """Two links missing in turn, never both, are neither a drop nor a reason
+    to look every settle for ever: a few looks at the settle's pace, then
+    back to every look."""
+    other = {"linked": False, "missing": [["iface:capture_1", "sushi:audio_input_1"]]}
+    looks: list[int] = []
+
+    def look(patchbay, running):
+        looks.append(1)
+        return DROPPED if len(looks) % 2 else other
+
+    world.world = dataclasses.replace(world.world, links_look=look, links_every=10.0, links_settle=0.05)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await asyncio.sleep(1.0)
+        await supervisor.down()
+
+    run(go())
+    assert len(looks) == 1 + supervisor_module.LINKS_SETTLES, len(looks)
+
+
+def test_a_drop_made_again_just_after_a_look_that_failed_is_said(world):
+    """A drop said, a look that could not be made, then every link made: it
+    is made again, said once, the failed look between being no finding."""
+    said = [LINKED, DROPPED, DROPPED, COULD_NOT_LOOK, LINKED]
+    _links_world(world, said)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: len(said) == 1 and supervisor.describe()["links"]["linked"] is True)
+        await supervisor.down()
+
+    run(go())
+    assert len([line for line in lines if line.startswith("not linked now in ")]) == 1, lines
+    assert len([line for line in lines if line.endswith("is made again")]) == 1, lines
+
+
+def test_the_settle_looks_come_back_once_nothing_waits(world):
+    """The looks a settle apart are capped while links go missing in turn,
+    and the cap is lifted once nothing waits: a later drop is looked at again
+    a settle after it is found, not a whole look after."""
+    other = {"linked": False, "missing": [["iface:capture_1", "sushi:audio_input_1"]]}
+    turns = [DROPPED, other] * supervisor_module.LINKS_SETTLES
+    seq = turns + [LINKED, DROPPED]
+    looks: list[float] = []
+
+    def look(patchbay, running):
+        looks.append(time.monotonic())
+        return seq[min(len(looks), len(seq)) - 1]
+
+    world.world = dataclasses.replace(world.world, links_look=look, links_every=0.4, links_settle=0.01)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: len(looks) >= len(seq) + 1, timeout=10)
+        await supervisor.down()
+
+    run(go())
+    found = len(turns) + 1  # the look that found the drop
+    assert looks[found + 1] - looks[found] < 0.2, [round(b - a, 2) for a, b in zip(looks, looks[1:])]

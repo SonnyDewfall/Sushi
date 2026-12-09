@@ -136,6 +136,10 @@ LINKS_EVERY = amp_live.WIRING_EVERY
 # Ten times the remake, and a drop is still said within about 12 s. A guess
 # with room in it, not measured on the rig.
 LINKS_SETTLE = 2.0
+# How many looks in a row may come a settle after the last: links missing in
+# turn, never one twice, would otherwise keep the looks at the settle's pace
+# for ever. What still waits is looked at again at the usual pace.
+LINKS_SETTLES = 3
 
 
 class GraphUnseen(Exception):
@@ -687,7 +691,9 @@ class Held:
     # links `links` has missing were said; and whether the start warned of
     # links not made (#347's review).
     links_running: frozenset = frozenset()
+    links_missing: list = field(default_factory=list)  # kept through a look that failed
     links_pending: list = field(default_factory=list)
+    links_settles: int = 0
     links_said: bool = False
     start_link_warned: bool = False
 
@@ -1924,13 +1930,19 @@ class Supervisor:
             if before is not None and before["linked"] is not None:
                 self.changed()
             return
-        kept = list(before["missing"]) if before is not None and before["linked"] is False else []
+        # What two looks found missing, kept through a look that could not be
+        # made (#347's review: forgetting it there turned a standing drop green).
+        kept = list(held.links_missing) if before is not None else []
         new = [pair for pair in said["missing"] if pair not in kept]
         sure = [pair for pair in new if pair in held.links_pending]
         held.links_pending = [pair for pair in new if pair not in sure]
-        if held.links_pending:
+        if not held.links_pending:
+            held.links_settles = 0
+        elif held.links_settles < LINKS_SETTLES:
+            held.links_settles += 1
             held.links_next = min(held.links_next, self.world.clock() + self.world.links_settle)
         missing = [pair for pair in kept if pair in said["missing"]] + sure
+        held.links_missing = missing
         if before is None and not missing and held.links_pending:
             return  # the first look's finding waits for the next
         held.links = {**said, "linked": not missing, "missing": missing}
@@ -1947,7 +1959,7 @@ class Supervisor:
                 self._say(f"not linked now in {patchbay.name}: {rig_module._links_shown(missing)}. "
                           f"A channel fed by one is silent; {self._links_advice(held)}")
         elif not missing:
-            if before["linked"] is False and was_said and made_by <= running:
+            if kept and was_said and made_by <= running:
                 self._say(f"every link in {patchbay.name} is made again")
             held.links_said = False
         self.changed()

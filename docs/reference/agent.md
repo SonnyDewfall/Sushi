@@ -184,9 +184,11 @@ not among them. A change is said on stderr and pushed to the pages:
   later, so a link qpwgraph remakes at once, or a device gone for a moment,
   is not said, and one that comes and goes beside a link really gone does
   not hold that one back. Looks go back to every 10 s once nothing waits to
-  be seen again. The advice follows qpwgraph: running, a device that comes
-  back is linked again by it, otherwise restart the rig; gone, restart the
-  rig (Save first if you've changed it);
+  be seen again, and after three a settle apart (`LINKS_SETTLES`). A look
+  that cannot be made keeps what two looks found missing. The advice follows
+  qpwgraph: running, a device that comes back is linked again by it,
+  otherwise restart the rig; gone, restart the rig (Save first if you've
+  changed it);
 - "every link in … is made again" only of links that were said missing, and
   only when a look over the same children finds them made: a child that exits
   takes its links out of the wanted ones, and that is the crash's to say, not

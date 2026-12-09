@@ -11323,7 +11323,9 @@ qpwgraph loaded (`rig.patchbay_links_now`: one `pw-link -l` and one
 not be looked at. A link is kept as missing, said in the log and pushed
 once two looks in a row find it missing, the second 2 s after the first
 (one look is not a drop: qpwgraph remakes a link in about 0.2 s; and a link
-flapping beside it does not hold a real drop back), named six at most, with
+flapping beside it does not hold a real drop back; at most three looks a
+settle apart, and a look that cannot be made forgets nothing), named six at
+most, with
 advice by whether qpwgraph still runs; links made again are said only when
 they were said missing and the same children are looked at, so a crash is
 not "made again"; a look whose children changed under it is dropped; links
