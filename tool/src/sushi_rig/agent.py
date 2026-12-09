@@ -2429,9 +2429,9 @@ class Agent:
                 # What `up` warned of as the running rig came up (#246), and
                 # whether its amp is wired (`_amp_wiring`): an amp that is
                 # missing or unwired looks healthy by every other measure.
-                "warnings": self._run_warnings(rig),
+                "warnings": self._run_warnings(rig, wiring := await self._amp_wiring(rig, wait=False)),
                 # The last look, without waiting on a new one (`wait`).
-                "amp_wiring": await self._amp_wiring(rig, wait=False),
+                "amp_wiring": wiring,
                 # The rig this agent holds, and its children that exited with
                 # no `down` asking them to: what a phone reads after a crash.
                 "supervisor": self.supervisor.describe(rig),
@@ -2692,6 +2692,7 @@ class Agent:
             # said once, on a stream nobody reads.
             if args[:1] in (["up"], ["restart"]):
                 self._start_warnings = (_warned_run(self.describe()), up_warnings(started.stderr))
+                self._start_warnings_at = self.clock()
         if outcome.ok and (self.last_error or {}).get("kind") == "lifecycle":
             # A later success supersedes the old failure: left in place,
             # a healthy agent reports a refused request forever and
@@ -6695,6 +6696,7 @@ class Agent:
         # What the last start's `up` warned of, and the run it is of
         # (`_warned_run`): /health's `agent.warnings` while that run is up.
         self._start_warnings: tuple[tuple, list[str]] | None = None
+        self._start_warnings_at = 0.0  # when they were kept (`clock`), for `_run_warnings`
         # Whether the running rig's file has no `amp:` (#246, `_amp_addable`),
         # by (its path, size and mtime): GET /amp's offer, polled each second.
         self._amp_addable_seen: tuple[tuple, bool] | None = None
@@ -6955,14 +6957,27 @@ class Agent:
             return
         run, warnings = self._start_warnings
         self._start_warnings = (run, [w for w in warnings if not amp_warning(w)] + problems)
+        self._start_warnings_at = self.clock()
 
-    def _run_warnings(self, described: dict[str, Any]) -> list[str]:
+    def _run_warnings(self, described: dict[str, Any], wiring: dict[str, Any] | None = None) -> list[str]:
         """What `up` warned of as the rig that is up now came up, or [] when
-        the warnings kept are another run's (#246)."""
+        the warnings kept are another run's (#246). Less the amp's links not
+        made (`amp_unwired_warning`) once `wiring`, a look at them taken
+        after the warnings were kept, finds them made (#344's review): the
+        start waits its settle for NAM's links too (#274), and a NAM that
+        registered after it was warned of for the whole run, a Broken band,
+        with the amp wired. The look is what decides; the start's words
+        were true when said."""
         if self._start_warnings is None or not described.get("running"):
             return []
         run, warnings = self._start_warnings
-        return list(warnings) if run == _warned_run(described) else []
+        if run != _warned_run(described):
+            return []
+        seen = self._amp_wiring_seen
+        if (wiring is not None and wiring.get("wired") is True and seen is not None and seen[2] is wiring
+                and seen[1] >= self._start_warnings_at):
+            return [w for w in warnings if not amp_unwired_warning(w)]
+        return list(warnings)
 
     def _amp_held(self) -> bool:
         """Whether this agent holds the running rig, which a model change needs."""
@@ -11675,6 +11690,17 @@ def keeps_no_amp(state: dict[str, Any], rig: str) -> bool:
 _AMP_WARNING = re.compile(
     r"NO AMP|^amp did not start|^amp exited|amp model not found|^amp parameters not restored|AMP IS NOT WIRED"
     r"|NAM:(?:Input|Output)", re.I)
+
+
+# A warning of the amp's links not made, as rig.js's `UNWIRED` reads one: the
+# start's (#274) or an amp restart's. What a later look finding them made
+# takes out of /health's warnings (`Agent._run_warnings`).
+_AMP_UNWIRED_WARNING = re.compile(r"AMP IS NOT WIRED|NAM:(?:Input|Output)")
+
+
+def amp_unwired_warning(line: str) -> bool:
+    """Whether a warning is of the amp's links not made. Pure."""
+    return bool(_AMP_UNWIRED_WARNING.search(line))
 
 
 def amp_warning(line: str) -> bool:

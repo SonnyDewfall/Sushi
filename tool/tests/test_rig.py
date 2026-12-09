@@ -433,7 +433,30 @@ def test_the_amps_links_are_waited_for_while_the_amp_runs_and_not_while_it_does_
     monkeypatch.setattr("sushi_rig.qpwgraph.wait_for_links",
                         lambda wanted, read_names, settle=0: [("Audient iD14:capture_AUX0", "NAM:Input")])
     (problem,) = rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph", "amp"}, rig_run=True)
-    assert problem.startswith("1 link(s) in p.qpwgraph were not made: Audient iD14:capture_AUX0 -> NAM:Input. ")
+    assert problem.startswith("1 of the amp's link(s) in p.qpwgraph were not made: "
+                              "Audient iD14:capture_AUX0 -> NAM:Input. ")
+
+
+def test_the_amps_links_not_made_are_said_apart_from_the_rest_and_each_once(tmp_path, monkeypatch):
+    """#344's review: the amp's links not made are their own warning, so
+    the agent can take it back once its wiring look finds them made (a NAM
+    that registered after the settle) without losing the others; and a link
+    saved under two profiles of a device is named once, not twice."""
+    patchbay = tmp_path / "p.qpwgraph"
+    patchbay.write_text(AMP_PATCHBAY)
+    monkeypatch.setattr("sushi_rig.patchbay.read_pw_dump", lambda *a, **k: "[]")
+    monkeypatch.setattr("sushi_rig.qpwgraph.wait_for_links", lambda wanted, read_names, settle=0: [
+        ("Audient iD14:capture_AUX0", "NAM:Input"), ("sushi:audio_output_0", "Audient iD14:playback_FL"),
+        ("sushi:audio_output_0", "Audient iD14:playback_FL")])
+    others, amp = rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph", "amp"}, rig_run=True)
+    assert others.startswith("1 link(s) in p.qpwgraph were not made: sushi:audio_output_0 -> "
+                             "Audient iD14:playback_FL. ")
+    assert "NAM" not in others
+    assert amp.startswith("1 of the amp's link(s) in p.qpwgraph were not made: "
+                          "Audient iD14:capture_AUX0 -> NAM:Input. ")
+    from sushi_rig.agent import amp_unwired_warning
+
+    assert amp_unwired_warning(amp) and not amp_unwired_warning(others)
 
 
 def _pw_link_lists(monkeypatch, listing: str, *, returncode: int = 0) -> list:

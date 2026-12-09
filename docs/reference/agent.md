@@ -142,11 +142,18 @@ agent holds plays and its Sushi runs, the supervisor runs `pw-dump` every 5 s
 (`supervisor.GRAPH_EVERY`, allowed 2 s) off its watch, and two looks in a row
 that find Sushi missing from the graph, or PipeWire not answering, are a
 problem of `kind: graph`, said on stderr and pushed to the pages: "Sushi is
-not in the audio graph, though it is running … SILENT until it is restarted"
-(PipeWire restarted: every child alive, no ports), or "the audio graph is not
-answering … PipeWire may be stalled". A look that finds it right again takes
-the problem away, said, since a stalled PipeWire comes back by itself. A
-`pw-dump` that is not installed, or a look that fails, says nothing. On the
+not in the audio graph, though it is running … stop the rig and start it
+again" (PipeWire restarted: every child alive, no ports), "the audio graph is
+not answering … PipeWire may be stalled" (it did not answer in time), or
+"PipeWire is not running" (`pw-dump` could not reach it). For the last two
+the words say to restart PipeWire (`systemctl --user restart pipewire`) and
+then the rig: a rig restart is refused while PipeWire does not answer. A look
+that finds it right again takes the problem away, said, since a stalled
+PipeWire comes back by itself; while it stands, a look that finds it wrong
+another way changes its words without saying it again, and a clean stop takes
+it away. A look that cannot be made (no `pw-dump`, one that cannot be run, an
+answer that cannot be read) is no finding either way: it neither counts as a
+miss nor clears the problem. On the
 page, from rig.js as it is, a supervisor problem is the Agent lamp red, "The
 rig's supervisor: …"; it is not the Broken band. **Not run against a real
 PipeWire**: the two failures were seen in the review on the rig's stand-in, and
@@ -300,7 +307,10 @@ prints as it always printed them, and so does a restart's, and every switch's
 the warnings of the start that brought the running rig up, for as long as that
 run is up (a live switch keeps the run; a model change that brings Carla back,
 which keeps it too, drops the amp's own warnings and adds what it said of the
-links), since a switch by a pedal has no page to answer: before #246 a switch by restart kept only `up`'s stdout, and an amp
+links; and a warning of the amp's links not made goes once a look at them
+taken after it, `amp_wiring`, finds them made, since a NAM that registers
+after the start's settle is wired a moment later), since a switch by a pedal
+has no page to answer: before #246 a switch by restart kept only `up`'s stdout, and an amp
 that did not start, exited, or was not wired came up silent. The agent binds to localhost; `--host 0.0.0.0`
 opens it to the LAN, and until the local/remote permission split in #29 exists
 that is your call, not a default.
@@ -2107,7 +2117,9 @@ log. Frames still waiting in the ring are not counted until the writer has
 failed, when nothing will write them. A RECORD with less room than a minute
 of what the take's stems write (`recorder_process.MIN_RECORD_S`) is refused,
 409 `space`, with the seconds that would fit; room that cannot be read is not
-refused. **Not run on the rig:** shown with a writer made to fail and the
+refused. The room is read once, before the start: a disk filled by
+something else after that is said by the take's `error` when it stops
+writing. **Not run on the rig:** shown with a writer made to fail and the
 free space stood in; no disk has been filled under a real take.
 `GET /record/levels` is
 the meters': each stem's peak per channel in dBFS since the last read (`null`
