@@ -11235,7 +11235,27 @@ the clock kept, the visualiser told the rig runs at every poll, Slow said),
 a hung /health at both sizes (Slow from 4 s, Not answering at 15 s, Mute
 all lit and pressable), and a fader's queued move sent across a failed
 /health; each failed on the code before. A body cut off after its headers
-has no test. *(2026-12-09)*
+has no test. *After the re-review.* Slow was kept
+in one slot every /health set and cleared, so a push's own /health
+(`readLights`, on a pedal's "midi") answered while the poll's still waited
+hid it, and covered /health alone, so a poll held on /live said nothing
+for its 45 s: Slow is now the poll's (`state.pollAt`, set and cleared by
+the poll alone), whichever of its questions waits. Mute all's press was a
+write with no limit, the key faded and unsaid while it hung: it says
+"Sending…" on the line, and at 15 s (`R.MUTE_TIMEOUT_MS`) "Not confirmed",
+that it may or may not have landed (`R.muteOutcome`); its body names the
+state asked for, so a late one cannot invert a later press. `muteView`'s
+unused `unheard` and `R.healthHeard`, never called, are gone. Known and
+left: the Sender keyed on the rig last heard sends a fader's queued move
+across an outage, so if the rig was switched elsewhere meanwhile it goes
+to that rig, where before it was dropped unsaid; the browser tab's title
+(`R.rigStatus`) does not say Slow, the desk being every screen; and
+`performance.now()` does not move while a laptop or phone sleeps, so
+"N s ago" reads low after a wake. Tests: a push's /health answered during
+the poll's, a poll held on /live (Slow from 4 s, counting), a mute press
+left unanswered (Sending…, then Not confirmed at 15 s, the key back), the
+outcome's words and the limit; each failed on the code before.
+*(2026-12-09)*
 
 **Words that were wrong (the rig review of 4 Dec 2026, B8, the page's
 half).** *Fixed.* Mute's key and D's Mute all job said the guitar's tuner is
