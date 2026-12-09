@@ -31,7 +31,7 @@
 # it missing.
 #
 # Needs network (github.com), and:
-#   sudo apt install git g++ lv2-dev
+#   sudo apt install --no-upgrade git g++ lv2-dev
 # The bundle links only the C++ runtime (libstdc++, libm, libgcc_s, libc).
 set -euo pipefail
 

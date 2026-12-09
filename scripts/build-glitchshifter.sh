@@ -33,7 +33,7 @@
 # reports it missing.
 #
 # Needs network (github.com), and:
-#   sudo apt install git gcc libc6-dev meson ninja-build pkg-config lv2-dev
+#   sudo apt install --no-upgrade git gcc libc6-dev meson ninja-build pkg-config lv2-dev
 # The bundle links only libm and libc.
 set -euo pipefail
 

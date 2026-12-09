@@ -178,11 +178,16 @@ export function makeControl(name, info, entry) {
 // these because Sushi's bypass is what switches a pedal, and a second switch
 // inside it is one a player can leave off and not find; so a card's All
 // leaves them out too. No fact of a profile marks one (no designation is
-// read), so it is the word, whole and in any case, in the parameter's name
-// or its port's symbol, `_` and other punctuation counting as a break.
-const OWN_SWITCH = /(^|[^a-z0-9])(bypass|enabled?|on|active)($|[^a-z0-9])/i;
+// read), so it is the word, in any case, in the parameter's name or its
+// port's symbol: bypass or enable(d) whole anywhere in it, `_` and other
+// punctuation counting as a break; on or active only as the whole name or
+// symbol, since with another word before it (an LFO's Active, an EQ band's
+// F1 Active) it switches a part of the plugin, a control a player wants.
+const OWN_SWITCH = /(^|[^a-z0-9])(bypass|enabled?)($|[^a-z0-9])/i;
+const OWN_ON = /^\s*(on|active)\s*$/i;
 export function ownSwitch(entry) {
-  return [entry && entry.name, entry && entry.symbol].some((s) => typeof s === "string" && OWN_SWITCH.test(s));
+  return [entry && entry.name, entry && entry.symbol].some(
+    (s) => typeof s === "string" && (OWN_SWITCH.test(s) || OWN_ON.test(s)));
 }
 
 // ---------------------------------------------------------------- a control of several parameters

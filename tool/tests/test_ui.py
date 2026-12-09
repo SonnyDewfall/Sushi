@@ -555,18 +555,22 @@ def test_a_card_keeps_what_its_profile_hides_for_its_all_drawn_plainly(blank, se
 
 def test_a_cards_all_leaves_out_the_plugins_own_bypass_or_on_switch(blank):
     """The profiles hide GxTS9's BYPASS, calf's Bypass, a-reverb's Enable and
-    string-machine's Enabled (symbol lv2_enabled): Sushi's bypass is what
-    switches a pedal. Matched as whole words, in any case, in the name or
-    the symbol; a word that only contains one is not."""
+    string-machine's Enabled (symbol lv2_enabled), GxTape's On and Calf
+    Multi Chorus's Active (symbol on): Sushi's bypass is what switches a
+    pedal. Bypass and enable(d) are matched as whole words, in any case, in
+    the name or the symbol; a word that only contains one is not. On and
+    active only as the whole name or symbol: an LFO's or an EQ band's Active
+    switches a part of the plugin, and stays in All and on the dials."""
     out = rigjs(blank, """
       const own = (name, symbol) => R.ownSwitch({name, symbol});
       return [own('BYPASS', 'BYPASS'), own('Bypass', 'bypass'), own('Enable', 'enable'),
               own('Enabled', 'lv2_enabled'), own('On', 'lv2_enabled'), own('Fx Bypass', null),
               own('Bypassed', 'byp'), own('Enabler', 'x'), own('Tone', 'fslider1_'), own('Level', null),
               own('On', 'on'), own('Active', 'on'), own('LFO Active', null), own('Online', 'online'),
-              own('Inactive', 'x'), own('Tone', 'tone')];""")
+              own('Inactive', 'x'), own('Tone', 'tone'), own('F1 Active', 'f1_active'),
+              own('Floor active', null), own('LFO On', 'lfo_on')];""")
     assert out == [True, True, True, True, True, True, False, False, False, False,
-                   True, True, True, False, False, False]
+                   True, True, False, False, False, False, False, False, False]
 
 
 @pytest.mark.parametrize("uri, switch", [

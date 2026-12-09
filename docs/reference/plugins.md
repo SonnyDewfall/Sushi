@@ -389,8 +389,10 @@ Until it has run, `plugins check` fails, naming these three, and GxTape and
 SWH Reverse Delay until `plugins add` has copied them; `plugins add` refuses,
 naming these three: the manifest lists them. That refusal is for every
 `plugins add`, not only these: from the day this is in the repository, a
-`plugins add` for anything else refuses too until the two builds have run.
-To add other bundles first, waive the three by name:
+`plugins add` for anything else refuses too until the steps above have run
+(the two builds, and `fomp` installed, since `plugins add` copies the Triple
+chorus from where apt puts it). To add other bundles first, waive the three
+by name:
 
 ```bash
 sushi-rig plugins add --waive http://drobilla.net/plugins/fomp/triple_chorus --waive urn:brummer:bluesbreaker --waive https://hannesbraun.net/ns/lv2/airwindows/glitchshifter

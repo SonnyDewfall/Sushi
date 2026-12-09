@@ -11106,7 +11106,8 @@ the builds in plugins/. **Not run**: anything heard; PipeWire at the rig's
 quantum; a real FBV; the steps on the rig; fomp 1.2.4 (26.04's: CI has
 1.2.2); CI's image build itself. *Review of #338:* a card's All list and a
 unit's dials leave out GxTape's On and the chorus's Active, as they did a
-plugin's bypass, so neither can be set to 0 while the rack shows it on; the
+plugin's bypass, so neither can be set to 0 while the rack shows it on (on
+or active only as the whole name or symbol: an LFO's Active stays); the
 rig steps' apt guard takes `--no-upgrade`, so an installed git or g++ with
 an update out no longer stops it, and the steps say what to do when it
 does, and how to waive the three for a `plugins add` before the builds;
