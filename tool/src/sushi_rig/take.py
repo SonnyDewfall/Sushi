@@ -43,7 +43,7 @@ and the dry tap carries the suffix.
 ## The offset is carried, not compensated
 
 The dry tap leads the processed stem by the rig's buffering — 257 samples, 5.35
-ms, at a quantum of 256. The issue leaves open whether to compensate on write or
+ms, as measured at a quantum of 256, the default then (not measured at 128). The issue leaves open whether to compensate on write or
 carry the number, and says both are defensible. Carried, for three reasons:
 
 1. **Compensating needs the number before the first sample is written.** The

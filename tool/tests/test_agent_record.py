@@ -36,6 +36,7 @@ from sushi_rig.agent import (  # noqa: E402
     Agent, AgentError, Switching, pick_undo, record_refusal, record_request, recorder_run, take_rig_name,
 )
 from sushi_rig.recorder_process import RecorderCore, RecorderLink  # noqa: E402
+from sushi_rig.rig import QUANTUM  # noqa: E402
 from sushi_rig.rigfile import load_rig  # noqa: E402
 from sushi_rig.supervisor import AmpRestart, Outcome  # noqa: E402
 from sushi_rig.take import check_name, check_take, list_takes, load_take, start_take, take_summary  # noqa: E402
@@ -664,7 +665,7 @@ def test_the_takes_are_listed_newest_first_with_take_checks_verdict(root):
     assert set(names) == {"first", "second", "cut-off", "not-a-take"}
     assert names.index("first") < names.index("second"), "the take recorded last comes first"
     first = next(t for t in body["takes"] if t["name"] == "first")
-    assert first["problems"] == [] and first["complete"] and first["seconds"] == round(40 * 256 / 48000, 3)
+    assert first["problems"] == [] and first["complete"] and first["seconds"] == round(40 * QUANTUM / 48000, 3)
     assert first["stems"] == ["guitar.wav", "guitar-dry.wav", "keys.wav", "keys-dry.wav", "master.wav"]
     cut = next(t for t in body["takes"] if t["name"] == "cut-off")
     assert cut["complete"] is False and cut["problems"][0].startswith("this take was never finished")

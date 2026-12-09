@@ -11009,6 +11009,237 @@ saves its state), real Carla, Sushi and qpwgraph together, and anything on
 the rig. Linking dry while an unlinked Carla runs doubles the guitar if
 qpwgraph makes Carla's links later than its settle. *(2026-12-08)*
 
+**The quantum: 128 by default, another per start (`--quantum`), and the
+loopback machine file's FBV.** *Before:* every start asked PipeWire for 256
+samples (`rig.QUANTUM`), with no way to ask for another short of editing
+the code; nothing recorded the quantum a run asked for, so `doctor` checked
+Sushi against the constant and the play log's events did not say it. The
+loopback test's machine file described the MPD218 alone, so a rig whose
+`midi:` names the FBV was refused there (the live run of 8 Dec, its Step
+3). *Now:* `QUANTUM = 128` in `tool/src/sushi_rig/rig.py`, from the owner's
+loopback measurements (the interface alone at 28 to 29.5 ms round trip at
+256, 20.4 ms at 128, 15.7 ms at 64; an empty Sushi added nothing
+measurable); going back to 256 for every start is that one line. `up
+--quantum N` and `restart --quantum N` (64, 128, 256 or 512; anything else
+refused before anything starts or stops), with `"quantum"` on `POST
+/rig/up` and `/rig/restart`, ask for another, on Sushi, the amp and the
+recorder alike. The state file records the quantum asked of PipeWire
+(`quantum`) and one asked for (`quantum_requested`): a restart and a switch
+by restart keep an asked one, and a start that asked for none comes back on
+what `QUANTUM` says then. `status` and `GET /rig` say it; the agent's play
+log says it at each start and restart; `doctor` checks Sushi's node against
+the running rig's (256 for a rig left up from before it was recorded); the
+recorder plans its takes at its own `PIPEWIRE_QUANTUM`. Tests and
+docstrings that took 256 for the default read `rig.QUANTUM`; measurements
+taken at 256 stay as measured. The loopback machine file has the FBV,
+copied control for control from the laptop's own file. Step 3's order is
+the tones first (`stereo_check.py tones &`), then `sushi-rig up`: without
+them the guitar's port is not there and nothing starts, which is the
+refusal as it should be. Tested: each layer as data (the plan, the
+refusals, the state file, restart's and a switch's arguments, the agent's
+and the supervisor's options, the CLI direct and through the agent, the
+play log, doctor's expected quantum, the recorder's engine), the
+supervisor's real process groups through up, restart and `restart
+--quantum`, and the loopback file compiling and wiring a rig that names the
+FBV against a captured graph with the tones' ports added, and refused
+without them. Each test was shown failing with its change taken out.
+Observed: real Sushi 1.3.0 under a private PipeWire, started from
+`plan_children`'s own command and environment, ran at 64, 128, 256 and 512
+as asked (pw-top's QUANT, and Sushi's `node.force-quantum` with
+`node.lock-quantum`), with no errors over the two samples. **Not run**:
+anything on the rig: whether 128 plays without xruns through the iD14 with
+NAM and a full chain on the laptop, and NAM in real Carla at 128. The
+loopback file's header still shows `--no-tuner`, which `up` takes and
+ignores. *(2026-12-08)*
+
+**The amp restart and the hung stop, the last of #330's re-review.**
+*Before:* an unlinked Carla that would not stop was still linked dry
+beside, so anything that linked it later doubled the guitar; with qpwgraph
+down, an amp patchbay file that could not be read was taken as linked, and
+the restarted Carla healed with the dry links gone, the guitar silent; the
+recorder's docstring did not say what a hung stop does to a stopped member.
+*Now:* a Carla that would not stop is not linked dry beside: the answer says
+the guitar is SILENT and that `POST /rig/restart` is needed. With qpwgraph
+down, no patchbay file to read is `not_linked` like any other unlinked
+answer. The docstring says that under `HUNG_STEPS` SIGKILL comes at half a
+second, and that a SIGCONT, if one goes out, goes with it: the review
+expected none, and 2 runs in 7 here sent one at the step's last tick, too
+late to act on. Tested with the supervisor's real process groups (a Carla
+that would not stop, qpwgraph killed and no patchbay file) and `stop_group`
+on a member read as stopped; each test was shown failing without its change.
+**Not run**: anything on the rig. *(2026-12-08)*
+
+**The pedals' MIDI port opened again after a read error (rig review of 4
+Dec, B7).** *Before:* any read error on a pedal's port, the sequencer's
+input overflowing among them (ALSA's -ENOSPC, which alsa-midi raises),
+ended its listener for good: "Bypass and rig switching from the pedals on
+it are off until the rig is next brought up or restarted", so getting the
+pedals back cost the sound. *Now:* the listener closes the port and opens
+it again after 1 s, then 2 s, then every 5 s (`REOPEN_SECONDS`), a reopen
+that fails counting as one more failure; never faster, so a port that fails
+for good is a try every 5 s, not a hot thread. A port that then reads for
+30 s starts again at 1 s. Meanwhile /health says the feed `failed`, with
+the wait (`reopen_in`) and the count (`read_failures`); stderr says the
+first failure once and the first time it reads again once, however many
+tries it takes. A port that will not open at the start is still said once
+and not retried, as before. Tested with stand-in ports: a read error
+reopened and read again, the waits growing and capped (at a twentieth of
+the real ones), the count reset after a good read, a stop during the wait,
+and through the agent the pedals acting again on the reopened port and a
+port failing four times said once. Each test was shown failing with its
+change taken out. **Not run**: a real sequencer (no /dev/snd/seq here) and
+the FBV, so whether a reopened client reads again after a real -ENOSPC is
+from the review's reading of ALSA, not seen. A link to Sushi taken down by
+hand is made again by a reopen, as it is by a restart. *(2026-12-08)*
+
+**The quantum's one-line rollback made one line, and what was left of it
+(review of the quantum piece).** *Before:* four tests in `test_quantum.py`
+pinned a literal 128, so `QUANTUM = 256` turned CI red; nothing showed that
+`prepare_launch` hands its quantum to `plan_children` (taken out, every test
+still passed, and the state file would say 64 while the rig ran at the
+default); doctor expected the default of an orphaned rig, whose quantum
+`describe_rig` does not say, and blamed an override; an unlinked Carla that
+would not stop was answered with `pid` None, as if none ran; `quantum_requested`
+outliving a later change of `QUANTUM` was not said; and a few figures still
+spoke of 256. *Now:* those tests are written in terms of `QUANTUM`, and the
+pin checks only that it is one of `QUANTA`; with `QUANTUM = 256` the whole
+non-UI suite passed (the one failure, `test_rigfile`'s midi-map load, needs a
+`./sushi` this checkout lacks, and fails at 128 alike). A test calls the real
+`prepare_launch` with `quantum=64` on a frozen rig and finds 64 asked of Sushi,
+the amp and the recorder. Doctor reads an orphaned rig's quantum from the
+state file (256 when it has none). The surviving Carla's pid is returned.
+commands.md says a quantum asked for stays asked for, and that `down` then
+`up` clears it. The ramp's margin, the design note's buffer, the take offset
+(measured at 256) and the play log's `event` row are worded for 128; the hung
+stop's bound is 1.5 s. Each new test was shown failing with its change taken
+out. **Not run**: anything on the rig. *(2026-12-08)*
+
+**The MIDI reopen said each fault, and kept its link (review of B7).**
+*Before:* what the reopen had said was kept for the whole listening, so after
+one fault and its recovery a second fault was silent, and the last line on
+stderr said "read again" over dead pedals; a reopen that found the pedal
+unplugged kept `reopen_in` while it waited, and never said "read again" once
+it was plugged in; nothing showed the reopen asked for the link to Sushi
+again. *Now:* a fault is said at the listener's first failure, which starts
+again only after 30 s of reading, and its recovery once, from whether the
+failure was said rather than from the port's state; waiting for an unplugged
+pedal clears `reopen_in`. A link to Sushi taken down by hand comes back with
+the reopened port, as it does with a restart: said in `AlsaPort`'s docstring,
+its problem text and the docs. Tested: fault, recovery, fault, recovery as
+four lines and a flap as none; an unplugged reopen waiting untimed and said
+when it reads; the reopen asking for the same link, through the listener and
+the agent; and a reopened `AlsaPort` subscribing to the FBV again through the
+stand-in for alsa-midi. The first two were shown failing on the code
+before; the link tests with the link dropped from the reopen, and the
+`AlsaPort` one with the reopen taken out.
+**Not run**: a real sequencer and the FBV. *(2026-12-08)*
+
+**Sushi lists a pedal's ranges as whole numbers (found while researching
+#325-#327).** *Every live CC mapping with a fractional range was refused.*
+Sushi 1.3.0 plays a `cc_mappings` range as floats
+(`midi_dispatcher.cpp:122`) but lists it through `static_cast<int>`
+(`src/engine/controller/midi_controller.cpp:59-60`, into
+`control::MidiCCConnection`'s int fields; 1.4.0 still does). Seen on the
+real binary from the CI image, with elkpy 1.3.0 and 1.4.0: a config's
+0.25-0.75 mapping, and one connected live at 0.3-0.6, both list as 0 and 0
+over `GetAllCCInputConnections` and `GetCCInputConnectionsForProcessor`; 0
+and 1 list as themselves. `live._holds_cc` and the agent's
+`cc_disagreement` compared what Sushi listed with the mapping's own floats,
+so a volume pedal's mapping, always fractional, was "not there" after
+every live assignment: undone, and answered as a restart (on the real
+binary's list, `cc_disagreement` said "not there" before the fix and
+nothing after). And a disconnect whose notice was lost was confirmed by the
+mapping's absence from a list that never showed it. A range end Sushi lists
+now matches within the old tolerance or as its whole part
+(`live.cc_range_reads_as`); in `cc_disagreement` each listed entry counts
+for one add at most, so a range moved from 0.5-0.8 to 0.6-0.9, which lists
+0-0 before and after, is still caught when the old one stays. After an
+undo (review of #337) every listed entry no add claims is reported, so a
+copy left beside the running config's is caught, and an undo Sushi refuses
+leaves the mappings marked not known, so the next switch restarts. What the
+read-back cannot do is tell two ranges with the same whole parts apart:
+said where it is defined. SaveSession's `midi_state` carries the floats, but
+its answer did not parse on the same binary ("Exception deserializing
+response!", 30 of 30 calls over 10 starts; one other run's parsed), so it is
+no way round, and the agent's add, remove and move, which read
+`SaveSession`, are worth a look of their own. **Not run**: a live assignment
+on the rig, and a real pedal through a live mapping. *(2026-12-08)*
+
+**Three plugins from packages the rig has: GxTape, SWH Reverse Delay, Calf
+Multi Chorus (#325, #326, #327).** Each is in `plugin-manifest.txt` and
+`plugin-ports.txt` (1 1, 1 1, 2 2) and has a profile, written from its probe
+in CI's image (frozen in `tool/tests/fixtures/`), every judgement draft. GxTape:
+Drive and Level shown; Drive is the level too, silent at 0, and its
+description gives a pedal 35 to 75 %; Hiss is under More and says it is on
+at 0.4 (a profile holds no values, so a GxTape added from the library
+hisses until it is turned down). Reverse Delay: Time, Feedback, Wet, Dry;
+Time starts at 0, which does nothing, and says so. Calf Multi Chorus: Depth
+(the pedal's), Rate, Voices, Wet, Dry; its x64 gains and its own switch
+hidden. *Found:* the reverse delay's Wet Level is inside its feedback loop.
+At Feedback 100 % and Wet 0 dB its repeats hold at one level, about -17
+dBFS, for as long as nothing is played (24 s here, 0.6 s and 0.25 s slices
+alike); at Wet -1 dB they fall, and at -3 dB, the research's setting, they
+die as it said. So the profile says a pedal on Feedback stops at 90 %,
+where they die at Wet 0 dB. `config/rigs/reverse-reverb.yaml`, a draft rig
+in the pattern of `pedals`, shows the reverse reverb: the guitar on one
+channel, and beside it GxZita_rev1 fully wet into the reverse delay wet
+only; its two references are calibrated in CI's image, and `nulltest --all`
+there says every rig sounds the same. `tests/test_tape_reverse_chorus.py`:
+15 fast, 6 slow (GxTape silent at Drive 0 and over 6 dB louder at 75 % than
+35 %, hissing at its default; the reverse delay swelling, dying at 90 % and
+holding at 100 %, and after a wet hall; the chorus stereo). *Found on the
+way:* with `LV2_PATH` set to `plugins/` alone, probe reports no Calf units
+(lilv has no units vocabulary there), so validating a Calf profile that way
+fails on its restated units; validated against the system path, as its
+fixture was, it is clean; the Envelope Filter's does the same. **Not run**:
+anything heard; PipeWire at the rig's quantum; a real FBV through a mapping;
+the rig's own packages, which are likely Ubuntu 26.04's (guitarix 0.47.0,
+calf 0.90.9) and not CI's. *(2026-12-08)*
+
+**The three alternatives: bluesbreaker, Airwindows GlitchShifter, fomp's
+Triple chorus (#325, #326, #327).** Each is in `plugin-manifest.txt` and
+`plugin-ports.txt` (1 1, 2 2, 1 3) and has a profile written from its probe
+in CI's image (frozen in `tool/tests/fixtures/`), every judgement draft and
+each version pin checked. Two are built here, in the pattern of
+`build-string-machine-chorus.sh`: `scripts/build-bluesbreaker.sh DIR`
+compiles bluesbreaker's DSP alone at commit 3ec021c (no X11 interface, no
+submodule), with the repository's MOD Turtle; `scripts/build-glitchshifter.sh
+DIR` configures airwindows-lv2's tag v34.0 (commit 1dfdf28) with meson and
+builds GlitchShifter's library alone, in a bundle of its own. Each pins and
+checks its source, keeps the bundle DIR had if it fails, installs nothing
+outside DIR, and takes `--revert DIR`, which removes only a bundle carrying
+its `BUILT-FROM`. `plugins.BUILT` names both, so `up`, `add` and `check` say
+which script to run. The Triple chorus comes from the `fomp` package. CI's
+image installs `fomp` and builds both in stages of their own; the image
+itself was not built here (each stage's packages and script were run in a
+fresh ubuntu:24.04 container, and the final stage's assemble, check and
+`BUILT-FROM` lines in a container of CI's image). Panels: the Bluesbreaker's
+Gain, Tone and Level, the pedal on Level, its own `lv2:enabled` switch
+hidden at 1; GlitchShifter's Interval, Feedback (the pedal), Tighten (its
+own name: up is less glitchy) and Mix; the Triple chorus's Depth (the
+pedal), Rate and Delay, saying it is wet only. *Found:* the Bluesbreaker's
+Level is not silent at 0 (-54.6 dBFS, the guitar alone -24.6) and does most
+of its rising in its first quarter, so its description says so; its Gain
+moves the level under 1 dB. The compiler takes a `1 3` line as stereo: no
+copy after the Triple chorus. Docs: plugins.md has the rig's steps, which
+ask apt first and stop if anything installed would be upgraded or removed,
+and their revert. **Until those steps run on the rig, `plugins check`
+fails and `plugins add` refuses**, naming these three.
+`tests/test_bluesbreaker_glitchshifter_triple_chorus.py`: 21 fast (each
+fails without the change), 7 slow, run in a container of CI's image with
+the builds in plugins/. **Not run**: anything heard; PipeWire at the rig's
+quantum; a real FBV; the steps on the rig; fomp 1.2.4 (26.04's: CI has
+1.2.2); CI's image build itself. *Review of #338:* a card's All list and a
+unit's dials leave out GxTape's On and the chorus's Active, as they did a
+plugin's bypass, so neither can be set to 0 while the rack shows it on (on
+or active only as the whole name or symbol: an LFO's Active stays); the
+rig steps' apt guard takes `--no-upgrade`, so an installed git or g++ with
+an update out no longer stops it, and the steps say what to do when it
+does, and how to waive the three for a `plugins add` before the builds;
+`--revert` keeps a staging folder that holds `old.lv2`; the reverse reverb
+says why its hall is the stereo Zita (guitarix-lv2 ships no mono one).
+*(2026-12-08)*
+
 **Two flaky tests: gRPC's pollers counted as a leak (#170), and a git
 timeout that took the write's budget with it (#239).** (1)
 `test_a_real_elkpy_connection_closed_here_leaves_no_descriptors_behind`

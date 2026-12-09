@@ -398,6 +398,31 @@ def check_rate(nodes: dict[int, dict], expected: int = EXPECTED_RATE) -> Check:
     return Check("rate", OK, f"Sushi asked for {asked} Hz")
 
 
+# What every start asked for before the state file recorded its quantum
+# (until 8 Dec 2026, when the default went from 256 to 128).
+QUANTUM_UNRECORDED = 256
+
+
+def expected_quantum(rig: dict[str, Any], default: int, state: dict[str, Any] | None = None) -> int:
+    """The quantum Sushi's node should be forced to: the one the rig still
+    up asked for (`up --quantum`, or the default then), else `default`, the
+    one a start takes now. Up is running or orphaned: an orphaned rig's
+    children still play at what they were started with, and `describe_rig`
+    says nothing more of it, so its quantum is read from the state file,
+    `state` (#334's review). A rig up whose state file names none was
+    started before it was recorded, at 256, so a rig left up across the
+    change is not a fault."""
+    if not (rig.get("running") or rig.get("verdict") == "orphaned"):
+        return default
+    recorded = rig.get("quantum")
+    if recorded is None and isinstance(state, dict):
+        from .rig import quantum_refusal
+
+        if quantum_refusal(state.get("quantum")) is None:
+            recorded = state["quantum"]
+    return recorded or QUANTUM_UNRECORDED
+
+
 def graph_checks(
     nodes: dict[int, dict] | None,
     clients: set[str],
@@ -1427,7 +1452,7 @@ def run(root: Path, machine_file: Path | None = None,
     checks += graph_checks(
         nodes,
         clients,
-        expected_quantum=QUANTUM,
+        expected_quantum=expected_quantum(rig, QUANTUM, state),
         expected_rate=EXPECTED_RATE,
         reason=why,
     )

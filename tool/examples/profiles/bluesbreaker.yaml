@@ -1,0 +1,109 @@
+# sushi-rig component profile (schema 1).
+# Machine-written and canonical: edit by hand if you like, but comments
+# do not survive the next rewrite. Facts are checked against `sushi-rig
+# probe`; judgements carry provenance (draft / reviewed / fact).
+# Check with:  sushi-rig profile validate <this file>
+schema_version: 1
+
+plugin:
+  uri: urn:brummer:bluesbreaker
+  version: '1.0'
+  name: bluesbreaker
+kind: effect
+host: sushi-lv2
+
+ports:
+  audio_in: 1
+  audio_out: 1
+  config_drivable: true
+
+groups:
+  - id: pedal
+    label: Pedal
+    provenance: draft
+
+parameters:
+  - name: gain
+    symbol: GAIN
+    facts:
+      min: 0.0
+      max: 1.0
+      default: 0.5
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: primary, provenance: draft}
+    group: {value: pedal, provenance: draft}
+    order: {value: 1, provenance: draft}
+    label: {value: Gain, provenance: draft}
+    description:
+      value: 'Crunch, but a narrow control: the model is already saturated at ordinary levels.'
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+    phone: {value: 2, provenance: draft}
+
+  - name: tone
+    symbol: TONE
+    facts:
+      min: 0.0
+      max: 1.0
+      default: 0.5
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: primary, provenance: draft}
+    group: {value: pedal, provenance: draft}
+    order: {value: 2, provenance: draft}
+    label: {value: Tone, provenance: draft}
+    description:
+      value: Brighter as it goes up.
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+    phone: {value: 3, provenance: draft}
+
+  - name: volume
+    symbol: VOLUME
+    facts:
+      min: 0.0
+      max: 1.0
+      default: 0.5
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: primary, provenance: draft}
+    group: {value: pedal, provenance: draft}
+    order: {value: 3, provenance: draft}
+    label: {value: Level, provenance: draft}
+    description:
+      value: 'Output level: the pedal goes here. Low at 0, not silent; most of its rise is in the first quarter.'
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+    phone: {value: 1, provenance: draft}
+
+  - name: bypass
+    symbol: Bypass
+    facts:
+      min: 0.0
+      max: 1.0
+      default: 1.0
+      toggled: true
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: hidden, provenance: draft}
+    label: {value: 'On', provenance: draft}
+    description:
+      value: 'The plugin''s own switch: 1 is on, 0 bypasses it. Left on: use the rack''s bypass.'
+      provenance: draft
+    scale: {value: toggle, provenance: fact}
+    control: {value: toggle, provenance: draft}
