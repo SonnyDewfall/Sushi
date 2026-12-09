@@ -2057,7 +2057,8 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
   }, `volume-${processor}-value`);
   const note = h("span", { class: "driven" });
   // The master's (#224): "Muted" beside its name while Mute all holds, the
-  // fader greyed; it still moves the master's level, which Unmute keeps.
+  // fader greyed; it still moves the master's level, kept for when Mute all
+  // is released.
   const mutedSaid = processor === R.MASTER ? h("span", { class: "vol-muted", hidden: true }, "Muted") : null;
   const el = h("div", { class: `volume volume-${where}`, role: "group", "aria-label": aria, "data-control": key },
     h("span", { class: "k" }, label), mutedSaid, input, field.input, note);
@@ -2079,7 +2080,7 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     const over = live && !driven ? R.overTopNote(db, maxDb) : null;
     note.textContent = driven ? `driven by ${driven}` : over ? "over the top" : "";
     el.title = failed ? `refused: ${failed}`
-      : muted ? `Muted: Mute all holds the master silent. Its level is kept for Unmute.`
+      : muted ? `Muted: Mute all holds the master silent. Its level comes back when Mute all is released.`
       : over ? `${over[0].toUpperCase()}${over.slice(1)}.`
       : driven ? `Driven by ${driven}, a MIDI blend: it follows the pedal, so it is not set from here (and a save does not write it).`
         : live ? `-∞, then -60 to ${maxDb > 0 ? "+" + maxDb : maxDb} dB: drag, scroll or type. Saved as its level.${maxDb < R.VOLUME_MAX_DB ? " The master stops at 0 dB: its gain comes after the limiter." : ""}` : "No rig is up.";

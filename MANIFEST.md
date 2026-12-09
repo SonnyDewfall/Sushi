@@ -11128,7 +11128,8 @@ lamp) and `LV2_PATH` for a hand-run Sushi (#21); #21's crossover note is
 left out (no rig's plugin with bands and crossovers was found to check it
 against), and HOWTO.md is the guide. Mute all is released, never Unmuted
 (the desk's key always reads Mute), and xruns are the Load plate's; a test
-keeps the old screen's MUTED band, XRUNS tile and Unmute out of every page.
+keeps the old screen's MUTED band, XRUNS tile and Unmute out of every page;
+the Master fader's title while muted says Mute all too.
 **Not run** on the rig, a phone or Carla: every word was checked against
 the page over the fake rig only.
 *(2026-12-08)*
