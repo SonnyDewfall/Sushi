@@ -8118,7 +8118,7 @@ class Agent:
         anything is written: a copy from the rig it lands in is said as it
         was copied, never as the write made it (re-review of PR #234), and a
         hung git keeps no lifecycle route busy (review, 2026-11-06). Within
-        `SAVE_TIMEOUT`; past it, or for a rig not among config/rigs/' names
+        `GIT_TIMEOUT`; past it, or for a rig not among config/rigs/' names
         (never made a path as given), `None`, not known. A moment before
         the copy: a save landing between is not seen."""
         from .save import file_git_state
@@ -8133,7 +8133,7 @@ class Agent:
                     if r and r.get("rig") in names else None for r in refs]
 
         try:
-            return await asyncio.wait_for(asyncio.to_thread(read), SAVE_TIMEOUT)
+            return await asyncio.wait_for(asyncio.to_thread(read), GIT_TIMEOUT)
         except asyncio.TimeoutError:
             return [None] * len(refs)
 
@@ -8178,16 +8178,16 @@ class Agent:
 
     async def _rigfile_git_after(self, answer: dict[str, Any], path: Path) -> dict[str, Any]:
         """`answer` with `library`, what git says of the file: read once the
-        lifecycle lock is let go, and within `SAVE_TIMEOUT`, since git is
+        lifecycle lock is let go, and within `GIT_TIMEOUT`, since git is
         nothing a lifecycle command should wait on (review, 2026-11-06: a
         hung git under the lock left every lifecycle route answering busy).
         Past the deadline it is `null`, which the page says as not known,
         with `library_note` saying why; the file is written either way."""
         try:
-            answer["library"] = await asyncio.wait_for(asyncio.to_thread(self._rigfile_git, path), SAVE_TIMEOUT)
+            answer["library"] = await asyncio.wait_for(asyncio.to_thread(self._rigfile_git, path), GIT_TIMEOUT)
         except asyncio.TimeoutError:
             answer["library"] = None
-            answer["library_note"] = (f"git did not answer within {SAVE_TIMEOUT:g}s, so what it says of "
+            answer["library_note"] = (f"git did not answer within {GIT_TIMEOUT:g}s, so what it says of "
                                       f"{self._save_shown(path)} is not known; the file is written")
         return answer
 
@@ -8431,14 +8431,14 @@ class Agent:
             raise _conflict(str(exc), exc.code)
 
     async def _bin_git(self, root: Path, path: Path, now_at: Path | None = None) -> tuple[dict | None, str | None]:
-        """`rigbin.committed_copy`, off the loop and within `SAVE_TIMEOUT`:
+        """`rigbin.committed_copy`, off the loop and within `GIT_TIMEOUT`:
         `(git, None)`, or `(None, why)` when it is not known."""
         from . import rigbin
 
         try:
-            found = await asyncio.wait_for(asyncio.to_thread(rigbin.committed_copy, root, path, now_at), SAVE_TIMEOUT)
+            found = await asyncio.wait_for(asyncio.to_thread(rigbin.committed_copy, root, path, now_at), GIT_TIMEOUT)
         except asyncio.TimeoutError:
-            return None, f"git did not answer within {SAVE_TIMEOUT:g}s, so what it holds of {self._save_shown(path)} is not known"
+            return None, f"git did not answer within {GIT_TIMEOUT:g}s, so what it holds of {self._save_shown(path)} is not known"
         if found is None:
             return None, f"git could not be read here, so whether {self._save_shown(path)} is committed is not known"
         return found, None
@@ -9426,7 +9426,7 @@ class Agent:
         the page's confirm can say whether a revert loses it, whether it is
         the running rig, and what could not be read (`problems`,
         `git_note`), each said rather than dropped. 504 if git does not
-        answer within `SAVE_TIMEOUT`."""
+        answer within `GIT_TIMEOUT`."""
         from . import saves
         from .save import file_git_state
 
@@ -9450,10 +9450,10 @@ class Agent:
 
         found = await asyncio.to_thread(local)
         try:
-            found.update(await asyncio.wait_for(asyncio.to_thread(from_git), SAVE_TIMEOUT))
+            found.update(await asyncio.wait_for(asyncio.to_thread(from_git), GIT_TIMEOUT))
         except asyncio.TimeoutError:
             found.update(commits=[], git=None, git_note=(
-                f"git did not answer within {SAVE_TIMEOUT:g}s, so the file's commits are left out; the saves are all here"))
+                f"git did not answer within {GIT_TIMEOUT:g}s, so the file's commits are left out; the saves are all here"))
         found["current"] = {"kept_as": found.pop("kept_as"), "git": found.pop("git")}
         run = await self._rigfile_run()
         return web.json_response({
@@ -11907,6 +11907,14 @@ class Switching:
 # on a small checkout take milliseconds). The capture before it is a Sushi
 # call, held to `LIVE_TIMEOUT`. A guess with room in it, not a measurement.
 SAVE_TIMEOUT = 20.0
+
+# How long a read of git alone is given, apart from any write beside it: the
+# sources' git before a copy, a rig file's after its write, a binned file's
+# commits, a file's saves and commits. The same 20 s, its own so that a git
+# made to time out does not take the write's budget down with it (#239: a
+# test of a hung git gave both 2 s, and the load's real write, held to it
+# too, ran out of it under load).
+GIT_TIMEOUT = SAVE_TIMEOUT
 
 
 def save_request(body: Any) -> str | None:
