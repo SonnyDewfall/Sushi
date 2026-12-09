@@ -30,7 +30,7 @@ from pathlib import Path
 import pytest
 
 from layout_hold import assert_holds
-from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: F401
+from test_ui import Page, blank, browser, count_fetches, expect, rigjs, run_clock, served  # noqa: F401
 from ui_fake import Served, harder_rig
 
 from sushi_rig import agent_client
@@ -608,11 +608,13 @@ def until(check, timeout=10.0):
 LONG_ARM_MS = 120000
 
 
-def desk_page(browser, s, width=1280, height=800, unlocked=False, unlock_ms=None):
+def desk_page(browser, s, width=1280, height=800, unlocked=False, unlock_ms=None, clock=False):
     """`#desk` over `s`, drawn, with the visualiser off in this browser (as
     the rack's layout tests turn it off: it is not a state under test), and
     the lock off where `unlocked`. `unlock_ms` lengthens how long a first
-    press of Edit (or the lock) stays armed (app.js, UNLOCK_MS's hook)."""
+    press of Edit (or the lock) stays armed (app.js, UNLOCK_MS's hook).
+    `clock`: Playwright's fake clock, paused once the desk is drawn, so the
+    page's time moves only as the test moves it (`run_clock`)."""
     page = Page(browser, s.url + "/#desk", width=width, height=height)
     p = page.page
     if unlock_ms is not None:
@@ -620,9 +622,14 @@ def desk_page(browser, s, width=1280, height=800, unlocked=False, unlock_ms=None
     p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
     if unlocked:
         p.evaluate("() => localStorage.setItem('sushi-rig.locked', 'off')")
+    if clock:
+        p.clock.install()
+        count_fetches(p)
     p.reload()
     expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
     expect(p.locator(".desk-load-value")).to_have_text(re.compile(r"^\d+%$"))
+    if clock:
+        p.clock.pause_at(p.evaluate("() => Date.now()") / 1000 + 1)  # seconds, in Python
     return page
 
 
@@ -1842,6 +1849,22 @@ def waited(p, check, timeout=5.0):
         p.wait_for_timeout(20)
 
 
+def clock_until(p, check, held, step=100, limit=10_000):
+    """Run the page's paused clock on `step` at a time (`run_clock`, with
+    `held` held) until `check`, a condition on what a handler has seen,
+    holds: what it waits for began within the last `step` of the page's
+    time. Not past `limit` ms."""
+    ran = 0
+    while not check():
+        assert ran < limit, f"not within {limit} ms of the page's time"
+        run_clock(p, step, held=held)
+        ran += step
+
+
+def measured(p):
+    return p.locator(".desk-rig-measured").inner_text()
+
+
 def let_go(routes):
     for route in routes:
         try:
@@ -1856,20 +1879,21 @@ def test_a_polls_slow_health_is_said_slow_though_a_pushs_own_health_was_answered
     one slot both kept was cleared by it: Up and Unmeasured for 15 s, no
     Slow, then Not answering. Slow is the poll's."""
     with Served(save=True) as s:
-        page = desk_page(browser, s)
+        page = desk_page(browser, s, clock=True)
         p = page.page
-        held = []
+        held, hold = [], ("/health",)
         p.route("**/health", lambda route: held.append(route))
-        waited(p, lambda: len(held) == 1)
+        clock_until(p, lambda: len(held) == 1, hold)
         held[0].continue_()  # a poll's: it ends, and the next is a second away
-        p.wait_for_timeout(300)
+        waited(p, lambda: p.evaluate("() => window.__fetching.size") == 0)
         s.agent.events.publish("midi")  # its own /health, then the next poll's
-        waited(p, lambda: len(held) == 3)
-        asked = time.monotonic()
+        clock_until(p, lambda: len(held) == 2, hold)
+        clock_until(p, lambda: len(held) == 3, hold)  # the poll's, asked within the last 0.1 s
         held[1].continue_()  # the push's, answered; the poll's still waits
-        said = p.locator(".desk-rig-measured")
-        expect(said).to_have_text(re.compile(r"^Slow · \d+ s$"), timeout=9000)
-        assert time.monotonic() - asked < 7, "from 4 s of the poll"
+        run_clock(p, 3800, held=hold)
+        assert not measured(p).startswith("Slow"), "not before 4 s of the poll"
+        run_clock(p, 3000, held=hold)
+        assert re.fullmatch(r"Slow · \d+ s", measured(p)), "from 4 s of the poll, within 7"
         expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
         p.unroute("**/health")
         let_go(held[2:])
@@ -1881,20 +1905,20 @@ def test_a_poll_held_on_live_is_said_slow_from_four_seconds(browser):
     a read of Sushi) said nothing for its 45 s: Up, unchanged. Slow is
     the poll's, every question of it."""
     with Served(save=True) as s:
-        page = desk_page(browser, s)
+        page = desk_page(browser, s, clock=True)
         p = page.page
-        held = []
+        held, hold = [], ("/live",)
         p.route("**/live", lambda route: held.append(route) if route.request.method == "GET" else route.continue_())
-        waited(p, lambda: len(held) == 1)
-        asked = time.monotonic()
-        said = p.locator(".desk-rig-measured")
-        expect(said).to_have_text(re.compile(r"^Slow · \d+ s$"), timeout=9000)
-        assert time.monotonic() - asked < 7, "from 4 s of the poll"
-        until(lambda: int(said.inner_text().split()[-2]) >= 6, timeout=4)  # counting
+        clock_until(p, lambda: len(held) == 1, hold)  # asked within the last 0.1 s
+        run_clock(p, 3800, held=hold)
+        assert not measured(p).startswith("Slow"), "not before 4 s of the poll"
+        run_clock(p, 3000, held=hold)
+        assert re.fullmatch(r"Slow · \d+ s", measured(p)), "from 4 s of the poll, within 7"
+        assert int(measured(p).split()[-2]) >= 6, "counting"
         expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
         p.unroute("**/live")
         let_go(held)
-        expect(said).not_to_have_text(re.compile(r"^Slow"), timeout=9000)
+        clock_until(p, lambda: not measured(p).startswith("Slow"), (), step=1000)
         page.close()
 
 
@@ -1904,21 +1928,22 @@ def test_a_mute_press_the_agent_does_not_answer_says_sending_then_not_confirmed(
     Sending while it waits, and at 15 s Not confirmed, that it may or may
     not have landed; the key is pressable again."""
     with Served(save=True) as s:
-        page = desk_page(browser, s)
+        page = desk_page(browser, s, clock=True)
         p = page.page
         mute = p.locator(".desk-mute")
         expect(mute).to_have_attribute("aria-pressed", "false")
-        held = []
+        held, hold = [], ("/rig/mute",)
         p.route("**/rig/mute", lambda route: held.append(route))
-        pressed = time.monotonic()
         mute.click()
         waited(p, lambda: len(held) == 1)
         assert held[0].request.post_data_json == {"muted": True}
         line = p.locator(".desk-msg-text")
         expect(line).to_have_text("Sending…")
         expect(mute).to_be_disabled()
-        expect(line).to_have_text("Not confirmed", timeout=20000)
-        assert 14 <= time.monotonic() - pressed < 19, "at its 15 s limit"
+        run_clock(p, 14_000, held=hold)
+        assert line.inner_text() == "Sending…", "not before its 15 s limit"
+        run_clock(p, 1_500, held=hold)
+        expect(line).to_have_text("Not confirmed")
         expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(r"Mute all may or may not have landed"))
         expect(mute).to_be_enabled()
         p.unroute("**/rig/mute")

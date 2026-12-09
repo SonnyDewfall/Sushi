@@ -25,7 +25,7 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from test_ui import browser, expect, served, slider, until  # noqa: E402,F401
+from test_ui import browser, count_fetches, expect, fetches_settled, run_clock, served, slider, until  # noqa: E402,F401
 from ui_fake import Served  # noqa: E402
 
 from sushi_rig import agent_client  # noqa: E402
@@ -47,6 +47,7 @@ class Watching:
         self.served = served
         self.context = browser.new_context(viewport=PHONE)
         self.context.clock.install()
+        count_fetches(self.context)  # a jump of the clock lets them come back (`run_clock`)
         self.page = self.context.new_page()
         self.errors = []
         self.asked = []
@@ -55,8 +56,11 @@ class Watching:
         self.page.goto(served.url + url)
 
     def freeze(self):
+        # Nothing in flight as the clock is moved to the pause, and the pause
+        # a millisecond on: Playwright's Python clock takes seconds.
+        fetches_settled(self.page)
         now = self.page.evaluate("() => Date.now()")
-        self.page.clock.pause_at(now + 1)
+        self.page.clock.pause_at((now + 1) / 1000)
         self.wait(500)  # a poll already reading when the clock stopped ends
         self.asked.clear()
 
@@ -110,7 +114,7 @@ def test_a_change_on_one_page_shows_on_another_in_well_under_a_second(browser, s
     # A knob, turned with the keyboard on the other page. The watching page's
     # clock is moved on 0.6 s first, past the half-second a push waits after
     # the last that read the rig, and short of its one-second poll.
-    watching.page.clock.run_for(600)
+    run_clock(watching.page, 600)
     assert watching.polls() == 1, "the bypass's read, and no poll"
     knob = slider(turning, "overdrive Tone")
     knob.focus()

@@ -21,7 +21,7 @@ import pytest
 pytest.importorskip("aiohttp")
 
 from test_ui import (FIRST, Page, Watched, amp_served, browser, drive_of, edits_served, expect, post,  # noqa: E402,F401
-                     record_served, rig_file, served, until)
+                     record_served, rig_file, run_clock, served, until)
 from test_ui_desk import LONG_ARM_MS, desk_page, lamp  # noqa: E402
 from test_ui_desk_library import key, lib_page, open_tab  # noqa: E402
 from test_ui_desk_ported_knobs import knob, knob_page  # noqa: E402
@@ -183,21 +183,18 @@ def test_the_elapsed_time_ticks_and_follows_the_recorders_clock(browser, record_
     expect(elapsed).to_have_text("0:00")
     for _ in range(5):  # the recorder's clock and the page's, a second at a time
         clock.advance(1)
-        p.clock.run_for(1000)
-        p.wait_for_timeout(120)
+        run_clock(p, 1000)
     expect(elapsed).to_have_text("0:05")
     # The recorder's clock is the truth: a poll brings the page to it.
     clock.advance(60)
-    p.clock.run_for(1000)
-    p.wait_for_timeout(150)
+    run_clock(p, 1000)
     expect(elapsed).to_have_text("1:05")
     # With no answer coming (the recorder slow, the network gone), the page
     # counts on from the last one by its own clock.
     held = []
     p.route("**/record", lambda route: held.append(route))
     for _ in range(3):
-        p.clock.run_for(1000)
-        p.wait_for_timeout(50)
+        run_clock(p, 1000, held=("/record",))
     expect(elapsed).to_have_text("1:08")
     assert held, "the polls were held"
     p.unroute_all(behavior="ignoreErrors")

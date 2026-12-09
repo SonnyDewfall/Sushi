@@ -37,7 +37,7 @@ from sushi_rig.paths import checkout_root  # noqa: E402
 from sushi_rig.patchbay import GUITAR_ROLE  # noqa: E402
 from sushi_rig.ui import UI_DIR  # noqa: E402
 
-from test_ui import blank, browser, expect, rigjs, served, ui_agent  # noqa: E402,F401
+from test_ui import blank, browser, count_fetches, expect, fast_forward, rigjs, run_clock, served, ui_agent  # noqa: E402,F401
 from layout_hold import assert_holds  # noqa: E402
 from test_ui_desk import DESK, desk_page  # noqa: E402
 from test_ui_desk_left import press_held  # noqa: E402
@@ -705,6 +705,7 @@ class VPage:
         self.clock = clock
         if clock:
             self.context.clock.install()
+            count_fetches(self.context)  # a jump of the clock lets them come back (`run_clock`)
         if gpu:
             self.context.add_init_script(GPU)
         for script in init:
@@ -720,6 +721,8 @@ class VPage:
         self.page.on("request", lambda request: self.requested.append(request.url))
         self.page.goto(served.url + url)
         self.until("() => window.sushiRigVisualiser && window.sushiRigVisualiser().running")
+        if clock:  # from here it moves only as a test moves it, however long a step takes (`run_clock`)
+            self.page.clock.pause_at(self.page.evaluate("() => Date.now()") / 1000 + 1)  # seconds, in Python
 
     def state(self):
         return self.page.evaluate("sushiRigVisualiser()")
@@ -729,8 +732,8 @@ class VPage:
         the fake clock leaves the page's resource timing empty)."""
         return [url.split("?")[0].split("/")[-1] for url in self.requested]
 
-    def advance(self, ms):
-        self.page.clock.run_for(ms)
+    def advance(self, ms, held=()):
+        run_clock(self.page, ms, held=held)
 
     def until(self, condition, timeout=15000):
         """Until `condition` (a function's source) holds in the page: polled
@@ -1522,16 +1525,15 @@ def test_a_broken_shader_is_caught(opened):
 
 
 def test_the_random_order_on_the_clock_never_repeats_and_keeps_its_times(opened):
-    """On the fake clock, paused once the page is up so that only the test
-    moves it (an installed clock runs on with the wall between calls: PR
-    #201's review), seeded: each look's time is between 30 and 60 s; 400 ms
+    """On the fake clock, paused once the page is up (`VPage`) so that only
+    the test moves it (an installed clock runs on with the wall between
+    calls: PR #201's review), seeded: each look's time is between 30 and 60 s; 400 ms
     before it is up the look is still on, and within a frame or two of it
     the next is, never the same one. The long stretch is jumped
     (fast_forward, paused still): run_for over it would draw some 1400 of
     butterchurn's frames a look in software."""
     v = opened(clock=True, init=[seeded(7)])
     v.shown()
-    v.page.clock.pause_at((v.page.evaluate("Date.now()") + 1000) / 1000)  # seconds, in Playwright's Python
     v.advance(100)
     shown = []
     for _ in range(8):
@@ -1540,7 +1542,7 @@ def test_the_random_order_on_the_clock_never_repeats_and_keeps_its_times(opened)
         assert session["choice"] == "random" and 30 <= session["seconds"] <= 60, session
         name, at, seconds = session["look"], session["at"], session["seconds"]
         left = at + seconds * 1000 - v.page.evaluate("performance.now()")
-        v.page.clock.fast_forward(int(left - 400))
+        fast_forward(v.page, int(left - 400))
         v.advance(300)
         assert v.state()["session"]["look"] == name, "not before its time"
         v.advance(200)
@@ -1563,7 +1565,7 @@ def test_a_look_shown_again_is_not_switched_on_its_first_frame(opened):
     first = v.state()["session"]
     v.page.mouse.move(5, 5)
     v.off()
-    v.page.clock.fast_forward(int(first["seconds"] * 1000) + 30000)
+    fast_forward(v.page, int(first["seconds"] * 1000) + 30000)
     state = v.shown()
     session = state["session"]
     assert session["look"] == first["look"] and len(session["history"]) == len(first["history"]), session["history"]
@@ -1577,7 +1579,7 @@ def test_a_look_held_by_name_stays(opened):
     v = opened(clock=True, settings={"look": "Aurora"})
     v.shown()
     for _ in range(3):
-        v.page.clock.fast_forward(50000)
+        fast_forward(v.page, 50000)
         v.advance(200)
     session = v.state()["session"]
     assert session["look"] == "Aurora" and session["seconds"] is None
@@ -1590,7 +1592,7 @@ def test_a_random_selection_draws_only_from_its_looks(opened):
     v.shown()
     for _ in range(5):
         session = v.state()["session"]
-        v.page.clock.fast_forward(int(session["seconds"] * 1000) + 100)
+        fast_forward(v.page, int(session["seconds"] * 1000) + 100)
         v.advance(200)
     history = [h["name"] for h in v.state()["session"]["history"]]
     assert len(history) >= 5 and set(history) <= set(EQ) and all(a != b for a, b in zip(history, history[1:])), history
