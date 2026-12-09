@@ -11069,6 +11069,29 @@ that would not stop, qpwgraph killed and no patchbay file) and `stop_group`
 on a member read as stopped; each test was shown failing without its change.
 **Not run**: anything on the rig. *(2026-12-08)*
 
+**The pedals' MIDI port opened again after a read error (rig review of 4
+Dec, B7).** *Before:* any read error on a pedal's port, the sequencer's
+input overflowing among them (ALSA's -ENOSPC, which alsa-midi raises),
+ended its listener for good: "Bypass and rig switching from the pedals on
+it are off until the rig is next brought up or restarted", so getting the
+pedals back cost the sound. *Now:* the listener closes the port and opens
+it again after 1 s, then 2 s, then every 5 s (`REOPEN_SECONDS`), a reopen
+that fails counting as one more failure; never faster, so a port that fails
+for good is a try every 5 s, not a hot thread. A port that then reads for
+30 s starts again at 1 s. Meanwhile /health says the feed `failed`, with
+the wait (`reopen_in`) and the count (`read_failures`); stderr says the
+first failure once and the first time it reads again once, however many
+tries it takes. A port that will not open at the start is still said once
+and not retried, as before. Tested with stand-in ports: a read error
+reopened and read again, the waits growing and capped (at a twentieth of
+the real ones), the count reset after a good read, a stop during the wait,
+and through the agent the pedals acting again on the reopened port and a
+port failing four times said once. Each test was shown failing with its
+change taken out. **Not run**: a real sequencer (no /dev/snd/seq here) and
+the FBV, so whether a reopened client reads again after a real -ENOSPC is
+from the review's reading of ALSA, not seen. A link to Sushi taken down by
+hand is made again by a reopen, as it is by a restart. *(2026-12-08)*
+
 **The quantum's one-line rollback made one line, and what was left of it
 (review of the quantum piece).** *Before:* four tests in `test_quantum.py`
 pinned a literal 128, so `QUANTUM = 256` turned CI red; nothing showed that
@@ -11090,3 +11113,23 @@ commands.md says a quantum asked for stays asked for, and that `down` then
 (measured at 256) and the play log's `event` row are worded for 128; the hung
 stop's bound is 1.5 s. Each new test was shown failing with its change taken
 out. **Not run**: anything on the rig. *(2026-12-08)*
+
+**The MIDI reopen said each fault, and kept its link (review of B7).**
+*Before:* what the reopen had said was kept for the whole listening, so after
+one fault and its recovery a second fault was silent, and the last line on
+stderr said "read again" over dead pedals; a reopen that found the pedal
+unplugged kept `reopen_in` while it waited, and never said "read again" once
+it was plugged in; nothing showed the reopen asked for the link to Sushi
+again. *Now:* a fault is said at the listener's first failure, which starts
+again only after 30 s of reading, and its recovery once, from whether the
+failure was said rather than from the port's state; waiting for an unplugged
+pedal clears `reopen_in`. A link to Sushi taken down by hand comes back with
+the reopened port, as it does with a restart: said in `AlsaPort`'s docstring,
+its problem text and the docs. Tested: fault, recovery, fault, recovery as
+four lines and a flap as none; an unplugged reopen waiting untimed and said
+when it reads; the reopen asking for the same link, through the listener and
+the agent; and a reopened `AlsaPort` subscribing to the FBV again through the
+stand-in for alsa-midi. The first two were shown failing on the code
+before; the link tests with the link dropped from the reopen, and the
+`AlsaPort` one with the reopen taken out.
+**Not run**: a real sequencer and the FBV. *(2026-12-08)*

@@ -1263,6 +1263,18 @@ list), `link_wanted` and `link` (why), and each change is a line on stderr:
 kept; `up` with no agent (and `--direct`) links the rig's own pedal once, by
 the same rule.
 
+**Opened again.** A port whose read fails (the sequencer's input
+overflowing, say) is closed and opened again after 1 s, 2 s, then every 5 s
+(the rig review's B7). Meanwhile its feed in `agent.midi.feeds` is `failed`,
+with `reopen_in` (the seconds to the next try; null once a try finds the
+pedal unplugged and waits for it instead) and `read_failures` (the failures
+and failed reopens so far, kept while the listener runs). Each fault is a
+line on stderr at its first failure and its reading again one more; a port
+failing within 30 s of reading again is the same fault, counted and not said.
+The reopened port subscribes to the pedal again and asks for the same link to
+Sushi, so a link taken down by hand is made again then:
+[MIDI](midi.md).
+
 **Heard.** `/health`'s `agent.midi.seen` is the last message from each
 control of each device the listener reads, bound to anything or not:
 `{controller: {control: {count, value, ago}}}`, `ago` in seconds on the
