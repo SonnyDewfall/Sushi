@@ -2664,10 +2664,8 @@ async function songRequest(kind, [path, json]) {
     ui.chosen = null;
     if (kind === "leave") {
       const was = answer.body.was;
-      const rig = state.health && state.health.ok ? (state.health.body.rig || {}).config_name : null;
       ui.said = { ok: true, title: "Left", said: was ? was.name : null, rig: null, at: noticeClock(),
-        detail: was ? `${was.name} is no longer followed: ${rig || "the rig that is up"} stays up, and C steps through every rig again.`
-          : "No setlist was playing." };
+        detail: R.setlistLeftSays(was, state.health) };
     } else {
       // The desk's Next and Back: the song it went to, on its line. In its
       // own words, kept apart: the rack's zone says the old page's.
@@ -4162,7 +4160,7 @@ function deskLeftPlates(regions) {
 
 function deskSongView() {
   return R.deskSong(state.health, { control: R.nextControl(pedalBoard()), locked: state.locked,
-    pending: !!state.setlistUi.pending || !!state.pending });
+    pending: !!state.setlistUi.pending || !!state.pending, start: lastRig });
 }
 
 function deskRecordView() {

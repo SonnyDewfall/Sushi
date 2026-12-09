@@ -64,6 +64,15 @@ restart pass on, as they pass `--muted`; to follow a setlist on a rig that is
 already up, the agent's Play (`POST /rig/setlist/play`) does it with no
 restart.
 
+Through the agent, an `up NAME` that names no setlist plays on in the one
+rig NAME was playing when a `down` through the agent stopped it, at the song
+it was on, and says so on stderr (`sushi-rig: plays on in setlist NAME, song
+N`), or says why it follows none (the setlist changed since, or the rig
+stopped more than 12 h before). `up --no-setlist` starts following no setlist
+and drops what was kept. With `--direct` there is no agent, so nothing is
+played on in and nothing kept is dropped ([the agent](agent.md), "What else
+follows the setlist").
+
 `up --quantum N` asks PipeWire for a block of N samples at 48 kHz, one of 64,
 128, 256 or 512, on Sushi, the amp and the recorder alike (any other is refused
 before anything starts). Without it a start takes `QUANTUM` in

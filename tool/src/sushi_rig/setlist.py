@@ -276,36 +276,69 @@ def with_playing(state: dict[str, Any], held: tuple[str, int] | None) -> dict[st
 # Kept through a stop: the setlist a rig was playing when it went down
 # --------------------------------------------------------------------------- #
 
-def kept_record(rig: str, name: str, song: int) -> dict[str, Any]:
+# How long a kept setlist is played on in: a Stop and a Start in an
+# evening, not a rig started the next day (the review of the record: a record
+# left from days before would be played on in). The runtime dir is cleared at
+# a reboot, but not where a session lingers, nor in ~/.cache's stand-in.
+KEPT_FOR_S = 12 * 3600
+
+
+@dataclass(frozen=True)
+class Kept:
+    """A kept record (`kept`): rig `rig` stopped while setlist `name` played
+    at `song`, whose rig was `song_rig` then (None where the file would not
+    read, or a record from before it was kept); `at`, when, in seconds since
+    the epoch (None in a record from before it was kept). The rig up need not
+    be the song's: a switch from the picker or a Program Change keeps
+    following the setlist at its song, off it (`on_song` false)."""
+    rig: str
+    name: str
+    song: int
+    song_rig: str | None = None
+    at: float | None = None
+
+
+def kept_record(rig: str, name: str, song: int, song_rig: str | None = None,
+                at: float | None = None) -> dict[str, Any]:
     """What the agent keeps when rig `rig` stops while setlist `name` plays
-    at `song` (`state.write_kept_setlist`), for a later `up` of that rig to
-    play on in it."""
-    return {"rig": rig, "name": name, "song": song}
+    at `song`, which named rig `song_rig` then (`state.write_kept_setlist`),
+    for a later `up` of that rig to play on in it."""
+    return {"rig": rig, "name": name, "song": song, "song_rig": song_rig, "at": at}
 
 
-def kept(raw: Any) -> tuple[str, str, int] | None:
-    """`(rig, name, song)` of a kept record, or None: none, or one that is
-    not one (a hand edit), which is no setlist to resume."""
+def kept(raw: Any) -> Kept | None:
+    """The kept record as a `Kept`, or None: none, or one that is not one (a
+    hand edit), which is no setlist to resume."""
     if not isinstance(raw, dict):
         return None
     rig, name, song = raw.get("rig"), raw.get("name"), raw.get("song")
     if not plain_rig(rig) or not plain_name(name) or not isinstance(song, int) or isinstance(song, bool) or song < 0:
         return None
-    return rig, name, song
+    song_rig, at = raw.get("song_rig"), raw.get("at")
+    return Kept(rig, name, song, song_rig if plain_rig(song_rig) else None,
+                float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else None)
 
 
-def resume_refusal(rig: str, name: str, song: int, songs: Sequence[Song] | None) -> str | None:
-    """Why rig `rig` may not play on in setlist `name` at `song`, or None
-    when it may: the setlist gone (`songs` None), or changed so that song is
-    no longer there or no longer names `rig`. Never a resume into a song that
-    is not the one that was playing. Pure."""
+def resume_refusal(kept: Kept, songs: Sequence[Song] | None, now: float | None = None) -> str | None:
+    """Why the rig `kept` names may not play on in its setlist at its song,
+    or None when it may: kept too long (`KEPT_FOR_S`, from `now`), the
+    setlist gone (`songs` None), or changed so that the song is no longer
+    there or no longer names the rig it named when the rig stopped
+    (`song_rig`; the rig itself for a record that did not say). Never a
+    resume into a song other than the one that was playing; never a refusal
+    of a rig that was off its song, since the setlist did not change. Pure."""
+    name, song = kept.name, kept.song
+    if now is not None and kept.at is not None and now - kept.at > KEPT_FOR_S:
+        hours = int((now - kept.at) // 3600)
+        return f"it stopped {hours} h ago, and a setlist is played on in for {KEPT_FOR_S // 3600} h at most"
     if songs is None:
         return f"the setlist {name} is no longer in config/setlists/"
     if song >= len(songs):
         return (f"the setlist {name} has {len(songs)} song{'' if len(songs) == 1 else 's'} now, so song {song + 1}, "
                 "where it was, is not there")
-    if songs[song].rig != rig:
-        return f"song {song + 1} of {name} is {songs[song].rig} now, not {rig}"
+    was = kept.song_rig or kept.rig
+    if songs[song].rig != was:
+        return f"song {song + 1} of {name} is {songs[song].rig} now, not {was}"
     return None
 
 

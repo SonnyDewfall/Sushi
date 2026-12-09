@@ -49,33 +49,56 @@ def setlist_text(songs):
 # --------------------------------------------------------------------------- #
 
 def test_a_kept_record_is_read_only_when_it_is_one():
-    assert S.kept(S.kept_record("chorus-wide", "test", 2)) == ("chorus-wide", "test", 2)
+    assert S.kept(S.kept_record("clean-delay", "test", 2, "chorus-wide", 1000.0)) == S.Kept(
+        "clean-delay", "test", 2, "chorus-wide", 1000.0)
+    # A record from before the song's rig and the time were kept.
+    assert S.kept({"rig": "chorus-wide", "name": "test", "song": 2}) == S.Kept("chorus-wide", "test", 2, None, None)
+    assert S.kept({"rig": "c", "name": "t", "song": 0, "song_rig": "../x", "at": True}) == S.Kept("c", "t", 0, None, None)
     for bad in (None, [], {"rig": "chorus-wide", "name": "test"}, {"rig": "../x", "name": "test", "song": 0},
                 {"rig": "clean", "name": "a/b", "song": 0}, {"rig": "clean", "name": "test", "song": -1},
                 {"rig": "clean", "name": "test", "song": True}, {"rig": "clean", "name": "test", "song": "2"}):
         assert S.kept(bad) is None, bad
 
 
-def test_a_resume_is_refused_unless_that_song_still_names_that_rig():
+def test_a_resume_is_refused_only_when_the_setlist_changed_or_the_record_is_old():
     songs = S.load_text(setlist_text(SONGS))
-    assert S.resume_refusal("chorus-wide", "test", 2, songs) is None
-    assert S.resume_refusal("chorus-wide", "test", 2, None) == "the setlist test is no longer in config/setlists/"
-    assert S.resume_refusal("chorus-wide", "test", 2, S.load_text(setlist_text(["clean", "chorus-wide"]))) == (
+    on = S.Kept("chorus-wide", "test", 2, "chorus-wide", 1000.0)
+    # Off its song (switched to clean-delay at song 3): the setlist did not
+    # change, so not refused (the record's review, its blocker).
+    off = S.Kept("clean-delay", "test", 2, "chorus-wide", 1000.0)
+    assert S.resume_refusal(on, songs) is None and S.resume_refusal(off, songs) is None
+    assert S.resume_refusal(on, None) == "the setlist test is no longer in config/setlists/"
+    assert S.resume_refusal(off, S.load_text(setlist_text(["clean", "chorus-wide"]))) == (
         "the setlist test has 2 songs now, so song 3, where it was, is not there")
     moved = S.load_text(setlist_text(["electric_board", "chorus-wide", "fuzz-lead", "clean"]))
-    assert S.resume_refusal("chorus-wide", "test", 2, moved) == "song 3 of test is fuzz-lead now, not chorus-wide"
+    assert S.resume_refusal(on, moved) == "song 3 of test is fuzz-lead now, not chorus-wide"
+    assert S.resume_refusal(off, moved) == "song 3 of test is fuzz-lead now, not chorus-wide"
+    # A record that did not keep the song's rig compares the rig itself.
+    assert S.resume_refusal(S.Kept("chorus-wide", "test", 2), songs) is None
+    assert S.resume_refusal(S.Kept("clean-delay", "test", 2), songs) == "song 3 of test is chorus-wide now, not clean-delay"
+    # Kept too long: 12 h, then refused; a record with no time is not aged.
+    assert S.resume_refusal(on, songs, now=1000.0 + S.KEPT_FOR_S) is None
+    assert S.resume_refusal(on, songs, now=1000.0 + 13 * 3600) == (
+        "it stopped 13 h ago, and a setlist is played on in for 12 h at most")
+    assert S.resume_refusal(S.Kept("chorus-wide", "test", 2, "chorus-wide"), songs, now=10 ** 10) is None
 
 
 def test_the_record_is_a_file_the_next_agent_reads(tmp_path):
     """Outliving the agent: written by one Switching's default, read by a
     fresh one's, as an agent started again reads it (the conftest points
     the file into this test's folder); dropped by None."""
-    state_module.write_kept_setlist(S.kept_record("chorus-wide", "test", 2))
+    state_module.write_kept_setlist(S.kept_record("chorus-wide", "test", 2, "chorus-wide", 1000.0))
     assert state_module.kept_setlist_path().parent.parent == tmp_path
-    assert Switching().read_kept() == {"rig": "chorus-wide", "name": "test", "song": 2}
+    assert Switching().read_kept() == {"rig": "chorus-wide", "name": "test", "song": 2, "song_rig": "chorus-wide",
+                                       "at": 1000.0}
     Switching().write_kept(None)
     assert Switching().read_kept() is None and not state_module.kept_setlist_path().exists()
     Switching().write_kept(None)  # none to drop: nothing
+    # One that will not read is dropped as well.
+    state_module.kept_setlist_path().write_text("{not json")
+    assert Switching().read_kept() is None
+    Switching().write_kept(None)
+    assert not state_module.kept_setlist_path().exists()
 
 
 def test_an_up_may_ask_for_no_setlist_by_name():
@@ -98,7 +121,17 @@ def s():
         folder.mkdir(parents=True)
         (folder / "test.yaml").write_text(setlist_text(SONGS))
         (folder / "other.yaml").write_text(setlist_text(["clean", "chorus-wide"]))
+        served.agent.wall_clock = lambda: NOW
         yield served
+
+
+NOW = 1_800_000_000.0  # the agent's wall clock in these tests
+
+
+def rec(rig, name, song, song_rig=None):
+    """The record kept, as the agent writes it at `NOW`: `song_rig` the
+    rig the song names, the rig itself unless said."""
+    return S.kept_record(rig, name, song, song_rig or rig, NOW)
 
 
 def ask(s, method, path, body=None):
@@ -131,8 +164,9 @@ def test_a_start_with_no_setlist_plays_on_where_the_rig_stopped(s):
     it: the rig's name alone. It plays on in the setlist at song 3, says so,
     and C's Next goes on through the setlist's songs."""
     at_chorus_wide_and_down(s)
-    assert s.save.kept == {"rig": "chorus-wide", "name": "test", "song": 2}
-    assert rig_health(s)["kept_setlist"] == {"rig": "chorus-wide", "name": "test", "song": 2, "title": "chorus-wide"}
+    assert s.save.kept == rec("chorus-wide", "test", 2)
+    assert rig_health(s)["kept_setlist"] == {"rig": "chorus-wide", "name": "test", "song": 2, "title": "chorus-wide",
+                                             "refusal": None}
     status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
     assert status == 200, body
     assert body["resumed"] == {"name": "test", "song": 2, "title": "chorus-wide",
@@ -156,6 +190,75 @@ def test_a_restart_keeps_the_setlist_and_keeps_no_record(s):
     assert playing(s) == {"name": "test", "song": 2} and s.save.kept is None
 
 
+def test_a_rig_switched_to_off_the_setlist_then_stopped_plays_on_at_its_song(s):
+    """The review of the record (blocker): Next, Next (song 3, chorus-wide),
+    then a switch from the picker or a Program Change to clean-delay, which
+    keeps following the setlist at song 3 off its song (`on_song` false);
+    then a Stop and a Start of clean-delay. The setlist did not change, so
+    it plays on: clean-delay up, following test at song 3, off its song, as
+    it was before the Stop; C goes on to song 4."""
+    s.save.keep_setlist(("test", 0))
+    for _ in range(2):
+        assert ask(s, "POST", "/rig/setlist/next", {})[0] == 200
+    status, body = ask(s, "POST", "/rig/switch", {"config_name": "clean-delay"})
+    assert status == 200, body
+    assert s.save.state["config_name"] == "clean-delay" and playing(s) == {"name": "test", "song": 2}
+    assert rig_health(s)["setlist"]["on_song"] is False
+    assert ask(s, "POST", "/rig/down", {})[0] == 200
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "clean-delay"})
+    assert status == 200, body
+    assert "not_resumed" not in body, body.get("not_resumed")
+    assert body["resumed"]["said"] == "plays on in setlist test, song 3"
+    assert body["command"] == ["up", "clean-delay", "--setlist", "test", "--song", "2"]
+    assert s.save.state["config_name"] == "clean-delay" and playing(s) == {"name": "test", "song": 2}
+    assert rig_health(s)["setlist"]["on_song"] is False
+    assert ask(s, "POST", "/rig/setlist/next", {})[0] == 200
+    assert s.save.state["config_name"] == "fuzz-lead" and playing(s) == {"name": "test", "song": 3}
+
+
+def test_the_record_is_read_for_a_start_under_the_lifecycle_lock(s):
+    """The review of the record: a Leave (which takes the lifecycle lock)
+    could drop the record between a start's reading it and its `up`, and
+    the start would play on in a setlist just left. Read under the lock."""
+    at_chorus_wide_and_down(s)
+    held = []
+    resume = s.agent._resume_kept
+
+    def watched(name):
+        held.append(s.agent._lock.locked())
+        return resume(name)
+
+    s.agent._resume_kept = watched
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
+    assert status == 200 and body["resumed"]["said"] == "plays on in setlist test, song 3", body
+    assert held == [True]
+
+
+def test_a_stop_of_a_rig_playing_no_setlist_drops_an_older_record(s):
+    """The review of the record: a record left from before (a rig started
+    since without the agent, by `sushi-rig up --direct`) is dropped by a
+    stop through the agent of a rig playing none, so a later Start of the
+    rig it names does not play on in a setlist from before."""
+    s.save.kept = rec("chorus-wide", "test", 2)
+    assert playing(s) is None
+    assert ask(s, "POST", "/rig/down", {})[0] == 200
+    assert s.save.kept is None and "kept_setlist" not in rig_health(s)
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
+    assert status == 200 and "resumed" not in body and "not_resumed" not in body and playing(s) is None
+
+
+def test_a_record_kept_too_long_is_not_played_on_in_and_the_start_says_why(s):
+    at_chorus_wide_and_down(s)
+    s.agent.wall_clock = lambda: NOW + 13 * 3600
+    why = "it stopped 13 h ago, and a setlist is played on in for 12 h at most"
+    assert rig_health(s)["kept_setlist"]["refusal"] == why
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
+    assert status == 200 and "resumed" not in body, body
+    assert body["not_resumed"] == ("chorus-wide started following no setlist: it was playing test at song 3 when it "
+                                   f"stopped, and {why}")
+    assert playing(s) is None and s.save.kept is None
+
+
 def test_a_stop_with_no_setlist_playing_keeps_nothing(s):
     assert ask(s, "POST", "/rig/down", {})[0] == 200
     assert s.save.kept is None and "kept_setlist" not in rig_health(s)
@@ -173,10 +276,23 @@ def test_leave_while_the_rig_is_down_drops_the_record(s):
     assert status == 200 and "resumed" not in body and playing(s) is None
 
 
+def test_leave_drops_a_record_that_is_not_one(s):
+    """The review of the record: a record that will not read (a hand edit)
+    is dropped by Leave as well, not left in the runtime dir."""
+    assert ask(s, "POST", "/rig/down", {})[0] == 200
+    s.save.kept = {"rig": "../x", "name": "test", "song": 0}
+    status, body = ask(s, "POST", "/rig/setlist/leave", {})
+    assert status == 200, body
+    assert s.save.kept is None
+
+
 def test_starting_another_rig_drops_the_record(s):
     at_chorus_wide_and_down(s)
     status, body = ask(s, "POST", "/rig/up", {"config_name": "clean"})
-    assert status == 200 and "resumed" not in body and "not_resumed" not in body
+    assert status == 200 and "resumed" not in body
+    # Said, as a rig renamed since would be (the record's review).
+    assert body["not_resumed"] == ("clean started following no setlist: the setlist kept, test at song 3, was "
+                                   "chorus-wide's, which was playing it when it stopped")
     assert playing(s) is None and s.save.kept is None
     assert ask(s, "POST", "/rig/down", {})[0] == 200
     status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
@@ -190,7 +306,7 @@ def test_an_up_that_asks_for_another_setlist_or_for_none_follows_that(s):
     assert playing(s) == {"name": "other", "song": 1} and s.save.kept is None
 
     assert ask(s, "POST", "/rig/down", {})[0] == 200
-    assert s.save.kept == {"rig": "chorus-wide", "name": "other", "song": 1}
+    assert s.save.kept == rec("chorus-wide", "other", 1)
     # Song 2 of other is chorus-wide: without the null, this would play on.
     status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide", "setlist": None})
     assert status == 200 and "resumed" not in body and "not_resumed" not in body
@@ -218,7 +334,7 @@ def test_a_setlist_changed_under_the_record_is_not_played_on_in_and_the_start_sa
     s.lifecycle.refuse_up = "Sushi never came up"
     status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
     assert status == 409 and body["not_resumed"].startswith(said), body
-    assert s.save.kept == {"rig": "chorus-wide", "name": "test", "song": 2}
+    assert s.save.kept == rec("chorus-wide", "test", 2)
     s.lifecycle.refuse_up = None
     status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
     assert status == 200, body
@@ -239,7 +355,7 @@ def test_a_start_that_fails_keeps_the_record_and_the_next_plays_on(s):
     s.lifecycle.refuse_up = "Sushi never came up"
     status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
     assert status == 409 and body["resumed"]["said"] == "plays on in setlist test, song 3"
-    assert s.save.kept == {"rig": "chorus-wide", "name": "test", "song": 2}
+    assert s.save.kept == rec("chorus-wide", "test", 2)
     s.lifecycle.refuse_up = None
     status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
     assert status == 200 and body["resumed"]["said"] == "plays on in setlist test, song 3"
@@ -264,7 +380,7 @@ def test_sushi_rig_up_through_the_agent_plays_on_says_so_and_no_setlist_says_non
     assert playing(s) == {"name": "test", "song": 2} and s.save.kept is None
 
     assert ask(s, "POST", "/rig/down", {})[0] == 200
-    assert s.save.kept == {"rig": "chorus-wide", "name": "test", "song": 2}
+    assert s.save.kept == rec("chorus-wide", "test", 2)
     assert cli._main(["up", "chorus-wide", "--no-setlist"]) == 0
     assert "plays on" not in capsys.readouterr().err
     assert playing(s) is None and s.save.kept is None
@@ -306,4 +422,26 @@ def test_a_switch_that_brings_the_previous_rig_back_keeps_no_record():
     assert status == 409 and body["how"] == "restart" and "was brought back" in body["reason"], body
     assert runner.calls[0] == ["down"] and runner.calls[-1][:2] == ["up", "electric_board"]
     assert "--setlist" in runner.calls[-1], "brought back in the setlist"
+    assert state_module.read_kept_setlist() is None
+
+
+def test_a_switch_by_restart_follows_the_setlist_and_keeps_no_record():
+    """A Program Change switch by restart that succeeds: the `down` keeps
+    the setlist and the `up` of the next rig, which follows it, drops it."""
+    from test_agent import NO_AMP, FakeRunner, call, switch_agent
+
+    runner = FakeRunner()
+    agent, _, _, _ = switch_agent("electric_board", runner=runner,
+                                  state=S.with_playing(dict(NO_AMP), ("test", 1)))
+    import dataclasses
+
+    written = []
+    write = agent.switching.write_kept
+    agent.switching = dataclasses.replace(agent.switching,
+                                          write_kept=lambda kept: (written.append(kept), write(kept))[1])
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "electric-chorus-2"})
+    assert status == 200 and body["how"] == "restart", body
+    assert runner.calls[0] == ["down"]
+    assert runner.calls[-1][:6] == ["up", "electric-chorus-2", "--setlist", "test", "--song", "1"]
+    assert [(k or {}).get("name") for k in written] == ["test", None], "kept by the down, dropped by the up"
     assert state_module.read_kept_setlist() is None

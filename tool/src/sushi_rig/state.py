@@ -99,12 +99,14 @@ def write_atomically(path: Any, text: str) -> None:
 
 
 # The setlist a rig was playing when it stopped (the owner's evening of 8 Dec
-# 2026): `setlist.kept_record`'s `{rig, name, song}`, beside the state file
-# in the runtime dir, which `down` clears and this outlives. So a later `up`
-# of that rig with no setlist asked for plays on in it (`agent.lifecycle`),
-# whichever page or client sent it, and after the agent restarts. Cleared at
-# logout or a reboot with the runtime dir, as the state file is: a setlist
-# is not resumed into the next day's first start.
+# 2026): `setlist.kept_record`'s `{rig, name, song, song_rig, at}`, beside
+# the state file in the runtime dir, which `down` clears and this outlives.
+# So a later `up` of that rig with no setlist asked for plays on in it
+# (`agent.lifecycle`), whichever page or client sent it, and after the agent
+# restarts. Not after `setlist.KEPT_FOR_S`: the runtime dir is cleared at
+# logout or a reboot, but not while a session lingers, nor in the ~/.cache
+# stand-in (`paths.runtime_dir`), so the age is what keeps a setlist from
+# being resumed into the next day's first start.
 KEPT_SETLIST = "setlist-kept.json"
 
 

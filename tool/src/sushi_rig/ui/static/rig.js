@@ -1869,6 +1869,12 @@ export function rigSelected(select, name) {
   return select.running ? { op: "switch", name } : { op: "choose", name };
 }
 
+// `text` as a sentence: a full stop added where it has none, so a reason
+// the agent ends with one is not said with two.
+export function fullStop(text) {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
 // What a lifecycle answer says, for the page to show: {ok, title, text} for
 // a notice, or {ok: false, title, reason} for a failure, the agent's reason
 // as it gave it. A switch says how it was made and, for a restart, why.
@@ -1900,7 +1906,7 @@ export function lifecycleOutcome(op, name, answer) {
         + "where it was when the rig stopped.") };
     }
     if (typeof body.not_resumed === "string") {
-      return { ok: true, ...tagged(`Started ${name} · no setlist`, `Started ${name}. ${body.not_resumed}.`) };
+      return { ok: true, ...tagged(`Started ${name} · no setlist`, `Started ${name}. ${fullStop(body.not_resumed)}`) };
     }
     return { ok: true, ...tagged(`Started ${name}`, `Started ${name}.`) };
   }
@@ -5274,6 +5280,18 @@ export function setlistChoices(listAnswer, playing = null) {
 
 // A song change's or an edit's refusal, in a few words: `{ok: false, title,
 // said, detail}`. `title` is the page's ("Not added", "Not played").
+// What a Leave that was answered says (`was`, the agent's: the setlist
+// left, or null): with a rig up, that it stays up; with none (Leave of the
+// setlist kept through a stop), that the next Start follows none, not that
+// a rig stays up (the record's review).
+export function setlistLeftSays(was, health) {
+  if (!was || typeof was !== "object" || !was.name) return "No setlist was playing.";
+  const rig = health && health.ok ? health.body.rig || {} : {};
+  return rig.running
+    ? `${was.name} is no longer followed: ${rig.config_name || "the rig that is up"} stays up, and C steps through every rig again.`
+    : `${was.name} is no longer kept: the next Start follows no setlist.`;
+}
+
 export function setlistRefused(title, answer) {
   const reason = answer.reason || "no reason given";
   // Made on a list or a song that has changed since (409 `changed`): said
@@ -6629,6 +6647,8 @@ export function deskTuner(answer) {
 // no next song to go to or while the agent is busy (another page's switch,
 // pedal C's), `busy` while a song change from this page runs.
 // With no setlist the plate keeps its size and says so ("No setlist"),
+// or, with no rig up, the setlist Start plays on in (`start` is the rig
+// Start starts; `deskStartResume`), unlit: "Setlist test · song 3 at Start",
 // and Next is held, why in its title. `control` is `nextControl`'s ("C").
 // `back` is the key under Next (the owner's layout (a), 6 Dec 2026), the
 // same shape, by `deskBack`.
@@ -6639,7 +6659,7 @@ export function deskTuner(answer) {
 // whose Leave is live in Play). Only words and lights: nothing moves.
 export const DESK_NEXT_WORDS = "Next";
 export const DESK_SONG_LEGENDS = { playing: "Setlist", none: "Song" };
-export function deskSong(health, { control = null, pending = false, locked = false } = {}) {
+export function deskSong(health, { control = null, pending = false, locked = false, start = null } = {}) {
   const pedal = control ? ` Pedal ${control} does the same.` : "";
   const band = songBand(health, { control, locked: true, pending });
   const play = playHeld(locked, "next");
@@ -6648,8 +6668,20 @@ export function deskSong(health, { control = null, pending = false, locked = fal
   const back = deskBack(health, { pending, locked });
   if (!band) {
     const rig = health && health.ok ? health.body.rig || {} : {};
+    // With no rig up, the setlist the agent kept for the rig Start starts
+    // (`start`, `deskStartResume`): said, not lit, since nothing plays (the
+    // record's review: "No setlist" while Start would play on in one).
+    const resume = !rig.running ? deskStartResume(health, start) : null;
+    if (resume && !resume.refusal) {
+      const kept = `No rig is up. Start plays on in the setlist ${resume.setlist} at song ${resume.song + 1}`
+        + `${resume.title ? ` (${resume.title})` : ""}, where ${start} was when it stopped.`;
+      return { count: `Setlist ${resume.setlist} · song ${resume.song + 1} at Start`, now: "—", next: "Next · —",
+        title: kept, key: key(kept, { text: "Rig down", title: kept }), back, playing: false,
+        legend: DESK_SONG_LEGENDS.none, leave: "" };
+    }
     const why = !health || !health.ok ? "The agent is not answering, so no setlist is known."
       : !rig.running ? "No rig is up: start one, then play a setlist."
+        + (resume ? ` Start won't play on in the setlist ${resume.setlist}: ${fullStop(resume.refusal)}` : "")
         : "No setlist is playing: play one, and Next steps through its songs.";
     return { count: "No setlist", now: "—", next: "Next · —", title: why, key: key(why, { text: "No setlist", title: why }), back,
       playing: false, legend: DESK_SONG_LEGENDS.none, leave: "" };
@@ -7536,7 +7568,9 @@ export function deskSetlistKeys({ open = null, locked = false, playing = null, p
     off: !playing && !held ? { text: "Not playing", title: "No setlist is playing." } : null,
     title: playing ? `Leave ${playing.name}: the rig up stays up, and C steps through every rig again.`
       : held ? `Leave ${held.name}: ${held.rig} was playing it at song ${held.song + 1} when it stopped, and its next `
-        + "Start follows no setlist." : null });
+        + (typeof held.refusal === "string" && held.refusal
+          ? `Start follows no setlist. It won't play on in it anyway: ${fullStop(held.refusal)}`
+          : "Start follows no setlist.") : null });
   const add = libKey("Add", rig && open ? `Add ${rig} to ${open}` : "Add a song", {
     action: "setlist", locked, busy: busyEdit,
     off: noList || (!rig ? { text: "Choose first", title: "Choose a rig to add as a song first." } : null),
@@ -7651,23 +7685,32 @@ export function deskLastRig(prev, health) {
   return (rig.running ? deskLastRigRead(rig.config_name) : null) || deskLastRigRead(prev);
 }
 
-// What a Start of rig `name` plays on in: `{setlist, song, title}` where
-// the agent kept the setlist that rig was playing when it stopped (/health's
-// `rig.kept_setlist`, while no rig is up), else null. The agent plays on in
-// it whoever sends the start (the owner's evening of 8 Dec 2026: a Stop and
-// a Start came up following no setlist, and C stepped through every rig);
-// this is only what Start says.
+// What a Start of rig `name` plays on in: `{setlist, song, title, refusal}`
+// where the agent kept the setlist that rig was playing when it stopped
+// (/health's `rig.kept_setlist`, while no rig is up), else null. The agent
+// plays on in it whoever sends the start (the owner's evening of 8 Dec 2026:
+// a Stop and a Start came up following no setlist, and C stepped through
+// every rig); this is only what Start says. `refusal` is the agent's why it
+// will not (the setlist changed since, or the record too old), else null:
+// then the start follows none, and Start says so rather than promise it
+// (the record's review).
 export function deskStartResume(health, name) {
   const rig = health && health.ok ? health.body.rig || {} : {};
   const k = !rig.running ? rig.kept_setlist : null;
   return k && typeof k === "object" && name && k.rig === name && typeof k.name === "string" && Number.isInteger(k.song)
-    ? { setlist: k.name, song: k.song, title: k.title || null } : null;
+    ? { setlist: k.name, song: k.song, title: k.title || null,
+      refusal: typeof k.refusal === "string" && k.refusal ? k.refusal : null } : null;
 }
 
-// Start's words for what it plays on in, or "".
+// Start's words for what it plays on in, or why it will not, or "".
 function resumeWords(resume) {
-  return resume ? ` It plays on in the setlist ${resume.setlist}, at song ${resume.song + 1}, where it was when the rig `
-    + "stopped: Leave, on the Setlists tab, starts it following none." : "";
+  if (!resume) return "";
+  if (resume.refusal) {
+    return ` It won't play on in the setlist ${resume.setlist}, where it was at song ${resume.song + 1} when it `
+      + `stopped: ${fullStop(resume.refusal)} It starts following none.`;
+  }
+  return ` It plays on in the setlist ${resume.setlist}, at song ${resume.song + 1}, where it was when the rig `
+    + "stopped: Leave, on the Setlists tab, starts it following none.";
 }
 
 // Start or Stop: `{op, name, label, held, off, busy, armed, armKey, asks,

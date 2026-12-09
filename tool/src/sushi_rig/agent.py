@@ -2233,6 +2233,9 @@ class Agent:
         self.run = run or self.supervisor.run
         self.live = live or Live.at()
         self.clock = clock
+        # The wall clock, for the age of the setlist kept through a stop
+        # (`setlist.KEPT_FOR_S`); a test sets its own.
+        self.wall_clock: Callable[[], float] = time.time
         self.started = clock()
         self.started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self.last_error: dict[str, Any] | None = None
@@ -2554,12 +2557,20 @@ class Agent:
             args = lifecycle_arguments(command, body, local=is_local(request.remote))
         except AgentError as exc:
             raise web.HTTPBadRequest(reason=str(exc))
-        resumed, not_resumed = None, None
+        # An `up` that asks for no setlist plays on in the one the rig was
+        # playing when it stopped (`_resume_kept`), decided under the
+        # lifecycle lock, so a Leave or another start cannot drop or replace
+        # the record between its reading and the `up` (the record's review).
+        said: dict[str, Any] = {"resumed": None, "not_resumed": None}
+        resolve = None
         if command == "up" and "--setlist" not in args and not (isinstance(body, dict) and "setlist" in body):
-            resumed, not_resumed = await asyncio.to_thread(self._resume_kept, args[1])
-            if resumed is not None:
-                args += ["--setlist", resumed[0], "--song", str(resumed[1])]
-        if command == "up" and "--setlist" in args and resumed is None:
+            async def resolve(steps: list[list[str]]) -> list[list[str]]:
+                resumed, said["not_resumed"] = await asyncio.to_thread(self._resume_kept, steps[0][1])
+                said["resumed"] = resumed
+                if resumed is None:
+                    return steps
+                return [steps[0] + ["--setlist", resumed[0], "--song", str(resumed[1])]]
+        if command == "up" and "--setlist" in args:
             # A setlist asked for must be there (#224): a typo followed all
             # night would refuse every press of C. `lifecycle_arguments` has
             # checked it is a plain name.
@@ -2575,7 +2586,8 @@ class Agent:
         guard = None
         if command == "restart" and not (isinstance(body, dict) and body.get("discard") is True):
             guard = self._restart_guard
-        outcome, args, take = await self._run_lifecycle(command, [args], origin=request, guard=guard)
+        outcome, args, take = await self._run_lifecycle(command, [args], origin=request, guard=guard, resolve=resolve)
+        resumed, not_resumed = said["resumed"], said["not_resumed"]
         answer: dict[str, Any] = {
             "ok": outcome.ok,
             "command": args,
@@ -2608,6 +2620,7 @@ class Agent:
     async def _run_lifecycle(
         self, command: str, steps: list[list[str]], fallback: list[str] | None = None, *,
         origin: Any = None, guard: "Callable[[], Awaitable[tuple[str, str] | None]] | None" = None,
+        resolve: "Callable[[list[list[str]]], Awaitable[list[list[str]]]] | None" = None,
     ) -> tuple[Outcome, list[str], dict[str, Any] | None]:
         """Run lifecycle commands in order under the lifecycle lock, stopping
         at the first that fails: one for a route, `down` then `up` for a rig
@@ -2634,6 +2647,10 @@ class Agent:
         landed (the live lock, taken and let go): a `(reason, code)` it
         answers is a 409 with nothing run, the take and the listener left as
         they were. A restart's check for unsaved work (`restart_refusal`).
+
+        `resolve`, when given, is then handed the steps and answers the ones
+        to run: an `up` that plays on in the setlist kept through a stop
+        (`lifecycle`), decided where no Leave can come between.
         """
         self._refuse_while_busy()
         ran, outcome = None, None
@@ -2650,6 +2667,8 @@ class Agent:
                     refusal = await guard()
                     if refusal is not None:
                         raise _conflict(*refusal)
+                if resolve is not None:
+                    steps = await resolve(steps)
                 # Only a command that takes the rig down: `up` refuses a rig
                 # that is running, so finishing a take for it would end the
                 # take for nothing. A `down` or `restart` with no rig up has
@@ -8691,86 +8710,100 @@ class Agent:
     # the state file and `up` writes it afresh, and C stepped through every
     # rig. Kept by the agent (`state.KEPT_SETLIST`) whenever a `down` it runs
     # stops a rig playing one, and played on in by the next `up` of that rig
-    # that asks for no setlist, from any page, phone or CLI (`lifecycle`).
-    # Dropped by any `up` that succeeds (the record is only kept while no rig
-    # is up), by Leave, and when the setlist no longer has that rig at that
-    # song (`setlist.resume_refusal`), which the start's answer says.
+    # that asks for no setlist, from any page, phone or CLI (`lifecycle`,
+    # under the lifecycle lock). A `down` of a rig playing none drops it, as
+    # does any `up` that succeeds (the record is only kept while no rig is
+    # up), and Leave; a start that finds the setlist changed under it, or the
+    # record too old (`setlist.resume_refusal`), starts following none and
+    # says why.
 
     def _kept_if_stopped(self) -> dict[str, Any] | None:
-        """What to keep if the `down` about to run stops the rig: the rig up
-        and its setlist, or None with none playing. Off the loop."""
+        """What to keep if the `down` about to run stops the rig: the rig up,
+        its setlist and song, the rig that song names now (the rig up may be
+        off it: a switch keeps the setlist where it was) and when; or None
+        with none playing, which drops any record. Off the loop."""
         state = self.switching.read_state() or {}
         held = setlist_module.playing(state)
         rig = switching_from(state, {})
         if held is None or not rig or not setlist_module.plain_rig(rig):
             return None
-        return setlist_module.kept_record(rig, *held)
+        name, song = held
+        song_rig = None
+        try:
+            songs = self._setlist_parsed(self._midi_root(), name)
+            song_rig = songs[song].rig if song < len(songs) else None
+        except (OSError, setlist_module.SetlistError):
+            pass
+        return setlist_module.kept_record(rig, name, song, song_rig, self.wall_clock())
 
     def _keep_after(self, args: list[str], outcome: Outcome, stopping: dict[str, Any] | None) -> None:
-        """After a lifecycle step: a `down` that stopped a rig playing a
-        setlist keeps it; an `up` that brought a rig up drops what was kept,
-        whichever setlist it follows now. Off the loop; a failure to keep is
-        said on stderr, never the step's."""
+        """After a lifecycle step: a `down` that stopped the rig keeps the
+        setlist it was playing, or drops any record when it played none (a
+        rig started without the agent, then stopped through it, leaves no
+        older record behind); an `up` that brought a rig up drops what was
+        kept, whichever setlist it follows now, a record that will not read
+        too. Off the loop; a failure to keep is said on stderr, never the
+        step's."""
         try:
-            if args[:1] == ["down"] and outcome.ok and stopping is not None:
+            if args[:1] == ["down"] and outcome.ok:
                 self.switching.write_kept(stopping)
-            elif args[:1] == ["up"] and outcome.ok and self.switching.read_kept() is not None:
+            elif args[:1] == ["up"] and outcome.ok:
                 self.switching.write_kept(None)
         except Exception as exc:  # noqa: BLE001 -- the rig is down or up all the same
             print(f"sushi-rig agent: the setlist kept through a stop could not be written: {type(exc).__name__}: "
                   f"{exc}", file=sys.stderr, flush=True)
 
-    def _kept_setlist(self) -> tuple[str, str, int] | None:
+    def _kept_setlist(self) -> setlist_module.Kept | None:
         try:
             return setlist_module.kept(self.switching.read_kept())
         except Exception:  # noqa: BLE001 -- a record that cannot be read is none
             return None
 
-    def _resume_kept(self, name: str) -> tuple[tuple[str, int, str] | None, str | None]:
-        """For an `up` of rig `name` that asks for no setlist: `((setlist,
-        song, title), None)` to play on in the setlist kept for it, or
-        `(None, why)` when one was kept for it and may not be played on in
-        (gone, or changed); `(None, None)` with none kept for it. Off the
-        loop."""
-        kept = self._kept_setlist()
-        if kept is None or kept[0] != name:
-            return None, None
-        rig, setlist, song = kept
-        root = self._midi_root()
-        refusal = None
+    def _kept_refusal(self, kept: setlist_module.Kept) -> tuple[str | None, tuple | None]:
+        """Why `kept` may not be played on in, or None, and its setlist's
+        songs where they read. Off the loop."""
         try:
-            _, songs = setlist_module.read(root, setlist)
+            songs = self._setlist_parsed(self._midi_root(), kept.name)
         except FileNotFoundError:
             songs = None
         except (OSError, setlist_module.SetlistError) as exc:
             why = "; ".join(exc.problems) if isinstance(exc, setlist_module.SetlistError) else f"{type(exc).__name__}: {exc}"
-            refusal = f"the setlist {setlist} cannot be read: {why}"
-        if refusal is None:
-            refusal = setlist_module.resume_refusal(rig, setlist, song, songs)
+            return f"the setlist {kept.name} cannot be read: {why}", None
+        return setlist_module.resume_refusal(kept, songs, now=self.wall_clock()), songs
+
+    def _resume_kept(self, name: str) -> tuple[tuple[str, int, str] | None, str | None]:
+        """For an `up` of rig `name` that asks for no setlist: `((setlist,
+        song, title), None)` to play on in the setlist kept for it, or
+        `(None, why)` when one was kept and is not played on in (kept for
+        another rig, or a rig renamed since; the setlist gone or changed; kept
+        too long); `(None, None)` with none kept. Played on in, the rig comes
+        up as itself: off its song (`on_song` false) where it was when it
+        stopped. Under the lifecycle lock (`lifecycle`), off the loop; the
+        record is dropped by the `up` once it brings the rig up
+        (`_keep_after`), so one refused or failed leaves it for the next."""
+        kept = self._kept_setlist()
+        if kept is None:
+            return None, None
+        if kept.rig != name:
+            return None, (f"{name} started following no setlist: the setlist kept, {kept.name} at song "
+                          f"{kept.song + 1}, was {kept.rig}'s, which was playing it when it stopped")
+        refusal, songs = self._kept_refusal(kept)
         if refusal is not None:
-            # Dropped by the `up` once it brings the rig up (`_keep_after`),
-            # not here: an `up` refused or failed leaves it for the next
-            # start to say why again.
-            return None, (f"{rig} started following no setlist: it was playing {setlist} at song {song + 1} when it "
-                          f"stopped, and {refusal}")
-        return (setlist, song, songs[song].title), None
+            return None, (f"{name} started following no setlist: it was playing {kept.name} at song {kept.song + 1} "
+                          f"when it stopped, and {refusal}")
+        return (kept.name, kept.song, songs[kept.song].title), None
 
     def _kept_shown(self) -> dict[str, Any] | None:
         """/health's `rig.kept_setlist` while no rig is up: `{rig, name,
-        song, title}` of the setlist a Start of `rig` plays on in, `title`
-        null where the file will not read; None with none kept. Off the loop."""
+        song, title, refusal}` of the setlist a Start of `rig` plays on in;
+        `refusal` why it will not (`resume_refusal`'s words, `title` null
+        then), else null; None with none kept. Off the loop."""
         kept = self._kept_setlist()
         if kept is None:
             return None
-        rig, name, song = kept
-        title = None
-        try:
-            songs = self._setlist_parsed(self._midi_root(), name)
-            if song < len(songs) and songs[song].rig == rig:
-                title = songs[song].title
-        except (OSError, setlist_module.SetlistError):
-            pass
-        return {"rig": rig, "name": name, "song": song, "title": title}
+        refusal, songs = self._kept_refusal(kept)
+        title = songs[kept.song].title if refusal is None else None
+        return {"rig": kept.rig, "name": kept.name, "song": kept.song, "title": title, "refusal": refusal}
 
     async def setlists_route(self, request):
         """`GET /setlists`: config/setlists/*.yaml by name, each `{name, file,
@@ -9394,12 +9427,12 @@ class Agent:
                         await asyncio.to_thread(self._keep_setlist, state, None)
                         self._keep_held(held=None)
                     # And the setlist kept through a stop, while no rig is
-                    # up: the next Start of that rig follows none.
+                    # up: the next Start of that rig follows none. Dropped
+                    # whatever is there, a record that will not read too.
                     kept = await asyncio.to_thread(self._kept_setlist)
-                    if kept is not None:
-                        await asyncio.to_thread(self.switching.write_kept, None)
-                        if held is None:
-                            held = kept[1:]
+                    await asyncio.to_thread(self.switching.write_kept, None)
+                    if kept is not None and held is None:
+                        held = (kept.name, kept.song)
             finally:
                 self.busy = None
         if held is not None:

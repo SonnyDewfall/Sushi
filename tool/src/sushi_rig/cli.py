@@ -1069,7 +1069,8 @@ def _main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--no-setlist", action="store_true",
         help="follow no setlist. Without --setlist, an up through the agent of the rig that stopped while "
-        "playing one plays on in it at the song it was on; this starts it following none, and forgets it",
+        "playing one plays on in it at the song it was on; this starts it following none and, through the agent, "
+        "drops what was kept (with --direct nothing kept is read or dropped)",
     )
     p.add_argument(
         "--quantum", metavar="N", type=int, choices=QUANTA_CHOICES,
