@@ -1075,16 +1075,21 @@ class PlayLog:
 
     def lifecycle(self, command: str, *, ok: bool, seconds: float, marks: Sequence[tuple[str, float]],
                   rig: str | None, reason: str | None = None, cause: str | None = None,
-                  started: bool | None = None) -> None:
+                  started: bool | None = None, quantum: int | None = None) -> None:
         """A start, stop or restart the agent ran, with its phases. `reason`'s
         last line is what became of it; `cause`, a restart's failed start in
         its own words, why (its first line that is not a warning). `started`
         is whether a run began, which a restart that failed and brought the
-        rig back did too; by default, a start or restart that worked."""
+        rig back did too; by default, a start or restart that worked.
+        `quantum` is the one the run that began asked PipeWire for
+        (`rig.QUANTUM`, or `up --quantum`); the samples' pw-top fields say
+        the one the graph granted."""
         try:
             fields: dict[str, Any] = {"ok": ok, "seconds": round(seconds, 3), "phases": phases(marks)}
             if rig:
                 fields["rig"] = rig
+            if quantum is not None:
+                fields["quantum"] = quantum
             if not ok and reason and reason.strip():
                 fields["reason"] = reason.strip().splitlines()[-1][:300]
             if not ok and cause:

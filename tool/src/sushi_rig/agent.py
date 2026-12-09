@@ -921,7 +921,7 @@ def rebinding_refusal(host: str | None, names: Any) -> str | None:
 
 def lifecycle_arguments(
     command: str, body: dict[str, Any] | None, *, local: bool = False, machine: str | None = None,
-    muted: bool = False, setlist: tuple[str, int] | None = None,
+    muted: bool = False, setlist: tuple[str, int] | None = None, quantum: int | None = None,
 ) -> list[str]:
     """The CLI arguments for one lifecycle request, or `AgentError`.
 
@@ -947,6 +947,11 @@ def lifecycle_arguments(
     may ask for one with `"setlist": NAME` and `"song": N`, as `up
     --setlist` does. A name is a plain file name of config/setlists/, never
     a path; whether that file is there is not `up`'s to refuse.
+
+    `quantum` is `up --quantum N`, the quantum the run asks PipeWire for,
+    one of `rig.QUANTA`: a switch by restart passes the one the run asked
+    for, and a request to `up` or `restart` may ask with `"quantum": N`.
+    Without it a start takes `rig.QUANTUM`, and a restart keeps the run's.
     """
     if body is None:
         body = {}
@@ -960,6 +965,16 @@ def lifecycle_arguments(
         if not isinstance(value, bool):
             raise AgentError(f"{name!r} must be true or false, not {value!r}")
         return value
+
+    def asked_quantum() -> list[str]:
+        from .rig import quantum_refusal
+
+        value = body["quantum"] if "quantum" in body else quantum
+        if value is None:
+            return []
+        if quantum_refusal(value):
+            raise AgentError(f"'quantum': {quantum_refusal(value)}")
+        return ["--quantum", str(value)]
 
     if command == "up":
         # Required, with no default: against an idle agent a stray body-less
@@ -1035,7 +1050,7 @@ def lifecycle_arguments(
             if not isinstance(machine, str) or not machine.startswith("/") or any(c in machine for c in "\n\r\0"):
                 raise AgentError(f"invalid machine file {machine!r}: an absolute path, on one line")
             args += ["--machine", machine]
-        return args
+        return args + asked_quantum()
     if command == "down":
         return ["down", "--force"] if flag("force", False) else ["down"]
     flag("discard", False)  # checked for its type; read by the route
@@ -1043,7 +1058,7 @@ def lifecycle_arguments(
     # started with --no-amp, which every restart and switch of the same rig
     # otherwise keeps (`rig.restart_arguments`). False is the default, a
     # restart as the run was asked for.
-    return ["restart", "--amp"] if flag("amp", False) else ["restart"]
+    return (["restart", "--amp"] if flag("amp", False) else ["restart"]) + asked_quantum()
 
 
 # --------------------------------------------------------------------------- #
@@ -3920,13 +3935,17 @@ class Agent:
             return
         try:
             mine = self.run == getattr(self.supervisor, "run", None)
+            held = getattr(self.supervisor, "held", None) if mine else None
+            # The quantum the run that began asked for (`rig.Launch.quantum`).
+            asked = getattr(getattr(held, "launch", None), "quantum", None)
             self.playlog.lifecycle(
                 args[0], ok=outcome.ok, seconds=time.monotonic() - began,
                 marks=list(getattr(self.supervisor, "marks", None) or []) if mine else [],
                 rig=args[1] if args[0] == "up" and len(args) > 1 else was,
                 reason=None if outcome.ok else outcome.reason,
                 cause=getattr(outcome, "cause", None),
-                started=outcome.ok or getattr(outcome, "back", None) is not None)
+                started=outcome.ok or getattr(outcome, "back", None) is not None,
+                quantum=asked if isinstance(asked, int) and args[0] in ("up", "restart") else None)
         except Exception:  # noqa: BLE001 -- never the agent's problem
             pass
 
@@ -11560,7 +11579,8 @@ def switch_steps(state: dict[str, Any], rig: str) -> list[list[str]]:
     So does Mute all (`--muted`, #224): a muted rig switched by restart
     comes up muted, from its first sample. And the playing setlist
     (`--setlist --song`, #224), at the song the state says: a song change
-    by restart is handed a state already at the song it goes to."""
+    by restart is handed a state already at the song it goes to. And the
+    quantum asked for (`--quantum`), as a restart keeps it."""
     _, options = restart_arguments(state)
     machine = options.get("machine") or state.get("machine")
     up = lifecycle_arguments("up", {
@@ -11568,7 +11588,8 @@ def switch_steps(state: dict[str, Any], rig: str) -> list[list[str]]:
         "amp": options["amp"] or not keeps_no_amp(state, rig),
         "visualiser_tap": options["visualiser_tap"],
     }, machine=_absolute_machine(machine), muted=options.get("muted") is True,
-        setlist=(options["setlist"], options.get("song", 0)) if options.get("setlist") else None)
+        setlist=(options["setlist"], options.get("song", 0)) if options.get("setlist") else None,
+        quantum=options.get("quantum"))
     return [["down"], up]
 
 
