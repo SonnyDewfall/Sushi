@@ -1444,11 +1444,13 @@ def test_a_level_waiting_to_be_given_back_is_dropped_by_a_switch(browser):
         level(p, "vocal").click()
         p.keyboard.type("-9")
         s.rig.remove_track(None, "vocal")
+        s.push()
         expect(strip(p, "vocal")).to_have_count(0)
         status, answer = agent_client.ask(s.url, "POST", "/rig/switch", {"config_name": "clean"})
         assert status == 200 and answer["ok"], answer
         expect(p.locator(".desk-rig-name")).to_have_text("clean")
         s.rig.add_track("vocal")
+        s.push()
         expect(strip(p, "vocal")).to_have_count(1)
         was = gain_db(s, "vocal_send")
         p.wait_for_timeout(1200)  # renders enough for a give-back

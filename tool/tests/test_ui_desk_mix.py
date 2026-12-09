@@ -391,18 +391,28 @@ def rig_file(s):
 
 def tracks(s, *names):
     """Channels added to the stand-in, each a track with its send, as a
-    restart brings up a channel the file gained."""
+    restart brings up a channel the file gained, and pushed as the agent
+    pushes its restart."""
     for name in names:
         s.rig.add_track(name)
+    s.push()
+
+
+def untrack(s, name):
+    """A channel taken from the stand-in, as a restart without it would,
+    and pushed."""
+    s.rig.remove_track(None, name)
+    s.push()
 
 
 def reorder(s, *names):
     """The stand-in's tracks put in another order, `names` first, as a rig
-    file's order played after a restart puts them."""
+    file's order played after a restart puts them, and pushed."""
     with s.rig.lock:
         items = list(s.rig.chains.items())
         first = dict(items)
         s.rig.chains = dict([(n, first[n]) for n in names] + [(n, c) for n, c in items if n not in names])
+    s.push()
 
 
 def in_sight(p, name):
@@ -893,7 +903,7 @@ def test_a_removed_channels_panel_gives_the_focus_to_the_first_strip_shown_in_si
         expect(p.locator(".desk-panel-close")).to_be_focused()
         p.locator(".desk-mix-frame").evaluate("(f) => { f.scrollLeft = f.scrollWidth; }")
         assert not in_sight(p, "keys")
-        s.rig.remove_track(None, "vocal")
+        untrack(s, "vocal")
         expect(strip(p, "vocal")).to_have_count(0)
         closed(p)
         expect(p.locator(".desk-mix-frame > .desk-strip").first).to_have_attribute("data-channel", "keys")
@@ -1068,7 +1078,7 @@ def test_the_focus_stays_on_its_strip_through_redraws(browser):
         expect(p.locator(".desk-mix-frame > .desk-strip").first).to_have_attribute("data-channel", "board")
         expect(fader(p, "vocal")).to_be_focused()
         more(p, "vocal").focus()
-        s.rig.remove_track(None, "board")
+        untrack(s, "board")
         expect(strip(p, "board")).to_have_count(0)
         expect(p.locator(".desk-mix-frame > .desk-strip").first).to_have_attribute("data-channel", "vocal")
         expect(more(p, "vocal")).to_be_focused()
@@ -1139,7 +1149,7 @@ def test_nothing_on_the_mix_moves(browser):
         def channels(*names, gone=()):
             def go(p):
                 for name in gone:
-                    s.rig.remove_track(None, name)
+                    untrack(s, name)
                 tracks(s, *names)
                 for name in names:
                     expect(strip(p, name)).to_have_count(1)
@@ -1150,7 +1160,7 @@ def test_nothing_on_the_mix_moves(browser):
         def back_to_two(*names):
             def go(p):
                 for name in names:
-                    s.rig.remove_track(None, name)
+                    untrack(s, name)
                     expect(strip(p, name)).to_have_count(0)
             return go
 
@@ -1192,7 +1202,7 @@ def test_one_channel_leaves_a_blank_strip_in_the_second_place_and_nothing_moves(
             expect(p.locator(".desk-strip-blank")).to_have_count(0)
 
         def one(p):
-            s.rig.remove_track(None, "vocal")
+            untrack(s, "vocal")
             expect(p.locator(".desk-strip-blank")).to_have_count(1)
 
         hold = assert_holds(p, {**OUTSIDE, **MIX}, {"a second channel": (two, one)})

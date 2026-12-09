@@ -164,10 +164,12 @@ def test_the_tabs_stay_while_a_command_runs_as_the_strips_do(browser):
 
 
 def pedal(served, name, bypassed):
-    """A bypass made at Sushi by something that is not a page: the next
-    poll is the first any page hears of it (as test_ui_tabs.py's)."""
+    """A bypass made at Sushi by something that is not a page, a pedal:
+    the agent pushes it, and the page's read after the push is the first
+    any page hears of it (as test_ui_tabs.py's)."""
     with served.rig.lock:
         served.rig.bypassed[name] = bypassed
+    served.push()
 
 
 def unit(p, name):

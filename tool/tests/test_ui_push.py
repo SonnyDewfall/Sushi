@@ -344,3 +344,29 @@ def test_with_the_stream_open_live_is_read_every_five_seconds_and_health_every_s
     else:
         assert live >= 9, f"every second with no stream: {live} reads of /live, {health} of /health"
     watching.close()
+
+
+def test_a_change_at_sushi_that_no_one_pushes_shows_within_five_seconds_with_the_stream_open(browser, served):  # noqa: F811
+    """A3's slower path, kept in sight: something outside the agent changes
+    Sushi (the delay bypassed at the fake, no push), with the push stream
+    open. The page has it by its next read of /live, within 5 s of its
+    clock, moved a second at a time; nothing else reads the rig for it.
+    The other browser tests push what they change (`Served.push`), as the
+    agent does for a pedal or a restart."""
+    watching = Watching(browser, served, "/")
+    watching.page.wait_for_selector(DIAL)
+    delay = watching.page.locator('.desk-unit[data-unit="delay"]')
+    expect(delay).to_have_attribute("data-on", "true")
+    watching.freeze()
+    with served.rig.lock:
+        served.rig.bypassed["delay"] = True
+    seconds = 0
+    while seconds < 5 and delay.get_attribute("data-on") != "false":
+        watching.page.clock.run_for(1000)
+        seconds += 1
+        watching.wait(250)
+    # The clock stays where it is: only a read made by then can show it.
+    expect(delay).to_have_attribute("data-on", "false", timeout=2000)
+    assert "events" not in watching.asked, "the stream stayed open"
+    print(f"an unpushed bypass shown after {seconds} s of the page's clock")
+    watching.close()
