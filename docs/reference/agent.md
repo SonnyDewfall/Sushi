@@ -24,6 +24,7 @@ curl -X POST localhost:8029/rig/down
 curl -X POST localhost:8029/rig/restart                             # refused (409 unsaved) if it would drop changes no save has written
 curl -X POST localhost:8029/rig/restart -d '{"discard": true}'      # ... so this drops them, as `sushi-rig restart --discard` does
 curl -X POST localhost:8029/rig/restart -d '{"amp": true}'          # with the amp on, for a rig started with --no-amp (#246), as `sushi-rig restart --amp`
+curl -X POST localhost:8029/rig/restart -d '{"quantum": 256}'      # back at another quantum (64, 128, 256 or 512), as `sushi-rig restart --quantum 256`; "quantum" on /rig/up likewise
 curl -X POST localhost:8029/rig/switch -d '{"config_name": "electric-delay"}'   # live where it can be (#93)
 curl localhost:8029/midi             # the machine's MIDI devices, what each control may take, the rig's assignments (#191)
 curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "bypass": "board/drive"}'   # a pedal control in the running rig's file (#192)
@@ -680,10 +681,11 @@ millisecond, is 30 dB down when the edit goes in, and is back within 1 dB about
 the block after it arrives: the block pw-top last measured (any `GET /rig/load`,
 or the load read before an add, keeps it until a lifecycle command), and
 1024 samples at 48 kHz where none has been measured, since the rig's own
-captured pw-top sample ran at 1024 though the rig asks for 256. So the wait is
-about 37 ms at 256 and 53 ms at 1024 or unmeasured (the answer's
-`dip.wait_ms`), and the master is more than 1 dB down for about 57 or 73 ms
-plus the edit's own commands, which have not been timed on the rig.
+captured pw-top sample ran at 1024 though the rig asks for 128 (256 until
+8 Dec 2026). So the wait is about 34 ms at 128, 37 ms at 256 and 53 ms at 1024
+or unmeasured (the answer's `dip.wait_ms`), and the master is more than 1 dB
+down for about 54, 57 or 73 ms plus the edit's own commands, which have not
+been timed on the rig.
 The undo of an add, a remove or a move dips as the route does, and so does the
 remove that takes back a plugin an undo could not set as it was; parameters, bypasses and
 the volumes never dip. A live switch dips once, around all its structural steps
@@ -1261,6 +1263,18 @@ list), `link_wanted` and `link` (why), and each change is a line on stderr:
 kept; `up` with no agent (and `--direct`) links the rig's own pedal once, by
 the same rule.
 
+**Opened again.** A port whose read fails (the sequencer's input
+overflowing, say) is closed and opened again after 1 s, 2 s, then every 5 s
+(the rig review's B7). Meanwhile its feed in `agent.midi.feeds` is `failed`,
+with `reopen_in` (the seconds to the next try; null once a try finds the
+pedal unplugged and waits for it instead) and `read_failures` (the failures
+and failed reopens so far, kept while the listener runs). Each fault is a
+line on stderr at its first failure and its reading again one more; a port
+failing within 30 s of reading again is the same fault, counted and not said.
+The reopened port subscribes to the pedal again and asks for the same link to
+Sushi, so a link taken down by hand is made again then:
+[MIDI](midi.md).
+
 **Heard.** `/health`'s `agent.midi.seen` is the last message from each
 control of each device the listener reads, bound to anything or not:
 `{controller: {control: {count, value, ago}}}`, `ago` in seconds on the
@@ -1643,7 +1657,7 @@ committed is then gone for good.
   as `GET /rigs/bin` says), `committed: false`, `git` (whether HEAD has the
   file, whether the bytes binned are HEAD's, and the shell-quoted `git
   checkout` that brings HEAD's back; `null` with `git_note` when git cannot
-  be read or does not answer within `SAVE_TIMEOUT`, read outside the lock),
+  be read or does not answer within `GIT_TIMEOUT` (20 s, as a save's write), read outside the lock),
   `programs` when a number moves (`programs_deleted`: each later rig down
   one, `moved` as `{rig, from, to}` with the tables before and after),
   `setlists` (#224: each setlist with a song on the rig, which keeps it as
@@ -2130,7 +2144,7 @@ It is `playlog.py`; its docstring has the detail.
 | `sample` | every 10 s while a rig is up | the rig, its run and the setlist's song; from pw-top, when the sample has a run (below): quantum and rate as granted, DSP load, the rig's xruns since the last run (`xruns`, the nodes the page's XRUNS tile counts) and the audio device's apart (`device_xruns`); CPU% and RSS from `/proc` for Sushi, Carla, the recorder, PipeWire and the agent; from `/sys` only cheap files: the CPU governor and clock, and the CPU's own temperature (coretemp, k10temp or zenpower hwmon) if there is one; pages connected, a count and total handler time per route (by its path pattern; anything else is `other`), MIDI messages heard, whether a take records; and `cost`, the sample's own CPU time and which pw-top run it had |
 | `sys` | at a run's start and end, at an xrun burst (at most once a minute), and every 5 min | what is read through ACPI or the embedded controller, which can stall a CPU: mains, the battery's percent and status, the ACPI thermal zones. At a run's start also each rig process's thread scheduling, read once: thread count, policies and the highest realtime priority (are Sushi's audio threads SCHED_FIFO?) |
 | `latency` | at each start, switch, amp restart and graph change (a node or the quantum changed between samples), once a pw-top run has shown the granted quantum; with the requested one, saying why, if pw-top does not list the rig's nodes or has not run a minute after the run began | the chain from the guitar's capture port to the monitors' playback port, read from one `pw-dump` (read-only): each device's ALSA period, period count and headroom, the latency PipeWire states on each port, the quantum, each plugin's declared latency (an LV2 latency port, which Sushi shows as a parameter named `latency`), and the predicted round trip in frames and ms. `quantum_from` says whether the quantum and rate are pw-top's (the graph's grant) or, with no pw-top run of that rig to go on, the requested ones and why. **Labelled "reported, not measured"**: the interface's converters and USB are in no report, and only a loopback cable measures them |
-| `event` | as it happens | starts, stops and restarts with their phases (prepare, qpwgraph, each child's spawn, Sushi's gRPC up, the links checked, the amp's knobs) and their time; switches with how they went; amp model restarts; a child's exit, at the next sample; a problem the page's Broken band would show, raised and cleared; an xrun burst (more than 3 of the rig's in a sample); a take started and stopped; the agent's start and stop |
+| `event` | as it happens | starts, stops and restarts with their phases (prepare, qpwgraph, each child's spawn, Sushi's gRPC up, the links checked, the amp's knobs) and their time, and for a start or restart the quantum its run asked for (`quantum`); switches with how they went; amp model restarts; a child's exit, at the next sample; a problem the page's Broken band would show, raised and cleared; an xrun burst (more than 3 of the rig's in a sample); a take started and stopped; the agent's start and stop |
 | `meta` | at the top of each file and at each rig start | the versions of Python, elkpy, Sushi, PipeWire and the kernel, the machine file's SHA-256 (not its name, nor its contents), the checkout's commit, the log's settings |
 
 **pw-top, and so PipeWire's profiler, is not run for the log alone more than

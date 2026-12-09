@@ -36,7 +36,7 @@ import pytest
 from sushi_rig import rig, supervisor as supervisor_module
 from sushi_rig import state as state_file
 from sushi_rig.procs import pgid_alive
-from sushi_rig.rig import Launch, plan_children
+from sushi_rig.rig import QUANTUM, Launch, plan_children
 from sushi_rig.supervisor import (
     Outcome, Supervisor, World, crash_message, exit_record, parse_lifecycle,
 )
@@ -738,6 +738,50 @@ def test_restart_with_the_amp_on_brings_the_amp_to_a_run_started_without_it(worl
     assert [a["amp"] for a in world.asked] == [False, False, True]
     assert world.asked[2] == dict(
         config_name="t", amp=True, amp_model=None, visualiser_tap=True)
+
+
+def test_up_quantum_reaches_sushis_environment_and_restarts_keep_it(world):
+    """`up --quantum N` (8 Dec 2026, the default 128): asked of `prepare`,
+    set on Sushi as `PIPEWIRE_QUANTUM`, recorded in the state file, kept by
+    a plain restart, replaced by `restart --quantum`."""
+    asked: list = []
+    envs: list = []
+
+    def prepare(config_name, *, amp, amp_model, warn, visualiser_tap, quantum=None):
+        asked.append(quantum)
+        planned = QUANTUM if quantum is None else quantum
+        return world.state["launch"](config_name, children=plan_children(
+            world.root, world.root / "config" / "t.json", quantum=planned),
+            quantum=planned, quantum_requested=quantum)
+
+    spawn = world.world.spawn
+
+    def spawning(command, **kwargs):
+        if list(command[:2]) == ["pw-jack", "./sushi"]:
+            envs.append(kwargs["env"].get("PIPEWIRE_QUANTUM"))
+        return spawn(command, **kwargs)
+
+    supervisor = Supervisor(dataclasses.replace(world.world, prepare=prepare, spawn=spawning),
+                            say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.run(["up", "t", "--quantum", "64"])).ok
+        recorded = [state_file.read_state()["quantum"]]
+        assert (await supervisor.run(["restart"])).ok
+        recorded.append(state_file.read_state()["quantum"])
+        assert (await supervisor.run(["restart", "--quantum", "256"])).ok
+        assert (await supervisor.run(["restart"])).ok
+        recorded.append(state_file.read_state()["quantum"])
+        await supervisor.down()
+        assert (await supervisor.up("t")).ok
+        recorded.append(state_file.read_state()["quantum"])
+        await supervisor.down()
+        return recorded
+
+    recorded = run(go())
+    assert asked == [64, 64, 256, 256, None]
+    assert envs == ["64/48000", "64/48000", "256/48000", "256/48000", f"{QUANTUM}/48000"]
+    assert recorded == [64, 64, 256, QUANTUM]
 
 
 def test_a_restart_whose_up_would_refuse_is_refused_before_down_and_the_rig_plays_on(world, monkeypatch, tmp_path):
@@ -1809,6 +1853,66 @@ def test_with_qpwgraph_gone_a_linked_carla_plays_and_a_look_that_fails_is_unlink
     else:
         assert result.code == "not_linked" and "pw-dump timed out" in result.reason
         assert dry["links"] == [list(GUITAR_DRY)]
+
+
+def test_an_unlinked_carla_that_would_not_stop_is_not_linked_dry_beside(dry_world):
+    """#330's re-review: an unlinked Carla that would not stop was linked dry
+    beside, so a later link of it doubled the guitar. Not linked dry; said
+    SILENT, with POST /rig/restart."""
+    world = dry_world
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await crash_the_amp(supervisor)
+        world.events.clear()
+        world.wired = {"wired": False, "problems": ["not linked: guitar:out -> NAM:Input"]}
+        stopping = supervisor_module.stop_child
+        supervisor_module.stop_child = lambda proc, steps: world.events.append(("stop", proc.pid)) or [proc.pid]
+        try:
+            result = await supervisor.restart_amp("<old project/>", {}, model=None, override=None)
+        finally:
+            supervisor_module.stop_child = stopping
+        out = (result, supervisor.dry, list(supervisor.problems))
+        await supervisor.down()
+        return out
+
+    result, dry, problems = run(go())
+    stopped = [e[1] for e in world.events if e[0] == "stop"]
+    assert not result.ok and result.code == "not_linked", result
+    assert result.pid == stopped[0], "the Carla still running, not None (#334's review)"
+    assert [e[0] for e in world.events] == ["unlink", "carla", "stop"], "not linked dry beside it"
+    assert not (dry or {}).get("links")
+    assert "would not stop" in result.reason and "SILENT" in result.reason
+    assert "POST /rig/restart is needed" in result.reason and "linked dry again" not in result.reason
+    assert problems[-1]["kind"] == "no_amp" and "SILENT" in problems[-1]["message"]
+
+
+def test_with_qpwgraph_gone_a_patchbay_file_that_cannot_be_read_is_unlinked(dry_world):
+    """#330's re-review: with qpwgraph down, `read_links` answering None (the
+    amp's patchbay file gone) was taken as linked, and the restarted Carla
+    healed with the dry links gone: the guitar silent, as before B5's
+    review. Now it is `not_linked`, the Carla stopped, the guitar dry."""
+    world = dry_world
+    world.links_now = None
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        os.kill(supervisor.held.children["qpwgraph"].proc.pid, signal.SIGKILL)
+        await settle_until(lambda: supervisor.held.children["qpwgraph"].exit is not None)
+        await crash_the_amp(supervisor)
+        world.events.clear()
+        result = await supervisor.restart_amp("<old project/>", {}, model=None, override=None)
+        out = (result, supervisor.dry)
+        await supervisor.down()
+        return out
+
+    result, dry = run(go())
+    assert not result.ok and result.code == "not_linked", result
+    assert "the amp's patchbay file could not be read" in result.reason
+    assert [e[0] for e in world.events] == ["unlink", "carla", "stop", "link"]
+    assert dry["links"] == [list(GUITAR_DRY)]
 
 
 def test_a_carla_that_would_not_stop_leaves_the_guitar_linked_dry_as_it_was(dry_world):
