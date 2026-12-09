@@ -5,12 +5,12 @@
 
 import * as R from "./rig.js";
 
-// GET /live once a second, as the brief asks: often enough that a pedal's
-// bypass shows on the card within a second, rare enough for a Pi's browser.
-// The agent also pushes each change it makes or sees (GET /events, #139), and
-// the page polls at once on it; the poll stays at its second for what the
-// agent cannot see (the OSC panel talks to Sushi itself) and while the stream
-// is down. See `listen`.
+// The poll, once a second: /health, the log and Undo every time. /live, a
+// full read of Sushi, once a second only while the agent's push stream is
+// down; with it open, every LIVE_STREAM_MS (5 s), since the agent pushes
+// each change it makes or sees (GET /events, #139), a CC Sushi maps
+// included, and the page reads /live at once on a push (the rig review of
+// 4 Dec 2026, A3; `R.pollReadsLive`). See `listen`.
 const POLL_MS = 1000;
 // The pushed changes' stream (#139): an EventSource reconnects by itself
 // after a dropped connection, at the agent's `retry`; one the agent refused
@@ -288,6 +288,9 @@ const state = {
   setlistUi: { open: null, answer: null, stale: false, chosen: null, pending: null, said: null, newOpen: false, newName: "",
     more: false, drag: null, added: null, place: "end", focus: null, version: 0, form: null },
   pollSeq: 0, seq: 0, timer: null, polling: false,
+  // When /live was last asked for, and whether the next poll must read it
+  // (a push or a gesture: `kick`). See `R.pollReadsLive`.
+  liveAt: null, liveAsked: true,
   pollAgain: false,          // a push or a kick came while a poll was in flight: poll again when it ends
   stream: null, streamed: false,  // the EventSource (#139), and whether it has opened once
   heardAt: null,  // when /health last had an answer of any kind (B2a, `R.deskHeard`)
@@ -697,8 +700,16 @@ async function poll() {
     // Not while a burst of this page's writes goes on (a dial dragged):
     // `readUndo` reads once they pause, and a read now would be stale.
     const readsUndo = health.ok && !state.undo.timer;
-    const [live, log, amp, record, undoNext] = await Promise.all([
-      R.readsLive(health) ? request("GET", "/live") : null,
+    // /live less often while the push stream is open (A3): the answer held
+    // stands meanwhile, if it is a good one of this run.
+    const had = !!(state.live && state.live.ok && state.liveRun === R.runKeyOf(health));
+    const asked = state.liveAsked;
+    state.liveAsked = false;
+    const readLive = R.pollReadsLive(health, { streaming: !!state.stream && state.stream.readyState === 1,
+      asked, had, lastAt: state.liveAt, now: Date.now() });
+    if (readLive) state.liveAt = Date.now();
+    const [fresh, log, amp, record, undoNext] = await Promise.all([
+      readLive ? request("GET", "/live") : null,
       health.ok ? request("GET", "/live/log") : null,
       // The amp is read when /live is, for the same reason: with no rig up
       // it can only be refused (#111).
@@ -708,6 +719,7 @@ async function poll() {
       // What the one Undo would step back (#209): whatever the rig.
       readsUndo ? request("GET", R.UNDO_CALL.path) : null,
     ]);
+    const live = readLive ? fresh : R.readsLive(health) && had ? state.live : null;
     const logBody = log && log.ok ? log.body : null;
     // See `pluginsDue`. Another rig is shown at once, so that nothing of the
     // rig before stays on the page taking input (review of #135: a knob of
@@ -801,6 +813,8 @@ function noteRecord(record) {
 // have read before the change, so one more follows it (`pollAgain`); kicks
 // while it reads are one poll, not one each.
 function kick() {
+  // A kick reads the rig whatever the cadence (`R.pollReadsLive`'s `asked`).
+  state.liveAsked = true;
   if (state.polling) state.pollAgain = true;
   else poll();
 }

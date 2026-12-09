@@ -1397,6 +1397,24 @@ export function readsLive(health) {
   return !!rig.running && !agent.busy;
 }
 
+// How often the poll reads /live while the agent's push stream is open
+// (the rig review of 4 Dec 2026, A3): each read is a full read of Sushi on
+// the laptop that plays, and every change the agent makes or hears is
+// pushed, a CC Sushi maps included (`moves_sushi`), and read at once. The
+// OSC panel that talked to Sushi past the agent is retired (#139, #218).
+export const LIVE_STREAM_MS = 5000;
+
+// Whether this poll reads /live (`readsLive` first): always with the stream
+// down (`streaming` false), when asked (`asked`: a push, a gesture, the
+// stream opened again), and when the page holds no good answer of this run
+// (`had`); else once LIVE_STREAM_MS has passed since the last read began
+// (`lastAt`, ms, as `now`). /health stays at the poll's second.
+export function pollReadsLive(health, { streaming = false, asked = false, had = false, lastAt = null, now = 0 } = {}) {
+  if (!readsLive(health)) return false;
+  if (!streaming || asked || !had || !isNumber(lastAt)) return true;
+  return now - lastAt >= LIVE_STREAM_MS;
+}
+
 // The state line. `tone` is off, down, busy or up, and never "measured":
 // green is for a rig whose sound was measured (principle 8, #49), and
 // nothing measures it yet, so an up rig is shown as up and unmeasured, not as

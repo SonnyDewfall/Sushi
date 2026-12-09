@@ -43,10 +43,12 @@ class Watching:
     here is the page's `wait_for_timeout` (Playwright's own timer, not the
     page's stopped clock), never `time.sleep`."""
 
-    def __init__(self, browser, served, url):  # noqa: F811
+    def __init__(self, browser, served, url, before=None):  # noqa: F811
         self.served = served
         self.context = browser.new_context(viewport=PHONE)
         self.context.clock.install()
+        if before:
+            before(self.context)  # routes set before the page loads
         self.page = self.context.new_page()
         self.errors = []
         self.asked = []
@@ -313,3 +315,32 @@ def test_a_mapped_pedal_swept_reads_the_rig_and_a_footswitch_only_health(browser
         watching.until(lambda: "live" in watching.asked)
         assert rig_reads(s) > reads
         watching.close()
+
+
+def _live_reads_over(watching, seconds):
+    """`/live` and `/health` asked over `seconds` of the page's clock,
+    moved a second at a time, each poll's answers waited for."""
+    watching.asked.clear()
+    for _ in range(seconds):
+        watching.page.clock.run_for(1000)
+        watching.wait(250)
+    return watching.asked.count("live"), watching.asked.count("health")
+
+
+@pytest.mark.parametrize("stream", ["open", "down"])
+def test_with_the_stream_open_live_is_read_every_five_seconds_and_health_every_second(browser, served, stream):  # noqa: F811
+    """The rig review of 4 Dec 2026, A3: /live is a full read of Sushi on
+    the laptop that plays. With the push stream open the poll reads it
+    every 5 s (a push still reads it at once: the tests above); with the
+    stream down, every second, as before. /health stays at its second."""
+    refuse = (lambda c: c.route("**/events", lambda route: route.abort())) if stream == "down" else None
+    watching = Watching(browser, served, "/", before=refuse)
+    watching.page.wait_for_selector(DIAL)
+    watching.freeze()
+    live, health = _live_reads_over(watching, 10)
+    assert health >= 9, (live, health)
+    if stream == "open":
+        assert 1 <= live <= 3, f"every 5 s over 10 s: {live} reads of /live, {health} of /health"
+    else:
+        assert live >= 9, f"every second with no stream: {live} reads of /live, {health} of /health"
+    watching.close()

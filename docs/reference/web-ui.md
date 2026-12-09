@@ -748,7 +748,15 @@ on its own.
 It polls `/health` once a second, and `/live` only while a rig is up: a rig
 that is down is shown as a state, in grey, not as an error a second in the
 console (#111), while a `/live` failure with the rig up is still shown as the
-failure it is. Load and xruns come from `GET /rig/load`, asked every two seconds
+failure it is. `/live` is a full read of Sushi, on the laptop that plays, so
+while the agent's push stream (`/events`) is open the poll reads it every 5
+s (`R.LIVE_STREAM_MS`, `R.pollReadsLive`; the rig review of 4 Dec 2026, A3):
+the agent pushes every change it makes or hears, a CC Sushi maps included,
+and a push reads `/live` at once, as does a gesture of the page's own. With
+the stream down, or no good answer of this run held, it reads it every
+second as before. A change Sushi makes that the agent neither makes nor
+hears (a MIDI device linked to Sushi by hand, which the agent does not
+listen to) shows up to 5 s late. Load and xruns come from `GET /rig/load`, asked every two seconds
 while a rig is up: one `pw-top -b -n 2` at a time, its sample shared by every page
 asking within 1.5 s, so two pages do not keep pw-top running beside the rig. The Load plate's load is the rig's nodes' share of the
 block (B/Q, summed as `sushi-rig top` sums it) against the block's length from

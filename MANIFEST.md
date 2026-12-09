@@ -11223,3 +11223,20 @@ silent; "Rig down" while an orphaned rig plays (/health has no `orphaned`
 for the page to read, so the page's half waits on the agent's); "Sushi did
 not answer within 20s" left up after a recovered hang; "Amp not wired"
 after a PipeWire restart (B2d). **Not run** on the rig. *(2026-12-08)*
+
+**/live every 5 s while the push stream is open (the rig review of 4 Dec
+2026, A3, the page's half).** *Changed.* The page read `/live`, a full read
+of Sushi on the laptop that plays, once a second for as long as it was
+open, beside the push stream that already brings every change the agent
+makes or hears; the reason in its comment, an OSC panel talking to Sushi
+past the agent, was retired. With the stream open it now reads `/live`
+every 5 s (`R.pollReadsLive`, `R.LIVE_STREAM_MS`), and at once on a push
+or a gesture of its own; with the stream down, or no good answer of this
+run held, every second as before. `/health`, the log, the amp, the
+recorder and Undo stay at the second. The agent pushes `live` for every
+CC the running rig's cc_mappings map (`moves_sushi`, read in the code). The
+agent's half, one held Sushi connection instead of one per request, is
+not in this. Tests: the decision; a page's reads over 10 s of its clock,
+one to three of `/live` with the stream open (ten without the change) and
+ten with it refused, as before. **Not run** on the rig: the saving in CPU is not
+measured. *(2026-12-09)*

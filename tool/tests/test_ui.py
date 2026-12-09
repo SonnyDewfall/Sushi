@@ -986,6 +986,29 @@ def test_live_is_asked_for_only_while_a_rig_is_up_and_still(blank):
     assert asks == [True, False, False, False, False]
 
 
+def test_with_the_push_stream_open_live_is_read_every_five_seconds_unless_asked(blank):
+    """The rig review of 4 Dec 2026, A3: /live is a full read of Sushi. With
+    the stream open it is read every 5 s, at once when a push or a gesture
+    asks, and whenever the page holds no good answer of this run; with the
+    stream down, every poll, as before."""
+    out = rigjs(blank, """
+      const up = {ok: true, body: {rig: {running: true}, agent: {}}};
+      const r = (o, h = up) => R.pollReadsLive(h, o);
+      const s = {streaming: true, had: true, lastAt: 10000};
+      return {ms: R.LIVE_STREAM_MS,
+        early: r({...s, now: 14999}), due: r({...s, now: 15000}), asked: r({...s, asked: true, now: 10001}),
+        none: r({...s, had: false, now: 10001}), never: r({...s, lastAt: null, now: 10001}),
+        down: r({...s, streaming: false, now: 10001}), bare: r(),
+        noRig: r({...s, asked: true, now: 99999}, {ok: true, body: {rig: {running: false}, agent: {}}}),
+        busy: r({streaming: false}, {ok: true, body: {rig: {running: true}, agent: {busy: 'restart'}}})};""")
+    assert out["ms"] == 5000
+    assert out["early"] is False and out["due"] is True
+    assert out["asked"] is True, "a push or a gesture reads it at once"
+    assert out["none"] is True and out["never"] is True, "nothing good of this run held: read"
+    assert out["down"] is True and out["bare"] is True, "no stream: every poll"
+    assert out["noRig"] is False and out["busy"] is False, "readsLive first (#111)"
+
+
 def test_a_two_state_control_is_on_past_half_its_travel_whatever_its_scale(blank):
     out = rigjs(blank, """
       const info = (v) => ({automatable: true, value: v, min_domain_value: 0, max_domain_value: 1});

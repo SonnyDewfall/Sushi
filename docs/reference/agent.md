@@ -341,7 +341,8 @@ map, a sweep or a volume, or a heel's snap; and after each of a blend's sets,
 which are the agent's, #267) and `supervisor` (a child of the rig that
 exited with no `down`), or `many` past sixteen at once. An event says what
 changed and carries no state: the page polls `/health`, `/live` and the rest
-at once, as it does every second, because its poll is the one place its
+at once (its own poll is every second, and reads `/live` every 5 s while
+the stream is open: A3 of the rig review), because its poll is the one place its
 answers are put together, and a `/live` made for every change would be a full
 read of Sushi whether a page was open or not.
 
