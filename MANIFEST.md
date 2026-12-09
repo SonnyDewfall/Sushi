@@ -11135,3 +11135,14 @@ as on CI (by rig name and by start time); the new one passed 3 runs of
 3. 20 runs of the old test and 20 of the new under 4 busy loops: 60 of
 60 passed each (the old one failed once of 3 here on a cold first
 run). *(2026-12-09)*
+
+*A route's handler waited on by sleeping.* Playwright runs a test's route
+and event handlers only inside its own calls, so `until`, which sleeps,
+never lets one run. Of the UI tests' waits on what a handler records (an
+AST search of every `until` for a name or attribute a handler changes),
+nine already pumped as they waited (`settled`) and one did not:
+`test_where_undo_must_ask_its_key_asks_and_a_second_press_answers` waited
+for the second press's POST with `until`, which holds only if the click
+returns after the POST has reached the handler. With that POST sent
+300 ms after the click it timed out; with `pumped_until` it passed (3 of
+3), and 20 runs of 20 under 4 busy loops. *(2026-12-09)*

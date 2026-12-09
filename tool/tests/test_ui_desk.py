@@ -927,7 +927,10 @@ def test_where_undo_must_ask_its_key_asks_and_a_second_press_answers(browser):
         assert undo.bounding_box()["width"] == width
         expect(p.locator(".desk-msg-text")).to_have_text("Undo again drops the unsaved changes")
         undo.click()
-        until(lambda: len(sent) == 2)
+        # `held` runs only while Playwright is pumped: the click can return
+        # before the second POST reaches it, and `until` only sleeps.
+        from test_ui_desk_library import pumped_until
+        pumped_until(p, lambda: len(sent) == 2)
         assert sent[0] == {"restart": False, "seq": 1}
         assert sent[1] == {"restart": False, "seq": 1, "discard": True}
         until(lambda: s.rig.bypassed["delay"] is False)
