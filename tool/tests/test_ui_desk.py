@@ -792,6 +792,9 @@ def test_mute_mutes_the_master_and_lights_red_and_unmute_brings_it_back(browser)
         expect(p.locator(".desk-rig-well")).to_have_attribute("data-tone", "muted")
         assert p.evaluate("() => getComputedStyle(document.querySelector('.desk-rig-word')).color") == "rgb(224, 81, 75)"
         expect(p.locator(".desk-master .volume")).to_have_class(re.compile(r"\bis-muted\b"))
+        # The desk's key reads Mute, so the fader says Mute all, not Unmute (#328's review).
+        expect(p.locator(".desk-master .volume")).to_have_attribute(
+            "title", "Muted: Mute all holds the master silent. Its level comes back when Mute all is released.")
         key.click()
         until(lambda: s.rig.info["master"]["mute"]["value"] == 0.0)
         expect(key).to_have_attribute("aria-pressed", "false")
