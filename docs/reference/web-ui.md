@@ -740,7 +740,7 @@ failure it is. Load and xruns come from `GET /rig/load`, asked every two seconds
 while a rig is up: one `pw-top -b -n 2` at a time, its sample shared by every page
 asking within 1.5 s, so two pages do not keep pw-top running beside the rig. The Load plate's load is the rig's nodes' share of the
 block (B/Q, summed as `sushi-rig top` sums it) against the block's length from
-Sushi's driver, its xruns how many since the page opened, counted per node, marked
+Sushi's driver, and its xruns count those since the page opened, per node, marked
 when rising. A
 pw-top that is missing or fails shows as "unreadable" with the reason. The
 same sample is what the agent reads before an add (#137), so the figure in an
