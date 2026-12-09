@@ -11276,3 +11276,24 @@ deprecated and goes in 3.16: 34 warnings in that file's run. It asks
 member of `PlayLog` (8 coroutines, checked one by one on 3.14). The file:
 9 passed and 34 warnings before, 9 passed and none after (3.14, with
 `-W always`); 9 passed on 3.13. *(2026-12-09)*
+
+**qpwgraph's watch overlaps the rest of the start (rig review of 4 Dec,
+C2).** *Before:* a start ran in order: qpwgraph started and then watched for
+1.5 s before anything else (the check for #14, where it exits silently
+within about a second), then the recorder, Sushi and the amp, then Sushi's
+gRPC waited for. The 1.5 s was spent every start and every restart-type
+switch, with nothing else happening. *Now:* qpwgraph is started first and
+the rest is started at once; once Sushi's gRPC is up, only what is left of
+the 1.5 s is waited for (`qpwgraph.keep_qpwgraph`), and a qpwgraph that died
+is started again as before, up to three attempts, in the rig's process
+group. It is handed on in the plan's place, so the state file is unchanged;
+a start that fails or is abandoned before then hands it on to be stopped
+with the rest. The agent and `up` with no agent do the same
+(`rig.start_children`). The play log names the wait `qpwgraph_kept`. Each
+part was shown failing with it taken out. **Not run**: on the rig, or with a
+real qpwgraph; tested with stand-ins. The time saved is not measured: the
+review's estimate is up to about 1.5 s of the 2.1 to 2.4 s start, a
+hypothesis. To measure: five timed `up`s and `restart`s before and after
+(the play log's `phases`). The links of children up before qpwgraph rest on
+its patchbay being activated, which it is, but has not been watched on the
+rig. *(2026-12-09)*

@@ -239,22 +239,65 @@ def start_qpwgraph(
     An honest bounded retry turns a silently broken patchbay into either a
     working one or a loud message, which is the outcome that actually matters.
     """
+    proc = launch_qpwgraph(child, root, env, logs, process_group=process_group)
+    if proc is None:
+        return None
+    return keep_qpwgraph(proc, child, root, env, logs, since=time.monotonic(),
+                         attempts=attempts, settle=settle, process_group=process_group)
+
+
+def launch_qpwgraph(
+    child: dict[str, Any],
+    root: Path,
+    env: dict[str, str],
+    logs: Path,
+    process_group: int | None = None,
+) -> subprocess.Popen | None:
+    """One attempt at `start_qpwgraph`, returning at once: clear any qpwgraph
+    and its socket, then start ours. None if it cannot be executed. Whether
+    it stays up is `keep_qpwgraph`'s to see, so that a start can start the
+    rest of the rig while it watches (the rig review's C2)."""
     child_env = dict(env)
     for key in child.get("env_unset", ()):
         child_env.pop(key, None)
+    stop_existing_qpwgraph()
+    with open(logs / "qpwgraph.log", "wb") as sink:
+        try:
+            return subprocess.Popen(
+                child["command"], cwd=root, env=child_env,
+                stdin=subprocess.DEVNULL, stdout=sink, stderr=sink,
+                preexec_fn=stop_signals_preexec(),  # #236
+                **({} if process_group is None else {"process_group": process_group}),
+            )
+        except OSError:
+            return None
 
-    for attempt in range(attempts):
-        stop_existing_qpwgraph()
-        with open(logs / "qpwgraph.log", "wb") as sink:
-            try:
-                proc = subprocess.Popen(
-                    child["command"], cwd=root, env=child_env,
-                    stdin=subprocess.DEVNULL, stdout=sink, stderr=sink,
-                    preexec_fn=stop_signals_preexec(),  # #236
-                    **({} if process_group is None else {"process_group": process_group}),
-                )
-            except OSError:
-                return None
+
+def keep_qpwgraph(
+    proc: subprocess.Popen,
+    child: dict[str, Any],
+    root: Path,
+    env: dict[str, str],
+    logs: Path,
+    *,
+    since: float,
+    attempts: int = QPWGRAPH_ATTEMPTS,
+    settle: float = QPWGRAPH_SETTLE,
+    process_group: int | None = None,
+) -> subprocess.Popen | None:
+    """The rest of `start_qpwgraph` for a qpwgraph `launch_qpwgraph` started
+    at `since` (`time.monotonic()`): the process once it has stayed up
+    `settle` seconds from then, or the next attempt's, up to `attempts` in
+    all; None when none stays up. Only what is left of the first settle is
+    waited for, so time spent starting the rest of the rig meanwhile counts
+    towards it. A retry is watched for its whole settle, as before."""
+    time.sleep(max(0.0, since + settle - time.monotonic()))
+    if proc.poll() is None:
+        return proc
+    for _ in range(attempts - 1):
+        proc = launch_qpwgraph(child, root, env, logs, process_group=process_group)
+        if proc is None:
+            return None
         time.sleep(settle)
         if proc.poll() is None:
             return proc

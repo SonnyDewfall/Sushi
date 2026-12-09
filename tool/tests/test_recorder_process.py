@@ -612,6 +612,7 @@ def test_the_planned_recorder_crashing_is_a_crash_in_health_and_is_not_restarted
     world = World(prepare=lambda *a, **k: launch, spawn=spawn,
                   start_qpwgraph=lambda child, root, env, logs, process_group=None: spawn(
                       child["command"], cwd=root, env=env, log=logs / "qpwgraph.log", process_group=process_group),
+                  keep_qpwgraph=lambda proc, *a, **k: proc,
                   sushi_ready=lambda alive: True,
                   link_problems=lambda *a: [], replay_amp=lambda values: None,
                   shutdown_steps=((signal.SIGINT, 1.0), (signal.SIGKILL, 1.0)), watch_interval=0.05)

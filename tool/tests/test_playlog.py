@@ -359,6 +359,7 @@ def test_a_childs_exit_is_its_record_without_its_logs_path():
     ("starting amp", "spawn_amp"),
     ("starting vistap", "spawn_vistap"),
     ("waiting for Sushi's gRPC on localhost:51051", "sushi_up"),
+    ("keeping qpwgraph: seeing it stay up, and starting it again if it died", "qpwgraph_kept"),
     ("checking the patchbay's links were made", "links"),
     ("restoring the amp's knobs", "amp_knobs"),
     ("stopping the rig (rig.down: the shutdown escalation)", "stop"),

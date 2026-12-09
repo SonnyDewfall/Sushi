@@ -126,6 +126,7 @@ def world(runtime, tmp_path, monkeypatch):
 
     made = World(
         prepare=prepare, spawn=spawner, start_qpwgraph=start_qpwgraph,
+        keep_qpwgraph=lambda proc, *a, **k: proc,
         sushi_ready=lambda alive: True,
         link_problems=lambda plan, root, running, rig_run: [],
         replay_amp=lambda values: None, shutdown_steps=QUICK_STEPS, watch_interval=0.05,
@@ -2941,3 +2942,26 @@ def test_a_steps_timing_marks_are_its_phases_in_order_and_end_with_its_end(world
     assert named[0] == "prepare" and "sushi_up" in named and "links" in named
     assert all(p["s"] >= 0 for p in phases(up_marks))
     assert [p["phase"] for p in phases(down_marks)] == ["stop"], "the marks are the last step's own"
+
+
+def test_a_qpwgraph_started_again_while_kept_is_in_the_rigs_group(world):
+    """`keep_qpwgraph` starts qpwgraph again when the first died: that one
+    must be in the group the agent holds, as the first is, or `down` would
+    leave it running."""
+    asked: list = []
+
+    def keep(proc, child, root, env, logs, *, since, process_group=None):
+        asked.append(process_group)
+        return proc
+
+    world.world = dataclasses.replace(world.world, keep_qpwgraph=keep)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        pgid = supervisor.held.pgid
+        await supervisor.down()
+        return pgid
+
+    pgid = run(go())
+    assert asked == [pgid]

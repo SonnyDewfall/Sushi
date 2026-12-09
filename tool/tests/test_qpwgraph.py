@@ -328,3 +328,36 @@ def test_wait_for_links_gives_up_at_the_settle_and_names_what_is_missing(monkeyp
     assert qpwgraph.wait_for_links(wanted, lambda: NAMES, settle=0.0) == [
         ("Audient iD14:capture_AUX1", "sushi:audio_input_1")
     ]
+
+
+def test_keeping_qpwgraph_waits_only_what_is_left_of_its_watch(fake_launch, tmp_path):
+    """The rig review's C2: the time spent starting the rest of the rig
+    since qpwgraph started counts towards its watch, so keeping it waits
+    only for the rest."""
+    import time
+
+    from sushi_rig.qpwgraph import keep_qpwgraph
+
+    began = time.monotonic()
+    proc = keep_qpwgraph(_FakeProc(False), {"command": ["qpwgraph"], "env_unset": []}, tmp_path, {},
+                         tmp_path, since=began - 1.0, attempts=3, settle=1.3)
+    waited = time.monotonic() - began
+    assert proc is not None and fake_launch["launched"] == 0
+    assert 0.2 <= waited < 0.8, waited
+
+
+def test_keeping_a_qpwgraph_that_died_starts_it_again_in_the_rigs_group(monkeypatch, tmp_path):
+    from sushi_rig.qpwgraph import keep_qpwgraph
+
+    asked: list = []
+    outcomes = [True, False]
+
+    def launch(child, root, env, logs, process_group=None):
+        asked.append(process_group)
+        return _FakeProc(outcomes[len(asked) - 1])
+
+    monkeypatch.setattr(qpwgraph, "launch_qpwgraph", launch)
+    proc = keep_qpwgraph(_FakeProc(True), {"command": ["qpwgraph"]}, tmp_path, {}, tmp_path,
+                         since=0.0, attempts=3, settle=0.0, process_group=4242)
+    assert proc is not None and proc.poll() is None
+    assert asked == [4242, 4242], "two attempts after the first, each in the rig's group"
