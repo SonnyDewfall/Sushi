@@ -112,7 +112,9 @@ async function permission() {
   try {
     const status = await navigator.permissions.query({ name: "microphone" });
     state.permission = status.state;
-    status.onchange = () => { state.permission = status.state; drawSettings(); };
+    // Allowed or refused later, in the browser's site settings: the reason,
+    // and so the key's fading, is read again (#333's review).
+    status.onchange = () => { state.permission = status.state; refreshWhy(); };
   } catch {
     state.permission = "unknown";
   }
