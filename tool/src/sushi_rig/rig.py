@@ -1230,7 +1230,7 @@ def _unmade_link_problems(
     patchbay's ports come from (`rig_run`, which every run is since the v1
     configs were retired, #218; False is the committed patchbay's advice).
     """
-    from .patchbay import PatchbayError, live_port_names, read_pw_dump
+    from .patchbay import PatchbayError, child_of_node, live_port_names, read_pw_dump
     from .qpwgraph import wait_for_links
 
     try:

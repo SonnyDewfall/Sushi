@@ -3301,7 +3301,7 @@ def test_a_link_dropped_while_a_rig_plays_is_kept_for_health_said_and_pushed(wor
                        "fed by one is silent; qpwgraph makes them again while it runs, so with it gone restart "
                        "the rig"], lines
     assert lines.count(f"every link in {patchbay.name} is made again") == 1
-    assert len(pushed) >= 3, "the first look, the drop and the link made again"
+    assert len(pushed) == 2, "the drop and the link made again; not the first look, nor the same again"
     assert supervisor.describe()["links"] is None, "a rig gone down has no links to say"
 
 

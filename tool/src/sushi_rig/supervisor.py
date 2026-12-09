@@ -1854,7 +1854,8 @@ class Supervisor:
         running are left out as `up` leaves them out, and so is the amp,
         whose own links are `amp_wiring`'s to say (`_amp_links`, #274).
         A change is said in the log and pushed to the pages; the same
-        answer again is kept quietly. A look that fails is no finding."""
+        answer again, or a first look finding every link made, is kept
+        quietly. A look that fails is no finding."""
         running = {name for name, child in list(held.children.items())
                    if child.exit is None and child.proc.poll() is None and name != "amp"}
         patchbay = rig_module._patchbay_in(held.launch.children, held.launch.root)
@@ -1872,6 +1873,8 @@ class Supervisor:
         held.links = said
         if before is not None and (before["linked"], before["missing"]) == (said["linked"], said["missing"]):
             return
+        if before is None and said["linked"] is True:
+            return  # every link made, as the start found them: nothing to say or push
         if said["linked"] is False:
             shown = ", ".join(f"{a} -> {b}" for a, b in said["missing"])
             self._say(f"not linked now in {patchbay.name}: {shown}. A channel fed by one is silent; "
