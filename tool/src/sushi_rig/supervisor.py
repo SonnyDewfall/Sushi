@@ -121,6 +121,13 @@ GRAPH_EVERY = 5.0
 GRAPH_TIMEOUT = 2.0
 GRAPH_MISSES = 2
 
+# Every link of the loaded patchbay (the rig review's B2e), looked at as
+# often as the amp's own (`amp_live.WIRING_EVERY`): a link dropped while
+# qpwgraph is not running is never made again, and the channel it fed is
+# silent with nothing saying so. qpwgraph alive remakes one in about 0.2 s
+# (the review), well inside a look.
+LINKS_EVERY = amp_live.WIRING_EVERY
+
 
 def sushi_graph_problem(timeout: float = GRAPH_TIMEOUT) -> str | None:
     """What is wrong with Sushi's place in the audio graph, or None when
@@ -144,6 +151,13 @@ def sushi_graph_problem(timeout: float = GRAPH_TIMEOUT) -> str | None:
         return None
     return ("Sushi is not in the audio graph, though it is running: PipeWire restarted or dropped it, and "
             "the rig is SILENT until it is restarted (POST /rig/restart)")
+
+
+def _links_now(patchbay: Path, running: set[str]) -> dict[str, Any]:
+    """`World.links_look`'s default: `rig.patchbay_links_now`, through this
+    module's name so that the tests' conftest can stand in for this
+    machine's PipeWire in every supervisor at once."""
+    return rig_module.patchbay_links_now(patchbay, running)
 
 
 def _graph_now() -> str | None:
@@ -559,6 +573,10 @@ class World:
     # at every `graph_every` seconds while a held rig plays.
     graph_look: Callable[[], "str | None"] = lambda: _graph_now()  # noqa: E731 -- read at the call
     graph_every: float = GRAPH_EVERY
+    # The loaded patchbay's links (B2e): `rig.patchbay_links_now`, looked at
+    # every `links_every` seconds while a held rig plays.
+    links_look: Callable[[Path, set], dict] = lambda patchbay, running: _links_now(patchbay, running)  # noqa: E731
+    links_every: float = LINKS_EVERY
 
 
 # --------------------------------------------------------------------------- #
@@ -612,6 +630,11 @@ class Held:
     graph_task: "asyncio.Task | None" = None
     graph_next: float = 0.0
     graph_misses: int = 0
+    # The patchbay's links (B2e): the look under way, when the next is due,
+    # and the last look as /health says it (`Supervisor.describe`'s `links`).
+    links_task: "asyncio.Task | None" = None
+    links_next: float = 0.0
+    links: dict[str, Any] | None = None
 
     @property
     def pgid(self) -> int:
@@ -1479,6 +1502,7 @@ class Supervisor:
             self._sweep(held)
             self._tap_tick(held)
             self._graph_tick(held)
+            self._links_tick(held)
             if (held.holder_exit is not None
                     and all(child.exit is not None for child in list(held.children.values()))
                     and (held.ready or held.stopping)
@@ -1779,6 +1803,54 @@ class Supervisor:
         self._say(said)
         self.changed()
 
+    def _links_tick(self, held: Held) -> None:
+        """From the watch: every link of the loaded patchbay looked at, every
+        `World.links_every` seconds, off the watch, while the held rig plays
+        and no child of it is being restarted alone (its links are coming
+        and going)."""
+        if held.stopping or not held.ready or held.restarting:
+            return
+        if held.links_task is not None and not held.links_task.done():
+            return
+        now = self.world.clock()
+        if now < held.links_next:
+            return
+        held.links_next = now + self.world.links_every
+        held.links_task = asyncio.ensure_future(self._links_look(held))
+
+    async def _links_look(self, held: Held) -> None:
+        """One look at the patchbay's links (B2e), kept for /health as
+        `links`: `linked`, the `missing` links by the names `pw-link -l`
+        lists, the `patchbay` file's name and when (`at`). The children not
+        running are left out as `up` leaves them out, and so is the amp,
+        whose own links are `amp_wiring`'s to say (`_amp_links`, #274).
+        A change is said in the log and pushed to the pages; the same
+        answer again is kept quietly. A look that fails is no finding."""
+        running = {name for name, child in list(held.children.items())
+                   if child.exit is None and child.proc.poll() is None and name != "amp"}
+        patchbay = rig_module._patchbay_in(held.launch.children, held.launch.root)
+        try:
+            looked = await asyncio.to_thread(self.world.links_look, patchbay, running)
+        except Exception:  # noqa: BLE001 -- a look that cannot be made says nothing either way
+            return
+        if self.held is not held or held.stopping or not isinstance(looked, dict):
+            return
+        said = {"linked": looked.get("linked"), "missing": list(looked.get("missing") or []),
+                "patchbay": patchbay.name, "at": _now()}
+        if looked.get("problem"):
+            said["problem"] = looked["problem"]
+        before = held.links
+        held.links = said
+        if before is not None and (before["linked"], before["missing"]) == (said["linked"], said["missing"]):
+            return
+        if said["linked"] is False:
+            shown = ", ".join(f"{a} -> {b}" for a, b in said["missing"])
+            self._say(f"not linked now in {patchbay.name}: {shown}. A channel fed by one is silent; "
+                      "qpwgraph makes them again while it runs, so with it gone restart the rig")
+        elif said["linked"] is True and before is not None and before["linked"] is False:
+            self._say(f"every link in {patchbay.name} is made again")
+        self.changed()
+
     def _tap_tick(self, held: Held) -> None:
         """From the watch: a tap no page has held a lease on for the linger is
         stopped, off the watch, by `_expire_tap`."""
@@ -1878,6 +1950,8 @@ class Supervisor:
         if self.doing:
             described["doing"] = self.doing
         described["visualiser_tap"] = self.tap_report()
+        # The last look at the patchbay's links (B2e), None before the first.
+        described["links"] = dict(held.links) if held is not None and held.links is not None else None
         if held is not None:
             holder = held.holder_exit
             described["holds"] = {

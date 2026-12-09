@@ -111,10 +111,14 @@ def _no_supervisor_asks_this_machines_pipewire(monkeypatch):
     seconds (`supervisor.sushi_graph_problem`, the rig review's B2d), by
     `pw-dump`. No test's supervisor asks this machine's PipeWire, whose
     graph has no stand-in Sushi in it: Sushi is in the graph. A test of the
-    look gives its world its own `graph_look`, or calls the function."""
+    look gives its world its own `graph_look` (or `links_look`), or calls
+    the function."""
     from sushi_rig import supervisor
 
     monkeypatch.setattr(supervisor, "_graph_now", lambda: None)
+    # And the loaded patchbay's links (B2e, `rig.patchbay_links_now`), by
+    # `pw-link -l` and `pw-dump`: every one made.
+    monkeypatch.setattr(supervisor, "_links_now", lambda patchbay, running: {"linked": True, "missing": []})
 
 
 @pytest.fixture

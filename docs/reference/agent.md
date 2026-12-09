@@ -154,6 +154,24 @@ these looks are tested with stand-ins for `pw-dump`. A graph whose driver has
 stopped while PipeWire itself still answers is not caught: nothing here counts
 the graph's cycles.
 
+**Every link of the loaded patchbay** (the rig review's B2e). While a rig this
+agent holds plays, the supervisor looks at every link of the patchbay qpwgraph
+loaded every 10 s (`supervisor.LINKS_EVERY`, as often as the amp's own look),
+off its watch: one `pw-link -l` and one `pw-dump`, no waiting
+(`rig.patchbay_links_now`). The links wanted are the start's: those of a child
+not running are left out, and so are the amp's own two, which `amp_wiring`
+says. /health has the last look as `supervisor.links`: `linked` (true, false,
+or null when it could not be looked at, with `problem`), `missing` (each link
+the graph lacks, `[out, in]` by the patchbay's names), the `patchbay` file's
+name and `at`; null before the first look and with no rig held. A change is
+said on stderr ("not linked now in …", "every link in … is made again") and
+pushed to the pages. No look is taken while a child is restarted alone. It
+says, it does not remake: with qpwgraph running a dropped link comes back in
+about 0.2 s; with it gone, a restart makes them. The page does not read
+`links` yet; it belongs to the Links lamp ("Not linked: sushi → monitors").
+**Not run against a real PipeWire**: tested with a stand-in `pw-link -l` and
+looks stood in.
+
 **No lifecycle step holds the agent for ever.** `up`, `down` and `restart` are
 each given two minutes (`supervisor.LIFECYCLE_TIMEOUT`): past it the answer is `504`, saying what was still running (compiling the
 rig, clearing a stale qpwgraph, waiting for Sushi...), and what the step had

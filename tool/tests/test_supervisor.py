@@ -3121,3 +3121,129 @@ def test_what_the_graph_says_is_read_off_pw_dump(monkeypatch):
     monkeypatch.setattr(patchbay_module, "read_pw_dump", missing)
     assert sushi_graph_problem() is None
 
+
+
+# --------------------------------------------------------------------------- #
+# Every link of the loaded patchbay, while a rig plays (the rig review's B2e)
+# --------------------------------------------------------------------------- #
+
+def _links_world(world, said: list):
+    """`world`, its patchbay's links looked at every tick, each look
+    answering the first of `said` (kept once it is the last), and every
+    look's (patchbay, running) recorded."""
+    looks: list[tuple] = []
+
+    def look(patchbay, running):
+        looks.append((patchbay, set(running)))
+        return said.pop(0) if len(said) > 1 else said[0]
+
+    world.world = dataclasses.replace(world.world, links_look=look, links_every=0.0)
+    return looks
+
+
+LINKED = {"linked": True, "missing": []}
+DROPPED = {"linked": False, "missing": [["sushi:audio_output_0", "iface:playback_FL"]]}
+
+
+def test_a_link_dropped_while_a_rig_plays_is_kept_for_health_said_and_pushed(world):
+    """B2e: with qpwgraph gone, a link dropped is never made again, and the
+    channel it fed is silent while /health said nothing. Every link of the
+    loaded patchbay is looked at while the rig plays: /health's
+    `supervisor.links` says which are missing, the log says so once, the
+    pages are pushed, and a link made again is said and pushed too."""
+    said = [LINKED, DROPPED, DROPPED, DROPPED, LINKED]
+    looks = _links_world(world, said)
+    lines: list[str] = []
+    pushed: list[int] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+    supervisor.changed = lambda: pushed.append(1)
+    seen: list = []
+
+    async def go():
+        assert supervisor.describe()["links"] is None, "no rig, no look"
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: (supervisor.describe()["links"] or {}).get("linked") is False)
+        seen.append(supervisor.describe()["links"])
+        seen.append(rig._patchbay_in(supervisor.held.launch.children, supervisor.held.launch.root))
+        await _until(lambda: len(said) == 1 and supervisor.describe()["links"]["linked"] is True)
+        await supervisor.down()
+
+    run(go())
+    dropped, patchbay = seen
+    assert (dropped["linked"], dropped["missing"]) == (False, DROPPED["missing"])
+    assert dropped["patchbay"] == patchbay.name and dropped["at"]
+    assert looks[0][0] == patchbay
+    assert all("amp" not in running and "sushi" in running for _, running in looks), looks
+    missing = [line for line in lines if line.startswith("not linked now in ")]
+    assert missing == [f"not linked now in {patchbay.name}: sushi:audio_output_0 -> iface:playback_FL. A channel "
+                       "fed by one is silent; qpwgraph makes them again while it runs, so with it gone restart "
+                       "the rig"], lines
+    assert lines.count(f"every link in {patchbay.name} is made again") == 1
+    assert len(pushed) >= 3, "the first look, the drop and the link made again"
+    assert supervisor.describe()["links"] is None, "a rig gone down has no links to say"
+
+
+def test_the_links_are_not_looked_at_while_a_child_is_restarted_alone_and_a_failing_look_says_nothing(world):
+    """A child restarted alone (`restarting`) has its links coming and going;
+    a look that raises is no finding, and keeps no answer."""
+    def broken(patchbay, running):
+        raise OSError("no pw-link (test)")
+
+    world.world = dataclasses.replace(world.world, links_look=broken, links_every=0.0)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await asyncio.sleep(0.3)
+        out = (supervisor.describe()["links"], list(supervisor.problems))
+        await supervisor.down()
+        return out
+
+    assert run(go()) == (None, [])
+    looks = _links_world(world, [LINKED])
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def restarting():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: looks)
+        supervisor.held.restarting.add("amp")
+        await asyncio.sleep(0.1)
+        before = len(looks)
+        await asyncio.sleep(0.3)
+        out = len(looks) - before
+        supervisor.held.restarting.discard("amp")
+        await _until(lambda: len(looks) > before)
+        await supervisor.down()
+        return out
+
+    assert run(restarting()) == 0
+
+
+# The real default look, taken before conftest stands in for it.
+_REAL_LINKS_NOW = supervisor_module._links_now
+
+
+def test_a_supervisor_looks_at_the_links_through_patchbay_links_now_by_default(monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(rig, "patchbay_links_now", lambda patchbay, running: asked.append((patchbay, running)) or DROPPED)
+    monkeypatch.setattr(supervisor_module, "_links_now", _REAL_LINKS_NOW)
+    assert World().links_look(tmp_path / "p.qpwgraph", {"sushi"}) == DROPPED
+    assert asked == [(tmp_path / "p.qpwgraph", {"sushi"})]
+    assert World().links_every == supervisor_module.LINKS_EVERY == 10.0
+
+
+def test_the_amps_own_links_are_left_to_its_wiring_look(amp_world):
+    """The amp's two links are `amp_wiring`'s (#246), said as "Amp not
+    wired": this look leaves them out, as the start's check does after an
+    amp restart (#274), so one dropped link is not said twice."""
+    looks = _links_world(amp_world, [LINKED])
+    supervisor = Supervisor(amp_world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        assert "amp" in supervisor.held.children
+        await _until(lambda: looks)
+        await supervisor.down()
+
+    run(go())
+    assert all("amp" not in running and {"sushi", "qpwgraph"} <= running for _, running in looks), looks
