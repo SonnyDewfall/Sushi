@@ -397,6 +397,56 @@ def test_a_link_to_a_child_that_is_not_running_is_not_waited_for(tmp_path, monke
     assert "sushi:audio_input_0" in asked["sinks"], "wanted once Sushi runs"
 
 
+AMP_PATCHBAY = """<patchbay name="rig" version="0.9.0"><items>
+  <item><output node="iD14" port="Audient iD14:capture_AUX0"/><input node="NAM" port="NAM:Input"/></item>
+  <item><output node="NAM" port="NAM:Output"/><input node="sushi" port="sushi:audio_input_0"/></item>
+  <item><output node="sushi" port="sushi:audio_output_0"/><input node="iD14" port="Audient iD14:playback_FL"/></item>
+</items></patchbay>"""
+
+
+def test_the_amps_links_are_waited_for_while_the_amp_runs_and_not_while_it_does_not(tmp_path, monkeypatch):
+    """#274: the check compared a link's node name with the children
+    running, which are child names, so it worked only where the two agree,
+    Sushi. `NAM` is the amp's node and never a child's name: every link to
+    or from the amp was left out as a child not running, even with the amp
+    up, and an amp qpwgraph did not link was said by nothing at the start.
+    The node is taken to its child (`CHILD_NODES`): the amp's links are
+    waited for and said while the amp runs, and left out while it does not.
+    """
+    patchbay = tmp_path / "p.qpwgraph"
+    patchbay.write_text(AMP_PATCHBAY)
+    monkeypatch.setattr("sushi_rig.patchbay.read_pw_dump", lambda *a, **k: "[]")
+    asked = {}
+
+    def record(wanted, read_names, settle=0):
+        asked["links"] = {(link.out_port, link.in_port) for link in wanted}
+        return []
+
+    monkeypatch.setattr("sushi_rig.qpwgraph.wait_for_links", record)
+    rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph", "amp"})
+    assert asked["links"] == {("Audient iD14:capture_AUX0", "NAM:Input"), ("NAM:Output", "sushi:audio_input_0"),
+                              ("sushi:audio_output_0", "Audient iD14:playback_FL")}
+    rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph"})
+    assert asked["links"] == {("sushi:audio_output_0", "Audient iD14:playback_FL")}, "no amp: not its links"
+    rig._unmade_link_problems(patchbay, {"amp", "qpwgraph"})
+    assert asked["links"] == {("Audient iD14:capture_AUX0", "NAM:Input")}, "no Sushi: not its links"
+    monkeypatch.setattr("sushi_rig.qpwgraph.wait_for_links",
+                        lambda wanted, read_names, settle=0: [("Audient iD14:capture_AUX0", "NAM:Input")])
+    (problem,) = rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph", "amp"}, rig_run=True)
+    assert problem.startswith("1 link(s) in p.qpwgraph were not made: Audient iD14:capture_AUX0 -> NAM:Input. ")
+
+
+def test_a_rig_node_is_taken_to_the_child_that_owns_it():
+    """`patchbay.child_of_node`, shared by doctor and the start's check
+    (#274): the amp's two nodes are the amp's, Sushi's is Sushi's, the forms
+    PipeWire's ALSA layer gives a name are matched, and a device is none."""
+    from sushi_rig.patchbay import child_of_node
+
+    assert [child_of_node(n) for n in ("NAM", "Carla", "sushi", "PipeWire ALSA [NAM]/ALSA Capture [NAM]",
+                                       "Audient iD14 Multichannel", "NAM Keys")] == \
+        ["amp", "amp", "sushi", "amp", None, None]
+
+
 OLD_TUNER_LINK = (
     '  <item node-type="pipewire" port-type="pipewire-audio">\n'
     '   <output node="Audient iD14 Multichannel" port="Audient iD14:capture_AUX0"/>\n'

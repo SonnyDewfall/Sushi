@@ -883,8 +883,8 @@ class Supervisor:
            which waits for them): qpwgraph keeps its patch, so it should wire
            the new Carla's ports as they appear, and a link it did not remake
            is a guitar that is dry or silent, said in `problems`. The
-           amp's own two links, which that check leaves out (#274), are
-           waited for (`World.amp_wired`): a Carla that plays unlinked is not
+           amp's own two links, which that check leaves to it (`_amp_links`),
+           are waited for (`World.amp_wired`): a Carla that plays unlinked is not
            healed, the guitar is linked dry again, and the answer is not-ok,
            `not_linked` (the review of #329).
         6. On success the state file is rewritten (`rig.amp_restarted_state`)
@@ -998,9 +998,10 @@ class Supervisor:
         its settle to make them (`World.amp_wired`): None when the guitar
         goes into NAM and NAM into Sushi, or when a look with qpwgraph
         running fails (`_amp_links` and the page's own look say so).
-        `link_problems` leaves the amp's links out (#274), so without this
-        an amp restarted unlinked was healed and said playing while the
-        guitar was silent (the review of #329).
+        `_amp_links` leaves the amp's links to this (and until #274
+        `link_problems` never checked them), so without this an amp
+        restarted unlinked was healed and said playing while the guitar was
+        silent (the review of #329).
 
         With no qpwgraph running (it exits on its own, #14), nothing makes
         the links: one look with no wait (`World.amp_links_now`), and a look
@@ -1121,9 +1122,13 @@ class Supervisor:
 
     async def _amp_links(self, held: Held) -> list[str]:
         """The patchbay's links, checked as `start_children` checks them once
-        the rig is up: only when qpwgraph is one of the children running."""
+        the rig is up: only when qpwgraph is one of the children running.
+        The amp's own links are left out, as if it were not running: they
+        are `_amp_unwired`'s, which decides on them, and checked here too
+        (since #274 the check takes `NAM` to the amp) a Carla left unlinked
+        would wait out the settle twice and be said twice."""
         running = {name for name, child in list(held.children.items())
-                   if child.exit is None and child.proc.poll() is None}
+                   if child.exit is None and child.proc.poll() is None and name != "amp"}
         if "qpwgraph" not in running:
             return []
         self.doing = "checking the patchbay's links were made to the new Carla"

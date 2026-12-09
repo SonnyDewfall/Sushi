@@ -1749,7 +1749,7 @@ def test_an_amp_restart_that_brings_no_amp_back_links_the_guitar_dry_again(dry_w
 
 
 def test_an_amp_restarted_whose_links_are_not_made_is_stopped_and_leaves_the_guitar_dry(dry_world):
-    """Review of #329: `link_problems` leaves the amp's own links out
+    """Review of #329: `link_problems` left the amp's own links out
     (#274), so a Carla that came back with the guitar not linked into NAM
     was healed and answered ok, the dry links gone, and the guitar silent.
     Now its links are waited for, and without them the guitar is linked dry
@@ -1783,6 +1783,36 @@ def test_an_amp_restarted_whose_links_are_not_made_is_stopped_and_leaves_the_gui
     assert dry["links"] == [list(GUITAR_DRY)]
     assert [r["name"] for r in crashed] == ["amp"], "not healed, and its stop is not a second crash"
     assert not any(line.startswith("the amp is back") for line in lines)
+
+
+def test_an_amp_restart_leaves_the_amps_own_links_to_its_wiring_look(dry_world):
+    """#274: the patchbay check now takes `NAM` to the amp, so asked with
+    the amp among the children running it would wait for the amp's links
+    too. After an amp restart those are the wiring look's (`World.amp_wired`),
+    which decides on them: the patchbay check is asked for the rest, with
+    the amp left out, so a Carla left unlinked is not waited for and said
+    twice."""
+    world = dry_world
+    asked: list[set] = []
+
+    def link_problems(plan, root, running, rig_run):
+        asked.append(set(running))
+        return []
+
+    world.world = dataclasses.replace(world.world, link_problems=link_problems)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await crash_the_amp(supervisor)
+        asked.clear()
+        result = await supervisor.restart_amp("<old project/>", {"Output Lvl": 6.0}, model=None, override=None)
+        await supervisor.down()
+        return result
+
+    result = run(go())
+    assert result.ok, result
+    assert asked and all("qpwgraph" in running and "amp" not in running for running in asked), asked
 
 
 def test_an_amp_restarted_with_qpwgraph_gone_is_looked_at_once_and_not_healed_unlinked(dry_world):

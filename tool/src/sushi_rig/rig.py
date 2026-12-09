@@ -1172,14 +1172,13 @@ def _unmade_link_problems(
 
     `running` is the rig's own children that are up, by their child names
     ("sushi", "amp", "recorder"). A link is left out when one of its ends is
-    a rig node (`patchbay.rig_node_names`, which are node names: "sushi",
-    "NAM", "Carla", the tap's) whose *node name* is not in `running`. That
-    compares node names with child names, so it does what was meant only
-    where the two agree, which is Sushi alone: a link to Sushi is left out
-    while Sushi is not running, and a link to the amp (`NAM`) is left out
-    always, running or not, so the amp's links are never waited for or said
-    here. That is a bug, filed as #274; the amp's two links are checked on
-    their own (`amp_live.unmade_amp_links`, #246). A link to or from a
+    a rig node (`patchbay.rig_node_names`: "sushi", "NAM", "Carla", the
+    tap's) of a child that is not in `running`, the node taken to its child
+    by `patchbay.child_of_node` ("NAM" and "Carla" are the amp's): a link to Sushi
+    is left out while Sushi is not running, and one to the amp while the
+    amp is not. Until #274 the node's own name was looked for in `running`,
+    so a link to `NAM` was left out always and the amp's links were never
+    waited for or said here. A link to or from a
     child the rig no longer starts (`patchbay.without_retired`) is left out
     too: a patchbay saved when it started the tuner still wires fmit, and
     that link is nothing to wait for or to say. The advice names the
@@ -1188,18 +1187,16 @@ def _unmade_link_problems(
     configs were retired, #218; False is the committed patchbay's advice).
     """
     from .patchbay import (
-        PatchbayError, _rig_child, live_port_names, parse_patchbay,
-        read_pw_dump, rig_node_names, without_retired,
+        PatchbayError, child_of_node, live_port_names, parse_patchbay, read_pw_dump, without_retired,
     )
     from .qpwgraph import wait_for_links
 
     try:
         links = parse_patchbay(patchbay.read_text())
-        children = rig_node_names()
 
         def wanted_link(link) -> bool:
             for node in (link.out_node, link.in_node):
-                child = _rig_child(node, children)
+                child = child_of_node(node)
                 if child and child not in running:
                     return False
             return True
