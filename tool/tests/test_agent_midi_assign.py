@@ -1025,7 +1025,11 @@ class LiveCC:
         self.ignore = False
         self.made_then_failed = False  # a connect Sushi makes, then fails to say it made
         self.stuck = False  # a disconnect that takes nothing off
+        self.disconnect_fails = None  # a disconnect that raises this, taking nothing off
         self.skew = 0.0  # Sushi holds each connect's ranges this far off
+        # Sushi 1.3.0 lists a range by its whole part (static_cast<int> in
+        # midi_controller.cpp:59-60; seen on the real binary, 2026-12-08).
+        self.whole = False
         rig.connect_cc, rig.disconnect_cc, rig.cc_connections = self.connect, self.disconnect, self.read
 
     @staticmethod
@@ -1044,10 +1048,15 @@ class LiveCC:
 
     def disconnect(self, controller, mapping):
         self.calls.append(("disconnect", mapping["plugin_name"], mapping["cc_number"]))
+        if self.disconnect_fails:
+            raise RuntimeError(self.disconnect_fails)
         if not self.stuck:
             self.held = [m for m in self.held if self.key(m) != self.key(mapping)]
 
     def read(self, controller):
+        if self.whole:
+            return [dict(m, min_range=float(int(m["min_range"])), max_range=float(int(m["max_range"])))
+                    for m in self.held]
         return [dict(m) for m in self.held]
 
 
@@ -1124,6 +1133,118 @@ def test_a_change_of_ranges_alone_goes_live(served):
     assert after != before and after[1] == round(level_to_gain(-3.0), 6), (before, after)
     (mapping,) = served.save.config["midi"]["cc_mappings"]
     assert (mapping["min_range"], mapping["max_range"]) == after
+
+
+def test_a_volume_goes_live_where_sushi_lists_its_ranges_as_whole_numbers(served):
+    """Sushi 1.3.0 lists a mapping's ranges by their whole part (a volume's
+    0.51-0.79 as 0-0): what it lists is the mapping, so live, not "not there"
+    and a restart."""
+    sushi = LiveCC(served.rig)
+    sushi.whole = True
+    listening(served)
+    status, body = assign(served, control="pedal", volume="vocal")
+    assert status == 200 and body["how"] == "live", body
+    assert sushi.calls == [("connect", "vocal_send", 7)]
+    (held,) = sushi.held
+    assert 0 < held["min_range"] < held["max_range"] < 1, "the volume's ranges are fractional"
+    status, body = assign(served, control="pedal", none=True)
+    assert status == 200 and body["how"] == "live", body
+    assert sushi.held == []
+
+
+def test_a_change_of_ranges_alone_goes_live_where_sushi_lists_them_as_whole_numbers(served):
+    """The old range and the new list alike (0-0): Sushi listing one entry
+    is the change made."""
+    sushi = LiveCC(served.rig)
+    sushi.whole = True
+    listening(served)
+    assert assign(served, control="pedal", volume="vocal")[1]["how"] == "live"
+    (before,) = [(m["min_range"], m["max_range"]) for m in sushi.held]
+    path = served.save.root / "config" / "rigs" / f"{RIG}.yaml"
+    path.write_text(path.read_text().replace("level: -6.0", "level: -3.0"))
+    status, body = assign(served, control="a", mute="board")
+    assert status == 200 and body["how"] == "live", body
+    (after,) = [(m["min_range"], m["max_range"]) for m in sushi.held]
+    assert after != before and after[1] == round(level_to_gain(-3.0), 6), (before, after)
+
+
+def test_an_old_range_left_on_where_sushi_lists_whole_numbers_is_still_there(served):
+    """A disconnect that takes nothing off leaves two entries that list
+    alike: the second is the old mapping, still there, so a restart."""
+    sushi = LiveCC(served.rig)
+    sushi.whole = True
+    listening(served)
+    assert assign(served, control="pedal", volume="vocal")[1]["how"] == "live"
+    path = served.save.root / "config" / "rigs" / f"{RIG}.yaml"
+    path.write_text(path.read_text().replace("level: -6.0", "level: -3.0"))
+    sushi.stuck = True
+    status, body = assign(served, control="a", mute="board")
+    assert status == 200 and body["how"] == "restart", body
+    assert any("still there" in r["detail"] for r in body["why"] if r["code"] == "midi_live"), body["why"]
+
+
+def test_an_old_range_left_on_where_sushi_lists_whole_numbers_marks_the_running_config_after_the_undo(served):
+    """Review of #337: the same steps, then the undo, whose disconnect takes
+    nothing off either. Sushi then lists three mappings of CC 7 to the
+    volume, all 0-0, where the running config has one: two are not in it,
+    so the config is marked unconfirmed and the next switch restarts. Each
+    listed entry counts for one of the config's mappings at most, as for
+    the change itself; "any match" let every 0-0 entry pass as the one."""
+    from sushi_rig.rigfile import MIDI_UNCONFIRMED
+
+    sushi = LiveCC(served.rig)
+    sushi.whole = True
+    listening(served)
+    assert assign(served, control="pedal", volume="vocal")[1]["how"] == "live"
+    path = served.save.root / "config" / "rigs" / f"{RIG}.yaml"
+    path.write_text(path.read_text().replace("level: -6.0", "level: -3.0"))
+    sushi.stuck = True
+    status, body = assign(served, control="a", mute="board")
+    assert status == 200 and body["how"] == "restart", body
+    assert [m["cc_number"] for m in sushi.held] == [7, 7, 7], sushi.held
+    said = served.save.config.get(MIDI_UNCONFIRMED)
+    assert said and "not the running config's" in said and "there and not in it" in said, served.save.config
+    assert midi_of_midi_route(served)["behind"]["unconfirmed"] == said
+
+
+def test_an_undo_sushi_refuses_marks_the_running_config_unconfirmed(served):
+    """Review of #337: Sushi takes a connect and does not list it, so it is
+    undone, and the undo's disconnect fails. Its list then reads as the
+    running config's (nothing), but a list of whole numbers cannot say a
+    mapping is not there with other ranges, so a failed undo leaves Sushi's
+    mappings not known: marked, and the next switch restarts."""
+    from sushi_rig.rigfile import MIDI_UNCONFIRMED
+
+    sushi = LiveCC(served.rig)
+    sushi.ignore = True
+    sushi.disconnect_fails = "Sushi refused the disconnect"
+    listening(served)
+    status, body = assign(served, control="pedal", volume="vocal")
+    assert status == 200 and body["how"] == "restart", body
+    assert sushi.calls == [("connect", "vocal_send", 7), ("disconnect", "vocal_send", 7)]
+    said = served.save.config.get(MIDI_UNCONFIRMED)
+    assert said and "Sushi refused the disconnect" in said, served.save.config
+    assert midi_of_midi_route(served)["behind"]["unconfirmed"] == said
+
+
+def test_sushis_list_of_whole_number_ranges_is_read_as_sushi_writes_it():
+    """`cc_disagreement` over a list as Sushi 1.3.0 gives it (pure)."""
+    from sushi_rig.agent import cc_disagreement
+
+    volume = {"plugin_name": "vocal_send", "parameter_name": "gain", "cc_number": 7, "port": 0,
+              "channel": "all", "min_range": 0.513889, "max_range": 0.791667, "mode": "absolute"}
+    listed = dict(volume, min_range=0.0, max_range=0.0)
+    louder = dict(volume, min_range=0.534722, max_range=0.8125)
+    assert cc_disagreement([listed], [volume], []) == []
+    assert cc_disagreement([listed], [louder], [volume]) == []
+    assert cc_disagreement([listed, listed], [louder], [volume]) == [
+        "cc 7 to vocal_send's gain [0.513889, 0.791667] still there"]
+    assert cc_disagreement([], [volume], []) == ["cc 7 to vocal_send's gain [0.513889, 0.791667] not there"]
+    full = dict(volume, min_range=0.0, max_range=1.0)
+    assert cc_disagreement([full], [volume], []) != [], "a whole part that differs is not the mapping"
+    assert cc_disagreement([listed], [volume], [], exact=True) == []
+    assert cc_disagreement([listed, full], [volume], [], exact=True) == [
+        "cc 7 to vocal_send's gain [0.0, 1.0] there and not in it"]
 
 
 def test_a_blends_swap_and_its_undo_go_live(served):
