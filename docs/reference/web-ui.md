@@ -742,7 +742,7 @@ failure it is. Load and xruns come from `GET /rig/load`, asked every two seconds
 while a rig is up: one `pw-top -b -n 2` at a time, its sample shared by every page
 asking within 1.5 s, so two pages do not keep pw-top running beside the rig. The Load plate's load is the rig's nodes' share of the
 block (B/Q, summed as `sushi-rig top` sums it) against the block's length from
-Sushi's driver, its xruns how many since the page opened, counted per node, marked
+Sushi's driver, and its xruns count those since the page opened, per node, marked
 when rising. A
 pw-top that is missing or fails shows as "unreadable" with the reason. The
 same sample is what the agent reads before an add (#137), so the figure in an
@@ -1096,7 +1096,8 @@ an undo, a song change, a channel loaded or removed) between its down and
 its up, when a rig was up as it began (`R.visualiserCommand`, kept from one
 answer to the next; a page opened during one takes it as not). Any other
 command (a setlist's or a rig file's edit, a save, the amp's model) and any
-command run with no rig (each is refused at once, `no_rig`) show nothing,
+command run with no rig (a restart or a switch is refused, `no_rig`; a
+revert, or an undo of a file's write, writes the file alone) show nothing,
 so nothing covers the desk and swallows a press (#333's review). One
 /health that goes unanswered changes nothing, so a showing is not closed
 and opened again with a fresh ceiling. Then the laptop shows
@@ -1129,7 +1130,8 @@ browser takes the WebGL context away (`webglcontextlost`), it stops, says so,
 and starts afresh on a new canvas next time; a second loss leaves it off
 until a reload. A stop that comes while the context is still resuming wins:
 nothing is drawn after it. Help's note says either in a few words of its own,
-"Stopped by a glitch" or "Could not start here" (`R.visualiserShort`), not
+"Stopped by a glitch", "Graphics lost" (taken away twice) or "Could not
+start here" (`R.visualiserShort`), not
 "Stopped" or "Off", which read as switched off. On a window at least 900 px
 wide with it on, WebGL is probed once (a canvas of its own, let go at once)
 and the microphone's permission read from `navigator.permissions` (which
