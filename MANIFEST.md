@@ -11133,3 +11133,109 @@ stand-in for alsa-midi. The first two were shown failing on the code
 before; the link tests with the link dropped from the reopen, and the
 `AlsaPort` one with the reopen taken out.
 **Not run**: a real sequencer and the FBV. *(2026-12-08)*
+
+**Sushi lists a pedal's ranges as whole numbers (found while researching
+#325-#327).** *Every live CC mapping with a fractional range was refused.*
+Sushi 1.3.0 plays a `cc_mappings` range as floats
+(`midi_dispatcher.cpp:122`) but lists it through `static_cast<int>`
+(`src/engine/controller/midi_controller.cpp:59-60`, into
+`control::MidiCCConnection`'s int fields; 1.4.0 still does). Seen on the
+real binary from the CI image, with elkpy 1.3.0 and 1.4.0: a config's
+0.25-0.75 mapping, and one connected live at 0.3-0.6, both list as 0 and 0
+over `GetAllCCInputConnections` and `GetCCInputConnectionsForProcessor`; 0
+and 1 list as themselves. `live._holds_cc` and the agent's
+`cc_disagreement` compared what Sushi listed with the mapping's own floats,
+so a volume pedal's mapping, always fractional, was "not there" after
+every live assignment: undone, and answered as a restart (on the real
+binary's list, `cc_disagreement` said "not there" before the fix and
+nothing after). And a disconnect whose notice was lost was confirmed by the
+mapping's absence from a list that never showed it. A range end Sushi lists
+now matches within the old tolerance or as its whole part
+(`live.cc_range_reads_as`); in `cc_disagreement` each listed entry counts
+for one add at most, so a range moved from 0.5-0.8 to 0.6-0.9, which lists
+0-0 before and after, is still caught when the old one stays. After an
+undo (review of #337) every listed entry no add claims is reported, so a
+copy left beside the running config's is caught, and an undo Sushi refuses
+leaves the mappings marked not known, so the next switch restarts. What the
+read-back cannot do is tell two ranges with the same whole parts apart:
+said where it is defined. SaveSession's `midi_state` carries the floats, but
+its answer did not parse on the same binary ("Exception deserializing
+response!", 30 of 30 calls over 10 starts; one other run's parsed), so it is
+no way round, and the agent's add, remove and move, which read
+`SaveSession`, are worth a look of their own. **Not run**: a live assignment
+on the rig, and a real pedal through a live mapping. *(2026-12-08)*
+
+**Three plugins from packages the rig has: GxTape, SWH Reverse Delay, Calf
+Multi Chorus (#325, #326, #327).** Each is in `plugin-manifest.txt` and
+`plugin-ports.txt` (1 1, 1 1, 2 2) and has a profile, written from its probe
+in CI's image (frozen in `tool/tests/fixtures/`), every judgement draft. GxTape:
+Drive and Level shown; Drive is the level too, silent at 0, and its
+description gives a pedal 35 to 75 %; Hiss is under More and says it is on
+at 0.4 (a profile holds no values, so a GxTape added from the library
+hisses until it is turned down). Reverse Delay: Time, Feedback, Wet, Dry;
+Time starts at 0, which does nothing, and says so. Calf Multi Chorus: Depth
+(the pedal's), Rate, Voices, Wet, Dry; its x64 gains and its own switch
+hidden. *Found:* the reverse delay's Wet Level is inside its feedback loop.
+At Feedback 100 % and Wet 0 dB its repeats hold at one level, about -17
+dBFS, for as long as nothing is played (24 s here, 0.6 s and 0.25 s slices
+alike); at Wet -1 dB they fall, and at -3 dB, the research's setting, they
+die as it said. So the profile says a pedal on Feedback stops at 90 %,
+where they die at Wet 0 dB. `config/rigs/reverse-reverb.yaml`, a draft rig
+in the pattern of `pedals`, shows the reverse reverb: the guitar on one
+channel, and beside it GxZita_rev1 fully wet into the reverse delay wet
+only; its two references are calibrated in CI's image, and `nulltest --all`
+there says every rig sounds the same. `tests/test_tape_reverse_chorus.py`:
+15 fast, 6 slow (GxTape silent at Drive 0 and over 6 dB louder at 75 % than
+35 %, hissing at its default; the reverse delay swelling, dying at 90 % and
+holding at 100 %, and after a wet hall; the chorus stereo). *Found on the
+way:* with `LV2_PATH` set to `plugins/` alone, probe reports no Calf units
+(lilv has no units vocabulary there), so validating a Calf profile that way
+fails on its restated units; validated against the system path, as its
+fixture was, it is clean; the Envelope Filter's does the same. **Not run**:
+anything heard; PipeWire at the rig's quantum; a real FBV through a mapping;
+the rig's own packages, which are likely Ubuntu 26.04's (guitarix 0.47.0,
+calf 0.90.9) and not CI's. *(2026-12-08)*
+
+**The three alternatives: bluesbreaker, Airwindows GlitchShifter, fomp's
+Triple chorus (#325, #326, #327).** Each is in `plugin-manifest.txt` and
+`plugin-ports.txt` (1 1, 2 2, 1 3) and has a profile written from its probe
+in CI's image (frozen in `tool/tests/fixtures/`), every judgement draft and
+each version pin checked. Two are built here, in the pattern of
+`build-string-machine-chorus.sh`: `scripts/build-bluesbreaker.sh DIR`
+compiles bluesbreaker's DSP alone at commit 3ec021c (no X11 interface, no
+submodule), with the repository's MOD Turtle; `scripts/build-glitchshifter.sh
+DIR` configures airwindows-lv2's tag v34.0 (commit 1dfdf28) with meson and
+builds GlitchShifter's library alone, in a bundle of its own. Each pins and
+checks its source, keeps the bundle DIR had if it fails, installs nothing
+outside DIR, and takes `--revert DIR`, which removes only a bundle carrying
+its `BUILT-FROM`. `plugins.BUILT` names both, so `up`, `add` and `check` say
+which script to run. The Triple chorus comes from the `fomp` package. CI's
+image installs `fomp` and builds both in stages of their own; the image
+itself was not built here (each stage's packages and script were run in a
+fresh ubuntu:24.04 container, and the final stage's assemble, check and
+`BUILT-FROM` lines in a container of CI's image). Panels: the Bluesbreaker's
+Gain, Tone and Level, the pedal on Level, its own `lv2:enabled` switch
+hidden at 1; GlitchShifter's Interval, Feedback (the pedal), Tighten (its
+own name: up is less glitchy) and Mix; the Triple chorus's Depth (the
+pedal), Rate and Delay, saying it is wet only. *Found:* the Bluesbreaker's
+Level is not silent at 0 (-54.6 dBFS, the guitar alone -24.6) and does most
+of its rising in its first quarter, so its description says so; its Gain
+moves the level under 1 dB. The compiler takes a `1 3` line as stereo: no
+copy after the Triple chorus. Docs: plugins.md has the rig's steps, which
+ask apt first and stop if anything installed would be upgraded or removed,
+and their revert. **Until those steps run on the rig, `plugins check`
+fails and `plugins add` refuses**, naming these three.
+`tests/test_bluesbreaker_glitchshifter_triple_chorus.py`: 21 fast (each
+fails without the change), 7 slow, run in a container of CI's image with
+the builds in plugins/. **Not run**: anything heard; PipeWire at the rig's
+quantum; a real FBV; the steps on the rig; fomp 1.2.4 (26.04's: CI has
+1.2.2); CI's image build itself. *Review of #338:* a card's All list and a
+unit's dials leave out GxTape's On and the chorus's Active, as they did a
+plugin's bypass, so neither can be set to 0 while the rack shows it on (on
+or active only as the whole name or symbol: an LFO's Active stays); the
+rig steps' apt guard takes `--no-upgrade`, so an installed git or g++ with
+an update out no longer stops it, and the steps say what to do when it
+does, and how to waive the three for a `plugins add` before the builds;
+`--revert` keeps a staging folder that holds `old.lv2`; the reverse reverb
+says why its hall is the stereo Zita (guitarix-lv2 ships no mono one).
+*(2026-12-08)*

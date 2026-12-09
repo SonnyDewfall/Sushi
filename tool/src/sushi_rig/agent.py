@@ -6158,8 +6158,12 @@ class Agent:
                             undo = self.live.connect_cc if what == "removed" else self.live.disconnect_cc
                             try:
                                 await self._sushi(origin, undo, controller, mapping, reading=False)
-                            except Exception as again:  # noqa: BLE001 -- said; the restart puts it right
+                            except Exception as again:  # noqa: BLE001 -- said, and not known; the restart puts it right
                                 self._midi_say(f"undoing a live CC mapping ({said(mapping)}) failed: {again}")
+                                # Not known whatever the list says next: Sushi 1.3.0 lists
+                                # a range by its whole part, so the list cannot show that
+                                # the mapping it failed to undo is not still there.
+                                unknown.append(f"undoing {said(mapping)} failed ({again})")
                         try:
                             held = await self._sushi(origin, self.live.cc_connections, controller, reading=True)
                         except Exception as again:  # noqa: BLE001 -- not known, and said so
@@ -12605,9 +12609,10 @@ def _on_the_running_rig(running: dict[str, Any], edits: dict[str, Any] | None) -
     return on
 
 
-# Sushi's gRPC carries a mapping's ranges as float32 (sushi_rpc.proto's
-# MidiCCConnection), and a compiled config rounds them to 6 places: a range
-# read back is the same one within this.
+# Two mappings' ranges are the same within this: a compiled config rounds
+# them to 6 places. Not for what Sushi lists: Sushi 1.3.0 lists a range by
+# its whole part (0.25 as 0), so an entry of its list is compared with
+# `cc_held_as`, which reads it so, never with `cc_same` alone.
 CC_RANGE_TOLERANCE = 1e-6
 
 
@@ -12632,6 +12637,19 @@ def cc_same(a: dict[str, Any], b: dict[str, Any]) -> bool:
         return False
 
 
+def cc_held_as(mapping: dict[str, Any], held: dict[str, Any]) -> bool:
+    """Whether `held`, an entry of Sushi's own list (`live.read_live_cc`'s),
+    can be `mapping`: the same identity, and each range end as Sushi lists
+    it (`live.cc_range_reads_as`: Sushi 1.3.0 lists 0.25 as 0). Pure."""
+    if cc_identity(mapping) != cc_identity(held):
+        return False
+    try:
+        return all(live_module.cc_range_reads_as(float(mapping[k]), float(held[k]))
+                   for k in ("min_range", "max_range"))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def cc_disagreement(held: list[dict[str, Any]], adds: list[dict[str, Any]], removes: list[dict[str, Any]],
                     *, exact: bool = False) -> list[str]:
     """Where Sushi's own list (`held`, `live.read_live_cc`'s) does not show a
@@ -12639,16 +12657,30 @@ def cc_disagreement(held: list[dict[str, Any]], adds: list[dict[str, Any]], remo
     ranges, a remove still there, ranges and all (one that is also an add,
     which a change of nothing but rounding is, is not counted). With
     `exact`, also every mapping `held` has that `adds` does not: the list
-    is to be `adds` and nothing else. Pure."""
+    is to be `adds` and nothing else: what no add claimed. Pure.
+
+    Each entry of `held` is read as Sushi lists it (`cc_held_as`), and counts
+    for one add at most, the one it matches exactly first: Sushi 1.3.0 lists
+    a range by its whole part, so a range moved from 0.5-0.8 to 0.6-0.9 lists
+    as 0-0 before and after, and only a second entry says the old one is
+    still there."""
     def what(m: dict[str, Any]) -> str:
         return (f"cc {m.get('cc_number')} to {m.get('plugin_name')}'s {m.get('parameter_name')} "
                 f"[{m.get('min_range')}, {m.get('max_range')}]")
 
-    found = [f"{what(m)} not there" for m in adds if not any(cc_same(m, h) for h in held)]
+    unclaimed = list(held)
+    found = []
+    for m in adds:
+        claim = next((h for h in unclaimed if cc_same(m, h)), None) or next(
+            (h for h in unclaimed if cc_held_as(m, h)), None)
+        if claim is None:
+            found.append(f"{what(m)} not there")
+        else:
+            unclaimed.remove(claim)
     found += [f"{what(m)} still there" for m in removes
-              if not any(cc_same(m, a) for a in adds) and any(cc_same(m, h) for h in held)]
+              if not any(cc_same(m, a) for a in adds) and any(cc_held_as(m, h) for h in unclaimed)]
     if exact:
-        found += [f"{what(h)} there and not in it" for h in held if not any(cc_same(h, m) for m in adds)]
+        found += [f"{what(h)} there and not in it" for h in unclaimed]
     return found
 
 
