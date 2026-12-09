@@ -1,0 +1,127 @@
+{
+  "uri": "http://guitarix.sourceforge.net/plugins/gxtape#tape",
+  "name": "GxTape",
+  "class": "Filter Plugin",
+  "bundle": "/usr/lib/lv2/gxtape.lv2",
+  "audio_in": 1,
+  "audio_out": 1,
+  "atom_ports": 0,
+  "optional_atom_ports": 0,
+  "output_atom_ports": 0,
+  "patch_writables": [],
+  "state_interface": false,
+  "config_drivable": true,
+  "parameters": [
+    {
+      "symbol": "on",
+      "name": "On",
+      "min": 0.0,
+      "max": 1.0,
+      "default": 1.0,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false
+    },
+    {
+      "symbol": "drive",
+      "name": "Drive",
+      "min": 0.0,
+      "max": 1.0,
+      "default": 0.5,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false
+    },
+    {
+      "symbol": "wowdepth",
+      "name": "WowDepth",
+      "min": 0.0,
+      "max": 0.029999999329447746,
+      "default": 0.019999999552965164,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false
+    },
+    {
+      "symbol": "wowfreq",
+      "name": "WowFreq",
+      "min": 0.0,
+      "max": 4.0,
+      "default": 1.399999976158142,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false
+    },
+    {
+      "symbol": "flutdepth",
+      "name": "FlutterDepth",
+      "min": 0.0,
+      "max": 0.029999999329447746,
+      "default": 0.019999999552965164,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false
+    },
+    {
+      "symbol": "flutfreq",
+      "name": "FluterFreq",
+      "min": 4.0,
+      "max": 60.0,
+      "default": 20.0,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false
+    },
+    {
+      "symbol": "hiss",
+      "name": "Hiss",
+      "min": 0.0,
+      "max": 1.0,
+      "default": 0.4000000059604645,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false
+    },
+    {
+      "symbol": "type",
+      "name": "Type",
+      "min": 0.0,
+      "max": 1.0,
+      "default": 0.0,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false
+    },
+    {
+      "symbol": "speed",
+      "name": "Speed",
+      "min": 0.0,
+      "max": 1.0,
+      "default": 0.0,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false
+    },
+    {
+      "symbol": "gain",
+      "name": "Gain",
+      "min": 0.0,
+      "max": 1.0,
+      "default": 0.5,
+      "toggled": false,
+      "integer": false,
+      "enumeration": false,
+      "logarithmic": false
+    }
+  ],
+  "version": "43.0"
+}
