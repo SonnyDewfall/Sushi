@@ -500,6 +500,24 @@ class Recorder:
             # counted as well as reported.
             self._error = f"{type(exc).__name__}: {exc}"
 
+    def trouble(self) -> dict[str, Any]:
+        """What has already gone wrong in a take that is still running, for a
+        status to say while it runs rather than only at `stop`: the writer's
+        `error` ("" when none) and `lost_frames`, the frames already past
+        saving. Until the writer fails, those the ring had no room for
+        (`Ring.dropped`); frames still in the ring are not lost, the writer
+        is behind. Once it has failed nothing drains the ring again, so every
+        frame offered and not in every stem is lost, as `stop` counts it.
+
+        Read from another thread while the producer and the writer move:
+        each number is one read of a counter, so the sum may be a block
+        behind, never more than `stop` will say."""
+        error = self._error
+        if not error:
+            return {"error": "", "lost_frames": self.ring.dropped}
+        written = min((writer.frames for writer in self._writers), default=0)
+        return {"error": error, "lost_frames": max(0, self.ring.offered - written)}
+
     def levels(self) -> dict[str, Any]:
         """Each stem's peak per channel in dBFS since the last read
         (`peaks_dbfs`, None for a channel that was exactly silent), or

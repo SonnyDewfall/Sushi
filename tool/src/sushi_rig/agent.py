@@ -386,7 +386,9 @@ space of the takes folder's filesystem (`doctor.free_bytes`, the nearest
 folder that exists, and a drive whose link is dangling said as a problem),
 the bytes a second the stems a take would record now write (the recorder's
 `bytes_per_second`: channels, rate, float32), and the seconds of takes
-that leaves. `GET /record/levels` is the meters': the recorder measures
+that leaves. A recording answer carries the writer's `error` and the
+`lost_frames` so far (`RecorderCore._trouble`), and a start with under
+`MIN_RECORD_S` of room is refused, 409 `space`. `GET /record/levels` is the meters': the recorder measures
 each stem's peak in its writer thread, never its audio callback, and only
 for `recorder.METER_LEASE_S` after a read, so no page asking costs nothing
 but a clock read per chunk written. `GET /takes/{take}/{file}` serves one
@@ -11276,7 +11278,9 @@ class Agent:
         `entry` (`op: "record"`, `action: "start"`). Refusals: 409 `busy`;
         `no_rig`; `v1`;
         `recording` (a take is running: stop it first); `no_recorder`;
-        `unavailable` (no take can be planned for this run, with why). 502
+        `unavailable` (no take can be planned for this run, with why);
+        `space` (less room where takes go than `MIN_RECORD_S` of what
+        this take's stems write: `RecorderCore.start`). 502
         `failed` for a take tried that did not start (its folder says why),
         504 `recorder_timeout` when the recorder does not answer within
         `START_TIMEOUT`."""
@@ -12313,6 +12317,7 @@ RECORD_CODES = {
     "recording": web.HTTPConflict if web else None,
     "not_recording": web.HTTPConflict if web else None,
     "unavailable": web.HTTPConflict if web else None,
+    "space": web.HTTPConflict if web else None,  # under `recorder_process.MIN_RECORD_S` of room
     "name": web.HTTPBadRequest if web else None,
     "bad_request": web.HTTPInternalServerError if web else None,  # the agent's own request: a bug
 }

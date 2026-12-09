@@ -110,6 +110,21 @@ OPS = ("status", "start", "stop", "levels")
 # A stem's sample on disk: `transport.SUBTYPE`, float32 (`signals.WavWriter`).
 SAMPLE_BYTES = 4
 
+# The least room a take is started with, in seconds of the stems it records:
+# a RECORD with less is refused (`RecorderCore.start`) rather than started to
+# stop writing a few seconds in. A floor, not a forecast: a take started with
+# a minute free still fills the disk a minute later, and says so
+# (`RecorderCore.status`'s `error` and `lost_frames`).
+MIN_RECORD_S = 60
+
+
+def free_bytes(path: Path) -> int | None:
+    """Free space where takes go (`doctor.free_bytes`: the nearest folder
+    that exists), or None when it cannot be read."""
+    from .doctor import free_bytes as measured
+
+    return measured(path)[0]
+
 
 class RecorderDown(Exception):
     """No recorder answers on the socket: none is running, or it is not
@@ -246,6 +261,7 @@ class _Take:
     said: str
     rate: int | None = None
     bytes_per_second: int | None = None
+    trouble_said: bool = False  # the writer's failure, said once in the recorder's log
 
 
 class RecorderCore:
@@ -303,7 +319,8 @@ class RecorderCore:
             return refusal("failed", f"the recorder failed unexpectedly: {reason}")
 
     def status(self, run: Run | None = None) -> dict[str, Any]:
-        """Recording (`name`, `started_at`, `elapsed` in seconds, `stems`), or
+        """Recording (`name`, `started_at`, `elapsed` in seconds, `stems`,
+        and what has gone wrong so far: `error`, `lost_frames`), or
         idle with whether a take of `run` could be made now: `idle` with the
         stems it would record, or `unavailable` with why. `doing` while a
         start or stop is under way. Never waits for one."""
@@ -312,11 +329,29 @@ class RecorderCore:
             return {"ok": True, "state": "recording", "name": take.name, "started_at": take.started_at,
                     "elapsed": round(self.clock() - take.started, 3), "stems": take.stems,
                     "takes_dir": str(take.takes_dir), "said": take.said, "doing": self.doing,
-                    "rate": take.rate, "bytes_per_second": take.bytes_per_second}
+                    "rate": take.rate, "bytes_per_second": take.bytes_per_second,
+                    **self._trouble(take)}
         answer: dict[str, Any] = {"ok": True, "state": "idle", "doing": self.doing}
         if run is not None:
             answer.update(self._available(run))
         return answer
+
+    def _trouble(self, take: _Take) -> dict[str, Any]:
+        """A running take's `error` (the writer's, None while it writes) and
+        `lost_frames` so far (`TakeSession.trouble`): a disk that fills mid-take
+        is said while the take runs, not only in its folder once it is stopped.
+        Both None when the session cannot say. The error is said once in the
+        recorder's log as well."""
+        read = getattr(take.session, "trouble", None)
+        trouble = read() if read is not None else None
+        if not trouble:
+            return {"error": None, "lost_frames": None}
+        error = trouble.get("error") or None
+        if error and not take.trouble_said:
+            take.trouble_said = True
+            self.say(f"{take.name} stopped writing: {error}; the take keeps running and "
+                     "loses what it captures until it is stopped")
+        return {"error": error, "lost_frames": trouble.get("lost_frames")}
 
     def _available(self, run: Run) -> dict[str, Any]:
         """What a status says of `run`: the plan `record_session` would make,
@@ -414,6 +449,9 @@ class RecorderCore:
             if isinstance(session, NoEngine):
                 return refusal("unavailable", session.message)
             takes_dir = Path(session.plan.takes_dir)
+            short = self._short_of_space(session.plan)
+            if short:
+                return refusal("space", short)
             replacing = (takes_dir / name).exists()
             self.doing = "starting"
             try:
@@ -429,6 +467,19 @@ class RecorderCore:
                                bytes_per_second=bytes_per_second(plan.stems, plan.sample_rate))
             self.say(said)
             return {**self.status(), "said": said, "replaced": replacing}
+
+    def _short_of_space(self, plan) -> str:
+        """Why a take of `plan` is not started for want of room ("" when it
+        is): less free where its takes go (`free_bytes`) than `MIN_RECORD_S`
+        of what its stems write. Room that cannot be read is not refused: the
+        start then fails or not on its own, and says why."""
+        rate = bytes_per_second(plan.stems, plan.sample_rate)
+        free = free_bytes(Path(plan.takes_dir))
+        if free is None or rate <= 0 or free >= MIN_RECORD_S * rate:
+            return ""
+        return (f"only {free // rate} s of takes fit in {plan.takes_dir} ({free} bytes free, "
+                f"{rate} bytes a second): a take needs room for at least {MIN_RECORD_S} s; "
+                "free some space there first")
 
     def levels(self) -> dict[str, Any]:
         """The running take's levels (`TakeSession.levels`): each stem's

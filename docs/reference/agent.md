@@ -2081,7 +2081,17 @@ channel of every stem the take records, at its rate, in float32: four bytes a
 sample), and `space`: `free_bytes` of the takes folder's filesystem (the
 nearest folder that exists; a link to a drive not plugged in is `null`, with
 the `problem`, as `doctor`'s disk check says it), that rate, and
-`seconds_left`, the one over the other, rounded down. `GET /record/levels` is
+`seconds_left`, the one over the other, rounded down. A recording answer also
+carries the take's `error` (`null` while its writer writes) and `lost_frames`
+so far: a disk that fills mid-take is said while the take runs, as its stop
+will say it, not only in its folder afterwards, and once in the recorder's
+log. Frames still waiting in the ring are not counted until the writer has
+failed, when nothing will write them. A RECORD with less room than a minute
+of what the take's stems write (`recorder_process.MIN_RECORD_S`) is refused,
+409 `space`, with the seconds that would fit; room that cannot be read is not
+refused. **Not run on the rig:** shown with a writer made to fail and the
+free space stood in; no disk has been filled under a real take.
+`GET /record/levels` is
 the meters': each stem's peak per channel in dBFS since the last read (`null`
 for exact silence; `peaks_dbfs: null` for every stem on the first read after
 none), `idle` with no take. The recorder measures them in its writer thread,
