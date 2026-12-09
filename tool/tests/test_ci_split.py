@@ -43,7 +43,7 @@ def _marker_expression(run: str) -> str:
 def selections() -> dict[str, str]:
     container = next(
         s["run"] for s in yaml.safe_load(CONTAINER.read_text())["jobs"]["slow"]["steps"]
-        if "docker run --rm sushi-rig-ci python -m pytest" in s.get("run", "")
+        if "sushi-rig-ci python -m pytest" in s.get("run", "")
     )
     return {
         FAST: _marker_expression(step(fast_job(), "Run the fast test suite")["run"]),
@@ -253,3 +253,59 @@ def test_the_browser_job_runs_every_module_that_can_have_a_browser_test():
 ])
 def test_what_counts_as_having_the_browser_fixture(source, binds):
     assert _binds_browser(source) is binds
+
+
+def test_a_browser_shard_that_hangs_is_stopped_in_minutes_not_six_hours():
+    """GitHub's default is 360 minutes. A shard is estimated at about 12
+    (review A15), so 30 leaves room for a slow runner and none for a hang."""
+    assert browser_job().get("timeout-minutes") == 30
+
+
+def test_chromium_is_cached_per_architecture():
+    """A Chromium fetched on x64 would not run on an arm64 runner."""
+    key = next(s for s in browser_job()["steps"] if s.get("uses", "").startswith("actions/cache@"))["with"]["key"]
+    assert "${{ runner.arch }}" in key and "${{ runner.os }}" in key, key
+
+
+def _suites_that_feed_a_skip_check() -> dict[str, str]:
+    """Each step whose log a skip check greps for `^SKIPPED`, and its run."""
+    container = next(s for s in yaml.safe_load(CONTAINER.read_text())["jobs"]["slow"]["steps"]
+                     if "sushi-rig-ci python -m pytest" in s.get("run", ""))
+    return {
+        "fast": step(fast_job(), "Run the fast test suite"),
+        "browser": step(browser_job(), "Run the browser tests"),
+        "container": container,
+    }
+
+
+def test_the_logs_the_skip_checks_read_are_not_coloured():
+    """pytest colours its output when FORCE_COLOR or PY_COLORS=1 is set, and
+    a coloured skip line starts with an escape, not `SKIPPED`, so `^SKIPPED`
+    would pass over it. PY_COLORS=0 is read before FORCE_COLOR, so each
+    suite whose log is checked sets it: in the step's env on a runner, and
+    into the container with -e."""
+    for name, suite in _suites_that_feed_a_skip_check().items():
+        if name == "container":
+            assert "docker run --rm -e PY_COLORS=0 sushi-rig-ci python -m pytest" in suite["run"], suite["run"]
+        else:
+            assert str(suite.get("env", {}).get("PY_COLORS")) == "0", (name, suite.get("env"))
+
+
+@pytest.mark.parametrize("env, coloured", [
+    ({"FORCE_COLOR": "1"}, True),
+    ({"FORCE_COLOR": "1", "PY_COLORS": "0"}, False),
+])
+def test_py_colors_0_keeps_a_skip_line_plain_whatever_force_color_says(tmp_path, env, coloured):
+    """What the test above relies on, asked of the installed pytest."""
+    import os
+
+    (tmp_path / "test_probe_colour.py").write_text(
+        "import pytest\ndef test_skips():\n    pytest.skip('a reason')\n")
+    clean = {k: v for k, v in os.environ.items() if k not in ("FORCE_COLOR", "PY_COLORS", "NO_COLOR")}
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", "test_probe_colour.py"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=120, env={**clean, **env},
+    )
+    plain = [line for line in done.stdout.splitlines() if line.startswith("SKIPPED")]
+    assert ("\x1b[" in done.stdout) is coloured, done.stdout
+    assert bool(plain) is not coloured, done.stdout

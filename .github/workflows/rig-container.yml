@@ -100,7 +100,9 @@ jobs:
           # of them, failing on any skip; a browser test that is also slow
           # needs Sushi, so it stays here (there are none today). They were
           # most of this step's time (review A15).
-          docker run --rm sushi-rig-ci python -m pytest -rs -m "not browser or slow" 2>&1 | tee suite.log || status=$?
+          # PY_COLORS=0: plain skip lines for the `^SKIPPED` check below
+          # (a coloured one starts with an escape); read before FORCE_COLOR.
+          docker run --rm -e PY_COLORS=0 sushi-rig-ci python -m pytest -rs -m "not browser or slow" 2>&1 | tee suite.log || status=$?
           # A null-test render retried after gx_detune_'s known NaN passes, and
           # says so at the end of the run, one `RETRIED-NAN:` line per retry
           # (render.RETRIED_PREFIX, conftest); this puts it on the check run

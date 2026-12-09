@@ -198,7 +198,7 @@ def test_the_container_runs_the_suite_as_python_m_pytest():
     and every test that constructs one fails with "No module named
     'sushi_rpc_pb2'" (seen in the image,
     2026-12-08); `python -m pytest` puts it there, as on the rig."""
-    assert re.search(r"docker run --rm sushi-rig-ci python -m pytest -rs\b", CONTAINER.read_text())
-    assert not re.search(r"docker run --rm sushi-rig-ci pytest\b", CONTAINER.read_text())
+    assert re.search(r"docker run --rm (?:-e \S+ )*sushi-rig-ci python -m pytest -rs\b", CONTAINER.read_text())
+    assert not re.search(r"docker run --rm (?:-e \S+ )*sushi-rig-ci pytest\b", CONTAINER.read_text())
     assert 'CMD ["python", "-m", "pytest", "-rs"]' in DOCKERFILE.read_text()
     assert "python -m pytest" in step(fast_job(), "Run the fast test suite")["run"]

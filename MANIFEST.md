@@ -11101,4 +11101,10 @@ this**: the browser tests ran on Python 3.11, 3.12, 3.13 and 3.14; they run
 on 3.14 only now. The Python they exercise is the agent's, which the fast
 legs still test on every Python without the page. **Not run here**: the
 workflows on GitHub's runners, so every time after the change is an
-estimate. *(2026-12-08)*
+estimate. From the review of the PR: a browser shard stops at 30 minutes,
+not GitHub's 360; Chromium's cache key names the runner's architecture as
+well as its OS; and each suite whose log a skip check greps for
+`^SKIPPED` (the fast legs, the shards, the container) runs with
+`PY_COLORS=0`, since a coloured skip line starts with an escape and
+`FORCE_COLOR` would colour it (asked of pytest in `test_ci_split.py`).
+*(2026-12-08)*
