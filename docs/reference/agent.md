@@ -137,6 +137,23 @@ would not stop, named by pid and still held, so `down` can be asked again. A
 child that exits during a start that fails is part of that failure's answer,
 not a crash, since there is no rig to restart.
 
+**Sushi's place in the audio graph** (the rig review's B2d). While a rig this
+agent holds plays and its Sushi runs, the supervisor runs `pw-dump` every 5 s
+(`supervisor.GRAPH_EVERY`, allowed 2 s) off its watch, and two looks in a row
+that find Sushi missing from the graph, or PipeWire not answering, are a
+problem of `kind: graph`, said on stderr and pushed to the pages: "Sushi is
+not in the audio graph, though it is running … SILENT until it is restarted"
+(PipeWire restarted: every child alive, no ports), or "the audio graph is not
+answering … PipeWire may be stalled". A look that finds it right again takes
+the problem away, said, since a stalled PipeWire comes back by itself. A
+`pw-dump` that is not installed, or a look that fails, says nothing. On the
+page, from rig.js as it is, a supervisor problem is the Agent lamp red, "The
+rig's supervisor: …"; it is not the Broken band. **Not run against a real
+PipeWire**: the two failures were seen in the review on the rig's stand-in, and
+these looks are tested with stand-ins for `pw-dump`. A graph whose driver has
+stopped while PipeWire itself still answers is not caught: nothing here counts
+the graph's cycles.
+
 **No lifecycle step holds the agent for ever.** `up`, `down` and `restart` are
 each given two minutes (`supervisor.LIFECYCLE_TIMEOUT`): past it the answer is `504`, saying what was still running (compiling the
 rig, clearing a stale qpwgraph, waiting for Sushi...), and what the step had

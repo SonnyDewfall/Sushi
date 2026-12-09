@@ -105,6 +105,18 @@ def _the_play_log_writes_to_the_tests_own_folder(tmp_path, monkeypatch):
     monkeypatch.setenv("SUSHI_RIG_PLAY_LOG_DIR", str(tmp_path / "playlogs"))
 
 
+@pytest.fixture(autouse=True)
+def _no_supervisor_asks_this_machines_pipewire(monkeypatch):
+    """A held rig's Sushi is looked for in the audio graph every few
+    seconds (`supervisor.sushi_graph_problem`, the rig review's B2d), by
+    `pw-dump`. No test's supervisor asks this machine's PipeWire, whose
+    graph has no stand-in Sushi in it: Sushi is in the graph. A test of the
+    look gives its world its own `graph_look`, or calls the function."""
+    from sushi_rig import supervisor
+
+    monkeypatch.setattr(supervisor, "_graph_now", lambda: None)
+
+
 @pytest.fixture
 def real_dump() -> dict:
     """The real `--dump-plugins` output captured from Sushi 1.3.0.

@@ -108,6 +108,50 @@ from .state import read_state, write_state
 # two of these (see `_watch`); the cost is a `waitpid(WNOHANG)` per child per tick.
 WATCH_INTERVAL = 0.2
 
+# The held rig's place in the audio graph (the rig review's B2d): looked at
+# this often, with `pw-dump` given this long to answer, and said wrong once
+# this many looks in a row found it so. A PipeWire restarted left Sushi, the
+# amp, the recorder and qpwgraph alive with no ports in the graph, the rig
+# silent for good and /health green; a PipeWire stopped for 12 s was 12 s of
+# silence with /health green. Every 5 s, not every tick: a `pw-dump` of the
+# rig's graph is a process and a full listing, on the machine running the
+# audio. Two looks, so one slow answer under load is not an alarm. Guesses
+# with room in them, not measured on the rig.
+GRAPH_EVERY = 5.0
+GRAPH_TIMEOUT = 2.0
+GRAPH_MISSES = 2
+
+
+def sushi_graph_problem(timeout: float = GRAPH_TIMEOUT) -> str | None:
+    """What is wrong with Sushi's place in the audio graph, or None when
+    PipeWire answers and lists a node called `sushi`, or when it cannot be
+    asked at all (no `pw-dump`: nothing to say, not an alarm). Blocking."""
+    from .patchbay import PatchbayError, live_node_names, read_pw_dump
+
+    try:
+        dump = read_pw_dump(timeout)
+    except PatchbayError as exc:
+        said = "; ".join(exc.problems)
+        if "did not answer" not in said:
+            return None
+        return (f"the audio graph is not answering ({said}): PipeWire may be stalled, and the rig is "
+                "silent while it is. If it goes on, restart the rig")
+    try:
+        names = live_node_names(dump)
+    except (ValueError, TypeError):
+        return None
+    if "sushi" in names:
+        return None
+    return ("Sushi is not in the audio graph, though it is running: PipeWire restarted or dropped it, and "
+            "the rig is SILENT until it is restarted (POST /rig/restart)")
+
+
+def _graph_now() -> str | None:
+    """`World.graph_look`'s default: `sushi_graph_problem`, called through
+    this module's name so that the tests' conftest can stand in for this
+    machine's PipeWire in every supervisor at once."""
+    return sushi_graph_problem()
+
 # The group holder: a Python that waits for a signal and dies of it. `-I -S`
 # so it imports nothing from the environment or the site. SIGINT and SIGTERM
 # are set to their defaults because a process started with either ignored
@@ -511,6 +555,10 @@ class World:
     holder: tuple[str, ...] = HOLDER
     shutdown_steps: tuple = SHUTDOWN_STEPS
     watch_interval: float = WATCH_INTERVAL
+    # Sushi's place in the audio graph (B2d): `sushi_graph_problem`, looked
+    # at every `graph_every` seconds while a held rig plays.
+    graph_look: Callable[[], "str | None"] = lambda: _graph_now()  # noqa: E731 -- read at the call
+    graph_every: float = GRAPH_EVERY
 
 
 # --------------------------------------------------------------------------- #
@@ -559,6 +607,11 @@ class Held:
     # The guitar being linked dry after the amp exited (`Supervisor._go_dry`),
     # while it runs: an amp restart waits for it before unlinking.
     dry_task: "asyncio.Task | None" = None
+    # Sushi's place in the audio graph (B2d): the look under way, when the
+    # next is due, and how many looks in a row found it wrong.
+    graph_task: "asyncio.Task | None" = None
+    graph_next: float = 0.0
+    graph_misses: int = 0
 
     @property
     def pgid(self) -> int:
@@ -1425,6 +1478,7 @@ class Supervisor:
         while True:
             self._sweep(held)
             self._tap_tick(held)
+            self._graph_tick(held)
             if (held.holder_exit is not None
                     and all(child.exit is not None for child in list(held.children.values()))
                     and (held.ready or held.stopping)
@@ -1679,6 +1733,51 @@ class Supervisor:
             self.problems.append({"kind": "tap_stuck", "at": _now(), "message": message, "pids": left})
             self._say(message)
         return left
+
+    def _graph_tick(self, held: Held) -> None:
+        """From the watch: Sushi's place in the audio graph looked at, every
+        `World.graph_every` seconds, off the watch, while the held rig plays
+        and its Sushi runs (a Sushi that exited is its crash's to say)."""
+        sushi = held.children.get("sushi")
+        if held.stopping or not held.ready or sushi is None or sushi.exit is not None:
+            return
+        if held.graph_task is not None and not held.graph_task.done():
+            return
+        now = self.world.clock()
+        if now < held.graph_next:
+            return
+        held.graph_next = now + self.world.graph_every
+        held.graph_task = asyncio.ensure_future(self._graph_look(held))
+
+    async def _graph_look(self, held: Held) -> None:
+        """One look (B2d). Wrong `GRAPH_MISSES` times in a row is a
+        supervisor problem, `kind: graph`, said and pushed; right again
+        takes it away, said and pushed, since a PipeWire that was only
+        stalled comes back by itself. A look that fails is no finding."""
+        try:
+            said = await asyncio.to_thread(self.world.graph_look)
+        except Exception:  # noqa: BLE001 -- a look that cannot be made says nothing either way
+            return
+        if self.held is not held or held.stopping:
+            return
+        known = next((p for p in self.problems if p["kind"] == "graph"), None)
+        if said is None:
+            held.graph_misses = 0
+            if known is not None:
+                self.problems.remove(known)
+                self._say("Sushi is in the audio graph again, and PipeWire answers")
+                self.changed()
+            return
+        held.graph_misses += 1
+        if held.graph_misses < GRAPH_MISSES:
+            return
+        if known is not None and known["message"] == said:
+            return
+        if known is not None:
+            self.problems.remove(known)
+        self.problems.append({"kind": "graph", "at": _now(), "message": said})
+        self._say(said)
+        self.changed()
 
     def _tap_tick(self, held: Held) -> None:
         """From the watch: a tap no page has held a lease on for the linger is

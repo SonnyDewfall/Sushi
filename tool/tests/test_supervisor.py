@@ -130,6 +130,8 @@ def world(runtime, tmp_path, monkeypatch):
         link_problems=lambda plan, root, running, rig_run: [],
         replay_amp=lambda values: None, shutdown_steps=QUICK_STEPS, watch_interval=0.05,
         link_tap=lambda config: [],
+        # No test asks this machine's PipeWire (B2d): Sushi is in the graph.
+        graph_look=lambda: None,
     )
     made_ns = type("W", (), {})()
     made_ns.world, made_ns.spawner, made_ns.asked, made_ns.state, made_ns.root = (
@@ -2971,3 +2973,151 @@ def test_a_steps_timing_marks_are_its_phases_in_order_and_end_with_its_end(world
     assert named[0] == "prepare" and "sushi_up" in named and "links" in named
     assert all(p["s"] >= 0 for p in phases(up_marks))
     assert [p["phase"] for p in phases(down_marks)] == ["stop"], "the marks are the last step's own"
+
+
+# --------------------------------------------------------------------------- #
+# Sushi's place in the audio graph (the rig review's B2d)
+# --------------------------------------------------------------------------- #
+
+def _graph_world(world, said: list):
+    """`world`, its graph looked at every tick, each look answering the
+    first of `said` (kept once it is the last): None is Sushi in the graph."""
+    looks: list[int] = []
+
+    def look():
+        looks.append(1)
+        return said.pop(0) if len(said) > 1 else said[0]
+
+    world.world = dataclasses.replace(world.world, graph_look=look, graph_every=0.0)
+    return looks
+
+
+async def _until(test, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while not test():
+        assert time.monotonic() < deadline, "timed out"
+        await asyncio.sleep(0.02)
+
+
+def test_sushi_dropped_from_the_audio_graph_is_a_supervisor_problem_said_and_pushed(world):
+    """B2d: a PipeWire restarted left every child alive and Sushi out of the
+    graph, the rig silent for good and /health green. Two looks in a row
+    that find it so are a problem (`kind: graph`), said on stderr and pushed
+    to the pages; one is not, so a slow answer under load is no alarm."""
+    gone = "Sushi is not in the audio graph, though it is running: (test)"
+    said = [None, gone, None, gone, gone]
+    looks = _graph_world(world, said)
+    lines: list[str] = []
+    pushed: list[int] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+    supervisor.changed = lambda: pushed.append(1)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: any(p["kind"] == "graph" for p in supervisor.problems))
+        out = (len(looks), list(supervisor.problems), list(supervisor.crashed))
+        await supervisor.down()
+        return out
+
+    seen, problems, crashed = run(go())
+    assert seen >= 5, "one miss alone (the second look) was not a problem"
+    [problem] = problems
+    assert problem["kind"] == "graph" and problem["message"] == gone
+    assert crashed == []
+    assert lines.count(gone) == 1 and pushed, (lines, pushed)
+
+
+def test_a_graph_that_answers_again_takes_the_problem_away(world):
+    """A PipeWire that was only stalled comes back by itself: the problem
+    goes, said and pushed, and nothing else changes."""
+    stalled = "the audio graph is not answering (test)"
+    said = [stalled, stalled, stalled, None]
+    _graph_world(world, said)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: any(p["kind"] == "graph" for p in supervisor.problems))
+        await _until(lambda: not any(p["kind"] == "graph" for p in supervisor.problems))
+        await supervisor.down()
+
+    run(go())
+    assert lines.count(stalled) == 1, "said once, not every look"
+    assert "Sushi is in the audio graph again, and PipeWire answers" in lines
+
+
+def test_the_graph_is_not_looked_at_for_a_sushi_that_exited_or_by_a_failing_look(world):
+    """A Sushi that exited is its crash's to say, not the graph's; and a
+    look that raises is no finding."""
+    def broken():
+        raise OSError("no pw-dump (test)")
+
+    world.world = dataclasses.replace(world.world, graph_look=broken, graph_every=0.0)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await asyncio.sleep(0.3)
+        out = list(supervisor.problems)
+        await supervisor.down()
+        return out
+
+    assert run(go()) == []
+    looks = _graph_world(world, ["gone (test)"])
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def crash():
+        assert (await supervisor.up("t")).ok
+        supervisor.held.children["sushi"].proc.kill()
+        await _until(lambda: supervisor.crashed)
+        before = len(looks)
+        await asyncio.sleep(0.3)
+        out = (len(looks) - before, list(supervisor.problems))
+        await supervisor.down()
+        return out
+
+    more, problems = run(crash())
+    assert more <= 1 and not any(p["kind"] == "graph" for p in problems), (more, problems)
+
+
+# The real default look, taken before conftest stands in for it.
+_REAL_GRAPH_NOW = supervisor_module._graph_now
+
+
+def test_a_supervisor_looks_at_the_graph_through_sushi_graph_problem_by_default(monkeypatch):
+    """`World()`'s look is `sushi_graph_problem`, through the module's name
+    (conftest stands in for it there, so no test asks this machine)."""
+    monkeypatch.setattr(supervisor_module, "sushi_graph_problem", lambda: "asked (test)")
+    monkeypatch.setattr(supervisor_module, "_graph_now", _REAL_GRAPH_NOW)
+    assert World().graph_look() == "asked (test)"
+
+
+def test_what_the_graph_says_is_read_off_pw_dump(monkeypatch):
+    """`sushi_graph_problem`: the captured rig's graph has Sushi; one
+    without it says so; a `pw-dump` that does not answer in time is a
+    graph not answering; no `pw-dump` at all is nothing to say."""
+    from sushi_rig import patchbay as patchbay_module
+    from sushi_rig.patchbay import PatchbayError
+    from sushi_rig.supervisor import sushi_graph_problem
+
+    dump = (Path(__file__).parent / "fixtures" / "pw-dump-rig.json").read_text()
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", lambda timeout: dump)
+    assert sushi_graph_problem() is None
+    objects = [o for o in json.loads(dump)
+               if (o.get("info") or {}).get("props", {}).get("node.name") != "sushi"]
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", lambda timeout: json.dumps(objects))
+    assert sushi_graph_problem().startswith("Sushi is not in the audio graph, though it is running")
+
+    def slow(timeout):
+        raise PatchbayError([f"pw-dump did not answer within {timeout:g}s"])
+
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", slow)
+    assert sushi_graph_problem().startswith("the audio graph is not answering (pw-dump did not answer within 2s)")
+
+    def missing(timeout):
+        raise PatchbayError(["pw-dump is not installed, so the live graph cannot be read"])
+
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", missing)
+    assert sushi_graph_problem() is None
+
