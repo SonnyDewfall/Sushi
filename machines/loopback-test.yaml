@@ -47,3 +47,21 @@ controllers:
       pad2: {note: 38}
       pad3: {note: 40}
       pad4: {note: 41}
+  # The Line 6 FBV Express Mk II, copied as it is from the laptop's own
+  # machine file (checked with aseqdump there, 2026-11-22), so a rig whose
+  # midi: names fbv controls starts here too. A to D send CC n = 0 on a
+  # press, so a press is any message on the switch's CC (single); the pedal
+  # is Vol (CC 7) or Wah (CC 11) by the toe switch, and its heel rests above
+  # 0, so a volume at or below 20 is silent (#210).
+  fbv:
+    type: pedal
+    port: "FBV Express Mk II:FBV Express Mk II MIDI 1"
+    channel: 0
+    controls:
+      a: {cc: 20, kind: switch, behaviour: single}
+      b: {cc: 21, kind: switch, behaviour: single}
+      c: {cc: 22, kind: switch, behaviour: single, job: next}       # Next, on every rig
+      d: {cc: 23, kind: switch, behaviour: single, job: mute-all}   # Mute all: a toggle on each press
+      pedal: {cc: 7, kind: expression, range: [20, 127]}
+      wah: {cc: 11, kind: expression, range: [20, 127]}
+      toe: {cc: 43, kind: switch, behaviour: latching}

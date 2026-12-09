@@ -112,8 +112,9 @@ all it runs since the v1 configs were retired (#218).
 The rate is the compiled config's `host_config.samplerate`, and it must be
 `rig.RATE`: `up` runs PipeWire at that rate whatever the config says, so a
 config at another is refused when the plan is made rather than by the engine
-at every RECORD. The quantum is `rig.QUANTUM`, the one `up` gives Sushi and the
-recorder. The config a take carries is the one Sushi loaded, read at RECORD,
+at every RECORD. The quantum is the run's, the one `up` gives Sushi and the
+recorder (the recorder passes its own `PIPEWIRE_QUANTUM`), and `rig.QUANTUM`
+when none is given. The config a take carries is the one Sushi loaded, read at RECORD,
 with the amp as the agent last sent it (the session is built with that hook,
 `amp.write_amp`, the rule SAVE uses). Parameters moved on Sushi
 since `up` are not in it: a take does not capture Sushi's state the way SAVE
