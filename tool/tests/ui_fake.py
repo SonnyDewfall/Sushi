@@ -1217,6 +1217,12 @@ class UiLifecycle:
         self.rig = up
         self.started = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=12)
         self.refuse_up: str | None = None
+        # A restart that fails after its `down`: the rig left down (the state
+        # file cleared, `on_down`), as `Supervisor.restart` leaves one whose
+        # `up` failed and that it did not bring back; or, `brought_back`, the
+        # rig up again as it was, and the failure still answered.
+        self.refuse_restart: str | None = None
+        self.brought_back = False
         self.refuse_switch: tuple[str, str] | None = None  # (reason, code), as `SwitchRefused` takes them
         self.how: dict = {}
         self.delay = 0.0
@@ -1258,6 +1264,12 @@ class UiLifecycle:
         if args[0] == "restart":
             if self.rig is None:
                 return Outcome(False, 1, "", "error: no rig to restart\n")
+            if self.refuse_restart:
+                if not self.brought_back:
+                    self.rig = None
+                    if self.on_down:
+                        self.on_down()
+                return Outcome(False, 1, "", f"error: {self.refuse_restart}\n")
             self.started = datetime.now(timezone.utc).replace(microsecond=0)
             if self.on_restart:
                 self.on_restart()

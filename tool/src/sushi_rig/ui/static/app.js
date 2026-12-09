@@ -7953,19 +7953,29 @@ function deskMessagesDraw(regions, items) {
       h("span", { class: "desk-msg-words" }, h("strong", {}, r.title), r.text ? h("span", { class: "desk-msg-whole" }, r.text) : null),
       lib.key(`m:dis:${r.key}`, "desk-lib-mid")))));
   for (const r of pv.rows) views.set(`m:dis:${r.key}`, { view: r.dismiss, run: () => dismissKeys([r.key], r.from) });
-  const rows = R.deskMessageRows(items, state.activity.history);
+  const agentBusy = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
+  const busy = state.pending ? R.busyWord({ start: "up", stop: "down" }[state.pending.op] || state.pending.op)
+    : agentBusy ? R.busyWord(agentBusy) : null;
+  const rows = R.deskMessageRows(items, state.activity.history, { locked: state.locked, arm: state.deskArm, busy });
   const byId = new Map(items.map((i) => [i.id, i]));
-  deskLibPatch(m.list, JSON.stringify(rows.map((r) => [r.id, r.title, r.text, r.tone, when(r.at), !!r.clear, r.standing])), () => (!rows.length
+  deskLibPatch(m.list, JSON.stringify(rows.map((r) => [r.id, r.title, r.text, r.tone, when(r.at), !!r.clear, !!r.restart,
+    r.standing])), () => (!rows.length
     ? h("li", { class: "desk-lib-says desk-msg-none", title: "Nothing has been said on the message line since this page opened." }, "Nothing yet")
     : rows.map((r) => h("li", { class: `desk-msg-row ${r.tone}${r.standing ? " standing" : ""}`, "data-msg": r.id },
       h("span", { class: "desk-msg-at" }, when(r.at)),
       h("span", { class: "desk-msg-words" }, h("strong", {}, r.title), r.text ? h("span", { class: "desk-msg-whole" }, r.text) : null,
         r.elsewhere ? h("span", { class: "desk-msg-from", title: "Not from this page: another page, the CLI or a pedal did it." }, "Elsewhere") : null),
-      r.clear ? lib.key(`m:clr:${r.id}`, "desk-lib-mid") : h("span", { class: "desk-msg-gap", "aria-hidden": "true" })))));
+      r.clear ? lib.key(`m:clr:${r.id}`, "desk-lib-mid") : r.restart ? lib.key(`m:rst:${r.id}`, "desk-lib-mid")
+        : h("span", { class: "desk-msg-gap", "aria-hidden": "true" })))));
   for (const r of rows) {
     const item = byId.get(r.id);
     if (r.clear && item && item.dismiss) views.set(`m:clr:${r.id}`, { view: r.clear, run: () => item.dismiss() });
+    if (r.restart && item) views.set(`m:rst:${r.id}`, { view: r.restart, run: (armed) => deskRestartNow(item.restart, armed) });
   }
+  // An arm for a key here that is no longer drawn armed (its row gone: the
+  // rig restarted elsewhere) is let go.
+  const arm = state.deskArm;
+  if (arm && arm.panel === "library" && arm.tab === "messages" && !rows.some((r) => r.restart && r.restart.armed)) deskArmClear();
   for (const el of m.el.querySelectorAll("[data-key]")) {
     const got = views.get(el.dataset.key);
     if (got) deskLibKeyDraw(el, got.view);
@@ -8003,6 +8013,20 @@ async function deskLibPress(id) {
   }
   deskArmClear();
   await got.run(armed);
+}
+
+// Restart (`R.deskMessageRows`), its second press: the agent's
+// restart of `rig`, said on the line as every restart is (`lifecycle`).
+// Refused over unsaved work, the key asks again ("Drop?"), and a press then
+// drops it, as the amp card's Amp on does.
+async function deskRestartNow(rig, armed) {
+  const discard = !!armed && armed.what === "discard";
+  const before = state.failures[0];
+  await lifecycle("restart", rig, discard ? { discard: true } : {});
+  const said = state.failures[0];
+  if (said && said !== before && said.code === "unsaved" && !discard && deskLibTab() === "messages") {
+    deskArmSet({ key: R.deskArmKey("restart", rig), what: "discard", panel: "library", tab: "messages" });
+  }
 }
 
 // Delete: the rack's (`deleteRig`), said on the line, Undo putting it back.
@@ -8221,7 +8245,10 @@ function renderDesk(regions, model = null, unsaved = null) {
   const arm = state.deskArm;
   if (arm && !(arm.panel === "plate" ? deskPowerView().armed
     : arm.panel === "amp" ? R.deskPanelShows(state.deskPanel.open, "amp", R.DESK_AMP) && !!regions.ampView && regions.ampView.load.armed
-    : arm.panel === "library" ? R.deskPanelShows(state.deskPanel.open, "library", arm.tab) && regions.libArmed
+    // Messages' keys are drawn at the end of the draw (`deskMessagesDraw`),
+    // which lets go of an arm none of them is drawn armed for.
+    : arm.panel === "library" ? R.deskPanelShows(state.deskPanel.open, "library", arm.tab)
+      && (regions.libArmed || arm.tab === "messages")
       : chan && arm.key.endsWith(`\u0000${chan.name}`))) deskArmClear();
   renderDeskLeft(regions);
   // The keys that open the library: lit while their tab shows; Add held in Play.

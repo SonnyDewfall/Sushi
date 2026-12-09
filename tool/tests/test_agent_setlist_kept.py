@@ -259,6 +259,35 @@ def test_a_record_kept_too_long_is_not_played_on_in_and_the_start_says_why(s):
     assert playing(s) is None and s.save.kept is None
 
 
+def test_a_restart_that_fails_and_leaves_no_rig_keeps_the_setlist_for_the_next_start(s):
+    """A restart is a `down` and an `up`: where the `up` fails and the rig is
+    not brought back, the rig has stopped as a Stop stops it, and the state
+    file with it, so the setlist is kept as a stop keeps it, and the next
+    Start (the desk's, a phone's: the rig's name alone) plays on in it."""
+    s.save.keep_setlist(("test", 0))
+    for _ in range(2):
+        assert ask(s, "POST", "/rig/setlist/next", {})[0] == 200
+    s.lifecycle.refuse_restart = "Sushi never came up"
+    status, body = ask(s, "POST", "/rig/restart", {"discard": True})
+    assert status == 409 and not rig_health(s)["running"], body
+    assert playing(s) is None, "the restart's down cleared the state file"
+    assert s.save.kept == rec("chorus-wide", "test", 2)
+    assert rig_health(s)["kept_setlist"]["name"] == "test"
+    s.lifecycle.refuse_restart = None
+    status, body = ask(s, "POST", "/rig/up", {"config_name": "chorus-wide"})
+    assert status == 200 and body["resumed"]["said"] == "plays on in setlist test, song 3", body
+    assert playing(s) == {"name": "test", "song": 2} and s.save.kept is None
+
+
+def test_a_restart_that_fails_and_brings_the_rig_back_keeps_nothing(s):
+    s.save.keep_setlist(("test", 0))
+    s.lifecycle.refuse_restart = "Sushi never came up"
+    s.lifecycle.brought_back = True
+    status, body = ask(s, "POST", "/rig/restart", {"discard": True})
+    assert status == 409 and rig_health(s)["running"], body
+    assert playing(s) == {"name": "test", "song": 0} and s.save.kept is None
+
+
 def test_a_stop_with_no_setlist_playing_keeps_nothing(s):
     assert ask(s, "POST", "/rig/down", {})[0] == 200
     assert s.save.kept is None and "kept_setlist" not in rig_health(s)

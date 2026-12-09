@@ -5868,6 +5868,10 @@ export const PLAY_RULE = {
   save: { play: "live" },
   start: { play: "live" },
   stop: { play: "live" },
+  // Restart, beside a message that waits for a restart (the owner, 8
+  // Dec 2026): a Stop and a Start in one, so live as they are, and asking
+  // first as Stop does in Play.
+  restart: { play: "live" },
   dismiss: { play: "live" },
   leave: { play: "live" },
   // The panel's Rigs and Setlists (the plan's pull request 10), opened by
@@ -8005,9 +8009,13 @@ export function deskDropKey(stale, { locked = false, pending = false } = {}) {
 // /midi's `behind`), said on the message line and so in Messages, for as
 // long as they wait: the old Pedals section's words (`pedalBehind`), "Not
 // playing yet", "Ranges changed" or "New blend curve", and in the title
-// why, then "Restart to play it" on the desk's own keys. The old section's
-// Restart is not drawn (the owner, 5 Dec 2026: no keys inside a message).
-// `{id, ok, tone, title, detail}` as the line takes results, its tone
+// why, then "Restart to play it". The line itself has no key (the owner,
+// 5 Dec 2026: no keys inside a message), and nothing comes onto the desk
+// for it; its row in Messages, opened by pressing the line, has Restart
+// in the place its key goes (`deskMessageRows`, the owner, 8 Dec 2026: so a
+// change that needs a restart is played without a Stop and a Start).
+// `restart` is the rig it restarts.
+// `{id, ok, tone, title, detail, restart}` as the line takes results, its tone
 // "info" (plain: not the accent of a key waiting for its second press, and
 // never over a failure, `deskMessage`), its id the
 // rig and the words, so it keeps its place while it waits; null when
@@ -8017,7 +8025,12 @@ export function deskPedalBehind(board, { current = true } = {}) {
   const behind = current ? pedalBehind(board) : null;
   if (!behind) return null;
   return { id: `pedals:behind:${board.rig}:${behind.text}`, ok: true, tone: "info", title: behind.text,
-    detail: `${behind.title}\nRestart to play it: press Stop (it asks: press it again), then Start, which starts ${board.rig} again.` };
+    detail: `${behind.title}\n${deskRestartNowSays(board.rig)}`, restart: board.rig };
+}
+// What a message waiting for a restart says to press.
+export function deskRestartNowSays(rig) {
+  return `Restart to play it: Restart, beside this in Messages (press the line), restarts ${rig} from its file, `
+    + "keeping its setlist and Mute all. It asks: press it again.";
 }
 
 // The page's own refused start, or restart, standing on the line: over
@@ -8049,8 +8062,12 @@ export function deskPedalsNone(board, midi) {
 // own few words (`title`) and the whole of what it said (`text`: what is
 // wrong, what the agent said, what was written), so nothing is read only
 // by hovering (the review's observation 26: a phone cannot). A standing
-// row its region can take back (`dismiss`, the old zone's ×) has `clear`.
-export function deskMessageRows(items = [], history = []) {
+// row its region can take back (`dismiss`, the old zone's ×) has `clear`;
+// one that waits for a restart (`restart`, the rig: `deskPedalBehind`) has
+// `restart`, Restart, in the same place (80 px, as Dismiss): `/rig/restart`, asking first,
+// live in Play as Stop is. `locked`, `arm` and `busy` (a lifecycle command
+// running: this page's or the agent's) are its key's.
+export function deskMessageRows(items = [], history = [], { locked = false, arm = null, busy = null } = {}) {
   const seen = new Set();
   const rows = [];
   const all = [...items.map((i) => ({ ...i, standing: true })), ...history.map((h) => ({ ...h, standing: false }))]
@@ -8071,9 +8088,24 @@ export function deskMessageRows(items = [], history = []) {
       title: r.title || "", text: lines.join("\n"), standing: r.standing, elsewhere: !!r.elsewhere,
       clear: r.standing && !!r.dismiss ? libKey("Dismiss", "Take this off the message line: it stays here, with the earlier ones.",
         { action: "dismiss", aria: `Dismiss ${r.title}` }) : null,
+      restart: r.standing && !r.dismiss && typeof r.restart === "string" && r.restart ? restartNowKey(r.restart, { locked, arm, busy })
+        : null,
     });
   }
   return rows;
+}
+
+// Restart (`deskMessageRows`): the agent's restart of `rig`, from its
+// file, as it is run (its setlist and Mute all with it). A first press asks
+// ("Restart?"); a refusal over unsaved work asks again ("Drop?", app.js).
+function restartNowKey(rig, { locked = false, arm = null, busy = null } = {}) {
+  return libKey("Restart", `Restart ${rig} now`, {
+    action: "restart", locked, arm, armKey: deskArmKey("restart", rig), asks: "restart",
+    busy: busy ? `${busy}: wait for it to finish.` : null,
+    tells: (what) => what === "discard" ? `Press Drop? to restart ${rig} and drop what no save has written`
+      : `Press Restart? again to restart ${rig}`,
+    title: `Restart ${rig} now, from its file, so what waits for a restart plays: it keeps its setlist and Mute all. `
+      + "The sound stops while it restarts. It asks first: press it again." });
 }
 
 // The rig's problems (the old status zone's boxes, `problems` in app.js),
