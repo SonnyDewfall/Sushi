@@ -2815,10 +2815,12 @@ class Agent:
         try:
             try:
                 result = await asyncio.wait_for(asyncio.wrap_future(future), LIVE_TIMEOUT)
-                if fn is not self.live.connect:
+                if fn is not self.live.connect and fn is not getattr(self.live, "answers", None):
                     # Sushi answered: the outage, if there was one, is over.
                     # Not on a connect: elkpy's succeeds with no Sushi there
-                    # (it prints, and carries on), so it says nothing.
+                    # (it prints, and carries on), so it says nothing. Nor on
+                    # the probe (B2c), which returns for a Sushi not there at
+                    # all, leaving that to the connect and the read after it.
                     self._unreachable_over()
                 return result
             except asyncio.TimeoutError:

@@ -259,7 +259,10 @@ def answers(address: str = DEFAULT_GRPC_ADDRESS, deadline: float = ANSWER_DEADLI
     longer than `deadline`: unlike elkpy's calls, which take no deadline
     and leave a worker thread inside a call to a stopped Sushi until it
     answers, this one ends. The stubs are elkpy's own, from the proto it
-    reads (`grpc_gen.modules_from_proto`, which keeps them once made)."""
+    reads (`grpc_gen.modules_from_proto`, which keeps them once made),
+    imported through `quiet_elkpy` as a connection's are, so elkpy's
+    chatter is not printed: this runs before the connection does."""
+    quiet_elkpy()
     try:
         import grpc
         from elkpy import grpc_gen, sushicontroller
