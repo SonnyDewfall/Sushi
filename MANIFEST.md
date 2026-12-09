@@ -11267,3 +11267,12 @@ write a second slow, past git's budget: with the git reads back on
 busy loops, and the 2.5 s write passes. **Changed in `tool/src`**:
 `agent.py`'s four git reads and their notes, for the test; no deadline
 moved. *(2026-12-09)*
+
+**`asyncio.iscoroutinefunction` out of the tests.** `test_agent_playlog.py`'s
+stand-in play log asked `asyncio.iscoroutinefunction` which of `PlayLog`'s
+members are coroutines, and on Python 3.14 each ask warned that it is
+deprecated and goes in 3.16: 34 warnings in that file's run. It asks
+`inspect.iscoroutinefunction` now, which gives the same answer for every
+member of `PlayLog` (8 coroutines, checked one by one on 3.14). The file:
+9 passed and 34 warnings before, 9 passed and none after (3.14, with
+`-W always`); 9 passed on 3.13. *(2026-12-09)*
