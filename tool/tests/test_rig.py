@@ -297,6 +297,35 @@ def test_up_says_an_amp_that_is_not_wired(up_world, monkeypatch, tmp_path, capsy
     assert heard == ["THE AMP IS NOT WIRED: rig-amp.qpwgraph has no link"]
 
 
+def test_a_rig_whose_amp_model_is_missing_starts_without_the_amp_on_the_dry_patchbay(
+        runtime, monkeypatch, tmp_path, frozen_root):
+    """The rig review of 4 Dec (B1): a model file missing at start refused
+    the whole rig, so there was no sound at all. A real frozen rig with an
+    amp, compiled and wired against the captured graph, with its model not
+    in amp/models: the plan has no Carla, qpwgraph loads the rig's own
+    patchbay (the guitar straight into Sushi), the amp is still recorded as
+    asked for (a restart tries it again), and the warning says NO AMP."""
+    from sushi_rig import patchbay
+
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: CAPTURED_DUMP)
+    monkeypatch.setattr(rig, "checkout_root", lambda: frozen_root)
+    monkeypatch.setattr(rig, "port_is_open", lambda *a, **k: False)
+    folder = stand_in_plugins(tmp_path / "plugins")
+    monkeypatch.setattr(rig, "plugins_folder", lambda root: folder)
+    present = rig.prepare_launch("electric-clean", amp=True, warn=lambda w: None, machine=str(MACHINE))
+    assert [c["name"] for c in present.children if c["name"] == "amp"] == ["amp"], "with its model: Carla"
+    (frozen_root / "amp" / "models" / "Neve 2.nam").unlink()
+    heard: list[str] = []
+    launch = rig.prepare_launch("electric-clean", amp=True, warn=heard.append, machine=str(MACHINE))
+    assert [c["name"] for c in launch.children if c["name"] == "amp"] == []
+    qpwgraph = rig._patchbay_in(launch.children, frozen_root)
+    assert qpwgraph.name == "electric-clean.qpwgraph", "the rig's own patchbay, not the amp's"
+    assert "NAM:Input" not in qpwgraph.read_text()
+    assert launch.amp_requested is True and launch.amp_model is None
+    [no_amp] = [w for w in heard if w.startswith("NO AMP")]
+    assert "the guitar plays DRY" in no_amp and "amp model not found" in no_amp
+
+
 def test_the_machine_file_is_recorded_as_an_absolute_path(tmp_path, monkeypatch):
     """The listener resolves it from its own directory, which is not where
     `up` was run: a relative path would fail every SAVE check."""
@@ -1662,10 +1691,15 @@ def test_restart_of_a_rig_that_is_not_playing_brings_nothing_back(runtime, monke
 
 
 @pytest.mark.parametrize("model", ["there", "renamed", "named on the command line and gone"])
-def test_a_restart_whose_amp_model_is_gone_is_refused_before_down(model, runtime, monkeypatch, tmp_path, frozen_root):
-    """Review of PR #324: the check before `down` did not resolve the amp's
-    model, so a renamed .nam passed it, `down` ran, and both `up`s raised,
-    leaving no rig. The model is resolved first, read-only."""
+def test_a_restart_whose_amp_model_is_gone_goes_ahead_to_start_the_rig_dry(
+        model, runtime, monkeypatch, tmp_path, frozen_root):
+    """Review of PR #324 found a renamed .nam passing the check before
+    `down`, and both `up`s then raising, leaving no rig; it was refused
+    before `down`. Since a missing model starts the rig without its amp,
+    the guitar dry and said (B1, `amp.prepare`), `up` no longer raises on
+    it, and the restart goes ahead whatever the model: a rig whose Sushi
+    had crashed comes back dry rather than staying silent behind a
+    refusal. That it starts dry is `prepare_launch`'s test."""
     from sushi_rig import patchbay
 
     monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: CAPTURED_DUMP)
@@ -1680,19 +1714,11 @@ def test_a_restart_whose_amp_model_is_gone_is_refused_before_down(model, runtime
         amp_model_requested="Gone.nam" if model.startswith("named") else None))
     monkeypatch.setattr(rig, "pid_alive", lambda pid: True)
     monkeypatch.setattr(rig, "pgid_alive", lambda pgid: True)
-    if model == "there":
-        monkeypatch.setattr(rig, "down", lambda force=False: 0)
-        monkeypatch.setattr(rig, "up", lambda name, **kw: 0)
-        assert rig.restart() == 0
-        return
-    monkeypatch.setattr(rig, "down", lambda force=False: pytest.fail("stopped a rig the restart would not bring back"))
-    with pytest.raises(rig.RigError) as refused:
-        rig.restart()
-    said = str(refused.value)
-    gone = "Neve 2.nam" if model == "renamed" else "Gone.nam"
-    assert said.startswith(f"electric-clean was not restarted: amp model not found: ")
-    assert said.splitlines()[0].endswith(gone)
-    assert said.endswith("Nothing was stopped: electric-clean plays on. Put that right, then restart it again.")
+    steps = []
+    monkeypatch.setattr(rig, "down", lambda force=False: steps.append("down") or 0)
+    monkeypatch.setattr(rig, "up", lambda name, **kw: steps.append(("up", name, kw["amp"], kw["amp_model"])) or 0)
+    assert rig.restart() == 0
+    assert steps == ["down", ("up", "electric-clean", True, "Gone.nam" if model.startswith("named") else None)]
 
 
 def test_a_refused_restart_of_a_rig_whose_sushi_died_does_not_say_it_plays_on(runtime, monkeypatch, tmp_path):
@@ -1814,7 +1840,20 @@ def test_up_whose_failed_start_will_not_stop_says_so_and_keeps_a_state_file_that
         assert "the state file names it: sushi-rig down tries again" in said
         assert state_file.read_state()["pgid"] == 4242
     else:
+        # Review of #329: `_supervise` writes no state file before a FAIL, so
+        # this is the path a failed `up` takes, and `down` cannot see it.
+        assert "no state file names it, so sushi-rig down cannot stop it" in said
         assert "kill -KILL -- -4242" in said and state_file.read_state() is None
+
+
+def test_a_restart_not_brought_back_over_a_stuck_start_says_how_to_stop_it_per_path():
+    """Review of #329: the CLI said "no state file ... kill -KILL -- -N" and
+    then "stop that first (POST /rig/down, or sushi-rig down)", which cannot
+    see a group no state file names. The agent holds its stuck group, so
+    its `down` is the way there."""
+    cli = rig.not_brought_back_stuck("board")
+    assert "sushi-rig down" not in cli and "POST /rig/down" not in cli and "as said above" in cli
+    assert "POST /rig/down" in rig.not_brought_back_stuck("board", held=True)
 
 
 def test_the_rig_bytes_a_restart_brings_back_are_read_before_its_up_writes_over_the_config(

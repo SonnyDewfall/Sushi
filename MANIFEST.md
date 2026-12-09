@@ -11057,8 +11057,11 @@ when its Sushi or amp is not alive, "but it is NOT playing: …"; or
 "Bringing X back as it was playing failed too: …". A start whose processes
 did not all stop is not brought back beside: the agent keeps that group
 held and in `/health` for `down`, and the CLI's `up` now says the group is
-left (`StuckStart`) and keeps a state file that names it, instead of
-clearing it. For the agent, a restart that brought the rig back is a start
+left (`StuckStart`) and how to stop it: with `ps` and `kill` on the group,
+since its supervisor writes the state file only once the rig is up, so a
+failed start leaves none for `down` to find. (Corrected in the review of
+PR #329: this said the state file that names the group was kept, which
+that path never reaches.) For the agent, a restart that brought the rig back is a start
 like any other: its warnings are kept for `/health` (`agent.warnings`), the
 master dip and the measured block of the run before are dropped, Mute all
 is checked against Sushi, and the play log records the failed start's first
@@ -11086,6 +11089,277 @@ Carla through a restart that fails and comes back, the iD14 unplugged on
 the rig, and a 504 while bringing back in anything but a stand-in. The
 page's band, its reason and its Start button are not part of this.
 *(2026-12-08)*
+
+**When the amp dies, the guitar plays dry, and the amp comes back alone (rig
+review of 4 Dec, B1).** *Before:* the review killed Carla and the guitar went
+silent within half a second, with the rest of the rig healthy and nothing
+done about it until the whole rig was restarted; a manual `pw-link` of the
+guitar into Sushi brought the sound back, and qpwgraph left that link alone.
+A rig whose amp model file was gone was refused outright, so a renamed model
+was no sound at all. *Now:* when the amp exits, while the rig plays or as it
+starts, the agent's supervisor links the guitar's port straight into the
+Sushi inputs the amp fed, read off the amp patchbay the run loaded
+(`amp.dry_ports`) and linked by the live names with `pw-link`
+(`amp_live.link_dry`). It says so loudly: "THE AMP IS GONE: …" on stderr,
+the crash record's `means` ("the guitar is playing DRY, linked straight into
+Sushi with no amp, until the amp is restarted alone (POST /amp/restart) or
+the rig is", or that the guitar is SILENT when the link could not be made),
+and `agent.supervisor.amp_dry` in `/health` (when, the links, the problems).
+Nothing is restarted on its own (principle 9; its page now records this
+exception). `POST /amp/restart` restarts Carla alone, on the model it had
+and with the parameters last sent: it takes the dry links away first, so
+the dry guitar never sounds under the amped one, clears the amp's crash
+once it plays, and links the guitar dry again if no amp comes back. It is
+refused with nothing touched (409) when no rig is held or the model file is
+gone, and answers 502 with what became of the guitar when Carla does not
+start. A rig whose model file is gone at start now starts without the amp,
+on the dry patchbay, with a NO AMP warning; a restart is no longer refused
+for it (the check before `down` added in the restart change would have
+refused it), since the rig it brings back plays dry rather than not at
+all. A refused restart's "plays on" counts an amp gone with the guitar
+linked dry as sounding. Tested with the supervisor's real process groups (a
+stand-in Carla killed by SIGKILL while up and while starting; linked dry,
+or not; restarted alone after it, the dry links taken away before Carla
+starts; a restart that brings no amp back, linked dry again), the agent's
+route over the supervisor, `link_dry` and `unlink_dry` with a stand-in
+`pw-link`, and `prepare_launch` on a frozen rig with its model file
+deleted. Observed with a private PipeWire and JACK stand-ins for the
+guitar, Sushi and NAM (Input to Output, 0.8 gain), with the amp patchbay
+`amp_patchbay` makes: through the amp Sushi's inputs peaked 0.40; NAM
+killed, 0.00; after `link_dry` by the real `pw-dump` and `pw-link`, 0.50
+on both inputs (the dry guitar); after `unlink_dry` and the amp's links
+back, 0.40 (no doubling, which would read 0.90). **Not run**: real Carla,
+real Sushi, qpwgraph and the agent together in that graph, and anything
+on the rig. "Restart on its own" is read as one request that restarts the
+amp alone, not an automatic restart, which principle 9 rules out. The dry
+guitar is not level-matched to the amp's output. The page's band still
+says to restart the rig, and does not yet read `amp_dry` or offer the amp
+restart. An amp that starts but plays nothing (a model that will not load)
+is not covered. *(2026-12-08)*
+
+**A Sushi that does not answer is killed after half a second, not six (rig
+review of 4 Dec, B5).** *Before:* every stop sent SIGINT and waited 3 s,
+then SIGTERM and 3 s, then SIGKILL. The review froze Sushi with SIGSTOP, and
+Restart took 9.3 s, waiting out two signals it could not act on. *Now:*
+`stop_group` reads the group's states from /proc while it waits. From
+half a second after a polite signal, a stopped member (T, t) gets the group
+SIGCONT, once, so it can act on the signal pending for it; one still
+stopped half a second after that sends the group straight to the last
+step, SIGKILL. A member that acts on SIGINT has had it first. A member in
+uninterruptible sleep (D) is not counted: a recorder finishing its take, or
+Sushi paging from the disk, is in D for a moment and acts on its signal
+after, and SIGKILL reaches it no sooner (corrected in its review: the first
+version counted D, on every look until the escalation's end, so a take
+finishing on SIGINT could be cut off). Through the agent, a `down` or
+`restart` while a call to Sushi has timed out and not returned
+(`stuck_live_calls`) uses `HUNG_STEPS`: SIGINT, half a second, then SIGKILL,
+and says so in the stop's output. That covers a hung Sushi that is not
+stopped but deadlocked, which /proc cannot tell from a sleeping one. Tested
+with real processes: a group with one stopped member and one that writes a
+file on SIGINT (the second exits cleanly, the first is killed, in under 2 s
+where it took over 6), and the supervisor stopping a stand-in Sushi whose
+SIGINT handler never returns (under 2 s hung, at least 3 s as before when
+not), and a member stopped for good (killed within 2 s), stopped and
+continued (it acts on SIGINT and exits cleanly), and read as D by a
+stand-in state reader (not killed early; it exits on its own after 1.5 s).
+**Not run**: real Sushi, and whether PipeWire frees a SIGKILLed Sushi's
+JACK ports on the rig as it did in the review's container. A Sushi hung
+in D for good waits out the full escalation, as before B5. *(2026-12-08)*
+
+**The amp restarted alone, made safe without qpwgraph (review of B5).**
+*Before:* with qpwgraph not running (it exits on its own, #14), the new
+Carla's links were not looked at and taken as made: an amp restarted
+after a crash was healed and answered ok, its dry links gone, and the
+guitar silent. A Carla that came up unlinked was left running beside the
+dry links, so anything that linked it later summed the dry guitar with the
+amped one. The dry links go before Carla is stopped, so a Carla that would
+not stop left the guitar silent. `POST /amp/model` said "the previous model
+was brought back" of one that came back unlinked. *Now:* with no qpwgraph,
+one look at the amp's links, with no wait (`amp_live.read_links`); not
+linked, or a look that fails, is `not_linked`. A Carla that comes up
+unlinked is stopped again before the guitar is linked dry, and the answer
+has no pid; the agent tells a refusal from that by the answer's code
+(`AmpRestart.refused`), not by its missing pid. A Carla that would not stop
+has the dry links made again before the answer. The model route says the
+previous model came back unlinked only as the reason does. Also: the
+recorder's stop docstring names the hung stop; the stopped-member check
+reads /proc once per member, pgrp and state from one `stat`, so a reused
+pid is not misjudged. Tested with the supervisor's real process groups
+(qpwgraph killed, then Carla, then the amp restarted with its links
+unmade, made, and not looked at; an unlinked Carla stopped; a Carla that
+would not stop) and the agent's routes over a stand-in supervisor. Each
+test was shown failing with its fix taken out. **Not run**: real qpwgraph,
+Carla and Sushi together, and anything on the rig. A Carla linked by hand
+while qpwgraph is down is seen by the one look only if the link is made
+before it. A call to Sushi that never returns keeps the next stop on
+`HUNG_STEPS` until the agent restarts. *(2026-12-08)*
+
+**The amp's dry link, made to hold (review of PR #329).** *Before:* an
+amp restarted alone whose own links qpwgraph did not make was healed and
+answered ok, the dry links already gone, so the guitar was silent while
+everything said it played (the patchbay check leaves the amp's links out,
+#274). A `pw-link` that hung while linking dry lost the links already
+made, so they could not be taken away before Carla came back; a dry link
+that could not be removed was said, and Carla started beside it anyway.
+qpwgraph ran with `-m`, which is only `--minimized`: whether it took a link
+its file does not name away was up to the user's own `qpwgraph.conf`.
+`POST /amp/restart` answered 502 and left a last error when the model came
+back at the second try and played; GET /amp said "its config has no _amp"
+of a rig started with its model missing; Carla down said only `POST
+/rig/restart`; and an amp that exited as the rig started was said to leave
+"the guitar running dry", which only a rig the agent holds makes true.
+After a failed restart whose start would not stop, the CLI said both "no
+state file … kill -KILL" and "stop that first (POST /rig/down, or sushi-rig
+down)". *Now:* after Carla is restarted alone its two links are waited for
+(`amp_live.wait_amp_links`, the patchbay's settle); without them the guitar
+is linked dry again, the amp's exit stays, and the answer is 502
+`not_linked` (a model change made that way is logged, so Undo puts the old
+model back). `link_dry` catches each `pw-link`, as `unlink_dry` does. A dry
+link that cannot be removed refuses the restart (409 `dry_stuck`), with the
+guitar linked dry again. qpwgraph is started with `-n` (`--nonexclusive`),
+read in its option parser at the v0.9.9 and v1.0.5 tags; and the dry links
+are looked at again a second after they are made, one taken away said and
+not counted. The model coming back at the second try is a 200 with
+`"restored": true`. GET /amp tells a missing model from no `_amp` by the
+running config; Carla down names `POST /amp/restart`; the start's warning
+says the guitar is silent unless it is linked dry. The stuck-start advice
+follows the path: `kill` by group for the CLI, `POST /rig/down` for the
+agent, which still holds the group. The principles page and the agent
+reference say the dry link is for the agent's held rig only. Tested with
+the supervisor's real process groups (an amp restarted unlinked, a dry
+link that will not go, a dry link taken away again), `link_dry` with a
+stand-in `pw-link` that hangs on the second sink, `dry_links_gone` on a
+stand-in listing, the agent's routes over a stand-in supervisor, and the
+wording. **Not run**: real qpwgraph with `-n` (the source was read, not
+run; qpwgraph may write `Exclusive=false` back to its own config when it
+saves its state), real Carla, Sushi and qpwgraph together, and anything on
+the rig. Linking dry while an unlinked Carla runs doubles the guitar if
+qpwgraph makes Carla's links later than its settle. *(2026-12-08)*
+
+**The quantum: 128 by default, another per start (`--quantum`), and the
+loopback machine file's FBV.** *Before:* every start asked PipeWire for 256
+samples (`rig.QUANTUM`), with no way to ask for another short of editing
+the code; nothing recorded the quantum a run asked for, so `doctor` checked
+Sushi against the constant and the play log's events did not say it. The
+loopback test's machine file described the MPD218 alone, so a rig whose
+`midi:` names the FBV was refused there (the live run of 8 Dec, its Step
+3). *Now:* `QUANTUM = 128` in `tool/src/sushi_rig/rig.py`, from the owner's
+loopback measurements (the interface alone at 28 to 29.5 ms round trip at
+256, 20.4 ms at 128, 15.7 ms at 64; an empty Sushi added nothing
+measurable); going back to 256 for every start is that one line. `up
+--quantum N` and `restart --quantum N` (64, 128, 256 or 512; anything else
+refused before anything starts or stops), with `"quantum"` on `POST
+/rig/up` and `/rig/restart`, ask for another, on Sushi, the amp and the
+recorder alike. The state file records the quantum asked of PipeWire
+(`quantum`) and one asked for (`quantum_requested`): a restart and a switch
+by restart keep an asked one, and a start that asked for none comes back on
+what `QUANTUM` says then. `status` and `GET /rig` say it; the agent's play
+log says it at each start and restart; `doctor` checks Sushi's node against
+the running rig's (256 for a rig left up from before it was recorded); the
+recorder plans its takes at its own `PIPEWIRE_QUANTUM`. Tests and
+docstrings that took 256 for the default read `rig.QUANTUM`; measurements
+taken at 256 stay as measured. The loopback machine file has the FBV,
+copied control for control from the laptop's own file. Step 3's order is
+the tones first (`stereo_check.py tones &`), then `sushi-rig up`: without
+them the guitar's port is not there and nothing starts, which is the
+refusal as it should be. Tested: each layer as data (the plan, the
+refusals, the state file, restart's and a switch's arguments, the agent's
+and the supervisor's options, the CLI direct and through the agent, the
+play log, doctor's expected quantum, the recorder's engine), the
+supervisor's real process groups through up, restart and `restart
+--quantum`, and the loopback file compiling and wiring a rig that names the
+FBV against a captured graph with the tones' ports added, and refused
+without them. Each test was shown failing with its change taken out.
+Observed: real Sushi 1.3.0 under a private PipeWire, started from
+`plan_children`'s own command and environment, ran at 64, 128, 256 and 512
+as asked (pw-top's QUANT, and Sushi's `node.force-quantum` with
+`node.lock-quantum`), with no errors over the two samples. **Not run**:
+anything on the rig: whether 128 plays without xruns through the iD14 with
+NAM and a full chain on the laptop, and NAM in real Carla at 128. The
+loopback file's header still shows `--no-tuner`, which `up` takes and
+ignores. *(2026-12-08)*
+
+**The amp restart and the hung stop, the last of #330's re-review.**
+*Before:* an unlinked Carla that would not stop was still linked dry
+beside, so anything that linked it later doubled the guitar; with qpwgraph
+down, an amp patchbay file that could not be read was taken as linked, and
+the restarted Carla healed with the dry links gone, the guitar silent; the
+recorder's docstring did not say what a hung stop does to a stopped member.
+*Now:* a Carla that would not stop is not linked dry beside: the answer says
+the guitar is SILENT and that `POST /rig/restart` is needed. With qpwgraph
+down, no patchbay file to read is `not_linked` like any other unlinked
+answer. The docstring says that under `HUNG_STEPS` SIGKILL comes at half a
+second, and that a SIGCONT, if one goes out, goes with it: the review
+expected none, and 2 runs in 7 here sent one at the step's last tick, too
+late to act on. Tested with the supervisor's real process groups (a Carla
+that would not stop, qpwgraph killed and no patchbay file) and `stop_group`
+on a member read as stopped; each test was shown failing without its change.
+**Not run**: anything on the rig. *(2026-12-08)*
+
+**The pedals' MIDI port opened again after a read error (rig review of 4
+Dec, B7).** *Before:* any read error on a pedal's port, the sequencer's
+input overflowing among them (ALSA's -ENOSPC, which alsa-midi raises),
+ended its listener for good: "Bypass and rig switching from the pedals on
+it are off until the rig is next brought up or restarted", so getting the
+pedals back cost the sound. *Now:* the listener closes the port and opens
+it again after 1 s, then 2 s, then every 5 s (`REOPEN_SECONDS`), a reopen
+that fails counting as one more failure; never faster, so a port that fails
+for good is a try every 5 s, not a hot thread. A port that then reads for
+30 s starts again at 1 s. Meanwhile /health says the feed `failed`, with
+the wait (`reopen_in`) and the count (`read_failures`); stderr says the
+first failure once and the first time it reads again once, however many
+tries it takes. A port that will not open at the start is still said once
+and not retried, as before. Tested with stand-in ports: a read error
+reopened and read again, the waits growing and capped (at a twentieth of
+the real ones), the count reset after a good read, a stop during the wait,
+and through the agent the pedals acting again on the reopened port and a
+port failing four times said once. Each test was shown failing with its
+change taken out. **Not run**: a real sequencer (no /dev/snd/seq here) and
+the FBV, so whether a reopened client reads again after a real -ENOSPC is
+from the review's reading of ALSA, not seen. A link to Sushi taken down by
+hand is made again by a reopen, as it is by a restart. *(2026-12-08)*
+
+**The quantum's one-line rollback made one line, and what was left of it
+(review of the quantum piece).** *Before:* four tests in `test_quantum.py`
+pinned a literal 128, so `QUANTUM = 256` turned CI red; nothing showed that
+`prepare_launch` hands its quantum to `plan_children` (taken out, every test
+still passed, and the state file would say 64 while the rig ran at the
+default); doctor expected the default of an orphaned rig, whose quantum
+`describe_rig` does not say, and blamed an override; an unlinked Carla that
+would not stop was answered with `pid` None, as if none ran; `quantum_requested`
+outliving a later change of `QUANTUM` was not said; and a few figures still
+spoke of 256. *Now:* those tests are written in terms of `QUANTUM`, and the
+pin checks only that it is one of `QUANTA`; with `QUANTUM = 256` the whole
+non-UI suite passed (the one failure, `test_rigfile`'s midi-map load, needs a
+`./sushi` this checkout lacks, and fails at 128 alike). A test calls the real
+`prepare_launch` with `quantum=64` on a frozen rig and finds 64 asked of Sushi,
+the amp and the recorder. Doctor reads an orphaned rig's quantum from the
+state file (256 when it has none). The surviving Carla's pid is returned.
+commands.md says a quantum asked for stays asked for, and that `down` then
+`up` clears it. The ramp's margin, the design note's buffer, the take offset
+(measured at 256) and the play log's `event` row are worded for 128; the hung
+stop's bound is 1.5 s. Each new test was shown failing with its change taken
+out. **Not run**: anything on the rig. *(2026-12-08)*
+
+**The MIDI reopen said each fault, and kept its link (review of B7).**
+*Before:* what the reopen had said was kept for the whole listening, so after
+one fault and its recovery a second fault was silent, and the last line on
+stderr said "read again" over dead pedals; a reopen that found the pedal
+unplugged kept `reopen_in` while it waited, and never said "read again" once
+it was plugged in; nothing showed the reopen asked for the link to Sushi
+again. *Now:* a fault is said at the listener's first failure, which starts
+again only after 30 s of reading, and its recovery once, from whether the
+failure was said rather than from the port's state; waiting for an unplugged
+pedal clears `reopen_in`. A link to Sushi taken down by hand comes back with
+the reopened port, as it does with a restart: said in `AlsaPort`'s docstring,
+its problem text and the docs. Tested: fault, recovery, fault, recovery as
+four lines and a flap as none; an unplugged reopen waiting untimed and said
+when it reads; the reopen asking for the same link, through the listener and
+the agent; and a reopened `AlsaPort` subscribing to the FBV again through the
+stand-in for alsa-midi. The first two were shown failing on the code
+before; the link tests with the link dropped from the reopen, and the
+`AlsaPort` one with the reopen taken out.
+**Not run**: a real sequencer and the FBV. *(2026-12-08)*
 
 **The agent keeps the setlist through a stop.** The page's own copy of
 the setlist playing (above, in this browser only) is replaced by the

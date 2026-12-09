@@ -10,6 +10,7 @@ rediscovered by ear.
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -662,16 +663,191 @@ def test_an_override_works_on_a_config_that_has_never_had_an_amp(tmp_path):
     assert prepare(config, root, root / "run", "M.nam")["model"] == "amp/models/M.nam"
 
 
-def test_a_missing_model_still_refuses_loudly(tmp_path):
+def test_the_dry_ports_are_what_fed_the_amp_and_what_the_amp_fed():
+    """What the guitar is linked to when the amp exits (the rig review of 4
+    Dec, B1): every node the guitar's port is saved under, and each Sushi
+    input NAM's output fed, read off the amp patchbay. The tuner's dry tap
+    is no input the amp fed, so it is not one."""
+    from sushi_rig.amp import amp_patchbay, dry_ports
+
+    base = """<patchbay name="rig" version="0.9.0"><items>
+  <item node-type="pipewire" port-type="pipewire-audio">
+   <output node="iD14 Multichannel" port="Audient iD14:capture_AUX0"/>
+   <input node="sushi" port="sushi:audio_input_0"/>
+  </item>
+  <item node-type="pipewire" port-type="pipewire-audio">
+   <output node="iD14 Pro" port="Audient iD14:capture_AUX0"/>
+   <input node="sushi" port="sushi:audio_input_1"/>
+  </item>
+  <item node-type="pipewire" port-type="pipewire-audio">
+   <output node="iD14 Multichannel" port="Audient iD14:capture_AUX0"/>
+   <input node="sushi" port="sushi:audio_input_7"/>
+  </item>
+  <item node-type="pipewire" port-type="pipewire-audio">
+   <output node="sushi" port="sushi:audio_output_0"/>
+   <input node="iD14 Multichannel" port="Audient iD14:playback_FL"/>
+  </item>
+</items></patchbay>"""
+    wired = amp_patchbay(base, "Audient iD14:capture_AUX0", dry_inputs=["sushi:audio_input_7"])
+    assert dry_ports(wired) == (["Audient iD14:capture_AUX0"], ["sushi:audio_input_0", "sushi:audio_input_1"])
+    assert dry_ports(base) == ([], []), "no amp in it: nothing to link dry"
+
+
+def test_linking_dry_runs_pw_link_by_the_live_names_and_unlinking_takes_them_away(tmp_path, monkeypatch):
+    """`amp_live.link_dry` and `unlink_dry` with a stand-in `pw-link` on
+    PATH that logs what it was asked and fails for one sink: each Sushi input
+    the amp fed gets the guitar by the names `pw-link -l` lists, a link that
+    exists counts, and what could not be linked is said. Real PipeWire is in
+    MANIFEST.md's run, not here."""
+    from sushi_rig import amp_live, patchbay as patchbay_module
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    asked = tmp_path / "asked"
+    (bin_dir / "pw-link").write_text(
+        "#!/bin/sh\n"
+        f"echo \"$*\" >> {asked}\n"
+        '[ "$1" = -d ] && exit 0\n'
+        'case "$*" in *audio_input_1*) echo "failed to link ports: File exists" >&2; exit 1;; esac\n'
+        'case "$*" in *audio_input_2*) echo "failed to link ports: Invalid argument" >&2; exit 1;; esac\n'
+        "exit 0\n")
+    (bin_dir / "pw-link").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", lambda *a, **k: "[]")
+    monkeypatch.setattr(patchbay_module, "live_port_names", lambda dump: {
+        "Audient iD14:capture_AUX0": ["alsa_input.usb-Audient:capture_AUX0"],
+        **{f"sushi:audio_input_{i}": [f"sushi:audio_input_{i}"] for i in range(3)}})
+    wired = tmp_path / "rig-amp.qpwgraph"
+    wired.write_text("""<patchbay name="rig" version="0.9.0"><items>
+  <item><output node="iD14" port="Audient iD14:capture_AUX0"/><input node="NAM" port="NAM:Input"/></item>
+  <item><output node="NAM" port="NAM:Output"/><input node="sushi" port="sushi:audio_input_0"/></item>
+  <item><output node="NAM" port="NAM:Output"/><input node="sushi" port="sushi:audio_input_1"/></item>
+  <item><output node="NAM" port="NAM:Output"/><input node="sushi" port="sushi:audio_input_2"/></item>
+  <item><output node="NAM" port="NAM:Output"/><input node="sushi" port="sushi:audio_input_9"/></item>
+</items></patchbay>""")
+    done = amp_live.link_dry(wired)
+    guitar = "alsa_input.usb-Audient:capture_AUX0"
+    assert done["links"] == [(guitar, "sushi:audio_input_0"), (guitar, "sushi:audio_input_1")]
+    assert done["problems"] == [
+        f"not linked dry: pw-link {guitar} sushi:audio_input_2: failed to link ports: Invalid argument",
+        "not linked dry: sushi:audio_input_9 is not in the graph"]
+    assert asked.read_text().splitlines() == [f"{guitar} sushi:audio_input_{i}" for i in range(3)]
+    asked.unlink()
+    assert amp_live.unlink_dry(done["links"]) == []
+    assert asked.read_text().splitlines() == [f"-d {guitar} sushi:audio_input_{i}" for i in range(2)]
+
+
+def test_linking_dry_keeps_the_links_made_when_a_pw_link_hangs(tmp_path, monkeypatch):
+    """Review of #329: `link_dry` let a `pw-link` that timed out (or could
+    not be run) out of the loop, so the links already made were lost to
+    the supervisor, which then could not take them away before Carla came
+    back. Each call is caught now, as `unlink_dry` catches its own."""
+    from sushi_rig import amp_live, patchbay as patchbay_module, qpwgraph
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "pw-link").write_text(
+        "#!/bin/sh\n"
+        'case "$*" in *audio_input_1*) exec sleep 30;; esac\n'
+        "exit 0\n")
+    (bin_dir / "pw-link").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setattr(qpwgraph, "PATCHBAY_TIMEOUT", 0.5)
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", lambda *a, **k: "[]")
+    monkeypatch.setattr(patchbay_module, "live_port_names", lambda dump: {
+        "Audient iD14:capture_AUX0": ["guitar"], **{f"sushi:audio_input_{i}": [f"sushi:audio_input_{i}"] for i in range(2)}})
+    wired = tmp_path / "rig-amp.qpwgraph"
+    wired.write_text("""<patchbay name="rig" version="0.9.0"><items>
+  <item><output node="iD14" port="Audient iD14:capture_AUX0"/><input node="NAM" port="NAM:Input"/></item>
+  <item><output node="NAM" port="NAM:Output"/><input node="sushi" port="sushi:audio_input_0"/></item>
+  <item><output node="NAM" port="NAM:Output"/><input node="sushi" port="sushi:audio_input_1"/></item>
+</items></patchbay>""")
+    done = amp_live.link_dry(wired)
+    assert done["links"] == [("guitar", "sushi:audio_input_0")]
+    [problem] = done["problems"]
+    assert problem.startswith("not linked dry: pw-link guitar sushi:audio_input_1: ") and "timed out" in problem
+
+
+def test_the_dry_links_looked_at_again_are_those_pw_link_no_longer_lists(tmp_path, monkeypatch):
+    """`amp_live.dry_links_gone` (review of #329): the links `pw-link -l`
+    lists, under either end, are there; the rest are gone; a `pw-link` that
+    fails is a look that could not be taken, never "all gone"."""
+    from sushi_rig import amp_live, qpwgraph
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "pw-link").write_text(
+        "#!/bin/sh\n"
+        f"[ -e {tmp_path / 'fail'} ] && exit 3\n"
+        "printf 'guitar\\n  |-> sushi:audio_input_0\\nsushi:audio_input_2\\n  |<- guitar\\n'\n")
+    (bin_dir / "pw-link").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    links = [("guitar", f"sushi:audio_input_{i}") for i in range(3)]
+    assert amp_live.dry_links_gone(links) == [("guitar", "sushi:audio_input_1")]
+    (tmp_path / "fail").touch()
+    with pytest.raises(qpwgraph.GraphUnreadable):
+        amp_live.dry_links_gone(links)
+
+
+def test_an_amp_that_exits_at_start_is_not_said_to_leave_the_guitar_dry():
+    """Review of #329: the start's warning said "the guitar is running dry"
+    of an amp that exited as the rig came up, while the guitar, patched
+    through the amp, was silent until something linked it dry, which only a
+    rig the agent holds does (and says, in its own words)."""
+    from sushi_rig import rig
+
+    from pathlib import Path
+
+    said = rig.startup_exit_problem("amp", 1, Path("/run/logs"))
+    assert "NO AMP in the signal path" in said, "what the agent matches the amp's warnings by"
+    assert "running dry" not in said
+    assert "silent unless it is linked dry" in said
+
+
+@pytest.mark.parametrize("state, config, said", [
+    ({"amp_model": None, "amp_requested": True}, {"_amp": {"model": "amp/models/Gone.nam"}},
+     "its model (amp/models/Gone.nam) could not be found when it started"),
+    ({"amp_model": None, "amp_requested": True, "amp_model_requested": "Gone.nam"}, {"tracks": []},
+     "its model (Gone.nam) could not be found when it started"),
+    ({"amp_model": None, "amp_requested": True}, {"tracks": []}, "its config has no _amp"),
+    ({"amp_model": None, "amp_requested": True}, None, "its config has no _amp"),
+])
+def test_a_rig_with_no_carla_says_whether_its_model_was_missing_or_it_has_no_amp(state, config, said):
+    """Review of #329: a rig started with its model's file missing starts
+    dry (B1), and GET /amp said "its config has no _amp" of it."""
+    from sushi_rig import amp_live
+
+    problem = amp_live.amp_problem(state, {"running": True, "children": {"sushi": {}}}, writing=False,
+                                   config=config)
+    assert problem.code == "no_amp" and said in str(problem)
+
+
+def test_a_dead_carla_is_said_to_come_back_by_the_amp_restart():
+    from sushi_rig import amp_live
+
+    problem = amp_live.amp_problem({"amp_model": "amp/models/A.nam"},
+                                   {"running": True, "children": {"amp": {"pid": 5, "alive": False}}}, writing=True)
+    assert problem.code == "carla_down" and "POST /amp/restart" in str(problem)
+
+
+def test_a_missing_model_starts_no_carla_and_says_so_loudly(tmp_path):
     """A Carla started without its model processes silence while looking
-    healthy — the loudness has to survive the move into prepare()."""
-    from sushi_rig.amp import AmpError, prepare
+    healthy — the loudness has to survive the move into prepare(). Until the
+    rig review of 4 Dec (B1) that loudness was a refusal of the whole rig,
+    so a model renamed or deleted was no sound at all. Now no Carla is
+    planned (no project), the rig keeps its base patchbay, which plays the
+    guitar dry, and a warning the page boxes as "No amp" names the file."""
+    from sushi_rig.amp import prepare
 
     root = _rig_tree(tmp_path)
     config = root / "c.json"
     config.write_text(json.dumps({"_amp": {"model": "amp/models/gone.nam", "parameters": {}}}))
-    with pytest.raises(AmpError, match="not found"):
-        prepare(config, root, root / "run")
+    prepared = prepare(config, root, root / "run")
+    assert "project" not in prepared and "patchbay" not in prepared, "no Carla, and the base patchbay"
+    assert not (root / "run" / "amp.carxp").exists()
+    [warning] = prepared["warnings"]
+    assert warning.startswith("NO AMP: the rig started without it, and the guitar plays DRY")
+    assert "amp model not found" in warning and "gone.nam" in warning
 
 
 def test_replaying_a_saved_amp_sends_what_is_valid_and_then_names_what_was_not(monkeypatch):

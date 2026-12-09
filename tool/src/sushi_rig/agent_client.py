@@ -197,6 +197,8 @@ def lifecycle_request(command: str, args: Any) -> tuple[str, dict[str, Any]]:
             # `up --no-setlist`: none, not even the setlist the rig was
             # playing when it stopped, which an `up` naming none plays on in.
             body["setlist"] = None
+        if getattr(args, "quantum", None) is not None:
+            body["quantum"] = args.quantum  # `up --quantum N`: sent only when asked
         return "/rig/up", body
     if command == "down":
         return "/rig/down", {"force": args.force}
@@ -206,6 +208,8 @@ def lifecycle_request(command: str, args: Any) -> tuple[str, dict[str, Any]]:
         body = {"discard": True} if getattr(args, "discard", False) else {}
         if getattr(args, "amp_on", False):
             body["amp"] = True  # `restart --amp` (#246): the amp back on a run started with --no-amp
+        if getattr(args, "quantum", None) is not None:
+            body["quantum"] = args.quantum  # `restart --quantum N`
         return "/rig/restart", body
     raise ValueError(f"not a lifecycle command: {command!r}")
 

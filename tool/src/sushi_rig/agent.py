@@ -55,6 +55,8 @@ its listener are retired (#139, #218); the page is the control surface.
     GET  /amp/models    amp/models, each model's rate and whether it can be played
     POST /amp/parameter {"name", "value"}   value in the parameter's own unit (dB), clamped and said
     POST /amp/model     {"model"} -- restarts Carla alone, so THE SOUND STOPS for a moment
+    POST /amp/restart   {} -- Carla alone again on its model, after it exited (the guitar plays
+                        dry until then); THE SOUND STOPS for a moment
     POST /rig/save      {"name"?} -- the running rig into its own rig file, or as a new one (S4);
                         written, never committed
     GET  /record        the recorder: idle (and the name a take without one would get), recording (name, started, elapsed, stems), or unavailable and why
@@ -921,7 +923,7 @@ def rebinding_refusal(host: str | None, names: Any) -> str | None:
 
 def lifecycle_arguments(
     command: str, body: dict[str, Any] | None, *, local: bool = False, machine: str | None = None,
-    muted: bool = False, setlist: tuple[str, int] | None = None,
+    muted: bool = False, setlist: tuple[str, int] | None = None, quantum: int | None = None,
 ) -> list[str]:
     """The CLI arguments for one lifecycle request, or `AgentError`.
 
@@ -949,6 +951,11 @@ def lifecycle_arguments(
     a path; whether that file is there is not `up`'s to refuse. `"setlist":
     null` asks for none, which changes no argument: it tells the agent not
     to play on in the setlist the rig was playing when it stopped.
+
+    `quantum` is `up --quantum N`, the quantum the run asks PipeWire for,
+    one of `rig.QUANTA`: a switch by restart passes the one the run asked
+    for, and a request to `up` or `restart` may ask with `"quantum": N`.
+    Without it a start takes `rig.QUANTUM`, and a restart keeps the run's.
     """
     if body is None:
         body = {}
@@ -962,6 +969,16 @@ def lifecycle_arguments(
         if not isinstance(value, bool):
             raise AgentError(f"{name!r} must be true or false, not {value!r}")
         return value
+
+    def asked_quantum() -> list[str]:
+        from .rig import quantum_refusal
+
+        value = body["quantum"] if "quantum" in body else quantum
+        if value is None:
+            return []
+        if quantum_refusal(value):
+            raise AgentError(f"'quantum': {quantum_refusal(value)}")
+        return ["--quantum", str(value)]
 
     if command == "up":
         # Required, with no default: against an idle agent a stray body-less
@@ -1042,7 +1059,7 @@ def lifecycle_arguments(
             if not isinstance(machine, str) or not machine.startswith("/") or any(c in machine for c in "\n\r\0"):
                 raise AgentError(f"invalid machine file {machine!r}: an absolute path, on one line")
             args += ["--machine", machine]
-        return args
+        return args + asked_quantum()
     if command == "down":
         return ["down", "--force"] if flag("force", False) else ["down"]
     flag("discard", False)  # checked for its type; read by the route
@@ -1050,7 +1067,7 @@ def lifecycle_arguments(
     # started with --no-amp, which every restart and switch of the same rig
     # otherwise keeps (`rig.restart_arguments`). False is the default, a
     # restart as the run was asked for.
-    return ["restart", "--amp"] if flag("amp", False) else ["restart"]
+    return (["restart", "--amp"] if flag("amp", False) else ["restart"]) + asked_quantum()
 
 
 # --------------------------------------------------------------------------- #
@@ -2207,6 +2224,10 @@ class Agent:
         self.playlog = playlog
         # A crash the supervisor sees is pushed to the open pages (#139).
         self.supervisor.changed = lambda: self.events.publish("supervisor")
+        # A Sushi whose calls have timed out and not returned is not
+        # answering: a `down` or `restart` kills it after half a second
+        # rather than waiting out six of signals it will not act on (B5).
+        self.supervisor.sushi_hung = lambda: self.stuck_live_calls > 0
         # A lifecycle step is CLI arguments (`lifecycle_arguments`), run by the
         # supervisor in this process (#29); a test stands in a runner instead.
         self.run = run or self.supervisor.run
@@ -3946,13 +3967,17 @@ class Agent:
             return
         try:
             mine = self.run == getattr(self.supervisor, "run", None)
+            held = getattr(self.supervisor, "held", None) if mine else None
+            # The quantum the run that began asked for (`rig.Launch.quantum`).
+            asked = getattr(getattr(held, "launch", None), "quantum", None)
             self.playlog.lifecycle(
                 args[0], ok=outcome.ok, seconds=time.monotonic() - began,
                 marks=list(getattr(self.supervisor, "marks", None) or []) if mine else [],
                 rig=args[1] if args[0] == "up" and len(args) > 1 else was,
                 reason=None if outcome.ok else outcome.reason,
                 cause=getattr(outcome, "cause", None),
-                started=outcome.ok or getattr(outcome, "back", None) is not None)
+                started=outcome.ok or getattr(outcome, "back", None) is not None,
+                quantum=asked if isinstance(asked, int) and args[0] in ("up", "restart") else None)
         except Exception:  # noqa: BLE001 -- never the agent's problem
             pass
 
@@ -4745,6 +4770,10 @@ class Agent:
         # Why each port's pedal is not plugged in, by feed, while it is not:
         # said again if a swapped plan changes whether the rig needs it.
         self._midi_absence: dict[int, str] = {}
+        # The ports whose read failure (B7) was said on stderr and whose
+        # reading again is still to be said, by feed: each fault and each
+        # recovery is said once, whatever state the port is in by then.
+        self._midi_recovery_owed: set[int] = set()
         # The ports the plans since the rig came up asked to link to Sushi
         # (#210's review): one a re-plan drops has its agent link taken down.
         self._midi_links: set[str] = set()
@@ -4961,6 +4990,7 @@ class Agent:
         self._midi_plan = plan
         self._midi_switches = {}
         self._midi_absence = {}
+        self._midi_recovery_owed = set()
         self._midi.update(
             state="opening", reason=None, rig=plan.rig, controller=plan.controller, port=plan.port,
             bindings=[b.describe() for feed in plan.feeds for b in feed.bindings.controls],
@@ -4984,6 +5014,7 @@ class Agent:
                 on_absent=functools.partial(self._midi_absent, generation, index),
                 link=feed.sushi_port,
                 on_link=functools.partial(self._midi_linked, generation, index),
+                on_reopen=functools.partial(self._midi_reopening, generation, index),
             ))
         for listener in self._listeners:
             listener.start()
@@ -5032,8 +5063,41 @@ class Agent:
     def _midi_opened(self, generation: int, feed: int = 0) -> None:
         if generation == self._midi_generation:
             self._midi_absence.pop(feed, None)
-            self._midi["feeds"][feed].update(state="listening", problem=None, reason=None)
+            entry = self._midi["feeds"][feed]
+            if feed in self._midi_recovery_owed:
+                # Read again after `_midi_reopening` said it failed, whether
+                # straight from `failed` or from waiting for a pedal a reopen
+                # found unplugged; `read_failures` keeps the count.
+                self._midi_recovery_owed.discard(feed)
+                port, _ = self._midi_who(feed)
+                self._midi_say(f"MIDI port {port!r} is read again, reopened after "
+                               f"{entry.get('read_failures', 0)} failed read(s)")
+            entry.update(state="listening", problem=None, reason=None, reopen_in=None)
             self._midi_feed_state()
+
+    def _midi_reopening(self, generation: int, feed: int, exc: BaseException, failures: int,
+                        wait: float) -> None:
+        """Port `feed` failed to read, or to open again after that: its
+        listener closed it and opens it again in `wait` seconds (B7: one read
+        error, the sequencer's input overflowing say, turned the pedals off
+        until a restart). Said on stderr at the first failure of a fault, the
+        listener's `failures` 1, and counted after (`read_failures`, in
+        /health), so a port that fails for good is not a line every 5 s. The
+        listener starts `failures` again only after a good while reading, so
+        a port that flaps is said once too."""
+        if generation != self._midi_generation:
+            return
+        entry = self._midi["feeds"][feed]
+        entry["read_failures"] = entry.get("read_failures", 0) + 1
+        port, who = self._midi_who(feed)
+        problem = (f"stopped reading MIDI port {port!r}, {who}: {exc}. Opening it again in {wait:g} s "
+                   f"({entry['read_failures']} failed read(s) or reopen(s) so far); bypass and rig switching "
+                   "from the pedals on it are off until it reads again")
+        entry.update(state="failed", problem=problem, reopen_in=wait)
+        if failures == 1:
+            self._midi_recovery_owed.add(feed)
+            self._midi_say(problem)
+        self._midi_feed_state()
 
     def _midi_linked(self, generation: int, feed: int, linked: bool, reason: str) -> None:
         """Port `feed`'s pedal is linked to Sushi's MIDI input, or not (#210):
@@ -5069,6 +5133,8 @@ class Agent:
             return
         self._midi_absence[feed] = reason  # what to say again if the plan's `required` changes
         entry = self._midi["feeds"][feed]
+        if "reopen_in" in entry:
+            entry["reopen_in"] = None  # a reopen found it unplugged: no longer timed, waited for
         if not entry["required"]:
             entry.update(state="absent", reason=f"not connected: {reason}", problem=None)
         else:
@@ -6647,6 +6713,7 @@ class Agent:
         app.router.add_get("/amp/models", self.amp_models_route)
         app.router.add_post("/amp/parameter", self.amp_parameter_route)
         app.router.add_post("/amp/model", self.amp_model_route)
+        app.router.add_post("/amp/restart", self.amp_restart_route)
         app.router.add_post("/amp/add", self.amp_add_route)
 
     def _amp_root(self) -> Path:
@@ -6683,6 +6750,12 @@ class Agent:
         described = self.describe()
         state = await asyncio.to_thread(self.switching.read_state) or {}
         problem = amp_live.amp_problem(state, described, writing=writing)
+        if (problem is not None and problem.code == "no_amp" and state.get("amp_requested") is not False
+                and not state.get("amp_model")):
+            # No Carla and no model recorded: a config with no `_amp`, or
+            # one whose model was missing at the start; the config says.
+            config = await asyncio.to_thread(self._read_running_config, state)
+            problem = amp_live.amp_problem(state, described, writing=writing, config=config)
         if problem is not None:
             raise problem
         if self._amp is None or self._amp.run != amp_live.run_of(state):
@@ -6963,6 +7036,80 @@ class Agent:
         answer = await self._change_model(request, override, path)
         return web.json_response(answer, status=200 if answer["ok"] else 502)
 
+    async def amp_restart_route(self, request):
+        """`POST /amp/restart`: start Carla again alone, on the model it
+        plays, with the knobs last sent (`Supervisor.restart_amp`), for an
+        amp that exited, while the guitar plays dry (the rig review of 4
+        Dec, B1), or one that misbehaves. **The sound stops** while Carla
+        starts: the dry links go first, so the dry guitar never sounds
+        under the amped one. The rest of the rig plays on, and nothing is
+        logged for Undo, since nothing about the rig changes. Refused before
+        anything is touched: 409 `busy`, `no_rig`, `no_amp`, `not_held` (a
+        rig this agent did not start), `model_missing` (the model's file is
+        gone: the guitar plays on as it is), `dry_stuck` (a dry link would
+        not go, so no Carla was started beside it). A restart that fails is
+        502, with `restored` and what became of the guitar in `reason`,
+        `not_linked` among them (Carla started unlinked and was stopped
+        again, the guitar dry again); the model it played coming back at the second try is 200,
+        `"restored": true` (the review of #329)."""
+        from .amp import AmpError, carla_project, resolve_model
+
+        self._refuse_while_busy()
+        async with self._lock:
+            self.busy = "amp_restart"
+            try:
+                async with self._amp_lock:
+                    try:
+                        amp, _, _ = await self._amp_now(writing=False)
+                    except amp_live.AmpRefused as exc:
+                        raise self._amp_http(exc)
+                    if self.supervisor is None or not self._amp_held():
+                        raise self._amp_http(amp_live.AmpRefused(
+                            "this agent did not start the running rig (it was started with 'up --direct', or "
+                            "by an agent before this one), so it cannot restart its Carla alone: restart the "
+                            "rig (POST /rig/restart)", 409, "not_held"))
+                    try:
+                        path = resolve_model(amp.model or "", self._amp_root())
+                    except AmpError as exc:
+                        raise self._amp_http(amp_live.AmpRefused(
+                            f"the amp was not restarted, and the guitar plays on as it is: "
+                            f"{str(exc).splitlines()[0]}", 409, "model_missing"))
+                    started = self.clock()
+                    print("sushi-rig agent: restarting the amp alone: THE SOUND STOPS while Carla starts",
+                          file=sys.stderr, flush=True)
+                    result = await self.supervisor.restart_amp(
+                        carla_project(path), dict(amp.values), model=None, override=None)
+                    seconds = round(self.clock() - started, 3)
+                    if result.pid is not None:
+                        # A Carla this restart started plays (`AmpRestart.pid`).
+                        self._amp_restarted_warnings(list(result.problems))
+                    if result.refused:
+                        raise self._amp_http(amp_live.AmpRefused(result.reason, 409, result.code))
+                    # The model it played came back at the second try: for
+                    # this route, which asks for nothing else, the amp plays
+                    # again (the review of #329), so not a 502 or a last error.
+                    again = result.restored is True and result.code == "did_not_start"
+                    self._playlog_call("event", "amp_restart", seconds=seconds, ok=result.ok or again,
+                                       problems=len(result.problems))
+                    self._playlog_call("graph_changed", "amp_restart")
+                    if not result.ok and not again:
+                        said = f"the amp was not restarted: {result.reason}"
+                        print(f"sushi-rig agent: {said}", file=sys.stderr, flush=True)
+                        self._remember([request.method, request.path], said, kind="lifecycle")
+                        return web.json_response({
+                            "ok": False, "status": 502, "code": result.code, "reason": said,
+                            "restored": result.restored, "problems": list(result.problems), "seconds": seconds,
+                        }, status=502)
+                    return web.json_response({
+                        "ok": True, "pid": result.pid, "problems": list(result.problems), "seconds": seconds,
+                        **({"restored": True} if again else {}),
+                        "message": f"the amp plays {path.name} again"
+                                   + (f", at the second try (the first: {result.reason})" if again else "")
+                                   + f". The sound stopped for {seconds:g} s while Carla started; the rest of "
+                                   "the rig played on"})
+            finally:
+                self.busy = None
+
     async def amp_add_route(self, request):
         """`POST /amp/add {"model", "rig"?, "discard"?}` (#246's cause 1):
         give the running rig, whose file has no `amp:`, an amp, and play it.
@@ -7167,19 +7314,23 @@ class Agent:
                     result = await self.supervisor.restart_amp(
                         carla_project(path), dict(amp.values), model=stored, override=recorded)
                     seconds = round(self.clock() - started, 3)
-                    if result.ok or result.restored:
+                    if result.pid is not None:
                         # Carla plays again, the new model or the old: what
                         # the start warned of the amp is no longer so (#246's
                         # review), and the run's `started_at` is unchanged
                         # (`rig.amp_restarted_state`), so it would stay.
                         self._amp_restarted_warnings(list(result.problems))
-                    if not result.ok:
-                        if result.restored is None and result.pid is None:
+                    unlinked = not result.ok and result.code == "not_linked" and result.restored is None
+                    if not result.ok and not unlinked:
+                        if result.refused:
                             # Refused before Carla was touched, each with its own code
                             # (`AmpRestart.code`): nothing changed, nothing to remember.
                             raise self._amp_http(amp_live.AmpRefused(result.reason, 409, result.code))
+                        # A previous model that came back unlinked was stopped
+                        # again (`not_linked`): not "brought back" (B5's review).
+                        back = result.restored and result.code != "not_linked"
                         said = (f"the amp's model was not changed to {path.name}: {result.reason}"
-                                + ("; the previous model was brought back" if result.restored else ""))
+                                + ("; the previous model was brought back" if back else ""))
                         print(f"sushi-rig agent: {said}", file=sys.stderr, flush=True)
                         self._remember([origin.method, origin.path], said, kind="lifecycle")
                         return {"ok": False, "status": 502, "code": result.code, "reason": said,
@@ -7192,9 +7343,21 @@ class Agent:
                     else:
                         entry = self._record("undo", {"of": "amp_model", "model": stored}, previous,
                                              undoes=undoing[0])
-                    self._playlog_call("event", "amp_restart", seconds=seconds, ok=True,
+                    self._playlog_call("event", "amp_restart", seconds=seconds, ok=result.ok,
                                        problems=len(result.problems))
                     self._playlog_call("graph_changed", "amp_restart")
+                    if unlinked:
+                        # The new model is recorded as the rig's, but Carla
+                        # came up unlinked and was stopped again: the change
+                        # is made (and undone as one), the guitar is dry
+                        # again (the reviews of #329 and B5).
+                        said = f"the amp's model was changed to {path.name}: {result.reason}"
+                        print(f"sushi-rig agent: {said}", file=sys.stderr, flush=True)
+                        self._remember([origin.method, origin.path], said, kind="lifecycle")
+                        return {"ok": False, "status": 502, "code": result.code, "reason": said,
+                                "changed": True, **entry, "restored": None, "pid": result.pid,
+                                "problems": list(result.problems), "seconds": seconds,
+                                **({"take": take} if take is not None else {})}
                     return {"ok": True, "changed": True, **entry, "seconds": seconds, "pid": result.pid,
                             "problems": list(result.problems), **({"take": take} if take is not None else {}),
                             "message": f"the amp now plays {path.name}. The sound stopped for {seconds:g} s "
@@ -11585,7 +11748,8 @@ def switch_steps(state: dict[str, Any], rig: str) -> list[list[str]]:
     So does Mute all (`--muted`, #224): a muted rig switched by restart
     comes up muted, from its first sample. And the playing setlist
     (`--setlist --song`, #224), at the song the state says: a song change
-    by restart is handed a state already at the song it goes to."""
+    by restart is handed a state already at the song it goes to. And the
+    quantum asked for (`--quantum`), as a restart keeps it."""
     _, options = restart_arguments(state)
     machine = options.get("machine") or state.get("machine")
     up = lifecycle_arguments("up", {
@@ -11593,7 +11757,8 @@ def switch_steps(state: dict[str, Any], rig: str) -> list[list[str]]:
         "amp": options["amp"] or not keeps_no_amp(state, rig),
         "visualiser_tap": options["visualiser_tap"],
     }, machine=_absolute_machine(machine), muted=options.get("muted") is True,
-        setlist=(options["setlist"], options.get("song", 0)) if options.get("setlist") else None)
+        setlist=(options["setlist"], options.get("song", 0)) if options.get("setlist") else None,
+        quantum=options.get("quantum"))
     return [["down"], up]
 
 

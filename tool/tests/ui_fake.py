@@ -83,7 +83,7 @@ real files: `RIG_FILE`, the config `emit_compiled` makes of it (what `up
 --rig` would load), and a machine file (`MACHINE_FILE`). The takes are real
 folders, real stems and real take.yaml in a temporary folder. Invented: the
 machine file's port names, the engine (`Pushing`: forty blocks of a level per
-column, pushed at RECORD, so every take is 0.21 s however long it ran), and
+column, pushed at RECORD, so every take is forty quanta, 0.11 s at 128, however long it ran), and
 the clock the recorder times a take by (`FakeClock`, which a test moves), so
 the elapsed time is the test's to set. Nothing here is JACK or PipeWire.
 
