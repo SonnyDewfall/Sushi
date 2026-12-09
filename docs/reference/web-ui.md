@@ -81,8 +81,9 @@ From the top:
   own words are in each lamp's `title`, never on the screen. A red lamp
   ignores a dismissal in Messages, which hides what is said, not that it is
   so. Beside the rig's state, "Unmeasured" says that up is not proof of
-  sound (#49, #316). While a /health answer is slow, past 4 s, that place
-  says so and counts ("Slow · 6 s"), and the desk keeps what the agent said
+  sound (#49, #316). While the poll is slow, past 4 s, whichever of its
+  questions waits (/health, /live, /live/plugins), that place says so and
+  counts ("Slow · 6 s"), and the desk keeps what the agent said
   last: its keys, its lamps, Mute all, the record clock and the visualiser
   (review of #345: on the rig /health can take seconds). Once one is given
   up, at 15 s, the agent is not answering: that place says when it was last
@@ -96,7 +97,10 @@ From the top:
   for its input (the Help pages open as pages of their own). While the agent is not answering,
   every key that writes is faded, as the agent being gone has always made
   it, except Mute all: it stays lit as the agent last said and a press is
-  still sent, never faded or unlit on a timeout alone. A
+  still sent, never faded or unlit on a timeout alone. A press of Mute all
+  says "Sending…" on the line while it waits, and is given up at 15 s as
+  "Not confirmed": it may or may not have landed, and the key shows what
+  the agent says next. A
   child of the run that is gone with no crash record (an agent restarted
   and adopting the rig) is red on its lamp, laid out for a laptop or a
   phone alike (B2b).
