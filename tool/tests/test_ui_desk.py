@@ -1641,7 +1641,7 @@ def test_the_agent_last_heard_is_said_while_it_is_not_answering_and_only_then(bl
     assert out["lamp"]["title"] == out["plain"]["title"] + " Last heard from the agent 5 s ago."
     assert out["prompt"] is None
     assert out["slow"] == {"label": "Slow · 6 s", "slow": True, "title": (
-        "The agent has not answered for 6 s. The desk shows what it said last and keeps its keys.")}
+        "No full answer from the rig for 6 s. The desk shows what it said last and keeps its keys.")}
     assert out["slower"] == "Slow · 1 min"
     assert out["downAsked"] == out["heard"]
 

@@ -93,7 +93,8 @@ From the top:
   have limits (`R.requestTimeout`): /health 15 s, /live and /live/plugins
   45 s (longer than the agent's 20 s to reach Sushi and 20 s for its
   snapshot, so a slow Sushi is said in the agent's words), any other 30 s;
-  a write has none, and nor has the visualiser's one read of the roles
+  Mute all's press 15 s; any other write has none, and nor has the
+  visualiser's one read of the roles
   for its input (the Help pages open as pages of their own). While the agent is not answering,
   every key that writes is faded, as the agent being gone has always made
   it, except Mute all: it stays lit as the agent last said and a press is
