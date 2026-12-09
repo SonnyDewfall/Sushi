@@ -84,6 +84,7 @@ import functools
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -128,6 +129,13 @@ GRAPH_MISSES = 2
 # silent with nothing saying so. qpwgraph alive remakes one in about 0.2 s
 # (the review), well inside a look.
 LINKS_EVERY = amp_live.WIRING_EVERY
+# A look finding links missing that the last did not is looked at again this
+# long after, and said only if that look finds the same ones missing (#347's
+# review): qpwgraph remakes a dropped link in about 0.2 s (the review of 4
+# Dec), and a device re-enumerating or changing profile is gone for a moment.
+# Ten times the remake, and a drop is still said within about 12 s. A guess
+# with room in it, not measured on the rig.
+LINKS_SETTLE = 2.0
 
 
 class GraphUnseen(Exception):
@@ -183,6 +191,10 @@ def sushi_graph_problem(timeout: float = GRAPH_TIMEOUT) -> str | None:
         return None
     return ("Sushi is not in the audio graph, though it is running: PipeWire restarted or dropped it, and "
             "the rig is SILENT until it is started again: restart the rig (Save first if you've changed it)")
+
+
+# The start's warning of links not made (`rig._unmade_link_problems`).
+_LINKS_NOT_MADE = re.compile(r"link\(s\) in .* were not made")
 
 
 def _links_now(patchbay: Path, running: set[str]) -> dict[str, Any]:
@@ -609,6 +621,7 @@ class World:
     # every `links_every` seconds while a held rig plays.
     links_look: Callable[[Path, set], dict] = lambda patchbay, running: _links_now(patchbay, running)  # noqa: E731
     links_every: float = LINKS_EVERY
+    links_settle: float = LINKS_SETTLE
 
 
 # --------------------------------------------------------------------------- #
@@ -667,6 +680,12 @@ class Held:
     links_task: "asyncio.Task | None" = None
     links_next: float = 0.0
     links: dict[str, Any] | None = None
+    # The children the look kept as `links` was of, a drop seen once and
+    # waiting to be seen again (`LINKS_SETTLE`), and whether the start
+    # warned of links not made (#347's review).
+    links_running: frozenset = frozenset()
+    links_pending: dict[str, Any] | None = None
+    start_link_warned: bool = False
 
     @property
     def pgid(self) -> int:
@@ -880,6 +899,7 @@ class Supervisor:
                 # warned of above, and now a rig's crashes like any other,
                 # since there is a state file for `restart` to bring back.
                 self._sweep(held)
+                held.start_link_warned = any(_LINKS_NOT_MADE.search(p) for p in problems)
                 held.ready = True
                 for exited in held.startup_exits:
                     # Seen before the state file existed: stamped with the run now.
@@ -1843,6 +1863,8 @@ class Supervisor:
         `World.links_every` seconds, off the watch, while the held rig plays
         and no child of it is being restarted alone (its links are coming
         and going)."""
+        if held.restarting:
+            held.links_pending = None  # a drop seen before is not of the rig after
         if held.stopping or not held.ready or held.restarting:
             return
         if held.links_task is not None and not held.links_task.done():
@@ -1855,39 +1877,75 @@ class Supervisor:
 
     async def _links_look(self, held: Held) -> None:
         """One look at the patchbay's links (B2e), kept for /health as
-        `links`: `linked`, the `missing` links by the names `pw-link -l`
-        lists, the `patchbay` file's name and when (`at`). The children not
-        running are left out as `up` leaves them out, and so is the amp,
-        whose own links are `amp_wiring`'s to say (`_amp_links`, #274).
-        A change is said in the log and pushed to the pages; the same
-        answer again, or a first look finding every link made, is kept
-        quietly. A look that fails is no finding."""
-        running = {name for name, child in list(held.children.items())
-                   if child.exit is None and child.proc.poll() is None and name != "amp"}
+        `links`: `linked`, the `missing` links by the patchbay's own port
+        names (its aliases), the `patchbay` file's name and when (`at`). The
+        children not running are left out as `up` leaves them out, and so is
+        the amp, whose own links are `amp_wiring`'s to say (`_amp_links`,
+        #274). A look that fails is no finding, and one whose children
+        changed while it looked is of a rig that is not there any more.
+
+        Said and pushed (#347's review): a drop once a look `links_settle`
+        seconds later finds the same links missing, not on one look; links
+        made again only when a look over the children that found them missing
+        finds them made, so a child that exits does not make its links "made
+        again"; and not a first look's links the start warned of already.
+        The same answer again is kept quietly."""
+        running = self._links_children(held)
         patchbay = rig_module._patchbay_in(held.launch.children, held.launch.root)
         try:
-            looked = await asyncio.to_thread(self.world.links_look, patchbay, running)
+            looked = await asyncio.to_thread(self.world.links_look, patchbay, set(running))
         except Exception:  # noqa: BLE001 -- a look that cannot be made says nothing either way
             return
         if self.held is not held or held.stopping or not isinstance(looked, dict):
             return
+        if not running <= self._links_children(held):
+            return  # a child it looked for exited while it looked
         said = {"linked": looked.get("linked"), "missing": list(looked.get("missing") or []),
                 "patchbay": patchbay.name, "at": _now()}
         if looked.get("problem"):
             said["problem"] = looked["problem"]
         before = held.links
-        held.links = said
-        if before is not None and (before["linked"], before["missing"]) == (said["linked"], said["missing"]):
+        if said["linked"] is False and not (before is not None and before["linked"] is False
+                                             and before["missing"] == said["missing"]):
+            quiet = before is None and held.start_link_warned
+            pending = held.links_pending
+            if not quiet and (pending is None or pending["missing"] != said["missing"]):
+                held.links_pending = said
+                held.links_next = min(held.links_next, self.world.clock() + self.world.links_settle)
+                return
+            held.links_pending = None
+            held.links, held.links_running = said, running
+            if not quiet:
+                self._say(f"not linked now in {patchbay.name}: {rig_module._links_shown(said['missing'])}. "
+                          f"A channel fed by one is silent; {self._links_advice(held)}")
+            self.changed()
             return
-        if before is None and said["linked"] is True:
-            return  # every link made, as the start found them: nothing to say or push
-        if said["linked"] is False:
-            shown = ", ".join(f"{a} -> {b}" for a, b in said["missing"])
-            self._say(f"not linked now in {patchbay.name}: {shown}. A channel fed by one is silent; "
-                      "qpwgraph makes them again while it runs, so with it gone restart the rig")
-        elif said["linked"] is True and before is not None and before["linked"] is False:
+        held.links_pending = None
+        held.links, made_by = said, held.links_running
+        held.links_running = running
+        if before is None or (before["linked"], before["missing"]) == (said["linked"], said["missing"]):
+            return
+        if said["linked"] is True and before["linked"] is False and made_by <= running:
             self._say(f"every link in {patchbay.name} is made again")
         self.changed()
+
+    @staticmethod
+    def _links_children(held: Held) -> frozenset:
+        """The children a look at the links is of: running, less the amp."""
+        return frozenset(name for name, child in list(held.children.items())
+                         if child.exit is None and child.proc.poll() is None and name != "amp")
+
+    @staticmethod
+    def _links_advice(held: Held) -> str:
+        """What to do about links not made, by whether qpwgraph runs: it
+        links a device that comes back by itself, and it makes nothing when
+        it is gone."""
+        qpwgraph = held.children.get("qpwgraph")
+        if qpwgraph is not None and qpwgraph.exit is None and qpwgraph.proc.poll() is None:
+            return ("qpwgraph is running and has not made them: a device missing from the graph (an "
+                    "interface unplugged) is linked again when it is back; otherwise restart the rig "
+                    "(Save first if you've changed it)")
+        return "qpwgraph is not running to make them again: restart the rig (Save first if you've changed it)"
 
     def _tap_tick(self, held: Held) -> None:
         """From the watch: a tap no page has held a lease on for the linger is
@@ -1988,8 +2046,12 @@ class Supervisor:
         if self.doing:
             described["doing"] = self.doing
         described["visualiser_tap"] = self.tap_report()
-        # The last look at the patchbay's links (B2e), None before the first.
-        described["links"] = dict(held.links) if held is not None and held.links is not None else None
+        # The last look at the patchbay's links (B2e), None before the first
+        # and for a rig stopping or stuck (#347's review). Kept through an
+        # amp restarted alone: its links are not among them, and no look is
+        # taken while it restarts.
+        described["links"] = (dict(held.links) if held is not None and held.links is not None
+                              and not held.stopping and not held.stuck else None)
         if held is not None:
             holder = held.holder_exit
             described["holds"] = {

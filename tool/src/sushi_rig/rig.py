@@ -1183,7 +1183,9 @@ def _wanted_links(patchbay: Path, running: set[str]) -> list:
 def patchbay_links_now(patchbay: Path, running: set[str]) -> dict[str, Any]:
     """One look at the loaded patchbay's links, with no waiting (the rig
     review's B2e): `{"linked": True, "missing": []}`, `{"linked": False,
-    "missing": [[out, in], ...]}` naming each link the graph lacks once, or
+    "missing": [[out, in], ...]}` naming each link the graph lacks once, by
+    the patchbay's own names for its ports (the aliases saved in the file,
+    which are not always the names `pw-link -l` prints), or
     `{"linked": None, "missing": [], "problem": why}` when it could not be
     looked at. The links wanted are `up`'s (`_wanted_links`); what the
     supervisor asks every `LINKS_EVERY` seconds while a rig plays, since a

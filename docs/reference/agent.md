@@ -174,11 +174,26 @@ not running are left out, and so are the amp's own two, which `amp_wiring`
 says. /health has the last look as `supervisor.links`: `linked` (true, false,
 or null when it could not be looked at, with `problem`), `missing` (each link
 the graph lacks, `[out, in]` by the patchbay's names), the `patchbay` file's
-name and `at`; null before the first look and with no rig held. A change is
-said on stderr ("not linked now in …", "every link in … is made again") and
-pushed to the pages. No look is taken while a child is restarted alone. It
-says, it does not remake: with qpwgraph running a dropped link comes back in
-about 0.2 s; with it gone, a restart makes them. The page does not read
+name and `at`; null before the first look, with no rig held, and for a rig
+stopping or stuck. It is kept through an amp restarted alone, whose links are
+not among them. A change is said on stderr and pushed to the pages:
+
+- links missing ("not linked now in …", at most six named, then "and N
+  more") once a second look `supervisor.LINKS_SETTLE` (2 s) after the first
+  finds the same ones missing, so a link qpwgraph remakes at once, or a
+  device gone for a moment, is not said. The advice follows qpwgraph: running,
+  a device that comes back is linked again by it, otherwise restart the rig;
+  gone, restart the rig (Save first if you've changed it);
+- "every link in … is made again" only when a look over the same children
+  finds them made: a child that exits takes its links out of the wanted ones,
+  and that is the crash's to say, not links made.
+
+A look whose children changed while it was under way is dropped. Links the
+start already warned of ("… link(s) in … were not made") are kept on the
+first look without being said again. No look is taken while a child is
+restarted alone, and a drop seen once before it is looked at afresh after.
+It says, it does not remake: with qpwgraph running a dropped link comes back
+in about 0.2 s; with it gone, a restart makes them. The page does not read
 `links` yet; it belongs to the Links lamp ("Not linked: sushi → monitors").
 **Not run against a real PipeWire**: tested with a stand-in `pw-link -l` and
 looks stood in.
