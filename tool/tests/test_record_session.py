@@ -547,8 +547,10 @@ def test_the_pieces_in_place_make_a_take_session(duo, tmp_path):
     plan = session.plan
     assert [s.filename for s, _ in plan.stems] == [
         "guitar.wav", "guitar-dry.wav", "keys.wav", "keys-dry.wav", "master.wav"]
-    assert (plan.sample_rate, plan.quantum) == (48000, 256)
-    assert session.engine.made_with == (48000, 256)
+    from sushi_rig.rig import QUANTUM
+
+    assert (plan.sample_rate, plan.quantum) == (48000, QUANTUM)
+    assert session.engine.made_with == (48000, QUANTUM)
     assert plan.config_source == "config/rigs/duo.yaml"
     assert plan.rig_path == duo[0] and plan.library_root == tmp_path
     assert plan.takes_dir == tmp_path / "takes"
@@ -583,7 +585,9 @@ def test_with_jack_client_the_default_engine_is_a_capture_engine(duo, tmp_path, 
     monkeypatch.setattr(capture, "load_jack", lambda: object())
     session = session_for(duo, tmp_path, engine=None)
     assert isinstance(session.engine, capture.CaptureEngine)
-    assert (session.engine.sample_rate, session.engine.quantum) == (48000, 256)
+    from sushi_rig.rig import QUANTUM
+
+    assert (session.engine.sample_rate, session.engine.quantum) == (48000, QUANTUM)
 
 
 def test_a_v1_rig_of_tracks_has_no_stems_to_record(tmp_path):
@@ -759,10 +763,11 @@ def test_a_take_of_the_planned_stems_checks_clean(tmp_path, monkeypatch):
 
     from sushi_rig.take import check_take, load_take, wav_info
     from jack_fake import ALIAS, JACK_NAME, JACK_PORTS, FakeJack
+    from sushi_rig.rig import QUANTUM
 
     assert ALIAS not in JACK_PORTS, "the two spellings differ, as they did on the rig"
     levels = {port: (i + 1) / 40 for i, port in enumerate(JACK_PORTS)}
-    jack = FakeJack(levels=levels)
+    jack = FakeJack(levels=levels, blocksize=QUANTUM)  # the graph granting what the rig asks
     jack.install(monkeypatch)
     from sushi_rig.patchbay import jack_port_names
 
@@ -775,7 +780,7 @@ def test_a_take_of_the_planned_stems_checks_clean(tmp_path, monkeypatch):
             rate, quantum, settle_s=0.0, link_retry_s=0.0))
     assert session.start("first-idea") == "recording first-idea"
     for _ in range(40):
-        jack.clients[-1].process(256)
+        jack.clients[-1].process(QUANTUM)
     said = session.stop()
     assert said.startswith("recorded first-idea"), said
     folder = tmp_path / "takes" / "first-idea"
@@ -789,7 +794,7 @@ def test_a_take_of_the_planned_stems_checks_clean(tmp_path, monkeypatch):
 
     dry = read_wav(folder / "guitar-dry.wav").samples
     assert np.allclose(dry, levels[JACK_NAME]), "the dry stem holds the guitar's port, not silence"
-    assert wav_info(folder / "master.wav").frames == 40 * 256
+    assert wav_info(folder / "master.wav").frames == 40 * QUANTUM
 
 
 def test_a_shared_dry_tap_makes_a_take_that_checks_clean(tmp_path):
