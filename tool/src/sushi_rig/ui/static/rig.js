@@ -1365,8 +1365,9 @@ export function duration(seconds) {
 // limit took a busy rig for a gone one (review of #345). /live and
 // /live/plugins 45 s, longer than the agent's own 20 s to reach Sushi and
 // 20 s for its snapshot, so a slow Sushi is said in the agent's words;
-// every other GET 30 s; never for ever. A write has no limit: what it asks
-// (a switch, a restart) can take its time, and it is the agent's to end.
+// every other GET 30 s; never for ever. A write has no limit but Mute all's
+// (`MUTE_TIMEOUT_MS`, 15 s): what it asks (a switch, a restart) can take
+// its time, and it is the agent's to end.
 // In ms, or null for none. The limit covers the body too: headers in time
 // and a body that never ends are the agent not answering, not "200 OK".
 export const HEALTH_SLOW_MS = 4000;
@@ -1413,7 +1414,7 @@ export function deskHeard(health, heardAt, now, pollAt = null) {
     if (!isNumber(pollAt) || now - pollAt < HEALTH_SLOW_MS) return null;
     const ago = agoWords(now - pollAt);
     return { label: `Slow · ${ago}`, slow: true,
-      title: `The agent has not answered for ${ago}. The desk shows what it said last and keeps its keys.` };
+      title: `No full answer from the rig for ${ago}. The desk shows what it said last and keeps its keys.` };
   }
   if (!isNumber(heardAt)) return { label: "Never", title: "The agent has not answered since this page opened." };
   const ago = agoWords(now - heardAt);
