@@ -61,6 +61,11 @@ GRPC_PORT = 51051
 # How long to wait for Sushi's gRPC to start accepting connections.
 GRPC_TIMEOUT = 15.0
 
+# How often `_replay_amp` asks whether Carla's OSC port is up: a local
+# connect, cheap, and the knobs are sent that much sooner (the rig review's
+# C2).
+CARLA_OSC_POLL = 0.05
+
 # The buffer size the rig asks PipeWire for, in samples at the graph rate.
 #
 # This used to be left to whatever the desktop happened to be doing, and on a
@@ -1280,7 +1285,7 @@ def _replay_amp(values: dict[str, float], timeout: float = 5.0) -> None:
     while time.monotonic() < deadline:
         if port_is_open("127.0.0.1", CARLA_OSC_PORT):
             break
-        time.sleep(0.2)
+        time.sleep(CARLA_OSC_POLL)
     else:
         raise RuntimeError("Carla's OSC server never came up")
 

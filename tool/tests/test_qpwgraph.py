@@ -361,3 +361,18 @@ def test_keeping_a_qpwgraph_that_died_starts_it_again_in_the_rigs_group(monkeypa
                          since=0.0, attempts=3, settle=0.0, process_group=4242)
     assert proc is not None and proc.poll() is None
     assert asked == [4242, 4242], "two attempts after the first, each in the rig's group"
+
+
+def test_wait_for_links_looks_again_within_a_tenth_of_a_second(monkeypatch):
+    """The rig review's C2: a second look a whole second after the first was
+    most of a start whose amp's ports came up just after the first."""
+    wanted = [Link("x", "Audient iD14:capture_AUX0", "sushi", "sushi:audio_input_0")]
+    reads = iter([{}, {}, NAMES])
+    slept: list[float] = []
+    monkeypatch.setattr(
+        qpwgraph.subprocess, "run",
+        lambda *a, **k: SimpleNamespace(stdout=PW_LINK_LIST, stderr="", returncode=0),
+    )
+    monkeypatch.setattr(qpwgraph.time, "sleep", slept.append)
+    assert qpwgraph.wait_for_links(wanted, lambda: next(reads), settle=5.0) == []
+    assert len(slept) == 2 and max(slept) <= 0.1, slept

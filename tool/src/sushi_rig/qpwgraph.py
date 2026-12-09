@@ -46,6 +46,14 @@ PATCHBAY_SETTLE = 10.0
 # A bound on each `pw-link` call, so a hung one cannot hold up startup.
 PATCHBAY_TIMEOUT = 2.0
 
+# How long `wait_for_links` sleeps between looks. Every start looked twice
+# when Carla's ports were not up at the first look, so the second second of
+# a start was mostly this sleep; 0.1 s finds the links within about a tenth
+# of a second of their being made (the rig review's C2). Each look is a
+# `pw-link -l` and a `pw-dump`, so a start whose links never come makes a
+# few a second for `PATCHBAY_SETTLE`, where it made one.
+LINKS_POLL = 0.1
+
 
 class GraphUnreadable(OSError):
     """`pw-link` could not answer: a non-zero exit, so its empty output means
@@ -136,7 +144,7 @@ def wait_for_links(
         missing = unmade_links(wanted, read_names(), result.stdout)
         if not missing or time.monotonic() >= deadline:
             return missing
-        time.sleep(1.0)
+        time.sleep(LINKS_POLL)
 
 
 # How long to wait for Sushi's gRPC to start accepting connections.
