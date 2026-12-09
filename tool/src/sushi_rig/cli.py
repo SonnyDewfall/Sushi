@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .emit import emit
 from .live import DEFAULT_GRPC_ADDRESS
-from .rig import DEFAULT_CONFIG_NAME
+from .rig import DEFAULT_CONFIG_NAME, QUANTA as QUANTA_CHOICES, QUANTUM as DEFAULT_QUANTUM
 from .spec import RigSpec
 
 
@@ -1067,6 +1067,12 @@ def _main(argv: list[str] | None = None) -> int:
         help="with --setlist: the song it is at, from 0 (default 0)",
     )
     p.add_argument(
+        "--quantum", metavar="N", type=int, choices=QUANTA_CHOICES,
+        help="the block size the rig asks PipeWire for, in samples at 48 kHz: 64, 128, 256 or 512 "
+        f"(default {DEFAULT_QUANTUM}, rig.QUANTUM). Lower is less latency and more CPU wakeups; "
+        "restart and a switch keep the one asked for",
+    )
+    p.add_argument(
         "--amp-model",
         metavar="NAME",
         help="use this model instead of the one in the config — a filename in "
@@ -1383,6 +1389,11 @@ def _main(argv: list[str] | None = None) -> int:
         "--amp", action="store_true", dest="amp_on",
         help="bring the amp back on a rig started with --no-amp, which a restart otherwise keeps off",
     )
+    p.add_argument(
+        "--quantum", metavar="N", type=int, choices=QUANTA_CHOICES,
+        help="bring the rig back at this block size (64, 128, 256 or 512 samples), kept by the restarts "
+        "after it; without it a restart keeps the one the run asked for",
+    )
     p.add_argument("--direct", action="store_true", help=_DIRECT_HELP)
 
     p = sub.add_parser(
@@ -1685,11 +1696,13 @@ def _main(argv: list[str] | None = None) -> int:
                     **({"muted": True} if getattr(args, "muted", False) else {}),
                     # `--setlist NAME --song N` (#224), likewise.
                     **_setlist_args(args),
+                    **({"quantum": args.quantum} if getattr(args, "quantum", None) is not None else {}),
                 )
             if args.command == "down":
                 return down(args.force)
             if args.command == "restart":
-                return restart(amp=True) if args.amp_on else restart()
+                return restart(**({"amp": True} if args.amp_on else {}),
+                               **({"quantum": args.quantum} if getattr(args, "quantum", None) is not None else {}))
             return status()
         except (RigError, AmpError) as exc:
             sys.exit(str(exc))
