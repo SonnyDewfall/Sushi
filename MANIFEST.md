@@ -11086,11 +11086,12 @@ rig.js, no longer starts a stand-in agent of its own: it opens a page from
 a server of the page's own files, shared by the session, which answers
 nothing else, so a test that does need the agent fails rather than
 passing; 23 tests that read the agent's `/profiles` or `/help` ask for
-`served` now, by name. pip's downloads are cached between runs
+`served` now, by name. The 402 tests of `blank` alone took 218 to 236 s
+before and 68 to 70 s after, here, run twice each, interleaved. pip's downloads are cached between runs
 (`cache: pip`), and Chromium under the playwright version
 (`actions/cache@v6`). Collected ids, before and after, per job: every id
 that ran before runs after, the six shards share none, no browser test runs
-in two jobs, and the only new ids are the 16 added here
+in two jobs, and the only new ids are the 22 added here
 (`tests/test_ci_split.py`, one in `test_ci_rig_python.py`); in the
 container image as well, where `test_probe.py` collects too.
 `tests/test_ci_split.py` holds the three selections to running every kind
