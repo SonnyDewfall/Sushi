@@ -37,8 +37,8 @@ Markdown left showing.
 ## Links
 
 Relative links are rewritten to where the agent serves them: `saving.md#x`
-to `/help/saving#x`, `README.md` to `/help/`, `img/rack.png` to
-`/help/img/rack.png`. A link out of the guide (`../reference/agent.md`) is
+to `/help/saving#x`, `README.md` to `/help/`, `img/desk.png` to
+`/help/img/desk.png`. A link out of the guide (`../reference/agent.md`) is
 not served, since only `docs/guide/` is, so it is shown as its text and the
 file's place in the checkout, not as a link that leads nowhere. Links out to
 the web are kept as they are (http, https and mailto; no other scheme).
@@ -47,9 +47,18 @@ fetched, and the guide must work offline, so it is a link to it instead;
 that, and a picture with no usable `src`, is listed in `Renderer.missing`,
 which test_guide.py requires empty for every page.
 
-Every link to a page carries `?from=`, the screen the guide was opened from
-(`stage`, `rack`, `new-rig` or `desk`), so "Back to the rig" goes back to that
-screen however many pages were read in between.
+Every link to a page carries `?from=`, where the guide was opened from, so
+"Back to the rig" goes back there however many pages were read in between.
+The page sends one: `desk`. The desk is the page at every address and
+width, and its links into the guide (the library's Help tab,
+`deskHelpLinks` in rig.js) all say `from=desk`, which goes back to
+`/#desk`. `stage`, `rack` and `new-rig` are the old screens', which the page
+no longer has and no longer sends. They are still taken, for a guide page
+opened from a link or a bookmark made before: their way back is the old
+address, which the page turns into the desk (`deskAddress` in rig.js):
+`#stage` and `#rack` the desk as it is, `#new-rig` the Rigs tab, with New
+rig's form in Edit. With no `from`, or one not taken, the way back is `/`,
+the desk.
 
 ## What can be served
 
@@ -80,7 +89,9 @@ PREFIX = "/help/"
 PAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 IMAGE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*\.(png|jpe?g|gif|webp)$")
 
-# The screens "Back to the rig" can go back to, by `from`, and where each is.
+# Where "Back to the rig" goes, by `from`. The page sends `desk` alone;
+# the other three are the old screens' addresses, which the page opens as the
+# desk (see "Links" above), kept for a link made before.
 BACK = {"stage": "/#stage", "rack": "/#rack", "new-rig": "/#new-rig", "desk": "/#desk"}
 
 
@@ -103,13 +114,13 @@ def guide_dir() -> Path:
 
 
 def back_from(value: str | None) -> str | None:
-    """The screen a `from` names, or None for anything else. Pure."""
+    """The `from` as taken (one of `BACK`), or None for anything else. Pure."""
     return value if value in BACK else None
 
 
 def back_href(back: str | None) -> str:
-    """Where "Back to the rig" goes: the screen named, else the page, which
-    opens the stage on a phone and the rack on a laptop. Pure."""
+    """Where "Back to the rig" goes: `BACK`'s address for the `from`
+    given, else `/`, the page, which is the desk at every width. Pure."""
     return BACK.get(back or "", "/")
 
 
@@ -248,8 +259,8 @@ def _destination(text: str, i: int) -> tuple[str, int] | None:
 class Renderer:
     """One page's Markdown to HTML. `pages` is the guide's page names, for
     knowing which `.md` links lead to a page served; `images` its picture
-    names; `back` the screen the guide was opened from, carried on every
-    link to a page."""
+    names; `back` the `from` the guide was opened with (`desk` from the
+    page), carried on every link to a page."""
 
     def __init__(self, pages: set[str], images: set[str], back: str | None = None):
         self.pages = pages
