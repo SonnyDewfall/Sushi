@@ -26,6 +26,7 @@ load the config at all ("Failed to load the initial processor states.", exit
 from __future__ import annotations
 
 import contextlib
+import math
 import threading
 
 import sys
@@ -719,8 +720,8 @@ def read_live_cc(address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None) ->
                 "parameter_name": parameters.get(connection.parameter_id, f"parameter {connection.parameter_id}"),
                 "channel": channel - 1 if 1 <= channel <= 16 else "all",
                 "port": connection.port, "cc_number": connection.cc_number,
-                # Compared within a tolerance (float32 on the wire): a range
-                # Sushi holds wrongly is not the mapping asked for (#210's review).
+                # As Sushi lists them: whole numbers on 1.3.0, so 0.25 reads
+                # 0 (`cc_range_reads_as`, which compares them).
                 "min_range": float(connection.min_range), "max_range": float(connection.max_range),
                 "mode": "relative" if connection.relative_mode else "absolute",
             })
@@ -1151,15 +1152,15 @@ def _moved(c, processor_id: int, track_id: int, before_id: int, add_to_back: boo
 
 def _holds_cc(c, proc_id: int, param_id: int, mapping: dict[str, Any]) -> bool:
     """Whether Sushi holds a CC connection with the mapping's own values on
-    that parameter, the ranges within `CC_READ_TOLERANCE` (float32 on the
-    wire)."""
+    that parameter, each range end as Sushi reads it back
+    (`cc_range_reads_as`)."""
     for held in c.midi_controller.get_cc_input_connections_for_processor(proc_id) or []:
         if (held.parameter_id == param_id
                 and held.channel == midi_channel(mapping.get("channel"))
                 and held.port == int(mapping.get("port", 0))
                 and held.cc_number == int(mapping["cc_number"])
-                and abs(float(held.min_range) - float(mapping["min_range"])) <= CC_READ_TOLERANCE
-                and abs(float(held.max_range) - float(mapping["max_range"])) <= CC_READ_TOLERANCE
+                and cc_range_reads_as(float(mapping["min_range"]), float(held.min_range))
+                and cc_range_reads_as(float(mapping["max_range"]), float(held.max_range))
                 and bool(held.relative_mode) == (mapping.get("mode") == "relative")):
             return True
     return False
@@ -1168,6 +1169,28 @@ def _holds_cc(c, proc_id: int, param_id: int, mapping: dict[str, Any]) -> bool:
 # How far a CC range read back may be from the one sent: float32 holds a
 # range to about 1e-7 of its size.
 CC_READ_TOLERANCE = 1e-5
+
+
+def cc_range_reads_as(sent: float, read: float) -> bool:
+    """Whether a CC mapping's range end that Sushi lists (`read`) is the one
+    sent (`sent`): within `CC_READ_TOLERANCE`, or the whole number Sushi
+    1.3.0 reports for it. Pure.
+
+    Sushi 1.3.0 plays a mapping's ranges as floats (midi_dispatcher.cpp:122)
+    but lists them as whole numbers: `populate_cc_connection` copies each
+    through `static_cast<int>` (src/engine/controller/midi_controller.cpp:59-60),
+    into `control::MidiCCConnection`'s int fields, and 1.4.0 still does. So
+    GetAllCCInputConnections and GetCCInputConnectionsForProcessor give 0.25
+    as 0 and 1 as 1, and a mapping with a fractional end, a volume pedal's
+    always, never read back as itself and was taken for "not there"
+    (observed: the real Sushi 1.3.0 binary, a config's 0.25-0.75 mapping
+    and a live one at 0.3-0.6, each listed as 0 and 0, 2026-12-08). A range
+    read back confirms its whole part and no more: two mappings on one CC
+    and parameter whose ends share whole parts cannot be told apart by it.
+    SaveSession's `midi_state` carries the floats, but on the same binary its
+    answer mostly failed to parse ("Exception deserializing response!": 30
+    of 30 calls over 10 starts, one run's parsed), so it is no way round."""
+    return abs(read - sent) <= CC_READ_TOLERANCE or read == math.trunc(sent)
 
 
 _PLUGIN_TYPE_NAMES = {"internal": "INTERNAL", "vst2x": "VST2X", "vst3x": "VST3X", "lv2": "LV2"}
