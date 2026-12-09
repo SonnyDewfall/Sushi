@@ -11254,5 +11254,7 @@ to that rig, where before it was dropped unsaid; the browser tab's title
 "N s ago" reads low after a wake. Tests: a push's /health answered during
 the poll's, a poll held on /live (Slow from 4 s, counting), a mute press
 left unanswered (Sending…, then Not confirmed at 15 s, the key back), the
-outcome's words and the limit; each failed on the code before.
-*(2026-12-09)*
+outcome's words and the limit; each failed on the code before. Slow's
+title says "No full answer from the rig", the whole poll's, /live
+included. Left: "Not confirmed" stays on the line after a poll has shown
+where Mute all is. *(2026-12-09)*
