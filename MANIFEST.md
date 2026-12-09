@@ -11227,3 +11227,13 @@ silent; "Rig down" while an orphaned rig plays (/health has no `orphaned`
 for the page to read, so the page's half waits on the agent's); "Sushi did
 not answer within 20s" left up after a recovered hang; "Amp not wired"
 after a PipeWire restart (B2d). **Not run** on the rig. *(2026-12-08)*
+
+**Playing out: the sleep lock, in the guide (from #339).** *New.*
+playing-out.md's "With the lid closed" says that a rig that is up holds a
+systemd sleep, idle and lid-switch inhibitor as `sushi-rig`, so the laptop
+should not sleep or suspend on closing the lid; that logind can refuse it
+(possible with the agent as a user service), when Start's notice says "1
+warning" and the laptop may still sleep, which starting with `sushi-rig up`
+from a terminal avoids; and that `systemd-inhibit --list` shows it. As
+agent.md has it on the branch of #339, which is not merged: this waits for
+it. **Not run** on the rig. *(2026-12-09)*

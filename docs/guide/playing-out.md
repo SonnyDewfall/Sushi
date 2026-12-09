@@ -221,6 +221,26 @@ before relying on it.
 `sushi-rig doctor` says what closing the lid does on this laptop (`lid`) and
 whether Wi-Fi power saving is on (`wifi-power-save`).
 
+### A rig that is up keeps the laptop awake
+
+While a rig is up, it asks the system to hold off sleep, suspend, going
+idle and acting on the lid (a systemd inhibitor, as `sushi-rig`), so the
+laptop should not sleep or suspend when the lid closes. Stopping the rig
+lets it go with the rest. To see that it is held, on the laptop:
+
+```bash
+systemd-inhibit --list
+```
+
+lists `sushi-rig` while a rig is up.
+
+The system can refuse it, which can happen when the agent runs as a user
+service. The rig still plays, but the notice Start leaves says **1
+warning**, and the laptop may still sleep when the lid closes. Starting the
+rig from a terminal on the laptop instead, with `sushi-rig up`, avoids
+that. Set the lid as below as well: it holds whether the lock is held or
+not. The lock is not yet tried on the rig.
+
 ### The lid must not suspend the laptop
 
 Tell the system to do nothing when the lid closes, with a file of its own:
