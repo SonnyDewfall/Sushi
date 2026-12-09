@@ -11008,3 +11008,12 @@ run; qpwgraph may write `Exclusive=false` back to its own config when it
 saves its state), real Carla, Sushi and qpwgraph together, and anything on
 the rig. Linking dry while an unlinked Carla runs doubles the guitar if
 qpwgraph makes Carla's links later than its settle. *(2026-12-08)*
+
+**`asyncio.iscoroutinefunction` out of the tests.** `test_agent_playlog.py`'s
+stand-in play log asked `asyncio.iscoroutinefunction` which of `PlayLog`'s
+members are coroutines, and on Python 3.14 each ask warned that it is
+deprecated and goes in 3.16: 34 warnings in that file's run. It asks
+`inspect.iscoroutinefunction` now, which gives the same answer for every
+member of `PlayLog` (8 coroutines, checked one by one on 3.14). The file:
+9 passed and 34 warnings before, 9 passed and none after (3.14, with
+`-W always`); 9 passed on 3.13. *(2026-12-09)*
