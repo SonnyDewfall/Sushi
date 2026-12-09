@@ -1694,7 +1694,7 @@ committed is then gone for good.
   as `GET /rigs/bin` says), `committed: false`, `git` (whether HEAD has the
   file, whether the bytes binned are HEAD's, and the shell-quoted `git
   checkout` that brings HEAD's back; `null` with `git_note` when git cannot
-  be read or does not answer within `SAVE_TIMEOUT`, read outside the lock),
+  be read or does not answer within `GIT_TIMEOUT` (20 s, as a save's write), read outside the lock),
   `programs` when a number moves (`programs_deleted`: each later rig down
   one, `moved` as `{rig, from, to}` with the tables before and after),
   `setlists` (#224: each setlist with a song on the rig, which keeps it as
