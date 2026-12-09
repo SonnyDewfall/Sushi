@@ -11211,7 +11211,31 @@ Tests: the limits, the words, a hung /health at 1280x800 and 390x844
 (Not answering within 7 s, counting, Start and Save faded, Up again once
 answered), and the dead child at both; each fails without its fix.
 **Not run** on the rig: the hang was a /health left unanswered in Chromium,
-not a stopped agent or a dropped Wi-Fi. *(2026-12-08)*
+not a stopped agent or a dropped Wi-Fi. *After review.* A 4 s limit took
+a busy rig for a gone one: with /health taking 5 s every one was given up
+unheard, and the desk went Not answering for as long as it lasted, Mute
+all faded and unlit on a muted rig ("No rig is up to mute"), the lamps
+dark, the record clock 0:00 and Stop faded, the visualiser closed. On the
+rig /health can take seconds (`describe` is synchronous: the first wiring
+look waits on pw-dump and pw-link, a setlist adds its files). Now a
+/health still waiting past 4 s is said Slow, counting ("Slow · 6 s",
+`R.deskHeard`), and the desk keeps what the agent said last; it is given up
+at 15 s, and only then Not answering. Mute all is never faded or unlit on
+the agent not answering alone (`R.agentUnheard`): it stays as the agent
+last said, and a press is still sent. The Sender's rig is the one last
+heard (`R.healthHeard`), so a fader's move queued behind one in flight is
+no longer dropped, unsaid, when a /health fails between. /live and
+/live/plugins wait 45 s, longer than the agent's 20 s to reach Sushi and
+20 s for its snapshot; the limit is a timer and an AbortController, for
+Safari before iOS 16, and covers the body, so a body cut off by it is the
+agent not answering, not "200 OK"; times are `performance.now()`. Tests:
+the limits, the slow words, Mute all and the rig kept, an agent answering
+/health in 5 s over 20 s (Mute all enabled and lit, the lamps, Stop and
+the clock kept, the visualiser told the rig runs at every poll, Slow said),
+a hung /health at both sizes (Slow from 4 s, Not answering at 15 s, Mute
+all lit and pressable), and a fader's queued move sent across a failed
+/health; each failed on the code before. A body cut off after its headers
+has no test. *(2026-12-09)*
 
 **Words that were wrong (the rig review of 4 Dec 2026, B8, the page's
 half).** *Fixed.* Mute's key and D's Mute all job said the guitar's tuner is

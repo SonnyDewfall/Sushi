@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 import time
 from pathlib import Path
 
@@ -1598,16 +1599,21 @@ def test_nothing_moves_on_the_desk_in_any_state(browser, rig):
 # The agent not answering (the rig review of 4 Dec 2026, B2a and B2b)
 # --------------------------------------------------------------------------- #
 
-def test_a_get_waits_four_seconds_for_health_and_thirty_for_the_rest_and_a_write_as_long_as_it_takes(blank):
+def test_a_get_waits_fifteen_seconds_for_health_forty_five_for_live_thirty_for_the_rest_and_a_write_as_long_as_it_takes(blank):
+    """Review of #345: 4 s for /health took a busy rig for a gone one (its
+    `describe` is synchronous and can take seconds); /live can take the
+    agent's 20 s to reach Sushi and 20 s more for its snapshot."""
     out = rigjs(blank, """return [R.requestTimeout('GET', '/health'), R.requestTimeout('GET', '/live'),
-      R.requestTimeout('GET', '/record'), R.requestTimeout('POST', '/live/bypass'), R.requestTimeout('POST', '/rig/switch')];""")
-    assert out == [4000, 30000, 30000, None, None]
-    assert out[1] > 20000, "longer than the agent's own limit on a read of Sushi, so a slow Sushi is said in its words"
+      R.requestTimeout('GET', '/live/plugins'), R.requestTimeout('GET', '/live/log'),
+      R.requestTimeout('GET', '/record'), R.requestTimeout('POST', '/live/bypass'), R.requestTimeout('POST', '/rig/switch'),
+      R.HEALTH_SLOW_MS];""")
+    assert out == [15000, 45000, 45000, 30000, 30000, None, None, 4000]
+    assert out[1] > 40000, "longer than the agent's own limits on reaching Sushi and its snapshot, so a slow Sushi is said in its words"
 
 
 def test_the_agent_last_heard_is_said_while_it_is_not_answering_and_only_then(blank):
     out = rigjs(blank, """
-      const down = {ok: false, status: 0, body: null, reason: 'the agent did not answer (no answer in 4 s)'};
+      const down = {ok: false, status: 0, body: null, reason: 'the agent did not answer (no answer in 15 s)'};
       const up = {ok: true, status: 200, body: {agent: {}, rig: {running: false}}};
       const at = 1000000;
       const heard = R.deskHeard(down, at, at + 5400);
@@ -1617,6 +1623,11 @@ def test_the_agent_last_heard_is_said_while_it_is_not_answering_and_only_then(bl
         minutes: R.deskHeard(down, at, at + 125000).label, hours: R.deskHeard(down, at, at + 7300000).label,
         lamp: R.deskLamps(down, null, null, heard).find((l) => l.key === 'agent'),
         plain: R.deskLamps(down).find((l) => l.key === 'agent'),
+        // A /health still waiting: nothing to say for 4 s, then slow, counting.
+        prompt: R.deskHeard(up, at, at + 9000, at + 5400), slow: R.deskHeard(up, at, at + 9000, at + 2600),
+        slower: R.deskHeard(up, at, at + 80000, at + 5000).label,
+        // Given up, it is when the agent was last heard, whatever is asked since.
+        downAsked: R.deskHeard(down, at, at + 5400, at + 5000),
       };""")
     assert out["answering"] is None and out["asking"] is None
     assert out["never"] == {"label": "Never", "title": "The agent has not answered since this page opened."}
@@ -1625,6 +1636,38 @@ def test_the_agent_last_heard_is_said_while_it_is_not_answering_and_only_then(bl
     # The lamp's word, and so the line's, stays as it was: the time is in its title.
     assert out["lamp"]["word"] == out["plain"]["word"] == "not answering" and out["lamp"]["state"] == "bad"
     assert out["lamp"]["title"] == out["plain"]["title"] + " Last heard from the agent 5 s ago."
+    assert out["prompt"] is None
+    assert out["slow"] == {"label": "Slow · 6 s", "slow": True, "title": (
+        "The agent has not answered for 6 s. The desk shows what it said last and keeps its keys; "
+        "past 15 s it is said not to answer.")}
+    assert out["slower"] == "Slow · 1 min"
+    assert out["downAsked"] == out["heard"]
+
+
+def test_mute_all_and_the_rig_shown_keep_to_what_the_agent_last_said_while_it_is_not_heard(blank):
+    """Review of #345: a /health not answered took Mute all to faded and
+    unlit ("No rig is up to mute") on a muted rig, and the Sender's rig to
+    no rig, dropping a fader's last move. Not heard is not an answer: an
+    answer that refuses (a status) is."""
+    out = rigjs(blank, """
+      const up = {ok: true, status: 200, body: {agent: {}, rig: {running: true, muted: true, config_name: 'electric_board'}}};
+      const unheard = {ok: false, status: 0, body: null, reason: 'the agent did not answer (no answer in 15 s)'};
+      const refused = {ok: false, status: 500, body: null, reason: 'no'};
+      const kept = {health: up, live: null};
+      return {
+        heard: R.healthHeard(unheard, up) === up, refusedKept: R.healthHeard(refused, up) === up,
+        fresh: R.healthHeard(up, null) === up,
+        unheard: R.agentUnheard(unheard), refused: R.agentUnheard(refused), answered: R.agentUnheard(up), none: R.agentUnheard(null),
+        mute: R.muteView(unheard, null, kept), plain: R.muteView(up, null),
+        refusedMute: R.muteView(refused, null, kept), noKept: R.muteView(unheard, null, null),
+      };""")
+    assert out["heard"] and out["refusedKept"] and out["fresh"]
+    assert (out["unheard"], out["refused"], out["answered"], out["none"]) == (True, False, False, False)
+    assert out["mute"]["muted"] is True and out["mute"]["can"] is True and out["mute"]["unheard"] is True
+    assert out["mute"]["title"] == out["plain"]["title"] + " The agent is not answering: this is as it last said, and a press is still sent."
+    # An answer that refused is the agent's word, said as it was.
+    assert out["refusedMute"]["can"] is False and out["refusedMute"]["muted"] is False
+    assert out["noKept"]["can"] is False
 
 
 def hang_health(p):
@@ -1644,13 +1687,40 @@ def hang_health(p):
     return answer
 
 
+def muted_at_the_agent(s):
+    """Mute all pressed at the agent (its real POST /rig/mute), as another
+    page or a pedal presses it."""
+    status, answer = agent_client.ask(s.url, "POST", "/rig/mute", {"muted": True})
+    assert status == 200 and answer["ok"], answer
+
+
+def recording_take(p):
+    """GET /record answered as a take 12 s in, until the test unroutes it."""
+    p.route("**/record", lambda route: route.fulfill(json={
+        "ok": True, "state": "recording", "name": "2026-12-09-01", "stems": [], "elapsed": 12})
+        if route.request.method == "GET" else route.continue_())
+
+
+DESK_NOW = """() => {
+  const q = (s) => document.querySelector(s);
+  return {word: q('.desk-rig-word').textContent, measured: q('.desk-rig-measured').textContent,
+    muteOff: q('.desk-mute').disabled, muted: q('.desk-mute').getAttribute('aria-pressed'),
+    muteLit: q('.desk-mute').classList.contains('lit'),
+    lamps: [...document.querySelectorAll('.desk-lamp')].map((l) => l.dataset.state).join(' '),
+    clock: q('.desk-rec-time').textContent, rec: q('.desk-rec').textContent,
+    recOff: q('.desk-rec').getAttribute('aria-disabled')};
+}"""
+
+
 @pytest.mark.parametrize("size", [(1280, 800), (390, 844)], ids=["laptop", "phone"])
-def test_a_hung_agent_reads_not_answering_with_when_it_was_last_heard_and_what_writes_fades(browser, size):
+def test_a_hung_agent_is_slow_then_not_answering_with_when_it_was_last_heard_and_mute_all_kept(browser, size):
     """B2a: the page froze on "Up" while the agent hung (its fetch had no
-    limit). /health unanswered for 4 s: the Rig plate says Not answering,
-    and beside it when the agent was last heard, counting; the Agent lamp is
-    red; Start and Save are faded. Answered again, the rig is Up again."""
-    with Served() as s:
+    limit). /health unanswered: from 4 s the Rig plate says Slow, counting,
+    the desk as it was; at 15 s Not answering, and beside it when the agent
+    was last heard, counting; the Agent lamp is red; Start and Save are
+    faded; Mute all, muted, stays lit and can be pressed (review of #345:
+    never faded or unlit on a timeout alone). Answered again, Up again."""
+    with Served(save=True) as s:
         if size[0] > 932:
             page = desk_page(browser, s)
         else:
@@ -1659,23 +1729,99 @@ def test_a_hung_agent_reads_not_answering_with_when_it_was_last_heard_and_what_w
         p = page.page
         expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
         expect(p.locator(".desk-rig-measured")).to_have_text("Unmeasured")
+        muted_at_the_agent(s)
+        mute = p.locator(".desk-mute")
+        expect(mute).to_have_attribute("aria-pressed", "true")
         hung_at = time.monotonic()
         answer = hang_health(p)
-        expect(p.locator(".desk-rig-word")).to_have_text("Not answering", timeout=9000)
-        assert time.monotonic() - hung_at < 7, "within a poll and the 4 s limit"
         said = p.locator(".desk-rig-measured")
+        expect(said).to_have_text(re.compile(r"^Slow · \d+ s$"), timeout=9000)
+        assert 3.5 <= time.monotonic() - hung_at < 7, "from 4 s of a /health waiting"
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        expect(p.locator(".desk-rig-word")).to_have_text("Not answering", timeout=20000)
+        assert 14 <= time.monotonic() - hung_at < 19, "at the 15 s limit, within a poll"
         expect(said).to_have_text(re.compile(r"^\d+ s ago$"))
         first = int(said.inner_text().split()[0])
-        assert 4 <= first <= 7, first
+        assert 14 <= first <= 18, first
         until(lambda: int(said.inner_text().split()[0]) >= first + 2, timeout=4)  # counting
         expect(lamp(p, "agent")).to_have_attribute("data-state", "bad")
-        expect(lamp(p, "agent")).to_have_attribute("title", re.compile(r"no answer in 4 s\)\. Last heard from the agent \d+ s ago\.$"))
+        expect(lamp(p, "agent")).to_have_attribute("title", re.compile(r"no answer in 15 s\)\. Last heard from the agent \d+ s ago\.$"))
         expect(p.locator(".desk-rig-well")).to_have_attribute("title", re.compile(r"Last heard from the agent \d+ s ago\."))
         expect(p.locator(".desk-power")).to_have_attribute("aria-disabled", "true")
         expect(p.locator(".desk-save")).to_have_attribute("aria-disabled", "true")
+        # Mute all: as the agent last said, and pressable.
+        expect(mute).to_be_enabled()
+        expect(mute).to_have_attribute("aria-pressed", "true")
+        expect(mute).to_have_class(re.compile(r"\blit\b"))
+        expect(mute).to_have_attribute("title", re.compile(r"The agent is not answering: this is as it last said"))
         answer()
         expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "), timeout=9000)
-        expect(p.locator(".desk-rig-measured")).to_have_text("Unmeasured")
+        expect(said).not_to_have_text(re.compile(r"ago$|^Slow"))
+        expect(mute).to_have_attribute("aria-pressed", "true")
+        page.close()
+
+
+def slowed(s):
+    """/health answered slowly from when `slow["s"]` is set: the agent's own
+    `describe` taking that long for /health, as the rig's can (its first
+    wiring look waits on pw-dump and pw-link; a setlist adds its files).
+    Only /health's: the other routes that read the state file are left as
+    they are, so the test is of a slow /health and not of every read. 0
+    again answers at once."""
+    up = s.state["describe"]
+    slow = {"s": 0}
+
+    def for_health():
+        frame = sys._getframe(1)
+        while frame:
+            if frame.f_code.co_name == "health" and frame.f_code.co_filename.endswith("agent.py"):
+                return True
+            frame = frame.f_back
+        return False
+
+    def describe():
+        if slow["s"] and for_health():
+            time.sleep(slow["s"])
+        return up()
+    s.state["describe"] = describe
+    return slow
+
+
+def test_an_agent_slow_to_answer_keeps_the_desk_as_it_last_said_and_says_it_is_slow(browser):
+    """Review of #345: with /health taking 5 s the page went Not answering
+    and stayed there (each was given up at 4 s, so none was heard): Mute
+    all faded and unlit on a muted rig, the lamps dark, the record clock
+    0:00 and Stop faded, the visualiser closed. Over 20 s of 5 s answers,
+    a muted rig recording: Slow is said, and nothing else changes."""
+    with Served(save=True) as s:
+        slow = slowed(s)
+        page = desk_page(browser, s)
+        p = page.page
+        recording_take(p)
+        muted_at_the_agent(s)
+        mute = p.locator(".desk-mute")
+        expect(mute).to_have_attribute("aria-pressed", "true")
+        expect(p.locator(".desk-rec")).to_have_text("Stop")
+        expect(p.locator(".desk-rec-time")).not_to_have_text(re.compile(r"^(0:00)?$"))
+        was = p.evaluate(DESK_NOW)
+        p.evaluate("""() => { window.running = [];
+          document.addEventListener('sushi-rig:health', (e) => window.running.push(e.detail.running)); }""")
+        slow["s"] = 5
+        seen = []
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            seen.append(p.evaluate(DESK_NOW))
+            p.wait_for_timeout(250)
+        slow["s"] = 0
+        for name in ("muteOff", "muted", "muteLit", "lamps", "rec", "recOff", "word"):
+            assert {n[name] for n in seen} == {was[name]}, (name, {n[name] for n in seen})
+        assert any(re.fullmatch(r"Slow · \d+ s", n["measured"]) for n in seen), {n["measured"] for n in seen}
+        assert not any(n["clock"] in ("", "0:00") for n in seen), {n["clock"] for n in seen}
+        # The visualiser is told the rig runs, every poll (it closes on one that says not).
+        running = p.evaluate("() => window.running")
+        assert running and all(running), running
+        expect(p.locator(".desk-rig-measured")).not_to_have_text(re.compile(r"^Slow"), timeout=9000)
+        p.unroute_all(behavior="wait")
         page.close()
 
 
