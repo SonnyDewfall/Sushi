@@ -440,7 +440,9 @@ From the top:
   (#319, the owner's #257: in view with a dozen rigs), each opening its part
   under the row, one at a time: New rig's form (the old New rig screen's,
   its width picker's reasons in its `title`, observation 45; its key reads
-  "Close form" while it is open), Save as's name and key, and the running
+  "Close form" while it is open; each field a row, its word then its control
+  at 44 px, a channel's name field saying Name under its Channel N legend),
+  Save as's name and key, and the running
   rig's saves, each with its Revert and how long ago in a word. Opening a
   part is looking, so Save as… and Revert… open in Play, what is in them
   held. Each makes the old page's call
@@ -587,7 +589,7 @@ From the top:
   not used says "Old line" under its row, with **Drop** (POST
   /rig/midi/assign, the old Drop's call; Undo puts the line back). Where
   the machine has no pedals it says "No pedals". Assigning a pedal is a unit's pedal key and a channel's panel (above). **Help**: the old page's links into the
-  guide, eleven keys of a word or two, each `?from=desk`, so the guide's
+  guide, twelve keys of a word or two, each `?from=desk`, so the guide's
   "Back to the rig" comes back to the desk (`guide.BACK`). Under them, the Visualiser's settings (below) and **Phone**:
   the address a phone can open, as a link, or "Localhost only" where the
   agent listens on this machine alone (`R.deskPhone`, #316). **In Play**
@@ -887,11 +889,12 @@ Add to Home Screen**. Neither is tried on a real phone yet.
 The panel's **Help** tab (also opened by the Load plate) opens the user
 guides of [docs/guide/](../guide/README.md), which the agent serves itself at
 `/help/` (`sushi_rig/guide.py`, #167): no network is needed, so they open at
-a venue and from a phone. Its **User guide** section is eleven keys, each a
+a venue and from a phone. Its **User guide** section is twelve keys, each a
 word or two: User guide, Playing live, Pedals, Recording, Takes, Saving,
-Rigs, Switching rigs, New rig, Load channel and The amp (`DESK_HELP`, over
-`HELP` in `rig.js`), each a full 44 px to tap, the guide's page in its
-`title`. The Setlists guide has no key yet: the User guide key reaches it.
+Rigs, Switching rigs, New rig, Load channel, The amp and Setlists
+(`DESK_HELP`, over `HELP` in `rig.js`), each a full 44 px to tap, the
+guide's page in its `title`. Setlists, the last, fills the fourth row of
+three, so no other key moved for it.
 Each page has **Back to the rig** at the top, kept there while reading, which
 returns to the desk (`?from=desk`; the old screens' `from` values still lead
 to `/`, which is the desk). The Markdown is

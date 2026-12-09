@@ -46,6 +46,8 @@ def test_each_help_link_names_a_page_and_heading_the_served_guide_has(blank):
     assert out["links"]["stage"] == {"href": "/help/playing-live?from=stage", "label": "Help", "aria": "Help: playing live"}
     assert out["links"]["record"]["href"] == "/help/recording?from=stage"
     assert out["links"]["loadChannel"]["href"] == "/help/channel-from-another-rig?from=stage"
+    assert out["links"]["setlists"] == {"href": "/help/setlists?from=stage", "label": "About setlists",
+                                        "aria": "About setlists, in the user guide"}
     assert out["links"]["takes"] == {"href": "/help/recording?from=stage#find-your-takes", "label": "About takes",
                                      "aria": "About takes, in the user guide"}
     assert out["rack"]["href"] == "/help/recording?from=rack"

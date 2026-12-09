@@ -6,8 +6,8 @@ Not a test: run it by hand after the page changes, from `tool/`:
     PYTHONPATH=src:tests python tests/guide_shots.py desk_shots setlists   # only these
 
 A picture is named by the function that takes it (desk_shots, setlists,
-start_a_rig, shaping, add_a_plugin, saving, channel, pedals); a name it does
-not know is refused with the list.
+start_a_rig, new_rig, shaping, add_a_plugin, saving, channel, pedals); a name
+it does not know is refused with the list.
 
 Each picture is the real page, the desk, served by a real agent over the
 stand-in rig of `ui_fake.py` and driven with Playwright's Chromium (the
@@ -239,6 +239,37 @@ def start_a_rig(browser, shoot):
 
 
 @picture
+def new_rig(browser, shoot):
+    """In Edit, the Rigs tab's New rig: its form, a name typed and Channel 1
+    filled from the machine file's first input, from Rig name to Create."""
+    with Served(save=True) as served:
+        checkout(served, setlist=False)
+        context, page = desk(browser, served, edit=True, ready=True)
+        opener(page, "rig")
+        key(page, "r:newrig").click()
+        form = page.locator("#desk-panel .desk-newrig")
+        expect(form).to_be_visible()
+        expect(page.get_by_label("Channel 1 input")).to_have_value("guitar-in")
+        page.get_by_label("Rig name").fill("two-guitars")
+        expect(page.locator('[data-check="new-rig-name"]')).to_have_text("")
+        expect(page.get_by_role("button", name="Create two-guitars")).to_be_visible()
+        page.get_by_label("Rig name").blur()
+        form.locator(".save-acts").evaluate("(e) => e.scrollIntoView({ block: 'end' })")
+        # The panel at 1280x800 is 8 px short of holding the row of Close
+        # form, Save as… and Revert… and Create whole at once, so the row,
+        # half under the tabs at the form's end, is left out: the picture
+        # starts below it, at Rig name, and ends below Create.
+        whole = """(e) => { const s = e.closest('.desk-panel-scroll').getBoundingClientRect(), r = e.getBoundingClientRect();
+          return r.top >= s.top && r.bottom <= s.bottom; }"""
+        assert page.get_by_role("button", name="Create two-guitars").evaluate(whole), "Create is whole"
+        plate, row = rack(page), key(page, "r:newrig").bounding_box()
+        top = row["y"] + row["height"] + 4
+        time.sleep(STILL)
+        shoot(page, "new-rig.png", clip={**plate, "y": top, "height": plate["y"] + plate["height"] - top})
+        context.close()
+
+
+@picture
 def shaping(browser, shoot):
     """In Edit, the overdrive's More: all its controls in the panel; and the
     amp's own More, its model and levels."""
@@ -274,9 +305,7 @@ def add_a_plugin(browser, shoot):
 def saving(browser, shoot):
     """Two saves and a change since, the Rigs tab's Revert… open: the saves
     made at `SAVED_AT`, the commit at `COMMITTED`, the page's clock at
-    `NOW`. (No picture of New rig's form: in the panel its fields are drawn
-    far taller than they should be, a fault of the page to mend before it is
-    pictured.)"""
+    `NOW`."""
     times = iter(SAVED_AT)
     keep = saves.keep
     saves.keep = lambda root, rig, data, said, now=None, **kw: keep(root, rig, data, said, now=now or next(times, None), **kw)

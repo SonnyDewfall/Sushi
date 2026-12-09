@@ -36,6 +36,8 @@ All of this is held in Play: go into Edit first
    says how many you have.
 6. Press **Create**.
 
+<img src="img/new-rig.png" alt="New rig's form: Rig name with two-guitars typed; Channels, 1 of at most 3; Channel 1 with its Name guitar, Input guitar-in · iface:capture_AUX0, Width mono and Start from Nothing: an empty chain; then Add channel and Create two-guitars" width="480">
+
 The line says **Made** and the rig's name; hover over it for the file and
 what git thinks of it. The new rig is in the list under the form: press
 **Switch** beside it (twice: it asks, as a switch always does), or **Start**
