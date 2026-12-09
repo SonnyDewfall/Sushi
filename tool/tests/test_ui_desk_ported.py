@@ -20,7 +20,7 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from test_ui import Page, browser, expect, files_served, rig_file, served  # noqa: E402,F401
+from test_ui import Page, browser, count_fetches, expect, files_served, rig_file, served  # noqa: E402,F401
 from test_ui_desk_amp import amp_desk, amp_drawn  # noqa: E402
 from test_ui_desk_amp import opened as amp_opened  # noqa: E402
 from test_ui_desk_amp import unit as amp_unit  # noqa: E402
@@ -825,6 +825,7 @@ def test_a_model_copied_in_while_the_desk_is_open_shows_in_the_amps_picker(brows
         p = page.page
         p.on("request", lambda r: asked.append(r.url) if r.url.endswith("/amp/models") else None)
         p.clock.install()
+        count_fetches(p)  # a jump of the clock lets them come back (`advance`)
         p.goto(s.url + "/#desk")
         p.evaluate("() => localStorage.setItem('sushi-rig.locked', 'off')")
         p.reload()
@@ -887,6 +888,7 @@ def test_profile_problems_are_said_once_on_the_desk_and_not_fetched_for_again(br
         p = page.page
         p.on("request", lambda r: asked.append(r.url) if r.url.endswith("/profiles") else None)
         p.clock.install()
+        count_fetches(p)  # a jump of the clock lets them come back (`advance`)
         p.goto(served.url + "/#desk")
         # Said in Messages, which the line opens, as the old header's box said it.
         p.locator(".desk-msg").click()
@@ -924,6 +926,7 @@ def test_profiles_and_names_that_fail_to_arrive_are_asked_for_again_and_hold_the
     p.route("**/profiles", profiles)
     p.route("**/library", library)
     p.clock.install()
+    count_fetches(p)  # a jump of the clock lets them come back (`advance`)
     p.goto(served.url + "/#desk")
     # The rig shows while the library is still being built (the open tab's chain).
     expect(p.locator(".desk-unit:not(.desk-blank)")).to_have_count(3)

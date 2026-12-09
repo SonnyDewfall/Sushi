@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import re
+import time
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
@@ -1155,12 +1156,88 @@ parameters:
 """
 
 
+# -- the page's fake clock, moved on with its requests let come back -------------------
+#
+# Playwright's fake clock (`clock.install`) fakes `AbortSignal.timeout` with
+# the rest, and the page gives each GET one (`R.requestTimeout`: /health 4 s,
+# any other 30 s). A jump of the clock past that, with a request of the page's
+# in flight in real time, aborts it: the agent read as not answering, or the
+# recorder (#340's CI run), though nothing was slow. So a jump goes a second
+# at a time, and before each second every fetch the page has in flight comes
+# back: a request is never in flight across more than a second or two of the
+# page's time, whatever the runner's load. `count_fetches` is added wherever
+# the clock is installed, before the page loads.
+
+# What the page has in flight that a jump could abort: each fetch given a
+# signal (a GET, with its time limit; a write has none, and may be held as
+# long as a test likes), from the moment it is asked until its body has come
+# or it failed. EventSource is not a fetch, so the push stream (#139), which
+# never ends, is not counted.
+COUNT_FETCHES = """(() => {
+  if (window.__fetching) return;
+  const fetching = window.__fetching = new Map();
+  const fetch = window.fetch.bind(window);
+  let seq = 0;
+  window.fetch = (input, init) => {
+    if (!(init && init.signal)) return fetch(input, init);
+    const id = ++seq;
+    fetching.set(id, String((input && input.url) || input));
+    const done = () => { fetching.delete(id); };
+    return fetch(input, init).then((response) => {
+      response.clone().arrayBuffer().then(done, done);
+      return response;
+    }, (error) => { done(); throw error; });
+  };
+})()"""
+
+
+def count_fetches(target):
+    """Count what `target` (a page, or a context its pages open in) has in
+    flight, from its next load: see `COUNT_FETCHES`."""
+    target.add_init_script(COUNT_FETCHES)
+
+
+def fetches_settled(page, held=(), timeout=10.0):
+    """Wait, in real time, for every fetch the page has in flight that a
+    jump could abort (`COUNT_FETCHES`) to come back, but those to a path in
+    `held`, which the test holds itself (a
+    `route` it never answers). The page's clock does not move meanwhile."""
+    deadline = time.monotonic() + timeout
+    while True:
+        flying = page.evaluate("() => window.__fetching ? [...window.__fetching.values()] : null")
+        assert flying is not None, "the page counts no fetches: count_fetches(it) before it loads"
+        left = [url for url in flying if not any(url.split("?")[0].endswith(path) for path in held)]
+        if not left:
+            return
+        assert time.monotonic() < deadline, f"still in flight: {left}"
+        page.wait_for_timeout(20)
+
+
+def run_clock(page, ms, held=(), step=1000):
+    """Run the page's fake clock on by `ms`, firing its timers as it goes,
+    at most `step` at a time, with the page's fetches let come back before
+    each step and after the last (`fetches_settled`; `held` as there)."""
+    left = ms
+    while left > 0:
+        fetches_settled(page, held)
+        page.clock.run_for(min(step, left))
+        left -= step
+    fetches_settled(page, held)
+
+
+def fast_forward(page, ms, held=()):
+    """Jump the page's fake clock on by `ms` as `clock.fast_forward` does
+    (the timers due fire once, at the end), with nothing in flight across
+    the jump (`fetches_settled`, before it and after)."""
+    fetches_settled(page, held)
+    page.clock.fast_forward(ms)
+    fetches_settled(page, held)
+
+
 def advance(page, seconds):
     """Run the page's clock on, a second at a time, letting each poll's
-    requests come back in real time between."""
-    for _ in range(seconds):
-        page.clock.run_for(1000)
-        page.wait_for_timeout(120)
+    requests come back in real time between (`run_clock`)."""
+    run_clock(page, seconds * 1000)
 
 
 # --------------------------------------------------------------------------- #
