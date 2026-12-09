@@ -441,7 +441,13 @@ is logged for it; `500` that elkpy is not installed; `504` that Sushi did not
 answer within 20 seconds (`LIVE_TIMEOUT`), where the agent stops waiting and
 frees the next request, but the stuck call itself cannot be cancelled (its
 connection is closed when it does return), and a change that timed out may or
-may not have been applied: read `/live` before trying again. Calls to Sushi run
+may not have been applied: read `/live` before trying again. `GET /live` first
+asks Sushi its version with a gRPC deadline of 2 s (`live.ANSWER_DEADLINE`, the
+rig review's B2c), on a connection of its own: a stopped or hung Sushi, which
+takes the connection and never answers, is a `504` "Sushi is not answering"
+within about 2 s, with nothing else asked, instead of after 20 s; that call
+ends at its deadline, so it holds no thread. The 2 s is a guess with room in
+it, not a measurement on the rig; the reads and the changes keep the 20 s. Calls to Sushi run
 in a pool of their own, eight at a time; if a Sushi that never answers has them
 all, a request is `503` with the count rather than queued, and
 `GET /health` shows `agent.stuck_live_calls`. They are `409 busy` while a lifecycle command runs. Changes are

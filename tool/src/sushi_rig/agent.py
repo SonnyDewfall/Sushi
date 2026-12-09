@@ -602,7 +602,7 @@ from . import events as events_module  # pushed changes (#139): GET /events
 from . import setlist as setlist_module  # setlists (#224): the songs C steps through
 from . import tuner as tuner_module  # the guitar's tuner (#58): GET /tuner
 from . import playlog as playlog_module  # the play log: what the rig did while it was played
-from .live import DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveError, Move
+from .live import DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveError, Move, SushiNotAnswering
 from .live import is_send, is_tail, protected_processor
 from .rig import describe_rig
 from .save import NAME_PATTERN
@@ -2040,6 +2040,11 @@ class Live:
     # (c, ids) -> hertz. None (or a stand-in without them) is no tuner.
     tuner_find: Callable[[Any], Any] | None = None
     tuner_read: Callable[[Any, Any], float] | None = None
+    # -- whether Sushi answers at all, asked with a deadline before GET /live
+    # connects (the rig review's B2c): () -> None, or `SushiNotAnswering`.
+    # None (or a stand-in without it) is no such question: a stopped Sushi
+    # then takes `LIVE_TIMEOUT` to be called not answering, as before.
+    answers: Callable[[], None] | None = None
 
     @classmethod
     def at(cls, address: str = DEFAULT_GRPC_ADDRESS) -> "Live":
@@ -2079,6 +2084,7 @@ class Live:
             set_parameters=lambda c, changes: m.set_live_parameters(changes, address, c),  # #267
             tuner_find=m.find_tuner,  # #58
             tuner_read=m.read_tuner,
+            answers=functools.partial(m.answers, address),  # B2c
         )
 
 
@@ -2839,6 +2845,10 @@ class Agent:
         except ElkpyMissing as exc:
             self._remember(where, str(exc), kind="live")
             raise web.HTTPInternalServerError(reason=str(exc))
+        except SushiNotAnswering as exc:  # the probe's deadline (B2c): no answer, nothing changed
+            reason = f"{exc}: read /live again, or restart the rig if it goes on"
+            self._remember(where, reason, kind="live")
+            raise web.HTTPGatewayTimeout(reason=reason)
         except LiveError as exc:  # our own words, not an elkpy type's
             self._remember(where, str(exc), kind="live")
             raise web.HTTPBadGateway(reason=str(exc))
@@ -3077,6 +3087,15 @@ class Agent:
         # in between, so any of the three may have read the floor (review of
         # PR #150: the dip ending before the snapshot returned showed -inf).
         before, dips_before = self._dipping, self._dips
+        answers = getattr(self.live, "answers", None)
+        if answers is not None:
+            # One question with a gRPC deadline first (the rig review's B2c):
+            # a stopped or hung Sushi takes the connection and never answers,
+            # and elkpy's connect and reads take no deadline, so the page
+            # showed a rig up for `LIVE_TIMEOUT` (20 s) while it was silent.
+            # This one ends in `live.ANSWER_DEADLINE` (2 s), its thread with
+            # it, and says so as a 504 before anything else is asked.
+            await self._sushi(request, answers, reading=True)
         async with self._connected(request) as controller:
             rig = await self._sushi(request, self.live.snapshot, controller, reading=True)
         processors = self._hide_dip(rig.get("processors", {}), before, dips_before)

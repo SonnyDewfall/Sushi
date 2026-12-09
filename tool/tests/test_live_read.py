@@ -175,3 +175,46 @@ def test_a_caller_that_passes_a_connection_keeps_it_open():
         get_processor_parameters=lambda pid: [], get_parameter_value=lambda *a: 0.0)
     live.get_live_parameter_info(controller=fake)
     assert fake.closed is False
+
+
+# --------------------------------------------------------------------------- #
+# Whether Sushi answers at all (the rig review's B2c)
+# --------------------------------------------------------------------------- #
+
+def test_a_sushi_that_takes_the_connection_and_never_answers_is_said_within_the_deadline():
+    """A stopped or hung Sushi still has its port open: the kernel takes
+    the connection, nothing answers. elkpy's calls take no deadline;
+    `answers` asks with one and says so in about that time. Stood in for
+    by a socket that listens and never accepts: no Sushi, real gRPC."""
+    import socket
+    import time
+
+    pytest.importorskip("grpc")
+    pytest.importorskip("elkpy")
+    with socket.socket() as silent:
+        silent.bind(("127.0.0.1", 0))
+        silent.listen(1)
+        address = f"127.0.0.1:{silent.getsockname()[1]}"
+        started = time.monotonic()
+        with pytest.raises(live.SushiNotAnswering, match="gave no answer within 0.3s"):
+            live.answers(address, deadline=0.3)
+        assert time.monotonic() - started < 2.0
+
+
+def test_no_sushi_at_all_is_not_the_probes_to_say():
+    """A port nobody listens on is refused at once: `answers` returns, and
+    the connect after it says the rig's Sushi is not reachable, as before."""
+    import socket
+
+    pytest.importorskip("grpc")
+    pytest.importorskip("elkpy")
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        port = taken.getsockname()[1]
+    assert live.answers(f"127.0.0.1:{port}", deadline=1.0) is None
+
+
+def test_the_probe_is_a_short_deadline_beside_the_agents_long_one():
+    from sushi_rig.agent import LIVE_TIMEOUT
+
+    assert live.ANSWER_DEADLINE == 2.0 and live.ANSWER_DEADLINE < LIVE_TIMEOUT

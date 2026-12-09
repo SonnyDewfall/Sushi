@@ -26,7 +26,7 @@ from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
 from sushi_rig import agent as agent_module  # noqa: E402
 from sushi_rig import stereo  # noqa: E402
-from sushi_rig.live import decide_move  # noqa: E402
+from sushi_rig.live import SushiNotAnswering, decide_move  # noqa: E402
 from sushi_rig.agent import (  # noqa: E402
     Agent,
     AgentError,
@@ -2021,6 +2021,46 @@ def test_a_connect_that_never_returns_is_a_504_too(monkeypatch):
     finally:
         release.set()
     assert status == 504 and "did not answer" in body["reason"]
+
+
+def test_a_sushi_that_does_not_answer_is_a_504_in_seconds_and_nothing_else_is_asked():
+    """The rig review's B2c: a stopped or hung Sushi took the connection
+    and never answered, and GET /live waited `LIVE_TIMEOUT`, 20 s, while
+    the page showed a rig up and the guitar was silent. The agent first
+    asks whether Sushi answers at all (`Live.answers`, a gRPC deadline of
+    2 s in live.py): no answer is a 504 that says so, remembered for
+    /health, and no connection is made."""
+    agent, fake = live_agent()
+    asked: list[int] = []
+
+    def answers():
+        asked.append(1)
+        raise SushiNotAnswering("Sushi is not answering: no answer within 2s")
+
+    fake.answers = answers
+    status, body = call(agent, "GET", "/live")
+    assert status == 504 and body["reason"].startswith("Sushi is not answering: no answer within 2s"), body
+    assert asked == [1] and fake.opened == [] and fake.calls == []
+    error = call(agent, "GET", "/health")[1]["agent"]["last_error"]
+    assert error["kind"] == "live" and "not answering" in error["message"]
+
+
+def test_the_real_live_asks_whether_sushi_answers_at_its_own_address():
+    """`Live.at` wires the question (B2c) to live.py's, at the address the
+    rest of it uses: without it the 2 s answer is the tests' alone."""
+    from sushi_rig import live as live_module
+
+    wired = Live.at("127.0.0.1:50999").answers
+    assert wired.func is live_module.answers and wired.args == ("127.0.0.1:50999",)
+
+
+def test_a_sushi_that_answers_the_question_is_read_as_before():
+    agent, fake = live_agent()
+    asked: list[int] = []
+    fake.answers = lambda: asked.append(1)
+    status, body = call(agent, "GET", "/live")
+    assert status == 200 and body["processors"] == {"reverb": {"parameters": {"Mix": 0.3}}}
+    assert asked == [1] and fake.calls == [("snapshot",)]
 
 
 def test_the_log_is_the_last_500_newest_last():
