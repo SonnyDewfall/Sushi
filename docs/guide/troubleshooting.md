@@ -77,8 +77,12 @@ The **RIG** plate reads **Not answering** and the **Agent** lamp is red: the
 agent has stopped or hung, or the laptop is not reachable from the device you
 are on. The rig itself may still be playing. Beside **Not answering** the
 plate counts how long ago the agent was last heard, such as **12 s ago**, and
-the keys that would change the rig are faded until it answers again. The page
-says this when the agent has not answered for 4 seconds.
+the keys that would change the rig are faded until it answers again, except
+**Mute all**, which stays as it was and can still be pressed. The page says
+this when the agent has not answered for 15 seconds; before that, from 4
+seconds, the plate reads **Slow** with a count, such as **Slow · 6 s**, and the
+desk carries on as the agent last said. A busy laptop can be slow for a
+moment; a count that keeps going is the agent hung.
 
 - On the laptop, start the agent again: `sushi-rig agent`.
 - On a phone, check you are on the same network as the laptop, and that the

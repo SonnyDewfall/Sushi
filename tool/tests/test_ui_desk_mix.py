@@ -34,6 +34,7 @@ as a channel's panel and a plugin's each leaving the other's More closed.
 from __future__ import annotations
 
 import re
+import time
 
 import pytest
 import yaml
@@ -1207,4 +1208,40 @@ def test_one_channel_leaves_a_blank_strip_in_the_second_place_and_nothing_moves(
 
         hold = assert_holds(p, {**OUTSIDE, **MIX}, {"a second channel": (two, one)})
         assert hold.never_seen == []
+        page.close()
+
+
+def pumped(p, check, timeout=10.0):
+    """Wait for `check` on what a route or event handler has seen, the page's
+    own wait between checks so Playwright delivers them."""
+    deadline = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < deadline, "not within the time"
+        p.wait_for_timeout(50)
+
+
+def test_a_faders_last_move_is_sent_though_a_health_failed_while_the_first_was_in_flight(browser):
+    """Review of #345: the Sender's rig was the rig /health said, which a
+    /health not answered made no rig, so a move queued behind one in
+    flight was dropped when that one's answer came, unsaid. The rig is the
+    one last heard: the queued move is sent."""
+    with Served() as s:
+        page = mix_page(browser, s)
+        p = page.page
+        held, sent = [], []
+        p.on("request", lambda r: sent.append(r.post_data_json) if r.method == "POST" and r.url.endswith("/live/parameter") else None)
+        p.route("**/live/parameter", lambda route: held.append(route))
+        fader(p, "vocal").focus()
+        p.keyboard.press("PageUp")
+        pumped(p, lambda: len(held) == 1)
+        p.keyboard.press("PageUp")  # queued behind the first
+        p.route("**/health", lambda route: route.abort())
+        expect(p.locator(".desk-rig-word")).to_have_text("Not answering")
+        p.unroute("**/live/parameter")
+        held[0].continue_()
+        pumped(p, lambda: len(sent) == 2)
+        assert sent[1]["value"] != sent[0]["value"], sent
+        pumped(p, lambda: abs(s.rig.info["vocal_send"]["gain"]["value"] - sent[1]["value"]) < 1e-6)
+        p.unroute("**/health")
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "), timeout=9000)
         page.close()

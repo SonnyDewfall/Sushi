@@ -1356,31 +1356,68 @@ export function duration(seconds) {
 
 // How long a GET may wait for the agent (the rig review of 4 Dec 2026, B2a:
 // a hung agent, or the laptop's Wi-Fi gone, left the page frozen on "Up",
-// as `fetch` has no limit of its own). /health, the poll's first question,
-// 4 s: past it the agent is not answering, and the page says so and fades
-// what writes. Every other GET 30 s, longer than the agent's own 20 s for
-// a read of Sushi (/live), so a slow Sushi is said in the agent's words,
-// not as an agent gone; and never for ever. A write has no limit: what it
-// asks (a switch, a restart) can take its time, and it is the agent's to
-// end. In ms, or null for none.
-export const HEALTH_TIMEOUT_MS = 4000;
+// as `fetch` has no limit of its own). /health, the poll's first question:
+// slow past HEALTH_SLOW_MS, and said so while the desk keeps what the agent
+// said last, its keys and its lamps (`deskHeard`); given up at
+// HEALTH_TIMEOUT_MS, and only then is the agent not answering. On the rig
+// /health can take seconds (its `describe` is synchronous: the first wiring
+// look waits on pw-dump and pw-link, a setlist adds its files), and a 4 s
+// limit took a busy rig for a gone one (review of #345). /live and
+// /live/plugins 45 s, longer than the agent's own 20 s to reach Sushi and
+// 20 s for its snapshot, so a slow Sushi is said in the agent's words;
+// every other GET 30 s; never for ever. A write has no limit: what it asks
+// (a switch, a restart) can take its time, and it is the agent's to end.
+// In ms, or null for none. The limit covers the body too: headers in time
+// and a body that never ends are the agent not answering, not "200 OK".
+export const HEALTH_SLOW_MS = 4000;
+export const HEALTH_TIMEOUT_MS = 15000;
+export const LIVE_TIMEOUT_MS = 45000;
 export const GET_TIMEOUT_MS = 30000;
 export function requestTimeout(method, path) {
   if (method !== "GET") return null;
-  return path === "/health" ? HEALTH_TIMEOUT_MS : GET_TIMEOUT_MS;
+  if (path === "/health") return HEALTH_TIMEOUT_MS;
+  return path === "/live" || path.startsWith("/live/plugins") ? LIVE_TIMEOUT_MS : GET_TIMEOUT_MS;
 }
 
-// When the agent was last heard from (B2a): `heardAt`, the time (ms) /health
-// last had an answer of any kind, shown while /health is not answering, so
-// a stale page says how stale it is. In the Rig plate's place beside its
-// state (where "Unmeasured" goes with a rig up): "5 s ago", "2 min ago";
-// "Never" where no answer came since the page opened. Null while the agent
-// answers, or before the first question has had its answer or failure.
-export function deskHeard(health, heardAt, now) {
-  if (!health || health.ok) return null;
+// What the agent last said with an answer (`ok`): `health` when it is one,
+// else `was`. A /health that was not answered is the agent not heard, not
+// another rig: what is keyed on the rig shown (a fader's queued move, the
+// Sender's `run`) is keyed on this (review of #345: a failed poll's empty
+// identity dropped a fader's last move, unsaid).
+export function healthHeard(health, was) {
+  return health && health.ok ? health : was;
+}
+
+// Whether `health` is a question the agent never answered (no status: the
+// page's own limit, or the network), not an answer that refused.
+export function agentUnheard(health) {
+  return !!health && !health.ok && !health.status;
+}
+
+function agoWords(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`;
+}
+
+// What the Rig plate says of the agent's answers (B2a), in the place
+// "Unmeasured" goes with a rig up, or null for nothing to say. `heardAt`
+// is when /health last had an answer of any kind, `askedAt` when the /health
+// still waiting was asked (null for none), `now` the same clock
+// (`performance.now()`), all ms. While a /health answer is slow past
+// HEALTH_SLOW_MS: "Slow · 6 s", counting, with the desk as the agent last
+// said it. Once one is given up (`health` not ok): "5 s ago", when the agent
+// was last heard, so a stale page says how stale it is; "Never" where no
+// answer came since the page opened.
+export function deskHeard(health, heardAt, now, askedAt = null) {
+  if (!health) return null;
+  if (health.ok) {
+    if (!isNumber(askedAt) || now - askedAt < HEALTH_SLOW_MS) return null;
+    const ago = agoWords(now - askedAt);
+    return { label: `Slow · ${ago}`, slow: true,
+      title: `The agent has not answered for ${ago}. The desk shows what it said last and keeps its keys; past ${HEALTH_TIMEOUT_MS / 1000} s it is said not to answer.` };
+  }
   if (!isNumber(heardAt)) return { label: "Never", title: "The agent has not answered since this page opened." };
-  const s = Math.max(0, Math.floor((now - heardAt) / 1000));
-  const ago = s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`;
+  const ago = agoWords(now - heardAt);
   return { label: `${ago} ago`, title: `Last heard from the agent ${ago} ago.` };
 }
 
@@ -1470,7 +1507,15 @@ export function mutedNow(health, live) {
 // differs from Sushi's, else null. `by` is the pedal that muted it ("D"),
 // null for the page or not known; `can` whether a tap would be sent (a rig
 // up, nothing running).
-export function muteView(health, live = null) {
+export function muteView(health, live = null, kept = null) {
+  // Never faded or unlit on the agent not answering alone (review of #345):
+  // as it last said (`kept`: the last answered poll's {health, live}), and
+  // a press is still sent, and said if it does not land.
+  if (agentUnheard(health) && kept && kept.health && kept.health.ok) {
+    const was = muteView(kept.health, kept.live);
+    return { ...was, unheard: true,
+      title: `${was.title} The agent is not answering: this is as it last said, and a press is still sent.` };
+  }
   const rig = health && health.ok ? health.body.rig || {} : {};
   const agent = health && health.ok ? health.body.agent || {} : {};
   const muted = mutedNow(health, live);
