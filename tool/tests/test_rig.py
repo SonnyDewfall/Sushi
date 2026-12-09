@@ -580,7 +580,8 @@ def test_the_sleep_lock_is_planned_first_optional_and_blocking_sleep_idle_and_th
     rig was up, so sleeping, or closing the lid, stopped the sound. Asked
     for, the sleep lock is the first child, optional (a lock logind refuses
     still leaves a rig that plays), and holds logind's block inhibitor on
-    sleep, idle and the lid switch for as long as it runs. Not asked for,
+    sleep, idle and the lid switch for as long as it runs, never waiting
+    on a password prompt nobody sees (the review of #339). Not asked for,
     it is not planned."""
     root, config = plan_args
     children = plan_children(root, config, amp_project=root / "amp.carxp",
@@ -589,7 +590,7 @@ def test_the_sleep_lock_is_planned_first_optional_and_blocking_sleep_idle_and_th
     lock = children[0]
     assert lock["optional"] is True
     assert lock["command"] == [
-        "systemd-inhibit", "--what=sleep:idle:handle-lid-switch", "--who=sushi-rig",
+        "systemd-inhibit", "--no-ask-password", "--what=sleep:idle:handle-lid-switch", "--who=sushi-rig",
         "--why=a rig is up", "--mode=block", "sleep", "infinity"]
     assert "env_set" not in lock, "not an audio client: no quantum to ask for"
     assert "sleep-lock" not in _names(plan_children(root, config))

@@ -1188,6 +1188,23 @@ def test_lid_now_is_check_lid_on_what_logind_says(monkeypatch):
     assert doctor.lid_now().state == UNCHECKED
 
 
+def test_no_logind_to_say_what_the_lid_does_is_not_asked_who_holds_it(monkeypatch, tmp_path):
+    """The review of #339: logind that does not answer what the lid does
+    would not answer who holds it either, and each `busctl` call waits out
+    its own 5 s. Neither `lid_now` nor doctor's environment asks."""
+    asked: list[int] = []
+
+    def inhibitors():
+        asked.append(1)
+        return ("sushi-rig",)
+
+    monkeypatch.setattr(doctor, "_lid_actions", lambda: None)
+    monkeypatch.setattr(doctor, "_lid_inhibitors", inhibitors)
+    assert doctor.lid_now().state == UNCHECKED
+    assert doctor.gather_environment(tmp_path).lid_inhibitors is None
+    assert asked == []
+
+
 def test_who_holds_the_lid_is_read_from_list_inhibitors_block_mode_only():
     # As `busctl call ... ListInhibitors` prints it: written from busctl's
     # documented format, not captured on a laptop.

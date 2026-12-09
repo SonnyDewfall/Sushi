@@ -2433,7 +2433,7 @@ class Agent:
                 # Doctor's `lid` check (B6): what closing the lid does now,
                 # and whether the rig's sleep lock holds it, the one check
                 # of doctor's a page has no other way to read in time.
-                "lid": await self.lid_status(rig),
+                "lid": self.lid_status(rig),
                 # The takes folder, for the rack's line naming it (#189), and
                 # whether this request came from this machine, the one peer
                 # POST /takes/open serves: only then is Open folder offered.
@@ -2474,29 +2474,52 @@ class Agent:
         return {"host": host, "port": port, "network": network,
                 "urls": reach.phone_urls(host, port, found)}
 
-    # Doctor's `lid` check for /health (B6), looked at again once LID_REFRESH
-    # seconds have passed, or at once when the rig's sleep lock has started
-    # or gone: three `busctl` calls are too many for every poll. `lid_check`
-    # is what looks (`doctor.lid_now` when None); the tests' stand-in for
-    # logind.
+    # Doctor's `lid` check for /health (B6). /health never waits on it: it
+    # answers the last look, or `state: unchecked` "looking" before the
+    # first, and starts a new look, one at a time, on the first /health
+    # LID_REFRESH seconds after the last, or at once when the rig's sleep
+    # lock has started or gone. A look is up to four `busctl` calls, each
+    # allowed 5 s by doctor, and runs on a thread of its own, not the loop's
+    # executor (the review of #339: a slow logind held every /health).
+    # `lid_check` is what looks (`doctor.lid_now` when None); the tests'
+    # stand-in for logind.
     LID_REFRESH = 30.0
     _lid_seen: tuple[float, Any, dict] | None = None
+    _lid_looking: threading.Thread | None = None
     lid_check: Callable[[], Any] | None = None
 
-    async def lid_status(self, rig: dict) -> dict:
+    def lid_status(self, rig: dict) -> dict:
         """`{name, state, message, remedy}`, doctor's `lid` check as /doctor
-        gives it, for `rig` (`describe`'s answer). Off the loop: it blocks."""
+        gives it, for `rig` (`describe`'s answer), as last looked at. Never
+        blocks and never raises: a look that fails is `unchecked`, saying
+        why."""
+        from .doctor import UNCHECKED
         from .rig import SLEEP_LOCK
 
         lock = (rig.get("children") or {}).get(SLEEP_LOCK) if rig.get("running") else None
         key = (lock or {}).get("pid"), (lock or {}).get("alive")
-        now = time.monotonic()
-        if self._lid_seen is None or now - self._lid_seen[0] >= self.LID_REFRESH or self._lid_seen[1] != key:
-            from .doctor import lid_now
+        seen = self._lid_seen
+        stale = seen is None or time.monotonic() - seen[0] >= self.LID_REFRESH or seen[1] != key
+        looking = self._lid_looking
+        if stale and (looking is None or not looking.is_alive()):
+            self._lid_looking = threading.Thread(target=self._lid_look, args=(key,),
+                                                 name="sushi-rig lid look", daemon=True)
+            self._lid_looking.start()
+        if seen is None:
+            return {"name": "lid", "state": UNCHECKED, "message": "looking at what closing the lid does",
+                    "remedy": ""}
+        return seen[2]
 
-            check = await asyncio.to_thread(self.lid_check or lid_now)
-            self._lid_seen = (now, key, check.as_dict())
-        return self._lid_seen[2]
+    def _lid_look(self, key: Any) -> None:
+        """One look at the lid, on its own thread (`lid_status`)."""
+        from .doctor import UNCHECKED, lid_now
+
+        try:
+            said = (self.lid_check or lid_now)().as_dict()
+        except Exception as exc:  # noqa: BLE001 -- the rest of /health is still worth answering
+            said = {"name": "lid", "state": UNCHECKED, "remedy": "",
+                    "message": f"what closing the lid does could not be read: {type(exc).__name__}: {exc}"}
+        self._lid_seen = (time.monotonic(), key, said)
 
     async def rig(self, request):
         return web.json_response(await self._rig_answer())
@@ -5076,11 +5099,13 @@ class Agent:
         """Port `feed` failed to read, or to open again after that: its
         listener closed it and opens it again in `wait` seconds (B7: one read
         error, the sequencer's input overflowing say, turned the pedals off
-        until a restart). Said on stderr at the first failure of a fault, the
-        listener's `failures` 1, and counted after (`read_failures`, in
-        /health), so a port that fails for good is not a line every 5 s. The
-        listener starts `failures` again only after a good while reading, so
-        a port that flaps is said once too."""
+        until a restart). Said on stderr when no failure of this port is
+        already said and not yet answered by "read again"
+        (`_midi_recovery_owed`), and counted after (`read_failures`, in
+        /health), so a port that fails for good is not a line every 5 s,
+        and a fault after a recovery that was said is said again, however
+        soon (#336's review): stderr's last line about a port is always
+        what it is doing."""
         if generation != self._midi_generation:
             return
         entry = self._midi["feeds"][feed]
@@ -5090,7 +5115,7 @@ class Agent:
                    f"({entry['read_failures']} failed read(s) or reopen(s) so far); bypass and rig switching "
                    "from the pedals on it are off until it reads again")
         entry.update(state="failed", problem=problem, reopen_in=wait)
-        if failures == 1:
+        if feed not in self._midi_recovery_owed:
             self._midi_recovery_owed.add(feed)
             self._midi_say(problem)
         self._midi_feed_state()
@@ -7077,7 +7102,12 @@ class Agent:
                         carla_project(path), dict(amp.values), model=None, override=None)
                     seconds = round(self.clock() - started, 3)
                     if result.pid is not None:
-                        # A Carla this restart started plays (`AmpRestart.pid`).
+                        # A Carla this restart started is running (`AmpRestart.pid`):
+                        # one that plays, or one left unlinked that would not stop
+                        # (`not_linked`, which the supervisor's `no_amp` problem
+                        # says is SILENT). Either way the start's warnings were
+                        # of the Carla that is gone, and the restart's own
+                        # problems take their place.
                         self._amp_restarted_warnings(list(result.problems))
                     if result.refused:
                         raise self._amp_http(amp_live.AmpRefused(result.reason, 409, result.code))
@@ -7311,10 +7341,14 @@ class Agent:
                         carla_project(path), dict(amp.values), model=stored, override=recorded)
                     seconds = round(self.clock() - started, 3)
                     if result.pid is not None:
-                        # Carla plays again, the new model or the old: what
-                        # the start warned of the amp is no longer so (#246's
-                        # review), and the run's `started_at` is unchanged
-                        # (`rig.amp_restarted_state`), so it would stay.
+                        # A Carla this restart started is running: the new
+                        # model or the old playing, or one left unlinked that
+                        # would not stop (`not_linked`, said SILENT by the
+                        # supervisor's `no_amp` problem). What the start
+                        # warned of the amp was of the Carla that is gone
+                        # (#246's review), and the run's `started_at` is
+                        # unchanged (`rig.amp_restarted_state`), so it would
+                        # stay; the restart's own problems take its place.
                         self._amp_restarted_warnings(list(result.problems))
                     unlinked = not result.ok and result.code == "not_linked" and result.restored is None
                     if not result.ok and not unlinked:

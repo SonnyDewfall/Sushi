@@ -513,8 +513,10 @@ def test_the_sleep_lock_is_held_in_the_rigs_group_and_down_releases_it(world):
 
 def test_a_sleep_lock_logind_refuses_leaves_a_rig_that_plays_and_says_the_machine_may_sleep(world):
     """`systemd-inhibit` exits at once when logind refuses the lock (polkit,
-    or no logind): the rig comes up all the same, with a warning, and the
-    crash says what it means, in CHILD_ROLES's words."""
+    or no logind): the rig comes up all the same, with a warning. The exit
+    is not a crash, which the page shows as a rig broken with a Restart
+    that could not help (the review of #339): it is `sleep_lock_lost`, in
+    CHILD_ROLES's words, and said once on stderr."""
     _with_sleep_lock(world)
     world.spawner.scripts["systemd-inhibit"] = crasher(1, after=0.0)
 
@@ -523,22 +525,55 @@ def test_a_sleep_lock_logind_refuses_leaves_a_rig_that_plays_and_says_the_machin
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
-    supervisor = Supervisor(world.world, say=lambda m: None)
+    said: list[str] = []
+    supervisor = Supervisor(world.world, say=said.append)
 
     async def go():
         outcome = await supervisor.up("t")
         playing = supervisor.held.children["sushi"].proc.poll() is None
-        crashed = list(supervisor.crashed)
+        described = supervisor.describe()
         await supervisor.down()
-        return outcome, playing, crashed
+        return outcome, playing, described
 
-    outcome, playing, crashed = run(go())
+    outcome, playing, described = run(go())
     assert outcome.ok and playing
     assert "warning: sleep-lock exited during startup (status 1)" in outcome.stderr
-    [record] = crashed
+    assert described["crashed"] == [] and described["problems"] == []
+    record = described["sleep_lock_lost"]
     assert (record["name"], record["phase"]) == ("sleep-lock", "startup")
     assert record["label"] == "the sleep lock (systemd-inhibit)"
     assert record["means"].startswith("the sound is unaffected, but nothing now stops this machine sleeping")
+    [line] = [s for s in said if s.startswith("sleep-lock")]
+    assert "exited with status 1" in line and "The rig plays on" in line, line
+
+
+def test_a_sleep_lock_that_goes_while_the_rig_plays_is_not_a_crash(world):
+    """The lock killed, or logind restarted, after the rig is up: the same
+    as a lock refused at the start, `sleep_lock_lost`, not a crash. The
+    next start forgets it."""
+    _with_sleep_lock(world)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        lock = supervisor.held.children["sleep-lock"].proc
+        lock.kill()
+        for _ in range(100):
+            if supervisor.sleep_lock_lost:
+                break
+            await asyncio.sleep(0.05)
+        described = supervisor.describe()
+        await supervisor.down()
+        again = await supervisor.up("t")
+        forgotten = supervisor.sleep_lock_lost
+        await supervisor.down()
+        return described, again, forgotten
+
+    described, again, forgotten = run(go())
+    assert described["crashed"] == []
+    assert described["sleep_lock_lost"]["name"] == "sleep-lock"
+    assert described["sleep_lock_lost"]["phase"] != "startup"
+    assert again.ok and forgotten is None
 
 
 def test_a_sleep_lock_that_cannot_be_started_is_a_warning_not_a_failed_start(world):
@@ -556,6 +591,25 @@ def test_a_sleep_lock_that_cannot_be_started_is_a_warning_not_a_failed_start(wor
     outcome = run(go())
     assert outcome.ok, outcome
     assert "warning: sleep-lock did not start" in outcome.stderr
+
+
+def test_a_failed_start_does_not_list_the_sleep_locks_exit_beside_its_cause(world):
+    """A start that fails for another reason, with the lock refused by
+    logind too: the failure is the reason, and the lock is not among the
+    children said to have exited while starting, as if it were a cause."""
+    _with_sleep_lock(world)
+    world.spawner.scripts["systemd-inhibit"] = crasher(1, after=0.0)
+
+    def never(alive):
+        time.sleep(0.3)  # the lock has gone by now
+        return False
+
+    world.world = dataclasses.replace(world.world, sushi_ready=never)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+    outcome = run(supervisor.up("t"))
+    assert not outcome.ok
+    assert "Sushi's gRPC never came up" in outcome.reason
+    assert "sleep-lock" not in outcome.stderr, outcome.stderr
 
 
 # --------------------------------------------------------------------------- #

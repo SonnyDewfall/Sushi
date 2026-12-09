@@ -11139,21 +11139,41 @@ before; the link tests with the link dropped from the reopen, and the
 idling into suspend or suspending when its lid closed stopped the sound;
 doctor's `lid` check said what the lid would do, but only `/doctor` and the
 command showed it. *Now:* `up` and the agent plan a first child, the sleep
-lock (`sleep-lock` in the state file): `systemd-inhibit
+lock (`sleep-lock` in the state file): `systemd-inhibit --no-ask-password
 --what=sleep:idle:handle-lid-switch --who=sushi-rig --why="a rig is up"
 --mode=block sleep infinity`, in the rig's group, so `down` releases it with
-the rest. It is optional: one that will not start is a warning, and one that
-logind refuses exits and is said as a crash whose `means` is that nothing now
-stops the machine sleeping; the rig plays either way. Doctor's `lid` check
-tells the rig's own lock from a desktop's, and `/health`'s `agent.lid` is
-that check, looked at again every 30 s and at once when the lock starts or
-goes. Tested with stand-ins: the plan (first, optional, the exact command,
-none without asking), `prepare_launch` planning it for a real frozen rig, the
-lock in the agent's group and released by `down`, a refused lock and a
-missing `systemd-inhibit` each leaving a rig that plays, the lid check with
-the rig's lock alone and beside a desktop's, and `/health` looking again
-when the lock changes. **Not run**: a real logind. Whether polkit grants the
-lock to the agent as a user service, which is in no login session (this
+the rest. It is optional: one that will not start, or that logind refuses
+(`--no-ask-password`: refused at once, never a prompt nobody sees), leaves a
+rig that plays. Its exit is never a crash, which the page would show as the
+rig broken: it is `/health`'s `agent.supervisor.sleep_lock_lost`, whose
+`means` is that nothing now stops the machine sleeping, said once on the
+agent's stderr, and, when it went during the start, `up`'s warning. On the
+page, from rig.js as it is, that is the Start notice's "· 1 warning" and its
+text, and nothing else: no lamp, no Broken band, the Rig plate up. Doctor's
+`lid` check tells the rig's own lock from a desktop's (a desktop's still
+named, unverified: no desktop tried), and `/health`'s `agent.lid` is that
+check, never waited for: the last look, or `unchecked` "looking" before the
+first, looked at again on a thread of its own, one look at a time, on the
+first `/health` 30 s after the last and on the first after the lock starts
+or goes; a look that fails is `unchecked`, not a 500. With no logind to say
+what the lid does, who holds it is not asked either (up to four `busctl`
+calls become two). Tested with stand-ins: the plan (first, optional, the
+exact command, none without asking), `prepare_launch` planning it for a real
+frozen rig, the lock in the agent's group and released by `down`, a refused
+lock and a missing `systemd-inhibit` each leaving a rig that plays, a lock
+refused or killed kept out of `crashed` and forgotten by the next start, a
+failed start not listing it beside its cause, the lamps, the Rig plate,
+Broken and the message line given the `/health` a refused lock makes (shown
+failing with the lock in `crashed`: Agent lamp red, "Sleep-lock exited"),
+the Start notice, the lid check with the rig's lock alone and beside a
+desktop's, and `/health` not held by a slow look (shown failing with the
+look waited for), one look at a time, a failed look, and looking again when
+the lock changes. With it, from #336's review: a MIDI port failing again
+soon after its reading again was said is said again (it was counted and not
+said, leaving "read again" the last line over dead pedals), shown failing
+on the code before; and the amp restart's comments say the pid it returns
+may be an unlinked Carla's that would not stop. **Not run**: a real
+logind. Whether polkit grants the lock to the agent as a user service, which is in no login session (this
 machine's polkit defaults give `inhibit-block-sleep` and
 `inhibit-handle-lid-switch` to active and inactive sessions only), whether
 `systemd-inhibit` lets go on `down`'s SIGINT, and what closing the lid then

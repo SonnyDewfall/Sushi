@@ -673,11 +673,15 @@ def plan_children(
         # lose. `systemd-inhibit` holds the lock for as long as the command
         # it runs, which never ends by itself; both are in the rig's group,
         # so `down` releases it with the rest. Optional: a lock logind
-        # refuses (polkit, or no logind at all) leaves a rig that plays, and
-        # its exit is said as a crash in `CHILD_ROLES`'s words.
+        # refuses (polkit, or no logind at all) leaves a rig that plays and
+        # a warning from `up`. Its exit is never a crash: the supervisor
+        # keeps it apart (`Supervisor.sleep_lock_lost`).
         children.append({
             "name": SLEEP_LOCK,
-            "command": ["systemd-inhibit", "--what=sleep:idle:handle-lid-switch",
+            # `--no-ask-password`: a lock polkit would grant only after a
+            # password is refused at once, never left waiting on a prompt
+            # nobody sees.
+            "command": ["systemd-inhibit", "--no-ask-password", "--what=sleep:idle:handle-lid-switch",
                         f"--who={SLEEP_LOCK_WHO}", "--why=a rig is up", "--mode=block",
                         "sleep", "infinity"],
             "optional": True,

@@ -1169,9 +1169,10 @@ def lid_now() -> Check:
     """`check_lid` alone, on this machine as it is now: what the agent's
     /health says of the lid (B6), without the rest of doctor. Blocks on
     `busctl`."""
+    actions = _lid_actions()
     return check_lid(Environment(pw_jack=None, carla=None, jackd_pids=None, fuse2=False,
-                                 sushi_is_appimage=None, lid_actions=_lid_actions(),
-                                 lid_inhibitors=_lid_inhibitors()))
+                                 sushi_is_appimage=None, lid_actions=actions,
+                                 lid_inhibitors=_lid_inhibitors() if actions is not None else None))
 
 
 def _lid_actions() -> tuple[tuple[str, str], ...] | None:
@@ -1392,6 +1393,9 @@ def gather_environment(root: Path) -> Environment:
     takes = default_takes_dir()
     free, problem = free_bytes(takes)
     stems, rig = _largest_rig(root)
+    # No logind to ask what the lid does is no logind to ask who holds it:
+    # each would wait out its own timeout.
+    lid_actions = _lid_actions()
     return Environment(
         pw_jack=shutil.which("pw-jack"),
         carla=shutil.which("carla"),
@@ -1405,8 +1409,8 @@ def gather_environment(root: Path) -> Environment:
         take_rig=rig,
         models=_models(root),
         pulse_threads=_pulse_threads(),
-        lid_actions=_lid_actions(),
-        lid_inhibitors=_lid_inhibitors(),
+        lid_actions=lid_actions,
+        lid_inhibitors=_lid_inhibitors() if lid_actions is not None else None,
         wifi_power_save=_wifi_power_save(),
     )
 

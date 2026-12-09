@@ -632,9 +632,11 @@ def test_a_port_that_keeps_failing_is_said_once_and_counted():
 def test_each_fault_and_each_recovery_is_said_once():
     """#336's review: what was said was kept for the whole listening, so a
     second fault after a recovery was silent and the last line on stderr
-    said "read again" over dead pedals. A fault is said at its first
-    failure, and its recovery once; a port that flaps (failing again before
-    the listener starts its count again) is not said again."""
+    said "read again" over dead pedals. A fault is said once, however many
+    times it fails before it reads again, and its recovery once; a fault
+    after a recovery that was said is said again, even one inside the
+    listener's count (#339's review), so stderr's last line about a port is
+    always what it is doing."""
     agent, fake, world, *_ = midi_agent()
     said: list[str] = []
 
@@ -648,8 +650,13 @@ def test_each_fault_and_each_recovery_is_said_once():
         assert [line.split(" ")[0] for line in said] == ["stopped", "MIDI", "stopped", "MIDI"], said
         assert "is read again" in said[1] and "is read again" in said[3]
         agent._midi_reopening(generation, 0, PortError("No space left on device"), 2, 2.0)
+        assert len(said) == 5 and said[4].startswith("stopped"), (
+            "a flap inside the listener's count, after a said recovery: said again"
+        )
+        agent._midi_reopening(generation, 0, PortError("No space left on device"), 3, 4.0)
+        assert len(said) == 5, "the same fault failing again before it reads: not said again"
         agent._midi_opened(generation, 0)
-        assert len(said) == 4, "a flap inside the listener's count: not said again"
+        assert len(said) == 6 and "is read again" in said[5], said
 
     served(agent, test)
 
