@@ -11008,3 +11008,31 @@ run; qpwgraph may write `Exclusive=false` back to its own config when it
 saves its state), real Carla, Sushi and qpwgraph together, and anything on
 the rig. Linking dry while an unlinked Carla runs doubles the guitar if
 qpwgraph makes Carla's links later than its settle. *(2026-12-08)*
+
+**Two flaky tests: gRPC's pollers counted as a leak (#170), and a git
+timeout that took the write's budget with it (#239).** (1)
+`test_a_real_elkpy_connection_closed_here_leaves_no_descriptors_behind`
+failed 10 times in 100 run alone on a quiet machine, and 5 in 50 beside
+four busy loops, always "4 descriptors left". The four are two pairs of
+gRPC's poller descriptors (an epoll and an eventfd each), which gRPC closes
+on threads of its own about 20 ms after a batch's channels close: not other
+tests' descriptors, and not a leak, since the count never grows past them.
+The test now counts the fewest open over 0.25 s after each warm batch, and
+waits up to 5 s for the last count to come down to the one before plus
+two; the limit is unchanged. Then: 100 in 100 alone, 50 in 50 beside the
+busy loops. With elkpy's own close in place of `close_controller` it still
+fails, 45 left. (2)
+`test_a_git_that_does_not_answer_leaves_the_sources_git_not_known` gave
+its hung git a 2 s `SAVE_TIMEOUT`, which the load's real write was held to
+as well; with the write made 2.5 s slow it was a 504, "writing
+config/rigs/guitar_vocal.yaml did not finish within 2s". The agent's reads
+of git alone (the sources before a copy, a rig file after its write, a
+binned file's commits, a file's saves and commits) now have their own
+`GIT_TIMEOUT`, the same 20 s, so a test times git out and leaves the write
+its budget. The load test, and `/rigs/new`'s and the saves listing's like
+it, set `GIT_TIMEOUT` (0.5 s, 0.3 s), and the two that write make the
+write a second slow, past git's budget: with the git reads back on
+`SAVE_TIMEOUT` all three fail. The two writers passed 25 in 25 beside six
+busy loops, and the 2.5 s write passes. **Changed in `tool/src`**:
+`agent.py`'s four git reads and their notes, for the test; no deadline
+moved. *(2026-12-09)*
