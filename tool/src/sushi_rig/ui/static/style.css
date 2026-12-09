@@ -741,9 +741,9 @@ a.rig-act { display: inline-flex; align-items: center; justify-content: center; 
 /* ---------------------------------------------------------------- the tuner (#58) */
 /* GxTuner on the guitar before the amp, always on: the note and octave, the
    cents, a needle over -50 to +50 cents with the centre and the in-tune zone
-   (±3 cents) marked. Green in tune, amber out, grey with no note. Small
-   beside MASTER on a laptop's rack, a band on the stage, a strip on a phone,
-   and big under the MUTED band while muted. */
+   (±3 cents) marked. Green in tune, amber out, grey with no note. On the
+   desk's Tuner plate, the same size muted or not (the big tuner under the
+   MUTED band went with the stage and the rack). */
 .tuner { color: var(--tuner-none); }
 
 /* PEDALS: a switch's job (#224), the same on every rig (#266), and under it a rig file's old line on it, not used, with its Drop. */

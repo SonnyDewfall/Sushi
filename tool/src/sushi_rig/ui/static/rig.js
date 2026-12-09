@@ -1469,7 +1469,7 @@ export function rigStatus(health, live) {
 // by "page" or the control pressed, at). Not an Undo step, and not behind
 // the page's lock: Unmute is one tap, locked or not.
 
-export const MUTE_TITLE = "Mute all: mutes the master out to the monitors. Takes keep recording every channel, and a channel muted on its own stays muted after Unmute. The guitar's tuner is shown big while muted. Held through a rig switch and a restart. Not an Undo step: Unmute, or D on the board, brings it back.";
+export const MUTE_TITLE = "Mute all: mutes the master out to the monitors. Takes keep recording every channel, and a channel muted on its own stays muted after Unmute. Held through a rig switch and a restart. Not an Undo step: Unmute, or D on the board, brings it back.";
 
 // Whether Mute all holds, as Sushi has it: the master's own `mute`, read with
 // the rig (GET /live, `live` the page's answer), and the state file's word
@@ -3970,7 +3970,7 @@ export function visualiserTripped(base, seen, tapped = false) {
   if (seen.count <= base.count) return null;
   return `Stopped: the rig glitched while the visualiser was listening (xruns went from ${base.count} to ${seen.count}). `
     + (tapped ? "Its tap on the rig's output was let go with it: the agent stops that now, unless another page is listening to it. " : "")
-    + "It stays off until this page is reloaded or the Visualiser box is ticked again.";
+    + "It stays off until this page is reloaded or Visualiser is switched off and on again in Help.";
 }
 
 // Whether to ask the agent for the rig's output before choosing an input:
@@ -4464,7 +4464,7 @@ const PEDAL_WORDS = { bypass: true, mute: true, volume: true, parameter: true, b
 const JOB_WORDS = { next: "Next", "mute-all": "Mute all", "previous-rig": "Previous" };
 const JOB_TITLES = {
   next: "Next: on to the next rig in config/rigs/, and from the last round to the first.",
-  "mute-all": "Mute all: the master out to the monitors muted, or unmuted, on each press. Takes keep recording every channel, and the guitar's tuner is shown big while muted.",
+  "mute-all": "Mute all: the master out to the monitors muted, or unmuted, on each press. Takes keep recording every channel.",
   "previous-rig": "Previous: back one rig in config/rigs/, stopping at the first (an older machine file's job).",
 };
 
@@ -5952,7 +5952,7 @@ export function deskMode(locked, armed = false) {
   return {
     play: { label: "Play", lit: play, armed: false,
       title: play ? (waiting ? "Play: a press stays in Play and lets go of Edit's first press." : `Play: ${PLAY_SUMMARY}`)
-        : `Back to Play: one press. ${PLAY_SUMMARY}` },
+        : `Back to Play: one press. ${PLAY_SUMMARY.charAt(0).toUpperCase()}${PLAY_SUMMARY.slice(1)}` },
     edit: { label: waiting ? "Edit?" : "Edit", lit: !play, armed: waiting,
       title: !play ? "Edit: the rig's shape can be changed. Play holds it again."
         : waiting ? "Press Edit again to edit. Left alone, it stays in Play."

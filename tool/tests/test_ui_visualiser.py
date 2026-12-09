@@ -219,7 +219,10 @@ def test_a_rise_in_xruns_while_it_listens_is_a_reason_to_stop(blank):
               t(null, {count: 3, run: 'a'}), t({count: 9, run: 'a'}, {count: 0, run: 'b'}), t({count: 1, run: 'a'}, null),
               t({count: 1, run: 'a'}, {count: null, run: 'a'})];""")
     assert out[0] is None and out[4] is None and out[5] is None
-    assert out[1].startswith("Stopped: the rig glitched") and "from 2 to 3" in out[1] and "ticked again" in out[1]
+    assert out[1].startswith("Stopped: the rig glitched") and "from 2 to 3" in out[1]
+    # The box to tick went with the foot line: the desk's Help has a Visualiser switch (B8).
+    assert out[1].endswith("It stays off until this page is reloaded or Visualiser is switched off and on again in Help.")
+    assert "tick" not in out[1]
     assert out[2] == out[3] == "rebase", "none yet, or another run: the count is taken again, not compared"
     assert "tap" not in out[1]
     tapped = rigjs(blank, "return R.visualiserTripped({count: 2, run: 'a'}, {count: 3, run: 'a'}, true);")
@@ -1030,6 +1033,8 @@ def test_a_visualiser_that_cannot_be_made_closes_its_audio_and_is_not_tried_agai
     # Its own words, not "Off", which reads as switched off (#333's review).
     expect(vis_note(p)).to_have_text(re.compile(r"^Could not start here"))
     expect(vis_note(p)).to_have_attribute("title", re.compile("Reload the page"))
+    assert v.state()["broken"].endswith(
+        ". Reload the page, or switch Visualiser off and on again in Help, to try again."), "no box to tick (B8)"
     before = v.state()["attempts"]
     state = v.refused(after=before)
     assert state["why"].startswith("Off: butterchurn could not draw here")
