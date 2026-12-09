@@ -114,8 +114,12 @@ finds and its version, and which one the agent's PATH finds: the running
 agent's own (read from its process), or with no agent running, the systemd
 user manager's. If the agent's finds another, it says so; restart the agent
 from a shell or service whose PATH finds `/usr/local/bin/qpwgraph`.
-Otherwise stop the rig and start it again: its next start runs 1.0.5, and
-the agent need not be restarted.
+Otherwise restart the rig (Save first if you've changed it): a restart
+stops every process of the rig, qpwgraph among them, and starts them again,
+so it runs 1.0.5, and the agent need not be restarted. A restart plays the
+rig file, so the agent refuses one over changes not saved, and says so
+(`sushi-rig restart --discard` drops them); a Stop then a Start drops them
+without a word.
 
 `--revert` removes the link and `/opt/qpwgraph-1.0.5` (and anything a run
 stopped mid-way left beside it), and only what carries the script's own

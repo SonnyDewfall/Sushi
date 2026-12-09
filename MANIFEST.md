@@ -11271,3 +11271,13 @@ silent; "Rig down" while an orphaned rig plays (/health has no `orphaned`
 for the page to read, so the page's half waits on the agent's); "Sushi did
 not answer within 20s" left up after a recovered hang; "Amp not wired"
 after a PipeWire restart (B2d). **Not run** on the rig. *(2026-12-08)*
+
+**qpwgraph's install: restart the rig, Save first.** *Changed.*
+environment.md told the player to stop the rig and start it again for
+qpwgraph 1.0.5 to run; a Stop then a Start plays the rig file and drops
+changes not saved without a word. It now says to restart the rig, saving
+first: a restart stops and starts every process of the rig, qpwgraph
+among them (`Supervisor.restart` is `down` then `up`, read in the code),
+and the agent refuses one over unsaved changes and says so
+(`restart_refusal`; `sushi-rig restart --discard` drops them). Docs only.
+**Not run** on the rig. *(2026-12-09)*
