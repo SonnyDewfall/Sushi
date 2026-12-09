@@ -472,7 +472,12 @@ class RecorderCore:
         """Why a take of `plan` is not started for want of room ("" when it
         is): less free where its takes go (`free_bytes`) than `MIN_RECORD_S`
         of what its stems write. Room that cannot be read is not refused: the
-        start then fails or not on its own, and says why."""
+        start then fails or not on its own, and says why. Read once, before
+        the start: whatever else fills the disk between this and the take's
+        writes is not caught here, and is said by the take's own `error`
+        when it stops writing (`_trouble`). A take recorded over one of the
+        same name moves that one to `_archive/` on the same disk, so its
+        room stays used and is not counted as free."""
         rate = bytes_per_second(plan.stems, plan.sample_rate)
         free = free_bytes(Path(plan.takes_dir))
         if free is None or rate <= 0 or free >= MIN_RECORD_S * rate:

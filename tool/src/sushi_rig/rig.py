@@ -1208,20 +1208,39 @@ def _unmade_link_problems(
             f"could not check whether {patchbay.name}'s links were made ({exc}) — "
             "if a channel is silent, look at the patchbay in qpwgraph"
         ]
-    if not missing:
-        return []
-    shown = ", ".join(f"{a} -> {b}" for a, b in missing[:6])
-    more = f" and {len(missing) - 6} more" if len(missing) > 6 else ""
+    # Each link once: a port saved under each profile of a device is one link
+    # (#344's review). The amp's apart from the rest: a NAM that registers
+    # after the settle is found wired by the agent's look at the amp's links,
+    # which takes its own warning back (`agent.amp_unwired_warning`) and
+    # leaves the others standing.
+    amp_links = {(link.out_port, link.in_port) for link in wanted
+                 if "amp" in (child_of_node(link.out_node), child_of_node(link.in_node))}
+    unique = list(dict.fromkeys(missing))
+    others = [pair for pair in unique if pair not in amp_links]
+    amps = [pair for pair in unique if pair in amp_links]
     advice = (
         "check the device is present and the machine file names its ports"
         if rig_run else
         f"check the device is present, then wire it in qpwgraph and save {patchbay}"
     )
-    return [
-        f"{len(missing)} link(s) in {patchbay.name} were not made: {shown}{more}. "
-        f"A channel whose input is among them is silent while everything looks "
-        f"healthy; {advice}"
-    ]
+    problems = []
+    if others:
+        problems.append(
+            f"{len(others)} link(s) in {patchbay.name} were not made: {_links_shown(others)}. "
+            f"A channel whose input is among them is silent while everything looks "
+            f"healthy; {advice}")
+    if amps:
+        problems.append(
+            f"{len(amps)} of the amp's link(s) in {patchbay.name} were not made: {_links_shown(amps)}. "
+            "The guitar goes in dry, or not at all, while the amp looks healthy; if the amp's "
+            f"wiring is not found made in a moment, {advice}")
+    return problems
+
+
+def _links_shown(pairs: list[tuple[str, str]]) -> str:
+    """Up to six links as `out -> in`, and how many more."""
+    shown = ", ".join(f"{a} -> {b}" for a, b in pairs[:6])
+    return shown + (f" and {len(pairs) - 6} more" if len(pairs) > 6 else "")
 
 
 def _replay_amp(values: dict[str, float], timeout: float = 5.0) -> None:

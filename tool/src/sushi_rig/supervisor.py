@@ -82,6 +82,7 @@ import asyncio
 import dataclasses
 import functools
 import io
+import json
 import os
 import signal
 import subprocess
@@ -122,28 +123,53 @@ GRAPH_TIMEOUT = 2.0
 GRAPH_MISSES = 2
 
 
+class GraphUnseen(Exception):
+    """A look at the audio graph that could not be made (no `pw-dump`, one
+    that cannot be run, an answer that cannot be read): no finding either
+    way, so it neither counts as a miss nor clears a problem (#344's
+    review: as None, "Sushi is in the graph", it cleared the warning of a
+    PipeWire that stalled and then died)."""
+
+
+# What a player does about PipeWire: a rig restart is refused while it does
+# not answer (`restart_refusal` reads `pw-dump`), and Sushi has to be started
+# again once it is back, since a PipeWire restarted keeps no ports of it.
+_RESTART_PIPEWIRE = "restart PipeWire (systemctl --user restart pipewire), then stop the rig and start it again"
+
+
 def sushi_graph_problem(timeout: float = GRAPH_TIMEOUT) -> str | None:
     """What is wrong with Sushi's place in the audio graph, or None when
-    PipeWire answers and lists a node called `sushi`, or when it cannot be
-    asked at all (no `pw-dump`: nothing to say, not an alarm). Blocking."""
+    PipeWire answers and lists a node called `sushi`. A PipeWire that does
+    not answer in time (stalled) or that `pw-dump` cannot reach (down) is a
+    finding; a look that cannot be made raises `GraphUnseen`. Blocking."""
     from .patchbay import PatchbayError, live_node_names, read_pw_dump
 
     try:
         dump = read_pw_dump(timeout)
     except PatchbayError as exc:
         said = "; ".join(exc.problems)
-        if "did not answer" not in said:
-            return None
-        return (f"the audio graph is not answering ({said}): PipeWire may be stalled, and the rig is "
-                "silent while it is. If it goes on, restart the rig")
+        if "did not answer" in said:
+            return (f"the audio graph is not answering ({said}): PipeWire may be stalled, and the rig is "
+                    f"silent while it is. If it goes on, {_RESTART_PIPEWIRE}")
+        if said.startswith("pw-dump failed"):
+            # It ran and could not reach PipeWire: "can't connect: Host is
+            # down", exit 255 at once, with none running (the review).
+            return f"PipeWire is not running ({said}): the rig is SILENT. Start it: {_RESTART_PIPEWIRE}"
+        raise GraphUnseen(said) from None
+    try:
+        parsed = json.loads(dump)
+    except ValueError as exc:
+        raise GraphUnseen(f"pw-dump's answer is not JSON: {exc}") from None
+    if not isinstance(parsed, list):
+        raise GraphUnseen("pw-dump's answer is not a list of objects")
     try:
         names = live_node_names(dump)
-    except (ValueError, TypeError):
-        return None
+    except PatchbayError:
+        names = set()  # PipeWire answered with no nodes at all: no Sushi in it either
     if "sushi" in names:
         return None
     return ("Sushi is not in the audio graph, though it is running: PipeWire restarted or dropped it, and "
-            "the rig is SILENT until it is restarted (POST /rig/restart)")
+            "the rig is SILENT until it is started again: stop the rig and start it again")
 
 
 def _graph_now() -> str | None:
@@ -896,7 +922,8 @@ class Supervisor:
                 held.stopping = False
         if held is not None and code == 0:
             await self._settle(held)
-            self.problems = [p for p in self.problems if p["kind"] != "stuck"]
+            # A graph problem was the rig's that is down now (#344's review).
+            self.problems = [p for p in self.problems if p["kind"] not in ("stuck", "graph")]
             self.dry = None
         return Outcome(code == 0, code, out.getvalue(), err.getvalue())
 
@@ -1184,7 +1211,7 @@ class Supervisor:
                    if child.exit is None and child.proc.poll() is None and name != "amp"}
         if "qpwgraph" not in running:
             return []
-        self.doing = "checking the patchbay's links were made to the new Carla"
+        self.doing = "checking the patchbay's other links after the amp restarted"
         try:
             return await asyncio.to_thread(
                 self.world.link_problems, held.launch.children, held.launch.root, running,
@@ -1753,7 +1780,10 @@ class Supervisor:
         """One look (B2d). Wrong `GRAPH_MISSES` times in a row is a
         supervisor problem, `kind: graph`, said and pushed; right again
         takes it away, said and pushed, since a PipeWire that was only
-        stalled comes back by itself. A look that fails is no finding."""
+        stalled comes back by itself. A look that fails (`GraphUnseen`, or
+        anything raised) is no finding: it neither counts nor clears. While
+        a problem stands, a look that finds it wrong another way changes its
+        words quietly, not said and pushed every look (#344's review)."""
         try:
             said = await asyncio.to_thread(self.world.graph_look)
         except Exception:  # noqa: BLE001 -- a look that cannot be made says nothing either way
@@ -1771,10 +1801,9 @@ class Supervisor:
         held.graph_misses += 1
         if held.graph_misses < GRAPH_MISSES:
             return
-        if known is not None and known["message"] == said:
-            return
         if known is not None:
-            self.problems.remove(known)
+            known["message"] = said  # the page reads it on its next poll
+            return
         self.problems.append({"kind": "graph", "at": _now(), "message": said})
         self._say(said)
         self.changed()

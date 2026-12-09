@@ -1120,3 +1120,54 @@ def test_a_model_is_named_by_its_file_and_its_own_name_is_declared(root):
     assert listed["Neve 2.nam"]["declared"] == "Rupert Tape 1 Silk RED Tape rupert Tape 1"
     assert listed["First.nam"]["declared"] is None, "a model calling itself by its file declares nothing more"
     assert listed["Broken.nam"]["name"] == "Broken" and listed["Broken.nam"]["declared"] is None
+
+
+def test_the_starts_amp_not_linked_warning_goes_once_a_later_look_finds_it_wired(root):
+    """#344's review: since #274 the start waits its settle for the amp's
+    links as well, so a Carla whose NAM registered late was warned of as not
+    linked, a Broken band with Restart, and the warning stayed for the run
+    though GET /amp said wired. A look at the amp's links taken after the
+    warning that finds them made takes it out of /health's warnings; the
+    rest stay, and a look that still finds them unmade keeps it."""
+    late = "1 of the amp's link(s) in rig-amp.qpwgraph were not made: iface:capture_AUX0 -> NAM:Input"
+    clock = Clock()
+    world = World(root)
+    world.carla.wiring = amp_live.wiring_said(["not linked: iface:capture_AUX0 -> NAM:Input"])
+    agent, _ = amp_agent(root, world, clock=clock)
+
+    async def warned(args):
+        return Outcome(True, 0, "", f"warning: {late}\nwarning: no machine file at box.yaml\n")
+
+    agent.run = warned
+    _, (_, first), (_, unwired) = calls(
+        agent, ("POST", "/rig/restart", {"json": {"discard": True}}), ("GET", "/health", {}), ("GET", "/amp", {}))
+    assert first["agent"]["warnings"] == [late, "no machine file at box.yaml"]
+    assert unwired["wiring"]["wired"] is False
+    assert call(agent, "GET", "/health")[1]["agent"]["warnings"] == [late, "no machine file at box.yaml"]
+    clock.now += amp_live.WIRING_EVERY
+    world.carla.wiring = amp_live.wiring_said([])
+    assert call(agent, "GET", "/amp")[1]["wiring"] == {"wired": True, "problems": []}
+    wired = call(agent, "GET", "/health")[1]
+    assert wired["agent"]["amp_wiring"] == {"wired": True, "problems": []}
+    assert wired["agent"]["warnings"] == ["no machine file at box.yaml"]
+
+
+def test_a_wired_look_taken_before_the_warning_does_not_take_it_back(root):
+    """Only a look after the start's warning decides: one kept from before
+    it (inside `WIRING_EVERY`) says nothing of the links the start found
+    unmade."""
+    late = "1 of the amp's link(s) in rig-amp.qpwgraph were not made: iface:capture_AUX0 -> NAM:Input"
+    clock = Clock()
+    world = World(root)
+    world.carla.wiring = amp_live.wiring_said([])
+    agent, _ = amp_agent(root, world, clock=clock)
+
+    async def warned(args):
+        return Outcome(True, 0, "", f"warning: {late}\n")
+
+    agent.run = warned
+    assert call(agent, "GET", "/amp")[1]["wiring"]["wired"] is True
+    clock.now += 1.0
+    _, (_, health) = calls(agent, ("POST", "/rig/restart", {"json": {"discard": True}}), ("GET", "/health", {}))
+    assert health["agent"]["amp_wiring"]["wired"] is True and world.carla.looked == 1, "the kept look"
+    assert health["agent"]["warnings"] == [late]
