@@ -11236,3 +11236,27 @@ a hung /health at both sizes (Slow from 4 s, Not answering at 15 s, Mute
 all lit and pressable), and a fader's queued move sent across a failed
 /health; each failed on the code before. A body cut off after its headers
 has no test. *(2026-12-09)*
+
+**UI tests: the page's fake clock moved on without cutting off what it
+asked (#340's CI run).** Playwright's fake clock fakes the page's timers
+and `performance.now`, and the page times each GET by them
+(`R.requestTimeout`: a timer that aborts it; /health said slow past
+`R.HEALTH_SLOW_MS`). A test that moved the clock on by a minute in one
+jump, with a GET of the page's in flight in real time, aborted it: "Record:
+not answering" took the message line where "Not opened" should have
+stayed, though nothing was slow. `run_clock` (test_ui.py) now moves the
+clock a second at a time and lets every fetch with a limit come back
+before each step (`count_fetches`, added wherever the clock is installed;
+`fetches_settled`); `fast_forward` settles before and after its one jump;
+`advance` uses `run_clock`; every jump in the UI tests goes through them.
+A write has no limit, so it is not waited for. The visualiser's test page
+pauses its clock once loaded, as its docstring said it ran, so the real
+time between steps does not count towards a restart's 60 s ceiling. The
+limits themselves are unchanged. With the recorder slowed to 1.5 s, a
+plain 60 s jump put "Record: not answering" on the line in every run (3
+of 3 on the earlier limits, again on the current ones); through
+`run_clock`, never (3 of 3, with and without the delay). On the earlier
+limits the jump alone also said "Agent: not answering" (3 of 3). The
+three tests that jump furthest, 20 runs under 4 busy loops: 60 of 60
+passed, before and after the current limits came in. The visualiser's
+128 tests take no longer than before. **Not run**: CI. *(2026-12-09)*

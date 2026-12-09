@@ -1158,11 +1158,12 @@ parameters:
 
 # -- the page's fake clock, moved on with its requests let come back -------------------
 #
-# Playwright's fake clock (`clock.install`) fakes `AbortSignal.timeout` with
-# the rest, and the page gives each GET one (`R.requestTimeout`: /health 4 s,
-# any other 30 s). A jump of the clock past that, with a request of the page's
-# in flight in real time, aborts it: the agent read as not answering, or the
-# recorder (#340's CI run), though nothing was slow. So a jump goes a second
+# Playwright's fake clock (`clock.install`) fakes the page's timers and
+# `performance.now`, and the page times each GET by them (`R.requestTimeout`:
+# a timer that aborts it; /health said slow from `R.HEALTH_SLOW_MS`). A jump
+# of the clock past that, with a request of the page's in flight in real
+# time, aborts it or calls it slow: the agent or the recorder read as not
+# answering (#340's CI run), though nothing was slow. So a jump goes a second
 # at a time, and before each second every fetch the page has in flight comes
 # back: a request is never in flight across more than a second or two of the
 # page's time, whatever the runner's load. `count_fetches` is added wherever
