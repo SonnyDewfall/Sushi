@@ -607,7 +607,8 @@ class Supervisor:
         # left processes behind. Cleared, like `crashed`, by the next start.
         self.problems: list[dict[str, Any]] = []
         # The sleep lock's exit (B6), not a crash: an exit record, or None
-        # while it holds or no rig is held. A lock logind refuses (polkit, or
+        # while it holds, before a start, and after a `down` that worked
+        # (an old run's lock is no news after a stop). A lock logind refuses (polkit, or
         # no logind) is the likely case for an agent run as a user service,
         # and it costs no sound, so it is kept out of `crashed`, which the
         # page reads as a rig broken with a Restart that could not help (the
@@ -864,6 +865,7 @@ class Supervisor:
             await self._settle(held)
             self.problems = [p for p in self.problems if p["kind"] != "stuck"]
             self.dry = None
+            self.sleep_lock_lost = None
         return Outcome(code == 0, code, out.getvalue(), err.getvalue())
 
     def _hung(self) -> bool:
@@ -1347,6 +1349,7 @@ class Supervisor:
         """The sleep lock exited on its own (B6): kept as `sleep_lock_lost`
         and said once on stderr, never a crash (see `sleep_lock_lost`)."""
         self.sleep_lock_lost = record
+        self.changed()
         self._say(f"{record['name']} (pid {record['pid']}) {how_it_ended(record)}: {record.get('means')}"
                   + (f"; its log is {record['log']}" if record.get("log") else "")
                   + ". The rig plays on; nothing was done about it.")

@@ -894,7 +894,9 @@ meanwhile: `failed`, with the wait (`reopen_in`) and the count
 pedal unplugged waits for it, `reopen_in` null. Each fault is said once on
 stderr, and once when it reads again, however many tries it takes; a port
 that reads for 30 s starts again at 1 s, and a failure before then keeps the
-count, but is said again, since its reading again was said. The port opened again subscribes to
+count, but is said again, since its reading again was said. Reading again is
+a read that did not fail with the pedal plugged in, never the port opening,
+so a port that opens and fails its first read each time is said once. The port opened again subscribes to
 the pedal again and asks for the same link to Sushi, so a link taken down by
 hand is made again. Shown with stand-in ports, not yet with a real
 sequencer.

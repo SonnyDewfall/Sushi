@@ -147,8 +147,10 @@ logind; `--no-ask-password` refuses at once rather than wait on a prompt
 nobody sees), leaves a rig that plays. Its exit is never a crash: it is not in
 `agent.supervisor.crashed` but in `agent.supervisor.sleep_lock_lost` (an exit
 record, whose `means` is that nothing now stops the machine sleeping; null
-while the lock holds, cleared by the next start), and the agent says it once
-on its stderr. One that went during the start is also `up`'s warning
+while the lock holds, cleared by a `down` that works and by the next start,
+and pushed to open pages as a crash is), and the agent says it once on its
+stderr. `sushi-rig status` asked of the agent prints it as `NO LOCK`, with
+what it means and its log, and the play log has it as a `child_exit` event. One that went during the start is also `up`'s warning
 (`sleep-lock exited during startup` or `sleep-lock did not start`), so in
 `agent.warnings`. **What the page shows for it**, from rig.js as it is: the
 notice a Start from the page leaves, "Started *rig* · 1 warning", with the
@@ -1303,7 +1305,10 @@ and failed reopens so far, kept while the listener runs). Each fault is a
 line on stderr and its reading again one more: a failure is said unless one
 already said has not yet read again, so a port failing again soon after it
 read again, before the listener's count starts over, is said again, and the
-last line about a port is always what it is doing.
+last line about a port is always what it is doing. Reading again is a read
+that did not fail with the pedal plugged in, not the port opening: a port
+that opens and fails its first read every time is one line, not two every
+5 s.
 The reopened port subscribes to the pedal again and asks for the same link to
 Sushi, so a link taken down by hand is made again then:
 [MIDI](midi.md).

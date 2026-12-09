@@ -549,10 +549,14 @@ def test_a_sleep_lock_logind_refuses_leaves_a_rig_that_plays_and_says_the_machin
 
 def test_a_sleep_lock_that_goes_while_the_rig_plays_is_not_a_crash(world):
     """The lock killed, or logind restarted, after the rig is up: the same
-    as a lock refused at the start, `sleep_lock_lost`, not a crash. The
-    next start forgets it."""
+    as a lock refused at the start, `sleep_lock_lost`, not a crash, and
+    pushed to the pages as a crash is (`changed`). A `down` that works
+    forgets it (#339's re-review: /health said an old run's loss after a
+    stop), and so does the next start."""
     _with_sleep_lock(world)
     supervisor = Supervisor(world.world, say=lambda m: None)
+    pushed: list[object] = []
+    supervisor.changed = lambda: pushed.append(supervisor.sleep_lock_lost)
 
     async def go():
         assert (await supervisor.up("t")).ok
@@ -563,17 +567,29 @@ def test_a_sleep_lock_that_goes_while_the_rig_plays_is_not_a_crash(world):
                 break
             await asyncio.sleep(0.05)
         described = supervisor.describe()
-        await supervisor.down()
+        assert (await supervisor.down()).ok
+        stopped = supervisor.sleep_lock_lost
         again = await supervisor.up("t")
+        lock = supervisor.held.children["sleep-lock"].proc
+        lock.kill()
+        for _ in range(100):
+            if supervisor.sleep_lock_lost:
+                break
+            await asyncio.sleep(0.05)
+        await supervisor.down()  # forgotten by the stop; the start must forget it too
+        supervisor.sleep_lock_lost = {"name": "sleep-lock"}
+        third = await supervisor.up("t")
         forgotten = supervisor.sleep_lock_lost
         await supervisor.down()
-        return described, again, forgotten
+        return described, stopped, again, third, forgotten
 
-    described, again, forgotten = run(go())
+    described, stopped, again, third, forgotten = run(go())
     assert described["crashed"] == []
     assert described["sleep_lock_lost"]["name"] == "sleep-lock"
     assert described["sleep_lock_lost"]["phase"] != "startup"
-    assert again.ok and forgotten is None
+    assert any(isinstance(p, dict) and p.get("name") == "sleep-lock" for p in pushed), pushed
+    assert stopped is None, "a down that worked forgets it"
+    assert again.ok and third.ok and forgotten is None
 
 
 def test_a_sleep_lock_that_cannot_be_started_is_a_warning_not_a_failed_start(world):

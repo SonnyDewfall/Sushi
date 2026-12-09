@@ -4033,7 +4033,8 @@ class Agent:
         run), "own", "none" (no run this sample) or "failed"."""
         described = self.describe()
         snap: dict[str, Any] = {"described": described, "pages": len(self.events.streams),
-                                "agent_pid": os.getpid(), "crashed": list(self.supervisor.crashed)}
+                                "agent_pid": os.getpid(), "crashed": list(self.supervisor.crashed),
+                                "sleep_lock_lost": self.supervisor.sleep_lock_lost}
         if not described.get("running"):
             return snap
         snap["children"] = self._load_children(described) or {}
@@ -5034,6 +5035,7 @@ class Agent:
                 link=feed.sushi_port,
                 on_link=functools.partial(self._midi_linked, generation, index),
                 on_reopen=functools.partial(self._midi_reopening, generation, index),
+                on_reading=functools.partial(self._midi_reading, generation, index),
             ))
         for listener in self._listeners:
             listener.start()
@@ -5083,16 +5085,24 @@ class Agent:
         if generation == self._midi_generation:
             self._midi_absence.pop(feed, None)
             entry = self._midi["feeds"][feed]
-            if feed in self._midi_recovery_owed:
-                # Read again after `_midi_reopening` said it failed, whether
-                # straight from `failed` or from waiting for a pedal a reopen
-                # found unplugged; `read_failures` keeps the count.
-                self._midi_recovery_owed.discard(feed)
-                port, _ = self._midi_who(feed)
-                self._midi_say(f"MIDI port {port!r} is read again, reopened after "
-                               f"{entry.get('read_failures', 0)} failed read(s)")
             entry.update(state="listening", problem=None, reason=None, reopen_in=None)
             self._midi_feed_state()
+
+    def _midi_reading(self, generation: int, feed: int = 0) -> None:
+        """Port `feed` read once with its pedal attached since it was last
+        opened (the listener's `on_reading`). After `_midi_reopening` said
+        it failed, whether straight from `failed` or from waiting for a
+        pedal a reopen found unplugged, that is its recovery, said once;
+        `read_failures` keeps the count. Not at the open (`_midi_opened`):
+        a port that opens and fails its first read has not recovered (the
+        re-review of #339), and said so it was a fault and a recovery on
+        stderr every 5 s for ever."""
+        if generation != self._midi_generation or feed not in self._midi_recovery_owed:
+            return
+        self._midi_recovery_owed.discard(feed)
+        port, _ = self._midi_who(feed)
+        self._midi_say(f"MIDI port {port!r} is read again, reopened after "
+                       f"{self._midi['feeds'][feed].get('read_failures', 0)} failed read(s)")
 
     def _midi_reopening(self, generation: int, feed: int, exc: BaseException, failures: int,
                         wait: float) -> None:
@@ -5101,11 +5111,13 @@ class Agent:
         error, the sequencer's input overflowing say, turned the pedals off
         until a restart). Said on stderr when no failure of this port is
         already said and not yet answered by "read again"
-        (`_midi_recovery_owed`), and counted after (`read_failures`, in
-        /health), so a port that fails for good is not a line every 5 s,
-        and a fault after a recovery that was said is said again, however
-        soon (#336's review): stderr's last line about a port is always
-        what it is doing."""
+        (`_midi_recovery_owed`, answered by `_midi_reading`, a read that
+        did not fail, never by an open), and counted after
+        (`read_failures`, in /health): a port that fails for good, or opens
+        and fails its first read every time, is one line, not one every
+        5 s, and a fault after a recovery that was said is said again,
+        however soon (#336's review), so stderr's last line about a port
+        is what it is doing."""
         if generation != self._midi_generation:
             return
         entry = self._midi["feeds"][feed]

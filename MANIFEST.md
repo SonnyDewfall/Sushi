@@ -11168,11 +11168,17 @@ failing with the lock in `crashed`: Agent lamp red, "Sleep-lock exited"),
 the Start notice, the lid check with the rig's lock alone and beside a
 desktop's, and `/health` not held by a slow look (shown failing with the
 look waited for), one look at a time, a failed look, and looking again when
-the lock changes. With it, from #336's review: a MIDI port failing again
+the lock changes. The re-review: `down` forgets a lost lock, its loss is
+pushed to the pages, `sushi-rig status` prints it (`NO LOCK`, with its
+meaning and log) and the play log has it as a `child_exit`, each shown
+failing without it. With it, from #336's review: a MIDI port failing again
 soon after its reading again was said is said again (it was counted and not
-said, leaving "read again" the last line over dead pedals), shown failing
-on the code before; and the amp restart's comments say the pid it returns
-may be an unlinked Carla's that would not stop. **Not run**: a real
+said, leaving "read again" the last line over dead pedals), and reading
+again is a read that did not fail (the listener's new `on_reading`), not
+the port opening, so a port that opens and fails its first read every time
+is one line, not two every 5 s; each shown failing on the code before. The
+amp restart's comments say the pid it returns may be an unlinked Carla's
+that would not stop. **Not run**: a real
 logind. Whether polkit grants the lock to the agent as a user service, which is in no login session (this
 machine's polkit defaults give `inhibit-block-sleep` and
 `inhibit-handle-lid-switch` to active and inactive sessions only), whether
