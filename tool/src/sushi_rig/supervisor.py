@@ -139,9 +139,15 @@ class GraphUnseen(Exception):
 
 
 # What a player does about PipeWire: a rig restart is refused while it does
-# not answer (`restart_refusal` reads `pw-dump`), and Sushi has to be started
-# again once it is back, since a PipeWire restarted keeps no ports of it.
-_RESTART_PIPEWIRE = "restart PipeWire (systemctl --user restart pipewire), then stop the rig and start it again"
+# not answer (`rig.restart_plugins_refusal` checks the rig, `check_rig`, which
+# wires it against the live graph, `_wire`), and Sushi has to be started again
+# once it is back, since a PipeWire restarted keeps no ports of it. A Restart,
+# not a Stop and Start: only a restart guards unsaved work, and a Start
+# reloads the rig file (#344's re-review). WirePlumber may not have the
+# interface back the moment PipeWire is, so a start refused as cannot be
+# wired is tried again.
+_RESTART_PIPEWIRE = ("restart PipeWire (systemctl --user restart pipewire), then restart the rig; if the "
+                     "start is refused as cannot be wired, wait a moment and try again")
 
 
 def sushi_graph_problem(timeout: float = GRAPH_TIMEOUT) -> str | None:
@@ -176,7 +182,7 @@ def sushi_graph_problem(timeout: float = GRAPH_TIMEOUT) -> str | None:
     if "sushi" in names:
         return None
     return ("Sushi is not in the audio graph, though it is running: PipeWire restarted or dropped it, and "
-            "the rig is SILENT until it is started again: stop the rig and start it again")
+            "the rig is SILENT until it is started again: restart the rig (Save first if you've changed it)")
 
 
 def _links_now(patchbay: Path, running: set[str]) -> dict[str, Any]:

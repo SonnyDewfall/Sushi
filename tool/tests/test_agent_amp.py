@@ -1171,3 +1171,21 @@ def test_a_wired_look_taken_before_the_warning_does_not_take_it_back(root):
     _, (_, health) = calls(agent, ("POST", "/rig/restart", {"json": {"discard": True}}), ("GET", "/health", {}))
     assert health["agent"]["amp_wiring"]["wired"] is True and world.carla.looked == 1, "the kept look"
     assert health["agent"]["warnings"] == [late]
+
+
+def test_a_look_at_the_amps_links_is_stamped_when_it_began(root):
+    """#344's re-review: "taken after the warnings were kept" is of when a
+    look began, not when it finished: a look under way as a restart kept
+    its warnings may have seen the links before it."""
+    clock = Clock()
+    clock.now = 5.0
+    world = World(root)
+    agent, _ = amp_agent(root, world, clock=clock)
+
+    def slow():
+        clock.now = 7.0
+        return amp_live.wiring_said([])
+
+    agent.carla = amp_live.Carla(answering=lambda: True, send=lambda a, p: None, links=slow)
+    asyncio.run(agent._amp_wiring_once(("run",)))
+    assert agent._amp_wiring_seen[1] == 5.0
