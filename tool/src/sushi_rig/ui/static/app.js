@@ -276,7 +276,7 @@ const state = {
     stale: false, writes: 0, timer: null, reading: false, waiting: [] },
   // Mute all (#224): a tap in flight, and what the last tap said (with its
   // time, gone after R.NOTICE_MS when it worked).
-  muteUi: { pending: false, said: null },
+  muteUi: { pending: false, asked: null, said: null },
   // Setlists (#224, part 3): the rig column's side ("rigs" or "setlists"),
   // GET /setlists (when, and for what it was read: `setlistsDue`), and the
   // panel: the setlist open and its GET /setlists/<name>, the song chosen
@@ -290,6 +290,12 @@ const state = {
   pollSeq: 0, seq: 0, timer: null, polling: false,
   pollAgain: false,          // a push or a kick came while a poll was in flight: poll again when it ends
   stream: null, streamed: false,  // the EventSource (#139), and whether it has opened once
+  // When /health last had an answer of any kind, and when the poll still
+  // running began (null for none), by `performance.now()` (B2a,
+  // `R.deskHeard`). `heard`: the last answered poll's {health, live}, what
+  // Mute all and the Sender keep to while the agent is not heard (review of
+  // #345).
+  heardAt: null, pollAt: null, heard: { health: null, live: null },
   // This page's own writes in flight and when the last ended; a push waiting,
   // its timer, and when a push last read the rig: see `pushed`.
   writing: 0, lastWriteEnd: -Infinity, pushWaiting: false, pushTimer: null, pushedAt: -Infinity,
@@ -318,14 +324,25 @@ const PAGE_ID = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toS
 async function request(method, path, body) {
   const writes = method !== "GET";
   if (writes) state.writing += 1;
+  // Never waits for ever (B2a, `R.requestTimeout`): /health 15 s (said
+  // slow from 4 s), /live 45 s, any other GET 30 s; Mute all's press 15 s;
+  // any other write as long as the agent takes. An AbortController and a timer, not `AbortSignal.timeout`,
+  // which Safari before iOS 16 does not have. The limit covers the body:
+  // one cut off by it is the agent not answering, not the status before it.
+  const limit = R.requestTimeout(method, path);
+  const control = limit ? new AbortController() : null;
+  let timedOut = false;
+  const timer = control ? setTimeout(() => { timedOut = true; control.abort(); }, limit) : null;
   try {
     const response = await fetch(path, {
       method, cache: "no-store",
       headers: { "x-sushi-rig-page": PAGE_ID, ...(body ? { "content-type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
+      signal: control ? control.signal : undefined,
     });
     let data = null;
-    try { data = await response.json(); } catch { /* not JSON: said below */ }
+    try { data = await response.json(); } catch (error) { if (timedOut) throw error; /* not JSON: said below */ }
+    if (path === "/health") state.heardAt = performance.now();
     // A write of this page's that the agent logged: kept, so the log's entry
     // for it is not said as made elsewhere (R.elsewhereSeen). Kept before the
     // write counts as ended, so no poll judges the log between the two.
@@ -340,8 +357,10 @@ async function request(method, path, body) {
     };
   } catch (error) {
     if (writes) state.elsewhereBlindUntil = Date.now() + ELSEWHERE_BLIND_MS;
-    return { ok: false, status: 0, body: null, reason: `the agent did not answer (${error.message})` };
+    const said = timedOut ? `no answer in ${limit / 1000} s` : error.message;
+    return { ok: false, status: 0, body: null, timedOut, reason: `the agent did not answer (${said})` };
   } finally {
+    clearTimeout(timer);
     if (writes) { state.writing -= 1; state.lastWriteEnd = Date.now(); undoPressesGo(); }
   }
 }
@@ -353,7 +372,9 @@ async function request(method, path, body) {
 // the rig changes cannot be stopped here.
 const sender = new R.Sender((call) => request("POST", call.path, call.json), {
   pollSeq: () => state.pollSeq,
-  run: () => JSON.stringify(rigIdentity(state.health)),
+  // The rig last heard (`state.heard`): a /health not answered is not
+  // another rig, and drops no queued move (review of #345).
+  run: () => JSON.stringify(rigIdentity(state.heard.health)),
   onFailure: (key, result) => {
     state.failed.set(key, result.reason);
     fail(`Not changed: ${key.split("\u0000").slice(1).join(" · ")}`, result);
@@ -679,6 +700,9 @@ function freshWiring() {
 async function poll() {
   if (state.polling) return;
   state.polling = true;
+  // Slow is the poll's, every question of it (`R.deskHeard`): only it sets
+  // and clears this, so a push's own /health ending meanwhile hides nothing.
+  state.pollAt = performance.now();
   clearTimeout(state.timer);
   const seq = ++state.pollSeq;
   try {
@@ -714,6 +738,7 @@ async function poll() {
     const due = live && live.ok ? pluginsDue(live.body, rigIdentity(health, switches)) : null;
     const another = !!due && due.rig !== state.pluginsRig;
     state.health = health;
+    if (health.ok) state.heard = { health, live };
     noteLastRig(health);
     noteKeptSetlist(health);
     noteRefusalsOver(health);
@@ -774,6 +799,7 @@ async function poll() {
     }
   } finally {
     state.polling = false;
+    state.pollAt = null;
     state.timer = setTimeout(poll, POLL_MS);
     // A change pushed or kicked while this poll was reading may be newer than
     // what it read: read again now, not in a second. A microtask, not a
@@ -1468,6 +1494,7 @@ async function setMuted(muted) {
   const ui = state.muteUi;
   if (ui.pending) return;
   ui.pending = true;
+  ui.asked = muted;
   render();
   let answer;
   try {
@@ -1478,7 +1505,8 @@ async function setMuted(muted) {
   }
   const said = R.muteOutcome(muted, answer);
   if (!said.ok) {
-    fail(said.title, answer);
+    // Past its limit (`R.MUTE_TIMEOUT_MS`) the press may have landed: said so.
+    fail(said.title, { ...answer, reason: said.reason });
     ui.said = null;
   } else {
     // A mute is said by the band while it holds; an Unmute, or a mute
@@ -2076,7 +2104,7 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     const failed = state.failed.get(key);
     el.classList.toggle("failed", !!failed);
     el.classList.toggle("is-driven", !!driven);
-    const muted = !!mutedSaid && R.muteView(state.health, state.live).muted;
+    const muted = !!mutedSaid && R.muteView(state.health, state.live, state.heard).muted;
     if (mutedSaid) {
       mutedSaid.hidden = !muted;
       el.classList.toggle("is-muted", muted);
@@ -3921,7 +3949,7 @@ function deskFrame() {
   regions.visKey = deskKey("desk-vis-key", "Visualiser", { onclick: deskVisKeyPress });
   // Mute all (#224), the rack's call: not behind the lock, one press either way.
   regions.mute = deskKey("desk-mute", "Mute", { "aria-pressed": "false",
-    onclick: () => setMuted(!R.muteView(state.health, state.live).muted) });
+    onclick: () => setMuted(!R.muteView(state.health, state.live, state.heard).muted) });
   // Play and Edit: the lock, on and off (R.modePress). Two presses of Edit
   // to edit, one of Play to play; each key at its final size whatever the mode.
   regions.play = deskKey("desk-play", "Play", { "aria-pressed": "false",
@@ -8247,6 +8275,17 @@ function deskPastItems(past) {
   return shown;
 }
 
+// When the agent was last heard (B2a), drawn again as each second passes
+// while it is not answering (looked at twice a second, so none is skipped):
+// the polls that fail come only every five.
+// And while a /health answer is slow (from 4 s), which no poll ends to draw.
+let deskHeardDrawn = null;
+setInterval(() => {
+  if (state.screen !== "desk" || !state.health) return;
+  const heard = R.deskHeard(state.health, state.heardAt, performance.now(), state.pollAt);
+  if ((heard ? heard.label : null) !== deskHeardDrawn) render();
+}, 500);
+
 function renderDesk(regions, model = null, unsaved = null) {
   const health = state.health;
   const live = state.live;
@@ -8299,14 +8338,18 @@ function renderDesk(regions, model = null, unsaved = null) {
   if (rigBody.config_name) deskLastName = rigBody.config_name;
   deskText(regions.rigName, rig.name);
   deskText(regions.rigWord, rig.word);
-  const measured = R.deskMeasured(health, live);
+  // While the agent is not answering, when it was last heard, in
+  // "Unmeasured"'s place (B2a): a stale page says how stale it is.
+  const heard = R.deskHeard(health, state.heardAt, performance.now(), state.pollAt);
+  deskHeardDrawn = heard ? heard.label : null;
+  const measured = heard || R.deskMeasured(health, live);
   deskText(regions.rigMeasured, measured.label);
   regions.rigMeasured.title = measured.title;
   regions.rigWell.title = [rig.title, measured.title, regions.rigWell.dataset.opens].filter(Boolean).join("\n");
   regions.rigWell.dataset.tone = rig.tone;
   renderDeskRigKeys(regions, unsaved);
 
-  const lamps = R.deskLamps(health, live, record);
+  const lamps = R.deskLamps(health, live, record, heard);
   for (const l of lamps) {
     const el = regions.lamps.get(l.key);
     el.dataset.state = l.state;
@@ -8322,7 +8365,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   regions.loadWell.title = load.title;
   deskVisKeyDraw(regions.visKey, R.deskVisualiserKey(state.visualiser, stacked));
 
-  const mute = R.muteView(health, live);
+  const mute = R.muteView(health, live, state.heard);
   const ui = state.muteUi;
   regions.mute.disabled = ui.pending || !mute.can;
   regions.mute.setAttribute("aria-pressed", String(mute.muted));
@@ -8335,6 +8378,11 @@ function renderDesk(regions, model = null, unsaved = null) {
       title: mute.by ? `Muted by ${mute.by}` : "Muted", detail: mute.title });
   }
   if (ui.said) actResult({ id: actId(ui.said, "m"), ok: ui.said.ok, title: ui.said.title, detail: ui.said.detail });
+  // A press still waiting for the agent (up to `R.MUTE_TIMEOUT_MS`), said.
+  if (ui.pending) {
+    actResult({ id: actId(`mute sending ${ui.asked}`, "m"), ok: true, title: "Sending…",
+      detail: `${ui.asked ? "Mute all" : "Unmute"}: waiting for the agent's answer.` });
+  }
 
   const mode = R.deskMode(state.locked, state.armed);
   for (const [el, m] of [[regions.play, mode.play], [regions.edit, mode.edit]]) {
