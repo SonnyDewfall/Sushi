@@ -48,7 +48,7 @@ jobs:
   slow:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Fetch Sushi
         env:
@@ -218,7 +218,7 @@ jobs:
 
       - name: Upload the stale rigs' candidate references
         if: ${{ !cancelled() && hashFiles('stale-candidates/*.yaml') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: stale-sound-references
           path: stale-candidates/
@@ -270,7 +270,7 @@ jobs:
 
       - name: Upload candidate references
         if: failure() && steps.nulltest.outcome == 'failure'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sound-reference-candidates
           path: sound-candidates/
