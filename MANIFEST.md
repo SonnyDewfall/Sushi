@@ -11377,6 +11377,15 @@ well as its OS; and each suite whose log a skip check greps for
 `FORCE_COLOR` would colour it (asked of pytest in `test_ci_split.py`).
 *(2026-12-08)*
 
+A test that came from master after this was written (#338's
+`test_a_cards_all_leaves_out_gxtapes_on_and_the_choruss_active`, both
+cases) read `/profiles` from `blank` alone, which on master was still a
+stand-in agent; here it is the page's own files, which answer `/profiles`
+with a 404 page, so the test failed in shards 3 and 4 with `"<!DOCTYPE "...
+is not valid JSON`, as the server was meant to make it. It asks for
+`served` now, like the other 23. Every test of `blank` without `served`
+was run after the merge (381): those two were the only failures. *(2026-12-10)*
+
 **"Sushi gone while up" said once an outage, whatever elkpy's words (found
 by the 3.14 leg, #331).** *Before:* the agent printed the line again
 whenever elkpy's message differed from the last one it printed, and gRPC's

@@ -585,7 +585,7 @@ def test_a_cards_all_leaves_out_the_plugins_own_bypass_or_on_switch(blank):
     ("http://guitarix.sourceforge.net/plugins/gxtape#tape", "On"),
     ("http://calf.sourceforge.net/plugins/MultiChorus", "Active"),
 ], ids=["gxtape", "calf-multichorus"])
-def test_a_cards_all_leaves_out_gxtapes_on_and_the_choruss_active(blank, uri, switch):
+def test_a_cards_all_leaves_out_gxtapes_on_and_the_choruss_active(blank, served, uri, switch):
     """Review of #338: GxTape's On and Calf Multi Chorus's Active (symbol
     `on`) are the plugins' own switches, hidden by their profiles. Set to 0
     from All, either silences or bypasses the plugin while the rack shows it
