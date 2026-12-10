@@ -291,6 +291,11 @@ const state = {
   // When /live was last asked for, and whether the next poll must read it
   // (a push or a gesture: `kick`). See `R.pollReadsLive`.
   liveAt: null, liveAsked: true,
+  // The poll whose /live answer the page holds (`seq` is the newest poll's,
+  // which may have held an older answer): what a control's value is checked
+  // against, shown as sent until a read of the rig begun after it landed
+  // (`R.Sender`), not merely a poll. /amp is read every poll: `seq`.
+  liveSeq: 0,
   pollAgain: false,          // a push or a kick came while a poll was in flight: poll again when it ends
   stream: null, streamed: false,  // the EventSource (#139), and whether it has opened once
   // When /health last had an answer of any kind, and when the poll still
@@ -768,6 +773,7 @@ async function poll() {
     if (state.undo.writes === undoWrites && (readsUndo || !health.ok)) undoSettled(undoNext);
     state.switches = switches;
     state.seq = seq;
+    if (readLive || !live) state.liveSeq = seq;
     // The visualiser (screensaver.js, #176) runs only while a rig is up, and
     // shows while one is brought up (#230).
     state.command = R.visualiserCommand(state.command, health);
@@ -6115,7 +6121,7 @@ function ampIo(f, ctrl) {
     },
     read: (ctx) => {
       const body = state.amp && state.amp.ok ? state.amp.body : null;
-      const x = sender.displayed(key, R.ampValueOf(body, f.name), ctx.seq);
+      const x = sender.displayed(key, R.ampValueOf(body, f.name), ctx.ampSeq);
       const notes = [];
       if (x === null) notes.push("never sent: at the plugin's own default, which is not known here");
       if (f.disabled) notes.push("the amp cannot be changed from here now");
@@ -8621,7 +8627,7 @@ function renderOnce() {
     const status = R.rigStatus(state.health, state.live);
     document.title = `${status.title} · sushi-rig`;
     renderDesk(state.regions, model, unsaved);
-    const ctx = { live, seq: state.seq };
+    const ctx = { live, seq: state.liveSeq, ampSeq: state.seq };
     if (live) {
       const units = [...state.unitUpdaters.values()].flat();
       for (const update of [...state.updaters, ...units, ...state.ampUpdaters, ...state.levelUpdaters, ...state.stripUpdaters]) update(ctx);

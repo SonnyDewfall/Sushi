@@ -370,3 +370,41 @@ def test_a_change_at_sushi_that_no_one_pushes_shows_within_five_seconds_with_the
     assert "events" not in watching.asked, "the stream stayed open"
     print(f"an unpushed bypass shown after {seconds} s of the page's clock")
     watching.close()
+
+
+def test_a_change_sent_stays_shown_through_a_poll_that_held_the_rig_read_before_it(browser, served, monkeypatch):  # noqa: F811
+    """A3 and the Sender: a control shows the value it sent until a read of
+    the rig begun after the agent confirmed it. With /live read every 5 s, a
+    poll that reads only /health still holds the /live answer read before
+    the change, and the light went back to it for a moment (a phone swipe's
+    master was found at its old level so). Here the push the agent makes
+    for the change does not come (the stream reconnecting, say), so the
+    poll after holds the old read; the light stays as sent, and the next
+    read of the rig, within 5 s, has it."""
+    watching = Watching(browser, served, "/")
+    watching.page.wait_for_selector(DIAL)
+    light = watching.page.locator('.desk-unit[data-unit="delay"]')
+    expect(light).to_have_attribute("data-on", "true")
+    watching.freeze()
+    # A read of the rig just made, so the next polls hold it and read none.
+    watching.until(lambda: (watching.page.clock.run_for(1000), watching.wait(250), "live" in watching.asked)[-1])
+    monkeypatch.setattr(served.agent.events, "publish", lambda what: None)
+    watching.asked.clear()
+    light.locator(".desk-light").click()
+    watching.until(lambda: served.rig.bypassed.get("delay") is True)
+    expect(light).to_have_attribute("data-on", "false")
+    watching.wait(300)  # the write's answer, as well as the change
+    watching.page.clock.run_for(1000)
+    watching.until(lambda: "health" in watching.asked)
+    watching.wait(300)
+    assert "live" not in watching.asked, f"this poll held the read before the change: {watching.asked}"
+    expect(light).to_have_attribute("data-on", "false", timeout=100)
+    seconds = 1
+    while seconds < 6 and "live" not in watching.asked:
+        watching.page.clock.run_for(1000)
+        seconds += 1
+        watching.wait(250)
+    assert "live" in watching.asked, "a read of the rig within 5 s"
+    watching.wait(300)
+    expect(light).to_have_attribute("data-on", "false", timeout=100)
+    watching.close()
