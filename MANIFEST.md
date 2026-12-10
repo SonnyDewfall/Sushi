@@ -11325,3 +11325,18 @@ without the change. With it, `test_agent.py` passed on 3.14 with elkpy
 (293) and on 3.13 without (282, and 11 skipped for elkpy), and the
 real-elkpy test that failed on CI passed 25 times in 25. **Not run**: the
 rig. *(2026-12-09)*
+
+**A model change's busy refusal asked for while the restart still runs, not
+by the clock.** `test_agent_amp.py`'s
+`test_a_model_change_is_busy_while_a_lifecycle_command_runs_and_busy_itself`
+failed once on this PR's 3.11 leg with `KeyError: 'code'`: its stand-in
+restart took 0.2 s and the test asked `/health`, `/rig/down` and a knob
+after 0.05 s, so on a loaded runner the restart was over before `/rig/down`
+came, which then succeeded and carried no `code`. Nothing in the agent
+changed; this PR's own change is to the unreachable line only. The
+restart now waits until the test has asked, and the test asks once the
+restart has begun. With each GET held 0.3 s (as a loaded runner might),
+the old test failed 2 of 2 with the CI's error, and the new one passes with
+0.3 s and 1 s; 20 of 20 under six busy loops on 3.11 (the old test also
+passed 20 of 20 there: the race needs a slower runner than this one).
+*(2026-12-10)*
