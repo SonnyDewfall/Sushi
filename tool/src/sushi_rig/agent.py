@@ -2711,11 +2711,14 @@ class Agent:
             if args[:1] == ["restart"]:
                 restarting = self._restarting_rig()
             # What a `down` or a restart would keep, read before it runs: with
-            # no rig up there is nothing to stop, and the record is left as it
-            # is (a second device's Stop, a `down` "to make sure", a stale
-            # page's Restart: the review of #318).
+            # no state file (`describe_rig`'s verdict `absent`) there is
+            # nothing to stop, and the record is left as it is (a second
+            # device's Stop, a `down` "to make sure", a stale page's Restart:
+            # the review of #318). An orphaned rig (its holder dead, Sushi
+            # still sounding) or a gone one (a stale state file) is not
+            # `running`, but its state file says what it was playing: kept.
             stopping = (None if args[:1] not in (["down"], ["restart"])
-                        else _NOTHING_UP if not self.describe().get("running")
+                        else _NOTHING_UP if self.describe().get("verdict") == "absent"
                         else await asyncio.to_thread(self._kept_if_stopped))
             outcome = await self.run(args)
             self._playlog_lifecycle(args, outcome, began, was)
@@ -8763,8 +8766,8 @@ class Agent:
         without the agent, then stopped through it, leaves no older record
         behind); an `up` that brought a rig up drops what was kept,
         whichever setlist it follows now, a record that will not read too.
-        A `down` or restart with no rig up (`stopping` is `_NOTHING_UP`)
-        stopped nothing, and leaves the record as it is: the real `down`
+        A `down` or restart with no state file (`stopping` is
+        `_NOTHING_UP`) stopped nothing, and leaves the record as it is: the real `down`
         answers 0, "No rig is running.", and the restart fails with no rig
         left up, as one that took a rig down does. Off the loop; a failure
         to keep is said on stderr, never the step's."""

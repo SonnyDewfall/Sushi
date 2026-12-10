@@ -1587,16 +1587,22 @@ setlist with `up --setlist NAME --song N`, or `"setlist"` and `"song"` on
 not plain or a `song` without a `setlist` `400`, with nothing started). The
 record is dropped by any `up` that brings a rig up, by a `down` that stops a
 rig playing no setlist, and by Leave; a start that is refused or fails keeps
-it, and so do a `down` or a restart with no rig up (a second device's Stop, a
-`sushi-rig down` to make sure, a stale page's Restart), which stop nothing:
-`rig.down` answers 0, "No rig is running.", and the restart `409`. A record
+it, and so do a `down` or a restart with no state file (`describe_rig`'s
+verdict `absent`: a second device's Stop, a `sushi-rig down` to make sure, a
+stale page's Restart), which stop nothing: `rig.down` answers 0, "No rig is
+running.", and the restart `409`. A rig orphaned (its holder dead, Sushi
+still sounding) or gone (a stale state file) is not `running`, but its state
+file names its setlist, which its `down`, or a restart that fails and leaves
+no rig up, keeps. A record
 kept for more than 12 h, or with a time more than a minute ahead of the
 machine's clock, is not played on in; a time that is not a number is taken
 as none. A restart that fails and leaves no rig up keeps the setlist as a
 `down` does. While no rig is up, `/health`'s `rig.kept_setlist` is `{rig, name, song,
 title, refusal}`: `refusal` the words a start would say why it follows none
 (`title` null then), else null. `sushi-rig up --direct` runs without the
-agent, so it neither plays on in the record nor drops it.
+agent, so it neither plays on in the record nor drops it; after a `--direct`
+session (and its `down`), the desk's Start still prefers the rig of the
+record left from before, unless the agent would refuse to play on in it.
 
 **Undo.** An edit's Undo step is kind `setlist` (`act`: `setlist_new`,
 `setlist_songs`, `setlist_rename`, `setlist_delete`; `setlist` names it): each

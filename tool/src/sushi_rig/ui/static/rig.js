@@ -7698,13 +7698,20 @@ export function deskLastRigRead(raw) {
 // any device, so its rig is the last one up anywhere: a phone whose own last
 // rig was another starts it and plays on, rather than start its own and
 // drop the setlist without a word (the review of #318: "from any device").
+// A record the agent will not play on in (`refusal`: too old, the setlist
+// changed, the rig renamed) gives Start no reason to prefer its rig: this
+// browser's own last rig, where there is one. After `sushi-rig up --direct`
+// and its `down`, which leave an older record in place, Start still
+// prefers the record's rig.
 export function deskStartRig(health, last, rigs = null) {
   const rig = health && health.ok ? health.body.rig || {} : {};
   const listed = rigs && rigs.ok && rigs.body && Array.isArray(rigs.body.rigs) ? rigs.body.rigs : null;
-  const k = !rig.running && rig.kept_setlist && typeof rig.kept_setlist === "object"
-    ? deskLastRigRead(rig.kept_setlist.rig) : null;
-  if (k && (!listed || listed.includes(k))) return { name: k, kept: true };
-  return { name: deskLastRigRead(last), kept: false };
+  const record = !rig.running && rig.kept_setlist && typeof rig.kept_setlist === "object" ? rig.kept_setlist : null;
+  const k = record ? deskLastRigRead(record.rig) : null;
+  const own = deskLastRigRead(last);
+  const refused = !!record && typeof record.refusal === "string" && !!record.refusal;
+  if (k && (!listed || listed.includes(k)) && !(refused && own)) return { name: k, kept: true };
+  return { name: own, kept: false };
 }
 export function deskLastRig(prev, health) {
   const rig = health && health.ok ? health.body.rig || {} : {};

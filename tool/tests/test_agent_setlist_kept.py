@@ -335,6 +335,47 @@ def test_a_record_whose_time_is_not_a_number_still_plays_on(s):
     assert status == 200 and body["resumed"]["said"] == "plays on in setlist test, song 3", body
 
 
+def described_as(s, verdict):
+    """/health's rig as `describe_rig` gives it for a rig whose state file
+    is there but whose holder is not: `running` false, with the verdict."""
+    real = s.agent.describe
+
+    def described():
+        d = dict(real())
+        if d.get("running"):
+            d.update(running=False, verdict=verdict)
+        return d
+    s.agent.describe = described
+
+
+@pytest.mark.parametrize("verdict", ["orphaned", "gone"])
+def test_a_stop_of_a_rig_orphaned_or_gone_keeps_its_setlist(s, verdict):
+    """The re-review of #318: `running` is false for an orphaned rig (its
+    holder dead, Sushi still sounding, which `up` tells the player to stop)
+    and a gone one (a stale state file), but the state file is there, with
+    the setlist: the stop keeps it. Only with no state file at all
+    (`absent`) was nothing up."""
+    s.save.keep_setlist(("test", 0))
+    for _ in range(2):
+        assert ask(s, "POST", "/rig/setlist/next", {})[0] == 200
+    described_as(s, verdict)
+    assert ask(s, "POST", "/rig/down", {})[0] == 200
+    assert s.save.kept == rec("chorus-wide", "test", 2)
+
+
+def test_a_failed_restart_of_a_gone_rig_keeps_its_setlist(s):
+    """A recovery restart of a rig whose state file is stale, which fails
+    and leaves no rig up: the setlist in the state file is kept."""
+    s.save.keep_setlist(("test", 0))
+    for _ in range(2):
+        assert ask(s, "POST", "/rig/setlist/next", {})[0] == 200
+    described_as(s, "gone")
+    s.lifecycle.refuse_restart = "Sushi never came up"
+    status, body = ask(s, "POST", "/rig/restart", {"discard": True})
+    assert status == 409, body
+    assert s.save.kept == rec("chorus-wide", "test", 2)
+
+
 def test_a_stop_with_no_setlist_playing_keeps_nothing(s):
     assert ask(s, "POST", "/rig/down", {})[0] == 200
     assert s.save.kept is None and "kept_setlist" not in rig_health(s)

@@ -128,8 +128,8 @@ def test_start_says_where_the_agent_will_play_on_and_sends_no_setlist(blank):
     # so and why, and promises nothing.
     assert got["refused"] == {"setlist": "test", "song": 2, "title": None, "refusal": REFUSAL}
     assert got["keyRefused"]["title"] == (
-        "Start clean, the last rig up, which stopped in the setlist test. It won't play on in the setlist test, where "
-        f"it was at song 3 when it stopped: {REFUSAL}. It starts following none. For another, press the rig's name.")
+        "Start clean, the last rig up in this browser. It won't play on in the setlist test, where it was at song 3 "
+        f"when it stopped: {REFUSAL}. It starts following none. For another, press the rig's name.")
     assert "plays on" not in got["keyRefused"]["title"]
     assert got["keyNone"]["title"] == "Start clean, the last rig up in this browser. For another, press the rig's name."
     assert got["rowClean"].startswith("Start clean. It plays on in the setlist test, at song 3,")
@@ -148,13 +148,18 @@ def test_start_is_the_rig_the_setlist_was_kept_for_whatever_this_browser_last_ha
         start: R.deskStartRig(arg.kept, 'slapback', listed), unread: R.deskStartRig(arg.kept, 'slapback', null),
         gone: R.deskStartRig(arg.kept, 'slapback', {ok: true, body: {rigs: ['slapback']}}),
         none: R.deskStartRig(arg.down, 'slapback', listed), junk: R.deskStartRig(arg.junk, 'slapback', listed),
+        refused: R.deskStartRig(arg.refused, 'slapback', listed), refusedNoOwn: R.deskStartRig(arg.refused, null, listed),
         key: R.deskPowerKey(arg.kept, {last: 'slapback', rigs: listed}),
         own: R.deskPowerKey(arg.down, {last: 'slapback', rigs: listed}),
       };""", {"kept": kept_health("clean", "test", 2, "clean"), "down": health(),
-             "junk": kept_health("../x", "test", 2, "clean")})
+             "junk": kept_health("../x", "test", 2, "clean"),
+             "refused": kept_health("clean", "test", 2, None, REFUSAL)})
     assert got["start"] == {"name": "clean", "kept": True} and got["unread"] == {"name": "clean", "kept": True}
-    for name in ("gone", "none", "junk"):
+    for name in ("gone", "none", "junk", "refused"):
         assert got[name] == {"name": "slapback", "kept": False}, name
+    # A record that will not be played on in (the re-review of #318): no
+    # reason to prefer its rig over this browser's own; with none, its rig.
+    assert got["refusedNoOwn"] == {"name": "clean", "kept": True}
     k = got["key"]
     assert (k["op"], k["name"]) == ("start", "clean") and k["resume"]["setlist"] == "test"
     assert k["title"].startswith("Start clean, the last rig up, which stopped in the setlist test. It plays on")
