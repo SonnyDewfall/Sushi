@@ -5,62 +5,67 @@ This guide covers the three buttons that deal with that: **Save**, which keeps
 the rig as it sounds now; **Save as…**, which keeps it under a new name; and
 **Revert…**, which goes back to an earlier save.
 
-They are on the right of the rack, in the box at the top of **RIGS**, under
-**Stop** and **New rig…**. They are not on the stage screen.
+**Save** is on the **RIG** plate, right of the rig's name, always in view.
+**Save as…** and **Revert…** are at the top of the **Rigs** tab: press the
+rig's name to open it.
 
 A **rig** is one saved setup, and each rig is one file on the laptop, in the
 `config/rigs/` folder of the project.
 
-<img src="img/save-and-revert.png" alt="The box at the top of RIGS on the rack: Stop and New rig, then Save with a 1 on it for one unsaved change, Save as and Revert, and the Revert list opened under them with its saves and commits" width="320">
-
 ## Save
 
-1. Look at **Save**, the orange button. A number on it is how many changes
-   you have made since the last save. It saves to the rig that is playing,
-   whose name is at the top left.
-2. Click it.
+1. Look at **Save**. It is lit while you have changes you have not saved.
+   Hover over it for how many, and the file it writes: it saves to the rig
+   that is playing, whose name is beside it.
+2. Press it.
 
-**Saved** and the rig's name, in the bar at the top, tells you it worked; hover over it for
-the file and what git thinks of it. The number on the button goes away.
-**Undo**, at the top of the page, puts the file back as it was before the save.
+**Saved** and the rig's name, on the message line, tells you it worked; hover
+over it for the file and what git thinks of it. **Save** goes dark.
+**Undo** puts the file back as it was before the save.
 
-Saving works while the page is **Locked**, and does not interrupt the sound.
+Saving works in Play and in Edit, and does not interrupt the sound. With no
+rig up, **Save** is faded, and pressing it says **No rig** on the message line.
 
 ## Save under a new name
 
-Use this to keep a variation without touching the rig you started from.
+Use this to keep a variation without touching the rig you started from. It is
+held in Play: go into Edit first.
 
-1. Click **Save as…**.
-2. Type a name under **Name**. Names are lowercase letters, digits,
-   `-` and `_`, such as `electric-board-2`. A short line under the box says
-   what is wrong with the name, if anything.
-3. Click **Save as** and the name.
+1. Press the rig's name to open the **Rigs** tab, and press **Save as…**. A
+   name field opens under it.
+2. Type a name. Names are lowercase letters, digits, `-` and `_`, such as
+   `electric-board-2`. Until the name will do, **Save as** beside it is faded,
+   and pressing it says what is wrong on the message line: **Name first**, or
+   **Check name**. Hover over it for why.
+3. Press **Save as**.
 
-The new rig appears in the list under **RIGS**, and it becomes the rig that is
-playing: from now on **Save** writes to the new name, and the old rig is left as
-it was at its last save.
+The line says **Saved as** and the name. The new rig is in the list, and it
+becomes the rig that is playing: from now on **Save** writes to the new name,
+and the old rig is left as it was at its last save. **Undo** cannot take a
+Save as back: delete the new rig instead if you did not want it.
+
+<img src="img/save-and-revert.png" alt="The Rigs tab with Revert… open: New rig, Save as… and Revert… in a row, then the saves, newest first, each with Revert: the latest save marked Now, an earlier save, and a commit; then the rigs, each with its channels, Switch and Delete, electric_board marked Up now" width="480">
 
 ## Go back to an earlier save
 
 Every time you save, the rig keeps a copy of the file as it was written. The
 newest 50 for each rig are kept.
 
-1. Click **Revert…**. A list opens, headed **Revert** and the rig's name. Each
-   line starting **Saved** is one of your saves, with its time; the one marked
-   **now** is what the file holds at this moment. Lines starting **Commit**
-   are older versions kept by git, if there are any.
-2. Click the one you want to go back to. It happens at once: **Undo** takes it
-   back.
-3. If you have unsaved changes, the page asks **Drop changes?** instead:
-   **Yes** reverts and throws those changes away (Undo cannot bring them
-   back); **No** leaves everything as it was.
-4. If going back means restarting the rig, the bar at the top asks **Restart?** first,
-   since the sound stops for a few seconds: **Yes** reverts, **No** leaves
-   everything as it was.
+1. Go into Edit, open the **Rigs** tab and press **Revert…**. The list opens
+   under it. Each line starting **Saved** is one of your saves, with its time
+   and how long ago; the one marked **Now** is what the file holds at this
+   moment. Lines starting **Commit** are older versions kept by git, if there
+   are any.
+2. Press **Revert** beside the one you want to go back to. It happens at once:
+   **Undo** takes it back.
+3. If you have unsaved changes, the key asks first: it turns red, reads
+   **Drop?**, and the line says a second press drops them and reverts. Press
+   it again to go ahead (Undo cannot bring those changes back), or leave it.
+4. If going back means restarting the rig, the key asks the same way,
+   **Restart?**, since the sound stops for a few seconds.
 
 The rig then changes to that save, without stopping where it can.
-**Reverted**, in the bar, says how. **Undo** asks the same two questions when
-taking a revert back needs them.
+**Reverted**, on the line, says how.
 
 Usually you can come back the same way, because the save you left is still in
 the list. The question in step 3 tells you when it is not.
@@ -98,17 +103,19 @@ and none of those reaches it.
 
 ## Things that may surprise you
 
-- **Switching to another rig, or stopping the rig, throws away unsaved changes
-  without asking.** Save first.
+- **Switching to another rig, or stopping the rig, throws away unsaved
+  changes.** The Rigs tab's **Switch** asks first (**Switch?**), and so does
+  **Stop** (**Sure?**). Pedal C, **Go** on a song, **Next** and **Back**
+  switch without asking. Save first.
 - **A save writes the file and does not commit it.** If you use git to keep the
   project's history, or to move rigs between machines, the commit is yours to
-  make. The **Saved** box tells you what git thinks of the file.
-- **The number on Save counts only what the agent has seen**: changes made
-  through the page since the rig started or was last saved. After the agent
-  has been restarted it starts again from nothing, so no number does not prove
-  the file matches what you hear. That is why **Save** is always offered. If in
+  make. Hover over **Saved** on the line for what git thinks of the file.
+- **Save lights only for what the agent has seen**: changes made through the
+  page since the rig started or was last saved. After the agent has been
+  restarted it starts again from nothing, so a dark **Save** does not prove
+  the file matches what you hear. That is why **Save** always works. If in
   doubt, save.
-- **Undo is not Revert.** **Undo**, at the top of the page, takes back one
+- **Undo is not Revert.** **Undo**, at the right of the message line, takes back one
   change at a time; **Revert…** goes back to a whole saved version (and Undo
   takes a revert back too). See [Shaping a sound](shaping-a-sound.md#take-a-change-back).
 - **The amp is saved as the page last set it.** The amp cannot be asked what it
@@ -118,15 +125,15 @@ and none of those reaches it.
 
 ## If something goes wrong
 
-- **A box headed "Not saved" or "Not saved as …".** The agent refused; the box
-  gives the reason. A name that another rig already has is refused.
-- **The buttons are greyed out.** The line under them says why. Usually no rig
-  is running. If it says the rig was started from a "v1 config", it was
-  started before an update, in a way that is retired: stop it and start it
-  from the page.
-- **A box headed "Not reverted".** Nothing was changed; the box says why. If it
-  mentions unsaved changes the page had not counted, it offers
-  **Revert anyway, dropping them**.
-- **A box headed "Reverted the file, but … is not playing it".** The file went
-  back but the running rig did not follow. Stop the rig and start it again to
-  hear the reverted version.
+- **The line says "Not saved" or "Not saved as".** The agent refused; hover
+  over it for the reason. A name that another rig already has is refused.
+- **Save is faded, and a press says "No rig".** No rig is running. If it
+  says **No file**, the rig was started in a way that has no file to save
+  to, before an update: stop it and start it from the page.
+- **The line says "Edit first".** Save as and Revert are held in Play.
+- **The line says "Not reverted".** Nothing was changed; hover over it for
+  why. If it asks about unsaved changes or a restart, open **Revert…** again:
+  the key asks there.
+- **The line says the file was reverted but the rig is not playing it.** The
+  file went back but the running rig did not follow. Stop the rig and start
+  it again to hear the reverted version.

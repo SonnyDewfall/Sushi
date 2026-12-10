@@ -256,15 +256,16 @@ It is the page's Mute all too (`POST /rig/mute`, [the agent](agent.md#mute-all-2
   monitors, is silent while muted, as the monitors are). Measured on a running
   Sushi 1.3.0: the master to digital silence, both stems at their level
   (`tool/spikes/master_mute/`).
-- **A channel muted on its own stays muted after Unmute.** A channel's mute is
-  its send bypassed ([above](#a-mute-is-the-channels-send-bypassed-210)), a
-  switch of its own, which Mute all never touches.
+- **A channel muted on its own stays muted when Mute all is released.** A
+  channel's mute is its send bypassed
+  ([above](#a-mute-is-the-channels-send-bypassed-210)), a switch of its own,
+  which Mute all never touches.
 - **It holds across a rig switch and a restart**, kept in the state file
   (`muted`). A live switch never sets the master's mute; a switch by restart,
   and a restart, start the next Sushi with it already set (`up --muted`), so a
   muted rig never comes back loud.
-- **It is not an Undo step**: D, or the page's Unmute, is the way back. Nor is
-  it behind the page's lock: being stuck silent is worse than a stray tap.
+- **It is not an Undo step**: D, or the desk's **Mute** key, is the way back.
+  Nor is it held in Play: being stuck silent is worse than a stray tap.
 - A press while a lifecycle command or a switch runs is refused and said, as
   a step is.
 
@@ -293,12 +294,12 @@ always wins:
   volume is assigned), and removing or loading a channel it names is not
   refused for it (`rigfile.map_jobs` gives these the machine file's job
   switches).
-- **PEDALS says "Old line"** under that switch's row, on a line of its own so
+- **The Pedals tab says "Old line"** under that switch's row, on a line of its own so
   that it is not read as the job not being used, the line in its title, with
   a one-tap **Drop** that takes the line out of the file: `POST
   /rig/midi/assign` with `none`, which is never refused for a job (and takes
-  out each of the control's lines), so it is one Undo step, and behind the
-  page's lock as every pedal edit is. `GET /midi`'s `ignored` lists the lines,
+  out each of the control's lines), so it is one Undo step, and held in
+  Play as every pedal edit is. `GET /midi`'s `ignored` lists the lines,
   even when what they name is gone.
 - **To give C or D to a rig**, change its job in the machine file: give it
   another job, or none (take the `job:` key out). That is the one place a job
@@ -442,7 +443,7 @@ The curve, its ends and its cuffs are set in one place (`midi_listener.BLEND_CUR
   volume's heel does. Not in the live log: a pedal's position is not a change
   to undo or to save, and SAVE never writes a blended channel's gain as its
   `level`.
-- **Assigned from the rack it plays at once**: a blend is the agent's bindings
+- **Assigned from the page it plays at once**: a blend is the agent's bindings
   alone, so an assignment, a Swap and their Undo are live with no restart and
   ask nothing of Sushi's mappings.
 - **Without the agent, a blend does nothing.** The pedal moves no send, as a
@@ -452,7 +453,8 @@ The curve, its ends and its cuffs are set in one place (`midi_listener.BLEND_CUR
 - **A blended channel's `level:` moved in the file**, or the pedal's
   `range:` in the machine file, plays when the rig restarts, as a volume's
   range does: `GET /midi`'s `behind` says `ranges`
-  and `restart`, and **PEDALS** says **Ranges changed**, with **Restart**.
+  and `restart`, and the message line says **Ranges changed**, how to
+  restart in its title.
 - **Upgrading: restart the agent too.** An agent from before this change
   does not know the `blend` binding: it refuses the compiled config's whole
   `_midi_agent`, and every pedal of the rig (its switches, its jobs, its
@@ -462,10 +464,10 @@ The curve, its ends and its cuffs are set in one place (`midi_listener.BLEND_CUR
   was, the old straight line, alone: the listener serves no blend for it and
   the pedal stays linked to Sushi for it. `GET /midi`'s `behind` says `curve:
   true` (with `midi` and `restart`, and only for that exact shape: one CC
-  falling on one blended send and rising on the other), and **PEDALS** says
-  **New blend curve**, with **Restart**. A restart, any switch into the rig,
-  or any assignment from the rack that Sushi takes live (which takes the old
-  mappings off with it, [below](#assigning-from-the-rack-192)) moves it onto
+  falling on one blended send and rising on the other), and the message line
+  says **New blend curve**, how to restart in its title. A restart, any switch into the rig,
+  or any assignment from the page that Sushi takes live (which takes the old
+  mappings off with it, [below](#assigning-from-the-page-192)) moves it onto
   the curve.
 
 Measured against the old mapping: [tool/spikes/blend_curve/](../../tool/spikes/blend_curve/README.md).
@@ -504,24 +506,24 @@ Refused when the file is read, naming the line: `fades:` on anything but a
 blend, a channel not one of the blend's two, or a span that is not two whole
 numbers from 0 to 100, the first below the second.
 
-- **Set from the rack, it plays at once**: `POST /rig/midi/assign` with the
-  blend and `fades` ([assigning](#assigning-from-the-rack-192)), the agent's
-  bindings alone, live with no restart, behind the lock, one Undo step, the
-  file written in place with its comments. The rack sets them by dragging
-  each blended channel's cuffs on its volume fader ([the
-  guide](../guide/playing-live.md#assign-a-pedal-on-the-rack)). A request
+- **Set from the page, it plays at once**: `POST /rig/midi/assign` with the
+  blend and `fades` ([assigning](#assigning-from-the-page-192)), the agent's
+  bindings alone, live with no restart, held in Play, one Undo step, the
+  file written in place with its comments. The desk sets them by dragging
+  each blended channel's cuffs beside its fader in the mix ([the
+  guide](../guide/playing-live.md#assign-a-pedal)). A request
   naming one channel's fades leaves the other's as they were.
 - **A pedal at rest plays the new curve at once**: a change of a blend's
   curve on the same control and the same two sends (its cuffs moved, a Swap,
-  Even), set from the rack, has the agent set both sends again at the
+  Even), set from the page, has the agent set both sends again at the
   pedal's last value, through the pedal's own task (heel channel first,
   each read back until Sushi holds it), without the pedal moving. A pedal
   not heard since the rig came up sends nothing until it moves.
 - **Edited in the file by hand**, they play when the rig restarts: `GET
-  /midi`'s `behind` says `ranges` and `restart`, and **PEDALS** says **Ranges
-  changed**, with **Restart**, as for a blended channel's `level:`
+  /midi`'s `behind` says `ranges` and `restart`, and the message line says **Ranges
+  changed**, how to restart in its title, as for a blended channel's `level:`
   (`agent.BLEND_SCALE`).
-- Set from the rack only by dragging; setting a cuff from where the pedal is
+- Set from the page only by dragging or the arrow keys; setting a cuff from where the pedal is
   now is not there.
 - **Upgrading**: an agent from before this change refuses a binding with
   `fades` (and with it the config's whole `_midi_agent`, as for the blend
@@ -531,7 +533,7 @@ numbers from 0 to 100, the first below the second.
 
 ## What the page uses (#192)
 
-`GET /midi` is what the rack's pedal assignments read. It changes nothing.
+`GET /midi` is what the desk's pedal assignments and Pedals tab read. It changes nothing.
 
 ```bash
 curl localhost:8029/midi
@@ -563,21 +565,22 @@ curl localhost:8029/midi
 - `ignored` is each line of the running rig file's `midi:` on a switch with a
   job (#266), `{control, job, line, said, warning}`: not used, since the job
   wins, with the line in YAML's flow style (`said`) and the warning `up` gives.
-  It is read from the rig file, since that is what Drop changes; PEDALS shows
-  each as "Old line". `[]` when there are none. It replaces #224's `jobs_lost`: a job
+  It is read from the rig file, since that is what Drop changes; the Pedals tab
+  shows each as "Old line". `[]` when there are none. It replaces #224's `jobs_lost`: a job
   is never lost now.
 - `assignments` is the running rig file's `midi:`, as the file says it, or
   null when it has none.
 - `rigs` is the order Next steps through.
 - `listening` is `/health`'s `agent.midi.state`.
 - `behind` says whether the running rig's mappings are behind its file
-  (#210, [above](#assigning-from-the-rack-192)).
+  (#210, [above](#assigning-from-the-page-192)).
 - A machine file that will not read is `machine_problem`, with no controllers.
 
-## Assigning from the rack (#192)
+## Assigning from the page (#192)
 
-The rack assigns a device's controls to targets on the running rig (see
-[Playing live](../guide/playing-live.md#assign-a-pedal-on-the-rack)), through
+The desk assigns a device's controls to targets on the running rig, from a
+unit's pedal key and a channel's panel (see
+[Playing live](../guide/playing-live.md#assign-a-pedal)), through
 `POST /rig/midi/assign` ([the agent](agent.md#assigning-a-pedal)). It writes
 the rig file's `midi:` as you would by hand, keeping the file's comments,
 compiled and refused as above, so a page cannot write a map a compile would
@@ -641,12 +644,12 @@ is `ranges` too, #222), `"curve"` when Sushi still plays a blend as its old stra
 mappings (#267, [above](#a-pedal-blending-two-channels-267)),
 `"unconfirmed"` (why, or null) when a live change left Sushi's mappings not
 known, and `"restart": true` when only a restart brings the file's map in
-(null when either cannot be read). The **PEDALS** section offers that restart
-whenever it says so, however the file got ahead (a hand edit, a save, an
-assignment that could not be live), in two words, **Not playing yet**,
-**Ranges changed** for ranges alone, or **New blend curve** for an old
-blend, with **Restart**; the whole of it is
-the line's title. A Save does not apply them live.
+(null when either cannot be read). The message line says so whenever it is
+so, however the file got ahead (a hand edit, a save, an assignment that could
+not be live), in a few words, **Not playing yet**, **Ranges changed** for
+ranges alone, or **New blend curve** for an old blend; the whole of it, and
+how to restart (Stop, then Start), is its title. The line draws no Restart
+key. A Save does not apply them live.
 
 **The running rig keeps the pedal it started with.** A compiled config with a
 map records its controller (`_meta`'s `midi_controller`), and the listener
@@ -657,8 +660,8 @@ map in it needs no pedal. One compiled before the controller was recorded
 there has its rig file read, as before.
 
 `/health`'s `agent.midi.seen` is the last message from each control, bound or
-not (`{controller: {control: {count, value, ago}}}`), which the rack's
-**PEDALS** lights read: a check that the board sends what the machine file
+not (`{controller: {control: {count, value, ago}}}`), which the Pedals tab's
+lights read: a check that the board sends what the machine file
 says, not a learn.
 
 ## When the FBV arrives
@@ -779,7 +782,7 @@ Sushi starts (from ALSA's announcements, as for a hot-plugged pedal):
   by the agent: ...", "linked already, not by this agent ...", or "not linked
   ..." (the pedal not plugged in, no `Sushi` listed yet, a clash, nothing of
   the map is Sushi's, what ALSA refused). The agent says each change on its
-  stderr. The page's **PEDALS** line says **listening, not linked** while a
+  stderr. The Pedals tab's device row says **listening, not linked** while a
   pedal that is to be linked is not, with the reason as its title.
 - **With the agent not running** nothing is linked by it, and nothing keeps a
   link across a restart or a replug. `sushi-rig up` with no agent to ask, and
@@ -824,8 +827,8 @@ a pedal on a volume, linked by hand, followed smoothly. Still to verify:
 - that a pedal plugged in or unplugged is announced by ALSA as `AlsaPort`
   expects (shown against a stand-in for alsa-midi only);
 - how long a step that restarts takes;
-- an assignment made on the rack (#192) and heard: one applied live answering
-  the next press, and the **PEDALS** lights following a real board.
+- an assignment made on the page (#192) and heard: one applied live answering
+  the next press, and the Pedals tab's lights following a real board.
 
 ## What the agent does with a pedal
 

@@ -64,13 +64,13 @@ missing". Each of its jobs, now:
 
 | The panel did | Now |
 |---|---|
-| A fader for every automatable parameter | A card per plugin on the rack. A profile's hidden parameters are behind the card's **All** toggle, drawn plainly in the plugin's own units ([the web UI](web-ui.md)) |
+| A fader for every automatable parameter | A unit per plugin on the desk's rack, with three dials. All of a plugin's controls are behind the unit's **More**, drawn plainly in the plugin's own units ([the web UI](web-ui.md)) |
 | Log-scale drag where a range was wide | A knob on a log scale where its range is positive and wider than 10×, for a plugin with no profile as for a profile's `log` ([the web UI](web-ui.md)) |
-| Bypass (the **Active** tickbox) | The card's bypass switch |
-| Move a plugin earlier or later | The card's move buttons (`POST /live/move`) |
-| The amp's two levels | The amp card ([the agent](agent.md#the-amp)) |
-| SAVE, with a name | **Save** and **Save as…** (`POST /rig/save`), or `sushi-rig save` |
-| The record bar | The record bar (`POST /record/start`, `/record/stop`), through `sushi-rig recorder` |
+| Bypass (the **Active** tickbox) | The unit's light |
+| Move a plugin earlier or later | The unit's ears: drag it, or the arrow keys (`POST /live/move`) |
+| The amp's two levels | The amp's unit, its Input and Output dials ([the agent](agent.md#the-amp)) |
+| SAVE, with a name | **Save** on the Rig plate and **Save as…** in the Rigs tab (`POST /rig/save`), or `sushi-rig save` |
+| The record bar | The Record plate (`POST /record/start`, `/record/stop`), through `sushi-rig recorder` |
 | Ran without the agent (`up`) | `sushi-rig up --direct` still runs a rig with no agent; it is then controlled from nothing but the CLI and Sushi's own MIDI (sweeps and volumes: a blend, a mute or a bypass needs the agent), until an agent is started, which adopts it |
 | Wrote to Sushi over OSC, past the agent | Gone: every change goes through the agent, so Undo, the unsaved count and the pushed changes see it |
 
