@@ -11301,7 +11301,7 @@ a poll's second. A control's value sent is shown until a read of the rig
 begun after the agent confirmed it (`R.Sender`), and a poll that only held
 the read made before the change counted as one: the control went back for
 a moment, until the push's read (a phone swipe's master was found so, in
-3 of 12 runs). The held read's poll is now the one checked (`liveSeq`);
+3 of 6 runs of a few tests together, and in none without A3). The held read's poll is now the one checked (`liveSeq`);
 the amp, read every poll, is checked against the poll. Test: a bypass
 whose push does not come stays as sent through such a poll, and the read
 within 5 s has it. **Not run** on the rig: the saving in CPU is not
