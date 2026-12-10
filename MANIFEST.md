@@ -11313,7 +11313,7 @@ behind the page, the old count was 15 in 2 runs of 2; the new one passed
 *A writer slow to start, read as a second dropout.*
 `test_a_stalled_writer_loses_frames_from_every_stem_alike_and_says_so`
 stalls the recorder's writer and pushes a second of audio at once,
-expecting one dropout at the end: the files the take's first frames,
+expecting one dropout at the end: the files hold the take's first frames,
 row for row. Under load the writer thread sometimes took its first block
 only after the ring had overflowed; that freed room, so the producer
 kept what fitted after a gap, and the files held a second stretch from
@@ -11324,3 +11324,16 @@ was; the test now pushes the first block, waits until the writer has
 taken it and stalled, then pushes the rest, and keeps its claim as it
 was. 40 runs of 40 under 4 busy loops; with the writer's first pull 0.3 s
 late, 2 of 2. *(2026-12-09)*
+
+**A dropout in the middle of a take, held to its own expectation.** What
+the stalled-writer test used to fall into by chance, a writer that comes
+back after the ring has overflowed and a take that goes on, was right and
+then untested. `test_a_dropout_mid_take_leaves_every_stem_the_audio_without_its_gap_row_for_row`
+drives it on purpose: the writer is held on a block mid-take, a ringful is
+kept and 30 blocks after it are lost, the writer is let go, and the rest
+of two seconds is pushed only as fast as the writer makes room. Both stems
+are the audio with the one reported gap taken out, row for row, and
+`dropouts()` says where and how much. With the ring's gap moved one block
+later, it fails; 40 runs of 40 under 4 busy loops. The stalled-writer test
+lets its writer go and stops the recorder in a `finally`, so a failed
+assertion no longer leaves the writer thread held. *(2026-12-10)*
