@@ -137,6 +137,39 @@ would not stop, named by pid and still held, so `down` can be asked again. A
 child that exits during a start that fails is part of that failure's answer,
 not a crash, since there is no rig to restart.
 
+**The laptop is kept awake while a rig is up** (the rig review's B6). The
+first child planned is the sleep lock, `sleep-lock` in the state file:
+`systemd-inhibit --no-ask-password --what=sleep:idle:handle-lid-switch
+--who=sushi-rig --why="a rig is up" --mode=block sleep infinity`, in the
+rig's group, so `down` releases it with the rest. It is optional, as the
+patchbay is: one that will not start, or that logind refuses (polkit, or no
+logind; `--no-ask-password` refuses at once rather than wait on a prompt
+nobody sees), leaves a rig that plays. Its exit is never a crash: it is not in
+`agent.supervisor.crashed` but in `agent.supervisor.sleep_lock_lost` (an exit
+record, whose `means` is that nothing now stops the machine sleeping; null
+while the lock holds, cleared by a `down` that works and by the next start,
+and pushed to open pages as a crash is), and the agent says it once on its
+stderr. `sushi-rig status` asked of the agent prints it as `NO LOCK`, with
+what it means and its log, and the play log has it as a `child_exit` event. One that went during the start is also `up`'s warning
+(`sleep-lock exited during startup` or `sleep-lock did not start`), so in
+`agent.warnings`. **What the page shows for it**, from rig.js as it is: the
+notice a Start from the page leaves, "Started *rig* · 1 warning", with the
+warning in its text; no lamp, the Rig plate up, no Broken band and nothing
+more on the message line (none of the warning's words are ones
+`boxedWarnings` boxes). A lock lost after the start shows nothing on the page.
+`/health`'s `agent.lid` is doctor's `lid` check (`{name, state, message,
+remedy}`, as `/doctor` gives it). `/health` never waits for it: it answers
+the last look, or `unchecked` "looking at what closing the lid does" before
+the first, and starts a new look on a thread of its own, one at a time, on
+the first `/health` 30 s or more after the last look, or the first after the
+sleep lock starts or goes. A look is up to four `busctl` calls, each allowed
+5 s; one that fails is `unchecked`, saying why. With the lock held the check
+says so; a desktop that holds the lid switch too is still named, on the
+reading that its own setting may still act, which is **unverified**: no
+desktop has been tried. **Not yet tried on the rig**: in particular whether
+polkit grants the lock to the agent running as a user service, which is in
+no login session.
+
 **No lifecycle step holds the agent for ever.** `up`, `down` and `restart` are
 each given two minutes (`supervisor.LIFECYCLE_TIMEOUT`): past it the answer is `504`, saying what was still running (compiling the
 rig, clearing a stale qpwgraph, waiting for Sushi...), and what the step had
@@ -457,8 +490,9 @@ in-memory log of the last 500 (`/live/log`: `at`, `op`, `args`, and the
 **How a change is confirmed (#241).** Sushi carries a change out and says so
 on a notice stream of its own, which elkpy opens on a thread of its own when
 the connection is made; each request's connection is new, so the change is
-its first command. (elkpy 1.4.0, what Python 3.12 gets, subscribes to the
-notices only when asked; the agent asks.) elkpy loses that notice two ways: when it comes before the
+its first command. (elkpy 1.4.0, which Python 3.12 got before the `live`
+extra was pinned to the rig's 1.3.0, subscribes to the notices only when
+asked; the agent asks.) elkpy loses that notice two ways: when it comes before the
 command's own answer has been read (it is now kept, and confirms the command
 when the answer is), and when it comes before the stream is up (Sushi never
 sends it; nothing on the client recovers it). So a change with no notice
@@ -1269,8 +1303,13 @@ overflowing, say) is closed and opened again after 1 s, 2 s, then every 5 s
 with `reopen_in` (the seconds to the next try; null once a try finds the
 pedal unplugged and waits for it instead) and `read_failures` (the failures
 and failed reopens so far, kept while the listener runs). Each fault is a
-line on stderr at its first failure and its reading again one more; a port
-failing within 30 s of reading again is the same fault, counted and not said.
+line on stderr and its reading again one more: a failure is said unless one
+already said has not yet read again, so a port failing again soon after it
+read again, before the listener's count starts over, is said again, and the
+last line about a port is always what it is doing. Reading again is a read
+that did not fail with the pedal plugged in, not the port opening: a port
+that opens and fails its first read every time is one line, not two every
+5 s.
 The reopened port subscribes to the pedal again and asks for the same link to
 Sushi, so a link taken down by hand is made again then:
 [MIDI](midi.md).

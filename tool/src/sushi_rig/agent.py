@@ -2430,6 +2430,10 @@ class Agent:
                 # Where it listens, and the URLs a phone opens (#181): what
                 # the rack's "Agent on" line says.
                 "listen": self.listen_status(),
+                # Doctor's `lid` check (B6): what closing the lid does now,
+                # and whether the rig's sleep lock holds it, the one check
+                # of doctor's a page has no other way to read in time.
+                "lid": self.lid_status(rig),
                 # The takes folder, for the rack's line naming it (#189), and
                 # whether this request came from this machine, the one peer
                 # POST /takes/open serves: only then is Open folder offered.
@@ -2469,6 +2473,53 @@ class Agent:
             found = self._listen_seen[1]
         return {"host": host, "port": port, "network": network,
                 "urls": reach.phone_urls(host, port, found)}
+
+    # Doctor's `lid` check for /health (B6). /health never waits on it: it
+    # answers the last look, or `state: unchecked` "looking" before the
+    # first, and starts a new look, one at a time, on the first /health
+    # LID_REFRESH seconds after the last, or at once when the rig's sleep
+    # lock has started or gone. A look is up to four `busctl` calls, each
+    # allowed 5 s by doctor, and runs on a thread of its own, not the loop's
+    # executor (the review of #339: a slow logind held every /health).
+    # `lid_check` is what looks (`doctor.lid_now` when None); the tests'
+    # stand-in for logind.
+    LID_REFRESH = 30.0
+    _lid_seen: tuple[float, Any, dict] | None = None
+    _lid_looking: threading.Thread | None = None
+    lid_check: Callable[[], Any] | None = None
+
+    def lid_status(self, rig: dict) -> dict:
+        """`{name, state, message, remedy}`, doctor's `lid` check as /doctor
+        gives it, for `rig` (`describe`'s answer), as last looked at. Never
+        blocks and never raises: a look that fails is `unchecked`, saying
+        why."""
+        from .doctor import UNCHECKED
+        from .rig import SLEEP_LOCK
+
+        lock = (rig.get("children") or {}).get(SLEEP_LOCK) if rig.get("running") else None
+        key = (lock or {}).get("pid"), (lock or {}).get("alive")
+        seen = self._lid_seen
+        stale = seen is None or time.monotonic() - seen[0] >= self.LID_REFRESH or seen[1] != key
+        looking = self._lid_looking
+        if stale and (looking is None or not looking.is_alive()):
+            self._lid_looking = threading.Thread(target=self._lid_look, args=(key,),
+                                                 name="sushi-rig lid look", daemon=True)
+            self._lid_looking.start()
+        if seen is None:
+            return {"name": "lid", "state": UNCHECKED, "message": "looking at what closing the lid does",
+                    "remedy": ""}
+        return seen[2]
+
+    def _lid_look(self, key: Any) -> None:
+        """One look at the lid, on its own thread (`lid_status`)."""
+        from .doctor import UNCHECKED, lid_now
+
+        try:
+            said = (self.lid_check or lid_now)().as_dict()
+        except Exception as exc:  # noqa: BLE001 -- the rest of /health is still worth answering
+            said = {"name": "lid", "state": UNCHECKED, "remedy": "",
+                    "message": f"what closing the lid does could not be read: {type(exc).__name__}: {exc}"}
+        self._lid_seen = (time.monotonic(), key, said)
 
     async def rig(self, request):
         return web.json_response(await self._rig_answer())
@@ -2860,7 +2911,11 @@ class Agent:
         file saying a rig is running it is a fault -- Sushi died or stopped
         listening -- and elkpy's own line about it is dropped (`quiet_elkpy`),
         so it is said here: remembered for /health, and printed once until a
-        call to Sushi works again, not once a poll."""
+        call to Sushi works again, not once a poll. Once an outage, in the
+        words it began with: elkpy's words differ from poll to poll (gRPC
+        names whichever address it tried last, `ipv6:%5B::1%5D` one time and
+        `ipv4:127.0.0.1` the next), so they cannot be what says this is news
+        (found by CI on the rig's Python, #331)."""
         try:
             up = bool(self.describe().get("running"))
         except Exception:  # noqa: BLE001 -- an unreadable state file: say it, to be safe
@@ -2869,7 +2924,7 @@ class Agent:
             self._unreachable_over()
             return
         reason = f"the rig is up but Sushi is not reachable: {message}"
-        if self._said_unreachable != message:
+        if self._said_unreachable is None:  # this outage is news; its words are not
             self._said_unreachable = message
             print(f"sushi-rig agent: {reason}", file=sys.stderr, flush=True)
         record = self._unreachable
@@ -3982,7 +4037,8 @@ class Agent:
         run), "own", "none" (no run this sample) or "failed"."""
         described = self.describe()
         snap: dict[str, Any] = {"described": described, "pages": len(self.events.streams),
-                                "agent_pid": os.getpid(), "crashed": list(self.supervisor.crashed)}
+                                "agent_pid": os.getpid(), "crashed": list(self.supervisor.crashed),
+                                "sleep_lock_lost": self.supervisor.sleep_lock_lost}
         if not described.get("running"):
             return snap
         snap["children"] = self._load_children(described) or {}
@@ -4983,6 +5039,7 @@ class Agent:
                 link=feed.sushi_port,
                 on_link=functools.partial(self._midi_linked, generation, index),
                 on_reopen=functools.partial(self._midi_reopening, generation, index),
+                on_reading=functools.partial(self._midi_reading, generation, index),
             ))
         for listener in self._listeners:
             listener.start()
@@ -5032,27 +5089,39 @@ class Agent:
         if generation == self._midi_generation:
             self._midi_absence.pop(feed, None)
             entry = self._midi["feeds"][feed]
-            if feed in self._midi_recovery_owed:
-                # Read again after `_midi_reopening` said it failed, whether
-                # straight from `failed` or from waiting for a pedal a reopen
-                # found unplugged; `read_failures` keeps the count.
-                self._midi_recovery_owed.discard(feed)
-                port, _ = self._midi_who(feed)
-                self._midi_say(f"MIDI port {port!r} is read again, reopened after "
-                               f"{entry.get('read_failures', 0)} failed read(s)")
             entry.update(state="listening", problem=None, reason=None, reopen_in=None)
             self._midi_feed_state()
+
+    def _midi_reading(self, generation: int, feed: int = 0) -> None:
+        """Port `feed` read once with its pedal attached since it was last
+        opened (the listener's `on_reading`). After `_midi_reopening` said
+        it failed, whether straight from `failed` or from waiting for a
+        pedal a reopen found unplugged, that is its recovery, said once;
+        `read_failures` keeps the count. Not at the open (`_midi_opened`):
+        a port that opens and fails its first read has not recovered (the
+        re-review of #339), and said so it was a fault and a recovery on
+        stderr every 5 s for ever."""
+        if generation != self._midi_generation or feed not in self._midi_recovery_owed:
+            return
+        self._midi_recovery_owed.discard(feed)
+        port, _ = self._midi_who(feed)
+        self._midi_say(f"MIDI port {port!r} is read again, reopened after "
+                       f"{self._midi['feeds'][feed].get('read_failures', 0)} failed read(s)")
 
     def _midi_reopening(self, generation: int, feed: int, exc: BaseException, failures: int,
                         wait: float) -> None:
         """Port `feed` failed to read, or to open again after that: its
         listener closed it and opens it again in `wait` seconds (B7: one read
         error, the sequencer's input overflowing say, turned the pedals off
-        until a restart). Said on stderr at the first failure of a fault, the
-        listener's `failures` 1, and counted after (`read_failures`, in
-        /health), so a port that fails for good is not a line every 5 s. The
-        listener starts `failures` again only after a good while reading, so
-        a port that flaps is said once too."""
+        until a restart). Said on stderr when no failure of this port is
+        already said and not yet answered by "read again"
+        (`_midi_recovery_owed`, answered by `_midi_reading`, a read that
+        did not fail, never by an open), and counted after
+        (`read_failures`, in /health): a port that fails for good, or opens
+        and fails its first read every time, is one line, not one every
+        5 s, and a fault after a recovery that was said is said again,
+        however soon (#336's review), so stderr's last line about a port
+        is what it is doing."""
         if generation != self._midi_generation:
             return
         entry = self._midi["feeds"][feed]
@@ -5062,7 +5131,7 @@ class Agent:
                    f"({entry['read_failures']} failed read(s) or reopen(s) so far); bypass and rig switching "
                    "from the pedals on it are off until it reads again")
         entry.update(state="failed", problem=problem, reopen_in=wait)
-        if failures == 1:
+        if feed not in self._midi_recovery_owed:
             self._midi_recovery_owed.add(feed)
             self._midi_say(problem)
         self._midi_feed_state()
@@ -7053,7 +7122,12 @@ class Agent:
                         carla_project(path), dict(amp.values), model=None, override=None)
                     seconds = round(self.clock() - started, 3)
                     if result.pid is not None:
-                        # A Carla this restart started plays (`AmpRestart.pid`).
+                        # A Carla this restart started is running (`AmpRestart.pid`):
+                        # one that plays, or one left unlinked that would not stop
+                        # (`not_linked`, which the supervisor's `no_amp` problem
+                        # says is SILENT). Either way the start's warnings were
+                        # of the Carla that is gone, and the restart's own
+                        # problems take their place.
                         self._amp_restarted_warnings(list(result.problems))
                     if result.refused:
                         raise self._amp_http(amp_live.AmpRefused(result.reason, 409, result.code))
@@ -7287,10 +7361,14 @@ class Agent:
                         carla_project(path), dict(amp.values), model=stored, override=recorded)
                     seconds = round(self.clock() - started, 3)
                     if result.pid is not None:
-                        # Carla plays again, the new model or the old: what
-                        # the start warned of the amp is no longer so (#246's
-                        # review), and the run's `started_at` is unchanged
-                        # (`rig.amp_restarted_state`), so it would stay.
+                        # A Carla this restart started is running: the new
+                        # model or the old playing, or one left unlinked that
+                        # would not stop (`not_linked`, said SILENT by the
+                        # supervisor's `no_amp` problem). What the start
+                        # warned of the amp was of the Carla that is gone
+                        # (#246's review), and the run's `started_at` is
+                        # unchanged (`rig.amp_restarted_state`), so it would
+                        # stay; the restart's own problems take its place.
                         self._amp_restarted_warnings(list(result.problems))
                     unlinked = not result.ok and result.code == "not_linked" and result.restored is None
                     if not result.ok and not unlinked:
