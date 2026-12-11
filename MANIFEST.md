@@ -11305,5 +11305,32 @@ a moment, until the push's read (a phone swipe's master was found so, in
 3 of 6 runs of a few tests together, and in none without A3). The held read's poll is now the one checked (`liveSeq`);
 the amp, read every poll, is checked against the poll. Test: a bypass
 whose push does not come stays as sent through such a poll, and the read
-within 5 s has it. **Not run** on the rig: the saving in CPU is not
-measured. *(2026-12-09)*
+within 5 s has it. From the review: a poll starts a second after the last
+ends, so the read was due by 6 s, not 5; it is now due a second sooner
+(`pollReadsLive`'s `pollMs`), and comes by 5 s and one poll's own time.
+"Streaming" was the EventSource being open, and one left open with
+nothing on it (a phone that roamed, a laptop gone without closing) held
+the page at 5 s for as long as it stayed so: the agent's 15 s heartbeat is
+a comment, which a page never sees. The stream now counts while the agent
+is heard on it (its `hello`, each `changed`), and one quiet for 30 polls is
+taken for gone (`R.streamHeard`, `R.STREAM_QUIET_POLLS`): `/live` every
+second, and the stream opened again. Polls, not the clock, so a clock that
+jumps is not 30 s of nothing. A quiet stream that is fine is opened again
+every 30 polls as well, a new connection and one read of the rig; a named
+heartbeat from the agent would spare that, and is left to the agent. The
+stream's first open reads the rig too when a read began before it was
+there. Two more tests changed the fake Sushi and passed on a push that
+happened to follow something else (the master's limiter bypassed after an
+add, a pedal's volume): they push, as the agent does; and Sushi gone quiet
+in the states the desk holds still for waits 7 s, as its own test does,
+since nothing pushes it. Found by reading every place a test changes the
+fake, and each shown to fail with the read at 60 s and to pass with its
+push. Tests: the decisions; a stream that says hello and then nothing,
+read every 5 s, opened again after 30 polls, and read every second while
+the new one says nothing (it fails without the change at the reopen, and,
+reopened but still counted as streaming, at the second's read); and the
+delay bypassed at the fake while the stream is held back, shown as it
+opens with the page's clock stopped (it fails without the first open's
+read). **Not
+run** on the rig: the saving in CPU is not measured, and no phone has
+roamed with the page open. *(2026-12-09; the review, 2026-12-11)*

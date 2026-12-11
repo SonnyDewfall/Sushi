@@ -1444,12 +1444,39 @@ export const LIVE_STREAM_MS = 5000;
 // Whether this poll reads /live (`readsLive` first): always with the stream
 // down (`streaming` false), when asked (`asked`: a push, a gesture, the
 // stream opened again), and when the page holds no good answer of this run
-// (`had`); else once LIVE_STREAM_MS has passed since the last read began
-// (`lastAt`, ms, as `now`). /health stays at the poll's second.
-export function pollReadsLive(health, { streaming = false, asked = false, had = false, lastAt = null, now = 0 } = {}) {
+// (`had`); else once the last read began (`lastAt`, ms, as `now`) LIVE_STREAM_MS
+// ago less the wait between polls (`pollMs`): a poll starts that long after
+// the last one ends, so a read is due by LIVE_STREAM_MS and a poll's own time
+// (the review of #356), not a poll's second later. /health stays at the
+// poll's second.
+export function pollReadsLive(health, { streaming = false, asked = false, had = false, lastAt = null, now = 0, pollMs = 0 } = {}) {
   if (!readsLive(health)) return false;
   if (!streaming || asked || !had || !isNumber(lastAt)) return true;
-  return now - lastAt >= LIVE_STREAM_MS;
+  return now - lastAt >= LIVE_STREAM_MS - pollMs;
+}
+
+// An open push stream with nothing on it for this many polls is taken for
+// gone (the review of #356). An EventSource is OPEN for as long as its
+// connection is, and one whose far end went without closing it (a phone that
+// roamed off the Wi-Fi, a laptop that vanished) stays OPEN with nothing on
+// it, the page reading /live every 5 s meanwhile. The agent's heartbeat,
+// every 15 s (`HEARTBEAT`, events.py), is a comment line, which an
+// EventSource never hands the page: what the page sees is the `hello` that
+// opens a stream and each `changed`. Thirty polls, each a second or more
+// after the last ends: twice the heartbeat at least, and counted in polls,
+// not by the clock, so a clock that jumps (a laptop woken) is not thirty
+// seconds of nothing.
+export const STREAM_QUIET_POLLS = 30;
+
+// The push stream as the poll takes it: `streaming` (pollReadsLive's) while
+// it is open and has handed the page an event within STREAM_QUIET_POLLS
+// (`heardAt`, the poll's number then; `now`, this poll's); `reopen` once it
+// is open and nothing has come on it for that many since that event, or
+// since it was made (`since`) if none. A stream not yet heard on is not
+// trusted: /live at the poll's second.
+export function streamHeard({ open = false, heardAt = null, since = 0, now = 0 } = {}) {
+  const quiet = now - (isNumber(heardAt) ? heardAt : since) >= STREAM_QUIET_POLLS;
+  return { streaming: open && isNumber(heardAt) && !quiet, reopen: open && quiet };
 }
 
 // The state line. `tone` is off, down, busy or up, and never "measured":

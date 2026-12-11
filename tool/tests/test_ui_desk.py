@@ -1488,7 +1488,9 @@ def sushi_silent(s):
 
     def enter(p):
         s.rig.connect = refuse
-        expect(lamp(p, "engine")).to_have_attribute("data-state", "bad")
+        # Nothing pushes Sushi gone quiet: the next read of /live, within 5 s
+        # and its poll's second with the push stream open (A3), hears it.
+        expect(lamp(p, "engine")).to_have_attribute("data-state", "bad", timeout=7000)
         expect(p.locator(".desk-msg-text")).to_have_text("Sushi unreachable · Stop, then Start")
 
     def leave(p):
