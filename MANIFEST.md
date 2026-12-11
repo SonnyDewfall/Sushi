@@ -11617,6 +11617,74 @@ naming `config/src/` (machine files are not this change's), and the advice
 when qpwgraph will not stay up, which still names the committed file (to
 follow once the start's change, C2, is merged). *(2026-12-09)*
 
+**A page's parameter write returns once Sushi holds it (#270).**
+*Before:* `live.set_live_parameter`, which every parameter the agent sets
+goes through (the page's writes, an undo, a live switch's steps, the
+master's dip), took Sushi's answer for the value applied. #269's CI run
+found Sushi 1.3.0 answers a set before it holds it, and the pedal's
+`set_live_parameters` was made to read its sets back; this one was not.
+Against a real Sushi 1.3.0 here, a read on another connection the moment
+the call returned found the value from before for 26 to 32 of 40 sets
+(five runs), so a `GET /live`, a live switch's check (a switch read back as
+not the next rig is a restart) or a Save straight after a write could see
+the old value. *Now:* it reads the value Sushi held before the set, sends
+it, and reads it back every 2 ms until Sushi holds it, the read-back the
+pedal's sets use (`live._until_held`, shared): the value asked, or one that
+is no longer the value from before, which is how a stepped or clamped
+parameter held next to the value asked reads. Not held within 0.25 s
+(`live.HELD_TIMEOUT`), it is sent once more; still not held, it is
+`LiveError` naming it, the agent's 502, with nothing logged. On the same
+Sushi every read was the value set, a call taking 4 to 7 ms (median) and
+15 ms at most (`tests/test_live_set_sushi.py`, slow, which the container
+runs). Stand-in tests for a set held some reads later, one dropped and
+sent again, one never held, one held at a step, the order of the reads, and
+a reading that fails; each shown failing with its part taken out, and the
+real-Sushi test failing with the read-back taken out. Two tests of the ids
+looked up now use the stand-in that can be read back, their assertions
+unchanged, since a set that cannot be read back is never held. **Not
+run**: on the rig; with a stepped or enumerated LV2 parameter on a real
+Sushi, so whether Sushi holds such a parameter at its step, and so whether
+a set that rounds to the step already held is the 502 it would be here, is
+not known; and the agent's routes end to end on a real Sushi (the call is
+shown alone, through two connections). *(2026-12-11)*
+
+**A bypass returns once Sushi holds it, and a small change waits too (after #270).**
+*Before:* `live.set_live_bypass` returned on Sushi's answer. On a real Sushi
+1.3.0, a channel's send's bypass read on another connection the moment the
+call returned still had the state from before in 18 to 28 of 40 (the internal
+gain and passthrough plugins in none), so a pad's mute pressed again quickly,
+a `GET /live` or a live switch's check could read the old state. And a page's
+parameter set (#270) took a reading within `verify.TOLERANCE` of the value
+asked as held, so a change smaller than that (0.5 to 0.503) returned before
+Sushi held it: 20 to 25 of 40 read stale on a real Sushi. *Now:* a bypass is
+read back until Sushi holds exactly the state asked, sent once more if not
+held within `HELD_TIMEOUT`, and `LiveError` "Sushi does not hold <processor>
+bypassed" if still not, by the loop a parameter's set uses (`_not_held`, which
+`_until_held` now calls). From a pad, the error is the page's last error and
+nothing is logged; the next press reads Sushi again. A page's parameter set
+whose value from before was read is held once a reading is no longer that
+value (`UNCHANGED`, 1e-6), not within `TOLERANCE` of the value asked, and
+a set to the value already held, within 1e-6 or a few float32 steps of the
+domain's far end over its width where that is more (`_unchanged_margin`: on
+[990, 1000] a value only Sushi's float32 round trip makes the one held came
+back 1.2e-6 from itself, a 502), is held at once; without one (a pedal's
+sets, or a failed read) it is held as before. A change still not held after
+the resend is `LiveNotHeld`, which the agent answers 502 with `code:
+"not_held"` (it may yet be applied); a refusal stays 502 with no code, and
+undo, a switch, a pad and /health's remembered error take both alike. The error for a
+change not held now says it may or may not be applied yet. Documented: a
+change Sushi does not hold keeps the live lock for about half a second, which
+a pedal waits behind. Two existing tests use the stand-in that can be read
+back, assertions unchanged. Each part was shown failing with it taken out; on
+a real Sushi the bypass test passed 5 of 5 and failed 5 of 5 (23 to 34 of 40
+stale) without the read-back, and the small-change test passed 3 of 3 and
+failed 3 of 3 without its rule. Moves were probed the same way and never read
+stale (0 of 39, five runs): unchanged. **Not run**: on the rig; a bypass of an
+LV2 plugin on a real Sushi (none here); the agent's routes and pads end to end
+on a real Sushi; the resend and the error on a real Sushi (every change was
+held in the first window). The page still says "Not changed" for this 502 (its
+wording is the desk's). *(2026-12-11)*
+
 **The room a take needs, asked of the disk once in its test.**
 `test_recorder_process.py`'s
 `test_the_room_a_take_needs_is_measured_where_takes_go` compared
