@@ -353,6 +353,12 @@ def test_the_patchbay_the_supervisor_checks_is_the_one_qpwgraph_loaded(tmp_path)
     assert rig._patchbay_in([], ROOT) == ROOT / "Patchbay" / "rig.qpwgraph"
 
 
+def test_the_planned_patchbay_is_qpwgraphs_positional_argument_wherever_a_is():
+    """Review of #353: `-a` is `--activated`, a flag, not the file's option."""
+    for command in (["qpwgraph", "-n", "/r/x.qpwgraph", "-a"], ["qpwgraph", "-a", "-m", "/r/x.qpwgraph"]):
+        assert rig._patchbay_in([{"name": "qpwgraph", "command": command}], ROOT) == Path("/r/x.qpwgraph"), command
+
+
 def test_unmade_links_are_one_loud_problem_and_an_unaskable_graph_is_said(tmp_path, monkeypatch):
     patchbay = tmp_path / "p.qpwgraph"
     patchbay.write_text((ROOT / "Patchbay" / "rig.qpwgraph").read_text())
@@ -457,6 +463,65 @@ def test_the_amps_links_not_made_are_said_apart_from_the_rest_and_each_once(tmp_
     from sushi_rig.agent import amp_unwired_warning
 
     assert amp_unwired_warning(amp) and not amp_unwired_warning(others)
+
+
+def _pw_link_lists(monkeypatch, listing: str, *, returncode: int = 0) -> list:
+    """`pw-link -l` answering `listing`, every call recorded; any other
+    command is refused, so nothing here reaches this machine's graph."""
+    import subprocess as real
+
+    asked: list = []
+
+    def run(command, **kwargs):
+        assert command == ["pw-link", "-l"], command
+        asked.append(command)
+        return real.CompletedProcess(command, returncode, listing, "refused (test)" if returncode else "")
+
+    monkeypatch.setattr("sushi_rig.qpwgraph.subprocess.run", run)
+    monkeypatch.setattr("sushi_rig.patchbay.read_pw_dump", lambda *a, **k: "[]")
+    return asked
+
+
+def test_one_look_at_the_patchbays_links_names_each_link_missing_once(tmp_path, monkeypatch):
+    """B2e: `patchbay_links_now`, what the supervisor asks every few seconds
+    while a rig plays. One `pw-link -l`, no settle: a link that is there
+    counts, one that is not is named, and the links of a child not running
+    are left out as `up` leaves them out."""
+    patchbay = tmp_path / "p.qpwgraph"
+    patchbay.write_text(AMP_PATCHBAY)
+    made = ("NAM:Output\n  |-> sushi:audio_input_0\n"
+            "sushi:audio_output_0\n  |-> Audient iD14:playback_FL\n")
+    asked = _pw_link_lists(monkeypatch, made)
+    assert rig.patchbay_links_now(patchbay, {"sushi", "qpwgraph"}) == {"linked": True, "missing": []}
+    assert len(asked) == 1, "one look, no waiting for qpwgraph"
+    asked = _pw_link_lists(monkeypatch, "NAM:Output\n  |-> sushi:audio_input_0\n")
+    assert rig.patchbay_links_now(patchbay, {"sushi", "qpwgraph"}) == {
+        "linked": False, "missing": [["sushi:audio_output_0", "Audient iD14:playback_FL"]]}
+    assert len(asked) == 1, "a link missing is said at once, not after the start's settle"
+    assert rig.patchbay_links_now(patchbay, {"sushi", "qpwgraph", "amp"}) == {
+        "linked": False, "missing": [["Audient iD14:capture_AUX0", "NAM:Input"],
+                                     ["sushi:audio_output_0", "Audient iD14:playback_FL"]]}
+
+
+def test_a_look_at_the_links_that_cannot_be_made_says_why_and_never_raises(tmp_path, monkeypatch):
+    patchbay = tmp_path / "p.qpwgraph"
+    patchbay.write_text(AMP_PATCHBAY)
+    _pw_link_lists(monkeypatch, "", returncode=1)
+    said = rig.patchbay_links_now(patchbay, {"sushi"})
+    assert said["linked"] is None and said["missing"] == []
+    assert said["problem"] == "could not look at p.qpwgraph's links: pw-link -l exited 1: refused (test)"
+    said = rig.patchbay_links_now(tmp_path / "gone.qpwgraph", {"sushi"})
+    assert said["linked"] is None and said["problem"].startswith("could not look at gone.qpwgraph's links: ")
+
+
+def test_a_link_saved_under_two_profiles_of_a_device_is_named_once(tmp_path, monkeypatch):
+    patchbay = tmp_path / "p.qpwgraph"
+    patchbay.write_text(AMP_PATCHBAY.replace("</items>", (
+        '<item><output node="sushi" port="sushi:audio_output_0"/>'
+        '<input node="iD14" port="Audient iD14:playback_FL"/></item></items>')))
+    _pw_link_lists(monkeypatch, "")
+    assert rig.patchbay_links_now(patchbay, {"sushi"})["missing"] == [
+        ["sushi:audio_output_0", "Audient iD14:playback_FL"]]
 
 
 def test_a_rig_node_is_taken_to_the_child_that_owns_it():

@@ -332,6 +332,44 @@ def test_a_sushi_that_fails_mid_change_is_remembered_and_the_listener_lives():
     served(agent, test)
 
 
+@pytest.mark.parametrize("not_held", [False, True])
+def test_a_mute_sushi_does_not_hold_is_said_and_the_next_press_mutes(not_held):
+    """A pad on a mute bypasses the channel's send, whose bypass a real Sushi
+    1.3.0 held only some reads after it answered; `set_live_bypass` reads it
+    back, and one never held is `LiveError`. That is said in /health, as the
+    page's last error (MIDI and the pad) and the listener's, nothing is
+    logged, and the pad is not left thinking it muted: the next press reads
+    Sushi's state again and mutes. The same for `LiveNotHeld`, what
+    `set_live_bypass` raises for it now (#359's review): its `not_held`
+    code changes nothing on the MIDI path."""
+    from sushi_rig.live import LiveError, LiveNotHeld
+
+    agent, fake, world, *_ = midi_agent()
+    said = ("Sushi does not hold main_send bypassed: set twice, and read back for 0.5s, so it may or may not "
+            "be applied yet: read /live")
+    fake.fail, fake.fail_on = (LiveNotHeld if not_held else LiveError)(said), "set_bypass"
+
+    async def test(client):
+        port = await started(agent, world, client)
+        port.send(0x90, 38, 100)
+        await until(lambda: agent._midi["last_error"])
+        status = await health(client)
+        assert said in status["last_error"]["message"] and status["state"] == "listening"
+        whole = (await (await client.get("/health")).json())["agent"]["last_error"]
+        assert whole["kind"] == "live" and whole["message"] == said and whole["command"][0] == "MIDI", whole
+        assert await log(client) == [], "the log holds changes Sushi holds"
+        assert fake.bypassed["main_send"] is False
+        fake.fail = None
+        port.send(0x90, 38, 100)
+        await until(lambda: fake.bypassed["main_send"] is True)
+        await settle(agent)
+        assert [w for w in fake.writes() if w[0] == "set_bypass"] == [("set_bypass", "main_send", True)] * 2
+        (entry,) = await log(client)
+        assert entry["args"] == {"processor": "main_send", "bypassed": True} and entry["previous"] is False
+
+    served(agent, test)
+
+
 # --------------------------------------------------------------------------- #
 # Program Change: a rig switch, by the lifecycle
 # --------------------------------------------------------------------------- #
