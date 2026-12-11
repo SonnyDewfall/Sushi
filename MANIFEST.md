@@ -11613,6 +11613,15 @@ is not valid JSON`, as the server was meant to make it. It asks for
 `served` now, like the other 23. Every test of `blank` without `served`
 was run after the merge (381): those two were the only failures. *(2026-12-10)*
 
+Two of `test_ci_split.py`'s tests named what they held to: the shard
+test took one file's browser tests (`test_ui_help.py`, at least three),
+and the marks test one `test_ui.py` test asking for `browser` itself. A branch that
+removed the old page's tests left `test_ui_help.py` two and that test gone,
+and both failed on the merge of master. They now take what the job takes,
+`tests/test_ui*.py` as found: the shards are of the whole browser selection,
+and every test in those files that asks for `browser` itself or for
+`blank` is held to being marked, at least one of each. *(2026-12-11)*
+
 **"Sushi gone while up" said once an outage, whatever elkpy's words (found
 by the 3.14 leg, #331).** *Before:* the agent printed the line again
 whenever elkpy's message differed from the last one it printed, and gRPC's

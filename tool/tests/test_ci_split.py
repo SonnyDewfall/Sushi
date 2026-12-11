@@ -137,14 +137,21 @@ def _collect(*args: str) -> list[str]:
     return [line for line in done.stdout.splitlines() if "::" in line]
 
 
+def _ui_files() -> list[str]:
+    """The files browser-tests collects (`tests/test_ui*.py`), whichever
+    there are: a branch that removes one does not break what is asked of
+    the rest."""
+    return sorted(f"tests/{f.name}" for f in TESTS.glob("test_ui*.py"))
+
+
 def test_the_shard_option_keeps_its_share_of_what_m_selected():
-    """Through pytest, with the job's own expression: the shares of a file's
-    browser tests are disjoint and together are all of them."""
+    """Through pytest, with the job's own expression and files: the shares
+    of its browser tests are disjoint and together are all of them."""
     expression = selections()[BROWSER_JOB]
-    target = "tests/test_ui_help.py"
-    whole = _collect("-m", expression, target)
+    targets = _ui_files()
+    whole = _collect("-m", expression, *targets)
     assert len(whole) >= 3, whole
-    parts = [_collect("-m", expression, "--shard", f"{k}/3", target) for k in (1, 2, 3)]
+    parts = [_collect("-m", expression, "--shard", f"{k}/3", *targets) for k in (1, 2, 3)]
     assert all(parts), parts
     assert sorted(sum(parts, [])) == sorted(whole)
 
@@ -164,16 +171,24 @@ def test_conftest_marks_the_tests_that_drive_chromium_and_only_those():
     so a new browser test cannot be left out of browser-tests by forgetting
     a mark; a test in test_ui.py that never opens the page stays with the
     quick tests, on every Python."""
-    marked = _collect("-m", BROWSER, "tests/test_ui.py")
-    unmarked = _collect("-m", f"not {BROWSER}", "tests/test_ui.py")
-    name = lambda ids: {i.split("::")[1].split("[")[0] for i in ids}
-    assert "test_the_session_is_read_for_each_processors_plugin_and_track" in name(unmarked)
-    assert "test_the_session_is_read_for_each_processors_plugin_and_track" not in name(marked)
-    # One asking for `browser` itself, one through `blank` (rig.js alone).
-    assert {
-        "test_an_added_plugin_is_unsaved_as_added_and_one_tap_undoes_it",
-        "test_values_are_shown_in_the_plugins_own_range_and_never_as_0_to_1",
-    } <= name(marked)
+    targets = _ui_files()
+    marked = _collect("-m", BROWSER, *targets)
+    unmarked = _collect("-m", f"not {BROWSER}", *targets)
+    name = lambda ids: {(i.split("::")[0], i.split("::")[-1].split("[")[0]) for i in ids}
+    session = ("tests/test_ui.py", "test_the_session_is_read_for_each_processors_plugin_and_track")
+    assert session in name(unmarked)
+    assert session not in name(marked)
+    # Every test asking for `browser` itself, and every one through `blank`
+    # (rig.js alone), found in the files as they are, so a branch that
+    # removes one does not leave the claim without an example.
+    asks = {"browser": set(), "blank": set()}
+    for target in targets:
+        for node in ast.walk(ast.parse((TOOL / target).read_text())):
+            if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
+                for fixture in asks.keys() & {a.arg for a in node.args.args}:
+                    asks[fixture].add((target, node.name))
+    assert asks["browser"] and asks["blank"], asks
+    assert asks["browser"] | asks["blank"] <= name(marked), (asks["browser"] | asks["blank"]) - name(marked)
 
 
 def test_the_browser_shards_fail_on_any_skip(tmp_path):
