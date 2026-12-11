@@ -48,7 +48,7 @@ from .paths import checkout_root, log_dir, recorder_socket, runtime_dir, state_p
 from .procs import (
     HUNG_STEPS, SHUTDOWN_STEPS, pgid_alive, pid_alive, port_is_open, stop_group, stop_signals_preexec, wait_for_grpc,
 )
-from .qpwgraph import QPWGRAPH_ATTEMPTS, start_qpwgraph
+from .qpwgraph import QPWGRAPH_ATTEMPTS, patchbay_argument, start_qpwgraph
 from .state import RETIRED_CHILDREN, clear_state, is_real_id, liveness, read_state, write_state
 
 DEFAULT_CONFIG_NAME = "electric_board"
@@ -1179,17 +1179,18 @@ def _machine_record(machine_file: Path | None) -> str | None:
 
 
 def _patchbay_in(children_plan: list[dict[str, Any]], root: Path) -> Path:
-    """The patchbay file qpwgraph was planned with: the argument after `-a`,
-    or the committed file when the plan names none (a stubbed plan in a test,
-    or a qpwgraph started some other way). Pure, and tolerant of a command
-    that is not qpwgraph's real one, because the supervisor's blanket `except`
+    """The patchbay file qpwgraph was planned with: its positional argument
+    (`qpwgraph.patchbay_argument`; `-a` is a flag, `--activated`), or the
+    committed file when the plan names none (a stubbed plan in a test, or a
+    qpwgraph started some other way). Pure, and tolerant of a command that
+    is not qpwgraph's real one, because the supervisor's blanket `except`
     turns any surprise here into a FAIL that tears down a playing rig."""
     for child in children_plan:
         if child.get("name") != "qpwgraph":
             continue
-        command = list(child.get("command") or [])
-        if "-a" in command and command.index("-a") + 1 < len(command):
-            return Path(command[command.index("-a") + 1])
+        named = patchbay_argument([str(a) for a in (child.get("command") or [])])
+        if named is not None:
+            return Path(named)
     return root / "Patchbay" / "rig.qpwgraph"
 
 

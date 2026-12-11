@@ -11459,24 +11459,41 @@ assertion no longer leaves the writer thread held. *(2026-12-10)*
 
 **/health frozen before the change the test makes, not after it.**
 `test_ui_desk_library.py`'s
-`test_nothing_moves_through_play_an_armed_key_and_a_song_playing` failed 2
-runs in 10 on master: Go, pressed after the setlist was played from
+`test_nothing_moves_through_play_an_armed_key_and_a_song_playing` failed
+2 runs in 10 on master: Go, pressed after the setlist was played from
 elsewhere, said "Playing" where "Changed elsewhere" was asked for.
 `frozen_health` routed /health and waited, in `expect_response`, for a
 response: when one of the page's polls was already in flight, its own
-answer was that response, and nothing was frozen yet. The test played the
-setlist, the page read /health again at once, through the route for the
-first time, and the route froze what the agent said then: playing. The
-page drew it and sent Go on the same base the agent had, so Go was taken.
-`frozen_health` now waits, pumped, for a read of the page's own (its
-`x-sushi-rig-page` header) to come through the route; the page reads
-/health one at a time, so none of its reads is in flight unrouted after
-that. With the page's polls answered 0.6 s late and the route's own read
-at once, the old helper failed 7 runs in 10 with CI's words, each time on
-a response the route had not seen; the new one passed 6 of 6, 22 of 22
-under 4 busy loops without the delay, and the file 36 of 36. Not covered: `held_reads`' /setlists/<name> has the same
-shape (a read in flight when it is routed is answered by the agent), not
-seen to fail. *(2026-12-11)*
+answer was that response, and nothing was frozen yet. The test played
+the setlist, the page read /health again at once, through the route for
+the first time, and the route froze what the agent said then: playing.
+The page drew it and sent Go on the same base the agent had, so Go was
+taken. `frozen_health` now waits, pumped, for a read of the page's own
+(its `x-sushi-rig-page` header) to come through the route; the page
+reads /health one at a time, so none of its reads is in flight unrouted
+after that. With the page's polls answered 0.6 s late and the route's
+own read at once, the old helper failed 7 runs in 10 with CI's words,
+each time on a response the route had not seen; the new one passed 6 of
+6, 22 of 22 under 4 busy loops without the delay, and the file 36 of 36.
+The same shape in `held_reads`, for GET /setlists/<name>, is below.
+*(2026-12-11)*
+
+**A setlist read in flight when `held_reads` routes it, waited out.**
+`held_reads` holds GET /setlists/<name>, but a read the page began
+before the route reaches the agent unheld, and the page takes its
+answer: only its own press, an Undo or a reopen drops a read. In the
+`changed` step above, played elsewhere a moment after the route, that
+answer named the song playing, Go's `playing` fell back on it, and Go
+was taken ("Playing"); `test_go_on_a_list_reordered_by_hand…` has the
+same shape. Never seen to fail unforced: the window is a few
+milliseconds. `lib_page` now keeps the page's requests in flight as
+Playwright saw them begin and end, and `held_reads` waits, after a round
+trip, until no read of the setlist begun before its route is still in
+flight. With the agent holding a setlist read that came while nothing
+played until a setlist was played (2 or 3 s at most), the old helper
+failed 7 runs of 7 with "Playing"; the new one passed 4 of 4, both cases
+of the reordered test with it, 22 of 22 under 4 busy loops without it,
+the file 36 of 36 and `test_ui_desk_gaps.py` 32 of 32. *(2026-12-11)*
 
 **The laptop kept awake while a rig is up (rig review of 4 Dec, B6).**
 *Before:* nothing held logind off while a rig played, so the laptop sleeping,
@@ -11567,6 +11584,38 @@ from a recorded `pw-dump` and stand-ins, not a PipeWire restarted under a
 rig; no disk has been filled under a real take. The page shows the graph
 problem as the supervisor's fault on the Agent lamp and does not yet word
 the record bar's `error` or `space`. *(2026-12-08)*
+
+**Doctor checks the patchbay the rig loaded (rig review of 4 Dec, A2).**
+*Before:* `doctor`, the page's doctor and `patchbay check` compared the live
+graph with the committed `Patchbay/rig.qpwgraph`, the v1 layout's patchbay,
+which no rig of channels loads: each run writes its own. When a channel was
+silent, the one check meant for healthy-looking silence looked at the wrong
+file, and could report a fault that was not there or miss one that was. Its
+advice for a stale node was `patchbay generate`, which takes a v1 rig of
+tracks. *Now:* with no file named, they check the patchbay the running rig's
+qpwgraph was started with: its patchbay-file argument (positional; `-a` is
+`--activated`, a flag), read off the process the state file names, checked to
+be this user's, not exited, qpwgraph, and in the rig's process group
+(`doctor.run_patchbay`; its `/proc` read as bytes, since a name cut to 15
+bytes can split a character); the supervisor's `rig._patchbay_in` reads the
+planned command the same way. Not the file beside the run's config, which a
+live switch does not write. With no rig up, or its qpwgraph not running, there
+is nothing loaded to compare, and doctor says so (`patchbay check` says so and
+exits 0, as a rig that is down does; it exits 2 when the rig's qpwgraph could
+not be asked). A node missing from the run's patchbay has gone since the
+start, since the rig writes it from the live graph: the advice is to put the
+device back and restart the rig (Save first if you've changed it). A file
+named with `--patchbay` or `patchbay check FILE` is checked as before, with
+advice for one made by hand unless it is the running rig's own. Each part was
+shown failing with it taken out. **Not run**: on the rig, or with a real
+qpwgraph's `/proc` entry; tested with a stand-in `/proc` and graph. qpwgraph's
+usage line was read from 0.6.1 here, not the rig's version, and Qt's X11
+options from the names in its libraries; that every start puts qpwgraph in the
+rig's process group is from the code, not watched on the rig. Not changed: the
+committed file itself (its retirement is A16), the machine file's comment
+naming `config/src/` (machine files are not this change's), and the advice
+when qpwgraph will not stay up, which still names the committed file (to
+follow once the start's change, C2, is merged). *(2026-12-09)*
 
 **Every patchbay link looked at while a rig plays (rig review of 4 Dec,
 B2e).** *Before:* the agent looked at the amp's two links every 10 s and at
