@@ -62,7 +62,18 @@ def controller(monkeypatch):
     return fake
 
 
-def test_a_parameter_is_set_by_the_ids_its_names_resolve_to(controller):
+@pytest.fixture
+def holding(monkeypatch):
+    """A stand-in that can be read back, as a real Sushi can: a parameter's
+    set returns only once a read shows it held (#270), so one that cannot be
+    read never is."""
+    fake = _Holding()
+    monkeypatch.setattr(live, "_controller", lambda address: fake)
+    return fake
+
+
+def test_a_parameter_is_set_by_the_ids_its_names_resolve_to(holding):
+    controller = holding
     live.set_live_parameter("reverb", "Mix", 1, "somewhere:1")
     assert controller.calls == [
         ("get_processor_id", "reverb"),
@@ -237,7 +248,8 @@ def test_a_move_on_the_callers_controller_walks_once_and_leaves_it_open(move_con
     assert not fake.closed
 
 
-def test_a_setter_on_the_callers_controller_uses_it_and_leaves_it_open(controller, monkeypatch):
+def test_a_setter_on_the_callers_controller_uses_it_and_leaves_it_open(holding, monkeypatch):
+    controller = holding
     monkeypatch.setattr(live, "_controller", lambda address: pytest.fail("built a second connection"))
     live.set_live_parameter("reverb", "Mix", 0.5, controller=controller)
     live.set_live_bypass("reverb", True, controller=controller)
@@ -356,3 +368,88 @@ def test_a_set_sushi_never_holds_is_an_error_naming_it(monkeypatch):
     with pytest.raises(live.LiveError, match="Sushi does not hold clean_send/gain at 0.25: set twice"):
         live.set_live_parameters(PAIR, controller=fake)
     assert [c[1] for c in fake.calls] == [4, 5, 4]
+
+
+# --------------------------------------------------------------------------- #
+# A page's set, read back until Sushi holds it (#270)
+# --------------------------------------------------------------------------- #
+
+def test_a_page_set_returns_only_once_sushi_holds_it():
+    """#269's CI run, and this branch's own on a real Sushi 1.3.0: a set is
+    answered before Sushi holds it, so a read straight after found the value
+    from before. The page's single set reads its value back until Sushi
+    holds it, as a pedal's do, and sends it once."""
+    fake = Lagging(lag=3)
+    live.set_live_parameter("clean_send", "gain", 0.25, controller=fake)
+    assert fake.held == {(4, 0): 0.25}, "held when the call returns, not queued"
+    assert [c[1:] for c in fake.calls] == [(4, 0, 0.25)], "sent once"
+    assert fake.reads > 2, "read back, more than once"
+
+
+def test_a_page_set_sushi_did_not_take_is_sent_again(monkeypatch):
+    """Not held within `HELD_TIMEOUT` (here, dropped): sent once more, and
+    the call returns with it held."""
+    monkeypatch.setattr(live, "HELD_TIMEOUT", 0.02)
+    fake = Lagging(lag=1, dropped={4: 1})
+    live.set_live_parameter("clean_send", "gain", 0.25, controller=fake)
+    assert [c[1:] for c in fake.calls] == [(4, 0, 0.25), (4, 0, 0.25)]
+    assert fake.held == {(4, 0): 0.25}
+
+
+def test_a_page_set_sushi_never_holds_is_an_error_naming_it(monkeypatch):
+    """Set twice and still at the value from before: `LiveError` naming the
+    parameter (the agent's 502), so the page never shows a change Sushi does
+    not hold, and nothing is logged for undo."""
+    monkeypatch.setattr(live, "HELD_TIMEOUT", 0.02)
+    fake = Lagging(lag=1, dropped={4: 2})
+    with pytest.raises(live.LiveError, match="Sushi does not hold clean_send/gain at 0.25: set twice"):
+        live.set_live_parameter("clean_send", "gain", 0.25, controller=fake)
+    assert [c[1:] for c in fake.calls] == [(4, 0, 0.25), (4, 0, 0.25)]
+
+
+class Stepped(Lagging):
+    """A parameter Sushi holds at steps of a quarter: a set lands, some
+    reads later, on the step nearest the value asked."""
+
+    def set_parameter_value(self, pid, param_id, value):
+        return super().set_parameter_value(pid, param_id, round(value * 4) / 4)
+
+
+def test_a_page_set_held_at_a_step_next_to_the_value_asked_is_held(monkeypatch):
+    """Sushi may hold a stepped or clamped parameter at a value next to the
+    one asked, which a read back can never match. The value it held before
+    the set is read first, and a reading that is no longer that value is the
+    set held: the call returns, having sent it once, with no error."""
+    monkeypatch.setattr(live, "HELD_TIMEOUT", 0.02)
+    fake = Stepped(lag=2)
+    live.set_live_parameter("clean_send", "gain", 0.3, controller=fake)
+    assert fake.held == {(4, 0): 0.25}
+    assert [c[1:] for c in fake.calls] == [(4, 0, 0.25)], "sent once: held at its step"
+
+
+def test_the_value_from_before_is_read_before_the_set_is_sent():
+    """Read after the set, a reading could already be the value set and be
+    taken for the value from before."""
+    class Ordered(Lagging):
+        def get_parameter_value(self, pid, param_id):
+            self.calls.append(("get_parameter_value", pid, param_id))
+            return super().get_parameter_value(pid, param_id)
+
+    fake = Ordered(lag=1)
+    live.set_live_parameter("clean_send", "gain", 0.25, controller=fake)
+    assert fake.calls[0] == ("get_parameter_value", 4, 0)
+    assert fake.calls[1] == ("set_parameter_value", 4, 0, 0.25)
+
+
+def test_a_page_set_that_cannot_be_read_back_is_not_taken_for_held(monkeypatch):
+    """A reading that fails says nothing either way (`_read_back`): it is not
+    a held value, so the call does not return as if the set were held."""
+    monkeypatch.setattr(live, "HELD_TIMEOUT", 0.02)
+
+    class Unreadable(Lagging):
+        def get_parameter_value(self, pid, param_id):
+            raise RuntimeError("gone")
+
+    fake = Unreadable()
+    with pytest.raises(live.LiveError, match="Sushi does not hold clean_send/gain at 0.25"):
+        live.set_live_parameter("clean_send", "gain", 0.25, controller=fake)
