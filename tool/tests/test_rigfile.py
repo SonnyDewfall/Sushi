@@ -374,7 +374,12 @@ def test_a_new_rig_and_a_copied_channel_have_no_version():
 # --------------------------------------------------------------------------- #
 
 SUSHI = ROOT / "sushi"
-needs_sushi = pytest.mark.skipif(not SUSHI.exists(), reason="needs the Sushi binary")
+# And the rig's plugins/: every config `emit_rig` writes has the master's
+# limiter in it, which Sushi loads from there, chains emptied or not.
+needs_sushi = pytest.mark.skipif(
+    not SUSHI.exists() or not (ROOT / "plugins").is_dir(),
+    reason="needs the Sushi binary and the rig's plugins",
+)
 
 
 @needs_sushi
@@ -855,6 +860,7 @@ def test_a_rig_without_a_map_compiles_as_before():
     assert "midi" not in emit_rig(rig)
 
 
+@needs_sushi
 @pytest.mark.slow
 def test_a_rig_with_a_midi_map_loads_in_sushi_with_its_mappings(tmp_path):
     """The one thing the pure tests cannot settle: that Sushi 1.3.0 accepts
@@ -863,9 +869,12 @@ def test_a_rig_with_a_midi_map_loads_in_sushi_with_its_mappings(tmp_path):
     it: a volume's heel and a mute) and still loads the rig. (A blend was
     the two mappings on the sends' gain here until #267 made it the
     agent's: a volume is what maps a send's gain now.) Headless, through `verify`, which also reads
-    every send's destination back. Every chain is emptied first, the
-    master's included: a made-up LV2 URI fails to load with "Failed to load
-    tracks", which is how the first version of this test failed in CI."""
+    every send's destination back. Every chain the rig names is emptied
+    first, the master's included: a made-up LV2 URI fails to load with
+    "Failed to load tracks", which is how the first version of this test
+    failed in CI. What the compiler adds itself stays, the master's limiter
+    and the guitar's tuner, so Sushi still loads those from the rig's
+    plugins/, which `needs_sushi` asks for."""
     from sushi_rig.verify import verify
 
     rig = parse_rig(_midi_rig([
