@@ -1658,8 +1658,35 @@ def test_a_change_sushi_refused_or_did_not_confirm_is_a_bad_gateway_and_not_logg
     status, answer = call(agent, "POST", path, json=body)
     assert status == 502
     assert answer["reason"] == "Sushi did not confirm the command within 5s"
+    assert "code" not in answer, "a refusal is certain: no `not_held` (#359's review)"
     assert call(agent, "GET", "/live/log")[1]["log"] == []
     assert call(agent, "GET", "/health")[1]["agent"]["last_error"]["kind"] == "live"
+
+
+@pytest.mark.parametrize("path, body, fails, said", [
+    ("/live/parameter", {"processor": "reverb", "parameter": "Mix", "value": 0.5}, "set_parameter",
+     "Sushi does not hold reverb/Mix at 0.5: set twice, and read back for 0.5s, so it may or may not "
+     "be applied yet: read /live"),
+    ("/live/bypass", {"processor": "drive", "bypassed": False}, "set_bypass",
+     "Sushi does not hold drive not bypassed: set twice, and read back for 0.5s, so it may or may not "
+     "be applied yet: read /live"),
+])
+def test_a_change_sushi_does_not_hold_yet_is_a_bad_gateway_with_code_not_held(path, body, fails, said):
+    """#359's review: a change sent twice and still not held may yet be
+    applied, where a refusal is certain, and the page says "not confirmed"
+    for it alone, by `code: "not_held"` (`live.LiveNotHeld`). Otherwise it
+    fails exactly as a refusal does: 502 with the same reason, nothing
+    logged, the reason remembered for /health."""
+    from sushi_rig.live import LiveNotHeld
+
+    agent, fake = live_agent()
+    fake.fail, fake.fail_on = LiveNotHeld(said), fails
+    status, answer = call(agent, "POST", path, json=body)
+    assert status == 502
+    assert answer["code"] == "not_held" and answer["reason"] == said
+    assert call(agent, "GET", "/live/log")[1]["log"] == []
+    last = call(agent, "GET", "/health")[1]["agent"]["last_error"]
+    assert last["kind"] == "live" and last["message"] == said
 
 
 def test_a_change_queued_behind_a_change_is_busy_if_a_lifecycle_command_started_meanwhile():
@@ -2582,7 +2609,9 @@ def test_the_agent_runs_the_lifecycle_itself_through_its_supervisor():
         "sleep_lock_lost": None,
         # The visualiser's tap (#195): none, with no rig held.
         "visualiser_tap": {"offered": None, "running": False, "pid": None, "pages": 0, "stops_in": None,
-                           "refused": None, "stopped": None, "agent_pid": os.getpid(), "orphan": None}}
+                           "refused": None, "stopped": None, "agent_pid": os.getpid(), "orphan": None},
+        # The last look at the patchbay's links (the rig review's B2e): none, with no rig held.
+        "links": None}
 
 
 def test_a_successful_command_carries_its_warnings_for_a_phone_to_read():

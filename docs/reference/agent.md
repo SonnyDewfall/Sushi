@@ -166,6 +166,46 @@ these looks are tested with stand-ins for `pw-dump`. A graph whose driver has
 stopped while PipeWire itself still answers is not caught: nothing here counts
 the graph's cycles.
 
+**Every link of the loaded patchbay** (the rig review's B2e). While a rig this
+agent holds plays, the supervisor looks at every link of the patchbay qpwgraph
+loaded every 10 s (`supervisor.LINKS_EVERY`, as often as the amp's own look),
+off its watch: one `pw-link -l` and one `pw-dump`, no waiting
+(`rig.patchbay_links_now`). The links wanted are the start's: those of a child
+not running are left out, and so are the amp's own two, which `amp_wiring`
+says. /health has the last look as `supervisor.links`: `linked` (true, false,
+or null when it could not be looked at, with `problem`), `missing` (each link
+the graph lacks, `[out, in]` by the patchbay's names), the `patchbay` file's
+name and `at`; null before the first look, with no rig held, and for a rig
+stopping or stuck. It is kept through an amp restarted alone, whose links are
+not among them. A change is said on stderr and pushed to the pages:
+
+- links missing ("not linked now in …", at most six named, then "and N
+  more"). `missing` holds only links missing from two looks in a row: a link
+  one look finds missing is looked at again `supervisor.LINKS_SETTLE` (2 s)
+  later, so a link qpwgraph remakes at once, or a device gone for a moment,
+  is not said, and one that comes and goes beside a link really gone does
+  not hold that one back. Looks go back to every 10 s once nothing waits to
+  be seen again, and after three a settle apart (`LINKS_SETTLES`). A look
+  that cannot be made keeps what two looks found missing. The advice follows
+  qpwgraph: running, a device that comes back is linked again by it,
+  otherwise restart the rig; gone, restart the rig (Save first if you've
+  changed it);
+- "every link in … is made again" only of links that were said missing, and
+  only when a look over the same children finds them made: a child that exits
+  takes its links out of the wanted ones, and that is the crash's to say, not
+  links made.
+
+A look whose children changed while it was under way is dropped. Links the
+start already warned of ("N link(s) in … were not made"; not the amp's own,
+"N of the amp's link(s) …") are kept, once two looks find them, without
+being said again, and their being made is not said either. No look is taken while a child is
+restarted alone, and a drop seen once before it is looked at afresh after.
+It says, it does not remake: with qpwgraph running a dropped link comes back
+in about 0.2 s; with it gone, a restart makes them. The page does not read
+`links` yet; it belongs to the Links lamp ("Not linked: sushi → monitors").
+**Not run against a real PipeWire**: tested with a stand-in `pw-link -l` and
+looks stood in.
+
 **The laptop is kept awake while a rig is up** (the rig review's B6). The
 first child planned is the sleep lock, `sleep-lock` in the state file:
 `systemd-inhibit --no-ask-password --what=sleep:idle:handle-lid-switch
@@ -544,6 +584,61 @@ been applied", since a stepped parameter is held at its step. A notice that
 says the change failed is a failure whatever a reading says. Tested against
 the real elkpy and a gRPC stand-in that loses the notice each way
 (`tests/test_live_confirm.py`), not against a real Sushi.
+
+**A parameter is done when Sushi holds it (#270).** Sushi 1.3.0 answers a
+parameter's set before it holds the value: read the moment the answer came,
+a send still had its old gain (#269's CI run, and 26 to 32 of 40 sets on a
+real Sushi here). So every parameter the agent sets (`POST /live/parameter`
+and `/live/parameters`, an undo, a live switch's step, the master's dip and
+its putting back, an added plugin's copied values) goes through
+`live.set_live_parameter`, which reads the value Sushi held before the set,
+sends it, and reads it back every 2 ms until Sushi holds it: until a reading
+is no longer the value from before, whether the value asked or a step or
+clamp next to it (`live._holds_value`). A set to the value already held is
+held at once. "No longer" is any difference over 1e-6 (`live.UNCHANGED`),
+both values being Sushi's own readings. "Already" is by 1e-6 too, or, on a
+parameter whose domain lies far from zero for its width, by a few of
+float32's steps at its far end over the width (`live._unchanged_margin`,
+from the parameter's domain, one more call): Sushi holds the float32 domain
+value nearest the one sent, so on [990, 1000] a value worked out outside
+Sushi can come back 3e-6 from itself and would otherwise never read as
+held. Where the value from before could not be read, a reading
+within `verify.TOLERANCE` (0.005) of the value asked is held instead, so a
+change smaller than that can be taken for held before it is; a pedal's sets
+(`set_live_parameters`), which read nothing first, are held that way. One
+not held within a quarter of a second (`live.HELD_TIMEOUT`) is sent once
+more, and one still not held is `502` "Sushi does not hold ...", with
+`code: "not_held"` (`live.LiveNotHeld`) and nothing logged; a refusal from
+Sushi is `502` with no code, so a page can tell the two apart. The set may still land after that, so the error says it may
+or may not be applied yet; one that lands is in Sushi and not in the log. Otherwise
+a `GET /live`, a switch's check or a Save straight after reads the value
+set. On a real Sushi 1.3.0 here, a call took 4 to 7 ms (median), 17 ms at
+most, to the value held (`tests/test_live_set_sushi.py`, which the container
+runs), and a change of 0.003 was held when the call returned where before it
+read stale 20 to 25 times in 40. A set Sushi does not hold keeps the live
+lock for the two windows and the resend, about half a second, and a pedal's
+set or a page's next change waits behind it that long: never seen on a real
+Sushi, where every set was held in the first window. A set to a stepped
+parameter at a value that rounds to the step it already holds cannot be told
+from a set not yet held, and is that `502` (`tests/test_live_set.py` pins
+it); whether Sushi holds such a parameter at its step has not been seen.
+
+**A bypass is done when Sushi holds it, too.** Sushi 1.3.0 answered a
+channel's send's bypass before it held it: read on another connection the
+moment the answer came, 18 to 28 of 40 still had the state from before (the
+internal gain and passthrough plugins never did; no LV2 plugin was tried).
+So `live.set_live_bypass`, behind `POST /live/bypass`, a pad or CC switch
+(and a mute, which bypasses the channel's send), an undo (of a bypass, and
+of a remove, whose plugin comes back bypassed) and a live switch's steps,
+reads the state back the same way (`live._not_held`, the loop a parameter's
+set uses): held is exactly the state asked, sent once more if not held
+within `HELD_TIMEOUT`, and `502` "Sushi does not hold <processor> bypassed"
+(or "not bypassed"), `code: "not_held"`, if still not. From a pad, that is the page's last error,
+"MIDI" and the pad, and nothing is logged; the next press reads Sushi's
+state again, so the pad is not left out of step. On a real Sushi 1.3.0 here
+a bypass took 3 to 4 ms (median), 14 ms at most, to be held. A move read
+straight after was never stale (0 of 39, five runs), so a move is read back
+only as before (#241).
 
 ### Undo
 
