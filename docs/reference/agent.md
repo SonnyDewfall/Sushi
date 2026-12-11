@@ -2366,18 +2366,23 @@ client is opened and no memory held.
   quantum checked, and each link read back and made again where it went (an
   interface replugged takes its links with it); a take whose links cannot be
   made is refused with why, as a take on its own client is. The buffer's own
-  links are looked at on every arm too, one read of each port's links, and
-  made again where one went; one that cannot be is said once, and in
-  `keep.links` while it lasts.
+  links are looked at on every arm too, a take reading it or not: a read of
+  the links of each of its ports, and the sources matched and the links made
+  again only where one went. One that cannot be made, or a look that failed
+  as the graph changed under it, is said once, and in `keep.links` while it
+  lasts; the arm goes on.
 - **A buffer whose capture stopped** (the server shut its client down, or
   nothing has reached it for 2 s) is `stalled`: a keep is refused `stale` and
   saves nothing, since what it holds is old, and the next arm starts it again,
-  empty. While a take reads it, the keep is refused all the same, the take
-  stops saying "the capture engine failed: …" as a take on its own client
-  does, and the buffer is started again once that take has stopped.
+  empty. While a take reads it, the keep is refused all the same; once
+  stopped, the take says "the capture engine failed: …" as a take on its own
+  client does; and the buffer is started again by the first arm after.
 - **The recorder stopping** (a `down`) finishes a running take, then waits
-  for a keep still being written, 20 s at most (`KEEP_CLOSE_S`), and says
-  one it left unfinished.
+  for a keep still being written, 2.5 s at most (`KEEP_CLOSE_S`), and says
+  one it left unfinished: inside the 3 s a `down` gives it before SIGTERM. A
+  longer keep is cut off there, its take `complete: false`. A `down` through
+  the agent waits for a keep the agent is making first, since the keep holds
+  the record lock its take's finish takes (30 s at most, `KEEP_TIMEOUT`).
 - **Refused**, each with a `code`: `busy`, `no_rig`, `v1`, `no_recorder`
   (409); `not_armed` (409: keep is off, or the buffer could not be armed, with
   why), `empty` (409: nothing held yet), `space` (409: less room than the keep

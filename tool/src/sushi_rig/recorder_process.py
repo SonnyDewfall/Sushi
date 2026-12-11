@@ -120,8 +120,11 @@ STATUS_TIMEOUT = 3.0
 REPLAN_S = 5.0
 # How long the recorder's `close` waits for a keep still being written
 # (#361's re-review): a keep of 120 s and 8 columns wrote in about 0.3 s on
-# a dev machine; the rig's card is slower, by a factor not measured.
-KEEP_CLOSE_S = 20.0
+# a dev machine; the rig's card is slower, by a factor not measured. Inside
+# the 3 s a `down` gives the process before SIGTERM (`procs.SHUTDOWN_STEPS`),
+# so a keep it gives up on is said before the process is killed; a keep
+# still writing then is cut off, its take `complete: false`.
+KEEP_CLOSE_S = 2.5
 START_TIMEOUT = 20.0
 STOP_TIMEOUT = 20.0
 # A keep (#225) writes up to 120 s of every stem and syncs it, all at once:
@@ -744,8 +747,9 @@ class RecorderCore:
             self._disarm()
             self._keep_said = keep_error(mode, seconds, NoEngine(self.engine_problem).message)
             return
-        if self._keep is not None and not self._sharing():
-            # Its own links (#361's re-review), cheaply while they hold.
+        if self._keep is not None:
+            # Its own links (#361's re-review), cheaply while they hold; while
+            # a take reads it too, since that take's columns are the same.
             unlinked = self._keep.links_held()
             if unlinked != self._keep_said.get("links"):
                 if unlinked:

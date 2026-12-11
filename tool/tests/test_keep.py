@@ -1017,6 +1017,8 @@ class Linked(Held):
         self.missing, self.relinked, self.fail = [], 0, None
 
     def links_missing(self):
+        if isinstance(self.missing, Exception):
+            raise self.missing
         return list(self.missing)
 
     def relink(self, stems):
@@ -1073,3 +1075,65 @@ def test_the_buffers_own_dropped_link_is_made_again_against_the_jack_stand_in(mo
     del jack.ports[JACK_NAME]
     assert f"no JACK port is called '{JACK_NAME}'" in buffer.links_held()
     buffer.stop()
+
+
+def test_a_link_look_that_fails_as_the_graph_changes_is_said_not_an_arm_that_fails(duo):
+    """JACK-Client's `get_all_connections` names each linked port, and one
+    gone in between (the replug's own race) raises "not available"."""
+    keep_in(duo, KEEP_MIX)
+    said = []
+    recorder = RecorderCore(engine=Pushing, keep_engine=Linked, clock=FakeClock(), say=said.append,
+                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc))
+    asked(recorder, {"op": "arm", "run": duo})
+    (engine,) = Held.made
+    engine.missing = RuntimeError("Port 'system:capture_1' not available")
+    answer = asked(recorder, {"op": "arm", "run": duo})
+    assert answer["ok"] and "not available" in answer["keep"]["links"] and engine.relinked == 0
+    engine.play(500)
+    assert asked(recorder, {"op": "keep", "name": "meanwhile", "run": duo, "amp": None})["ok"]
+
+
+def test_the_buffers_links_are_looked_at_while_a_take_reads_it_too(duo):
+    keep_in(duo, KEEP_MIX)
+    recorder = RecorderCore(engine=Pushing, keep_engine=Linked, clock=FakeClock(), say=lambda m: None,
+                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc))
+    asked(recorder, {"op": "arm", "run": duo})
+    (engine,) = Held.made
+    assert asked(recorder, {"op": "start", "name": "the-take", "run": duo, "amp": None})["ok"]
+    started = engine.relinked  # the take's own start links it (`SharedEngine.start`)
+    engine.missing = ["system:capture_1"]
+    asked(recorder, {"op": "arm", "run": duo})
+    assert engine.relinked == started + 1 and engine.missing == [], "the take's columns are the same links"
+    engine.play(10)
+    asked(recorder, {"op": "stop"})
+
+
+def test_close_is_woken_by_a_keep_whose_write_fails(duo, monkeypatch):
+    import threading
+
+    keep_in(duo, KEEP_MIX)
+    recorder = core()
+    asked(recorder, {"op": "arm", "run": duo})
+    Held.made[0].play(500)
+    inside, go = threading.Event(), threading.Event()
+
+    def save(self, paths, start, end):
+        inside.set()
+        go.wait(5)
+        raise OSError("the card is full")
+
+    monkeypatch.setattr(KeepBuffer, "save", save)
+    monkeypatch.setattr(recorder_process, "KEEP_CLOSE_S", 3.0)
+    kept = {}
+    keeping = threading.Thread(target=lambda: kept.update(
+        asked(recorder, {"op": "keep", "name": "late", "run": duo, "amp": None})), daemon=True)
+    keeping.start()
+    assert inside.wait(5)
+    closing = threading.Thread(target=recorder.close, daemon=True)
+    closing.start()
+    began = time.monotonic()
+    go.set()
+    closing.join(5)
+    keeping.join(5)
+    assert not closing.is_alive() and kept["code"] == "failed"
+    assert time.monotonic() - began < 2, "close was woken by the failed keep, not its timeout"

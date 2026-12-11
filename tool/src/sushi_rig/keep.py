@@ -354,13 +354,18 @@ class KeepBuffer:
         a keep of them passed `take check` once the silence's mark left the
         window): cheaply (`links_missing`), and made again (`relink`) only
         when one is gone. None while every link is held or was made again;
-        why not otherwise, the capture left running. An engine without the
-        two (a stand-in) is not checked."""
+        why not otherwise, the capture left running. The look itself can
+        fail as the graph changes under it (a port gone between listing a
+        link and naming it: JACK's "not available"), and that is a why too,
+        never an arm that fails. An engine without the two (a stand-in) is
+        not checked."""
         missing = getattr(self.engine, "links_missing", None)
         relink = getattr(self.engine, "relink", None)
-        if not self.started or missing is None or relink is None or not missing():
+        if not self.started or missing is None or relink is None:
             return None
         try:
+            if not missing():
+                return None
             relink(self.plan.stems)
         except Exception as exc:  # noqa: BLE001 -- said by the arm, which goes on
             return " ".join(str(exc).split()) or type(exc).__name__
@@ -373,7 +378,8 @@ class KeepBuffer:
                   "mode": self.mode, "length_s": self.seconds, "held_s": round(held / self.rate, 1),
                   "stems": [stem.filename for stem, _ in self.stems]}
         if stalled:
-            answer["reason"] = f"the keep buffer stopped capturing: {stalled}; the next arm starts it again"
+            answer["reason"] = (f"the keep buffer stopped capturing: {stalled}; it is started again by the "
+                                "next arm once no take reads it")
         return answer
 
     # ------------------------------------------------------------- writing

@@ -11770,6 +11770,8 @@ run**: the re-link after a real replug, the stall on a real server shutdown,
 the arm's cost on the rig. *(2026-12-11)* After re-review: two tests that
 hung under their mutant now fail within seconds; a take sharing a client the
 server shut down says so, and a keep meanwhile is refused `stale`; the
-recorder's close waits for a keep still writing; each arm looks at the
-buffer's own links and makes a dropped one again. 12 more mutants, all
-caught, none by a hang. **Not run**: the arm's link look on the rig.
+recorder's close waits for a keep still writing, 2.5 s at most, inside the
+`down`'s SIGTERM; each arm, a take sharing or not, looks at the buffer's
+own links and makes a dropped one again, a look that fails as the graph
+changes said and not fatal. 15 more mutants, all caught, none by a hang.
+**Not run**: the arm's link look on the rig.
