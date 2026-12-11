@@ -11728,6 +11728,7 @@ asked about and answers a fixed size, and asserts that folder and that
 size, with no tolerance. With a megabyte written and synced after every
 reading of the disk, the old test failed 3 runs of 3 and the new one
 passed 3 of 3; measuring the folder above instead fails it.
+*(2026-12-11)*
 
 **The stand-in agent closes a connection it takes as it closes.** A
 `PytestUnraisableExceptionWarning` came and went when `test_supervisor.py`
