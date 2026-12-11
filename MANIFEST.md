@@ -12086,3 +12086,107 @@ record's rig. Tests: a stop of an orphaned and of a gone rig, a failed
 restart of a gone one, and the refused record's Start; each shown failing
 with its change taken out, the first with the review's probe too. **Not
 run** on the rig, a real FBV or a phone. *(2026-12-09)*
+
+**Flaky desk tests: values read once from a page that redraws.** *A
+profile on another plugin of the same name (#328's CI run).*
+`test_a_rig_with_the_same_names_and_another_plugin_gets_that_plugins_profile_on_the_desk`
+took what the delay should show from the overdrive's dial names, read
+once (`all_inner_texts`) right after the rig changed. A page that has
+seen another rig holds every unit back until that rig's plugins are
+read, so both units are empty for a moment, then drawn together; read
+in that moment, the names were none, and once the moment was over the
+delay's Drive, Level and Tone never matched them (CI: "expected [] ...
+14 x resolved to 3 elements"). The names are now read before the change,
+once drawn, and both units are waited for to show them after it.
+Reproduced by holding the first plugins read after the change back for
+a second and taking the names inside that moment: the old test failed
+as on CI (by rig name and by start time); the new one passed 3 runs of
+3. 20 runs of the old test and 20 of the new under 4 busy loops: 60 of
+60 passed each (the old one failed once of 3 here on a cold first
+run). *(2026-12-09)* The same read failed on #362's CI run (by start
+time, on 3.11), on a branch without this fix. Its sibling in
+`test_ui_desk_ported_tabs.py`, a profile arriving under a drag, read the
+overdrive's plain names once after waiting only for them not to be the
+profile's, which none would satisfy too; it now waits for them to be drawn
+first. No failure of that one has been seen, so this is a guard, not a fix
+shown failing. *(2026-12-11)*
+
+*A route's handler waited on by sleeping.* Playwright runs a test's route
+and event handlers only inside its own calls, so `until`, which sleeps,
+never lets one run. Of the UI tests' waits on what a handler records (an
+AST search of every `until` for a name or attribute a handler changes),
+nine already pumped as they waited (`settled`) and one did not:
+`test_where_undo_must_ask_its_key_asks_and_a_second_press_answers` waited
+for the second press's POST with `until`, which holds only if the click
+returns after the POST has reached the handler. With that POST sent
+300 ms after the click it timed out; with `pumped_until` it passed (3 of
+3), and 20 runs of 20 under 4 busy loops. *(2026-12-09)*
+
+*A read held, then answered 503, let through as it came.*
+`test_a_stale_press_whose_read_fails_says_so_sends_nothing_and_the_key_comes_back`
+held the page's reads of /undo in a route, stopped holding, then answered
+those held 503. The press's own read reaches the route only while
+Playwright is pumped, which can be after the click has returned; one that
+came after the holding stopped went through to the agent, was answered
+as Sushi would, and the drag was undone ("Undone: pedal", once in a full
+run). Each read held is now answered 503 until the press is over, and
+only then are reads let go. With the page's read of /undo sent 300 ms
+after the click, the old test failed 2 runs of 2 and the new one passed
+3 of 3; 20 runs of 20 under 4 busy loops. The other two tests that hold
+these reads let them through (`fallback`), as a late one goes anyway, so
+they have no such race. *(2026-12-09)*
+
+`test_ui_desk.py`'s
+`test_a_dial_dragged_neither_flickers_undo_nor_reads_it_until_it_rests`
+dragged a dial 24 steps 40 ms apart on the real clock and asserted no GET
+/undo until the drag ended. The page reads it once its writes have paused
+150 ms (UNDO_READ_MS), and on a loaded runner the drag paused that long
+between two steps, the test's own or a write answered late, so the page
+read, as it should for a pause; a late write also let the sender fold
+steps together, under the 18 writes asked for. With every sixth write
+answered 0.25 s late, the old test failed 3 runs of 3 (twice "no read
+while the dial moves", once 16 writes). The page's clock is now
+Playwright's, paused, and moved on 40 ms a step once that step's write
+has landed and been read, so a pause is the page's own, never the
+runner's. The new test passed 3 of 3 with the late writes, 30 of 30 under
+4 busy loops, and the file 44 of 44; it fails with UNDO_READ_MS at 0 or
+30, a read once a write. **Not decided here**: a write in flight for more
+than 150 ms lets the page read /undo mid-drag on the rig too, since the
+pause is timed from the last write landed, not from the last write sent;
+that is the page's choice, left as it is. *(2026-12-11)*
+
+From the review of the PR: on the paused clock no poll fell inside the
+drag. The last poll before it set its next 1000 ms on at a frozen
+instant, and the drag is 960 ms, so the poll's own guard, that it reads
+/undo only once the writes have paused (`readsUndo`), was tested nowhere.
+The test now moves the clock until a poll has run and ended, then 500 ms,
+so the next poll falls mid-drag, and asserts that one did. With that
+guard taken out of the page, the test fails 5 runs of 5 ("no read while
+the dial moves"); as the page is, it passed 3 of 3, 3 of 3 with every
+sixth write 0.25 s late, 30 of 30 under 4 busy loops, and the file 44 of
+44. *(2026-12-11)*
+
+The meters' "about ten reads a second" in
+`test_ui_desk_ported_blend_meters.py`, the desk's port of
+`test_ui_broken_meters.py`'s
+`test_the_meters_are_read_only_while_a_take_runs_on_the_stage_and_cost_nothing_after`,
+counted every read from the take's start over a `wait_for_timeout(1000)`,
+the flake fixed on master in the original (14 in a run here, where the
+claim is 5 to 12). It now counts as master's does: the reads that start
+in one second of the page's own clock, by resource timing, bounds
+unchanged. With this thread held 0.5 s behind the page, the old count
+was 15 (2 of 2) and the new one passed 2 of 2; 20 of 20 under 4 busy
+loops. **For the next merge of master into this stack**: master changed
+that test in `test_ui_broken_meters.py`, which the desk removed from it;
+keep the removal, since the port here carries the change. *(2026-12-11)*
+
+The stale press whose read fails, again: it failed once in 17 on a desk
+branch without the change above, "Undone: pedal" for "Sushi not
+answering". The path there is the one that change closes: the cuff's
+write landed in the page after the test had let reads go, and the read
+the press then asked for was a real one. With the agent answering the
+cuff's write 0.3 s after making it, the test as it was failed 3 runs of
+3 with those words; as it is now, it passed 6 of 6 with the write 0.15,
+0.3 and 0.6 s late, and 20 of 20 under 4 busy loops. Nothing more to
+change: a branch with the flake takes the fix by merging this one.
+*(2026-12-11)*

@@ -887,41 +887,110 @@ def test_a_dial_dragged_neither_flickers_undo_nor_reads_it_until_it_rests(browse
     """Each write of the page's makes the step Undo shows stale, but the key
     is drawn as it was, lit throughout a dial's drag, and GET /undo is read
     once the writes pause, not once a write: no chatter to the agent while
-    playing. The page's own fetches are logged in its clock."""
+    playing. The page's own fetches are logged in its clock.
+
+    The page's clock is Playwright's, paused, and moved on 40 ms a step once
+    the step's write has landed: a pause is the page's to time, 150 ms
+    (UNDO_READ_MS), and on the real clock a loaded runner made one between
+    two steps of the drag (the test's own, or a write answered late), and
+    the page read /undo then, as it should for a pause. A poll is made to
+    fall mid-drag, and seen to: the poll's own read of /undo waits for the
+    writes to pause as well."""
     with Served(save=True) as s:
         page = desk_page(browser, s)
         p = page.page
+        p.clock.install()
+        p.reload()
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        p.clock.pause_at(p.evaluate("() => Date.now()") / 1000 + 1)
         undo = p.locator(".desk-undo")
         agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+        for _ in range(100):  # the poll that reads it, on the page's clock
+            if undo.get_attribute("title") == "Undo bypass delay":
+                break
+            p.clock.run_for(100)
+            p.wait_for_timeout(20)
         expect(undo).to_have_attribute("title", "Undo bypass delay")
         expect(undo).to_be_enabled()
         p.evaluate("""() => {
-          window.__log = []; window.__flips = 0;
+          window.__log = []; window.__flips = 0; window.__sent = 0; window.__landed = 0;
+          window.__open = 0;
           const key = document.querySelector('.desk-undo');
           new MutationObserver((records) => { window.__flips += records.length; })
             .observe(key, { attributes: true, attributeFilter: ['disabled'] });
           const real = window.fetch;
           window.fetch = async (path, opts = {}) => {
             const method = opts.method || 'GET';
+            const write = method === 'POST' && path === '/live/parameter';
             if (method === 'GET' && path === '/undo') window.__log.push(['read', performance.now()]);
-            const r = await real(path, opts);
-            if (method === 'POST' && path === '/live/parameter') window.__log.push(['landed', performance.now()]);
+            if (method === 'GET' && path === '/health') window.__log.push(['poll', performance.now()]);
+            if (write) window.__sent += 1;
+            window.__open += 1;
+            let r;
+            try {
+              r = await real(path, opts);
+            } catch (error) {
+              if (write) window.__landed += 1;
+              throw error;
+            } finally {
+              window.__open -= 1;
+            }
+            if (write) {
+              window.__log.push(['landed', performance.now()]);
+              // Counted as its body is read: request() goes on from there,
+              // in the same run of microtasks, to undoWritten and to the
+              // sender's next write, so no write is waiting unsent between.
+              const json = r.json.bind(r);
+              r.json = () => json().finally(() => { window.__landed += 1; });
+            }
             return r;
           };
         }""")
+
+        def step(ms):
+            """`ms` of the page's clock, once the writes it sent have landed: a
+            write counts as landed once its body is read (the fetch above wraps
+            `json`), not when its answer's headers come."""
+            p.clock.run_for(ms)
+            deadline = time.monotonic() + 10
+            while not p.evaluate("() => window.__sent === window.__landed"):
+                assert time.monotonic() < deadline, "the drag's writes did not land"
+                p.wait_for_timeout(5)
+
+        # A poll ends and sets its next for 1000 ms on: half of that on, the
+        # next falls in the middle of the drag's 960 ms. Without this the
+        # drag fitted between two polls, and the poll's own read of /undo
+        # while the writes go on (`readsUndo`) went untested (review of #352).
+        polls = lambda: sum(1 for what, _ in p.evaluate("() => window.__log") if what == "poll")
+        before = polls()
+        for _ in range(30):
+            p.clock.run_for(100)
+            p.wait_for_timeout(20)
+            if polls() > before:
+                break
+        assert polls() > before, "a poll on the page's clock"
+        deadline = time.monotonic() + 10
+        while not p.evaluate("() => window.__open === 0"):  # the poll ended, its next set
+            assert time.monotonic() < deadline, "the poll's reads did not end"
+            p.wait_for_timeout(5)
+        p.wait_for_timeout(50)
+        p.clock.run_for(500)
         b = p.locator('.desk-dial[aria-label="overdrive Drive"]').bounding_box()
         x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
         p.mouse.move(x, y)
         p.mouse.down()
         for i in range(1, 25):
             p.mouse.move(x, y - 4 * i)
-            p.wait_for_timeout(40)
+            step(40)
         p.mouse.up()
-        p.wait_for_timeout(1500)  # rested: the one read, and a poll's
+        for _ in range(15):  # rested: the one read, and a poll's
+            step(100)
+            p.wait_for_timeout(20)
         log = p.evaluate("() => window.__log")
         landed = [t for what, t in log if what == "landed"]
         reads = [t for what, t in log if what == "read"]
         assert len(landed) >= 18, landed
+        assert [t for what, t in log if what == "poll" and landed[0] < t < landed[-1]], "a poll fell mid-drag"
         assert [t for t in reads if landed[0] < t < landed[-1]] == [], "no read while the dial moves"
         assert 1 <= len([t for t in reads if t > landed[0]]) <= 3, reads
         assert p.evaluate("() => window.__flips") == 0, "the key never went off"
@@ -994,7 +1063,11 @@ def test_where_undo_must_ask_its_key_asks_and_a_second_press_answers(browser):
         assert undo.bounding_box()["width"] == width
         expect(p.locator(".desk-msg-text")).to_have_text("Undo again drops the unsaved changes")
         undo.click()
-        until(lambda: len(sent) == 2)
+        # `held` runs only while Playwright is pumped: the click can return
+        # before the second POST reaches it, and `until` only sleeps.
+        # Imported here: test_ui_desk_library imports this module.
+        from test_ui_desk_library import pumped_until
+        pumped_until(p, lambda: len(sent) == 2)
         assert sent[0] == {"restart": False, "seq": 1}
         assert sent[1] == {"restart": False, "seq": 1, "discard": True}
         until(lambda: s.rig.bypassed["delay"] is False)
