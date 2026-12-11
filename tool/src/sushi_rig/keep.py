@@ -93,6 +93,11 @@ KEEP_MARGIN_S = 5.0
 # up to this long after it happened.
 POLL_S = 0.1
 
+# How long a running buffer may go without a frame before it counts as
+# stalled (`KeepBuffer.stalled`): its client shut down by the server, or no
+# longer called. A running graph calls it every quantum, a few ms.
+STALL_S = 2.0
+
 # How much a keep writes at a time, and so how often it checks the overwrite
 # front.
 CHUNK_S = 0.5
@@ -140,7 +145,8 @@ class KeepBuffer:
 
     def __init__(self, plan: Any, mode: str, seconds: int, engine: Any, *,
                  margin_s: float = KEEP_MARGIN_S, poll_s: float | None = POLL_S,
-                 max_silent_marks: int = MAX_SILENT_MARKS, in_flight: int = MAX_BLOCK):
+                 max_silent_marks: int = MAX_SILENT_MARKS, in_flight: int = MAX_BLOCK,
+                 stall_s: float = STALL_S, clock: Callable[[], float] = time.monotonic):
         np = require_numpy()
         self.plan = plan
         self.mode = mode
@@ -180,7 +186,17 @@ class KeepBuffer:
         # it is in the middle of doing so.
         self._tee: Callable[[Any], Any] | None = None
         self._busy = False
+        # What the take's own push raised, since it attached: its errors,
+        # not the buffer's, so kept apart from the engine's counters, which
+        # a keep's window reads (#361's review).
+        self.tee_errors = 0
+        self.tee_error = ""
         self.started = False
+        # When `_end` last moved, as `poll` saw it (`stalled`).
+        self._clock = clock
+        self._stall_s = stall_s
+        self._advanced_end = 0
+        self._advanced_at = clock()
 
     # ----------------------------------------------------------------- life
 
@@ -189,6 +205,7 @@ class KeepBuffer:
         engine's own error) when it cannot, with nothing left running."""
         self.engine.start(self.plan.stems, self._push)
         self.started = True
+        self._advanced_end, self._advanced_at = self._end, self._clock()
         self._counted = self.counters()
         if self._poll_s:
             self._thread = threading.Thread(target=self._watch, name="keep-marks", daemon=True)
@@ -245,7 +262,12 @@ class KeepBuffer:
         try:
             tee = self._tee
             if tee is not None:
-                return tee(block)
+                try:
+                    return tee(block)
+                except Exception as exc:  # noqa: BLE001 -- the take's, counted for it (`SharedEngine.stop`)
+                    self.tee_errors += 1
+                    if not self.tee_error:
+                        self.tee_error = f"{type(exc).__name__}: {exc}"
         finally:
             self._busy = False
         return frames
@@ -253,6 +275,7 @@ class KeepBuffer:
     def attach(self, push: Callable[[Any], Any]) -> None:
         if self._tee is not None:
             raise CaptureError(["a take is already reading the keep buffer's capture"])
+        self.tee_errors, self.tee_error = 0, ""
         self._tee = push
 
     def detach(self, wait_s: float = 0.05) -> None:
@@ -286,6 +309,8 @@ class KeepBuffer:
         with self._poll_lock:
             now = self.counters()
             end = self._end
+            if end != self._advanced_end:
+                self._advanced_end, self._advanced_at = end, self._clock()
             if now is None:
                 return
             before = self._counted or {}
@@ -305,11 +330,33 @@ class KeepBuffer:
         end = self._end
         return end - min(end, self.length), end
 
+    def stalled(self) -> str | None:
+        """Why the running capture has stopped feeding the history, or
+        None while it feeds it: the server shut its client down (the
+        engine's `shut_down`, where it has one), or no frame has come for
+        `stall_s` (#361's review: a keep saved audio from before its client
+        died, and said nothing). A buffer not started is not stalled."""
+        if not self.started:
+            return None
+        gone = getattr(self.engine, "shut_down", None)
+        said = gone() if gone is not None else ""
+        if said:
+            return said
+        self.poll()
+        quiet = self._clock() - self._advanced_at
+        if quiet > self._stall_s:
+            return f"nothing has reached it for {quiet:.1f} s"
+        return None
+
     def status(self) -> dict[str, Any]:
         held = self.held()
-        return {"state": "ready" if held >= self.length else "filling", "mode": self.mode,
-                "length_s": self.seconds, "held_s": round(held / self.rate, 1),
-                "stems": [stem.filename for stem, _ in self.stems]}
+        stalled = self.stalled()
+        answer = {"state": "stalled" if stalled else "ready" if held >= self.length else "filling",
+                  "mode": self.mode, "length_s": self.seconds, "held_s": round(held / self.rate, 1),
+                  "stems": [stem.filename for stem, _ in self.stems]}
+        if stalled:
+            answer["reason"] = f"the keep buffer stopped capturing: {stalled}; the next arm starts it again"
+        return answer
 
     # ------------------------------------------------------------- writing
 
@@ -444,6 +491,7 @@ class SharedEngine:
         self.buffer = buffer
         self._from: dict[str, Any] | None = None
         self._attached = False
+        self._marked = False
 
     @staticmethod
     def fits(buffer: KeepBuffer | None, plan: Any) -> bool:
@@ -451,13 +499,33 @@ class SharedEngine:
                 and plan.sample_rate == buffer.plan.sample_rate and plan.quantum == buffer.plan.quantum)
 
     def start(self, stems: Sequence[tuple[Stem, int]], push: Callable[[Any], Any]) -> None:
+        """What `CaptureEngine.start` checks at every take, checked on the
+        buffer's running client (`relink`, where its engine has one): each
+        link read back against the plan and made again where it is gone
+        (#361's review: after a replug, every take sharing the client
+        recorded zeros on the columns whose links went, and `take check`
+        passed). Then the take's push attached after the history's."""
         if tuple(stems) != tuple(self.buffer.plan.stems):
             raise CaptureError(["the take records other stems than the keep buffer captures"])
+        engine = self.buffer.engine
+        relink = getattr(engine, "relink", None)
+        if relink is not None:
+            relink(stems)
+        mark = getattr(engine, "mark_slowest", None)
+        self._marked = mark is not None
+        if mark is not None:
+            mark()
         self._from = self.buffer.counters() or {}
         self.buffer.attach(push)
         self._attached = True
 
     def stop(self) -> dict[str, Any] | None:
+        """The take's account, over its own window: the engine's counters'
+        rise since `start`, with what the take's own push raised (the
+        buffer's `tee_errors`, which the engine does not count) as push
+        errors; `error`, the first of the window's; and the slowest callback
+        since `start` where the engine marks one, else since the buffer was
+        armed, as the engine's `slowest_callback_us` is."""
         if not self._attached:
             return None
         self._attached = False
@@ -469,8 +537,23 @@ class SharedEngine:
         account = dict(now)
         for name in (*COUNTERS, "blocks"):
             account[name] = int(now.get(name) or 0) - int(before.get(name) or 0)
+        engine_errors = account["errors"]
+        tee = self.buffer.tee_errors
+        account["errors"] += tee
+        account["push_errors"] += tee
+        if engine_errors:
+            error = str(now.get("error") or "")
+            if int(before.get("errors") or 0) and error:
+                # The engine keeps its first message only, which is from
+                # before this take: said as such, with the count that is.
+                error = (f"{engine_errors} error(s) in the take; the capture's first since the keep "
+                         f"buffer was armed was: {error}")
+            account["error"] = error
+        else:
+            account["error"] = self.buffer.tee_error if tee else ""
+        since_mark = account.pop("slowest_since_mark_us", None)
+        if self._marked and since_mark is not None:
+            account["slowest_callback_us"] = since_mark
         account["gated_cycles"] = 0
-        if not account["errors"]:
-            account["error"] = ""
         account["client"] = KEEP_CLIENT_NAME
         return account

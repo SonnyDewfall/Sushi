@@ -276,10 +276,11 @@ job; its owner chooses which, and the buffer is off until the machine file's
 `recorder: keep` turns it on ([the machine file](machine-file.md#the-recorder-225)).
 While it is off a press is refused and said, in `/health`'s
 `agent.midi.last_error`, as any refused press is. A keep is logged as `op:
-"record"`, `action: "keep"`, with the switch as `by`. A press is answered when
-the take is written, which holds other presses for that long (about a third of
-a second for eight columns of 120 s on a development machine; **not timed on
-the rig**). **Not pressed on a real FBV.**
+"record"`, `action: "keep"`, with the switch as `by`. The keep is written as a
+task of its own, so a press of another switch meanwhile is not held up by it;
+what it did is said in `agent.midi.last` once it is written (about a third of a
+second for eight columns of 120 s on a development machine; **not timed on the
+rig**). **Not pressed on a real FBV.**
 
 **A rig's map cannot take C or D** (#266). From the owner's test on the real
 FBV (29 Nov): C and D worked, apart from on a rig whose own map had already

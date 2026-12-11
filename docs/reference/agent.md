@@ -2334,8 +2334,13 @@ client is opened and no memory held.
   reads its client rather than opening a second, and that take's
   `capture.engine.client` says `sushi-rig-keep`.
 - **A keep** is a take named as a start names one (no name is the next
-  `<rig>-<date>-take-<nn>`), with the amp as the agent last sent it, under the
-  amp's lock and the record lock as a start is. Its config is the one Sushi
+  `<rig>-<date>-take-<nn>`), with the amp as the agent last sent it. The amp's
+  lock is held only while the amp is read; the record lock for the whole keep,
+  so a start or a stop through the agent waits for its write (120 s of eight
+  columns took 0.3 s on a development machine; not timed on the rig). The
+  recorder holds its own lock only while it checks the keep and makes its
+  folder: its write runs beside an arm, a start or a stop, and a take of the
+  keep's name is refused meanwhile. Its config is the one Sushi
   loaded, as last read at an arm; its rig.yaml the rig file now. It holds what
   was played up to the keep, written oldest first from the live buffer (no
   copy of it made first), and is finished and checked as a stop finishes a
@@ -2353,20 +2358,43 @@ client is opened and no memory held.
   the window's start may be counted in it. `slowest_callback_us` is the
   slowest since the buffer was armed. If playing overtakes the write (it has
   5 s in hand), the take is cut where it was and says so, `complete: false`.
+  A take sharing the buffer's client is accounted over its own window:
+  its errors and push errors (what its own push raised is counted for it,
+  never in a keep's window), and the slowest callback since it started.
+- **A take sharing the client is linked as any take is.** Before it reads the
+  buffer's client, each of the plan's sources is matched by name, the rate and
+  quantum checked, and each link read back and made again where it went (an
+  interface replugged takes its links with it); a take whose links cannot be
+  made is refused with why, as a take on its own client is.
+- **A buffer whose capture stopped** (the server shut its client down, or
+  nothing has reached it for 2 s) is `stalled`: a keep is refused `stale` and
+  saves nothing, since what it holds is old, and the next arm starts it again,
+  empty.
 - **Refused**, each with a `code`: `busy`, `no_rig`, `v1`, `no_recorder`
   (409); `not_armed` (409: keep is off, or the buffer could not be armed, with
   why), `empty` (409: nothing held yet), `space` (409: less room than the keep
-  plus a minute of the take's stems); `name` (400); `failed` (502);
+  plus a minute of the take's stems, and a minute more of a take recording
+  meanwhile), `stale` (409: the buffer's capture had stopped); `name` (400,
+  also a name a keep is being written under); `failed` (502);
   `recorder_timeout` (504, past 30 s, `KEEP_TIMEOUT`).
 - **Where it is.** Every `GET /record` answer from the recorder carries
-  `keep`: `state` (`off`, `filling`, `ready` or `error`), `mode`,
-  `length_s`, and while armed `held_s` and `stems`; `reason` when off or in
-  error, and `note` for a change put off until a running take that reads the
-  buffer stops. `/health`'s `agent.keep` is `{buffer, last}`: what the last
-  arm said, `null` when none was sent (always, with keep off), and the last
-  keep this agent made.
+  `keep`: `state` (`off`, `filling`, `ready`, `stalled` or `error`), `mode`,
+  `length_s`, and while armed `held_s` and `stems`; `reason` when off, stalled
+  or in error, `note` for a change put off until a running take that reads the
+  buffer stops, and `saving`, the names of keeps being written. A take's own
+  `doing` is never a keep's. `/health`'s `agent.keep` is `{buffer, last}`: what
+  the last arm said, `null` when none was sent (always, with keep off) and once
+  an arm has turned it off, and the last keep this agent made.
+- **The arm.** Every 2 s, and at once when a rig comes up or changes. With
+  keep off and the machine file unchanged since it said so, that is one stat
+  of the file and nothing more. Turned off while a take reads the buffer, it
+  is sent until the recorder answers `off`, which it does once the take
+  stops. The recorder parses the machine file only when a stat of it
+  changes, never at every arm: the arm reaches the process whose callback
+  captures.
 - **A pedal**: a switch whose machine-file `job` is `keep` does the same
-  ([MIDI](midi.md#c-is-next-and-d-is-mute-all-224)). No machine file gives a
+  ([MIDI](midi.md#c-is-next-and-d-is-mute-all-224)), as a task of its own: a
+  press of another switch meanwhile is not held up by the keep's write. No machine file gives a
   switch that job. The page's button is not built yet; it will call this
   route and read `GET /record`'s `keep`.
 

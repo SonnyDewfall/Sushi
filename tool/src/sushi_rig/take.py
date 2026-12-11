@@ -531,8 +531,9 @@ def take_metadata(
     the same, on purpose: neither names a rig.
 
     `kept` is for a take Keep that saved from the recorder's buffer (#225):
-    `{"seconds"}`, how much of what had just been played it holds, its
-    `recorded_at` being when that began. Left out of any other take, whose
+    `{"seconds", "mode"}`, how much of what had just been played it holds
+    (its `recorded_at` being when that began) and which of the buffer's
+    modes held it, `mix` or `stems`. Left out of any other take, whose
     take.yaml is as it always was.
     """
     failure = capture_failure(capture)

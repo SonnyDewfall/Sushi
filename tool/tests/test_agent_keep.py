@@ -131,12 +131,14 @@ def test_a_pedals_keep_job_keeps_and_says_so_and_with_keep_off_says_why(root):
         Held.made[0].play(50)
         agent._midi["last"] = {"action": "d: Keep that"}
         await agent._midi_act_locked(agent._midi_generation, midi_listener.KeepThat("d"), 0)
+        await asyncio.gather(*agent._keep_tasks)  # saved as a task of its own, outside the MIDI lock
         assert agent._midi["last"]["action"].startswith("d: Keep that, duo-")
         (entry,) = [e for e in agent.log if e["op"] == "record"]
         assert entry["args"]["action"] == "keep" and entry["args"]["by"] == "d"
         assert check_take(load_take(root / "takes" / entry["args"]["name"])) == []
         set_keep(root, "recorder:\n  keep: off\n")
         await agent._midi_act_locked(agent._midi_generation, midi_listener.KeepThat("d"), 0)
+        await asyncio.gather(*agent._keep_tasks)
         assert "d: Keep that: off: the machine file's recorder: keep turns it on" in \
             agent._midi["last_error"]["message"]
 
@@ -166,5 +168,115 @@ def test_the_arm_loop_arms_at_the_start_and_a_lifecycle_change_wakes_it(root):
         finally:
             await agent.keep_arm_stop()
         assert agent._keep_task is None
+
+    against(agent, test)
+
+
+# --------------------------------------------------------------------------- #
+# #361's review
+# --------------------------------------------------------------------------- #
+
+def test_keep_turned_off_while_a_take_shares_the_buffer_is_sent_until_it_is_off(root):
+    """The recorder only notes an off while a take reads the buffer; the
+    agent sends again until it answers off, so the client, its ports and its
+    memory go once the take stops, not when the rig restarts."""
+    agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+
+    async def test(client):
+        await agent.keep_arm()
+        Held.made[0].play(50)
+        response = await client.post("/record/start", json={"name": "the-take"})
+        assert response.status == 200, await response.json()
+        set_keep(root, "recorder:\n  keep: off\n")
+        said = await agent.keep_arm()
+        assert said["keep"]["state"] != "off" and "from when the take reading it stops" in said["keep"]["note"]
+        assert agent.keep_health()["buffer"]["note"] == said["keep"]["note"]
+        Held.made[0].play(10)
+        assert (await client.post("/record/stop", json={})).status == 200
+        sent = len(arms(link))
+        assert (await agent.keep_arm())["keep"]["state"] == "off"
+        assert Held.made[0].stopped == 1 and link.core._keep is None, "the buffer was let go"
+        assert agent.keep_health()["buffer"] is None
+        for _ in range(3):
+            assert await agent.keep_arm() is None
+        assert len(arms(link)) == sent + 1, "nothing more is sent once it answered off"
+
+    against(agent, test)
+
+
+def test_with_keep_off_an_arm_is_one_stat_until_the_file_changes_or_the_rig_does(root):
+    """Every `KEEP_ARM_S` all evening: with keep off and the machine file
+    untouched, the rig is not described again; an edit, or a nudge (a rig
+    up or switched), reads it all afresh."""
+    agent, world, link = keep_agent(root)
+    described = []
+    real = agent.describe
+
+    def counting():
+        described.append(1)
+        return real()
+
+    agent.describe = counting
+
+    async def test(client):
+        assert await agent.keep_arm() is None
+        full = len(described)
+        assert full >= 1
+        for _ in range(3):
+            assert await agent.keep_arm() is None
+        assert len(described) == full, "described at every tick with keep off"
+        agent.keep_nudge()
+        assert await agent.keep_arm() is None
+        assert len(described) > full, "a nudge reads the run afresh"
+        set_keep(root, "recorder:\n  keep: mix\n")
+        assert (await agent.keep_arm())["keep"]["state"] == "filling", "an edit is seen at the next tick"
+        assert len(arms(link)) == 1
+
+    against(agent, test)
+
+
+def test_a_pedals_keep_does_not_hold_the_midi_lock_while_it_is_written(root):
+    agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+    release = asyncio.Event()
+    entered = []
+
+    async def slow_keep(origin, name, *, by):
+        entered.append(by)
+        await release.wait()
+        return {"name": "kept", "seconds": 1.0}
+
+    agent._keep_that = slow_keep
+
+    async def test(client):
+        agent._midi["last"] = {"action": "d: Keep that"}
+        await agent._midi_act_locked(agent._midi_generation, midi_listener.KeepThat("d"), 0)
+        await asyncio.sleep(0)
+        assert entered == ["d"] and not agent._midi_lock.locked(), "the MIDI lock held for the keep's write"
+        release.set()
+        await asyncio.gather(*agent._keep_tasks)
+        assert agent._midi["last"]["action"] == "d: Keep that, kept (1.0 s)"
+
+    against(agent, test)
+
+
+def test_a_keep_lets_the_amps_lock_go_before_the_recorder_writes(root):
+    agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+    held = {}
+    real = agent._recorder_call
+
+    async def watched(origin, state, described, ask, timeout):
+        if ask["op"] == "keep":
+            held["amp"] = agent._amp_lock.locked()
+            held["record"] = agent._record_lock.locked()
+        return await real(origin, state, described, ask, timeout)
+
+    agent._recorder_call = watched
+
+    async def test(client):
+        await agent.keep_arm()
+        Held.made[0].play(50)
+        response = await client.post("/record/keep", json={})
+        assert response.status == 200, await response.json()
+        assert held == {"amp": False, "record": True}
 
     against(agent, test)

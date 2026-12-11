@@ -504,6 +504,10 @@ class BlockPump:
         self.push_errors = 0  # `push` raised: the ring may or may not hold the block
         self.errors = 0  # every exception, copy or push; `error` is the first one's message
         self.gated_cycles = 0
+        # The slowest since `mark_slowest` (the engine's): a take sharing a
+        # keep buffer's capture is accounted its own window's, not the
+        # slowest since the buffer was armed (#361's review).
+        self.slowest_mark_ns = 0
         self._gated = gated
         self.xruns = 0
         self.quantum_changes = 0
@@ -547,6 +551,8 @@ class BlockPump:
             elapsed = self._clock() - started
             if elapsed > self.slowest_ns:
                 self.slowest_ns = elapsed
+            if elapsed > self.slowest_mark_ns:
+                self.slowest_mark_ns = elapsed
 
     def open_gate(self) -> None:
         """Start pushing, and start counting. See the class docstring."""
@@ -660,6 +666,7 @@ class CaptureEngine:
         self._granted: tuple[int, int] | None = None
         self._client = None
         self._pump: BlockPump | None = None
+        self._ports: list[Any] = []
         self._shutdown = ""
         self._account: dict[str, Any] = {}
 
@@ -718,6 +725,7 @@ class CaptureEngine:
                 raise CaptureError(problems)
             self._sources = {column.label: column.linked_from for column in columns}
             ports = [client.inports.register(column.port) for column in columns]
+            self._ports = ports
             pump = BlockPump(ports, push, self.quantum, gated=True)
             self._pump = pump
             client.set_process_callback(pump)
@@ -763,16 +771,71 @@ class CaptureEngine:
         """The account so far, read while the capture runs: what a keep
         buffer marks its history with (keep.py), and a take sharing its
         client is accounted from. Each number one read of a counter the
-        callback moves, so it may be a block behind. The last account once
-        stopped; None before any start."""
+        callback moves, so it may be a block behind. While it runs, with
+        `slowest_since_mark_us`, the slowest callback since `mark_slowest`,
+        which no take.yaml carries. The last account once stopped; None
+        before any start."""
         pump = self._pump
         if pump is None:
             return dict(self._account) or None
         account = pump.account(self.sample_rate)
         account["sources"] = dict(self._sources)
+        account["slowest_since_mark_us"] = round(pump.slowest_mark_ns / 1000.0, 1)
         if self._shutdown and not account["error"]:
             account["error"] = self._shutdown
         return account
+
+    def mark_slowest(self) -> None:
+        """Start `slowest_since_mark_us` again, for a take sharing this
+        capture: its own window's slowest callback."""
+        pump = self._pump
+        if pump is not None:
+            pump.slowest_mark_ns = 0
+
+    def shut_down(self) -> str:
+        """Why the server shut this client down, or "" while it has not:
+        a capture that will never be called again (keep.py's `stalled`)."""
+        return self._shutdown
+
+    def relink(self, stems: Sequence[tuple[Stem, int]]) -> None:
+        """For a take that reads this running capture rather than opening
+        its own (keep.py's `SharedEngine`): what `start` checks at every
+        take, checked again against the graph as it is now, since it can
+        have changed since this capture began (an interface replugged takes
+        its links with it, and the columns record zeros). Each source matched
+        by name (`match_sources`), the rate and quantum the client runs at
+        (`check_granted`), each column's link made again where it is gone,
+        and every link read back (`settle_links`). `CaptureError` with every
+        problem when one cannot be, the capture left running as it is.
+        Nothing is made, nor waited for, when every link is in place."""
+        client, pump, ports = self._client, self._pump, list(self._ports)
+        if client is None or pump is None:
+            raise CaptureError(["the capture is not running"])
+        if self._shutdown:
+            raise CaptureError([self._shutdown])
+        columns, problems = match_sources(plan_columns(stems), jack_ports(client))
+        if problems:
+            raise CaptureError(problems)
+        if len(columns) != len(ports):
+            raise CaptureError([f"the take records {len(columns)} columns and the capture has {len(ports)} ports"])
+        problems = check_granted(self.sample_rate, self.quantum, client.samplerate, client.blocksize)
+        if problems:
+            raise CaptureError(problems)
+        for column, port in zip(columns, ports):
+            if column.linked_from in [p.name for p in client.get_all_connections(port)]:
+                continue
+            try:
+                client.connect(column.linked_from, port)
+            except Exception as exc:  # noqa: BLE001 -- said as a capture's problem, with JACK's words
+                raise CaptureError([f"{column.linked_from} could not be linked to {client.name}:{column.port} "
+                                    f"(for {column.label}) again: {exc}"]) from exc
+        problems = settle_links(
+            lambda: [[p.name for p in client.get_all_connections(port)] for port in ports],
+            columns, client=client.name, wait_s=self.link_retry_s,
+        )
+        if problems:
+            raise CaptureError(problems)
+        self._sources = {column.label: column.linked_from for column in columns}
 
     def _open(self, jack, name: str):
         return open_client(jack, name)
@@ -796,6 +859,7 @@ class CaptureEngine:
     def _teardown(self) -> None:
         client, pump = self._client, self._pump
         self._client = self._pump = None
+        self._ports = []
         if client is not None:
             for close in (client.deactivate, client.close):
                 try:

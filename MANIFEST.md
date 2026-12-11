@@ -11743,4 +11743,14 @@ of it on the rig. The engines were stood in; the buffer's xruns over a long
 session at quantum 128 (mix and 8 columns, on and off), the free memory it
 leaves, a keep's write time while playing, a real keep through `take
 check`, an FBV press and a switch re-arming it all need the rig. The page's
-button is not built. *(2026-12-11)*
+button is not built. After review: keep turned off while a take reads the
+buffer is sent until the recorder answers off, so the client and its memory
+go when the take stops; the recorder parses the machine file only when a
+stat of it changes, and the agent, with keep off, makes one stat per arm; a
+take sharing the client matches, checks and re-links its ports as any take
+does; a buffer whose capture stopped is `stalled`, its keep refused `stale`
+and it is armed again; a keep's write runs outside the recorder's lock and
+the amp's, and a pedal's outside the MIDI lock; a shared take's errors and
+slowest callback are its own window's. 30 more mutants, all caught. **Not
+run**: the re-link after a real replug, the stall on a real server shutdown,
+the arm's cost on the rig. *(2026-12-11)*

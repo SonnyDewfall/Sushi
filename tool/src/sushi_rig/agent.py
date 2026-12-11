@@ -5623,8 +5623,12 @@ class Agent:
                     said = await self._mute_all(origin, None, by=action.control)
                     self._midi_decided(f"{action.control}: Mute all, {'muted' if said['muted'] else 'unmuted'}")
                 elif isinstance(action, midi_listener.KeepThat):
-                    said = await self._keep_that(origin, None, by=action.control)
-                    self._midi_decided(f"{action.control}: Keep that, {said['name']} ({said.get('seconds')} s)")
+                    # Saved apart from the MIDI lock (#361's review): its
+                    # write takes as long as the seconds it holds, and a
+                    # press meanwhile (a mute, a bypass) must not wait for it.
+                    task = asyncio.create_task(self._midi_keep(origin, action))
+                    self._keep_tasks.add(task)
+                    task.add_done_callback(self._keep_tasks.discard)
             except web.HTTPException as exc:  # what a route would have answered
                 self._midi_error(action, exc.reason)
                 self._midi_forget(action, generation, feed)
@@ -5634,6 +5638,19 @@ class Agent:
             except Exception as exc:  # noqa: BLE001 -- said, with its type; the agent carries on
                 self._midi_error(action, f"{type(exc).__name__}: {exc}")
                 self._midi_forget(action, generation, feed)
+
+    async def _midi_keep(self, origin: "_MidiOrigin", action: Any) -> None:
+        """A pedal's Keep that, as `_midi_act_locked` would have said it,
+        run as a task of its own outside the MIDI lock."""
+        try:
+            said = await self._keep_that(origin, None, by=action.control)
+            self._midi_decided(f"{action.control}: Keep that, {said['name']} ({said.get('seconds')} s)")
+        except web.HTTPException as exc:
+            self._midi_error(action, exc.reason)
+        except AgentError as exc:
+            self._midi_error(action, str(exc))
+        except Exception as exc:  # noqa: BLE001 -- said, with its type; the agent carries on
+            self._midi_error(action, f"{type(exc).__name__}: {exc}")
 
     def _next_order(self, rigs: list[str]) -> list[str]:
         """The order C's Next steps through the rigs (#224), given `rigs`,
@@ -11231,6 +11248,13 @@ class Agent:
         self._keep_last: dict[str, Any] | None = None
         self._keep_task: asyncio.Task | None = None
         self._keep_machine: tuple[Any, bool] | None = None  # (what was read, wanted)
+        # Whether the next arm reads the run afresh rather than taking the
+        # cheap way with keep off (`_keep_still_off`): at the start, and
+        # whenever nudged, since the run (and so its machine file) may be
+        # another.
+        self._keep_full = True
+        # A pedal's keeps, saved apart from the MIDI lock (`_midi_keep`).
+        self._keep_tasks: set[asyncio.Task] = set()
 
     def _record_routes(self, app) -> None:
         app.router.add_get("/record", self.record_route)
@@ -11470,7 +11494,9 @@ class Agent:
         `action: "keep"`). Refusals: 409 `busy`, `no_rig`, `v1`,
         `no_recorder`; 409 `not_armed` (the machine file's `recorder: keep`
         is off, or the buffer could not be armed, with why), `empty`
-        (nothing held yet), `space`; 400 `name`; 502 `failed`; 504
+        (nothing held yet), `space`, `stale` (the buffer's capture had
+        stopped, so what it held was old; it is armed again); 400 `name`
+        (also a name a keep is being written under); 502 `failed`; 504
         `recorder_timeout` past `KEEP_TIMEOUT`."""
         try:
             name = record_request(await self._json_body(request))
@@ -11480,26 +11506,35 @@ class Agent:
 
     async def _keep_that(self, origin, name: str | None, *, by: str) -> dict[str, Any]:
         """A keep, from the route or a pedal's `keep` job (`by`: "request" or
-        the control). Under the amp's lock and then the record lock, as a
-        start, so the amp it names is the one playing."""
+        the control). The amp it names is read under the amp's lock, which is
+        let go as soon as it is read (#361's review): the keep holds what was
+        played already, so an amp change after the read cannot make it wrong,
+        and a keep's write must not hold the amp's controls. The recorder's
+        part is under the record lock, so a start or stop through the agent
+        waits for the keep to be written (the recorder's own lock is held
+        only while it checks and makes the take's folder)."""
         self._refuse_while_busy()
         async with self._amp_lock:
-            async with self._record_lock:
-                self._refuse_while_busy()
-                state, described, refused = await self._record_state()
-                if refused is not None:
-                    raise _conflict(*refused)
-                if name is None:
-                    name = await self._default_take_name(state)
-                amp, amp_said = await self._take_amp()
-                run = recorder_run(state, self._midi_root(), self.takes_dir)
-                answer = await self._recorder_call(
-                    origin, state, described, {"op": "keep", "name": name, "run": run, "amp": amp}, KEEP_TIMEOUT)
-                entry = self._record("record", {
-                    "action": "keep", "name": name, "seconds": answer.get("seconds"),
-                    "stems": [s["file"] for s in answer.get("stems") or []],
-                    "problems": len(answer.get("problems") or []), "by": by,
-                    **({"replaced": True} if answer.get("replaced") else {})}, None)
+            self._refuse_while_busy()
+            _, _, refused = await self._record_state()
+            if refused is not None:
+                raise _conflict(*refused)
+            amp, amp_said = await self._take_amp()
+        async with self._record_lock:
+            self._refuse_while_busy()
+            state, described, refused = await self._record_state()
+            if refused is not None:
+                raise _conflict(*refused)
+            if name is None:
+                name = await self._default_take_name(state)
+            run = recorder_run(state, self._midi_root(), self.takes_dir)
+            answer = await self._recorder_call(
+                origin, state, described, {"op": "keep", "name": name, "run": run, "amp": amp}, KEEP_TIMEOUT)
+            entry = self._record("record", {
+                "action": "keep", "name": name, "seconds": answer.get("seconds"),
+                "stems": [s["file"] for s in answer.get("stems") or []],
+                "problems": len(answer.get("problems") or []), "by": by,
+                **({"replaced": True} if answer.get("replaced") else {})}, None)
         self._keep_last = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "name": name,
                            "seconds": answer.get("seconds"), "problems": len(answer.get("problems") or []),
                            "by": by}
@@ -11508,8 +11543,8 @@ class Agent:
     def keep_health(self) -> dict[str, Any]:
         """`/health`'s `agent.keep`: `buffer`, what the recorder's last
         answer to an arm said of the buffer (None before one was sent, which
-        is always so while the machine file keeps it off), and `last`, the
-        last keep this agent made."""
+        is always so while the machine file keeps it off, and again once an
+        arm has turned it off), and `last`, the last keep this agent made."""
         return {"buffer": self._keep_armed, "last": self._keep_last}
 
     async def keep_arm(self) -> dict[str, Any] | None:
@@ -11519,6 +11554,12 @@ class Agent:
         record, or a machine file that keeps it off: with keep off the
         recorder hears nothing new. The recorder's answer, or None. Never
         raises: a recorder that cannot be asked is said in /health."""
+        if not self._keep_sent_on and not self._keep_full and self._keep_still_off():
+            # Keep off, and the machine file not touched since it said so:
+            # one stat, and not the rig's description, every `KEEP_ARM_S`
+            # all evening (#361's review).
+            return None
+        self._keep_full = False
         try:
             state, _, refused = await self._record_state()
             if refused is not None:
@@ -11535,9 +11576,27 @@ class Agent:
         except Exception as exc:  # noqa: BLE001 -- said in /health, the loop carries on
             self._keep_armed = {"state": "error", "reason": f"{type(exc).__name__}: {exc}"}
             return None
-        self._keep_sent_on = wanted
-        self._keep_armed = answer.get("keep") if isinstance(answer.get("keep"), dict) else None
+        keep = answer.get("keep") if isinstance(answer.get("keep"), dict) else None
+        # Sent again until the recorder says the buffer is off: turned off
+        # while a take reads it, the recorder only notes it, and disarms at
+        # the arm after the take stops (#361's review: one arm, then none,
+        # left the client and its memory held until the rig restarted).
+        self._keep_sent_on = wanted or (keep or {}).get("state") != "off"
+        self._keep_armed = keep if self._keep_sent_on else None
         return answer
+
+    def _keep_still_off(self) -> bool:
+        """Whether the machine file the last full arm read said keep off and
+        is unchanged since, by one stat on the loop (as `_keep_wanted`'s
+        cache reads it). False when it cannot say."""
+        seen = self._keep_machine
+        if seen is None or seen[1]:
+            return False
+        try:
+            stat = os.stat(seen[0][0])
+        except OSError:
+            return False
+        return (seen[0][0], stat.st_mtime_ns, stat.st_size) == seen[0]
 
     def _keep_wanted(self, run: dict[str, Any]) -> bool:
         """Whether the run's machine file asks for a keep buffer: `keep` mix
@@ -11563,7 +11622,9 @@ class Agent:
         return wanted
 
     def keep_nudge(self) -> None:
-        """Arm now rather than at the next tick: a rig came up or changed."""
+        """Arm now rather than at the next tick: a rig came up or changed,
+        and read the run afresh (`_keep_full`)."""
+        self._keep_full = True
         self._keep_wake.set()
 
     async def keep_arm_start(self, app=None) -> None:
@@ -11581,10 +11642,13 @@ class Agent:
         self._keep_task = asyncio.create_task(loop())
 
     async def keep_arm_stop(self, app=None) -> None:
+        """At the agent's end: the arm loop stopped, and any pedal's keep
+        still being written waited for (each ends within `KEEP_TIMEOUT`)."""
         task, self._keep_task = self._keep_task, None
         if task is not None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+        await asyncio.gather(*list(self._keep_tasks), return_exceptions=True)
 
     def _recorder_refused(self, origin, answer: dict[str, Any]):
         """The HTTP error a recorder's refusal means (`RECORD_CODES`; 502 for
@@ -12597,6 +12661,7 @@ RECORD_CODES = {
     "space": web.HTTPConflict if web else None,  # under `recorder_process.MIN_RECORD_S` of room
     "not_armed": web.HTTPConflict if web else None,  # Keep that with nothing armed (#225)
     "empty": web.HTTPConflict if web else None,  # Keep that with nothing held yet
+    "stale": web.HTTPConflict if web else None,  # Keep that from a capture that stopped (#361's review)
     "name": web.HTTPBadRequest if web else None,
     "bad_request": web.HTTPInternalServerError if web else None,  # the agent's own request: a bug
 }

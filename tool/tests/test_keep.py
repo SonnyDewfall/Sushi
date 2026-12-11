@@ -112,6 +112,9 @@ STEMS = (GUITAR, GUITAR_DRY, MASTER)  # four columns, the master's two last
 
 def buffer_of(mode="stems", seconds=2, **kw):
     engine = Held(1000, 10)
+    # A clock the test moves, so a slow run is never taken for a stalled
+    # capture (`KeepBuffer.stalled`).
+    kw.setdefault("clock", FakeClock())
     buffer = KeepBuffer(plan_of(STEMS), mode, seconds, engine, poll_s=None, in_flight=10, **kw)
     buffer.start()
     return buffer, engine
@@ -566,3 +569,353 @@ def test_the_buffers_engine_is_a_client_of_its_own(monkeypatch):
     from sushi_rig.transport import _capture_engine
 
     assert _capture_engine(48000, 128).client_name == capture.CLIENT_NAME
+
+
+# --------------------------------------------------------------------------- #
+# #361's review
+# --------------------------------------------------------------------------- #
+
+def test_the_machine_file_is_parsed_once_per_change_not_at_every_arm(duo, monkeypatch):
+    """The arm comes every `KEEP_ARM_S` all evening, in the process whose
+    callback captures: YAML is parsed only when a stat of the file differs."""
+    parsed = []
+    real = MachineSpec.load
+
+    def counted(path, *args, **kwargs):
+        parsed.append(path)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(MachineSpec, "load", staticmethod(counted))
+    keep_in(duo, KEEP_MIX)
+    recorder = core()
+    assert asked(recorder, {"op": "arm", "run": duo})["keep"]["state"] == "filling"
+    first = len(parsed)  # the setting, and the plan the buffer is armed for
+    for _ in range(5):
+        assert asked(recorder, {"op": "arm", "run": duo})["keep"]["state"] == "filling"
+    assert len(parsed) == first, "parsed at every arm"
+    keep_in(duo, "recorder:\n  keep: off\n")
+    assert asked(recorder, {"op": "arm", "run": duo})["keep"]["state"] == "off"
+    assert asked(recorder, {"op": "arm", "run": duo})["keep"]["state"] == "off"
+    assert len(parsed) == first + 1, "a changed file is read again, once"
+
+
+class Dying(Held):
+    """A buffer's engine whose client the server shuts down (`shut_down`,
+    as `CaptureEngine` says it)."""
+
+    def __init__(self, rate, quantum):
+        super().__init__(rate, quantum)
+        self.gone = ""
+
+    def shut_down(self):
+        return self.gone
+
+
+def test_a_keep_from_a_capture_the_server_shut_down_is_refused_stale_and_armed_again(duo):
+    keep_in(duo, KEEP_MIX)
+    recorder = RecorderCore(engine=Pushing, keep_engine=Dying, clock=FakeClock(), say=lambda m: None,
+                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc))
+    asked(recorder, {"op": "arm", "run": duo})
+    (engine,) = Held.made
+    engine.play(1000)
+    engine.gone = "the JACK/PipeWire server shut the client down: gone"
+    status = asked(recorder, {"op": "status", "run": duo})["keep"]
+    assert status["state"] == "stalled" and "shut the client down" in status["reason"]
+    refused = asked(recorder, {"op": "keep", "name": "stale", "run": duo, "amp": None})
+    assert (refused["ok"], refused["code"]) == (False, "stale") and "shut the client down" in refused["reason"]
+    assert not (Path(duo["takes_dir"]) / "stale").exists(), "nothing was saved"
+    assert engine.stopped == 1 and len(Held.made) == 2, "let go, and armed again, empty"
+    assert asked(recorder, {"op": "status", "run": duo})["keep"]["state"] == "filling"
+
+
+def test_a_capture_no_longer_called_is_stale_after_stall_s_and_an_arm_starts_it_again(duo):
+    keep_in(duo, KEEP_MIX)
+    clock = FakeClock()
+    recorder = core(clock)
+    asked(recorder, {"op": "arm", "run": duo})
+    (engine,) = Held.made
+    engine.play(1000)
+    clock.advance(1.5)
+    asked(recorder, {"op": "status", "run": duo})
+    engine.play(10)  # still called: what moves the history keeps it fresh,
+    asked(recorder, {"op": "status", "run": duo})  # as a poll sees it (every POLL_S on the rig)
+    clock.advance(1.5)
+    assert asked(recorder, {"op": "status", "run": duo})["keep"]["state"] == "filling"
+    clock.advance(0.6)
+    said = asked(recorder, {"op": "status", "run": duo})["keep"]
+    assert said["state"] == "stalled" and "nothing has reached it for 2.1 s" in said["reason"]
+    asked(recorder, {"op": "arm", "run": duo})
+    assert engine.stopped == 1 and len(Held.made) == 2, "the arm let it go and armed afresh"
+
+
+def test_a_keeps_write_runs_outside_the_lock_and_a_take_of_its_name_waits(duo, monkeypatch):
+    """The write takes as long as the seconds held: an arm, a start or a
+    stop is not held up by it, a take of the keep's own name is refused
+    meanwhile, and the take's `doing` is not the keep's to set."""
+    keep_in(duo, KEEP_MIX)
+    recorder = core()
+    asked(recorder, {"op": "arm", "run": duo})
+    Held.made[0].play(500)
+    seen = {}
+    real_save = KeepBuffer.save
+
+    def save(self, paths, start, end):
+        seen["locked"] = recorder._lock.locked()
+        seen["status"] = asked(recorder, {"op": "status", "run": duo})
+        seen["same"] = asked(recorder, {"op": "start", "name": "late", "run": duo, "amp": None})
+        seen["other"] = asked(recorder, {"op": "start", "name": "the-take", "run": duo, "amp": None})
+        return real_save(self, paths, start, end)
+
+    monkeypatch.setattr(KeepBuffer, "save", save)
+    kept = asked(recorder, {"op": "keep", "name": "late", "run": duo, "amp": None})
+    assert kept["ok"] and kept["recording"] == "the-take"
+    assert seen["locked"] is False, "the write held the recorder's lock"
+    assert seen["status"]["keep"]["saving"] == ["late"] and seen["status"]["doing"] is None
+    assert (seen["same"]["ok"], seen["same"]["code"]) == (False, "name")
+    assert "being kept" in seen["same"]["reason"]
+    assert seen["other"]["ok"], "a take of another name starts while the keep writes"
+    assert "saving" not in asked(recorder, {"op": "status", "run": duo})["keep"]
+    assert check_take(load_take(Path(duo["takes_dir"]) / "late")) == []
+    asked(recorder, {"op": "stop"})
+
+
+def test_room_for_a_keep_counts_a_take_recording_meanwhile(duo, monkeypatch):
+    keep_in(duo, KEEP_MIX)
+    recorder = core()
+    asked(recorder, {"op": "arm", "run": duo})
+    Held.made[0].play(400)
+    buffer = recorder._keep
+    start, end = buffer.window()
+    rate = buffer.plan.sample_rate
+    held = (end - start) * recorder_process.bytes_per_second(buffer.stems, rate) // rate
+    floor = recorder_process.MIN_RECORD_S * recorder_process.bytes_per_second(buffer.plan.stems, rate)
+    monkeypatch.setattr(recorder_process, "free_bytes", lambda path: held + floor + 10)
+    assert asked(recorder, {"op": "keep", "name": "fits", "run": duo, "amp": None})["ok"]
+    assert asked(recorder, {"op": "start", "name": "the-take", "run": duo, "amp": None})["ok"]
+    Held.made[0].play(400)
+    start, end = buffer.window()
+    held = (end - start) * recorder_process.bytes_per_second(buffer.stems, rate) // rate
+    monkeypatch.setattr(recorder_process, "free_bytes", lambda path: held + floor + 10)
+    refused = asked(recorder, {"op": "keep", "name": "crowded", "run": duo, "amp": None})
+    assert refused["code"] == "space" and "the-take, recording, to carry on" in refused["reason"]
+    asked(recorder, {"op": "stop"})
+
+
+def test_a_shared_take_relinks_the_buffers_client_before_it_reads_it():
+    """`CaptureEngine.start` matches and links every take's ports, since the
+    graph can change between takes; a take on the buffer's client has the
+    same done (`relink`), and is refused with its problems when it cannot."""
+    calls = []
+
+    class Relinking(Held):
+        fail: Exception | None = None
+
+        def relink(self, stems):
+            calls.append(stems)
+            if Relinking.fail is not None:
+                raise Relinking.fail
+
+    engine = Relinking(1000, 10)
+    buffer = KeepBuffer(plan_of(STEMS), "mix", 2, engine, poll_s=None, in_flight=10, clock=FakeClock())
+    buffer.start()
+    shared = SharedEngine(buffer)
+    shared.start(STEMS, lambda block: len(block))
+    assert calls == [STEMS]
+    shared.stop()
+    Relinking.fail = CaptureError(["no JACK port is called 'iface:capture_AUX0'"])
+    with pytest.raises(CaptureError, match="capture_AUX0"):
+        SharedEngine(buffer).start(STEMS, lambda block: len(block))
+    assert buffer._tee is None, "a take refused at its links does not read the buffer"
+
+
+def test_a_link_dropped_between_arming_and_the_take_is_made_again(monkeypatch):
+    """Against the JACK stand-in (jack_fake.py): the buffer's real
+    `CaptureEngine` links its ports at the arm; one link goes (an interface
+    replugged); a take sharing the client links it again, and reads it."""
+    from jack_fake import JACK_NAME, FakeJack
+
+    from sushi_rig.capture import CaptureEngine
+
+    jack = FakeJack(levels={JACK_NAME: 0.5, "sushi:audio_output_0": 0.25})
+    jack.install(monkeypatch)
+    stems = ((Stem("guitar", PROCESSED, "sushi:audio_output_0"), 1), (Stem("guitar", DRY, JACK_NAME), 1))
+    engine = CaptureEngine(48000, 256, settle_s=0.0, link_retry_s=0.0, client_name="sushi-rig-keep")
+    buffer = KeepBuffer(SimpleNamespace(stems=stems, sample_rate=48000, quantum=256, takes_dir=None,
+                                        config={}, rig_path=None),
+                        "stems", 1, engine, poll_s=None, clock=FakeClock())
+    buffer.start()
+    (client,) = jack.clients
+    dry = client.inports[1]
+    del client.links[dry.name]  # gone with the interface
+    before = len(jack.connected)
+    got = []
+    shared = SharedEngine(buffer)
+    shared.start(stems, lambda block: got.append(block.copy()) or len(block))
+    assert jack.connected[before:] == [(JACK_NAME, dry.name)], "only the missing link is made"
+    client.process(256)
+    assert got[0][:, 1].tolist() == [0.5] * 256, "the dry column reads its source again"
+    shared.stop()
+    buffer.stop()
+
+
+def test_a_take_whose_source_is_gone_from_the_graph_is_refused_not_recorded_silent(monkeypatch):
+    from jack_fake import JACK_NAME, FakeJack
+
+    from sushi_rig.capture import CaptureEngine
+
+    jack = FakeJack()
+    jack.install(monkeypatch)
+    stems = ((Stem("guitar", DRY, JACK_NAME), 1),)
+    engine = CaptureEngine(48000, 256, settle_s=0.0, link_retry_s=0.0)
+    engine.start(stems, lambda block: len(block))
+    del jack.ports[JACK_NAME]
+    with pytest.raises(CaptureError, match=f"no JACK port is called '{JACK_NAME}'"):
+        engine.relink(stems)
+    engine.stop()
+    with pytest.raises(CaptureError, match="not running"):
+        engine.relink(stems)
+
+
+def test_a_shared_takes_own_push_errors_are_its_own_and_not_the_buffers(tmp_path):
+    buffer, engine = buffer_of("mix", seconds=2)
+    engine.play(50)
+
+    def failing(block):
+        raise OSError("the take's ring is gone")
+
+    shared = SharedEngine(buffer)
+    shared.start(STEMS, failing)
+    engine.play(3)  # each raises inside the take's push, not the buffer's
+    account = shared.stop()
+    assert (account["errors"], account["push_errors"]) == (3, 3)
+    assert account["error"] == "OSError: the take's ring is gone", "the take's own, not the engine's first"
+    assert buffer.end == 530, "the history held every block"
+    start, end = buffer.window()
+    capture = buffer.window_capture(start, end - start, "")
+    assert capture["engine"]["errors"] == 0 and capture["engine"]["push_errors"] == 0, \
+        "the take's errors are not the keep window's"
+    engine.counts.update(errors=1, error="ValueError: before the take")
+    shared = SharedEngine(buffer)
+    shared.start(STEMS, lambda block: len(block))
+    engine.counts.update(errors=3)
+    account = shared.stop()
+    assert account["errors"] == 2 and "2 error(s) in the take" in account["error"]
+    assert "before the take" in account["error"], "the engine's message, said as from before"
+
+
+def test_a_shared_take_says_the_slowest_callback_of_its_own_window():
+    class Marking(Held):
+        def __init__(self, rate, quantum):
+            super().__init__(rate, quantum)
+            self.mark = 900.0
+
+        def mark_slowest(self):
+            self.mark = 0.0
+
+        def counters(self):
+            return {**super().counters(), "slowest_since_mark_us": self.mark}
+
+    engine = Marking(1000, 10)
+    engine.counts["slowest_callback_us"] = 900.0  # before the take: the buffer's
+    buffer = KeepBuffer(plan_of(STEMS), "mix", 2, engine, poll_s=None, in_flight=10, clock=FakeClock())
+    buffer.start()
+    shared = SharedEngine(buffer)
+    shared.start(STEMS, lambda block: len(block))
+    engine.mark = 140.0
+    account = shared.stop()
+    assert account["slowest_callback_us"] == 140.0 and "slowest_since_mark_us" not in account
+    buffer, held = buffer_of("mix")
+    shared = SharedEngine(buffer)
+    shared.start(STEMS, lambda block: len(block))
+    assert shared.stop()["slowest_callback_us"] == 120.0, "an engine with no mark: its own, since armed"
+
+
+def test_a_capture_engine_marks_its_slowest_callback_apart_from_its_account():
+    from sushi_rig.capture import BlockPump, CaptureEngine
+
+    class Port:
+        def get_array(self):
+            return np.ones(128, dtype=np.float32)
+
+    ticks = iter([0, 500_000, 1_000_000, 1_100_000])
+    engine = CaptureEngine(48000, 128)
+    engine._pump = BlockPump([Port()], len, 128, clock=lambda: next(ticks))
+    engine._pump(128)  # 500 us
+    engine.mark_slowest()
+    engine._pump(128)  # 100 us
+    counted = engine.counters()
+    assert (counted["slowest_callback_us"], counted["slowest_since_mark_us"]) == (500.0, 100.0)
+    assert "slowest_since_mark_us" not in engine._pump.account(48000), "no take.yaml carries it"
+
+
+def test_a_frame_is_overtaken_while_a_block_may_be_in_flight_past_the_end():
+    """The callback may be writing one block past `_end`: a frame within a
+    block of the overwrite front is no longer safe to read."""
+    buffer, engine = buffer_of("mix", seconds=2, margin_s=1.0)  # capacity 3000, in flight 10
+    engine.play(300)
+    assert buffer.capacity == 3000 and buffer.end == 3000
+    assert not buffer._overtaken(15)
+    assert buffer._overtaken(5), "within a block of the front"
+    assert not buffer._overtaken(10)
+
+
+def test_the_callback_says_it_is_busy_before_it_reads_the_take():
+    """`detach` clears the tee, then waits while the callback is busy: that
+    is safe only if the callback is busy before it reads the tee."""
+    seen = []
+
+    class Watched(KeepBuffer):
+        @property
+        def _tee(self):
+            seen.append(self._busy)
+            return self.__dict__.get("_tee_value")
+
+        @_tee.setter
+        def _tee(self, value):
+            self.__dict__["_tee_value"] = value
+
+    engine = Held(1000, 10)
+    buffer = Watched(plan_of(STEMS), "mix", 2, engine, poll_s=None, in_flight=10, clock=FakeClock())
+    buffer.start()
+    buffer.attach(lambda block: len(block))
+    seen.clear()
+    engine.play(1)
+    assert seen == [True]
+
+
+def test_a_mark_at_the_windows_first_frame_is_from_before_it():
+    """A mark's frame is the history's end when the rise was seen: what rose
+    did so before that frame, so a mark at the window's start is not the
+    window's, and one at its end is."""
+    buffer, engine = buffer_of("mix", seconds=2)
+    engine.play(100)
+    engine.counts["xruns"] = 1
+    buffer.poll()  # marked at 1000
+    engine.play(100)
+    engine.counts["xruns"] = 3
+    buffer.poll()  # marked at 2000
+    assert buffer.window_capture(1000, 1000, "")["engine"]["xruns"] == 2
+    assert buffer.window_capture(999, 1001, "")["engine"]["xruns"] == 3
+
+
+def test_a_take_at_another_quantum_or_rate_does_not_share_the_buffer():
+    buffer, _ = buffer_of("mix")
+    assert SharedEngine.fits(buffer, plan_of(STEMS))
+    assert not SharedEngine.fits(buffer, plan_of(STEMS, quantum=20))
+    assert not SharedEngine.fits(buffer, plan_of(STEMS, rate=2000))
+
+
+def test_a_link_made_again_that_never_shows_is_refused_after_trying(monkeypatch):
+    from jack_fake import JACK_NAME, FakeJack
+
+    from sushi_rig.capture import CaptureEngine
+
+    jack = FakeJack()
+    jack.install(monkeypatch)
+    stems = ((Stem("guitar", DRY, JACK_NAME), 1),)
+    engine = CaptureEngine(48000, 256, settle_s=0.0, link_retry_s=0.0)
+    engine.start(stems, lambda block: len(block))
+    jack.visible_after = 10**6  # the graph stops showing the link
+    with pytest.raises(CaptureError, match=f"should be fed by {JACK_NAME} alone"):
+        engine.relink(stems)
+    engine.stop()
