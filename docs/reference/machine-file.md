@@ -146,10 +146,26 @@ colliding. Nothing in `.gitignore` excludes them, and nothing should — a
 scratch would quietly undo this.
 
 ```bash
-sushi-rig patchbay check                      # saved links whose node is not in the live graph
+sushi-rig patchbay check [FILE]               # saved links whose node is not in the live graph
 sushi-rig machine check [machines/x.yaml]     # validate a machine file on its own
 sushi-rig patchbay generate rig.yaml -o /tmp/p.qpwgraph   # from machines/<hostname>.yaml
 ```
+
+With no file named, `patchbay check` checks the patchbay the running rig's
+qpwgraph loaded: its patchbay-file argument, read off the process (the rig
+review's A2). That is qpwgraph's one positional argument (`qpwgraph [options]
+[patchbay-file]`); `-a` is `--activated`, a flag. The process must be the one
+the state file names: this user's, not exited, qpwgraph, and in the rig's
+process group. So do `doctor` and the page's doctor. That is not the committed
+`Patchbay/rig.qpwgraph`, which no rig of channels loads, nor the file beside the
+run's compiled config, which a live switch does not write. With no rig up, or
+its qpwgraph not running, there is nothing loaded to compare, and that is what
+is said (`patchbay check` exits 0 then: the rig is not there to check, which is
+not a node gone). When the rig's qpwgraph could not be asked which file it
+loaded (its `/proc` entry unreadable, or the pid no longer the rig's qpwgraph),
+`patchbay check` exits 2; `patchbay check FILE` and `doctor --patchbay FILE` check a file of
+your own. A node missing from the running rig's patchbay has gone since the
+start, since the rig writes it from the live graph each time it starts.
 
 `patchbay check` sorts every node the saved file names into three states.
 **Missing** (nothing live answers to that name) is the only one that exits 1, so
