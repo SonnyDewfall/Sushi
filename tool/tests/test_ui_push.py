@@ -43,10 +43,12 @@ class Watching:
     here is the page's `wait_for_timeout` (Playwright's own timer, not the
     page's stopped clock), never `time.sleep`."""
 
-    def __init__(self, browser, served, url):  # noqa: F811
+    def __init__(self, browser, served, url, before=None):  # noqa: F811
         self.served = served
         self.context = browser.new_context(viewport=PHONE)
         self.context.clock.install()
+        if before:
+            before(self.context)  # routes set before the page loads
         self.page = self.context.new_page()
         self.errors = []
         self.asked = []
@@ -313,3 +315,201 @@ def test_a_mapped_pedal_swept_reads_the_rig_and_a_footswitch_only_health(browser
         watching.until(lambda: "live" in watching.asked)
         assert rig_reads(s) > reads
         watching.close()
+
+
+def _live_reads_over(watching, seconds):
+    """`/live` and `/health` asked over `seconds` of the page's clock,
+    moved a second at a time, each poll's answers waited for."""
+    watching.asked.clear()
+    for _ in range(seconds):
+        watching.page.clock.run_for(1000)
+        watching.wait(250)
+    return watching.asked.count("live"), watching.asked.count("health")
+
+
+@pytest.mark.parametrize("stream", ["open", "down"])
+def test_with_the_stream_open_live_is_read_every_five_seconds_and_health_every_second(browser, served, stream):  # noqa: F811
+    """The rig review of 4 Dec 2026, A3: /live is a full read of Sushi on
+    the laptop that plays. With the push stream open the poll reads it
+    every 5 s (a push still reads it at once: the tests above); with the
+    stream down, every second, as before. /health stays at its second."""
+    refuse = (lambda c: c.route("**/events", lambda route: route.abort())) if stream == "down" else None
+    watching = Watching(browser, served, "/", before=refuse)
+    watching.page.wait_for_selector(DIAL)
+    watching.freeze()
+    live, health = _live_reads_over(watching, 10)
+    assert health >= 9, (live, health)
+    if stream == "open":
+        assert 1 <= live <= 3, f"every 5 s over 10 s: {live} reads of /live, {health} of /health"
+    else:
+        assert live >= 9, f"every second with no stream: {live} reads of /live, {health} of /health"
+    watching.close()
+
+
+def test_a_change_at_sushi_that_no_one_pushes_shows_within_five_seconds_with_the_stream_open(browser, served):  # noqa: F811
+    """A3's slower path, kept in sight: something outside the agent changes
+    Sushi (the delay bypassed at the fake, no push), with the push stream
+    open. The page has it by its next read of /live, within 5 s of its
+    clock, moved a second at a time; nothing else reads the rig for it.
+    The other browser tests push what they change (`Served.push`), as the
+    agent does for a pedal or a restart."""
+    watching = Watching(browser, served, "/")
+    watching.page.wait_for_selector(DIAL)
+    delay = watching.page.locator('.desk-unit[data-unit="delay"]')
+    expect(delay).to_have_attribute("data-on", "true")
+    watching.freeze()
+    with served.rig.lock:
+        served.rig.bypassed["delay"] = True
+    seconds = 0
+    while seconds < 5 and delay.get_attribute("data-on") != "false":
+        watching.page.clock.run_for(1000)
+        seconds += 1
+        watching.wait(250)
+    # The clock stays where it is: only a read made by then can show it.
+    expect(delay).to_have_attribute("data-on", "false", timeout=2000)
+    assert "events" not in watching.asked, "the stream stayed open"
+    print(f"an unpushed bypass shown after {seconds} s of the page's clock")
+    watching.close()
+
+
+def test_a_change_sent_stays_shown_through_a_poll_that_held_the_rig_read_before_it(browser, served, monkeypatch):  # noqa: F811
+    """A3 and the Sender: a control shows the value it sent until a read of
+    the rig begun after the agent confirmed it. With /live read every 5 s, a
+    poll that reads only /health still holds the /live answer read before
+    the change, and the light went back to it for a moment (a phone swipe's
+    master was found at its old level so). Here the push the agent makes
+    for the change does not come (the stream reconnecting, say), so the
+    poll after holds the old read; the light stays as sent, and the next
+    read of the rig, within 5 s, has it."""
+    watching = Watching(browser, served, "/")
+    watching.page.wait_for_selector(DIAL)
+    light = watching.page.locator('.desk-unit[data-unit="delay"]')
+    expect(light).to_have_attribute("data-on", "true")
+    watching.freeze()
+    # A read of the rig just made, so the next polls hold it and read none.
+    watching.until(lambda: (watching.page.clock.run_for(1000), watching.wait(250), "live" in watching.asked)[-1])
+    monkeypatch.setattr(served.agent.events, "publish", lambda what: None)
+    watching.asked.clear()
+    light.locator(".desk-light").click()
+    watching.until(lambda: served.rig.bypassed.get("delay") is True)
+    expect(light).to_have_attribute("data-on", "false")
+    watching.wait(300)  # the write's answer, as well as the change
+    watching.page.clock.run_for(1000)
+    watching.until(lambda: "health" in watching.asked)
+    watching.wait(300)
+    assert "live" not in watching.asked, f"this poll held the read before the change: {watching.asked}"
+    expect(light).to_have_attribute("data-on", "false", timeout=100)
+    seconds = 1
+    while seconds < 6 and "live" not in watching.asked:
+        watching.page.clock.run_for(1000)
+        seconds += 1
+        watching.wait(250)
+    assert "live" in watching.asked, "a read of the rig within 5 s"
+    watching.wait(300)
+    expect(light).to_have_attribute("data-on", "false", timeout=100)
+    watching.close()
+
+
+# An EventSource whose connection stays open with nothing on it after its
+# first `hello` (the review of #356): a phone that roamed off the Wi-Fi, an
+# agent's laptop gone without closing. The first one made says hello, as
+# the agent does on opening; every one after opens and says nothing.
+SILENT_STREAM = """
+(() => {
+  window.__streams = 0;
+  class Silent extends EventTarget {
+    constructor(url) {
+      super();
+      this.url = url;
+      this.readyState = 0;
+      const first = ++window.__streams === 1;
+      setTimeout(() => {
+        if (this.readyState === 2) return;
+        this.readyState = 1;
+        this.dispatchEvent(new Event('open'));
+        if (first) this.dispatchEvent(new MessageEvent('hello', {data: '{"seq": 0}'}));
+      }, 0);
+    }
+    close() { this.readyState = 2; }
+  }
+  Silent.CONNECTING = 0; Silent.OPEN = 1; Silent.CLOSED = 2;
+  window.EventSource = Silent;
+})();
+"""
+
+
+def test_a_stream_left_open_with_nothing_on_it_is_given_up_after_thirty_polls_and_live_read_every_second(browser, served):  # noqa: F811
+    """The review of #356: "streaming" was the EventSource's OPEN alone, and
+    the agent's 15 s heartbeat is a comment no page sees, so a stream gone
+    quiet without closing held the page at a read of /live every 5 s for
+    as long as it stayed so. Heard on (its hello) it is read every 5 s; 30
+    polls of the page's clock with nothing on it, the stream is opened again,
+    and while the new one says nothing /live is read every second
+    (`R.STREAM_QUIET_POLLS`)."""
+    watching = Watching(browser, served, "/", before=lambda c: c.add_init_script(SILENT_STREAM))
+    watching.page.wait_for_selector(DIAL)
+    watching.freeze()
+    assert watching.page.evaluate("() => window.__streams") == 1
+    live, health = _live_reads_over(watching, 20)
+    assert live <= 6, f"heard on: every 5 s, {live} reads of /live in 20 s"
+    _live_reads_over(watching, 12)  # past thirty polls since its hello
+    assert watching.page.evaluate("() => window.__streams") == 2, "opened again"
+    live, health = _live_reads_over(watching, 10)
+    assert live >= 9, f"the new one silent: every second, {live} reads of /live in 10 s"
+    watching.close()
+
+
+def test_a_change_before_the_stream_first_opens_is_read_as_it_opens(browser, served):  # noqa: F811
+    """The review of #356: the stream's first open did not read the rig, so
+    a change made after the page's first read of /live and before the
+    stream was there (nothing to push it to) waited for the next read, 5 s
+    on. The stream is held back until the page has drawn and its clock is
+    stopped; the delay bypassed at the fake meanwhile, unpushed. As the
+    stream opens, the page reads the rig."""
+    held = []
+    watching = Watching(browser, served, "/", before=lambda c: c.route("**/events", lambda route: held.append(route)))
+    watching.page.wait_for_selector(DIAL)
+    delay = watching.page.locator('.desk-unit[data-unit="delay"]')
+    expect(delay).to_have_attribute("data-on", "true")
+    watching.freeze()
+    assert len(held) == 1 and served.agent.events.streams == set()
+    with served.rig.lock:
+        served.rig.bypassed["delay"] = True
+    held[0].continue_()
+    watching.until(lambda: len(served.agent.events.streams) == 1)
+    # The clock stays where it is: only the open's read can show it.
+    expect(delay).to_have_attribute("data-on", "false", timeout=2000)
+    assert "live" in watching.asked
+    watching.close()
+
+
+# The page's EventSource, counted as it is made (the browser's own).
+COUNTED_STREAM = """
+(() => {
+  window.__streams = 0;
+  const Real = window.EventSource;
+  class Counted extends Real {
+    constructor(url, opts) { super(url, opts); window.__streams += 1; }
+  }
+  window.EventSource = Counted;
+})();
+"""
+
+
+def test_a_quiet_stream_that_is_fine_is_kept_by_its_heartbeats(browser, served, monkeypatch):  # noqa: F811
+    """The review of #356: the agent's heartbeat is a named event, so a
+    quiet stream that is fine is heard on, kept past 30 polls and never
+    opened again, and /live stays at every 5 s. The heartbeat every second
+    of real time here (`HEARTBEAT`, events.py; 15 s on the rig), the page's
+    40 polls moved over some 10 s; nothing changes meanwhile."""
+    from sushi_rig import events as events_module
+
+    monkeypatch.setattr(events_module, "HEARTBEAT", 1.0)
+    watching = Watching(browser, served, "/", before=lambda c: c.add_init_script(COUNTED_STREAM))
+    watching.page.wait_for_selector(DIAL)
+    watching.freeze()
+    live, health = _live_reads_over(watching, 40)
+    assert watching.page.evaluate("() => window.__streams") == 1, "never opened again"
+    assert len(served.agent.events.streams) == 1
+    assert health >= 36 and live <= 10, f"every 5 s over 40 polls: {live} reads of /live, {health} of /health"
+    watching.close()

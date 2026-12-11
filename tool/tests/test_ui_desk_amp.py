@@ -644,6 +644,7 @@ def test_the_master_tab_is_its_plugins_then_the_limiters_line_at_its_foot(browse
         assert s.rig.chains["master"][-1] == "master_limiter", "added in front of the limiter, as the old tab adds"
         # Bypassed: said, and its light dark.
         s.rig.bypassed["master_limiter"] = True
+        s.push()  # as a pedal's bypass is pushed (A3)
         expect(limiter(p).locator(".desk-pinned-line")).to_have_text("Bypassed · restart the rig")
         expect(limiter(p).locator(".desk-pinned-line")).to_have_class(re.compile(r"\bwarn\b"))
         expect(limiter(p).locator(".desk-light")).not_to_have_class(re.compile(r"\bon\b"))
@@ -1072,10 +1073,12 @@ def test_nothing_moves_on_the_master_tab_in_any_state(browser):
 
         def bypassed_enter(p):
             s.rig.bypassed["master_limiter"] = True
+            s.push()  # as a pedal's bypass is pushed
             expect(limiter(p).locator(".desk-pinned-line")).to_have_text("Bypassed · restart the rig")
 
         def bypassed_leave(p):
             s.rig.bypassed["master_limiter"] = False
+            s.push()
             expect(limiter(p).locator(".desk-pinned-line")).to_have_text("−1.0 dBFS ceiling · not set from here")
 
         states = {"the limiter bypassed": (bypassed_enter, bypassed_leave), **modes(),

@@ -986,6 +986,60 @@ def test_live_is_asked_for_only_while_a_rig_is_up_and_still(blank):
     assert asks == [True, False, False, False, False]
 
 
+def test_with_the_push_stream_open_live_is_read_every_five_seconds_unless_asked(blank):
+    """The rig review of 4 Dec 2026, A3: /live is a full read of Sushi. With
+    the stream open it is read every 5 s, at once when a push or a gesture
+    asks, and whenever the page holds no good answer of this run; with the
+    stream down, every poll, as before."""
+    out = rigjs(blank, """
+      const up = {ok: true, body: {rig: {running: true}, agent: {}}};
+      const r = (o, h = up) => R.pollReadsLive(h, o);
+      const s = {streaming: true, had: true, lastAt: 10000};
+      return {ms: R.LIVE_STREAM_MS,
+        early: r({...s, now: 14999}), due: r({...s, now: 15000}), asked: r({...s, asked: true, now: 10001}),
+        polled: [r({...s, pollMs: 1000, now: 13999}), r({...s, pollMs: 1000, now: 14000})],
+        none: r({...s, had: false, now: 10001}), never: r({...s, lastAt: null, now: 10001}),
+        down: r({...s, streaming: false, now: 10001}), bare: r(),
+        noRig: r({...s, asked: true, now: 99999}, {ok: true, body: {rig: {running: false}, agent: {}}}),
+        busy: r({streaming: false}, {ok: true, body: {rig: {running: true}, agent: {busy: 'restart'}}})};""")
+    assert out["ms"] == 5000
+    assert out["early"] is False and out["due"] is True
+    # The review of #356: a poll starts its second after the last one ends,
+    # so the read is due that second sooner, and comes by 5 s and a poll's time.
+    assert out["polled"] == [False, True]
+    assert out["asked"] is True, "a push or a gesture reads it at once"
+    assert out["none"] is True and out["never"] is True, "nothing good of this run held: read"
+    assert out["down"] is True and out["bare"] is True, "no stream: every poll"
+    assert out["noRig"] is False and out["busy"] is False, "readsLive first (#111)"
+
+
+def test_an_open_stream_counts_only_while_the_agent_is_heard_on_it_and_is_opened_again_after_thirty_quiet_polls(blank):
+    """The review of #356: an EventSource stays OPEN on a connection whose
+    far end went without closing it (a phone that roamed), and the agent's
+    15 s heartbeat is a comment, which the page never sees. So the stream
+    counts while an event (its `hello`, a `changed`) came within 30 polls,
+    each a second or more apart, and one open and quiet that long is opened
+    again."""
+    out = rigjs(blank, """
+      const h = (o) => R.streamHeard(o);
+      return {polls: R.STREAM_QUIET_POLLS,
+        heard: h({open: true, heardAt: 10, since: 4, now: 39}),
+        quiet: h({open: true, heardAt: 10, since: 4, now: 40}),
+        unheard: h({open: true, heardAt: null, since: 4, now: 5}),
+        neverHeard: h({open: true, heardAt: null, since: 4, now: 34}),
+        closed: h({open: false, heardAt: 10, since: 4, now: 999}),
+        bare: h()};""")
+    from sushi_rig import events
+    assert out["polls"] * 1.0 >= 2 * events.HEARTBEAT, "polls a second or more apart: twice the agent's heartbeat"
+    assert out["polls"] == 30
+    assert out["heard"] == {"streaming": True, "reopen": False}
+    assert out["quiet"] == {"streaming": False, "reopen": True}
+    assert out["unheard"] == {"streaming": False, "reopen": False}, "opened, its hello not yet come: not trusted"
+    assert out["neverHeard"] == {"streaming": False, "reopen": True}
+    assert out["closed"] == {"streaming": False, "reopen": False}, "a stream not open is the browser's to reconnect"
+    assert out["bare"] == {"streaming": False, "reopen": False}
+
+
 def test_a_two_state_control_is_on_past_half_its_travel_whatever_its_scale(blank):
     out = rigjs(blank, """
       const info = (v) => ({automatable: true, value: v, min_domain_value: 0, max_domain_value: 1});

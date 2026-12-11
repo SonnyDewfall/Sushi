@@ -949,6 +949,7 @@ def test_a_toggle_control_on_a_linear_scale_says_whether_it_is_on_in_the_desks_p
         expect(switch).to_have_attribute("aria-pressed", "false")  # 0.30
         with served.rig.lock:
             served.rig.info["delay"]["FX Mix"]["value"] = 0.7
+        served.push()  # as a pedal moving it is pushed
         expect(switch).to_have_attribute("aria-pressed", "true")
         switch.click()
         until(lambda: served.rig.info["delay"]["FX Mix"]["value"] == 0.0)

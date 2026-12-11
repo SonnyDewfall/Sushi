@@ -1449,12 +1449,14 @@ def engine_down(s):
             "sushi", 4243, -9, at="2026-12-02T21:08:22+00:00", phase="running", config_name=up["config_name"],
             log=Path("/run/user/1000/sushi-rig/logs/sushi.log"), pgid=up["pgid"], started_at=up["started_at"])]
         s.rig.connect = refuse
+        s.push("supervisor")  # as the supervisor pushes the crash it records
         expect(lamp(p, "engine")).to_have_attribute("data-state", "bad")
         expect(lamp(p, "engine")).to_have_attribute("title", re.compile("SushiUnavailableError"))
 
     def leave(p):
         s.agent.supervisor.crashed.clear()
         del s.rig.connect
+        s.push()  # as the restart that brings it back is pushed
         expect(lamp(p, "engine")).to_have_attribute("data-state", "ok")
 
     return enter, leave
@@ -1486,7 +1488,9 @@ def sushi_silent(s):
 
     def enter(p):
         s.rig.connect = refuse
-        expect(lamp(p, "engine")).to_have_attribute("data-state", "bad")
+        # Nothing pushes Sushi gone quiet: the next read of /live, within 5 s
+        # and its poll's second with the push stream open (A3), hears it.
+        expect(lamp(p, "engine")).to_have_attribute("data-state", "bad", timeout=7000)
         expect(p.locator(".desk-msg-text")).to_have_text("Sushi unreachable · Stop, then Start")
 
     def leave(p):
@@ -1888,6 +1892,7 @@ def test_a_poll_held_on_live_is_said_slow_from_four_seconds(browser):
         p = page.page
         held = []
         p.route("**/live", lambda route: held.append(route) if route.request.method == "GET" else route.continue_())
+        s.push()  # a push reads /live at once; else within 5 s, the stream open (A3)
         waited(p, lambda: len(held) == 1)
         asked = time.monotonic()
         said = p.locator(".desk-rig-measured")

@@ -5,12 +5,12 @@
 
 import * as R from "./rig.js";
 
-// GET /live once a second, as the brief asks: often enough that a pedal's
-// bypass shows on the card within a second, rare enough for a Pi's browser.
-// The agent also pushes each change it makes or sees (GET /events, #139), and
-// the page polls at once on it; the poll stays at its second for what the
-// agent cannot see (the OSC panel talks to Sushi itself) and while the stream
-// is down. See `listen`.
+// The poll, once a second: /health, the log and Undo every time. /live, a
+// full read of Sushi, once a second only while the agent's push stream is
+// down or silent; with it open and heard on, every LIVE_STREAM_MS (5 s), since the agent pushes
+// each change it makes or sees (GET /events, #139), a CC Sushi maps
+// included, and the page reads /live at once on a push (the rig review of
+// 4 Dec 2026, A3; `R.pollReadsLive`). See `listen`.
 const POLL_MS = 1000;
 // The pushed changes' stream (#139): an EventSource reconnects by itself
 // after a dropped connection, at the agent's `retry`; one the agent refused
@@ -288,8 +288,20 @@ const state = {
   setlistUi: { open: null, answer: null, stale: false, chosen: null, pending: null, said: null, newOpen: false, newName: "",
     more: false, drag: null, added: null, place: "end", focus: null, version: 0, form: null },
   pollSeq: 0, seq: 0, timer: null, polling: false,
+  // When /live was last asked for, and whether the next poll must read it
+  // (a push or a gesture: `kick`). See `R.pollReadsLive`.
+  liveAt: null, liveAsked: true,
+  // The poll whose /live answer the page holds (`seq` is the newest poll's,
+  // which may have held an older answer): what a control's value is checked
+  // against, shown as sent until a read of the rig begun after it landed
+  // (`R.Sender`), not merely a poll. /amp is read every poll: `seq`.
+  liveSeq: 0,
   pollAgain: false,          // a push or a kick came while a poll was in flight: poll again when it ends
   stream: null, streamed: false,  // the EventSource (#139), and whether it has opened once
+  // The poll (`pollSeq`) at which the stream was made, and at which it last
+  // handed the page an event (its `hello`, a `changed`, a `heartbeat`):
+  // `R.streamHeard`.
+  streamSince: 0, streamHeardAt: null,
   // When /health last had an answer of any kind, and when the poll still
   // running began (null for none), by `performance.now()` (B2a,
   // `R.deskHeard`). `heard`: the last answered poll's {health, live}, what
@@ -714,8 +726,22 @@ async function poll() {
     // Not while a burst of this page's writes goes on (a dial dragged):
     // `readUndo` reads once they pause, and a read now would be stale.
     const readsUndo = health.ok && !state.undo.timer;
-    const [live, log, amp, record, undoNext] = await Promise.all([
-      R.readsLive(health) ? request("GET", "/live") : null,
+    // /live less often while the push stream is open (A3): the answer held
+    // stands meanwhile, if it is a good one of this run.
+    const had = !!(state.live && state.live.ok && state.liveRun === R.runKeyOf(health));
+    const asked = state.liveAsked;
+    state.liveAsked = false;
+    // The stream counts while it is open and heard on; one open and silent
+    // for R.STREAM_QUIET_POLLS is gone without closing, and opened again.
+    const stream = R.streamHeard({ open: !!state.stream && state.stream.readyState === 1,
+      heardAt: state.streamHeardAt, since: state.streamSince, now: seq });
+    const now = Date.now();
+    if (stream.reopen) listenAgain();
+    const readLive = R.pollReadsLive(health, { streaming: stream.streaming,
+      asked, had, lastAt: state.liveAt, now, pollMs: POLL_MS });
+    if (readLive) state.liveAt = Date.now();
+    const [fresh, log, amp, record, undoNext] = await Promise.all([
+      readLive ? request("GET", "/live") : null,
       health.ok ? request("GET", "/live/log") : null,
       // The amp is read when /live is, for the same reason: with no rig up
       // it can only be refused (#111).
@@ -725,6 +751,7 @@ async function poll() {
       // What the one Undo would step back (#209): whatever the rig.
       readsUndo ? request("GET", R.UNDO_CALL.path) : null,
     ]);
+    const live = readLive ? fresh : R.readsLive(health) && had ? state.live : null;
     const logBody = log && log.ok ? log.body : null;
     // See `pluginsDue`. Another rig is shown at once, so that nothing of the
     // rig before stays on the page taking input (review of #135: a knob of
@@ -756,6 +783,7 @@ async function poll() {
     if (state.undo.writes === undoWrites && (readsUndo || !health.ok)) undoSettled(undoNext);
     state.switches = switches;
     state.seq = seq;
+    if (readLive || !live) state.liveSeq = seq;
     // The visualiser (screensaver.js, #176) runs only while a rig is up, and
     // shows while one is brought up (#230).
     state.command = R.visualiserCommand(state.command, health);
@@ -820,6 +848,8 @@ function noteRecord(record) {
 // have read before the change, so one more follows it (`pollAgain`); kicks
 // while it reads are one poll, not one each.
 function kick() {
+  // A kick reads the rig whatever the cadence (`R.pollReadsLive`'s `asked`).
+  state.liveAsked = true;
   if (state.polling) state.pollAgain = true;
   else poll();
 }
@@ -835,20 +865,38 @@ function kick() {
 // Only while the page is shown: a stream holds one of the six connections a
 // browser keeps to the agent over HTTP/1.1, which every tab of the page
 // shares, so a tab in the background gives its stream up and polls alone.
+//
+// A stream counts only once the agent has said something on it, and while
+// it goes on doing so (`R.streamHeard`): its hello, each change, and a
+// heartbeat every 15 s when there is none. One left open with nothing on it
+// (the far end gone without closing) is the poll's to notice, and to open
+// again (`listenAgain`). The first open reads the rig too, when a read of it
+// began before the stream was there to say what changed after (the review
+// of #356).
 function listen() {
   if (typeof EventSource === "undefined" || state.stream || document.visibilityState === "hidden") return;
   const source = new EventSource(EVENTS_PATH);
   state.stream = source;
+  state.streamSince = state.pollSeq;
+  state.streamHeardAt = null;
+  const heard = () => { if (state.stream === source) state.streamHeardAt = state.pollSeq; };
   source.addEventListener("open", () => {
-    if (state.streamed) kick();
+    if (state.streamed || state.liveAt !== null) kick();
     state.streamed = true;
   });
-  source.addEventListener("changed", pushed);
+  source.addEventListener("hello", heard);
+  source.addEventListener("heartbeat", heard);
+  source.addEventListener("changed", (event) => { heard(); pushed(event); });
   source.addEventListener("error", () => {
     if (source.readyState !== EventSource.CLOSED || state.stream !== source) return;
     state.stream = null;
     setTimeout(listen, RETRY_MS);
   });
+}
+
+function listenAgain() {
+  if (state.stream) { state.stream.close(); state.stream = null; }
+  listen();
 }
 
 // A push. One that names only "midi" reads /health alone (`readLights`): the
@@ -6101,7 +6149,7 @@ function ampIo(f, ctrl) {
     },
     read: (ctx) => {
       const body = state.amp && state.amp.ok ? state.amp.body : null;
-      const x = sender.displayed(key, R.ampValueOf(body, f.name), ctx.seq);
+      const x = sender.displayed(key, R.ampValueOf(body, f.name), ctx.ampSeq);
       const notes = [];
       if (x === null) notes.push("never sent: at the plugin's own default, which is not known here");
       if (f.disabled) notes.push("the amp cannot be changed from here now");
@@ -8607,7 +8655,7 @@ function renderOnce() {
     const status = R.rigStatus(state.health, state.live);
     document.title = `${status.title} · sushi-rig`;
     renderDesk(state.regions, model, unsaved);
-    const ctx = { live, seq: state.seq };
+    const ctx = { live, seq: state.liveSeq, ampSeq: state.seq };
     if (live) {
       const units = [...state.unitUpdaters.values()].flat();
       for (const update of [...state.updaters, ...units, ...state.ampUpdaters, ...state.levelUpdaters, ...state.stripUpdaters]) update(ctx);

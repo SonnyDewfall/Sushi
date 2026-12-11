@@ -386,7 +386,10 @@ def test_sushi_not_answering_says_so_and_what_to_press_until_it_answers(browser)
             raise LiveError(GONE)
 
         s.rig.connect = refuse
-        expect(line(p)).to_have_text("Sushi unreachable · Stop, then Start")
+        # Sushi gone quiet is nothing the agent pushes: with the push stream
+        # open the page's next read of /live, within 5 s and its poll's
+        # second (A3), is the first to hear it.
+        expect(line(p)).to_have_text("Sushi unreachable · Stop, then Start", timeout=7000)
         title = p.locator(".desk-msg").get_attribute("title")
         assert "SushiUnavailableError" in title and title.endswith(f"\n{TODO}"), title
         assert "SushiUnavailableError" not in p.locator(".desk-screen").inner_text()
@@ -600,6 +603,7 @@ def test_a_pedal_on_a_channels_volume_is_said_when_its_fader_is_touched_and_neve
         assert gain_db(s, "vocal_send") == pytest.approx(-6, abs=1e-4)
         # The pedal moves it (Sushi's mapping, stood in): the fader follows.
         s.rig.set_parameter(None, "vocal_send", "gain", level_to_gain(-20.0))
+        s.push()  # as the agent pushes a CC Sushi maps (A3)
         expect(well(p, "vocal")).to_have_value("−20.0")  # the level a field since TYPEDVOL
         settled(p)
         assert gain_posts(sent, "vocal_send") == []

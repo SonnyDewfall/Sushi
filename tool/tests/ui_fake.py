@@ -1406,6 +1406,15 @@ class Served:
         if self.save:
             self.save.close()
 
+    def push(self, what: str = "live"):
+        """Push `what` to the open pages, as the agent does for a change it
+        made or heard of (a pedal, a restart): call it after changing the
+        fake Sushi directly to stand in for such a change. A page reads /live
+        every 5 s while its push stream is open, and at once on a push; a
+        change at Sushi with no push at all (something outside the agent)
+        is test_ui_push.py's, and shows within those 5 s."""
+        self.agent.events.publish(what)
+
     def __enter__(self):
         return self
 

@@ -123,6 +123,7 @@ def test_a_channel_that_leaves_the_rig_leaves_its_tab_for_the_first(browser, ser
     is_selected(p, "keys")
     with served.rig.lock:
         del served.rig.chains["keys"]
+    served.push()  # as the agent pushes the restart that takes it
     expect(p.locator(".desk-rack").get_by_role("tab")).to_have_text(["board", "vocal", "Master"])
     is_selected(p, "board")
     expect(shown(p)).to_have_text(["overdrive", "octave", "delay"])
@@ -164,10 +165,12 @@ def test_the_tabs_stay_while_a_command_runs_as_the_strips_do(browser):
 
 
 def pedal(served, name, bypassed):
-    """A bypass made at Sushi by something that is not a page: the next
-    poll is the first any page hears of it (as test_ui_tabs.py's)."""
+    """A bypass made at Sushi by something that is not a page, a pedal:
+    the agent pushes it, and the page's read after the push is the first
+    any page hears of it (as test_ui_tabs.py's)."""
     with served.rig.lock:
         served.rig.bypassed[name] = bypassed
+    served.push()
 
 
 def unit(p, name):
