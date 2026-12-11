@@ -11745,6 +11745,27 @@ takes the plugins half alone. In the CI image with `plugins/` moved away,
 pass with no skip. `test_rigfile_live.py`, `test_blend_sushi.py`,
 `test_live_set_sushi.py` and `test_send_return.py` load no plugin and
 passed with `plugins/` away, so they keep their guard.
+
+**The stand-in agent closes a connection it takes as it closes.** A
+`PytestUnraisableExceptionWarning` came and went when `test_supervisor.py`
+and `test_ui_desk_rig.py` ran together. Traced to its source: a browser
+connecting while `Served.close` ran (seen in
+`test_start_opens_the_rigs_and_takes_them_over_from_the_rigs_name`, which
+closes one stand-in and opens another). asyncio takes a connection off the
+listening socket in one turn and makes its transport the next; made after
+the server had closed, the transport fails half-built with its socket open,
+and when the garbage collector found it later, in whatever test was
+running, its `__del__` raised `TypeError` on Python 3.13 and 3.14 (on 3.11
+it warns of an unclosed transport). Now `Served.close` stops accepting,
+lets a connection already taken become one of the server's, and only then
+closes the server, which closes it. Three turns, not one: before Python
+3.12, aiohttp's handler for a new connection starts a turn late, and still
+starting it held the shutdown for its whole timeout. A test forces the turn
+by holding the stand-in's loop while a client connects and the close is
+asked for; without the change it fails on 3.11, 3.13 and 3.14, and with it
+passes on all three. Not done: the warning made an error for
+`test_ui_desk_rig.py`, since an unraisable exception surfaces in whichever
+test is running when the collector runs, not the one that left it.
 *(2026-12-11)*
 
 **The rig file's MIDI map test, guarded as its peers are.**
