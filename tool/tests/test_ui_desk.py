@@ -873,6 +873,58 @@ def test_a_dial_dragged_neither_flickers_undo_nor_reads_it_until_it_rests(browse
         page.close()
 
 
+def test_a_write_slower_than_the_pause_mid_drag_is_waited_for_before_undo_is_read(browser):
+    """The pause before GET /undo is read (UNDO_READ_MS, 150 ms) was timed
+    from the last write that landed, so a write slower than it, sent as
+    the one before landed, had the page read Undo mid-drag. Now nothing is
+    read while a write of this page's is in flight, and the pause runs from
+    the last one landing with none outstanding. One write of a dial's drag
+    is held 600 ms before it goes."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        undo = p.locator(".desk-undo")
+        agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+        expect(undo).to_have_attribute("title", "Undo bypass delay")
+        p.evaluate("""() => {
+          window.__log = []; let n = 0;
+          const real = window.fetch;
+          window.fetch = async (path, opts = {}) => {
+            const method = opts.method || 'GET';
+            if (method === 'GET' && path === '/undo') window.__log.push(['read', performance.now()]);
+            if (method !== 'POST' || path !== '/live/parameter') return real(path, opts);
+            n += 1;
+            window.__log.push(['sent', performance.now(), n]);
+            if (n === 4) await new Promise((done) => setTimeout(done, 600));
+            const r = await real(path, opts);
+            window.__log.push(['landed', performance.now(), n]);
+            return r;
+          };
+        }""")
+        b = p.locator('.desk-dial[aria-label="overdrive Drive"]').bounding_box()
+        x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+        p.mouse.move(x, y)
+        p.mouse.down()
+        for i in range(1, 25):
+            p.mouse.move(x, y - 4 * i)
+            p.wait_for_timeout(40)
+        p.mouse.up()
+        p.wait_for_timeout(1500)  # rested: the one read, and a poll's
+        log = p.evaluate("() => window.__log")
+        sent = [entry for entry in log if entry[0] == "sent"]
+        landed = [entry[1] for entry in log if entry[0] == "landed"]
+        reads = [entry[1] for entry in log if entry[0] == "read"]
+        held_sent = next(t for what, t, n in sent if n == 4)
+        held_landed = next(entry[1] for entry in log if entry[0] == "landed" and entry[2] == 4)
+        assert held_landed - held_sent >= 600, (held_sent, held_landed)
+        assert len(landed) >= 6, landed
+        assert [t for t in reads if sent[0][1] < t < landed[-1]] == [], f"no read while a write is in flight: {log}"
+        after = [t for t in reads if t > landed[-1]]
+        assert after and after[0] - landed[-1] >= 145, f"read {after[:1]} ms, the last write landing at {landed[-1]}"
+        expect(undo).not_to_have_attribute("title", "Undo bypass delay")  # the dial's step, once read
+        page.close()
+
+
 def test_undo_pressed_before_the_page_reads_finds_nothing_left_and_says_so(browser):
     """A press while the step is stale waits for GET /undo; where that says
     there is nothing left (another page undid it all meanwhile) the line says
@@ -1890,6 +1942,7 @@ def test_a_poll_held_on_live_is_said_slow_from_four_seconds(browser):
         p = page.page
         held = []
         p.route("**/live", lambda route: held.append(route) if route.request.method == "GET" else route.continue_())
+        s.push()  # a push reads /live at once; else within 5 s, the stream open (A3)
         waited(p, lambda: len(held) == 1)
         asked = time.monotonic()
         said = p.locator(".desk-rig-measured")
