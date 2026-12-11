@@ -121,6 +121,56 @@ def _no_supervisor_asks_this_machines_pipewire(monkeypatch):
     monkeypatch.setattr(supervisor, "_links_now", lambda patchbay, running: {"linked": True, "missing": []})
 
 
+@pytest.fixture(scope="session")
+def page_files_origin():
+    """An origin that serves the page's own files, `/ui/<file>` from
+    `sushi_rig/ui/static/` as the agent does, and an empty page at `/`, and
+    nothing else: for the tests that only import rig.js and call it
+    (test_ui.py's `blank`), which need no agent. One for the session: the
+    files are read-only, and each test opens its own page. Anything else,
+    `/profiles` say, is a 404, so a test that needed the agent fails."""
+    import functools
+    import http.server
+    import threading
+
+    from sushi_rig.ui import UI_DIR
+
+    class Files(http.server.SimpleHTTPRequestHandler):
+        def translate_path(self, path):
+            path = path.split("?", 1)[0].split("#", 1)[0]
+            if not path.startswith("/ui/"):
+                return str(UI_DIR / "no such file")
+            return super().translate_path(path[len("/ui"):])
+
+        def do_GET(self):
+            if self.path.split("?", 1)[0] == "/":
+                body = b"<!doctype html><meta charset=utf-8><title>blank</title>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            super().do_GET()
+
+        def list_directory(self, path):
+            self.send_error(404)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Files, directory=str(UI_DIR)))
+    thread = threading.Thread(target=server.serve_forever, name="page-files", daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(10)
+        assert not thread.is_alive(), "the page files' server did not stop"
+
+
 @pytest.fixture
 def real_dump() -> dict:
     """The real `--dump-plugins` output captured from Sushi 1.3.0.
@@ -159,16 +209,61 @@ def frozen_root(tmp_path):
 SPREAD_ENV = "SUSHI_RIG_SPREAD"
 
 
+# The marker of a test that drives the page in Chromium: one that uses the
+# `browser` fixture (test_ui.py), however it gets it. Given here, from the
+# fixtures, so it cannot be forgotten. CI runs these in one job, in shards
+# (.github/workflows/ci.yml's `browser-tests`), and the rest in the others
+# (review A15; tests/test_ci_split.py holds the jobs to covering every test).
+BROWSER = "browser"
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--shard", default=None, metavar="K/N",
+        help="run only the K-th of N shares of the selected tests (1 <= K <= N); "
+             "the N shares of one selection are disjoint and together are all of it",
+    )
+
+
+def shard_of(nodeids, k: int, n: int) -> set:
+    """The K-th of N shares of `nodeids`: every N-th id in sorted order, so it
+    does not depend on the order tests are collected in, and each module's
+    tests, slow and quick, are spread over every share."""
+    if not 1 <= k <= n:
+        raise ValueError(f"--shard {k}/{n}: K must be 1 to N")
+    return set(sorted(nodeids)[k - 1 :: n])
+
+
+@pytest.hookimpl(hookwrapper=True)
 def pytest_collection_modifyitems(config, items):
-    """Leave the `spread` tests out unless `SUSHI_RIG_SPREAD=1`."""
+    """Around every other plugin's selection, `-m` and `-k` included. Before
+    it: mark each test that uses Chromium `browser`, so `-m` can read the
+    mark, and leave the `spread` tests out unless `SUSHI_RIG_SPREAD=1`.
+    After it: keep only `--shard`'s share of what is left."""
     import os
 
-    if os.environ.get(SPREAD_ENV) == "1":
-        return
-    left_out = [item for item in items if item.get_closest_marker("spread")]
-    if left_out:
-        config.hook.pytest_deselected(items=left_out)
-        items[:] = [item for item in items if not item.get_closest_marker("spread")]
+    for item in items:
+        if BROWSER in getattr(item, "fixturenames", ()):
+            item.add_marker(BROWSER)
+    if os.environ.get(SPREAD_ENV) != "1":
+        left_out = [item for item in items if item.get_closest_marker("spread")]
+        if left_out:
+            config.hook.pytest_deselected(items=left_out)
+            items[:] = [item for item in items if not item.get_closest_marker("spread")]
+    yield
+    shard = config.getoption("--shard")
+    if shard:
+        k, _, n = shard.partition("/")
+        if not (k.isdigit() and n.isdigit()):
+            raise pytest.UsageError(f"--shard {shard}: give it as K/N, say 2/6")
+        try:
+            keep = shard_of([item.nodeid for item in items], int(k), int(n))
+        except ValueError as e:
+            raise pytest.UsageError(str(e)) from None
+        others = [item for item in items if item.nodeid not in keep]
+        if others:
+            config.hook.pytest_deselected(items=others)
+            items[:] = [item for item in items if item.nodeid in keep]
 
 
 def pytest_terminal_summary(terminalreporter):

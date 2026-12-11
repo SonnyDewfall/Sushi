@@ -214,6 +214,111 @@ def test_no_sushi_at_all_is_not_the_probes_to_say():
     assert live.answers(f"127.0.0.1:{port}", deadline=1.0) is None
 
 
+class _GrpcSushi:
+    """A gRPC server answering Sushi's `GetSushiVersion` under its name on
+    the wire, as Sushi does: real gRPC, no elkpy, no Sushi. `hold` keeps
+    each call unanswered until it is set (or 5 s pass), so a server that
+    took the call and gives no answer can be stood for too. Records the
+    request bytes it was sent."""
+
+    def __init__(self, *, hold: bool = False):
+        import threading
+        from concurrent import futures
+
+        grpc = pytest.importorskip("grpc")
+        self.asked: list[bytes] = []
+        self.release = threading.Event()
+        if not hold:
+            self.release.set()
+
+        def version(request, context):
+            self.asked.append(request)
+            self.release.wait(5.0)
+            return b"\x0a\x051.3.0"  # GenericStringValue {value: "1.3.0"}
+
+        handler = grpc.method_handlers_generic_handler("sushi_rpc.SystemController", {
+            "GetSushiVersion": grpc.unary_unary_rpc_method_handler(
+                version, request_deserializer=lambda raw: raw, response_serializer=lambda raw: raw),
+        })
+        self.server = grpc.server(futures.ThreadPoolExecutor(max_workers=2), handlers=(handler,))
+        self.address = f"127.0.0.1:{self.server.add_insecure_port('127.0.0.1:0')}"
+        self.server.start()
+
+    def stop(self):
+        self.release.set()
+        self.server.stop(0).wait(5)
+
+
+def test_a_sushi_that_answers_its_version_is_asked_once_and_the_probe_returns():
+    """Against a real gRPC server under Sushi's names, with whatever elkpy
+    is installed: the probe reached into elkpy 1.3.0's own stub-making
+    (`grpc_gen`, `sushicontroller.sushi_proto`), which 1.4.0, the rig
+    container's, does not have, and every probe there failed with an
+    AttributeError, a 502 to `GET /live`. The stand-ins in the agent's tests
+    hid it; this makes the call for real."""
+    pytest.importorskip("elkpy")
+    sushi = _GrpcSushi()
+    try:
+        assert live.answers(sushi.address, deadline=2.0) is None
+        assert sushi.asked == [b""], "one GetSushiVersion, with an empty GenericVoidValue"
+    finally:
+        sushi.stop()
+
+
+def test_a_sushi_that_takes_the_call_and_never_answers_it_is_said_within_the_deadline():
+    """The same server, holding the call: gRPC took it, no answer came. The
+    listener above never accepts at all; this one is the hung Sushi a step
+    further on, past the connection, with the request read."""
+    import time
+
+    pytest.importorskip("elkpy")
+    sushi = _GrpcSushi(hold=True)
+    try:
+        started = time.monotonic()
+        with pytest.raises(live.SushiNotAnswering, match="gave no answer within 0.3s"):
+            live.answers(sushi.address, deadline=0.3)
+        assert time.monotonic() - started < 2.0
+        assert sushi.asked == [b""], "the call was made, and only once"
+    finally:
+        sushi.stop()
+
+
+def test_the_probe_without_elkpy_says_so_as_the_connect_would(monkeypatch):
+    """gRPC alone makes the call, but elkpy is still what the rig needs to
+    be read at all: without it the probe says `ElkpyMissing` (the agent's
+    500) before asking anything, as it did when it took elkpy's stubs, and
+    not 504 for a Sushi that may be fine."""
+    import sys
+
+    pytest.importorskip("grpc")
+    sushi = _GrpcSushi(hold=True)
+    monkeypatch.setitem(sys.modules, "elkpy", None)
+    try:
+        with pytest.raises(live.ElkpyMissing, match="pip install elkpy"):
+            live.answers(sushi.address, deadline=0.3)
+        assert sushi.asked == []
+    finally:
+        sushi.stop()
+
+
+def test_the_probes_call_is_the_one_elkpys_own_proto_declares():
+    """The probe names its call itself (`live.GET_SUSHI_VERSION`); this
+    holds that name to the proto of the elkpy installed, so a Sushi API that
+    renamed it is caught here, and not as a probe that is always refused
+    (UNIMPLEMENTED, which `answers` takes for an answer). The request is
+    sent as no bytes, which only a message with no fields allows."""
+    import re
+    from pathlib import Path
+
+    elkpy = pytest.importorskip("elkpy")
+    proto = (Path(elkpy.__file__).parent / "rpc" / "sushi_rpc.proto").read_text()
+    package = re.search(r"^package\s+([\w.]+)\s*;", proto, re.M).group(1)
+    service = re.search(r"service\s+SystemController\s*\{(.*?)\n\}", proto, re.S).group(1)
+    assert re.search(r"rpc\s+GetSushiVersion\s*\(\s*GenericVoidValue\s*\)", service)
+    assert live.GET_SUSHI_VERSION == f"/{package}.SystemController/GetSushiVersion"
+    assert re.search(r"message\s+GenericVoidValue\s*\{\s*\}", proto)
+
+
 def test_the_probe_is_a_short_deadline_beside_the_agents_long_one():
     from sushi_rig.agent import LIVE_TIMEOUT
 
