@@ -12103,7 +12103,13 @@ a second and taking the names inside that moment: the old test failed
 as on CI (by rig name and by start time); the new one passed 3 runs of
 3. 20 runs of the old test and 20 of the new under 4 busy loops: 60 of
 60 passed each (the old one failed once of 3 here on a cold first
-run). *(2026-12-09)*
+run). *(2026-12-09)* The same read failed on #362's CI run (by start
+time, on 3.11), on a branch without this fix. Its sibling in
+`test_ui_desk_ported_tabs.py`, a profile arriving under a drag, read the
+overdrive's plain names once after waiting only for them not to be the
+profile's, which none would satisfy too; it now waits for them to be drawn
+first. No failure of that one has been seen, so this is a guard, not a fix
+shown failing. *(2026-12-11)*
 
 *A route's handler waited on by sleeping.* Playwright runs a test's route
 and event handlers only inside its own calls, so `until`, which sleeps,
