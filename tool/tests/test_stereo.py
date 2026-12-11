@@ -96,7 +96,12 @@ MONO_SUMMING = "sushi.testing.mono_summing"
 # check of a rig with no reference to compare against (#144), which is it.
 BALANCE_DB = nulltest.BALANCE_DB
 
-needs_sushi = pytest.mark.skipif(not SUSHI.exists(), reason="needs the Sushi binary")
+# And the rig's plugins/: every config the compiler writes has the master's
+# limiter in it, which Sushi loads from there, as it does every plugin here.
+needs_sushi = pytest.mark.skipif(
+    not SUSHI.exists() or not (ROOT / "plugins").is_dir(),
+    reason="needs the Sushi binary and the rig's plugins",
+)
 
 
 def _rig_uris() -> list[str]:
@@ -270,6 +275,7 @@ def test_the_stereo_reverbs_are_the_manifests_reverbs_with_two_outputs():
     assert found == set(nulltest.STEREO_REVERBS)
 
 
+@pytest.mark.skipif(not (ROOT / "plugins").is_dir(), reason="the rig's plugins/ folder is not present (it is untracked)")
 @pytest.mark.slow
 def test_the_port_table_is_what_lilv_reads():
     """plugin-ports.txt, which the compiler decides the copies on, against
