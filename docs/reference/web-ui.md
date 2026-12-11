@@ -835,10 +835,13 @@ said as a refusal. That is not yet true of every 502 the agent gives
 with no code: a set past the agent's strict timeout ("may or may not
 have been applied"), Sushi gone during the change, and
 /live/parameters (the mix's knob, whose answer drops the code) may have
-landed too. #367, an agent change, marks each of those `not_held`. Mute all ("Not confirmed" on the line, past its 15 s limit
-as before), a pedal's assignment ("Not confirmed: A: …") and a unit's
-keys (remove, move, its pedal: "Not confirmed: " in the title) take the
-same decision.
+landed too. #367, an agent change, marks each of those `not_held`.
+Mute all ("Not confirmed" on the line, past its 15 s limit as before), a
+pedal's assignment ("Not confirmed: A: …"), a unit's keys (remove, move,
+its pedal: "Not confirmed: " in the title, and the line's "Not
+confirmed: move delay up" or "Not confirmed: remove delay", not "Not
+moved" or "Not removed", `R.failedTitle`) and the channel panel's Load,
+Remove and Reload (their titles) take the same decision.
 
 **Changes are pushed (#139).** While it is shown, the page holds
 `GET /events` open ([the agent](agent.md#pushed-changes)): a server-sent event

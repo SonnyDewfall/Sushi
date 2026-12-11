@@ -1588,7 +1588,7 @@ export function muteOutcome(muted, answer) {
   }
   if (writeUncertain(answer)) {
     return { ok: false, title: "Not confirmed",
-      reason: `${answer.reason || "no answer"}: ${which} may or may not have landed, the key shows what the agent says next` };
+      reason: `${answer.reason || "no answer"}: ${which} may or may not have landed: the key shows what the agent says next` };
   }
   if (!answer || !answer.ok) {
     return { ok: false, title: muted ? "Not muted" : "Not unmuted", reason: (answer && answer.reason) || "the agent did not answer" };
@@ -2819,6 +2819,15 @@ export function writeFailedWord(answer) {
 // and the reason, or "Not confirmed: " where it may have been done.
 export function failedLine(reason, uncertain = false) {
   return `${uncertain ? "Not confirmed" : "Refused"}: ${reason}`;
+}
+
+// The line's words for a write that failed, by the same decision: `word`
+// and what ("Not moved: delay up") for a refusal, "Not confirmed: " and
+// `verb` and what ("Not confirmed: move delay up") where it may have been
+// done (`writeUncertain`), so the line and the key's title agree (#366's
+// re-review).
+export function failedTitle(word, what, answer, verb = null) {
+  return writeUncertain(answer) ? `Not confirmed: ${verb ? `${verb} ` : ""}${what}` : `${word}: ${what}`;
 }
 
 // Sends a control's changes as they happen, one request in flight per control:

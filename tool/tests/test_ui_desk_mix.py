@@ -888,6 +888,26 @@ def test_remove_asks_on_its_own_key_and_a_second_press_removes(browser):
         page.close()
 
 
+def test_a_channel_remove_with_no_answer_says_not_confirmed_in_its_keys_title(browser):
+    """#366's re-review: the panel's Remove with its connection dropped may
+    have removed the channel, so its title says "Not confirmed: ", not
+    "Refused: ", as a unit's keys do (`R.failedLine`)."""
+    with Served(save=True) as s:
+        page = mix_page(browser, s)
+        p = page.page
+        opened(p, "vocal")
+        remove = chan_key(p, "remove")
+        p.route("**/remove", lambda route: route.abort() if route.request.method == "POST" else route.continue_())
+        remove.click()
+        expect(remove).to_have_text("Sure?")
+        remove.click()
+        expect(remove).to_have_class(re.compile(r"\bfailed\b"))
+        expect(remove).to_have_attribute("title", re.compile(r"\nNot confirmed: the agent did not answer"))
+        assert "Refused" not in remove.get_attribute("title")
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
 def test_a_removed_channels_panel_gives_the_focus_to_the_first_strip_shown_in_sight(browser):
     """Review of #303: the focus went to the oldest strip, not the first on
     the screen, and stayed out of sight. keys added and moved first, so

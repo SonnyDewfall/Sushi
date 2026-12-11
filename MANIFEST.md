@@ -11434,8 +11434,8 @@ lost · take 02", with how long; either lights Record red
 its 2 s deadline, "Sushi is not answering: …", is the same timeout as
 "Sushi did not answer within …" (`liveReadClass`), so a dismissal of the
 one holds as the agent's words turn into the other. The shapes are
-master's agent (#344, #347, the recorder's `space`), not in this branch: the tests
-build them, or stand them in on /health and GET /record. Tests: each
+master's agent (#344, #347, the recorder's `space`), not in this branch:
+the tests build them, or stand them in on /health and GET /record. Tests: each
 decision, and in Chromium the graph problem, links missing then not
 looked at, a take that stopped writing, and a Record refused for room;
 each fails without the change. With it, from #345's review: Mute all's
@@ -11445,4 +11445,14 @@ after the press has /health answered, and Messages keeps it
 (`R.unconfirmedOver`; tests: the decision, and on the desk with /health
 held then let go, failing without it). The two Mute tests of #366's
 review hold /health while they read the line, since it no longer stays.
-**Not run** on the rig, nor against master's agent. *(2026-12-11)*
+And from #366's re-review: a move's or remove's line said "Not moved" or
+"Not removed" where its key's title said "Not confirmed"; the line now
+takes the same decision ("Not confirmed: move delay up",
+`R.failedTitle`), and the channel panel's Load, Remove and Reload say
+"Not confirmed: " in their titles where they hard-coded "Refused: "
+(tests: the decision; a unit's Remove and a move answered 502
+`not_held`, which fail with the key's `uncertain` forced off and again
+with the old line words; the panel's Remove with its connection dropped,
+failing with "Refused: " put back). Mute's reason has a colon where it
+had a comma. **Not run** on the rig, nor against master's agent.
+*(2026-12-11)*
