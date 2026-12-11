@@ -348,6 +348,24 @@ class KeepBuffer:
             return f"nothing has reached it for {quiet:.1f} s"
         return None
 
+    def links_held(self) -> str | None:
+        """The buffer's own links checked against the graph (#361's
+        re-review: after an interface replug its columns recorded zeros, and
+        a keep of them passed `take check` once the silence's mark left the
+        window): cheaply (`links_missing`), and made again (`relink`) only
+        when one is gone. None while every link is held or was made again;
+        why not otherwise, the capture left running. An engine without the
+        two (a stand-in) is not checked."""
+        missing = getattr(self.engine, "links_missing", None)
+        relink = getattr(self.engine, "relink", None)
+        if not self.started or missing is None or relink is None or not missing():
+            return None
+        try:
+            relink(self.plan.stems)
+        except Exception as exc:  # noqa: BLE001 -- said by the arm, which goes on
+            return " ".join(str(exc).split()) or type(exc).__name__
+        return None
+
     def status(self) -> dict[str, Any]:
         held = self.held()
         stalled = self.stalled()
@@ -551,6 +569,13 @@ class SharedEngine:
             account["error"] = error
         else:
             account["error"] = self.buffer.tee_error if tee else ""
+        gone = getattr(self.buffer.engine, "shut_down", None)
+        said = gone() if gone is not None else ""
+        if said and not account["error"]:
+            # The server shut the client down while the take read it (#361's
+            # re-review): said as a take's own engine says it, not a take
+            # whose columns stopped with no problem.
+            account["error"] = said
         since_mark = account.pop("slowest_since_mark_us", None)
         if self._marked and since_mark is not None:
             account["slowest_callback_us"] = since_mark

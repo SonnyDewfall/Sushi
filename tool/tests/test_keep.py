@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -660,7 +661,11 @@ def test_a_keeps_write_runs_outside_the_lock_and_a_take_of_its_name_waits(duo, m
     real_save = KeepBuffer.save
 
     def save(self, paths, start, end):
-        seen["locked"] = recorder._lock.locked()
+        # Taken here first, bounded: a write under the lock would deadlock
+        # the calls below (it is not reentrant), and must fail, not hang.
+        seen["locked"] = not recorder._lock.acquire(timeout=1)
+        assert not seen["locked"], "the write holds the recorder's lock"
+        recorder._lock.release()
         seen["status"] = asked(recorder, {"op": "status", "run": duo})
         seen["same"] = asked(recorder, {"op": "start", "name": "late", "run": duo, "amp": None})
         seen["other"] = asked(recorder, {"op": "start", "name": "the-take", "run": duo, "amp": None})
@@ -668,8 +673,8 @@ def test_a_keeps_write_runs_outside_the_lock_and_a_take_of_its_name_waits(duo, m
 
     monkeypatch.setattr(KeepBuffer, "save", save)
     kept = asked(recorder, {"op": "keep", "name": "late", "run": duo, "amp": None})
-    assert kept["ok"] and kept["recording"] == "the-take"
     assert seen["locked"] is False, "the write held the recorder's lock"
+    assert kept["ok"] and kept["recording"] == "the-take"
     assert seen["status"]["keep"]["saving"] == ["late"] and seen["status"]["doing"] is None
     assert (seen["same"]["ok"], seen["same"]["code"]) == (False, "name")
     assert "being kept" in seen["same"]["reason"]
@@ -919,3 +924,152 @@ def test_a_link_made_again_that_never_shows_is_refused_after_trying(monkeypatch)
     with pytest.raises(CaptureError, match=f"should be fed by {JACK_NAME} alone"):
         engine.relink(stems)
     engine.stop()
+
+
+# --------------------------------------------------------------------------- #
+# #361's re-review
+# --------------------------------------------------------------------------- #
+
+def test_a_shared_take_whose_client_the_server_shut_down_says_so_and_its_keep_is_stale(duo):
+    """A take on its own engine says "the capture engine failed: … shut the
+    client down"; one reading the buffer's client says it too, and a keep
+    meanwhile is refused `stale`. The buffer is let go once the take stops,
+    not under it."""
+    keep_in(duo, KEEP_MIX)
+    recorder = RecorderCore(engine=Pushing, keep_engine=Dying, clock=FakeClock(), say=lambda m: None,
+                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc))
+    asked(recorder, {"op": "arm", "run": duo})
+    (engine,) = Held.made
+    engine.play(1000)
+    assert asked(recorder, {"op": "start", "name": "the-take", "run": duo, "amp": None})["ok"]
+    engine.play(100)
+    engine.gone = "the JACK/PipeWire server shut the client down: gone"
+    refused = asked(recorder, {"op": "keep", "name": "stale", "run": duo, "amp": None})
+    assert (refused["ok"], refused["code"]) == (False, "stale") and "once that take stops" in refused["reason"]
+    assert not (Path(duo["takes_dir"]) / "stale").exists(), "nothing was saved"
+    assert engine.stopped == 0 and recorder._keep is not None, "the take still reads it"
+    stopped = asked(recorder, {"op": "stop"})
+    assert any("the capture engine failed" in p and "shut the client down" in p for p in stopped["problems"])
+    asked(recorder, {"op": "arm", "run": duo})
+    assert engine.stopped == 1 and len(Held.made) == 2, "let go once the take stopped, and armed again"
+
+
+def test_close_waits_for_a_keep_still_being_written(duo, monkeypatch):
+    import threading
+
+    keep_in(duo, KEEP_MIX)
+    said = []
+    recorder = RecorderCore(engine=Pushing, keep_engine=Held, clock=FakeClock(), say=said.append,
+                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc))
+    asked(recorder, {"op": "arm", "run": duo})
+    Held.made[0].play(500)
+    inside, go = threading.Event(), threading.Event()
+    real_save = KeepBuffer.save
+
+    def save(self, paths, start, end):
+        inside.set()
+        assert go.wait(5), "the test never let the write go"
+        return real_save(self, paths, start, end)
+
+    monkeypatch.setattr(KeepBuffer, "save", save)
+    monkeypatch.setattr(recorder_process, "KEEP_CLOSE_S", 3.0)  # bounded, should it never be woken
+    kept = {}
+    keeping = threading.Thread(target=lambda: kept.update(
+        asked(recorder, {"op": "keep", "name": "late", "run": duo, "amp": None})), daemon=True)
+    keeping.start()
+    assert inside.wait(5)
+    closing = threading.Thread(target=recorder.close, daemon=True)
+    closing.start()
+    closing.join(0.3)
+    assert closing.is_alive(), "close returned with the keep still being written"
+    began = time.monotonic()
+    go.set()
+    closing.join(5)
+    keeping.join(5)
+    assert not closing.is_alive() and kept["ok"]
+    assert time.monotonic() - began < 2, "close was woken by the keep's end, not its timeout"
+    assert load_take(Path(duo["takes_dir"]) / "late").complete
+    assert recorder._keep is None
+
+
+def test_close_gives_up_on_a_keep_after_keep_close_s_and_says_so(duo, monkeypatch):
+    import threading
+
+    keep_in(duo, KEEP_MIX)
+    said = []
+    recorder = RecorderCore(engine=Pushing, keep_engine=Held, clock=FakeClock(), say=said.append,
+                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc))
+    asked(recorder, {"op": "arm", "run": duo})
+    monkeypatch.setattr(recorder_process, "KEEP_CLOSE_S", 0.1)
+    recorder._keeping.add("stuck")  # a write that never ends
+    done = threading.Thread(target=recorder.close, daemon=True)
+    done.start()
+    done.join(5)
+    assert not done.is_alive() and any("stuck still being kept after 0.1 s" in m for m in said)
+
+
+class Linked(Held):
+    """A buffer's engine whose links a test drops (`missing`), and which
+    counts each `relink`, failing with `fail` when set."""
+
+    def __init__(self, rate, quantum):
+        super().__init__(rate, quantum)
+        self.missing, self.relinked, self.fail = [], 0, None
+
+    def links_missing(self):
+        return list(self.missing)
+
+    def relink(self, stems):
+        self.relinked += 1
+        if self.fail is not None:
+            raise CaptureError([self.fail])
+        self.missing = []
+
+
+def test_each_arm_checks_the_buffers_own_links_and_makes_a_dropped_one_again(duo):
+    keep_in(duo, KEEP_MIX)
+    said = []
+    recorder = RecorderCore(engine=Pushing, keep_engine=Linked, clock=FakeClock(), say=said.append,
+                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc))
+    asked(recorder, {"op": "arm", "run": duo})
+    (engine,) = Held.made
+    asked(recorder, {"op": "arm", "run": duo})
+    assert engine.relinked == 0, "nothing made while every link holds"
+    engine.missing = ["system:capture_1"]
+    asked(recorder, {"op": "arm", "run": duo})
+    assert engine.relinked == 1 and engine.missing == []
+    engine.missing, engine.fail = ["system:capture_1"], "no JACK port is called 'system:capture_1'"
+    first = asked(recorder, {"op": "arm", "run": duo})["keep"]
+    asked(recorder, {"op": "arm", "run": duo})
+    assert "no JACK port" in first["links"]
+    assert len([m for m in said if "links could not be made again" in m]) == 1, "said once, not every arm"
+    engine.fail = None
+    assert "links" not in asked(recorder, {"op": "arm", "run": duo})["keep"]
+
+
+def test_the_buffers_own_dropped_link_is_made_again_against_the_jack_stand_in(monkeypatch):
+    from jack_fake import JACK_NAME, FakeJack
+
+    from sushi_rig.capture import CaptureEngine
+
+    jack = FakeJack(levels={JACK_NAME: 0.5, "sushi:audio_output_0": 0.25})
+    jack.install(monkeypatch)
+    stems = ((Stem("guitar", PROCESSED, "sushi:audio_output_0"), 1), (Stem("guitar", DRY, JACK_NAME), 1))
+    engine = CaptureEngine(48000, 256, settle_s=0.0, link_retry_s=0.0, client_name="sushi-rig-keep")
+    buffer = KeepBuffer(SimpleNamespace(stems=stems, sample_rate=48000, quantum=256, takes_dir=None,
+                                        config={}, rig_path=None),
+                        "stems", 1, engine, poll_s=None, clock=FakeClock())
+    buffer.start()
+    (client,) = jack.clients
+    dry = client.inports[1]
+    assert engine.links_missing() == [] and buffer.links_held() is None
+    before = len(jack.connected)
+    assert buffer.links_held() is None and jack.connected[before:] == [], "nothing made while held"
+    del client.links[dry.name]  # gone with the interface
+    assert engine.links_missing() == [JACK_NAME]
+    assert buffer.links_held() is None
+    assert jack.connected[before:] == [(JACK_NAME, dry.name)] and engine.links_missing() == []
+    del client.links[dry.name]
+    del jack.ports[JACK_NAME]
+    assert f"no JACK port is called '{JACK_NAME}'" in buffer.links_held()
+    buffer.stop()

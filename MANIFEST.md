@@ -11767,4 +11767,9 @@ and it is armed again; a keep's write runs outside the recorder's lock and
 the amp's, and a pedal's outside the MIDI lock; a shared take's errors and
 slowest callback are its own window's. 30 more mutants, all caught. **Not
 run**: the re-link after a real replug, the stall on a real server shutdown,
-the arm's cost on the rig. *(2026-12-11)*
+the arm's cost on the rig. *(2026-12-11)* After re-review: two tests that
+hung under their mutant now fail within seconds; a take sharing a client the
+server shut down says so, and a keep meanwhile is refused `stale`; the
+recorder's close waits for a keep still writing; each arm looks at the
+buffer's own links and makes a dropped one again. 12 more mutants, all
+caught, none by a hang. **Not run**: the arm's link look on the rig.

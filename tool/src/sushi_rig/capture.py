@@ -797,6 +797,19 @@ class CaptureEngine:
         a capture that will never be called again (keep.py's `stalled`)."""
         return self._shutdown
 
+    def links_missing(self) -> list[str]:
+        """The sources whose link to this running capture is gone, by the
+        port each was linked to at the start (or the last `relink`), or []
+        while each is in place or the capture is not running: one read of
+        each port's links, and nothing matched or made, so it is cheap
+        enough for the keep buffer's arm every 2 s (#361's re-review: a
+        replug left the buffer's own columns at zeros)."""
+        client, ports = self._client, list(self._ports)
+        if client is None or self._shutdown or len(ports) != len(self._sources):
+            return []
+        return [source for source, port in zip(self._sources.values(), ports)
+                if source not in [p.name for p in client.get_all_connections(port)]]
+
     def relink(self, stems: Sequence[tuple[Stem, int]]) -> None:
         """For a take that reads this running capture rather than opening
         its own (keep.py's `SharedEngine`): what `start` checks at every

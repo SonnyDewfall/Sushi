@@ -2365,11 +2365,19 @@ client is opened and no memory held.
   buffer's client, each of the plan's sources is matched by name, the rate and
   quantum checked, and each link read back and made again where it went (an
   interface replugged takes its links with it); a take whose links cannot be
-  made is refused with why, as a take on its own client is.
+  made is refused with why, as a take on its own client is. The buffer's own
+  links are looked at on every arm too, one read of each port's links, and
+  made again where one went; one that cannot be is said once, and in
+  `keep.links` while it lasts.
 - **A buffer whose capture stopped** (the server shut its client down, or
   nothing has reached it for 2 s) is `stalled`: a keep is refused `stale` and
   saves nothing, since what it holds is old, and the next arm starts it again,
-  empty.
+  empty. While a take reads it, the keep is refused all the same, the take
+  stops saying "the capture engine failed: …" as a take on its own client
+  does, and the buffer is started again once that take has stopped.
+- **The recorder stopping** (a `down`) finishes a running take, then waits
+  for a keep still being written, 20 s at most (`KEEP_CLOSE_S`), and says
+  one it left unfinished.
 - **Refused**, each with a `code`: `busy`, `no_rig`, `v1`, `no_recorder`
   (409); `not_armed` (409: keep is off, or the buffer could not be armed, with
   why), `empty` (409: nothing held yet), `space` (409: less room than the keep
@@ -2381,7 +2389,8 @@ client is opened and no memory held.
   `keep`: `state` (`off`, `filling`, `ready`, `stalled` or `error`), `mode`,
   `length_s`, and while armed `held_s` and `stems`; `reason` when off, stalled
   or in error, `note` for a change put off until a running take that reads the
-  buffer stops, and `saving`, the names of keeps being written. A take's own
+  buffer stops, `links` while one of its links cannot be made again, and
+  `saving`, the names of keeps being written. A take's own
   `doing` is never a keep's. `/health`'s `agent.keep` is `{buffer, last}`: what
   the last arm said, `null` when none was sent (always, with keep off) and once
   an arm has turned it off, and the last keep this agent made.

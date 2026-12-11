@@ -118,6 +118,10 @@ STATUS_TIMEOUT = 3.0
 # How long a status's refusal stands before it is planned again with the
 # files unchanged (`Core._available`): the graph changes without them.
 REPLAN_S = 5.0
+# How long the recorder's `close` waits for a keep still being written
+# (#361's re-review): a keep of 120 s and 8 columns wrote in about 0.3 s on
+# a dev machine; the rig's card is slower, by a factor not measured.
+KEEP_CLOSE_S = 20.0
 START_TIMEOUT = 20.0
 STOP_TIMEOUT = 20.0
 # A keep (#225) writes up to 120 s of every stem and syncs it, all at once:
@@ -328,6 +332,7 @@ class RecorderCore:
         # once at the process's start: what a status says without making one.
         self.engine_problem = engine_problem
         self._lock = threading.Lock()  # one start or stop at a time
+        self._kept = threading.Condition(self._lock)  # a keep's write ended: `close` waits on it
         self._take: _Take | None = None
         self.doing: str | None = None  # "starting" or "stopping", read by a status
         self._plan: tuple[tuple, dict[str, Any], float] | None = None  # (Run.key, what a status says, when)
@@ -626,6 +631,12 @@ class RecorderCore:
         None when no take was running."""
         finished = self.stop("the recorder stopping") if self._take is not None else None
         with self._lock:
+            # A keep still writing is waited for, `KEEP_CLOSE_S` at most
+            # (#361's re-review): the process ending under it left its take
+            # unfinished, `complete: false`.
+            if not self._kept.wait_for(lambda: not self._keeping, timeout=KEEP_CLOSE_S):
+                self.say(f"stopping with {', '.join(sorted(self._keeping))} still being kept after "
+                         f"{KEEP_CLOSE_S:g} s: left unfinished")
             self._disarm()
         return finished
 
@@ -733,6 +744,15 @@ class RecorderCore:
             self._disarm()
             self._keep_said = keep_error(mode, seconds, NoEngine(self.engine_problem).message)
             return
+        if self._keep is not None and not self._sharing():
+            # Its own links (#361's re-review), cheaply while they hold.
+            unlinked = self._keep.links_held()
+            if unlinked != self._keep_said.get("links"):
+                if unlinked:
+                    self.say(f"the keep buffer's links could not be made again: {unlinked}")
+                    self._keep_said["links"] = unlinked
+                else:
+                    self._keep_said.pop("links", None)
         try:
             stamp = os.stat(machine)
             key = (run.key(), str(machine), stamp.st_mtime_ns, stamp.st_size)
@@ -808,16 +828,20 @@ class RecorderCore:
         from .transport import NOT_MEASURED, SUBTYPE
 
         with self._lock:
-            if self._keep is not None and not self._sharing():
-                stalled = self._keep.stalled()
-                if stalled:
-                    # Refused rather than saved: what it holds is from
-                    # before its capture stopped (#361's review). `_arm`
-                    # arms it again, empty.
-                    self._arm(run)
+            stalled = self._keep.stalled() if self._keep is not None else None
+            if stalled:
+                # Refused rather than saved: what it holds is from before
+                # its capture stopped (#361's review), a take reading it or
+                # not (its re-review). `_arm` arms it again, empty, once no
+                # take reads it.
+                if self._sharing():
                     return refusal("stale", f"the keep buffer stopped capturing ({stalled}), so what it "
-                                            "held is old and was not kept; it is armed again, and fills "
-                                            "from now")
+                                            "held is old and was not kept; the take reading it says so "
+                                            "too, and it is armed again once that take stops")
+                self._arm(run)
+                return refusal("stale", f"the keep buffer stopped capturing ({stalled}), so what it "
+                                        "held is old and was not kept; it is armed again, and fills "
+                                        "from now")
             self._arm(run)
             buffer = self._keep
             if buffer is None:
@@ -890,6 +914,7 @@ class RecorderCore:
         finally:
             with self._lock:
                 self._keeping.discard(name)
+                self._kept.notify_all()  # `close`, waiting for it
         said = f"kept {name}: {summary['seconds']} s"
         if summary["problems"]:
             said += f" — {len(summary['problems'])} problem(s): {summary['problems'][0]}"

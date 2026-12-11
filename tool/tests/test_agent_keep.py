@@ -249,7 +249,15 @@ def test_a_pedals_keep_does_not_hold_the_midi_lock_while_it_is_written(root):
 
     async def test(client):
         agent._midi["last"] = {"action": "d: Keep that"}
-        await agent._midi_act_locked(agent._midi_generation, midi_listener.KeepThat("d"), 0)
+        # Bounded: a keep awaited where the press is acted on would wait on
+        # `release` for ever, so it is a failure after a second, not a hang.
+        act = asyncio.ensure_future(
+            agent._midi_act_locked(agent._midi_generation, midi_listener.KeepThat("d"), 0))
+        done, _ = await asyncio.wait({act}, timeout=1)
+        if act not in done:
+            release.set()
+            await act
+            pytest.fail("the press waited for the keep's write")
         await asyncio.sleep(0)
         assert entered == ["d"] and not agent._midi_lock.locked(), "the MIDI lock held for the keep's write"
         release.set()
