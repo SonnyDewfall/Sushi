@@ -869,9 +869,12 @@ def test_a_rig_with_a_midi_map_loads_in_sushi_with_its_mappings(tmp_path):
     it: a volume's heel and a mute) and still loads the rig. (A blend was
     the two mappings on the sends' gain here until #267 made it the
     agent's: a volume is what maps a send's gain now.) Headless, through `verify`, which also reads
-    every send's destination back. Every chain is emptied first, the
-    master's included: a made-up LV2 URI fails to load with "Failed to load
-    tracks", which is how the first version of this test failed in CI."""
+    every send's destination back. Every chain the rig names is emptied
+    first, the master's included: a made-up LV2 URI fails to load with
+    "Failed to load tracks", which is how the first version of this test
+    failed in CI. What the compiler adds itself stays, the master's limiter
+    and the guitar's tuner, so Sushi still loads those from the rig's
+    plugins/, which `needs_sushi` asks for."""
     from sushi_rig.verify import verify
 
     rig = parse_rig(_midi_rig([
