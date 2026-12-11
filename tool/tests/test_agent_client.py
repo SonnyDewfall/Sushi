@@ -109,6 +109,26 @@ def test_status_through_the_agent_says_what_status_says_and_the_crashes_too():
     assert "  PROBLEM    the group holder died" in text
 
 
+def test_status_through_the_agent_says_why_the_sleep_lock_is_dead_and_where_its_log_is():
+    """#339's re-review: the sleep lock's exit (B6) is not in `crashed`, so
+    `status` printed only the state file's "(DEAD)" for it. It says what
+    that means and where the log is."""
+    running = {
+        "verdict": "running", "running": True, "message": "board, up 5s",
+        "config": "/c/board.json", "rig": None, "pgid": 4000, "amp_model": None,
+        "log_dir": "/logs", "children": {"sleep-lock": {"pid": 4003, "alive": False},
+                                         "sushi": {"pid": 4002, "alive": True}},
+    }
+    health = {"rig": running, "agent": {"supervisor": {"crashed": [], "problems": [], "note": None,
+        "sleep_lock_lost": {"name": "sleep-lock", "pid": 4003, "returncode": 1, "signal": None, "at": "T",
+                            "log": "/logs/sleep-lock.log",
+                            "means": "the sound is unaffected, but nothing now stops this machine sleeping"}}}}
+    text = agent_client.status_text(health)
+    assert ("  NO LOCK    sleep-lock (pid 4003) exited 1 at T: the sound is unaffected, but nothing now "
+            "stops this machine sleeping — see /logs/sleep-lock.log") in text, text
+    assert "CRASHED" not in text
+
+
 def test_status_through_an_agent_from_before_262_says_nothing_of_its_tuner():
     """Back-compat for #262: an agent still running the code from before can
     hold a rig with fmit and a crash of it. `status` asked of it from an

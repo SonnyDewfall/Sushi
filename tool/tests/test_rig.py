@@ -707,6 +707,43 @@ def test_only_the_audio_path_is_mandatory(plan_args):
     assert optional == {"qpwgraph"}
 
 
+def test_the_sleep_lock_is_planned_first_optional_and_blocking_sleep_idle_and_the_lid(plan_args):
+    """The rig review of 4 Dec (B6): nothing kept the laptop awake while a
+    rig was up, so sleeping, or closing the lid, stopped the sound. Asked
+    for, the sleep lock is the first child, optional (a lock logind refuses
+    still leaves a rig that plays), and holds logind's block inhibitor on
+    sleep, idle and the lid switch for as long as it runs, never waiting
+    on a password prompt nobody sees (the review of #339). Not asked for,
+    it is not planned."""
+    root, config = plan_args
+    children = plan_children(root, config, amp_project=root / "amp.carxp",
+                             recorder_socket=root / "recorder.sock", sleep_lock=True)
+    assert _names(children) == ["sleep-lock", "qpwgraph", "recorder", "sushi", "amp"]
+    lock = children[0]
+    assert lock["optional"] is True
+    assert lock["command"] == [
+        "systemd-inhibit", "--no-ask-password", "--what=sleep:idle:handle-lid-switch", "--who=sushi-rig",
+        "--why=a rig is up", "--mode=block", "sleep", "infinity"]
+    assert "env_set" not in lock, "not an audio client: no quantum to ask for"
+    assert "sleep-lock" not in _names(plan_children(root, config))
+
+
+def test_a_launch_plans_the_sleep_lock(runtime, monkeypatch, tmp_path, frozen_root):
+    """What `up` and the agent start, `prepare_launch`, asks for the sleep
+    lock (B6): a real frozen rig, compiled and wired against the captured
+    graph."""
+    from sushi_rig import patchbay
+
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: CAPTURED_DUMP)
+    monkeypatch.setattr(rig, "checkout_root", lambda: frozen_root)
+    monkeypatch.setattr(rig, "port_is_open", lambda *a, **k: False)
+    folder = stand_in_plugins(tmp_path / "plugins")
+    monkeypatch.setattr(rig, "plugins_folder", lambda root: folder)
+    launch = rig.prepare_launch("electric-clean", amp=True, warn=lambda w: None, machine=str(MACHINE))
+    assert _names(launch.children)[:2] == ["sleep-lock", "qpwgraph"]
+    assert launch.children[0]["command"][0] == "systemd-inhibit"
+
+
 def test_commands_carry_no_shell_metacharacters(plan_args):
     """Every command is a list passed straight to exec, never a shell string —
     so a config or path containing a space or a quote cannot turn into
