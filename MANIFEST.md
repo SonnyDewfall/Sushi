@@ -11204,3 +11204,14 @@ was 15 (2 of 2) and the new one passed 2 of 2; 20 of 20 under 4 busy
 loops. **For the next merge of master into this stack**: master changed
 that test in `test_ui_broken_meters.py`, which the desk removed from it;
 keep the removal, since the port here carries the change. *(2026-12-11)*
+
+The stale press whose read fails, again: it failed once in 17 on a desk
+branch without the change above, "Undone: pedal" for "Sushi not
+answering". The path there is the one that change closes: the cuff's
+write landed in the page after the test had let reads go, and the read
+the press then asked for was a real one. With the agent answering the
+cuff's write 0.3 s after making it, the test as it was failed 3 runs of
+3 with those words; as it is now, it passed 6 of 6 with the write 0.15,
+0.3 and 0.6 s late, and 20 of 20 under 4 busy loops. Nothing more to
+change: a branch with the flake takes the fix by merging this one.
+*(2026-12-11)*
