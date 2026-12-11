@@ -1,9 +1,11 @@
 # Builds the "dummy rig" image (ci/Dockerfile) and runs, inside it, the checks
-# that need a real Sushi or a system lilv: the WHOLE pytest suite,
-# `sushi-rig verify --all`, and `sushi-rig nulltest --all` against the sound
-# references in config/sound/ and tool/tests/fixtures/sound/ (the frozen rigs',
-# #144). ci.yml runs the fast suite on a bare runner, where
+# that need a real Sushi or a system lilv: the pytest suite less the browser
+# tests, `sushi-rig verify --all`, and `sushi-rig nulltest --all` against the
+# sound references in config/sound/ and tool/tests/fixtures/sound/ (the frozen
+# rigs', #144). ci.yml runs the fast suite on a bare runner, where
 # the lilv- and Sushi-guarded tests skip; this job is the only place they run.
+# The browser tests (marker `browser`) need neither, and run in ci.yml's
+# browser-tests job, which fails on any skip as this one does (review A15).
 # Between the two workflows every test must run somewhere
 # (docs/reference/testing.md), so a test that skips here is a failure, not a
 # footnote.
@@ -48,7 +50,7 @@ jobs:
   slow:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Fetch Sushi
         env:
@@ -84,11 +86,23 @@ jobs:
             exit 1
           fi
 
-      - name: Full suite
+      - name: Suite less the browser tests
         run: |
           set -o pipefail
           status=0
-          docker run --rm sushi-rig-ci pytest -rs 2>&1 | tee suite.log || status=$?
+          # `python -m pytest`, as ci.yml and the rig run it, not the `pytest`
+          # script: elkpy 1.3.0 (the `live` extra's pin) compiles Sushi's proto
+          # when a controller is constructed, into the working directory, and
+          # imports it from sys.path, where only `-m` puts that directory.
+          # Under the script, the tests that construct one fail with "No
+          # module named 'sushi_rpc_pb2'".
+          # Not the browser tests, which ci.yml's browser-tests job runs, all
+          # of them, failing on any skip; a browser test that is also slow
+          # needs Sushi, so it stays here (there are none today). They were
+          # most of this step's time (review A15).
+          # PY_COLORS=0: plain skip lines for the `^SKIPPED` check below
+          # (a coloured one starts with an escape); read before FORCE_COLOR.
+          docker run --rm -e PY_COLORS=0 sushi-rig-ci python -m pytest -rs -m "not browser or slow" 2>&1 | tee suite.log || status=$?
           # A null-test render retried after gx_detune_'s known NaN passes, and
           # says so at the end of the run, one `RETRIED-NAN:` line per retry
           # (render.RETRIED_PREFIX, conftest); this puts it on the check run
@@ -100,7 +114,7 @@ jobs:
             echo "::warning title=${retries} render(s) retried after a NaN::$(grep '^RETRIED-NAN: ' suite.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           fi
           if [ "$status" != 0 ]; then
-            echo "::error title=Full suite failed::$(tail -n 40 suite.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            echo "::error title=Suite failed::$(tail -n 40 suite.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
             exit 1
           fi
           # The guards (needs_sushi, needs_lilv, importorskip) skip themselves
@@ -218,7 +232,7 @@ jobs:
 
       - name: Upload the stale rigs' candidate references
         if: ${{ !cancelled() && hashFiles('stale-candidates/*.yaml') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: stale-sound-references
           path: stale-candidates/
@@ -270,7 +284,7 @@ jobs:
 
       - name: Upload candidate references
         if: failure() && steps.nulltest.outcome == 'failure'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sound-reference-candidates
           path: sound-candidates/

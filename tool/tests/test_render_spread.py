@@ -44,7 +44,7 @@ what it was written to (MANIFEST, 2026-11-03), so it is marked `spread` and
 deselected unless `SUSHI_RIG_SPREAD=1` (conftest): not skipped, which the
 container job would fail on. To print the table again, in the image:
 
-    docker run --rm -e SUSHI_RIG_SPREAD=1 sushi-rig-ci pytest -rs -m spread
+    docker run --rm -e SUSHI_RIG_SPREAD=1 sushi-rig-ci python -m pytest -rs -m spread
 
 What runs by default is the guard, `test_the_octave_up_renders_only_its_known_nan`:
 gx_detune_ an octave up alone, `GUARD_RENDERS` times, with the same assertion.

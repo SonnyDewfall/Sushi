@@ -1122,6 +1122,36 @@ def test_sushi_gone_while_up_is_said_again_once_it_has_come_back_and_gone_again(
     assert capsys.readouterr().err.count("the rig is up but Sushi is not reachable") == 2
 
 
+def test_sushi_gone_while_up_is_said_once_however_its_words_change_from_poll_to_poll(capsys):
+    """Found by CI's leg on the rig's Python and elkpy (#331): gRPC names the
+    address it tried last, `ipv6:%5B::1%5D` one poll and `ipv4:127.0.0.1`
+    the next, and the line was keyed on its words, so it was said again at
+    each change, three times in three polls. Once an outage, in the words it
+    began with."""
+    elkpy_errors = pytest.importorskip("elkpy.sushierrors")
+    agent, fake = live_agent()
+    v6 = ("failed to connect to all addresses; last error: UNKNOWN: ipv6:%5B::1%5D:46625: "
+          "Failed to connect to remote host: Connection refused")
+    v4 = ("failed to connect to all addresses; last error: UNKNOWN: ipv4:127.0.0.1:46625: "
+          "Failed to connect to remote host: Connection refused")
+
+    async def go():
+        async with TestClient(TestServer(agent.app())) as client:
+            statuses = []
+            for words in (v6, v4, v6, v4):
+                fake.fail = elkpy_errors.SushiUnavailableError(words, "")
+                statuses.append((await client.get("/live")).status)
+            return statuses
+
+    assert asyncio.run(go()) == [503, 503, 503, 503]
+    said = [line for line in capsys.readouterr().err.splitlines()
+            if "the rig is up but Sushi is not reachable" in line]
+    assert len(said) == 1, said
+    assert "ipv6:%5B::1%5D:46625" in said[0], "the words it began with"
+    assert agent.last_error["message"].endswith(v4.split("UNKNOWN: ")[1] + "', '')"), \
+        "/health says what it says now"
+
+
 def unreachable_agent(runner=None):
     """An agent over FakeLive whose rig `state["rig"]` describes, and a way
     to make Sushi go and come back."""
@@ -1595,14 +1625,17 @@ def test_a_missing_elkpy_is_the_agents_install_not_sushi_and_is_not_a_bad_gatewa
     from sushi_rig.live import ElkpyMissing
 
     agent, fake = live_agent()
-    fake.fail = ElkpyMissing("elkpy not found. Install it into the tool's venv: pip install elkpy")
+    fake.fail = ElkpyMissing(
+        "elkpy not found. Install the pinned one into the tool's venv, "
+        'from the checkout: pip install -e "tool[live]"'
+    )
     for method, path, body in [
         ("GET", "/live", None),
         ("POST", "/live/bypass", {"processor": "drive", "bypassed": True}),
     ]:
         status, answer = call(agent, method, path, json=body)
         assert status == 500
-        assert "pip install elkpy" in answer["reason"]
+        assert 'pip install -e "tool[live]"' in answer["reason"]
     assert call(agent, "GET", "/rig")[0] == 200, "and the agent is still serving"
     assert call(agent, "GET", "/health")[1]["agent"]["last_error"]["kind"] == "live"
     fake.fail = None
