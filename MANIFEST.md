@@ -11781,3 +11781,49 @@ it too. Here, with neither: both skip. In the CI image with `plugins/`
 moved away: the old test failed with those words, and the new one
 skips. In the CI image as it is: both run and pass, so the container
 job, which fails on any skip, still runs them. *(2026-12-11)*
+
+**Keep that: the last minute or so of playing, saved as a take (#225).**
+*Before:* a take recorded only what was played after RECORD; something
+good played with nothing recording was gone. *Now:* a machine file's
+`recorder: {keep: off|mix|stems, keep_seconds: 60–120}`, `off` by default,
+turns on a buffer in the recorder (`keep.KeepBuffer`): planned as a take is,
+through a JACK client of its own (`sushi-rig-keep`), holding the last
+`keep_seconds` (90 by default) of the master (`mix`) or every stem (`stems`)
+in a history nothing drains, started again, empty, when the rig, its stems,
+the quantum or the setting changes. With it off nothing is armed: no
+client, no ports, no memory, and the agent sends the recorder nothing new.
+`POST /record/keep {"name"?}` saves it as a take of its own, named, finished
+and checked like any other, written oldest first straight from the live
+history (no copy), with `kept: {seconds, mode}` in take.yaml and
+`recorded_at` when the playing began; a running take carries on, and a take
+started while the buffer runs reads its client. The take's capture counts
+xruns, skipped blocks, quantum changes, engine errors and silent blocks
+inside the kept window only, from marks in the history; a write overtaken
+by playing is cut and says so. Refused `not_armed`, `empty`, `space`,
+`name`. `GET /record` carries `keep`, /health `agent.keep`; the agent arms
+every 2 s while keep is on, and at once after a lifecycle command. A
+switch's `job: keep` (in `machine.JOBS`, bound to no switch by any file)
+does the same from a pedal, and PEDALS names it "Keep that". Each piece was
+shown failing with it taken out (28 mutants, all caught). **Not run**: any
+of it on the rig. The engines were stood in; the buffer's xruns over a long
+session at quantum 128 (mix and 8 columns, on and off), the free memory it
+leaves, a keep's write time while playing, a real keep through `take
+check`, an FBV press and a switch re-arming it all need the rig. The page's
+button is not built. After review: keep turned off while a take reads the
+buffer is sent until the recorder answers off, so the client and its memory
+go when the take stops; the recorder parses the machine file only when a
+stat of it changes, and the agent, with keep off, makes one stat per arm; a
+take sharing the client matches, checks and re-links its ports as any take
+does; a buffer whose capture stopped is `stalled`, its keep refused `stale`
+and it is armed again; a keep's write runs outside the recorder's lock and
+the amp's, and a pedal's outside the MIDI lock; a shared take's errors and
+slowest callback are its own window's. 30 more mutants, all caught. **Not
+run**: the re-link after a real replug, the stall on a real server shutdown,
+the arm's cost on the rig. *(2026-12-11)* After re-review: two tests that
+hung under their mutant now fail within seconds; a take sharing a client the
+server shut down says so, and a keep meanwhile is refused `stale`; the
+recorder's close waits for a keep still writing, 2.5 s at most, inside the
+`down`'s SIGTERM; each arm, a take sharing or not, looks at the buffer's
+own links and makes a dropped one again, a look that fails as the graph
+changes said and not fatal. 15 more mutants, all caught, none by a hang.
+**Not run**: the arm's link look on the rig.

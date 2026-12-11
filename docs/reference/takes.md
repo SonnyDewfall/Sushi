@@ -83,6 +83,12 @@ recorded" of one that holds no audio. A take written before 2026-11-02 could say
 falls behind, the stems lose the same frames together and stay aligned, and
 `take.yaml` lists where audio was lost.
 
+**A take Keep that saved** (#225, [the agent](agent.md#keep-that-225)) is
+the same folder, with only the stems its buffer held (`master.wav` alone for
+`keep: mix`), and `kept: {seconds, mode}` in its `take.yaml`, whose
+`recorded_at` is when the playing it holds began. Its `capture` counts what
+went wrong within the kept window alone.
+
 ## Names
 
 A take's name follows the rule rigs and configs share (lowercase letters,

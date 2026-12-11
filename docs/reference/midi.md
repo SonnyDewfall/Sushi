@@ -88,7 +88,7 @@ controller without one (the MPD218's entry) is read as it always was.
 | `kind` | every control | `switch` (a footswitch) or `expression` (a pedal that sweeps) |
 | `behaviour` | a switch | `momentary`: 64 or more when pressed and less when let go. `single`: one message a press, whatever its value. `latching`: its value alternates on each press |
 | `range` | an expression pedal | `[heel, toe]`, what it sends at either end, whole numbers 0 to 127; `[0, 127]` if left out. Informational, but for the heel: see [the volume](#a-pedal-on-a-channels-volume) |
-| `job` | a switch | `next` (`next-rig` is the same, by its old name) or `mute-all`, and `previous-rig` from an older file: the device's own job, on every rig, whatever the rig's map says ([below](#c-is-next-and-d-is-mute-all-224)) |
+| `job` | a switch | `next` (`next-rig` is the same, by its old name), `mute-all` or `keep` (#225), and `previous-rig` from an older file: the device's own job, on every rig, whatever the rig's map says ([below](#c-is-next-and-d-is-mute-all-224)) |
 
 What a control may be given in a rig's `midi:`:
 
@@ -267,6 +267,20 @@ It is the page's Mute all too (`POST /rig/mute`, [the agent](agent.md#mute-all-2
   it behind the page's lock: being stuck silent is worse than a stray tap.
 - A press while a lifecycle command or a switch runs is refused and said, as
   a step is.
+
+**Keep that** (`job: keep`, #225) saves what the recorder holds of the last
+minute or so as a take, as the page's `POST /record/keep` does ([the
+agent](agent.md#keep-that-225)): named like any take, `<rig>-<date>-take-<nn>`,
+and a take recording meanwhile carries on. No machine file gives a switch this
+job; its owner chooses which, and the buffer is off until the machine file's
+`recorder: keep` turns it on ([the machine file](machine-file.md#the-recorder-225)).
+While it is off a press is refused and said, in `/health`'s
+`agent.midi.last_error`, as any refused press is. A keep is logged as `op:
+"record"`, `action: "keep"`, with the switch as `by`. The keep is written as a
+task of its own, so a press of another switch meanwhile is not held up by it;
+what it did is said in `agent.midi.last` once it is written (about a third of a
+second for eight columns of 120 s on a development machine; **not timed on the
+rig**). **Not pressed on a real FBV.**
 
 **A rig's map cannot take C or D** (#266). From the owner's test on the real
 FBV (29 Nov): C and D worked, apart from on a rig whose own map had already
