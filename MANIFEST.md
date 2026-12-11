@@ -11528,3 +11528,42 @@ machine's polkit defaults give `inhibit-block-sleep` and
 `inhibit-handle-lid-switch` to active and inactive sessions only), whether
 `systemd-inhibit` lets go on `down`'s SIGINT, and what closing the lid then
 does, all need the real rig. *(2026-12-08)*
+
+**The amp's patchbay links checked, and three silent failures said (#274;
+rig review of 4 Dec, B2c, B2d, B2f).** *Before:* `up`'s link check looked
+for a rig node's own name among the children running, so every link to or
+from the amp's `NAM` was dropped as a child not running, even with the amp
+up. A Sushi stopped or hung kept its port open, so `GET /live` waited 20 s
+while the page showed a rig up and the guitar was silent. A PipeWire
+restarted left every child alive with no ports in the graph, and a
+PipeWire stopped was silence, both with /health green. A disk that filled
+mid-take was said only in the take's folder once it was stopped, and a
+RECORD with seconds of room started. *Now:* a rig node is taken to the
+child that owns it (`patchbay.child_of_node`, shared with `doctor`), so the
+amp's links are waited for and said while it runs and left out while it
+does not; after an amp restart its own links are left to the wiring look.
+Before `GET /live` connects, the agent asks Sushi its version on a channel
+of its own with a 2 s gRPC deadline (`live.answers`): no answer is 504
+"Sushi is not answering", remembered for /health; the reads and changes
+keep their 20 s. While a held rig plays, the supervisor runs `pw-dump`
+every 5 s (2 s allowed): two looks in a row with no `sushi` node, or no
+answer, are a supervisor problem of kind `graph`, said and pushed to the
+pages, and a good look clears it; no `pw-dump`, or a look that fails, says
+nothing. A recording status carries the writer's `error` and the
+`lost_frames` so far, as the stop will say them, and the recorder's log
+says the failure once; a RECORD with under 60 s of room for the take's
+stems is refused, 409 `space`. Each fix was shown failing with it taken
+out, and every mutant of the new code tried was caught. The probe makes
+its one call with gRPC alone, by its name in elkpy's proto, not through
+elkpy's stubs: it first took them from where elkpy 1.3.0 compiles them
+(`sushicontroller.sushi_proto`), which 1.4.0 does not have, so in a
+container with 1.4.0 every `GET /live` was a 502 (5 tests failed; the
+stand-ins in the agent's tests hid it). **Not run**: any
+of it on the rig. The probe was shown against a listener that never
+answers, a closed port and a gRPC server under Sushi's names that answers
+or holds the call, with elkpy 1.3.0 and 1.4.0, and in the container
+against the real Sushi (the tuner's tests), not a SIGSTOPped Sushi; the graph look was read
+from a recorded `pw-dump` and stand-ins, not a PipeWire restarted under a
+rig; no disk has been filled under a real take. The page shows the graph
+problem as the supervisor's fault on the Agent lamp and does not yet word
+the record bar's `error` or `space`. *(2026-12-08)*

@@ -1203,14 +1203,13 @@ def _unmade_link_problems(
 
     `running` is the rig's own children that are up, by their child names
     ("sushi", "amp", "recorder"). A link is left out when one of its ends is
-    a rig node (`patchbay.rig_node_names`, which are node names: "sushi",
-    "NAM", "Carla", the tap's) whose *node name* is not in `running`. That
-    compares node names with child names, so it does what was meant only
-    where the two agree, which is Sushi alone: a link to Sushi is left out
-    while Sushi is not running, and a link to the amp (`NAM`) is left out
-    always, running or not, so the amp's links are never waited for or said
-    here. That is a bug, filed as #274; the amp's two links are checked on
-    their own (`amp_live.unmade_amp_links`, #246). A link to or from a
+    a rig node (`patchbay.rig_node_names`: "sushi", "NAM", "Carla", the
+    tap's) of a child that is not in `running`, the node taken to its child
+    by `patchbay.child_of_node` ("NAM" and "Carla" are the amp's): a link to Sushi
+    is left out while Sushi is not running, and one to the amp while the
+    amp is not. Until #274 the node's own name was looked for in `running`,
+    so a link to `NAM` was left out always and the amp's links were never
+    waited for or said here. A link to or from a
     child the rig no longer starts (`patchbay.without_retired`) is left out
     too: a patchbay saved when it started the tuner still wires fmit, and
     that link is nothing to wait for or to say. The advice names the
@@ -1219,18 +1218,16 @@ def _unmade_link_problems(
     configs were retired, #218; False is the committed patchbay's advice).
     """
     from .patchbay import (
-        PatchbayError, _rig_child, live_port_names, parse_patchbay,
-        read_pw_dump, rig_node_names, without_retired,
+        PatchbayError, child_of_node, live_port_names, parse_patchbay, read_pw_dump, without_retired,
     )
     from .qpwgraph import wait_for_links
 
     try:
         links = parse_patchbay(patchbay.read_text())
-        children = rig_node_names()
 
         def wanted_link(link) -> bool:
             for node in (link.out_node, link.in_node):
-                child = _rig_child(node, children)
+                child = child_of_node(node)
                 if child and child not in running:
                     return False
             return True
@@ -1242,20 +1239,39 @@ def _unmade_link_problems(
             f"could not check whether {patchbay.name}'s links were made ({exc}) — "
             "if a channel is silent, look at the patchbay in qpwgraph"
         ]
-    if not missing:
-        return []
-    shown = ", ".join(f"{a} -> {b}" for a, b in missing[:6])
-    more = f" and {len(missing) - 6} more" if len(missing) > 6 else ""
+    # Each link once: a port saved under each profile of a device is one link
+    # (#344's review). The amp's apart from the rest: a NAM that registers
+    # after the settle is found wired by the agent's look at the amp's links,
+    # which takes its own warning back (`agent.amp_unwired_warning`) and
+    # leaves the others standing.
+    amp_links = {(link.out_port, link.in_port) for link in wanted
+                 if "amp" in (child_of_node(link.out_node), child_of_node(link.in_node))}
+    unique = list(dict.fromkeys(missing))
+    others = [pair for pair in unique if pair not in amp_links]
+    amps = [pair for pair in unique if pair in amp_links]
     advice = (
         "check the device is present and the machine file names its ports"
         if rig_run else
         f"check the device is present, then wire it in qpwgraph and save {patchbay}"
     )
-    return [
-        f"{len(missing)} link(s) in {patchbay.name} were not made: {shown}{more}. "
-        f"A channel whose input is among them is silent while everything looks "
-        f"healthy; {advice}"
-    ]
+    problems = []
+    if others:
+        problems.append(
+            f"{len(others)} link(s) in {patchbay.name} were not made: {_links_shown(others)}. "
+            f"A channel whose input is among them is silent while everything looks "
+            f"healthy; {advice}")
+    if amps:
+        problems.append(
+            f"{len(amps)} of the amp's link(s) in {patchbay.name} were not made: {_links_shown(amps)}. "
+            "The guitar goes in dry, or not at all, while the amp looks healthy; if the amp's "
+            f"wiring is not found made in a moment, {advice}")
+    return problems
+
+
+def _links_shown(pairs: list[tuple[str, str]]) -> str:
+    """Up to six links as `out -> in`, and how many more."""
+    shown = ", ".join(f"{a} -> {b}" for a, b in pairs[:6])
+    return shown + (f" and {len(pairs) - 6} more" if len(pairs) > 6 else "")
 
 
 def _replay_amp(values: dict[str, float], timeout: float = 5.0) -> None:
