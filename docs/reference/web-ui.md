@@ -810,8 +810,7 @@ said as a refusal. That is not yet true of every 502 the agent gives
 with no code: a set past the agent's strict timeout ("may or may not
 have been applied"), Sushi gone during the change, and
 /live/parameters (the mix's knob, whose answer drops the code) may have
-landed too. An agent change to mark each of those `not_held` is a
-follow-up. Mute all ("Not confirmed" on the line, past its 15 s limit
+landed too. #367, an agent change, marks each of those `not_held`. Mute all ("Not confirmed" on the line, past its 15 s limit
 as before), a pedal's assignment ("Not confirmed: A: …") and a unit's
 keys (remove, move, its pedal: "Not confirmed: " in the title) take the
 same decision.

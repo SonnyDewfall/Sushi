@@ -11381,8 +11381,8 @@ its `code: "not_held"` alone, never its words; a 502 with no code is said
 as a refusal, as are a 4xx, a 500 and the page's own refusals. Not every
 502 the agent gives with no code is one yet: a set past its strict
 timeout, Sushi gone during the change, and /live/parameters (the mix's
-knob, whose answer drops the code) may have landed, and an agent change
-to mark them `not_held` is a follow-up. A 504 where nothing changed (the
+knob, whose answer drops the code) may have landed, and #367, an agent
+change, marks them `not_held`. A 504 where nothing changed (the
 version probe, Sushi not answering) is said as not confirmed, on the safe
 side. From #366's review: Mute all said "Not muted" for a 502 `not_held`
 (it goes to Sushi as a set of the master, which may land a moment later)
