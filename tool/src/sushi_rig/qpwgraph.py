@@ -52,6 +52,40 @@ class GraphUnreadable(OSError):
     "unknown", never "nothing is linked"."""
 
 
+# qpwgraph's options that take a value, whose value is not its patchbay
+# file. Its own (`-a`, `-d`, `-x`, `-n`, `-m`) take none; these are Qt's,
+# as `qpwgraph --help-all` lists them (0.6.1 with Qt 6.4.2, 11 Dec 2026),
+# and the four after `session` from Qt's documentation of QApplication and
+# QGuiApplication. Qt takes them with one dash or two, and `--name=value`.
+QT_VALUED_OPTIONS = frozenset({
+    "qmljsdebugger", "platform", "platformpluginpath", "platformtheme", "plugin",
+    "qwindowgeometry", "qwindowicon", "qwindowtitle", "session",
+    "style", "stylesheet", "display", "geometry",
+})
+
+
+def patchbay_argument(argv: list[str]) -> str | None:
+    """The patchbay file in a qpwgraph command line, `argv[0]` included, or
+    None when it names none.
+
+    The file is qpwgraph's one positional argument (`Usage: qpwgraph
+    [options] [patchbay-file]`), not the value of `-a`: `-a` is
+    `--activated`, a flag, and the file came after it only because the rig
+    orders its command `-a FILE -n -m` (`rig.plan_children`). So this takes
+    the first argument that is not an option, or not the value of one of
+    Qt's that take one, and the one after a `--`. Pure."""
+    rest = iter(argv[1:])
+    for arg in rest:
+        if arg == "--":
+            return next(rest, None)
+        if arg.startswith("-") and arg != "-":
+            if arg.lstrip("-") in QT_VALUED_OPTIONS:  # not `--name=value`
+                next(rest, None)
+            continue
+        return arg
+    return None
+
+
 def listed_links(listing: str) -> set[tuple[str, str]]:
     """Every link in a `pw-link -l` listing, as (source port, sink port).
 

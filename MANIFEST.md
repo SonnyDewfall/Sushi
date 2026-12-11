@@ -11486,18 +11486,24 @@ silent, the one check meant for healthy-looking silence looked at the wrong
 file, and could report a fault that was not there or miss one that was. Its
 advice for a stale node was `patchbay generate`, which takes a v1 rig of
 tracks. *Now:* with no file named, they check the patchbay the running rig's
-qpwgraph was started with: the file after its `-a`, read off the process the
-state file names, checked to be qpwgraph (`doctor.run_patchbay`). Not the
-file beside the run's config, which a live switch does not write. With no
-rig up, or its qpwgraph not running, there is nothing loaded to compare, and
-doctor says so (`patchbay check` exits saying so). A node missing from the
-run's patchbay has gone since the start, since the rig writes it from the
-live graph: the advice is to put the device back and restart the rig (Save
-first if you've changed it). A file named with `--patchbay` or `patchbay
-check FILE` is checked as before, with advice for one made by hand. Each
-part was shown failing with it taken out. **Not run**: on the rig, or with a
-real qpwgraph's `/proc` entry; tested with a stand-in `/proc` and graph. Not
-changed: the committed file itself (its retirement is A16), the machine
-file's comment naming `config/src/` (machine files are not this change's), and
-the advice when qpwgraph will not stay up, which still names the committed
-file (to follow once the start's change, C2, is merged). *(2026-12-09)*
+qpwgraph was started with: its patchbay-file argument (positional; `-a` is
+`--activated`, a flag), read off the process the state file names, checked to
+be this user's, not exited, qpwgraph, and started no later than the rig
+(`doctor.run_patchbay`); the supervisor's `rig._patchbay_in` reads the planned
+command the same way. Not the file beside the run's config, which a live
+switch does not write. With no rig up, or its qpwgraph not running, there is
+nothing loaded to compare, and doctor says so (`patchbay check` says so and
+exits 0, as a rig that is down does). A node missing from the run's patchbay
+has gone since the start, since the rig writes it from the live graph: the
+advice is to put the device back and restart the rig (Save first if you've
+changed it). A file named with `--patchbay` or `patchbay check FILE` is
+checked as before, with advice for one made by hand unless it is the running
+rig's own. Each part was shown failing with it taken out. **Not run**: on the
+rig, or with a real qpwgraph's `/proc` entry; tested with a stand-in `/proc`
+and graph. qpwgraph's usage line was read from 0.6.1 here, not the rig's
+version; the reused-pid check by start time misses a qpwgraph that took the
+pid before the rig wrote its state file. Not changed: the committed file
+itself (its retirement is A16), the machine file's comment naming
+`config/src/` (machine files are not this change's), and the advice when
+qpwgraph will not stay up, which still names the committed file (to follow
+once the start's change, C2, is merged). *(2026-12-09)*

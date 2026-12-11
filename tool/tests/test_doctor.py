@@ -1281,16 +1281,35 @@ def test_a_tap_left_running_with_no_agent_holding_it_is_a_fault():
 # The patchbay the running rig loaded, not the committed v1 file (review A2)
 # --------------------------------------------------------------------------- #
 
-def _qpwgraph_proc(tmp_path, pid: int, argv: list[str]) -> Path:
-    """A /proc with one process, `pid`, started as `argv`."""
+# The fake /proc's boot time, and the run's start 100 s after it: a qpwgraph
+# that started 90 s after boot is the run's, one at 200 s is not.
+BTIME = 1_765_000_000
+RUN_STARTED = "2025-12-06T05:48:20+00:00"  # BTIME + 100 s
+
+
+def _qpwgraph_proc(tmp_path, pid: int, argv: list[str], *, state: str = "S", after_boot: float = 90.0) -> Path:
+    """A /proc with one process, `pid`, started as `argv` `after_boot`
+    seconds after boot, in `state`."""
+    import os
+
     proc = tmp_path / "proc"
     (proc / str(pid)).mkdir(parents=True)
-    (proc / str(pid) / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
+    (proc / str(pid) / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + (b"\0" if argv else b""))
+    ticks = int(after_boot * os.sysconf("SC_CLK_TCK"))
+    rest = [state] + ["0"] * 18 + [str(ticks)] + ["0"] * 10
+    (proc / str(pid) / "stat").write_text(f"{pid} (qpwgraph) {' '.join(rest)}\n")
+    (proc / "stat").write_text(f"cpu  1 2 3\nbtime {BTIME}\nprocesses 9\n")
     return proc
 
 
 def _qpwgraph_rig(pid: int = 4242, alive: bool = True) -> dict:
-    return {"running": True, "children": {"qpwgraph": {"pid": pid, "alive": alive}}}
+    return {"running": True, "started_at": RUN_STARTED, "children": {"qpwgraph": {"pid": pid, "alive": alive}}}
+
+
+def test_the_fake_runs_start_is_100_seconds_after_boot():
+    from datetime import datetime
+
+    assert datetime.fromisoformat(RUN_STARTED).timestamp() == BTIME + 100
 
 
 def test_the_run_patchbay_is_the_file_the_running_qpwgraph_was_started_with(tmp_path):
@@ -1311,13 +1330,75 @@ def test_a_run_patchbay_named_relative_is_from_the_checkout(tmp_path):
     (_qpwgraph_rig(alive=False), ["qpwgraph", "-a", "/x.qpwgraph"], "qpwgraph is not running"),
     (_qpwgraph_rig(), ["bash"], "is not qpwgraph now"),
     (_qpwgraph_rig(), ["qpwgraph", "-n"], "started with no patchbay"),
+    (_qpwgraph_rig(), ["qpwgraph", "-n", "-m", "-a"], "started with no patchbay"),
     (_qpwgraph_rig(), None, "could not be asked"),
+    (_qpwgraph_rig(), [], "has exited"),
 ])
 def test_with_no_patchbay_loaded_the_run_patchbay_says_why(tmp_path, rig, argv, said):
-    """A pid reused by another process is not read as qpwgraph's."""
-    proc = _qpwgraph_proc(tmp_path, 4242, argv) if argv else tmp_path / "noproc"
+    """A pid reused by another process is not read as qpwgraph's, and a
+    zombie's empty command line is qpwgraph gone, not a reused pid."""
+    proc = _qpwgraph_proc(tmp_path, 4242, argv) if argv is not None else tmp_path / "noproc"
     path, why = doctor.run_patchbay(rig, ROOT, proc=proc)
     assert path is None and said in why, why
+
+
+@pytest.mark.parametrize("argv", [
+    ["qpwgraph", "/r/x.qpwgraph", "-n", "-m", "-a"],
+    ["qpwgraph", "-a", "-n", "-m", "/r/x.qpwgraph"],
+    ["qpwgraph", "-n", "/r/x.qpwgraph"],
+    ["qpwgraph", "-platform", "offscreen", "-a", "/r/x.qpwgraph"],
+    ["qpwgraph", "--session=abc", "-a", "/r/x.qpwgraph"],
+])
+def test_the_run_patchbay_is_qpwgraphs_positional_argument_not_the_one_after_a(tmp_path, argv):
+    """Review of #353: `-a` is `--activated`, a flag; the patchbay file is
+    qpwgraph's positional argument (`qpwgraph [options] [patchbay-file]`)."""
+    proc = _qpwgraph_proc(tmp_path, 4242, argv)
+    assert doctor.run_patchbay(_qpwgraph_rig(), ROOT, proc=proc) == (Path("/r/x.qpwgraph"), "")
+
+
+def test_after_a_double_dash_the_patchbay_may_start_with_a_dash():
+    from sushi_rig.qpwgraph import patchbay_argument
+
+    assert patchbay_argument(["qpwgraph", "-a", "--", "-odd.qpwgraph"]) == "-odd.qpwgraph"
+    assert patchbay_argument(["qpwgraph", "-a", "--"]) is None
+
+
+def test_a_zombie_qpwgraph_has_exited(tmp_path):
+    proc = _qpwgraph_proc(tmp_path, 4242, ["qpwgraph", "-a", "/r/x.qpwgraph"], state="Z")
+    path, why = doctor.run_patchbay(_qpwgraph_rig(), ROOT, proc=proc)
+    assert path is None and "has exited" in why, why
+
+
+def test_a_qpwgraph_that_cannot_be_read_is_said(tmp_path, monkeypatch):
+    proc = _qpwgraph_proc(tmp_path, 4242, ["qpwgraph", "-a", "/r/x.qpwgraph"])
+    real = Path.read_bytes
+
+    def refused(self):
+        if self.name == "cmdline":
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", refused)
+    path, why = doctor.run_patchbay(_qpwgraph_rig(), ROOT, proc=proc)
+    assert path is None and "could not be asked" in why and "Permission denied" in why, why
+
+
+def test_a_qpwgraph_of_another_user_at_the_recorded_pid_is_not_the_rigs(tmp_path):
+    import os
+
+    proc = _qpwgraph_proc(tmp_path, 4242, ["qpwgraph", "-a", "/r/x.qpwgraph"])
+    path, why = doctor.run_patchbay(_qpwgraph_rig(), ROOT, proc=proc, uid=os.getuid() + 1)
+    assert path is None and "another user's" in why, why
+
+
+def test_a_qpwgraph_started_after_the_run_at_the_recorded_pid_is_not_the_rigs(tmp_path):
+    """Review of #353: the rig's qpwgraph exited and another took its pid."""
+    proc = _qpwgraph_proc(tmp_path, 4242, ["qpwgraph", "-a", "/r/x.qpwgraph"], after_boot=200)
+    path, why = doctor.run_patchbay(_qpwgraph_rig(), ROOT, proc=proc)
+    assert path is None and "started after the rig was" in why, why
+    close = _qpwgraph_proc(tmp_path / "b", 4242, ["qpwgraph", "-a", "/r/x.qpwgraph"], after_boot=101)
+    assert doctor.run_patchbay(_qpwgraph_rig(), ROOT, proc=close) == (Path("/r/x.qpwgraph"), ""), \
+        "within the slack: the clocks' rounding, not a restart"
 
 
 @pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
@@ -1365,10 +1446,53 @@ def test_a_named_patchbay_is_still_checked_with_advice_for_one_made_by_hand():
     assert "patchbay generate" in stale.remedy and "gone since" not in stale.remedy
 
 
-def test_patchbay_check_with_no_rig_up_says_there_is_nothing_loaded(monkeypatch):
-    from sushi_rig import cli, state as state_module
+@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+def test_doctor_given_the_run_patchbay_by_name_gives_the_advice_for_it(tmp_path, monkeypatch):
+    """`doctor --patchbay` naming the running rig's own file is that file,
+    not one made by hand."""
+    import functools
 
-    monkeypatch.setattr(state_module, "read_state", lambda: None)
-    with pytest.raises(SystemExit) as stopped:
-        cli.main(["patchbay", "check"])
-    assert "no patchbay to check: no rig is up" in str(stopped.value), stopped.value
+    from sushi_rig import patchbay, rig as rig_module, state as state_module
+
+    loaded = tmp_path / "rigs" / "guitar_vocal.qpwgraph"
+    loaded.parent.mkdir()
+    loaded.write_text((ROOT / "Patchbay" / "rig.qpwgraph").read_text()
+                      .replace('node="Audient iD14 Multichannel"', 'node="Gone Interface"', 1))
+    proc = _qpwgraph_proc(tmp_path, 4242, ["qpwgraph", "-a", str(loaded), "-n", "-m"])
+    state, _ = running_rig(tmp_path, supervisor_pid=8301, children={"qpwgraph": 4242})
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: CAPTURED)
+    monkeypatch.setattr(state_module, "read_state", lambda: state)
+    monkeypatch.setattr(rig_module, "describe_rig", lambda recorded=None: _qpwgraph_rig())
+    monkeypatch.setattr(doctor, "run_patchbay", functools.partial(doctor.run_patchbay, proc=proc))
+    named = tmp_path / "rigs" / ".." / "rigs" / "guitar_vocal.qpwgraph"
+    checks = doctor.run(ROOT, machine_file=THIS_MACHINE, list_ports=jack_listing, patchbay_file=named)
+    stale = {c.name: c for c in checks}["patchbay-stale"]
+    assert "gone since" in stale.remedy and "patchbay generate" not in stale.remedy, stale.remedy
+
+
+def test_patchbay_check_with_no_rig_up_says_there_is_nothing_loaded_and_exits_0(runtime, capsys):
+    """Review of #353: nothing loaded is the check at the wrong moment, not a
+    node gone, so it exits 0 (only Missing exits 1). The real state file is
+    not read: `runtime` points the state path at a directory with none."""
+    from sushi_rig import cli
+
+    assert cli.main(["patchbay", "check"]) == 0
+    assert "no patchbay to check: no rig is up" in capsys.readouterr().err
+
+
+def test_patchbay_check_checks_the_patchbay_the_running_rig_loaded(tmp_path, runtime, monkeypatch, capsys):
+    import functools
+
+    from sushi_rig import cli, doctor as doctor_module, patchbay, rig as rig_module
+
+    loaded = tmp_path / "rigs" / "guitar_vocal.qpwgraph"
+    loaded.parent.mkdir()
+    loaded.write_text((ROOT / "Patchbay" / "rig.qpwgraph").read_text()
+                      .replace('node="Audient iD14 Multichannel"', 'node="Gone Interface"', 1))
+    proc = _qpwgraph_proc(tmp_path, 4242, ["qpwgraph", "-a", str(loaded), "-n", "-m"])
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: CAPTURED)
+    monkeypatch.setattr(rig_module, "describe_rig", lambda recorded=None: _qpwgraph_rig())
+    monkeypatch.setattr(doctor_module, "run_patchbay", functools.partial(doctor.run_patchbay, proc=proc))
+    assert cli.main(["patchbay", "check"]) == 1
+    out = capsys.readouterr().out
+    assert "guitar_vocal.qpwgraph: MISSING no live node 'Gone Interface'" in out, out

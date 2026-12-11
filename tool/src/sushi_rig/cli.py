@@ -182,7 +182,12 @@ def _patchbay(args: argparse.Namespace) -> int:
 
             path, why = run_patchbay(describe_rig(read_state()), root)
             if path is None:
-                sys.exit(f"no patchbay to check: {why}; name one: sushi-rig patchbay check FILE")
+                # Exit 0: nothing loaded to compare is the check run at the
+                # wrong moment, not a node gone, and must not fail a script
+                # (exit 1 means a node is definitely gone, below).
+                print(f"no patchbay to check: {why}; name one: sushi-rig patchbay check FILE",
+                      file=sys.stderr)
+                return 0
         # The read and the live query are separate steps so that a failure in
         # one is not reported as the other: a pw-dump that cannot be executed
         # raises OSError too, and "cannot read rig.qpwgraph" would send the
