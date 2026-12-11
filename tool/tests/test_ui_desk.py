@@ -2083,10 +2083,22 @@ def test_a_mute_press_the_agent_does_not_answer_says_sending_then_not_confirmed(
         line = p.locator(".desk-msg-text")
         expect(line).to_have_text("Sending…")
         expect(mute).to_be_disabled()
+        # "Not confirmed" stays on the line only until a poll begun after it
+        # reads the agent (#345's nit, `R.unconfirmedOver`): from a little
+        # before the limit every /health is held, so the line is read while
+        # none can, and held for less than a poll's own 15 s.
+        p.wait_for_timeout(max(0.0, pressed + 12 - time.monotonic()) * 1000)
+        polls = []
+        p.route("**/health", lambda route: polls.append(route))
+        waited(p, lambda: len(polls) >= 1)
         expect(line).to_have_text("Not confirmed", timeout=20000)
         assert 14 <= time.monotonic() - pressed < 19, "at its 15 s limit"
         expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(r"Mute all may or may not have landed"))
         expect(mute).to_be_enabled()
+        p.unroute("**/health")
+        for route in polls:
+            route.continue_()
+        expect(line).not_to_have_text("Not confirmed")
         p.unroute("**/rig/mute")
         let_go(held)
         page.close()
