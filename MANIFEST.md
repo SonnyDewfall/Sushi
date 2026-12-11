@@ -11179,3 +11179,14 @@ runner's. The new test passed 3 of 3 with the late writes, 30 of 30 under
 than 150 ms lets the page read /undo mid-drag on the rig too, since the
 pause is timed from the last write landed, not from the last write sent;
 that is the page's choice, left as it is. *(2026-12-11)*
+
+From the review of the PR: on the paused clock no poll fell inside the
+drag. The last poll before it set its next 1000 ms on at a frozen
+instant, and the drag is 960 ms, so the poll's own guard, that it reads
+/undo only once the writes have paused (`readsUndo`), was tested nowhere.
+The test now moves the clock until a poll has run and ended, then 500 ms,
+so the next poll falls mid-drag, and asserts that one did. With that
+guard taken out of the page, the test fails 5 runs of 5 ("no read while
+the dial moves"); as the page is, it passed 3 of 3, 3 of 3 with every
+sixth write 0.25 s late, 30 of 30 under 4 busy loops, and the file 44 of
+44. *(2026-12-11)*
