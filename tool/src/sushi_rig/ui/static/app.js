@@ -300,7 +300,8 @@ const state = {
   pollAgain: false,          // a push or a kick came while a poll was in flight: poll again when it ends
   stream: null, streamed: false,  // the EventSource (#139), and whether it has opened once
   // The poll (`pollSeq`) at which the stream was made, and at which it last
-  // handed the page an event (its `hello`, a `changed`): `R.streamHeard`.
+  // handed the page an event (its `hello`, a `changed`, a `heartbeat`):
+  // `R.streamHeard`.
   streamSince: 0, streamHeardAt: null,
   // When /health last had an answer of any kind, and when the poll still
   // running began (null for none), by `performance.now()` (B2a,
@@ -895,7 +896,8 @@ function kick() {
 // shares, so a tab in the background gives its stream up and polls alone.
 //
 // A stream counts only once the agent has said something on it, and while
-// it goes on doing so (`R.streamHeard`): one left open with nothing on it
+// it goes on doing so (`R.streamHeard`): its hello, each change, and a
+// heartbeat every 15 s when there is none. One left open with nothing on it
 // (the far end gone without closing) is the poll's to notice, and to open
 // again (`listenAgain`). The first open reads the rig too, when a read of it
 // began before the stream was there to say what changed after (the review
@@ -912,6 +914,7 @@ function listen() {
     state.streamed = true;
   });
   source.addEventListener("hello", heard);
+  source.addEventListener("heartbeat", heard);
   source.addEventListener("changed", (event) => { heard(); pushed(event); });
   source.addEventListener("error", () => {
     if (source.readyState !== EventSource.CLOSED || state.stream !== source) return;
