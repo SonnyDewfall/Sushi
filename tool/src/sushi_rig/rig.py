@@ -1194,6 +1194,52 @@ def _patchbay_in(children_plan: list[dict[str, Any]], root: Path) -> Path:
     return root / "Patchbay" / "rig.qpwgraph"
 
 
+def _wanted_links(patchbay: Path, running: set[str]) -> list:
+    """The links of `patchbay` to look for with the children `running` up:
+    all of them but those to or from a rig node of a child not running
+    (`patchbay.child_of_node`) and those of a child the rig no longer
+    starts (`patchbay.without_retired`). See `_unmade_link_problems`.
+    Raises what reading and parsing the file raise."""
+    from .patchbay import child_of_node, parse_patchbay, without_retired
+
+    def wanted_link(link) -> bool:
+        for node in (link.out_node, link.in_node):
+            child = child_of_node(node)
+            if child and child not in running:
+                return False
+        return True
+
+    return [link for link in without_retired(parse_patchbay(patchbay.read_text())) if wanted_link(link)]
+
+
+def patchbay_links_now(patchbay: Path, running: set[str]) -> dict[str, Any]:
+    """One look at the loaded patchbay's links, with no waiting (the rig
+    review's B2e): `{"linked": True, "missing": []}`, `{"linked": False,
+    "missing": [[out, in], ...]}` naming each link the graph lacks once, by
+    the patchbay's own names for its ports (the aliases saved in the file,
+    which are not always the names `pw-link -l` prints), or
+    `{"linked": None, "missing": [], "problem": why}` when it could not be
+    looked at. The links wanted are `up`'s (`_wanted_links`); what the
+    supervisor asks every `LINKS_EVERY` seconds while a rig plays, since a
+    link dropped while qpwgraph is not running is never made again and the
+    channel it fed is silent. Never raises. Blocking: a `pw-link -l` and a
+    `pw-dump`."""
+    from .patchbay import PatchbayError, live_port_names, read_pw_dump
+    from .qpwgraph import wait_for_links
+
+    try:
+        wanted = _wanted_links(patchbay, running)
+        found = wait_for_links(wanted, lambda: live_port_names(read_pw_dump()), settle=0)
+    except (OSError, ValueError, subprocess.TimeoutExpired, PatchbayError) as exc:
+        return {"linked": None, "missing": [],
+                "problem": f"could not look at {patchbay.name}'s links: {' '.join(str(exc).split())}"}
+    missing: list[list[str]] = []
+    for out_port, in_port in found:
+        if [out_port, in_port] not in missing:  # one port saved under each profile of a device
+            missing.append([out_port, in_port])
+    return {"linked": not missing, "missing": missing}
+
+
 def _unmade_link_problems(
     patchbay: Path, running: set[str], *, rig_run: bool = False
 ) -> list[str]:
@@ -1218,22 +1264,11 @@ def _unmade_link_problems(
     patchbay's ports come from (`rig_run`, which every run is since the v1
     configs were retired, #218; False is the committed patchbay's advice).
     """
-    from .patchbay import (
-        PatchbayError, child_of_node, live_port_names, parse_patchbay, read_pw_dump, without_retired,
-    )
+    from .patchbay import PatchbayError, child_of_node, live_port_names, read_pw_dump
     from .qpwgraph import wait_for_links
 
     try:
-        links = parse_patchbay(patchbay.read_text())
-
-        def wanted_link(link) -> bool:
-            for node in (link.out_node, link.in_node):
-                child = child_of_node(node)
-                if child and child not in running:
-                    return False
-            return True
-
-        wanted = [link for link in without_retired(links) if wanted_link(link)]
+        wanted = _wanted_links(patchbay, running)
         missing = wait_for_links(wanted, lambda: live_port_names(read_pw_dump()))
     except (OSError, ValueError, subprocess.TimeoutExpired, PatchbayError) as exc:
         return [
