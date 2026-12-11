@@ -374,7 +374,12 @@ def test_a_new_rig_and_a_copied_channel_have_no_version():
 # --------------------------------------------------------------------------- #
 
 SUSHI = ROOT / "sushi"
-needs_sushi = pytest.mark.skipif(not SUSHI.exists(), reason="needs the Sushi binary")
+# And the rig's plugins/: every config `emit_rig` writes has the master's
+# limiter in it, which Sushi loads from there, chains emptied or not.
+needs_sushi = pytest.mark.skipif(
+    not SUSHI.exists() or not (ROOT / "plugins").is_dir(),
+    reason="needs the Sushi binary and the rig's plugins",
+)
 
 
 @needs_sushi
@@ -855,6 +860,7 @@ def test_a_rig_without_a_map_compiles_as_before():
     assert "midi" not in emit_rig(rig)
 
 
+@needs_sushi
 @pytest.mark.slow
 def test_a_rig_with_a_midi_map_loads_in_sushi_with_its_mappings(tmp_path):
     """The one thing the pure tests cannot settle: that Sushi 1.3.0 accepts
