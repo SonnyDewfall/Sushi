@@ -342,7 +342,8 @@ def test_a_mute_sushi_does_not_hold_is_said_and_the_next_press_mutes():
     from sushi_rig.live import LiveError
 
     agent, fake, world, *_ = midi_agent()
-    said = "Sushi does not hold main_send bypassed: set twice, and read back for 0.5s"
+    said = ("Sushi does not hold main_send bypassed: set twice, and read back for 0.5s, so it may or may not "
+            "be applied yet: read /live")
     fake.fail, fake.fail_on = LiveError(said), "set_bypass"
 
     async def test(client):

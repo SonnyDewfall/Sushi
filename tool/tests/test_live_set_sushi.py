@@ -121,6 +121,49 @@ def test_a_page_set_on_a_running_sushi_is_held_when_the_call_returns(tmp_path):
 
 @needs_sushi
 @pytest.mark.slow
+def test_a_page_set_smaller_than_the_tolerance_is_held_when_the_call_returns(tmp_path):
+    """#358's review: a change smaller than `verify.TOLERANCE` (0.5 to
+    0.503) read as held on the first read, the value from before still in
+    Sushi. Read at once here, each must be the value set, to float32."""
+    pytest.importorskip("elkpy")
+    from sushi_rig import live
+    from sushi_rig.agent import connect_quietly
+
+    path = tmp_path / "sends.json"
+    path.write_text(json.dumps(sends_config()))
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    address = f"localhost:{port}"
+    proc = started(path, port)
+    try:
+        writer, reader = connect_quietly(address), connect_quietly(address)
+        try:
+            processor = reader.audio_graph.get_processor_id("clean_send")
+            ids = (processor, reader.parameters.get_parameter_id(processor, "gain"))
+            live.set_live_parameter("clean_send", "gain", 0.5, address, writer)
+            stale = []
+            for index in range(40):
+                value = (0.503, 0.5)[index % 2]
+                live.set_live_parameter("clean_send", "gain", value, address, writer)
+                now = reader.parameters.get_parameter_value(*ids)
+                if abs(now - value) > 1e-6:
+                    stale.append((index, value, now))
+            assert stale == [], f"read the moment the set returned, not the value set: {stale}"
+        finally:
+            live.close_controller(writer)
+            live.close_controller(reader)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(5)
+
+
+@needs_sushi
+@pytest.mark.slow
 def test_a_bypass_on_a_running_sushi_is_held_when_the_call_returns(tmp_path):
     pytest.importorskip("elkpy")
     from sushi_rig import live

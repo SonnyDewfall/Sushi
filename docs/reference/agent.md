@@ -551,17 +551,28 @@ real Sushi here). So every parameter the agent sets (`POST /live/parameter`
 and `/live/parameters`, an undo, a live switch's step, the master's dip and
 its putting back, an added plugin's copied values) goes through
 `live.set_live_parameter`, which reads the value Sushi held before the set,
-sends it, and reads it back every 2 ms until Sushi holds it: the value
-asked, or one that is no longer the value from before (a stepped or clamped
-parameter held next to the value asked). One not held within a quarter of a
-second (`live.HELD_TIMEOUT`) is sent once more, and one still not held is
-`502` "Sushi does not hold ...", with nothing logged. So a `GET /live`, a
-switch's check or a Save straight after reads the value set. On a real
-Sushi 1.3.0 here, a call took 4 to 7 ms (median), 15 ms at most, to the
-value held (`tests/test_live_set_sushi.py`, which the container runs). A
-set to a stepped parameter at a value that rounds to the step it already
-holds cannot be told from a set not yet held, and is that `502`; whether
-Sushi holds such a parameter at its step has not been seen.
+sends it, and reads it back every 2 ms until Sushi holds it: until a reading
+is no longer the value from before, whether the value asked or a step or
+clamp next to it (`live._holds_value`). A set to the value already held is
+held at once. Where the value from before could not be read, a reading
+within `verify.TOLERANCE` (0.005) of the value asked is held instead, so a
+change smaller than that can be taken for held before it is; a pedal's sets
+(`set_live_parameters`), which read nothing first, are held that way. One
+not held within a quarter of a second (`live.HELD_TIMEOUT`) is sent once
+more, and one still not held is `502` "Sushi does not hold ...", with
+nothing logged. The set may still land after that, so the error says it may
+or may not be applied yet; one that lands is in Sushi and not in the log. Otherwise
+a `GET /live`, a switch's check or a Save straight after reads the value
+set. On a real Sushi 1.3.0 here, a call took 4 to 7 ms (median), 17 ms at
+most, to the value held (`tests/test_live_set_sushi.py`, which the container
+runs), and a change of 0.003 was held when the call returned where before it
+read stale 20 to 25 times in 40. A set Sushi does not hold keeps the live
+lock for the two windows and the resend, about half a second, and a pedal's
+set or a page's next change waits behind it that long: never seen on a real
+Sushi, where every set was held in the first window. A set to a stepped
+parameter at a value that rounds to the step it already holds cannot be told
+from a set not yet held, and is that `502` (`tests/test_live_set.py` pins
+it); whether Sushi holds such a parameter at its step has not been seen.
 
 **A bypass is done when Sushi holds it, too.** Sushi 1.3.0 answered a
 channel's send's bypass before it held it: read on another connection the

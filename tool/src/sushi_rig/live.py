@@ -721,7 +721,8 @@ def _until_held(
     pending = _not_held(sets, lambda s: holds(*s), resend=lambda s: resend(*s), timeout=timeout, poll=poll)
     if pending:
         said = ", ".join(f"{'/'.join(names.get((p, q), (str(p), str(q))))} at {v:g}" for p, q, v in pending)
-        raise LiveError(f"Sushi does not hold {said}: set twice, and read back for {2 * timeout:g}s")
+        raise LiveError(f"Sushi does not hold {said}: set twice, and read back for {2 * timeout:g}s, "
+                        f"so it may or may not be applied yet: read /live")
 
 
 def _not_held(sets: list, holds: Callable[[Any], bool | None], *, resend: Callable[[Any], None],
@@ -782,7 +783,7 @@ def set_live_bypass(
         if _not_held([proc_id], holds, resend=send, timeout=HELD_TIMEOUT, poll=HELD_POLL):
             state = "bypassed" if wanted else "not bypassed"
             raise LiveError(f"Sushi does not hold {processor} {state}: set twice, and read back for "
-                            f"{2 * HELD_TIMEOUT:g}s")
+                            f"{2 * HELD_TIMEOUT:g}s, so it may or may not be applied yet: read /live")
 
 
 # --------------------------------------------------------------------------- #
@@ -1269,20 +1270,36 @@ def _negate(seen: bool | None) -> bool | None:
     return None if seen is None else not seen
 
 
+# How far apart two readings of a parameter must be to be two values: well
+# above float32's step in 0..1 (about 6e-8), far below any change a page or a
+# pedal makes. A reading that is not a change is the same float every time.
+UNCHANGED = 1e-6
+
+
 def _holds_value(c, proc_id: int, param_id: int, value: float, before: float | None = None) -> bool | None:
-    """A parameter reads back as set, within `verify.TOLERANCE` (the margin
-    the switch's own check gives: float32 on the wire). Any other value
-    cannot say it was not set, since Sushi may hold a stepped or clamped
-    parameter at a value next to the one asked: None. With `before`, the
-    value it held before the set (`set_live_parameter` reads it), a reading
-    that is no longer that value is taken as the set held at such a value:
-    True. A set to the value it already held reads back as set."""
+    """Whether a parameter reads back as set: True, or None when the reading
+    cannot say (it is never False: Sushi may hold a stepped or clamped
+    parameter at a value next to the one asked).
+
+    With `before`, the value it held before the set (`set_live_parameter`
+    reads it), a set to a value other than that is held once a reading is no
+    longer it (by more than `UNCHANGED`): at the value asked, or at a step
+    or clamp next to it. Not by `verify.TOLERANCE`, which would take a
+    change smaller than it (0.5 to 0.504) for held on the first read, before
+    Sushi held it (#358's review). A set to the value it already held is
+    held at once. Without `before` (the pedal's sets, which read nothing
+    first, or a reading before that failed), a reading within
+    `verify.TOLERANCE` of the value asked (the switch's own check's margin:
+    float32 on the wire) is held, so a pedal's change smaller than that can
+    be taken for held before it is."""
     from .verify import TOLERANCE
 
     now = float(c.parameters.get_parameter_value(proc_id, param_id))
+    if before is not None:
+        if abs(value - before) <= UNCHANGED or abs(now - before) > UNCHANGED:
+            return True
+        return None
     if abs(now - value) <= TOLERANCE:
-        return True
-    if before is not None and abs(now - before) > TOLERANCE:
         return True
     return None
 

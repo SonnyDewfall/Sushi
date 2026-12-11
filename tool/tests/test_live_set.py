@@ -435,6 +435,40 @@ def test_a_page_set_held_at_a_step_next_to_the_value_asked_is_held(monkeypatch):
     assert [c[1:] for c in fake.calls] == [(4, 0, 0.25)], "sent once: held at its step"
 
 
+def test_a_page_set_that_rounds_to_the_step_already_held_is_an_error(monkeypatch):
+    """The case the docs name: a stepped parameter asked a value that rounds
+    to the step it already holds never reads as anything but the value from
+    before, so it cannot be told from a set not yet held, and is `LiveError`
+    (the route's 502) after the resend. Whether a real Sushi holds a stepped
+    parameter at a step has not been seen."""
+    monkeypatch.setattr(live, "HELD_TIMEOUT", 0.02)
+    fake = Stepped(lag=1)
+    fake.held[(4, 0)] = 0.25
+    with pytest.raises(live.LiveError, match="Sushi does not hold clean_send/gain at 0.3: set twice"):
+        live.set_live_parameter("clean_send", "gain", 0.3, controller=fake)
+    assert fake.held == {(4, 0): 0.25}
+    assert [c[1:] for c in fake.calls] == [(4, 0, 0.25)] * 2
+
+
+def test_a_page_set_smaller_than_the_tolerance_waits_until_sushi_holds_it():
+    """#358's review: from 0.5, a set to 0.504 read within `verify.TOLERANCE`
+    of the value asked on the first read, while Sushi still held 0.5, so the
+    call returned before the set was held. With the value from before known,
+    it returns once the reading is no longer that value."""
+    fake = Lagging(lag=4)
+    fake.held[(4, 0)] = 0.5
+    live.set_live_parameter("clean_send", "gain", 0.504, controller=fake)
+    assert fake.held == {(4, 0): 0.504}, "held when the call returned"
+    assert [c[1:] for c in fake.calls] == [(4, 0, 0.504)], "sent once"
+
+
+def test_a_page_set_to_the_value_already_held_returns_at_once():
+    fake = Lagging(lag=10_000)
+    fake.held[(4, 0)] = 0.5
+    live.set_live_parameter("clean_send", "gain", 0.5, controller=fake)
+    assert [c[1:] for c in fake.calls] == [(4, 0, 0.5)], "sent once, and not waited for"
+
+
 def test_the_value_from_before_is_read_before_the_set_is_sent():
     """Read after the set, a reading could already be the value set and be
     taken for the value from before."""
@@ -538,3 +572,15 @@ def test_a_bypass_that_cannot_be_read_back_is_not_taken_for_held(monkeypatch):
 
     with pytest.raises(live.LiveError, match="Sushi does not hold clean_send bypassed"):
         live.set_live_bypass("clean_send", True, controller=Unreadable())
+
+
+@pytest.mark.parametrize("call", [
+    lambda fake: live.set_live_parameter("clean_send", "gain", 0.25, controller=fake),
+    lambda fake: live.set_live_bypass("clean_send", True, controller=fake),
+])
+def test_a_change_sushi_does_not_hold_says_it_may_yet_be_applied(monkeypatch, call):
+    """#358's review: the set may land after the error, unlogged, so the
+    error (which the page shows) does not say it was not made."""
+    monkeypatch.setattr(live, "HELD_TIMEOUT", 0.02)
+    with pytest.raises(live.LiveError, match=r"so it may or may not be applied yet: read /live$"):
+        call(LaggingBypass(dropped={4: 4}))
