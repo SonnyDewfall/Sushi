@@ -837,6 +837,25 @@ def test_a_job_press_is_its_job_and_its_release_nothing():
     assert dispatch(cc(127, 20), parsed, {})[0] is None, "A has no job"
 
 
+def test_a_switch_whose_job_is_keep_is_keep_that_and_nothing_else():
+    """#225: the job is bound to no switch by any machine file; one that
+    gives it a switch gets Keep that on its press, latching or not."""
+    machine = {**FBV, "model": {**FBV["model"], "a": {**FBV["model"]["a"], "job": "keep"}}}
+    jobs = ml.job_bindings(machine)
+    assert jobs[0] == Binding("a", "cc", 20, 0, "keep", "master", "keep", "momentary")
+    parsed = ml.Bindings(jobs)
+    assert dispatch(cc(127, 20), parsed, {})[0] == ml.KeepThat("a")
+    assert dispatch(cc(0, 20), parsed, {})[0] is None
+    assert ml.KeepThat("a").describe() == "a: Keep that"
+    latching = ml.Bindings((Binding("a", "cc", 20, 0, "keep", "master", "keep", "latching"),))
+    switches: dict = {}
+    seen = []
+    for value in (127, 0):
+        action, switches = dispatch(cc(value, 20), latching, switches)
+        seen.append(action)
+    assert seen == [ml.KeepThat("a"), ml.KeepThat("a")]
+
+
 def test_a_latching_switch_with_a_job_does_it_on_every_change_of_its_value():
     latching = ml.Bindings((Binding("c", "cc", 22, 0, "step", "next", "next", "latching"),
                             Binding("d", "cc", 23, 0, "mute_all", "master", "mute-all", "latching")))
@@ -961,7 +980,7 @@ def test_a_rig_that_maps_c_compiles_to_bindings_that_leave_c_its_job(tmp_path):
 def test_a_machine_file_that_does_not_validate_is_a_named_problem_not_silently_no_jobs(tmp_path):
     described = rig_files(tmp_path, bindings_=False, machine=FBV_MACHINE.replace("job: next}", "job: onwards}"),
                           rig=UNMAPPED_RIG)
-    with pytest.raises(MidiError, match="job must be next, mute-all or previous-rig"):
+    with pytest.raises(MidiError, match="job must be next, mute-all, keep or previous-rig"):
         plan_for(described, tmp_path)
 
 

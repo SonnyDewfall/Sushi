@@ -4303,10 +4303,11 @@ const PEDAL_WORDS = { bypass: true, mute: true, volume: true, parameter: true, b
 
 // A switch's job (#224, the machine file's `job`), in a word or two: it does
 // it on every rig (#266). `previous-rig` is an older machine file's A.
-const JOB_WORDS = { next: "Next", "mute-all": "Mute all", "previous-rig": "Previous" };
+const JOB_WORDS = { next: "Next", "mute-all": "Mute all", keep: "Keep that", "previous-rig": "Previous" };
 const JOB_TITLES = {
   next: "Next: on to the next rig in config/rigs/, and from the last round to the first.",
   "mute-all": "Mute all: the master out to the monitors muted, or unmuted, on each press. Takes keep recording every channel, and the guitar's tuner is shown big while muted.",
+  keep: "Keep that: the last minute or so you played, saved as a take named like any other. Off unless the machine file's recorder: keep turns it on.",
   "previous-rig": "Previous: back one rig in config/rigs/, stopping at the first (an older machine file's job).",
 };
 
