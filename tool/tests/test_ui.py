@@ -414,9 +414,17 @@ class Page:
 
 
 @pytest.fixture
-def blank(browser, served):
-    """A page of the agent's origin with nothing drawn, to import rig.js into."""
-    page = Page(browser, served.url + "/profiles")
+def blank(request, browser):
+    """A page with nothing drawn, to import rig.js into. Its origin is the
+    test's agent where the test has one (it asks for `served`, or a fixture
+    it uses does); otherwise only the page's own files (conftest's
+    `page_files_origin`): rig.js's decisions need no agent, and starting one
+    for each was most of these tests' time (review A14)."""
+    if "served" in request.fixturenames:
+        url = request.getfixturevalue("served").url + "/profiles"
+    else:
+        url = request.getfixturevalue("page_files_origin") + "/"
+    page = Page(browser, url)
     yield page.page
     page.close()
 
@@ -555,15 +563,46 @@ def test_a_card_keeps_what_its_profile_hides_for_its_all_drawn_plainly(blank, se
 
 def test_a_cards_all_leaves_out_the_plugins_own_bypass_or_on_switch(blank):
     """The profiles hide GxTS9's BYPASS, calf's Bypass, a-reverb's Enable and
-    string-machine's Enabled (symbol lv2_enabled): Sushi's bypass is what
-    switches a pedal. Matched as whole words, in any case, in the name or
-    the symbol; a word that only contains one is not."""
+    string-machine's Enabled (symbol lv2_enabled), GxTape's On and Calf
+    Multi Chorus's Active (symbol on): Sushi's bypass is what switches a
+    pedal. Bypass and enable(d) are matched as whole words, in any case, in
+    the name or the symbol; a word that only contains one is not. On and
+    active only as the whole name or symbol: an LFO's or an EQ band's Active
+    switches a part of the plugin, and stays in All and on the dials."""
     out = rigjs(blank, """
       const own = (name, symbol) => R.ownSwitch({name, symbol});
       return [own('BYPASS', 'BYPASS'), own('Bypass', 'bypass'), own('Enable', 'enable'),
               own('Enabled', 'lv2_enabled'), own('On', 'lv2_enabled'), own('Fx Bypass', null),
-              own('Bypassed', 'byp'), own('Enabler', 'x'), own('Tone', 'fslider1_'), own('Level', null)];""")
-    assert out == [True, True, True, True, True, True, False, False, False, False]
+              own('Bypassed', 'byp'), own('Enabler', 'x'), own('Tone', 'fslider1_'), own('Level', null),
+              own('On', 'on'), own('Active', 'on'), own('LFO Active', null), own('Online', 'online'),
+              own('Inactive', 'x'), own('Tone', 'tone'), own('F1 Active', 'f1_active'),
+              own('Floor active', null), own('LFO On', 'lfo_on')];""")
+    assert out == [True, True, True, True, True, True, False, False, False, False,
+                   True, True, False, False, False, False, False, False, False]
+
+
+@pytest.mark.parametrize("uri, switch", [
+    ("http://guitarix.sourceforge.net/plugins/gxtape#tape", "On"),
+    ("http://calf.sourceforge.net/plugins/MultiChorus", "Active"),
+], ids=["gxtape", "calf-multichorus"])
+def test_a_cards_all_leaves_out_gxtapes_on_and_the_choruss_active(blank, served, uri, switch):
+    """Review of #338: GxTape's On and Calf Multi Chorus's Active (symbol
+    `on`) are the plugins' own switches, hidden by their profiles. Set to 0
+    from All, either silences or bypasses the plugin while the rack shows it
+    on, so All leaves them out, as it does a BYPASS; the rest of what each
+    profile hides stays in it."""
+    profile = rigjs(blank, "return (await (await fetch('/profiles')).json()).profiles[arg];", uri)
+    out = rigjs(blank, """
+      const info = {};
+      for (const e of arg.parameters) {
+        info[e.name] = {automatable: true, value: 0.5, min_domain_value: 0, max_domain_value: 1};
+      }
+      return {hidden: R.unitPanel(info, arg).hidden.map((c) => c.name),
+              profileHides: arg.parameters.filter((e) => e.visibility === 'hidden').map((e) => e.name)};""",
+                profile)
+    assert switch in out["profileHides"]
+    assert switch not in out["hidden"], out
+    assert sorted(out["hidden"]) == sorted(n for n in out["profileHides"] if n != switch)
 
 
 def test_a_hidden_parameter_the_plugin_names_the_values_of_is_a_selector_of_them(blank):

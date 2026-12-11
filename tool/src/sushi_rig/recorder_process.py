@@ -362,7 +362,13 @@ class RecorderCore:
 
     def _session(self, run: Run, amp: dict[str, Any] | None):
         """`record_session` for `run`, with the amp `amp` says (see
-        `parse_amp`): planned now, from the files as they are now."""
+        `parse_amp`): planned now, from the files as they are now. At the
+        quantum this run asked for, which `plan_children` set on this process
+        as on Sushi (`rig.quantum_of`); `rig.QUANTUM` only for a recorder
+        started without it. The engine refuses a take planned for another."""
+        from .rig import quantum_of
+
+        quantum = quantum_of(os.environ.get("PIPEWIRE_QUANTUM"))
         session = self._session_for(
             Path(run.rig) if run.rig else None, Path(run.config) if run.config else None,
             machine_file=Path(run.machine) if run.machine else None,
@@ -370,6 +376,7 @@ class RecorderCore:
             root=Path(run.root) if run.root else None,
             amp_model=(amp or {}).get("model"), amp_parameters=dict((amp or {}).get("parameters") or {}),
             engine=self._engine,
+            **({"quantum": quantum} if quantum is not None else {}),
         )
         if amp is None and hasattr(session, "amend_config"):
             # The amp's model is not known: the config keeps the `_amp` it was
@@ -647,7 +654,13 @@ def serve(path: Path, core: RecorderCore, *, poll: float = 0.2) -> int:
     stop: `down` sends SIGINT and, three seconds later, SIGTERM
     (`procs.SHUTDOWN_STEPS`), and a take finishing then is not interrupted by
     the second signal, though one still finishing at SIGKILL is cut off and
-    left saying it is unfinished (`take repair`, then `take check`)."""
+    left saying it is unfinished (`take repair`, then `take check`). A
+    group with a stopped member is sent SIGCONT half a second after SIGINT,
+    then SIGKILL half a second later if one is still stopped (B5). When
+    Sushi is not answering, the stop is `procs.HUNG_STEPS`, whose SIGINT step
+    lasts exactly half a second: SIGKILL comes then, so a take still running
+    is cut off, and a SIGCONT, if one goes out, goes with the SIGKILL, too
+    late to act on."""
     stopping = threading.Event()
 
     def stop(signum, frame) -> None:

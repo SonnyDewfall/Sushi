@@ -47,7 +47,7 @@ then.
 │                               build-rubberband4.sh (Rubber Band 4.0, the octave's) and
 │                               build-string-machine-chorus.sh (the string machine's ensemble)
 ├── systemd/                    the agent's user unit; `sushi-rig agent install-service` installs it
-├── .github/workflows/          ci.yml (fast suite), rig-container.yml (everything)
+├── .github/workflows/          ci.yml (fast suite; browser tests), rig-container.yml (all but the browser tests)
 ├── .claude/skills/             plugin-profile: how a component profile is written
 ├── plugin-manifest.txt         every LV2 URI this rig can load (see Plugins and portability)
 ├── plugin-ports.txt            each of those plugins' audio ins and outs, for the compiler

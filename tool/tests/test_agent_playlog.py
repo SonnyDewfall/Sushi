@@ -11,6 +11,7 @@ are a stand-in built from the real pw-dump fixture test_playlog.py reads.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
 from pathlib import Path
@@ -262,7 +263,9 @@ class RaisingPlayLog:
     def __getattr__(self, name):
         self.asked.append(name)
         member = getattr(PlayLog, name, None)
-        if asyncio.iscoroutinefunction(member):
+        # inspect's, not asyncio's: asyncio.iscoroutinefunction is deprecated
+        # (removed in Python 3.16), and the two agree on every PlayLog member.
+        if inspect.iscoroutinefunction(member):
             async def raising(*args, **kwargs):
                 raise RuntimeError(f"play log {name} broke")
             return raising

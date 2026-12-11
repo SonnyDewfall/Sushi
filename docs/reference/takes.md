@@ -49,7 +49,8 @@ there is no stem of one track to take.
 
 **Offsets are carried, not compensated, and the record button does not measure
 them yet.** A dry tap leads its processed stem by the rig's buffering, 257
-samples, 5.35 ms, at a quantum of 256 (`take.py`). Stems are written exactly as
+samples, 5.35 ms, as measured at a quantum of 256, the default then; not
+measured at 128 (`take.py`). Stems are written exactly as
 captured, never shifted on write; `take.yaml` has a place for each stem's
 measured offset (`latency_samples`) and states the consequence as a sentence
 under `alignment.note`, with what measured it under `alignment.measured_by`. A

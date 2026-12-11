@@ -102,6 +102,15 @@ SWITCH_ON = 64
 # to stop. The bound on how long `down` waits for the listener to let go.
 POLL_SECONDS = 0.25
 
+# After a read fails (the sequencer's input overflowing, say: ALSA's -ENOSPC),
+# the port is closed and opened again after these waits, the last repeated
+# (the rig review of 4 Dec, B7: one read error turned the pedals off until a
+# restart). Not a hot loop: one try every 5 s at most, for a port that fails
+# for good. A port that then reads for REOPEN_RESET_SECONDS starts again at
+# the first wait.
+REOPEN_SECONDS = (1.0, 2.0, 5.0)
+REOPEN_RESET_SECONDS = 30.0
+
 # A footswitch press within this long of the last one on the same control is
 # a bounce or a resend, not a second press (#191): 40 ms is shorter than any
 # two presses a foot makes, and longer than a contact's bounce.
@@ -1408,7 +1417,9 @@ class AlsaPort:
       is not made again for that Sushi (`_by_hand`, its client number): a
       Sushi that goes, or a Sushi of another client number, lifts it, so the
       next Sushi is linked whichever ALSA announces first, the link going
-      or Sushi going (#210's review).
+      or Sushi going (#210's review). It is this port's: a port the
+      listener opens again after a read error (B7) is a new one, and makes
+      the link again, so a link taken down by hand comes back then.
 
     The link outlives the port: it is the pedal's and Sushi's, and goes when
     either does. `linked` is whether the pedal reaches an input of Sushi's,
@@ -1515,7 +1526,8 @@ class AlsaPort:
             said.append(f"the agent's own link {where(dest)} taken down, as it is not asked for now")
         if target is not None and target[0] == self._by_hand and target not in held:
             problem = ("the link was taken down (by hand?), and is left down while that Sushi runs; it is "
-                       "made again for the next Sushi, or when the rig is next brought up, restarted or switched")
+                       "made again for the next Sushi, when the rig is next brought up, restarted or switched, "
+                       "or when the pedal's port is opened again after a read error")
         elif target is not None and target in held:
             how = ("linked by the agent" if _made(source, target)
                    else "linked already, not by this agent, and left as it is")
@@ -1609,10 +1621,22 @@ class Listener:
     failure (#191): the port stays open, unattached, and the listener says so
     (`on_absent(reason)`) and goes on reading, which waits for the pedal to
     appear; `on_open` says it is attached, each time it is. A port that cannot
-    be opened at all, or fails to read once open, is reported once
-    (`on_failure(exc, opened)`) and the thread ends: it does not retry, since
-    a loop of attempts is a hot thread on the machine running the audio; the
-    next `up` or `restart` tries again.
+    be opened at all is reported once (`on_failure(exc, False)`) and the
+    thread ends: the next `up` or `restart` tries again.
+
+    A port that fails to read once open is closed and, with `on_reopen`
+    given, opened again after `reopen` seconds, 1, 2, then 5 for every try
+    after (the rig review of 4 Dec, B7): `on_reopen(exc, failures, wait)`
+    says each failure and the wait before the next try, a reopen that fails
+    counting as one. `on_open` says the reopened port is open and its pedal
+    attached; `on_reading` says, once per opening, that it is read again: a
+    read that did not fail with the pedal attached. A port that opens and
+    fails its first read is not read again (the re-review of #339: said as
+    recovered at the open, it said a fault and a recovery every 5 s for
+    ever). Never faster
+    than that, so a port that fails for good is a try every 5 s, not a hot
+    thread on the machine running the audio. Without `on_reopen`, a failed
+    read is reported once (`on_failure(exc, True)`) and the thread ends.
     """
 
     def __init__(
@@ -1628,6 +1652,11 @@ class Listener:
         poll: float = POLL_SECONDS,
         link: int | None = None,
         on_link: Callable[[bool, str], None] | None = None,
+        on_reopen: Callable[[BaseException, int, float], None] | None = None,
+        reopen: tuple[float, ...] = REOPEN_SECONDS,
+        reopen_reset: float = REOPEN_RESET_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+        on_reading: Callable[[], None] | None = None,
     ) -> None:
         self.port_name = port_name
         # Sushi's MIDI input to link the pedal to (#210), or None. `open_port`
@@ -1643,6 +1672,11 @@ class Listener:
         self.on_failure = on_failure
         self.on_absent = on_absent
         self.poll = poll
+        self.on_reopen = on_reopen
+        self.on_reading = on_reading
+        self.reopen = reopen
+        self.reopen_reset = reopen_reset
+        self.clock = clock
         self.heard = 0
         self._stop = threading.Event()
         self.thread = threading.Thread(target=self._run, name="midi-listener", daemon=True)
@@ -1683,35 +1717,70 @@ class Listener:
             self._hand(self.on_link, bool(now[0]), now[1] or "")
         return now
 
+    def _open(self) -> Port:
+        return self.open_port(self.port_name) if self.link is None else self.open_port(self.port_name, self.link)
+
     def _run(self) -> None:
         try:
-            port = self.open_port(self.port_name) if self.link is None else self.open_port(self.port_name, self.link)
+            port = self._open()
         except Exception as exc:  # noqa: BLE001 -- reported, never raised into a dead thread
             self._hand(self.on_failure, exc, False)
             return
+        failures = 0
+        while True:
+            failed, read_for = self._serve(port)
+            if failed is None:
+                return
+            if self.on_reopen is None:
+                self._hand(self.on_failure, failed, True)
+                return
+            if read_for >= self.reopen_reset:
+                failures = 0  # it read for a good while: a new fault, from the first wait
+            while True:
+                failures += 1
+                wait = self.reopen[min(failures, len(self.reopen)) - 1]
+                self._hand(self.on_reopen, failed, failures, wait)
+                if self._stop.wait(wait):
+                    return
+                try:
+                    port = self._open()
+                    break
+                except Exception as exc:  # noqa: BLE001 -- one more failure, counted
+                    failed = exc
+
+    def _serve(self, port: Port) -> tuple[BaseException | None, float]:
+        """Read `port` until told to stop (None) or a read fails (the
+        exception), and how long it read; it is closed either way."""
+        began = self.clock()
+        failed: BaseException | None = None
         try:
             if self._stop.is_set():
-                return
+                return None, 0.0
             attached = self._said(port, None)
             linked = self._linked(port, None)
+            reading = self.on_reading is None
             while not self._stop.is_set():
                 data = port.read(self.poll)
                 attached = self._said(port, attached)
                 linked = self._linked(port, linked)
+                if not reading and attached:
+                    reading = True
+                    self._hand(self.on_reading)
                 if data is None:
                     continue
                 self.heard += 1
                 message = decode(data)
                 if message is not None and not self._stop.is_set():
                     self._hand(self.on_message, message)
-        except Exception as exc:  # noqa: BLE001 -- reported, and the thread ends
-            self._hand(self.on_failure, exc, True)
+        except Exception as exc:  # noqa: BLE001 -- reported by the caller
+            failed = exc
         finally:
             try:
                 port.close()
             except Exception as exc:  # noqa: BLE001 -- said; there is nothing else to do with it
                 print(f"sushi-rig agent: closing MIDI port {self.port_name!r} failed: {exc}",
                       file=sys.stderr, flush=True)
+        return (None if self._stop.is_set() else failed), self.clock() - began
 
 
 # --------------------------------------------------------------------------- #
