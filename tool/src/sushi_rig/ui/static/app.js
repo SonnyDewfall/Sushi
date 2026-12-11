@@ -331,7 +331,13 @@ const PAGE_ID = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toS
 
 async function request(method, path, body) {
   const writes = method !== "GET";
-  if (writes) state.writing += 1;
+  if (writes) {
+    state.writing += 1;
+    // Undo's pause starts again once no write of this page's is in flight
+    // (`undoReadLater`, from `finally` below).
+    clearTimeout(state.undo.timer);
+    state.undo.timer = null;
+  }
   // Never waits for ever (B2a, `R.requestTimeout`): /health 15 s (said
   // slow from 4 s), /live 45 s, any other GET 30 s; Mute all's press 15 s;
   // any other write as long as the agent takes. An AbortController and a timer, not `AbortSignal.timeout`,
@@ -369,7 +375,7 @@ async function request(method, path, body) {
     return { ok: false, status: 0, body: null, timedOut, reason: `the agent did not answer (${said})` };
   } finally {
     clearTimeout(timer);
-    if (writes) { state.writing -= 1; state.lastWriteEnd = Date.now(); undoPressesGo(); }
+    if (writes) { state.writing -= 1; state.lastWriteEnd = Date.now(); undoPressesGo(); undoReadLater(); }
   }
 }
 
@@ -719,9 +725,10 @@ async function poll() {
     // console error a second (#111). The log answers whatever the rig.
     const health = await request("GET", "/health");
     const undoWrites = state.undo.writes;
-    // Not while a burst of this page's writes goes on (a dial dragged):
-    // `readUndo` reads once they pause, and a read now would be stale.
-    const readsUndo = health.ok && !state.undo.timer;
+    // Not while a burst of this page's writes goes on (a dial dragged), nor
+    // while one is in flight: `readUndo` reads once they pause, and a read
+    // now would be stale.
+    const readsUndo = health.ok && !state.undo.timer && !state.writing;
     // /live less often while the push stream is open (A3): the answer held
     // stands meanwhile, if it is a good one of this run.
     const had = !!(state.live && state.live.ok && state.liveRun === R.runKeyOf(health));
@@ -1592,6 +1599,9 @@ async function move(unit, direction) {
 
 // How long after the last of a burst of this page's writes GET /undo is
 // read again: a dial dragged is one read, once it rests, not one a write.
+// Timed from the last write landing with none of this page's in flight: a
+// write slower than this, sent as the one before landed, is waited for, so
+// a drag on a busy rig is not read mid-way (`undoReadLater`).
 const UNDO_READ_MS = 150;
 // How long a press waits for that read, and for a write of this page's in
 // flight (a switch's can take minutes): then it is let go, said as busy.
@@ -1608,7 +1618,17 @@ function undoWritten() {
   clearTimeout(u.timer);
   u.timer = null;
   if (u.waiting.length) readUndo();
-  else u.timer = setTimeout(() => { u.timer = null; readUndo(); }, UNDO_READ_MS);
+  // Else read once the writes pause: `request` asks as this one ends.
+}
+
+// The pause before a stale answer is read again (`UNDO_READ_MS`), begun
+// only with no write of this page's in flight; a write sent meanwhile stops
+// it (`request`), and it begins again as the last one ends. A press reads at
+// once whatever is in flight (`undo`).
+function undoReadLater() {
+  const u = state.undo;
+  if (!u.stale || u.timer || u.reading || state.writing) return;
+  u.timer = setTimeout(() => { u.timer = null; if (!state.writing) readUndo(); }, UNDO_READ_MS);
 }
 
 // The presses held for a fresh answer go on, once it is not stale and no
@@ -1648,7 +1668,7 @@ async function readUndo() {
   }
   if (u.writes === writes) undoSettled(answer);
   if (u.stale && u.waiting.length) readUndo();
-  else if (u.stale && !u.timer) u.timer = setTimeout(() => { u.timer = null; readUndo(); }, UNDO_READ_MS);
+  else undoReadLater();
   render();
 }
 

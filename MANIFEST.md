@@ -11307,3 +11307,20 @@ the amp, read every poll, is checked against the poll. Test: a bypass
 whose push does not come stays as sent through such a poll, and the read
 within 5 s has it. **Not run** on the rig: the saving in CPU is not
 measured. *(2026-12-09)*
+
+**Undo is read once this page's writes have landed, not mid-drag.** *Fixed.*
+The page reads `GET /undo` again once its writes pause for 150 ms
+(`UNDO_READ_MS`), so a dial's drag is one read, not one a write. The pause
+was timed from the last write that landed, and the next of a drag is sent
+as that one lands: on the rig, a write slower than 150 ms had the page read
+Undo mid-drag, and the poll read it too once the pause had run out. Now a
+write sent stops the pause, nothing reads Undo while one of this page's is
+in flight (the pause's own read, the poll's), and the pause starts from
+the last landing with none outstanding (`undoReadLater`). A press of Undo
+still reads at once and waits, as it did. So while a long write of this
+page's runs (a rig switched), the poll does not read Undo, and a change
+another device makes meanwhile shows on the key once it ends. Test: a
+dial's drag with one write held 600 ms before it goes: no read of `/undo`
+from the first write sent to the last landed, and the first after it at
+least 150 ms on (failed 3 of 3 without the change, a read mid-drag).
+**Not run** on the rig. *(2026-12-11)*
