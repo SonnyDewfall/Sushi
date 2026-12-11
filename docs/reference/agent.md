@@ -584,6 +584,25 @@ says the change failed is a failure whatever a reading says. Tested against
 the real elkpy and a gRPC stand-in that loses the notice each way
 (`tests/test_live_confirm.py`), not against a real Sushi.
 
+**A parameter is done when Sushi holds it (#270).** Sushi 1.3.0 answers a
+parameter's set before it holds the value: read the moment the answer came,
+a send still had its old gain (#269's CI run, and 26 to 32 of 40 sets on a
+real Sushi here). So every parameter the agent sets (`POST /live/parameter`
+and `/live/parameters`, an undo, a live switch's step, the master's dip and
+its putting back, an added plugin's copied values) goes through
+`live.set_live_parameter`, which reads the value Sushi held before the set,
+sends it, and reads it back every 2 ms until Sushi holds it: the value
+asked, or one that is no longer the value from before (a stepped or clamped
+parameter held next to the value asked). One not held within a quarter of a
+second (`live.HELD_TIMEOUT`) is sent once more, and one still not held is
+`502` "Sushi does not hold ...", with nothing logged. So a `GET /live`, a
+switch's check or a Save straight after reads the value set. On a real
+Sushi 1.3.0 here, a call took 4 to 7 ms (median), 15 ms at most, to the
+value held (`tests/test_live_set_sushi.py`, which the container runs). A
+set to a stepped parameter at a value that rounds to the step it already
+holds cannot be told from a set not yet held, and is that `502`; whether
+Sushi holds such a parameter at its step has not been seen.
+
 ### Undo
 
 The page's one Undo button is [One Undo](#one-undo) (#209), which steps back
