@@ -172,7 +172,17 @@ def _patchbay(args: argparse.Namespace) -> int:
     root = checkout_root()
 
     if args.patchbay_command == "check":
-        path = args.file or root / "Patchbay" / "rig.qpwgraph"
+        path = args.file
+        if path is None:
+            # The patchbay the running rig's qpwgraph loaded, not the
+            # committed v1 file no rig of channels loads (the rig review's A2).
+            from .doctor import run_patchbay
+            from .rig import describe_rig
+            from .state import read_state
+
+            path, why = run_patchbay(describe_rig(read_state()), root)
+            if path is None:
+                sys.exit(f"no patchbay to check: {why}; name one: sushi-rig patchbay check FILE")
         # The read and the live query are separate steps so that a failure in
         # one is not reported as the other: a pw-dump that cannot be executed
         # raises OSError too, and "cannot read rig.qpwgraph" would send the
@@ -1223,7 +1233,7 @@ def _main(argv: list[str] | None = None) -> int:
     )
     q.add_argument(
         "file", type=Path, nargs="?",
-        help="patchbay to check [default: Patchbay/rig.qpwgraph at the repo root]",
+        help="patchbay to check [default: the one the running rig's qpwgraph loaded]",
     )
     q = patchbay_sub.add_parser(
         "generate",
@@ -1299,7 +1309,7 @@ def _main(argv: list[str] | None = None) -> int:
     )
     p.add_argument(
         "--patchbay", type=Path,
-        help="patchbay to check [default: Patchbay/rig.qpwgraph at the repo root]",
+        help="patchbay to check [default: the one the running rig's qpwgraph loaded]",
     )
 
     p = sub.add_parser("status", help="what is running, if anything")

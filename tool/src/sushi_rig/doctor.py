@@ -511,9 +511,40 @@ def _why_absent(child: str, children: dict, crashed: list[dict],
     return f"{label} (pid {entry.get('pid')}) is running but has no node in the graph", False
 
 
+def run_patchbay(rig: dict | None, root: Path, proc: Path = Path("/proc")) -> tuple[Path | None, str]:
+    """The patchbay the running rig's qpwgraph loaded, as `(path, "")`, or
+    `(None, why there is none)` (the rig review's A2).
+
+    Read off the qpwgraph process itself, the file after its `-a`: the one
+    qpwgraph is making links from. Not the committed `Patchbay/rig.qpwgraph`,
+    which describes the v1 layout and which no rig of channels loads, and
+    not the file beside the run's compiled config either: a live switch
+    writes the next rig's config and no patchbay, since one whose wiring
+    differs restarts, so that file can be missing or an older run's. The
+    process is the state file's qpwgraph, checked to be qpwgraph, so a
+    reused pid is not read as one."""
+    if not (rig or {}).get("running"):
+        return None, "no rig is up, so no patchbay is loaded to compare"
+    child = (rig.get("children") or {}).get("qpwgraph") if isinstance(rig.get("children"), dict) else None
+    pid = child.get("pid") if isinstance(child, dict) else None
+    if not isinstance(pid, int) or isinstance(pid, bool) or not child.get("alive"):
+        return None, "the rig's qpwgraph is not running, so no patchbay is loaded"
+    try:
+        argv = [a.decode(errors="replace") for a in (proc / str(pid) / "cmdline").read_bytes().split(b"\0") if a]
+    except OSError as exc:
+        return None, f"the rig's qpwgraph (pid {pid}) could not be asked which patchbay it loaded ({exc})"
+    if not argv or Path(argv[0]).name != "qpwgraph":
+        return None, f"pid {pid}, recorded as the rig's qpwgraph, is not qpwgraph now"
+    if "-a" not in argv or argv.index("-a") + 1 >= len(argv):
+        return None, "the rig's qpwgraph was started with no patchbay"
+    loaded = Path(argv[argv.index("-a") + 1])
+    return (loaded if loaded.is_absolute() else root / loaded), ""
+
+
 def patchbay_checks(missing: dict, not_running: dict, *, file_name: str,
                     links: int, rig: dict | None = None,
-                    crashed: list[dict] | None = None, state: dict | None = None) -> list[Check]:
+                    crashed: list[dict] | None = None, state: dict | None = None,
+                    loaded: bool = False) -> list[Check]:
     """What the saved patchbay's node names did against the live graph.
 
     Takes the two dictionaries rather than `patchbay.NodeCheck` itself, so this
@@ -530,7 +561,10 @@ def patchbay_checks(missing: dict, not_running: dict, *, file_name: str,
 
     `rig` is `rig.describe_rig`'s answer, `crashed` the agent's crash
     records (`agent.supervisor.crashed`) when an agent was asked, and `state`
-    the state file, which says which run a crash record must belong to. With the rig
+    the state file, which says which run a crash record must belong to.
+    `loaded` is True for the patchbay the running rig's qpwgraph loaded
+    (`run_patchbay`), which the rig wrote at its start from the live graph:
+    a node gone from it has gone since, and the advice says so. With the rig
     up, a node of its own that is absent is not "the rig is down": on the rig
     on 2026-11-02 that sentence, and its `sushi-rig up`, were given for a tuner
     that had been killed. So the check says which process it is and why it is
@@ -547,9 +581,13 @@ def patchbay_checks(missing: dict, not_running: dict, *, file_name: str,
                 for node, node_links in sorted(missing.items())
             )
             + ") — qpwgraph keeps those links and never connects them",
-            "regenerate it with `sushi-rig patchbay generate`, which writes the "
-            "node names from the live graph rather than from whatever the device "
-            "was called last time",
+            "the rig wrote it from the live graph when it started, so the device has gone "
+            "since (unplugged, or on another profile): put it back and restart the rig "
+            "(Save first if you've changed it), which writes the patchbay again"
+            if loaded else
+            "a rig writes its own patchbay from the live graph each time it starts; one "
+            "made by hand is made again with `sushi-rig patchbay generate` from the rig "
+            "file it was made from",
         ))
     if not_running and not (rig or {}).get("running"):
         checks.append(Check(
@@ -1457,19 +1495,31 @@ def run(root: Path, machine_file: Path | None = None,
         reason=why,
     )
 
-    patchbay_file = patchbay_file or root / "Patchbay" / "rig.qpwgraph"
+    # The patchbay the running rig's qpwgraph loaded, unless one is named
+    # (the rig review's A2: this was the committed v1 file, which no rig of
+    # channels loads).
+    loaded, unloaded = patchbay_file is None, ""
+    if patchbay_file is None:
+        patchbay_file, unloaded = run_patchbay(rig, root)
 
     def not_compared(reason: str) -> Check:
         """One `unchecked` for a patchbay that could not be compared at all."""
         return Check(
             "patchbay-nodes", UNCHECKED,
-            f"{patchbay_file.name} could not be checked against the graph: "
-            f"{reason or 'no reason given'}",
+            f"{patchbay_file.name if patchbay_file else 'the patchbay'} could not be checked "
+            f"against the graph: {reason or 'no reason given'}",
             "`sushi-rig patchbay check` reports on it on its own",
         )
 
     if dump is None:
         checks.append(not_compared(why))
+    elif patchbay_file is None:
+        checks.append(Check(
+            "patchbay-nodes", UNCHECKED,
+            f"no patchbay was checked against the graph: {unloaded}",
+            "with a rig up, doctor checks the patchbay its qpwgraph loaded; "
+            "`sushi-rig doctor --patchbay FILE` checks a file of your own",
+        ))
     else:
         try:
             # Without the links of a child the rig no longer starts (the
@@ -1485,7 +1535,7 @@ def run(root: Path, machine_file: Path | None = None,
             checks += patchbay_checks(
                 result.missing, result.not_running,
                 file_name=patchbay_file.name, links=len(links), rig=rig, crashed=crashed,
-                state=state,
+                state=state, loaded=loaded,
             )
 
     checks.append(record_check(root, rig, state, list_ports=list_ports))
