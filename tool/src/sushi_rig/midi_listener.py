@@ -375,6 +375,15 @@ class Binding:
     curve: str | None = None
     toe: int = MIDI_MAX
     fades: tuple[tuple[int, int], ...] = BLEND_FADES
+    # A panned channel's right send (#141), its own side. A snap's: `right`
+    # with its `(low, high)`, as `low` and `high` are the left send's; "" for
+    # a channel at the centre, which has one send. A blend's: each channel's
+    # right send and its right side's level, the heel channel's first, None
+    # for one at the centre; `right_sends` empty where neither is panned.
+    right: str = ""
+    right_ends: tuple[float, float] = (0.0, 0.0)
+    right_sends: tuple[str | None, ...] = ()
+    right_levels: tuple[float | None, ...] = ()
 
     def describe(self) -> str:
         on = "all channels" if self.channel is None else f"channel {self.channel}"
@@ -385,19 +394,36 @@ class Binding:
             return f"{self.control}: {self.kind} {self.number} on {on}, blend {self.written} ({self.curve})"
         return f"{self.control}: {self.kind} {self.number} on {on}{how}, {self.action} {self.written}"
 
-    def blend_at(self, value: int) -> tuple[tuple[str, float], tuple[str, float]]:
-        """The two sets a blend binding's pedal at `value` makes, in the
-        order they are sent: the heel channel's send, then the toe
-        channel's, each with its normalised gain (`blend_gains`)."""
+    def blend_at(self, value: int) -> tuple[tuple[str, float], ...]:
+        """The sets a blend binding's pedal at `value` makes, in the order
+        they are sent: the heel channel's send, then the toe channel's, each
+        with its normalised gain (`blend_gains`); then a panned channel's
+        right send (#141), the heel channel's first, from its right side's
+        level at the same place on the curve."""
         heel_gain, toe_gain = blend_gains(value, self.levels, self.heel, self.toe, self.fades)
-        return (self.sends[0], heel_gain), (self.sends[1], toe_gain)
+        sets = [(self.sends[0], heel_gain), (self.sends[1], toe_gain)]
+        if self.right_sends:
+            levels = tuple(0.0 if level is None else level for level in self.right_levels)
+            gains = blend_gains(value, levels, self.heel, self.toe, self.fades)
+            sets += [(send, gain) for send, gain in zip(self.right_sends, gains) if send is not None]
+        return tuple(sets)
 
-    def gain_at(self, value: int) -> float:
+    def gain_at(self, value: int, ends: tuple[float, float] | None = None) -> float:
         """The send gain a snap binding's pedal at `value` should have: silent
-        at or below the heel, otherwise what Sushi's mapping gives."""
+        at or below the heel, otherwise what Sushi's mapping gives, between
+        `ends` (the left send's, `low` and `high`, unless given)."""
         if value <= self.heel:
             return 0.0
-        return self.low + (self.high - self.low) * value / MIDI_MAX
+        low, high = (self.low, self.high) if ends is None else ends
+        return low + (high - low) * value / MIDI_MAX
+
+    def snap_at(self, value: int) -> tuple[tuple[str, float], ...]:
+        """The sets a snap binding's pedal at `value` makes: its send's
+        (`gain_at`), then a panned channel's right send's (#141)."""
+        sets = [(self.target, self.gain_at(value))]
+        if self.right:
+            sets.append((self.right, self.gain_at(value, self.right_ends)))
+        return tuple(sets)
 
 
 @dataclass(frozen=True)
@@ -417,8 +443,9 @@ class Bindings:
 
 
 _CONTROL_KEYS = ("control", "note", "cc", "channel", "bypass", "mute", "switch")
-_SNAP_KEYS = ("control", "cc", "channel", "snap", "heel", "low", "high")
-_BLEND_KEYS = ("control", "cc", "channel", "blend", "sends", "levels", "curve", "heel", "toe", "fades")
+_SNAP_KEYS = ("control", "cc", "channel", "snap", "heel", "low", "high", "right")
+_BLEND_KEYS = ("control", "cc", "channel", "blend", "sends", "levels", "curve", "heel", "toe", "fades",
+               "right_sends", "right_levels")
 SWITCH_BEHAVIOURS = ("momentary", "single", "latching")  # machine.BEHAVIOURS, which this must not import
 PRESSED = ("momentary", "single")  # the behaviours whose press toggles
 _PROGRAM_KEYS = ("programs", "port", "channel")
@@ -543,13 +570,27 @@ def _snap(entry: dict[str, Any], at: str, problems: list[str]) -> Binding | None
     if type(heel) is not int or not 0 <= heel < MIDI_MAX:
         problems.append(f"{at}: heel must be 0 to 126 (got {heel!r})")
         return None
-    gains = [v for v in (low, high) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1]
-    if len(gains) != 2 or low > high:
+    if not _ends(low, high):
         problems.append(f"{at}: low and high must be the send's gain, 0 to 1, low at most high (got {low!r}, {high!r})")
+        return None
+    right = entry.get("right")
+    if right is not None and not (isinstance(right, dict) and set(right) == {"low", "high"}
+                                  and _ends(right["low"], right["high"])):
+        problems.append(f"{at}: right must be the right send's low and high, as low and high are the left's "
+                        f"(got {right!r})")
         return None
     channel = _channel(entry.get("channel", "all"), at, problems)
     return Binding(name, "cc", number, channel, "snap", channel_name + "_send", channel_name,
-                   heel=heel, low=float(low), high=float(high))
+                   heel=heel, low=float(low), high=float(high),
+                   **({"right": channel_name + "_send_r", "right_ends": (float(right["low"]), float(right["high"]))}
+                      if right is not None else {}))
+
+
+def _ends(low: Any, high: Any) -> bool:
+    """Whether `low` and `high` are a send's gain at a pedal's two ends: each
+    0 to 1, low at most high."""
+    gains = [v for v in (low, high) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1]
+    return len(gains) == 2 and low <= high
 
 
 def _blend(entry: dict[str, Any], at: str, problems: list[str]) -> Binding | None:
@@ -602,10 +643,25 @@ def _blend(entry: dict[str, Any], at: str, problems: list[str]) -> Binding | Non
         problems.append(f"{at}: fades must be each channel's span of the travel, two whole percents "
                         f"from 0 to 100, the first below the second (got {fades!r})")
         return None
+    right_sends, right_levels = entry.get("right_sends"), entry.get("right_levels")
+    if right_sends is not None or right_levels is not None:
+        # A panned channel's right side (#141): both lists, null for a
+        # channel at the centre in both, at least one channel panned.
+        if not (two(right_sends, lambda v: v is None or text(v)) and two(right_levels, lambda v: v is None or gain(v))
+                and all((s is None) == (v is None) for s, v in zip(right_sends, right_levels))
+                and any(s is not None for s in right_sends)
+                and not set(sends) & {s for s in right_sends if s is not None}):
+            problems.append(f"{at}: right_sends and right_levels must be each channel's right send and its "
+                            f"side's gain, 0 to 1, null in both for a channel at the centre "
+                            f"(got {right_sends!r}, {right_levels!r})")
+            return None
     channel = _channel(entry.get("channel", "all"), at, problems)
     return Binding(name, "cc", number, channel, "blend", sends[0], f"{pair[0]} and {pair[1]}",
                    heel=heel, toe=toe, sends=tuple(sends), levels=tuple(float(v) for v in levels), curve=curve,
-                   fades=tuple((f[0], f[1]) for f in fades))
+                   fades=tuple((f[0], f[1]) for f in fades),
+                   **({"right_sends": tuple(right_sends),
+                       "right_levels": tuple(None if v is None else float(v) for v in right_levels)}
+                      if right_sends is not None else {}))
 
 
 # The master track, whose own mute Mute all sets (#224): rigfile.MASTER and

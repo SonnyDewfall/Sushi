@@ -1540,12 +1540,13 @@ def is_tuner(track: str, processor: str) -> bool:
 
 
 def is_send(track: str, processor: str, uid: str | None = None) -> bool:
-    """Whether `processor` on `track` is the channel's send: what an add goes
-    in front of, and `protected_processor`'s send half, so the two cannot
-    disagree about which processor is the send."""
-    from .rigfile import SEND_SUFFIX, SEND_UID
+    """Whether `processor` on `track` is one of the channel's sends: what an
+    add goes in front of, and `protected_processor`'s send half, so the two
+    cannot disagree about which processor is a send. A panned channel's right
+    send (`<track>_send_r`, #141) is one too."""
+    from .rigfile import RIGHT_SEND_SUFFIX, SEND_SUFFIX, SEND_UID
 
-    return uid == SEND_UID or processor == track + SEND_SUFFIX
+    return uid == SEND_UID or processor in (track + SEND_SUFFIX, track + RIGHT_SEND_SUFFIX)
 
 
 def is_limiter(track: str, processor: str) -> bool:
@@ -1721,6 +1722,69 @@ def remove_live_processor_named(
         processor_id = c.audio_graph.get_processor_id(name)
         _wait(c.audio_graph.delete_processor_from_track(processor_id, track_id), strict=True,
               applied=lambda: _negate(_on_track(c, track_id, processor_id=processor_id)))
+
+
+def add_live_right_send(
+    track: str, left_gain: float, right_gain: float, bypassed: bool,
+    address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
+) -> None:
+    """A channel at the centre panned live (#141): its right send added and
+    its one send made the left. In order, on one connection: `<track>_send_r`
+    created at the back of `track` (after the send), as `compile_rig` writes
+    it, one channel wide from channel 1 to the master's return's 1, at
+    `right_gain`, bypassed when the channel is muted; then the left send made
+    one channel wide at `left_gain`. Each set is read back until held
+    (`set_live_parameter`, `set_live_bypass`), the destination by reading
+    the property. The caller holds the master down around it (the agent's
+    dip): between the add and the left's narrowing the right side is heard
+    twice.
+
+    On any failure after the add, the right send is deleted again and the
+    left send's channel count put back to what it read, so the channel is
+    one send carrying both sides as before, and the failure is raised. If
+    that fails too, `LiveError` says so, both reasons in it: the channel may
+    be heard twice on the right.
+
+    Observed against Sushi 1.3.0 in dummy mode (2026-12-11): the add, the
+    routing parameters and the destination read back as set; the sound of it
+    is in rigfile's offline renders of the compiled two sends, not of this."""
+    from elkpy import sushi_info_types as info
+
+    from .rigfile import RETURN, RIGHT_SEND_SUFFIX, SEND_SUFFIX, SEND_UID, send_channel
+
+    left, right = track + SEND_SUFFIX, track + RIGHT_SEND_SUFFIX
+    with _connection(address, controller) as c:
+        track_id = c.audio_graph.get_track_id(track)
+        left_id = c.audio_graph.get_processor_id(left)
+        count_id = c.parameters.get_parameter_id(left_id, "channel_count")
+        count_before = c.parameters.get_parameter_value(left_id, count_id)
+        response = c.audio_graph.create_processor_on_track(
+            name=right, uid=SEND_UID, path="", processor_type=info.PluginType.INTERNAL,
+            track_id=track_id, before_processor=0, add_to_back=True)
+        _wait(response, strict=True, applied=lambda: _on_track(c, track_id, name=right))
+        try:
+            right_id = c.audio_graph.get_processor_id(right)
+            if bypassed:
+                set_live_bypass(right, True, address, c)
+            for parameter, value in (("channel_count", send_channel(1)), ("start_channel", send_channel(1)),
+                                     ("dest_channel", send_channel(1)), ("gain", right_gain)):
+                set_live_parameter(right, parameter, value, address, c)
+            prop = next(p.id for p in c.parameters.get_processor_properties(right_id)
+                        if p.name == "destination_name")
+            _wait(c.parameters.set_property_value(right_id, prop, RETURN), strict=True,
+                  applied=lambda: c.parameters.get_property_value(right_id, prop) == RETURN)
+            set_live_parameter(left, "channel_count", send_channel(1), address, c)
+            set_live_parameter(left, "gain", left_gain, address, c)
+        except Exception as exc:
+            try:
+                remove_live_processor_named(right, track_id, address, c)
+                set_live_parameter(left, "channel_count", count_before, address, c)
+            except Exception as again:  # noqa: BLE001 -- both said
+                raise LiveError(
+                    f"panning {track}: {type(exc).__name__}: {exc}; and taking the right send off again "
+                    f"failed too ({type(again).__name__}: {again}): {track} may be heard twice on the "
+                    "right, so restart the rig") from exc
+            raise
 
 
 def remove_live_processor(

@@ -48,6 +48,9 @@ curl localhost:8029/tuner            # the guitar's tuner (#58): note, octave an
 curl -X POST localhost:8029/live/parameter -d '{"processor": "reverb", "parameter": "Mix", "value": 0.4}'
 curl -X POST localhost:8029/live/parameters -d '{"processor": "hall", "parameters": {"dry": 0.7, "early": 0.57}}'   # all or none, one change (#154)
 curl -X POST localhost:8029/live/bypass -d '{"processor": "drive", "bypassed": true}'
+curl -X POST localhost:8029/live/level -d '{"channel": "guitar", "level": -3.0}'   # a channel in the mix (#141), dB
+curl -X POST localhost:8029/live/pan -d '{"channel": "guitar", "pan": -0.25}'     # -1 left to 1 right
+curl -X POST localhost:8029/live/mute -d '{"channel": "guitar", "muted": true}'   # out of the mix; its stem still plays
 curl -X POST localhost:8029/live/move -d '{"processor": "drive", "direction": "up"}'
 curl localhost:8029/live/plugins     # which plugin each running processor is, with its role and width
 curl localhost:8029/profiles         # the component profiles of tool/examples/profiles/
@@ -639,6 +642,83 @@ state again, so the pad is not left out of step. On a real Sushi 1.3.0 here
 a bypass took 3 to 4 ms (median), 14 ms at most, to be held. A move read
 straight after was never stale (0 of 39, five runs), so a move is read back
 only as before (#241).
+
+### A channel's level, pan and mute (#141)
+
+A channel's place in the mix is its sends': one, `<channel>_send`, at the
+centre, and two once panned, `<channel>_send` carrying the left side and
+`<channel>_send_r` the right, their gains on Sushi's own pan law ([the rig
+file](rig-file.md#pan-and-mute-141)). Three routes set them together, each
+read back until Sushi holds it as any parameter or bypass is, and each logged
+as one change:
+
+- `POST /live/level`, `{"channel", "level"}`: the level in dB (-120 to 24) at
+  the channel's pan as Sushi holds it.
+- `POST /live/pan`, `{"channel", "pan"}`: -1 (left) to 1 (right), rounded to
+  a hundredth as the rig file holds it, at the channel's level. A channel at
+  the centre with one send gets its right send added, at the back of its
+  chain, inside the master's dip (the answer's `dip`, as a move's), muted if
+  the channel is. One panned back to the centre keeps both sends until the
+  rig is loaded again, both at the level; SAVE then writes no `pan:`. The
+  rig no longer matches its config after an add, so the next switch to any
+  rig is a restart (`drifted`).
+- `POST /live/mute`, `{"channel", "muted"}`: every send of the channel
+  bypassed, or none, their gain kept. If the second of two fails, the first
+  is put back and the error says so, with `code: "not_held"` where the
+  second was not held, since it may yet be bypassed. Logged `op: "mute"`, `args: {channel,
+  muted, sends}`, `previous` the state before.
+
+A level or pan whose louder side would be over the send's top of +24 dB (a
+level over 21 dB hard over) is `400`, with the arithmetic; so is a channel
+the running rig does not have, the master or the tuner, a value out of range
+and any other key. A level or pan is logged `op: "level"` or `"pan"`, `args:
+{channel, level, pan}` (the mix it left), `previous: {level, pan, gains}`.
+`GET /live` carries `mix`: each channel's `{level, pan, muted}` read from its
+sends (the level to a thousandth of a dB, the pan to a hundredth).
+
+**Refused, with a `code`:**
+
+- `409 pedal`: a level or pan of a channel a pedal drives, a volume pedal's
+  or either channel of a blend. The pedal's mapping is compiled from the rig
+  file's `level:` and `pan:`, so a value set here would last only until the
+  pedal's next message, and a right send added live has no mapping at all.
+  **To pan a channel a pedal drives, set `pan:` on it in the rig file and
+  bring the rig up again, or switch to it.** Its mute is allowed.
+- `409 two_sends`: `POST /live/parameter` or `/live/parameters` on a send of
+  a channel that has two, or `/live/bypass` on one: one side's gain is half a
+  pan, and one side's bypass half a mute. The page's channel fader and its
+  mute use those routes today, so on a panned channel they are refused with
+  this until the page uses `/live/level` and `/live/mute`; the routes above,
+  a pedal, a switch and an undo are not affected. A channel with one send
+  takes them as before. (The page also knows one send a channel, and from
+  its code it would show the right send's gain as a panned channel's volume:
+  read, not seen.)
+- `409 restart`: a pan of a channel with one send where the agent has no
+  way to add a send live (a stand-in without it).
+
+A MIDI mute (#210) looks the sends up on the running rig as it acts: a
+channel with one send is the one bypass it always was, logged `op:
+"bypass"`; a channel with two bypasses both, logged `op: "mute"`.
+
+After `up` or a restart, the agent reads the bypass of each send the config
+loads bypassed (a channel's `mute: true`) and sets it where Sushi does not
+hold it, logging nothing; one it cannot check or set is said on stderr and
+in `/health` (`last_error`, kind `"mute"`), as a Mute all that did not apply
+is. On Sushi 1.3.0 in dummy mode the config's
+bypass was held at load on one send and on two, so this has not been seen
+to set anything. A live switch checks bypass with the rest of its state.
+
+Undo puts a level or pan back to the level and pan before, with both gains,
+`stale` if either was moved since (within a hundredth of a dB and of the
+pan), and a mute to the state before. An older entry on a channel's one
+send, from before it was panned live, is undone as the channel's: a `gain`
+as its level at today's pan, a bypass as its mute. Not run against a live
+Sushi: shown against the fake. The right send's add, on its own, was run
+against Sushi 1.3.0 in dummy mode (2026-12-11): it went on at the back of
+the chain, one channel wide from 1 to 1, to the master's return, bypassed
+when asked, and the left send became one channel wide at its side's gain,
+each read back. What it sounds like while it is added, inside the dip, has
+not been heard.
 
 ### Undo
 

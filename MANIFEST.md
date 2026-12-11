@@ -11827,3 +11827,37 @@ recorder's close waits for a keep still writing, 2.5 s at most, inside the
 own links and makes a dropped one again, a look that fails as the graph
 changes said and not fatal. 15 more mutants, all caught, none by a hang.
 **Not run**: the arm's link look on the rig.
+
+**A channel's pan and mute in the mix (#141).** *Before:* a channel had a
+level and nothing else in the mix; its strip's pan and mute act after its
+send, on the stem, and a mute was only ever a pedal's. *Now:* `pan:` on a
+channel (-1 left to 1 right, to a hundredth) and `mute: true`. A channel at
+the centre keeps its one send, so a rig file without them compiles to the
+same config, byte for byte. A panned channel has two sends,
+`<channel>_send` the left side and `<channel>_send_r` the right, each one
+channel wide, at its side's gain on Sushi's own pan law (`calc_l_r_gain`:
++3.01 dB on the side it is turned to, so the level is 21 dB at most hard
+over, refused with the arithmetic past it). On a stereo input it is a
+balance, not a pan. A mute bypasses the sends in `initial_state`, their
+gain kept, and the agent checks after `up` or a restart that Sushi holds
+each. SAVE writes level and pan back from the two sends, a pan back at the
+centre as none, and a mute as `bypassed` is written; compiled, read back
+through a float32 capture and folded, the file comes back the same, hard
+left and right and at the 21 dB edge included. The agent's
+`POST /live/level`, `/live/pan` and `/live/mute` set a channel's sends
+together, read back, logged and undone as one; a pan of a channel with one
+send adds its right send inside the master's dip, kept until the rig loads
+again (so the next switch restarts). A volume pedal on a panned channel
+maps each side; a blend blends each side from its own level; a MIDI mute
+bypasses every send the channel has as it acts. **Refused:** a level or pan
+set live on a channel a pedal drives (`409 pedal`: set `pan:` in the rig
+file), and `/live/parameter`, `/live/parameters` or `/live/bypass` on one
+send of a channel with two (`409 two_sends`), which is what the page's
+fader and mute use today, so on a panned channel they are refused until
+the page uses the new routes. Older single-send undo entries are undone as
+the channel's level or mute. **Observed** on Sushi 1.3.0: the compiled
+sends rendered offline on the law to the sample; in dummy mode a compiled
+mute held at load on one send and on two, and the live add of the right
+send read back as set. **Not run**: the agent's routes, undo and pedal
+paths against a real Sushi (stand-ins only); the sound of a live add inside
+the dip; any of it on the rig. *(2026-12-11)*
