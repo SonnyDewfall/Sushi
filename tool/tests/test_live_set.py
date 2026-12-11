@@ -6,6 +6,7 @@ available when they were added."""
 
 from __future__ import annotations
 
+import re
 import sys
 from types import SimpleNamespace
 
@@ -140,7 +141,7 @@ def test_a_missing_elkpy_is_an_exception_with_the_hint_not_an_exit(monkeypatch):
     thread, and with it the event loop, down."""
     monkeypatch.setitem(sys.modules, "elkpy", None)
     monkeypatch.delitem(sys.modules, "elkpy.sushicontroller", raising=False)
-    with pytest.raises(live.ElkpyMissing, match="pip install elkpy") as caught:
+    with pytest.raises(live.ElkpyMissing, match=re.escape('pip install -e "tool[live]"')) as caught:
         live._controller("localhost:1")
     assert isinstance(caught.value, live.LiveError)
 

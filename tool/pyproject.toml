@@ -9,7 +9,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-live = ["elkpy", "python-osc"]
+# elkpy is pinned to the rig's (docs/reference/dependencies.md): 1.4.0 changed
+# how commands are confirmed (#241), and without the pin pip gives Python 3.12
+# 1.4.0 and Python 3.13 and later 1.3.0, so CI's container and the rig differed.
+live = ["elkpy==1.3.0", "python-osc"]
 audio = ["numpy>=1.24"]  # offline signal generation and analysis (signals, analysis)
 probe = []  # lilv has no PyPI wheel; install python3-lilv via apt (see docs/reference/environment.md)
 # The rig agent (#29): `sushi-rig agent`. python-osc too: the agent sets the amp
@@ -46,11 +49,12 @@ sushi_rig = ["ui/static/*.html", "ui/static/*.css", "ui/static/*.js", "ui/static
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # The deep config checks each start a real Sushi and take about six seconds.
-# Run the fast suite with:  pytest -m "not slow"
+# Run the fast suite with:  python -m pytest -m "not slow"
 markers = [
     "slow: starts a real Sushi and takes seconds, not milliseconds",
     "spread: the 520-render investigation of 2026-11-03 (test_render_spread.py); deselected unless SUSHI_RIG_SPREAD=1",
     "committed_rigs: reads the checkout's config/rigs/ on purpose, every rig and nothing assumed of them (tests/rig_fixtures.py); any other test that reads it fails",
+    "browser: drives the page in Chromium; given by conftest to every test that uses the `browser` fixture, never by hand",
 ]
 # A misspelt marker (`@pytest.mark.slwo`) is otherwise a warning on a test that
 # then runs in the fast suite, or is excluded from the slow one, unnoticed.
