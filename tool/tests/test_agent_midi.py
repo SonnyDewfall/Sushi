@@ -632,9 +632,12 @@ def test_a_port_that_keeps_failing_is_said_once_and_counted():
 def test_each_fault_and_each_recovery_is_said_once():
     """#336's review: what was said was kept for the whole listening, so a
     second fault after a recovery was silent and the last line on stderr
-    said "read again" over dead pedals. A fault is said at its first
-    failure, and its recovery once; a port that flaps (failing again before
-    the listener starts its count again) is not said again."""
+    said "read again" over dead pedals. A fault is said once, however many
+    times it fails before it reads again, and its recovery once; a fault
+    after a recovery that was said is said again, even one inside the
+    listener's count (#339's review), so stderr's last line about a port is
+    always what it is doing. A recovery is a read that did not fail
+    (`_midi_reading`), not an open (#339's re-review)."""
     agent, fake, world, *_ = midi_agent()
     said: list[str] = []
 
@@ -645,11 +648,44 @@ def test_each_fault_and_each_recovery_is_said_once():
         for _ in range(2):
             agent._midi_reopening(generation, 0, PortError("No space left on device"), 1, 1.0)
             agent._midi_opened(generation, 0)
+            agent._midi_reading(generation, 0)
         assert [line.split(" ")[0] for line in said] == ["stopped", "MIDI", "stopped", "MIDI"], said
         assert "is read again" in said[1] and "is read again" in said[3]
         agent._midi_reopening(generation, 0, PortError("No space left on device"), 2, 2.0)
+        assert len(said) == 5 and said[4].startswith("stopped"), (
+            "a flap inside the listener's count, after a said recovery: said again"
+        )
+        agent._midi_reopening(generation, 0, PortError("No space left on device"), 3, 4.0)
+        assert len(said) == 5, "the same fault failing again before it reads: not said again"
         agent._midi_opened(generation, 0)
-        assert len(said) == 4, "a flap inside the listener's count: not said again"
+        agent._midi_reading(generation, 0)
+        assert len(said) == 6 and "is read again" in said[5], said
+        agent._midi_reading(generation, 0)
+        assert len(said) == 6, "a recovery is said once"
+
+    served(agent, test)
+
+
+def test_a_port_that_opens_and_fails_its_first_read_every_time_is_said_once():
+    """#339's re-review: the listener says a reopened port is open before it
+    reads it, and "read again" was said then, so a port that reopened and
+    failed its first read, every 5 s, said a fault and a recovery each
+    time, for ever: two lines every 5 s in the journal. Opened is not read
+    again: the fault is said once, and nothing more while it goes on."""
+    agent, fake, world, *_ = midi_agent()
+    said: list[str] = []
+
+    async def test(client):
+        await started(agent, world, client)
+        agent._midi_say = said.append
+        generation = agent._midi_generation
+        # The listener's own order for such a port: a reopen said, the port
+        # opened (its pedal attached), its first read failing.
+        for failures in range(1, 11):
+            agent._midi_reopening(generation, 0, PortError("Input/output error"), failures, 5.0)
+            agent._midi_opened(generation, 0)
+        assert len(said) == 1 and said[0].startswith("stopped reading"), said
+        assert (await health(client))["feeds"][0]["read_failures"] == 10
 
     served(agent, test)
 
@@ -670,6 +706,7 @@ def test_a_reopen_that_finds_the_pedal_unplugged_waits_untimed_and_says_when_it_
         feed = (await health(client))["feeds"][0]
         assert feed["state"] in ("waiting", "absent") and feed["reopen_in"] is None, feed
         agent._midi_opened(generation, 0)
+        agent._midi_reading(generation, 0)
         assert "is read again" in said[-1]
         assert (await health(client))["feeds"][0]["state"] == "listening"
 
