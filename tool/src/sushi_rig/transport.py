@@ -388,6 +388,12 @@ class TakeSession:
             raise TransportError("not recording")
         return recorder.levels()
 
+    def trouble(self) -> dict[str, Any] | None:
+        """The running take's writer error and frames lost so far
+        (`Recorder.trouble`), or None when no take is running."""
+        recorder = self._recorder
+        return None if recorder is None else recorder.trouble()
+
     def stop(self) -> str:
         if self._recorder is None:
             raise TransportError("not recording")

@@ -24,6 +24,7 @@ import asyncio
 import json
 import dataclasses
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -130,6 +131,8 @@ def world(runtime, tmp_path, monkeypatch):
         link_problems=lambda plan, root, running, rig_run: [],
         replay_amp=lambda values: None, shutdown_steps=QUICK_STEPS, watch_interval=0.05,
         link_tap=lambda config: [],
+        # No test asks this machine's PipeWire (B2d): Sushi is in the graph.
+        graph_look=lambda: None,
     )
     made_ns = type("W", (), {})()
     made_ns.world, made_ns.spawner, made_ns.asked, made_ns.state, made_ns.root = (
@@ -1897,7 +1900,7 @@ def test_an_amp_restart_that_brings_no_amp_back_links_the_guitar_dry_again(dry_w
 
 
 def test_an_amp_restarted_whose_links_are_not_made_is_stopped_and_leaves_the_guitar_dry(dry_world):
-    """Review of #329: `link_problems` leaves the amp's own links out
+    """Review of #329: `link_problems` left the amp's own links out
     (#274), so a Carla that came back with the guitar not linked into NAM
     was healed and answered ok, the dry links gone, and the guitar silent.
     Now its links are waited for, and without them the guitar is linked dry
@@ -1931,6 +1934,36 @@ def test_an_amp_restarted_whose_links_are_not_made_is_stopped_and_leaves_the_gui
     assert dry["links"] == [list(GUITAR_DRY)]
     assert [r["name"] for r in crashed] == ["amp"], "not healed, and its stop is not a second crash"
     assert not any(line.startswith("the amp is back") for line in lines)
+
+
+def test_an_amp_restart_leaves_the_amps_own_links_to_its_wiring_look(dry_world):
+    """#274: the patchbay check now takes `NAM` to the amp, so asked with
+    the amp among the children running it would wait for the amp's links
+    too. After an amp restart those are the wiring look's (`World.amp_wired`),
+    which decides on them: the patchbay check is asked for the rest, with
+    the amp left out, so a Carla left unlinked is not waited for and said
+    twice."""
+    world = dry_world
+    asked: list[set] = []
+
+    def link_problems(plan, root, running, rig_run):
+        asked.append(set(running))
+        return []
+
+    world.world = dataclasses.replace(world.world, link_problems=link_problems)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await crash_the_amp(supervisor)
+        asked.clear()
+        result = await supervisor.restart_amp("<old project/>", {"Output Lvl": 6.0}, model=None, override=None)
+        await supervisor.down()
+        return result
+
+    result = run(go())
+    assert result.ok, result
+    assert asked and all("qpwgraph" in running and "amp" not in running for running in asked), asked
 
 
 def test_an_amp_restarted_with_qpwgraph_gone_is_looked_at_once_and_not_healed_unlinked(dry_world):
@@ -3089,3 +3122,280 @@ def test_a_steps_timing_marks_are_its_phases_in_order_and_end_with_its_end(world
     assert named[0] == "prepare" and "sushi_up" in named and "links" in named
     assert all(p["s"] >= 0 for p in phases(up_marks))
     assert [p["phase"] for p in phases(down_marks)] == ["stop"], "the marks are the last step's own"
+
+
+# --------------------------------------------------------------------------- #
+# Sushi's place in the audio graph (the rig review's B2d)
+# --------------------------------------------------------------------------- #
+
+def _graph_world(world, said: list):
+    """`world`, its graph looked at every tick, each look answering the
+    first of `said` (kept once it is the last): None is Sushi in the graph,
+    an exception a look that could not be made."""
+    looks: list[int] = []
+
+    def look():
+        looks.append(1)
+        answer = said.pop(0) if len(said) > 1 else said[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    world.world = dataclasses.replace(world.world, graph_look=look, graph_every=0.0)
+    return looks
+
+
+async def _until(test, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while not test():
+        assert time.monotonic() < deadline, "timed out"
+        await asyncio.sleep(0.02)
+
+
+def test_sushi_dropped_from_the_audio_graph_is_a_supervisor_problem_said_and_pushed(world):
+    """B2d: a PipeWire restarted left every child alive and Sushi out of the
+    graph, the rig silent for good and /health green. Two looks in a row
+    that find it so are a problem (`kind: graph`), said on stderr and pushed
+    to the pages; one is not, so a slow answer under load is no alarm."""
+    gone = "Sushi is not in the audio graph, though it is running: (test)"
+    said = [None, gone, None, gone, gone]
+    looks = _graph_world(world, said)
+    lines: list[str] = []
+    pushed: list[int] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+    supervisor.changed = lambda: pushed.append(1)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: any(p["kind"] == "graph" for p in supervisor.problems))
+        out = (len(looks), list(supervisor.problems), list(supervisor.crashed))
+        await supervisor.down()
+        return out
+
+    seen, problems, crashed = run(go())
+    assert seen >= 5, "one miss alone (the second look) was not a problem"
+    [problem] = problems
+    assert problem["kind"] == "graph" and problem["message"] == gone
+    assert crashed == []
+    assert lines.count(gone) == 1 and pushed, (lines, pushed)
+
+
+def test_a_graph_that_answers_again_takes_the_problem_away(world):
+    """A PipeWire that was only stalled comes back by itself: the problem
+    goes, said and pushed, and nothing else changes."""
+    stalled = "the audio graph is not answering (test)"
+    said = [stalled, stalled, stalled, None]
+    _graph_world(world, said)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: any(p["kind"] == "graph" for p in supervisor.problems))
+        await _until(lambda: not any(p["kind"] == "graph" for p in supervisor.problems))
+        await supervisor.down()
+
+    run(go())
+    assert lines.count(stalled) == 1, "said once, not every look"
+    assert "Sushi is in the audio graph again, and PipeWire answers" in lines
+
+
+def test_the_graph_is_not_looked_at_for_a_sushi_that_exited_or_by_a_failing_look(world):
+    """A Sushi that exited is its crash's to say, not the graph's; and a
+    look that raises is no finding."""
+    def broken():
+        raise OSError("no pw-dump (test)")
+
+    world.world = dataclasses.replace(world.world, graph_look=broken, graph_every=0.0)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await asyncio.sleep(0.3)
+        out = list(supervisor.problems)
+        await supervisor.down()
+        return out
+
+    assert run(go()) == []
+    looks = _graph_world(world, ["gone (test)"])
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def crash():
+        assert (await supervisor.up("t")).ok
+        supervisor.held.children["sushi"].proc.kill()
+        await _until(lambda: supervisor.crashed)
+        before = len(looks)
+        await asyncio.sleep(0.3)
+        out = (len(looks) - before, list(supervisor.problems))
+        await supervisor.down()
+        return out
+
+    more, problems = run(crash())
+    assert more <= 1 and not any(p["kind"] == "graph" for p in problems), (more, problems)
+
+
+def test_pipewire_stalling_then_dying_keeps_its_problem_and_a_failed_look_counts_neither_way(world, monkeypatch):
+    """#344's review: a pw-dump that failed was None, "Sushi is in the
+    graph", so a PipeWire that stalled and then died cleared its own
+    warning, saying "in the audio graph again" while the rig was silent.
+    Through the real look, `pw-dump` standing in: stalled twice is a
+    problem, and dead after it keeps one. And a look that could not be made
+    (no `pw-dump`) between two misses neither resets the count nor clears."""
+    from sushi_rig import patchbay as patchbay_module
+    from sushi_rig.patchbay import PatchbayError
+    from sushi_rig.supervisor import sushi_graph_problem
+
+    answers = ["stalled", "stalled", "down", "down", "down", "down"]
+
+    def dump(timeout):
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        raise PatchbayError({
+            "stalled": [f"pw-dump did not answer within {timeout:g}s"],
+            "down": ["pw-dump failed (exit 255): can't connect: Host is down"],
+            "missing": ["pw-dump is not installed, so the live graph cannot be read"],
+        }[answer])
+
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", dump)
+    world.world = dataclasses.replace(world.world, graph_look=lambda: sushi_graph_problem(), graph_every=0.0)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go(until):
+        assert (await supervisor.up("t")).ok
+        await _until(until)
+        await asyncio.sleep(0.2)
+        out = [p["message"] for p in supervisor.problems]
+        await supervisor.down()
+        return out
+
+    problems = run(go(lambda: len(answers) == 1))
+    assert len(problems) == 1 and problems[0].startswith("PipeWire is not running"), problems
+    assert not any("in the audio graph again" in line for line in lines), lines
+
+    answers[:] = ["stalled", "missing", "stalled", "missing"]
+    lines.clear()
+    problems = run(go(lambda: len(answers) == 1))
+    assert len(problems) == 1 and problems[0].startswith("the audio graph is not answering"), problems
+
+
+def test_a_graph_problem_changing_its_words_is_said_and_pushed_once(world):
+    """#344's review: a PipeWire stalled one look and missing Sushi the
+    next said and pushed a new problem every 5 s. While a graph problem
+    stands its words follow the last look, quietly."""
+    stalled = "the audio graph is not answering (test)"
+    gone = "Sushi is not in the audio graph, though it is running: (test)"
+    said = [stalled, gone, stalled, gone, stalled, gone, gone]
+    _graph_world(world, said)
+    lines: list[str] = []
+    pushed: list[int] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+    supervisor.changed = lambda: pushed.append(1)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: len(said) == 1)
+        await asyncio.sleep(0.1)
+        out = [dict(p) for p in supervisor.problems]
+        await supervisor.down()
+        return out
+
+    problems = run(go())
+    [problem] = problems
+    assert problem["message"] == gone, "the words follow the last look"
+    assert [line for line in lines if line in (stalled, gone)] == [gone], lines
+    assert len(pushed) == 1, pushed
+
+
+def test_a_graph_problem_goes_with_a_stop(world):
+    """#344's review: after a clean Stop the Agent lamp stayed red with a
+    graph problem of a rig no longer playing."""
+    _graph_world(world, ["Sushi is not in the audio graph, though it is running: (test)"])
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: any(p["kind"] == "graph" for p in supervisor.problems))
+        assert (await supervisor.down()).ok
+        return list(supervisor.problems)
+
+    assert run(go()) == []
+
+
+# The real default look, taken before conftest stands in for it.
+_REAL_GRAPH_NOW = supervisor_module._graph_now
+
+# What the graph's words say to do about PipeWire (#344's re-review): a
+# Restart, which guards unsaved work, once PipeWire answers.
+RESTART_PIPEWIRE = 'restart PipeWire (systemctl --user restart pipewire), then restart the rig; if the start is refused as cannot be wired, wait a moment and try again'
+
+
+def test_a_supervisor_looks_at_the_graph_through_sushi_graph_problem_by_default(monkeypatch):
+    """`World()`'s look is `sushi_graph_problem`, through the module's name
+    (conftest stands in for it there, so no test asks this machine)."""
+    monkeypatch.setattr(supervisor_module, "sushi_graph_problem", lambda: "asked (test)")
+    monkeypatch.setattr(supervisor_module, "_graph_now", _REAL_GRAPH_NOW)
+    assert World().graph_look() == "asked (test)"
+
+
+def test_what_the_graph_says_is_read_off_pw_dump(monkeypatch):
+    """`sushi_graph_problem`: the captured rig's graph has Sushi; one
+    without it says so; a `pw-dump` that does not answer in time is a
+    graph not answering; no `pw-dump` at all is nothing to say."""
+    from sushi_rig import patchbay as patchbay_module
+    from sushi_rig.patchbay import PatchbayError
+    from sushi_rig.supervisor import sushi_graph_problem
+
+    dump = (Path(__file__).parent / "fixtures" / "pw-dump-rig.json").read_text()
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", lambda timeout: dump)
+    assert sushi_graph_problem() is None
+    objects = [o for o in json.loads(dump)
+               if (o.get("info") or {}).get("props", {}).get("node.name") != "sushi"]
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", lambda timeout: json.dumps(objects))
+    assert sushi_graph_problem().startswith("Sushi is not in the audio graph, though it is running")
+
+    def slow(timeout):
+        raise PatchbayError([f"pw-dump did not answer within {timeout:g}s"])
+
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", slow)
+    stalled = sushi_graph_problem()
+    assert stalled.startswith("the audio graph is not answering (pw-dump did not answer within 2s)")
+    assert stalled.endswith("If it goes on, " + RESTART_PIPEWIRE), "a rig restart is refused while it is stalled"
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", lambda timeout: json.dumps(objects))
+    absent = sushi_graph_problem()
+    assert "POST /rig/restart" not in absent, "a player's words, not the API's"
+    assert absent.endswith("restart the rig (Save first if you've changed it)"), (
+        "a Restart, which guards unsaved work; a Stop and Start reloads the rig file and loses it")
+    assert "stop the rig" not in absent
+
+
+def test_pipewire_down_is_said_and_only_a_look_that_cannot_be_made_says_nothing(monkeypatch):
+    """#344's review: with no PipeWire, pw-dump exits 255 at once ("can't
+    connect: Host is down"). That was None, Sushi in the graph: a PipeWire
+    plainly down was never said. It is a finding now; no `pw-dump` at all,
+    one that cannot be run, or an answer that cannot be read, is a look
+    that could not be made (`GraphUnseen`), which counts neither way."""
+    from sushi_rig import patchbay as patchbay_module
+    from sushi_rig.patchbay import PatchbayError
+    from sushi_rig.supervisor import GraphUnseen, sushi_graph_problem
+
+    def down(timeout):
+        raise PatchbayError(["pw-dump failed (exit 255): can't connect: Host is down"])
+
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", down)
+    said = sushi_graph_problem()
+    assert said.startswith("PipeWire is not running (pw-dump failed (exit 255): can't connect: Host is down)")
+    assert said.endswith(RESTART_PIPEWIRE) and "stop the rig" not in said
+    for problem in ("pw-dump is not installed, so the live graph cannot be read",
+                    "pw-dump could not be run: [Errno 13] Permission denied"):
+        def cannot(timeout, problem=problem):
+            raise PatchbayError([problem])
+
+        monkeypatch.setattr(patchbay_module, "read_pw_dump", cannot)
+        with pytest.raises(GraphUnseen, match=re.escape(problem)):
+            sushi_graph_problem()
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", lambda timeout: "not json")
+    with pytest.raises(GraphUnseen):
+        sushi_graph_problem()
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", lambda timeout: "[]")
+    assert sushi_graph_problem().startswith("Sushi is not in the audio graph"), "an empty graph has no Sushi"
+
