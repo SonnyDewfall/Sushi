@@ -311,8 +311,9 @@ const state = {
   heardAt: null, pollAt: null, heard: { health: null, live: null },
   // This page's own writes in flight and when the last ended; a push waiting,
   // its timer, and when a push last read the rig: see `pushed`.
-  // `writesOut`: when each write in flight was sent (`Date.now()`), so a
-  // hung one stops holding Undo's read back (`undoHeld`).
+  // `writesOut`: when each write in flight was sent (`performance.now()`,
+  // which never steps back as the clock may), so a hung one stops holding
+  // Undo's read back (`undoHeld`).
   writing: 0, writesOut: new Set(), lastWriteEnd: -Infinity, pushWaiting: false, pushTimer: null, pushedAt: -Infinity,
   lightsReading: false, lightsAgain: false,  // a "midi" push's /health read in flight, and one more asked: see `readLights`
   screen: null, regions: null, updaters: [], keys: new WeakMap(),
@@ -338,7 +339,7 @@ const PAGE_ID = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toS
 
 async function request(method, path, body) {
   const writes = method !== "GET";
-  const out = writes ? { at: Date.now() } : null;
+  const out = writes ? { at: performance.now() } : null;
   if (writes) {
     state.writing += 1;
     state.writesOut.add(out);
@@ -1662,7 +1663,7 @@ const UNDO_WAIT_MS = 3000;
 // Whether a write of this page's in flight holds GET /undo's read back:
 // one sent within UNDO_WAIT_MS (`R.writesHoldUndo`, the review of #357).
 function undoHeld() {
-  return R.writesHoldUndo([...state.writesOut].map((w) => w.at), Date.now(), UNDO_WAIT_MS);
+  return R.writesHoldUndo([...state.writesOut].map((w) => w.at), performance.now(), UNDO_WAIT_MS);
 }
 
 // A write of this page's landed (`request`): it may be the newest step now,

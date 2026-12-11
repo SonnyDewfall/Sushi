@@ -11384,5 +11384,12 @@ back what it had set), as are a 4xx, a 500 and the page's own refusals.
 Tests: the decision for each status and code; the tab's words; and on the
 desk, a dial's write answered 502 `not_held`, 504 and dropped (each fails
 without the change on the line, and again with the title or the tab left
-as it was) beside 502 with another code and 409, said as before. **Not
+as it was) beside 502 with another code and 409, said as before. With
+it, two from the second reviews of #356 and #357: three test comments
+still called the heartbeat a comment line the page never sees, and now
+name the `heartbeat` event; and a write's age, which bounds how long it
+holds Undo's read back, was by the wall clock, so a clock stepped back
+left a hung write young and the key stale for as long as the step. It is
+by `performance.now()` (test: the clock stepped back an hour with a write
+held, the key updated within 5.5 s; fails with the wall clock). **Not
 run** on the rig, nor against #359's agent. *(2026-12-11)*

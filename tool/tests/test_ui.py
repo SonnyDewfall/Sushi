@@ -1015,11 +1015,10 @@ def test_with_the_push_stream_open_live_is_read_every_five_seconds_unless_asked(
 
 def test_an_open_stream_counts_only_while_the_agent_is_heard_on_it_and_is_opened_again_after_thirty_quiet_polls(blank):
     """The review of #356: an EventSource stays OPEN on a connection whose
-    far end went without closing it (a phone that roamed), and the agent's
-    15 s heartbeat is a comment, which the page never sees. So the stream
-    counts while an event (its `hello`, a `changed`) came within 30 polls,
-    each a second or more apart, and one open and quiet that long is opened
-    again."""
+    far end went without closing it (a phone that roamed). So the stream
+    counts while an event (its `hello`, a `changed`, the agent's `heartbeat`
+    every 15 s of quiet) came within 30 polls, each a second or more apart,
+    and one open and quiet that long is opened again."""
     out = rigjs(blank, """
       const h = (o) => R.streamHeard(o);
       return {polls: R.STREAM_QUIET_POLLS,
