@@ -11730,6 +11730,23 @@ reading of the disk, the old test failed 3 runs of 3 and the new one
 passed 3 of 3; measuring the folder above instead fails it.
 *(2026-12-11)*
 
+**Sushi's tests ask for the rig's plugins as well as Sushi.** Six test
+files guarded on `./sushi` alone, and every config the compiler writes has
+the master's limiter in it, which Sushi loads from the rig's `plugins/`: on
+a machine with `./sushi` and no `plugins/` they failed (as the rig file's
+MIDI map test did) rather than skipping. `needs_sushi` in
+`test_limiter_sushi.py`, `test_pedals.py`, `test_render_spread.py`,
+`test_stereo.py` and `test_tuner_sushi.py` now asks for `plugins/` too, as
+`test_configs.py`'s and `test_take.py`'s do; `test_convert.py`'s two
+renders against the references take a guard of the same kind, and
+`test_stereo.py`'s port table, read with lilv over `plugins/` and no Sushi,
+takes the plugins half alone. In the CI image with `plugins/` moved away,
+226 of these tests failed before and skip now; as built, all 349 run and
+pass with no skip. `test_rigfile_live.py`, `test_blend_sushi.py`,
+`test_live_set_sushi.py` and `test_send_return.py` load no plugin and
+passed with `plugins/` away, so they keep their guard.
+*(2026-12-11)*
+
 **Keep that: the last minute or so of playing, saved as a take (#225).**
 *Before:* a take recorded only what was played after RECORD; something
 good played with nothing recording was gone. *Now:* a machine file's
