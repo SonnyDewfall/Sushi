@@ -11684,3 +11684,34 @@ LV2 plugin on a real Sushi (none here); the agent's routes and pads end to end
 on a real Sushi; the resend and the error on a real Sushi (every change was
 held in the first window). The page still says "Not changed" for this 502 (its
 wording is the desk's). *(2026-12-11)*
+
+**Every patchbay link looked at while a rig plays (rig review of 4 Dec,
+B2e).** *Before:* the agent looked at the amp's two links every 10 s and at
+nothing else. A link dropped while qpwgraph was not running (the monitors,
+say) was never made again, the channel it fed was silent, and /health said
+the amp was wired and nothing more. *Now:* every 10 s while a rig the agent
+holds plays, the supervisor takes one look at every link of the patchbay
+qpwgraph loaded (`rig.patchbay_links_now`: one `pw-link -l` and one
+`pw-dump`, no waiting), with the links of children not running left out as
+`up` leaves them out, and the amp's own left to `amp_wiring`. /health's
+`supervisor.links` has the last look: `linked`, the `missing` links, the
+`patchbay` file and `at`, or `linked: null` with the `problem` when it could
+not be looked at. A link is kept as missing, said in the log and pushed
+once two looks in a row find it missing, the second 2 s after the first
+(one look is not a drop: qpwgraph remakes a link in about 0.2 s; and a link
+flapping beside it does not hold a real drop back; at most three looks a
+settle apart, and a look that cannot be made forgets nothing), named six at
+most, with
+advice by whether qpwgraph still runs; links made again are said only when
+they were said missing and the same children are looked at, so a crash is
+not "made again"; a look whose children changed under it is dropped; links
+the start warned of (not the amp's own) are kept without being said again;
+and `links` is null while the rig stops or is stuck. It says; it
+does not remake. Each part was shown failing with it taken out.
+**Not run**: a real PipeWire and qpwgraph; tested with a stand-in
+`pw-link -l` and looks stood in. The 2 s settle is a guess, not measured.
+The page does not read `links` yet: it is for the Links lamp. A rig the
+agent did not start is not looked at. *Follow-up:* the graph look (B2d),
+this look and the amp's wiring look each read PipeWire on their own, about
+every 10 s; one shared read of the graph per tick would serve all three.
+*(2026-12-08)*
