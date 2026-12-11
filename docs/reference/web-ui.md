@@ -77,7 +77,23 @@ From the top:
   (Mute all's check, an error it did not expect) is said once on the
   message line and kept in the Agent lamp's title, as are the exits of the
   group holder and the visualiser tap, which leave the sound as it was. With
-  an amp, Links is green only once its links were seen made. The agent's
+  an amp, Links is green only once its links were seen made. The
+  supervisor's look at Sushi's place in the audio graph (`kind: graph`,
+  agent.md, #344) lights Engine, not Agent: "Not in audio graph",
+  "PipeWire stalled" or "PipeWire not running", the line's "· Stop, then
+  Start" with, in its title, to restart PipeWire first for the last two,
+  and to Save first where the rig has unsaved changes, since Stop and Start
+  reload the rig file. The agent's own words name a Restart, which guards
+  unsaved work; the desk has no Restart key (the owner, 5 Dec 2026), so it
+  says its own keys (`deskRestartTell`); the rack's Broken band keeps its
+  Restart. Its look at every link of the patchbay (`supervisor.links`,
+  #347) lights Links red with the links missing named as the owner knows
+  them ("Not linked: Sushi out 1 → iface playback FL", at most four, then
+  how many more; the patchbay's own names after, `portWords`), and the
+  same keys; a look that could not be made is dark, "could not look", its
+  problem the title. It does not guess at the interface being unplugged:
+  every link of the patchbay touches the interface, so links missing
+  cannot tell it from one link taken away by hand. The agent's
   own words are in each lamp's `title`, never on the screen. A red lamp
   ignores a dismissal in Messages, which hides what is said, not that it is
   so. Beside the rig's state, "Unmeasured" says that up is not proof of
@@ -361,7 +377,14 @@ From the top:
   nothing can be recorded the well says why in a word or two ("No
   recorder", "Old run", "Not answering", "No rig") and the reason is in the
   `title`s; Record stays in place, held, and a press says it on the message
-  line and sends nothing (`deskRecord`).
+  line and sends nothing (`deskRecord`). A take that stopped writing (GET
+  /record's `error`, a disk that filled) says "Not writing · take 02" in
+  the well, red, and that it loses what it captures until Stop; one losing
+  frames while it still writes (`lost_frames`), "Audio lost · take 02",
+  with how long that is; either lights the Record lamp red, and the key
+  stays Stop (`recordTrouble`). A Record refused for want of room (409
+  `space`) says "Disk full · not recording" on the line, the seconds that
+  would fit and the agent's sentence in its title.
   Every key in the column is built once and drawn in place, `aria-disabled`
   (never `disabled`) while it cannot act, so the keyboard's focus stays on
   it. `tests/test_ui_desk_left.py` holds it, and walks the column through

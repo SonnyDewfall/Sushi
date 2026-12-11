@@ -215,6 +215,25 @@ def test_a_failed_read_of_sushi_is_keyed_by_its_command_kind_and_run_not_its_wor
                    "others": [None, None, None], "band": [True, True, True]}
 
 
+def test_sushi_not_answering_get_lives_two_second_deadline_is_the_same_timeout_as_one_that_ran_out(blank):
+    """#344's page half: GET /live's 504 at its 2 s deadline (live.py,
+    B2c) says "Sushi is not answering: …", where a call that ran out its
+    20 s says "Sushi did not answer within …". Both are Sushi not
+    answering in time: one class, so one key while the outage lasts and
+    a dismissal of the one holds when the agent's words turn into the
+    other."""
+    out = rigjs(blank, """
+      const [rig] = arg;
+      const e = (message) => ({kind: 'live', command: ['GET', '/live'], message, at: 't'});
+      const deadline = e('Sushi is not answering: it took the connection on 127.0.0.1:51051 but gave no answer within 2 s');
+      const late = e('Sushi did not answer within 20s: read /live before trying again');
+      const failing = {ok: false, status: 504, reason: 'x'};
+      const key = (err) => R.problemKey(R.lastErrorProblem(err, rig, failing));
+      return {class: R.liveReadClass(deadline.message), same: key(deadline) === key(late),
+              notOthers: [R.liveReadClass('Sushi is not reachable'), R.liveReadClass('the Sushi is not answering')]};""", [RUN])
+    assert out == {"class": "timeout", "same": True, "notOthers": ["failed", "failed"]}
+
+
 def test_a_failed_reads_dismissal_is_carried_to_its_record_once_live_answers(blank):
     out = rigjs(blank, """
       const [h] = arg;
