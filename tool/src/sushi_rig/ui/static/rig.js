@@ -1459,17 +1459,18 @@ export function pollReadsLive(health, { streaming = false, asked = false, had = 
 // gone (the review of #356). An EventSource is OPEN for as long as its
 // connection is, and one whose far end went without closing it (a phone that
 // roamed off the Wi-Fi, a laptop that vanished) stays OPEN with nothing on
-// it, the page reading /live every 5 s meanwhile. The agent's heartbeat,
-// every 15 s (`HEARTBEAT`, events.py), is a comment line, which an
-// EventSource never hands the page: what the page sees is the `hello` that
-// opens a stream and each `changed`. Thirty polls, each a second or more
-// after the last ends: twice the heartbeat at least, and counted in polls,
-// not by the clock, so a clock that jumps (a laptop woken) is not thirty
-// seconds of nothing.
+// it, the page reading /live every 5 s meanwhile. The agent sends a
+// `heartbeat` event every 15 s on a quiet stream (`HEARTBEAT`, events.py),
+// besides the `hello` that opens it and each `changed`, so a stream that is
+// fine is never this quiet. Thirty polls, each a second or more after the
+// last ends: twice the heartbeat at least, and counted in polls, not by the
+// clock, so a clock that jumps (a laptop woken) is not thirty seconds of
+// nothing.
 export const STREAM_QUIET_POLLS = 30;
 
 // The push stream as the poll takes it: `streaming` (pollReadsLive's) while
-// it is open and has handed the page an event within STREAM_QUIET_POLLS
+// it is open and has handed the page an event (hello, changed, heartbeat)
+// within STREAM_QUIET_POLLS
 // (`heardAt`, the poll's number then; `now`, this poll's); `reopen` once it
 // is open and nothing has come on it for that many since that event, or
 // since it was made (`since`) if none. A stream not yet heard on is not

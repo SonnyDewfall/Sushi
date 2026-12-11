@@ -11315,9 +11315,10 @@ a comment, which a page never sees. The stream now counts while the agent
 is heard on it (its `hello`, each `changed`), and one quiet for 30 polls is
 taken for gone (`R.streamHeard`, `R.STREAM_QUIET_POLLS`): `/live` every
 second, and the stream opened again. Polls, not the clock, so a clock that
-jumps is not 30 s of nothing. A quiet stream that is fine is opened again
-every 30 polls as well, a new connection and one read of the rig; a named
-heartbeat from the agent would spare that, and is left to the agent. The
+jumps is not 30 s of nothing. **The agent changed too:** its heartbeat,
+every 15 s of quiet, is a named event, `heartbeat` (`data: {}`, no `id`),
+not a comment (events.py `HEARTBEAT_LINE`), so a quiet stream that is fine
+is heard on and kept. The
 stream's first open reads the rig too when a read began before it was
 there. Two more tests changed the fake Sushi and passed on a push that
 happened to follow something else (the master's limiter bypassed after an
@@ -11325,7 +11326,10 @@ add, a pedal's volume): they push, as the agent does; and Sushi gone quiet
 in the states the desk holds still for waits 7 s, as its own test does,
 since nothing pushes it. Found by reading every place a test changes the
 fake, and each shown to fail with the read at 60 s and to pass with its
-push. Tests: the decisions; a stream that says hello and then nothing,
+push. Tests: the agent's heartbeat as a named event, again after a change
+(times out with the comment); a quiet stream with heartbeats kept past 40
+polls, never opened again, `/live` every 5 s (fails both with the comment
+and with the page not listening for it); the decisions; a stream that says hello and then nothing,
 read every 5 s, opened again after 30 polls, and read every second while
 the new one says nothing (it fails without the change at the reopen, and,
 reopened but still counted as streaming, at the second's read); and the

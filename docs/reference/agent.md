@@ -369,8 +369,11 @@ dependency.
   `TCP_USER_TIMEOUT` of 30 s and keepalive from 10 s of quiet (Linux;
   elsewhere what the platform has), so the kernel gives such a peer up in
   about 30 s rather than the 15 minutes of its own retransmission limit. A
-  comment line every 15 s keeps a quiet stream open through a proxy, and a
-  page that has closed is noticed within a second.
+  `heartbeat` event (`data: {}`, no `id`) every 15 s of quiet keeps the
+  stream open through a proxy and tells the page it is still there: a page
+  gives up one with nothing on it for 30 polls, and an EventSource never
+  hands it a comment line, which the heartbeat was until the review of
+  #356. A page that has closed is noticed within a second.
 - **At most 32 streams** (`MAX_STREAMS`), **and 4 from one address**
   (`MAX_PER_PEER`; loopback is held to the total alone, since a reverse
   proxy on the rig brings every phone from 127.0.0.1); past either, `503

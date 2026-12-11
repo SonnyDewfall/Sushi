@@ -261,6 +261,36 @@ def test_a_stream_whose_page_has_gone_ends_within_a_second():
     asyncio.run(go())
 
 
+def test_a_quiet_stream_sends_a_named_heartbeat_the_page_can_hear(monkeypatch):
+    """The review of #356: the heartbeat was a comment line, which a page's
+    EventSource never hands it, so a page could not tell a quiet stream
+    from one gone without closing. It is a named event, `heartbeat`, with
+    no `id` (it is no change) and `{}` for data, sent each HEARTBEAT of
+    quiet; a change between resets the count."""
+    monkeypatch.setattr(events_module, "HEARTBEAT", 0.3)
+    monkeypatch.setattr(events_module, "LOOK", 0.1)
+
+    async def beat(stream):  # a bound on the event, not on each line: comments come every 0.3 s
+        return await asyncio.wait_for(next_event(stream), 2.0)
+
+    async def go():
+        async with served() as server:
+            stream = await opened(server)
+            try:
+                began = time.monotonic()
+                assert await beat(stream) == {"event": "heartbeat", "data": {}}
+                assert time.monotonic() - began >= 0.25
+                assert await beat(stream) == {"event": "heartbeat", "data": {}}
+                server.agent.events.publish("log")
+                changed = await beat(stream)
+                assert changed["event"] == "changed" and changed["data"]["what"] == ["log"]
+                assert await beat(stream) == {"event": "heartbeat", "data": {}}
+            finally:
+                stream.close()
+
+    asyncio.run(go())
+
+
 def test_past_the_most_streams_a_new_one_is_refused_and_the_page_polls(monkeypatch):
     monkeypatch.setattr(events_module, "MAX_STREAMS", 2)
 
