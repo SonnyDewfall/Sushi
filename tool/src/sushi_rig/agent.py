@@ -604,7 +604,7 @@ from . import events as events_module  # pushed changes (#139): GET /events
 from . import setlist as setlist_module  # setlists (#224): the songs C steps through
 from . import tuner as tuner_module  # the guitar's tuner (#58): GET /tuner
 from . import playlog as playlog_module  # the play log: what the rig did while it was played
-from .live import DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveError, Move, SushiNotAnswering
+from .live import DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveError, LiveNotHeld, Move, SushiNotAnswering
 from .live import is_send, is_tail, protected_processor
 from .rig import describe_rig
 from .save import NAME_PATTERN
@@ -2854,7 +2854,9 @@ class Agent:
         - No Sushi to connect to is 503 when a request is only being read
           (nothing has changed), and 502 once a change is under way.
         - Sushi refusing, or not confirming (`LiveError`), or failing any other
-          way is 502, with the reason. That includes a `TimeoutError` raised by
+          way is 502, with the reason; a change sent twice and still not
+          held (`LiveNotHeld`) carries `code: "not_held"` as well, since it
+          may yet be applied. That includes a `TimeoutError` raised by
           the call itself (a socket or gRPC deadline): on Python 3.11+ it is
           the same class as `asyncio.TimeoutError`, so it is told from the
           agent's own timeout by whether the call has returned.
@@ -2907,7 +2909,12 @@ class Agent:
             raise web.HTTPGatewayTimeout(reason=reason)
         except LiveError as exc:  # our own words, not an elkpy type's
             self._remember(where, str(exc), kind="live")
-            raise web.HTTPBadGateway(reason=str(exc))
+            error = web.HTTPBadGateway(reason=str(exc))
+            if isinstance(exc, LiveNotHeld):
+                # Not held yet, where a refusal is certain: the page says
+                # "not confirmed" for this code alone (#359's review).
+                error.agent_code = "not_held"
+            raise error
         except Exception as exc:  # noqa: BLE001 -- said, with its type, never swallowed
             message = " ".join(f"{type(exc).__name__}: {exc}".split())  # one line
             if sushi_unreachable(exc):

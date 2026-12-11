@@ -45,6 +45,14 @@ class LiveError(Exception):
     not confirm in time. The change may or may not have been applied."""
 
 
+class LiveNotHeld(LiveError):
+    """A change Sushi answered and still does not hold after it was sent
+    twice and read back (`_not_held`): unlike a refusal, it may yet be
+    applied. The agent answers it 502 with `code: "not_held"`, which the
+    page tells from a refusal by (#359's review); every caller that took a
+    `LiveError` for a failure takes this one the same way."""
+
+
 class ElkpyMissing(LiveError):
     """elkpy is not installed. Not Sushi's doing, and not a reason to exit the
     process from a library: the CLI turns it into an exit (`cli.main`), and a
@@ -603,11 +611,13 @@ def set_live_parameter(
         proc_id = c.audio_graph.get_processor_id(processor)
         param_id = c.parameters.get_parameter_id(proc_id, parameter)
         value = float(value)
+        margin = _unchanged_margin(c, proc_id, param_id)
         before = _value_now(c, proc_id, param_id)
         _wait(c.parameters.set_parameter_value(proc_id, param_id, value), strict=True,
-              applied=lambda: _holds_value(c, proc_id, param_id, value, before))
+              applied=lambda: _holds_value(c, proc_id, param_id, value, before, margin))
         _until_held(c, [(proc_id, param_id, value)], {(proc_id, param_id): (processor, parameter)},
-                    before={(proc_id, param_id): before}, timeout=HELD_TIMEOUT, poll=HELD_POLL)
+                    before={(proc_id, param_id): before}, margins={(proc_id, param_id): margin},
+                    timeout=HELD_TIMEOUT, poll=HELD_POLL)
 
 
 # How long a page's set (`set_live_parameter`) is read back for Sushi to hold
@@ -701,6 +711,7 @@ def _value_now(c, proc_id: int, param_id: int) -> float | None:
 def _until_held(
     c, sets: list[tuple[int, int, float]], names: dict[tuple[int, int], tuple[str, str]],
     *, timeout: float, poll: float, before: dict[tuple[int, int], float | None] | None = None,
+    margins: dict[tuple[int, int], float] | None = None,
 ) -> None:
     """Read each `(processor id, parameter id, value)` already sent back
     until Sushi holds it (`_holds_value`, with the value from `before` where
@@ -708,45 +719,84 @@ def _until_held(
     sent once more, in the order given, and read back again; any still not
     held then is `LiveError`, naming them by `names`. Shared by a page's set
     (#270) and a pedal's (#267): Sushi's answer to a set comes before it
-    holds the value, so neither is done until a read shows it."""
+    holds the value, so neither is done until a read shows it. `margins`
+    is each parameter's `_unchanged_margin`, where the caller read one."""
     before = before or {}
+    margins = margins or {}
 
-    def held(p: int, q: int, v: float) -> bool:
-        return bool(_read_back(lambda: _holds_value(c, p, q, v, before.get((p, q)))))
+    def holds(p: int, q: int, v: float) -> bool | None:
+        return _holds_value(c, p, q, v, before.get((p, q)), margins.get((p, q), UNCHANGED))
 
+    def resend(p: int, q: int, v: float) -> None:
+        _wait(c.parameters.set_parameter_value(p, q, v), strict=True, interval=poll,
+              applied=lambda: holds(p, q, v))
+
+    pending = _not_held(sets, lambda s: holds(*s), resend=lambda s: resend(*s), timeout=timeout, poll=poll)
+    if pending:
+        said = ", ".join(f"{'/'.join(names.get((p, q), (str(p), str(q))))} at {v:g}" for p, q, v in pending)
+        raise LiveNotHeld(f"Sushi does not hold {said}: set twice, and read back for {2 * timeout:g}s, "
+                        f"so it may or may not be applied yet: read /live")
+
+
+def _not_held(sets: list, holds: Callable[[Any], bool | None], *, resend: Callable[[Any], None],
+              timeout: float, poll: float) -> list:
+    """The sets already sent that Sushi still does not hold: each read back
+    (`holds`, a reading that fails or cannot tell taken as not held) every
+    `poll` until it is held; those not held within `timeout` sent once more
+    (`resend`), in the order given, and read back again. Empty when every
+    one is held. The read-back of a page's parameter set and a pedal's
+    (`_until_held`) and of a bypass (`set_live_bypass`): Sushi 1.3.0's answer
+    to a command can come before it holds the change."""
     pending = list(sets)
     for attempt in (1, 2):
         deadline = time.monotonic() + timeout
         while True:
-            pending = [(p, q, v) for p, q, v in pending if not held(p, q, v)]
+            pending = [one for one in pending if not _read_back(lambda: holds(one))]
             if not pending or time.monotonic() > deadline:
                 break
             time.sleep(poll)
         if not pending:
-            return
+            return []
         if attempt == 1:
-            for p, q, v in pending:  # in the order given, as the first time
-                _wait(c.parameters.set_parameter_value(p, q, v), strict=True, interval=poll,
-                      applied=lambda p=p, q=q, v=v: _holds_value(c, p, q, v, before.get((p, q))))
-    said = ", ".join(f"{'/'.join(names.get((p, q), (str(p), str(q))))} at {v:g}" for p, q, v in pending)
-    raise LiveError(f"Sushi does not hold {said}: set twice, and read back for {2 * timeout:g}s")
+            for one in pending:  # in the order given, as the first time
+                resend(one)
+    return pending
 
 
 def set_live_bypass(
     processor: str, bypassed: bool,
     address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
 ) -> None:
-    """Bypass or un-bypass one processor of a running Sushi, by name.
+    """Bypass or un-bypass one processor of a running Sushi, by name, and
+    return once Sushi holds it.
 
     Not for a track: a track's bypass cascades to every processor on it (see
     `capture`), which is a different operation from switching one pedal.
     Raises `LiveError` if Sushi reports an error or does not confirm.
-    Unverified against a live Sushi when written, as `set_live_parameter`.
-    """
+
+    **Then the state is read back until Sushi holds it**, as a parameter's
+    set is (#270, `_not_held`): on a real Sushi 1.3.0 a channel's send, read
+    the moment Sushi had answered its bypass, still had the state from
+    before in 18 to 28 of 40 (the internal gain and passthrough plugins in
+    none). A bypass is a state, on or off, so held is exactly the state
+    asked. One not held within `HELD_TIMEOUT` is sent once more, and one
+    still not held then is `LiveError`, naming it."""
+    wanted = bool(bypassed)
     with _connection(address, controller) as c:
         proc_id = c.audio_graph.get_processor_id(processor)
-        _wait(c.audio_graph.set_processor_bypass_state(proc_id, bool(bypassed)), strict=True,
-              applied=lambda: bool(c.audio_graph.get_processor_bypass_state(proc_id)) == bool(bypassed))
+
+        def holds(_=None) -> bool:
+            return bool(c.audio_graph.get_processor_bypass_state(proc_id)) == wanted
+
+        def send(_=None) -> None:
+            _wait(c.audio_graph.set_processor_bypass_state(proc_id, wanted), strict=True,
+                  interval=HELD_POLL, applied=holds)
+
+        _wait(c.audio_graph.set_processor_bypass_state(proc_id, wanted), strict=True, applied=holds)
+        if _not_held([proc_id], holds, resend=send, timeout=HELD_TIMEOUT, poll=HELD_POLL):
+            state = "bypassed" if wanted else "not bypassed"
+            raise LiveNotHeld(f"Sushi does not hold {processor} {state}: set twice, and read back for "
+                            f"{2 * HELD_TIMEOUT:g}s, so it may or may not be applied yet: read /live")
 
 
 # --------------------------------------------------------------------------- #
@@ -1233,20 +1283,86 @@ def _negate(seen: bool | None) -> bool | None:
     return None if seen is None else not seen
 
 
-def _holds_value(c, proc_id: int, param_id: int, value: float, before: float | None = None) -> bool | None:
-    """A parameter reads back as set, within `verify.TOLERANCE` (the margin
-    the switch's own check gives: float32 on the wire). Any other value
-    cannot say it was not set, since Sushi may hold a stepped or clamped
-    parameter at a value next to the one asked: None. With `before`, the
-    value it held before the set (`set_live_parameter` reads it), a reading
-    that is no longer that value is taken as the set held at such a value:
-    True. A set to the value it already held reads back as set."""
+# How far apart two readings of a parameter must be to be two values: well
+# above float32's step in 0..1 (about 6e-8), far below any change a page or a
+# pedal makes. A reading that is not a change is the same float every time.
+UNCHANGED = 1e-6
+
+# How many of float32's steps, at the far end of a parameter's domain, a
+# normalised value may move on its way through Sushi (#359's review): Sushi
+# holds a parameter as a float32 value in its domain, so a normalised value
+# sent comes back as the domain value nearest it, normalised again. Within
+# half a step each way, and a step more for the arithmetic either side.
+ROUNDING_STEPS = 4
+
+
+def _float32_step(x: float) -> float:
+    """The gap between float32 values near `x`: 2**-23 of the power of two
+    at or below |x|, and float32's smallest step of all (a subnormal's) at
+    zero."""
+    x = abs(float(x))
+    if x == 0.0 or not math.isfinite(x):
+        return math.ldexp(1.0, -149) if x == 0.0 else math.inf
+    return math.ldexp(1.0, math.frexp(x)[1] - 24)
+
+
+def _unchanged_margin(c, proc_id: int, param_id: int) -> float:
+    """How far apart two normalised values of this parameter must be to be
+    two values Sushi can hold: `UNCHANGED`, or more for a domain far from
+    zero for its width (#359's review). A normalised value is held as the
+    float32 domain value nearest it, whose step is that of the domain's far
+    end, `max(|min|, |max|)`; normalised, the step is that over the width,
+    and the margin `ROUNDING_STEPS` of them. On [990, 1000] the step is
+    about 6e-6, so a value worked out outside Sushi that only becomes the
+    value held after that round trip differs from it by more than
+    `UNCHANGED`, and would be read as a change not yet held
+    (`_holds_value`), the route's 502. On [0, 1], as on any domain whose far
+    end is within twice its width of zero, the margin is under `UNCHANGED`,
+    which stands.
+
+    Read with `get_parameter_info` (one call); a domain that cannot be read,
+    or is empty, is `UNCHANGED`."""
+    try:
+        info = c.parameters.get_parameter_info(proc_id, param_id)
+        low, high = float(info.min_domain_value), float(info.max_domain_value)
+    except Exception:  # noqa: BLE001 -- no domain known: the plain margin
+        return UNCHANGED
+    width = abs(high - low)  # a domain written high to low is as wide
+    if not (math.isfinite(width) and width > 0):
+        return UNCHANGED
+    return max(UNCHANGED, ROUNDING_STEPS * _float32_step(max(abs(low), abs(high))) / width)
+
+
+def _holds_value(c, proc_id: int, param_id: int, value: float, before: float | None = None,
+                 margin: float = UNCHANGED) -> bool | None:
+    """Whether a parameter reads back as set: True, or None when the reading
+    cannot say (it is never False: Sushi may hold a stepped or clamped
+    parameter at a value next to the one asked).
+
+    With `before`, the value it held before the set (`set_live_parameter`
+    reads it), a set to a value other than that (by more than `margin`:
+    `UNCHANGED`, or the parameter's `_unchanged_margin` where the caller read
+    it, since the value asked has not been through Sushi's float32 round
+    trip) is held once a reading is no longer it, by more than `UNCHANGED`:
+    both are Sushi's own readings, so a change is any difference, and a
+    margin there would take a set Sushi holds just past it for one not yet
+    held (#359's second review): at the value asked, or at a step
+    or clamp next to it. Not by `verify.TOLERANCE`, which would take a
+    change smaller than it (0.5 to 0.504) for held on the first read, before
+    Sushi held it (#358's review). A set to the value it already held is
+    held at once. Without `before` (the pedal's sets, which read nothing
+    first, or a reading before that failed), a reading within
+    `verify.TOLERANCE` of the value asked (the switch's own check's margin:
+    float32 on the wire) is held, so a pedal's change smaller than that can
+    be taken for held before it is."""
     from .verify import TOLERANCE
 
     now = float(c.parameters.get_parameter_value(proc_id, param_id))
+    if before is not None:
+        if abs(value - before) <= margin or abs(now - before) > UNCHANGED:
+            return True
+        return None
     if abs(now - value) <= TOLERANCE:
-        return True
-    if before is not None and abs(now - before) > TOLERANCE:
         return True
     return None
 
