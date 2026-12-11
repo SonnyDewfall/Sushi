@@ -11415,3 +11415,31 @@ the old test failed 2 of 2 with the CI's error, and the new one passes with
 0.3 s and 1 s; 20 of 20 under six busy loops on 3.11 (the old test also
 passed 20 of 20 there: the race needs a slower runner than this one).
 *(2026-12-10)*
+
+**Flaky tests on master: a second counted from the page's load.**
+`test_the_meters_are_read_only_while_a_take_runs_on_the_stage_and_cost_nothing_after`
+counted the record bar's reads of `/record/levels` over "one second" from
+every request the page had made since it loaded, so the reads made while
+the meters appeared, and any while the test's thread was behind the page,
+were counted too (CI, #341's browser shard 3: 14 where 5 to 12 is the
+claim). It now counts by the page's own clock: the reads whose start falls
+within a second from the moment the meters show (resource timing, cleared
+then). The claim is unchanged, 5 to 12. With the test's thread held 0.5 s
+behind the page, the old count was 15 in 2 runs of 2; the new one passed
+(9 or 10 reads, also at 1 s behind), and 20 runs of 20 under 4 busy loops.
+*(2026-12-09)*
+
+*A writer slow to start, read as a second dropout.*
+`test_a_stalled_writer_loses_frames_from_every_stem_alike_and_says_so`
+stalls the recorder's writer and pushes a second of audio at once,
+expecting one dropout at the end: the files the take's first frames,
+row for row. Under load the writer thread sometimes took its first block
+only after the ring had overflowed; that freed room, so the producer
+kept what fitted after a gap, and the files held a second stretch from
+later in the take (4 runs of 30 failed under 4 busy loops, "row for
+row"; every time with the writer's first pull held until the ring had
+overflowed). The recorder did what it should, a gap recorded where it
+was; the test now pushes the first block, waits until the writer has
+taken it and stalled, then pushes the rest, and keeps its claim as it
+was. 40 runs of 40 under 4 busy loops; with the writer's first pull 0.3 s
+late, 2 of 2. *(2026-12-09)*
