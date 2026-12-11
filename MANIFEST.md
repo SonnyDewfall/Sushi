@@ -11323,6 +11323,7 @@ another device makes meanwhile shows on the key once it ends. Test: a
 dial's drag with one write held 600 ms before it goes: no read of `/undo`
 from the first write sent to the last landed, and the first after it at
 least 150 ms on (failed 3 of 3 without the change, a read mid-drag).
+**Not run** on the rig. *(2026-12-11)*
 
 **Skins: Rack in its own sheet (the UI plan's pull request 16).** *Changed.*
 A skin is a stylesheet chosen per browser, loaded after `style.css`. Rack,
