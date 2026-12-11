@@ -11301,9 +11301,16 @@ nothing. A recording status carries the writer's `error` and the
 `lost_frames` so far, as the stop will say them, and the recorder's log
 says the failure once; a RECORD with under 60 s of room for the take's
 stems is refused, 409 `space`. Each fix was shown failing with it taken
-out, and every mutant of the new code tried was caught. **Not run**: any
+out, and every mutant of the new code tried was caught. The probe makes
+its one call with gRPC alone, by its name in elkpy's proto, not through
+elkpy's stubs: it first took them from where elkpy 1.3.0 compiles them
+(`sushicontroller.sushi_proto`), which 1.4.0 does not have, so in a
+container with 1.4.0 every `GET /live` was a 502 (5 tests failed; the
+stand-ins in the agent's tests hid it). **Not run**: any
 of it on the rig. The probe was shown against a listener that never
-answers and a closed port, not a SIGSTOPped Sushi; the graph look was read
+answers, a closed port and a gRPC server under Sushi's names that answers
+or holds the call, with elkpy 1.3.0 and 1.4.0, and in the container
+against the real Sushi (the tuner's tests), not a SIGSTOPped Sushi; the graph look was read
 from a recorded `pw-dump` and stand-ins, not a PipeWire restarted under a
 rig; no disk has been filled under a real take. The page shows the graph
 problem as the supervisor's fault on the Agent lamp and does not yet word
