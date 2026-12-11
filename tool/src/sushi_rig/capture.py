@@ -759,6 +759,21 @@ class CaptureEngine:
         self._teardown()
         return dict(self._account) or None
 
+    def counters(self) -> dict[str, Any] | None:
+        """The account so far, read while the capture runs: what a keep
+        buffer marks its history with (keep.py), and a take sharing its
+        client is accounted from. Each number one read of a counter the
+        callback moves, so it may be a block behind. The last account once
+        stopped; None before any start."""
+        pump = self._pump
+        if pump is None:
+            return dict(self._account) or None
+        account = pump.account(self.sample_rate)
+        account["sources"] = dict(self._sources)
+        if self._shutdown and not account["error"]:
+            account["error"] = self._shutdown
+        return account
+
     def _open(self, jack, name: str):
         return open_client(jack, name)
 

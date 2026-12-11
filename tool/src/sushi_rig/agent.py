@@ -62,6 +62,8 @@ its listener are retired (#139, #218); the page is the control surface.
     POST /record/stop   {} -- finish it; the answer says `take check`'s verdict
     GET  /record/levels the running take's levels: each stem's peak per channel in dBFS since the last
                         read, measured in the recorder's writer thread only while asked (#139)
+    POST /record/keep   {"name"?} -- Keep that (#225): the last minute or so played, as a take of its
+                        own; refused `not_armed` unless the machine file's `recorder: keep` is on
     GET  /takes         the takes, newest first: name, when, length, stems, `take check`'s verdict
     GET  /takes/{take}/{file}  one file of a take, read-only, from the takes folder only (#139);
                         `?download=1` to save it
@@ -626,7 +628,7 @@ _LOGGED: contextvars.ContextVar[list | None] = contextvars.ContextVar("sushi_rig
 _PAGE_ID = re.compile(r"[0-9a-f]{1,64}")
 from .verify import diff_state
 from .recorder_process import (  # recording from the web UI (S7)
-    START_TIMEOUT, STATUS_TIMEOUT, STOP_TIMEOUT, RecorderDown, RecorderTimeout,
+    KEEP_ARM_S, KEEP_TIMEOUT, START_TIMEOUT, STATUS_TIMEOUT, STOP_TIMEOUT, RecorderDown, RecorderTimeout,
 )
 
 try:
@@ -2446,6 +2448,9 @@ class Agent:
                 # whether this request came from this machine, the one peer
                 # POST /takes/open serves: only then is Open folder offered.
                 "takes": self._takes_folder(request),
+                # Keep that (#225): the buffer as the last arm left it, and
+                # the last keep, from a page or a pedal.
+                "keep": self.keep_health(),
             },
             "rig": rig,
         })
@@ -4903,6 +4908,7 @@ class Agent:
         A listener already serving that same plan is left alone. Never raises:
         whatever goes wrong is the listener's problem, in /health, and not the
         lifecycle command's. Does nothing once the agent has released MIDI."""
+        self.keep_nudge()  # Keep that's buffer follows the rig as the listener does
         if self._midi_released:
             return
         described = self.describe()
@@ -5609,6 +5615,9 @@ class Agent:
                 elif isinstance(action, midi_listener.MuteAll):
                     said = await self._mute_all(origin, None, by=action.control)
                     self._midi_decided(f"{action.control}: Mute all, {'muted' if said['muted'] else 'unmuted'}")
+                elif isinstance(action, midi_listener.KeepThat):
+                    said = await self._keep_that(origin, None, by=action.control)
+                    self._midi_decided(f"{action.control}: Keep that, {said['name']} ({said.get('seconds')} s)")
             except web.HTTPException as exc:  # what a route would have answered
                 self._midi_error(action, exc.reason)
                 self._midi_forget(action, generation, feed)
@@ -11206,11 +11215,21 @@ class Agent:
         self._takes_lock = threading.Lock()  # the cache is read and written in worker threads
         # What POST /takes/open runs, before the folder (`folder_opener`); a test stands one in.
         self.folder_opener: Callable[[], list[str] | None] = folder_opener
+        # Keep that (#225): the arm loop's wake-up, whether the machine file
+        # said keep was on at the last arm sent, what that arm answered, and
+        # the last keep. The loop runs only in an agent `serve` starts.
+        self._keep_wake = asyncio.Event()
+        self._keep_sent_on = False
+        self._keep_armed: dict[str, Any] | None = None
+        self._keep_last: dict[str, Any] | None = None
+        self._keep_task: asyncio.Task | None = None
+        self._keep_machine: tuple[Any, bool] | None = None  # (what was read, wanted)
 
     def _record_routes(self, app) -> None:
         app.router.add_get("/record", self.record_route)
         app.router.add_post("/record/start", self.record_start_route)
         app.router.add_post("/record/stop", self.record_stop_route)
+        app.router.add_post("/record/keep", self.record_keep_route)
         app.router.add_get("/record/levels", self.record_levels_route)
         app.router.add_get("/takes", self.takes_route)
         app.router.add_post("/takes/open", self.takes_open_route)
@@ -11429,6 +11448,136 @@ class Agent:
                 raise _conflict(*refused)
             answer = await self._stop_take(request, state, described, "request")
         return web.json_response(answer, status=200 if answer["ok"] else 502)
+
+    async def record_keep_route(self, request):
+        """`POST /record/keep {"name"?}` (#225): Keep that. Save the last
+        `keep_seconds` the recorder's buffer holds as a take of its own,
+        named as a start names one (no name is the next
+        `<rig>-<date>-take-<nn>`), finished and checked as a stop finishes
+        one, with `kept` in its take.yaml. A take recording meanwhile
+        carries on. The config and amp it carries are read as a start's are
+        (`_take_amp`), under the same locks.
+
+        200 with `name`, `seconds`, `complete`, `problems` (`take check`'s),
+        `stems`, `mode`, `said`, `amp` and the log `entry` (`op: "record"`,
+        `action: "keep"`). Refusals: 409 `busy`, `no_rig`, `v1`,
+        `no_recorder`; 409 `not_armed` (the machine file's `recorder: keep`
+        is off, or the buffer could not be armed, with why), `empty`
+        (nothing held yet), `space`; 400 `name`; 502 `failed`; 504
+        `recorder_timeout` past `KEEP_TIMEOUT`."""
+        try:
+            name = record_request(await self._json_body(request))
+        except AgentError as exc:
+            raise web.HTTPBadRequest(reason=str(exc))
+        return web.json_response(await self._keep_that(request, name, by="request"))
+
+    async def _keep_that(self, origin, name: str | None, *, by: str) -> dict[str, Any]:
+        """A keep, from the route or a pedal's `keep` job (`by`: "request" or
+        the control). Under the amp's lock and then the record lock, as a
+        start, so the amp it names is the one playing."""
+        self._refuse_while_busy()
+        async with self._amp_lock:
+            async with self._record_lock:
+                self._refuse_while_busy()
+                state, described, refused = await self._record_state()
+                if refused is not None:
+                    raise _conflict(*refused)
+                if name is None:
+                    name = await self._default_take_name(state)
+                amp, amp_said = await self._take_amp()
+                run = recorder_run(state, self._midi_root(), self.takes_dir)
+                answer = await self._recorder_call(
+                    origin, state, described, {"op": "keep", "name": name, "run": run, "amp": amp}, KEEP_TIMEOUT)
+                entry = self._record("record", {
+                    "action": "keep", "name": name, "seconds": answer.get("seconds"),
+                    "stems": [s["file"] for s in answer.get("stems") or []],
+                    "problems": len(answer.get("problems") or []), "by": by,
+                    **({"replaced": True} if answer.get("replaced") else {})}, None)
+        self._keep_last = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "name": name,
+                           "seconds": answer.get("seconds"), "problems": len(answer.get("problems") or []),
+                           "by": by}
+        return {**answer, "amp": amp_said, "entry": entry}
+
+    def keep_health(self) -> dict[str, Any]:
+        """`/health`'s `agent.keep`: `buffer`, what the recorder's last
+        answer to an arm said of the buffer (None before one was sent, which
+        is always so while the machine file keeps it off), and `last`, the
+        last keep this agent made."""
+        return {"buffer": self._keep_armed, "last": self._keep_last}
+
+    async def keep_arm(self) -> dict[str, Any] | None:
+        """Send the recorder `arm` for the running rig, when its machine file
+        says keep is on, or said so at the last arm sent (so turning it off
+        disarms). Nothing is sent for no rig, a run the agent does not
+        record, or a machine file that keeps it off: with keep off the
+        recorder hears nothing new. The recorder's answer, or None. Never
+        raises: a recorder that cannot be asked is said in /health."""
+        try:
+            state, _, refused = await self._record_state()
+            if refused is not None:
+                self._keep_armed = None
+                return None
+            run = recorder_run(state, self._midi_root(), self.takes_dir)
+            wanted = await asyncio.to_thread(self._keep_wanted, run)
+            if not wanted and not self._keep_sent_on:
+                return None
+            answer = await self._ask_recorder({"op": "arm", "run": run}, STATUS_TIMEOUT)
+        except (RecorderDown, RecorderTimeout) as exc:
+            self._keep_armed = {"state": "error", "reason": f"the recorder could not be asked to keep: {exc}"}
+            return None
+        except Exception as exc:  # noqa: BLE001 -- said in /health, the loop carries on
+            self._keep_armed = {"state": "error", "reason": f"{type(exc).__name__}: {exc}"}
+            return None
+        self._keep_sent_on = wanted
+        self._keep_armed = answer.get("keep") if isinstance(answer.get("keep"), dict) else None
+        return answer
+
+    def _keep_wanted(self, run: dict[str, Any]) -> bool:
+        """Whether the run's machine file asks for a keep buffer: `keep` mix
+        or stems, or a `recorder:` that does not validate (sent, so the
+        recorder's answer says what is wrong in /health). Read again only
+        when the file changes."""
+        from .machine import MachineError, MachineSpec, machine_path
+
+        path = Path(run["machine"]) if run.get("machine") else machine_path(Path(run["root"]))
+        try:
+            stat = path.stat()
+            seen = (str(path), stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            return False
+        if self._keep_machine is not None and self._keep_machine[0] == seen:
+            return self._keep_machine[1]
+        try:
+            spec = MachineSpec.load(path)
+            wanted = bool(spec.recorder_problems()) or spec.keep_setting()[0] != "off"
+        except MachineError:
+            wanted = False
+        self._keep_machine = (seen, wanted)
+        return wanted
+
+    def keep_nudge(self) -> None:
+        """Arm now rather than at the next tick: a rig came up or changed."""
+        self._keep_wake.set()
+
+    async def keep_arm_start(self, app=None) -> None:
+        """At the agent's start (`_serve_on`): the arm loop, every
+        `KEEP_ARM_S` and whenever nudged."""
+        async def loop() -> None:
+            while True:
+                self._keep_wake.clear()
+                await self.keep_arm()
+                try:
+                    await asyncio.wait_for(self._keep_wake.wait(), KEEP_ARM_S)
+                except asyncio.TimeoutError:
+                    pass
+
+        self._keep_task = asyncio.create_task(loop())
+
+    async def keep_arm_stop(self, app=None) -> None:
+        task, self._keep_task = self._keep_task, None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     def _recorder_refused(self, origin, answer: dict[str, Any]):
         """The HTTP error a recorder's refusal means (`RECORD_CODES`; 502 for
@@ -12439,6 +12588,8 @@ RECORD_CODES = {
     "not_recording": web.HTTPConflict if web else None,
     "unavailable": web.HTTPConflict if web else None,
     "space": web.HTTPConflict if web else None,  # under `recorder_process.MIN_RECORD_S` of room
+    "not_armed": web.HTTPConflict if web else None,  # Keep that with nothing armed (#225)
+    "empty": web.HTTPConflict if web else None,  # Keep that with nothing held yet
     "name": web.HTTPBadRequest if web else None,
     "bad_request": web.HTTPInternalServerError if web else None,  # the agent's own request: a bug
 }
@@ -13305,8 +13456,10 @@ def _serve_on(host: str, port: int, sockets: list, root: Path | None, allow_host
 
     app.on_startup.append(say_where)
     app.on_startup.append(agent.midi_adopt)  # MIDI: a rig already up has its pedals served
+    app.on_startup.append(agent.keep_arm_start)  # Keep that (#225): arms only what the machine file asks
     app.on_shutdown.append(agent.announce_stopping)
     app.on_cleanup.append(agent.midi_release)  # MIDI: before the pool its actions use
+    app.on_cleanup.append(agent.keep_arm_stop)
     # A visualiser tap an earlier agent left running (it died uncleanly):
     # stopped by its recorded pid before this one serves (#195).
     app.on_startup.append(agent.supervisor.tidy_orphan_tap)

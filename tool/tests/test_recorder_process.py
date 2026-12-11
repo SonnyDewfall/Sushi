@@ -175,7 +175,11 @@ def test_without_jack_client_the_reason_says_how_to_get_it(duo):
 
     recorder = RecorderCore(engine=no_jack, say=lambda m: None, engine_problem=problem)
     assert recorder.status(Run(**duo)) == {"ok": True, "state": "unavailable", "doing": None,
-                                           "reason": f"recording is not available: {problem}"}
+                                           "reason": f"recording is not available: {problem}",
+                                           # Keep that (#225): off, as every status says until armed.
+                                           "keep": {"state": "off", "mode": "off", "length_s": 90,
+                                                    "reason": "off: the machine file's recorder: keep "
+                                                              "turns it on"}}
     refused = asked(recorder, {"op": "start", "name": "x", "run": duo, "amp": None})
     assert refused == {"ok": False, "code": "unavailable", "reason": f"recording is not available: {problem}"}
 

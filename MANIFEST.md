@@ -11584,3 +11584,32 @@ from a recorded `pw-dump` and stand-ins, not a PipeWire restarted under a
 rig; no disk has been filled under a real take. The page shows the graph
 problem as the supervisor's fault on the Agent lamp and does not yet word
 the record bar's `error` or `space`. *(2026-12-08)*
+
+**Keep that: the last minute or so of playing, saved as a take (#225).**
+*Before:* a take recorded only what was played after RECORD; something
+good played with nothing recording was gone. *Now:* a machine file's
+`recorder: {keep: off|mix|stems, keep_seconds: 60–120}`, `off` by default,
+turns on a buffer in the recorder (`keep.KeepBuffer`): planned as a take is,
+through a JACK client of its own (`sushi-rig-keep`), holding the last
+`keep_seconds` (90 by default) of the master (`mix`) or every stem (`stems`)
+in a history nothing drains, started again, empty, when the rig, its stems,
+the quantum or the setting changes. With it off nothing is armed: no
+client, no ports, no memory, and the agent sends the recorder nothing new.
+`POST /record/keep {"name"?}` saves it as a take of its own, named, finished
+and checked like any other, written oldest first straight from the live
+history (no copy), with `kept: {seconds, mode}` in take.yaml and
+`recorded_at` when the playing began; a running take carries on, and a take
+started while the buffer runs reads its client. The take's capture counts
+xruns, skipped blocks, quantum changes, engine errors and silent blocks
+inside the kept window only, from marks in the history; a write overtaken
+by playing is cut and says so. Refused `not_armed`, `empty`, `space`,
+`name`. `GET /record` carries `keep`, /health `agent.keep`; the agent arms
+every 2 s while keep is on, and at once after a lifecycle command. A
+switch's `job: keep` (in `machine.JOBS`, bound to no switch by any file)
+does the same from a pedal, and PEDALS names it "Keep that". Each piece was
+shown failing with it taken out (28 mutants, all caught). **Not run**: any
+of it on the rig. The engines were stood in; the buffer's xruns over a long
+session at quantum 128 (mix and 8 columns, on and off), the free memory it
+leaves, a keep's write time while playing, a real keep through `take
+check`, an FBV press and a switch re-arming it all need the rig. The page's
+button is not built. *(2026-12-11)*

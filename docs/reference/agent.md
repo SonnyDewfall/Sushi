@@ -70,6 +70,7 @@ curl localhost:8029/record           # recording, idle, or why recording is off 
 curl -X POST localhost:8029/record/start -d '{"name": "riff-idea"}'   # a take; no name is <rig>-<date>-take-<nn>
 curl -X POST localhost:8029/record/stop                              # finish it: take check's verdict in the answer
 curl localhost:8029/record/levels    # the running take's levels: each stem's peak per channel in dBFS since the last read (#139)
+curl -X POST localhost:8029/record/keep -d '{}'   # Keep that: the last minute or so played, as a take (#225); off unless the machine file turns it on
 curl localhost:8029/takes            # the takes, newest first, each with take check's verdict
 curl -O localhost:8029/takes/riff-idea/master.wav   # one file of a take, read-only; ?download=1 to save it (#139)
 curl -X POST localhost:8029/takes/open   # open the takes folder in this machine's file manager; loopback only (#189)
@@ -2214,6 +2215,70 @@ back (at Sonny's word; MANIFEST, 2026-11-14), with no figures kept. Still not
 run on the rig: a stereo dry tap, the engine's own match by JACK alias, which
 is the second line when the first resolution cannot read the graph, and a
 stop, switch or model change made while a take is recording.
+
+### Keep that (#225)
+
+`POST /record/keep {"name"?}` saves what the recorder has just heard as a take
+of its own: the last `keep_seconds` (60 to 120, 90 by default) of the master
+(`keep: mix`) or of every stem (`keep: stems`), as the machine file's
+`recorder:` says ([the machine file](machine-file.md#the-recorder-225)). **Off
+unless the machine file turns it on**: with `keep: off`, the default, the
+agent sends the recorder nothing new and the recorder arms nothing, so no JACK
+client is opened and no memory held.
+
+- **The buffer.** While a rig of channels runs and its machine file says keep
+  is on, the agent sends the recorder `arm` with the run's files every 2 s
+  (`KEEP_ARM_S`) and at once after a lifecycle command, and once more when the
+  file turns it off. The recorder plans the buffer as it plans a take
+  (`plan_for_run`: the same ports, at its quantum) and captures through a JACK
+  client of its own, `sushi-rig-keep`, into a history of `keep_seconds` plus
+  5 s that nothing drains: the oldest frame is written over. It is kept while
+  the rig file, the stems, the rate, the quantum and the setting stay the
+  same, its config refreshed, and **starts again, empty, when any changes**: a
+  rig switch empties it. A take started while it is armed for the same ports
+  reads its client rather than opening a second, and that take's
+  `capture.engine.client` says `sushi-rig-keep`.
+- **A keep** is a take named as a start names one (no name is the next
+  `<rig>-<date>-take-<nn>`), with the amp as the agent last sent it, under the
+  amp's lock and the record lock as a start is. Its config is the one Sushi
+  loaded, as last read at an arm; its rig.yaml the rig file now. It holds what
+  was played up to the keep, written oldest first from the live buffer (no
+  copy of it made first), and is finished and checked as a stop finishes a
+  take: the answer is `take check`'s verdict, with `name`, `seconds`,
+  `complete`, `problems`, `stems`, `mode`, `said`, `amp` and the log `entry`
+  (`op: "record"`, `action: "keep"`, `by`). Its take.yaml says `kept:
+  {seconds, mode}`, and its `recorded_at` is when the playing it holds began.
+- **During a take** a keep is a take of its own and the running take carries
+  on; it may not take the running take's name.
+- **The witnesses are the window's.** Its `capture` counts xruns, quantum
+  changes, blocks the engine skipped or could not push, engine errors and
+  columns that went silent only where they fell inside the kept window, not
+  over the evening the buffer ran (`keep.KeepBuffer.window_capture`); an
+  engine counter is marked when it is read, every 0.1 s, so one just before
+  the window's start may be counted in it. `slowest_callback_us` is the
+  slowest since the buffer was armed. If playing overtakes the write (it has
+  5 s in hand), the take is cut where it was and says so, `complete: false`.
+- **Refused**, each with a `code`: `busy`, `no_rig`, `v1`, `no_recorder`
+  (409); `not_armed` (409: keep is off, or the buffer could not be armed, with
+  why), `empty` (409: nothing held yet), `space` (409: less room than the keep
+  plus a minute of the take's stems); `name` (400); `failed` (502);
+  `recorder_timeout` (504, past 30 s, `KEEP_TIMEOUT`).
+- **Where it is.** Every `GET /record` answer from the recorder carries
+  `keep`: `state` (`off`, `filling`, `ready` or `error`), `mode`,
+  `length_s`, and while armed `held_s` and `stems`; `reason` when off or in
+  error, and `note` for a change put off until a running take that reads the
+  buffer stops. `/health`'s `agent.keep` is `{buffer, last}`: what the last
+  arm said, `null` when none was sent (always, with keep off), and the last
+  keep this agent made.
+- **A pedal**: a switch whose machine-file `job` is `keep` does the same
+  ([MIDI](midi.md#c-is-next-and-d-is-mute-all-224)). No machine file gives a
+  switch that job. The page's button is not built yet; it will call this
+  route and read `GET /record`'s `keep`.
+
+**Not run on the rig**: a buffer against a live PipeWire, its xruns over a long
+session at quantum 128 with it on and off, the memory it leaves, a keep's write
+time while playing, a keep passing `take check` there, a pedal press, and a
+switch re-arming it. Run here with stand-in engines: everything else.
 
 ## The play log
 

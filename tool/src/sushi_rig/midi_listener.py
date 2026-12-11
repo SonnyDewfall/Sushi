@@ -34,8 +34,9 @@ opening the controller's port itself:
   (C's) steps on through that same order, from the last rig round to the
   first, or through the playing setlist's songs (#224, the agent's
   `_song_change`); `mute-all` (D's) toggles the master's mute, which the agent keeps in
-  the state file; `previous-rig`, what A did before #224, steps back,
-  stopping at the first.
+  the state file; `keep` saves what the recorder has just heard as a take
+  (#225, Keep that, the agent's `_keep_that`); `previous-rig`, what A did
+  before #224, steps back, stopping at the first.
 
 A rig whose map names one controller, on a machine with another that steps
 rigs (the MPD218 and the FBV), is two ports: a `Plan` is a `Feed` per port.
@@ -346,7 +347,7 @@ class Binding:
     kind: str  # "note" | "cc"
     number: int
     channel: int | None
-    action: str  # "bypass" | "mute" | "step" | "mute_all" | "snap" | "blend"
+    action: str  # "bypass" | "mute" | "step" | "mute_all" | "keep" | "snap" | "blend"
     target: str  # for a step, "previous" or "next"; for mute_all, the master; for a blend, the heel's send
     written: str
     # A CC's switch behaviour (#191): "momentary" is pressed when its value
@@ -617,7 +618,8 @@ def job_bindings(controller: dict[str, Any]) -> tuple[Binding, ...]:
     `model` and all) that have a job, as bindings: the device's own, read
     from the machine file and not from any rig's map (#191, #224). `next`
     and `previous-rig` step rigs (`step`, "next" or "previous"); `mute-all`
-    toggles the master's mute (`mute_all`). On every rig, whatever its map
+    toggles the master's mute (`mute_all`); `keep` is Keep that (`keep`,
+    #225). On every rig, whatever its map
     says (#266: a job always wins; `plan_for` drops a running config's own
     binding of the control, which a config compiled before #266 may hold)."""
     channel = controller.get("channel", "all")
@@ -629,6 +631,8 @@ def job_bindings(controller: dict[str, Any]) -> tuple[Binding, ...]:
         kind, number = controller["controls"][control]
         if job == "mute-all":
             action, target = "mute_all", MASTER
+        elif job == "keep":
+            action, target = "keep", MASTER
         else:
             action, target = "step", ("previous" if job == "previous-rig" else "next")
         found.append(Binding(control, kind, number, None if channel == "all" else channel, action,
@@ -730,6 +734,18 @@ class MuteAll:
 
 
 @dataclass(frozen=True)
+class KeepThat:
+    """A press of a switch whose job is Keep that (#225): what the recorder
+    holds of the last minute or so saved as a take, by the agent
+    (`_keep_that`), as `POST /record/keep` saves it."""
+
+    control: str
+
+    def describe(self) -> str:
+        return f"{self.control}: Keep that"
+
+
+@dataclass(frozen=True)
 class Snap:
     """A pedal on a channel's volume has reached its heel (#191): the agent
     silences the send, which Sushi's mapping leaves at its floor."""
@@ -767,8 +783,8 @@ class Refused:
 
 
 # What `dispatch` decides: one of these, or None for nothing to do.
-Action = Union[ToggleBypass, SetBypass, ToggleMute, SetMute, SelectRig, StepRig, StepTo, MuteAll, Snap, Blend,
-               Refused]
+Action = Union[ToggleBypass, SetBypass, ToggleMute, SetMute, SelectRig, StepRig, StepTo, MuteAll, KeepThat,
+               Snap, Blend, Refused]
 
 
 def _on(channel: int | None, message: Message) -> bool:
@@ -882,7 +898,7 @@ def dispatch(
         if switches.get(binding.control) == on:
             return None, switches
         crossed = {**switches, binding.control: on}
-        if binding.action in ("step", "mute_all"):
+        if binding.action in ("step", "mute_all", "keep"):
             # A latching switch with a job: each crossing is a press.
             return _press(binding), crossed
         if binding.action == "mute":
@@ -911,6 +927,8 @@ def _press(binding: Binding) -> Action:
         return StepRig(binding.control, binding.target)
     if binding.action == "mute_all":
         return MuteAll(binding.control)
+    if binding.action == "keep":
+        return KeepThat(binding.control)
     if binding.action == "mute":
         return ToggleMute(binding.control, binding.target)
     return ToggleBypass(binding.control, binding.target)
