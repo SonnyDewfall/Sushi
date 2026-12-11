@@ -1574,11 +1574,21 @@ export function muteCall(muted) {
 }
 
 // What a tap said, for the activity zone: a word, the rest in `detail`.
+// "Not confirmed" where the press may have landed: past the page's own
+// limit, and wherever a write's failure may have been done
+// (`writeUncertain`, #366's review): the agent's 502 `not_held` (Mute all
+// goes to Sushi as a set of the master, which Sushi may confirm late), a
+// 504, or the connection dropped. A refusal is "Not muted".
 export function muteOutcome(muted, answer) {
   const body = (answer && answer.body) || {};
+  const which = muted ? "Mute all" : "the unmute";
   if (answer && answer.timedOut) {
     return { ok: false, title: "Not confirmed",
-      reason: `the agent did not answer in ${MUTE_TIMEOUT_MS / 1000} s, so ${muted ? "Mute all" : "the unmute"} may or may not have landed: the key shows what the agent says next` };
+      reason: `the agent did not answer in ${MUTE_TIMEOUT_MS / 1000} s, so ${which} may or may not have landed: the key shows what the agent says next` };
+  }
+  if (writeUncertain(answer)) {
+    return { ok: false, title: "Not confirmed",
+      reason: `${answer.reason || "no answer"}: ${which} may or may not have landed, the key shows what the agent says next` };
   }
   if (!answer || !answer.ok) {
     return { ok: false, title: muted ? "Not muted" : "Not unmuted", reason: (answer && answer.reason) || "the agent did not answer" };
@@ -4963,7 +4973,10 @@ export function pedalSummary(board, lights, now) {
 export function pedalOutcome(what, answer) {
   const body = answer.body || {};
   if (!answer.ok) {
-    return { ok: false, title: `Not assigned: ${what}`, reason: answer.reason, code: answer.code || null,
+    // One that may have been made (no answer, a 504, a 502 `not_held`):
+    // not confirmed, as a control's change is (#366's review).
+    return { ok: false, title: `${writeUncertain(answer) ? "Not confirmed" : "Not assigned"}: ${what}`, reason: answer.reason,
+      code: answer.code || null,
       controllers: Array.isArray(body.controllers) ? body.controllers : null };
   }
   const change = body.change || {};

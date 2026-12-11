@@ -220,6 +220,39 @@ def test_a_write_that_may_have_landed_is_said_not_confirmed_and_a_refusal_not_ch
         page.close()
 
 
+@pytest.mark.parametrize("control", ["light", "fader"])
+def test_a_light_or_fader_change_sushi_did_not_confirm_says_not_confirmed_in_its_title(browser, control):
+    """#366's review: the bypass light and a strip's fader take the same
+    decision as a dial: a change answered 502 `not_held` is "Not
+    confirmed: " in the control's title, not "Refused: "."""
+    import json
+
+    from test_ui_desk_mix import fader
+
+    with Served() as s:
+        page = sized(browser, s, LAPTOP, edit=True)
+        p = page.page
+        recorder_ready(p)
+        body = json.dumps({"ok": False, "code": "not_held", "reason": "Sushi did not confirm it (test)"})
+        path = "**/live/bypass" if control == "light" else "**/live/parameter"
+        p.route(path, lambda route: route.fulfill(status=502, content_type="application/json", body=body)
+                if route.request.method == "POST" else route.fallback())
+        if control == "light":
+            el = p.locator('.desk-unit[data-unit="delay"] .desk-light')
+            expect(el).to_have_attribute("aria-label", "delay: on")
+            el.click()
+        else:
+            el = fader(p, "vocal")
+            expect(el).not_to_have_attribute("aria-disabled", "true")
+            el.focus()
+            p.keyboard.press("ArrowUp")
+        expect(p.locator(".desk-msg-text")).to_have_text(re.compile(r"^Not confirmed: "))
+        expect(el).to_have_class(re.compile(r"\bfailed\b"))
+        expect(el).to_have_attribute("title", re.compile(r"\nNot confirmed: Sushi did not confirm it \(test\)$"))
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
 def test_a_refused_change_marks_its_plugins_tab(browser):
     """The refusal marks its plugin's tab and is said on the line, its
     reason in the title, whatever tab is open; a recorder that exits, with
