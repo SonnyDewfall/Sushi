@@ -8401,6 +8401,17 @@ export function deskPedalBehind(board, { current = true } = {}) {
 // refusal made while a rig was up (a rig up already, unsaved work) is
 // kept: no rig came up since. Returns "down" (none up: note it), "over"
 // (drop it: Messages keeps it, past), or null (as it is).
+// A press said "Not confirmed" that the agent's own state answers (#345's
+// review: Mute all, past its limit or a 502 `not_held`): the Mute key shows
+// what /health says, so once a poll begun after the press (`seq`, past the
+// poll it was made at, `settleAfter`) has /health answered, the line need
+// not say it is unknown any more; Messages keeps it, past. A poll already
+// on its way when the press failed may have read the agent before it.
+export function unconfirmedOver(refusal, health, seq) {
+  if (!refusal || !Number.isInteger(refusal.settleAfter) || !Number.isInteger(seq)) return false;
+  return !!health && !!health.ok && seq > refusal.settleAfter;
+}
+
 export function deskRefusalOver(refusal, health) {
   if (!refusal || (refusal.op !== "start" && refusal.op !== "restart")) return null;
   if (!health || !health.ok) return null;

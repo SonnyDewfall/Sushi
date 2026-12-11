@@ -11438,5 +11438,11 @@ master's agent (#344, #347, the recorder's `space`), not in this branch: the tes
 build them, or stand them in on /health and GET /record. Tests: each
 decision, and in Chromium the graph problem, links missing then not
 looked at, a take that stopped writing, and a Record refused for room;
-each fails without the change. **Not run** on the rig, nor against
-master's agent. *(2026-12-11)*
+each fails without the change. With it, from #345's review: Mute all's
+"Not confirmed" stayed on the line until dismissed, though the key shows
+what the agent says once a poll reads it; it now goes once a poll begun
+after the press has /health answered, and Messages keeps it
+(`R.unconfirmedOver`; tests: the decision, and on the desk with /health
+held then let go, failing without it). The two Mute tests of #366's
+review hold /health while they read the line, since it no longer stays.
+**Not run** on the rig, nor against master's agent. *(2026-12-11)*

@@ -460,7 +460,9 @@ function fail(title, result, action = null) {
     // The desk's own few words for it, where it has them (`R.deskLifecycleWords`),
     // and a lifecycle refusal's op, for when it is over (`R.deskRefusalOver`);
     // a restart's words for when it is seen to have left no rig up (`downWords`).
-    words: result.words || null, op: result.op || null, downWords: result.downWords || null });
+    words: result.words || null, op: result.op || null, downWords: result.downWords || null,
+    // A press "Not confirmed" that the next poll's /health answers (`R.unconfirmedOver`).
+    settleAfter: Number.isInteger(result.settleAfter) ? result.settleAfter : null });
   state.failures.length = Math.min(state.failures.length, 4);
 }
 
@@ -468,8 +470,11 @@ function fail(title, result, action = null) {
 // after it (`R.deskRefusalOver`): no rig up, noted, and a restart's words
 // then say Start, as the agent's record of it does; a rig up since, over,
 // so it goes from the line to Messages' past, as the lamp's own item does.
-function noteRefusalsOver(health) {
+// A press said "Not confirmed" goes the same way once a poll begun after it
+// reads /health (`R.unconfirmedOver`, #345's review).
+function noteRefusalsOver(health, seq) {
   for (const f of [...state.failures]) {
+    if (R.unconfirmedOver(f, health, seq)) { state.failures.splice(state.failures.indexOf(f), 1); continue; }
     const over = R.deskRefusalOver(f, health);
     if (over === "down") {
       f.down = true;
@@ -798,7 +803,7 @@ async function poll() {
     if (health.ok) state.heard = { health, live };
     noteLastRig(health);
     noteKeptSetlist(health);
-    noteRefusalsOver(health);
+    noteRefusalsOver(health, seq);
     // Each control's light, from /health's counts (#192): a count that moved since the last poll lights it.
     state.pedalUi.lights = R.pedalLights(state.pedalUi.lights, health, pedalBoard().controller, Date.now());
     state.live = live;
@@ -1583,8 +1588,11 @@ async function setMuted(muted) {
   }
   const said = R.muteOutcome(muted, answer);
   if (!said.ok) {
-    // Past its limit (`R.MUTE_TIMEOUT_MS`) the press may have landed: said so.
-    fail(said.title, { ...answer, reason: said.reason });
+    // Past its limit (`R.MUTE_TIMEOUT_MS`), or not held by Sushi, the press
+    // may have landed: said so, until a poll after it reads the agent's
+    // state, which the key then shows (`R.unconfirmedOver`).
+    const settles = said.title === "Not confirmed" ? { settleAfter: state.pollSeq } : {};
+    fail(said.title, { ...answer, reason: said.reason, ...settles });
     ui.said = null;
   } else {
     // A mute is said by the band while it holds; an Unmute, or a mute

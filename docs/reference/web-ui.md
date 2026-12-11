@@ -117,7 +117,9 @@ From the top:
   still sent, never faded or unlit on a timeout alone. A press of Mute all
   says "Sending…" on the line while it waits, and is given up at 15 s as
   "Not confirmed": it may or may not have landed, and the key shows what
-  the agent says next. A
+  the agent says next. So the line says it only until a poll begun after
+  the press has /health answered, and Messages keeps it
+  (`R.unconfirmedOver`). A
   child of the run that is gone with no crash record (an agent restarted
   and adopting the rig) is red on its lamp, laid out for a laptop or a
   phone alike (B2b).

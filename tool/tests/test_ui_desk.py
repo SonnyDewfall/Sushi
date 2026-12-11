@@ -1809,6 +1809,22 @@ def test_a_mute_press_past_its_limit_is_said_not_confirmed_as_it_may_have_landed
         "says next")}
 
 
+def test_a_not_confirmed_press_is_over_once_a_poll_begun_after_it_reads_the_agent(blank):
+    """#345's review: Mute all's "Not confirmed" stays on the line only
+    until a poll begun after the press (past the one it was made at) has
+    /health answered: the key then shows what the agent says. A poll
+    already on its way, or one whose /health did not answer, does not end
+    it; a refusal with no `settleAfter` is not ended this way."""
+    out = rigjs(blank, """
+      const up = {ok: true, status: 200, body: {}};
+      const down = {ok: false, status: 0, reason: 'x'};
+      const f = {title: 'Not confirmed', settleAfter: 7};
+      return [R.unconfirmedOver(f, up, 8), R.unconfirmedOver(f, up, 7), R.unconfirmedOver(f, down, 9),
+              R.unconfirmedOver(f, null, 9), R.unconfirmedOver({title: 'Not muted', settleAfter: null}, up, 9),
+              R.unconfirmedOver({title: 'Not muted'}, up, 9), R.unconfirmedOver(f, up, undefined)];""")
+    assert out == [True, False, False, False, False, False, False]
+
+
 def test_a_mute_sushi_did_not_confirm_is_said_not_confirmed_and_a_refusal_not_muted(blank):
     """#366's review: Mute all goes to Sushi as a set of the master, so the
     agent answers 502 `not_held` where Sushi did not confirm it in time, and
