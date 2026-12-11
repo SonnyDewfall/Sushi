@@ -45,6 +45,14 @@ class LiveError(Exception):
     not confirm in time. The change may or may not have been applied."""
 
 
+class LiveNotHeld(LiveError):
+    """A change Sushi answered and still does not hold after it was sent
+    twice and read back (`_not_held`): unlike a refusal, it may yet be
+    applied. The agent answers it 502 with `code: "not_held"`, which the
+    page tells from a refusal by (#359's review); every caller that took a
+    `LiveError` for a failure takes this one the same way."""
+
+
 class ElkpyMissing(LiveError):
     """elkpy is not installed. Not Sushi's doing, and not a reason to exit the
     process from a library: the CLI turns it into an exit (`cli.main`), and a
@@ -726,7 +734,7 @@ def _until_held(
     pending = _not_held(sets, lambda s: holds(*s), resend=lambda s: resend(*s), timeout=timeout, poll=poll)
     if pending:
         said = ", ".join(f"{'/'.join(names.get((p, q), (str(p), str(q))))} at {v:g}" for p, q, v in pending)
-        raise LiveError(f"Sushi does not hold {said}: set twice, and read back for {2 * timeout:g}s, "
+        raise LiveNotHeld(f"Sushi does not hold {said}: set twice, and read back for {2 * timeout:g}s, "
                         f"so it may or may not be applied yet: read /live")
 
 
@@ -787,7 +795,7 @@ def set_live_bypass(
         _wait(c.audio_graph.set_processor_bypass_state(proc_id, wanted), strict=True, applied=holds)
         if _not_held([proc_id], holds, resend=send, timeout=HELD_TIMEOUT, poll=HELD_POLL):
             state = "bypassed" if wanted else "not bypassed"
-            raise LiveError(f"Sushi does not hold {processor} {state}: set twice, and read back for "
+            raise LiveNotHeld(f"Sushi does not hold {processor} {state}: set twice, and read back for "
                             f"{2 * HELD_TIMEOUT:g}s, so it may or may not be applied yet: read /live")
 
 
@@ -1290,7 +1298,8 @@ ROUNDING_STEPS = 4
 
 def _float32_step(x: float) -> float:
     """The gap between float32 values near `x`: 2**-23 of the power of two
-    at or below |x|, and float32's smallest normal step at zero."""
+    at or below |x|, and float32's smallest step of all (a subnormal's) at
+    zero."""
     x = abs(float(x))
     if x == 0.0 or not math.isfinite(x):
         return math.ldexp(1.0, -149) if x == 0.0 else math.inf
@@ -1318,7 +1327,7 @@ def _unchanged_margin(c, proc_id: int, param_id: int) -> float:
         low, high = float(info.min_domain_value), float(info.max_domain_value)
     except Exception:  # noqa: BLE001 -- no domain known: the plain margin
         return UNCHANGED
-    width = high - low
+    width = abs(high - low)  # a domain written high to low is as wide
     if not (math.isfinite(width) and width > 0):
         return UNCHANGED
     return max(UNCHANGED, ROUNDING_STEPS * _float32_step(max(abs(low), abs(high))) / width)
@@ -1331,9 +1340,13 @@ def _holds_value(c, proc_id: int, param_id: int, value: float, before: float | N
     parameter at a value next to the one asked).
 
     With `before`, the value it held before the set (`set_live_parameter`
-    reads it), a set to a value other than that is held once a reading is no
-    longer it (by more than `margin`: `UNCHANGED`, or the parameter's
-    `_unchanged_margin` where the caller read it): at the value asked, or at a step
+    reads it), a set to a value other than that (by more than `margin`:
+    `UNCHANGED`, or the parameter's `_unchanged_margin` where the caller read
+    it, since the value asked has not been through Sushi's float32 round
+    trip) is held once a reading is no longer it, by more than `UNCHANGED`:
+    both are Sushi's own readings, so a change is any difference, and a
+    margin there would take a set Sushi holds just past it for one not yet
+    held (#359's second review): at the value asked, or at a step
     or clamp next to it. Not by `verify.TOLERANCE`, which would take a
     change smaller than it (0.5 to 0.504) for held on the first read, before
     Sushi held it (#358's review). A set to the value it already held is
@@ -1346,7 +1359,7 @@ def _holds_value(c, proc_id: int, param_id: int, value: float, before: float | N
 
     now = float(c.parameters.get_parameter_value(proc_id, param_id))
     if before is not None:
-        if abs(value - before) <= margin or abs(now - before) > margin:
+        if abs(value - before) <= margin or abs(now - before) > UNCHANGED:
             return True
         return None
     if abs(now - value) <= TOLERANCE:

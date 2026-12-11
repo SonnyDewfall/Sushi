@@ -332,19 +332,22 @@ def test_a_sushi_that_fails_mid_change_is_remembered_and_the_listener_lives():
     served(agent, test)
 
 
-def test_a_mute_sushi_does_not_hold_is_said_and_the_next_press_mutes():
+@pytest.mark.parametrize("not_held", [False, True])
+def test_a_mute_sushi_does_not_hold_is_said_and_the_next_press_mutes(not_held):
     """A pad on a mute bypasses the channel's send, whose bypass a real Sushi
     1.3.0 held only some reads after it answered; `set_live_bypass` reads it
     back, and one never held is `LiveError`. That is said in /health, as the
     page's last error (MIDI and the pad) and the listener's, nothing is
     logged, and the pad is not left thinking it muted: the next press reads
-    Sushi's state again and mutes."""
-    from sushi_rig.live import LiveError
+    Sushi's state again and mutes. The same for `LiveNotHeld`, what
+    `set_live_bypass` raises for it now (#359's review): its `not_held`
+    code changes nothing on the MIDI path."""
+    from sushi_rig.live import LiveError, LiveNotHeld
 
     agent, fake, world, *_ = midi_agent()
     said = ("Sushi does not hold main_send bypassed: set twice, and read back for 0.5s, so it may or may not "
             "be applied yet: read /live")
-    fake.fail, fake.fail_on = LiveError(said), "set_bypass"
+    fake.fail, fake.fail_on = (LiveNotHeld if not_held else LiveError)(said), "set_bypass"
 
     async def test(client):
         port = await started(agent, world, client)

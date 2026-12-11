@@ -554,19 +554,21 @@ its putting back, an added plugin's copied values) goes through
 sends it, and reads it back every 2 ms until Sushi holds it: until a reading
 is no longer the value from before, whether the value asked or a step or
 clamp next to it (`live._holds_value`). A set to the value already held is
-held at once. "No longer" and "already" are by more than 1e-6
-(`live.UNCHANGED`), or, on a parameter whose domain lies far from zero for
-its width, a few of float32's steps at its far end over the width
-(`live._unchanged_margin`, from the parameter's domain): Sushi holds the
-float32 domain value nearest the one sent, so on [990, 1000] a value worked
-out outside Sushi can come back 3e-6 from itself and would otherwise never
-read as held. Where the value from before could not be read, a reading
+held at once. "No longer" is any difference over 1e-6 (`live.UNCHANGED`),
+both values being Sushi's own readings. "Already" is by 1e-6 too, or, on a
+parameter whose domain lies far from zero for its width, by a few of
+float32's steps at its far end over the width (`live._unchanged_margin`,
+from the parameter's domain, one more call): Sushi holds the float32 domain
+value nearest the one sent, so on [990, 1000] a value worked out outside
+Sushi can come back 3e-6 from itself and would otherwise never read as
+held. Where the value from before could not be read, a reading
 within `verify.TOLERANCE` (0.005) of the value asked is held instead, so a
 change smaller than that can be taken for held before it is; a pedal's sets
 (`set_live_parameters`), which read nothing first, are held that way. One
 not held within a quarter of a second (`live.HELD_TIMEOUT`) is sent once
 more, and one still not held is `502` "Sushi does not hold ...", with
-nothing logged. The set may still land after that, so the error says it may
+`code: "not_held"` (`live.LiveNotHeld`) and nothing logged; a refusal from
+Sushi is `502` with no code, so a page can tell the two apart. The set may still land after that, so the error says it may
 or may not be applied yet; one that lands is in Sushi and not in the log. Otherwise
 a `GET /live`, a switch's check or a Save straight after reads the value
 set. On a real Sushi 1.3.0 here, a call took 4 to 7 ms (median), 17 ms at
@@ -590,7 +592,7 @@ of a remove, whose plugin comes back bypassed) and a live switch's steps,
 reads the state back the same way (`live._not_held`, the loop a parameter's
 set uses): held is exactly the state asked, sent once more if not held
 within `HELD_TIMEOUT`, and `502` "Sushi does not hold <processor> bypassed"
-(or "not bypassed") if still not. From a pad, that is the page's last error,
+(or "not bypassed"), `code: "not_held"`, if still not. From a pad, that is the page's last error,
 "MIDI" and the pad, and nothing is logged; the next press reads Sushi's
 state again, so the pad is not left out of step. On a real Sushi 1.3.0 here
 a bypass took 3 to 4 ms (median), 14 ms at most, to be held. A move read

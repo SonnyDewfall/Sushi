@@ -157,8 +157,9 @@ def test_a_setter_raises_when_sushi_does_not_confirm(controller, monkeypatch, re
     also the only send made."""
     monkeypatch.setattr(live, "CONFIRM_TIMEOUT", 0.05)
     controller.response = response
-    with pytest.raises(live.LiveError, match=said):
+    with pytest.raises(live.LiveError, match=said) as caught:
         call()
+    assert not isinstance(caught.value, live.LiveNotHeld), "refused, not held yet: no `not_held`"
     sends = [c for c in controller.calls if c[0].startswith("set_")]
     assert len(sends) == 1, f"refused at the first send, not after a read-back and a resend: {sends}"
     assert controller.closed
@@ -516,6 +517,24 @@ def test_a_value_that_is_the_one_held_after_sushis_round_trip_is_held_at_once():
     assert [c[1:] for c in fake.calls] == [(4, 0, fake.round_trip(0.37))], "sent once, and not waited for"
 
 
+def test_a_set_sushi_holds_just_past_the_margin_is_held(monkeypatch):
+    """#359's second review: asked just past the margin from the value held
+    before, a set Sushi then held could read back within the margin of that
+    value, after its own float32 round trip, and was taken for one not yet
+    held: sent twice, `LiveError`, 105 of 200 in the reviewer's probe. The
+    reading and the value from before are both Sushi's, so the set is held
+    once they differ at all (`UNCHANGED`)."""
+    monkeypatch.setattr(live, "HELD_TIMEOUT", 0.02)
+    margin = live._unchanged_margin(Ranged(990.0, 1000.0), 4, 0)
+    for k in range(200):
+        fake = Ranged(990.0, 1000.0, lag=2)
+        fake.held[(4, 0)] = before = fake.round_trip(0.3 + k * 0.0031)
+        asked = before + margin * 1.02
+        live.set_live_parameter("clean_send", "gain", asked, controller=fake)
+        assert fake.held == {(4, 0): fake.round_trip(asked)}, k
+        assert len(fake.calls) == 1, f"sent once: {k}"
+
+
 @pytest.mark.parametrize("low, high", [(990.0, 1000.0), (0.0, 1.0), (0.0, 1000.0)])
 def test_a_change_on_a_ranged_parameter_still_waits_until_sushi_holds_it(low, high):
     """The margin is a few float32 steps, never a change a page makes: a
@@ -534,6 +553,7 @@ def test_the_margin_is_unchanged_on_a_domain_near_zero_and_grows_far_from_it():
         assert live._unchanged_margin(Ranged(low, high), 4, 0) == live.UNCHANGED, (low, high)
     far = live._unchanged_margin(Ranged(990.0, 1000.0), 4, 0)
     assert 6e-6 < far < 1e-4, far
+    assert live._unchanged_margin(Ranged(1000.0, 990.0), 4, 0) == far, "a domain written high to low"
     # The step of the far end: 1030 is in [1024, 2048), a float32 step of
     # 2**-13, where 1000's is 2**-14.
     assert live._unchanged_margin(Ranged(1000.0, 1030.0), 4, 0) == live.ROUNDING_STEPS * 2.0 ** -13 / 30
@@ -655,5 +675,5 @@ def test_a_change_sushi_does_not_hold_says_it_may_yet_be_applied(monkeypatch, ca
     """#358's review: the set may land after the error, unlogged, so the
     error (which the page shows) does not say it was not made."""
     monkeypatch.setattr(live, "HELD_TIMEOUT", 0.02)
-    with pytest.raises(live.LiveError, match=r"so it may or may not be applied yet: read /live$"):
+    with pytest.raises(live.LiveNotHeld, match=r"so it may or may not be applied yet: read /live$"):
         call(LaggingBypass(dropped={4: 4}))
