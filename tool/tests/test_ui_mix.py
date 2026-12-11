@@ -177,7 +177,7 @@ def test_the_curves_run_from_0_to_1_and_are_profile_pys_own(blank):
     assert out[1][2] == pytest.approx(math.sqrt(0.5)) and out[2][2] == pytest.approx(1 - math.sqrt(0.5))
 
 
-def test_mix_is_dry_at_0_wet_at_100_and_equal_power_between(blank):
+def test_mix_is_dry_at_0_wet_at_100_and_equal_power_between(blank, served):
     out = rigjs(blank, """
       const entry = arg.profile.parameters.find((p) => p.name === 'mix');
       const mix = R.makeMix(entry, arg.info);
@@ -195,7 +195,7 @@ def test_mix_is_dry_at_0_wet_at_100_and_equal_power_between(blank):
         assert step["early"] == pytest.approx(2 * step["tail"]), "early stays twice the tail"
 
 
-def test_mix_reads_back_where_it_was_set_and_the_saved_hall_at_the_nearest_point(blank):
+def test_mix_reads_back_where_it_was_set_and_the_saved_hall_at_the_nearest_point(blank, served):
     out = rigjs(blank, """
       const entry = arg.profile.parameters.find((p) => p.name === 'mix');
       const mix = R.makeMix(entry, arg.info);
@@ -214,7 +214,7 @@ def test_mix_reads_back_where_it_was_set_and_the_saved_hall_at_the_nearest_point
     assert out["unknown"] is None
 
 
-def test_the_hall_card_shows_mix_first_room_size_and_reverb_time_and_hides_the_levels(blank):
+def test_the_hall_card_shows_mix_first_room_size_and_reverb_time_and_hides_the_levels(blank, served):
     out = rigjs(blank, """
       const p = R.unitPanel(arg.info, arg.profile);
       const names = (cs) => cs.map((c) => c.name);
@@ -227,7 +227,7 @@ def test_the_hall_card_shows_mix_first_room_size_and_reverb_time_and_hides_the_l
     assert out["summary"] == f"Mix {shown} % · Room size 87 · Reverb time 4"
 
 
-def test_a_mix_whose_parameters_the_plugin_lacks_is_missing_not_drawn(blank):
+def test_a_mix_whose_parameters_the_plugin_lacks_is_missing_not_drawn(blank, served):
     info = hall_rig().info["hall"]
     del info["early"]
     out = rigjs(blank, """
@@ -269,8 +269,11 @@ COMMITTED_HALLS = sorted({h for _, halls in committed_that(_read) for h in halls
 FROZEN_HALLS = sorted({h for name in frozen_names() for h in _read(frozen(name))})
 
 
-# The most a 1 % step moves each level anywhere on the curve.
-STEEPEST = {k: max(abs(targets((i + 1) / 100)[k] - targets(i / 100)[k]) for i in range(100))
+# The most a 1 % step moves each level anywhere on the curve. The profile is
+# read once for all 600 points, as `nearest` reads it: read at each, it was
+# most of the suite's collection time (review A15).
+_HELD = drives()
+STEEPEST = {k: max(abs(targets((i + 1) / 100, _HELD)[k] - targets(i / 100, _HELD)[k]) for i in range(100))
             for k in ("dry", "early", "tail")}
 
 
@@ -313,16 +316,16 @@ def check_first_steps(halls, steps):
             assert db(dry, moved["dry"]) < 0.2, f"{where}: dry moved {db(dry, moved['dry']):.2f} dB in one step"
 
 
-def test_the_first_step_from_each_committed_hall_moves_each_level_one_way_and_a_little(blank):
+def test_the_first_step_from_each_committed_hall_moves_each_level_one_way_and_a_little(blank, served):
     check_first_steps(COMMITTED_HALLS, first_steps(blank, COMMITTED_HALLS))
 
 
-def test_the_first_step_from_each_frozen_hall_moves_each_level_one_way_and_a_little(blank):
+def test_the_first_step_from_each_frozen_hall_moves_each_level_one_way_and_a_little(blank, served):
     assert (0.81, 0.16, 0.09) in FROZEN_HALLS and (0.81, 0.16, 0.11) in FROZEN_HALLS, "the off-curve ones"
     check_first_steps(FROZEN_HALLS, first_steps(blank, FROZEN_HALLS))
 
 
-def test_a_curve_the_page_does_not_know_is_not_taken_for_linear(blank):
+def test_a_curve_the_page_does_not_know_is_not_taken_for_linear(blank, served):
     out = rigjs(blank, """
       let threw = null;
       try { R.curveAt('exponential', 0.5); } catch (e) { threw = String(e.message); }
@@ -333,7 +336,7 @@ def test_a_curve_the_page_does_not_know_is_not_taken_for_linear(blank):
     assert out["missing"] is True and out["notes"] == ['not drawn: dry\'s curve "exponential" is not a curve this page knows']
 
 
-def test_a_turn_back_and_forth_goes_back_through_the_same_levels(blank):
+def test_a_turn_back_and_forth_goes_back_through_the_same_levels(blank, served):
     out = rigjs(blank, """
       const entry = arg.profile.parameters.find((p) => p.name === 'mix');
       const mix = R.makeMix(entry, arg.info);

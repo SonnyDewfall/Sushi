@@ -414,9 +414,17 @@ class Page:
 
 
 @pytest.fixture
-def blank(browser, served):
-    """A page of the agent's origin with nothing drawn, to import rig.js into."""
-    page = Page(browser, served.url + "/profiles")
+def blank(request, browser):
+    """A page with nothing drawn, to import rig.js into. Its origin is the
+    test's agent where the test has one (it asks for `served`, or a fixture
+    it uses does); otherwise only the page's own files (conftest's
+    `page_files_origin`): rig.js's decisions need no agent, and starting one
+    for each was most of these tests' time (review A14)."""
+    if "served" in request.fixturenames:
+        url = request.getfixturevalue("served").url + "/profiles"
+    else:
+        url = request.getfixturevalue("page_files_origin") + "/"
+    page = Page(browser, url)
     yield page.page
     page.close()
 
@@ -577,7 +585,7 @@ def test_a_cards_all_leaves_out_the_plugins_own_bypass_or_on_switch(blank):
     ("http://guitarix.sourceforge.net/plugins/gxtape#tape", "On"),
     ("http://calf.sourceforge.net/plugins/MultiChorus", "Active"),
 ], ids=["gxtape", "calf-multichorus"])
-def test_a_cards_all_leaves_out_gxtapes_on_and_the_choruss_active(blank, uri, switch):
+def test_a_cards_all_leaves_out_gxtapes_on_and_the_choruss_active(blank, served, uri, switch):
     """Review of #338: GxTape's On and Calf Multi Chorus's Active (symbol
     `on`) are the plugins' own switches, hidden by their profiles. Set to 0
     from All, either silences or bypasses the plugin while the rack shows it

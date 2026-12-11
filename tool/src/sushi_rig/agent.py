@@ -2928,7 +2928,11 @@ class Agent:
         file saying a rig is running it is a fault -- Sushi died or stopped
         listening -- and elkpy's own line about it is dropped (`quiet_elkpy`),
         so it is said here: remembered for /health, and printed once until a
-        call to Sushi works again, not once a poll."""
+        call to Sushi works again, not once a poll. Once an outage, in the
+        words it began with: elkpy's words differ from poll to poll (gRPC
+        names whichever address it tried last, `ipv6:%5B::1%5D` one time and
+        `ipv4:127.0.0.1` the next), so they cannot be what says this is news
+        (found by CI on the rig's Python, #331)."""
         try:
             up = bool(self.describe().get("running"))
         except Exception:  # noqa: BLE001 -- an unreadable state file: say it, to be safe
@@ -2937,7 +2941,7 @@ class Agent:
             self._unreachable_over()
             return
         reason = f"the rig is up but Sushi is not reachable: {message}"
-        if self._said_unreachable != message:
+        if self._said_unreachable is None:  # this outage is news; its words are not
             self._said_unreachable = message
             print(f"sushi-rig agent: {reason}", file=sys.stderr, flush=True)
         record = self._unreachable
