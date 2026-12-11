@@ -498,7 +498,7 @@ def test_a_port_that_fails_while_listening_is_reported_and_closed():
     assert port.closed.is_set()
 
 
-def reopening_listener(ports, reopen=(0.05, 0.1, 0.2), reopen_reset=30.0, clock=time.monotonic):
+def reopening_listener(ports, reopen=(0.05, 0.1, 0.2), reopen_reset=30.0, clock=time.monotonic, reading=False):
     """A listener with `on_reopen`, whose opener hands out `ports` in turn (an
     exception in it is an open that fails), and the times each event came."""
     events: queue.Queue = queue.Queue()
@@ -518,9 +518,36 @@ def reopening_listener(ports, reopen=(0.05, 0.1, 0.2), reopen_reset=30.0, clock=
         on_failure=lambda exc, opened: events.put(("failed", str(exc), opened)),
         on_reopen=lambda exc, failures, wait: events.put(("reopen", str(exc), failures, wait)),
         reopen=reopen, reopen_reset=reopen_reset, clock=clock, poll=0.01,
+        on_reading=(lambda: events.put(("reading",))) if reading else None,
     )
     listener.start()
     return listener, events
+
+
+def test_a_reopened_port_is_read_again_at_its_first_read_that_does_not_fail_not_at_its_open():
+    """#339's re-review: `on_open` comes as the port opens, before it is
+    read, and a recovery said then was said for a port that failed its
+    first read every 5 s. `on_reading` comes once an opening has read with
+    its pedal attached and not failed, once per opening; a port whose first
+    read fails never says it."""
+    flapping = [FakePort() for _ in range(3)]
+    for port in flapping:
+        port.inbox.put(PortError("Input/output error"))
+    good = FakePort()
+    listener, events = reopening_listener([*flapping, good], reading=True)
+    try:
+        kinds = []
+        while kinds.count("open") < 4:
+            kinds.append(events.get(timeout=3)[0])
+        assert "reading" not in kinds, kinds
+        assert events.get(timeout=2) == ("opened",)
+        assert events.get(timeout=2) == ("reading",)
+        good.inbox.put(bytes([0xB0, 21, 127]))
+        assert events.get(timeout=2) == ("message", Message("cc", 0, 21, 127))
+        time.sleep(0.1)  # more reads of the same opening
+        assert events.empty(), "once per opening"
+    finally:
+        assert listener.stop(2)
 
 
 def test_a_read_error_closes_the_port_and_opens_it_again_after_a_pause():
