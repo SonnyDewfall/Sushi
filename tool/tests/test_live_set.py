@@ -135,6 +135,21 @@ def test_a_strict_wait_raises_on_an_error_and_on_silence():
         live._wait(_Response(set_=False), timeout=0.05, interval=0.01, strict=True)
 
 
+def test_a_strict_wait_tells_a_change_that_may_have_landed_from_one_that_did_not():
+    """#366's review: not confirmed in time, with a reading that cannot tell,
+    may or may not have been applied, and is `LiveUncertain` (the agent's
+    502 `not_held`); read back unapplied, or reported failed, it is certain,
+    and a plain `LiveError`."""
+    with pytest.raises(live.LiveUncertain, match="so it may or may not have been applied$"):
+        live._wait(_Response(set_=False), timeout=0.05, interval=0.01, strict=True, applied=lambda: None)
+    with pytest.raises(live.LiveError, match="reading it back shows it was not applied$") as caught:
+        live._wait(_Response(set_=False), timeout=0.05, interval=0.01, strict=True, applied=lambda: False)
+    assert not isinstance(caught.value, live.LiveUncertain)
+    with pytest.raises(live.LiveError, match="reported an error") as caught:
+        live._wait(_Response(error=True), strict=True)
+    assert not isinstance(caught.value, live.LiveUncertain)
+
+
 def test_a_lenient_wait_still_only_warns(capsys):
     """`push` builds a whole rig with it and carries on past a slow answer."""
     live._wait(_Response(error=True))

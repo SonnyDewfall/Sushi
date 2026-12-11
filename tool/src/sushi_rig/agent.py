@@ -604,7 +604,7 @@ from . import events as events_module  # pushed changes (#139): GET /events
 from . import setlist as setlist_module  # setlists (#224): the songs C steps through
 from . import tuner as tuner_module  # the guitar's tuner (#58): GET /tuner
 from . import playlog as playlog_module  # the play log: what the rig did while it was played
-from .live import DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveError, LiveNotHeld, Move, SushiNotAnswering
+from .live import DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveError, LiveUncertain, Move, SushiNotAnswering
 from .live import is_send, is_tail, protected_processor
 from .rig import describe_rig
 from .save import NAME_PATTERN
@@ -2854,9 +2854,12 @@ class Agent:
         - No Sushi to connect to is 503 when a request is only being read
           (nothing has changed), and 502 once a change is under way.
         - Sushi refusing, or not confirming (`LiveError`), or failing any other
-          way is 502, with the reason; a change sent twice and still not
-          held (`LiveNotHeld`) carries `code: "not_held"` as well, since it
-          may yet be applied. That includes a `TimeoutError` raised by
+          way is 502, with the reason. One that may or may not have been
+          applied carries `code: "not_held"` as well, since it may yet land:
+          a change sent twice and still not held, or not confirmed in time
+          with a reading that could not tell (`LiveUncertain`), and Sushi
+          going away during a change. Any other 502 is uncoded, a refusal.
+          That includes a `TimeoutError` raised by
           the call itself (a socket or gRPC deadline): on Python 3.11+ it is
           the same class as `asyncio.TimeoutError`, so it is told from the
           agent's own timeout by whether the call has returned.
@@ -2910,14 +2913,15 @@ class Agent:
         except LiveError as exc:  # our own words, not an elkpy type's
             self._remember(where, str(exc), kind="live")
             error = web.HTTPBadGateway(reason=str(exc))
-            if isinstance(exc, LiveNotHeld):
+            if isinstance(exc, LiveUncertain):
                 # Not held yet, where a refusal is certain: the page says
                 # "not confirmed" for this code alone (#359's review).
                 error.agent_code = "not_held"
             raise error
         except Exception as exc:  # noqa: BLE001 -- said, with its type, never swallowed
             message = " ".join(f"{type(exc).__name__}: {exc}".split())  # one line
-            if sushi_unreachable(exc):
+            gone = sushi_unreachable(exc)
+            if gone:
                 if reading:
                     self._unreachable_while_up(where, message)
                     raise web.HTTPServiceUnavailable(
@@ -2925,7 +2929,11 @@ class Agent:
                     )
                 message = f"Sushi went away during the change: {message}"
             self._remember(where, message, kind="live")
-            raise web.HTTPBadGateway(reason=message)
+            error = web.HTTPBadGateway(reason=message)
+            if gone:
+                # Gone mid-change: it may have landed before Sushi went.
+                error.agent_code = "not_held"
+            raise error
 
     def _unreachable_while_up(self, where: list[str], message: str) -> None:
         """A read that found no Sushi. Nothing is wrong when no rig is up (a
@@ -3448,6 +3456,9 @@ class Agent:
                 raised = type(exc)(reason="; ".join(said))
                 if pending is not None:
                     raised.pending = pending
+                for kept in ("agent_code", "agent_extra"):  # a `not_held` stays one, as the dip's does
+                    if hasattr(exc, kept):
+                        setattr(raised, kept, getattr(exc, kept))
                 raise raised from exc
             done.append(parameter)
         if (ramp.MASTER, ramp.GAIN) in {(processor, name) for name in values}:

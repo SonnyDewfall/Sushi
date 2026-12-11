@@ -541,7 +541,12 @@ rig does not have (or a read-only one, or a track where a pedal is meant); what
 the rig has is read for that one request, not by walking every parameter, so a
 fader can send many changes a second. `503` means no rig is up; `502` that Sushi
 went away, refused, or did not confirm the change, with the reason, and nothing
-is logged for it; `500` that elkpy is not installed; `504` that Sushi did not
+is logged for it. A `502` whose change may or may not have landed carries
+`code: "not_held"`: a change not held after it was sent twice and read back, one
+Sushi did not confirm in time that a reading could not show unapplied
+(`live.LiveUncertain`), and Sushi going away once a change was under way. Any
+other `502` has no code: a refusal, certain, so a page can tell the two apart.
+`500` means elkpy is not installed; `504` that Sushi did not
 answer within 20 seconds (`LIVE_TIMEOUT`), where the agent stops waiting and
 frees the next request, but the stuck call itself cannot be cancelled (its
 connection is closed when it does return), and a change that timed out may or
@@ -577,9 +582,10 @@ after a quarter of a second (`live.READBACK_AFTER`) is read back from Sushi,
 and again every quarter second: the parameter's value (within
 `verify.TOLERANCE`), the bypass, the chain's order, the processor or track
 there or gone, the CC mapping held or not. One Sushi holds is done; one it
-does not hold when `live.CONFIRM_TIMEOUT` (5 s) is up is `502` "not applied";
-a parameter that reads back as some other value is `502` "may or may not have
-been applied", since a stepped parameter is held at its step. A notice that
+does not hold when `live.CONFIRM_TIMEOUT` (5 s) is up is `502` "not applied",
+with no code; a parameter that reads back as some other value, or a reading
+that cannot tell, is `502` "may or may not have been applied", with `code:
+"not_held"`, since a stepped parameter is held at its step. A notice that
 says the change failed is a failure whatever a reading says. Tested against
 the real elkpy and a gRPC stand-in that loses the notice each way
 (`tests/test_live_confirm.py`), not against a real Sushi.

@@ -45,12 +45,18 @@ class LiveError(Exception):
     not confirm in time. The change may or may not have been applied."""
 
 
-class LiveNotHeld(LiveError):
+class LiveUncertain(LiveError):
+    """A change that may or may not have been applied: Sushi did not
+    confirm it in time and reading it back could not tell (`_wait`), or it
+    was sent twice and is still not held (`LiveNotHeld`). Unlike a refusal,
+    it may yet land. The agent answers it 502 with `code: "not_held"`,
+    which the page tells from a refusal by (#359's review); every caller
+    that took a `LiveError` for a failure takes this one the same way."""
+
+
+class LiveNotHeld(LiveUncertain):
     """A change Sushi answered and still does not hold after it was sent
-    twice and read back (`_not_held`): unlike a refusal, it may yet be
-    applied. The agent answers it 502 with `code: "not_held"`, which the
-    page tells from a refusal by (#359's review); every caller that took a
-    `LiveError` for a failure takes this one the same way."""
+    twice and read back (`_not_held`): it may yet be applied."""
 
 
 class ElkpyMissing(LiveError):
@@ -1201,7 +1207,8 @@ def _wait(
     a slow answer with a warning. With `strict`, a command Sushi reports as
     failed, or does not confirm within `timeout` (`CONFIRM_TIMEOUT`), raises
     `LiveError` instead: the live setters and `move_live_processor` use it, because
-    their callers report the change as made.
+    their callers report the change as made. One not confirmed that a reading
+    could not show unapplied is `LiveUncertain`: it may or may not have been.
 
     `applied` reads the change back from Sushi: True if Sushi holds it, False
     if it does not, None if the reading cannot tell (or fails). It is what
@@ -1237,7 +1244,7 @@ def _wait(
                         f"Sushi did not confirm the command within {timeout:g}s, and reading it "
                         "back shows it was not applied"
                     )
-                raise LiveError(
+                raise LiveUncertain(
                     f"Sushi did not confirm the command within {timeout:g}s, so it "
                     "may or may not have been applied"
                 )

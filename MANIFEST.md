@@ -11746,3 +11746,18 @@ pass with no skip. `test_rigfile_live.py`, `test_blend_sushi.py`,
 `test_live_set_sushi.py` and `test_send_return.py` load no plugin and
 passed with `plugins/` away, so they keep their guard.
 *(2026-12-11)*
+
+**A live change that may have landed says so, however it failed.** The
+page says "Not confirmed" for a `502` with `code: "not_held"` and calls any
+other `502` a refusal; three that mean the change may or may not have
+landed carried no code. `POST /live/parameters` re-raised a set's failure
+with what was put back and dropped the code (`/live/parameter` kept it); it
+now keeps it, as the dip does. A strict command Sushi did not confirm in
+time, with a reading that could not show it unapplied, is now
+`live.LiveUncertain` (of which `LiveNotHeld` is one), and Sushi going away
+once a change is under way is coded too: both `502` `not_held`. Read back
+unapplied, reported failed, or any other failure stays uncoded. Tests
+through the routes, the strict deadline through the real setters against a
+stand-in controller that never confirms: without the change, 9 of the 10
+new cases fail; the tenth pins that a bypass read back unapplied stays a
+refusal. *(2026-12-11)*
