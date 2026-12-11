@@ -483,6 +483,154 @@ def test_an_optional_child_that_dies_at_start_is_a_warning_and_a_crash(world):
     assert [(c["name"], c["phase"]) for c in crashed] == [("qpwgraph", "startup")]
 
 
+def _with_sleep_lock(world) -> None:
+    """The world's launches plan the sleep lock, as `prepare_launch` does."""
+    launch = world.state["launch"]
+    world.state["launch"] = lambda name="t", **over: launch(name, children=plan_children(
+        world.root, world.root / "config" / "t.json", sleep_lock=True), **over)
+
+
+def test_the_sleep_lock_is_held_in_the_rigs_group_and_down_releases_it(world):
+    """The sleep lock (B6) is started first, in the group the agent holds,
+    and lasts as long as the rig: `down` stops it with the rest, and that is
+    not a crash. A stand-in sleeper for `systemd-inhibit`."""
+    _with_sleep_lock(world)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        held = supervisor.held
+        lock = held.children["sleep-lock"].proc
+        in_group = os.getpgid(lock.pid) == held.pgid
+        alive = lock.poll() is None
+        await supervisor.down()
+        return outcome, lock, in_group, alive, list(supervisor.crashed)
+
+    outcome, lock, in_group, alive, crashed = run(go())
+    assert outcome.ok, outcome
+    assert world.spawner.commands()[:3] == [sys.executable, "systemd-inhibit", "qpwgraph"]
+    assert in_group and alive
+    assert lock.poll() is not None, "released by down"
+    assert crashed == []
+
+
+def test_a_sleep_lock_logind_refuses_leaves_a_rig_that_plays_and_says_the_machine_may_sleep(world):
+    """`systemd-inhibit` exits at once when logind refuses the lock (polkit,
+    or no logind): the rig comes up all the same, with a warning. The exit
+    is not a crash, which the page shows as a rig broken with a Restart
+    that could not help (the review of #339): it is `sleep_lock_lost`, in
+    CHILD_ROLES's words, and said once on stderr."""
+    _with_sleep_lock(world)
+    world.spawner.scripts["systemd-inhibit"] = crasher(1, after=0.0)
+
+    def slow_ready(alive):
+        time.sleep(0.3)  # long enough for the lock to have gone
+        return True
+
+    world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
+    said: list[str] = []
+    supervisor = Supervisor(world.world, say=said.append)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        playing = supervisor.held.children["sushi"].proc.poll() is None
+        described = supervisor.describe()
+        await supervisor.down()
+        return outcome, playing, described
+
+    outcome, playing, described = run(go())
+    assert outcome.ok and playing
+    assert "warning: sleep-lock exited during startup (status 1)" in outcome.stderr
+    assert described["crashed"] == [] and described["problems"] == []
+    record = described["sleep_lock_lost"]
+    assert (record["name"], record["phase"]) == ("sleep-lock", "startup")
+    assert record["label"] == "the sleep lock (systemd-inhibit)"
+    assert record["means"].startswith("the sound is unaffected, but nothing now stops this machine sleeping")
+    [line] = [s for s in said if s.startswith("sleep-lock")]
+    assert "exited with status 1" in line and "The rig plays on" in line, line
+
+
+def test_a_sleep_lock_that_goes_while_the_rig_plays_is_not_a_crash(world):
+    """The lock killed, or logind restarted, after the rig is up: the same
+    as a lock refused at the start, `sleep_lock_lost`, not a crash, and
+    pushed to the pages as a crash is (`changed`). A `down` that works
+    forgets it (#339's re-review: /health said an old run's loss after a
+    stop), and so does the next start."""
+    _with_sleep_lock(world)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+    pushed: list[object] = []
+    supervisor.changed = lambda: pushed.append(supervisor.sleep_lock_lost)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        lock = supervisor.held.children["sleep-lock"].proc
+        lock.kill()
+        for _ in range(100):
+            if supervisor.sleep_lock_lost:
+                break
+            await asyncio.sleep(0.05)
+        described = supervisor.describe()
+        assert (await supervisor.down()).ok
+        stopped = supervisor.sleep_lock_lost
+        again = await supervisor.up("t")
+        lock = supervisor.held.children["sleep-lock"].proc
+        lock.kill()
+        for _ in range(100):
+            if supervisor.sleep_lock_lost:
+                break
+            await asyncio.sleep(0.05)
+        await supervisor.down()  # forgotten by the stop; the start must forget it too
+        supervisor.sleep_lock_lost = {"name": "sleep-lock"}
+        third = await supervisor.up("t")
+        forgotten = supervisor.sleep_lock_lost
+        await supervisor.down()
+        return described, stopped, again, third, forgotten
+
+    described, stopped, again, third, forgotten = run(go())
+    assert described["crashed"] == []
+    assert described["sleep_lock_lost"]["name"] == "sleep-lock"
+    assert described["sleep_lock_lost"]["phase"] != "startup"
+    assert any(isinstance(p, dict) and p.get("name") == "sleep-lock" for p in pushed), pushed
+    assert stopped is None, "a down that worked forgets it"
+    assert again.ok and third.ok and forgotten is None
+
+
+def test_a_sleep_lock_that_cannot_be_started_is_a_warning_not_a_failed_start(world):
+    """No `systemd-inhibit` on the machine: the rig is up without the lock,
+    and `up` warns of it."""
+    _with_sleep_lock(world)
+    world.spawner.refuse.add("systemd-inhibit")
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        await supervisor.down()
+        return outcome
+
+    outcome = run(go())
+    assert outcome.ok, outcome
+    assert "warning: sleep-lock did not start" in outcome.stderr
+
+
+def test_a_failed_start_does_not_list_the_sleep_locks_exit_beside_its_cause(world):
+    """A start that fails for another reason, with the lock refused by
+    logind too: the failure is the reason, and the lock is not among the
+    children said to have exited while starting, as if it were a cause."""
+    _with_sleep_lock(world)
+    world.spawner.scripts["systemd-inhibit"] = crasher(1, after=0.0)
+
+    def never(alive):
+        time.sleep(0.3)  # the lock has gone by now
+        return False
+
+    world.world = dataclasses.replace(world.world, sushi_ready=never)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+    outcome = run(supervisor.up("t"))
+    assert not outcome.ok
+    assert "Sushi's gRPC never came up" in outcome.reason
+    assert "sleep-lock" not in outcome.stderr, outcome.stderr
+
+
 # --------------------------------------------------------------------------- #
 # down and restart act on what the agent holds
 # --------------------------------------------------------------------------- #

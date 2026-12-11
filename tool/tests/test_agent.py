@@ -16,6 +16,7 @@ import dataclasses
 import os
 import sys
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -189,6 +190,86 @@ def test_health_reports_the_agent_and_the_rig_in_one_answer():
     assert body["agent"]["uptime_seconds"] == 3.5
     assert body["agent"]["busy"] is None
     assert body["agent"]["last_error"] is None
+
+
+def _lid_after(agent, message: str, timeout: float = 5.0) -> dict:
+    """/health's `lid` once a look has said `message`: the look is on a
+    thread of the agent's own, so the answer that starts it does not
+    carry it."""
+    deadline = time.monotonic() + timeout
+    while True:
+        lid = call(agent, "GET", "/health")[1]["agent"]["lid"]
+        if lid["message"] == message or time.monotonic() > deadline:
+            return lid
+        time.sleep(0.01)
+
+
+def test_health_says_what_closing_the_lid_does_and_looks_again_when_the_sleep_lock_changes():
+    """B6: doctor's `lid` check in /health, the one a page can poll, as
+    /doctor gives it. Looked at once per LID_REFRESH, not per poll, but
+    again when the rig's sleep lock starts or goes. A stand-in for logind."""
+    looks: list[int] = []
+
+    def lid():
+        looks.append(1)
+        return Check("lid", OK, f"look {len(looks)}")
+
+    rig = {"running": True, "children": {"sushi": {"pid": 10, "alive": True}}}
+    agent = Agent(describe=lambda: dict(rig))
+    agent.lid_check = lid
+    assert _lid_after(agent, "look 1") == {"name": "lid", "state": OK, "message": "look 1", "remedy": ""}
+    for _ in range(3):
+        assert call(agent, "GET", "/health")[1]["agent"]["lid"]["message"] == "look 1"
+    assert len(looks) == 1, "not looked at per poll"
+    rig["children"] = {**rig["children"], "sleep-lock": {"pid": 11, "alive": True}}
+    assert _lid_after(agent, "look 2")["message"] == "look 2", "the lock started"
+    rig["children"]["sleep-lock"] = {"pid": 11, "alive": False}
+    assert _lid_after(agent, "look 3")["message"] == "look 3", "the lock went"
+    agent.LID_REFRESH = 0.0
+    assert _lid_after(agent, "look 4")["message"] == "look 4", "and in time anyway"
+
+
+def test_health_does_not_wait_for_logind_and_looks_at_the_lid_once_at_a_time():
+    """The review of #339: /health waited on the lid's `busctl` calls, up to
+    5 s each, so one slow logind held every poll of the page. /health says
+    `unchecked` "looking" before the first look, the last look after, and
+    starts no second look while one is under way, however often it is
+    polled."""
+    go = threading.Event()
+    looks: list[int] = []
+
+    def slow_lid():
+        looks.append(1)
+        go.wait(10)
+        return Check("lid", OK, "looked")
+
+    agent = Agent(describe=lambda: dict(UP))
+    agent.lid_check = slow_lid
+    agent.LID_REFRESH = 0.0  # every poll would look, were one not under way
+    started = time.monotonic()
+    answers = [call(agent, "GET", "/health")[1]["agent"]["lid"] for _ in range(5)]
+    assert time.monotonic() - started < 5, "not held by the look"
+    assert answers == [{"name": "lid", "state": UNCHECKED,
+                        "message": "looking at what closing the lid does", "remedy": ""}] * 5
+    assert looks == [1], "one look at a time"
+    go.set()
+    assert _lid_after(agent, "looked")["state"] == OK
+
+
+def test_a_lid_look_that_fails_is_unchecked_and_health_still_answers():
+    """The review of #339: an exception in the lid's look made /health a
+    500. It is `unchecked`, saying why, and the rest of /health is
+    answered."""
+    def broken_lid():
+        raise OSError("busctl went away")
+
+    agent = Agent(describe=lambda: dict(UP))
+    agent.lid_check = broken_lid
+    message = "what closing the lid does could not be read: OSError: busctl went away"
+    lid = _lid_after(agent, message)
+    assert lid == {"name": "lid", "state": UNCHECKED, "message": message, "remedy": ""}
+    status, body = call(agent, "GET", "/health")
+    assert status == 200 and body["rig"] == UP
 
 
 def test_rig_is_what_status_would_say_as_data():
@@ -2497,6 +2578,8 @@ def test_the_agent_runs_the_lifecycle_itself_through_its_supervisor():
         "holds": None, "crashed": [], "problems": [], "note": None,
         # The guitar linked dry after the amp exited (the rig review's B1): not.
         "amp_dry": None,
+        # The sleep lock's exit (B6), kept out of `crashed`: none.
+        "sleep_lock_lost": None,
         # The visualiser's tap (#195): none, with no rig held.
         "visualiser_tap": {"offered": None, "running": False, "pid": None, "pages": 0, "stops_in": None,
                            "refused": None, "stopped": None, "agent_pid": os.getpid(), "orphan": None}}

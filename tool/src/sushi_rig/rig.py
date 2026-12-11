@@ -618,6 +618,14 @@ def write_compiled(name: str, compiled: dict[str, Any], runtime: Path) -> Path:
     return config
 
 
+# The sleep lock (rig review of 4 Dec, B6): a laptop that sleeps, or
+# suspends when its lid closes, stops the sound, and nothing held it awake
+# while a rig was up. The child's name in the state file, and who logind
+# says holds the lock (`doctor.check_lid` tells it from a desktop's).
+SLEEP_LOCK = "sleep-lock"
+SLEEP_LOCK_WHO = "sushi-rig"
+
+
 def plan_children(
     root: Path,
     config: Path,
@@ -626,6 +634,7 @@ def plan_children(
     patchbay: Path | None = None,
     recorder_socket: Path | None = None,
     quantum: int | None = None,
+    sleep_lock: bool = False,
 ) -> list[dict[str, Any]]:
     """The children to start, in order, as data.
 
@@ -650,11 +659,33 @@ def plan_children(
     child whose failure should be reported but not abort startup, which is the
     patchbay: it is not in the audio path.
 
+    `sleep_lock` plans the sleep lock first (`SLEEP_LOCK`): logind's block
+    on sleep, idle and the lid switch, for as long as the rig is up.
+
     No tuner: the external one this started first was removed (#262), and a
     tuner in the rig is to replace it (#58, not built yet).
     """
     children: list[dict[str, Any]] = []
     asked = {"PIPEWIRE_QUANTUM": f"{QUANTUM if quantum is None else quantum}/{RATE}"}
+
+    if sleep_lock:
+        # First, so the laptop is kept awake before there is a sound to
+        # lose. `systemd-inhibit` holds the lock for as long as the command
+        # it runs, which never ends by itself; both are in the rig's group,
+        # so `down` releases it with the rest. Optional: a lock logind
+        # refuses (polkit, or no logind at all) leaves a rig that plays and
+        # a warning from `up`. Its exit is never a crash: the supervisor
+        # keeps it apart (`Supervisor.sleep_lock_lost`).
+        children.append({
+            "name": SLEEP_LOCK,
+            # `--no-ask-password`: a lock polkit would grant only after a
+            # password is refused at once, never left waiting on a prompt
+            # nobody sees.
+            "command": ["systemd-inhibit", "--no-ask-password", "--what=sleep:idle:handle-lid-switch",
+                        f"--who={SLEEP_LOCK_WHO}", "--why=a rig is up", "--mode=block",
+                        "sleep", "infinity"],
+            "optional": True,
+        })
 
     children.append({
         "name": "qpwgraph",
@@ -1469,6 +1500,7 @@ def prepare_launch(
     children_plan = plan_children(
         root, config, amp_project=amp_project, patchbay=amp_patch,
         recorder_socket=recorder_socket(), quantum=QUANTUM if quantum is None else quantum,
+        sleep_lock=True,
     )
 
     return Launch(
