@@ -11190,3 +11190,17 @@ guard taken out of the page, the test fails 5 runs of 5 ("no read while
 the dial moves"); as the page is, it passed 3 of 3, 3 of 3 with every
 sixth write 0.25 s late, 30 of 30 under 4 busy loops, and the file 44 of
 44. *(2026-12-11)*
+
+The meters' "about ten reads a second" in
+`test_ui_desk_ported_blend_meters.py`, the desk's port of
+`test_ui_broken_meters.py`'s
+`test_the_meters_are_read_only_while_a_take_runs_on_the_stage_and_cost_nothing_after`,
+counted every read from the take's start over a `wait_for_timeout(1000)`,
+the flake fixed on master in the original (14 in a run here, where the
+claim is 5 to 12). It now counts as master's does: the reads that start
+in one second of the page's own clock, by resource timing, bounds
+unchanged. With this thread held 0.5 s behind the page, the old count
+was 15 (2 of 2) and the new one passed 2 of 2; 20 of 20 under 4 busy
+loops. **For the next merge of master into this stack**: master changed
+that test in `test_ui_broken_meters.py`, which the desk removed from it;
+keep the removal, since the port here carries the change. *(2026-12-11)*
