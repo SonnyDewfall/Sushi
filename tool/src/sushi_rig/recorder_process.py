@@ -64,6 +64,26 @@ is served on a thread of its own, a daemon one that nothing keeps once it
 ends (`_Server`), so a status is not held behind a stop draining the writer
 and a recorder polled every second for hours keeps no record of each poll.
 
+## Keep that (#225): `arm` and `keep`
+
+With the machine file's `recorder: keep` on, the recorder also holds the last
+`keep_seconds` of playing (`keep.KeepBuffer`, through a JACK client of its own),
+and `keep` saves it as a take. The agent sends `arm` with the run every few
+seconds while a rig runs and the machine file says keep is on (and once more
+when it turns off): the buffer is planned from the run's files as a take is
+(`plan_for_run`), kept while the rig file, the stems, the rate, the quantum and
+the setting stay the same, and made afresh, empty, when any of them changes (a
+switch to another rig is one). With `keep: off` nothing is armed: no client, no
+ports, no memory. Every status says where the buffer is (`keep`: `off`,
+`filling`, `ready` or `error`).
+
+A keep is a take of its own: it is refused while one of the same name runs,
+and does not stop a running take. A take started while a buffer is armed for
+its same plan reads the buffer's client (`keep.SharedEngine`) rather than
+opening a second on the same ports. Refusals: `not_armed` (keep is off, or the
+buffer could not be armed, with why), `name`, `empty` (nothing held yet),
+`space` (less room than the keep plus `MIN_RECORD_S` of the stems it holds).
+
 **NOT VERIFIED: no take has been captured through this path.** The process,
 its socket and its sessions are tested with a stand-in engine; the engine
 itself has never run against a live PipeWire (capture.py, transport.py).
@@ -98,14 +118,28 @@ STATUS_TIMEOUT = 3.0
 # How long a status's refusal stands before it is planned again with the
 # files unchanged (`Core._available`): the graph changes without them.
 REPLAN_S = 5.0
+# How long the recorder's `close` waits for a keep still being written
+# (#361's re-review): a keep of 120 s and 8 columns wrote in about 0.3 s on
+# a dev machine; the rig's card is slower, by a factor not measured. Inside
+# the 3 s a `down` gives the process before SIGTERM (`procs.SHUTDOWN_STEPS`),
+# so a keep it gives up on is said before the process is killed; a keep
+# still writing then is cut off, its take `complete: false`.
+KEEP_CLOSE_S = 2.5
 START_TIMEOUT = 20.0
 STOP_TIMEOUT = 20.0
+# A keep (#225) writes up to 120 s of every stem and syncs it, all at once:
+# 0.3 s for eight columns on a development machine, not the rig. A guess
+# with room in it, as the others are.
+KEEP_TIMEOUT = 30.0
+# How often the agent sends `arm` while a rig runs and its machine file
+# turns keep on; a lifecycle change sends one at once.
+KEEP_ARM_S = 2.0
 
 # A Unix socket's path is at most this many bytes on Linux (sun_path, 108,
 # less its terminating NUL); a longer one is refused with that said, not cut.
 SOCKET_PATH_MAX = 107
 
-OPS = ("status", "start", "stop", "levels")
+OPS = ("status", "start", "stop", "levels", "arm", "keep")
 
 # A stem's sample on disk: `transport.SUBTYPE`, float32 (`signals.WavWriter`).
 SAMPLE_BYTES = 4
@@ -207,18 +241,18 @@ def parse_request(line: bytes) -> dict[str, Any]:
     if not isinstance(request, dict) or request.get("op") not in OPS:
         raise RequestError(f"a request is {{\"op\": one of {', '.join(OPS)}, ...}}, not {request!r}")
     allowed = {"status": {"op", "run"}, "start": {"op", "name", "run", "amp"}, "stop": {"op", "by"},
-               "levels": {"op"}}[request["op"]]
+               "levels": {"op"}, "arm": {"op", "run"}, "keep": {"op", "name", "run", "amp"}}[request["op"]]
     extra = set(request) - allowed
     if extra:
         raise RequestError(f"{request['op']} does not take {', '.join(sorted(extra))}")
     parsed: dict[str, Any] = {"op": request["op"]}
     if "run" in request:
         parsed["run"] = parse_run(request["run"])
-    if request["op"] == "start":
-        if "run" not in parsed:
-            raise RequestError("start needs the run's files (run)")
+    if request["op"] in ("start", "keep", "arm") and "run" not in parsed:
+        raise RequestError(f"{request['op']} needs the run's files (run)")
+    if request["op"] in ("start", "keep"):
         if not isinstance(request.get("name"), str):
-            raise RequestError(f"start needs a take name, not {request.get('name')!r}")
+            raise RequestError(f"{request['op']} needs a take name, not {request.get('name')!r}")
         parsed["name"] = request["name"]
         parsed["amp"] = parse_amp(request.get("amp"))
     if request["op"] == "stop":
@@ -282,10 +316,15 @@ class RecorderCore:
         now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         say: Callable[[str], None] | None = None,
         engine_problem: str | None = None,
+        keep_engine: Callable[[int, int], Any] | None = None,
     ) -> None:
         from .transport import _capture_engine, record_session
 
         self._make_engine = engine or _capture_engine
+        # What a keep buffer captures through: the capture engine under a
+        # client name of its own (`keep.KEEP_CLIENT_NAME`). Made at each arm,
+        # never before the machine file turns keep on.
+        self._make_keep_engine = keep_engine or _keep_engine
         self._session_for = session_for or record_session
         self.clock = clock
         self.now = now
@@ -296,9 +335,25 @@ class RecorderCore:
         # once at the process's start: what a status says without making one.
         self.engine_problem = engine_problem
         self._lock = threading.Lock()  # one start or stop at a time
+        self._kept = threading.Condition(self._lock)  # a keep's write ended: `close` waits on it
         self._take: _Take | None = None
         self.doing: str | None = None  # "starting" or "stopping", read by a status
         self._plan: tuple[tuple, dict[str, Any], float] | None = None  # (Run.key, what a status says, when)
+        # Keep that: the buffer, what it was armed for (`_keep_identity`),
+        # what the last arm said, and the files it was planned from, when.
+        self._keep: Any = None
+        self._keep_id: tuple | None = None
+        self._keep_said: dict[str, Any] = keep_off()
+        self._keep_planned: tuple[tuple, float] | None = None
+        self._keep_waits = False  # a change put off until the take reading the buffer stops
+        # The machine file's keep setting, by what a stat of it read: parsed
+        # again only when it changes, not at every arm (#361's review: about
+        # 6.6 ms of YAML holding the GIL beside the audio callback, every
+        # `KEEP_ARM_S`). `(path, mtime_ns, size) -> (mode, seconds, problem)`.
+        self._keep_read: tuple[tuple, tuple[str, int, str | None]] | None = None
+        # The keeps being written, by name: a start of one of them is
+        # refused while it is, since the keep's write runs outside `_lock`.
+        self._keeping: set[str] = set()
 
     # ------------------------------------------------------------- requests
 
@@ -312,6 +367,10 @@ class RecorderCore:
                 return self.start(request["name"], request["run"], request.get("amp"))
             if request["op"] == "levels":
                 return self.levels()
+            if request["op"] == "arm":
+                return self.arm(request["run"])
+            if request["op"] == "keep":
+                return self.keep(request["name"], request["run"], request.get("amp"))
             return self.stop(request.get("by", "request"))
         except Exception as exc:  # noqa: BLE001 -- said, the process lives on
             reason = " ".join(f"{type(exc).__name__}: {exc}".split())
@@ -330,10 +389,11 @@ class RecorderCore:
                     "elapsed": round(self.clock() - take.started, 3), "stems": take.stems,
                     "takes_dir": str(take.takes_dir), "said": take.said, "doing": self.doing,
                     "rate": take.rate, "bytes_per_second": take.bytes_per_second,
-                    **self._trouble(take)}
+                    **self._trouble(take), "keep": self.keep_shown()}
         answer: dict[str, Any] = {"ok": True, "state": "idle", "doing": self.doing}
         if run is not None:
             answer.update(self._available(run))
+        answer["keep"] = self.keep_shown()
         return answer
 
     def _trouble(self, take: _Take) -> dict[str, Any]:
@@ -445,9 +505,18 @@ class RecorderCore:
             problems = check_name(name)
             if problems:
                 return refusal("name", problems[0])
+            if name in self._keeping:
+                return refusal("name", f"{name} is being kept from the buffer right now: give the take "
+                                       "another name")
             session = self._session(run, amp)
             if isinstance(session, NoEngine):
                 return refusal("unavailable", session.message)
+            from .keep import SharedEngine
+
+            if hasattr(session, "engine") and SharedEngine.fits(self._keep, session.plan):
+                # A keep buffer already captures these very ports: the take
+                # reads its client rather than opening a second.
+                session.engine = SharedEngine(self._keep)
             takes_dir = Path(session.plan.takes_dir)
             short = self._short_of_space(session.plan)
             if short:
@@ -561,8 +630,328 @@ class RecorderCore:
 
     def close(self) -> dict[str, Any] | None:
         """At the process's end: finish a running take, so a `down` (SIGINT)
-        ends a take rather than abandoning it. None when none was running."""
-        return self.stop("the recorder stopping") if self._take is not None else None
+        ends a take rather than abandoning it, then close a keep buffer.
+        None when no take was running."""
+        finished = self.stop("the recorder stopping") if self._take is not None else None
+        with self._lock:
+            # A keep still writing is waited for, `KEEP_CLOSE_S` at most
+            # (#361's re-review): the process ending under it left its take
+            # unfinished, `complete: false`.
+            if not self._kept.wait_for(lambda: not self._keeping, timeout=KEEP_CLOSE_S):
+                self.say(f"stopping with {', '.join(sorted(self._keeping))} still being kept after "
+                         f"{KEEP_CLOSE_S:g} s: left unfinished")
+            self._disarm()
+        return finished
+
+    # ------------------------------------------------------------ Keep that
+
+    def keep_shown(self) -> dict[str, Any]:
+        """`keep` in every status: the last arm's answer, with what the
+        buffer holds now while it is armed."""
+        buffer = self._keep
+        said = dict(self._keep_said)
+        if buffer is not None:
+            said.update(buffer.status())
+        keeping = sorted(self._keeping)
+        if keeping:
+            said["saving"] = keeping  # a keep's write, apart from a take's `doing`
+        return said
+
+    def _keep_setting(self, run: Run) -> tuple[str, int, str | None, Path]:
+        """`(mode, seconds, problem, machine file)` from the machine file the
+        run names (this host's by default): parsed when a stat of it differs
+        from the last one parsed, and otherwise as it was then."""
+        from .machine import KEEP_SECONDS, MachineError, MachineSpec, machine_path
+        from .paths import checkout_root
+
+        path = Path(run.machine) if run.machine else machine_path(Path(run.root) if run.root else checkout_root())
+        try:
+            stat = os.stat(path)
+            seen: tuple | None = (str(path), stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            seen = None  # read, so the problem is MachineSpec's to say, and not kept
+        if seen is not None and self._keep_read is not None and self._keep_read[0] == seen:
+            return (*self._keep_read[1], path)
+        try:
+            spec = MachineSpec.load(path)
+        except MachineError as exc:
+            setting: tuple[str, int, str | None] = (
+                "off", KEEP_SECONDS, f"the machine file says whether to keep, and {exc}")
+        else:
+            problems = spec.recorder_problems()
+            if problems:
+                setting = "off", KEEP_SECONDS, f"{path.name}: {'; '.join(problems)}"
+            else:
+                mode, seconds = spec.keep_setting()
+                setting = mode, seconds, None
+        if seen is not None:
+            self._keep_read = (seen, setting)
+        return (*setting, path)
+
+    def _keep_identity(self, plan, mode: str, seconds: int) -> tuple:
+        """What a buffer is armed for: one with the same of all of these
+        holds audio a keep of the run may save; any change, a switch to
+        another rig among them, starts it again, empty."""
+        return (str(plan.rig_path), tuple(plan.stems), plan.sample_rate, plan.quantum, mode, seconds)
+
+    def _disarm(self) -> None:
+        buffer, self._keep, self._keep_id = self._keep, None, None
+        if buffer is not None:
+            buffer.stop()
+
+    def _sharing(self) -> bool:
+        """Whether the running take reads the keep buffer's client."""
+        from .keep import SharedEngine
+
+        take = self._take
+        return take is not None and isinstance(getattr(take.session, "engine", None), SharedEngine)
+
+    def arm(self, run: Run) -> dict[str, Any]:
+        """Arm, keep or disarm the buffer for `run`, as its machine file says
+        now (`_arm`), and answer as a status does."""
+        with self._lock:
+            self._arm(run)
+        return {"ok": True, "keep": self.keep_shown()}
+
+    def _arm(self, run: Run) -> None:
+        """Under `_lock`. Off: nothing armed. On: the buffer planned from the
+        run's files (`plan_for_run`, at this process's quantum), once per
+        change of them, or after `REPLAN_S` when it could not be armed; kept
+        when the plan arms the same (`_keep_identity`), with its plan
+        refreshed so a keep carries the config as it is now; made afresh,
+        empty, otherwise. Left as it is while a take reads it, until the take
+        stops."""
+        from .capture import CaptureError
+        from .keep import KeepBuffer
+        from .rig import quantum_of
+        from .transport import NoEngine, PlanError, plan_for_run
+
+        mode, seconds, problem, machine = self._keep_setting(run)
+        if self._keep is not None and not self._sharing():
+            stalled = self._keep.stalled()
+            if stalled:
+                # Its client gone or no longer called (#361's review): what
+                # it holds is old, so it is let go, and armed afresh below.
+                self.say(f"the keep buffer stopped capturing ({stalled}), so it is armed again")
+                self._disarm()
+                self._keep_planned = None
+        if problem is not None or mode == "off":
+            if self._sharing():
+                self._keep_said["note"] = "keep is turned off, from when the take reading it stops"
+                return
+            self._disarm()
+            self._keep_planned = None
+            self._keep_said = keep_off(seconds, problem)
+            return
+        if self.engine_problem:
+            self._disarm()
+            self._keep_said = keep_error(mode, seconds, NoEngine(self.engine_problem).message)
+            return
+        if self._keep is not None:
+            # Its own links (#361's re-review), cheaply while they hold; while
+            # a take reads it too, since that take's columns are the same.
+            unlinked = self._keep.links_held()
+            if unlinked != self._keep_said.get("links"):
+                if unlinked:
+                    self.say(f"the keep buffer's links could not be made again: {unlinked}")
+                    self._keep_said["links"] = unlinked
+                else:
+                    self._keep_said.pop("links", None)
+        try:
+            stamp = os.stat(machine)
+            key = (run.key(), str(machine), stamp.st_mtime_ns, stamp.st_size)
+        except OSError:
+            key = (run.key(), str(machine), None, None)
+        planned = self._keep_planned
+        if self._keep_waits and not self._sharing():
+            planned, self._keep_waits = None, False  # the take it waited for has stopped
+        if planned is not None and planned[0] == key:
+            failed = self._keep is None
+            if not failed or self.clock() - planned[1] < REPLAN_S:
+                return
+        self._keep_planned = (key, self.clock())
+        quantum = quantum_of(os.environ.get("PIPEWIRE_QUANTUM"))
+        try:
+            plan = plan_for_run(
+                Path(run.rig) if run.rig else None, Path(run.config) if run.config else None,
+                machine_file=Path(run.machine) if run.machine else None,
+                takes_dir=Path(run.takes_dir) if run.takes_dir else None,
+                root=Path(run.root) if run.root else None,
+                **({"quantum": quantum} if quantum is not None else {}))
+        except PlanError as exc:
+            if not self._sharing():
+                self._disarm()
+                self._keep_said = keep_error(mode, seconds, f"nothing can be kept for this run: {exc}")
+            return
+        identity = self._keep_identity(plan, mode, seconds)
+        if self._keep is not None and identity == self._keep_id:
+            self._keep.plan = plan
+            self._keep_said.pop("note", None)
+            return
+        if self._sharing():
+            self._keep_said["note"] = "the buffer starts again, for the rig now running, once the take stops"
+            self._keep_waits = True
+            return
+        self._disarm()
+        try:
+            buffer = KeepBuffer(plan, mode, seconds, self._make_keep_engine(plan.sample_rate, plan.quantum),
+                                clock=self.clock)
+            buffer.start()
+        except (CaptureError, ValueError) as exc:
+            self._keep_said = keep_error(mode, seconds, f"the keep buffer could not capture: {exc}")
+            self.say(self._keep_said["reason"])
+            return
+        except Exception as exc:  # noqa: BLE001 -- said, the recorder lives on
+            reason = f"the keep buffer could not capture: unexpected error: {type(exc).__name__}: {exc}"
+            self._keep_said = keep_error(mode, seconds, reason)
+            self.say(reason)
+            return
+        self._keep, self._keep_id = buffer, identity
+        self._keep_said = {"state": "filling", "mode": mode, "length_s": seconds}
+        self.say(f"keeping the last {seconds} s ({mode}) of {Path(plan.rig_path).stem}")
+
+    def keep(self, name: str, run: Run, amp: dict[str, Any] | None) -> dict[str, Any]:
+        """Save what the buffer holds as take `name`: a take of its own,
+        whether or not one is recording, finished and checked as a stop
+        finishes a take, with `kept` in its take.yaml (`{"seconds", "mode"}`)
+        and `recorded_at` when the playing it holds began. Its config is the
+        one the buffer's plan carries (the live config when it was last
+        armed) with the amp as the agent sent it (`parse_amp`, as a start's);
+        its rig.yaml the rig file as it is now. Refused: `not_armed`, `name`
+        (the name rule, the running take's name, or a keep of that name
+        being written), `empty`, `space`, and `stale` when the buffer's
+        capture has stopped (`KeepBuffer.stalled`), which arms it again.
+
+        `_lock` is held while the keep is checked and its folder made, and
+        let go for the write and the finish, which take as long as the
+        seconds held; `saving` in the keep's status says it meanwhile."""
+        import copy
+        from datetime import timedelta
+
+        from .take import TakeError, check_name, finish_take, library_state, start_take, take_summary
+        from .transport import NOT_MEASURED, SUBTYPE
+
+        with self._lock:
+            stalled = self._keep.stalled() if self._keep is not None else None
+            if stalled:
+                # Refused rather than saved: what it holds is from before
+                # its capture stopped (#361's review), a take reading it or
+                # not (its re-review). `_arm` arms it again, empty, once no
+                # take reads it.
+                if self._sharing():
+                    return refusal("stale", f"the keep buffer stopped capturing ({stalled}), so what it "
+                                            "held is old and was not kept; the take reading it says so "
+                                            "too, and it is armed again once that take stops")
+                self._arm(run)
+                return refusal("stale", f"the keep buffer stopped capturing ({stalled}), so what it "
+                                        "held is old and was not kept; it is armed again, and fills "
+                                        "from now")
+            self._arm(run)
+            buffer = self._keep
+            if buffer is None:
+                said = self._keep_said
+                return refusal("not_armed", said.get("reason") or "keep is off: the machine file's "
+                               "recorder: keep turns it on")
+            problems = check_name(name)
+            if problems:
+                return refusal("name", problems[0])
+            if self._take is not None and self._take.name == name:
+                return refusal("name", f"{name} is the take being recorded: a keep is a take of its own, "
+                                       "so give it another name")
+            if name in self._keeping:
+                return refusal("name", f"{name} is being kept already: give this keep another name")
+            plan = buffer.plan
+            start, end = buffer.window()
+            if end - start < plan.quantum:
+                return refusal("empty", "the keep buffer holds nothing yet: it fills from when the rig starts")
+            rate = plan.sample_rate
+            takes_dir = Path(plan.takes_dir)
+            held_bytes = (end - start) * bytes_per_second(buffer.stems, rate) // rate
+            floor = MIN_RECORD_S * bytes_per_second(plan.stems, rate)
+            running = self._take
+            if running is not None:
+                # A take recording meanwhile keeps writing: room for it to
+                # carry on for as long as a take is promised, as well.
+                floor += MIN_RECORD_S * running.bytes_per_second
+            free = free_bytes(takes_dir)
+            if free is not None and free < held_bytes + floor:
+                beside = (f"room for {running.name}, recording, to carry on {MIN_RECORD_S} s and for a take "
+                          f"of at least {MIN_RECORD_S} s beside it" if running is not None else
+                          f"room for a take of at least {MIN_RECORD_S} s beside it")
+                return refusal("space", f"only {free} bytes are free in {takes_dir}: the keep needs {held_bytes}, "
+                                        f"and {beside}; free some space there first")
+            seconds = (end - start) / rate
+            replacing = (takes_dir / name).exists()
+            config = copy.deepcopy(plan.config)
+            if amp is not None:
+                from .amp import write_amp
+
+                config = write_amp(config, amp.get("model"), dict(amp.get("parameters") or {}))
+            try:
+                rig_text = Path(plan.rig_path).read_text() if plan.rig_path is not None else plan.rig_text
+                library = library_state(plan.library_root) if plan.library_root is not None else plan.library
+                paths = start_take(
+                    takes_dir, name, config, [stem for stem, _ in buffer.stems], sample_rate=rate,
+                    subtype=SUBTYPE, quantum=plan.quantum, config_source=plan.config_source,
+                    now=self.now() - timedelta(seconds=seconds), rig_text=rig_text, library=library,
+                    kept={"seconds": round(seconds, 3), "mode": buffer.mode})
+            except (TakeError, OSError) as exc:
+                self.say(f"keep failed: {exc}")
+                return refusal("failed", f"cannot keep {name}: {exc}")
+            # The folder is made: the write runs outside the lock (#361's
+            # review), so an arm, a start or a stop is not held up by it. A
+            # take of this name is refused meanwhile (`_keeping`). The
+            # history it reads stays as it is if the buffer is let go
+            # meanwhile: a disarm stops its capture, not its memory.
+            self._keeping.add(name)
+        folder = takes_dir / name
+        try:
+            written, error = buffer.save(paths, start, end)
+            finish_take(folder, {}, measured_by=NOT_MEASURED,
+                        capture=buffer.window_capture(start, written, error))
+            summary = take_summary(folder)
+        except Exception as exc:  # noqa: BLE001 -- said in the answer, the recorder lives on
+            reason = " ".join(f"{type(exc).__name__}: {exc}".split())
+            self.say(f"kept {name}, but it could not be finished or read back: {reason}")
+            return refusal("failed", f"kept {name}, but it could not be finished or read back: {reason}; "
+                                     f"`sushi-rig take check {folder}` says more")
+        finally:
+            with self._lock:
+                self._keeping.discard(name)
+                self._kept.notify_all()  # `close`, waiting for it
+        said = f"kept {name}: {summary['seconds']} s"
+        if summary["problems"]:
+            said += f" — {len(summary['problems'])} problem(s): {summary['problems'][0]}"
+        self.say(said)
+        running = self._take
+        return {"ok": True, "kept": True, "name": name, "folder": summary["folder"],
+                "seconds": summary["seconds"], "complete": summary["complete"],
+                "problems": summary["problems"], "stems": stems_shown(buffer.stems),
+                "mode": buffer.mode, "said": said, "replaced": replacing,
+                "recording": running.name if running is not None else None}
+
+
+def keep_off(seconds: int | None = None, problem: str | None = None) -> dict[str, Any]:
+    """A status's `keep` with nothing armed, and why."""
+    from .machine import KEEP_SECONDS
+
+    return {"state": "off", "mode": "off", "length_s": seconds or KEEP_SECONDS,
+            "reason": problem or "off: the machine file's recorder: keep turns it on"}
+
+
+def keep_error(mode: str, seconds: int, reason: str) -> dict[str, Any]:
+    """A status's `keep` for a buffer the machine file asks for and that
+    could not be armed, with why."""
+    return {"state": "error", "mode": mode, "length_s": seconds, "reason": reason}
+
+
+def _keep_engine(sample_rate: int, quantum: int):
+    """The capture engine a keep buffer reads through, under its own client
+    name (`keep.KEEP_CLIENT_NAME`)."""
+    from .keep import KEEP_CLIENT_NAME
+    from .transport import _capture_engine
+
+    return _capture_engine(sample_rate, quantum, client_name=KEEP_CLIENT_NAME)
 
 
 # --------------------------------------------------------------------------- #
