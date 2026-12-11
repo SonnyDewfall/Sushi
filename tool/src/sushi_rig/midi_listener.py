@@ -1628,7 +1628,12 @@ class Listener:
     given, opened again after `reopen` seconds, 1, 2, then 5 for every try
     after (the rig review of 4 Dec, B7): `on_reopen(exc, failures, wait)`
     says each failure and the wait before the next try, a reopen that fails
-    counting as one, and `on_open` says the port is read again. Never faster
+    counting as one. `on_open` says the reopened port is open and its pedal
+    attached; `on_reading` says, once per opening, that it is read again: a
+    read that did not fail with the pedal attached. A port that opens and
+    fails its first read is not read again (the re-review of #339: said as
+    recovered at the open, it said a fault and a recovery every 5 s for
+    ever). Never faster
     than that, so a port that fails for good is a try every 5 s, not a hot
     thread on the machine running the audio. Without `on_reopen`, a failed
     read is reported once (`on_failure(exc, True)`) and the thread ends.
@@ -1651,6 +1656,7 @@ class Listener:
         reopen: tuple[float, ...] = REOPEN_SECONDS,
         reopen_reset: float = REOPEN_RESET_SECONDS,
         clock: Callable[[], float] = time.monotonic,
+        on_reading: Callable[[], None] | None = None,
     ) -> None:
         self.port_name = port_name
         # Sushi's MIDI input to link the pedal to (#210), or None. `open_port`
@@ -1667,6 +1673,7 @@ class Listener:
         self.on_absent = on_absent
         self.poll = poll
         self.on_reopen = on_reopen
+        self.on_reading = on_reading
         self.reopen = reopen
         self.reopen_reset = reopen_reset
         self.clock = clock
@@ -1751,10 +1758,14 @@ class Listener:
                 return None, 0.0
             attached = self._said(port, None)
             linked = self._linked(port, None)
+            reading = self.on_reading is None
             while not self._stop.is_set():
                 data = port.read(self.poll)
                 attached = self._said(port, attached)
                 linked = self._linked(port, linked)
+                if not reading and attached:
+                    reading = True
+                    self._hand(self.on_reading)
                 if data is None:
                     continue
                 self.heard += 1
