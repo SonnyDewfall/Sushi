@@ -26,6 +26,8 @@ channels:
         bypassed: false
         parameters: {RATIO: 0.07, THRESHOLD: 0.8}   # Sushi's normalised 0 to 1
     level: -3.0                 # optional, dB: the channel's volume in the mix
+    pan: -0.25                  # optional, -1 (left) to 1 (right): where it sits in the mix
+    mute: false                 # optional: true starts it out of the mix
 master:
   output: monitor-out           # a role in the machine file
   chain: []
@@ -35,14 +37,15 @@ midi: ...                       # optional: see the MIDI page
 
 A chain entry carries its settings (`bypassed`, `program`, `parameters`,
 `properties`), a channel may carry a `strip` (gain, pan, mute), and the rig its
-`amp`. `meta:` is provenance (`status`, `source`), carried into the compiled
+`amp`; the strip's pan is the stem's, and where a channel sits in the mix is
+its `pan:` ([Pan and mute](#pan-and-mute-141)). `meta:` is provenance (`status`, `source`), carried into the compiled
 config's `_meta` and never into the sound. A rig has no version number (#143,
 dropped 2026-11-26: a rig is its name, and git is its history): a
 `meta.version` in an older file is ignored, without a message, and the next
 Save or Save as writes the file without it. A channel's name becomes its track's, its stem's file name in a take and
 its send's prefix, so it follows the naming rule takes and rigs share
-(lowercase letters, digits, `-` and `_`); `master`, `master_return` and
-`<channel>_send` belong to the compiler, and so do `master_limiter` (#137) and the guitar's tuner, `tuner` and `guitar_tuner` (#58). The roles are the
+(lowercase letters, digits, `-` and `_`); `master`, `master_return`,
+`<channel>_send` and `<channel>_send_r` belong to the compiler, and so do `master_limiter` (#137) and the guitar's tuner, `tuner` and `guitar_tuner` (#58). The roles are the
 [machine file](machine-file.md)'s; the `midi:` section is in [MIDI](midi.md):
 a `controller` the machine file describes, and its `controls`, each binding
 one control to a `bypass`, a `mute`, a channel's `volume` (#191: silent at
@@ -91,6 +94,65 @@ master volume above 0 dB (`400`), as it refuses any value outside a
 parameter's range, and the web UI's master fader stops there. The master's
 pan is held at the centre for the same reason (Sushi's pan law lifts a
 panned side by up to 3 dB, after the limiter); a rig file has no key for it.
+
+## Pan and mute (#141)
+
+A channel's place in the mix is `pan:` on the channel, from -1 (hard left) to
+1 (hard right), to a hundredth; 0 is the centre and writes nothing. Its mute
+is `mute: true`, which starts the rig with the channel out of the mix; false
+writes nothing. Both are the channel's sends', never its strip's: Sushi
+applies a track's own pan and mute after its plugins, so after the send,
+where they change the stem and not what the monitors hear.
+
+- **A channel at the centre has one send, as before.** A file without `pan:`
+  (or with `pan: 0` or `mute: false`) compiles to the same config, byte for
+  byte, as it did before #141.
+- **A panned channel has two sends**: `<channel>_send` carries the left side
+  and `<channel>_send_r` the right, each one channel wide, each at its side's
+  gain on Sushi's own pan law (`calc_l_r_gain` in `track.cpp`, the one a
+  track's pan uses): unity on both sides at the centre, and hard over, +3.01
+  dB on that side and nothing on the other. Rendered offline on Sushi 1.3.0,
+  the compiled sends came out on that law to the sample, with no delay, and
+  the stem was the same with one send or two.
+- **Hard over, the level is 21 dB at most.** The send's gain stops at +24 dB,
+  and a panned channel's louder side is up to 3.01 dB above its level, so a
+  level and pan that would put it over the top are refused, with the
+  arithmetic.
+- **On a stereo input it is a balance, not a pan.** The left send carries the
+  chain's left half and the right send its right half: turning it right turns
+  the left half down, and never moves the left half to the right. On a mono
+  input the chain's two halves are the same, so it is a pan.
+- **`mute: true` bypasses the channel's sends** in the config's
+  `initial_state`, which keeps their gain, so the level is there on unmute.
+  On Sushi 1.3.0 in dummy mode the bypass was read back held after load, on
+  one send and on two. After `up` or a restart the agent reads each muted
+  send's bypass and sets it where Sushi does not hold it. (An offline render
+  hears a bypassed send anyway: [MIDI](midi.md#a-mute-is-the-channels-send-bypassed-210).)
+- **SAVE writes them back.** A level and pan moved live are read from the two
+  sends, the level to a thousandth of a dB and the pan to a hundredth; a pan
+  brought back to the centre writes no `pan:`. A mute is written `mute: true`,
+  and `mute: false` only over a file that said `true`. A blended channel's
+  level and pan are the pedal's position and are not written; its mute is.
+
+**A channel a pedal drives takes its pan from the rig file.** A volume pedal
+on a panned channel drives each side from silent to that side's level (a
+channel panned hard over, only the side it is on), and a blend blends each
+side from its own; both are compiled from the file's `level:` and `pan:`. The
+agent refuses a level or a pan set live on such a channel (`409`, `code:
+"pedal"`), so to pan a channel a pedal drives, set `pan:` in the rig file and
+bring the rig up again, or switch to it. Its mute is the agent's as any
+channel's is.
+
+Setting a pan live is the agent's `POST /live/pan` ([the
+agent](agent.md#a-channels-level-pan-and-mute-141)). A channel at the centre
+panned live gets its right send added while it plays; it keeps it until the
+rig is loaded again, even panned back to the centre, so the next switch to
+another rig is a restart rather than a live switch. A switch between two
+rigs where a channel is at the centre in one and panned in the other is a
+restart too, since the live switch does not add or take away a send; one
+between two pans of it, or a mute and none, is live, the sends' gains and
+bypass set as any processor's are (`rigfile.diff`; tested on configs, not run
+on the rig).
 
 ## What `emit` makes of it
 
