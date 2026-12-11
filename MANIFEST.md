@@ -11286,10 +11286,16 @@ switch, with nothing else happening. *Now:* qpwgraph is started first and
 the rest is started at once; once Sushi's gRPC is up, only what is left of
 the 1.5 s is waited for (`qpwgraph.keep_qpwgraph`), and a qpwgraph that died
 is started again as before, up to three attempts, in the rig's process
-group. It is handed on in the plan's place, so the state file is unchanged;
-a start that fails or is abandoned before then hands it on to be stopped
-with the rest. The agent and `up` with no agent do the same
-(`rig.start_children`). The play log names the wait `qpwgraph_kept`. In a
+group. It is handed on in the plan's place, so the state file is unchanged,
+on the agent's path too (`Held.add` orders the children by the plan); a
+start that fails or is abandoned before then hands it on to be stopped
+with the rest, even a qpwgraph that has exited by then: a failed start has
+always said one that exited while it started, and a test holds it to
+that. A start abandoned while qpwgraph is kept stops there, with no links
+waited for. The agent and `up` with no agent do the same
+(`rig.start_children`, which takes `launch_qpwgraph` and `keep_qpwgraph`,
+both required; the old `qpwgraph.start_qpwgraph`, launch and keep in one,
+is gone, as nothing called it). The play log names the wait `qpwgraph_kept`. In a
 second commit, so each can be timed alone, the waits after poll faster:
 Sushi's gRPC every 0.05 s (was 0.25), the patchbay's links every 0.1 s (was
 1.0), Carla's OSC port every 0.05 s (was 0.2); the deadlines are unchanged.

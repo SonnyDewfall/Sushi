@@ -939,8 +939,8 @@ def start_children(
     env: dict[str, str],
     logs: Path,
     spawn: Callable[..., subprocess.Popen],
-    start_qpwgraph: Callable[..., "subprocess.Popen | None"],
-    keep_qpwgraph: Callable[..., "subprocess.Popen | None"] = lambda proc, *a, **k: proc,
+    launch_qpwgraph: Callable[..., "subprocess.Popen | None"],
+    keep_qpwgraph: Callable[..., "subprocess.Popen | None"],
     sushi_ready: Callable[["Callable[[], bool] | None"], bool],
     link_problems: Callable[[list, Path, set, bool], list[str]],
     replay_amp: Callable[[dict[str, float]], None],
@@ -953,19 +953,19 @@ def start_children(
     the start or None)`. Blocking.
 
     The one start routine (#29): the forked supervisor runs it in its own
-    process, and the agent runs it in a worker thread with `spawn` and
-    `start_qpwgraph` bound to the group it holds. What a start checks, and in
+    process, and the agent runs it in a worker thread with `spawn`,
+    `launch_qpwgraph` and `keep_qpwgraph` bound to the group it holds. What a start checks, and in
     what order, therefore cannot drift between the two, as it had begun to.
 
     qpwgraph is started first and believed later (the rig review's C2):
-    `start_qpwgraph` starts one and returns at once (`launch_qpwgraph`), the
-    rest of the rig is started and Sushi's gRPC waited for meanwhile, and
-    then `keep_qpwgraph` waits out what is left of its settle and starts it
-    again if it died. Its 1.5 s watch for #14 overlaps the rest of the start
-    instead of coming before it. Its patchbay is activated, so the links of
-    children that came up first are made when it does. It is handed on, in
-    the plan's place, once kept; a start that fails or is abandoned before
-    then hands it on as it is, to be stopped with the rest.
+    `launch_qpwgraph` starts one and returns at once, the rest of the rig is
+    started and Sushi's gRPC waited for meanwhile, and then `keep_qpwgraph`
+    waits out what is left of its settle and starts it again if it died. Its
+    1.5 s watch for #14 overlaps the rest of the start instead of coming
+    before it. Its patchbay is activated, so the links of children that came
+    up first are made when it does (from qpwgraph's `-a`; not yet watched on
+    the rig). It is handed on once kept; a start that fails or is abandoned
+    before then hands it on as it is, to be stopped with the rest.
 
     `on_start` hears each child as it starts (qpwgraph once kept), so the
     agent watches it from the first moment; `step` hears what is being done, for the agent to say what
@@ -977,7 +977,7 @@ def start_children(
     procs: dict[str, subprocess.Popen] = {}
     problems: list[str] = []
     # A qpwgraph started and not yet kept: (its plan entry, the process, when).
-    unkept: list[tuple[dict[str, Any], subprocess.Popen, float]] = []
+    unkept: tuple[dict[str, Any], subprocess.Popen, float] | None = None
 
     def started(name: str, proc: subprocess.Popen, log: Path) -> bool:
         if abandoned():
@@ -990,10 +990,13 @@ def start_children(
 
     def given_up(failure: str) -> tuple[dict[str, subprocess.Popen], list[str], str]:
         # A qpwgraph not kept yet is handed on as it is, to be stopped with
-        # the rest (or killed here, the start being abandoned).
-        while unkept:
-            _, proc, _ = unkept.pop()
-            started("qpwgraph", proc, logs / "qpwgraph.log")
+        # the rest (or killed here, the start being abandoned). One that has
+        # exited already is handed on too, as it was before it was watched
+        # meanwhile: its exit is said with the failure, as part of what went
+        # wrong in that start (`test_a_child_that_exits_during_a_failed_start_
+        # is_the_failures_not_a_crash`).
+        if unkept is not None:
+            started("qpwgraph", unkept[1], logs / "qpwgraph.log")
         return procs, problems, failure
 
     for child in launch.children:
@@ -1002,11 +1005,11 @@ def start_children(
         name = child["name"]
         if name == "qpwgraph":
             step("starting qpwgraph, clearing any it finds first")
-            proc = start_qpwgraph(child, root, env, logs)
+            proc = launch_qpwgraph(child, root, env, logs)
             if proc is None:
                 problems.append(qpwgraph_problem(root))
                 continue
-            unkept.append((child, proc, time.monotonic()))
+            unkept = (child, proc, time.monotonic())
             continue
         step(f"starting {name}")
         try:
@@ -1031,19 +1034,24 @@ def start_children(
         return given_up(f"{why} — see {logs / 'sushi.log'}")
     if abandoned():
         return given_up("abandoned")
-    while unkept:
-        child, proc, since = unkept.pop()
+    if unkept is not None:
+        child, proc, since = unkept
+        unkept = None
         step("keeping qpwgraph: seeing it stay up, and starting it again if it died")
         kept = keep_qpwgraph(proc, child, root, env, logs, since=since)
         if kept is None:
             problems.append(qpwgraph_problem(root))
-            continue
-        if not started("qpwgraph", kept, logs / "qpwgraph.log"):
-            return procs, problems, "abandoned"
-        # In the plan's place, as before: the state file lists it first.
+        else:
+            started("qpwgraph", kept, logs / "qpwgraph.log")  # killed, if given up meanwhile
+        # In the plan's place, as before: the forked supervisor's state file
+        # lists it first (the agent's orders its own, `Held.add`).
         order = [entry["name"] for entry in launch.children]
         for name in sorted(procs, key=lambda n: order.index(n) if n in order else len(order)):
             procs[name] = procs.pop(name)
+    if abandoned():
+        # Given up while qpwgraph was kept (its retries take up to 3 s): no
+        # links to wait for in a rig torn down.
+        return given_up("abandoned")
 
     # A child that starts and *then* exits was, until this check, silent.
     # Popen succeeding only means the binary existed; Carla dying a second
@@ -1149,7 +1157,7 @@ def _supervise(launch: "Launch", *, ready_w: int) -> None:
         # The module's names, looked up now, so a test that stands one in
         # (the real-fork tests do) has it reach the routine.
         procs, problems, failure = start_children(
-            launch, env=env, logs=logs, spawn=spawn_child, start_qpwgraph=launch_qpwgraph,
+            launch, env=env, logs=logs, spawn=spawn_child, launch_qpwgraph=launch_qpwgraph,
             keep_qpwgraph=keep_qpwgraph,
             sushi_ready=sushi_ready, link_problems=link_problems, replay_amp=_replay_amp,
         )

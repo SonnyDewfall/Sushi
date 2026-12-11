@@ -120,12 +120,12 @@ def world(runtime, tmp_path, monkeypatch):
                           amp_model=amp_model, visualiser_tap=visualiser_tap))
         return state["launch"](config_name, visualiser_tap_requested=visualiser_tap)
 
-    def start_qpwgraph(child, root, env, logs, process_group=None):
+    def launch_qpwgraph(child, root, env, logs, process_group=None):
         return spawner(child["command"], cwd=root, env=env, log=logs / "qpwgraph.log",
                        process_group=process_group)
 
     made = World(
-        prepare=prepare, spawn=spawner, start_qpwgraph=start_qpwgraph,
+        prepare=prepare, spawn=spawner, launch_qpwgraph=launch_qpwgraph,
         keep_qpwgraph=lambda proc, *a, **k: proc,
         sushi_ready=lambda alive: True,
         link_problems=lambda plan, root, running, rig_run: [],
@@ -1364,7 +1364,7 @@ def test_a_start_that_hangs_is_abandoned_and_what_it_started_is_stopped(world):
         release.wait(30)
         return proc
 
-    world.world = dataclasses.replace(world.world, start_qpwgraph=stuck_qpwgraph)
+    world.world = dataclasses.replace(world.world, launch_qpwgraph=stuck_qpwgraph)
     supervisor = Supervisor(world.world, say=lambda m: None, timeout=0.5)
 
     async def go():
@@ -1548,7 +1548,7 @@ def amp_world(world, runtime):
         fields.update(over)
         return Launch(**fields)
 
-    def start_qpwgraph(child, root, env, logs, process_group=None):
+    def launch_qpwgraph(child, root, env, logs, process_group=None):
         return world.spawner(child["command"], cwd=root, env=env, log=logs / "qpwgraph.log",
                              process_group=process_group)
 
@@ -1558,7 +1558,7 @@ def amp_world(world, runtime):
     # One look at them, taken when no qpwgraph runs (`World.amp_links_now`).
     world.links_now = {"wired": True, "problems": []}
     world.world = dataclasses.replace(world.world, spawn=world.spawner, replay_amp=replay,
-                                      start_qpwgraph=start_qpwgraph, amp_wired=lambda patchbay: world.wired,
+                                      launch_qpwgraph=launch_qpwgraph, amp_wired=lambda patchbay: world.wired,
                                       amp_links_now=lambda patchbay: world.links_now)
     world.state["launch"] = launch
     world.child_pids = child_pids
@@ -2965,3 +2965,22 @@ def test_a_qpwgraph_started_again_while_kept_is_in_the_rigs_group(world):
 
     pgid = run(go())
     assert asked == [pgid]
+
+
+def test_the_agents_state_file_lists_the_children_in_the_plans_order(world):
+    """#349's review: qpwgraph is handed on once kept, after the children
+    started while it was watched, and the agent's state file listed it after
+    them. The children are kept in the plan's order, as before."""
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        recorded = list(state_file.read_state()["children"])
+        described = list(supervisor.held.children)
+        plan = [entry["name"] for entry in supervisor.held.launch.children]
+        await supervisor.down()
+        return recorded, described, plan
+
+    recorded, described, plan = run(go())
+    assert "qpwgraph" in recorded and recorded[0] == "qpwgraph", recorded
+    assert recorded == [name for name in plan if name in recorded] == described, (recorded, plan)

@@ -2102,7 +2102,8 @@ class _StandIn:
         return -9
 
 
-def _start_overlapped(tmp_path, *, ready=True, keep=lambda proc: proc, abandon_after=None, steps=None):
+def _start_overlapped(tmp_path, *, ready=True, keep=lambda proc: proc, abandon_after=None, steps=None,
+                      abandon_in_keep=False, cannot_spawn=None):
     """`start_children` over a plan of qpwgraph, Sushi and the amp, with
     every step recorded in `events` as it happens."""
     import time
@@ -2112,16 +2113,22 @@ def _start_overlapped(tmp_path, *, ready=True, keep=lambda proc: proc, abandon_a
     plan = [{"name": name, "command": [name], "optional": False} for name in ("qpwgraph", "sushi", "amp")]
     launch = SimpleNamespace(root=tmp_path, children=plan, amp_model=None, amp_values={})
 
-    def start_qpwgraph(child, root, env, logs):
+    gave_up: list[bool] = []
+
+    def launch_qpwgraph(child, root, env, logs):
         events.append(("launch", "qpwgraph", time.monotonic()))
         made["qpwgraph"] = _StandIn("qpwgraph")
         return made["qpwgraph"]
 
     def keep_qpwgraph(proc, child, root, env, logs, *, since):
         events.append(("keep", "qpwgraph", since))
+        if abandon_in_keep:
+            gave_up.append(True)  # the agent gave up while it was kept
         return keep(proc)
 
     def spawn(command, *, cwd, env, log):
+        if command[0] == cannot_spawn:
+            raise OSError(f"no {command[0]} (test)")
         events.append(("spawn", command[0], time.monotonic()))
         made[command[0]] = _StandIn(command[0])
         return made[command[0]]
@@ -2136,10 +2143,10 @@ def _start_overlapped(tmp_path, *, ready=True, keep=lambda proc: proc, abandon_a
         return []
 
     def abandoned():
-        return abandon_after is not None and any(e[:2] == ("spawn", abandon_after) for e in events)
+        return bool(gave_up) or (abandon_after is not None and any(e[:2] == ("spawn", abandon_after) for e in events))
 
     procs, problems, failure = rig.start_children(
-        launch, env={}, logs=tmp_path, spawn=spawn, start_qpwgraph=start_qpwgraph,
+        launch, env={}, logs=tmp_path, spawn=spawn, launch_qpwgraph=launch_qpwgraph,
         keep_qpwgraph=keep_qpwgraph, sushi_ready=sushi_ready, link_problems=link_problems,
         replay_amp=lambda values: None, abandoned=abandoned,
         on_start=lambda name, proc, log: events.append(("on_start", name)),
@@ -2217,3 +2224,26 @@ def test_up_without_an_agent_watches_qpwgraph_while_the_rest_starts(
     printed = capsys.readouterr()
     assert f"{QPWGRAPH_ATTEMPTS} attempts" in printed.err, printed.err
     assert "exited" not in printed.err, printed.err
+
+
+def test_a_start_abandoned_while_qpwgraph_is_kept_kills_it_and_checks_no_links(tmp_path):
+    """#349's review: given up while qpwgraph was kept (its retries take up
+    to 3 s), the start went on to wait for the links of a rig torn down."""
+    procs, problems, failure, events, made = _start_overlapped(tmp_path, abandon_in_keep=True)
+    assert failure == "abandoned"
+    assert made["qpwgraph"].killed and "qpwgraph" not in procs
+    assert not [e for e in events if e[0] == "links"], events
+
+
+def test_a_start_abandoned_while_a_qpwgraph_that_never_stayed_up_was_kept_checks_no_links(tmp_path):
+    procs, problems, failure, events, _ = _start_overlapped(
+        tmp_path, abandon_in_keep=True, keep=lambda proc: None)
+    assert failure == "abandoned" and "qpwgraph" not in procs
+    assert not [e for e in events if e[0] == "links"], events
+
+
+def test_a_start_whose_child_cannot_be_started_hands_qpwgraph_on_to_be_stopped(tmp_path):
+    procs, problems, failure, events, made = _start_overlapped(tmp_path, cannot_spawn="amp")
+    assert failure and failure.startswith("amp did not start")
+    assert procs["qpwgraph"] is made["qpwgraph"] and ("on_start", "qpwgraph") in events
+    assert not [e for e in events if e[0] == "keep"]

@@ -7,7 +7,7 @@ which is why this much care is spent on a program that draws boxes and lines.
 It fails by exiting within a second with status 2 and writing nothing at all —
 no error, no crash, an empty log. Two causes are known and handled here; the
 rest is absorbed by verifying it stayed up and trying again. See
-`stop_existing_qpwgraph` and `start_qpwgraph`.
+`stop_existing_qpwgraph`, `launch_qpwgraph` and `keep_qpwgraph`.
 
 This is issue #14, and the flakiness is upstream's. What this module guarantees
 is that the patchbay either works or says so.
@@ -27,9 +27,9 @@ from .procs import stop_signals_preexec
 # How long to wait for a killed qpwgraph to actually exit before starting ours.
 QPWGRAPH_EXIT_TIMEOUT = 5.0
 # How many times to try starting qpwgraph, and how long to watch each attempt
-# before believing it. See `start_qpwgraph`.
+# before believing it. See `keep_qpwgraph`.
 # How many times to try starting qpwgraph, and how long to watch each attempt
-# before believing it. See `start_qpwgraph`.
+# before believing it. See `keep_qpwgraph`.
 QPWGRAPH_ATTEMPTS = 3
 QPWGRAPH_SETTLE = 1.5
 
@@ -212,48 +212,6 @@ def stop_existing_qpwgraph(timeout: float = QPWGRAPH_EXIT_TIMEOUT) -> None:
             pass
 
 
-def start_qpwgraph(
-    child: dict[str, Any],
-    root: Path,
-    env: dict[str, str],
-    logs: Path,
-    attempts: int = QPWGRAPH_ATTEMPTS,
-    settle: float = QPWGRAPH_SETTLE,
-    process_group: int | None = None,
-) -> subprocess.Popen | None:
-    """Start qpwgraph, and keep trying until it actually stays up.
-
-    `process_group` is the rig's group when the agent starts it (#29): the
-    agent is not the group's leader, so each child is put into the group the
-    agent holds rather than inheriting the agent's own. None inherits, which
-    is what the forked supervisor wants, being the leader itself.
-
-    qpwgraph fails to start far more often than anything else here, and always
-    the same way: it exits within a second or so with status 2, writing nothing
-    at all — no error, no crash, an empty log. The patchbay then never
-    auto-connects, so Sushi runs with no audio in or out while looking perfectly
-    healthy. That is issue #14.
-
-    Two causes are known and fixed at source: a lock socket left behind by an
-    unclean exit (`stop_existing_qpwgraph`) and the desktop session manager
-    (`env_unset` on the child). Neither explains all of it — with both fixed and
-    no socket present, it still fails sometimes, and whether it does tracks
-    nothing this code controls. It looks like a race inside qpwgraph or
-    PipeWire, and it is not worth reverse-engineering someone else's GUI app to
-    chase the rest.
-
-    So: verify rather than assume, and retry rather than warn. Every attempt
-    clears the socket first, because a failed attempt can leave one of its own.
-    An honest bounded retry turns a silently broken patchbay into either a
-    working one or a loud message, which is the outcome that actually matters.
-    """
-    proc = launch_qpwgraph(child, root, env, logs, process_group=process_group)
-    if proc is None:
-        return None
-    return keep_qpwgraph(proc, child, root, env, logs, since=time.monotonic(),
-                         attempts=attempts, settle=settle, process_group=process_group)
-
-
 def launch_qpwgraph(
     child: dict[str, Any],
     root: Path,
@@ -261,10 +219,16 @@ def launch_qpwgraph(
     logs: Path,
     process_group: int | None = None,
 ) -> subprocess.Popen | None:
-    """One attempt at `start_qpwgraph`, returning at once: clear any qpwgraph
-    and its socket, then start ours. None if it cannot be executed. Whether
-    it stays up is `keep_qpwgraph`'s to see, so that a start can start the
-    rest of the rig while it watches (the rig review's C2)."""
+    """Start qpwgraph once, returning at once: clear any qpwgraph and its
+    socket (`stop_existing_qpwgraph`), then start ours. None if it cannot be
+    executed. Whether it stays up is `keep_qpwgraph`'s to see, later, so
+    that a start can start the rest of the rig while it watches (the rig
+    review's C2).
+
+    `process_group` is the rig's group when the agent starts it (#29): the
+    agent is not the group's leader, so each child is put into the group the
+    agent holds rather than inheriting the agent's own. None inherits, which
+    is what the forked supervisor wants, being the leader itself."""
     child_env = dict(env)
     for key in child.get("env_unset", ()):
         child_env.pop(key, None)
@@ -293,12 +257,32 @@ def keep_qpwgraph(
     settle: float = QPWGRAPH_SETTLE,
     process_group: int | None = None,
 ) -> subprocess.Popen | None:
-    """The rest of `start_qpwgraph` for a qpwgraph `launch_qpwgraph` started
-    at `since` (`time.monotonic()`): the process once it has stayed up
-    `settle` seconds from then, or the next attempt's, up to `attempts` in
-    all; None when none stays up. Only what is left of the first settle is
-    waited for, so time spent starting the rest of the rig meanwhile counts
-    towards it. A retry is watched for its whole settle, as before."""
+    """A qpwgraph `launch_qpwgraph` started at `since` (`time.monotonic()`),
+    once it has stayed up `settle` seconds from then, or the next attempt's,
+    up to `attempts` in all; None when none stays up. Only what is left of
+    the first settle is waited for, so time spent starting the rest of the
+    rig meanwhile counts towards it. A retry is watched for its whole
+    settle.
+
+    qpwgraph fails to start far more often than anything else here, and always
+    the same way: it exits within a second or so with status 2, writing nothing
+    at all — no error, no crash, an empty log. The patchbay then never
+    auto-connects, so Sushi runs with no audio in or out while looking perfectly
+    healthy. That is issue #14.
+
+    Two causes are known and fixed at source: a lock socket left behind by an
+    unclean exit (`stop_existing_qpwgraph`) and the desktop session manager
+    (`env_unset` on the child). Neither explains all of it — with both fixed and
+    no socket present, it still fails sometimes, and whether it does tracks
+    nothing this code controls. It looks like a race inside qpwgraph or
+    PipeWire, and it is not worth reverse-engineering someone else's GUI app to
+    chase the rest.
+
+    So: verify rather than assume, and retry rather than warn. Every attempt
+    clears the socket first (`launch_qpwgraph`), because a failed attempt can
+    leave one of its own. An honest bounded retry turns a silently broken
+    patchbay into either a working one or a loud message, which is the
+    outcome that actually matters."""
     time.sleep(max(0.0, since + settle - time.monotonic()))
     if proc.poll() is None:
         return proc

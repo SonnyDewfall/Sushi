@@ -128,8 +128,9 @@ just after starting (#14), but the rest of the rig is started meanwhile
 (the rig review's C2): Sushi and the amp start, and Sushi's gRPC is waited
 for, while that watch runs, and only what is left of it is waited for after.
 A qpwgraph that died is started again, up to three attempts in all, as
-before. Its patchbay is activated, so the links of children up before it are
-made when it is. The waits after poll faster too: Sushi's gRPC every 0.05 s
+before; a start given up meanwhile stops there, with no links waited for.
+Its patchbay is activated, so the links of children up before it are
+expected to be made when it loads: **not yet watched on the rig**. The waits after poll faster too: Sushi's gRPC every 0.05 s
 (`procs.GRPC_POLL`, was 0.25), the patchbay's links every 0.1 s
 (`qpwgraph.LINKS_POLL`, was 1.0; each look is a `pw-link -l` and a
 `pw-dump`), Carla's OSC port every 0.05 s (`rig.CARLA_OSC_POLL`, was 0.2).
