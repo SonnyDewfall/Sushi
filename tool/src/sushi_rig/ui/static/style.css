@@ -4,7 +4,13 @@
    fonts/ and served by the agent (#139), so nothing is fetched (the doc's
    rule 6: no network needed); fonts/README.md says where each came from.
    One variable file a family, upright only: nothing here sets italic.
-   `swap`: the system's own font until the file arrives, never blank text. */
+   `swap`: the system's own font until the file arrives, never blank text.
+
+   The colours are a skin's (the UI plan's pull request 16): its sheet,
+   loaded after this one (skins/rack.css, the default), names every colour
+   the rules here use, and holds the desk's paint, each surface's ground and
+   shading in its states. This sheet is where things are and how big, the
+   type and the scale, and what each rule is for. */
 
 @font-face {
   font-family: Newsreader; font-style: normal; font-weight: 200 800; font-display: swap;
@@ -20,115 +26,6 @@
 }
 
 :root {
-  --ground: #0F1012;
-  --panel: #141519;
-  --card: #1C1D22;
-  --card-open: #1F2026;
-  --line: #26272E;
-  --edge: #2C2E36;
-  --well: #2E3038;
-  --text: #ECECEF;
-  --muted: #A1A3AD;
-  --accent: #F5A524;
-  --accent-soft: #FFD38A;
-  --accent-ground: #2A2416;
-  /* A blend's toe channel (#222), beside the accent's heel channel. */
-  --toe: #7FB2E5;
-  /* Green is for a rig whose sound was measured (#49), and nothing measures
-     it yet; it is defined so that, when something does, it has one meaning. */
-  --measured: #7FB24A;
-  --refused: #F2A08F;
-  --refused-ground: #2A1715;
-  --refused-edge: #7A3A30;
-  /* Recording (S7), from the mockups' Record frame: a take running is the
-     one red thing on the stage, so it is seen from across the room. */
-  --recording: #E0514B;
-  --recording-ground: #2A1A1A;
-  --recording-soft: #F0C0C0;
-  /* The tuner (#58): in tune, from the tuner's mock-ups. Its own token, not
-     --measured's green, which keeps its one meaning. */
-  --in-tune: #7FB24A;
-  --in-tune-ground: #24301A;
-  --in-tune-edge: #3D5226;
-  /* The tuner hearing no note: greyed, never hidden. */
-  --tuner-none: #5C5F69;
-  /* Every colour in this sheet has a name here; a rule below never writes
-     one of its own, as a hex, rgb(), rgba(), hsl() or hsla() or a colour's
-     CSS name (tests/test_ui_tokens.py holds it). The page's scripts set a
-     few of their own, which are not named here: app.js a unit's swatch,
-     visualiser-eq.js its drawing. These twenty, and the seven with a
-     transparency of their own below them, were written by hand in the rules
-     that use them until the design review of 1 Dec 2026 (#232), each with
-     the value it had there: naming them changed no pixel. */
-  --white: #FFFFFF;
-  --black: #000;
-  /* Text and marks on the accent, and on recording's red. */
-  --on-accent: #1A1206;
-  --on-recording: #2A0C09;
-  /* The accent's darker edge: a tag on the accent's ground. */
-  --accent-edge: #5A4A22;
-  /* A card set into a card; a border a shade above --edge; text a shade
-     below --muted, for a glyph that is not a word. */
-  --card-low: #1A1B20;
-  --edge-strong: #34363F;
-  --dim: #6E717C;
-  /* A light that is off, in two greys. --led-off: a plugin's light, and a
-     pedal's in the Pedals list while it is not heard; also the dashed
-     border of a pedal badge with no pedal on it, and a lamp of the desk's
-     Status plate that is dark. --lamp-off: the status dot
-     of a rig that is down or a pedal board that is not there; also the
-     record bar's dot while nothing is recording. A skin that changes one
-     changes all of its uses. */
-  --led-off: #3A3C46;
-  --lamp-off: #4A4C57;
-  /* A refusal's softer tone: struck-out text, a meter's fill. */
-  --refused-soft: #E9A58F;
-  /* A note that is neither a fault nor the accent: a mono badge, a change
-     made elsewhere. */
-  --note: #9CCBFA;
-  --note-ground: #16283A;
-  /* Recording's meter track, and the edge of a screen that is broken. */
-  --recording-track: #3A2222;
-  --recording-edge: #7A3B3B;
-  /* Muted (#224): the band, its Unmute, and the text on them. */
-  --muted-ground: #5A1E19;
-  --muted-well: #2A0F0C;
-  --muted-edge: #E8806F;
-  --on-muted: #FFF1EE;
-  --on-muted-soft: #FFE3DE;
-  /* Colours with a transparency of their own, over whatever is under
-     them. A shadow under what is lifted over the page: the Library's sheet
-     and a song being dragged; deeper under the broken band and the song
-     list; lighter under the activity's list. */
-  --shadow: rgba(0, 0, 0, .5);
-  --shadow-deep: rgba(0, 0, 0, .55);
-  --shadow-soft: rgba(0, 0, 0, .45);
-  /* The page dimmed behind the Library's sheet. */
-  --backdrop: rgba(5, 6, 8, .66);
-  /* --text at 55%: the visualiser's hint, over its black. */
-  --text-faint: rgba(236, 236, 239, 0.55);
-  /* A light wash under a box's × while it is pointed at or focused. */
-  --hover-wash: rgba(255, 255, 255, .08);
-  /* --accent at 20%: the ring round the activity's busy pulse. */
-  --accent-halo: rgba(245, 165, 36, .2);
-  /* Green for a rig that is up with nothing wrong (the owner, 2 Dec 2026:
-     "I like green meaning everything is okay"). Not used yet: today's rules
-     still show an up rig in the accent, since --measured was kept for a
-     sound nothing measures (#49). The new screen uses this one. */
-  --ok: #7FB24A;
-  /* The desk (#desk), a rack of plates: the near-black under a plate and
-     a key (a key's travel), the light along a key's top edge, the shade
-     inside a well, and the glow round a lamp or key that is lit, green,
-     red or the accent. */
-  --rack-shadow: #08090A;
-  --key-highlight: #454853;
-  --well-shade: rgba(0, 0, 0, .6);
-  --glow-ok: rgba(127, 178, 74, .45);
-  --glow-red: rgba(224, 81, 75, .45);
-  --glow-accent: rgba(245, 165, 36, .45);
-  /* The face of a blank plate in the desk's rack: a shade under a unit's. */
-  --blank-plate: #17181C;
-
   /* The scale (the design review's section 3). The rules below were written
      before it and use 22 type sizes, ten control heights and fourteen
      corner sizes between them; they are left as they are, and move onto
@@ -154,11 +51,10 @@
   --display: Newsreader, Georgia, "Times New Roman", serif;
   --body: "Instrument Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; background: var(--ground); color: var(--text); font-family: var(--body); }
+html, body { margin: 0; color: var(--text); font-family: var(--body); }
 body { min-height: 100vh; }
 button, select { font: inherit; color: inherit; }
 a { color: var(--accent-soft); }
@@ -788,8 +684,8 @@ html.on-desk .visualiser-settings { display: none; }
 /* A plate: a panel of the rack, its legend at the top left. */
 .desk-plate {
   position: relative; flex: none; display: flex; flex-direction: column; gap: var(--space-2);
-  padding: var(--space-3); border-radius: var(--radius-box); background: var(--panel); border: 1px solid var(--line);
-  box-shadow: inset 0 1px 0 var(--edge), 0 2px 0 var(--rack-shadow); overflow: hidden;
+  padding: var(--space-3); border-radius: var(--radius-box); border: 1px solid var(--line);
+  overflow: hidden;
 }
 .desk-legend {
   font-family: var(--display); font-weight: 600; font-size: var(--size-small); line-height: 1;
@@ -816,30 +712,27 @@ html.on-desk .visualiser-settings { display: none; }
 
 /* A well: a display set into the plate. */
 .desk-well {
-  min-width: 0; background: var(--ground); border: 1px solid var(--rack-shadow); border-radius: var(--radius-box);
-  box-shadow: inset 0 2px 5px var(--well-shade);
+  min-width: 0; border: 1px solid var(--rack-shadow); border-radius: var(--radius-box);
 }
 /* Where a key will go, kept empty until it comes. */
 .desk-socket {
-  flex: none; border-radius: var(--radius-box); background: var(--card-low); border: 1px solid var(--rack-shadow);
-  box-shadow: inset 0 2px 5px var(--well-shade);
+  flex: none; border-radius: var(--radius-box); border: 1px solid var(--rack-shadow);
 }
 
 /* A key: a button with travel. It goes down as it is pressed, and lights
    when it is on. Its size never changes; only its word and its light. */
 .desk-key {
   flex: none; margin: 0; padding: 0 var(--space-2); border: 1px solid var(--rack-shadow); border-radius: var(--radius-box);
-  background: var(--edge); color: var(--text); font-family: var(--body); font-weight: 600; font-size: var(--size-body); line-height: 1;
+  color: var(--text); font-family: var(--body); font-weight: 600; font-size: var(--size-body); line-height: 1;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
-  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow);
   transition: transform 40ms, box-shadow 40ms;
 }
 .desk-key:active:not(:disabled):not([aria-disabled="true"]) {
-  transform: translateY(3px); box-shadow: inset 0 1px 0 var(--key-highlight), 0 1px 0 var(--rack-shadow);
+  transform: translateY(3px);
 }
 .desk-key:disabled { opacity: var(--fade); cursor: default; }
 .desk-key:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.desk-key.lit { background: var(--accent); color: var(--on-accent); box-shadow: inset 0 1px 0 var(--accent-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-accent); }
+.desk-key.lit { color: var(--on-accent); }
 
 /* Rig: the rig's name and its state, between the places of its keys. */
 .desk-rig-well { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: var(--space-1); padding: 0 var(--space-3); }
@@ -876,27 +769,24 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-power { width: 84px; }
 .desk-save { width: 72px; }
 .desk-power[aria-disabled="true"], .desk-save[aria-disabled="true"] { opacity: var(--fade); cursor: default; }
-.desk-power.go { background: var(--ok); color: var(--on-accent); box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-ok); }
+.desk-power.go { color: var(--on-accent); }
 .desk-power.armed {
-  opacity: 1; background: var(--recording); color: var(--on-muted);
-  box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red);
+  opacity: 1; color: var(--on-muted);
 }
 
 /* Status: six lamps in their places, green, red or dark. */
 .desk-lamps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: var(--space-1); }
 .desk-lamp {
   display: flex; align-items: center; gap: var(--space-1); min-width: 0; padding: 0 var(--space-2);
-  border-radius: var(--radius-box); background: var(--card); border: 1px solid var(--rack-shadow);
+  border-radius: var(--radius-box); border: 1px solid var(--rack-shadow);
 }
 /* On the laptop, a lamp's sides 4 px, so its longest word (Record) is
    whole in the narrower Status plate. */
 .desk-screen:not(.desk-stacked) .desk-lamp { padding: 0 var(--space-1); }
-.desk-led { width: 10px; height: 10px; flex: none; border-radius: var(--radius-round); border: 1px solid var(--rack-shadow); background: var(--led-off); }
+.desk-led { width: 10px; height: 10px; flex: none; border-radius: var(--radius-round); border: 1px solid var(--rack-shadow); }
 .desk-lamp-label { font-size: var(--size-small); font-weight: 600; line-height: 1; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.desk-lamp[data-state="ok"] .desk-led { background: var(--ok); box-shadow: 0 0 8px var(--glow-ok); }
 .desk-lamp[data-state="ok"] .desk-lamp-label { color: var(--text); }
-.desk-lamp[data-state="bad"] { background: var(--refused-ground); border-color: var(--refused-edge); }
-.desk-lamp[data-state="bad"] .desk-led { background: var(--recording); box-shadow: 0 0 8px var(--glow-red); }
+.desk-lamp[data-state="bad"] { border-color: var(--refused-edge); }
 .desk-lamp[data-state="bad"] .desk-lamp-label { color: var(--refused); }
 
 /* Load: the load over the xruns, in the mono face, never cut. */
@@ -916,7 +806,7 @@ button.desk-well.open { border-color: var(--accent); }
    in its title here, so the plate never changes. */
 .desk-screen .volume-desk {
   flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr auto; align-items: center;
-  gap: var(--space-1); min-height: 0; height: var(--control-large); padding: 0; border: none; border-radius: 0; background: none;
+  gap: var(--space-1); min-height: 0; height: var(--control-large); padding: 0; border: none; border-radius: 0;
 }
 .desk-screen .volume-desk .k, .desk-screen .volume-desk .vol-muted, .desk-screen .volume-desk .driven { display: none; }
 .desk-screen .volume-desk input[type=range] { width: 100%; min-height: 32px; margin: 0; }
@@ -924,14 +814,14 @@ button.desk-well.open { border-color: var(--accent); }
 
 /* Mute: one key the plate's width, red while muted. */
 .desk-mute { width: 100%; }
-.desk-mute.lit { background: var(--recording); color: var(--on-muted); box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red); }
+.desk-mute.lit { color: var(--on-muted); }
 
 /* Mode: Play and Edit, the lock on and off. The mode's key is lit. Edit's
    first press arms it: it reads "Edit?" in the accent's outline until the
    second press, or until it is let go. */
 .desk-mode-keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); }
 .desk-mode-keys .desk-key { width: 100%; padding: 0; }
-.desk-edit.armed { background: var(--accent-ground); border-color: var(--accent); color: var(--accent); }
+.desk-edit.armed { border-color: var(--accent); color: var(--accent); }
 
 /* What Play holds: in its place, unlit and faded, as anything that cannot
    be used now is. It can still be pressed, and the line says why. */
@@ -947,13 +837,13 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-msg-time, .desk-msg-text { display: block; height: 20px; line-height: 20px; white-space: nowrap; overflow: hidden; }
 .desk-msg-time { flex: none; width: 9ch; font-family: var(--mono); font-size: var(--size-small); color: var(--muted); }
 .desk-msg-text { flex: 1; min-width: 0; font-weight: 600; font-size: var(--size-strong); text-overflow: ellipsis; }
-.desk-msg[data-tone="bad"] { background: var(--refused-ground); border-color: var(--refused-edge); }
+.desk-msg[data-tone="bad"] { border-color: var(--refused-edge); }
 .desk-msg[data-tone="bad"] .desk-msg-text, .desk-msg[data-tone="bad"] .desk-msg-time { color: var(--refused); }
 .desk-msg[data-tone="busy"] .desk-msg-text { color: var(--muted); }
 /* Edit waiting for its second press: in the accent, as its key is. */
 .desk-msg[data-tone="ask"] .desk-msg-text { color: var(--accent); }
 .desk-undo { width: 104px; height: var(--control); }
-.desk-undo.armed { background: var(--recording); color: var(--on-muted); box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red); }
+.desk-undo.armed { color: var(--on-muted); }
 
 /* The left column: Tuner, Song and Record (the plan's pull request 8).
    Every part in a box of fixed place and size, its figures tabular, so a
@@ -986,17 +876,17 @@ button.desk-well.open { border-color: var(--accent); }
   font-weight: 600; font-size: var(--size-body); line-height: 1; white-space: nowrap; color: var(--tune);
 }
 .desk-tuner-scale { position: absolute; left: 20px; right: 20px; bottom: 22px; height: 44px; }
-.desk-tuner-rail { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--led-off); pointer-events: none; }
+.desk-tuner-rail { position: absolute; left: 0; right: 0; top: 50%; height: 1px; pointer-events: none; }
 /* In tune: ±3 cents of the scale's 100 (R.TUNER.inTuneCents). */
 .desk-tuner-zone {
   position: absolute; left: 47%; width: 6%; top: 8px; bottom: 8px; border-radius: var(--space-1);
-  background: var(--in-tune-ground); border: 1px solid var(--in-tune-edge);
+  border: 1px solid var(--in-tune-edge);
 }
-.desk-tuner-centre { position: absolute; left: 50%; top: 4px; bottom: 4px; width: 1px; margin-left: -0.5px; background: var(--dim);
+.desk-tuner-centre { position: absolute; left: 50%; top: 4px; bottom: 4px; width: 1px; margin-left: -0.5px;
   pointer-events: none; }
 .desk-tuner-needle {
   position: absolute; left: 50%; top: 0; width: 6px; height: 44px; margin-left: -3px; border-radius: var(--space-1);
-  background: var(--tune); transition: left 180ms ease-out; pointer-events: none;
+  transition: left 180ms ease-out; pointer-events: none;
 }
 .desk-tuner-label {
   position: absolute; bottom: 6px; width: 40px; height: 12px; font-family: var(--mono); font-variant-numeric: tabular-nums;
@@ -1021,8 +911,7 @@ button.desk-well.open { border-color: var(--accent); }
    the setlist, in the sans, bright. Only colours and the face change: the
    lines keep their rows, so nothing moves. */
 .desk-song-well[data-playing="true"] {
-  border-color: var(--accent); background: var(--accent-ground);
-  box-shadow: inset 0 2px 5px var(--well-shade), 0 0 10px var(--accent-halo);
+  border-color: var(--accent);
 }
 .desk-song-well[data-playing="true"] .desk-song-count {
   font-family: var(--body); font-weight: 600; font-size: var(--size-body); color: var(--accent);
@@ -1040,7 +929,7 @@ button.desk-well.open { border-color: var(--accent); }
 /* Record: Record or Stop, red while a take runs, and the take's well: its
    state, its time and the meters, and the stems and time left. */
 .desk-rec { width: 84px; height: 116px; font-size: var(--size-strong); }
-.desk-rec.lit { background: var(--recording); color: var(--on-muted); box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red); }
+.desk-rec.lit { color: var(--on-muted); }
 .desk-rec-well {
   flex: 1; height: 116px; padding: var(--space-3);
   display: grid; grid-template-rows: 16px 1fr 14px; gap: var(--space-1); font-family: var(--mono);
@@ -1063,11 +952,10 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-rec-meters { flex: none; width: 48px; height: 36px; display: flex; gap: 2px; align-items: stretch; }
 .desk-rec-meters.stale { opacity: var(--fade); }
 .desk-rec-meters.idle .desk-meter-hold { visibility: hidden; }
-.desk-meter { position: relative; flex: 1 1 0; min-width: 0; border-radius: 2px; background: var(--recording-track); overflow: hidden; }
-.desk-meter-fill { position: absolute; inset: 0; background: var(--refused-soft); transform: scaleY(0); transform-origin: bottom; }
+.desk-meter { position: relative; flex: 1 1 0; min-width: 0; border-radius: 2px; overflow: hidden; }
+.desk-meter-fill { position: absolute; inset: 0; transform: scaleY(0); transform-origin: bottom; }
 .desk-meter-hold { position: absolute; inset: 0; transform: translateY(0); }
-.desk-meter-hold::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--recording-soft); }
-.desk-meter.clip .desk-meter-fill, .desk-meter.clip .desk-meter-hold::before { background: var(--recording); }
+.desk-meter-hold::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; }
 
 /* The rack: a tab per channel and Master, and under them a frame of fixed
    size with the open chain as rack units (the plan's pull request 5; #280's
@@ -1090,12 +978,11 @@ button.desk-well.open { border-color: var(--accent); }
    an ellipsis and all of it in the tab's title. */
 .desk-tab {
   flex: none; width: calc(var(--desk-tab-w, 96) * 1px); height: 36px; margin: 0; padding: 0 var(--space-2); border: 1px solid var(--rack-shadow);
-  border-radius: var(--radius-box); background: var(--edge); color: var(--muted); cursor: pointer;
+  border-radius: var(--radius-box); color: var(--muted); cursor: pointer;
   font-family: var(--display); font-weight: 600; font-size: var(--size-strong); line-height: 1;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow);
 }
-.desk-tab[aria-selected="true"] { background: var(--card); color: var(--text); box-shadow: inset 0 2px 0 var(--accent), 0 4px 0 var(--rack-shadow); }
+.desk-tab[aria-selected="true"] { color: var(--text); }
 .desk-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* A tab's mark (TABMARKS): a dot in the tab's top right corner, laid over
    it, always there and shown only when the tab is marked, so nothing moves;
@@ -1103,7 +990,7 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-tab { position: relative; }
 .desk-tab-mark {
   position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%;
-  background: var(--refused); visibility: hidden; pointer-events: none;
+  visibility: hidden; pointer-events: none;
 }
 .desk-tab.marked .desk-tab-mark { visibility: visible; }
 .desk-rack-frame {
@@ -1113,17 +1000,16 @@ button.desk-well.open { border-color: var(--accent); }
 }
 .desk-unit {
   flex: none; height: 56px; display: flex; align-items: center; gap: var(--space-2); min-width: 0;
-  border: 1px solid var(--rack-shadow); border-radius: var(--radius-box); background: var(--card);
-  box-shadow: inset 0 1px 0 var(--edge); overflow: hidden;
+  border: 1px solid var(--rack-shadow); border-radius: var(--radius-box);
+  overflow: hidden;
 }
-.desk-unit.desk-blank { background: var(--blank-plate); }
 /* A unit pinned in its place (the amp at the head of its chain, the
    limiter at the master's foot): a unit's plate, ears and size, and none
    of its grips: it does not move, and nothing here removes it. */
 .desk-pinned {
   flex: none; height: 56px; display: flex; align-items: center; gap: var(--space-2); min-width: 0;
-  border: 1px solid var(--rack-shadow); border-radius: var(--radius-box); background: var(--card);
-  box-shadow: inset 0 1px 0 var(--edge); overflow: hidden;
+  border: 1px solid var(--rack-shadow); border-radius: var(--radius-box);
+  overflow: hidden;
 }
 .desk-pinned[hidden] { display: none; }
 /* Its name in the unit's place, under a word of what it is; each cut,
@@ -1144,7 +1030,6 @@ button.desk-well.open { border-color: var(--accent); }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .desk-pinned-line.warn { color: var(--refused); }
-.desk-limiter-tape { background: var(--dim); }
 /* The places of keys a pinned unit has not: kept, so More and the light
    line up with every unit's. */
 .desk-key-gap { flex: none; width: 44px; height: 44px; }
@@ -1152,16 +1037,15 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-pinned[data-on="false"] .desk-dials { opacity: var(--fade); }
 .desk-ear {
   flex: none; align-self: stretch; width: 20px; display: flex; flex-direction: column; align-items: center;
-  justify-content: space-between; padding: 7px 0; background: var(--line);
+  justify-content: space-between; padding: 7px 0;
 }
 .desk-ear:first-child { border-right: 1px solid var(--rack-shadow); }
 .desk-ear:last-child { border-left: 1px solid var(--rack-shadow); }
 .desk-screw {
-  width: 8px; height: 8px; flex: none; border-radius: var(--radius-round); background: var(--ground);
-  box-shadow: inset 0 1px 1px var(--black), 0 1px 0 var(--edge);
+  width: 8px; height: 8px; flex: none; border-radius: var(--radius-round);
 }
 .desk-blank-face { flex: 1; display: flex; align-items: center; justify-content: center; gap: var(--space-1); }
-.desk-blank-slot { width: 34px; height: 3px; border-radius: var(--radius-round); background: var(--rack-shadow); }
+.desk-blank-slot { width: 34px; height: 3px; border-radius: var(--radius-round); }
 .desk-unit-tape { flex: none; align-self: stretch; width: 4px; margin: var(--space-2) 0; border-radius: var(--radius-round); }
 /* The name, cut where it does not fit; its title holds all of it (#280.5).
    Under it, a line of what the plugin is: its own name (PLUGNAME) and its
@@ -1201,11 +1085,11 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-tick-long { stroke: var(--dim); stroke-width: 1.6; }
 .desk-dial-face {
   position: absolute; inset: 5px; border-radius: var(--radius-round);
-  background: var(--ground); border: 1px solid var(--rack-shadow); box-shadow: inset 0 1px 0 var(--edge), 0 3px 0 var(--rack-shadow);
+  border: 1px solid var(--rack-shadow);
 }
 .desk-dial-pointer {
   position: absolute; left: 50%; top: 7px; width: 3px; height: 9px; margin-left: -1.5px; border-radius: var(--radius-round);
-  background: var(--accent); transform-origin: 50% 11px;
+  transform-origin: 50% 11px;
 }
 /* The value over the name, beside the dial: as tall as it, centred on it (#280.6). */
 .desk-dial-text { flex: 1; min-width: 0; height: 36px; display: flex; flex-direction: column; justify-content: center; gap: var(--space-1); }
@@ -1223,10 +1107,10 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-unit-keys { flex: none; width: 152px; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); }
 .desk-unit-key {
   flex: none; margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
-  border: 1px solid var(--rack-shadow); background: var(--edge); color: var(--text);
-  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow); transition: transform 40ms, box-shadow 40ms;
+  border: 1px solid var(--rack-shadow); color: var(--text);
+  transition: transform 40ms, box-shadow 40ms;
 }
-.desk-unit-key:active:not([aria-disabled="true"]) { transform: translateY(3px); box-shadow: inset 0 1px 0 var(--key-highlight), 0 1px 0 var(--rack-shadow); }
+.desk-unit-key:active:not([aria-disabled="true"]) { transform: translateY(3px); }
 .desk-unit-key:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .desk-unit-key[aria-disabled="true"] { opacity: var(--fade); cursor: default; }
 .desk-unit-key.failed { border-color: var(--refused); }
@@ -1240,7 +1124,7 @@ button.desk-well.open { border-color: var(--accent); }
   width: var(--control); height: var(--control); padding: 0; font-size: var(--size-small);
   margin-right: calc(var(--space-2) - var(--space-3));
 }
-.desk-more.open, .desk-amp-more.open { background: var(--accent-ground); border-color: var(--accent); color: var(--accent); }
+.desk-more.open, .desk-amp-more.open { border-color: var(--accent); color: var(--accent); }
 /* The amp's More while the amp is on its own: off, as a held key looks. */
 .desk-amp-more[aria-disabled="true"] { opacity: var(--fade); cursor: default; }
 /* Round keys, the light's size and edge. */
@@ -1251,7 +1135,6 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-pedal { color: var(--dim); }
 .desk-pedal .desk-key-icon { overflow: visible; }
 .desk-pedal.lit { color: var(--accent); }
-.desk-pedal.lit .desk-key-icon { filter: drop-shadow(0 0 4px var(--glow-accent)); }
 .desk-pedal[aria-expanded="true"] { border-color: var(--accent); }
 /* A unit's ears are its handles: dragged, the unit moves (the owner, 2 Dec
    2026). A grip between the screws; the hit area reaches past the ear into
@@ -1263,22 +1146,19 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-handle-right::after { right: 0; left: calc(-1 * var(--space-1) - 2px); }
 .desk-handle.held { cursor: default; }
 .desk-handle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.desk-handle.failed { box-shadow: inset 0 0 0 1px var(--refused); }
 .desk-grip { display: flex; flex-direction: column; gap: 3px; }
-.desk-grip > span { display: block; width: 10px; height: 2px; border-radius: var(--radius-round); background: var(--dim); }
-.desk-handle.held .desk-grip > span { background: var(--led-off); }
+.desk-grip > span { display: block; width: 10px; height: 2px; border-radius: var(--radius-round); }
 /* A unit lifted by its ears follows the pointer; the others make room. */
 .desk-rack-frame.dragging, .desk-rack-frame.dragging .desk-handle { cursor: grabbing; }
 .desk-rack-frame.dragging .desk-unit:not(.lifted) { transition: transform 120ms; }
-.desk-unit.lifted { position: relative; z-index: 3; box-shadow: 0 10px 24px var(--shadow-deep), inset 0 1px 0 var(--edge); border-color: var(--accent-edge); }
+.desk-unit.lifted { position: relative; z-index: 3; border-color: var(--accent-edge); }
 /* The pedal's popover: the old row's panel, over the rack at its key. */
 .desk-pedal-pop {
   position: absolute; z-index: 5; width: 260px; padding: var(--space-3);
-  border: 1px solid var(--accent-edge); border-radius: var(--radius-box); background: var(--card-open);
-  box-shadow: 0 8px 24px var(--shadow-deep);
+  border: 1px solid var(--accent-edge); border-radius: var(--radius-box);
 }
 .desk-pedal-pop[hidden] { display: none; }
-.desk-pedal-pop .pedal-panel { margin: 0; padding: 0; border: none; background: none; }
+.desk-pedal-pop .pedal-panel { margin: 0; padding: 0; border: none; }
 .desk-pedal-pop .pedal-pick { flex: 1 1 100%; min-width: 0; }
 .desk-pedal-pop .pedal-pick select { width: 100%; }
 /* The panel (the plan's pull request 7): over the rack's frame, from its
@@ -1290,8 +1170,7 @@ button.desk-well.open { border-color: var(--accent); }
    lifted by its ears; under the pedal's popover. */
 .desk-panel {
   position: absolute; z-index: 4; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3);
-  border: 1px solid var(--accent-edge); border-radius: var(--radius-box); background: var(--card-open);
-  box-shadow: 0 8px 24px var(--shadow-deep);
+  border: 1px solid var(--accent-edge); border-radius: var(--radius-box);
 }
 .desk-panel[hidden] { display: none; }
 .desk-panel-head {
@@ -1329,9 +1208,9 @@ button.desk-well.open { border-color: var(--accent); }
 /* The rack's switch and selector, as the desk's keys and wells. */
 .desk-panel .switch {
   width: 100%; min-height: var(--control); padding: var(--space-1) var(--space-3); border: 1px solid var(--rack-shadow);
-  border-radius: var(--radius-box); background: var(--edge); box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow);
+  border-radius: var(--radius-box);
 }
-.desk-panel .switch:active:not(:disabled) { transform: translateY(3px); box-shadow: inset 0 1px 0 var(--key-highlight), 0 1px 0 var(--rack-shadow); }
+.desk-panel .switch:active:not(:disabled) { transform: translateY(3px); }
 .desk-panel .switch[aria-pressed="true"] { border-color: var(--accent); }
 .desk-panel .switch[aria-pressed="true"] .value { color: var(--accent); }
 .desk-panel .switch:disabled { opacity: var(--fade); cursor: default; }
@@ -1339,32 +1218,31 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-panel .switch .label, .desk-panel .selector .label { font-size: var(--size-small); color: var(--muted); }
 .desk-panel .selector { display: flex; min-width: 0; }
 .desk-panel .selector select {
-  width: 100%; min-height: var(--control); border-radius: var(--radius-box); background: var(--ground);
-  border: 1px solid var(--rack-shadow); box-shadow: inset 0 2px 5px var(--well-shade); padding: 0 var(--space-2);
+  width: 100%; min-height: var(--control); border-radius: var(--radius-box);
+  border: 1px solid var(--rack-shadow); padding: 0 var(--space-2);
 }
 .desk-panel .switch.failed, .desk-panel .selector.failed select { border-color: var(--refused); }
 .desk-panel .hidden-params .row-acts { margin-bottom: var(--space-2); }
-.desk-panel .row-act.all { min-height: var(--control); border-color: var(--rack-shadow); background: var(--edge); }
+.desk-panel .row-act.all { min-height: var(--control); border-color: var(--rack-shadow); }
 .desk-panel .row-act.all[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .desk-panel .missing { margin: 0; font-size: var(--size-small); color: var(--refused); }
 .desk-panel-pedal { margin-top: var(--space-3); }
 .desk-panel-pedal[hidden] { display: none; }
-.desk-panel-pedal .pedal-panel { margin: 0; padding: 0; border: none; background: none; }
+.desk-panel-pedal .pedal-panel { margin: 0; padding: 0; border: none; }
 /* The light: a round key at the far right, lit while the plugin is on. */
 .desk-light {
   flex: none; width: var(--control); height: var(--control); margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center;
-  border-radius: var(--radius-round); border: 1px solid var(--rack-shadow); background: var(--edge); cursor: pointer;
-  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow); transition: transform 40ms, box-shadow 40ms;
+  border-radius: var(--radius-round); border: 1px solid var(--rack-shadow); cursor: pointer;
+  transition: transform 40ms, box-shadow 40ms;
 }
-.desk-light:active:not(:disabled) { transform: translateY(3px); box-shadow: inset 0 1px 0 var(--key-highlight), 0 1px 0 var(--rack-shadow); }
+.desk-light:active:not(:disabled) { transform: translateY(3px); }
 .desk-light:disabled { opacity: var(--fade); cursor: default; }
 .desk-light:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.desk-light-led { width: 14px; height: 14px; border-radius: var(--radius-round); border: 1px solid var(--rack-shadow); background: var(--led-off); }
-.desk-light.on .desk-light-led { background: var(--accent); box-shadow: 0 0 10px var(--glow-accent); }
+.desk-light-led { width: 14px; height: 14px; border-radius: var(--radius-round); border: 1px solid var(--rack-shadow); }
 .desk-light.failed { border-color: var(--refused); }
 /* A light that only shows (the amp's, the limiter's): no key to press, so
    flat and set into the unit as a well is, not raised as a key. */
-.desk-light-shown, .desk-light-shown:active { cursor: default; transform: none; background: var(--ground); box-shadow: inset 0 2px 5px var(--well-shade); }
+.desk-light-shown, .desk-light-shown:active { cursor: default; transform: none; }
 /* A plugin switched off: its tape, name and dials fade; the light says it. */
 .desk-unit[data-on="false"] .desk-unit-tape, .desk-unit[data-on="false"] .desk-unit-name, .desk-unit[data-on="false"] .desk-unit-sub,
 .desk-unit[data-on="false"] .desk-dials { opacity: var(--fade); }
@@ -1409,7 +1287,6 @@ button.desk-well.open { border-color: var(--accent); }
    chain. */
 .desk-strip:not(.desk-strip-blank) { cursor: pointer; }
 .desk-strip .desk-strip-db.value-field { cursor: auto; }
-.desk-strip.chain-open .desk-strip-name { box-shadow: inset 0 2px 0 var(--accent); }
 /* The fader's row: the fader in the middle; at its left the lane of the
    blend's cuffs (the plan's pull request 12), 6 px wide, its height the
    cap's travel (12 px in at each end), empty where the channel is in no
@@ -1426,20 +1303,16 @@ button.desk-well.open { border-color: var(--accent); }
    which is off meanwhile), its mark a bar across the lane, its percent in
    a chip beside the mark, shown on hover, focus, drag or key. Held in
    Play: faded. */
-.desk-fader-cuffs.cuffed { border-radius: var(--radius-round); background: var(--ground); box-shadow: inset 0 1px 2px var(--black); }
-.desk-cuff-span { position: absolute; left: 0; right: 0; border-radius: var(--radius-round); pointer-events: none;
-  background: linear-gradient(to top, transparent, var(--toe)); }
-.desk-cuff-span.heel { background: linear-gradient(to top, var(--accent), transparent); }
-.desk-cuff-pedal { position: absolute; left: -3px; right: -3px; height: 2px; margin-bottom: -1px; background: var(--text); pointer-events: none; }
+.desk-fader-cuffs.cuffed { border-radius: var(--radius-round); }
+.desk-cuff-span { position: absolute; left: 0; right: 0; border-radius: var(--radius-round); pointer-events: none; }
+.desk-cuff-pedal { position: absolute; left: -3px; right: -3px; height: 2px; margin-bottom: -1px; pointer-events: none; }
 .desk-cuff { position: absolute; left: 0; width: 44px; height: 28px; margin-bottom: -14px; cursor: ns-resize; touch-action: none; }
-.desk-cuff::before { content: ""; position: absolute; left: -4px; top: 12px; width: 14px; height: 4px; border-radius: 2px; background: var(--toe); }
-.desk-cuff.heel::before { background: var(--accent); }
+.desk-cuff::before { content: ""; position: absolute; left: -4px; top: 12px; width: 14px; height: 4px; border-radius: 2px; }
 .desk-cuff:focus-visible { outline: none; }
-.desk-cuff:focus-visible::before { box-shadow: 0 0 0 2px var(--text); }
 .desk-cuff.held { cursor: default; opacity: var(--fade); }
 .desk-cuff[hidden], .desk-cuff-span[hidden], .desk-cuff-pedal[hidden] { display: none; }
 .desk-cuff-pct { position: absolute; left: 12px; top: 6px; width: 32px; height: 16px; border-radius: 4px; text-align: center;
-  font: 600 11px/16px var(--mono); font-variant-numeric: tabular-nums; background: var(--card); color: var(--text);
+  font: 600 11px/16px var(--mono); font-variant-numeric: tabular-nums; color: var(--text);
   white-space: nowrap; pointer-events: none; visibility: hidden; }
 .desk-cuff:hover .desk-cuff-pct, .desk-cuff:focus .desk-cuff-pct, .desk-cuff.dragging .desk-cuff-pct,
 .desk-cuff.keyed .desk-cuff-pct { visibility: visible; }
@@ -1447,18 +1320,16 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-fader:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
 .desk-fader-track {
   position: absolute; left: 50%; top: 0; bottom: 0; width: 6px; margin-left: -3px; border-radius: var(--radius-round);
-  background: var(--ground); box-shadow: inset 0 1px 2px var(--black);
 }
 /* The fill and the cap from `--at`, the travel (0 at -inf, 1 at the top):
    the cap's middle at the value, the fill up to it. */
 .desk-fader-fill {
-  position: absolute; left: 0; right: 0; bottom: 0; border-radius: var(--radius-round); background: var(--accent);
+  position: absolute; left: 0; right: 0; bottom: 0; border-radius: var(--radius-round);
   height: calc(var(--at, 0) * (100% - 24px) + 12px);
 }
 .desk-fader-cap {
   position: absolute; left: 0; right: 0; height: 24px; bottom: calc(var(--at, 0) * (100% - 24px));
-  border-radius: 4px; background: var(--edge); border: 1px solid var(--rack-shadow);
-  box-shadow: inset 0 1px 0 var(--key-highlight), 0 3px 0 var(--rack-shadow);
+  border-radius: 4px; border: 1px solid var(--rack-shadow);
 }
 .desk-fader.dragging { cursor: grabbing; }
 .desk-fader.held, .desk-fader.off { opacity: var(--fade); cursor: default; }
@@ -1475,7 +1346,7 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-strip-db.value-field { width: 100%; text-align: center; color: var(--text); }
 .desk-strip-db.value-field:focus { border-color: var(--accent); }
 .desk-strip-more { width: 100%; height: var(--control); padding: 0; }
-.desk-strip-more.open { background: var(--accent-ground); border-color: var(--accent); color: var(--accent); }
+.desk-strip-more.open { border-color: var(--accent); color: var(--accent); }
 /* The frame cuts what passes its edges: a key's ring drawn inside it. */
 .desk-mix .desk-key:focus-visible { outline-offset: -4px; }
 /* A blank strip: its parts as sockets, nothing to press. */
@@ -1539,14 +1410,14 @@ button.desk-well.open { border-color: var(--accent); }
    reads as the name it shows. */
 .desk-amp-bar {
   flex: 1; width: 100%; min-width: 0; height: var(--control); padding: 0 var(--space-3); margin: 0;
-  border-radius: var(--radius-box); background: var(--ground); border: 1px solid var(--rack-shadow);
-  box-shadow: inset 0 2px 5px var(--well-shade); color: var(--text); font-family: var(--body);
+  border-radius: var(--radius-box); border: 1px solid var(--rack-shadow);
+  color: var(--text); font-family: var(--body);
   font-size: var(--size-strong); text-overflow: ellipsis; cursor: pointer;
 }
 .desk-amp-bar:disabled { opacity: 1; color: var(--text); cursor: default; }
 .desk-amp-bar.chosen { border-color: var(--accent); }
 .desk-amp-bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.desk-amp-bar option { background: var(--card); color: var(--text); }
+.desk-amp-bar option { color: var(--text); }
 .desk-amp-key { width: 104px; height: var(--control); }
 .desk-amp-key[aria-disabled="true"] { opacity: var(--fade); cursor: default; }
 /* Load put away while no amp is up to load into: its room kept, so the bar
@@ -1555,8 +1426,7 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-amp-shown { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2) var(--space-3); }
 .desk-amp-fixed { display: flex; flex-direction: column; justify-content: center; min-height: var(--control); min-width: 0; }
 .desk-chan-key.armed, .desk-amp-key.armed {
-  opacity: 1; background: var(--recording); color: var(--on-muted);
-  box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red);
+  opacity: 1; color: var(--on-muted);
 }
 
 /* The library in the panel (the plan's pull request 10): Rigs, Setlists
@@ -1567,15 +1437,14 @@ button.desk-well.open { border-color: var(--accent); }
    off or armed. Nothing in a row moves as its keys change. */
 .desk-panel-tab {
   flex: none; width: 80px; height: var(--control); margin: 0; padding: 0 var(--space-1); border: 1px solid var(--rack-shadow);
-  border-radius: var(--radius-box); background: var(--edge); color: var(--muted); cursor: pointer;
+  border-radius: var(--radius-box); color: var(--muted); cursor: pointer;
   font-family: var(--body); font-weight: 600; font-size: var(--size-body); line-height: 1;
-  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow);
 }
-.desk-panel-tab[aria-selected="true"] { background: var(--card); color: var(--text); box-shadow: inset 0 2px 0 var(--accent), 0 4px 0 var(--rack-shadow); }
+.desk-panel-tab[aria-selected="true"] { color: var(--text); }
 .desk-panel-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .desk-panel-tape[hidden] { display: none; }
 .desk-rack-add { width: 64px; height: var(--control); }
-.desk-rack-add.open { background: var(--accent-ground); border-color: var(--accent); color: var(--accent); }
+.desk-rack-add.open { border-color: var(--accent); color: var(--accent); }
 .desk-lib[hidden], .desk-lib-tab[hidden], .desk-newrig[hidden], .desk-lib-says[hidden], .desk-lib-plugin[hidden],
 .desk-lib-group[hidden], .desk-lib-part[hidden] { display: none; }
 .desk-lib-tab { display: flex; flex-direction: column; gap: var(--space-4); }
@@ -1595,7 +1464,7 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-rig-keys > .desk-lib-key {
   width: auto; min-width: 0; padding-inline: var(--space-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.desk-lib-key.open { background: var(--accent-ground); border-color: var(--accent); color: var(--accent); }
+.desk-lib-key.open { border-color: var(--accent); color: var(--accent); }
 .desk-lib-part { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .desk-lib-row, .desk-lib-item, .desk-lib-song {
   display: flex; align-items: center; gap: var(--space-2); height: var(--control); min-width: 0; flex: none;
@@ -1613,8 +1482,7 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-lib-key { height: var(--control); }
 .desk-lib-key[aria-disabled="true"] { opacity: var(--fade); cursor: default; }
 .desk-lib-key.armed {
-  opacity: 1; background: var(--recording); color: var(--on-muted);
-  box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red);
+  opacity: 1; color: var(--on-muted);
 }
 .desk-lib-mid { width: 80px; }
 .desk-lib-wide { width: 120px; }
@@ -1624,7 +1492,7 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-lib-place { flex: none; width: 140px; }
 .desk-lib-select, .desk-lib-field {
   width: 100%; min-width: 0; height: var(--control); padding: 0 var(--space-2); border-radius: var(--radius-box);
-  background: var(--ground); border: 1px solid var(--rack-shadow); box-shadow: inset 0 2px 5px var(--well-shade);
+  border: 1px solid var(--rack-shadow);
   font-family: var(--body); font-size: var(--size-body); color: var(--text);
 }
 .desk-lib-field { flex: 1; user-select: text; }
@@ -1641,17 +1509,17 @@ button.desk-well.open { border-color: var(--accent); }
    between two (nothing moves for it), with the song it would be. */
 .desk-lib-songs { position: relative; }
 .desk-key.desk-lib-key.lifted, .desk-key.desk-lib-key.lifted:active:not(:disabled):not([aria-disabled="true"]) {
-  transform: none; border-color: var(--accent-edge); box-shadow: 0 10px 24px var(--shadow-deep), inset 0 1px 0 var(--edge);
+  transform: none; border-color: var(--accent-edge);
 }
 .desk-song-gap {
   position: absolute; left: 0; right: 0; height: 20px; margin-top: -10px; z-index: 2; pointer-events: none;
   display: flex; align-items: center;
 }
 .desk-song-gap[hidden] { display: none; }
-.desk-song-gap::before { content: ""; position: absolute; left: 0; right: 0; top: 9px; height: 2px; border-radius: 1px; background: var(--accent); }
+.desk-song-gap::before { content: ""; position: absolute; left: 0; right: 0; top: 9px; height: 2px; border-radius: 1px; }
 .desk-song-gap-says {
   position: relative; margin-left: 24px; max-width: calc(100% - 48px); padding: 0 var(--space-2); border-radius: var(--radius-round);
-  background: var(--accent); color: var(--ground); font-size: var(--size-small); font-weight: 600; line-height: 20px;
+  color: var(--ground); font-size: var(--size-small); font-weight: 600; line-height: 20px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 /* Plugins: a kind a section, a plugin a row, its bundle under its name. */
@@ -1672,7 +1540,7 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-newrig .text-field > span, .desk-newrig .selector .label { flex: none; width: 80px; font-size: var(--size-small); color: var(--muted); }
 .desk-newrig input, .desk-newrig select {
   flex: 1; min-width: 0; height: var(--control); padding: 0 var(--space-2); border-radius: var(--radius-box);
-  background: var(--ground); border: 1px solid var(--rack-shadow); color: var(--text); font: inherit;
+  border: 1px solid var(--rack-shadow); color: var(--text); font: inherit;
 }
 .desk-newrig .save-acts { display: flex; gap: var(--space-2); }
 .desk-newrig button { min-height: var(--control); padding: 0 var(--space-3); border-radius: var(--radius-box); }
@@ -1689,7 +1557,7 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-hit-host { position: relative; cursor: pointer; }
 .desk-hit {
   position: absolute; inset: 0; z-index: 1; margin: 0; padding: 0; border: none; border-radius: var(--radius-box);
-  background: transparent; color: transparent; font: inherit; cursor: pointer; pointer-events: none;
+  color: transparent; font: inherit; cursor: pointer; pointer-events: none;
 }
 .desk-hit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* The lamp is less than a thumb high: its key takes the pointer, a thumb
@@ -1707,12 +1575,10 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
    a stale line under it with its Drop. */
 .desk-pedal-row {
   display: grid; grid-template-columns: 12px 56px minmax(0, 1fr) 72px 40px; align-items: center; column-gap: var(--space-2);
-  min-height: var(--control); padding: 0 var(--space-2); border-radius: var(--radius-box); background: var(--card-low);
+  min-height: var(--control); padding: 0 var(--space-2); border-radius: var(--radius-box);
   border: 1px solid var(--rack-shadow);
 }
-.desk-pedal-heard { width: 10px; height: 10px; border-radius: var(--radius-round); border: 1px solid var(--rack-shadow); background: var(--led-off); }
-.desk-pedal-row.heard-once .desk-pedal-heard { background: var(--dim); }
-.desk-pedal-row.lit .desk-pedal-heard { background: var(--ok); box-shadow: 0 0 8px var(--glow-ok); }
+.desk-pedal-heard { width: 10px; height: 10px; border-radius: var(--radius-round); border: 1px solid var(--rack-shadow); }
 .desk-pedal-name { font-family: var(--mono); font-size: var(--size-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .desk-pedal-does { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .desk-pedal-row:not(.assigned):not(.job) .desk-pedal-does { color: var(--muted); }
@@ -1727,10 +1593,10 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 .desk-msg-head h3 { flex: 1; }
 .desk-msg-row {
   display: grid; grid-template-columns: 7ch minmax(0, 1fr) 80px; align-items: start; column-gap: var(--space-2);
-  min-height: var(--control); padding: var(--space-2); border-radius: var(--radius-box); background: var(--card-low);
+  min-height: var(--control); padding: var(--space-2); border-radius: var(--radius-box);
   border: 1px solid var(--rack-shadow);
 }
-.desk-msg-row.bad { background: var(--refused-ground); border-color: var(--refused-edge); }
+.desk-msg-row.bad { border-color: var(--refused-edge); }
 .desk-msg-row:not(.standing) { opacity: .85; }
 .desk-msg-at { font-family: var(--mono); font-size: var(--size-small); line-height: 20px; color: var(--muted); }
 .desk-msg-words { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 1px; }
@@ -1755,13 +1621,12 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
    the row; what it last said, in a well the row's width, cut. Every part
    one size, whatever it holds. */
 .desk-vis-on { flex: none; width: 152px; height: var(--control); display: flex; align-items: center; justify-content: center; gap: var(--space-2); }
-.desk-vis-on[aria-checked="true"] .desk-led { background: var(--ok); box-shadow: 0 0 8px var(--glow-ok); }
 .desk-vis-show { flex: none; width: 120px; height: var(--control); }
 .desk-vis-field { flex: 1 1 0; min-width: 0; flex-direction: row; align-items: center; gap: var(--space-2); }
 .desk-vis-field .label { flex: none; }
 .desk-vis-pick, .desk-vis-idle {
   flex: 1; min-width: 0; height: var(--control); padding: 0 var(--space-2); border-radius: var(--radius-box);
-  background: var(--ground); border: 1px solid var(--rack-shadow); box-shadow: inset 0 2px 5px var(--well-shade);
+  border: 1px solid var(--rack-shadow);
   font-family: var(--body); font-size: var(--size-body); color: var(--text);
 }
 .desk-vis-idle { flex: none; width: 88px; font-family: var(--mono); font-variant-numeric: tabular-nums; user-select: text; }
@@ -1795,7 +1660,6 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 .desk-stacked .desk-line {
   position: fixed; z-index: 6; top: 0; left: 0; right: 0; height: var(--desk-band); gap: var(--space-2);
   padding: var(--space-2) max(var(--space-2), calc((100% - var(--desk-column)) / 2 + var(--space-2)));
-  background: var(--ground); box-shadow: 0 1px 0 var(--line);
 }
 .desk-stacked .desk-msg { padding: 0 var(--space-3); gap: var(--space-2); }
 /* On a phone the line's words have its room: no clock (Messages has the
@@ -2020,5 +1884,5 @@ html.desk-still { overflow: hidden; }
    the muted grey, 6.7:1 there, rather than the whole key faded to 3.9:1.
    Still in place and the same size; a press says "Edit first". */
 .desk-stacked .desk-key.held, .desk-stacked .desk-unit-key.held {
-  opacity: 1; background: var(--card); color: var(--muted); box-shadow: inset 0 1px 0 var(--edge), 0 2px 0 var(--rack-shadow);
+  opacity: 1; color: var(--muted);
 }

@@ -839,10 +839,39 @@ takes it again when shown: a stream is one of the six connections a browser
 keeps to the agent over HTTP/1.1, which all its tabs of the page share. A
 page of another site cannot open one (the cross-site guard, 403).
 
+## Skins
+
+A skin is a stylesheet chosen per browser, loaded after `style.css` (the UI
+plan's pull request 16). Rack, the desk as the mock-up "Rack" drew it, is
+the default and for now the only one: `skins/rack.css`. A skin holds what a
+skin changes: the palette, every colour either sheet uses, by name (below),
+and the desk's paint, each surface's ground and shading in its states
+(`background`, `box-shadow` and `filter`, under the same
+selectors as in `style.css` and in the same order). `style.css` keeps where
+everything is and how big, the type, the scale, and the comments that say
+what each rule is for; its colours are the skin's names. The page's other
+sheet, the guide's `guide.css`, is not skinned. The choice is
+`sushi-rig.skin` in the browser's storage, read by `skin.js`, a plain
+script `index.html` runs before the body is drawn, so a choice would be the
+page's from its first paint; one the page does not know is Rack, and so is
+storage that refuses. It is said on `<html>` as `data-skin`, which nothing
+reads yet, by design: it is there for the second skin's rules and its
+test of the first paint. Nothing offers
+a choice yet: the second skin brings its own. Moving the paint changed
+nothing drawn: over ten states of the desk (Play, Edit, Messages, the Setlists,
+Rigs and plugins panels, the Pedals list, muted, a plugin off and the engine
+down) at seven sizes (1280x800, 1440x900, 320, 360, 390, 430 and 844
+sideways), every element's computed style was the same before and after,
+none of 29.4 million values differing, and 60 of the 70 screenshots were
+the same bytes, the other ten differing by at most 5 in 255 on a channel,
+less than two runs of the same page differ (`test_ui_skins.py` holds the
+link and the choice; the layout tests hold where everything is).
+
 ## The named values
 
-Every colour in `style.css` is named in its `:root`, once, and a rule names
-a colour, never writes one (#232): no hex, `rgb()`, `rgba()`, `hsl()` or
+Every colour the page's sheets use is named in the skin's `:root`
+(`skins/rack.css`), once, and a rule in either sheet names a colour, never
+writes one (#232): no hex, `rgb()`, `rgba()`, `hsl()` or
 `hsla()`, and no colour by its CSS name, outside `:root`. The page's scripts
 are not held to it and set a few colours of their own: app.js a unit's
 swatch (`SWATCHES`, and the amp card's), visualiser-eq.js its drawing. Until
@@ -868,7 +897,7 @@ nine declarations that changed computed the same on its own. `--ok` is green
 for a part that is up with nothing wrong, the owner's decision of 2 Dec: the desk's lamps, the rig's state word, its Start key, a pedal's light and
 the Visualiser switch use it.
 
-`:root` also holds **the scale** the review set, for rules written from now
+`style.css`'s `:root` holds **the scale** the review set, for rules written from now
 on: five type sizes (`--size-small` 12 px, `--size-body` 14, `--size-strong`
 16, `--size-name` 20, `--size-title` 28), four steps of space (`--space-1`
 to `--space-4`: 4, 8, 12, 16 px), two corners (`--radius-box` 10 px,
@@ -879,7 +908,8 @@ their 22 type sizes and ten control heights, and move onto the scale as each
 screen is rebuilt; rewriting them in place would have changed how the page
 looks, which this change set out not to do.
 
-`tests/test_ui_tokens.py` holds it, reading the sheet as text: no colour
+`tests/test_ui_tokens.py` holds it, reading both sheets as text: no colour
+in `style.css`'s `:root`, every name in the skin's a colour, no colour
 written in a declaration outside `:root` (a hex, `rgb()`, `rgba()`, `hsl()`,
 `hsla()` or a newer colour function, or a colour's CSS name in a property
 that takes a colour; `transparent`, `currentColor`, `inherit` and `none` are

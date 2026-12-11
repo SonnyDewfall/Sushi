@@ -1,8 +1,9 @@
-"""The named values (#232): style.css's colours and its scale.
+"""The named values (#232): the page's colours and its scale.
 
-A rule in style.css names a colour, never writes one: every colour in the
-sheet is in `:root`, once, under a name that says what it is for, and a
-declaration anywhere else writes none of its own -- no hex, no `rgb()`,
+A rule in style.css names a colour, never writes one: every colour the page's
+sheets use is in the skin's `:root` (skins/rack.css, the UI plan's pull
+request 16), once, under a name that says what it is for, and a declaration
+anywhere else, in either sheet, writes none of its own -- no hex, no `rgb()`,
 `rgba()`, `hsl()` or `hsla()` (nor the newer colour functions), and no colour
 by its CSS name (`white`, `red`, `Canvas`). `transparent`, `currentColor`,
 `inherit` and `none` are not colours of the sheet's own and are allowed.
@@ -14,7 +15,7 @@ the page looking the same after they were named was checked in a browser
 once, by comparing every element's computed colours before and after, and is
 not something a test here can hold.
 
-Only style.css is held to it. The page's scripts set colours of their own
+Only style.css and the skin are held to it. The page's scripts set colours of their own
 (app.js a unit's swatch, visualiser-eq.js its drawing), and `guide.css` (the
 Help pages) is a page of its own with a palette of its own.
 """
@@ -70,14 +71,17 @@ mark marktext selecteditem selecteditemtext visitedtext
 """.split())
 
 
-def sheet() -> str:
-    """style.css without its comments, which name issues as #123."""
-    return re.sub(r"/\*.*?\*/", "", (STATIC / "style.css").read_text(encoding="utf-8"), flags=re.S)
+SKIN = "skins/rack.css"
+
+
+def sheet(name: str = "style.css") -> str:
+    """A sheet without its comments, which name issues as #123."""
+    return re.sub(r"/\*.*?\*/", "", (STATIC / name).read_text(encoding="utf-8"), flags=re.S)
 
 
 def root_block(css: str) -> str:
     found = re.search(r":root\s*\{(.*?)\n\}", css, re.S)
-    assert found, "style.css has a :root block"
+    assert found, "the sheet has a :root block"
     return found.group(1)
 
 
@@ -160,7 +164,18 @@ def test_the_check_sees_each_way_of_writing_a_colour_and_nothing_else():
 
 
 def test_no_rule_writes_a_colour_of_its_own():
-    assert written_outside_root(sheet()) == [], "a colour written outside :root: name it there and use the name"
+    for name in ("style.css", SKIN):
+        assert written_outside_root(sheet(name)) == [], f"{name}: a colour written outside :root: name it there"
+
+
+def test_the_palette_is_the_skins_and_style_css_writes_no_colour():
+    """The skin's `:root` names every colour (the UI plan's pull request 16):
+    style.css's holds the scale and the type, and writes none, so a second
+    skin is a second list of the same names."""
+    assert [f"{name}: {value}" for name, value in declared(sheet()).items() if colours_written(name, value)] == []
+    palette = declared(sheet(SKIN))
+    assert palette and all(colours_written(name, value) for name, value in palette.items()), \
+        [name for name, value in palette.items() if not colours_written(name, value)]
 
 
 def test_a_colour_is_named_once():
@@ -170,7 +185,7 @@ def test_a_colour_is_named_once():
     up with nothing wrong. A colour in `:root` is written as a hex, `rgb()`
     or `rgba()`, the forms compared here."""
     colours: dict[str, list[str]] = {}
-    for name, value in declared(sheet()).items():
+    for name, value in declared(sheet(SKIN)).items():
         if colours_written(name, value):
             key = canonical(value)
             assert key, f"{name}: {value} is a colour this test cannot compare: write it as a hex or rgba()"
@@ -183,8 +198,8 @@ def test_every_name_a_rule_uses_is_declared():
     """`var(--typo)` is no error to a browser: the property is dropped and the
     element takes whatever it inherits, silently. A name used with a fallback
     (`var(--dock-top, 56px)`) is one the page's script sets, and is left."""
-    css = sheet()
-    names = set(declared(css)) | set(re.findall(r"(--[\w-]+)\s*:", css))
+    css = sheet() + sheet(SKIN)
+    names = set(declared(sheet())) | set(declared(sheet(SKIN))) | set(re.findall(r"(--[\w-]+)\s*:", css))
     used = set(re.findall(r"var\(\s*(--[\w-]+)\s*\)", css))
     assert sorted(used - names) == []
 

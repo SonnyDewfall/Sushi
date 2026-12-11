@@ -238,8 +238,11 @@ def test_one_bad_profile_file_is_a_problem_not_a_500(tmp_path):
 def test_the_ui_files_are_in_the_package_data_a_wheel_carries():
     """`add_static` serves them from the installed package, so a non-editable
     install must carry every one: each file must match a package-data glob.
-    (A wheel built from this tree was checked to hold them, 2026-11-02.)"""
-    import fnmatch
+    (A wheel built from this tree was checked to hold them, 2026-11-02.)
+    Matched as setuptools matches: `*` stops at a `/` (glob's, not
+    fnmatch's, whose `*` let `ui/static/*.css` take `skins/rack.css`, which
+    a wheel then left out: the review of #362)."""
+    import glob
 
     import tomllib
 
@@ -259,12 +262,15 @@ def test_the_ui_files_are_in_the_package_data_a_wheel_carries():
                             "ui/static/icons/icon-512.png", "ui/static/icons/icon-maskable-512.png",
                             "ui/static/icons/icon-maskable.svg", "ui/static/icons/icon.svg",
                             "ui/static/index.html", "ui/static/manifest.webmanifest", "ui/static/rig.js",
-                            "ui/static/screensaver.js", "ui/static/style.css",
+                            "ui/static/screensaver.js",
+                            # The skin (the UI plan's pull request 16): its choice, and Rack.
+                            "ui/static/skin.js", "ui/static/skins/rack.css", "ui/static/style.css",
                             "ui/static/vendor/butterchurn-2.6.7/LICENSE", "ui/static/vendor/butterchurn-2.6.7/SOURCE.txt",
                             "ui/static/vendor/butterchurn-2.6.7/butterchurn.min.js",
                             "ui/static/visualiser-eq.js", "ui/static/visualiser-presets.js", "ui/static/visualiser-tap.js",
                             "ui/static/visualiser.js"]
-    assert [f for f in files if not any(fnmatch.fnmatch(f, g) for g in globs)] == []
+    carried = {name for g in globs for name in glob.glob(g, root_dir=package)}
+    assert [f for f in files if f not in carried] == []
 
 
 def test_profiles_are_served_flattened_with_no_rig_needed():
@@ -353,8 +359,8 @@ def test_the_ui_files_are_plain_and_need_no_build():
     # The visualiser's own files too (#176); its vendored butterchurn is
     # test_ui_visualiser.py's to check. Its line about where it runs names
     # http://localhost in words, which fetches nothing.
-    own = ("index.html", "app.js", "rig.js", "style.css", "screensaver.js", "visualiser.js", "visualiser-presets.js",
-           "visualiser-tap.js", "visualiser-eq.js")
+    own = ("index.html", "app.js", "rig.js", "style.css", "skin.js", "skins/rack.css", "screensaver.js", "visualiser.js",
+           "visualiser-presets.js", "visualiser-tap.js", "visualiser-eq.js")
     for name in own:
         text = (UI_DIR / name).read_text(encoding="utf-8").replace("at http://localhost:", "")
         assert "http://" not in text.replace("http://www.w3.org/2000/svg", "") and "https://" not in text, name
