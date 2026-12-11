@@ -283,7 +283,12 @@ def test_every_committed_channel_sits_on_its_profiles_controls():
 
 # --- in Sushi -----------------------------------------------------------------
 
-needs_sushi = pytest.mark.skipif(not SUSHI.exists(), reason="needs the Sushi binary")
+# And the rig's plugins/: every config the compiler writes has the master's
+# limiter in it, which Sushi loads from there, as it does every plugin here.
+needs_sushi = pytest.mark.skipif(
+    not SUSHI.exists() or not (ROOT / "plugins").is_dir(),
+    reason="needs the Sushi binary and the rig's plugins",
+)
 
 # Each pedal set to do what it is for, in the rig file's 0 to 1, from the
 # profile's own controls where it has them: Mix and Repeats at the travel
