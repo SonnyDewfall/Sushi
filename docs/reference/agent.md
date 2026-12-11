@@ -547,13 +547,15 @@ as it was before this request: read `/live`. A `502` carries it whenever the
 change, or any undo or put-back of it, may have landed, or certainly left the
 rig partly changed: a change not held after it was sent twice and read back;
 one Sushi did not confirm in time that a reading could not show unapplied
-(`live.LiveUncertain`); Sushi going away once a change was under way; an add,
-remove or move Sushi confirmed whose read-back is not what was meant; a
-`/live/parameters` batch with a parameter it could not put back; an undo's
-plugin, put back, that could be neither set as it was nor removed again; and a
-move, add or remove of a plugin and its copy to stereo left anything but as
-it was, the answer naming each state the pair may be in ("…: either 'x' and
-its copy moved together, or nothing moved: read /live"). A `502` has no code
+(`live.LiveUncertain`); Sushi going away once a change was under way; an add
+or remove Sushi confirmed whose read-back is not what was meant; a
+`/live/parameters` batch with a parameter it could not put back (a `503`, the
+pool full, is then a `502` too); an edit whose dip could not put the master
+back (the same); an undo's plugin, put back, that could be neither set as it
+was nor removed again; and a move, add or remove of a plugin and its copy to
+stereo left anything but as it was, the answer naming each state the pair may
+be in ("…: either nothing moved, or 'x' and its copy moved together: read
+/live"). A `502` has no code
 only when the rig is certainly as it was: a refusal, so a page can tell the
 two apart. Two are a known gap, uncoded though they may come after a command
 landed: a `TimeoutError` raised by the call itself, and a raw gRPC error elkpy
@@ -905,9 +907,9 @@ live switch), a later dip puts a level back, or a
 lifecycle command succeeds. **A save while it stands** writes `level` as the
 master's, not the floor, and says so in the answer's `master`; once the player
 has set the master again, a save writes theirs. After an edit that failed, the
-answer's reason says both, as the edit's own error: a 504 stays a 504 with the
-call it left running, so its connection, a pedal's included, is closed only
-once that call returns. **Not run against a live Sushi**: the order of the
+answer's reason says both, as the edit's own error, with `code: "not_held"`:
+a 504 stays a 504 with the call it left running, so its connection, a pedal's
+included, is closed only once that call returns, and a 503 is a 502. **Not run against a live Sushi**: the order of the
 calls and every failure above are shown against the fakes only, and nothing of
 it has been heard.
 

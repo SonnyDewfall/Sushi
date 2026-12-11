@@ -1826,6 +1826,37 @@ def test_a_batch_of_parameters_with_one_not_put_back_is_not_held(put_back, said)
     assert fake.info["reverb"]["Mix"]["value"] == 0.5, "left as the set left it"
 
 
+def test_a_batch_whose_put_back_finds_the_pool_full_is_not_held():
+    """Mix set, then Size and Mix's put-back both a pool-full 503 (`_sushi`'s,
+    stood in for by the fake raising it): Mix is left changed, so not a 503,
+    which the page takes for a refusal, but a 502 `not_held` (#367's
+    re-review)."""
+    from aiohttp import web
+
+    full = "8 calls to Sushi have not returned (test)"
+
+    class Full(FakeLive):
+        def __init__(self):
+            super().__init__()
+            self.info["reverb"]["Size"] = {"automatable": True, "value": 0.2,
+                                           "min_domain_value": 0.0, "max_domain_value": 1.0}
+            self.sets = 0
+
+        def set_parameter(self, connection, processor, parameter, value):
+            self._enter("set_parameter", connection, processor, parameter, value)
+            self.sets += 1
+            if self.sets > 1:
+                raise web.HTTPServiceUnavailable(reason=full)
+            self.info[processor][parameter]["value"] = value
+
+    agent, fake = live_agent(Full())
+    status, answer = call(agent, "POST", "/live/parameters",
+                          json={"processor": "reverb", "parameters": {"Mix": 0.5, "Size": 0.9}})
+    assert (status, answer.get("code")) == (502, "not_held"), answer
+    assert answer["reason"] == f"reverb Size: {full}; could not put back Mix ({full}): read /live"
+    assert fake.info["reverb"]["Mix"]["value"] == 0.5
+
+
 class _NeverConfirms:
     """elkpy's controller, as tests/test_live_set.py stands it in, for a Sushi
     that answers a set and never confirms it. `reads` is what reading the

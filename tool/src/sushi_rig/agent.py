@@ -3325,10 +3325,15 @@ class Agent:
                 # `_connected` closes the connection after, a pedal's origin
                 # included) and on the request.
                 _keep_pending(request, exc)
-                combined = type(exc)(reason=f"{exc.reason}; and {problem}")
+                # A master left down is a rig not as it was, whatever the
+                # edit did: `not_held`, and a pool-full 503, a refusal to the
+                # page, is a 502 (#367's re-review).
+                kind = web.HTTPBadGateway if exc.status == 503 else type(exc)
+                combined = kind(reason=f"{exc.reason}; and {problem}")
                 for kept in ("pending", "agent_code", "agent_extra"):
                     if hasattr(exc, kept):
                         setattr(combined, kept, getattr(exc, kept))
+                combined.agent_code = "not_held"
                 raise combined from exc
             raise
         else:
@@ -3445,7 +3450,8 @@ class Agent:
         the ones already set are put back to what they were, in reverse, and
         the error is raised in its own class (502, or 504 with its
         `pending`), saying what was put back; one that cannot be put back is
-        said too. One that did not answer may or may not have been applied,
+        said too, and makes a 502 or a pool-full 503 a 502 `not_held`
+        (#367). One that did not answer may or may not have been applied,
         and is left as it is, said; after one, nothing more is sent through
         the stuck connection. What is left changed this way is not logged,
         and the answer says to read /live. Held to the master volume's top and
@@ -3499,17 +3505,19 @@ class Agent:
                     said.append(f"could not put back {', '.join(stuck)}: read /live")
                 if not done:
                     said.append("nothing else had been set")
-                raised = type(exc)(reason="; ".join(said))
+                # One not put back leaves the rig changed, or perhaps changed,
+                # so a pool-full 503, a refusal to the page, is a 502 then
+                # (#367's re-review).
+                raised = (web.HTTPBadGateway if stuck and exc.status == 503 else type(exc))(reason="; ".join(said))
                 if pending is not None:
                     raised.pending = pending
                 for kept in ("agent_code", "agent_extra"):  # a `not_held` stays one, as the dip's does
                     if hasattr(exc, kept):
                         setattr(raised, kept, getattr(exc, kept))
                 if stuck and raised.status == 502:
-                    # One not put back leaves the rig changed, or perhaps
-                    # changed: not a refusal, whatever the set's own 502
-                    # was (#367's review). A 504 says "may or may not"
-                    # already, and is left as it is.
+                    # Not a refusal, whatever the set's own 502 was (#367's
+                    # review). A 504 says "may or may not" already, and is
+                    # left as it is.
                     raised.agent_code = "not_held"
                 raise raised from exc
             done.append(parameter)
@@ -3736,11 +3744,17 @@ class Agent:
             if isinstance(again, web.HTTPException):
                 _keep_pending(request, again)
             said = getattr(again, "reason", None) or str(again)
+            # A removal that may have landed leaves the plugin there or not
+            # (#367's re-review): a 504, or a 502 `not_held`.
+            unsure = isinstance(again, web.HTTPException) and (
+                again.status == 504 or getattr(again, "agent_code", None) == "not_held")
+            where = (f"{addition.name!r} may or may not still be on {addition.track!r}" if unsure
+                     else f"{addition.name!r} is on {addition.track!r}")
+            fix = "Read /live, and remove it if it is there," if unsure else "Remove it,"
             self._unconfirmed(request, (
                 f"{what} but could not set it as it was ({exc.reason}), and removing it again failed "
-                f"too ({said}): {addition.name!r} is on {addition.track!r}, perhaps bypassed and with some "
-                f"of its values at the plugin's defaults, and the log does not have it. Remove it, or "
-                f"restart the rig"), "not_held")
+                f"too ({said}): {where}, perhaps bypassed and with some of its values at the plugin's "
+                f"defaults, and the log does not have it. {fix} or restart the rig"), "not_held")
         self._unconfirmed(request, (
             f"{what} but could not set it as it was ({exc.reason}), so it was removed again: "
             f"nothing was put back, and {addition.track!r} is as it was"))

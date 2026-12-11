@@ -1251,8 +1251,13 @@ def test_a_put_back_plugin_left_on_the_rig_is_not_held_and_one_removed_again_is_
         assert fake.chains["guitar"] == ["comp", "guitar_send"]
         return
     assert body.get("code") == "not_held", body
-    said = unconfirmed if removing == "unconfirmed" else "Sushi said no"
-    assert f"removing it again failed too ({said}): 'drive' is on 'guitar'" in body["reason"]
+    if removing == "unconfirmed":  # the remove may yet land (#367's re-review)
+        assert f"removing it again failed too ({unconfirmed}): 'drive' may or may not still be on 'guitar', " \
+            in body["reason"]
+        assert body["reason"].endswith("Read /live, and remove it if it is there, or restart the rig")
+    else:
+        assert "removing it again failed too (Sushi said no): 'drive' is on 'guitar', " in body["reason"]
+        assert body["reason"].endswith("Remove it, or restart the rig")
     assert fake.chains["guitar"] == ["comp", "drive", "guitar_send"]
 
 
@@ -1275,6 +1280,24 @@ def test_an_edit_sushi_confirmed_but_read_back_otherwise_is_not_held(how, route,
         setattr(fake, how, True)
     status, answer = call(agent, "POST", route, json=body)
     assert status == 502 and answer.get("code") == code, answer
+    assert log(agent) == []
+
+
+def test_a_remove_sushi_confirmed_that_leaves_the_plugin_on_another_track_is_not_held():
+    """The track reads back as meant, but the plugin is still on the rig,
+    elsewhere: a confirmed command changed the rig, so `not_held` (#367's
+    re-review)."""
+    agent, fake = edit_agent()
+    removed = fake.remove
+
+    def moved_instead(connection, removal):
+        removed(connection, removal)
+        fake.chains["aux"].append(removal.processor)
+
+    fake.remove = moved_instead
+    status, body = call(agent, "POST", "/live/remove", json={"processor": "drive"})
+    assert (status, body.get("code")) == (502, "not_held"), body
+    assert body["reason"] == "Sushi confirmed it removed 'drive' from 'guitar', but it is still on the rig"
     assert log(agent) == []
 
 
