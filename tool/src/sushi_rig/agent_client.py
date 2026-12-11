@@ -257,9 +257,9 @@ def lifecycle_result(status: int, body: Any) -> tuple[int, str, str]:
 
 def status_text(health: dict[str, Any]) -> str:
     """`status` from the agent's /health: what `status` prints from the state
-    file, then each child the agent saw crash and each problem it found (a
-    lost group holder, a start that left processes), which the state file
-    cannot say. Pure.
+    file, then each child the agent saw crash, the sleep lock lost (B6) and
+    each problem it found (a lost group holder, a start that left
+    processes), which the state file cannot say. Pure.
 
     A crash of a child the rig no longer starts (`state.RETIRED_CHILDREN`,
     the tuner, #262) is left out: only an agent from before then could
@@ -279,6 +279,14 @@ def status_text(health: dict[str, Any]) -> str:
         how = f"killed by {crash['signal']}" if crash.get("signal") else f"exited {crash.get('returncode')}"
         lines.append(f"  CRASHED    {crash.get('name')} (pid {crash.get('pid')}) {how} at {crash.get('at')}"
                      f"{' — see ' + crash['log'] if crash.get('log') else ''}")
+    lost = supervisor.get("sleep_lock_lost")
+    if isinstance(lost, dict):
+        # The sleep lock's exit (B6): not a crash, but what it means is not
+        # in the state file's "(DEAD)".
+        how = f"killed by {lost['signal']}" if lost.get("signal") else f"exited {lost.get('returncode')}"
+        lines.append(f"  NO LOCK    {lost.get('name')} (pid {lost.get('pid')}) {how} at {lost.get('at')}: "
+                     f"{lost.get('means') or 'nothing keeps the machine awake'}"
+                     f"{' — see ' + lost['log'] if lost.get('log') else ''}")
     for problem in supervisor.get("problems") or []:
         lines.append(f"  PROBLEM    {problem.get('message')}")
     if supervisor.get("note"):

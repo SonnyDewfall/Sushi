@@ -11652,6 +11652,158 @@ the old test failed 2 of 2 with the CI's error, and the new one passes with
 passed 20 of 20 there: the race needs a slower runner than this one).
 *(2026-12-10)*
 
+**Flaky tests on master: a second counted from the page's load.**
+`test_the_meters_are_read_only_while_a_take_runs_on_the_stage_and_cost_nothing_after`
+counted the record bar's reads of `/record/levels` over "one second" from
+every request the page had made since it loaded, so the reads made while
+the meters appeared, and any while the test's thread was behind the page,
+were counted too (CI, #341's browser shard 3: 14 where 5 to 12 is the
+claim). It now counts by the page's own clock: the reads whose start falls
+within a second from the moment the meters show (resource timing, cleared
+then). The claim is unchanged, 5 to 12. With the test's thread held 0.5 s
+behind the page, the old count was 15 in 2 runs of 2; the new one passed
+(9 or 10 reads, also at 1 s behind), and 20 runs of 20 under 4 busy loops.
+*(2026-12-09)*
+
+*A writer slow to start, read as a second dropout.*
+`test_a_stalled_writer_loses_frames_from_every_stem_alike_and_says_so`
+stalls the recorder's writer and pushes a second of audio at once,
+expecting one dropout at the end: the files hold the take's first frames,
+row for row. Under load the writer thread sometimes took its first block
+only after the ring had overflowed; that freed room, so the producer
+kept what fitted after a gap, and the files held a second stretch from
+later in the take (4 runs of 30 failed under 4 busy loops, "row for
+row"; every time with the writer's first pull held until the ring had
+overflowed). The recorder did what it should, a gap recorded where it
+was; the test now pushes the first block, waits until the writer has
+taken it and stalled, then pushes the rest, and keeps its claim as it
+was. 40 runs of 40 under 4 busy loops; with the writer's first pull 0.3 s
+late, 2 of 2. *(2026-12-09)*
+
+**A dropout in the middle of a take, held to its own expectation.** What
+the stalled-writer test used to fall into by chance, a writer that comes
+back after the ring has overflowed and a take that goes on, was right and
+then untested. `test_a_dropout_mid_take_leaves_every_stem_the_audio_without_its_gap_row_for_row`
+drives it on purpose: the writer is held on a block mid-take, a ringful is
+kept and 30 blocks after it are lost, the writer is let go, and the rest
+of two seconds is pushed only as fast as the writer makes room. Both stems
+are the audio with the one reported gap taken out, row for row, and
+`dropouts()` says where and how much. With the ring's gap moved one block
+later, it fails; 40 runs of 40 under 4 busy loops. The stalled-writer test
+lets its writer go and stops the recorder in a `finally`, so a failed
+assertion no longer leaves the writer thread held. *(2026-12-10)*
+
+**/health frozen before the change the test makes, not after it.**
+`test_ui_desk_library.py`'s
+`test_nothing_moves_through_play_an_armed_key_and_a_song_playing` failed 2
+runs in 10 on master: Go, pressed after the setlist was played from
+elsewhere, said "Playing" where "Changed elsewhere" was asked for.
+`frozen_health` routed /health and waited, in `expect_response`, for a
+response: when one of the page's polls was already in flight, its own
+answer was that response, and nothing was frozen yet. The test played the
+setlist, the page read /health again at once, through the route for the
+first time, and the route froze what the agent said then: playing. The
+page drew it and sent Go on the same base the agent had, so Go was taken.
+`frozen_health` now waits, pumped, for a read of the page's own (its
+`x-sushi-rig-page` header) to come through the route; the page reads
+/health one at a time, so none of its reads is in flight unrouted after
+that. With the page's polls answered 0.6 s late and the route's own read
+at once, the old helper failed 7 runs in 10 with CI's words, each time on
+a response the route had not seen; the new one passed 6 of 6, 22 of 22
+under 4 busy loops without the delay, and the file 36 of 36. Not covered: `held_reads`' /setlists/<name> has the same
+shape (a read in flight when it is routed is answered by the agent), not
+seen to fail. *(2026-12-11)*
+
+**The laptop kept awake while a rig is up (rig review of 4 Dec, B6).**
+*Before:* nothing held logind off while a rig played, so the laptop sleeping,
+idling into suspend or suspending when its lid closed stopped the sound;
+doctor's `lid` check said what the lid would do, but only `/doctor` and the
+command showed it. *Now:* `up` and the agent plan a first child, the sleep
+lock (`sleep-lock` in the state file): `systemd-inhibit --no-ask-password
+--what=sleep:idle:handle-lid-switch --who=sushi-rig --why="a rig is up"
+--mode=block sleep infinity`, in the rig's group, so `down` releases it with
+the rest. It is optional: one that will not start, or that logind refuses
+(`--no-ask-password`: refused at once, never a prompt nobody sees), leaves a
+rig that plays. Its exit is never a crash, which the page would show as the
+rig broken: it is `/health`'s `agent.supervisor.sleep_lock_lost`, whose
+`means` is that nothing now stops the machine sleeping, said once on the
+agent's stderr, and, when it went during the start, `up`'s warning. On the
+page, from rig.js as it is, that is the Start notice's "· 1 warning" and its
+text, and nothing else: no lamp, no Broken band, the Rig plate up. Doctor's
+`lid` check tells the rig's own lock from a desktop's (a desktop's still
+named, unverified: no desktop tried), and `/health`'s `agent.lid` is that
+check, never waited for: the last look, or `unchecked` "looking" before the
+first, looked at again on a thread of its own, one look at a time, on the
+first `/health` 30 s after the last and on the first after the lock starts
+or goes; a look that fails is `unchecked`, not a 500. With no logind to say
+what the lid does, who holds it is not asked either (up to four `busctl`
+calls become two). Tested with stand-ins: the plan (first, optional, the
+exact command, none without asking), `prepare_launch` planning it for a real
+frozen rig, the lock in the agent's group and released by `down`, a refused
+lock and a missing `systemd-inhibit` each leaving a rig that plays, a lock
+refused or killed kept out of `crashed` and forgotten by the next start, a
+failed start not listing it beside its cause, the lamps, the Rig plate,
+Broken and the message line given the `/health` a refused lock makes (shown
+failing with the lock in `crashed`: Agent lamp red, "Sleep-lock exited"),
+the Start notice, the lid check with the rig's lock alone and beside a
+desktop's, and `/health` not held by a slow look (shown failing with the
+look waited for), one look at a time, a failed look, and looking again when
+the lock changes. The re-review: `down` forgets a lost lock, its loss is
+pushed to the pages, `sushi-rig status` prints it (`NO LOCK`, with its
+meaning and log) and the play log has it as a `child_exit`, each shown
+failing without it. With it, from #336's review: a MIDI port failing again
+soon after its reading again was said is said again (it was counted and not
+said, leaving "read again" the last line over dead pedals), and reading
+again is a read that did not fail (the listener's new `on_reading`), not
+the port opening, so a port that opens and fails its first read every time
+is one line, not two every 5 s; each shown failing on the code before. The
+amp restart's comments say the pid it returns may be an unlinked Carla's
+that would not stop. **Not run**: a real
+logind. Whether polkit grants the lock to the agent as a user service, which is in no login session (this
+machine's polkit defaults give `inhibit-block-sleep` and
+`inhibit-handle-lid-switch` to active and inactive sessions only), whether
+`systemd-inhibit` lets go on `down`'s SIGINT, and what closing the lid then
+does, all need the real rig. *(2026-12-08)*
+
+**The amp's patchbay links checked, and three silent failures said (#274;
+rig review of 4 Dec, B2c, B2d, B2f).** *Before:* `up`'s link check looked
+for a rig node's own name among the children running, so every link to or
+from the amp's `NAM` was dropped as a child not running, even with the amp
+up. A Sushi stopped or hung kept its port open, so `GET /live` waited 20 s
+while the page showed a rig up and the guitar was silent. A PipeWire
+restarted left every child alive with no ports in the graph, and a
+PipeWire stopped was silence, both with /health green. A disk that filled
+mid-take was said only in the take's folder once it was stopped, and a
+RECORD with seconds of room started. *Now:* a rig node is taken to the
+child that owns it (`patchbay.child_of_node`, shared with `doctor`), so the
+amp's links are waited for and said while it runs and left out while it
+does not; after an amp restart its own links are left to the wiring look.
+Before `GET /live` connects, the agent asks Sushi its version on a channel
+of its own with a 2 s gRPC deadline (`live.answers`): no answer is 504
+"Sushi is not answering", remembered for /health; the reads and changes
+keep their 20 s. While a held rig plays, the supervisor runs `pw-dump`
+every 5 s (2 s allowed): two looks in a row with no `sushi` node, or no
+answer, are a supervisor problem of kind `graph`, said and pushed to the
+pages, and a good look clears it; no `pw-dump`, or a look that fails, says
+nothing. A recording status carries the writer's `error` and the
+`lost_frames` so far, as the stop will say them, and the recorder's log
+says the failure once; a RECORD with under 60 s of room for the take's
+stems is refused, 409 `space`. Each fix was shown failing with it taken
+out, and every mutant of the new code tried was caught. The probe makes
+its one call with gRPC alone, by its name in elkpy's proto, not through
+elkpy's stubs: it first took them from where elkpy 1.3.0 compiles them
+(`sushicontroller.sushi_proto`), which 1.4.0 does not have, so in a
+container with 1.4.0 every `GET /live` was a 502 (5 tests failed; the
+stand-ins in the agent's tests hid it). **Not run**: any
+of it on the rig. The probe was shown against a listener that never
+answers, a closed port and a gRPC server under Sushi's names that answers
+or holds the call, with elkpy 1.3.0 and 1.4.0, and in the container
+against the real Sushi (the tuner's tests), not a SIGSTOPped Sushi; the graph look was read
+from a recorded `pw-dump` and stand-ins, not a PipeWire restarted under a
+rig; no disk has been filled under a real take. The page shows the graph
+problem as the supervisor's fault on the Agent lamp and does not yet word
+the record bar's `error` or `space`. *(2026-12-08)*
+
 **The agent keeps the setlist through a stop.** The page's own copy of
 the setlist playing (above, in this browser only) is replaced by the
 agent's. When a `down` the agent runs stops a rig playing a setlist, it
