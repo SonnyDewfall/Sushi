@@ -903,16 +903,6 @@ def test_an_armed_reload_is_let_go_by_escape_the_focus_another_arm_a_screen_chan
         expect(rkey(p)).to_have_text("Reload")
         chan_key(p, "remove").press("Escape")
         arm()
-        p.evaluate("() => { location.hash = '#rack'; }")
-        expect(p.locator("html")).not_to_have_class(re.compile(r"\bon-desk\b"))
-        expect(p.locator(".reload-ask")).to_have_count(0)
-        p.evaluate("() => { location.hash = '#desk'; }")
-        expect(p.locator("html")).to_have_class(re.compile(r"\bon-desk\b"))
-        if not panel(p).is_visible():
-            opened(p, "vocal")
-        expect(rkey(p)).to_have_text("Reload")
-        expect(line(p)).not_to_have_text(re.compile("press Reload again"))
-        arm()
         p.locator(".desk-play").click()  # Play closes the panel and lets it go
         closed(p)
         expect(line(p)).not_to_have_text(re.compile("press Reload again"))
@@ -981,10 +971,6 @@ def test_unsaved_work_is_asked_for_first_and_a_reload_the_agent_asks_about_arms_
         expect(rkey(p)).to_have_text("Restart?")
         expect(line(p)).to_have_text(re.compile(r"^Reloading electric_board restarts it.*: press Reload again$"))
         assert sent[-1] == {"restart": False, "rig": "electric_board"} and len(reloads(s)) == 1
-        p.evaluate("() => { location.hash = '#rack'; }")
-        expect(p.locator(".zone-status")).to_be_visible()
-        expect(p.locator(".reload-ask")).to_have_count(0)
-        p.evaluate("() => { location.hash = '#desk'; }")
         p.unroute_all(behavior="wait")
         page.close()
 
@@ -1037,15 +1023,8 @@ def test_an_agents_restart_question_answered_after_the_panel_closed_is_not_kept_
         expect(rkey(p)).not_to_have_class(re.compile(r"\barmed\b"))
         p.keyboard.press("Escape")
         closed(p)
-        # The rack: no question left over, and the edit's Reload offered again.
-        p.evaluate("() => { location.hash = '#rack'; }")
-        expect(p.locator(".zone-status")).to_be_visible()
-        expect(p.locator(".reload-ask")).to_have_count(0)
-        expect(p.locator(".reload-offer")).to_be_visible()
-        expect(p.locator(".reload-result")).to_contain_text("Not reloaded")
         settled(p)
         assert len(sent) == 1 and reloads(s) == []
-        p.evaluate("() => { location.hash = '#desk'; }")
         p.unroute_all(behavior="wait")
         page.close()
 
@@ -1208,23 +1187,12 @@ def test_a_setting_changed_on_the_desk_is_the_old_pages_and_the_other_way_round(
         v.locator("[name=desk-vis-look]").select_option("random-eq")
         until(lambda: stored(p)["look"] == "random-eq")
         assert vstate(p)["look"] == "random-eq" and vstate(p)["idle"] == 30
-        # The old page's foot line shows the same, in this page and after a reload.
-        p.evaluate("() => { location.hash = '#rack'; }")
-        expect(p.locator("#visualiser-on")).to_be_checked()
-        expect(p.locator("#visualiser-idle")).to_have_value("30")
-        expect(p.locator("#visualiser-look")).to_have_value("random-eq")
-        # And a change there shows on the desk.
-        p.locator("#visualiser-on").uncheck()
-        p.locator("#visualiser-look").select_option("random-mono")
-        p.evaluate("() => { location.hash = '#desk'; }")
-        if not vis(p).is_visible():
-            p.locator(".desk-load-well").click()
-        expect(switch(p)).to_have_attribute("aria-checked", "false")
-        expect(vis(p).locator("[name=desk-vis-look]")).to_have_value("random-mono")
+        # Kept in this browser: the same after a reload.
         p.reload()
         expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
         p.locator(".desk-load-well").click()
-        expect(vis(p).locator("[name=desk-vis-look]")).to_have_value("random-mono")
+        expect(switch(p)).to_have_attribute("aria-checked", "true")
+        expect(vis(p).locator("[name=desk-vis-look]")).to_have_value("random-eq")
         expect(vis(p).locator("[name=desk-vis-idle]")).to_have_value("30")
         page.close()
 

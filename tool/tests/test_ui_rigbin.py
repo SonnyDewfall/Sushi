@@ -1,8 +1,9 @@
-"""Deleting a rig from the rack's picker (#129), and the one Undo that puts it
-back (#209).
+"""Deleting a rig (#129), and the one Undo that puts it back (#209): from the
+rack's picker until the switch, from the desk's Rigs tab since (the UI
+plan's pull request 14; test_ui_desk_library.py has that tab's own tests).
 
 Two layers, as test_ui.py has them: rig.js's decisions imported into a bare
-page, then the rack driven in Chromium against a real agent over the fake of
+page, then the desk driven in Chromium against a real agent over the fake of
 `ui_fake.py` with a checkout in a temporary folder (`Served(save=True)`):
 the agent's real POST /rigs/{name}/delete and POST /undo move real files there.
 The rigs beside the fake's own are `ui_fake.RIG_FILE` under other names, three
@@ -27,6 +28,7 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
+from test_ui_desk_library import key, lib_page, line, open_tab  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
 from ui_fake import RIG_FILE, Served  # noqa: E402
 
@@ -68,24 +70,6 @@ def pause_clock(p):
     only by `p.clock.run_for`, however long a step of the test takes.
     (test_ui_takes.py's notices are timed on it.)"""
     p.clock.pause_at(p.evaluate("() => Date.now()") / 1000 + 1)  # Playwright's Python clock takes seconds
-
-
-def rack(browser, served, width=1280):
-    page = Page(browser, served.url + "/#rack", width=width)
-    page.page.wait_for_selector(".rig-row")
-    return page
-
-
-def row(p, name):
-    return p.locator(f'.rig-row[data-rig="{name}"]')
-
-
-def delete(p, name):
-    row(p, name).get_by_role("button", name=f"Delete {name}", exact=True).click()
-
-
-def undo_button(p):
-    return p.locator("button.undo")
 
 
 # --------------------------------------------------------------------------- #
@@ -144,65 +128,48 @@ def test_a_notice_that_worked_goes_after_its_time_and_a_refusal_never(blank):
 # The rack, in the browser
 # --------------------------------------------------------------------------- #
 
-def test_the_running_rigs_delete_is_off_with_the_reason_on_hover(browser, bin_served):
-    page = rack(browser, bin_served)
-    p = page.page
-    button = row(p, "electric_board").locator(".rig-del")
-    expect(button).to_be_disabled()
-    # #209: the reason is the button's title, not a paragraph under the list.
-    expect(button).to_have_attribute("title", "electric_board is the running rig, so it cannot be deleted: "
-                                     "switch to another rig, or stop it, first.")
-    expect(p.locator("#rig-del-why")).to_have_count(0)
-    expect(row(p, "clean").locator(".rig-del")).to_be_enabled()
-    page.close()
+def desk_rigs(browser, served):
+    """The desk in Edit, its Rigs tab open from the Rig plate's name (the
+    switch, the UI plan's pull request 14: the rack's rig list went)."""
+    page = lib_page(browser, served, edit=True)
+    open_tab(page.page, "rig", "rigs")
+    return page
+
+
+def rig_row(p, name):
+    return p.locator(f'#desk-panel [data-rig="{name}"]')
 
 
 def test_the_running_rigs_row_follows_a_switch_made_elsewhere(browser, bin_served):
     """A switch from a pedal or another page: the page reads /rigs again
-    when /health says the run changed, and the agent says which row."""
-    page = rack(browser, bin_served)
+    when /health says the run changed, and the agent says which row. On the
+    desk's Rigs tab: the running rig's Delete is off, saying why."""
+    page = desk_rigs(browser, bin_served)
     p = page.page
-    expect(row(p, "electric_board").locator(".rig-del")).to_be_disabled()
+    expect(key(p, "r:del:electric_board")).to_have_attribute("title", re.compile("running rig"))
+    expect(key(p, "r:del:clean")).not_to_have_attribute("title", re.compile("running rig"))
     save = bin_served.save
     save.write_state({**save.state, "config_name": "clean", "rig": "config/rigs/clean.yaml"})
-    expect(row(p, "clean").locator(".rig-del")).to_be_disabled()
-    expect(row(p, "electric_board").locator(".rig-del")).to_be_enabled()
-    expect(row(p, "clean").locator(".rig-del")).to_have_attribute("title", re.compile("clean is the running rig"))
-    page.close()
-
-
-def test_delete_moves_the_file_out_at_once_and_undo_moves_it_back(browser, bin_served):
-    page = rack(browser, bin_served)
-    p = page.page
-    before = (rigs_dir(bin_served) / "clean.yaml").read_bytes()
-    delete(p, "clean")
-    expect(row(p, "clean")).to_have_count(0)
-    assert p.locator(".confirm").count() == 0, "no confirm: Undo takes it back"
-    assert not (rigs_dir(bin_served) / "clean.yaml").exists()
-    [entry] = binned(bin_served)
-    assert entry.startswith("clean-")
-    expect(p.locator(".bin-offers, .undo-delete, .rig-deleted")).to_have_count(0)
-    expect(undo_button(p)).to_have_attribute("title", "Undo delete clean")
-    undo_button(p).click()
-    expect(p.locator(".activity .undo-said strong")).to_have_text("Undone: delete clean")
-    expect(row(p, "clean")).to_have_count(1)
-    assert (rigs_dir(bin_served) / "clean.yaml").read_bytes() == before
-    assert binned(bin_served) == []
+    expect(key(p, "r:del:clean")).to_have_attribute("title", re.compile("running rig"))
+    expect(key(p, "r:del:electric_board")).not_to_have_attribute("title", re.compile("running rig"))
     page.close()
 
 
 def test_two_deletes_are_undone_newest_first(browser, bin_served):
-    page = rack(browser, bin_served)
+    page = desk_rigs(browser, bin_served)
     p = page.page
-    delete(p, "clean")
-    expect(row(p, "clean")).to_have_count(0)
-    delete(p, "accustomed")
-    expect(row(p, "accustomed")).to_have_count(0)
-    undo_button(p).click()
-    expect(row(p, "accustomed")).to_have_count(1)
-    expect(row(p, "clean")).to_have_count(0)
-    undo_button(p).click()
-    expect(row(p, "clean")).to_have_count(1)
+    key(p, "r:del:clean").click()
+    expect(rig_row(p, "clean")).to_have_count(0)
+    key(p, "r:del:accustomed").click()
+    expect(rig_row(p, "accustomed")).to_have_count(0)
+    expect(p.locator(".desk-undo")).to_have_attribute("title", re.compile("accustomed"))
+    p.locator(".desk-undo").click()
+    expect(rig_row(p, "accustomed")).to_have_count(1)
+    expect(rig_row(p, "clean")).to_have_count(0)
+    expect(p.locator(".desk-undo")).to_have_attribute("title", re.compile("clean"))
+    p.locator(".desk-undo").click()
+    expect(rig_row(p, "clean")).to_have_count(1)
+    assert binned(bin_served) == []
     page.close()
 
 
@@ -210,37 +177,29 @@ def test_the_old_record_of_undos_is_let_go_as_the_page_loads(browser, bin_served
     """Until #189 the Undos were kept in this browser (`sushi-rig.binned`).
     An old record left in storage is removed as the page loads and never
     offered."""
-    page = rack(browser, bin_served)
+    page = desk_rigs(browser, bin_served)
     p = page.page
     p.evaluate("() => localStorage.setItem('sushi-rig.binned', JSON.stringify({x: [{rig: 'clean'}]}))")
     p.reload()
-    p.wait_for_selector(".rig-row")
+    expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
     assert p.evaluate("() => localStorage.getItem('sushi-rig.binned')") is None, "the old record is removed"
-    expect(p.locator(".bin-offers")).to_have_count(0)
+    expect(p.locator(".desk-undo")).not_to_have_attribute("title", re.compile("clean"))
     page.close()
 
 
-def test_a_refused_delete_is_said_in_a_few_words_and_stays_until_dismissed(browser, bin_served):
-    page = rack(browser, bin_served)
+def test_a_refused_delete_is_said_in_a_few_words_and_the_file_stays(browser, bin_served):
+    """The agent's refusal: the line says the page's few words, the reason
+    in its title, and the file is where it was. (The rack's zone kept it
+    until dismissed; the desk's line is its newest thing, and the earlier
+    ones are in the Messages tab: test_ui_desk_tabs.py.)"""
+    page = desk_rigs(browser, bin_served)
     p = page.page
     p.route("**/rigs/clean/delete", lambda route: route.fulfill(
         status=409, content_type="application/json",
         body='{"ok": false, "status": 409, "reason": "busy: \'up\' is still running", "code": "busy"}'))
-    delete(p, "clean")
-    said = p.locator(".activity .rig-deleted")
-    expect(said.locator("strong")).to_have_text(re.compile("^Not deleted: clean"))
-    expect(said).to_have_attribute("title", "busy: 'up' is still running")
+    key(p, "r:del:clean").click()
+    expect(line(p)).to_have_text(re.compile("^Not deleted: clean"))
+    expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape("busy: 'up' is still running")))
     assert (rigs_dir(bin_served) / "clean.yaml").exists()
-    said.get_by_role("button", name="Dismiss").click()
-    expect(said).to_have_count(0)
-    page.close()
-
-
-def test_the_stage_picker_has_no_delete(browser, bin_served):
-    page = Page(browser, bin_served.url + "/#stage")
-    p = page.page
-    p.locator("button.lock").click()
-    p.locator("button.lock").click()
-    expect(p.locator(".stage-head select")).to_be_enabled()
-    expect(p.locator(".stage-rigs .rig-del")).to_have_count(0)
+    expect(rig_row(p, "clean")).to_have_count(1)
     page.close()

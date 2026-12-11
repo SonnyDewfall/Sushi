@@ -106,6 +106,17 @@ def _the_play_log_writes_to_the_tests_own_folder(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _the_setlist_kept_through_a_stop_is_the_tests_own(tmp_path, monkeypatch):
+    """The setlist an agent keeps when a rig stops while playing one
+    (`state.KEPT_SETLIST`) is written to, and read from, the test's own
+    folder: no test reads or drops a record in the real runtime dir, whatever
+    stand-in for the state file its agent was given."""
+    from sushi_rig import state
+
+    monkeypatch.setattr(state, "kept_setlist_path", lambda: tmp_path / "kept" / state.KEPT_SETLIST)
+
+
+@pytest.fixture(autouse=True)
 def _no_supervisor_asks_this_machines_pipewire(monkeypatch):
     """A held rig's Sushi is looked for in the audio graph every few
     seconds (`supervisor.sushi_graph_problem`, the rig review's B2d), by

@@ -5,11 +5,12 @@ to play or save.
 Two layers, as test_ui.py has them: rig.js's decisions imported into a bare
 page (`brokenView`, `spaceView`, `hoursLeft`, `meterStep`, `meterView`,
 `takeChoices`, `takeFileUrl`), then the stage and the rack in Chromium
-against a real agent over the fake rig of `ui_fake.py`.
+against a real agent over the fake rig of `ui_fake.py`. Broken in Chromium
+went with the old screens: the desk says it on its message line
+(test_ui_desk_messages.py; REPLACED-TESTS.md, BROKEN).
 
-What stands in for what. The rig's children, their crashes and the
-lifecycle commands are the fake's (`UiLifecycle`, the supervisor's crash
-record as `exit_record` writes it). The meters' level source is
+What stands in for what. The rig's children and their crashes are the
+fake's (the supervisor's crash record as `exit_record` writes it). The meters' level source is
 `ui_fake.Playing`: a thread pushing made-up blocks at the pace a quantum
 would come, into the real recorder (`RecorderCore`, `Recorder`, its ring,
 writer and meter), so what is measured is the recorder's own measuring,
@@ -30,8 +31,8 @@ import pytest
 pytest.importorskip("aiohttp")
 pytest.importorskip("numpy")
 
-from test_ui import Page, blank, browser, expect, rigjs, served, until  # noqa: E402,F401
-from ui_fake import Playing, Served, UiLifecycle  # noqa: E402
+from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
+from ui_fake import Playing, Served  # noqa: E402
 
 from sushi_rig import doctor  # noqa: E402
 from sushi_rig.supervisor import exit_record  # noqa: E402
@@ -245,154 +246,6 @@ def test_the_takes_offered_are_each_take_with_its_stems_newest_first(blank):
 
 
 # --------------------------------------------------------------------------- #
-# Broken, in Chromium
-# --------------------------------------------------------------------------- #
-
-def page_at(browser, served, screen, width=None):
-    size = {"width": width or (390 if screen == "stage" else 1280), "height": 844 if screen == "stage" else 900}
-    page = Page(browser, f"{served.url}/#{screen}", **size)
-    page.page.wait_for_selector(".card" if screen == "stage" else ".unit")
-    return page
-
-
-def crash_the_amp(served):
-    up = served.state["describe"]()
-    served.agent.supervisor.crashed.append(crash(pgid=up["pgid"], started_at=up["started_at"]))
-
-
-@pytest.mark.parametrize("screen", ["stage", "rack"])
-def test_a_crashed_amp_is_broken_on_both_screens_with_its_fix_working_locked(browser, screen):
-    with Served() as served:
-        page = page_at(browser, served, screen)
-        p = page.page
-        band = p.locator("section.broken")
-        expect(band).to_be_hidden()
-        crash_the_amp(served)
-        expect(band).to_be_visible()
-        expect(band.locator(".broken-word")).to_have_text("Amp exited")
-        expect(band.locator(".broken-word")).to_have_attribute("title", re.compile(re.escape("the guitar through the amp is silent")))
-        expect(band.locator(".broken-log")).to_have_text("/run/user/1000/sushi-rig/logs/amp.log")
-        expect(p.locator(".screen")).to_have_class(re.compile(r"\bis-broken\b"))
-        # The status zone still says it too, in its own words.
-        expect(p.locator("header .problem.agent", has_text="exited")).to_have_count(1)
-        expect(p.locator("button.lock")).to_have_text("Locked")
-        # Restart asks first, in the activity zone, and works locked.
-        band.get_by_role("button", name="Restart").click()
-        ask = p.locator(".activity [data-ask]")
-        expect(ask).to_contain_text("Restart?")
-        assert served.lifecycle.calls == []
-        ask.get_by_role("button", name="Yes").click()
-        until(lambda: served.lifecycle.calls == [["restart"]])
-        # A restart is a new run: the crash is the run before's, and Broken goes.
-        expect(band).to_be_hidden()
-        expect(p.locator(".screen")).not_to_have_class(re.compile(r"\bis-broken\b"))
-        assert page.errors == []
-        page.close()
-
-
-@pytest.mark.parametrize("screen, width", [("stage", 390), ("rack", 1280), ("rack", 390)])
-def test_broken_coming_moves_nothing_on_the_page_and_sits_at_the_foot_in_view(browser, screen, width):
-    """A fader under a finger must stay where it is when the rig breaks
-    (test_ui_tabs.py's finding 1): the band is held at the foot, over the
-    page and above the screens' bar, and in the flow only at the page's end."""
-    with Served() as served:
-        page = page_at(browser, served, screen, width=width)
-        p = page.page
-        target = p.locator(".record-bar" if screen == "stage" else ".unit").first
-        # Measured from the activity zone's foot: the crash's own box in the
-        # status zone (#245) can make the header a row taller on a phone,
-        # which is the status zone's, and was so before the band.
-        gap = "(e) => e.getBoundingClientRect().top - document.querySelector('.activity').getBoundingClientRect().bottom"
-        before = target.evaluate(gap)
-        crash_the_amp(served)
-        band = p.locator("section.broken")
-        expect(band).to_be_visible()
-        assert target.evaluate(gap) == before, "nothing came between the activity zone and the page"
-        order = p.evaluate("() => [...document.querySelector('.screen').children].map((e) => e.className.split(' ')[0])")
-        assert order[-2:] == ["broken", "stage-nav"], order
-        box = band.bounding_box()
-        height = p.evaluate("() => innerHeight")
-        nav = p.locator(".stage-nav").filter(has=p.locator("a.here"))
-        foot = nav.bounding_box()["y"] if nav.is_visible() else height
-        assert box["y"] >= 0 and box["y"] + box["height"] <= foot + 1, (box, foot, height)
-        band.get_by_role("button", name="Restart").click()
-        expect(p.locator(".activity [data-ask]")).to_contain_text("Restart?")
-        page.close()
-
-
-def test_stop_from_broken_asks_and_a_no_changes_nothing(browser):
-    with Served() as served:
-        page = page_at(browser, served, "stage")
-        p = page.page
-        crash_the_amp(served)
-        band = p.locator("section.broken")
-        band.get_by_role("button", name="Stop").click()
-        ask = p.locator(".activity [data-ask]")
-        expect(ask).to_contain_text("Stop?")
-        ask.get_by_role("button", name="No").click()
-        expect(p.locator(".activity [data-ask]")).to_have_count(0)
-        assert served.lifecycle.calls == []
-        band.get_by_role("button", name="Stop").click()
-        p.locator(".activity [data-ask]").get_by_role("button", name="Yes").click()
-        until(lambda: served.lifecycle.calls == [["down"]])
-        expect(band).to_be_hidden()
-        page.close()
-
-
-def test_a_failed_start_is_broken_and_start_again_runs_it_once_more(browser):
-    world = UiLifecycle(up=None)
-    world.refuse_up = "no machine file for this host (test)"
-    with Served(lifecycle=world) as served:
-        page = Page(browser, served.url + "/#rack")
-        p = page.page
-        p.wait_for_selector(".rigs .rig")
-        band = p.locator("section.broken")
-        expect(band).to_be_hidden()
-        p.locator(".rig", has_text="electric-delay").click()
-        p.get_by_role("button", name="Start electric-delay").click()
-        expect(band.locator(".broken-word")).to_have_text("Start failed")
-        expect(band.locator(".broken-word")).to_have_attribute("title", re.compile(re.escape("no machine file for this host (test)")))
-        # The fix, and the band's × (#261), which is no fix.
-        expect(band.locator(".broken-acts").get_by_role("button")).to_have_text(["Start again"])
-        expect(band.get_by_role("button", name="Dismiss Start failed")).to_have_count(1)
-        world.refuse_up = None
-        band.get_by_role("button", name="Start again").click()
-        until(lambda: world.calls == [["up", "electric-delay"], ["up", "electric-delay"]])
-        expect(band).to_be_hidden()
-        page.close()
-
-
-def test_sushi_not_answering_is_broken(browser):
-    from ui_fake import UiRig
-
-    rig = UiRig()
-
-    def refuse(*_):
-        raise __import__("sushi_rig.live", fromlist=["LiveError"]).LiveError("Sushi stopped answering (test)")
-
-    rig.connect = refuse
-    with Served(rig) as served:
-        page = Page(browser, served.url + "/#stage", width=390, height=844)
-        band = page.page.locator("section.broken")
-        expect(band.locator(".broken-word")).to_have_text("Sushi unreachable")
-        expect(band.locator(".broken-word")).to_have_attribute("title", re.compile(re.escape("Sushi stopped answering (test)")))
-        expect(band.locator(".broken-acts").get_by_role("button")).to_have_text(["Restart", "Stop"])
-        expect(band.get_by_role("button", name="Dismiss Sushi unreachable")).to_have_count(1)
-        page.close()
-
-
-def test_broken_fits_a_phone_without_sideways_scroll(browser):
-    with Served() as served:
-        page = page_at(browser, served, "stage", width=320)
-        p = page.page
-        crash_the_amp(served)
-        expect(p.locator("section.broken")).to_be_visible()
-        width = p.evaluate("() => [document.documentElement.scrollWidth, innerWidth]")
-        assert width[0] <= width[1], width
-        page.close()
-
-
-# --------------------------------------------------------------------------- #
 # The meters, in Chromium
 # --------------------------------------------------------------------------- #
 
@@ -423,193 +276,14 @@ def recording(browser, served, screen="stage", width=390):
     return page
 
 
-def test_each_stem_has_a_meter_of_its_peak_and_hold_in_dbfs_and_a_clip_goes_red(browser, playing):
-    # board (2), board-dry, vocal (2), vocal-dry, master (2): by column.
-    Playing.levels = [-12.0, -12.0, -0.05, -30.0, -30.0, None, -6.0]
-    page = recording(browser, playing)
-    p = page.page
-    meters = p.locator(".record-bar .meter")
-    expect(meters).to_have_count(5)
-    expect(p.locator(".record-bar .meter-label")).to_have_text(["board", "board-dry", "vocal", "vocal-dry", "master"])
-    dry = meters.nth(1)
-    expect(dry).to_have_class(re.compile(r"\bclip\b"))
-    expect(meters.nth(0)).not_to_have_class(re.compile(r"\bclip\b"))
-    expect(meters.nth(0)).to_have_attribute("title", re.compile(r"^board\.wav: peak −12\.0 dBFS \(−12\.0, −12\.0\), held −12\.0$"))
-    expect(meters.nth(3)).to_have_attribute("title", re.compile(r"peak −∞ dBFS"))
-    fill = meters.nth(0).locator(".meter-fill").evaluate(FILL)
-    assert fill == pytest.approx(80, abs=0.2), "-12 dBFS is 80% of a -60 to 0 scale"
-    clipped = dry.locator(".meter-fill").evaluate("(e) => getComputedStyle(e).backgroundColor")
-    plain = meters.nth(0).locator(".meter-fill").evaluate("(e) => getComputedStyle(e).backgroundColor")
-    assert clipped == "rgb(224, 81, 75)" and plain != clipped, "red at the clip: the recording red"
-    # Quieter: the bar falls, the hold stays where the peak was, then comes down.
-    Playing.levels = [-40.0]
-    board = meters.nth(0)
-    p.wait_for_timeout(700)
-    hold = board.locator(".meter-hold").evaluate(HOLD)
-    now = board.locator(".meter-fill").evaluate(FILL)
-    assert hold == pytest.approx(80, abs=0.2) and now < 70, (hold, now)
-    expect(board).to_have_attribute("title", re.compile(r"held −40\.0$"), timeout=4000)
-    expect(dry).not_to_have_class(re.compile(r"\bclip\b"), timeout=6000)
-    assert page.errors == []
-    page.close()
-
-
-def test_the_meters_are_read_only_while_a_take_runs_on_the_stage_and_cost_nothing_after(browser, playing):
-    page = recording(browser, playing)
-    p = page.page
-    expect(p.locator(".record-bar .meter")).to_have_count(5)
-    # One second by the page's own clock, from now: `asked` runs from the
-    # page's load, and the reads made before the meters showed, or while this
-    # thread was behind the page, are not of that second.
-    since = p.evaluate("() => { performance.clearResourceTimings(); return performance.now(); }")
-    p.wait_for_timeout(1300)  # the second, and the answer to a read asked at its end
-    reads = p.evaluate("""(since) => performance.getEntriesByType('resource').filter((e) =>
-        new URL(e.name).pathname === '/record/levels' && e.startTime >= since && e.startTime < since + 1000).length""", since)
-    assert 5 <= reads <= 12, f"about ten reads a second while shown, {reads}"
-    meter = playing.recorder.core._take.session._recorder.meter
-    assert meter.armed()
-    # On the rack there is no record bar: no reads, and the recorder stops measuring.
-    p.goto(playing.url + "/#rack")
-    p.wait_for_selector(".unit")
-    page.asked.clear()
-    p.wait_for_timeout(2300)
-    assert "/record/levels" not in page.asked
-    assert not meter.armed(), "no page asking: the writer measures nothing"
-    # Back on the stage, then stopped: no more reads.
-    p.goto(playing.url + "/#stage")
-    expect(p.locator(".record-bar .meter")).to_have_count(5)
-    p.get_by_role("button", name="Stop", exact=True).click()
-    expect(p.locator(".record-bar")).not_to_have_class(re.compile(r"\brecording\b"))
-    expect(p.locator(".record-bar .meter")).to_have_count(0)
-    p.wait_for_timeout(300)
-    page.asked.clear()
-    p.wait_for_timeout(800)
-    assert "/record/levels" not in page.asked
-    page.close()
-
-
-def test_a_read_that_fails_fades_the_meters_and_says_nothing(browser, playing):
-    page = recording(browser, playing)
-    p = page.page
-    expect(p.locator(".record-bar .meter")).to_have_count(5)
-    p.route("**/record/levels", lambda route: route.fulfill(status=409, json={"ok": False, "reason": "no recorder (test)"}))
-    expect(p.locator(".record-bar .meters")).to_have_class(re.compile(r"\bstale\b"))
-    expect(p.locator(".activity .problem")).to_have_count(0)
-    p.unroute("**/record/levels")
-    expect(p.locator(".record-bar .meters")).not_to_have_class(re.compile(r"\bstale\b"))
-    page.close()
-
-
 # --------------------------------------------------------------------------- #
 # The free space and the hours of takes, in Chromium
 # --------------------------------------------------------------------------- #
-
-def test_the_record_bar_says_the_hours_left_and_the_detail_on_hover(browser, playing, monkeypatch):
-    free = {"bytes": 10 ** 12}
-    monkeypatch.setattr(doctor, "free_bytes", lambda path: (free["bytes"], ""))
-    page = Page(browser, playing.url + "/#stage", width=390, height=844)
-    p = page.page
-    space = p.locator(".record-bar .record-space")
-    expect(space).to_have_text(re.compile(r"^\d+ h left$"))
-    import json
-    import urllib.request
-
-    body = json.loads(urllib.request.urlopen(playing.url + "/record").read())
-    rate = body["space"]["bytes_per_second"]
-    assert rate == sum(s["channels"] for s in body["stems"]) * 48000 * 4
-    expect(space).to_have_text(f"{10 ** 12 // rate // 3600} h left")
-    expect(space).to_have_attribute("title", re.compile(r"^1000 GB free at .*takes: about \d+ h \d+ min of takes at "))
-    free["bytes"] = rate * 500
-    expect(space).to_have_text("8 min left")
-    expect(space).to_have_class(re.compile(r"\btone-over\b"))
-    # While recording it is still there, the take's own rate.
-    p.get_by_role("button", name="Record", exact=True).click()
-    expect(p.locator(".record-bar")).to_have_class(re.compile(r"\brecording\b"))
-    expect(space).to_have_text(re.compile(r"^\d min left$"))
-    page.close()
 
 
 # --------------------------------------------------------------------------- #
 # Takes: play or save a stem, in Chromium
 # --------------------------------------------------------------------------- #
-
-def test_a_takes_stem_plays_in_the_browsers_own_audio_and_saves(browser, playing):
-    Playing.levels = [-6.0]
-    page = recording(browser, playing)
-    p = page.page
-    p.wait_for_timeout(600)
-    p.get_by_role("button", name="Stop", exact=True).click()
-    expect(p.locator(".activity .record-result")).to_contain_text("Recorded")
-    take = sorted(d for d in playing.recorder.takes.iterdir() if d.is_dir() and not d.name.startswith("_"))[-1]
-    p.locator(".record-bar").get_by_role("button", name="Takes").click()
-    player = p.locator("section.take-player")
-    expect(player).to_be_visible()
-    expect(player.locator("select[name=take] option")).to_have_count(1)
-    expect(player.locator("select[name=take]")).to_have_value(take.name)
-    stems = player.locator(".stem")
-    expect(stems.locator(".stem-label")).to_have_text(["board", "board-dry", "vocal", "vocal-dry", "master"])
-    audio = stems.first.locator("audio")
-    expect(audio).to_have_attribute("src", f"/takes/{take.name}/board.wav")
-    # The browser's own element plays it: Chromium reads the float32 WAV the
-    # agent serves (in ranges) and knows its length.
-    played = audio.evaluate("""async (a) => {
-      a.muted = true; a.preload = 'auto'; a.load();
-      await new Promise((ok, no) => { a.onloadedmetadata = ok; a.onerror = () => no(a.error && a.error.message); });
-      await a.play();
-      await new Promise((ok) => setTimeout(ok, 150));
-      return {duration: a.duration, time: a.currentTime, error: a.error};
-    }""")
-    from sushi_rig.signals import wav_info
-
-    info = wav_info(take / "board.wav")
-    assert played["error"] is None and played["duration"] == pytest.approx(info.frames / 48000, abs=0.01)
-    assert played["time"] > 0, played
-    with p.expect_download() as download:
-        stems.first.get_by_role("link", name="Save").click()
-    saved = download.value
-    assert saved.suggested_filename == "board.wav"
-    assert Path(saved.path()).read_bytes() == (take / "board.wav").read_bytes()
-    assert page.errors == []
-    page.close()
-
-
-def test_takes_on_the_rack_beside_the_folder(browser, playing):
-    page = recording(browser, playing)
-    p = page.page
-    p.get_by_role("button", name="Stop", exact=True).click()
-    expect(p.locator(".activity .record-result")).to_contain_text("Recorded")
-    p.goto(playing.url + "/#rack")
-    p.wait_for_selector(".unit")
-    button = p.locator(".side .takes-acts").get_by_role("button", name="Takes")
-    expect(p.locator("section.takes + .takes-acts")).to_have_count(1)
-    expect(button).to_have_attribute("aria-expanded", "false")
-    button.click()
-    expect(button).to_have_attribute("aria-expanded", "true")
-    expect(p.locator("section.take-player .stem")).to_have_count(5)
-    button.click()
-    expect(p.locator("section.take-player")).to_be_hidden()
-    page.close()
-
-
-def test_takes_not_read_is_said_in_the_activity_zone(browser, playing):
-    page = Page(browser, playing.url + "/#stage", width=390, height=844)
-    p = page.page
-    p.wait_for_selector(".record-bar h2")
-    p.route("**/takes", lambda route: route.fulfill(status=500, json={"ok": False, "reason": "the disk is gone (test)"}))
-    p.locator(".record-bar").get_by_role("button", name="Takes").click()
-    expect(p.locator(".activity .problem.refused")).to_contain_text("Takes not read")
-    page.close()
-
-
-def test_the_record_bar_with_meters_fits_a_phone_without_sideways_scroll(browser, playing):
-    page = recording(browser, playing, width=320)
-    p = page.page
-    expect(p.locator(".record-bar .meter")).to_have_count(5)
-    p.locator(".record-bar").get_by_role("button", name="Takes").click()
-    expect(p.locator("section.take-player")).to_be_visible()
-    width = p.evaluate("() => [document.documentElement.scrollWidth, innerWidth]")
-    assert width[0] <= width[1], width
-    page.close()
 
 
 def test_time_is_measured_not_assumed_here(playing):

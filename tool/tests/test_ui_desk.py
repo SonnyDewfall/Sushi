@@ -770,24 +770,6 @@ def test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions(brow
         page.close()
 
 
-def test_the_old_screens_are_as_they_were_beside_it(browser, served):
-    page = Page(browser, served.url + "/#rack")
-    p = page.page
-    p.wait_for_selector("article.unit")
-    expect(p.locator(".desk-screen")).to_have_count(0)
-    p.evaluate("() => { location.hash = '#desk'; }")
-    expect(p.locator(".desk-screen")).to_have_count(1)
-    expect(p.locator("header.bar")).to_have_count(0)
-    p.evaluate("() => { location.hash = '#rack'; }")
-    expect(p.locator("header.bar .mute-all")).to_be_visible()
-    expect(p.locator(".desk-screen")).to_have_count(0)
-    expect(p.locator("footer.visualiser-settings")).to_be_visible()
-    assert p.evaluate("() => document.documentElement.classList.contains('on-desk')") is False
-    p.evaluate("() => { location.hash = '#stage'; }")
-    expect(p.locator(".stage-screen")).to_have_count(1)
-    page.close()
-
-
 def test_load_is_never_crushed_and_reads_red_over_its_budget(browser):
     """REVIEW.md 19 and 20: the rack's LOAD and XRUNS tiles squeezed to "LO"
     and "XR". On the desk they have a plate of their own; at 1280 and wider,
@@ -1097,9 +1079,9 @@ def test_a_held_undo_is_let_go_when_the_next_step_changes(browser):
 
 
 def test_a_held_undo_is_let_go_when_undo_cannot_be_pressed(browser):
-    """Held for a move (a structural step), unlocked; then the lock put on
-    (on the rack, where it is set today): Undo cannot be pressed for that
-    step now, so the held press is let go, the step's number unchanged."""
+    """Held for a move (a structural step), unlocked; then Play pressed:
+    Undo cannot be pressed for that step now, so the held press is let go,
+    the step's number unchanged."""
     with Served(save=True) as s:
         page = desk_page(browser, s, unlocked=True)
         p = page.page
@@ -1113,10 +1095,8 @@ def test_a_held_undo_is_let_go_when_undo_cannot_be_pressed(browser):
         undo.click()
         expect(undo).to_have_text("Undo?")
         seq = agent_client.ask(s.url, "GET", "/undo")[1]["next"]["seq"]
-        p.evaluate("() => { location.hash = '#rack'; }")
-        p.locator("button.lock").click()
-        expect(p.locator("button.lock")).to_have_text("Locked")
-        p.evaluate("() => { location.hash = '#desk'; }")
+        p.locator(".desk-play").click()
+        expect(p.locator(".desk-play")).to_have_class(re.compile(r"\blit\b"))
         expect(undo).to_have_text("Undo", timeout=3000)
         expect(undo).to_be_disabled()
         expect(undo).to_have_attribute("title", re.compile(r"^move .*: held in Play, since moving a plugin"))
@@ -1212,45 +1192,6 @@ def test_a_first_press_of_edit_left_alone_is_let_go_after_four_seconds(browser):
         page.close()
 
 
-def test_play_and_edit_are_the_racks_lock_whichever_sets_it(browser):
-    """Locked is Play, unlocked is Edit: one flag and one arming. The
-    rack's Lock button and the stage's show what the desk set, and the
-    desk what they set; a first press on one is the first tap on the other
-    (held long, so the change of screen between them cannot race it)."""
-    with Served() as s:
-        page = desk_page(browser, s, unlock_ms=LONG_ARM_MS)
-        p = page.page
-        play, edit = p.locator(".desk-play"), p.locator(".desk-edit")
-        lock = p.locator("button.lock")
-
-        def go(where):
-            p.evaluate(f"() => {{ location.hash = '{where}'; }}")
-
-        edit.click()
-        edit.click()
-        expect(edit).to_have_class(LIT)
-        go("#rack")
-        expect(lock).to_have_text("Lock off · editing")
-        lock.click()
-        expect(lock).to_have_text("Locked")
-        go("#desk")
-        expect(play).to_have_class(LIT)
-        edit.click()
-        expect(edit).to_have_text("Edit?")
-        go("#rack")
-        expect(lock).to_have_text("Tap again to unlock")
-        lock.click()
-        expect(lock).to_have_text("Lock off · editing")
-        go("#stage")
-        expect(lock).to_have_text("Lock off · editing")
-        go("#desk")
-        expect(edit).to_have_class(LIT)
-        play.click()
-        go("#stage")
-        expect(lock).to_have_text("Locked")
-        page.close()
-
-
 def test_a_press_play_holds_stays_in_place_unlit_and_the_line_says_so(browser):
     """The desk's one control Play holds so far: Undo, when the step it
     would take back is one Play holds (a plugin moved). Its key stays, unlit,
@@ -1292,51 +1233,6 @@ def test_a_press_play_holds_stays_in_place_unlit_and_the_line_says_so(browser):
         assert undo.bounding_box() == box
         undo.click()
         until(lambda: s.rig.chains["board"] == before)
-        page.close()
-
-
-def test_edit_first_is_not_kept_across_a_change_of_screen(browser):
-    """What a press Play held said is about that press on this screen: gone
-    once the screen changes, and not back when the desk is shown again."""
-    with Served(save=True) as s:
-        page = desk_page(browser, s)
-        p = page.page
-        agent_client.ask(s.url, "POST", "/live/move", {"processor": "delay", "direction": "up"})
-        expect(p.locator(".desk-undo")).to_have_class(HELD)
-        p.locator(".desk-undo").click(force=True)
-        expect(p.locator(".desk-msg-text")).to_have_text("Edit first")
-        p.evaluate("() => { location.hash = '#rack'; }")
-        p.wait_for_selector("article.unit")
-        p.evaluate("() => { location.hash = '#desk'; }")
-        expect(p.locator(".desk-screen")).to_have_count(1)
-        expect(p.locator(".desk-undo")).to_have_class(HELD)
-        p.wait_for_timeout(1500)  # a poll or two
-        expect(p.locator(".desk-msg-text")).not_to_have_text("Edit first")
-        page.close()
-
-
-def test_leaving_the_desk_does_not_answer_the_racks_question(browser):
-    """PR #297's review: the desk's eight-second timer outlived a change of
-    screen, and cleared the rack's "Drop changes?" for the same step. Held
-    on the desk, then on the rack past eight seconds: the rack still asks."""
-    with Served(save=True) as s:
-        page = desk_page(browser, s)
-        p = page.page
-        agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
-        expect(p.locator(".desk-undo")).to_be_enabled()
-        sent = []
-        hold_undo(p, sent)
-        p.locator(".desk-undo").click()
-        expect(p.locator(".desk-undo")).to_have_text("Undo?")
-        p.evaluate("() => { location.hash = '#rack'; }")
-        question = p.locator(".activity .confirm")
-        expect(question).to_contain_text("Drop changes?")
-        p.wait_for_timeout(10000)
-        expect(question).to_contain_text("Drop changes?")
-        question.get_by_role("button", name="No").click()
-        expect(question).to_have_count(0)
-        assert len(sent) == 1
-        p.unroute_all(behavior="wait")
         page.close()
 
 
@@ -1691,35 +1587,6 @@ def agent_silent():
     return {"the agent not answering": (enter, leave)}
 
 
-def unlocked():
-    """The lock taken off on the rack, as it is set today, and the desk
-    shown again: its Mode plate shows Edit."""
-    def hop(p, then):
-        p.evaluate("() => { location.hash = '#rack'; }")
-        lock = p.locator("button.lock")
-        expect(lock).to_be_visible()
-        then(lock)
-        p.evaluate("() => { location.hash = '#desk'; }")
-        expect(p.locator(".desk-screen")).to_have_count(1)
-
-    def enter(p):
-        def off(lock):
-            lock.click()
-            lock.click()
-            expect(lock).to_have_text("Lock off · editing")
-        hop(p, off)
-        expect(p.locator(".desk-edit")).to_have_class(re.compile(r"\blit\b"))
-
-    def leave(p):
-        def on(lock):
-            lock.click()
-            expect(lock).to_have_text("Locked")
-        hop(p, on)
-        expect(p.locator(".desk-play")).to_have_class(re.compile(r"\blit\b"))
-
-    return {"unlocked": (enter, leave)}
-
-
 def modes():
     """Play to Edit on the desk's own Mode plate: its first press (let go by
     a press of Play), and both presses (back to Play in one). For a page
@@ -1778,7 +1645,7 @@ def test_nothing_moves_on_the_desk_in_any_state(browser, rig):
         p = page.page
         states = {**muted(), **problems(s, 1), **problems(s, 2), **plugin_off(s), **question(), **switching(s),
                   "the engine down": engine_down(s), **amp_exited(s), **sushi_silent(s), **start_refused(s),
-                  **agent_silent(), **unlocked(), **modes(), **held_in_play(s)}
+                  **agent_silent(), **modes(), **held_in_play(s)}
         assert len(DESK) == 30
         hold = assert_holds(p, DESK, states)
         assert hold.never_seen == [] and set(hold.seen) == {*states, *(f"after {name}" for name in states)}

@@ -10623,6 +10623,165 @@ is; Next is asserted 84x48 exactly; and the phone's stacked walk, over a
 checkout now, walks Back's two states as well. **Not run** on the rig.
 *(2026-12-06)*
 
+**The switch: the desk is the page (step 14), in part.** `/` opens the
+desk at every width. `#rack` and `#stage` open the desk as it is, and
+`#new-rig` opens the Rigs tab with New rig's form in Edit (Play holds the
+form). Each address is put back to `/` (`R.deskAddress`). The manifest
+starts at `/` and keeps its `id`, so an installed app stays the same app.
+There is no service worker, and the page and its files are `no-cache`.
+The rack, the stage and New rig's screen are gone from app.js (3,972
+lines), and their rules from style.css (843 lines; `cssprune`, by the
+classes the scripts still name). The lock's 19 checks: six went with the
+screens, one was a comment, and the twelve under calls the desk makes now
+ask `R.playHeld`. Play holds everything the lock refused, so no guard
+went. `R.lockRefusal` and `LOCK_OPS` stay, because the desk's tests read
+them and reachable code still names `lockRefusal`: the amp card
+(`R.ampCard`, its Amp on and amp-model reasons, rig.js:2512 and 2551) and
+`R.addAmpOffer` (rig.js:2577), which the desk calls with no `locked`, so
+what it shows in Play is `R.playHeld`'s; `R.addBlocked` and
+`R.setlistEditBlocked` called it too until the review of #318, and now say
+Play's words. Twenty-six top-level rig.js declarations only the old
+screens reached stay too (about 162 lines; 29 and 176 counting
+`channelLevels`, `eqX` and `eqOctave`, unreachable on master already),
+because pure tests with no desk counterpart test them: `mixValueOf`,
+`summaryOf`, `unitRow`, `unitTapped`, `bypassSeen`, `tabLeft`,
+`isDismissed`, `rigSelect`, `rigSelected`, `lastSaveText`,
+`VOLUME_HOLD_MS`, `VOLUME_REPEAT_MS`, `VOLUME_REPEAT_MAX`,
+`VOLUME_SAME_DB`, `volumeNudged`, `stageAmp`, `takeTyped`,
+`addChannelCall`, `cuffPercent`, `ACTIVITY_SHOWN`, `activityView`,
+`gapAt`, `setlistActs`, `rigMatch`, `jumpCall` and `bandSongs` (a
+reachability pass from app.js's calls; the count was 33 and 240 lines
+when this was first written, which was wrong). `docs/guide/*` and
+`docs/reference/web-ui.md` still describe the old screens (the stage, the
+rack, the Lock, Add channel) until the plan's step 15, and the desk's
+Help links to the guide: `docs/guide/README.md`, `building-a-rig.md`,
+`channel-from-another-rig.md`, `effects.md`, `getting-started.md`,
+`mixing.md`, `playing-live.md`, `playing-out.md`, `recording.md`,
+`saving.md`, `shaping-a-sound.md`, `string-machine.md` and
+`troubleshooting.md` (`audio-interface.md` names none of them).
+Screenshots of the desk before and after, at 1280x800 and 390x844, in
+Play, in Edit and with a panel open, are pixel-identical apart from the
+message line's clock. The desk's suites pass, with the edits
+`tests/REPLACED-TESTS.md` lists: 492 old-page test ids removed or ported,
+each beside its desk replacement or the reason it went. The owner decided
+the gaps on 5 Dec 2026: SONGGUARD and RUNGUARD are done on the desk (#314)
+and their six ids ported; HELDSLOT's four ids are dropped, the held dial
+freezing the rack (#314); the message line's offers (OFFERS), naming a
+take (TAKENAME), Save & assign (SAVEASSIGN), the stage's half-dB steps
+(STEPS) and Add channel (ADDCHAN) are dropped, "leave it": 42 ids, 40 of
+them removed now with their rows (Save & assign's two went in the switch). **Not finished** when this was written (all of it since
+done on the desk and mapped, in the two entries after this one): 24 old-page browser tests
+still drove the gone screens and failed, each a feature being built (the
+broken state, Not playing yet and driven-by-pedal as messages on the line,
+on another branch; Back, the tab marks, sound not measured, the phone's
+address, a half-typed volume, the mono mark, the setlist drag, and the
+plugin's name and the strip's tab unless the owner says no). They are
+listed at the table's end, not deleted. Agent routes the page no longer
+calls: `POST /rig/setlist/back` (called again since #317, by the Song
+plate's Back), `POST /rig/setlist/song` (the band's
+jump) and `POST /rigs/<rig>/channels/add`. They are flagged here, not
+removed. By the owner's decision the last of those, Add channel's, is now
+unused for good, and so are Save & assign's paths: `saveThenAssign` in
+app.js and the `saveThen` it reads off a refusal `unsaved` (the pedal
+panel's offer, which the desk never draws); and `R.addChannelCall`, which
+names the route. Flagged, not removed.
+**Not tested:** a real
+phone, an installed app's upgrade to the new start, and an evening's
+playing. *(2026-12-05)*
+
+**The switch after the desk's messages and additions (#315, #316).**
+With master merged in, the broken state, Not playing yet and
+driven-by-pedal (#315, as messages on the line) and the tab marks, sound
+not measured, the phone's address, a half-typed level, the mono mark,
+the plugin's name, the strip's tab and the setlist drag (#316) are done
+on the desk. The 22 of their old-page ids still in the tree move to
+section 1 of `tests/REPLACED-TESTS.md`, one replaced and 21 ported (part),
+each naming the desk test that holds it and what the desk does
+differently (Broken is a message with no keys, as the owner dropped keys
+in messages; "Unmeasured" is a word beside Up; the phone's address is in
+Help; the master has no strip; a rig is carried by the Add key, not
+dragged from a library drawer). Their old tests are removed in the same
+commits: the table held 514 ids then, and section 4 two, Back's.
+`POST /rigs/<rig>/channels/add` and `POST /rig/setlist/song` stay flagged. *The merge's own fixes.*
+Four of the switch's ported tests read the line as it was before #315.
+Three assigned or saved a pedal map that waits for a restart and read the
+result on the line; since #315 the line holds "Not playing yet" while it
+waits and the result is in Messages, and the stand-in's old run puts
+"Record: no recorder" over results by turns, so they failed or passed by
+timing. They now make the recorder ready and read "Not playing yet" on the
+line and the result's own words in Messages, as #315's tests do. The
+fourth held the old rack's rule that the wheel over a fader a blend
+drives is the page's; since #315 a wheel meant for a driven fader (rested
+on, or focused) is taken to say "Pedal sets it". It now holds the old rule
+for a wheel not meant and #315's for one rested on, and its row in
+`REPLACED-TESTS.md` is ported (part). **Not run** on the rig or on a
+phone. *(2026-12-06)*
+
+**The switch after Back (#317).** With master merged in, Back is on
+the Song plate, under Next. Its two old-page ids move to section 1 of
+`tests/REPLACED-TESTS.md`, both ported (part), and their old tests are
+removed with their rows. `test_back_goes_to_the_song_before_and_round_from_the_first`:
+the song before, the skip over a missing song and not an Undo step are
+held by `test_ui_desk_back.py`; the round is not, because the desk's Back
+stops at the first song (the owner was told and has not asked for it to
+go round). `test_back_and_leave_in_the_slim_row_keep_the_focus`: Back's
+focus is held; Leave's is not, the desk's Leave being the Setlists tab's.
+The table holds 516 ids and section 4 none: no old-page test is left
+failing. `POST /rig/setlist/back` is used again, by #317's Back, so it is
+no longer flagged as a route the page does not call; `POST
+/rig/setlist/song` and `POST /rigs/<rig>/channels/add` stay flagged.
+`freeze_health` in `test_ui_song_band.py`, which the switch had removed
+with its last users, is back for #317's tests. **Not run** on the rig or
+on a phone. *(2026-12-06)*
+
+**The switch after the review of #318.** *320 px.* `PHONES` starts at
+320x568 now, so every stacked-desk test that walks the phones runs there.
+Before the fix six of them failed at 320 (the mix scrolled sideways with
+six channels, the rack's seven tabs fell in rows of 3, 3 and 1, the
+panel's and the amp's value fields were 40 px, and the walk could not
+reach strip 6). Below six strips across (`DESK_MIX_ROW`), the Mix wraps
+into even rows (`R.deskMixGrid`: six channels at 320 are two rows of
+three, each strip 46 px or more, the 44 px keys kept), and the plate grows
+by a row's height so nothing below it moves under a press. The rack's tab
+rows are shared out evenly, the longer first (`R.deskTabRowStarts`: seven
+tabs in three rows are 3, 2 and 2). A panel's controls are two a row
+where three would make a value field narrower than two thumbs (320); 360
+is unchanged at three. Turning a phone re-lays the desk out (an
+`orientation` listener), since 320 to 568 crosses no width query. At 320x568
+`test_a_phone_gets_the_desk_stacked_with_what_is_played_first[320]` wants
+the Song plate's Next on the first screen, and the four top rows (Rig,
+Status, Load and Master, Mode) took 472 px, so Next ended at 629. The
+owner's call: below 360 px those rows are tighter (96 px, not 112: each
+plate's padding 6 px above and below, its legend 4 px over what it holds,
+Status's lamps 24 px tall rather than 30, from the top, so the Pedals
+lamp's key still ends at the plate's foot), every plate, lamp and its
+words kept and every key at its size, and Next ends at 565. With Next in sight the same test found the message line
+120 px wide at 320, under the 160 it keeps for its words, so below 360 px
+the band's Undo is 64 px wide and Mute 60 (88 and 80 above), each a thumb
+with "Undo?" and "Mute" whole: the line is 164. Nothing at 360 px and over
+changes, and a 320 px phone turned sideways is over it. *Smaller
+fixes.* Amp on from the panel says Play's refusal
+first, as the amp card does (not reachable from the page today, since
+Play closes the panel). Applying a setlist, making one and deleting one
+say Play's words where they said the lock's. A key armed while the page
+draws (a new rig followed by the agent's revert question, kept) is drawn
+armed after that draw, not by a draw inside it. An old address followed from the desk
+goes back rather than leaving a second history entry for Back. Undo's
+`screen` defaults to the desk, and `saveThenDrop`, uncalled, is gone.
+*Tests.* The refused-change test also has the line's words with the vocal
+tab open and a recorder crash lighting the Record lamp; the drawer's add
+is ported, and names what it does not hold (the units after the new one
+are rebuilt one place down; Add is not marked busy); Play's hold on a
+fader adds a tap on the lane and the wheel each way; a channel's removal
+keeps board's MIDI control `a`. In `tests/REPLACED-TESTS.md` the 122
+rows whose note was a matched word ("holds \"…\"") now say what the desk
+test asserts: 33 cite another test (7 of them also reclassified), 31 are
+ported (part) with what is missing named, 65 keep their test with a
+precise note. The [320] rows cite tests that run at 320. The table is
+176 replaced, 177 ported, 99 ported (part), 18 dropped by design, 42
+dropped by the owner and 4 for #314: 516 ids. **Not run** on the rig or
+on a phone. *(2026-12-06)*
+
 **Three desk gaps** (the owner, 6 Dec 2026): what the old screens did
 that the desk did not yet. *The rig box (#257).* New rig, Save as… and
 Revert… are one row at the top of the Rigs tab, above the rigs, as the old
@@ -10676,6 +10835,74 @@ the fallback to the end this changes; it now asserts the place kept and
 gone. Five of its desk tests press Save as… or Revert… before using what
 is under them; nothing they assert changed. **Not run** on the rig, a phone
 or Carla. *(2026-12-07)*
+
+**The switch after the three desk gaps (#319).** With master merged in,
+the rig box's row, the amp on its own and Add refused where its place has
+gone are on the desk the switch made the page. *The merge's own fixes.*
+#319 drew the amp alone's levels only under `screen === "desk"`, a name
+the switch had taken out of `renderOnce` with the old screens, so it read
+`window.screen` and the levels were never drawn (four of
+`test_ui_desk_gaps.py`'s amp tests, five ids, failed); the desk being the page, the
+condition is gone. `#new-rig` set `deskLib.newOpen`, which #319 replaced
+with `deskLib.rigOpen`: it now opens New rig's part under the Rigs tab's
+row in Edit, and in Play leaves it shut. Five of the switch's desk tests
+typed Save as's name or pressed a save's Revert without opening its part
+(`test_ui_desk_ported.py`'s `save_as`, and one each in
+`test_ui_desk_ported_page.py`, `test_ui_desk_ported_tabs.py`,
+`test_ui_desk_ported_undo.py` and `test_ui_desk_library.py`, the last the
+review of #318's new rig after a kept revert question); each now presses
+Save as… or Revert… first, as #319 did for its own five, and nothing they
+assert changed. *The table.* In `tests/REPLACED-TESTS.md` AMPALONE's two
+ids and the drawer's place taken away
+(`test_another_device_adding_and_removing_moves_nothing_in_the_open_drawer`)
+are ported, each citing the `test_ui_desk_gaps.py` test that holds what
+was missing. RIGBOX's two laptop ids cite it too but stay ported (part):
+the old box was in the window's top third, and the desk's row of three
+ends 403 px down at 1440x900 and at 1280x800, under the panel's head. The
+rig box's two phone ids, and the drawer's focus test for its "no longer on
+board", also name the gaps tests now; their classes are as they were. The
+table is 176 replaced, 180 ported, 96 ported (part), 18 dropped by design,
+42 dropped by the owner and 4 for #314: 516 ids. The four ported tests
+whose docstrings said the desk lacked these now name the gaps tests.
+*Unreachable code.* A reachability pass from the page's scripts over
+rig.js finds the same 29 top-level declarations listed above, none of
+them #319's, and #319 calls none of them. *Left as it is.* A revert
+question kept for the Rigs tab arms its save's Revert, which is in the
+Revert… part; `#new-rig` followed while it is kept opens New rig's part
+instead, so the armed key is drawn shut away. **Not run** on the rig, a phone or Carla.
+*(2026-12-07)*
+
+**In a setlist on the desk (the owner's evening of 8 Dec 2026).** Two
+complaints: it was hard to tell a setlist was playing, and stepping on
+through it brought in songs that were never put in it. *The extra songs.*
+The evening's play log has it: the setlist moved on by C to its third
+song, five pedal assignments on that song's rig, a stop of the rig and a
+start of it six seconds later (counted as `POST /rig/up`, no
+`/rig/restart`), after which the samples follow no setlist, and C then
+went to the next two rigs in config/rigs/ by file name, neither in the
+setlist. The desk has no Restart, so a restart there is Stop and Start,
+and Start sent `POST /rig/up` with the rig's name alone; `rig.down` clears
+the state file and `up` writes it afresh, so the run came up in no
+setlist and C, whose job is Next, stepped through every rig. No setlist
+file was written; only the record of which one plays was lost. The page
+now keeps the setlist the rig up was playing, in this browser as it keeps
+the last rig (`R.deskSetlistKept`, `sushi-rig.last-setlist`), and a Start
+of that rig sends `setlist` and `song` with it (`R.deskStartResume`), its
+title saying so; a Leave, or another rig started, drops what was kept, and
+a Start the agent refuses as `gone` drops it too. The stand-in's `up` now
+follows only the setlist it is asked for (`UiSave.came_up`), as `up` does,
+which it did not model before; the phone's walk through the rig down and up (`test_ui_desk_phone.py`) now brings the rig up in the setlist it found it in, as the desk's Start does, since its song states that follow need one playing. *Being in one.* While a setlist plays the
+Song plate's legend says "Setlist" (else "Song"), the well is lit amber
+and its count bold amber (`R.deskSong`'s `playing` and `legend`), and its
+title says how to leave: the well opens the Setlists tab, whose Leave is
+live in Play. Only words and light change; nothing on the plate moves
+between the two. Tests in `test_ui_desk_in_setlist.py`: rig.js's keeping,
+resuming and the plate's words, the log's sequence in Chromium against the
+agent's real MIDI listener on a stand-in FBV, a Start after a Leave, and
+the plate at 1280x800 and 390x844 with Leave pressed from it. *Left as it
+is.* Mute all is lost through a Stop and a Start the same way. A Leave key
+on the plate itself would need room the column does not have. **Not run**
+on the rig, a real FBV or a phone. *(2026-12-08)*
 
 **The weekly dependency check (#143).** `docs/reference/dependencies.md`
 checked again; nothing was upgraded and no pinned version changed. New
@@ -11386,6 +11613,15 @@ is not valid JSON`, as the server was meant to make it. It asks for
 `served` now, like the other 23. Every test of `blank` without `served`
 was run after the merge (381): those two were the only failures. *(2026-12-10)*
 
+Two of `test_ci_split.py`'s tests named what they held to: the shard
+test took one file's browser tests (`test_ui_help.py`, at least three),
+and the marks test one `test_ui.py` test asking for `browser` itself. A branch that
+removed the old page's tests left `test_ui_help.py` two and that test gone,
+and both failed on the merge of master. They now take what the job takes,
+`tests/test_ui*.py` as found: the shards are of the whole browser selection,
+and every test in those files that asks for `browser` itself or for
+`blank` is held to being marked, at least one of each. *(2026-12-11)*
+
 **"Sushi gone while up" said once an outage, whatever elkpy's words (found
 by the 3.14 leg, #331).** *Before:* the agent printed the line again
 whenever elkpy's message differed from the last one it printed, and gRPC's
@@ -11715,3 +11951,138 @@ agent did not start is not looked at. *Follow-up:* the graph look (B2d),
 this look and the amp's wiring look each read PipeWire on their own, about
 every 10 s; one shared read of the graph per tick would serve all three.
 *(2026-12-08)*
+
+**The agent keeps the setlist through a stop.** The page's own copy of
+the setlist playing (above, in this browser only) is replaced by the
+agent's. When a `down` the agent runs stops a rig playing a setlist, it
+keeps `{rig, name, song}` in `setlist-kept.json` beside the state file in
+the runtime dir: `rig.down` clears the state file and this outlives it,
+and the agent restarting (12 h at most: see the review below, since a
+logout or a reboot clears the runtime dir only where no session lingers
+and not in the ~/.cache stand-in). A
+later `POST /rig/up` of that rig that names no setlist plays on in it at
+that song, whatever sent it: the desk, a phone, `sushi-rig up` through the
+agent, which prints the line. Its answer says `resumed` (`said`: "plays on
+in setlist X, song n"), and the page's message "Plays on in setlist X,
+song n"; /health says, while no rig is up, `rig.kept_setlist`, which
+Start's title reads. Dropped by any `up` that brings a rig up (another
+rig, an `up` naming another setlist, or `"setlist": null`, new, which asks
+for none, as `sushi-rig up --no-setlist` does), by Leave (live on the
+Setlists tab for the kept setlist while the rig is down), and by the start
+that finds the setlist gone, unreadable, shorter, or naming another rig at
+that song (`setlist.resume_refusal`): that rig starts following none, and
+the answer's `not_resumed` says why. A start that fails keeps the record
+for the next; a switch by restart whose next rig fails and whose previous
+rig is brought back keeps none, since that rig is up. Pedals start no rig
+(the listener runs only while one is up), so they have no path to cover.
+Not covered: `sushi-rig up --direct` or `down --direct`, which do not go
+through the agent, a restart that fails and leaves no rig up (kept since:
+see Restart beside "Not playing yet", below), and a rig that dies on its
+own. The page sends the rig's name alone and drops the
+old `sushi-rig.last-setlist` key. The stand-in's `down` now drops the
+state file's setlist and its `up` names the rig it brings up, as the real
+ones do; every test's kept record is written to its own folder (conftest).
+Tests: `test_agent_setlist_kept.py` (18) and `test_ui_desk_in_setlist.py`.
+**Not run** on the rig, a real FBV or a phone. *(2026-12-08)*
+
+**The setlist kept through a stop, reviewed.** *Before:* a rig switched
+off the setlist's song (from the picker or by a Program Change, which
+keeps following the setlist at that song) and then stopped and started was
+refused its setlist, "song 3 of test is chorus-wide now, not clean-delay",
+though the setlist had not changed; Start promised a resume the agent would
+refuse; the record was read before the lifecycle lock, so a Leave could
+drop it between the read and the `up`; a `down` of a rig playing no
+setlist left an older record behind; a renamed rig, or another, dropped the
+record without a word; Leave and an `up` left a record that would not read
+in place; the page said "No setlist" on the Song plate while Start would
+play on in one, and after a Leave with the rig down that "the rig that is
+up stays up"; a reason ending with a full stop was said with two.
+*Now:* the record also keeps the rig the song named when the rig stopped
+and when (`song_rig`, `at`), and a start is refused only when the setlist
+changed under it, or after 12 h (`setlist.KEPT_FOR_S`); the rig off its song
+comes up as itself, following the setlist at that song, off it. The record
+is read for a start under the lifecycle lock. A `down` through the agent of
+a rig playing none drops any record, as Leave and any `up` that brings a
+rig up drop whatever is there. A start of another rig says the record was
+that rig's. /health's `rig.kept_setlist` adds `refusal`, and Start's title,
+and Leave's, say "won't play on" and why instead of promising. The Song
+plate, with no rig up, says "Setlist test · song 3 at Start" for the rig
+Start starts, unlit. The reference docs (agent, commands) and the
+`--no-setlist` help say all of this, and that `--direct` neither plays on
+nor drops. Tests: 6 more in `test_agent_setlist_kept.py` (24) and more cases
+in `test_ui_desk_in_setlist.py`; each fix was shown failing with it taken
+out. **Not run** on the rig, a real FBV or a phone. *(2026-12-09)*
+
+**Restart beside "Not playing yet".** *Before:* a pedal setting that waits
+for a restart said "press Stop (it asks: press it again), then Start": a
+`down` and an `up`, which the owner's evening of 8 Dec 2026 shows losing
+the setlist, and two presses on two keys mid-song. A restart that failed
+and left no rig up lost the setlist too, since nothing kept it. *Now:* the
+message's row in Messages (the line is pressed to open it) has Restart in
+the place its key goes, 80 px as Dismiss is: a first press asks
+("Restart?", the line saying what a second does), the second sends the
+agent's `POST /rig/restart`, the busy command `restart`, live in Play as
+Stop and Start are; refused over unsaved work, it asks "Drop?" and sends
+`{"discard": true}`. The line itself still has no key (the owner, 5 Dec
+2026), and nothing is added to the desk. The agent's restart keeps the
+setlist and Mute all (`rig.restart_arguments`; tested already in
+`test_supervisor.py`, `test_mute_all.py`, `test_agent_setlists.py`, so
+nothing to fix there). A restart that fails and leaves no rig up now keeps
+the setlist as a stop does, and the next Start plays on in it; one that
+brings the rig back keeps nothing. A Restart key on the Rig plate was
+measured and not added: at 1280 the top row is full (an 80 px key needs
+about 82 px from another plate, or the rig's name well cut from 174 to
+about 90 px, which cuts "electric_board"); at 390 the plate already uses
+350 of 374 px, so it needs a second row (the plate about 56 to 64 px
+taller, everything under it moved down) or the name cut. A 120 px "Restart
+now" was tried in the row first and ran past it at 1280 and off a 390 px
+phone; the tests now check the key inside its row and the screen, at 1280,
+390 and 320. Tests: two in `test_agent_setlist_kept.py`, and in
+`test_ui_desk_messages.py` the row's key, the restart in Play, the
+"Drop?" path and the fit on a phone; each shown failing with its change
+taken out. REPLACED-TESTS.md's rows for the old Restart offer say where it
+is now. **Not run** on the rig, a real FBV or a phone. *(2026-12-09)*
+
+**The setlist kept through a stop, second review.** *Before:* a `down` or
+a restart with no rig up dropped the kept setlist: a second device's Stop,
+a `sushi-rig down` to make sure, a failed Start's group cleared with Stop,
+or a stale page's Restart refused "no rig to restart". `rig.down` answers
+0, "No rig is running.", so the agent took it for a rig stopped while
+playing no setlist; the stand-in answered 1, which hid it. A kept time of
+-Infinity (which JSON reads) made Start a 500 and hid `kept_setlist`, and
+one ahead of the clock never aged. A phone whose own last rig was another
+showed nothing of the setlist kept, and its Start started that rig and
+dropped the record without a word. *Now:* a `down` or restart run with no
+rig up (read before it runs) leaves the record as it is, and the stand-in's
+`down` with no rig up answers 0 as the real one does. A time that is not
+finite is taken as none, and one more than a minute ahead of the clock is
+refused, its age not known. While a setlist is kept, the desk's Start,
+the Rig plate's name and the Song plate are the rig it was kept for, where
+config/rigs/ lists it (`deskStartRig`): the record is only kept while no
+rig has come up since, through any device, so its rig is the last one up
+anywhere; Start's title says "the last rig up, which stopped in the
+setlist NAME". *Left as it is:* Restart in Messages sends no rig's name,
+so a page that has not yet seen another device change the rig (about a
+second, its poll) restarts the rig that is up, as Stop and the Rig
+plate's keys do. The `--no-setlist` help says `--direct` leaves an older
+record in place, and agent.md says all of the above. Tests: no-rig `down`
+and restart keeping the record, the times, the Start rig in rig.js and
+from a browser whose last rig was another; each shown failing with its
+change taken out, the no-rig ones with the review's own probe too.
+**Not run** on the rig, a real FBV or a phone. *(2026-12-09)*
+
+**The setlist kept through a stop, third review.** *Before:* "no rig up"
+was read from `describe_rig`'s `running`, which is false for a rig
+orphaned (its holder dead, Sushi still sounding: what `up` tells the
+player to stop) and one gone (a stale state file), so their stop, or a
+failed recovery restart, dropped the setlist their state file named. A
+record the agent would refuse to play on in (too old, the setlist changed,
+the rig renamed) still made its rig the desk's Start. *Now:* only a `down`
+or restart with no state file at all (verdict `absent`) leaves the record
+alone; orphaned, gone and running rigs keep what their state file names. A
+refused record leaves Start to this browser's own last rig, where it has
+one. agent.md says that after a `--direct` session Start still prefers the
+record's rig. Tests: a stop of an orphaned and of a gone rig, a failed
+restart of a gone one, and the refused record's Start; each shown failing
+with its change taken out, the first with the review's probe too. **Not
+run** on the rig, a real FBV or a phone. *(2026-12-09)*

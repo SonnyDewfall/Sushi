@@ -2,7 +2,7 @@
 
 The fonts: the three files and their licences are the ones fonts/README.md
 names (by checksum), and in Chromium, with every request to anything but the
-agent refused, the stage, the rack and a guide page are drawn in them: each
+agent refused, the desk (a phone's and a laptop's) and a guide page are drawn in them: each
 `FontFace` loaded from the agent, `document.fonts.check` true, and the font
 Chromium actually drew each kind of text with (DevTools' platform fonts for
 a node) the bundled one. The install: the manifest is served as one and is
@@ -93,12 +93,16 @@ def css_colour(name):
     return re.search(rf"--{name}:\s*(#[0-9A-Fa-f]{{6}});", css).group(1).upper()
 
 
-def test_the_manifest_is_served_as_one_and_installs_the_stage():
+def test_the_manifest_is_served_as_one_and_installs_the_desk():
+    """The switch (the UI plan's pull request 14): the installed page starts
+    at `/`, the desk, where it started at the stage (`/#stage`). Its `id`
+    stays `/`, so a phone that installed it before keeps one app."""
     status, kind, body = call(ui_agent(live=UiRig()), "GET", "/ui/manifest.webmanifest")
     assert status == 200 and kind == "application/manifest+json"
     manifest = json.loads(body)
     assert manifest["display"] == "standalone"
-    assert manifest["start_url"] == "/#stage" and manifest["scope"] == "/"
+    assert manifest["start_url"] == "/" and manifest["scope"] == "/"
+    assert manifest["id"] == "/"
     assert manifest["start_url"].startswith(manifest["scope"])
     assert manifest["theme_color"].upper() == manifest["background_color"].upper() == css_colour("ground")
     assert manifest["name"] and manifest["short_name"]
@@ -233,24 +237,26 @@ def assert_in_its_own_fonts(page, served, fonts, refused, selectors):  # noqa: F
     assert refused == [], "nothing was asked of anywhere but the agent"
 
 
-def test_offline_the_stage_is_drawn_in_its_three_fonts(browser, served):  # noqa: F811
-    context, page, refused, fonts, errors = offline_page(browser, served, "/#stage", width=390, height=844)
-    page.wait_for_selector(".stage-screen .card")
+def test_offline_the_phones_desk_is_drawn_in_its_three_fonts(browser, served):  # noqa: F811
+    """The installed start (`/`) at a phone's size: the stacked desk, where
+    the stage was, in the three fonts the agent serves and nothing else."""
+    context, page, refused, fonts, errors = offline_page(browser, served, "/", width=390, height=844)
+    page.wait_for_selector(".desk-unit .desk-dial-value")
     assert_in_its_own_fonts(page, served, fonts, refused, {
-        ".stage-screen .card .name": "Newsreader 16pt",   # display
-        ".stage-screen button.lock": "Instrument Sans",   # body
-        ".stage-screen .tile .v": "Geist Mono",           # numbers
+        ".desk-unit .desk-unit-name": "Newsreader 16pt",  # display
+        ".desk-unit .desk-dial-name": "Instrument Sans",  # body
+        ".desk-unit .desk-dial-value": "Geist Mono",      # numbers
     })
     assert errors == []
     context.close()
 
 
-def test_offline_the_rack_and_a_guide_page_are_drawn_in_their_fonts(browser, served):  # noqa: F811
-    context, page, refused, fonts, errors = offline_page(browser, served, "/#rack")
-    page.wait_for_selector(".unit")
+def test_offline_the_laptops_desk_and_a_guide_page_are_drawn_in_their_fonts(browser, served):  # noqa: F811
+    context, page, refused, fonts, errors = offline_page(browser, served, "/")
+    page.wait_for_selector(".desk-unit .desk-dial-value")
     assert_in_its_own_fonts(page, served, fonts, refused, {
-        ".unit .name": "Newsreader 16pt",
-        ".unit .knob .label": "Instrument Sans",
+        ".desk-song-now": "Newsreader 16pt",
+        ".desk-unit .desk-dial-name": "Instrument Sans",
     })
     fonts.clear()
     page.goto(served.url + "/help/")
@@ -268,14 +274,14 @@ def test_offline_the_rack_and_a_guide_page_are_drawn_in_their_fonts(browser, ser
 
 def test_chromium_reads_the_manifest_without_an_error_and_finds_the_page_installable(browser, served):  # noqa: F811
     page = browser.new_page(viewport={"width": 390, "height": 844})
-    page.goto(served.url + "/#stage")
-    page.wait_for_selector(".stage-screen .card")
+    page.goto(served.url + "/")
+    page.wait_for_selector(".desk-unit .desk-dial-value")
     devtools = page.context.new_cdp_session(page)
     read = devtools.send("Page.getAppManifest")
     assert read["url"] == served.url + "/ui/manifest.webmanifest"
     assert read["errors"] == []
     said = read["manifest"]
-    assert said["display"] == "kStandalone" and said["startUrl"] == served.url + "/#stage"
+    assert said["display"] == "kStandalone" and said["startUrl"] == served.url + "/"
     assert said["themeColor"] == "rgba(15,16,18,1)"
     # With no service worker: Chromium no longer asks for one.
     assert devtools.send("Page.getInstallabilityErrors")["installabilityErrors"] == []
@@ -292,8 +298,8 @@ API = ["/health", "/live", "/live/log", "/undo", "/record", "/amp", "/rigs", "/r
 
 def test_no_answer_of_the_agents_is_kept_and_the_pages_files_are_asked_again(browser, served):  # noqa: F811
     page = browser.new_page()
-    page.goto(served.url + "/#rack")
-    page.wait_for_selector(".unit")
+    page.goto(served.url + "/")
+    page.wait_for_selector(".desk-unit .desk-dial-value")
     for path in API:
         response = page.request.get(served.url + path)
         assert response.headers.get("cache-control") == "no-store", (path, response.headers)

@@ -3,7 +3,7 @@ here MaGigaverb's Mix, which sets its dry level against its early
 reflections and tail.
 
 Three layers, as test_ui.py has them: the profile flattened for the browser
-(pure Python); rig.js's decisions imported into a bare page; and the rack
+(pure Python); rig.js's decisions imported into a bare page; and the desk
 driven in Chromium against a real agent over the fake rig of `ui_fake.py`,
 with a hall added to its board. The hall's ports are MaGigaverb's as probe
 read them (`fixtures/probe_MaGigaverb.json`); its values are the rigs' own
@@ -29,7 +29,8 @@ from sushi_rig.profile import driven_value  # noqa: E402
 from sushi_rig.ui import panel_profile  # noqa: E402
 
 from rig_fixtures import committed_that, frozen, frozen_names  # noqa: E402
-from test_ui import Page, blank, browser, expect, post, rigjs, served, slider, until  # noqa: E402,F401
+from test_ui import blank, browser, expect, post, rigjs, served, until  # noqa: E402,F401
+from test_ui_desk import desk_page  # noqa: E402
 from ui_fake import FIXTURES, MAGIGAVERB, RIG_FILE, Served, UiRig, info_of, probe_ports  # noqa: E402
 
 # The rigs' hall as saved (normalised; dry, early and tail run 0 to 1, so
@@ -401,9 +402,16 @@ def hall_served():
 
 
 def hall_page(browser, served):
-    page = Page(browser, served.url + "/#rack")
-    page.page.wait_for_selector('.unit[data-unit="hall"]')
+    """The desk over `served`, in Edit (the panel's More is Edit's), the
+    hall's unit drawn."""
+    page = desk_page(browser, served, unlocked=True)
+    page.page.wait_for_selector('.desk-unit[data-unit="hall"]')
     return page
+
+
+def dial(p, label):
+    """A unit's dial on the desk, by its name ("hall Mix")."""
+    return p.locator(f'.desk-unit .desk-dial[aria-label="{label}"]')
 
 
 def levels(served):
@@ -423,17 +431,22 @@ SAVED_LEVELS = {"dry": 0.92, "early": 0.16, "tail": 0.08}
 
 
 def test_a_page_that_loads_shows_the_nearest_mix_and_moves_nothing(browser, hall_served):
+    """On the desk (the old rack's test, ported at the switch): the hall's
+    unit has Mix, Room size and Reverb time; what the old knob said under
+    it is in the dial's title; the panel's All has no level of its own."""
     page = hall_page(browser, hall_served)
     p = page.page
-    mix = slider(p, "hall Mix")
+    mix = dial(p, "hall Mix")
     shown = round(100 * nearest(SAVED_LEVELS))
     expect(mix).to_have_attribute("aria-valuetext", f"{shown} %")
-    expect(p.locator('.unit[data-unit="hall"] .knob[data-control$="mix"] .note')).to_have_text(
-        "off Mix's curve: turning moves each level from where it is")
-    expect(slider(p, "hall Room size")).to_be_visible()
-    expect(slider(p, "hall Reverb time")).to_be_visible()
+    expect(p.locator('.desk-unit[data-unit="hall"] .desk-dial-pair[data-control$="mix"]')).to_have_attribute(
+        "title", re.compile(re.escape("off Mix's curve: turning moves each level from where it is")))
+    expect(dial(p, "hall Room size")).to_be_visible()
+    expect(dial(p, "hall Reverb time")).to_be_visible()
+    p.locator('.desk-unit[data-unit="hall"] .desk-more').click()
+    expect(p.locator('#desk-panel .desk-dial[aria-label="hall Mix"]')).to_be_visible()
     for hidden in ("Dry", "Early", "Tail", "dry", "early", "tail"):
-        expect(slider(p, f"hall {hidden}")).to_have_count(0)
+        expect(p.locator(f'.desk-dial[aria-label="hall {hidden}"]')).to_have_count(0)
     # Several polls, and still nothing sent: the levels are as saved.
     p.wait_for_timeout(2500)
     assert hall_calls(hall_served) == []
@@ -445,12 +458,12 @@ def test_one_step_of_mix_is_one_change_and_one_undo(browser, hall_served):
     page = hall_page(browser, hall_served)
     p = page.page
     m0 = nearest(SAVED_LEVELS)
-    expect(slider(p, "hall Mix")).to_have_attribute("aria-valuetext", f"{round(100 * m0)} %")
-    slider(p, "hall Mix").focus()
+    expect(dial(p, "hall Mix")).to_have_attribute("aria-valuetext", f"{round(100 * m0)} %")
+    dial(p, "hall Mix").focus()
     p.keyboard.press("ArrowUp")
     up = math.floor(100 * m0) + 1
     want = path(SAVED_LEVELS, m0, up / 100)
-    expect(slider(p, "hall Mix")).to_have_attribute("aria-valuetext", f"{up} %")
+    expect(dial(p, "hall Mix")).to_have_attribute("aria-valuetext", f"{up} %")
     until(lambda: levels(hall_served) == pytest.approx(want, abs=2e-4))
     assert levels(hall_served)["dry"] < 0.92 and levels(hall_served)["early"] > 0.16, "a little, the way it was turned"
     assert sorted(c[2] for c in hall_calls(hall_served)) == ["dry", "early", "tail"], "one set each"
@@ -462,7 +475,7 @@ def test_one_step_of_mix_is_one_change_and_one_undo(browser, hall_served):
     # One undo puts all three back.
     assert status_of(hall_served, "/live/undo", {})[0] == 200
     until(lambda: levels(hall_served) == pytest.approx(SAVED_LEVELS, abs=1e-9))
-    expect(slider(p, "hall Mix")).to_have_attribute("aria-valuetext", f"{round(100 * m0)} %")
+    expect(dial(p, "hall Mix")).to_have_attribute("aria-valuetext", f"{round(100 * m0)} %")
     assert [e["op"] for e in live_log(hall_served)] == ["parameters", "undo"]
     page.close()
 
@@ -470,17 +483,17 @@ def test_one_step_of_mix_is_one_change_and_one_undo(browser, hall_served):
 def test_ten_steps_of_mix_cost_no_more_undos_than_ten_steps_of_a_knob(browser, hall_served):
     page = hall_page(browser, hall_served)
     p = page.page
-    slider(p, "hall Mix").focus()
+    dial(p, "hall Mix").focus()
     for _ in range(10):
         p.keyboard.press("ArrowUp")
     m0 = nearest(SAVED_LEVELS)
-    expect(slider(p, "hall Mix")).to_have_attribute("aria-valuetext", f"{math.floor(100 * m0) + 10} %")
+    expect(dial(p, "hall Mix")).to_have_attribute("aria-valuetext", f"{math.floor(100 * m0) + 10} %")
     until(lambda: levels(hall_served) == pytest.approx(path(SAVED_LEVELS, m0, (math.floor(100 * m0) + 10) / 100), abs=2e-4))
     mixes = len([e for e in live_log(hall_served) if e["op"] == "parameters"])
-    slider(p, "overdrive Drive").focus()
+    dial(p, "overdrive Drive").focus()
     for _ in range(10):
         p.keyboard.press("ArrowUp")
-    expect(slider(p, "overdrive Drive")).to_have_attribute("aria-valuetext", "0.72")
+    expect(dial(p, "overdrive Drive")).to_have_attribute("aria-valuetext", "0.72")
     until(lambda: abs(hall_served.rig.info["overdrive"]["Drive"]["value"] - 0.72) < 1e-9)
     drives_ = len([e for e in live_log(hall_served) if e["op"] == "parameter"])
     # The sender coalesces while a send is in flight, for both alike: each
@@ -499,16 +512,17 @@ def test_a_level_sushi_refuses_part_way_puts_back_the_ones_already_set(browser, 
     hall_served.rig.refuse[("hall", "early")] = "Sushi would not set early (test)"
     page = hall_page(browser, hall_served)
     p = page.page
-    slider(p, "hall Mix").focus()
+    dial(p, "hall Mix").focus()
     p.keyboard.press("ArrowUp")
-    refused = p.locator(".activity .problem.refused")
-    expect(refused).to_contain_text("Not changed: hall · mix")
+    # On the desk, the message line: the page's words on it, all of it in its title.
+    refused = p.locator(".desk-msg")
+    expect(p.locator(".desk-msg-text")).to_have_text("Not changed: hall · mix")
     expect(refused).to_have_attribute("title", re.compile(re.escape("Sushi would not set early (test)")))
     expect(refused).to_have_attribute("title", re.compile(re.escape("put back dry as it was")))
     until(lambda: [c[2] for c in hall_calls(hall_served)] == ["dry", "early", "dry"])
     assert levels(hall_served) == pytest.approx(SAVED_LEVELS, abs=1e-12), "all or none: none"
     assert [e for e in live_log(hall_served) if e["args"].get("processor") == "hall"] == [], "nothing logged"
-    expect(slider(p, "hall Mix")).to_have_attribute("aria-valuetext", f"{round(100 * nearest(SAVED_LEVELS))} %")
+    expect(dial(p, "hall Mix")).to_have_attribute("aria-valuetext", f"{round(100 * nearest(SAVED_LEVELS))} %")
     page.close()
 
 
@@ -539,14 +553,17 @@ def test_a_mix_typed_in_is_saved_as_its_three_levels(browser, hall_served):
 
     page = hall_page(browser, hall_served)
     p = page.page
+    # On the desk the typed value is the panel's (More), as the knob's field was.
+    p.locator('.desk-unit[data-unit="hall"] .desk-more').click()
     field = p.get_by_role("textbox", name="hall Mix value")
     field.click()
     field.fill("50")
     field.press("Enter")
     want = path(SAVED_LEVELS, nearest(SAVED_LEVELS), 0.5)
     until(lambda: levels(hall_served) == pytest.approx(want, abs=2e-4))
-    p.get_by_role("button", name="Save to electric_board").click()
-    expect(p.locator(".activity .save-result.ok")).to_contain_text("Saved electric_board")
+    p.locator(".desk-panel-close").click()
+    p.get_by_role("button", name=re.compile(r"^Save to electric_board")).click()
+    expect(p.locator(".desk-msg-text")).to_have_text("Saved electric_board")
     doc = yaml.safe_load((hall_served.save.root / "config" / "rigs" / "electric_board.yaml").read_text())
     (hall,) = [e for e in doc["channels"][0]["chain"] if e["name"] == "hall"]
     for k, v in levels(hall_served).items():

@@ -30,6 +30,7 @@ import re
 import pytest
 
 from layout_hold import assert_holds
+from old_rack_values import RECORDED, plain
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: F401
 from test_ui_desk import LONG_ARM_MS, agent_silent, desk_page, engine_down, modes, plugin_off, until
 from ui_fake import GXTS9, LONG_NAME, MDA_DELAY, X42_DARC, Served, UiRig, fixture_library, harder_rig
@@ -397,9 +398,6 @@ def test_a_plugins_own_bypass_is_not_drawn(browser):
         expect(unit.locator(".desk-dial-name")).to_have_text(["Level", "Tone", "Drive"])
         assert p.locator(".desk-rack").inner_text().count("BYPASS") == 0
         assert p.locator('.desk-dial[aria-label*="BYPASS" i]').count() == 0
-        # The old rack still shows it, as it did: the desk's choice is its own.
-        p.evaluate("() => { location.hash = '#rack'; }")
-        expect(p.locator('.knob .dial[aria-label="overdrive BYPASS"]')).to_have_count(1)
         page.close()
 
 
@@ -520,31 +518,23 @@ def turn_and_switch(p, dial, light, s, before):
 
 
 def test_a_dial_and_a_light_send_what_the_old_rack_sends(browser):
-    """The same gesture on the old rack and on the desk, each over a fresh
-    stand-in: the same calls, to the same routes, with the same values."""
+    """The same gesture as on the old rack: the same calls, to the same
+    routes, with the same values (the old rack's, as recorded before the
+    switch: `old_rack_values`)."""
     got = {}
-    for screen in ("rack", "desk"):
-        with Served() as s:
-            if screen == "rack":
-                page = Page(browser, s.url + "/#rack", width=1280, height=800)
-                p = page.page
-                p.wait_for_selector("article.unit")
-                dial = p.locator('.knob .dial[aria-label="overdrive Drive"]')
-                light = p.get_by_role("button", name="Bypass delay")
-            else:
-                page = desk_page(browser, s)
-                p = page.page
-                dial = p.locator('.desk-dial[aria-label="overdrive Drive"]')
-                light = p.locator('.desk-unit[data-unit="delay"] .desk-light')
-            if screen == "desk":
-                expect(dial_names(p, "overdrive")).to_have_text(PROFILED)
-            expect(dial).to_have_attribute("aria-valuetext", "0.62")
-            sent = posts(p)
-            turn_and_switch(p, dial, light, s, 0)
-            until(lambda: len(sent) == 2)
-            got[screen] = (list(sent), s.rig.writes())
-            page.close()
-    assert got["desk"] == got["rack"]
+    with Served() as s:
+        page = desk_page(browser, s)
+        p = page.page
+        dial = p.locator('.desk-dial[aria-label="overdrive Drive"]')
+        light = p.locator('.desk-unit[data-unit="delay"] .desk-light')
+        expect(dial_names(p, "overdrive")).to_have_text(PROFILED)
+        expect(dial).to_have_attribute("aria-valuetext", "0.62")
+        sent = posts(p)
+        turn_and_switch(p, dial, light, s, 0)
+        until(lambda: len(sent) == 2)
+        got["desk"] = (list(sent), s.rig.writes())
+        page.close()
+    assert plain(got["desk"]) == RECORDED["test_a_dial_and_a_light_send_what_the_old_rack_sends"]
     assert [path for path, _ in got["desk"][0]] == ["live/parameter", "live/bypass"]
     assert got["desk"][0][1][1] == {"processor": "delay", "bypassed": True}
     assert got["desk"][1][0][:3] == ("set_parameter", "overdrive", "Drive")

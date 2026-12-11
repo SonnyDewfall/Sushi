@@ -1693,8 +1693,10 @@ the song it was on (null for a Play of another setlist):
   stage's list sends it with every tap. Without `base`, as before (`409
   none` with none playing).
 - `POST /rig/setlist/leave`: stop following the setlist, the rig left up: no
-  switch. `{how: "left", was: {name, song}}`, or `{how: "none", was: null}`
-  when none was playing, which is not refused.
+  switch. With no rig up, it drops the setlist kept through a stop (below),
+  so the next start follows none. `{how: "left", was: {name, song}}` (the
+  setlist that was playing, or else the one kept), or `{how: "none", was:
+  null}` when there was neither, which is not refused.
 
 How a song change is made:
 
@@ -1736,11 +1738,42 @@ How a song change is made:
 **What else follows the setlist.** A switch from the picker, a Program Change
 or a revert keeps following it at the song it was on: C then goes on to the
 song after, and `/health` says `on_song: false` meanwhile. A restart, a switch
-by restart and an agent restart keep it (the state file); `down` ends it, and
-`up` starts with none unless asked (`up --setlist NAME --song N`, or
-`"setlist"` and `"song"` on `POST /rig/up`, `song` from 0; a setlist that is
-not there is `409 gone`, a name that is not plain or a `song` without a
-`setlist` `400`, with nothing started).
+by restart and an agent restart keep it (the state file). A `down` the agent
+runs keeps it too, beside the state file (`setlist-kept.json` in the runtime
+dir, which `down` does not clear): `{rig, name, song, song_rig, at}`, the rig
+that stopped, the setlist and song it was at, the rig that song named then
+and when. The next `up` of that rig that asks for no setlist plays on in it
+at that song, whoever sends it (the desk's Start, a phone, `sushi-rig up`
+through the agent), and its answer says `resumed` (`{name, song, title,
+said}`, `said` "plays on in setlist NAME, song N"). A rig that was off its
+song (switched from the picker or by a Program Change) comes up as itself,
+following the setlist at that song, off it (`on_song: false`). A start that
+asks for none of it follows none and says why in `not_resumed`: the record
+was kept for another rig (or one renamed since); the setlist is gone, will not
+read, is shorter, or its song names another rig than it did; or the rig
+stopped more than 12 h before (`setlist.KEPT_FOR_S`). An `up` asks for a
+setlist with `up --setlist NAME --song N`, or `"setlist"` and `"song"` on
+`POST /rig/up`, `song` from 0, and for none with `up --no-setlist` or
+`"setlist": null` (a setlist that is not there is `409 gone`, a name that is
+not plain or a `song` without a `setlist` `400`, with nothing started). The
+record is dropped by any `up` that brings a rig up, by a `down` that stops a
+rig playing no setlist, and by Leave; a start that is refused or fails keeps
+it, and so do a `down` or a restart with no state file (`describe_rig`'s
+verdict `absent`: a second device's Stop, a `sushi-rig down` to make sure, a
+stale page's Restart), which stop nothing: `rig.down` answers 0, "No rig is
+running.", and the restart `409`. A rig orphaned (its holder dead, Sushi
+still sounding) or gone (a stale state file) is not `running`, but its state
+file names its setlist, which its `down`, or a restart that fails and leaves
+no rig up, keeps. A record
+kept for more than 12 h, or with a time more than a minute ahead of the
+machine's clock, is not played on in; a time that is not a number is taken
+as none. A restart that fails and leaves no rig up keeps the setlist as a
+`down` does. While no rig is up, `/health`'s `rig.kept_setlist` is `{rig, name, song,
+title, refusal}`: `refusal` the words a start would say why it follows none
+(`title` null then), else null. `sushi-rig up --direct` runs without the
+agent, so it neither plays on in the record nor drops it; after a `--direct`
+session (and its `down`), the desk's Start still prefers the rig of the
+record left from before, unless the agent would refuse to play on in it.
 
 **Undo.** An edit's Undo step is kind `setlist` (`act`: `setlist_new`,
 `setlist_songs`, `setlist_rename`, `setlist_delete`; `setlist` names it): each

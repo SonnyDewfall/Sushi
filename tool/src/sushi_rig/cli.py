@@ -1085,6 +1085,12 @@ def _main(argv: list[str] | None = None) -> int:
         help="with --setlist: the song it is at, from 0 (default 0)",
     )
     p.add_argument(
+        "--no-setlist", action="store_true",
+        help="follow no setlist. Without --setlist, an up through the agent of the rig that stopped while "
+        "playing one plays on in it at the song it was on; this starts it following none and, through the agent, "
+        "drops what was kept. With --direct nothing kept is read or dropped: an older record stays in place",
+    )
+    p.add_argument(
         "--quantum", metavar="N", type=int, choices=QUANTA_CHOICES,
         help="the block size the rig asks PipeWire for, in samples at 48 kHz: 64, 128, 256 or 512 "
         f"(default {DEFAULT_QUANTUM}, rig.QUANTUM). Lower is less latency and more CPU wakeups; "
@@ -1747,6 +1753,8 @@ def _setlist_args(args: argparse.Namespace, root: Path | None = None) -> dict:
     from .paths import checkout_root
 
     setlist, song = getattr(args, "setlist", None), getattr(args, "song", None)
+    if getattr(args, "no_setlist", False) and (setlist is not None or song is not None):
+        sys.exit("sushi-rig: --no-setlist is none: not with --setlist or --song. Nothing was done.")
     if setlist is None:
         if song is not None:
             sys.exit("sushi-rig: --song is the song of a --setlist; give the setlist too. Nothing was done.")

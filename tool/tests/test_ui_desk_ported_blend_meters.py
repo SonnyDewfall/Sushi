@@ -1,0 +1,318 @@
+"""Old tests of a pedal blend between two channels (#222, #267), from
+test_ui_pedal_blend.py, and of the take's meters, from
+test_ui_broken_meters.py, ported to the desk at the switch (the UI plan of
+2 Dec 2026, its pull request 14).
+
+A blend is made in a channel's panel (its Pedal section's Blend row, the
+old strip's), shows on both strips as the blend's cuffs, in the Pedals
+list, and on the message line. The meters stand in the Record plate's
+well. tool/tests/REPLACED-TESTS.md lists each test beside the one it came
+from.
+
+Chromium against the real agent over `ui_fake` (`Served(save=True,
+pedals=True)` for the blend, `Served(record=True)` with takes that play on
+for the meters); nothing here is a board, a real Sushi or a phone.
+"""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+
+pytest.importorskip("aiohttp")
+
+from test_agent_midi_assign import with_wah  # noqa: E402
+from test_ui import Page, browser, expect  # noqa: E402,F401
+from ui_fake import Playing  # noqa: E402
+from test_ui_desk import LONG_ARM_MS, until  # noqa: E402
+from test_ui_desk_mix import line, mix_page, opened, panel, strip  # noqa: E402
+from test_ui_desk_ported import closed_panel, does, pedals_list  # noqa: E402
+from test_ui_midi_assign import midi_of  # noqa: E402
+from ui_fake import Served  # noqa: E402
+
+from sushi_rig import agent_client  # noqa: E402
+
+
+@pytest.fixture
+def pedals_served():
+    with Served(save=True, pedals=True) as s:
+        yield s
+
+
+def msg(p):
+    return p.locator(".desk-msg")
+
+
+def blend(p, channel):
+    """The channel's panel opened: its Blend row."""
+    opened(p, channel)
+    group = panel(p).get_by_role("group", name=f"Blend for {channel}")
+    expect(group).to_be_visible()
+    return group
+
+
+def driven(p, channel, control):
+    """`channel`'s strip carries the blend's cuffs, driven by `control` (the
+    old strip's badge and its "driven by pedal")."""
+    expect(strip(p, channel).locator(".desk-fader-cuffs")).to_have_attribute(
+        "title", re.compile(f"^Driven by {control}, a blend"))
+
+
+def not_driven(p, channel):
+    expect(strip(p, channel).get_by_role("slider", name=re.compile("fade"))).to_have_count(0)
+
+
+def summary(p, control, text):
+    """The Pedals list says `control` does `text`; the panel shut again."""
+    pedals_list(p)
+    expect(does(p, control)).to_have_text(text)
+    closed_panel(p)
+
+
+def undo_pressed(p, label):
+    expect(p.locator(".desk-undo")).to_have_attribute("title", f"Undo {label}")
+    p.locator(".desk-undo").click()
+    expect(line(p)).to_have_text(f"Undone: {label}")
+
+
+# --------------------------------------------------------------------------- #
+# From test_ui_pedal_blend.py
+# --------------------------------------------------------------------------- #
+
+def test_a_blend_assigned_from_one_strip_shows_on_both(browser, pedals_served):
+    s = pedals_served
+    page = mix_page(browser, s)
+    p = page.page
+    row = blend(p, "board")
+    expect(row).to_have_attribute("title", re.compile("^Blend board with another channel.*board alone at the heel"))
+    expect(row.get_by_label("board blend with", exact=True)).to_have_value("vocal")
+    expect(row.get_by_label("board blend", exact=True).locator("option")).to_have_text(["none", "pedal"])
+    expect(row.get_by_role("button", name="Swap")).to_have_count(0)
+    row.get_by_label("board blend", exact=True).select_option("pedal")
+    expect(line(p)).to_have_text("Assigned pedal: blend board → vocal")
+    assert midi_of(s) == {"controller": "fbv", "controls": [{"control": "pedal", "blend": ["board", "vocal"]}]}
+    driven(p, "board", "pedal")
+    driven(p, "vocal", "pedal")
+    closed_panel(p)
+    summary(p, "pedal", "blend board → vocal")
+    # From the other side: the row filled in, vocal at the toe.
+    row = blend(p, "vocal")
+    expect(row.get_by_label("vocal blend", exact=True)).to_have_value("pedal")
+    expect(row.get_by_label("vocal blend with", exact=True)).to_have_value("board")
+    expect(row).to_have_attribute("title", re.compile(
+        re.escape("pedal blends board and vocal: board alone at the heel, vocal alone at the toe.")))
+    expect(row.get_by_role("button", name="Swap")).to_be_visible()
+    page.close()
+
+
+def test_swap_turns_the_blend_round_and_none_takes_it_off(browser, pedals_served):
+    s = pedals_served
+    page = mix_page(browser, s)
+    p = page.page
+    blend(p, "board").get_by_label("board blend", exact=True).select_option("pedal")
+    expect(line(p)).to_have_text("Assigned pedal: blend board → vocal")
+    closed_panel(p)
+    summary(p, "pedal", "blend board → vocal")
+    swap = blend(p, "vocal").get_by_role("button", name="Swap")
+    expect(swap).to_have_attribute("title", "Swap heel and toe: vocal alone at the heel, board alone at the toe")
+    swap.click()
+    expect(line(p)).to_have_text("Assigned pedal: blend vocal → board")
+    assert midi_of(s)["controls"] == [{"control": "pedal", "blend": ["vocal", "board"]}]
+    expect(msg(p)).to_have_attribute("title", re.compile(re.escape("Heel and toe swapped: vocal alone at the heel")))
+    driven(p, "board", "pedal")
+    driven(p, "vocal", "pedal")
+    closed_panel(p)
+    summary(p, "pedal", "blend vocal → board")
+    row = blend(p, "board")
+    expect(row.get_by_label("board blend with", exact=True)).to_have_value("vocal")
+    expect(row).to_have_attribute("title", re.compile(re.escape("vocal alone at the heel, board alone at the toe")))
+    row.get_by_label("board blend", exact=True).select_option("")
+    until(lambda: midi_of(s) is None)
+    not_driven(p, "board")
+    not_driven(p, "vocal")
+    closed_panel(p)
+    summary(p, "pedal", "nothing on this rig")
+    page.close()
+
+
+def test_a_second_driver_is_refused_by_the_agent_and_said_in_a_few_words(browser, pedals_served):
+    """The pedal on vocal's volume, then a blend of board and vocal on wah:
+    the compiler refuses two drivers of vocal's volume. The option said it
+    ahead in its title; the refusal says it in a few words, the compiler's
+    whole sentence in its title and in Messages, and nothing is written."""
+    s = pedals_served
+    with_wah(s)
+    assert agent_client.ask(s.url, "POST", "/rig/midi/assign", {"control": "pedal", "volume": "vocal"})[0] == 200
+    before = midi_of(s)
+    page = mix_page(browser, s)
+    p = page.page
+    row = blend(p, "board")
+    other = row.get_by_label("board blend with", exact=True)
+    expect(other.locator('option[value="vocal"]')).to_have_attribute("title", re.compile(r"^vocal \(has Volume\)"))
+    expect(other.locator('option[value="vocal"]')).to_have_text("vocal")
+    row.get_by_label("board blend", exact=True).select_option("wah")
+    expect(line(p)).to_have_text("Not assigned: wah: blend board → vocal")
+    expect(msg(p)).to_have_attribute("data-tone", "bad")
+    expect(msg(p)).to_have_attribute("title", re.compile(re.escape("pedal and wah both drive vocal's volume")))
+    assert midi_of(s) == before
+    msg(p).click()
+    expect(p.locator("#desk-panel .desk-msg-row.standing", has_text="Not assigned: wah")).to_contain_text("nothing was written")
+    closed_panel(p)
+    summary(p, "wah", "nothing on this rig")
+    page.close()
+
+
+def test_a_blend_with_unsaved_work_plays_at_once_and_asks_for_no_save(browser, pedals_served):
+    """#267: a blend is the agent's binding, not Sushi's mapping, so it
+    plays at once as a footswitch's assignment does: with knobs turned and
+    not saved nothing is refused, nothing is saved first, and no restart is
+    asked for."""
+    s = pedals_served
+    page = mix_page(browser, s)
+    p = page.page
+    assert agent_client.ask(s.url, "POST", "/live/parameter",
+                            {"processor": "overdrive", "parameter": "Drive", "value": 0.4})[0] == 200
+    blend(p, "vocal").get_by_label("vocal blend", exact=True).select_option("pedal")
+    expect(line(p)).to_have_text("Assigned pedal: blend vocal → board")
+    expect(msg(p)).to_have_attribute("data-tone", "ok")
+    expect(msg(p)).not_to_have_attribute("title", re.compile("restart", re.I))
+    expect(p.locator(".desk-key.armed")).to_have_count(0)
+    assert midi_of(s)["controls"] == [{"control": "pedal", "blend": ["vocal", "board"]}], "vocal at the heel"
+    assert "restart" not in [c[0] for c in s.lifecycle.calls if c]
+    assert s.save.config["_midi_agent"][0]["sends"] == ["vocal_send", "board_send"], "the running rig serves it"
+    page.close()
+
+
+def test_the_one_undo_takes_back_a_swap_then_the_blend(browser, pedals_served):
+    s = pedals_served
+    page = mix_page(browser, s)
+    p = page.page
+    blend(p, "board").get_by_label("board blend", exact=True).select_option("pedal")
+    expect(line(p)).to_have_text("Assigned pedal: blend board → vocal")
+    closed_panel(p)
+    blend(p, "board").get_by_role("button", name="Swap").click()
+    expect(line(p)).to_have_text("Assigned pedal: blend vocal → board")
+    closed_panel(p)
+    undo_pressed(p, "pedal")
+    until(lambda: midi_of(s)["controls"] == [{"control": "pedal", "blend": ["board", "vocal"]}])
+    summary(p, "pedal", "blend board → vocal")
+    undo_pressed(p, "pedal")
+    until(lambda: midi_of(s) is None)
+    not_driven(p, "board")
+    not_driven(p, "vocal")
+    page.close()
+
+
+def test_from_the_toe_strip_the_control_is_changed_and_taken_off(browser, pedals_served):
+    """vocal is the toe: its row changes the control on the same pair, in
+    the same order (the pedal comes off it), and none takes it off."""
+    s = pedals_served
+    with_wah(s)
+    page = mix_page(browser, s)
+    p = page.page
+    blend(p, "board").get_by_label("board blend", exact=True).select_option("pedal")
+    expect(line(p)).to_have_text("Assigned pedal: blend board → vocal")
+    closed_panel(p)
+    row = blend(p, "vocal")
+    expect(row.get_by_label("vocal blend", exact=True).locator("option")).to_have_text(["none", "pedal", "wah"])
+    row.get_by_label("vocal blend", exact=True).select_option("wah")
+    until(lambda: midi_of(s)["controls"] == [{"control": "wah", "blend": ["board", "vocal"]}])  # vocal still at the toe
+    expect(msg(p)).to_have_attribute("title", re.compile(re.escape("pedal came off it.")))
+    driven(p, "board", "wah")
+    driven(p, "vocal", "wah")
+    closed_panel(p)
+    pedals_list(p)
+    expect(does(p, "wah")).to_have_text("blend board → vocal")
+    expect(does(p, "pedal")).to_have_text("nothing on this rig")
+    closed_panel(p)
+    blend(p, "vocal").get_by_label("vocal blend", exact=True).select_option("")
+    until(lambda: midi_of(s) is None)
+    not_driven(p, "board")
+    not_driven(p, "vocal")
+    closed_panel(p)
+    summary(p, "wah", "nothing on this rig")
+    page.close()
+
+
+# --------------------------------------------------------------------------- #
+# From test_ui_broken_meters.py
+# --------------------------------------------------------------------------- #
+
+@pytest.fixture
+def playing():
+    """A served rig whose takes play on (`Playing`), as test_ui_broken_meters.py's."""
+    before = list(Playing.levels)
+    with Served(record=True) as served:
+        served.recorder.engine = Playing
+        yield served
+    Playing.levels = before
+
+
+def recording(browser, served):
+    """The desk on a phone's width, a take started from its Record key, and
+    every request it makes by path."""
+    page = Page(browser, f"{served.url}/#desk", width=390, height=844)
+    p = page.page
+    p.add_init_script(f"window.SUSHI_TEST_UNLOCK_MS = {LONG_ARM_MS};")
+    p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
+    p.reload()
+    asked = []
+    p.on("request", lambda r: asked.append(r.url[len(served.url):]))
+    page.asked = asked
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Ready"))
+    p.locator(".desk-rec").click()
+    expect(p.locator(".desk-rec")).to_have_text("Stop")
+    return page
+
+
+def meters(p):
+    return p.locator(".desk-rec-meters")
+
+
+def test_the_meters_are_read_only_while_a_take_runs_on_the_stage_and_cost_nothing_after(browser, playing):
+    page = recording(browser, playing)
+    p = page.page
+    expect(meters(p).locator(".desk-meter")).to_have_count(5)
+    expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))
+    p.wait_for_timeout(1000)
+    reads = page.asked.count("/record/levels")
+    assert 5 <= reads <= 12, f"about ten reads a second while shown, {reads}"
+    meter = playing.recorder.core._take.session._recorder.meter
+    assert meter.armed()
+    # No page showing the meters (the desk is the only screen now, so the
+    # page is left for another): no reads, and the recorder stops measuring.
+    p.goto(playing.url + "/profiles")
+    page.asked.clear()
+    p.wait_for_timeout(2300)
+    assert "/record/levels" not in page.asked
+    assert not meter.armed(), "no page asking: the writer measures nothing"
+    # Back on the desk, then stopped: no more reads.
+    p.goto(playing.url + "/#desk")
+    # Drawn first, a meter a stem, so the check below reads the drawn
+    # meters and cannot hold before the desk is drawn.
+    expect(meters(p).locator(".desk-meter")).to_have_count(5)
+    expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))
+    expect(p.locator(".desk-rec")).to_have_text("Stop")
+    p.locator(".desk-rec").click()
+    expect(p.locator(".desk-rec")).to_have_text("Record")
+    expect(meters(p)).to_have_class(re.compile(r"\bidle\b"))
+    p.wait_for_timeout(300)
+    page.asked.clear()
+    p.wait_for_timeout(800)
+    assert "/record/levels" not in page.asked
+    page.close()
+
+
+def test_a_read_that_fails_fades_the_meters_and_says_nothing(browser, playing):
+    page = recording(browser, playing)
+    p = page.page
+    expect(meters(p).locator(".desk-meter")).to_have_count(5)
+    said = p.locator(".desk-msg-text").inner_text()
+    p.route("**/record/levels", lambda route: route.fulfill(status=409, json={"ok": False, "reason": "no recorder (test)"}))
+    expect(meters(p)).to_have_class(re.compile(r"\bstale\b"))
+    expect(p.locator(".desk-msg-text")).to_have_text(said)
+    expect(p.locator(".desk-msg")).not_to_have_attribute("title", re.compile("no recorder \\(test\\)"))
+    p.unroute("**/record/levels")
+    expect(meters(p)).not_to_have_class(re.compile(r"\bstale\b"))
+    page.close()

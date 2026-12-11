@@ -4,8 +4,9 @@ again.
 
 Two layers, as test_ui.py has them: rig.js's decisions imported into a bare
 page (`problemKey`, `readDismissed`, `dismiss`, `undismiss`,
-`keepDismissed`, `brokenView` with dismissals), then the stage and the rack
-in Chromium against a real agent over the fake rig of `ui_fake.py`, whose
+`keepDismissed`, `brokenView` with dismissals), then the desk (since the
+switch, the UI plan's pull request 14; its Messages tab is
+test_ui_desk_tabs.py's) in Chromium against a real agent over the fake rig of `ui_fake.py`, whose
 supervisor's crash record and problems a test writes as the real one would.
 What is kept is the browser's own localStorage; nothing is sent to the agent.
 """
@@ -276,278 +277,51 @@ def stored(p):
     return json.loads(p.evaluate(f"() => localStorage.getItem('{KEY}') || '{{}}'"))
 
 
-BROKEN = re.compile(r"\bis-broken\b")
 
 
-def test_a_box_dismissed_on_the_rack_stays_hidden_over_a_reload_until_it_happens_again(browser):
-    with Served() as served:
-        page = page_at(browser, served, "rack")
-        p = page.page
-        crash_the_recorder(served)
-        box = p.locator("header .problem.agent", has_text="The recorder exited")
-        expect(box).to_have_count(1)
-        band = p.locator("section.broken")
-        expect(band.locator(".broken-word")).to_have_text("Recorder exited")
-        # Locked, as the page starts: the × is not behind the lock.
-        expect(p.locator("button.lock")).to_have_text("Locked")
-        x = p.get_by_role("button", name="Dismiss The recorder exited")
-        expect(x).to_have_attribute("title", "Hide this until it happens again")
-        # The box's words are still its words alone: the × is drawn, not text.
-        expect(box).to_have_text(re.compile(r"^The recorder exited\s*\S+"))
-        assert "×" not in box.text_content()
-        x.click()
-        expect(box).to_have_count(0)
-        # One problem, one dismissal: the band that says it goes too, but the
-        # rig is still broken, and says so: the header's red, and a link.
-        expect(band).to_be_hidden()
-        expect(p.locator(".screen")).to_have_class(BROKEN)
-        link = p.locator("header .problems-hidden")
-        expect(link).to_have_text("Show 1 hidden")
-        expect(link).to_have_attribute("title", re.compile(r"still broken.*The recorder exited"))
-        assert served.lifecycle.calls == [], "hiding a message changes nothing on the rig"
-        assert len(stored(p)) == 1
-        # A reload keeps it hidden.
-        p.reload()
-        p.wait_for_selector(".unit")
-        expect(p.locator("header .problems-hidden")).to_have_text("Show 1 hidden")
-        expect(p.locator("header .problem.agent", has_text="The recorder exited")).to_have_count(0)
-        expect(p.locator("section.broken")).to_be_hidden()
-        expect(p.locator(".screen")).to_have_class(BROKEN)
-        # The recorder exits again, a new `at`: it shows again, box and band, and
-        # the old one, cleared, is forgotten.
-        crash_the_recorder(served, at="2026-11-29T22:15:00+00:00")
-        expect(p.locator("header .problem.agent", has_text="The recorder exited")).to_have_count(1)
-        expect(p.locator("section.broken .broken-word")).to_have_text("Recorder exited")
-        expect(p.locator("header .problems-hidden")).to_have_count(0)
-        p.wait_for_function(f"() => (localStorage.getItem('{KEY}') || '{{}}') === '{{}}'")
-        page.close()
-
-
-def test_show_hidden_brings_the_band_and_its_fix_back(browser):
-    with Served() as served:
-        page = page_at(browser, served, "rack")
-        p = page.page
-        crash_the_recorder(served)
-        p.get_by_role("button", name="Dismiss The recorder exited").click()
-        p.locator("header .problems-hidden").click()
-        expect(p.locator("section.broken .broken-word")).to_have_text("Recorder exited")
-        expect(p.locator("section.broken").get_by_role("button", name="Restart")).to_be_visible()
-        expect(p.locator("header .problem.agent", has_text="The recorder exited")).to_have_count(1)
-        assert stored(p) == {}
-        page.close()
-
-
-def test_the_band_dismissed_on_a_phones_stage_locked_and_its_box_with_it(browser):
-    with Served() as served:
-        page = page_at(browser, served, "stage", width=390)
-        p = page.page
-        crash_the_recorder(served)
-        band = p.locator("section.broken")
-        expect(band.locator(".broken-word")).to_have_text("Recorder exited")
-        expect(p.locator("button.lock")).to_have_text("Locked")
-        x = band.get_by_role("button", name="Dismiss Recorder exited")
-        expect(x).to_have_attribute("title", "Hide this until it happens again")
-        # On a phone the × is beside the word, above Restart and Stop, and
-        # big enough for a thumb.
-        xb, word, restart = x.bounding_box(), band.locator(".broken-word").bounding_box(), \
-            band.get_by_role("button", name="Restart").bounding_box()
-        assert xb["y"] + xb["height"] <= restart["y"] and xb["x"] > word["x"], (xb, word, restart)
-        assert xb["width"] >= 44 and xb["height"] >= 44
-        x.click()
-        expect(band).to_be_hidden()
-        expect(p.locator("header .problem.agent", has_text="The recorder exited")).to_have_count(0)
-        expect(p.locator(".screen")).to_have_class(BROKEN)
-        expect(p.locator("header .problems-hidden")).to_have_text("Show 1 hidden")
-        width = p.evaluate("() => [document.documentElement.scrollWidth, innerWidth]")
-        assert width[0] <= width[1], width
-        p.reload()
-        p.wait_for_selector(".card")
-        expect(p.locator("header .problems-hidden")).to_have_text("Show 1 hidden")
-        expect(p.locator("section.broken")).to_be_hidden()
-        page.close()
-
-
-def test_a_box_on_the_stage_is_dismissed_with_its_own_x(browser):
-    with Served() as served:
-        page = page_at(browser, served, "stage", width=390)
-        p = page.page
-        served.agent.supervisor.problems.append({"kind": "stuck", "at": "2026-11-29T21:09:00+00:00",
-                                                 "message": "the rig's group would not stop: pids 1, 2 are left"})
-        box = p.locator("header .problem.agent", has_text="The rig's supervisor")
-        expect(box).to_have_count(1)
-        box.get_by_role("button", name="Dismiss The rig's supervisor").click()
-        expect(box).to_have_count(0)
-        # Not broken: nothing extra in the zone.
-        expect(p.locator("header .problems")).to_be_empty()
-        expect(p.locator(".screen")).not_to_have_class(BROKEN)
-        page.close()
-
-
-def test_a_standing_problem_stays_hidden_until_it_changes_and_is_forgotten_once_it_clears(browser):
-    """A problem with no `at` (the supervisor's here, written without one):
-    its reason is its identity."""
-    with Served() as served:
-        page = page_at(browser, served, "rack")
-        p = page.page
-        problems = served.agent.supervisor.problems
-        problems.append({"kind": "stuck", "message": "the group holder of x (pid 9) exited"})
-        box = p.locator("header .problem.agent", has_text="The rig's supervisor")
-        box.get_by_role("button", name="Dismiss The rig's supervisor").click()
-        expect(box).to_have_count(0)
-        expect(p.locator("header .problems")).to_be_empty()
-        assert len(stored(p)) == 1
-        # The same words on every poll stay hidden.
-        p.wait_for_timeout(2500)
-        expect(box).to_have_count(0)
-        # Different words: shown.
-        problems[:] = [{"kind": "stuck", "message": "the group holder of x (pid 10) exited"}]
-        expect(box).to_have_attribute("title", re.compile(re.escape("pid 10")))
-        # Cleared: both dismissals forgotten, so the first words coming back show.
-        problems[:] = []
-        expect(box).to_have_count(0)
-        p.wait_for_function(f"() => (localStorage.getItem('{KEY}') || '{{}}') === '{{}}'")
-        problems[:] = [{"kind": "stuck", "message": "the group holder of x (pid 9) exited"}]
-        expect(box).to_have_count(1)
-        page.close()
+def messages(p):
+    """The desk's Messages tab, opened by the message line (the switch, the
+    UI plan's pull request 14: the rack's header boxes and the band went)."""
+    p.locator(".desk-msg").click()
+    expect(p.locator("#desk-panel")).to_be_visible()
+    return p.locator("#desk-panel .desk-msg-row[data-problem]").filter(has_text="The recorder exited")
 
 
 def test_storage_that_refuses_still_hides_the_box_for_the_pages_life(browser):
+    """localStorage throwing on every touch: a dismissal still hides the
+    problem for as long as the page is open."""
     with Served() as served:
-        page = Page(browser, "about:blank", width=1440, height=900)
+        page = Page(browser, "about:blank", width=1280, height=800)
         p = page.page
         p.add_init_script("Object.defineProperty(window, 'localStorage', {get() { throw new Error('denied (test)'); }});")
-        p.goto(f"{served.url}/#rack")
-        p.wait_for_selector(".unit")
+        p.goto(f"{served.url}/")
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
         crash_the_recorder(served)
-        x = p.get_by_role("button", name="Dismiss The recorder exited")
-        x.click()
-        expect(p.locator("header .problem.agent", has_text="The recorder exited")).to_have_count(0)
-        expect(p.locator("section.broken")).to_be_hidden()
-        expect(p.locator(".screen")).to_have_class(BROKEN)
+        row = messages(p)
+        expect(row).to_have_count(1)
+        p.get_by_role("button", name="Dismiss The recorder exited").click()
+        expect(row).to_have_count(0)
+        expect(p.locator("#desk-panel .desk-lib-tab[data-tab='messages'] .desk-lib-word")).to_have_text("1 hidden")
+        p.wait_for_timeout(1500)  # a poll or two: still hidden
+        expect(row).to_have_count(0)
         page.close()
 
 
 def test_another_tabs_dismissal_is_seen(browser):
     with Served() as served:
-        context = browser.new_context(viewport={"width": 1440, "height": 900})
+        context = browser.new_context(viewport={"width": 1280, "height": 800})
         errors = []
         one, two = context.new_page(), context.new_page()
         for tab in (one, two):
             tab.on("pageerror", lambda e: errors.append(str(e)))
-            tab.goto(f"{served.url}/#rack")
-            tab.wait_for_selector(".unit")
+            tab.goto(f"{served.url}/")
+            expect(tab.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
         crash_the_recorder(served)
-        for tab in (one, two):
-            expect(tab.locator("header .problem.agent", has_text="The recorder exited")).to_have_count(1)
+        rows = [messages(tab) for tab in (one, two)]
+        for row in rows:
+            expect(row).to_have_count(1)
         one.get_by_role("button", name="Dismiss The recorder exited").click()
-        expect(two.locator("header .problem.agent", has_text="The recorder exited")).to_have_count(0)
-        expect(two.locator("section.broken")).to_be_hidden()
+        expect(rows[1]).to_have_count(0)
+        expect(two.locator("#desk-panel .desk-lib-tab[data-tab='messages'] .desk-lib-word")).to_have_text("1 hidden")
         context.close()
         assert errors == []
-
-
-def test_sushi_unreachable_dismissed_stays_hidden_over_polls_and_a_reload_until_it_answers(browser):
-    """Its reason changes on every read here (a count in it), as gRPC's words
-    may on the rig; the dismissal holds for the outage, over a reload, and
-    once Sushi answers it is forgotten, so the next outage is said."""
-    from ui_fake import UiRig
-
-    from sushi_rig.live import LiveError
-
-    rig = UiRig()
-    calls = []
-
-    def refuse(*_):
-        calls.append(1)
-        raise LiveError(f"Sushi stopped answering (test, read {len(calls)})")
-
-    with Served(rig) as served:
-        page = page_at(browser, served, "rack")
-        p = page.page
-        rig.connect = refuse
-        band = p.locator("section.broken")
-        expect(band.locator(".broken-word")).to_have_text("Sushi unreachable")
-        band.get_by_role("button", name="Dismiss Sushi unreachable").click()
-        expect(band).to_be_hidden()
-        assert list(stored(p).values()) == ["live"]
-        seen = len(calls)
-        p.wait_for_timeout(3500)
-        assert len(calls) >= seen + 3, "the reads went on, each with words of its own"
-        expect(band).to_be_hidden()
-        expect(p.locator(".screen")).to_have_class(BROKEN)
-        expect(p.locator("header .problems-hidden")).to_have_text("Show 1 hidden")
-        # A reload: /health may be read before /live; the dismissal is kept.
-        p.reload()
-        p.wait_for_selector(".bar.zones")
-        p.wait_for_timeout(3500)
-        expect(p.locator("section.broken")).to_be_hidden()
-        expect(p.locator("header .problems-hidden")).to_have_text("Show 1 hidden")
-        assert list(stored(p).values()) == ["live"]
-        # Sushi answers: the outage is over, and its dismissal forgotten. The
-        # agent keeps the failed read's record (all but an outage's, until a
-        # live change works), and the dismissal is carried to it, so what is
-        # left is that record's own key, from /health.
-        del rig.connect
-        p.wait_for_selector(".unit")
-        p.wait_for_function(f"() => !Object.values(JSON.parse(localStorage.getItem('{KEY}') || '{{}}')).includes('live')")
-        assert list(stored(p).values()) == ["agent"]
-        expect(p.locator(".screen")).not_to_have_class(BROKEN)
-        # The next outage is said.
-        rig.connect = refuse
-        expect(p.locator("section.broken .broken-word")).to_have_text("Sushi unreachable")
-        del rig.connect
-        page.close()
-
-
-def test_the_last_error_of_a_failed_read_stays_hidden_while_its_words_and_time_change(browser):
-    """The agent writes GET /live's failure into `last_error` on every failed
-    read, its message and `at` new each time: the box hidden stays hidden for
-    the outage, and after it, and the next outage is said again."""
-    from ui_fake import UiRig
-
-    from sushi_rig.live import LiveError
-
-    rig = UiRig()
-    calls = []
-
-    def refuse(*_):
-        calls.append(1)
-        raise LiveError(f"Sushi stopped answering (test, read {len(calls)})")
-
-    def last_error(p):
-        return p.evaluate("async () => (await (await fetch('/health')).json()).agent.last_error")
-
-    with Served(rig) as served:
-        page = page_at(browser, served, "rack")
-        p = page.page
-        rig.connect = refuse
-        box = p.locator("header .problem.agent", has_text="Last error (GET /live)")
-        expect(box).to_have_count(1)
-        before = last_error(p)
-        box.get_by_role("button", name="Dismiss Last error (GET /live)").click()
-        expect(box).to_have_count(0)
-        # One failure, one dismissal: the band that says it goes too.
-        expect(p.locator("section.broken")).to_be_hidden()
-        assert list(stored(p).values()) == ["live"]
-        p.wait_for_timeout(3500)
-        after = last_error(p)
-        assert after["message"] != before["message"] and after["at"] != before["at"], (before, after)
-        expect(box).to_have_count(0)
-        expect(p.locator("section.broken")).to_be_hidden()
-        p.reload()
-        p.wait_for_selector(".bar.zones")
-        p.wait_for_timeout(2500)
-        expect(p.locator("header .problem.agent", has_text="Last error (GET /live)")).to_have_count(0)
-        # Sushi answers: the agent keeps the record, and the box stays hidden.
-        del rig.connect
-        p.wait_for_selector(".unit")
-        p.wait_for_function(f"() => !Object.values(JSON.parse(localStorage.getItem('{KEY}') || '{{}}')).includes('live')")
-        assert last_error(p)["command"] == ["GET", "/live"]
-        p.wait_for_timeout(2500)
-        expect(box).to_have_count(0)
-        # The next outage is said, box and band.
-        rig.connect = refuse
-        expect(box).to_have_count(1)
-        expect(p.locator("section.broken .broken-word")).to_have_text("Sushi unreachable")
-        del rig.connect
-        page.close()
