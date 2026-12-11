@@ -11432,7 +11432,7 @@ behind the page, the old count was 15 in 2 runs of 2; the new one passed
 *A writer slow to start, read as a second dropout.*
 `test_a_stalled_writer_loses_frames_from_every_stem_alike_and_says_so`
 stalls the recorder's writer and pushes a second of audio at once,
-expecting one dropout at the end: the files the take's first frames,
+expecting one dropout at the end: the files hold the take's first frames,
 row for row. Under load the writer thread sometimes took its first block
 only after the ring had overflowed; that freed room, so the producer
 kept what fitted after a gap, and the files held a second stretch from
@@ -11443,6 +11443,40 @@ was; the test now pushes the first block, waits until the writer has
 taken it and stalled, then pushes the rest, and keeps its claim as it
 was. 40 runs of 40 under 4 busy loops; with the writer's first pull 0.3 s
 late, 2 of 2. *(2026-12-09)*
+
+**A dropout in the middle of a take, held to its own expectation.** What
+the stalled-writer test used to fall into by chance, a writer that comes
+back after the ring has overflowed and a take that goes on, was right and
+then untested. `test_a_dropout_mid_take_leaves_every_stem_the_audio_without_its_gap_row_for_row`
+drives it on purpose: the writer is held on a block mid-take, a ringful is
+kept and 30 blocks after it are lost, the writer is let go, and the rest
+of two seconds is pushed only as fast as the writer makes room. Both stems
+are the audio with the one reported gap taken out, row for row, and
+`dropouts()` says where and how much. With the ring's gap moved one block
+later, it fails; 40 runs of 40 under 4 busy loops. The stalled-writer test
+lets its writer go and stops the recorder in a `finally`, so a failed
+assertion no longer leaves the writer thread held. *(2026-12-10)*
+
+**/health frozen before the change the test makes, not after it.**
+`test_ui_desk_library.py`'s
+`test_nothing_moves_through_play_an_armed_key_and_a_song_playing` failed 2
+runs in 10 on master: Go, pressed after the setlist was played from
+elsewhere, said "Playing" where "Changed elsewhere" was asked for.
+`frozen_health` routed /health and waited, in `expect_response`, for a
+response: when one of the page's polls was already in flight, its own
+answer was that response, and nothing was frozen yet. The test played the
+setlist, the page read /health again at once, through the route for the
+first time, and the route froze what the agent said then: playing. The
+page drew it and sent Go on the same base the agent had, so Go was taken.
+`frozen_health` now waits, pumped, for a read of the page's own (its
+`x-sushi-rig-page` header) to come through the route; the page reads
+/health one at a time, so none of its reads is in flight unrouted after
+that. With the page's polls answered 0.6 s late and the route's own read
+at once, the old helper failed 7 runs in 10 with CI's words, each time on
+a response the route had not seen; the new one passed 6 of 6, 22 of 22
+under 4 busy loops without the delay, and the file 36 of 36. Not covered: `held_reads`' /setlists/<name> has the same
+shape (a read in flight when it is routed is answered by the agent), not
+seen to fail. *(2026-12-11)*
 
 **The laptop kept awake while a rig is up (rig review of 4 Dec, B6).**
 *Before:* nothing held logind off while a rig played, so the laptop sleeping,
