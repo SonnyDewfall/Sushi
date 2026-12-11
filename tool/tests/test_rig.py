@@ -353,6 +353,12 @@ def test_the_patchbay_the_supervisor_checks_is_the_one_qpwgraph_loaded(tmp_path)
     assert rig._patchbay_in([], ROOT) == ROOT / "Patchbay" / "rig.qpwgraph"
 
 
+def test_the_planned_patchbay_is_qpwgraphs_positional_argument_wherever_a_is():
+    """Review of #353: `-a` is `--activated`, a flag, not the file's option."""
+    for command in (["qpwgraph", "-n", "/r/x.qpwgraph", "-a"], ["qpwgraph", "-a", "-m", "/r/x.qpwgraph"]):
+        assert rig._patchbay_in([{"name": "qpwgraph", "command": command}], ROOT) == Path("/r/x.qpwgraph"), command
+
+
 def test_unmade_links_are_one_loud_problem_and_an_unaskable_graph_is_said(tmp_path, monkeypatch):
     patchbay = tmp_path / "p.qpwgraph"
     patchbay.write_text((ROOT / "Patchbay" / "rig.qpwgraph").read_text())
