@@ -307,9 +307,23 @@ def test_a_take_is_not_started_with_less_than_a_minute_of_room(duo, monkeypatch,
     assert not (Path(duo["takes_dir"]) / "short").exists() and recorder.status()["state"] == "idle"
 
 
-def test_the_room_a_take_needs_is_measured_where_takes_go(tmp_path):
-    """`free_bytes` is the doctor's: the nearest folder that exists."""
-    assert recorder_process.free_bytes(tmp_path / "not" / "made") == __import__("shutil").disk_usage(tmp_path).free
+def test_the_room_a_take_needs_is_measured_where_takes_go(tmp_path, monkeypatch):
+    """`free_bytes` is the doctor's: the nearest folder that exists, and what
+    the disk says of it. Asked of the disk once, here: compared with a second
+    reading of its own, it failed whenever anything wrote to the disk between
+    the two (a CI runner's 3.11 leg, 36,864 bytes apart)."""
+    import shutil
+    from types import SimpleNamespace
+
+    asked = []
+
+    def usage(path):
+        asked.append(Path(path))
+        return SimpleNamespace(total=500_000_000_000, used=123_456_789_000, free=376_543_211_000)
+
+    monkeypatch.setattr(shutil, "disk_usage", usage)
+    assert recorder_process.free_bytes(tmp_path / "not" / "made") == 376_543_211_000
+    assert asked == [tmp_path]
 
 
 def test_record_while_recording_and_stop_while_stopped_are_refused(duo):

@@ -11716,6 +11716,20 @@ this look and the amp's wiring look each read PipeWire on their own, about
 every 10 s; one shared read of the graph per tick would serve all three.
 *(2026-12-08)*
 
+**The room a take needs, asked of the disk once in its test.**
+`test_recorder_process.py`'s
+`test_the_room_a_take_needs_is_measured_where_takes_go` compared
+`free_bytes` of a folder not yet made with a second reading of the disk's
+free space, and failed on a CI runner's 3.11 leg when something wrote to
+the disk between the two (92581498880 against 92581535744). What the test
+means is where the room is measured: the nearest folder that exists. It
+now gives `shutil.disk_usage` a stand-in that records the folder it is
+asked about and answers a fixed size, and asserts that folder and that
+size, with no tolerance. With a megabyte written and synced after every
+reading of the disk, the old test failed 3 runs of 3 and the new one
+passed 3 of 3; measuring the folder above instead fails it.
+*(2026-12-11)*
+
 **Keep that: the last minute or so of playing, saved as a take (#225).**
 *Before:* a take recorded only what was played after RECORD; something
 good played with nothing recording was gone. *Now:* a machine file's
