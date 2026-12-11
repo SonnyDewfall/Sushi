@@ -11767,3 +11767,17 @@ passes on all three. Not done: the warning made an error for
 `test_ui_desk_rig.py`, since an unraisable exception surfaces in whichever
 test is running when the collector runs, not the one that left it.
 *(2026-12-11)*
+
+**The rig file's MIDI map test, guarded as its peers are.**
+`test_rigfile.py`'s
+`test_a_rig_with_a_midi_map_loads_in_sushi_with_its_mappings` runs Sushi
+and had no guard, so a machine with `./sushi` and no `plugins/` failed it
+with "Failed to load tracks from the Json config file": every config
+`emit_rig` writes has the master's limiter in it, loaded from
+`plugins/`, whatever the chains hold. It takes the file's `needs_sushi`
+now, which asks for `plugins/` as well as the binary, as the other
+files' guards do; the example's load test, under the same guard, needed
+it too. Here, with neither: both skip. In the CI image with `plugins/`
+moved away: the old test failed with those words, and the new one
+skips. In the CI image as it is: both run and pass, so the container
+job, which fails on any skip, still runs them. *(2026-12-11)*
