@@ -964,6 +964,34 @@ def test_a_write_that_hangs_holds_the_undo_key_stale_three_seconds_not_for_good(
         page.close()
 
 
+def test_a_write_that_hangs_as_the_clock_steps_back_still_holds_undo_three_seconds_only(browser):
+    """The re-review of #357: a write's age was by the wall clock, so a clock
+    stepped back (a laptop's time set right) left a hung write younger than
+    3 s for as long as the step, and the Undo key stale. It is by
+    `performance.now()`, which never steps back. The page's clock installed,
+    the wall clock stepped back an hour with the write held."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        p.clock.install()
+        p.reload()
+        undo = p.locator(".desk-undo")
+        expect(undo).to_have_attribute("title", "Nothing to undo")
+        held = []
+        p.route("**/live/bypass", lambda route: held.append(route) if route.request.method == "POST" else route.fallback())
+        p.locator('.desk-unit[data-unit="delay"] .desk-light').click()
+        waited(p, lambda: len(held) == 1)
+        now = p.evaluate("() => Date.now()")
+        p.clock.set_system_time((now - 3_600_000) / 1000)  # Playwright's Python clock takes seconds
+        sent = time.monotonic()
+        assert agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "overdrive", "bypassed": True})[0] == 200
+        expect(undo).to_have_attribute("title", "Undo bypass overdrive", timeout=6000)
+        assert len(held) == 1 and time.monotonic() - sent <= 5.5
+        p.unroute("**/live/bypass")
+        let_go(held)
+        page.close()
+
+
 def test_undo_pressed_before_the_page_reads_finds_nothing_left_and_says_so(browser):
     """A press while the step is stale waits for GET /undo; where that says
     there is nothing left (another page undid it all meanwhile) the line says
@@ -1772,8 +1800,31 @@ def test_a_mute_press_past_its_limit_is_said_not_confirmed_as_it_may_have_landed
     assert out[0] == {"ok": False, "title": "Not confirmed", "reason": (
         "the agent did not answer in 15 s, so Mute all may or may not have landed: the key shows what the agent says next")}
     assert out[1]["title"] == "Not confirmed" and "so the unmute may or may not have landed" in out[1]["reason"]
-    # Refused at once (the agent gone), it did not land: said as before.
-    assert out[2] == {"ok": False, "title": "Not muted", "reason": "the agent did not answer (Failed to fetch)"}
+    # No answer at all before the limit (#366's review): the page cannot tell
+    # a connection refused from one dropped once the press was sent, so it
+    # may have landed, as any write's (`writeUncertain`). This said "Not
+    # muted" until #366's review.
+    assert out[2] == {"ok": False, "title": "Not confirmed", "reason": (
+        "the agent did not answer (Failed to fetch): Mute all may or may not have landed, the key shows what the agent "
+        "says next")}
+
+
+def test_a_mute_sushi_did_not_confirm_is_said_not_confirmed_and_a_refusal_not_muted(blank):
+    """#366's review: Mute all goes to Sushi as a set of the master, so the
+    agent answers 502 `not_held` where Sushi did not confirm it in time, and
+    the master may go silent a moment later; a 504 and a dropped connection
+    are as uncertain. Each is "Not confirmed"; a 502 with no code, a 409 and
+    a 500 are refusals, "Not muted" or "Not unmuted"."""
+    out = rigjs(blank, """
+      const a = (status, code = null) => ({ok: false, status, body: null, reason: `r${status}${code ? ' ' + code : ''}`,
+        ...(code ? {code} : {})});
+      return [[true, a(502, 'not_held')], [false, a(502, 'not_held')], [true, a(504)], [true, a(0)],
+              [true, a(502)], [false, a(409, 'busy')], [true, a(500)]].map(([m, x]) => R.muteOutcome(m, x));""")
+    assert [o["title"] for o in out] == ["Not confirmed", "Not confirmed", "Not confirmed", "Not confirmed",
+                                         "Not muted", "Not unmuted", "Not muted"]
+    assert out[0]["reason"] == "r502 not_held: Mute all may or may not have landed, the key shows what the agent says next"
+    assert out[1]["reason"].startswith("r502 not_held: the unmute may or may not have landed")
+    assert [o["reason"] for o in out[4:]] == ["r502", "r409 busy", "r500"]
 
 
 def hang_health(p):

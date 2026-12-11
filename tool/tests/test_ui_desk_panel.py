@@ -686,6 +686,49 @@ def test_a_refused_send_is_marked_as_on_the_racks_dials(browser, tmp_path):
         page.close()
 
 
+NOT_HELD = '{"ok": false, "code": "not_held", "reason": "Sushi did not confirm it (test)"}'
+
+
+def test_a_switch_sushi_did_not_confirm_is_marked_not_confirmed_in_its_title(browser, tmp_path):
+    """#366's review: a switch's change answered 502 `not_held` (Sushi did
+    not confirm the set in time; it may land after) is marked failed as a
+    refusal is, and says "Not confirmed: " in its title, not "Refused: "."""
+    with Served(root=delay_root(tmp_path)) as s:
+        page = desk(browser, s)
+        p = page.page
+        opened(p, "delay")
+        body = p.locator(".desk-panel-body")
+        switch = body.locator('button.switch[aria-label="delay FX Mix"]')
+        expect(switch).to_be_visible()
+        p.route("**/live/parameter", lambda route: route.fulfill(status=502, content_type="application/json", body=NOT_HELD)
+                if route.request.method == "POST" else route.fallback())
+        switch.click()
+        expect(switch).to_have_class(re.compile(r"\bfailed\b"))
+        expect(switch).to_have_attribute("title", re.compile(r"\nNot confirmed: Sushi did not confirm it \(test\)$"))
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def test_a_pedal_assignment_with_no_answer_is_said_not_confirmed_not_refused(browser):
+    """#366's review: an assignment whose connection dropped may have been
+    made, so it is "Not confirmed: " on the line and in the pedal key's
+    title, not "Refused: Not assigned: the agent did not answer"."""
+    with Served(save=True, pedals=True) as s:
+        page = desk(browser, s)
+        p = page.page
+        opened(p, "overdrive")
+        onoff = panel(p).get_by_role("group", name="Pedal for overdrive").get_by_label("overdrive on/off")
+        expect(onoff).to_be_visible()
+        p.route("**/rig/midi/assign", lambda route: route.abort())
+        onoff.select_option("a")
+        expect(p.locator(".desk-msg-text")).to_have_text("Not confirmed: A: board/overdrive on/off")
+        assert "the agent did not answer" in p.locator(".desk-msg").get_attribute("title")
+        expect(key(p, "overdrive", "pedal")).to_have_attribute("title", re.compile(r"\nNot confirmed: the agent did not answer"))
+        assert "Refused" not in key(p, "overdrive", "pedal").get_attribute("title")
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
 def test_the_pedal_settings_are_in_the_panel_and_assign_as_the_old_row_does(browser):
     """`pedalPanelIn`, the old row's panel, in the panel's Pedal section: a
     choice there sends what the old row's sent (as recorded before the

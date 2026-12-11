@@ -795,6 +795,25 @@ around an add, a remove or a move (#137, [the agent](agent.md#the-dip-around-a-c
 MASTER fader does not flick to −∞ and back. Each
 change is sent as it happens. A change the agent refuses shows the agent's
 reason on screen, beside the knob; nothing is put back without saying why.
+A refusal is certain, and said so: "Not changed: delay · Feedback" on the
+line, "Refused: " and the reason in the control's title, "A change to delay
+was refused." on its tab. A change that may have been made all the same is
+said as that (`R.writeUncertain`): no answer at all (the connection
+dropped), a 504, or a 502 the agent marks `not_held` (Sushi did not
+confirm the set within about 0.5 s, and the value may land after): "Not
+confirmed: …", "Not confirmed: " and the reason, and "A change to delay
+may not have been applied." A 504 is said so even where nothing was
+changed (the agent's first question to Sushi, its version, not answered
+within 2 s: Sushi not answering), which errs on the safe side. The page
+tells a 502 by its code alone, never its words: a 502 with no code is
+said as a refusal. That is not yet true of every 502 the agent gives
+with no code: a set past the agent's strict timeout ("may or may not
+have been applied"), Sushi gone during the change, and
+/live/parameters (the mix's knob, whose answer drops the code) may have
+landed too. #367, an agent change, marks each of those `not_held`. Mute all ("Not confirmed" on the line, past its 15 s limit
+as before), a pedal's assignment ("Not confirmed: A: …") and a unit's
+keys (remove, move, its pedal: "Not confirmed: " in the title) take the
+same decision.
 
 **Changes are pushed (#139).** While it is shown, the page holds
 `GET /events` open ([the agent](agent.md#pushed-changes)): a server-sent event

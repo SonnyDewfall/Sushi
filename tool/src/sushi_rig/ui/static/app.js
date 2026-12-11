@@ -264,6 +264,7 @@ const state = {
   removing: new Map(),       // unit -> {armed, timer} | {pending} | {reason}: its Remove, in place in its row
   failures: [],              // this page's refused changes, newest first
   failed: new Map(),         // control key -> the reason its last change was refused
+  unconfirmed: new Set(),    // the keys of those whose change may have been made (`R.writeUncertain`, #358)
   notice: null,
   // The one Undo (#209): GET /undo's answer, a press in flight, what the last
   // press said (`R.undoOutcome`, with its time), and the restart it offers
@@ -310,8 +311,9 @@ const state = {
   heardAt: null, pollAt: null, heard: { health: null, live: null },
   // This page's own writes in flight and when the last ended; a push waiting,
   // its timer, and when a push last read the rig: see `pushed`.
-  // `writesOut`: when each write in flight was sent (`Date.now()`), so a
-  // hung one stops holding Undo's read back (`undoHeld`).
+  // `writesOut`: when each write in flight was sent (`performance.now()`,
+  // which never steps back as the clock may), so a hung one stops holding
+  // Undo's read back (`undoHeld`).
   writing: 0, writesOut: new Set(), lastWriteEnd: -Infinity, pushWaiting: false, pushTimer: null, pushedAt: -Infinity,
   lightsReading: false, lightsAgain: false,  // a "midi" push's /health read in flight, and one more asked: see `readLights`
   screen: null, regions: null, updaters: [], keys: new WeakMap(),
@@ -337,7 +339,7 @@ const PAGE_ID = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toS
 
 async function request(method, path, body) {
   const writes = method !== "GET";
-  const out = writes ? { at: Date.now() } : null;
+  const out = writes ? { at: performance.now() } : null;
   if (writes) {
     state.writing += 1;
     state.writesOut.add(out);
@@ -405,11 +407,22 @@ const sender = new R.Sender((call) => request("POST", call.path, call.json), {
   run: () => JSON.stringify(rigIdentity(state.heard.health)),
   onFailure: (key, result) => {
     state.failed.set(key, result.reason);
-    fail(`Not changed: ${key.split("\u0000").slice(1).join(" · ")}`, result);
+    // "Not confirmed" for no answer, a 504 or a 502 `not_held`: it may
+    // have landed (#358's review); "Not changed" for a refusal.
+    if (R.writeUncertain(result)) state.unconfirmed.add(key);
+    else state.unconfirmed.delete(key);
+    fail(`${R.writeFailedWord(result)}: ${key.split("\u0000").slice(1).join(" · ")}`, result);
     render();
   },
-  onSent: (key) => { state.failed.delete(key); },
+  onSent: (key) => { state.failed.delete(key); state.unconfirmed.delete(key); },
 });
+
+// A control's last change that failed, as its title says it
+// (`R.failedLine`): "Refused: " or "Not confirmed: " and the reason; null
+// for none.
+function failedSaid(key) {
+  return state.failed.has(key) ? R.failedLine(state.failed.get(key), state.unconfirmed.has(key)) : null;
+}
 
 // The signature of a logged write of this page's (R.logSignature), kept for
 // R.elsewhereSeen; the oldest go once there are more than the log keeps.
@@ -1287,7 +1300,7 @@ function parameterIo(unit, ctrl) {
   return {
     send: (v) => sender.change(key, v, (x) => ({ path: "/live/parameter", json: { processor: unit.name, parameter: ctrl.name, value: x } })),
     read: (ctx) => ({ v: sender.displayed(key, R.valueOf(ctx.live, unit.name, ctrl.name), ctx.seq), notes: [] }),
-    failed: () => state.failed.get(key),
+    failed: () => failedSaid(key),
   };
 }
 
@@ -1324,7 +1337,7 @@ function mixIo(unit, ctrl) {
       const off = R.mixPath(ctrl, anchor, at).some((t, i) => Math.abs(t.value - R.mixTargets(ctrl, at)[i].value) > R.MIX_OFF_CURVE);
       return { v: at, notes: off ? ["off Mix's curve: turning moves each level from where it is"] : [] };
     },
-    failed: () => state.failed.get(key),
+    failed: () => failedSaid(key),
   };
 }
 
@@ -1372,7 +1385,7 @@ function knob(unit, ctrl, size) {
     const notes = [...ctrl.notes, ...readNotes];
     if (ctrl.missing) notes.unshift("not on the running plugin");
     else if (ctrl.readOnly) notes.unshift("read-only");
-    if (failed) notes.unshift(`refused: ${failed}`);
+    if (failed) notes.unshift(failed.charAt(0).toLowerCase() + failed.slice(1));
     note.textContent = notes.join(" · ");
     note.title = note.textContent;
     el.classList.toggle("failed", !!failed);
@@ -1650,7 +1663,7 @@ const UNDO_WAIT_MS = 3000;
 // Whether a write of this page's in flight holds GET /undo's read back:
 // one sent within UNDO_WAIT_MS (`R.writesHoldUndo`, the review of #357).
 function undoHeld() {
-  return R.writesHoldUndo([...state.writesOut].map((w) => w.at), Date.now(), UNDO_WAIT_MS);
+  return R.writesHoldUndo([...state.writesOut].map((w) => w.at), performance.now(), UNDO_WAIT_MS);
 }
 
 // A write of this page's landed (`request`): it may be the newest step now,
@@ -2198,7 +2211,8 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     }
     const over = live && !driven ? R.overTopNote(db, maxDb) : null;
     note.textContent = driven ? `driven by ${driven}` : over ? "over the top" : "";
-    el.title = failed ? `refused: ${failed}`
+    const said = failed ? failedSaid(key) : null;
+    el.title = said ? said.charAt(0).toLowerCase() + said.slice(1)
       : muted ? `Muted: Mute all holds the master silent. Its level comes back when Mute all is released.`
       : over ? `${over[0].toUpperCase()}${over.slice(1)}.`
       : driven ? `Driven by ${driven}, a MIDI blend: it follows the pedal, so it is not set from here (and a save does not write it).`
@@ -3360,7 +3374,11 @@ async function sendPedal(t, choice, { keep = false } = {}) {
     // Refused for unsaved work (#210): the assignment plays only after a
     // restart, which would drop it. Offered as one step, save then assign,
     // so the restart that plays it is offered after the save.
-    pu.refused = { key: t.key, reason: `Not assigned: ${answer.reason}`, saveThen: answer.code === "unsaved" ? choice : null };
+    // One that may have landed (no answer, a 504, a 502 `not_held`) is
+    // said as not confirmed, as a control's change is (#366's review).
+    const uncertain = R.writeUncertain(answer);
+    pu.refused = { key: t.key, reason: `${uncertain ? "Not confirmed" : "Not assigned"}: ${answer.reason}`, raw: answer.reason,
+      uncertain, saveThen: answer.code === "unsaved" ? choice : null };
     if (keep) pu.open = t.key;
   }
   render();
@@ -4746,7 +4764,7 @@ function deskControl(unit, ctrl) {
     const failed = state.failed.get(key);
     el.classList.toggle("failed", !!failed);
     const said = [ctrl.missing ? "not on the running plugin" : ctrl.readOnly ? "read-only" : null, ...ctrl.notes];
-    el.title = [ctrl.label, ctrl.description, ...said.filter(Boolean), failed ? `Refused: ${failed}` : null].filter(Boolean).join("\n");
+    el.title = [ctrl.label, ctrl.description, ...said.filter(Boolean), failed ? failedSaid(key) : null].filter(Boolean).join("\n");
   });
   return el;
 }
@@ -5007,7 +5025,7 @@ function renderDeskRack(regions) {
   // its plugin's. A dot of its own place, always there, so one coming or
   // going moves nothing; what it is about is in the tab's title.
   const place = kept.model ? deskAmpPlace(regions, tabs, kept.run) : null;
-  const marks = R.deskTabMarks(tabs, kept.model, { failed: state.failed.keys(), amp: deskAmpCard(),
+  const marks = R.deskTabMarks(tabs, kept.model, { failed: state.failed.keys(), unconfirmed: state.unconfirmed, amp: deskAmpCard(),
     ampOn: place && !place.waiting ? place.on : null });
   for (const el of regions.rackTabs.children) {
     const on = el.dataset.tab === open;
@@ -5724,7 +5742,7 @@ function deskDial(unit, ctrl, { typed = false, io: given = null, format = null, 
     const failed = io.failed();
     el.classList.toggle("failed", !!failed);
     const said = [ctrl.missing ? "not on the running plugin" : ctrl.readOnly ? "read-only" : null, ...ctrl.notes, ...readNotes];
-    el.title = [`${ctrl.label}: ${text}`, ctrl.description, ...said.filter(Boolean), failed ? `Refused: ${failed}` : null]
+    el.title = [`${ctrl.label}: ${text}`, ctrl.description, ...said.filter(Boolean), failed || null]
       .filter(Boolean).join("\n");
   };
   if (!inert) bindGestures(dial, ctrl, () => current, set, { field, across: deskIsStacked });
@@ -5775,7 +5793,7 @@ function deskLight(unit, slot = null) {
     el.classList.toggle("failed", state.failed.has(key));
     el.setAttribute("aria-pressed", String(view.on));
     el.setAttribute("aria-label", view.label);
-    el.title = state.failed.has(key) ? `${view.title}\nRefused: ${state.failed.get(key)}` : view.title;
+    el.title = state.failed.has(key) ? `${view.title}\n${failedSaid(key)}` : view.title;
     if (slot) slot.el.dataset.on = String(view.on || !view.known);
   });
   return el;
@@ -5849,7 +5867,8 @@ function gearIcon() {
 // How the unit's keys read now (`R.deskUnitKeys`): held in Play, at a
 // chain's end, removing, the pedal lit or not, and a refusal, marked
 // `failed` with "Refused: " and the agent's reason in the title, as a dial
-// is, until the next press of that key goes through.
+// is, or "Not confirmed: " where it may have landed (`R.failedLine`), until
+// the next press of that key goes through.
 function drawDeskKeys(slot, unit, track, index) {
   const keys = slot.keys;
   const t = unitPedalTarget(track, unit);
@@ -5860,10 +5879,14 @@ function drawDeskKeys(slot, unit, track, index) {
     removable: R.removable(unit), pedal: { shown, on: shown ? pedalOnTarget(board, t) : [] } });
   keys.view = view;
   keys.target = t;
+  // The key's title line for its last press that failed, or null.
   const refused = (which) => {
-    if (which === "pedal") return pu.refused && pu.refused.key === t.key ? pu.refused.reason : null;
+    if (which === "pedal") {
+      const r = pu.refused && pu.refused.key === t.key ? pu.refused : null;
+      return r ? R.failedLine(r.uncertain ? r.raw : r.reason, !!r.uncertain) : null;
+    }
     const failed = deskKeyFailed.get(`${which}\u0000${unit.name}`);
-    return failed && failed.run === runKey() ? failed.reason : null;
+    return failed && failed.run === runKey() ? R.failedLine(failed.reason, failed.uncertain) : null;
   };
   for (const which of ["remove", "pedal"]) {
     const el = keys[which], k = view[which];
@@ -5873,14 +5896,14 @@ function drawDeskKeys(slot, unit, track, index) {
     el.classList.toggle("end", !k.held && !!k.off);
     el.classList.toggle("failed", !!why);
     el.setAttribute("aria-label", k.label);
-    el.title = why ? `${k.title}\nRefused: ${why}` : k.title;
+    el.title = why ? `${k.title}\n${why}` : k.title;
   }
   const why = refused("ear");
   for (const ear of keys.ears) {
     deskHold(ear, view.ear.held);
     if (ear.dataset.focus) ear.setAttribute("aria-label", view.ear.label);
     ear.classList.toggle("failed", !!why);
-    ear.title = why ? `${view.ear.title}\nRefused: ${why}` : view.ear.title;
+    ear.title = why ? `${view.ear.title}\n${why}` : view.ear.title;
   }
   drawDeskMore(slot, unit.name);
   const open = pu.open === t.key && !view.pedal.held && !view.pedal.off;
@@ -5907,7 +5930,7 @@ function deskKeyAnswer(which, name, answer) {
   if (!answer) return;
   const key = `${which}\u0000${name}`;
   if (answer.ok) deskKeyFailed.delete(key);
-  else deskKeyFailed.set(key, { reason: answer.reason, run: runKey() });
+  else deskKeyFailed.set(key, { reason: answer.reason, uncertain: R.writeUncertain(answer), run: runKey() });
   render();
 }
 
@@ -6194,7 +6217,7 @@ function ampIo(f, ctrl) {
       if (f.disabled) notes.push("the amp cannot be changed from here now");
       return { v: x === null ? null : R.normalisedOf(ctrl, x), notes };
     },
-    failed: () => state.failed.get(key),
+    failed: () => failedSaid(key),
   };
 }
 
@@ -6755,7 +6778,7 @@ function deskFaderBind(s) {
     if (!d.held && d.off) s.fader.setAttribute("aria-disabled", "true");
     s.fader.classList.toggle("off", !d.held && !!d.off);
     s.fader.classList.toggle("failed", !!failed);
-    s.fader.title = failed ? `${d.title}\nRefused: ${failed}` : d.title;
+    s.fader.title = failed ? `${d.title}\n${failedSaid(key)}` : d.title;
     // The field's own title while what was typed in it is not a level
     // (`valueField`'s why), the fader's otherwise.
     if (!s.db.hasAttribute("aria-invalid")) s.db.title = s.fader.title;

@@ -176,6 +176,83 @@ def test_an_amp_whose_models_cannot_be_listed_marks_its_tab(browser):
         page.close()
 
 
+@pytest.mark.parametrize("answer, unsure", [((502, "not_held"), True), (504, True), ("dropped", True),
+                                            ((502, None), False), (409, False)])
+def test_a_write_that_may_have_landed_is_said_not_confirmed_and_a_refusal_not_changed(browser, answer, unsure):
+    """#358's review: the agent answers 502 `not_held` (#359) when Sushi does
+    not confirm a set within about 0.5 s, and the value may land after; a
+    504, or no answer at all (the connection dropped), is as uncertain. The
+    line, the control's title and its tab's mark say "Not confirmed" and
+    "may not have been applied" for those; a refusal (a 4xx, or a 502
+    without the code: Sushi refused it) "Not changed", "Refused" and "was
+    refused", as before. The agent's answer stood in for by a route."""
+    import json
+
+    with Served() as s:
+        page = sized(browser, s, LAPTOP, edit=True)
+        p = page.page
+        recorder_ready(p)
+        reason = "Sushi does not hold delay/Feedback at 0.6 (test)"
+        status, code = answer if isinstance(answer, tuple) else (answer, "test")
+
+        def answered(route):
+            if route.request.method != "POST":
+                route.fallback()
+            elif answer == "dropped":
+                route.abort()
+            else:
+                route.fulfill(status=status, content_type="application/json",
+                              body=json.dumps({"ok": False, "code": code, "reason": reason}))
+
+        p.route("**/live/parameter", answered)
+        dial = p.locator('.desk-unit[data-unit="delay"] .desk-dial[aria-label="delay Feedback"]')
+        dial.focus()
+        p.keyboard.press("ArrowUp")
+        said = "Not confirmed" if unsure else "Not changed"
+        expect(p.locator(".desk-msg-text")).to_have_text(f"{said}: delay · Feedback")
+        title = re.compile(r"\nNot confirmed: " if unsure else r"\nRefused: ")
+        expect(p.locator('.desk-unit[data-unit="delay"] .failed').first).to_have_attribute("title", title)
+        expect(tab(p, "board")).to_have_attribute(
+            "title", "board\nA change to delay may not have been applied." if unsure else "board\nA change to delay was refused.")
+        if answer != "dropped":
+            expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape(reason)))
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+@pytest.mark.parametrize("control", ["light", "fader"])
+def test_a_light_or_fader_change_sushi_did_not_confirm_says_not_confirmed_in_its_title(browser, control):
+    """#366's review: the bypass light and a strip's fader take the same
+    decision as a dial: a change answered 502 `not_held` is "Not
+    confirmed: " in the control's title, not "Refused: "."""
+    import json
+
+    from test_ui_desk_mix import fader
+
+    with Served() as s:
+        page = sized(browser, s, LAPTOP, edit=True)
+        p = page.page
+        recorder_ready(p)
+        body = json.dumps({"ok": False, "code": "not_held", "reason": "Sushi did not confirm it (test)"})
+        path = "**/live/bypass" if control == "light" else "**/live/parameter"
+        p.route(path, lambda route: route.fulfill(status=502, content_type="application/json", body=body)
+                if route.request.method == "POST" else route.fallback())
+        if control == "light":
+            el = p.locator('.desk-unit[data-unit="delay"] .desk-light')
+            expect(el).to_have_attribute("aria-label", "delay: on")
+            el.click()
+        else:
+            el = fader(p, "vocal")
+            expect(el).not_to_have_attribute("aria-disabled", "true")
+            el.focus()
+            p.keyboard.press("ArrowUp")
+        expect(p.locator(".desk-msg-text")).to_have_text(re.compile(r"^Not confirmed: "))
+        expect(el).to_have_class(re.compile(r"\bfailed\b"))
+        expect(el).to_have_attribute("title", re.compile(r"\nNot confirmed: Sushi did not confirm it \(test\)$"))
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
 def test_a_refused_change_marks_its_plugins_tab(browser):
     """The refusal marks its plugin's tab and is said on the line, its
     reason in the title, whatever tab is open; a recorder that exits, with
