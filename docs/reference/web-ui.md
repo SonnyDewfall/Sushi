@@ -770,14 +770,12 @@ poll starts a second after the last one ends, so the read is due a second
 short of the 5 s and comes by then and one poll's own time. With
 the stream down, or no good answer of this run held, it reads it every
 second as before. The stream counts only while the agent is heard on it
-(`R.streamHeard`): its `hello` as it opens, then each `changed`. One left
-open with nothing on it for 30 polls (a phone that roamed off the Wi-Fi, a
-laptop gone without closing the connection, which an EventSource reports as
-open for as long as its socket is) is taken for gone, `/live` read every
-second, and opened again. The agent's 15 s heartbeat is a comment line,
-which a page never sees, so a quiet stream that is fine is opened again
-every 30 polls too: a new connection and one read of the rig. A named
-heartbeat from the agent would spare that; it is the agent's to send. The
+(`R.streamHeard`): its `hello` as it opens, each `changed`, and on a quiet
+stream a `heartbeat` every 15 s. One left open with nothing on it for 30
+polls (a phone that roamed off the Wi-Fi, a laptop gone without closing the
+connection, which an EventSource reports as open for as long as its socket
+is) is taken for gone, `/live` read every second, and opened again; a quiet
+stream that is fine has had two heartbeats by then and is kept. The
 stream's first open reads the rig at once when a read of it began before the
 stream was there to say what changed since. A change Sushi makes that the agent neither makes nor
 hears (a MIDI device linked to Sushi by hand, which the agent does not
