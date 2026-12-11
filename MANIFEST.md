@@ -11647,3 +11647,40 @@ Sushi, so whether Sushi holds such a parameter at its step, and so whether
 a set that rounds to the step already held is the 502 it would be here, is
 not known; and the agent's routes end to end on a real Sushi (the call is
 shown alone, through two connections). *(2026-12-11)*
+
+**A bypass returns once Sushi holds it, and a small change waits too (after #270).**
+*Before:* `live.set_live_bypass` returned on Sushi's answer. On a real Sushi
+1.3.0, a channel's send's bypass read on another connection the moment the
+call returned still had the state from before in 18 to 28 of 40 (the internal
+gain and passthrough plugins in none), so a pad's mute pressed again quickly,
+a `GET /live` or a live switch's check could read the old state. And a page's
+parameter set (#270) took a reading within `verify.TOLERANCE` of the value
+asked as held, so a change smaller than that (0.5 to 0.503) returned before
+Sushi held it: 20 to 25 of 40 read stale on a real Sushi. *Now:* a bypass is
+read back until Sushi holds exactly the state asked, sent once more if not
+held within `HELD_TIMEOUT`, and `LiveError` "Sushi does not hold <processor>
+bypassed" if still not, by the loop a parameter's set uses (`_not_held`, which
+`_until_held` now calls). From a pad, the error is the page's last error and
+nothing is logged; the next press reads Sushi again. A page's parameter set
+whose value from before was read is held once a reading is no longer that
+value (`UNCHANGED`, 1e-6), not within `TOLERANCE` of the value asked, and
+a set to the value already held, within 1e-6 or a few float32 steps of the
+domain's far end over its width where that is more (`_unchanged_margin`: on
+[990, 1000] a value only Sushi's float32 round trip makes the one held came
+back 1.2e-6 from itself, a 502), is held at once; without one (a pedal's
+sets, or a failed read) it is held as before. A change still not held after
+the resend is `LiveNotHeld`, which the agent answers 502 with `code:
+"not_held"` (it may yet be applied); a refusal stays 502 with no code, and
+undo, a switch, a pad and /health's remembered error take both alike. The error for a
+change not held now says it may or may not be applied yet. Documented: a
+change Sushi does not hold keeps the live lock for about half a second, which
+a pedal waits behind. Two existing tests use the stand-in that can be read
+back, assertions unchanged. Each part was shown failing with it taken out; on
+a real Sushi the bypass test passed 5 of 5 and failed 5 of 5 (23 to 34 of 40
+stale) without the read-back, and the small-change test passed 3 of 3 and
+failed 3 of 3 without its rule. Moves were probed the same way and never read
+stale (0 of 39, five runs): unchanged. **Not run**: on the rig; a bypass of an
+LV2 plugin on a real Sushi (none here); the agent's routes and pads end to end
+on a real Sushi; the resend and the error on a real Sushi (every change was
+held in the first window). The page still says "Not changed" for this 502 (its
+wording is the desk's). *(2026-12-11)*
