@@ -137,6 +137,67 @@ would not stop, named by pid and still held, so `down` can be asked again. A
 child that exits during a start that fails is part of that failure's answer,
 not a crash, since there is no rig to restart.
 
+**Sushi's place in the audio graph** (the rig review's B2d). While a rig this
+agent holds plays and its Sushi runs, the supervisor runs `pw-dump` every 5 s
+(`supervisor.GRAPH_EVERY`, allowed 2 s) off its watch, and two looks in a row
+that find Sushi missing from the graph, or PipeWire not answering, are a
+problem of `kind: graph`, said on stderr and pushed to the pages: "Sushi is
+not in the audio graph, though it is running … restart the rig (Save first if
+you've changed it)" (PipeWire restarted: every child alive, no ports), "the
+audio graph is not answering … PipeWire may be stalled" (it did not answer in
+time), or "PipeWire is not running" (`pw-dump` could not reach it). For the
+last two the words say to restart PipeWire (`systemctl --user restart
+pipewire`), then restart the rig, and if that start is refused as cannot be
+wired, to wait a moment and try again (WirePlumber may not have the interface
+back yet): a rig restart is refused while PipeWire does not answer. A Restart,
+never Stop and Start, which reloads the rig file and loses unsaved changes
+with no guard. A look
+that finds it right again takes the problem away, said, since a stalled
+PipeWire comes back by itself; while it stands, a look that finds it wrong
+another way changes its words without saying it again, and a clean stop takes
+it away. A look that cannot be made (no `pw-dump`, one that cannot be run, an
+answer that cannot be read) is no finding either way: it neither counts as a
+miss nor clears the problem. On the
+page, from rig.js as it is, a supervisor problem is the Agent lamp red, "The
+rig's supervisor: …"; it is not the Broken band. **Not run against a real
+PipeWire**: the two failures were seen in the review on the rig's stand-in, and
+these looks are tested with stand-ins for `pw-dump`. A graph whose driver has
+stopped while PipeWire itself still answers is not caught: nothing here counts
+the graph's cycles.
+
+**The laptop is kept awake while a rig is up** (the rig review's B6). The
+first child planned is the sleep lock, `sleep-lock` in the state file:
+`systemd-inhibit --no-ask-password --what=sleep:idle:handle-lid-switch
+--who=sushi-rig --why="a rig is up" --mode=block sleep infinity`, in the
+rig's group, so `down` releases it with the rest. It is optional, as the
+patchbay is: one that will not start, or that logind refuses (polkit, or no
+logind; `--no-ask-password` refuses at once rather than wait on a prompt
+nobody sees), leaves a rig that plays. Its exit is never a crash: it is not in
+`agent.supervisor.crashed` but in `agent.supervisor.sleep_lock_lost` (an exit
+record, whose `means` is that nothing now stops the machine sleeping; null
+while the lock holds, cleared by a `down` that works and by the next start,
+and pushed to open pages as a crash is), and the agent says it once on its
+stderr. `sushi-rig status` asked of the agent prints it as `NO LOCK`, with
+what it means and its log, and the play log has it as a `child_exit` event. One that went during the start is also `up`'s warning
+(`sleep-lock exited during startup` or `sleep-lock did not start`), so in
+`agent.warnings`. **What the page shows for it**, from rig.js as it is: the
+notice a Start from the page leaves, "Started *rig* · 1 warning", with the
+warning in its text; no lamp, the Rig plate up, no Broken band and nothing
+more on the message line (none of the warning's words are ones
+`boxedWarnings` boxes). A lock lost after the start shows nothing on the page.
+`/health`'s `agent.lid` is doctor's `lid` check (`{name, state, message,
+remedy}`, as `/doctor` gives it). `/health` never waits for it: it answers
+the last look, or `unchecked` "looking at what closing the lid does" before
+the first, and starts a new look on a thread of its own, one at a time, on
+the first `/health` 30 s or more after the last look, or the first after the
+sleep lock starts or goes. A look is up to four `busctl` calls, each allowed
+5 s; one that fails is `unchecked`, saying why. With the lock held the check
+says so; a desktop that holds the lid switch too is still named, on the
+reading that its own setting may still act, which is **unverified**: no
+desktop has been tried. **Not yet tried on the rig**: in particular whether
+polkit grants the lock to the agent running as a user service, which is in
+no login session.
+
 **No lifecycle step holds the agent for ever.** `up`, `down` and `restart` are
 each given two minutes (`supervisor.LIFECYCLE_TIMEOUT`): past it the answer is `504`, saying what was still running (compiling the
 rig, clearing a stale qpwgraph, waiting for Sushi...), and what the step had
@@ -265,7 +326,10 @@ prints as it always printed them, and so does a restart's, and every switch's
 the warnings of the start that brought the running rig up, for as long as that
 run is up (a live switch keeps the run; a model change that brings Carla back,
 which keeps it too, drops the amp's own warnings and adds what it said of the
-links), since a switch by a pedal has no page to answer: before #246 a switch by restart kept only `up`'s stdout, and an amp
+links; and a warning of the amp's links not made goes once a look at them
+taken after it, `amp_wiring`, finds them made, since a NAM that registers
+after the start's settle is wired a moment later), since a switch by a pedal
+has no page to answer: before #246 a switch by restart kept only `up`'s stdout, and an amp
 that did not start, exited, or was not wired came up silent. The agent binds to localhost; `--host 0.0.0.0`
 opens it to the LAN, and until the local/remote permission split in #29 exists
 that is your call, not a default.
@@ -441,7 +505,13 @@ is logged for it; `500` that elkpy is not installed; `504` that Sushi did not
 answer within 20 seconds (`LIVE_TIMEOUT`), where the agent stops waiting and
 frees the next request, but the stuck call itself cannot be cancelled (its
 connection is closed when it does return), and a change that timed out may or
-may not have been applied: read `/live` before trying again. Calls to Sushi run
+may not have been applied: read `/live` before trying again. `GET /live` first
+asks Sushi its version with a gRPC deadline of 2 s (`live.ANSWER_DEADLINE`, the
+rig review's B2c), on a connection of its own: a stopped or hung Sushi, which
+takes the connection and never answers, is a `504` "Sushi is not answering"
+within about 2 s, with nothing else asked, instead of after 20 s; that call
+ends at its deadline, so it holds no thread. The 2 s is a guess with room in
+it, not a measurement on the rig; the reads and the changes keep the 20 s. Calls to Sushi run
 in a pool of their own, eight at a time; if a Sushi that never answers has them
 all, a request is `503` with the count rather than queued, and
 `GET /health` shows `agent.stuck_live_calls`. They are `409 busy` while a lifecycle command runs. Changes are
@@ -1270,8 +1340,13 @@ overflowing, say) is closed and opened again after 1 s, 2 s, then every 5 s
 with `reopen_in` (the seconds to the next try; null once a try finds the
 pedal unplugged and waits for it instead) and `read_failures` (the failures
 and failed reopens so far, kept while the listener runs). Each fault is a
-line on stderr at its first failure and its reading again one more; a port
-failing within 30 s of reading again is the same fault, counted and not said.
+line on stderr and its reading again one more: a failure is said unless one
+already said has not yet read again, so a port failing again soon after it
+read again, before the listener's count starts over, is said again, and the
+last line about a port is always what it is doing. Reading again is a read
+that did not fail with the pedal plugged in, not the port opening: a port
+that opens and fails its first read every time is one line, not two every
+5 s.
 The reopened port subscribes to the pedal again and asks for the same link to
 Sushi, so a link taken down by hand is made again then:
 [MIDI](midi.md).
@@ -2059,7 +2134,19 @@ channel of every stem the take records, at its rate, in float32: four bytes a
 sample), and `space`: `free_bytes` of the takes folder's filesystem (the
 nearest folder that exists; a link to a drive not plugged in is `null`, with
 the `problem`, as `doctor`'s disk check says it), that rate, and
-`seconds_left`, the one over the other, rounded down. `GET /record/levels` is
+`seconds_left`, the one over the other, rounded down. A recording answer also
+carries the take's `error` (`null` while its writer writes) and `lost_frames`
+so far: a disk that fills mid-take is said while the take runs, as its stop
+will say it, not only in its folder afterwards, and once in the recorder's
+log. Frames still waiting in the ring are not counted until the writer has
+failed, when nothing will write them. A RECORD with less room than a minute
+of what the take's stems write (`recorder_process.MIN_RECORD_S`) is refused,
+409 `space`, with the seconds that would fit; room that cannot be read is not
+refused. The room is read once, before the start: a disk filled by
+something else after that is said by the take's `error` when it stops
+writing. **Not run on the rig:** shown with a writer made to fail and the
+free space stood in; no disk has been filled under a real take.
+`GET /record/levels` is
 the meters': each stem's peak per channel in dBFS since the last read (`null`
 for exact silence; `peaks_dbfs: null` for every stem on the first read after
 none), `idle` with no take. The recorder measures them in its writer thread,

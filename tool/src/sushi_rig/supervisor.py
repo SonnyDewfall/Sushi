@@ -82,6 +82,7 @@ import asyncio
 import dataclasses
 import functools
 import io
+import json
 import os
 import signal
 import subprocess
@@ -107,6 +108,81 @@ from .state import read_state, write_state
 # How often the agent looks at its children. A crash is in /health within
 # two of these (see `_watch`); the cost is a `waitpid(WNOHANG)` per child per tick.
 WATCH_INTERVAL = 0.2
+
+# The held rig's place in the audio graph (the rig review's B2d): looked at
+# this often, with `pw-dump` given this long to answer, and said wrong once
+# this many looks in a row found it so. A PipeWire restarted left Sushi, the
+# amp, the recorder and qpwgraph alive with no ports in the graph, the rig
+# silent for good and /health green; a PipeWire stopped for 12 s was 12 s of
+# silence with /health green. Every 5 s, not every tick: a `pw-dump` of the
+# rig's graph is a process and a full listing, on the machine running the
+# audio. Two looks, so one slow answer under load is not an alarm. Guesses
+# with room in them, not measured on the rig.
+GRAPH_EVERY = 5.0
+GRAPH_TIMEOUT = 2.0
+GRAPH_MISSES = 2
+
+
+class GraphUnseen(Exception):
+    """A look at the audio graph that could not be made (no `pw-dump`, one
+    that cannot be run, an answer that cannot be read): no finding either
+    way, so it neither counts as a miss nor clears a problem (#344's
+    review: as None, "Sushi is in the graph", it cleared the warning of a
+    PipeWire that stalled and then died)."""
+
+
+# What a player does about PipeWire: a rig restart is refused while it does
+# not answer (`rig.restart_plugins_refusal` checks the rig, `check_rig`, which
+# wires it against the live graph, `_wire`), and Sushi has to be started again
+# once it is back, since a PipeWire restarted keeps no ports of it. A Restart,
+# not a Stop and Start: only a restart guards unsaved work, and a Start
+# reloads the rig file (#344's re-review). WirePlumber may not have the
+# interface back the moment PipeWire is, so a start refused as cannot be
+# wired is tried again.
+_RESTART_PIPEWIRE = ("restart PipeWire (systemctl --user restart pipewire), then restart the rig; if the "
+                     "start is refused as cannot be wired, wait a moment and try again")
+
+
+def sushi_graph_problem(timeout: float = GRAPH_TIMEOUT) -> str | None:
+    """What is wrong with Sushi's place in the audio graph, or None when
+    PipeWire answers and lists a node called `sushi`. A PipeWire that does
+    not answer in time (stalled) or that `pw-dump` cannot reach (down) is a
+    finding; a look that cannot be made raises `GraphUnseen`. Blocking."""
+    from .patchbay import PatchbayError, live_node_names, read_pw_dump
+
+    try:
+        dump = read_pw_dump(timeout)
+    except PatchbayError as exc:
+        said = "; ".join(exc.problems)
+        if "did not answer" in said:
+            return (f"the audio graph is not answering ({said}): PipeWire may be stalled, and the rig is "
+                    f"silent while it is. If it goes on, {_RESTART_PIPEWIRE}")
+        if said.startswith("pw-dump failed"):
+            # It ran and could not reach PipeWire: "can't connect: Host is
+            # down", exit 255 at once, with none running (the review).
+            return f"PipeWire is not running ({said}): the rig is SILENT. Start it: {_RESTART_PIPEWIRE}"
+        raise GraphUnseen(said) from None
+    try:
+        parsed = json.loads(dump)
+    except ValueError as exc:
+        raise GraphUnseen(f"pw-dump's answer is not JSON: {exc}") from None
+    if not isinstance(parsed, list):
+        raise GraphUnseen("pw-dump's answer is not a list of objects")
+    try:
+        names = live_node_names(dump)
+    except PatchbayError:
+        names = set()  # PipeWire answered with no nodes at all: no Sushi in it either
+    if "sushi" in names:
+        return None
+    return ("Sushi is not in the audio graph, though it is running: PipeWire restarted or dropped it, and "
+            "the rig is SILENT until it is started again: restart the rig (Save first if you've changed it)")
+
+
+def _graph_now() -> str | None:
+    """`World.graph_look`'s default: `sushi_graph_problem`, called through
+    this module's name so that the tests' conftest can stand in for this
+    machine's PipeWire in every supervisor at once."""
+    return sushi_graph_problem()
 
 # The group holder: a Python that waits for a signal and dies of it. `-I -S`
 # so it imports nothing from the environment or the site. SIGINT and SIGTERM
@@ -247,6 +323,9 @@ CHILD_ROLES: dict[str, tuple[str, str]] = {
     "recorder": ("the recorder",
                  "sound is unaffected, but Record cannot start a take, and a take it was "
                  "recording is cut off"),
+    rig_module.SLEEP_LOCK: ("the sleep lock (systemd-inhibit)",
+                            "the sound is unaffected, but nothing now stops this machine sleeping, or "
+                            "suspending when its lid closes, while the rig is up: its log says why"),
     "group holder": ("the rig's group holder",
                      "the children play on, but `status` reads the rig as orphaned"),
     vistap.CHILD: ("the visualiser tap (pw-loopback)",
@@ -514,6 +593,10 @@ class World:
     holder: tuple[str, ...] = HOLDER
     shutdown_steps: tuple = SHUTDOWN_STEPS
     watch_interval: float = WATCH_INTERVAL
+    # Sushi's place in the audio graph (B2d): `sushi_graph_problem`, looked
+    # at every `graph_every` seconds while a held rig plays.
+    graph_look: Callable[[], "str | None"] = lambda: _graph_now()  # noqa: E731 -- read at the call
+    graph_every: float = GRAPH_EVERY
 
 
 # --------------------------------------------------------------------------- #
@@ -562,6 +645,11 @@ class Held:
     # The guitar being linked dry after the amp exited (`Supervisor._go_dry`),
     # while it runs: an amp restart waits for it before unlinking.
     dry_task: "asyncio.Task | None" = None
+    # Sushi's place in the audio graph (B2d): the look under way, when the
+    # next is due, and how many looks in a row found it wrong.
+    graph_task: "asyncio.Task | None" = None
+    graph_next: float = 0.0
+    graph_misses: int = 0
 
     @property
     def pgid(self) -> int:
@@ -611,6 +699,17 @@ class Supervisor:
         # What is wrong beyond a child's exit: the holder lost, a start that
         # left processes behind. Cleared, like `crashed`, by the next start.
         self.problems: list[dict[str, Any]] = []
+        # The sleep lock's exit (B6), not a crash: an exit record, or None
+        # while it holds, before a start, and after a `down` that worked
+        # (an old run's lock is no news after a stop). A lock logind refuses (polkit, or
+        # no logind) is the likely case for an agent run as a user service,
+        # and it costs no sound, so it is kept out of `crashed`, which the
+        # page reads as a rig broken with a Restart that could not help (the
+        # review of #339). Said on stderr, by `up` as a warning when it went
+        # at the start (a warning the page shows only on the Start notice:
+        # `boxedWarnings` boxes none of its words), and in /health's
+        # `sleep_lock_lost`.
+        self.sleep_lock_lost: dict[str, Any] | None = None
         # The guitar linked dry after the held rig's amp exited (`_go_dry`):
         # when, the links made (by `pw-link -l`'s names) and what could not
         # be. None while the amp plays, or no rig is held.
@@ -755,6 +854,7 @@ class Supervisor:
         held = Held(launch=launch, holder=holder, logs=logs,
                     tap_leases=vistap.Leases(world.tap_lease, world.tap_linger))
         self.held, self.crashed, self.problems, self.dry = held, [], [], None
+        self.sleep_lock_lost = None
         self.tap_refused = self.tap_stopped = None
         held.task = asyncio.create_task(self._watch(held))
         abandoned = threading.Event()
@@ -785,6 +885,9 @@ class Supervisor:
                 for exited in held.startup_exits:
                     # Seen before the state file existed: stamped with the run now.
                     exited.update(pgid=held.pgid, started_at=record.get("started_at"))
+                    if exited["name"] == rig_module.SLEEP_LOCK:
+                        self._lock_lost(exited)
+                        continue
                     self.crashed.append(exited)
                     self._say(crash_message(exited))
                     if exited["name"] == "amp":
@@ -802,9 +905,11 @@ class Supervisor:
             # recorded as a crash.
             self._sweep(held)
             said = " ".join([failure, *problems]).lower()
+            # The sleep lock's exit is no cause of a failed start (B6): not
+            # listed beside the failure as if it were.
             also = [
                 f"{e['name']} {_how(e)} while starting; see {e['log']}"
-                for e in held.startup_exits if e["name"].lower() not in said
+                for e in held.startup_exits if e["name"].lower() not in said and e["name"] != rig_module.SLEEP_LOCK
             ]
             torn = await self._tear_down(held)
             reason = failure + "".join(f"\n{line}" for line in also) + (f"\n{torn}" if torn else "")
@@ -852,8 +957,10 @@ class Supervisor:
                 held.stopping = False
         if held is not None and code == 0:
             await self._settle(held)
-            self.problems = [p for p in self.problems if p["kind"] != "stuck"]
+            # A graph problem was the rig's that is down now (#344's review).
+            self.problems = [p for p in self.problems if p["kind"] not in ("stuck", "graph")]
             self.dry = None
+            self.sleep_lock_lost = None
         return Outcome(code == 0, code, out.getvalue(), err.getvalue())
 
     def _hung(self) -> bool:
@@ -892,8 +999,8 @@ class Supervisor:
            which waits for them): qpwgraph keeps its patch, so it should wire
            the new Carla's ports as they appear, and a link it did not remake
            is a guitar that is dry or silent, said in `problems`. The
-           amp's own two links, which that check leaves out (#274), are
-           waited for (`World.amp_wired`): a Carla that plays unlinked is not
+           amp's own two links, which that check leaves to it (`_amp_links`),
+           are waited for (`World.amp_wired`): a Carla that plays unlinked is not
            healed, the guitar is linked dry again, and the answer is not-ok,
            `not_linked` (the review of #329).
         6. On success the state file is rewritten (`rig.amp_restarted_state`)
@@ -1007,9 +1114,10 @@ class Supervisor:
         its settle to make them (`World.amp_wired`): None when the guitar
         goes into NAM and NAM into Sushi, or when a look with qpwgraph
         running fails (`_amp_links` and the page's own look say so).
-        `link_problems` leaves the amp's links out (#274), so without this
-        an amp restarted unlinked was healed and said playing while the
-        guitar was silent (the review of #329).
+        `_amp_links` leaves the amp's links to this (and until #274
+        `link_problems` never checked them), so without this an amp
+        restarted unlinked was healed and said playing while the guitar was
+        silent (the review of #329).
 
         With no qpwgraph running (it exits on its own, #14), nothing makes
         the links: one look with no wait (`World.amp_links_now`), and a look
@@ -1130,12 +1238,16 @@ class Supervisor:
 
     async def _amp_links(self, held: Held) -> list[str]:
         """The patchbay's links, checked as `start_children` checks them once
-        the rig is up: only when qpwgraph is one of the children running."""
+        the rig is up: only when qpwgraph is one of the children running.
+        The amp's own links are left out, as if it were not running: they
+        are `_amp_unwired`'s, which decides on them, and checked here too
+        (since #274 the check takes `NAM` to the amp) a Carla left unlinked
+        would wait out the settle twice and be said twice."""
         running = {name for name, child in list(held.children.items())
-                   if child.exit is None and child.proc.poll() is None}
+                   if child.exit is None and child.proc.poll() is None and name != "amp"}
         if "qpwgraph" not in running:
             return []
-        self.doing = "checking the patchbay's links were made to the new Carla"
+        self.doing = "checking the patchbay's other links after the amp restarted"
         try:
             return await asyncio.to_thread(
                 self.world.link_problems, held.launch.children, held.launch.root, running,
@@ -1307,7 +1419,9 @@ class Supervisor:
             )
             if held.stopping or child.name in held.restarting:
                 continue
-            if held.ready:
+            if held.ready and child.name == rig_module.SLEEP_LOCK:
+                self._lock_lost(child.exit)
+            elif held.ready:
                 self.crashed.append(child.exit)
                 self._say(crash_message(child.exit))
                 if child.name == "amp":
@@ -1330,6 +1444,15 @@ class Supervisor:
                 )
                 self.problems.append({"kind": "holder_lost", "at": held.holder_exit["at"], "message": message})
                 self._say(message)
+
+    def _lock_lost(self, record: dict[str, Any]) -> None:
+        """The sleep lock exited on its own (B6): kept as `sleep_lock_lost`
+        and said once on stderr, never a crash (see `sleep_lock_lost`)."""
+        self.sleep_lock_lost = record
+        self.changed()
+        self._say(f"{record['name']} (pid {record['pid']}) {how_it_ended(record)}: {record.get('means')}"
+                  + (f"; its log is {record['log']}" if record.get("log") else "")
+                  + ". The rig plays on; nothing was done about it.")
 
     def _run_of(self, held: Held) -> dict[str, Any]:
         """The held run's group and start, for an exit record (`same_run`),
@@ -1429,6 +1552,7 @@ class Supervisor:
         while True:
             self._sweep(held)
             self._tap_tick(held)
+            self._graph_tick(held)
             if (held.holder_exit is not None
                     and all(child.exit is not None for child in list(held.children.values()))
                     and (held.ready or held.stopping)
@@ -1685,6 +1809,53 @@ class Supervisor:
             self._say(message)
         return left
 
+    def _graph_tick(self, held: Held) -> None:
+        """From the watch: Sushi's place in the audio graph looked at, every
+        `World.graph_every` seconds, off the watch, while the held rig plays
+        and its Sushi runs (a Sushi that exited is its crash's to say)."""
+        sushi = held.children.get("sushi")
+        if held.stopping or not held.ready or sushi is None or sushi.exit is not None:
+            return
+        if held.graph_task is not None and not held.graph_task.done():
+            return
+        now = self.world.clock()
+        if now < held.graph_next:
+            return
+        held.graph_next = now + self.world.graph_every
+        held.graph_task = asyncio.ensure_future(self._graph_look(held))
+
+    async def _graph_look(self, held: Held) -> None:
+        """One look (B2d). Wrong `GRAPH_MISSES` times in a row is a
+        supervisor problem, `kind: graph`, said and pushed; right again
+        takes it away, said and pushed, since a PipeWire that was only
+        stalled comes back by itself. A look that fails (`GraphUnseen`, or
+        anything raised) is no finding: it neither counts nor clears. While
+        a problem stands, a look that finds it wrong another way changes its
+        words quietly, not said and pushed every look (#344's review)."""
+        try:
+            said = await asyncio.to_thread(self.world.graph_look)
+        except Exception:  # noqa: BLE001 -- a look that cannot be made says nothing either way
+            return
+        if self.held is not held or held.stopping:
+            return
+        known = next((p for p in self.problems if p["kind"] == "graph"), None)
+        if said is None:
+            held.graph_misses = 0
+            if known is not None:
+                self.problems.remove(known)
+                self._say("Sushi is in the audio graph again, and PipeWire answers")
+                self.changed()
+            return
+        held.graph_misses += 1
+        if held.graph_misses < GRAPH_MISSES:
+            return
+        if known is not None:
+            known["message"] = said  # the page reads it on its next poll
+            return
+        self.problems.append({"kind": "graph", "at": _now(), "message": said})
+        self._say(said)
+        self.changed()
+
     def _tap_tick(self, held: Held) -> None:
         """From the watch: a tap no page has held a lease on for the linger is
         stopped, off the watch, by `_expire_tap`."""
@@ -1779,7 +1950,7 @@ class Supervisor:
         held = self.held
         described: dict[str, Any] = {
             "holds": None, "crashed": list(self.crashed), "problems": list(self.problems), "note": None,
-            "amp_dry": self.dry,
+            "amp_dry": self.dry, "sleep_lock_lost": self.sleep_lock_lost,
         }
         if self.doing:
             described["doing"] = self.doing

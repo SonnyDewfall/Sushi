@@ -105,6 +105,33 @@ def _the_play_log_writes_to_the_tests_own_folder(tmp_path, monkeypatch):
     monkeypatch.setenv("SUSHI_RIG_PLAY_LOG_DIR", str(tmp_path / "playlogs"))
 
 
+@pytest.fixture(autouse=True)
+def _no_supervisor_asks_this_machines_pipewire(monkeypatch):
+    """A held rig's Sushi is looked for in the audio graph every few
+    seconds (`supervisor.sushi_graph_problem`, the rig review's B2d), by
+    `pw-dump`. No test's supervisor asks this machine's PipeWire, whose
+    graph has no stand-in Sushi in it: Sushi is in the graph. A test of the
+    look gives its world its own `graph_look`, or calls the function."""
+    from sushi_rig import supervisor
+
+    monkeypatch.setattr(supervisor, "_graph_now", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_agent_asks_logind_what_the_lid_does(monkeypatch):
+    """/health carries doctor's `lid` check, looked at on a thread of the
+    agent's own (`Agent.lid_status`, B6): up to four `busctl` calls to the
+    machine's logind, each allowed 5 s. No test's agent makes them: what
+    they said would depend on the machine, and a slow logind made a test
+    that polls /health late (the review of #339). A test of the lid gives
+    its agent its own `lid_check`; doctor's own tests call `lid_now`."""
+    from sushi_rig import doctor
+    from sushi_rig.agent import Agent
+
+    said = doctor.Check("lid", doctor.UNCHECKED, "a test's agent does not ask logind")
+    monkeypatch.setattr(Agent, "lid_check", staticmethod(lambda: said))
+
+
 @pytest.fixture(scope="session")
 def page_files_origin():
     """An origin that serves the page's own files, `/ui/<file>` from

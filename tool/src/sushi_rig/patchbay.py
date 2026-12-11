@@ -822,6 +822,19 @@ def rig_node_names() -> set[str]:
     return {name for names in CHILD_NODES.values() for name in names}
 
 
+def child_of_node(node: str) -> str | None:
+    """Which of the rig's processes (the state file's child name) a saved
+    patchbay node names, or None for a device: matched as a rig node
+    (`_rig_child`, its forms included), then taken to the child that owns
+    it by `top.CHILD_NODES`, so `NAM` and `Carla` are the amp's. The node's
+    own name is not its child's (#274: the patchbay check looked for it
+    among the children running, which only Sushi's matches). Pure."""
+    from .top import CHILD_NODES
+
+    found = _rig_child(node, rig_node_names())
+    return next((child for child, names in CHILD_NODES.items() if found in names), None)
+
+
 def _names_child(child: str, node: str) -> bool:
     """Whether `node` is a name for the rig process `child`.
 

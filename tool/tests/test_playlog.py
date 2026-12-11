@@ -982,6 +982,22 @@ def test_the_rigs_xruns_are_the_xruns_tiles_and_the_devices_are_kept_apart(tmp_p
     assert second["device_xruns"] == 10, "the interface's own, not in the rig's total"
 
 
+def test_the_sleep_locks_exit_is_a_child_exit_in_the_log_as_a_crash_is(tmp_path):
+    """#339's re-review: the sleep lock's exit (B6) is kept out of the
+    supervisor's `crashed`, which the log read alone, so the log no longer
+    had it. It is a `child_exit` event, once, as a crash is."""
+    lost = {"name": "sleep-lock", "pid": 99, "returncode": 1, "signal": None, "phase": "running",
+            "at": "2026-12-05T20:01:00", "means": "nothing now stops this machine sleeping",
+            "log": "/logs/sleep-lock.log"}
+    log = driven(tmp_path, [snap(), snap(sleep_lock_lost=lost), snap(sleep_lock_lost=lost)])
+    asyncio.run(tick(log, 3))
+    exits = [line for line in written(tmp_path) if line.get("event") == "child_exit"]
+    assert len(exits) == 1, exits
+    assert {k: exits[0][k] for k in ("name", "pid", "returncode", "phase")} == \
+        {"name": "sleep-lock", "pid": 99, "returncode": 1, "phase": "running"}
+    assert "log" not in exits[0], "no log path in the play log"
+
+
 def test_a_live_switch_is_the_same_run_and_its_nodes_counts_go_on(tmp_path):
     """Found in the review's rework: the run was keyed by the rig's name too,
     so a live switch began a "new" run and counted Sushi's whole ERR again."""

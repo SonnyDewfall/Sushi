@@ -240,6 +240,72 @@ def connect(address: str = DEFAULT_GRPC_ADDRESS):
     return _controller(address)
 
 
+# How long a Sushi that is up has to answer one small question before it is
+# called not answering (the rig review's B2c): a stopped or hung Sushi was
+# shown as a rig up for `agent.LIVE_TIMEOUT`, 20 s, while the guitar was
+# silent. One RPC on loopback takes about a millisecond; a Sushi busy enough
+# to take 2 s over one is a Sushi not keeping up. A guess with room in it,
+# not a measurement on the rig.
+ANSWER_DEADLINE = 2.0
+
+
+class SushiNotAnswering(LiveError):
+    """Sushi's gRPC took the connection and gave no answer within
+    `ANSWER_DEADLINE`: stopped, hung, or not keeping up."""
+
+
+# The one call the probe makes, by its name on the wire: Sushi's
+# `sushi_rpc.SystemController.GetSushiVersion`, as declared in the proto
+# elkpy ships (`elkpy/rpc/sushi_rpc.proto`, the same in 1.3.0 and 1.4.0).
+# Its request, `GenericVoidValue`, has no fields, so it is sent as no bytes;
+# the answer is not read, only that one came.
+GET_SUSHI_VERSION = "/sushi_rpc.SystemController/GetSushiVersion"
+
+
+def answers(address: str = DEFAULT_GRPC_ADDRESS, deadline: float = ANSWER_DEADLINE) -> None:
+    """Ask Sushi its version with a gRPC deadline, on a channel of its own,
+    and raise `SushiNotAnswering` if no answer comes in time. Any other
+    outcome returns: an answer, or a Sushi that is not there at all (the
+    connect after says that in its own way, as before). Blocking, for no
+    longer than `deadline`: unlike elkpy's calls, which take no deadline
+    and leave a worker thread inside a call to a stopped Sushi until it
+    answers, this one ends.
+
+    The call is made with gRPC alone, by its name (`GET_SUSHI_VERSION`),
+    not through elkpy's stubs: no elkpy call takes a deadline (its
+    `SushiController` even makes a call of its own, with none, as it is
+    made), and where elkpy keeps its stubs is not something it offers:
+    1.3.0 compiles them from its proto (`grpc_gen`, `sushi_proto`), 1.4.0
+    (what pip gives Python 3.12, the rig container's) ships them generated
+    and has neither, which is what broke this probe there. elkpy is still
+    required, as for every call to Sushi: without it this raises
+    `ElkpyMissing`, as the connect after would."""
+    try:
+        import grpc
+        import elkpy  # noqa: F401 -- required as by every other call; see above
+    except ImportError:
+        raise ElkpyMissing(
+            "elkpy not found. Install it into the tool's venv: "
+            "pip install elkpy (see docs/reference/environment.md)"
+        ) from None
+    channel = grpc.insecure_channel(address)
+    try:
+        ask = channel.unary_unary(
+            GET_SUSHI_VERSION,
+            request_serializer=lambda _: b"",
+            response_deserializer=lambda raw: raw,
+        )
+        ask(None, timeout=deadline)
+    except grpc.RpcError as exc:
+        if exc.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
+            raise SushiNotAnswering(
+                f"Sushi is not answering: it took the connection on {address} but gave no answer "
+                f"within {deadline:g}s (stopped, hung, or not keeping up)"
+            ) from None
+    finally:
+        channel.close()
+
+
 def _safe(fn, *args):
     try:
         return fn(*args)
