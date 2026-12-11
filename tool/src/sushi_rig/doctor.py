@@ -52,7 +52,6 @@ import re
 import shutil
 import subprocess
 from dataclasses import asdict, dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -514,17 +513,21 @@ def _why_absent(child: str, children: dict, crashed: list[dict],
     return f"{label} (pid {entry.get('pid')}) is running but has no node in the graph", False
 
 
-# How much later than the run's `started_at` its qpwgraph may seem to have
-# started and still be the one it started. The rig writes `started_at`
-# after its children are up, so the qpwgraph it started began before it;
-# this covers `btime`'s whole seconds and the clock ticks, not a restart.
-QPWGRAPH_START_SLACK = 2.0
+class RunPatchbay(NamedTuple):
+    """`run_patchbay`'s answer: the patchbay the running rig's qpwgraph
+    loaded, or None and why not. `unasked` is True when there may be one but
+    qpwgraph could not be asked (its `/proc` entry unreadable, or the pid no
+    longer the rig's qpwgraph), rather than there being none to ask: no rig
+    up, no qpwgraph running, or one started with no patchbay."""
+    path: Path | None
+    why: str
+    unasked: bool = False
 
 
 def run_patchbay(rig: dict | None, root: Path, proc: Path = Path("/proc"),
-                 uid: int | None = None) -> tuple[Path | None, str]:
-    """The patchbay the running rig's qpwgraph loaded, as `(path, "")`, or
-    `(None, why there is none)` (the rig review's A2).
+                 uid: int | None = None) -> RunPatchbay:
+    """The patchbay the running rig's qpwgraph loaded, or why there is none
+    (the rig review's A2).
 
     Read off the qpwgraph process itself, its patchbay-file argument
     (`qpwgraph.patchbay_argument`): the one qpwgraph is making links from.
@@ -537,57 +540,52 @@ def run_patchbay(rig: dict | None, root: Path, proc: Path = Path("/proc"),
     written too.
 
     The process is the state file's qpwgraph, and a reused pid is not read
-    as it: it must be this user's (`uid`, by default `os.getuid()`), not a
-    zombie, be qpwgraph, and not have started after the run did (`/proc/<pid>/stat`
-    field 22 against `rig["started_at"]`, when the rig gives one)."""
+    as it: it must be this user's (`uid`, by default `os.getuid()`), not
+    exited (a zombie, `Z`, or dead, `X`, or an empty command line), be
+    qpwgraph, and be in the rig's process group (`/proc/<pid>/stat` field 5
+    against `rig["pgid"]`, when the rig gives one). Every start puts
+    qpwgraph there: `_supervise` calls `setsid` and its children inherit
+    the group, and the agent starts each child with
+    `process_group=held.pgid`. A group id is not reused while the group
+    has a member, so a pid in it is one the rig started. Not the process's
+    start time against `started_at`, which mixes the boot clock with the
+    wall clock: a clock stepped forward after the start would make the
+    rig's own qpwgraph look started after the rig (review of #353).
+
+    `/proc` is read as bytes and decoded with `os.fsdecode`: the kernel
+    cuts a process's name to 15 bytes, which can split a UTF-8 character."""
     if not (rig or {}).get("running"):
-        return None, "no rig is up, so no patchbay is loaded to compare"
+        return RunPatchbay(None, "no rig is up, so no patchbay is loaded to compare")
     child = (rig.get("children") or {}).get("qpwgraph") if isinstance(rig.get("children"), dict) else None
     pid = child.get("pid") if isinstance(child, dict) else None
     if not isinstance(pid, int) or isinstance(pid, bool) or not child.get("alive"):
-        return None, "the rig's qpwgraph is not running, so no patchbay is loaded"
+        return RunPatchbay(None, "the rig's qpwgraph is not running, so no patchbay is loaded")
     entry = proc / str(pid)
     try:
         owner = entry.stat().st_uid
         raw = (entry / "cmdline").read_bytes()
-        stat = (entry / "stat").read_text()
+        stat = os.fsdecode((entry / "stat").read_bytes())
     except OSError as exc:
-        return None, f"the rig's qpwgraph (pid {pid}) could not be asked which patchbay it loaded ({exc})"
+        return RunPatchbay(None, f"the rig's qpwgraph (pid {pid}) could not be asked which patchbay it "
+                                 f"loaded ({exc})", unasked=True)
     if owner != (os.getuid() if uid is None else uid):
-        return None, f"pid {pid}, recorded as the rig's qpwgraph, is another user's process now"
+        return RunPatchbay(None, f"pid {pid}, recorded as the rig's qpwgraph, is another user's process now",
+                           unasked=True)
     fields = stat[stat.rfind(")") + 2:].split()
     argv = [os.fsdecode(a) for a in raw.split(b"\0") if a]
-    if not argv or fields[:1] == ["Z"]:
-        return None, f"the rig's qpwgraph (pid {pid}) has exited, so no patchbay is loaded"
+    if not argv or fields[:1] in (["Z"], ["X"]):
+        return RunPatchbay(None, f"the rig's qpwgraph (pid {pid}) has exited, so no patchbay is loaded")
     if Path(argv[0]).name != "qpwgraph":
-        return None, f"pid {pid}, recorded as the rig's qpwgraph, is not qpwgraph now"
-    started = _started_at(proc, fields)
-    try:
-        run_started = datetime.fromisoformat(rig["started_at"]).timestamp()
-    except (KeyError, TypeError, ValueError):
-        run_started = None
-    if started is not None and run_started is not None and started > run_started + QPWGRAPH_START_SLACK:
-        return None, (f"pid {pid}, recorded as the rig's qpwgraph, is a qpwgraph started after the rig was, "
-                      "not the one it started")
+        return RunPatchbay(None, f"pid {pid}, recorded as the rig's qpwgraph, is not qpwgraph now", unasked=True)
+    pgid = rig.get("pgid")
+    if isinstance(pgid, int) and not isinstance(pgid, bool) and fields[2:3] != [str(pgid)]:
+        return RunPatchbay(None, f"pid {pid}, recorded as the rig's qpwgraph, is a qpwgraph outside the rig's "
+                                 f"process group ({pgid}), not the one it started", unasked=True)
     named = patchbay_argument(argv)
     if named is None:
-        return None, "the rig's qpwgraph was started with no patchbay"
+        return RunPatchbay(None, "the rig's qpwgraph was started with no patchbay")
     loaded = Path(named)
-    return (loaded if loaded.is_absolute() else root / loaded), ""
-
-
-def _started_at(proc: Path, fields: list[str]) -> float | None:
-    """When a process started, in seconds since the epoch, from its
-    `/proc/<pid>/stat` fields after the name (`fields[19]` is field 22,
-    clock ticks since boot) and `/proc/stat`'s `btime`; None when either
-    cannot be read."""
-    try:
-        ticks = int(fields[19])
-        btime = next(int(line.split()[1]) for line in (proc / "stat").read_text().splitlines()
-                     if line.startswith("btime "))
-    except (OSError, IndexError, ValueError, StopIteration):
-        return None
-    return btime + ticks / os.sysconf("SC_CLK_TCK")
+    return RunPatchbay(loaded if loaded.is_absolute() else root / loaded, "")
 
 
 def _same_file(a: Path, b: Path) -> bool:
@@ -1581,7 +1579,7 @@ def run(root: Path, machine_file: Path | None = None,
     # The patchbay the running rig's qpwgraph loaded, unless one is named
     # (the rig review's A2: this was the committed v1 file, which no rig of
     # channels loads).
-    running_file, unloaded = run_patchbay(rig, root)
+    running_file, unloaded, _ = run_patchbay(rig, root)
     # A file named that is the one the rig loaded gets the advice for it,
     # not the advice for one made by hand.
     loaded = patchbay_file is None or (running_file is not None and _same_file(patchbay_file, running_file))

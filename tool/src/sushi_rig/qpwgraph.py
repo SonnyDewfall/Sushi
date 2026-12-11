@@ -53,14 +53,18 @@ class GraphUnreadable(OSError):
 
 
 # qpwgraph's options that take a value, whose value is not its patchbay
-# file. Its own (`-a`, `-d`, `-x`, `-n`, `-m`) take none; these are Qt's,
-# as `qpwgraph --help-all` lists them (0.6.1 with Qt 6.4.2, 11 Dec 2026),
-# and the four after `session` from Qt's documentation of QApplication and
-# QGuiApplication. Qt takes them with one dash or two, and `--name=value`.
+# file. Its own (`-a`, `-d`, `-x`, `-n`, `-m`) take none. These are Qt's:
+# the first nine as `qpwgraph --help-all` lists them (0.6.1 with Qt 6.4.2,
+# 11 Dec 2026); the rest are Qt's aliases and its X11 platform's options,
+# whose names are in that Qt's libraries (`-title`, `-icon`, `-geometry` in
+# libQt6Gui; `-display`, `-name`, `-visual` in libQt6XcbQpa; `-stylesheet`
+# and `style` in libQt6Widgets), and which take a value by Qt's
+# documentation, not run. Qt takes them with one dash or two, and
+# `--name=value`.
 QT_VALUED_OPTIONS = frozenset({
     "qmljsdebugger", "platform", "platformpluginpath", "platformtheme", "plugin",
     "qwindowgeometry", "qwindowicon", "qwindowtitle", "session",
-    "style", "stylesheet", "display", "geometry",
+    "style", "stylesheet", "display", "geometry", "title", "icon", "name", "visual",
 })
 
 
