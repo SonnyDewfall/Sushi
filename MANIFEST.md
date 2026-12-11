@@ -11459,24 +11459,41 @@ assertion no longer leaves the writer thread held. *(2026-12-10)*
 
 **/health frozen before the change the test makes, not after it.**
 `test_ui_desk_library.py`'s
-`test_nothing_moves_through_play_an_armed_key_and_a_song_playing` failed 2
-runs in 10 on master: Go, pressed after the setlist was played from
+`test_nothing_moves_through_play_an_armed_key_and_a_song_playing` failed
+2 runs in 10 on master: Go, pressed after the setlist was played from
 elsewhere, said "Playing" where "Changed elsewhere" was asked for.
 `frozen_health` routed /health and waited, in `expect_response`, for a
 response: when one of the page's polls was already in flight, its own
-answer was that response, and nothing was frozen yet. The test played the
-setlist, the page read /health again at once, through the route for the
-first time, and the route froze what the agent said then: playing. The
-page drew it and sent Go on the same base the agent had, so Go was taken.
-`frozen_health` now waits, pumped, for a read of the page's own (its
-`x-sushi-rig-page` header) to come through the route; the page reads
-/health one at a time, so none of its reads is in flight unrouted after
-that. With the page's polls answered 0.6 s late and the route's own read
-at once, the old helper failed 7 runs in 10 with CI's words, each time on
-a response the route had not seen; the new one passed 6 of 6, 22 of 22
-under 4 busy loops without the delay, and the file 36 of 36. Not covered: `held_reads`' /setlists/<name> has the same
-shape (a read in flight when it is routed is answered by the agent), not
-seen to fail. *(2026-12-11)*
+answer was that response, and nothing was frozen yet. The test played
+the setlist, the page read /health again at once, through the route for
+the first time, and the route froze what the agent said then: playing.
+The page drew it and sent Go on the same base the agent had, so Go was
+taken. `frozen_health` now waits, pumped, for a read of the page's own
+(its `x-sushi-rig-page` header) to come through the route; the page
+reads /health one at a time, so none of its reads is in flight unrouted
+after that. With the page's polls answered 0.6 s late and the route's
+own read at once, the old helper failed 7 runs in 10 with CI's words,
+each time on a response the route had not seen; the new one passed 6 of
+6, 22 of 22 under 4 busy loops without the delay, and the file 36 of 36.
+The same shape in `held_reads`, for GET /setlists/<name>, is below.
+*(2026-12-11)*
+
+**A setlist read in flight when `held_reads` routes it, waited out.**
+`held_reads` holds GET /setlists/<name>, but a read the page began
+before the route reaches the agent unheld, and the page takes its
+answer: only its own press, an Undo or a reopen drops a read. In the
+`changed` step above, played elsewhere a moment after the route, that
+answer named the song playing, Go's `playing` fell back on it, and Go
+was taken ("Playing"); `test_go_on_a_list_reordered_by_hand…` has the
+same shape. Never seen to fail unforced: the window is a few
+milliseconds. `lib_page` now keeps the page's requests in flight as
+Playwright saw them begin and end, and `held_reads` waits, after a round
+trip, until no read of the setlist begun before its route is still in
+flight. With the agent holding a setlist read that came while nothing
+played until a setlist was played (2 or 3 s at most), the old helper
+failed 7 runs of 7 with "Playing"; the new one passed 4 of 4, both cases
+of the reordered test with it, 22 of 22 under 4 busy loops without it,
+the file 36 of 36 and `test_ui_desk_gaps.py` 32 of 32. *(2026-12-11)*
 
 **The laptop kept awake while a rig is up (rig review of 4 Dec, B6).**
 *Before:* nothing held logind off while a rig played, so the laptop sleeping,
