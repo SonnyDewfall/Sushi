@@ -11584,3 +11584,17 @@ from a recorded `pw-dump` and stand-ins, not a PipeWire restarted under a
 rig; no disk has been filled under a real take. The page shows the graph
 problem as the supervisor's fault on the Agent lamp and does not yet word
 the record bar's `error` or `space`. *(2026-12-08)*
+
+**The room a take needs, asked of the disk once in its test.**
+`test_recorder_process.py`'s
+`test_the_room_a_take_needs_is_measured_where_takes_go` compared
+`free_bytes` of a folder not yet made with a second reading of the disk's
+free space, and failed on a CI runner's 3.11 leg when something wrote to
+the disk between the two (92581498880 against 92581535744). What the test
+means is where the room is measured: the nearest folder that exists. It
+now gives `shutil.disk_usage` a stand-in that records the folder it is
+asked about and answers a fixed size, and asserts that folder and that
+size, with no tolerance. With a megabyte written and synced after every
+reading of the disk, the old test failed 3 runs of 3 and the new one
+passed 3 of 3; measuring the folder above instead fails it.
+*(2026-12-11)*
