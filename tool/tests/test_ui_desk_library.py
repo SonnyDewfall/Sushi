@@ -730,17 +730,24 @@ def frozen_health(p):
     """/health answered with what it said when this is called, for as long
     as the route stays: the page goes on showing the setlist as it was
     playing while something changes under it, as it does between two polls."""
-    frozen = {}
+    frozen, polled = {}, []
 
     def answer(route):
         if "body" not in frozen:
             r = route.fetch()
             frozen.update(body=r.text(), status=r.status)
+        if route.request.headers.get("x-sushi-rig-page"):
+            polled.append(route.request.url)
         route.fulfill(status=frozen["status"], body=frozen["body"], content_type="application/json")
 
-    pattern = re.compile(r"/health$")
-    with p.expect_response(pattern):
-        p.route(pattern, answer)
+    p.route(re.compile(r"/health$"), answer)
+    # Until the page's own poll has come through the route. One already in
+    # flight when the route came is the agent's to answer, and a response
+    # (not a routed one) was all this waited for: the first routed read then
+    # came after what the test changed next, the page was told it at once,
+    # and froze it (#3 of the flaky list, "Playing" for "Changed elsewhere").
+    # The page reads /health one at a time, so its next is through here.
+    pumped_until(p, lambda: polled)
 
 
 def go_keys(p):
