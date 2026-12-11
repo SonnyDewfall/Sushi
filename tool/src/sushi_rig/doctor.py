@@ -481,12 +481,9 @@ def machine_check(problems: list[str], *, file_name: str, readable: bool = True,
 
 def child_of_node(node: str) -> str | None:
     """Which of the rig's processes (the state file's child name) a saved
-    patchbay node names, or None for a device. Through `patchbay`'s own
-    matcher and `top.CHILD_NODES`, so the three cannot drift."""
-    from .top import CHILD_NODES
-
-    found = patchbay._rig_child(node, patchbay.rig_node_names())
-    return next((child for child, names in CHILD_NODES.items() if found in names), None)
+    patchbay node names, or None for a device: `patchbay.child_of_node`,
+    which the start's link check uses too (#274), so they cannot drift."""
+    return patchbay.child_of_node(node)
 
 
 def _why_absent(child: str, children: dict, crashed: list[dict],
