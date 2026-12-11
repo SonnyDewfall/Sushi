@@ -11297,7 +11297,8 @@ second's read; they now push as the agent does for those (`Served.push`:
 `live`, or `supervisor` for a crash recorded), found by running them all
 with the stream's read at 60 s. One stands for what no agent pushes,
 Sushi gone quiet: its line waits 7 s for "Sushi unreachable", the 5 s and
-a poll's second. A control's value sent is shown until a read of the rig
+a poll's second. One held the next read of `/live` and waited 5 s for it
+(2 of 6 runs missed it): it pushes, as a read is asked for. A control's value sent is shown until a read of the rig
 begun after the agent confirmed it (`R.Sender`), and a poll that only held
 the read made before the change counted as one: the control went back for
 a moment, until the push's read (a phone swipe's master was found so, in

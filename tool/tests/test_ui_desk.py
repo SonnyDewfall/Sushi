@@ -1890,6 +1890,7 @@ def test_a_poll_held_on_live_is_said_slow_from_four_seconds(browser):
         p = page.page
         held = []
         p.route("**/live", lambda route: held.append(route) if route.request.method == "GET" else route.continue_())
+        s.push()  # a push reads /live at once; else within 5 s, the stream open (A3)
         waited(p, lambda: len(held) == 1)
         asked = time.monotonic()
         said = p.locator(".desk-rig-measured")
