@@ -303,6 +303,26 @@ def test_a_mute_whose_second_send_fails_puts_the_first_back_and_says_so(monkeypa
     assert live.bypassed[LEFT] is False and agent.log == []
 
 
+def test_a_mute_whose_second_send_is_not_held_keeps_the_code_that_says_so(monkeypatch):
+    """A second send not held may yet be bypassed: the 502 keeps `code:
+    "not_held"`, so the page does not take the rig for as it was."""
+    agent, live = mix_agent(MixLive(pan=0.5))
+    real = agent._sushi
+
+    async def failing(origin, fn, *args, **kwargs):
+        if fn == live.set_bypass and args[1] == RIGHT:
+            from aiohttp import web
+            error = web.HTTPBadGateway(reason="Sushi does not hold gtr_send_r bypassed")
+            error.agent_code = "not_held"
+            raise error
+        return await real(origin, fn, *args, **kwargs)
+
+    monkeypatch.setattr(agent, "_sushi", failing)
+    status, body = call(agent, "POST", "/live/mute", json={"channel": "gtr", "muted": True})
+    assert status == 502 and body["code"] == "not_held", body
+    assert f"{LEFT} was put back as it was" in body["reason"]
+
+
 def test_get_live_says_each_channels_level_pan_and_mute():
     agent, _ = mix_agent(MixLive(level=-4.0, pan=0.25, muted=True))
     status, body = call(agent, "GET", "/live")

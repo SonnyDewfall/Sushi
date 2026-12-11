@@ -3886,7 +3886,14 @@ class Agent:
                         said = f"{send} was put back as it was"
                     except web.HTTPException as again:
                         said = f"{send} could not be put back ({again.reason}): read /live"
-                    raise type(exc)(reason=f"{name}: {exc.reason}; {said}") from exc
+                    combined = type(exc)(reason=f"{name}: {exc.reason}; {said}")
+                    # Its code with it (`not_held`: the second send may yet
+                    # be bypassed, so the rig may not be as it was), as the
+                    # dip's rewrap keeps it.
+                    for kept in ("agent_code", "agent_extra"):
+                        if hasattr(exc, kept):
+                            setattr(combined, kept, getattr(exc, kept))
+                    raise combined from exc
                 raise
         return previous, sends
 

@@ -664,7 +664,8 @@ as one change:
   rig is a restart (`drifted`).
 - `POST /live/mute`, `{"channel", "muted"}`: every send of the channel
   bypassed, or none, their gain kept. If the second of two fails, the first
-  is put back and the error says so. Logged `op: "mute"`, `args: {channel,
+  is put back and the error says so, with `code: "not_held"` where the
+  second was not held, since it may yet be bypassed. Logged `op: "mute"`, `args: {channel,
   muted, sends}`, `previous` the state before.
 
 A level or pan whose louder side would be over the send's top of +24 dB (a
