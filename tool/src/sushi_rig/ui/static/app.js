@@ -7,7 +7,7 @@ import * as R from "./rig.js";
 
 // The poll, once a second: /health, the log and Undo every time. /live, a
 // full read of Sushi, once a second only while the agent's push stream is
-// down; with it open, every LIVE_STREAM_MS (5 s), since the agent pushes
+// down or silent; with it open and heard on, every LIVE_STREAM_MS (5 s), since the agent pushes
 // each change it makes or sees (GET /events, #139), a CC Sushi maps
 // included, and the page reads /live at once on a push (the rig review of
 // 4 Dec 2026, A3; `R.pollReadsLive`). See `listen`.
@@ -298,6 +298,9 @@ const state = {
   liveSeq: 0,
   pollAgain: false,          // a push or a kick came while a poll was in flight: poll again when it ends
   stream: null, streamed: false,  // the EventSource (#139), and whether it has opened once
+  // The poll (`pollSeq`) at which the stream was made, and at which it last
+  // handed the page an event (its `hello`, a `changed`): `R.streamHeard`.
+  streamSince: 0, streamHeardAt: null,
   // When /health last had an answer of any kind, and when the poll still
   // running began (null for none), by `performance.now()` (B2a,
   // `R.deskHeard`). `heard`: the last answered poll's {health, live}, what
@@ -734,8 +737,14 @@ async function poll() {
     const had = !!(state.live && state.live.ok && state.liveRun === R.runKeyOf(health));
     const asked = state.liveAsked;
     state.liveAsked = false;
-    const readLive = R.pollReadsLive(health, { streaming: !!state.stream && state.stream.readyState === 1,
-      asked, had, lastAt: state.liveAt, now: Date.now() });
+    // The stream counts while it is open and heard on; one open and silent
+    // for R.STREAM_QUIET_POLLS is gone without closing, and opened again.
+    const stream = R.streamHeard({ open: !!state.stream && state.stream.readyState === 1,
+      heardAt: state.streamHeardAt, since: state.streamSince, now: seq });
+    const now = Date.now();
+    if (stream.reopen) listenAgain();
+    const readLive = R.pollReadsLive(health, { streaming: stream.streaming,
+      asked, had, lastAt: state.liveAt, now, pollMs: POLL_MS });
     if (readLive) state.liveAt = Date.now();
     const [fresh, log, amp, record, undoNext] = await Promise.all([
       readLive ? request("GET", "/live") : null,
@@ -862,20 +871,36 @@ function kick() {
 // Only while the page is shown: a stream holds one of the six connections a
 // browser keeps to the agent over HTTP/1.1, which every tab of the page
 // shares, so a tab in the background gives its stream up and polls alone.
+//
+// A stream counts only once the agent has said something on it, and while
+// it goes on doing so (`R.streamHeard`): one left open with nothing on it
+// (the far end gone without closing) is the poll's to notice, and to open
+// again (`listenAgain`). The first open reads the rig too, when a read of it
+// began before the stream was there to say what changed after (the review
+// of #356).
 function listen() {
   if (typeof EventSource === "undefined" || state.stream || document.visibilityState === "hidden") return;
   const source = new EventSource(EVENTS_PATH);
   state.stream = source;
+  state.streamSince = state.pollSeq;
+  state.streamHeardAt = null;
+  const heard = () => { if (state.stream === source) state.streamHeardAt = state.pollSeq; };
   source.addEventListener("open", () => {
-    if (state.streamed) kick();
+    if (state.streamed || state.liveAt !== null) kick();
     state.streamed = true;
   });
-  source.addEventListener("changed", pushed);
+  source.addEventListener("hello", heard);
+  source.addEventListener("changed", (event) => { heard(); pushed(event); });
   source.addEventListener("error", () => {
     if (source.readyState !== EventSource.CLOSED || state.stream !== source) return;
     state.stream = null;
     setTimeout(listen, RETRY_MS);
   });
+}
+
+function listenAgain() {
+  if (state.stream) { state.stream.close(); state.stream = null; }
+  listen();
 }
 
 // A push. One that names only "midi" reads /health alone (`readLights`): the
