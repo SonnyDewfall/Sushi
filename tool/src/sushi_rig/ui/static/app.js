@@ -264,6 +264,7 @@ const state = {
   removing: new Map(),       // unit -> {armed, timer} | {pending} | {reason}: its Remove, in place in its row
   failures: [],              // this page's refused changes, newest first
   failed: new Map(),         // control key -> the reason its last change was refused
+  unconfirmed: new Set(),    // the keys of those whose change may have been made (`R.writeUncertain`, #358)
   notice: null,
   // The one Undo (#209): GET /undo's answer, a press in flight, what the last
   // press said (`R.undoOutcome`, with its time), and the restart it offers
@@ -404,11 +405,22 @@ const sender = new R.Sender((call) => request("POST", call.path, call.json), {
   run: () => JSON.stringify(rigIdentity(state.heard.health)),
   onFailure: (key, result) => {
     state.failed.set(key, result.reason);
-    fail(`Not changed: ${key.split("\u0000").slice(1).join(" · ")}`, result);
+    // "Not confirmed" for no answer, a 504 or a 502 `not_held`: it may
+    // have landed (#358's review); "Not changed" for a refusal.
+    if (R.writeUncertain(result)) state.unconfirmed.add(key);
+    else state.unconfirmed.delete(key);
+    fail(`${R.writeFailedWord(result)}: ${key.split("\u0000").slice(1).join(" · ")}`, result);
     render();
   },
-  onSent: (key) => { state.failed.delete(key); },
+  onSent: (key) => { state.failed.delete(key); state.unconfirmed.delete(key); },
 });
+
+// A control's last change that failed, as its title says it
+// (`R.failedLine`): "Refused: " or "Not confirmed: " and the reason; null
+// for none.
+function failedSaid(key) {
+  return state.failed.has(key) ? R.failedLine(state.failed.get(key), state.unconfirmed.has(key)) : null;
+}
 
 // The signature of a logged write of this page's (R.logSignature), kept for
 // R.elsewhereSeen; the oldest go once there are more than the log keeps.
@@ -1284,7 +1296,7 @@ function parameterIo(unit, ctrl) {
   return {
     send: (v) => sender.change(key, v, (x) => ({ path: "/live/parameter", json: { processor: unit.name, parameter: ctrl.name, value: x } })),
     read: (ctx) => ({ v: sender.displayed(key, R.valueOf(ctx.live, unit.name, ctrl.name), ctx.seq), notes: [] }),
-    failed: () => state.failed.get(key),
+    failed: () => failedSaid(key),
   };
 }
 
@@ -1321,7 +1333,7 @@ function mixIo(unit, ctrl) {
       const off = R.mixPath(ctrl, anchor, at).some((t, i) => Math.abs(t.value - R.mixTargets(ctrl, at)[i].value) > R.MIX_OFF_CURVE);
       return { v: at, notes: off ? ["off Mix's curve: turning moves each level from where it is"] : [] };
     },
-    failed: () => state.failed.get(key),
+    failed: () => failedSaid(key),
   };
 }
 
@@ -1369,7 +1381,7 @@ function knob(unit, ctrl, size) {
     const notes = [...ctrl.notes, ...readNotes];
     if (ctrl.missing) notes.unshift("not on the running plugin");
     else if (ctrl.readOnly) notes.unshift("read-only");
-    if (failed) notes.unshift(`refused: ${failed}`);
+    if (failed) notes.unshift(failed.charAt(0).toLowerCase() + failed.slice(1));
     note.textContent = notes.join(" · ");
     note.title = note.textContent;
     el.classList.toggle("failed", !!failed);
@@ -2195,7 +2207,7 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     }
     const over = live && !driven ? R.overTopNote(db, maxDb) : null;
     note.textContent = driven ? `driven by ${driven}` : over ? "over the top" : "";
-    el.title = failed ? `refused: ${failed}`
+    el.title = failed ? failedSaid(key).charAt(0).toLowerCase() + failedSaid(key).slice(1)
       : muted ? `Muted: Mute all holds the master silent. Its level comes back when Mute all is released.`
       : over ? `${over[0].toUpperCase()}${over.slice(1)}.`
       : driven ? `Driven by ${driven}, a MIDI blend: it follows the pedal, so it is not set from here (and a save does not write it).`
@@ -4743,7 +4755,7 @@ function deskControl(unit, ctrl) {
     const failed = state.failed.get(key);
     el.classList.toggle("failed", !!failed);
     const said = [ctrl.missing ? "not on the running plugin" : ctrl.readOnly ? "read-only" : null, ...ctrl.notes];
-    el.title = [ctrl.label, ctrl.description, ...said.filter(Boolean), failed ? `Refused: ${failed}` : null].filter(Boolean).join("\n");
+    el.title = [ctrl.label, ctrl.description, ...said.filter(Boolean), failed ? failedSaid(key) : null].filter(Boolean).join("\n");
   });
   return el;
 }
@@ -5004,7 +5016,7 @@ function renderDeskRack(regions) {
   // its plugin's. A dot of its own place, always there, so one coming or
   // going moves nothing; what it is about is in the tab's title.
   const place = kept.model ? deskAmpPlace(regions, tabs, kept.run) : null;
-  const marks = R.deskTabMarks(tabs, kept.model, { failed: state.failed.keys(), amp: deskAmpCard(),
+  const marks = R.deskTabMarks(tabs, kept.model, { failed: state.failed.keys(), unconfirmed: state.unconfirmed, amp: deskAmpCard(),
     ampOn: place && !place.waiting ? place.on : null });
   for (const el of regions.rackTabs.children) {
     const on = el.dataset.tab === open;
@@ -5721,7 +5733,7 @@ function deskDial(unit, ctrl, { typed = false, io: given = null, format = null, 
     const failed = io.failed();
     el.classList.toggle("failed", !!failed);
     const said = [ctrl.missing ? "not on the running plugin" : ctrl.readOnly ? "read-only" : null, ...ctrl.notes, ...readNotes];
-    el.title = [`${ctrl.label}: ${text}`, ctrl.description, ...said.filter(Boolean), failed ? `Refused: ${failed}` : null]
+    el.title = [`${ctrl.label}: ${text}`, ctrl.description, ...said.filter(Boolean), failed || null]
       .filter(Boolean).join("\n");
   };
   if (!inert) bindGestures(dial, ctrl, () => current, set, { field, across: deskIsStacked });
@@ -5772,7 +5784,7 @@ function deskLight(unit, slot = null) {
     el.classList.toggle("failed", state.failed.has(key));
     el.setAttribute("aria-pressed", String(view.on));
     el.setAttribute("aria-label", view.label);
-    el.title = state.failed.has(key) ? `${view.title}\nRefused: ${state.failed.get(key)}` : view.title;
+    el.title = state.failed.has(key) ? `${view.title}\n${failedSaid(key)}` : view.title;
     if (slot) slot.el.dataset.on = String(view.on || !view.known);
   });
   return el;
@@ -6191,7 +6203,7 @@ function ampIo(f, ctrl) {
       if (f.disabled) notes.push("the amp cannot be changed from here now");
       return { v: x === null ? null : R.normalisedOf(ctrl, x), notes };
     },
-    failed: () => state.failed.get(key),
+    failed: () => failedSaid(key),
   };
 }
 
@@ -6752,7 +6764,7 @@ function deskFaderBind(s) {
     if (!d.held && d.off) s.fader.setAttribute("aria-disabled", "true");
     s.fader.classList.toggle("off", !d.held && !!d.off);
     s.fader.classList.toggle("failed", !!failed);
-    s.fader.title = failed ? `${d.title}\nRefused: ${failed}` : d.title;
+    s.fader.title = failed ? `${d.title}\n${failedSaid(key)}` : d.title;
     // The field's own title while what was typed in it is not a level
     // (`valueField`'s why), the fader's otherwise.
     if (!s.db.hasAttribute("aria-invalid")) s.db.title = s.fader.title;

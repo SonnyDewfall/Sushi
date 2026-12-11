@@ -1040,6 +1040,50 @@ def test_an_open_stream_counts_only_while_the_agent_is_heard_on_it_and_is_opened
     assert out["bare"] == {"streaming": False, "reopen": False}
 
 
+def test_a_write_that_failed_is_not_changed_when_refused_and_not_confirmed_when_it_may_have_landed(blank):
+    """#358's review: no answer (status 0), a 504, or a 502 the agent marks
+    `not_held` (#359: Sushi did not confirm the set in time, and it may land
+    after) may have been done: "Not confirmed", and a control's title says
+    "Not confirmed: " where it says "Refused: " for the rest. A 4xx, any
+    other 502 (Sushi refused it, or the agent put back what it had set), a
+    500, an answer saying `ok: false` and the page's own refusal (no
+    status) are certain: "Not changed". By code alone, never the words."""
+    out = rigjs(blank, """
+      const w = (status, code) => R.writeFailedWord(status === undefined ? {ok: false} : {ok: false, status, code});
+      const input = (status, code) => R.rigFileOutcome('input', "vocal's input", {ok: false, status, code, reason: 'x', body: {}}).title;
+      return {
+        unsure: [w(0), w(504), w(502, 'not_held')],
+        sure: [w(400), w(404), w(409, 'not_held'), w(422), w(200), w(500), w(502), w(502, 'other'), w(503), w(undefined)],
+        words: R.writeFailedWord({ok: false, status: 502, reason: 'Sushi does not hold delay/Feedback at 0.6'}),
+        bare: R.writeFailedWord(null),
+        input: [input(409), input(502, 'not_held'), input(0), input(502)],
+        lines: [R.failedLine('x (test)'), R.failedLine('x (test)', true)]};""")
+    assert out["unsure"] == ["Not confirmed"] * 3
+    assert out["sure"] == ["Not changed"] * 10
+    assert out["words"] == "Not changed", "a 502 without the code, whatever its words"
+    assert out["bare"] == "Not changed"
+    assert out["input"] == ["Not changed: vocal's input", "Not confirmed: vocal's input",
+                            "Not confirmed: vocal's input", "Not changed: vocal's input"]
+    assert out["lines"] == ["Refused: x (test)", "Not confirmed: x (test)"]
+
+
+def test_a_tab_says_a_change_may_not_have_been_applied_where_it_was_not_confirmed(blank):
+    """#358's review: the tab's mark says a refused change was refused, and
+    one that may have landed (`unconfirmed`, among `failed`) may not have
+    been applied; a refusal beside it, certain, is what the tab says."""
+    out = rigjs(blank, """
+      const model = {tracks: [{name: 'board', units: [{name: 'delay'}, {name: 'drive'}]}]};
+      const tabs = [{id: 'board', label: 'board'}];
+      const m = (failed, unconfirmed) => R.tabMarks(tabs, model, {failed, unconfirmed}).board;
+      const p = (n, c) => `p\u0000${n}\u0000${c}`;
+      return [m([p('delay', 'Feedback')], []), m([p('delay', 'Feedback')], [p('delay', 'Feedback')]),
+        m([p('delay', 'Feedback'), p('delay', 'Mix')], [p('delay', 'Feedback')]),
+        m([p('delay', 'Feedback'), p('drive', 'Tone')], [p('drive', 'Tone')]), m([], [])];""")
+    assert out == ["A change to delay was refused.", "A change to delay may not have been applied.",
+                   "A change to delay was refused.",
+                   "A change to delay was refused. A change to drive may not have been applied.", None]
+
+
 def test_a_two_state_control_is_on_past_half_its_travel_whatever_its_scale(blank):
     out = rigjs(blank, """
       const info = (v) => ({automatable: true, value: v, min_domain_value: 0, max_domain_value: 1});

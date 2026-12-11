@@ -797,6 +797,16 @@ around an add, a remove or a move (#137, [the agent](agent.md#the-dip-around-a-c
 MASTER fader does not flick to −∞ and back. Each
 change is sent as it happens. A change the agent refuses shows the agent's
 reason on screen, beside the knob; nothing is put back without saying why.
+A refusal is certain, and said so: "Not changed: delay · Feedback" on the
+line, "Refused: " and the reason in the control's title, "A change to delay
+was refused." on its tab. A change that may have been made all the same is
+said as that (`R.writeUncertain`): no answer at all (the connection
+dropped), a 504, or a 502 the agent marks `not_held` (Sushi did not
+confirm the set within about 0.5 s, and the value may land after; the
+code is #359's, and matched by code alone): "Not confirmed: …", "Not
+confirmed: " and the reason, and "A change to delay may not have been
+applied." Any other 502 (Sushi refused it, or the agent put back what it
+had set) is a refusal.
 
 **Changes are pushed (#139).** While it is shown, the page holds
 `GET /events` open ([the agent](agent.md#pushed-changes)): a server-sent event

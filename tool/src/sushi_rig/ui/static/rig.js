@@ -931,15 +931,24 @@ export function ampFaults(amp) {
 // its tab (`ampOn`). While the amp's tab is not known yet (`ampOn` null and
 // the card held back), its faults are on every channel's tab, so that no
 // tab hides them meanwhile. {tab id: the note, or null}.
-export function tabMarks(tabs, model, { failed = [], amp = null, ampOn = null } = {}) {
+export function tabMarks(tabs, model, { failed = [], unconfirmed = [], amp = null, ampOn = null } = {}) {
+  // A change that may still have been made (`unconfirmed`, keys among
+  // `failed`: `writeUncertain`) is said so; a refusal of the same plugin
+  // beside it, certain, is what the tab says.
+  const maybe = new Set(unconfirmed);
   const refused = new Set();
-  let ampRefused = false;
+  const unsure = new Set();
+  let ampRefused = false, ampUnsure = false;
   for (const key of failed) {
     const [kind, name] = String(key).split("\u0000");
-    if (kind === "a") ampRefused = true;
-    else if (kind === "p" || kind === "b") refused.add(name);
+    const uncertain = maybe.has(key);
+    if (kind === "a") { if (uncertain) ampUnsure = true; else ampRefused = true; }
+    else if (kind === "p" || kind === "b") (uncertain ? unsure : refused).add(name);
   }
-  const ampNotes = [...ampFaults(amp), ...(ampRefused ? ["A change to the amp was refused."] : [])];
+  const said = (what, no, unsureOf) => no ? `A change to ${what} was refused.`
+    : unsureOf ? `A change to ${what} may not have been applied.` : null;
+  const ampSaid = said("the amp", ampRefused, ampUnsure);
+  const ampNotes = [...ampFaults(amp), ...(ampSaid ? [ampSaid] : [])];
   const tracks = new Map(((model && model.tracks) || []).map((t) => [t.name, t]));
   const out = {};
   for (const tab of tabs) {
@@ -947,7 +956,8 @@ export function tabMarks(tabs, model, { failed = [], amp = null, ampOn = null } 
     if (tab.id === ampOn || (ampOn === null && !tab.master)) notes.push(...ampNotes);
     const track = tracks.get(tab.id);
     for (const unit of track ? track.units : []) {
-      if (refused.has(unit.name)) notes.push(`A change to ${unit.name} was refused.`);
+      const note = said(unit.name, refused.has(unit.name), unsure.has(unit.name));
+      if (note) notes.push(note);
     }
     out[tab.id] = notes.length ? notes.join(" ") : null;
   }
@@ -2770,6 +2780,31 @@ export function ampModelOutcome(model, answer) {
 
 // ---------------------------------------------------------------- sending
 
+// Whether a write that failed may still have been done (#358's review): no
+// answer at all (status 0, as `request` says it: the connection dropped,
+// the write perhaps made), a 504, or a 502 the agent marks `not_held`
+// (Sushi did not confirm the set within about 0.5 s, and the value may land
+// after; the code is #359's, matched by code alone, never by its words).
+// Every other failure is a refusal, certain: nothing was done. Any other
+// 502 is one too (Sushi refused it, or the agent put back what it had set),
+// as is an answer with no status (the page's own refusal, never sent).
+export function writeUncertain(answer) {
+  if (!answer || !Number.isInteger(answer.status)) return false;
+  return answer.status === 0 || answer.status === 504 || (answer.status === 502 && answer.code === "not_held");
+}
+
+// The first words said of a write that failed: "Not confirmed" where it may
+// have been done (`writeUncertain`), "Not changed" where it was refused.
+export function writeFailedWord(answer) {
+  return writeUncertain(answer) ? "Not confirmed" : "Not changed";
+}
+
+// A control's last change that failed, as its title says it: "Refused: "
+// and the reason, or "Not confirmed: " where it may have been done.
+export function failedLine(reason, uncertain = false) {
+  return `${uncertain ? "Not confirmed" : "Refused"}: ${reason}`;
+}
+
 // Sends a control's changes as they happen, one request in flight per control:
 // a drag makes changes faster than a round trip, and the newest wins, so
 // while one is in flight only the latest is kept to send next. The value
@@ -3494,7 +3529,7 @@ export function rigFileOutcome(op, what, answer) {
   const titles = {
     new: [`Made ${what}`, `Not made: ${what}`],
     add: [`Added ${what}`, `Not added: ${what}`],
-    input: [`Changed ${what}`, `Not changed: ${what}`],
+    input: [`Changed ${what}`, `${writeFailedWord(answer)}: ${what}`],
     move: [`Moved ${what}`, `Not moved: ${what}`],
   }[op];
   if (!answer.ok) return { ok: false, title: titles[1], reason: answer.reason, hint: body.machine_hint || null, code: answer.code || null };

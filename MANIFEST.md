@@ -11362,3 +11362,23 @@ of 3 without the bound). *Known, not fixed here:* the same stuck write
 holds a push's read back for as long as it hangs (`settlePush` waits
 while any write is in flight), so the page shows another device's changes
 only at the 5 s read meanwhile. **Not run** on the rig. *(2026-12-11)*
+
+**"Not confirmed" for a change that may have landed, "Not changed" for a
+refusal.** *Changed.* Every failed write of a control was said as "Not
+changed: …" on the line, "Refused: " in its title and "was refused" on its
+tab. With #358 the agent answers 502 when Sushi does not confirm a set
+within about 0.5 s, and the value may land after; a 504, or no answer at
+all (the connection dropped), is as uncertain. Those are now said as "Not
+confirmed: …", "Not confirmed: " and the reason in the control's title,
+and "A change to delay may not have been applied." on the tab
+(`R.writeUncertain`, `R.writeFailedWord`, `R.failedLine`, `tabMarks`'s
+`unconfirmed`); the rack's channel input says the same. The 502 is told by
+its `code: "not_held"` alone, never its words: the code is #359's, not in
+this branch, and until it is a 502 says "Not changed" as before. Any other
+502 is a refusal (the agent's 502 is also Sushi refusing a set, or putting
+back what it had set), as are a 4xx, a 500 and the page's own refusals.
+Tests: the decision for each status and code; the tab's words; and on the
+desk, a dial's write answered 502 `not_held`, 504 and dropped (each fails
+without the change on the line, and again with the title or the tab left
+as it was) beside 502 with another code and 409, said as before. **Not
+run** on the rig, nor against #359's agent. *(2026-12-11)*
