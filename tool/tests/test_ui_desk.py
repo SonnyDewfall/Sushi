@@ -820,37 +820,78 @@ def test_a_dial_dragged_neither_flickers_undo_nor_reads_it_until_it_rests(browse
     """Each write of the page's makes the step Undo shows stale, but the key
     is drawn as it was, lit throughout a dial's drag, and GET /undo is read
     once the writes pause, not once a write: no chatter to the agent while
-    playing. The page's own fetches are logged in its clock."""
+    playing. The page's own fetches are logged in its clock.
+
+    The page's clock is Playwright's, paused, and moved on 40 ms a step once
+    the step's write has landed: a pause is the page's to time, 150 ms
+    (UNDO_READ_MS), and on the real clock a loaded runner made one between
+    two steps of the drag (the test's own, or a write answered late), and
+    the page read /undo then, as it should for a pause."""
     with Served(save=True) as s:
         page = desk_page(browser, s)
         p = page.page
+        p.clock.install()
+        p.reload()
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        p.clock.pause_at(p.evaluate("() => Date.now()") / 1000 + 1)
         undo = p.locator(".desk-undo")
         agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+        for _ in range(100):  # the poll that reads it, on the page's clock
+            if undo.get_attribute("title") == "Undo bypass delay":
+                break
+            p.clock.run_for(100)
+            p.wait_for_timeout(20)
         expect(undo).to_have_attribute("title", "Undo bypass delay")
         expect(undo).to_be_enabled()
         p.evaluate("""() => {
-          window.__log = []; window.__flips = 0;
+          window.__log = []; window.__flips = 0; window.__sent = 0; window.__landed = 0;
           const key = document.querySelector('.desk-undo');
           new MutationObserver((records) => { window.__flips += records.length; })
             .observe(key, { attributes: true, attributeFilter: ['disabled'] });
           const real = window.fetch;
           window.fetch = async (path, opts = {}) => {
             const method = opts.method || 'GET';
+            const write = method === 'POST' && path === '/live/parameter';
             if (method === 'GET' && path === '/undo') window.__log.push(['read', performance.now()]);
-            const r = await real(path, opts);
-            if (method === 'POST' && path === '/live/parameter') window.__log.push(['landed', performance.now()]);
+            if (write) window.__sent += 1;
+            let r;
+            try {
+              r = await real(path, opts);
+            } catch (error) {
+              if (write) window.__landed += 1;
+              throw error;
+            }
+            if (write) {
+              window.__log.push(['landed', performance.now()]);
+              // Counted as its body is read: request() goes on from there,
+              // in the same run of microtasks, to undoWritten and to the
+              // sender's next write, so no write is waiting unsent between.
+              const json = r.json.bind(r);
+              r.json = () => json().finally(() => { window.__landed += 1; });
+            }
             return r;
           };
         }""")
+
+        def step(ms):
+            """`ms` of the page's clock, once the writes it sent have landed."""
+            p.clock.run_for(ms)
+            deadline = time.monotonic() + 10
+            while not p.evaluate("() => window.__sent === window.__landed"):
+                assert time.monotonic() < deadline, "the drag's writes did not land"
+                p.wait_for_timeout(5)
+
         b = p.locator('.desk-dial[aria-label="overdrive Drive"]').bounding_box()
         x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
         p.mouse.move(x, y)
         p.mouse.down()
         for i in range(1, 25):
             p.mouse.move(x, y - 4 * i)
-            p.wait_for_timeout(40)
+            step(40)
         p.mouse.up()
-        p.wait_for_timeout(1500)  # rested: the one read, and a poll's
+        for _ in range(15):  # rested: the one read, and a poll's
+            step(100)
+            p.wait_for_timeout(20)
         log = p.evaluate("() => window.__log")
         landed = [t for what, t in log if what == "landed"]
         reads = [t for what, t in log if what == "read"]

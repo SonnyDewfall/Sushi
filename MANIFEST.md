@@ -11160,3 +11160,22 @@ after the click, the old test failed 2 runs of 2 and the new one passed
 3 of 3; 20 runs of 20 under 4 busy loops. The other two tests that hold
 these reads let them through (`fallback`), as a late one goes anyway, so
 they have no such race. *(2026-12-09)*
+
+`test_ui_desk.py`'s
+`test_a_dial_dragged_neither_flickers_undo_nor_reads_it_until_it_rests`
+dragged a dial 24 steps 40 ms apart on the real clock and asserted no GET
+/undo until the drag ended. The page reads it once its writes have paused
+150 ms (UNDO_READ_MS), and on a loaded runner the drag paused that long
+between two steps, the test's own or a write answered late, so the page
+read, as it should for a pause; a late write also let the sender fold
+steps together, under the 18 writes asked for. With every sixth write
+answered 0.25 s late, the old test failed 3 runs of 3 (twice "no read
+while the dial moves", once 16 writes). The page's clock is now
+Playwright's, paused, and moved on 40 ms a step once that step's write
+has landed and been read, so a pause is the page's own, never the
+runner's. The new test passed 3 of 3 with the late writes, 30 of 30 under
+4 busy loops, and the file 44 of 44; it fails with UNDO_READ_MS at 0 or
+30, a read once a write. **Not decided here**: a write in flight for more
+than 150 ms lets the page read /undo mid-drag on the rig too, since the
+pause is timed from the last write landed, not from the last write sent;
+that is the page's choice, left as it is. *(2026-12-11)*
