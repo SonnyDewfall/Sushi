@@ -11277,6 +11277,173 @@ member of `PlayLog` (8 coroutines, checked one by one on 3.14). The file:
 9 passed and 34 warnings before, 9 passed and none after (3.14, with
 `-W always`); 9 passed on 3.13. *(2026-12-09)*
 
+**CI runs the rig's Python and elkpy (review A1).** `ci.yml`'s fast suite
+ran on Python 3.11 and 3.13 without the `live` extra, so the 27 tests
+guarded by `pytest.importorskip("elkpy")` skipped there, and the container
+ran Python 3.12 with whatever elkpy pip chose (1.4.0); the rig runs Python
+3.14 with elkpy 1.3.0. A third leg now runs the fast suite on 3.14 with
+`live`, which is pinned to `elkpy==1.3.0`, and fails if any test skips for
+want of elkpy; 3.11 and 3.13 stay as they were. elkpy 1.3.0 installs on
+3.14 from wheels (grpcio-tools has `cp314` wheels). The fast suite on 3.14
+with `live`, run here in chunks: 7759 passed, and the only skips left are
+for lilv, Sushi and plugins/; CI's 3.13 on master: 7732 passed, 80 skipped,
+27 of them for elkpy. The files that use elkpy, on 3.13 without `live` then
+on 3.14 with it: 681 passed and 27 skipped, then 708 passed. The pin moves the container to 1.3.0, and
+1.3.0 compiles Sushi's proto each time a controller is constructed (not
+when it is imported), into the working directory or beside the running
+script, and imports it from `sys.path`. Under the `pytest` script neither
+is there, and in the container 6 tests failed and
+5 errored with "No module named 'sushi_rpc_pb2'"; as `python -m pytest`
+the same files passed (719), so the container runs the suite that way, as
+`ci.yml` and the rig already do. In the container built from this change,
+on 1.3.0: every slow test (294), the non-UI fast tests, `verify --all` and
+`nulltest --all` passed. `tests/test_ci_rig_python.py` reads the rig's
+Python and elkpy from `dependencies.md` and holds the matrix, the pin, the
+skip check and the container's invocation to them. **Not run here**: the
+browser tests in the container on 1.3.0 (they do not import elkpy but one
+pure test), and the jobs on GitHub's runners. The 3.14 leg takes 3.14's
+newest release, not the rig's 3.14.4, and grpcio and protobuf are
+whatever pip resolves; the rig's are not recorded. The spread table's 14
+tests construct no elkpy controller (none of the compiled modules was
+written anywhere) and passed under the `pytest` script in the image; its
+command in `testing.md` says `python -m pytest` all the same, as does every
+other way of running the suite written down. `ElkpyMissing`'s hint was
+`pip install elkpy`, which gives Python 3.12 1.4.0 against the pin; it now
+says `pip install -e "tool[live]"`. *(2026-12-08)*
+
+**The workflows' actions on Node 24 (#322).** `actions/checkout@v4`,
+`actions/setup-python@v5` and `actions/upload-artifact@v4` target Node 20;
+the runner already forced them onto Node 24 and warned so in every job
+(master's run of 2026-12-07: "Node.js 20 is deprecated … forced to run on
+Node.js 24: actions/checkout@v4, actions/setup-python@v5" in fast-tests,
+and checkout in the container job, where neither upload ran). All three
+are now `@v7`, whose `action.yml` runs on `node24`. Read from each action's
+tags with git: the inputs the workflows pass (`python-version`; `name`,
+`path`, `if-no-files-found`) are the same in v7, which adds optional ones
+only; upload-artifact's new `archive` defaults to `true`, so each upload
+is still a zip under the same name. Nothing in the repository downloads
+the artifacts (no `download-artifact`): they are read from the run's page
+or the API, and printed in the log as well. checkout v7 refuses a fork's
+PR under `pull_request_target` and `workflow_run`, which neither workflow
+uses. `tests/test_ci_actions.py` holds every `actions/` action to its first
+Node 24 major and `dependencies.md` to the versions and files the workflows
+use; its row said setup-python was used by the container job too, which
+it is not. **Not run**: either upload step on v7. They run only when a
+committed rig is STALE or `nulltest --all` fails. *(2026-12-08)*
+
+**The browser tests run once, in shards (review A15, A14).** Each
+of `ci.yml`'s fast legs and the container job ran every browser test, the
+ones that drive the page in Chromium, and those were nearly all of each
+job's time: on master's run of 2026-12-07 (dc660cd), read from the log's
+timestamps, 64 of the 3.13 leg's 73 minutes, 58 of the 3.11 leg's 66 and 58
+of the container's 66. The browser tests now run once, in `ci.yml`'s
+`browser-tests`, on the rig's Python with everything the 3.14 leg installs,
+split over six runners by `--shard K/N` (conftest: every N-th test of the
+sorted selection from the K-th, so the shards are disjoint and together are
+all of it), and fail on any skip as the container does. The fast legs run
+`-m "not slow and not browser"`, and the container `-m "not browser or
+slow"`. The marker `browser` is given by conftest to every test that uses
+the `browser` fixture, never by hand. The job collects only
+`tests/test_ui*.py`, so `test_probe.py`'s skip for want of lilv is not
+counted against it; every module that can have the fixture is held to that
+name. Collection took 81 s of every run (here; 1.5 to 2.5 minutes on
+GitHub's runners), almost all of it `test_ui_mix.py` reading every profile
+600 times for one module-level table; it reads the hall's once now, and the
+whole suite collects in 3 s. A test of `blank` alone, which only imports
+rig.js, no longer starts a stand-in agent of its own: it opens a page from
+a server of the page's own files, shared by the session, which answers
+nothing else, so a test that does need the agent fails rather than
+passing; 23 tests that read the agent's `/profiles` or `/help` ask for
+`served` now, by name. The 402 tests of `blank` alone took 218 to 236 s
+before and 68 to 70 s after, here, run twice each, interleaved. pip's downloads are cached between runs
+(`cache: pip`), and Chromium under the playwright version
+(`actions/cache@v6`). Collected ids, before and after, per job: every id
+that ran before runs after, the six shards share none, no browser test runs
+in two jobs, and the only new ids are the 22 added here
+(`tests/test_ci_split.py`, one in `test_ci_rig_python.py`); in the
+container image as well, where `test_probe.py` collects too.
+`tests/test_ci_split.py` holds the three selections to running every kind
+of test (quick, slow, browser, slow browser) in a job that can run it, and
+the shards, the skip check and the cache to the workflow. **Changed by
+this**: the browser tests ran on Python 3.11, 3.12, 3.13 and 3.14; they run
+on 3.14 only now. The Python they exercise is the agent's, which the fast
+legs still test on every Python without the page. **Not run here**: the
+workflows on GitHub's runners, so every time after the change is an
+estimate. From the review of the PR: a browser shard stops at 30 minutes,
+not GitHub's 360; Chromium's cache key names the runner's architecture as
+well as its OS; and each suite whose log a skip check greps for
+`^SKIPPED` (the fast legs, the shards, the container) runs with
+`PY_COLORS=0`, since a coloured skip line starts with an escape and
+`FORCE_COLOR` would colour it (asked of pytest in `test_ci_split.py`).
+*(2026-12-08)*
+
+A test that came from master after this was written (#338's
+`test_a_cards_all_leaves_out_gxtapes_on_and_the_choruss_active`, both
+cases) read `/profiles` from `blank` alone, which on master was still a
+stand-in agent; here it is the page's own files, which answer `/profiles`
+with a 404 page, so the test failed in shards 3 and 4 with `"<!DOCTYPE "...
+is not valid JSON`, as the server was meant to make it. It asks for
+`served` now, like the other 23. Every test of `blank` without `served`
+was run after the merge (381): those two were the only failures. *(2026-12-10)*
+
+**"Sushi gone while up" said once an outage, whatever elkpy's words (found
+by the 3.14 leg, #331).** *Before:* the agent printed the line again
+whenever elkpy's message differed from the last one it printed, and gRPC's
+"failed to connect" names whichever address it tried last,
+`ipv6:%5B::1%5D:<port>` on one poll and `ipv4:127.0.0.1:<port>` on the next,
+so a dead Sushi was announced at each change (three times in three polls on
+CI). *Now:* it is printed once per outage, in the words the outage began
+with, and printed again only after Sushi has answered or the rig has gone
+down, as before; /health's record still follows the latest words. A new
+test varies the words between polls and saw the line 4 times in 4 polls
+without the change. With it, `test_agent.py` passed on 3.14 with elkpy
+(293) and on 3.13 without (282, and 11 skipped for elkpy), and the
+real-elkpy test that failed on CI passed 25 times in 25. **Not run**: the
+rig. *(2026-12-09)*
+
+**A model change's busy refusal asked for while the restart still runs, not
+by the clock.** `test_agent_amp.py`'s
+`test_a_model_change_is_busy_while_a_lifecycle_command_runs_and_busy_itself`
+failed once on this PR's 3.11 leg with `KeyError: 'code'`: its stand-in
+restart took 0.2 s and the test asked `/health`, `/rig/down` and a knob
+after 0.05 s, so on a loaded runner the restart was over before `/rig/down`
+came, which then succeeded and carried no `code`. Nothing in the agent
+changed; this PR's own change is to the unreachable line only. The
+restart now waits until the test has asked, and the test asks once the
+restart has begun. With each GET held 0.3 s (as a loaded runner might),
+the old test failed 2 of 2 with the CI's error, and the new one passes with
+0.3 s and 1 s; 20 of 20 under six busy loops on 3.11 (the old test also
+passed 20 of 20 there: the race needs a slower runner than this one).
+*(2026-12-10)*
+
+**Flaky tests on master: a second counted from the page's load.**
+`test_the_meters_are_read_only_while_a_take_runs_on_the_stage_and_cost_nothing_after`
+counted the record bar's reads of `/record/levels` over "one second" from
+every request the page had made since it loaded, so the reads made while
+the meters appeared, and any while the test's thread was behind the page,
+were counted too (CI, #341's browser shard 3: 14 where 5 to 12 is the
+claim). It now counts by the page's own clock: the reads whose start falls
+within a second from the moment the meters show (resource timing, cleared
+then). The claim is unchanged, 5 to 12. With the test's thread held 0.5 s
+behind the page, the old count was 15 in 2 runs of 2; the new one passed
+(9 or 10 reads, also at 1 s behind), and 20 runs of 20 under 4 busy loops.
+*(2026-12-09)*
+
+*A writer slow to start, read as a second dropout.*
+`test_a_stalled_writer_loses_frames_from_every_stem_alike_and_says_so`
+stalls the recorder's writer and pushes a second of audio at once,
+expecting one dropout at the end: the files the take's first frames,
+row for row. Under load the writer thread sometimes took its first block
+only after the ring had overflowed; that freed room, so the producer
+kept what fitted after a gap, and the files held a second stretch from
+later in the take (4 runs of 30 failed under 4 busy loops, "row for
+row"; every time with the writer's first pull held until the ring had
+overflowed). The recorder did what it should, a gap recorded where it
+was; the test now pushes the first block, waits until the writer has
+taken it and stalled, then pushes the rest, and keeps its claim as it
+was. 40 runs of 40 under 4 busy loops; with the writer's first pull 0.3 s
+late, 2 of 2. *(2026-12-09)*
+
 **The amp's patchbay links checked, and three silent failures said (#274;
 rig review of 4 Dec, B2c, B2d, B2f).** *Before:* `up`'s link check looked
 for a rig node's own name among the children running, so every link to or

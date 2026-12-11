@@ -853,27 +853,37 @@ def test_a_model_change_needs_a_rig_this_agent_holds(root):
 def test_a_model_change_is_busy_while_a_lifecycle_command_runs_and_busy_itself(root):
     agent, world, supervisor = model_agent(root)
     seen = {}
+    # The restart runs until the test has asked, not for a time: under a
+    # loaded runner a 0.2 s restart was over before /rig/down came (#331's
+    # 3.11 leg), and the refusal it was meant to see was a 200 with no code.
+    restarting, done = {}, {}
 
     async def slow(project, values, *, model, override):
-        await asyncio.sleep(0.2)
+        restarting["now"].set()
+        await done["asking"].wait()
         return AmpRestart(True, pid=99)
 
     supervisor.restart_amp = slow
 
     async def go():
+        restarting["now"], done["asking"] = asyncio.Event(), asyncio.Event()
         async with TestClient(TestServer(agent.app())) as client:
             change = asyncio.ensure_future(client.post("/amp/model", json={"model": "Second.nam"}))
-            await asyncio.sleep(0.05)
-            seen["health"] = await (await client.get("/health")).json()
-            other = await client.post("/rig/down")
-            knob = await client.post("/amp/parameter", json={"name": "Output Lvl", "value": 1.0})
-            seen["other"] = (other.status, (await other.json())["code"])
-            seen["knob"] = (knob.status, (await knob.json())["code"])
+            try:
+                await asyncio.wait_for(restarting["now"].wait(), 10)
+                seen["health"] = await (await client.get("/health")).json()
+                other = await client.post("/rig/down")
+                knob = await client.post("/amp/parameter", json={"name": "Output Lvl", "value": 1.0})
+                seen["other"] = (other.status, await other.json())
+                seen["knob"] = (knob.status, await knob.json())
+            finally:
+                done["asking"].set()
             return (await change).status
 
     assert asyncio.run(go()) == 200
     assert seen["health"]["agent"]["busy"] == "amp_model"
-    assert seen["other"] == (409, "busy") and seen["knob"] == (409, "busy")
+    assert (seen["other"][0], seen["other"][1].get("code")) == (409, "busy"), seen["other"]
+    assert (seen["knob"][0], seen["knob"][1].get("code")) == (409, "busy"), seen["knob"]
 
 
 def test_a_restart_that_failed_says_whether_the_previous_model_came_back(root, capsys):
