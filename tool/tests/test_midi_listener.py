@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import queue
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -495,6 +496,202 @@ def test_a_port_that_fails_while_listening_is_reported_and_closed():
     listener.thread.join(2)
     assert not listener.thread.is_alive()
     assert port.closed.is_set()
+
+
+def reopening_listener(ports, reopen=(0.05, 0.1, 0.2), reopen_reset=30.0, clock=time.monotonic, reading=False):
+    """A listener with `on_reopen`, whose opener hands out `ports` in turn (an
+    exception in it is an open that fails), and the times each event came."""
+    events: queue.Queue = queue.Queue()
+    handed = iter(ports)
+
+    def open_port(name):
+        item = next(handed)
+        events.put(("open", time.monotonic()))
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    listener = ml.Listener(
+        "FBV:FBV 1", open_port, post=lambda fn, *args: fn(*args),
+        on_open=lambda: events.put(("opened",)),
+        on_message=lambda m: events.put(("message", m)),
+        on_failure=lambda exc, opened: events.put(("failed", str(exc), opened)),
+        on_reopen=lambda exc, failures, wait: events.put(("reopen", str(exc), failures, wait)),
+        reopen=reopen, reopen_reset=reopen_reset, clock=clock, poll=0.01,
+        on_reading=(lambda: events.put(("reading",))) if reading else None,
+    )
+    listener.start()
+    return listener, events
+
+
+def test_a_reopened_port_is_read_again_at_its_first_read_that_does_not_fail_not_at_its_open():
+    """#339's re-review: `on_open` comes as the port opens, before it is
+    read, and a recovery said then was said for a port that failed its
+    first read every 5 s. `on_reading` comes once an opening has read with
+    its pedal attached and not failed, once per opening; a port whose first
+    read fails never says it."""
+    flapping = [FakePort() for _ in range(3)]
+    for port in flapping:
+        port.inbox.put(PortError("Input/output error"))
+    good = FakePort()
+    listener, events = reopening_listener([*flapping, good], reading=True)
+    try:
+        kinds = []
+        while kinds.count("open") < 4:
+            kinds.append(events.get(timeout=3)[0])
+        assert "reading" not in kinds, kinds
+        assert events.get(timeout=2) == ("opened",)
+        assert events.get(timeout=2) == ("reading",)
+        good.inbox.put(bytes([0xB0, 21, 127]))
+        assert events.get(timeout=2) == ("message", Message("cc", 0, 21, 127))
+        time.sleep(0.1)  # more reads of the same opening
+        assert events.empty(), "once per opening"
+    finally:
+        assert listener.stop(2)
+
+
+def test_a_read_error_closes_the_port_and_opens_it_again_after_a_pause():
+    """B7 (the rig review of 4 Dec): one read error, the sequencer's input
+    overflowing say (ALSA's -ENOSPC), ended the listener, and the pedals were
+    off until the rig was restarted. Now the port is closed and opened again
+    after the first wait, and read as before."""
+    first, second = FakePort(), FakePort()
+    listener, events = reopening_listener([first, second])
+    try:
+        assert events.get(timeout=2)[0] == "open" and events.get(timeout=2) == ("opened",)
+        first.inbox.put(PortError("reading the controller failed: No space left on device"))
+        assert events.get(timeout=2) == ("reopen", "reading the controller failed: No space left on device", 1, 0.05)
+        assert first.closed.is_set(), "closed before it is opened again"
+        kind, opened_at = events.get(timeout=2)
+        assert kind == "open" and events.get(timeout=2) == ("opened",)
+        second.inbox.put(bytes([0xB0, 21, 127]))
+        assert events.get(timeout=2) == ("message", Message("cc", 0, 21, 127))
+        assert listener.thread.is_alive()
+    finally:
+        assert listener.stop(2)
+    assert second.closed.is_set() and events.empty()
+
+
+def test_a_port_that_keeps_failing_is_tried_after_1_2_then_5_seconds_never_faster():
+    """The waits grow and stop growing: a port that fails for good is a try
+    every last wait, not a hot thread on the machine running the audio. A
+    reopen that fails counts as one more failure. Shown at a twentieth of
+    the real waits (`REOPEN_SECONDS`, 1, 2 and 5 s)."""
+    assert ml.REOPEN_SECONDS == (1.0, 2.0, 5.0)
+    gone = PortError("cannot subscribe to 'FBV:FBV 1': No such device")
+    broken = FakePort()
+    broken.inbox.put(PortError("reading the controller failed: Input/output error"))
+    listener, events = reopening_listener([broken, gone, gone, gone, gone, FakePort()],
+                                          reopen=(0.05, 0.1, 0.25))
+    try:
+        assert events.get(timeout=2)[0] == "open" and events.get(timeout=2) == ("opened",)
+        seen, opens = [], []
+        while len(seen) < 5:
+            event = events.get(timeout=3)
+            if event[0] == "reopen":
+                seen.append(event[2:])
+            elif event[0] == "open":
+                opens.append(event[1])
+        assert seen == [(1, 0.05), (2, 0.1), (3, 0.25), (4, 0.25), (5, 0.25)]
+        gaps = [b - a for a, b in zip(opens, opens[1:])]
+        assert all(gap >= 0.24 for gap in gaps[1:]), gaps
+        assert events.get(timeout=2)[0] == "open" and events.get(timeout=2) == ("opened",)
+    finally:
+        assert listener.stop(2)
+
+
+def test_a_port_that_read_for_a_good_while_starts_again_at_the_first_wait():
+    now = [0.0]
+    ports = [FakePort(), FakePort(), FakePort()]
+    listener, events = reopening_listener(ports, reopen=(0.05, 0.1, 0.2), reopen_reset=30.0,
+                                          clock=lambda: now[0])
+    try:
+        assert events.get(timeout=2)[0] == "open" and events.get(timeout=2) == ("opened",)
+        ports[0].inbox.put(PortError("overflow"))
+        assert events.get(timeout=2)[2:] == (1, 0.05)
+        assert events.get(timeout=2)[0] == "open" and events.get(timeout=2) == ("opened",)
+        now[0] = 31.0  # the reopened port has read for longer than `reopen_reset`
+        ports[1].inbox.put(PortError("overflow"))
+        assert events.get(timeout=2)[2:] == (1, 0.05), "a new fault, from the first wait"
+    finally:
+        assert listener.stop(2)
+
+
+def test_a_listener_told_to_stop_while_it_waits_to_reopen_stops_at_once():
+    first = FakePort()
+    listener, events = reopening_listener([first, FakePort()], reopen=(5.0,))
+    assert events.get(timeout=2)[0] == "open" and events.get(timeout=2) == ("opened",)
+    first.inbox.put(PortError("overflow"))
+    assert events.get(timeout=2)[0] == "reopen"
+    started = time.monotonic()
+    assert listener.stop(2) and time.monotonic() - started < 1.0
+    assert events.empty(), "no second open"
+
+
+def test_a_reopen_asks_for_the_link_to_sushi_again():
+    """#336's review: the port opened again after a read error is asked for
+    the same link to Sushi's input as the first, so the pedal reaches Sushi
+    again however its link went."""
+    asked: queue.Queue = queue.Queue()
+    first = FakePort()
+    handed = iter([first, FakePort()])
+
+    def open_port(name, link=None):
+        asked.put((name, link))
+        return next(handed)
+
+    listener = ml.Listener("FBV:FBV 1", open_port, post=lambda fn, *args: fn(*args), link=3,
+                           on_open=lambda: None, on_message=lambda m: None, on_failure=lambda exc, opened: None,
+                           on_reopen=lambda exc, failures, wait: None, reopen=(0.05,), poll=0.01)
+    listener.start()
+    try:
+        assert asked.get(timeout=2) == ("FBV:FBV 1", 3)
+        first.inbox.put(PortError("overflow"))
+        assert asked.get(timeout=2) == ("FBV:FBV 1", 3), "the link asked for again"
+    finally:
+        assert listener.stop(2)
+
+
+def test_a_reopened_alsa_port_subscribes_to_the_pedal_again(monkeypatch):
+    """#336's review: the reopen is a new `AlsaPort`, which subscribes to the
+    FBV by its name again (a new sequencer client, so the old subscription
+    is gone with the old one), and is given the link to Sushi asked for.
+    Through the stand-in for alsa-midi, with a read error from ALSA."""
+    import sys
+
+    alsa = FakeAlsa()
+    reading = alsa.SequencerClient.event_input
+
+    def event_input(self, prefer_bytes, timeout):
+        event = reading(self, prefer_bytes, timeout)
+        if isinstance(event, Exception):
+            raise event
+        return event
+
+    alsa.SequencerClient.event_input = event_input
+    alsa.ports.append(("FBV", "FBV 1", 24, 0))
+    monkeypatch.setitem(sys.modules, "alsa_midi", alsa)
+    opened: queue.Queue = queue.Queue()
+
+    def open_port(name, link=None):
+        port = ml.AlsaPort(name, link)
+        opened.put(port)
+        return port
+
+    listener = ml.Listener("FBV:FBV 1", open_port, post=lambda fn, *args: fn(*args), link=0,
+                           on_open=lambda: None, on_message=lambda m: None, on_failure=lambda exc, opened: None,
+                           on_reopen=lambda exc, failures, wait: None, reopen=(0.05,), poll=0.01)
+    listener.start()
+    try:
+        first = opened.get(timeout=2)
+        assert alsa.subscribed.count((24, 0)) == 1
+        alsa.events.put(alsa.ALSAError("No space left on device"))
+        second = opened.get(timeout=2)
+        assert second is not first and second.attached
+        assert alsa.subscribed.count((24, 0)) == 2, "subscribed to the FBV again"
+        assert second._sushi_port == 0, "and asked for the same link to Sushi"
+    finally:
+        assert listener.stop(2)
 
 
 def test_a_rig_to_switch_to_is_checked_to_compile_from_its_files(tmp_path, monkeypatch):

@@ -11057,8 +11057,11 @@ when its Sushi or amp is not alive, "but it is NOT playing: …"; or
 "Bringing X back as it was playing failed too: …". A start whose processes
 did not all stop is not brought back beside: the agent keeps that group
 held and in `/health` for `down`, and the CLI's `up` now says the group is
-left (`StuckStart`) and keeps a state file that names it, instead of
-clearing it. For the agent, a restart that brought the rig back is a start
+left (`StuckStart`) and how to stop it: with `ps` and `kill` on the group,
+since its supervisor writes the state file only once the rig is up, so a
+failed start leaves none for `down` to find. (Corrected in the review of
+PR #329: this said the state file that names the group was kept, which
+that path never reaches.) For the agent, a restart that brought the rig back is a start
 like any other: its warnings are kept for `/health` (`agent.warnings`), the
 master dip and the measured block of the run before are dropped, Mute all
 is checked against Sushi, and the play log records the failed start's first
@@ -11273,3 +11276,680 @@ silent; "Rig down" while an orphaned rig plays (/health has no `orphaned`
 for the page to read, so the page's half waits on the agent's); "Sushi did
 not answer within 20s" left up after a recovered hang; "Amp not wired"
 after a PipeWire restart (B2d). **Not run** on the rig. *(2026-12-08)*
+
+**Playing out: the sleep lock, in the guide (from #339).** *New.*
+playing-out.md's "With the lid closed" says that a rig that is up holds a
+systemd sleep, idle and lid-switch inhibitor as `sushi-rig`, so the laptop
+should not sleep or suspend on closing the lid; that logind can refuse it
+(possible with the agent as a user service), when Start's notice says "1
+warning" and the laptop may still sleep, which starting with `sushi-rig up`
+from a terminal avoids; and that `systemd-inhibit --list` shows it. As
+agent.md has it since #339 merged (`--what=sleep:idle:handle-lid-switch
+--who=sushi-rig`, "Started *rig* · 1 warning"), checked against it after
+the merge. **Not run** on the rig. *(2026-12-09)*
+
+**When the amp dies, the guitar plays dry, and the amp comes back alone (rig
+review of 4 Dec, B1).** *Before:* the review killed Carla and the guitar went
+silent within half a second, with the rest of the rig healthy and nothing
+done about it until the whole rig was restarted; a manual `pw-link` of the
+guitar into Sushi brought the sound back, and qpwgraph left that link alone.
+A rig whose amp model file was gone was refused outright, so a renamed model
+was no sound at all. *Now:* when the amp exits, while the rig plays or as it
+starts, the agent's supervisor links the guitar's port straight into the
+Sushi inputs the amp fed, read off the amp patchbay the run loaded
+(`amp.dry_ports`) and linked by the live names with `pw-link`
+(`amp_live.link_dry`). It says so loudly: "THE AMP IS GONE: …" on stderr,
+the crash record's `means` ("the guitar is playing DRY, linked straight into
+Sushi with no amp, until the amp is restarted alone (POST /amp/restart) or
+the rig is", or that the guitar is SILENT when the link could not be made),
+and `agent.supervisor.amp_dry` in `/health` (when, the links, the problems).
+Nothing is restarted on its own (principle 9; its page now records this
+exception). `POST /amp/restart` restarts Carla alone, on the model it had
+and with the parameters last sent: it takes the dry links away first, so
+the dry guitar never sounds under the amped one, clears the amp's crash
+once it plays, and links the guitar dry again if no amp comes back. It is
+refused with nothing touched (409) when no rig is held or the model file is
+gone, and answers 502 with what became of the guitar when Carla does not
+start. A rig whose model file is gone at start now starts without the amp,
+on the dry patchbay, with a NO AMP warning; a restart is no longer refused
+for it (the check before `down` added in the restart change would have
+refused it), since the rig it brings back plays dry rather than not at
+all. A refused restart's "plays on" counts an amp gone with the guitar
+linked dry as sounding. Tested with the supervisor's real process groups (a
+stand-in Carla killed by SIGKILL while up and while starting; linked dry,
+or not; restarted alone after it, the dry links taken away before Carla
+starts; a restart that brings no amp back, linked dry again), the agent's
+route over the supervisor, `link_dry` and `unlink_dry` with a stand-in
+`pw-link`, and `prepare_launch` on a frozen rig with its model file
+deleted. Observed with a private PipeWire and JACK stand-ins for the
+guitar, Sushi and NAM (Input to Output, 0.8 gain), with the amp patchbay
+`amp_patchbay` makes: through the amp Sushi's inputs peaked 0.40; NAM
+killed, 0.00; after `link_dry` by the real `pw-dump` and `pw-link`, 0.50
+on both inputs (the dry guitar); after `unlink_dry` and the amp's links
+back, 0.40 (no doubling, which would read 0.90). **Not run**: real Carla,
+real Sushi, qpwgraph and the agent together in that graph, and anything
+on the rig. "Restart on its own" is read as one request that restarts the
+amp alone, not an automatic restart, which principle 9 rules out. The dry
+guitar is not level-matched to the amp's output. The page's band still
+says to restart the rig, and does not yet read `amp_dry` or offer the amp
+restart. An amp that starts but plays nothing (a model that will not load)
+is not covered. *(2026-12-08)*
+
+**A Sushi that does not answer is killed after half a second, not six (rig
+review of 4 Dec, B5).** *Before:* every stop sent SIGINT and waited 3 s,
+then SIGTERM and 3 s, then SIGKILL. The review froze Sushi with SIGSTOP, and
+Restart took 9.3 s, waiting out two signals it could not act on. *Now:*
+`stop_group` reads the group's states from /proc while it waits. From
+half a second after a polite signal, a stopped member (T, t) gets the group
+SIGCONT, once, so it can act on the signal pending for it; one still
+stopped half a second after that sends the group straight to the last
+step, SIGKILL. A member that acts on SIGINT has had it first. A member in
+uninterruptible sleep (D) is not counted: a recorder finishing its take, or
+Sushi paging from the disk, is in D for a moment and acts on its signal
+after, and SIGKILL reaches it no sooner (corrected in its review: the first
+version counted D, on every look until the escalation's end, so a take
+finishing on SIGINT could be cut off). Through the agent, a `down` or
+`restart` while a call to Sushi has timed out and not returned
+(`stuck_live_calls`) uses `HUNG_STEPS`: SIGINT, half a second, then SIGKILL,
+and says so in the stop's output. That covers a hung Sushi that is not
+stopped but deadlocked, which /proc cannot tell from a sleeping one. Tested
+with real processes: a group with one stopped member and one that writes a
+file on SIGINT (the second exits cleanly, the first is killed, in under 2 s
+where it took over 6), and the supervisor stopping a stand-in Sushi whose
+SIGINT handler never returns (under 2 s hung, at least 3 s as before when
+not), and a member stopped for good (killed within 2 s), stopped and
+continued (it acts on SIGINT and exits cleanly), and read as D by a
+stand-in state reader (not killed early; it exits on its own after 1.5 s).
+**Not run**: real Sushi, and whether PipeWire frees a SIGKILLed Sushi's
+JACK ports on the rig as it did in the review's container. A Sushi hung
+in D for good waits out the full escalation, as before B5. *(2026-12-08)*
+
+**The amp restarted alone, made safe without qpwgraph (review of B5).**
+*Before:* with qpwgraph not running (it exits on its own, #14), the new
+Carla's links were not looked at and taken as made: an amp restarted
+after a crash was healed and answered ok, its dry links gone, and the
+guitar silent. A Carla that came up unlinked was left running beside the
+dry links, so anything that linked it later summed the dry guitar with the
+amped one. The dry links go before Carla is stopped, so a Carla that would
+not stop left the guitar silent. `POST /amp/model` said "the previous model
+was brought back" of one that came back unlinked. *Now:* with no qpwgraph,
+one look at the amp's links, with no wait (`amp_live.read_links`); not
+linked, or a look that fails, is `not_linked`. A Carla that comes up
+unlinked is stopped again before the guitar is linked dry, and the answer
+has no pid; the agent tells a refusal from that by the answer's code
+(`AmpRestart.refused`), not by its missing pid. A Carla that would not stop
+has the dry links made again before the answer. The model route says the
+previous model came back unlinked only as the reason does. Also: the
+recorder's stop docstring names the hung stop; the stopped-member check
+reads /proc once per member, pgrp and state from one `stat`, so a reused
+pid is not misjudged. Tested with the supervisor's real process groups
+(qpwgraph killed, then Carla, then the amp restarted with its links
+unmade, made, and not looked at; an unlinked Carla stopped; a Carla that
+would not stop) and the agent's routes over a stand-in supervisor. Each
+test was shown failing with its fix taken out. **Not run**: real qpwgraph,
+Carla and Sushi together, and anything on the rig. A Carla linked by hand
+while qpwgraph is down is seen by the one look only if the link is made
+before it. A call to Sushi that never returns keeps the next stop on
+`HUNG_STEPS` until the agent restarts. *(2026-12-08)*
+
+**The amp's dry link, made to hold (review of PR #329).** *Before:* an
+amp restarted alone whose own links qpwgraph did not make was healed and
+answered ok, the dry links already gone, so the guitar was silent while
+everything said it played (the patchbay check leaves the amp's links out,
+#274). A `pw-link` that hung while linking dry lost the links already
+made, so they could not be taken away before Carla came back; a dry link
+that could not be removed was said, and Carla started beside it anyway.
+qpwgraph ran with `-m`, which is only `--minimized`: whether it took a link
+its file does not name away was up to the user's own `qpwgraph.conf`.
+`POST /amp/restart` answered 502 and left a last error when the model came
+back at the second try and played; GET /amp said "its config has no _amp"
+of a rig started with its model missing; Carla down said only `POST
+/rig/restart`; and an amp that exited as the rig started was said to leave
+"the guitar running dry", which only a rig the agent holds makes true.
+After a failed restart whose start would not stop, the CLI said both "no
+state file … kill -KILL" and "stop that first (POST /rig/down, or sushi-rig
+down)". *Now:* after Carla is restarted alone its two links are waited for
+(`amp_live.wait_amp_links`, the patchbay's settle); without them the guitar
+is linked dry again, the amp's exit stays, and the answer is 502
+`not_linked` (a model change made that way is logged, so Undo puts the old
+model back). `link_dry` catches each `pw-link`, as `unlink_dry` does. A dry
+link that cannot be removed refuses the restart (409 `dry_stuck`), with the
+guitar linked dry again. qpwgraph is started with `-n` (`--nonexclusive`),
+read in its option parser at the v0.9.9 and v1.0.5 tags; and the dry links
+are looked at again a second after they are made, one taken away said and
+not counted. The model coming back at the second try is a 200 with
+`"restored": true`. GET /amp tells a missing model from no `_amp` by the
+running config; Carla down names `POST /amp/restart`; the start's warning
+says the guitar is silent unless it is linked dry. The stuck-start advice
+follows the path: `kill` by group for the CLI, `POST /rig/down` for the
+agent, which still holds the group. The principles page and the agent
+reference say the dry link is for the agent's held rig only. Tested with
+the supervisor's real process groups (an amp restarted unlinked, a dry
+link that will not go, a dry link taken away again), `link_dry` with a
+stand-in `pw-link` that hangs on the second sink, `dry_links_gone` on a
+stand-in listing, the agent's routes over a stand-in supervisor, and the
+wording. **Not run**: real qpwgraph with `-n` (the source was read, not
+run; qpwgraph may write `Exclusive=false` back to its own config when it
+saves its state), real Carla, Sushi and qpwgraph together, and anything on
+the rig. Linking dry while an unlinked Carla runs doubles the guitar if
+qpwgraph makes Carla's links later than its settle. *(2026-12-08)*
+
+**The quantum: 128 by default, another per start (`--quantum`), and the
+loopback machine file's FBV.** *Before:* every start asked PipeWire for 256
+samples (`rig.QUANTUM`), with no way to ask for another short of editing
+the code; nothing recorded the quantum a run asked for, so `doctor` checked
+Sushi against the constant and the play log's events did not say it. The
+loopback test's machine file described the MPD218 alone, so a rig whose
+`midi:` names the FBV was refused there (the live run of 8 Dec, its Step
+3). *Now:* `QUANTUM = 128` in `tool/src/sushi_rig/rig.py`, from the owner's
+loopback measurements (the interface alone at 28 to 29.5 ms round trip at
+256, 20.4 ms at 128, 15.7 ms at 64; an empty Sushi added nothing
+measurable); going back to 256 for every start is that one line. `up
+--quantum N` and `restart --quantum N` (64, 128, 256 or 512; anything else
+refused before anything starts or stops), with `"quantum"` on `POST
+/rig/up` and `/rig/restart`, ask for another, on Sushi, the amp and the
+recorder alike. The state file records the quantum asked of PipeWire
+(`quantum`) and one asked for (`quantum_requested`): a restart and a switch
+by restart keep an asked one, and a start that asked for none comes back on
+what `QUANTUM` says then. `status` and `GET /rig` say it; the agent's play
+log says it at each start and restart; `doctor` checks Sushi's node against
+the running rig's (256 for a rig left up from before it was recorded); the
+recorder plans its takes at its own `PIPEWIRE_QUANTUM`. Tests and
+docstrings that took 256 for the default read `rig.QUANTUM`; measurements
+taken at 256 stay as measured. The loopback machine file has the FBV,
+copied control for control from the laptop's own file. Step 3's order is
+the tones first (`stereo_check.py tones &`), then `sushi-rig up`: without
+them the guitar's port is not there and nothing starts, which is the
+refusal as it should be. Tested: each layer as data (the plan, the
+refusals, the state file, restart's and a switch's arguments, the agent's
+and the supervisor's options, the CLI direct and through the agent, the
+play log, doctor's expected quantum, the recorder's engine), the
+supervisor's real process groups through up, restart and `restart
+--quantum`, and the loopback file compiling and wiring a rig that names the
+FBV against a captured graph with the tones' ports added, and refused
+without them. Each test was shown failing with its change taken out.
+Observed: real Sushi 1.3.0 under a private PipeWire, started from
+`plan_children`'s own command and environment, ran at 64, 128, 256 and 512
+as asked (pw-top's QUANT, and Sushi's `node.force-quantum` with
+`node.lock-quantum`), with no errors over the two samples. **Not run**:
+anything on the rig: whether 128 plays without xruns through the iD14 with
+NAM and a full chain on the laptop, and NAM in real Carla at 128. The
+loopback file's header still shows `--no-tuner`, which `up` takes and
+ignores. *(2026-12-08)*
+
+**The amp restart and the hung stop, the last of #330's re-review.**
+*Before:* an unlinked Carla that would not stop was still linked dry
+beside, so anything that linked it later doubled the guitar; with qpwgraph
+down, an amp patchbay file that could not be read was taken as linked, and
+the restarted Carla healed with the dry links gone, the guitar silent; the
+recorder's docstring did not say what a hung stop does to a stopped member.
+*Now:* a Carla that would not stop is not linked dry beside: the answer says
+the guitar is SILENT and that `POST /rig/restart` is needed. With qpwgraph
+down, no patchbay file to read is `not_linked` like any other unlinked
+answer. The docstring says that under `HUNG_STEPS` SIGKILL comes at half a
+second, and that a SIGCONT, if one goes out, goes with it: the review
+expected none, and 2 runs in 7 here sent one at the step's last tick, too
+late to act on. Tested with the supervisor's real process groups (a Carla
+that would not stop, qpwgraph killed and no patchbay file) and `stop_group`
+on a member read as stopped; each test was shown failing without its change.
+**Not run**: anything on the rig. *(2026-12-08)*
+
+**The pedals' MIDI port opened again after a read error (rig review of 4
+Dec, B7).** *Before:* any read error on a pedal's port, the sequencer's
+input overflowing among them (ALSA's -ENOSPC, which alsa-midi raises),
+ended its listener for good: "Bypass and rig switching from the pedals on
+it are off until the rig is next brought up or restarted", so getting the
+pedals back cost the sound. *Now:* the listener closes the port and opens
+it again after 1 s, then 2 s, then every 5 s (`REOPEN_SECONDS`), a reopen
+that fails counting as one more failure; never faster, so a port that fails
+for good is a try every 5 s, not a hot thread. A port that then reads for
+30 s starts again at 1 s. Meanwhile /health says the feed `failed`, with
+the wait (`reopen_in`) and the count (`read_failures`); stderr says the
+first failure once and the first time it reads again once, however many
+tries it takes. A port that will not open at the start is still said once
+and not retried, as before. Tested with stand-in ports: a read error
+reopened and read again, the waits growing and capped (at a twentieth of
+the real ones), the count reset after a good read, a stop during the wait,
+and through the agent the pedals acting again on the reopened port and a
+port failing four times said once. Each test was shown failing with its
+change taken out. **Not run**: a real sequencer (no /dev/snd/seq here) and
+the FBV, so whether a reopened client reads again after a real -ENOSPC is
+from the review's reading of ALSA, not seen. A link to Sushi taken down by
+hand is made again by a reopen, as it is by a restart. *(2026-12-08)*
+
+**The quantum's one-line rollback made one line, and what was left of it
+(review of the quantum piece).** *Before:* four tests in `test_quantum.py`
+pinned a literal 128, so `QUANTUM = 256` turned CI red; nothing showed that
+`prepare_launch` hands its quantum to `plan_children` (taken out, every test
+still passed, and the state file would say 64 while the rig ran at the
+default); doctor expected the default of an orphaned rig, whose quantum
+`describe_rig` does not say, and blamed an override; an unlinked Carla that
+would not stop was answered with `pid` None, as if none ran; `quantum_requested`
+outliving a later change of `QUANTUM` was not said; and a few figures still
+spoke of 256. *Now:* those tests are written in terms of `QUANTUM`, and the
+pin checks only that it is one of `QUANTA`; with `QUANTUM = 256` the whole
+non-UI suite passed (the one failure, `test_rigfile`'s midi-map load, needs a
+`./sushi` this checkout lacks, and fails at 128 alike). A test calls the real
+`prepare_launch` with `quantum=64` on a frozen rig and finds 64 asked of Sushi,
+the amp and the recorder. Doctor reads an orphaned rig's quantum from the
+state file (256 when it has none). The surviving Carla's pid is returned.
+commands.md says a quantum asked for stays asked for, and that `down` then
+`up` clears it. The ramp's margin, the design note's buffer, the take offset
+(measured at 256) and the play log's `event` row are worded for 128; the hung
+stop's bound is 1.5 s. Each new test was shown failing with its change taken
+out. **Not run**: anything on the rig. *(2026-12-08)*
+
+**The MIDI reopen said each fault, and kept its link (review of B7).**
+*Before:* what the reopen had said was kept for the whole listening, so after
+one fault and its recovery a second fault was silent, and the last line on
+stderr said "read again" over dead pedals; a reopen that found the pedal
+unplugged kept `reopen_in` while it waited, and never said "read again" once
+it was plugged in; nothing showed the reopen asked for the link to Sushi
+again. *Now:* a fault is said at the listener's first failure, which starts
+again only after 30 s of reading, and its recovery once, from whether the
+failure was said rather than from the port's state; waiting for an unplugged
+pedal clears `reopen_in`. A link to Sushi taken down by hand comes back with
+the reopened port, as it does with a restart: said in `AlsaPort`'s docstring,
+its problem text and the docs. Tested: fault, recovery, fault, recovery as
+four lines and a flap as none; an unplugged reopen waiting untimed and said
+when it reads; the reopen asking for the same link, through the listener and
+the agent; and a reopened `AlsaPort` subscribing to the FBV again through the
+stand-in for alsa-midi. The first two were shown failing on the code
+before; the link tests with the link dropped from the reopen, and the
+`AlsaPort` one with the reopen taken out.
+**Not run**: a real sequencer and the FBV. *(2026-12-08)*
+
+**Sushi lists a pedal's ranges as whole numbers (found while researching
+#325-#327).** *Every live CC mapping with a fractional range was refused.*
+Sushi 1.3.0 plays a `cc_mappings` range as floats
+(`midi_dispatcher.cpp:122`) but lists it through `static_cast<int>`
+(`src/engine/controller/midi_controller.cpp:59-60`, into
+`control::MidiCCConnection`'s int fields; 1.4.0 still does). Seen on the
+real binary from the CI image, with elkpy 1.3.0 and 1.4.0: a config's
+0.25-0.75 mapping, and one connected live at 0.3-0.6, both list as 0 and 0
+over `GetAllCCInputConnections` and `GetCCInputConnectionsForProcessor`; 0
+and 1 list as themselves. `live._holds_cc` and the agent's
+`cc_disagreement` compared what Sushi listed with the mapping's own floats,
+so a volume pedal's mapping, always fractional, was "not there" after
+every live assignment: undone, and answered as a restart (on the real
+binary's list, `cc_disagreement` said "not there" before the fix and
+nothing after). And a disconnect whose notice was lost was confirmed by the
+mapping's absence from a list that never showed it. A range end Sushi lists
+now matches within the old tolerance or as its whole part
+(`live.cc_range_reads_as`); in `cc_disagreement` each listed entry counts
+for one add at most, so a range moved from 0.5-0.8 to 0.6-0.9, which lists
+0-0 before and after, is still caught when the old one stays. After an
+undo (review of #337) every listed entry no add claims is reported, so a
+copy left beside the running config's is caught, and an undo Sushi refuses
+leaves the mappings marked not known, so the next switch restarts. What the
+read-back cannot do is tell two ranges with the same whole parts apart:
+said where it is defined. SaveSession's `midi_state` carries the floats, but
+its answer did not parse on the same binary ("Exception deserializing
+response!", 30 of 30 calls over 10 starts; one other run's parsed), so it is
+no way round, and the agent's add, remove and move, which read
+`SaveSession`, are worth a look of their own. **Not run**: a live assignment
+on the rig, and a real pedal through a live mapping. *(2026-12-08)*
+
+**Three plugins from packages the rig has: GxTape, SWH Reverse Delay, Calf
+Multi Chorus (#325, #326, #327).** Each is in `plugin-manifest.txt` and
+`plugin-ports.txt` (1 1, 1 1, 2 2) and has a profile, written from its probe
+in CI's image (frozen in `tool/tests/fixtures/`), every judgement draft. GxTape:
+Drive and Level shown; Drive is the level too, silent at 0, and its
+description gives a pedal 35 to 75 %; Hiss is under More and says it is on
+at 0.4 (a profile holds no values, so a GxTape added from the library
+hisses until it is turned down). Reverse Delay: Time, Feedback, Wet, Dry;
+Time starts at 0, which does nothing, and says so. Calf Multi Chorus: Depth
+(the pedal's), Rate, Voices, Wet, Dry; its x64 gains and its own switch
+hidden. *Found:* the reverse delay's Wet Level is inside its feedback loop.
+At Feedback 100 % and Wet 0 dB its repeats hold at one level, about -17
+dBFS, for as long as nothing is played (24 s here, 0.6 s and 0.25 s slices
+alike); at Wet -1 dB they fall, and at -3 dB, the research's setting, they
+die as it said. So the profile says a pedal on Feedback stops at 90 %,
+where they die at Wet 0 dB. `config/rigs/reverse-reverb.yaml`, a draft rig
+in the pattern of `pedals`, shows the reverse reverb: the guitar on one
+channel, and beside it GxZita_rev1 fully wet into the reverse delay wet
+only; its two references are calibrated in CI's image, and `nulltest --all`
+there says every rig sounds the same. `tests/test_tape_reverse_chorus.py`:
+15 fast, 6 slow (GxTape silent at Drive 0 and over 6 dB louder at 75 % than
+35 %, hissing at its default; the reverse delay swelling, dying at 90 % and
+holding at 100 %, and after a wet hall; the chorus stereo). *Found on the
+way:* with `LV2_PATH` set to `plugins/` alone, probe reports no Calf units
+(lilv has no units vocabulary there), so validating a Calf profile that way
+fails on its restated units; validated against the system path, as its
+fixture was, it is clean; the Envelope Filter's does the same. **Not run**:
+anything heard; PipeWire at the rig's quantum; a real FBV through a mapping;
+the rig's own packages, which are likely Ubuntu 26.04's (guitarix 0.47.0,
+calf 0.90.9) and not CI's. *(2026-12-08)*
+
+**The three alternatives: bluesbreaker, Airwindows GlitchShifter, fomp's
+Triple chorus (#325, #326, #327).** Each is in `plugin-manifest.txt` and
+`plugin-ports.txt` (1 1, 2 2, 1 3) and has a profile written from its probe
+in CI's image (frozen in `tool/tests/fixtures/`), every judgement draft and
+each version pin checked. Two are built here, in the pattern of
+`build-string-machine-chorus.sh`: `scripts/build-bluesbreaker.sh DIR`
+compiles bluesbreaker's DSP alone at commit 3ec021c (no X11 interface, no
+submodule), with the repository's MOD Turtle; `scripts/build-glitchshifter.sh
+DIR` configures airwindows-lv2's tag v34.0 (commit 1dfdf28) with meson and
+builds GlitchShifter's library alone, in a bundle of its own. Each pins and
+checks its source, keeps the bundle DIR had if it fails, installs nothing
+outside DIR, and takes `--revert DIR`, which removes only a bundle carrying
+its `BUILT-FROM`. `plugins.BUILT` names both, so `up`, `add` and `check` say
+which script to run. The Triple chorus comes from the `fomp` package. CI's
+image installs `fomp` and builds both in stages of their own; the image
+itself was not built here (each stage's packages and script were run in a
+fresh ubuntu:24.04 container, and the final stage's assemble, check and
+`BUILT-FROM` lines in a container of CI's image). Panels: the Bluesbreaker's
+Gain, Tone and Level, the pedal on Level, its own `lv2:enabled` switch
+hidden at 1; GlitchShifter's Interval, Feedback (the pedal), Tighten (its
+own name: up is less glitchy) and Mix; the Triple chorus's Depth (the
+pedal), Rate and Delay, saying it is wet only. *Found:* the Bluesbreaker's
+Level is not silent at 0 (-54.6 dBFS, the guitar alone -24.6) and does most
+of its rising in its first quarter, so its description says so; its Gain
+moves the level under 1 dB. The compiler takes a `1 3` line as stereo: no
+copy after the Triple chorus. Docs: plugins.md has the rig's steps, which
+ask apt first and stop if anything installed would be upgraded or removed,
+and their revert. **Until those steps run on the rig, `plugins check`
+fails and `plugins add` refuses**, naming these three.
+`tests/test_bluesbreaker_glitchshifter_triple_chorus.py`: 21 fast (each
+fails without the change), 7 slow, run in a container of CI's image with
+the builds in plugins/. **Not run**: anything heard; PipeWire at the rig's
+quantum; a real FBV; the steps on the rig; fomp 1.2.4 (26.04's: CI has
+1.2.2); CI's image build itself. *Review of #338:* a card's All list and a
+unit's dials leave out GxTape's On and the chorus's Active, as they did a
+plugin's bypass, so neither can be set to 0 while the rack shows it on (on
+or active only as the whole name or symbol: an LFO's Active stays); the
+rig steps' apt guard takes `--no-upgrade`, so an installed git or g++ with
+an update out no longer stops it, and the steps say what to do when it
+does, and how to waive the three for a `plugins add` before the builds;
+`--revert` keeps a staging folder that holds `old.lv2`; the reverse reverb
+says why its hall is the stereo Zita (guitarix-lv2 ships no mono one).
+*(2026-12-08)*
+
+**Two flaky tests: gRPC's pollers counted as a leak (#170), and a git
+timeout that took the write's budget with it (#239).** (1)
+`test_a_real_elkpy_connection_closed_here_leaves_no_descriptors_behind`
+failed 10 times in 100 run alone on a quiet machine, and 5 in 50 beside
+four busy loops, always "4 descriptors left". The four are two pairs of
+gRPC's poller descriptors (an epoll and an eventfd each), which gRPC closes
+on threads of its own about 20 ms after a batch's channels close: not other
+tests' descriptors, and not a leak, since the count never grows past them.
+The test now counts the fewest open over 0.25 s after each warm batch, and
+waits up to 5 s for the last count to come down to the one before plus
+two; the limit is unchanged. Then: 100 in 100 alone, 50 in 50 beside the
+busy loops. With elkpy's own close in place of `close_controller` it still
+fails, 45 left. (2)
+`test_a_git_that_does_not_answer_leaves_the_sources_git_not_known` gave
+its hung git a 2 s `SAVE_TIMEOUT`, which the load's real write was held to
+as well; with the write made 2.5 s slow it was a 504, "writing
+config/rigs/guitar_vocal.yaml did not finish within 2s". The agent's reads
+of git alone (the sources before a copy, a rig file after its write, a
+binned file's commits, a file's saves and commits) now have their own
+`GIT_TIMEOUT`, the same 20 s, so a test times git out and leaves the write
+its budget. The load test, and `/rigs/new`'s and the saves listing's like
+it, set `GIT_TIMEOUT` (0.5 s, 0.3 s), and the two that write make the
+write a second slow, past git's budget: with the git reads back on
+`SAVE_TIMEOUT` all three fail. The two writers passed 25 in 25 beside six
+busy loops, and the 2.5 s write passes. **Changed in `tool/src`**:
+`agent.py`'s four git reads and their notes, for the test; no deadline
+moved. *(2026-12-09)*
+
+**`asyncio.iscoroutinefunction` out of the tests.** `test_agent_playlog.py`'s
+stand-in play log asked `asyncio.iscoroutinefunction` which of `PlayLog`'s
+members are coroutines, and on Python 3.14 each ask warned that it is
+deprecated and goes in 3.16: 34 warnings in that file's run. It asks
+`inspect.iscoroutinefunction` now, which gives the same answer for every
+member of `PlayLog` (8 coroutines, checked one by one on 3.14). The file:
+9 passed and 34 warnings before, 9 passed and none after (3.14, with
+`-W always`); 9 passed on 3.13. *(2026-12-09)*
+
+**CI runs the rig's Python and elkpy (review A1).** `ci.yml`'s fast suite
+ran on Python 3.11 and 3.13 without the `live` extra, so the 27 tests
+guarded by `pytest.importorskip("elkpy")` skipped there, and the container
+ran Python 3.12 with whatever elkpy pip chose (1.4.0); the rig runs Python
+3.14 with elkpy 1.3.0. A third leg now runs the fast suite on 3.14 with
+`live`, which is pinned to `elkpy==1.3.0`, and fails if any test skips for
+want of elkpy; 3.11 and 3.13 stay as they were. elkpy 1.3.0 installs on
+3.14 from wheels (grpcio-tools has `cp314` wheels). The fast suite on 3.14
+with `live`, run here in chunks: 7759 passed, and the only skips left are
+for lilv, Sushi and plugins/; CI's 3.13 on master: 7732 passed, 80 skipped,
+27 of them for elkpy. The files that use elkpy, on 3.13 without `live` then
+on 3.14 with it: 681 passed and 27 skipped, then 708 passed. The pin moves the container to 1.3.0, and
+1.3.0 compiles Sushi's proto each time a controller is constructed (not
+when it is imported), into the working directory or beside the running
+script, and imports it from `sys.path`. Under the `pytest` script neither
+is there, and in the container 6 tests failed and
+5 errored with "No module named 'sushi_rpc_pb2'"; as `python -m pytest`
+the same files passed (719), so the container runs the suite that way, as
+`ci.yml` and the rig already do. In the container built from this change,
+on 1.3.0: every slow test (294), the non-UI fast tests, `verify --all` and
+`nulltest --all` passed. `tests/test_ci_rig_python.py` reads the rig's
+Python and elkpy from `dependencies.md` and holds the matrix, the pin, the
+skip check and the container's invocation to them. **Not run here**: the
+browser tests in the container on 1.3.0 (they do not import elkpy but one
+pure test), and the jobs on GitHub's runners. The 3.14 leg takes 3.14's
+newest release, not the rig's 3.14.4, and grpcio and protobuf are
+whatever pip resolves; the rig's are not recorded. The spread table's 14
+tests construct no elkpy controller (none of the compiled modules was
+written anywhere) and passed under the `pytest` script in the image; its
+command in `testing.md` says `python -m pytest` all the same, as does every
+other way of running the suite written down. `ElkpyMissing`'s hint was
+`pip install elkpy`, which gives Python 3.12 1.4.0 against the pin; it now
+says `pip install -e "tool[live]"`. *(2026-12-08)*
+
+**The workflows' actions on Node 24 (#322).** `actions/checkout@v4`,
+`actions/setup-python@v5` and `actions/upload-artifact@v4` target Node 20;
+the runner already forced them onto Node 24 and warned so in every job
+(master's run of 2026-12-07: "Node.js 20 is deprecated … forced to run on
+Node.js 24: actions/checkout@v4, actions/setup-python@v5" in fast-tests,
+and checkout in the container job, where neither upload ran). All three
+are now `@v7`, whose `action.yml` runs on `node24`. Read from each action's
+tags with git: the inputs the workflows pass (`python-version`; `name`,
+`path`, `if-no-files-found`) are the same in v7, which adds optional ones
+only; upload-artifact's new `archive` defaults to `true`, so each upload
+is still a zip under the same name. Nothing in the repository downloads
+the artifacts (no `download-artifact`): they are read from the run's page
+or the API, and printed in the log as well. checkout v7 refuses a fork's
+PR under `pull_request_target` and `workflow_run`, which neither workflow
+uses. `tests/test_ci_actions.py` holds every `actions/` action to its first
+Node 24 major and `dependencies.md` to the versions and files the workflows
+use; its row said setup-python was used by the container job too, which
+it is not. **Not run**: either upload step on v7. They run only when a
+committed rig is STALE or `nulltest --all` fails. *(2026-12-08)*
+
+**The browser tests run once, in shards (review A15, A14).** Each
+of `ci.yml`'s fast legs and the container job ran every browser test, the
+ones that drive the page in Chromium, and those were nearly all of each
+job's time: on master's run of 2026-12-07 (dc660cd), read from the log's
+timestamps, 64 of the 3.13 leg's 73 minutes, 58 of the 3.11 leg's 66 and 58
+of the container's 66. The browser tests now run once, in `ci.yml`'s
+`browser-tests`, on the rig's Python with everything the 3.14 leg installs,
+split over six runners by `--shard K/N` (conftest: every N-th test of the
+sorted selection from the K-th, so the shards are disjoint and together are
+all of it), and fail on any skip as the container does. The fast legs run
+`-m "not slow and not browser"`, and the container `-m "not browser or
+slow"`. The marker `browser` is given by conftest to every test that uses
+the `browser` fixture, never by hand. The job collects only
+`tests/test_ui*.py`, so `test_probe.py`'s skip for want of lilv is not
+counted against it; every module that can have the fixture is held to that
+name. Collection took 81 s of every run (here; 1.5 to 2.5 minutes on
+GitHub's runners), almost all of it `test_ui_mix.py` reading every profile
+600 times for one module-level table; it reads the hall's once now, and the
+whole suite collects in 3 s. A test of `blank` alone, which only imports
+rig.js, no longer starts a stand-in agent of its own: it opens a page from
+a server of the page's own files, shared by the session, which answers
+nothing else, so a test that does need the agent fails rather than
+passing; 23 tests that read the agent's `/profiles` or `/help` ask for
+`served` now, by name. The 402 tests of `blank` alone took 218 to 236 s
+before and 68 to 70 s after, here, run twice each, interleaved. pip's downloads are cached between runs
+(`cache: pip`), and Chromium under the playwright version
+(`actions/cache@v6`). Collected ids, before and after, per job: every id
+that ran before runs after, the six shards share none, no browser test runs
+in two jobs, and the only new ids are the 22 added here
+(`tests/test_ci_split.py`, one in `test_ci_rig_python.py`); in the
+container image as well, where `test_probe.py` collects too.
+`tests/test_ci_split.py` holds the three selections to running every kind
+of test (quick, slow, browser, slow browser) in a job that can run it, and
+the shards, the skip check and the cache to the workflow. **Changed by
+this**: the browser tests ran on Python 3.11, 3.12, 3.13 and 3.14; they run
+on 3.14 only now. The Python they exercise is the agent's, which the fast
+legs still test on every Python without the page. **Not run here**: the
+workflows on GitHub's runners, so every time after the change is an
+estimate. From the review of the PR: a browser shard stops at 30 minutes,
+not GitHub's 360; Chromium's cache key names the runner's architecture as
+well as its OS; and each suite whose log a skip check greps for
+`^SKIPPED` (the fast legs, the shards, the container) runs with
+`PY_COLORS=0`, since a coloured skip line starts with an escape and
+`FORCE_COLOR` would colour it (asked of pytest in `test_ci_split.py`).
+*(2026-12-08)*
+
+A test that came from master after this was written (#338's
+`test_a_cards_all_leaves_out_gxtapes_on_and_the_choruss_active`, both
+cases) read `/profiles` from `blank` alone, which on master was still a
+stand-in agent; here it is the page's own files, which answer `/profiles`
+with a 404 page, so the test failed in shards 3 and 4 with `"<!DOCTYPE "...
+is not valid JSON`, as the server was meant to make it. It asks for
+`served` now, like the other 23. Every test of `blank` without `served`
+was run after the merge (381): those two were the only failures. *(2026-12-10)*
+
+**"Sushi gone while up" said once an outage, whatever elkpy's words (found
+by the 3.14 leg, #331).** *Before:* the agent printed the line again
+whenever elkpy's message differed from the last one it printed, and gRPC's
+"failed to connect" names whichever address it tried last,
+`ipv6:%5B::1%5D:<port>` on one poll and `ipv4:127.0.0.1:<port>` on the next,
+so a dead Sushi was announced at each change (three times in three polls on
+CI). *Now:* it is printed once per outage, in the words the outage began
+with, and printed again only after Sushi has answered or the rig has gone
+down, as before; /health's record still follows the latest words. A new
+test varies the words between polls and saw the line 4 times in 4 polls
+without the change. With it, `test_agent.py` passed on 3.14 with elkpy
+(293) and on 3.13 without (282, and 11 skipped for elkpy), and the
+real-elkpy test that failed on CI passed 25 times in 25. **Not run**: the
+rig. *(2026-12-09)*
+
+**A model change's busy refusal asked for while the restart still runs, not
+by the clock.** `test_agent_amp.py`'s
+`test_a_model_change_is_busy_while_a_lifecycle_command_runs_and_busy_itself`
+failed once on this PR's 3.11 leg with `KeyError: 'code'`: its stand-in
+restart took 0.2 s and the test asked `/health`, `/rig/down` and a knob
+after 0.05 s, so on a loaded runner the restart was over before `/rig/down`
+came, which then succeeded and carried no `code`. Nothing in the agent
+changed; this PR's own change is to the unreachable line only. The
+restart now waits until the test has asked, and the test asks once the
+restart has begun. With each GET held 0.3 s (as a loaded runner might),
+the old test failed 2 of 2 with the CI's error, and the new one passes with
+0.3 s and 1 s; 20 of 20 under six busy loops on 3.11 (the old test also
+passed 20 of 20 there: the race needs a slower runner than this one).
+*(2026-12-10)*
+
+**Flaky tests on master: a second counted from the page's load.**
+`test_the_meters_are_read_only_while_a_take_runs_on_the_stage_and_cost_nothing_after`
+counted the record bar's reads of `/record/levels` over "one second" from
+every request the page had made since it loaded, so the reads made while
+the meters appeared, and any while the test's thread was behind the page,
+were counted too (CI, #341's browser shard 3: 14 where 5 to 12 is the
+claim). It now counts by the page's own clock: the reads whose start falls
+within a second from the moment the meters show (resource timing, cleared
+then). The claim is unchanged, 5 to 12. With the test's thread held 0.5 s
+behind the page, the old count was 15 in 2 runs of 2; the new one passed
+(9 or 10 reads, also at 1 s behind), and 20 runs of 20 under 4 busy loops.
+*(2026-12-09)*
+
+*A writer slow to start, read as a second dropout.*
+`test_a_stalled_writer_loses_frames_from_every_stem_alike_and_says_so`
+stalls the recorder's writer and pushes a second of audio at once,
+expecting one dropout at the end: the files hold the take's first frames,
+row for row. Under load the writer thread sometimes took its first block
+only after the ring had overflowed; that freed room, so the producer
+kept what fitted after a gap, and the files held a second stretch from
+later in the take (4 runs of 30 failed under 4 busy loops, "row for
+row"; every time with the writer's first pull held until the ring had
+overflowed). The recorder did what it should, a gap recorded where it
+was; the test now pushes the first block, waits until the writer has
+taken it and stalled, then pushes the rest, and keeps its claim as it
+was. 40 runs of 40 under 4 busy loops; with the writer's first pull 0.3 s
+late, 2 of 2. *(2026-12-09)*
+
+**A dropout in the middle of a take, held to its own expectation.** What
+the stalled-writer test used to fall into by chance, a writer that comes
+back after the ring has overflowed and a take that goes on, was right and
+then untested. `test_a_dropout_mid_take_leaves_every_stem_the_audio_without_its_gap_row_for_row`
+drives it on purpose: the writer is held on a block mid-take, a ringful is
+kept and 30 blocks after it are lost, the writer is let go, and the rest
+of two seconds is pushed only as fast as the writer makes room. Both stems
+are the audio with the one reported gap taken out, row for row, and
+`dropouts()` says where and how much. With the ring's gap moved one block
+later, it fails; 40 runs of 40 under 4 busy loops. The stalled-writer test
+lets its writer go and stops the recorder in a `finally`, so a failed
+assertion no longer leaves the writer thread held. *(2026-12-10)*
+
+**/health frozen before the change the test makes, not after it.**
+`test_ui_desk_library.py`'s
+`test_nothing_moves_through_play_an_armed_key_and_a_song_playing` failed 2
+runs in 10 on master: Go, pressed after the setlist was played from
+elsewhere, said "Playing" where "Changed elsewhere" was asked for.
+`frozen_health` routed /health and waited, in `expect_response`, for a
+response: when one of the page's polls was already in flight, its own
+answer was that response, and nothing was frozen yet. The test played the
+setlist, the page read /health again at once, through the route for the
+first time, and the route froze what the agent said then: playing. The
+page drew it and sent Go on the same base the agent had, so Go was taken.
+`frozen_health` now waits, pumped, for a read of the page's own (its
+`x-sushi-rig-page` header) to come through the route; the page reads
+/health one at a time, so none of its reads is in flight unrouted after
+that. With the page's polls answered 0.6 s late and the route's own read
+at once, the old helper failed 7 runs in 10 with CI's words, each time on
+a response the route had not seen; the new one passed 6 of 6, 22 of 22
+under 4 busy loops without the delay, and the file 36 of 36. Not covered: `held_reads`' /setlists/<name> has the same
+shape (a read in flight when it is routed is answered by the agent), not
+seen to fail. *(2026-12-11)*
+
+**The laptop kept awake while a rig is up (rig review of 4 Dec, B6).**
+*Before:* nothing held logind off while a rig played, so the laptop sleeping,
+idling into suspend or suspending when its lid closed stopped the sound;
+doctor's `lid` check said what the lid would do, but only `/doctor` and the
+command showed it. *Now:* `up` and the agent plan a first child, the sleep
+lock (`sleep-lock` in the state file): `systemd-inhibit --no-ask-password
+--what=sleep:idle:handle-lid-switch --who=sushi-rig --why="a rig is up"
+--mode=block sleep infinity`, in the rig's group, so `down` releases it with
+the rest. It is optional: one that will not start, or that logind refuses
+(`--no-ask-password`: refused at once, never a prompt nobody sees), leaves a
+rig that plays. Its exit is never a crash, which the page would show as the
+rig broken: it is `/health`'s `agent.supervisor.sleep_lock_lost`, whose
+`means` is that nothing now stops the machine sleeping, said once on the
+agent's stderr, and, when it went during the start, `up`'s warning. On the
+page, from rig.js as it is, that is the Start notice's "· 1 warning" and its
+text, and nothing else: no lamp, no Broken band, the Rig plate up. Doctor's
+`lid` check tells the rig's own lock from a desktop's (a desktop's still
+named, unverified: no desktop tried), and `/health`'s `agent.lid` is that
+check, never waited for: the last look, or `unchecked` "looking" before the
+first, looked at again on a thread of its own, one look at a time, on the
+first `/health` 30 s after the last and on the first after the lock starts
+or goes; a look that fails is `unchecked`, not a 500. With no logind to say
+what the lid does, who holds it is not asked either (up to four `busctl`
+calls become two). Tested with stand-ins: the plan (first, optional, the
+exact command, none without asking), `prepare_launch` planning it for a real
+frozen rig, the lock in the agent's group and released by `down`, a refused
+lock and a missing `systemd-inhibit` each leaving a rig that plays, a lock
+refused or killed kept out of `crashed` and forgotten by the next start, a
+failed start not listing it beside its cause, the lamps, the Rig plate,
+Broken and the message line given the `/health` a refused lock makes (shown
+failing with the lock in `crashed`: Agent lamp red, "Sleep-lock exited"),
+the Start notice, the lid check with the rig's lock alone and beside a
+desktop's, and `/health` not held by a slow look (shown failing with the
+look waited for), one look at a time, a failed look, and looking again when
+the lock changes. The re-review: `down` forgets a lost lock, its loss is
+pushed to the pages, `sushi-rig status` prints it (`NO LOCK`, with its
+meaning and log) and the play log has it as a `child_exit`, each shown
+failing without it. With it, from #336's review: a MIDI port failing again
+soon after its reading again was said is said again (it was counted and not
+said, leaving "read again" the last line over dead pedals), and reading
+again is a read that did not fail (the listener's new `on_reading`), not
+the port opening, so a port that opens and fails its first read every time
+is one line, not two every 5 s; each shown failing on the code before. The
+amp restart's comments say the pid it returns may be an unlinked Carla's
+that would not stop. **Not run**: a real
+logind. Whether polkit grants the lock to the agent as a user service, which is in no login session (this
+machine's polkit defaults give `inhibit-block-sleep` and
+`inhibit-handle-lid-switch` to active and inactive sessions only), whether
+`systemd-inhibit` lets go on `down`'s SIGINT, and what closing the lid then
+does, all need the real rig. *(2026-12-08)*

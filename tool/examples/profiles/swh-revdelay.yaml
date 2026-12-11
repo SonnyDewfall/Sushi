@@ -1,0 +1,136 @@
+# sushi-rig component profile (schema 1).
+# Machine-written and canonical: edit by hand if you like, but comments
+# do not survive the next rewrite. Facts are checked against `sushi-rig
+# probe`; judgements carry provenance (draft / reviewed / fact).
+# Check with:  sushi-rig profile validate <this file>
+schema_version: 1
+
+plugin:
+  uri: http://plugin.org.uk/swh-plugins/revdelay
+  version: 1.0.16
+  name: Reverse Delay (5s max)
+kind: effect
+host: sushi-lv2
+
+ports:
+  audio_in: 1
+  audio_out: 1
+  config_drivable: true
+
+groups:
+  - id: time
+    label: Reverse
+    provenance: draft
+  - id: mix
+    label: Mix
+    provenance: draft
+
+parameters:
+  - name: Delay Time (s)
+    symbol: delay_time
+    facts:
+      min: 0.0
+      max: 5.0
+      default: 0.0
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: primary, provenance: draft}
+    group: {value: time, provenance: draft}
+    order: {value: 1, provenance: draft}
+    label: {value: Time, provenance: draft}
+    description:
+      value: Length of each reversed slice, s. 0, its default, does nothing.
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+    phone: {value: 1, provenance: draft}
+
+  - name: Feedback
+    symbol: feedback
+    facts:
+      min: 0.0
+      max: 1.0
+      default: 0.0
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: primary, provenance: draft}
+    group: {value: time, provenance: draft}
+    order: {value: 2, provenance: draft}
+    label: {value: Feedback, provenance: fact}
+    description:
+      value: 'Slices played again. At 100 % with Wet at 0 dB it never dies: a pedal to 90 % at most.'
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+    phone: {value: 2, provenance: draft}
+
+  - name: Wet Level (dB)
+    symbol: wet_level
+    facts:
+      min: -70.0
+      max: 0.0
+      default: 0.0
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: primary, provenance: draft}
+    group: {value: mix, provenance: draft}
+    order: {value: 1, provenance: draft}
+    label: {value: Wet, provenance: draft}
+    description:
+      value: The reversed sound, dB.
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+    phone: {value: 3, provenance: draft}
+
+  - name: Dry Level (dB)
+    symbol: dry_level
+    facts:
+      min: -70.0
+      max: 0.0
+      default: 0.0
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: primary, provenance: draft}
+    group: {value: mix, provenance: draft}
+    order: {value: 2, provenance: draft}
+    label: {value: Dry, provenance: draft}
+    description:
+      value: What comes in, dB. -70 after a fully wet hall makes a reverse reverb.
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+    phone: {value: 4, provenance: draft}
+
+  - name: Crossfade samples
+    symbol: xfade_samp
+    facts:
+      min: 0.0
+      max: 5000.0
+      default: 1250.0
+      toggled: false
+      integer: true
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: advanced, provenance: draft}
+    group: {value: time, provenance: draft}
+    order: {value: 3, provenance: draft}
+    label: {value: Edges, provenance: draft}
+    description:
+      value: 'Each slice''s fade in and out, samples: lower is glitchier.'
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}

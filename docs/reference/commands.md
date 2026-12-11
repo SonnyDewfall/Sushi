@@ -64,6 +64,25 @@ restart pass on, as they pass `--muted`; to follow a setlist on a rig that is
 already up, the agent's Play (`POST /rig/setlist/play`) does it with no
 restart.
 
+`up --quantum N` asks PipeWire for a block of N samples at 48 kHz, one of 64,
+128, 256 or 512, on Sushi, the amp and the recorder alike (any other is refused
+before anything starts). Without it a start takes `QUANTUM` in
+`tool/src/sushi_rig/rig.py`, **128** since 8 Dec 2026 (256 before): the
+loopback measured the interface's round trip at 28 to 29.5 ms at 256, 20.4 ms
+at 128 and 15.7 ms at 64, and an empty Sushi added nothing measurable. Lower is
+less latency and more wakeups, so more xruns on a busy laptop. `restart
+--quantum N` brings the rig back at another; a plain `restart` and a switch by
+restart keep one asked for, and a start that asked for none comes back on what
+`QUANTUM` says then. One asked for stays asked for, even when it is the
+default: after `restart --quantum 128` the state file keeps
+`quantum_requested: 128`, so every later restart and switch by restart comes
+back at 128 even once `QUANTUM` says 256. To let a rig take `QUANTUM` again,
+`down` and then `up` without `--quantum`. The state file, `status` and the agent's `GET /rig` say
+the quantum the run asked for (`quantum`); the agent's play log says it at each
+start and restart, and its samples say the one PipeWire granted. `doctor` checks Sushi's node
+against the running rig's. Going back to 256 for every start is the one line
+`QUANTUM = 256` in rig.py.
+
 `up --no-visualiser-tap` means the rig's output is never offered to the web
 page's visualiser (#195). `up` itself never starts the visualiser's tap: the
 agent starts it on demand, a `pw-loopback` in the rig's group (the child
@@ -131,7 +150,14 @@ out of a randomly-named AppImage mount), Carla and the recorder are all group
 members, so none of them need a pattern to match
 and none get left behind. It sends SIGINT, then SIGTERM, then SIGKILL, each
 given a few seconds, and goes on to the next at once when everything left in the
-group ignores the one sent. It then checks, and tells you if anything survived.
+group ignores the one sent. A member that is stopped (SIGSTOP, a debugger)
+acts on neither SIGINT nor SIGTERM until it is continued, so once one is seen,
+half a second after a polite signal, the group is sent SIGCONT, and SIGKILL if
+one is still stopped half a second later. A member in uninterruptible sleep
+(disk I/O) is left to finish. Through the agent,
+a `down` or `restart` while Sushi is not answering (a call to it has timed out
+and not returned) gives SIGINT half a second, then SIGKILL. It then checks, and
+tells you if anything survived.
 Every process `up` starts, and the supervisor that holds them, honours SIGINT,
 even when `up` itself was started with SIGINT ignored (a script's `&`, #236).
 

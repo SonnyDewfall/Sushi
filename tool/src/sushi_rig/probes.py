@@ -26,8 +26,9 @@ which failed twice over:
   `AUDIO_CHUNK_SIZE` (64) frames of each input per chunk, and PipeWire mixes
   only the frames asked for (the cause as read from `jack_frontend.cpp` and
   recorded in #81), so a Sushi input with two links carries the first
-  64 frames of every quantum and zeros for the rest. At the rig's 256 the
-  stimulus read back at a quarter of its level (0.2529 for 1.0), correctly
+  64 frames of every quantum and zeros for the rest. At 256 (the rig's until
+  8 Dec 2026) the stimulus read back at a quarter of its level (0.2529 for
+  1.0), correctly
   aligned, with nothing to say so — and the guitar the player hears, sharing
   the input, would have been chopped the same way for the probe's duration. The
   spike's own `pipewire_sums_two_links` check reads `false` for this reason; the

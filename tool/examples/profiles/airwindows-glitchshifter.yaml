@@ -1,0 +1,137 @@
+# sushi-rig component profile (schema 1).
+# Machine-written and canonical: edit by hand if you like, but comments
+# do not survive the next rewrite. Facts are checked against `sushi-rig
+# probe`; judgements carry provenance (draft / reviewed / fact).
+# Check with:  sushi-rig profile validate <this file>
+schema_version: 1
+
+plugin:
+  uri: https://hannesbraun.net/ns/lv2/airwindows/glitchshifter
+  version: '2.0'
+  name: GlitchShifter
+kind: effect
+host: sushi-lv2
+
+ports:
+  audio_in: 2
+  audio_out: 2
+  config_drivable: true
+
+groups:
+  - id: pitch
+    label: Pitch
+    provenance: draft
+  - id: mix
+    label: Mix
+    provenance: draft
+
+parameters:
+  - name: Note
+    symbol: note
+    facts:
+      min: -12.0
+      max: 12.0
+      default: 0.0
+      unit: semi
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: primary, provenance: draft}
+    group: {value: pitch, provenance: draft}
+    order: {value: 1, provenance: draft}
+    label: {value: Interval, provenance: draft}
+    description:
+      value: Semitones up or down.
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+    phone: {value: 2, provenance: draft}
+
+  - name: Feedback
+    symbol: feedback
+    facts:
+      min: 0.0
+      max: 1.0
+      default: 0.0
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: primary, provenance: draft}
+    group: {value: pitch, provenance: draft}
+    order: {value: 2, provenance: draft}
+    label: {value: Feedback, provenance: fact}
+    description:
+      value: 'Shifted repeats stacking up: the pedal. Even at 100 % they die away.'
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+    phone: {value: 1, provenance: draft}
+
+  - name: Tighten
+    symbol: tighten
+    facts:
+      min: 0.0
+      max: 1.0
+      default: 0.5
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: primary, provenance: draft}
+    group: {value: pitch, provenance: draft}
+    order: {value: 3, provenance: draft}
+    label: {value: Tighten, provenance: fact}
+    description:
+      value: Up is tighter and less glitchy; all the way up defeats the shift (Airwindows).
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+    phone: {value: 4, provenance: draft}
+
+  - name: Dry/Wet
+    symbol: dryWet
+    facts:
+      min: 0.0
+      max: 1.0
+      default: 0.5
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: primary, provenance: draft}
+    group: {value: mix, provenance: draft}
+    order: {value: 1, provenance: draft}
+    label: {value: Mix, provenance: draft}
+    description:
+      value: Dry to shifted, half and half by default.
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+    phone: {value: 3, provenance: draft}
+
+  - name: Trim
+    symbol: trim
+    facts:
+      min: -1.0
+      max: 1.0
+      default: 0.0
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: advanced, provenance: draft}
+    group: {value: pitch, provenance: draft}
+    order: {value: 4, provenance: draft}
+    label: {value: Detune, provenance: draft}
+    description:
+      value: Fine pitch of the shifted voice, either way.
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
