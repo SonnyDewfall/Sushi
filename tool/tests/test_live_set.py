@@ -7,6 +7,7 @@ available when they were added."""
 from __future__ import annotations
 
 import re
+import struct
 import sys
 from types import SimpleNamespace
 
@@ -142,16 +143,24 @@ def test_a_lenient_wait_still_only_warns(capsys):
     assert "Sushi reported an error" in err and "not confirmed" in err
 
 
-@pytest.mark.parametrize("response", [_Response(error=True), _Response(set_=False)])
+@pytest.mark.parametrize("response, said", [(_Response(error=True), "reported an error"),
+                                             (_Response(set_=False), "did not confirm")])
 @pytest.mark.parametrize("call", [
     lambda: live.set_live_parameter("reverb", "Mix", 0.5),
     lambda: live.set_live_bypass("reverb", True),
 ])
-def test_a_setter_raises_when_sushi_does_not_confirm(controller, monkeypatch, response, call):
+def test_a_setter_raises_when_sushi_does_not_confirm(controller, monkeypatch, response, said, call):
+    """The first send's own refusal, by its words: the read-back that follows
+    (`_not_held`) raises a `LiveError` of its own half a second later, so a
+    first send that was not strict would still have raised one (#359's
+    review), and the resend's refusal has the same words: so the refusal is
+    also the only send made."""
     monkeypatch.setattr(live, "CONFIRM_TIMEOUT", 0.05)
     controller.response = response
-    with pytest.raises(live.LiveError):
+    with pytest.raises(live.LiveError, match=said):
         call()
+    sends = [c for c in controller.calls if c[0].startswith("set_")]
+    assert len(sends) == 1, f"refused at the first send, not after a read-back and a resend: {sends}"
     assert controller.closed
 
 
@@ -467,6 +476,70 @@ def test_a_page_set_to_the_value_already_held_returns_at_once():
     fake.held[(4, 0)] = 0.5
     live.set_live_parameter("clean_send", "gain", 0.5, controller=fake)
     assert [c[1:] for c in fake.calls] == [(4, 0, 0.5)], "sent once, and not waited for"
+
+
+def _float32(x: float) -> float:
+    return struct.unpack("f", struct.pack("f", x))[0]
+
+
+class Ranged(Lagging):
+    """A parameter whose domain is [`low`, `high`], held as Sushi holds one:
+    the normalised value sent becomes the float32 domain value nearest it,
+    and a read gives that back normalised, in float32 (#359's review)."""
+
+    def __init__(self, low, high, **kw):
+        super().__init__(**kw)
+        self.low, self.high = low, high
+
+    def get_parameter_info(self, pid, param_id):
+        return SimpleNamespace(min_domain_value=self.low, max_domain_value=self.high)
+
+    def round_trip(self, value):
+        low, width = _float32(self.low), _float32(self.high - self.low)
+        domain = _float32(low + _float32(_float32(value) * width))
+        return _float32(_float32(domain - low) / width)
+
+    def set_parameter_value(self, pid, param_id, value):
+        return super().set_parameter_value(pid, param_id, self.round_trip(value))
+
+
+def test_a_value_that_is_the_one_held_after_sushis_round_trip_is_held_at_once():
+    """#359's review: on a domain far from zero for its width ([990, 1000]),
+    0.37 worked out outside Sushi is held as 0.3700012, 1.2e-6 away, which
+    `UNCHANGED` alone took for a change not yet held: never seen to change,
+    sent twice, the route's 502. The margin is the domain's float32 step,
+    so the call returns at once, having sent it once."""
+    fake = Ranged(990.0, 1000.0, lag=10_000)
+    fake.held[(4, 0)] = fake.round_trip(0.37)
+    assert abs(fake.held[(4, 0)] - 0.37) > live.UNCHANGED, "the case: farther apart than UNCHANGED"
+    live.set_live_parameter("clean_send", "gain", 0.37, controller=fake)
+    assert [c[1:] for c in fake.calls] == [(4, 0, fake.round_trip(0.37))], "sent once, and not waited for"
+
+
+@pytest.mark.parametrize("low, high", [(990.0, 1000.0), (0.0, 1.0), (0.0, 1000.0)])
+def test_a_change_on_a_ranged_parameter_still_waits_until_sushi_holds_it(low, high):
+    """The margin is a few float32 steps, never a change a page makes: a
+    set still returns only once Sushi holds it, on an offset domain as on
+    [0, 1], and 0.5 to 0.504 there as before."""
+    for start, value in ((0.37, 0.5), (0.5, 0.504)):
+        fake = Ranged(low, high, lag=4)
+        fake.held[(4, 0)] = fake.round_trip(start)
+        live.set_live_parameter("clean_send", "gain", value, controller=fake)
+        assert fake.held == {(4, 0): fake.round_trip(value)}, "held when the call returned"
+        assert len(fake.calls) == 1, "sent once"
+
+
+def test_the_margin_is_unchanged_on_a_domain_near_zero_and_grows_far_from_it():
+    for low, high in ((0.0, 1.0), (-1.0, 1.0), (0.0, 1000.0), (0.016, 63.0), (-60.0, 12.0)):
+        assert live._unchanged_margin(Ranged(low, high), 4, 0) == live.UNCHANGED, (low, high)
+    far = live._unchanged_margin(Ranged(990.0, 1000.0), 4, 0)
+    assert 6e-6 < far < 1e-4, far
+    # The step of the far end: 1030 is in [1024, 2048), a float32 step of
+    # 2**-13, where 1000's is 2**-14.
+    assert live._unchanged_margin(Ranged(1000.0, 1030.0), 4, 0) == live.ROUNDING_STEPS * 2.0 ** -13 / 30
+    assert live._unchanged_margin(Ranged(-1030.0, -1000.0), 4, 0) == live.ROUNDING_STEPS * 2.0 ** -13 / 30
+    assert live._unchanged_margin(Lagging(), 4, 0) == live.UNCHANGED, "no domain to read"
+    assert live._unchanged_margin(Ranged(5.0, 5.0), 4, 0) == live.UNCHANGED, "an empty domain"
 
 
 def test_the_value_from_before_is_read_before_the_set_is_sent():

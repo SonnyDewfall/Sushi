@@ -603,11 +603,13 @@ def set_live_parameter(
         proc_id = c.audio_graph.get_processor_id(processor)
         param_id = c.parameters.get_parameter_id(proc_id, parameter)
         value = float(value)
+        margin = _unchanged_margin(c, proc_id, param_id)
         before = _value_now(c, proc_id, param_id)
         _wait(c.parameters.set_parameter_value(proc_id, param_id, value), strict=True,
-              applied=lambda: _holds_value(c, proc_id, param_id, value, before))
+              applied=lambda: _holds_value(c, proc_id, param_id, value, before, margin))
         _until_held(c, [(proc_id, param_id, value)], {(proc_id, param_id): (processor, parameter)},
-                    before={(proc_id, param_id): before}, timeout=HELD_TIMEOUT, poll=HELD_POLL)
+                    before={(proc_id, param_id): before}, margins={(proc_id, param_id): margin},
+                    timeout=HELD_TIMEOUT, poll=HELD_POLL)
 
 
 # How long a page's set (`set_live_parameter`) is read back for Sushi to hold
@@ -701,6 +703,7 @@ def _value_now(c, proc_id: int, param_id: int) -> float | None:
 def _until_held(
     c, sets: list[tuple[int, int, float]], names: dict[tuple[int, int], tuple[str, str]],
     *, timeout: float, poll: float, before: dict[tuple[int, int], float | None] | None = None,
+    margins: dict[tuple[int, int], float] | None = None,
 ) -> None:
     """Read each `(processor id, parameter id, value)` already sent back
     until Sushi holds it (`_holds_value`, with the value from `before` where
@@ -708,11 +711,13 @@ def _until_held(
     sent once more, in the order given, and read back again; any still not
     held then is `LiveError`, naming them by `names`. Shared by a page's set
     (#270) and a pedal's (#267): Sushi's answer to a set comes before it
-    holds the value, so neither is done until a read shows it."""
+    holds the value, so neither is done until a read shows it. `margins`
+    is each parameter's `_unchanged_margin`, where the caller read one."""
     before = before or {}
+    margins = margins or {}
 
     def holds(p: int, q: int, v: float) -> bool | None:
-        return _holds_value(c, p, q, v, before.get((p, q)))
+        return _holds_value(c, p, q, v, before.get((p, q)), margins.get((p, q), UNCHANGED))
 
     def resend(p: int, q: int, v: float) -> None:
         _wait(c.parameters.set_parameter_value(p, q, v), strict=True, interval=poll,
@@ -1275,15 +1280,60 @@ def _negate(seen: bool | None) -> bool | None:
 # pedal makes. A reading that is not a change is the same float every time.
 UNCHANGED = 1e-6
 
+# How many of float32's steps, at the far end of a parameter's domain, a
+# normalised value may move on its way through Sushi (#359's review): Sushi
+# holds a parameter as a float32 value in its domain, so a normalised value
+# sent comes back as the domain value nearest it, normalised again. Within
+# half a step each way, and a step more for the arithmetic either side.
+ROUNDING_STEPS = 4
 
-def _holds_value(c, proc_id: int, param_id: int, value: float, before: float | None = None) -> bool | None:
+
+def _float32_step(x: float) -> float:
+    """The gap between float32 values near `x`: 2**-23 of the power of two
+    at or below |x|, and float32's smallest normal step at zero."""
+    x = abs(float(x))
+    if x == 0.0 or not math.isfinite(x):
+        return math.ldexp(1.0, -149) if x == 0.0 else math.inf
+    return math.ldexp(1.0, math.frexp(x)[1] - 24)
+
+
+def _unchanged_margin(c, proc_id: int, param_id: int) -> float:
+    """How far apart two normalised values of this parameter must be to be
+    two values Sushi can hold: `UNCHANGED`, or more for a domain far from
+    zero for its width (#359's review). A normalised value is held as the
+    float32 domain value nearest it, whose step is that of the domain's far
+    end, `max(|min|, |max|)`; normalised, the step is that over the width,
+    and the margin `ROUNDING_STEPS` of them. On [990, 1000] the step is
+    about 6e-6, so a value worked out outside Sushi that only becomes the
+    value held after that round trip differs from it by more than
+    `UNCHANGED`, and would be read as a change not yet held
+    (`_holds_value`), the route's 502. On [0, 1], as on any domain whose far
+    end is within twice its width of zero, the margin is under `UNCHANGED`,
+    which stands.
+
+    Read with `get_parameter_info` (one call); a domain that cannot be read,
+    or is empty, is `UNCHANGED`."""
+    try:
+        info = c.parameters.get_parameter_info(proc_id, param_id)
+        low, high = float(info.min_domain_value), float(info.max_domain_value)
+    except Exception:  # noqa: BLE001 -- no domain known: the plain margin
+        return UNCHANGED
+    width = high - low
+    if not (math.isfinite(width) and width > 0):
+        return UNCHANGED
+    return max(UNCHANGED, ROUNDING_STEPS * _float32_step(max(abs(low), abs(high))) / width)
+
+
+def _holds_value(c, proc_id: int, param_id: int, value: float, before: float | None = None,
+                 margin: float = UNCHANGED) -> bool | None:
     """Whether a parameter reads back as set: True, or None when the reading
     cannot say (it is never False: Sushi may hold a stepped or clamped
     parameter at a value next to the one asked).
 
     With `before`, the value it held before the set (`set_live_parameter`
     reads it), a set to a value other than that is held once a reading is no
-    longer it (by more than `UNCHANGED`): at the value asked, or at a step
+    longer it (by more than `margin`: `UNCHANGED`, or the parameter's
+    `_unchanged_margin` where the caller read it): at the value asked, or at a step
     or clamp next to it. Not by `verify.TOLERANCE`, which would take a
     change smaller than it (0.5 to 0.504) for held on the first read, before
     Sushi held it (#358's review). A set to the value it already held is
@@ -1296,7 +1346,7 @@ def _holds_value(c, proc_id: int, param_id: int, value: float, before: float | N
 
     now = float(c.parameters.get_parameter_value(proc_id, param_id))
     if before is not None:
-        if abs(value - before) <= UNCHANGED or abs(now - before) > UNCHANGED:
+        if abs(value - before) <= margin or abs(now - before) > margin:
             return True
         return None
     if abs(now - value) <= TOLERANCE:

@@ -11631,7 +11631,10 @@ bypassed" if still not, by the loop a parameter's set uses (`_not_held`, which
 `_until_held` now calls). From a pad, the error is the page's last error and
 nothing is logged; the next press reads Sushi again. A page's parameter set
 whose value from before was read is held once a reading is no longer that
-value (`UNCHANGED`, 1e-6), not within `TOLERANCE` of the value asked; without
+value (`UNCHANGED`, 1e-6, or a few float32 steps of the domain's far end
+over its width where that is more, `_unchanged_margin`: on [990, 1000] a
+value only Sushi's float32 round trip makes the one held came back 1.2e-6
+from itself, a 502), not within `TOLERANCE` of the value asked; without
 one (a pedal's sets, or a failed read) it is held as before. The error for a
 change not held now says it may or may not be applied yet. Documented: a
 change Sushi does not hold keeps the live lock for about half a second, which
