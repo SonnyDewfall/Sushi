@@ -4,7 +4,7 @@
    changes: the palette, every colour the page's sheets use, by name (a rule
    in either sheet names a colour, never writes one: tests/test_ui_tokens.py),
    and the desk's paint, each surface's ground and shading (`background`,
-   `box-shadow`, `text-shadow`, `filter`) in its states, under the same
+   `box-shadow`, `filter`) in its states, under the same
    selectors as style.css, in the same order. Where things are, how big,
    the type and the scale are style.css's, and a skin leaves them: what
    each rule is for is said there. Moved here, every element's computed

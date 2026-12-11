@@ -846,7 +846,7 @@ plan's pull request 16). Rack, the desk as the mock-up "Rack" drew it, is
 the default and for now the only one: `skins/rack.css`. A skin holds what a
 skin changes: the palette, every colour either sheet uses, by name (below),
 and the desk's paint, each surface's ground and shading in its states
-(`background`, `box-shadow`, `text-shadow` and `filter`, under the same
+(`background`, `box-shadow` and `filter`, under the same
 selectors as in `style.css` and in the same order). `style.css` keeps where
 everything is and how big, the type, the scale, and the comments that say
 what each rule is for; its colours are the skin's names. The page's other
@@ -854,7 +854,9 @@ sheet, the guide's `guide.css`, is not skinned. The choice is
 `sushi-rig.skin` in the browser's storage, read by `skin.js`, a plain
 script `index.html` runs before the body is drawn, so a choice would be the
 page's from its first paint; one the page does not know is Rack, and so is
-storage that refuses. It is said on `<html>` as `data-skin`. Nothing offers
+storage that refuses. It is said on `<html>` as `data-skin`, which nothing
+reads yet, by design: it is there for the second skin's rules and its
+test of the first paint. Nothing offers
 a choice yet: the second skin brings its own. Moving the paint changed
 nothing drawn: over ten states of the desk (Play, Edit, Messages, the Setlists,
 Rigs and plugins panels, the Pedals list, muted, a plugin off and the engine

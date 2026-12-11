@@ -11373,7 +11373,7 @@ the default and the only one, is `skins/rack.css`, and the boundary is
 drawn so: the skin holds the palette, every colour either sheet uses (the
 colour names moved whole from `style.css`'s `:root`, with `color-scheme`),
 and the desk's paint, each surface's ground and shading in every state
-(139 declarations of `background`, `box-shadow`, `text-shadow` and `filter`
+(139 declarations of `background`, `box-shadow` and `filter`
 from the desk's rules, under the same selectors and in the same order, so
 the cascade is as it was), and the page's ground. `style.css` keeps the
 layout, the type, the scale, the borders, radii, text colours and opacity,
@@ -11397,4 +11397,8 @@ the desk drawn in Rack by default and when chosen, and for a choice it does
 not know or storage that throws (each failing with skin.js's check, its
 `try` or the link taken out); the colour checks over both sheets, and
 `style.css`'s `:root` writing no colour. The layout tests are unchanged.
-**Not run** on the rig. *(2026-12-11)*
+From the review: the package-data test matched with `fnmatch`, whose `*`
+crosses a `/`, so `ui/static/*.css` took `skins/rack.css` there and not in
+setuptools (a wheel built without the skins line had no palette, and the
+test passed); it matches with `glob` now, and fails with that line
+dropped. **Not run** on the rig. *(2026-12-11)*

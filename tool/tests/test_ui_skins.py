@@ -16,8 +16,6 @@ tests hold where everything is.
 
 from __future__ import annotations
 
-import re
-
 import pytest
 
 pytest.importorskip("aiohttp")
@@ -99,5 +97,6 @@ def test_storage_that_refuses_is_rack_too(browser, served):  # noqa: F811
     the page draws (each of the page's reads of storage is wrapped)."""
     got, errors = drawn(browser, served, refuse=True)
     assert got["skin"] == "rack"
+    assert got["sheets"] == [["/ui/style.css", True], ["/ui/skins/rack.css", True]]
     assert (got["ground"], got["plate"]) == (GROUND, PANEL)
-    assert not [e for e in errors if re.search(r"skin", e, re.I)], errors
+    assert errors == []

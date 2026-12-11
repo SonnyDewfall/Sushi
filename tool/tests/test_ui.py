@@ -238,8 +238,11 @@ def test_one_bad_profile_file_is_a_problem_not_a_500(tmp_path):
 def test_the_ui_files_are_in_the_package_data_a_wheel_carries():
     """`add_static` serves them from the installed package, so a non-editable
     install must carry every one: each file must match a package-data glob.
-    (A wheel built from this tree was checked to hold them, 2026-11-02.)"""
-    import fnmatch
+    (A wheel built from this tree was checked to hold them, 2026-11-02.)
+    Matched as setuptools matches: `*` stops at a `/` (glob's, not
+    fnmatch's, whose `*` let `ui/static/*.css` take `skins/rack.css`, which
+    a wheel then left out: the review of #362)."""
+    import glob
 
     import tomllib
 
@@ -266,7 +269,8 @@ def test_the_ui_files_are_in_the_package_data_a_wheel_carries():
                             "ui/static/vendor/butterchurn-2.6.7/butterchurn.min.js",
                             "ui/static/visualiser-eq.js", "ui/static/visualiser-presets.js", "ui/static/visualiser-tap.js",
                             "ui/static/visualiser.js"]
-    assert [f for f in files if not any(fnmatch.fnmatch(f, g) for g in globs)] == []
+    carried = {name for g in globs for name in glob.glob(g, root_dir=package)}
+    assert [f for f in files if f not in carried] == []
 
 
 def test_profiles_are_served_flattened_with_no_rig_needed():
