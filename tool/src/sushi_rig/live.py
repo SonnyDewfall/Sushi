@@ -509,7 +509,7 @@ def set_live_parameter(
     address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
 ) -> None:
     """Set one parameter of a running Sushi, by processor and parameter name,
-    to a *normalised* (0.0-1.0) value.
+    to a *normalised* (0.0-1.0) value, and return once Sushi holds it.
 
     Names, not ids, as everywhere here: the ids are looked up on the same
     connection that sets the value. An unknown name is Sushi's refusal
@@ -517,15 +517,38 @@ def set_live_parameter(
     caller that wants it refused before this runs has `read_live_parameter`.
     Raises `LiveError` if Sushi reports an error or does not confirm.
 
+    **Then the value is read back until Sushi holds it** (#270), as a
+    pedal's sets are (`set_live_parameters`, `_until_held`): on a real Sushi
+    1.3.0 its answer came before it held the value (#269's CI run), so a
+    read straight after, the page's `/live`, a live switch's check or a
+    Save, could find the value from before. The value it held before the set
+    is read first: a read back that is the value asked, or one that is no
+    longer the value from before (a parameter Sushi holds at a step or a
+    clamp next to the one asked, `_holds_value`), is held. One still at the
+    value from before within `HELD_TIMEOUT` is sent once more, and is
+    `LiveError` if it is still not held after that.
+
     Unverified against a live Sushi when written: `get_processor_id` is used
     by `push` and `get_parameter_id` / `set_parameter_value` are read from
-    elkpy 1.3.0's source, not run.
+    elkpy 1.3.0's source, not run. The read-back is shown against stand-ins
+    only (`tests/test_live_set.py`).
     """
     with _connection(address, controller) as c:
         proc_id = c.audio_graph.get_processor_id(processor)
         param_id = c.parameters.get_parameter_id(proc_id, parameter)
-        _wait(c.parameters.set_parameter_value(proc_id, param_id, float(value)), strict=True,
-              applied=lambda: _holds_value(c, proc_id, param_id, float(value)))
+        value = float(value)
+        before = _value_now(c, proc_id, param_id)
+        _wait(c.parameters.set_parameter_value(proc_id, param_id, value), strict=True,
+              applied=lambda: _holds_value(c, proc_id, param_id, value, before))
+        _until_held(c, [(proc_id, param_id, value)], {(proc_id, param_id): (processor, parameter)},
+                    before={(proc_id, param_id): before}, timeout=HELD_TIMEOUT, poll=HELD_POLL)
+
+
+# How long a page's set (`set_live_parameter`) is read back for Sushi to hold
+# it, before it is sent once more, and again before giving up (#270); and how
+# often it is read. The pedal's own are below.
+HELD_TIMEOUT = 0.25
+HELD_POLL = 0.002
 
 
 # How often a pedal's sets look for Sushi's confirmation (#267). `_wait`'s
@@ -598,24 +621,49 @@ def set_live_parameters(
             _wait(response, strict=True, interval=PEDAL_CONFIRM_POLL,
                   applied=lambda p=proc_id, q=param_id, v=value: _holds_value(c, p, q, v))
         names = {(proc_id, param_id): key for key, (proc_id, param_id) in known.items()}
-        pending = ids
-        for attempt in (1, 2):
-            deadline = time.monotonic() + PEDAL_HELD_TIMEOUT
-            while True:
-                pending = [(p, q, v) for p, q, v in pending
-                           if not _read_back(lambda p=p, q=q, v=v: _holds_value(c, p, q, v))]
-                if not pending or time.monotonic() > deadline:
-                    break
-                time.sleep(PEDAL_CONFIRM_POLL)
-            if not pending:
-                return
-            if attempt == 1:
-                for p, q, v in pending:  # in the order given, as the first time
-                    _wait(c.parameters.set_parameter_value(p, q, v), strict=True, interval=PEDAL_CONFIRM_POLL,
-                          applied=lambda p=p, q=q, v=v: _holds_value(c, p, q, v))
-        said = ", ".join(f"{'/'.join(names.get((p, q), (str(p), str(q))))} at {v:g}" for p, q, v in pending)
-        raise LiveError(f"Sushi does not hold {said}: set twice, and read back for "
-                        f"{2 * PEDAL_HELD_TIMEOUT:g}s")
+        _until_held(c, ids, names, timeout=PEDAL_HELD_TIMEOUT, poll=PEDAL_CONFIRM_POLL)
+
+
+def _value_now(c, proc_id: int, param_id: int) -> float | None:
+    """The value a parameter holds, or None if it cannot be read."""
+    try:
+        return float(c.parameters.get_parameter_value(proc_id, param_id))
+    except Exception:  # noqa: BLE001 -- a reading that fails says nothing
+        return None
+
+
+def _until_held(
+    c, sets: list[tuple[int, int, float]], names: dict[tuple[int, int], tuple[str, str]],
+    *, timeout: float, poll: float, before: dict[tuple[int, int], float | None] | None = None,
+) -> None:
+    """Read each `(processor id, parameter id, value)` already sent back
+    until Sushi holds it (`_holds_value`, with the value from `before` where
+    the caller read one), every `poll`. Those not held within `timeout` are
+    sent once more, in the order given, and read back again; any still not
+    held then is `LiveError`, naming them by `names`. Shared by a page's set
+    (#270) and a pedal's (#267): Sushi's answer to a set comes before it
+    holds the value, so neither is done until a read shows it."""
+    before = before or {}
+
+    def held(p: int, q: int, v: float) -> bool:
+        return bool(_read_back(lambda: _holds_value(c, p, q, v, before.get((p, q)))))
+
+    pending = list(sets)
+    for attempt in (1, 2):
+        deadline = time.monotonic() + timeout
+        while True:
+            pending = [(p, q, v) for p, q, v in pending if not held(p, q, v)]
+            if not pending or time.monotonic() > deadline:
+                break
+            time.sleep(poll)
+        if not pending:
+            return
+        if attempt == 1:
+            for p, q, v in pending:  # in the order given, as the first time
+                _wait(c.parameters.set_parameter_value(p, q, v), strict=True, interval=poll,
+                      applied=lambda p=p, q=q, v=v: _holds_value(c, p, q, v, before.get((p, q))))
+    said = ", ".join(f"{'/'.join(names.get((p, q), (str(p), str(q))))} at {v:g}" for p, q, v in pending)
+    raise LiveError(f"Sushi does not hold {said}: set twice, and read back for {2 * timeout:g}s")
 
 
 def set_live_bypass(
@@ -1119,15 +1167,22 @@ def _negate(seen: bool | None) -> bool | None:
     return None if seen is None else not seen
 
 
-def _holds_value(c, proc_id: int, param_id: int, value: float) -> bool | None:
+def _holds_value(c, proc_id: int, param_id: int, value: float, before: float | None = None) -> bool | None:
     """A parameter reads back as set, within `verify.TOLERANCE` (the margin
     the switch's own check gives: float32 on the wire). Any other value
     cannot say it was not set, since Sushi may hold a stepped or clamped
-    parameter at a value next to the one asked: None."""
+    parameter at a value next to the one asked: None. With `before`, the
+    value it held before the set (`set_live_parameter` reads it), a reading
+    that is no longer that value is taken as the set held at such a value:
+    True. A set to the value it already held reads back as set."""
     from .verify import TOLERANCE
 
-    now = c.parameters.get_parameter_value(proc_id, param_id)
-    return True if abs(float(now) - value) <= TOLERANCE else None
+    now = float(c.parameters.get_parameter_value(proc_id, param_id))
+    if abs(now - value) <= TOLERANCE:
+        return True
+    if before is not None and abs(now - before) > TOLERANCE:
+        return True
+    return None
 
 
 def _on_track(c, track_id: int, *, name: str | None = None, processor_id: int | None = None) -> bool:

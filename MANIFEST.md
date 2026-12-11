@@ -11477,3 +11477,34 @@ a response the route had not seen; the new one passed 6 of 6, 22 of 22
 under 4 busy loops without the delay, and the file 36 of 36. Not covered: `held_reads`' /setlists/<name> has the same
 shape (a read in flight when it is routed is answered by the agent), not
 seen to fail. *(2026-12-11)*
+
+**A page's parameter write returns once Sushi holds it (#270).**
+*Before:* `live.set_live_parameter`, which every parameter the agent sets
+goes through (the page's writes, an undo, a live switch's steps, the
+master's dip), took Sushi's answer for the value applied. #269's CI run
+found Sushi 1.3.0 answers a set before it holds it, and the pedal's
+`set_live_parameters` was made to read its sets back; this one was not.
+Against a real Sushi 1.3.0 here, a read on another connection the moment
+the call returned found the value from before for 26 to 32 of 40 sets
+(five runs), so a `GET /live`, a live switch's check (a switch read back as
+not the next rig is a restart) or a Save straight after a write could see
+the old value. *Now:* it reads the value Sushi held before the set, sends
+it, and reads it back every 2 ms until Sushi holds it, the read-back the
+pedal's sets use (`live._until_held`, shared): the value asked, or one that
+is no longer the value from before, which is how a stepped or clamped
+parameter held next to the value asked reads. Not held within 0.25 s
+(`live.HELD_TIMEOUT`), it is sent once more; still not held, it is
+`LiveError` naming it, the agent's 502, with nothing logged. On the same
+Sushi every read was the value set, a call taking 4 to 7 ms (median) and
+15 ms at most (`tests/test_live_set_sushi.py`, slow, which the container
+runs). Stand-in tests for a set held some reads later, one dropped and
+sent again, one never held, one held at a step, the order of the reads, and
+a reading that fails; each shown failing with its part taken out, and the
+real-Sushi test failing with the read-back taken out. Two tests of the ids
+looked up now use the stand-in that can be read back, their assertions
+unchanged, since a set that cannot be read back is never held. **Not
+run**: on the rig; with a stepped or enumerated LV2 parameter on a real
+Sushi, so whether Sushi holds such a parameter at its step, and so whether
+a set that rounds to the step already held is the 502 it would be here, is
+not known; and the agent's routes end to end on a real Sushi (the call is
+shown alone, through two connections). *(2026-12-11)*
