@@ -89,7 +89,8 @@ def png_size(data: bytes) -> tuple[int, int]:
 
 
 def css_colour(name):
-    css = (UI_DIR / "style.css").read_text(encoding="utf-8")
+    """A colour of the palette: the default skin's (skins/rack.css)."""
+    css = (UI_DIR / "skins" / "rack.css").read_text(encoding="utf-8")
     return re.search(rf"--{name}:\s*(#[0-9A-Fa-f]{{6}});", css).group(1).upper()
 
 
@@ -303,7 +304,8 @@ def test_no_answer_of_the_agents_is_kept_and_the_pages_files_are_asked_again(bro
     for path in API:
         response = page.request.get(served.url + path)
         assert response.headers.get("cache-control") == "no-store", (path, response.headers)
-    for path in ["/", "/ui/app.js", "/ui/rig.js", "/ui/style.css", "/ui/manifest.webmanifest",
+    for path in ["/", "/ui/app.js", "/ui/rig.js", "/ui/style.css", "/ui/skin.js", "/ui/skins/rack.css",
+                 "/ui/manifest.webmanifest",
                  "/ui/fonts/geist-mono/GeistMono.woff2", "/ui/icons/icon-192.png"]:
         response = page.request.get(served.url + path)
         assert response.headers.get("cache-control") == "no-cache" and response.headers.get("etag"), path

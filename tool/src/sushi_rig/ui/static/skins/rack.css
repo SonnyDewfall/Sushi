@@ -1,0 +1,300 @@
+/* The Rack skin (the UI plan's pull request 16): the desk as the mock-up
+   "Rack" drew it, in the page's own colours. A skin is a stylesheet chosen
+   per browser (skin.js), loaded after style.css. It holds what a skin
+   changes: the palette, every colour the page's sheets use, by name (a rule
+   in either sheet names a colour, never writes one: tests/test_ui_tokens.py),
+   and the desk's paint, each surface's ground and shading (`background`,
+   `box-shadow`, `text-shadow`, `filter`) in its states, under the same
+   selectors as style.css, in the same order. Where things are, how big,
+   the type and the scale are style.css's, and a skin leaves them: what
+   each rule is for is said there. Moved here, every element's computed
+   style was what it was (MANIFEST.md). */
+
+:root {
+  --ground: #0F1012;
+  --panel: #141519;
+  --card: #1C1D22;
+  --card-open: #1F2026;
+  --line: #26272E;
+  --edge: #2C2E36;
+  --well: #2E3038;
+  --text: #ECECEF;
+  --muted: #A1A3AD;
+  --accent: #F5A524;
+  --accent-soft: #FFD38A;
+  --accent-ground: #2A2416;
+  /* A blend's toe channel (#222), beside the accent's heel channel. */
+  --toe: #7FB2E5;
+  /* Green is for a rig whose sound was measured (#49), and nothing measures
+     it yet; it is defined so that, when something does, it has one meaning. */
+  --measured: #7FB24A;
+  --refused: #F2A08F;
+  --refused-ground: #2A1715;
+  --refused-edge: #7A3A30;
+  /* Recording (S7), from the mockups' Record frame: a take running is the
+     one red thing on the stage, so it is seen from across the room. */
+  --recording: #E0514B;
+  --recording-ground: #2A1A1A;
+  --recording-soft: #F0C0C0;
+  /* The tuner (#58): in tune, from the tuner's mock-ups. Its own token, not
+     --measured's green, which keeps its one meaning. */
+  --in-tune: #7FB24A;
+  --in-tune-ground: #24301A;
+  --in-tune-edge: #3D5226;
+  /* The tuner hearing no note: greyed, never hidden. */
+  --tuner-none: #5C5F69;
+  /* Every colour in style.css and this sheet has a name here; a rule in
+     either never writes one of its own, as a hex, rgb(), rgba(), hsl() or hsla() or a colour's
+     CSS name (tests/test_ui_tokens.py holds it). The page's scripts set a
+     few of their own, which are not named here: app.js a unit's swatch,
+     visualiser-eq.js its drawing. These twenty, and the seven with a
+     transparency of their own below them, were written by hand in the rules
+     that use them until the design review of 1 Dec 2026 (#232), each with
+     the value it had there: naming them changed no pixel. */
+  --white: #FFFFFF;
+  --black: #000;
+  /* Text and marks on the accent, and on recording's red. */
+  --on-accent: #1A1206;
+  --on-recording: #2A0C09;
+  /* The accent's darker edge: a tag on the accent's ground. */
+  --accent-edge: #5A4A22;
+  /* A card set into a card; a border a shade above --edge; text a shade
+     below --muted, for a glyph that is not a word. */
+  --card-low: #1A1B20;
+  --edge-strong: #34363F;
+  --dim: #6E717C;
+  /* A light that is off, in two greys. --led-off: a plugin's light, and a
+     pedal's in the Pedals list while it is not heard; also the dashed
+     border of a pedal badge with no pedal on it, and a lamp of the desk's
+     Status plate that is dark. --lamp-off: the status dot
+     of a rig that is down or a pedal board that is not there; also the
+     record bar's dot while nothing is recording. A skin that changes one
+     changes all of its uses. */
+  --led-off: #3A3C46;
+  --lamp-off: #4A4C57;
+  /* A refusal's softer tone: struck-out text, a meter's fill. */
+  --refused-soft: #E9A58F;
+  /* A note that is neither a fault nor the accent: a mono badge, a change
+     made elsewhere. */
+  --note: #9CCBFA;
+  --note-ground: #16283A;
+  /* Recording's meter track, and the edge of a screen that is broken. */
+  --recording-track: #3A2222;
+  --recording-edge: #7A3B3B;
+  /* Muted (#224): the band, its Unmute, and the text on them. */
+  --muted-ground: #5A1E19;
+  --muted-well: #2A0F0C;
+  --muted-edge: #E8806F;
+  --on-muted: #FFF1EE;
+  --on-muted-soft: #FFE3DE;
+  /* Colours with a transparency of their own, over whatever is under
+     them. A shadow under what is lifted over the page: the Library's sheet
+     and a song being dragged; deeper under the broken band and the song
+     list; lighter under the activity's list. */
+  --shadow: rgba(0, 0, 0, .5);
+  --shadow-deep: rgba(0, 0, 0, .55);
+  --shadow-soft: rgba(0, 0, 0, .45);
+  /* The page dimmed behind the Library's sheet. */
+  --backdrop: rgba(5, 6, 8, .66);
+  /* --text at 55%: the visualiser's hint, over its black. */
+  --text-faint: rgba(236, 236, 239, 0.55);
+  /* A light wash under a box's × while it is pointed at or focused. */
+  --hover-wash: rgba(255, 255, 255, .08);
+  /* --accent at 20%: the ring round the activity's busy pulse. */
+  --accent-halo: rgba(245, 165, 36, .2);
+  /* Green for a rig that is up with nothing wrong (the owner, 2 Dec 2026:
+     "I like green meaning everything is okay"). Not used yet: today's rules
+     still show an up rig in the accent, since --measured was kept for a
+     sound nothing measures (#49). The new screen uses this one. */
+  --ok: #7FB24A;
+  /* The desk (#desk), a rack of plates: the near-black under a plate and
+     a key (a key's travel), the light along a key's top edge, the shade
+     inside a well, and the glow round a lamp or key that is lit, green,
+     red or the accent. */
+  --rack-shadow: #08090A;
+  --key-highlight: #454853;
+  --well-shade: rgba(0, 0, 0, .6);
+  --glow-ok: rgba(127, 178, 74, .45);
+  --glow-red: rgba(224, 81, 75, .45);
+  --glow-accent: rgba(245, 165, 36, .45);
+  /* The face of a blank plate in the desk's rack: a shade under a unit's. */
+  --blank-plate: #17181C;
+  color-scheme: dark;
+}
+
+html, body { background: var(--ground); }
+
+.desk-plate { background: var(--panel); box-shadow: inset 0 1px 0 var(--edge), 0 2px 0 var(--rack-shadow); }
+.desk-well { background: var(--ground); box-shadow: inset 0 2px 5px var(--well-shade); }
+.desk-socket { background: var(--card-low); box-shadow: inset 0 2px 5px var(--well-shade); }
+.desk-key {
+  background: var(--edge);
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow);
+}
+.desk-key:active:not(:disabled):not([aria-disabled="true"]) {
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 1px 0 var(--rack-shadow);
+}
+.desk-key.lit {
+  background: var(--accent);
+  box-shadow: inset 0 1px 0 var(--accent-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-accent);
+}
+.desk-power.go {
+  background: var(--ok);
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-ok);
+}
+.desk-power.armed {
+  background: var(--recording);
+  box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red);
+}
+.desk-lamp { background: var(--card); }
+.desk-led { background: var(--led-off); }
+.desk-lamp[data-state="ok"] .desk-led { background: var(--ok); box-shadow: 0 0 8px var(--glow-ok); }
+.desk-lamp[data-state="bad"] { background: var(--refused-ground); }
+.desk-lamp[data-state="bad"] .desk-led { background: var(--recording); box-shadow: 0 0 8px var(--glow-red); }
+.desk-screen .volume-desk { background: none; }
+.desk-mute.lit {
+  background: var(--recording);
+  box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red);
+}
+.desk-edit.armed { background: var(--accent-ground); }
+.desk-msg[data-tone="bad"] { background: var(--refused-ground); }
+.desk-undo.armed {
+  background: var(--recording);
+  box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red);
+}
+.desk-tuner-rail { background: var(--led-off); }
+.desk-tuner-zone { background: var(--in-tune-ground); }
+.desk-tuner-centre { background: var(--dim); }
+.desk-tuner-needle { background: var(--tune); }
+.desk-song-well[data-playing="true"] {
+  background: var(--accent-ground);
+  box-shadow: inset 0 2px 5px var(--well-shade), 0 0 10px var(--accent-halo);
+}
+.desk-rec.lit {
+  background: var(--recording);
+  box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red);
+}
+.desk-meter { background: var(--recording-track); }
+.desk-meter-fill { background: var(--refused-soft); }
+.desk-meter-hold::before { background: var(--recording-soft); }
+.desk-meter.clip .desk-meter-fill, .desk-meter.clip .desk-meter-hold::before { background: var(--recording); }
+.desk-tab {
+  background: var(--edge);
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow);
+}
+.desk-tab[aria-selected="true"] {
+  background: var(--card);
+  box-shadow: inset 0 2px 0 var(--accent), 0 4px 0 var(--rack-shadow);
+}
+.desk-tab-mark { background: var(--refused); }
+.desk-unit { background: var(--card); box-shadow: inset 0 1px 0 var(--edge); }
+.desk-unit.desk-blank { background: var(--blank-plate); }
+.desk-pinned { background: var(--card); box-shadow: inset 0 1px 0 var(--edge); }
+.desk-limiter-tape { background: var(--dim); }
+.desk-ear { background: var(--line); }
+.desk-screw { background: var(--ground); box-shadow: inset 0 1px 1px var(--black), 0 1px 0 var(--edge); }
+.desk-blank-slot { background: var(--rack-shadow); }
+.desk-dial-face {
+  background: var(--ground);
+  box-shadow: inset 0 1px 0 var(--edge), 0 3px 0 var(--rack-shadow);
+}
+.desk-dial-pointer { background: var(--accent); }
+.desk-unit-key {
+  background: var(--edge);
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow);
+}
+.desk-unit-key:active:not([aria-disabled="true"]) {
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 1px 0 var(--rack-shadow);
+}
+.desk-more.open, .desk-amp-more.open { background: var(--accent-ground); }
+.desk-pedal.lit .desk-key-icon { filter: drop-shadow(0 0 4px var(--glow-accent)); }
+.desk-handle.failed { box-shadow: inset 0 0 0 1px var(--refused); }
+.desk-grip > span { background: var(--dim); }
+.desk-handle.held .desk-grip > span { background: var(--led-off); }
+.desk-unit.lifted { box-shadow: 0 10px 24px var(--shadow-deep), inset 0 1px 0 var(--edge); }
+.desk-pedal-pop { background: var(--card-open); box-shadow: 0 8px 24px var(--shadow-deep); }
+.desk-pedal-pop .pedal-panel { background: none; }
+.desk-panel { background: var(--card-open); box-shadow: 0 8px 24px var(--shadow-deep); }
+.desk-panel .switch {
+  background: var(--edge);
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow);
+}
+.desk-panel .switch:active:not(:disabled) {
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 1px 0 var(--rack-shadow);
+}
+.desk-panel .selector select { background: var(--ground); box-shadow: inset 0 2px 5px var(--well-shade); }
+.desk-panel .row-act.all { background: var(--edge); }
+.desk-panel-pedal .pedal-panel { background: none; }
+.desk-light {
+  background: var(--edge);
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow);
+}
+.desk-light:active:not(:disabled) {
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 1px 0 var(--rack-shadow);
+}
+.desk-light-led { background: var(--led-off); }
+.desk-light.on .desk-light-led { background: var(--accent); box-shadow: 0 0 10px var(--glow-accent); }
+.desk-light-shown, .desk-light-shown:active {
+  background: var(--ground);
+  box-shadow: inset 0 2px 5px var(--well-shade);
+}
+.desk-strip.chain-open .desk-strip-name { box-shadow: inset 0 2px 0 var(--accent); }
+.desk-fader-cuffs.cuffed { background: var(--ground); box-shadow: inset 0 1px 2px var(--black); }
+.desk-cuff-span { background: linear-gradient(to top, transparent, var(--toe)); }
+.desk-cuff-span.heel { background: linear-gradient(to top, var(--accent), transparent); }
+.desk-cuff-pedal { background: var(--text); }
+.desk-cuff::before { background: var(--toe); }
+.desk-cuff.heel::before { background: var(--accent); }
+.desk-cuff:focus-visible::before { box-shadow: 0 0 0 2px var(--text); }
+.desk-cuff-pct { background: var(--card); }
+.desk-fader-track { background: var(--ground); box-shadow: inset 0 1px 2px var(--black); }
+.desk-fader-fill { background: var(--accent); }
+.desk-fader-cap {
+  background: var(--edge);
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 3px 0 var(--rack-shadow);
+}
+.desk-strip-more.open { background: var(--accent-ground); }
+.desk-amp-bar { background: var(--ground); box-shadow: inset 0 2px 5px var(--well-shade); }
+.desk-amp-bar option { background: var(--card); }
+.desk-chan-key.armed, .desk-amp-key.armed {
+  background: var(--recording);
+  box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red);
+}
+.desk-panel-tab {
+  background: var(--edge);
+  box-shadow: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow);
+}
+.desk-panel-tab[aria-selected="true"] {
+  background: var(--card);
+  box-shadow: inset 0 2px 0 var(--accent), 0 4px 0 var(--rack-shadow);
+}
+.desk-rack-add.open { background: var(--accent-ground); }
+.desk-lib-key.open { background: var(--accent-ground); }
+.desk-lib-key.armed {
+  background: var(--recording);
+  box-shadow: inset 0 1px 0 var(--on-muted-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-red);
+}
+.desk-lib-select, .desk-lib-field {
+  background: var(--ground);
+  box-shadow: inset 0 2px 5px var(--well-shade);
+}
+.desk-key.desk-lib-key.lifted, .desk-key.desk-lib-key.lifted:active:not(:disabled):not([aria-disabled="true"]) {
+  box-shadow: 0 10px 24px var(--shadow-deep), inset 0 1px 0 var(--edge);
+}
+.desk-song-gap::before { background: var(--accent); }
+.desk-song-gap-says { background: var(--accent); }
+.desk-newrig input, .desk-newrig select { background: var(--ground); }
+.desk-hit { background: transparent; }
+.desk-pedal-row { background: var(--card-low); }
+.desk-pedal-heard { background: var(--led-off); }
+.desk-pedal-row.heard-once .desk-pedal-heard { background: var(--dim); }
+.desk-pedal-row.lit .desk-pedal-heard { background: var(--ok); box-shadow: 0 0 8px var(--glow-ok); }
+.desk-msg-row { background: var(--card-low); }
+.desk-msg-row.bad { background: var(--refused-ground); }
+.desk-vis-on[aria-checked="true"] .desk-led { background: var(--ok); box-shadow: 0 0 8px var(--glow-ok); }
+.desk-vis-pick, .desk-vis-idle { background: var(--ground); box-shadow: inset 0 2px 5px var(--well-shade); }
+.desk-stacked .desk-line { background: var(--ground); box-shadow: 0 1px 0 var(--line); }
+.desk-stacked .desk-key.held, .desk-stacked .desk-unit-key.held {
+  background: var(--card);
+  box-shadow: inset 0 1px 0 var(--edge), 0 2px 0 var(--rack-shadow);
+}
