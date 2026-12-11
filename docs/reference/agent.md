@@ -563,6 +563,23 @@ set to a stepped parameter at a value that rounds to the step it already
 holds cannot be told from a set not yet held, and is that `502`; whether
 Sushi holds such a parameter at its step has not been seen.
 
+**A bypass is done when Sushi holds it, too.** Sushi 1.3.0 answered a
+channel's send's bypass before it held it: read on another connection the
+moment the answer came, 18 to 28 of 40 still had the state from before (the
+internal gain and passthrough plugins never did; no LV2 plugin was tried).
+So `live.set_live_bypass`, behind `POST /live/bypass`, a pad or CC switch
+(and a mute, which bypasses the channel's send), an undo (of a bypass, and
+of a remove, whose plugin comes back bypassed) and a live switch's steps,
+reads the state back the same way (`live._not_held`, the loop a parameter's
+set uses): held is exactly the state asked, sent once more if not held
+within `HELD_TIMEOUT`, and `502` "Sushi does not hold <processor> bypassed"
+(or "not bypassed") if still not. From a pad, that is the page's last error,
+"MIDI" and the pad, and nothing is logged; the next press reads Sushi's
+state again, so the pad is not left out of step. On a real Sushi 1.3.0 here
+a bypass took 3 to 4 ms (median), 14 ms at most, to be held. A move read
+straight after was never stale (0 of 39, five runs), so a move is read back
+only as before (#241).
+
 ### Undo
 
 The page's one Undo button is [One Undo](#one-undo) (#209), which steps back

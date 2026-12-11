@@ -54,6 +54,13 @@ class _Holding(_Controller):
     def get_parameter_value(self, pid, param_id):
         return self.__dict__.get("values", {}).get((pid, param_id), 0.0)
 
+    def set_processor_bypass_state(self, pid, state):
+        self.__dict__.setdefault("bypassed", {})[pid] = state
+        return super().set_processor_bypass_state(pid, state)
+
+    def get_processor_bypass_state(self, pid):
+        return self.__dict__.get("bypassed", {}).get(pid, False)
+
 
 @pytest.fixture
 def controller(monkeypatch):
@@ -65,8 +72,8 @@ def controller(monkeypatch):
 @pytest.fixture
 def holding(monkeypatch):
     """A stand-in that can be read back, as a real Sushi can: a parameter's
-    set returns only once a read shows it held (#270), so one that cannot be
-    read never is."""
+    set (#270) and a bypass return only once a read shows them held, so one
+    that cannot be read never is."""
     fake = _Holding()
     monkeypatch.setattr(live, "_controller", lambda address: fake)
     return fake
@@ -84,7 +91,8 @@ def test_a_parameter_is_set_by_the_ids_its_names_resolve_to(holding):
     assert controller.closed
 
 
-def test_bypass_is_set_on_the_processor_the_name_resolves_to(controller):
+def test_bypass_is_set_on_the_processor_the_name_resolves_to(holding):
+    controller = holding
     live.set_live_bypass("reverb", True)
     assert controller.calls == [
         ("get_processor_id", "reverb"), ("set_processor_bypass_state", 7, True),
@@ -453,3 +461,80 @@ def test_a_page_set_that_cannot_be_read_back_is_not_taken_for_held(monkeypatch):
     fake = Unreadable()
     with pytest.raises(live.LiveError, match="Sushi does not hold clean_send/gain at 0.25"):
         live.set_live_parameter("clean_send", "gain", 0.25, controller=fake)
+
+
+# --------------------------------------------------------------------------- #
+# A bypass is done when Sushi holds it, as a parameter's set is
+# --------------------------------------------------------------------------- #
+
+class LaggingBypass(Lagging):
+    """A Sushi whose bypass, answered at once, holds only some reads later, as
+    a channel's send's did on a real Sushi 1.3.0; and the bypasses `dropped`
+    counts, by processor id, never held at all. Not bypassed to begin with."""
+
+    def __init__(self, lag=3, dropped=None):
+        super().__init__(lag, dropped)
+        self.bypassed: dict = {}
+
+    def set_processor_bypass_state(self, pid, state):
+        self.calls.append(("set_processor_bypass_state", pid, state))
+        if self.dropped.get(pid):
+            self.dropped[pid] -= 1
+            return None
+        self.queued[("bypass", pid)] = [state, self.lag]
+        return None
+
+    def get_processor_bypass_state(self, pid):
+        self.reads += 1
+        waiting = self.queued.get(("bypass", pid))
+        if waiting is not None:
+            waiting[1] -= 1
+            if waiting[1] <= 0:
+                self.bypassed[pid] = self.queued.pop(("bypass", pid))[0]
+        return self.bypassed.get(pid, False)
+
+
+@pytest.mark.parametrize("state", [True, False])
+def test_a_bypass_returns_only_once_sushi_holds_it(state):
+    fake = LaggingBypass(lag=4)
+    fake.bypassed[4] = not state
+    live.set_live_bypass("clean_send", state, controller=fake)
+    assert fake.bypassed[4] is state, "held when the call returned, not some reads later"
+    assert fake.calls == [("set_processor_bypass_state", 4, state)], "sent once"
+
+
+def test_a_bypass_already_held_is_sent_once_and_not_waited_for():
+    fake = LaggingBypass(lag=10_000)
+    live.set_live_bypass("clean_send", False, controller=fake)
+    assert fake.calls == [("set_processor_bypass_state", 4, False)]
+
+
+def test_a_bypass_sushi_did_not_take_is_sent_again(monkeypatch):
+    monkeypatch.setattr(live, "HELD_TIMEOUT", 0.02)
+    fake = LaggingBypass(lag=2, dropped={4: 1})
+    live.set_live_bypass("clean_send", True, controller=fake)
+    assert fake.bypassed[4] is True
+    assert fake.calls == [("set_processor_bypass_state", 4, True)] * 2
+
+
+def test_a_bypass_sushi_never_holds_is_an_error_naming_it(monkeypatch):
+    monkeypatch.setattr(live, "HELD_TIMEOUT", 0.02)
+    fake = LaggingBypass(dropped={5: 2})
+    with pytest.raises(live.LiveError, match="Sushi does not hold lead_send bypassed: set twice"):
+        live.set_live_bypass("lead_send", True, controller=fake)
+    assert fake.calls == [("set_processor_bypass_state", 5, True)] * 2, "sent twice, no more"
+    fake = LaggingBypass(dropped={5: 2})
+    fake.bypassed[5] = True
+    with pytest.raises(live.LiveError, match="Sushi does not hold lead_send not bypassed"):
+        live.set_live_bypass("lead_send", False, controller=fake)
+
+
+def test_a_bypass_that_cannot_be_read_back_is_not_taken_for_held(monkeypatch):
+    monkeypatch.setattr(live, "HELD_TIMEOUT", 0.02)
+
+    class Unreadable(LaggingBypass):
+        def get_processor_bypass_state(self, pid):
+            raise RuntimeError("gone")
+
+    with pytest.raises(live.LiveError, match="Sushi does not hold clean_send bypassed"):
+        live.set_live_bypass("clean_send", True, controller=Unreadable())

@@ -11598,3 +11598,23 @@ Sushi, so whether Sushi holds such a parameter at its step, and so whether
 a set that rounds to the step already held is the 502 it would be here, is
 not known; and the agent's routes end to end on a real Sushi (the call is
 shown alone, through two connections). *(2026-12-11)*
+
+**A bypass returns once Sushi holds it (after #270).**
+*Before:* `live.set_live_bypass` returned on Sushi's answer. On a real Sushi
+1.3.0, a channel's send's bypass read on another connection the moment the
+call returned still had the state from before in 18 to 28 of 40 (the
+internal gain and passthrough plugins in none), so a pad's mute pressed
+again quickly, a `GET /live` or a live switch's check could read the old
+state. *Now:* it reads the state back until Sushi holds exactly the state
+asked, sends it once more if not held within `HELD_TIMEOUT`, and is
+`LiveError` "Sushi does not hold <processor> bypassed" if still not, by
+the loop a parameter's set uses (`_not_held`, which `_until_held` now
+calls). From a pad, the error is the page's last error and nothing is
+logged; the next press reads Sushi again. Two existing tests use the stand-in
+that can be read back, assertions unchanged. Each part was shown failing
+with it taken out; a slow test on a real Sushi passed 5 of 5 and failed 5 of 5
+(23 to 34 of 40 stale) without the read-back. Moves were probed the same way
+and never read stale (0 of 39, five runs): unchanged. **Not run**: on the
+rig; a bypass of an LV2 plugin on a real Sushi (none here); the agent's
+routes and pads end to end on a real Sushi; the resend and the error on a
+real Sushi (every bypass was held in the first window). *(2026-12-11)*

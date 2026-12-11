@@ -711,42 +711,78 @@ def _until_held(
     holds the value, so neither is done until a read shows it."""
     before = before or {}
 
-    def held(p: int, q: int, v: float) -> bool:
-        return bool(_read_back(lambda: _holds_value(c, p, q, v, before.get((p, q)))))
+    def holds(p: int, q: int, v: float) -> bool | None:
+        return _holds_value(c, p, q, v, before.get((p, q)))
 
+    def resend(p: int, q: int, v: float) -> None:
+        _wait(c.parameters.set_parameter_value(p, q, v), strict=True, interval=poll,
+              applied=lambda: holds(p, q, v))
+
+    pending = _not_held(sets, lambda s: holds(*s), resend=lambda s: resend(*s), timeout=timeout, poll=poll)
+    if pending:
+        said = ", ".join(f"{'/'.join(names.get((p, q), (str(p), str(q))))} at {v:g}" for p, q, v in pending)
+        raise LiveError(f"Sushi does not hold {said}: set twice, and read back for {2 * timeout:g}s")
+
+
+def _not_held(sets: list, holds: Callable[[Any], bool | None], *, resend: Callable[[Any], None],
+              timeout: float, poll: float) -> list:
+    """The sets already sent that Sushi still does not hold: each read back
+    (`holds`, a reading that fails or cannot tell taken as not held) every
+    `poll` until it is held; those not held within `timeout` sent once more
+    (`resend`), in the order given, and read back again. Empty when every
+    one is held. The read-back of a page's parameter set and a pedal's
+    (`_until_held`) and of a bypass (`set_live_bypass`): Sushi 1.3.0's answer
+    to a command can come before it holds the change."""
     pending = list(sets)
     for attempt in (1, 2):
         deadline = time.monotonic() + timeout
         while True:
-            pending = [(p, q, v) for p, q, v in pending if not held(p, q, v)]
+            pending = [one for one in pending if not _read_back(lambda: holds(one))]
             if not pending or time.monotonic() > deadline:
                 break
             time.sleep(poll)
         if not pending:
-            return
+            return []
         if attempt == 1:
-            for p, q, v in pending:  # in the order given, as the first time
-                _wait(c.parameters.set_parameter_value(p, q, v), strict=True, interval=poll,
-                      applied=lambda p=p, q=q, v=v: _holds_value(c, p, q, v, before.get((p, q))))
-    said = ", ".join(f"{'/'.join(names.get((p, q), (str(p), str(q))))} at {v:g}" for p, q, v in pending)
-    raise LiveError(f"Sushi does not hold {said}: set twice, and read back for {2 * timeout:g}s")
+            for one in pending:  # in the order given, as the first time
+                resend(one)
+    return pending
 
 
 def set_live_bypass(
     processor: str, bypassed: bool,
     address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
 ) -> None:
-    """Bypass or un-bypass one processor of a running Sushi, by name.
+    """Bypass or un-bypass one processor of a running Sushi, by name, and
+    return once Sushi holds it.
 
     Not for a track: a track's bypass cascades to every processor on it (see
     `capture`), which is a different operation from switching one pedal.
     Raises `LiveError` if Sushi reports an error or does not confirm.
-    Unverified against a live Sushi when written, as `set_live_parameter`.
-    """
+
+    **Then the state is read back until Sushi holds it**, as a parameter's
+    set is (#270, `_not_held`): on a real Sushi 1.3.0 a channel's send, read
+    the moment Sushi had answered its bypass, still had the state from
+    before in 18 to 28 of 40 (the internal gain and passthrough plugins in
+    none). A bypass is a state, on or off, so held is exactly the state
+    asked. One not held within `HELD_TIMEOUT` is sent once more, and one
+    still not held then is `LiveError`, naming it."""
+    wanted = bool(bypassed)
     with _connection(address, controller) as c:
         proc_id = c.audio_graph.get_processor_id(processor)
-        _wait(c.audio_graph.set_processor_bypass_state(proc_id, bool(bypassed)), strict=True,
-              applied=lambda: bool(c.audio_graph.get_processor_bypass_state(proc_id)) == bool(bypassed))
+
+        def holds(_=None) -> bool:
+            return bool(c.audio_graph.get_processor_bypass_state(proc_id)) == wanted
+
+        def send(_=None) -> None:
+            _wait(c.audio_graph.set_processor_bypass_state(proc_id, wanted), strict=True,
+                  interval=HELD_POLL, applied=holds)
+
+        _wait(c.audio_graph.set_processor_bypass_state(proc_id, wanted), strict=True, applied=holds)
+        if _not_held([proc_id], holds, resend=send, timeout=HELD_TIMEOUT, poll=HELD_POLL):
+            state = "bypassed" if wanted else "not bypassed"
+            raise LiveError(f"Sushi does not hold {processor} {state}: set twice, and read back for "
+                            f"{2 * HELD_TIMEOUT:g}s")
 
 
 # --------------------------------------------------------------------------- #
