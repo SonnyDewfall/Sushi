@@ -11763,19 +11763,28 @@ job, which fails on any skip, still runs them. *(2026-12-11)*
 
 **A live change that may have landed says so, however it failed.** The
 page says "Not confirmed" for a `502` with `code: "not_held"` and calls any
-other `502` a refusal; three that mean the change may or may not have
-landed carried no code. `POST /live/parameters` re-raised a set's failure
-with what was put back and dropped the code (`/live/parameter` kept it); it
-now keeps it, as the dip does. A strict command Sushi did not confirm in
-time, with a reading that could not show it unapplied, is now
-`live.LiveUncertain` (of which `LiveNotHeld` is one), and Sushi going away
-once a change is under way is coded too: both `502` `not_held`. Read back
-unapplied, reported failed, or any other failure stays uncoded. A plugin
-and its copy to stereo moved, added or removed, whose second command may
-have landed, no longer says "nothing moved" (or added, or removed) once
-the first is undone: it is `not_held`, saying what may still change; a
-second command refused keeps its words, uncoded. Tests through the routes,
-the strict deadline through the real setters against a stand-in controller
-that never confirms, and each pair's wrapper against a stand-in graph:
-without the change, 17 of the 18 new cases fail; the one that passes pins
-that a bypass read back unapplied stays a refusal. *(2026-12-11)*
+other `502` a refusal, but several answers that left the rig changed, or
+perhaps changed, carried no code. `not_held` now means the rig may not be as
+it was before the request: read `/live`. A `502` carries it whenever the
+change, or any undo or put-back of it, may have landed, or certainly left the
+rig partly changed, and has no code only when the rig is certainly as it
+was. So: a strict command Sushi did not confirm in time, with a reading that
+could not show it unapplied, is `live.LiveUncertain` (of which `LiveNotHeld`
+is one); Sushi going away once a change is under way is coded;
+`POST /live/parameters` keeps a set's code, as the dip does, and is coded
+when a parameter could not be put back; an add or remove Sushi confirmed
+whose read-back is not what was meant is coded; so is an undo's plugin, put
+back, that could be neither set as it was nor removed again. A plugin and its
+copy to stereo moved, added or removed, whose second command or undo failed,
+names every state the pair may be in (taking Sushi to carry out commands in
+order, not seen on a real Sushi: a second command that lands late lands
+before the undo), and is a plain refusal only for a second command refused
+and an undo done. A `TimeoutError` from the call and a raw gRPC error elkpy passes on are a known
+gap, left uncoded and said so in `_sushi`. Tests through the routes, the
+strict deadline through the real setters against a stand-in controller that
+never confirms, and each pair's wrapper against a stand-in graph for every
+second command and undo, refused or not confirmed, and for Sushi gone:
+without this change's source, 48 of the 50 new or reworded cases fail, five
+of those only for want of `LiveUncertain` (the cases that pin a certain
+failure as an uncoded refusal); the two that pass pin that a bypass read back
+unapplied and a plugin Sushi will not name stay refusals. *(2026-12-11)*

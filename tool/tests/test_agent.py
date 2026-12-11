@@ -1716,9 +1716,11 @@ def test_a_change_sushi_did_not_confirm_and_cannot_be_read_back_is_not_held(path
 def test_a_pair_whose_copy_is_not_confirmed_moving_is_not_held_on_the_route(monkeypatch):
     """#367: a move of a plugin and its copy to stereo whose copy's command
     Sushi did not confirm, through the route and the real `send_live_move`:
-    the plugin is put back, and the copy may still move, so 502 `not_held`
-    saying so. A copy's move Sushi refused is certain: the old words,
-    uncoded."""
+    the plugin is put back, and the copy may have moved first, so 502
+    `not_held` saying both. One left apart, the copy's move and the
+    put-back both refused, is `not_held` too: the rig is changed (#367's
+    review). Only a copy's move refused and the plugin put back is certain:
+    the old words, uncoded."""
     from sushi_rig import live
     from test_stereo_compile import PAIR, Graph, controller_of
 
@@ -1737,10 +1739,18 @@ def test_a_pair_whose_copy_is_not_confirmed_moving_is_not_held_on_the_route(monk
     agent, fake = live_agent(PairMoves(Graph(PAIR, unconfirmed={2})))
     status, answer = call(agent, "POST", "/live/move", json=body)
     assert status == 502 and answer["code"] == "not_held"
-    assert answer["reason"].endswith("so 'comp' was put back in front of it; 'comp_to_stereo' may still move: "
-                                     "read /live")
+    assert answer["reason"].endswith("so 'comp' was put back in front of it: either nothing moved, or 'comp' "
+                                     "and its copy moved together: read /live")
     assert fake.graph.chain == PAIR
     assert call(agent, "GET", "/live/log")[1]["log"] == []
+
+    for fail, unconfirmed in (({2, 3}, set()), ({2}, {3})):
+        agent, fake = live_agent(PairMoves(Graph(PAIR, fail=fail, unconfirmed=unconfirmed)))
+        status, answer = call(agent, "POST", "/live/move", json=body)
+        assert status == 502 and answer.get("code") == "not_held", (fail, unconfirmed, answer)
+        assert "the two are apart" in answer["reason"] and "move or remove 'comp_to_stereo'" in answer["reason"]
+        assert fake.graph.chain == ["comp_to_stereo", "eq", "comp", "board_send"]
+        assert call(agent, "GET", "/live/log")[1]["log"] == []
 
     agent, fake = live_agent(PairMoves(Graph(PAIR, fail={2})))
     status, answer = call(agent, "POST", "/live/move", json=body)
@@ -1772,6 +1782,48 @@ def test_a_batch_of_parameters_sushi_does_not_hold_yet_keeps_code_not_held():
     fake.fail, fake.fail_on = LiveError("Sushi would not set it"), "set_parameter"
     status, answer = call(agent, "POST", "/live/parameters", json=body)
     assert status == 502 and "code" not in answer, "a refusal is certain: no `not_held`"
+
+
+@pytest.mark.parametrize("put_back, said", [
+    ("refused", "Sushi would not set it"),
+    ("unconfirmed", "Sushi did not confirm the command within 5s, so it may or may not have been applied"),
+    ("done", None),
+])
+def test_a_batch_of_parameters_with_one_not_put_back_is_not_held(put_back, said):
+    """`POST /live/parameters` with Mix set, Size refused, and Mix's put-back
+    failing: Mix is left changed, or perhaps changed, whatever Size's own
+    502 was, so the answer is `not_held` either way (#367's review). A
+    put-back that works leaves the rig as it was: the refusal, uncoded."""
+    from sushi_rig.live import LiveError, LiveUncertain
+
+    class Batch(FakeLive):
+        def __init__(self):
+            super().__init__()
+            self.info["reverb"]["Size"] = {"automatable": True, "value": 0.2,
+                                           "min_domain_value": 0.0, "max_domain_value": 1.0}
+            self.sets = 0
+
+        def set_parameter(self, connection, processor, parameter, value):
+            self._enter("set_parameter", connection, processor, parameter, value)
+            self.sets += 1
+            if self.sets == 2:
+                raise LiveError("Sushi would not set Size")
+            if self.sets == 3 and put_back != "done":
+                raise (LiveError if put_back == "refused" else LiveUncertain)(said)
+            self.info[processor][parameter]["value"] = value
+
+    agent, fake = live_agent(Batch())
+    status, answer = call(agent, "POST", "/live/parameters",
+                          json={"processor": "reverb", "parameters": {"Mix": 0.5, "Size": 0.9}})
+    assert call(agent, "GET", "/live/log")[1]["log"] == []
+    if put_back == "done":
+        assert status == 502 and "code" not in answer, answer
+        assert answer["reason"] == "reverb Size: Sushi would not set Size; put back Mix as it was"
+        assert fake.info["reverb"]["Mix"]["value"] != 0.5, "put back"
+        return
+    assert status == 502 and answer.get("code") == "not_held", answer
+    assert answer["reason"] == f"reverb Size: Sushi would not set Size; could not put back Mix ({said}): read /live"
+    assert fake.info["reverb"]["Mix"]["value"] == 0.5, "left as the set left it"
 
 
 class _NeverConfirms:

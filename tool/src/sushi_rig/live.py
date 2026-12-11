@@ -69,6 +69,58 @@ def may_have_landed(exc: BaseException) -> bool:
     return isinstance(exc, SushiUnavailableError)
 
 
+def failure_words(exc: BaseException) -> str:
+    """How a stereo pair's error quotes a failure: our own words as they are,
+    anything else by its class too, as the agent's `_sushi` does. elkpy's
+    `SushiUnavailableError` has no words of its own: its str is its
+    arguments' tuple (#367's review)."""
+    return str(exc) if isinstance(exc, LiveError) else f"{type(exc).__name__}: {exc}"
+
+
+@dataclass(frozen=True)
+class PairEnd:
+    """One state a stereo pair's failed edit may have left the rig in.
+    `said` names it; `alone` follows it when it is the only state possible;
+    `fix` is what to do about it, when it is one of several."""
+    said: str
+    alone: str = ""
+    fix: str = ""
+
+
+AS_BEFORE = "as before"  # the one end a pair's failure is uncoded for
+
+
+def pair_failure(
+    done: str, exc: BaseException, undone: str, undoing: str, again: BaseException | None,
+    end: Callable[[bool, bool], str], ends: dict[str, PairEnd],
+) -> LiveError:
+    """The error for a stereo pair's edit whose second command failed with
+    `exc`, after an undo that worked (`again` None) or failed with `again`.
+
+    Sushi is taken to carry out commands in the order they are sent (not
+    seen on a real Sushi), so a second command that lands late lands before
+    the undo. `end(second, undone)` is the state left for the second command
+    landed or not and the undo landed or not. A command that worked landed,
+    one refused did not, and one that failed in a way that may have landed
+    (`may_have_landed`) may have done either. The error says every state
+    possible, in `ends`' order; it is a plain
+    `LiveError`, a refusal, only when the rig is certainly as it was
+    (`AS_BEFORE`), and `LiveUncertain` (502 `not_held`) otherwise (#367's
+    review)."""
+    seconds = (False, True) if may_have_landed(exc) else (False,)
+    undos = (True,) if again is None else (False, True) if may_have_landed(again) else (False,)
+    possible = {end(second, undo) for second in seconds for undo in undos}
+    names = [name for name in ends if name in possible]
+    text = (f"{done}, so {undone}" if again is None
+            else f"{done}, and {undoing} failed too ({failure_words(again)})")
+    if len(names) == 1:
+        text += f": {ends[names[0]].said}{ends[names[0]].alone}"
+    else:
+        text += ": either " + ", or ".join(ends[name].said for name in names) + ": read /live"
+        text += "".join(f". If {ends[name].said}, {ends[name].fix}" for name in names if ends[name].fix)
+    return (LiveError if names == [AS_BEFORE] else LiveUncertain)(text)
+
+
 class LiveNotHeld(LiveUncertain):
     """A change Sushi answered and still does not hold after it was sent
     twice and read back (`_not_held`): it may yet be applied."""
@@ -1178,25 +1230,32 @@ def send_live_move(
                 send(c, command)
             except Exception as exc:  # noqa: BLE001 -- put the plugin back, then say so
                 head, copy = move.unit[0], move.unit[-1]
-                # The copy's move not confirmed may still land: then nothing
-                # is certain, and the error says so (`LiveUncertain`, #367).
-                unsure = may_have_landed(exc)
-                error = LiveUncertain if unsure else LiveError
-                what = (f"its copy to stereo {copy!r} was not confirmed ({exc})" if unsure
-                        else f"not its copy to stereo {copy!r} ({exc})")
-                still = f"; {copy!r} may still move: read /live" if unsure else ""
+                # `move.back` puts the plugin in front of its copy wherever
+                # the copy is: a copy's move that lands late has the two
+                # moved together. Every state possible is said (#367).
+                what = (f"its copy to stereo {copy!r} was not confirmed ({failure_words(exc)})"
+                        if may_have_landed(exc) else f"not its copy to stereo {copy!r} ({failure_words(exc)})")
+                ends = {
+                    AS_BEFORE: PairEnd("nothing moved"),
+                    "apart": PairEnd(
+                        "the two are apart",
+                        f", so the right channel is silent after {head!r} and {copy!r} folds what comes "
+                        f"before it. A copy with no plugin before it can be moved or removed: move or remove "
+                        f"{copy!r}, or restart the rig",
+                        f"move or remove {copy!r}, or restart the rig"),
+                    "together": PairEnd(f"{head!r} and its copy moved together"),
+                }
+                def end(copy_moved: bool, head_back: bool) -> str:
+                    return "together" if copy_moved else AS_BEFORE if head_back else "apart"
+                def fail(again: BaseException | None) -> LiveError:
+                    return pair_failure(
+                        f"moved {head!r} but {what}", exc, f"{head!r} was put back in front of it",
+                        f"putting {head!r} back in front of it", again, end, ends)
                 try:
                     send(c, move.back)
                 except Exception as again:  # noqa: BLE001
-                    raise error(
-                        f"moved {head!r} but {what}, and putting "
-                        f"{head!r} back in front of it failed too ({again}): the two are apart, so the "
-                        f"right channel is silent after {head!r} and {copy!r} folds what comes before it. "
-                        f"A copy with no plugin before it can be moved or removed: move or remove "
-                        f"{copy!r}, or restart the rig{still}") from again
-                raise error(
-                    f"moved {head!r} but {what}, so {head!r} was put "
-                    f"back in front of it{still or ': nothing moved'}") from exc
+                    raise fail(again) from again
+                raise fail(None) from exc
     return replace(move, outcome="moved")
 
 
