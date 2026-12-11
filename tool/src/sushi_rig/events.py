@@ -52,8 +52,11 @@ s, and one address may hold `MAX_PER_PEER` streams. Changes that come while
 a stream is writing, or within `GAP` of its last event, are sent together as
 one event: a pedal swept through a hundred
 values is a few events a second, not a hundred, and each page polls at
-most that often. A stream sends a comment every `HEARTBEAT` seconds, which
-keeps a proxy from timing it out and finds a client that has gone. At most
+most that often. A quiet stream sends a `heartbeat` event every `HEARTBEAT`
+seconds, which keeps a proxy from timing it out, finds a client that has
+gone, and tells the page its stream is still there: an EventSource hands a
+page named events, never a comment, and one left open with nothing on it
+(its far end gone without closing) is the page's to give up. At most
 `MAX_STREAMS` are open at once; past it, 503. On shutdown (`close`) every
 stream is woken and ends, so aiohttp's wait for its handlers does not wait
 for them.
@@ -71,8 +74,10 @@ from typing import Any
 # guess, not measured on the rig: short against "well under a second", long
 # against a /live read on the rig (hundreds of Sushi calls).
 GAP = 0.25
-# A comment line this often keeps a quiet stream open through a proxy and
-# finds a client that has gone without closing.
+# A `heartbeat` event this often keeps a quiet stream open through a proxy,
+# finds a client that has gone without closing, and tells the page the
+# stream is still there (it gives up one with nothing on it for 30 polls:
+# rig.js `STREAM_QUIET_POLLS`, the review of #356).
 HEARTBEAT = 15.0
 # How often a quiet stream looks whether its client has gone, so a closed
 # tab's handler ends within this, not at the next heartbeat.
@@ -251,4 +256,7 @@ def opening(seq: int) -> bytes:
     return f"retry: {RETRY_MS}\n\n".encode("ascii") + event("hello", {"seq": seq}, seq)
 
 
-HEARTBEAT_LINE = b": still here\n\n"
+# A named event, not a comment, which an EventSource never hands the page;
+# no `id`, as it is no change, so a reconnect's Last-Event-ID is the last
+# change's. Its data is `{}`.
+HEARTBEAT_LINE = event("heartbeat", {})

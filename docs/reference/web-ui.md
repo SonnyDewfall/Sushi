@@ -765,9 +765,19 @@ failure it is. `/live` is a full read of Sushi, on the laptop that plays, so
 while the agent's push stream (`/events`) is open the poll reads it every 5
 s (`R.LIVE_STREAM_MS`, `R.pollReadsLive`; the rig review of 4 Dec 2026, A3):
 the agent pushes every change it makes or hears, a CC Sushi maps included,
-and a push reads `/live` at once, as does a gesture of the page's own. With
+and a push reads `/live` at once, as does a gesture of the page's own. A
+poll starts a second after the last one ends, so the read is due a second
+short of the 5 s and comes by then and one poll's own time. With
 the stream down, or no good answer of this run held, it reads it every
-second as before. A change Sushi makes that the agent neither makes nor
+second as before. The stream counts only while the agent is heard on it
+(`R.streamHeard`): its `hello` as it opens, each `changed`, and on a quiet
+stream a `heartbeat` every 15 s. One left open with nothing on it for 30
+polls (a phone that roamed off the Wi-Fi, a laptop gone without closing the
+connection, which an EventSource reports as open for as long as its socket
+is) is taken for gone, `/live` read every second, and opened again; a quiet
+stream that is fine has had two heartbeats by then and is kept. The
+stream's first open reads the rig at once when a read of it began before the
+stream was there to say what changed since. A change Sushi makes that the agent neither makes nor
 hears (a MIDI device linked to Sushi by hand, which the agent does not
 listen to) shows up to 5 s late, and so does Sushi going quiet
 ("Sushi unreachable"), which no one pushes: a crash the supervisor records

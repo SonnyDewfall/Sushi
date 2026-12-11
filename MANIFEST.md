@@ -11305,8 +11305,39 @@ a moment, until the push's read (a phone swipe's master was found so, in
 3 of 6 runs of a few tests together, and in none without A3). The held read's poll is now the one checked (`liveSeq`);
 the amp, read every poll, is checked against the poll. Test: a bypass
 whose push does not come stays as sent through such a poll, and the read
-within 5 s has it. **Not run** on the rig: the saving in CPU is not
-measured. *(2026-12-09)*
+within 5 s has it. From the review: a poll starts a second after the last
+ends, so the read was due by 6 s, not 5; it is now due a second sooner
+(`pollReadsLive`'s `pollMs`), and comes by 5 s and one poll's own time.
+"Streaming" was the EventSource being open, and one left open with
+nothing on it (a phone that roamed, a laptop gone without closing) held
+the page at 5 s for as long as it stayed so: the agent's 15 s heartbeat is
+a comment, which a page never sees. The stream now counts while the agent
+is heard on it (its `hello`, each `changed`), and one quiet for 30 polls is
+taken for gone (`R.streamHeard`, `R.STREAM_QUIET_POLLS`): `/live` every
+second, and the stream opened again. Polls, not the clock, so a clock that
+jumps is not 30 s of nothing. **The agent changed too:** its heartbeat,
+every 15 s of quiet, is a named event, `heartbeat` (`data: {}`, no `id`),
+not a comment (events.py `HEARTBEAT_LINE`), so a quiet stream that is fine
+is heard on and kept. The
+stream's first open reads the rig too when a read began before it was
+there. Two more tests changed the fake Sushi and passed on a push that
+happened to follow something else (the master's limiter bypassed after an
+add, a pedal's volume): they push, as the agent does; and Sushi gone quiet
+in the states the desk holds still for waits 7 s, as its own test does,
+since nothing pushes it. Found by reading every place a test changes the
+fake, and each shown to fail with the read at 60 s and to pass with its
+push. Tests: the agent's heartbeat as a named event, again after a change
+(times out with the comment); a quiet stream with heartbeats kept past 40
+polls, never opened again, `/live` every 5 s (fails both with the comment
+and with the page not listening for it); the decisions; a stream that says hello and then nothing,
+read every 5 s, opened again after 30 polls, and read every second while
+the new one says nothing (it fails without the change at the reopen, and,
+reopened but still counted as streaming, at the second's read); and the
+delay bypassed at the fake while the stream is held back, shown as it
+opens with the page's clock stopped (it fails without the first open's
+read). **Not
+run** on the rig: the saving in CPU is not measured, and no phone has
+roamed with the page open. *(2026-12-09; the review, 2026-12-11)*
 
 **Undo is read once this page's writes have landed, not mid-drag.** *Fixed.*
 The page reads `GET /undo` again once its writes pause for 150 ms
@@ -11323,7 +11354,18 @@ another device makes meanwhile shows on the key once it ends. Test: a
 dial's drag with one write held 600 ms before it goes: no read of `/undo`
 from the first write sent to the last landed, and the first after it at
 least 150 ms on (failed 3 of 3 without the change, a read mid-drag).
-**Not run** on the rig. *(2026-12-11)*
+From the review: a write in flight held the read back for as long as it
+hung (a POST stuck on a dead phone connection, a long switch), so a change
+another device made meanwhile never reached the key; one held 6 s kept it
+stale throughout. A write now holds the read back for 3 s from when it was
+sent (`UNDO_WAIT_MS`, `R.writesHoldUndo`), the bound a press already waits:
+the key is stale no longer than that and a poll. Tests: the decision; a
+bypass of this page's held unanswered, another device's change named on
+the key after 3 s and a poll (4.3 s in 3 of 3 runs), not at 2 s (failed 3
+of 3 without the bound). *Known, not fixed here:* the same stuck write
+holds a push's read back for as long as it hangs (`settlePush` waits
+while any write is in flight), so the page shows another device's changes
+only at the 5 s read meanwhile. **Not run** on the rig. *(2026-12-11)*
 
 **Skins: Rack in its own sheet (the UI plan's pull request 16).** *Changed.*
 A skin is a stylesheet chosen per browser, loaded after `style.css`. Rack,
