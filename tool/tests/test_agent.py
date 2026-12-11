@@ -1653,11 +1653,12 @@ def test_a_change_sushi_refused_or_did_not_confirm_is_a_bad_gateway_and_not_logg
     cannot hold a change that never happened."""
     from sushi_rig.live import LiveError
 
+    said = "Sushi did not confirm the command within 5s, and reading it back shows it was not applied"
     agent, fake = live_agent()
-    fake.fail, fake.fail_on = LiveError("Sushi did not confirm the command within 5s"), fails
+    fake.fail, fake.fail_on = LiveError(said), fails
     status, answer = call(agent, "POST", path, json=body)
     assert status == 502
-    assert answer["reason"] == "Sushi did not confirm the command within 5s"
+    assert answer["reason"] == said
     assert "code" not in answer, "a refusal is certain: no `not_held` (#359's review)"
     assert call(agent, "GET", "/live/log")[1]["log"] == []
     assert call(agent, "GET", "/health")[1]["agent"]["last_error"]["kind"] == "live"
@@ -1687,6 +1688,64 @@ def test_a_change_sushi_does_not_hold_yet_is_a_bad_gateway_with_code_not_held(pa
     assert call(agent, "GET", "/live/log")[1]["log"] == []
     last = call(agent, "GET", "/health")[1]["agent"]["last_error"]
     assert last["kind"] == "live" and last["message"] == said
+
+
+@pytest.mark.parametrize("path, body, fails", [
+    ("/live/parameter", {"processor": "reverb", "parameter": "Mix", "value": 0.5}, "set_parameter"),
+    ("/live/bypass", {"processor": "drive", "bypassed": False}, "set_bypass"),
+    ("/live/move", {"processor": "drive", "direction": "up"}, "move"),
+])
+def test_a_change_sushi_did_not_confirm_and_cannot_be_read_back_is_not_held(path, body, fails):
+    """The twin of the refusal above (#366's review): not confirmed in time
+    with a reading that could not tell (`LiveUncertain`) may or may not have
+    been applied, so it is `not_held`; otherwise as a refusal: 502 with the
+    reason, nothing logged, remembered for /health."""
+    from sushi_rig.live import LiveUncertain
+
+    said = "Sushi did not confirm the command within 5s, so it may or may not have been applied"
+    agent, fake = live_agent()
+    fake.fail, fake.fail_on = LiveUncertain(said), fails
+    status, answer = call(agent, "POST", path, json=body)
+    assert status == 502
+    assert answer["code"] == "not_held" and answer["reason"] == said
+    assert call(agent, "GET", "/live/log")[1]["log"] == []
+    last = call(agent, "GET", "/health")[1]["agent"]["last_error"]
+    assert last["kind"] == "live" and last["message"] == said
+
+
+def test_a_pair_whose_copy_is_not_confirmed_moving_is_not_held_on_the_route(monkeypatch):
+    """#367: a move of a plugin and its copy to stereo whose copy's command
+    Sushi did not confirm, through the route and the real `send_live_move`:
+    the plugin is put back, and the copy may still move, so 502 `not_held`
+    saying so. A copy's move Sushi refused is certain: the old words,
+    uncoded."""
+    from sushi_rig import live
+    from test_stereo_compile import PAIR, Graph, controller_of
+
+    monkeypatch.setattr(live, "CONFIRM_TIMEOUT", 0.05)
+
+    class PairMoves(FakeLive):
+        def __init__(self, graph):
+            super().__init__()
+            self.graph, self.chain = graph, list(graph.chain)
+
+        def send_move(self, connection, move):
+            self._enter("move", connection, move.processor, move.direction)
+            return live.send_live_move(move, controller=controller_of(self.graph))
+
+    body = {"processor": "comp", "direction": "down"}
+    agent, fake = live_agent(PairMoves(Graph(PAIR, unconfirmed={2})))
+    status, answer = call(agent, "POST", "/live/move", json=body)
+    assert status == 502 and answer["code"] == "not_held"
+    assert answer["reason"].endswith("so 'comp' was put back in front of it; 'comp_to_stereo' may still move: "
+                                     "read /live")
+    assert fake.graph.chain == PAIR
+    assert call(agent, "GET", "/live/log")[1]["log"] == []
+
+    agent, fake = live_agent(PairMoves(Graph(PAIR, fail={2})))
+    status, answer = call(agent, "POST", "/live/move", json=body)
+    assert status == 502 and "code" not in answer, "a refusal is certain: no `not_held`"
+    assert answer["reason"].endswith("so 'comp' was put back in front of it: nothing moved")
 
 
 def test_a_batch_of_parameters_sushi_does_not_hold_yet_keeps_code_not_held():

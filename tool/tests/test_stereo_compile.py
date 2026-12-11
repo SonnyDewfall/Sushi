@@ -407,12 +407,14 @@ def test_the_refusals_for_a_copy_read_as_one_sentence():
 
 class Graph:
     """Sushi's audio graph as the live calls use it, over one track's chain
-    by id, failing the commands numbered in `fail` (1 = the first command)."""
+    by id, failing the commands numbered in `fail` (1 = the first command),
+    and never confirming nor carrying out those in `unconfirmed`, whose
+    read-back cannot tell (no chain to read here): may or may not."""
 
-    def __init__(self, chain, fail=()):
+    def __init__(self, chain, fail=(), unconfirmed=()):
         self.ids = {"board": 1, **{name: i + 2 for i, name in enumerate(chain)}}
         self.chain = list(chain)
-        self.fail, self.count = set(fail), 0
+        self.fail, self.unconfirmed, self.count = set(fail), set(unconfirmed), 0
 
     def _name(self, processor_id):
         return next(n for n, i in self.ids.items() if i == processor_id)
@@ -421,6 +423,8 @@ class Graph:
         from types import SimpleNamespace
 
         self.count += 1
+        if self.count in self.unconfirmed:
+            return SimpleNamespace(is_set=lambda: False, error=False)
         return SimpleNamespace(is_set=lambda: True, error=self.count in self.fail)
 
     def _place(self, name, before, add_to_back):
@@ -431,7 +435,7 @@ class Graph:
 
     def move_processor_on_track(self, processor, source_track, dest_track, before, add_to_back):
         answer = self._answer()
-        if not answer.error:
+        if answer.is_set() and not answer.error:
             name = self._name(processor)
             self.chain.remove(name)
             self._place(name, before, add_to_back)
@@ -439,14 +443,14 @@ class Graph:
 
     def create_processor_on_track(self, name, uid, path, processor_type, track_id, before_processor, add_to_back):
         answer = self._answer()
-        if not answer.error:
+        if answer.is_set() and not answer.error:
             self.ids[name] = max(self.ids.values()) + 1
             self._place(name, before_processor, add_to_back)
         return answer
 
     def delete_processor_from_track(self, processor, track):
         answer = self._answer()
-        if not answer.error:
+        if answer.is_set() and not answer.error:
             self.chain.remove(self._name(processor))
         return answer
 
@@ -546,6 +550,82 @@ def test_a_remove_whose_plugin_and_undo_both_fail_says_the_plugin_is_alone():
     with pytest.raises(LiveError, match="'comp' is on 'board' without its copy"):
         _remove_with_copy("unused", controller_of(graph), _removal(graph))
     assert graph.chain == ["comp", "eq", "board_send"]
+
+
+# #367: the second command not confirmed may still land, so "nothing
+# moved / was added / was removed" is not said of it: the error is
+# `LiveUncertain` (the agent's 502 `not_held`) and says what may still
+# change. A certain failure keeps its words, uncoded.
+
+@pytest.fixture
+def quick_confirm(monkeypatch):
+    from sushi_rig import live
+
+    monkeypatch.setattr(live, "CONFIRM_TIMEOUT", 0.05)
+
+
+def test_a_move_whose_copy_is_not_confirmed_says_the_copy_may_still_move(quick_confirm):
+    from sushi_rig.live import LiveError, LiveUncertain
+
+    graph = Graph(PAIR, unconfirmed={2})
+    with pytest.raises(LiveUncertain) as caught:
+        _move(graph, "comp", 1)
+    assert str(caught.value) == (
+        "moved 'comp' but its copy to stereo 'comp_to_stereo' was not confirmed (Sushi did not confirm the "
+        "command within 0.05s, so it may or may not have been applied), so 'comp' was put back in front of "
+        "it; 'comp_to_stereo' may still move: read /live")
+    assert graph.chain == PAIR
+    with pytest.raises(LiveError, match="nothing moved$") as caught:
+        _move(Graph(PAIR, fail={2}), "comp", 1)
+    assert not isinstance(caught.value, LiveUncertain), "a refusal is certain"
+
+
+def test_an_add_whose_copy_is_not_confirmed_says_the_copy_may_still_be_added(quick_confirm):
+    pytest.importorskip("elkpy")
+    from sushi_rig.agent import _add_with_copy
+    from sushi_rig.live import LiveError, LiveUncertain
+
+    graph = Graph(PAIR, unconfirmed={2})
+    with pytest.raises(LiveUncertain) as caught:
+        _add_with_copy("unused", controller_of(graph), _addition(graph))
+    assert str(caught.value) == (
+        "added 'drive' but its copy to stereo 'drive_to_stereo' was not confirmed (Sushi did not confirm the "
+        "command within 0.05s, so it may or may not have been applied), so 'drive' was removed again; "
+        "'drive_to_stereo' may still be added: read /live")
+    assert graph.chain == PAIR
+    graph = Graph(PAIR, fail={2})
+    with pytest.raises(LiveError, match="nothing was added$") as caught:
+        _add_with_copy("unused", controller_of(graph), _addition(graph))
+    assert not isinstance(caught.value, LiveUncertain), "a refusal is certain"
+
+
+def test_a_remove_whose_plugin_is_not_confirmed_says_the_plugin_may_still_go(quick_confirm):
+    pytest.importorskip("elkpy")
+    from sushi_rig.agent import _remove_with_copy
+    from sushi_rig.live import LiveError, LiveUncertain
+
+    graph = Graph(PAIR, unconfirmed={2})
+    with pytest.raises(LiveUncertain) as caught:
+        _remove_with_copy("unused", controller_of(graph), _removal(graph))
+    assert str(caught.value) == (
+        "removed 'comp''s copy to stereo 'comp_to_stereo' but 'comp''s removal was not confirmed (Sushi did "
+        "not confirm the command within 0.05s, so it may or may not have been applied), so the copy was put "
+        "back; 'comp' may still be removed: read /live")
+    assert graph.chain == PAIR
+    graph = Graph(PAIR, fail={2})
+    with pytest.raises(LiveError, match="nothing was removed$") as caught:
+        _remove_with_copy("unused", controller_of(graph), _removal(graph))
+    assert not isinstance(caught.value, LiveUncertain), "a refusal is certain"
+
+
+def test_a_pair_whose_second_command_and_undo_both_fail_says_so_and_may_still_change(quick_confirm):
+    """The second command not confirmed and the undo refused: the words of a
+    pair left apart, and what may still change."""
+    from sushi_rig.live import LiveUncertain
+
+    graph = Graph(PAIR, fail={3}, unconfirmed={2})
+    with pytest.raises(LiveUncertain, match="the two are apart.*; 'comp_to_stereo' may still move: read /live$"):
+        _move(graph, "comp", 1)
 
 
 def test_a_pair_moved_added_and_removed_through_the_fake_graph_stays_together():

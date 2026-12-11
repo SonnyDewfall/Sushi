@@ -544,8 +544,12 @@ went away, refused, or did not confirm the change, with the reason, and nothing
 is logged for it. A `502` whose change may or may not have landed carries
 `code: "not_held"`: a change not held after it was sent twice and read back, one
 Sushi did not confirm in time that a reading could not show unapplied
-(`live.LiveUncertain`), and Sushi going away once a change was under way. Any
-other `502` has no code: a refusal, certain, so a page can tell the two apart.
+(`live.LiveUncertain`), and Sushi going away once a change was under way. So
+does a move, add or remove of a plugin and its copy to stereo whose second
+command went that way: the first is undone as before, and the answer says
+what may still change ("…; 'x_to_stereo' may still move: read /live")
+rather than that nothing did. Any other `502` has no code: a refusal,
+certain, so a page can tell the two apart.
 `500` means elkpy is not installed; `504` that Sushi did not
 answer within 20 seconds (`LIVE_TIMEOUT`), where the agent stops waiting and
 frees the next request, but the stuck call itself cannot be cancelled (its

@@ -11756,8 +11756,12 @@ now keeps it, as the dip does. A strict command Sushi did not confirm in
 time, with a reading that could not show it unapplied, is now
 `live.LiveUncertain` (of which `LiveNotHeld` is one), and Sushi going away
 once a change is under way is coded too: both `502` `not_held`. Read back
-unapplied, reported failed, or any other failure stays uncoded. Tests
-through the routes, the strict deadline through the real setters against a
-stand-in controller that never confirms: without the change, 9 of the 10
-new cases fail; the tenth pins that a bypass read back unapplied stays a
-refusal. *(2026-12-11)*
+unapplied, reported failed, or any other failure stays uncoded. A plugin
+and its copy to stereo moved, added or removed, whose second command may
+have landed, no longer says "nothing moved" (or added, or removed) once
+the first is undone: it is `not_held`, saying what may still change; a
+second command refused keeps its words, uncoded. Tests through the routes,
+the strict deadline through the real setters against a stand-in controller
+that never confirms, and each pair's wrapper against a stand-in graph:
+without the change, 17 of the 18 new cases fail; the one that passes pins
+that a bypass read back unapplied stays a refusal. *(2026-12-11)*

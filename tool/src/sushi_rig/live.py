@@ -54,6 +54,21 @@ class LiveUncertain(LiveError):
     that took a `LiveError` for a failure takes this one the same way."""
 
 
+def may_have_landed(exc: BaseException) -> bool:
+    """Whether a change that failed with `exc` may or may not have been
+    applied: not confirmed or not held (`LiveUncertain`), or Sushi gone
+    while it was sent (elkpy's `SushiUnavailableError`). Anything else is
+    certain: a refusal. For a two-command edit's second command, whose
+    "nothing changed" is only true of a certain failure (#367)."""
+    if isinstance(exc, LiveUncertain):
+        return True
+    try:
+        from elkpy.sushierrors import SushiUnavailableError
+    except ImportError:
+        return False
+    return isinstance(exc, SushiUnavailableError)
+
+
 class LiveNotHeld(LiveUncertain):
     """A change Sushi answered and still does not hold after it was sent
     twice and read back (`_not_held`): it may yet be applied."""
@@ -1163,18 +1178,25 @@ def send_live_move(
                 send(c, command)
             except Exception as exc:  # noqa: BLE001 -- put the plugin back, then say so
                 head, copy = move.unit[0], move.unit[-1]
+                # The copy's move not confirmed may still land: then nothing
+                # is certain, and the error says so (`LiveUncertain`, #367).
+                unsure = may_have_landed(exc)
+                error = LiveUncertain if unsure else LiveError
+                what = (f"its copy to stereo {copy!r} was not confirmed ({exc})" if unsure
+                        else f"not its copy to stereo {copy!r} ({exc})")
+                still = f"; {copy!r} may still move: read /live" if unsure else ""
                 try:
                     send(c, move.back)
                 except Exception as again:  # noqa: BLE001
-                    raise LiveError(
-                        f"moved {head!r} but not its copy to stereo {copy!r} ({exc}), and putting "
+                    raise error(
+                        f"moved {head!r} but {what}, and putting "
                         f"{head!r} back in front of it failed too ({again}): the two are apart, so the "
                         f"right channel is silent after {head!r} and {copy!r} folds what comes before it. "
                         f"A copy with no plugin before it can be moved or removed: move or remove "
-                        f"{copy!r}, or restart the rig") from again
-                raise LiveError(
-                    f"moved {head!r} but not its copy to stereo {copy!r} ({exc}), so {head!r} was put "
-                    "back in front of it: nothing moved") from exc
+                        f"{copy!r}, or restart the rig{still}") from again
+                raise error(
+                    f"moved {head!r} but {what}, so {head!r} was put "
+                    f"back in front of it{still or ': nothing moved'}") from exc
     return replace(move, outcome="moved")
 
 

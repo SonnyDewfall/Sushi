@@ -604,7 +604,8 @@ from . import events as events_module  # pushed changes (#139): GET /events
 from . import setlist as setlist_module  # setlists (#224): the songs C steps through
 from . import tuner as tuner_module  # the guitar's tuner (#58): GET /tuner
 from . import playlog as playlog_module  # the play log: what the rig did while it was played
-from .live import DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveError, LiveUncertain, Move, SushiNotAnswering
+from .live import (DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveError, LiveUncertain, Move, SushiNotAnswering,
+                   may_have_landed)
 from .live import is_send, is_tail, protected_processor
 from .rig import describe_rig
 from .save import NAME_PATTERN
@@ -2106,17 +2107,24 @@ def _add_with_copy(address: str, controller: Any, addition: "Addition") -> None:
         m.add_live_copy(addition.copy, addition.track_id, addition.before_id, addition.add_to_back,
                         address, controller)
     except Exception as exc:  # noqa: BLE001 -- undone, then said
+        # The copy's add not confirmed may still land: then nothing is
+        # certain, and the error says so (`LiveUncertain`, #367).
+        unsure = may_have_landed(exc)
+        error = LiveUncertain if unsure else LiveError
+        what = (f"its copy to stereo {addition.copy!r} was not confirmed ({exc})" if unsure
+                else f"not its copy to stereo {addition.copy!r} ({exc})")
+        still = f"; {addition.copy!r} may still be added: read /live" if unsure else ""
         try:
             m.remove_live_processor_named(addition.name, addition.track_id, address, controller)
         except Exception as again:  # noqa: BLE001
-            raise LiveError(
-                f"added {addition.name!r} but not its copy to stereo {addition.copy!r} ({exc}), and "
+            raise error(
+                f"added {addition.name!r} but {what}, and "
                 f"removing {addition.name!r} again failed too ({again}): {addition.name!r} is on "
                 f"{addition.track!r} without its copy, so the right channel is silent after it. "
-                f"Remove {addition.name!r}, or restart the rig") from again
-        raise LiveError(
-            f"added {addition.name!r} but not its copy to stereo {addition.copy!r} ({exc}), so "
-            f"{addition.name!r} was removed again: nothing was added") from exc
+                f"Remove {addition.name!r}, or restart the rig{still}") from again
+        raise error(
+            f"added {addition.name!r} but {what}, so "
+            f"{addition.name!r} was removed again{still or ': nothing was added'}") from exc
 
 
 def _remove_with_copy(address: str, controller: Any, removal: "Removal") -> None:
@@ -2133,18 +2141,25 @@ def _remove_with_copy(address: str, controller: Any, removal: "Removal") -> None
     try:
         m.remove_live_processor(removal.processor_id, removal.track_id, address, controller)
     except Exception as exc:  # noqa: BLE001 -- undone, then said
+        # The plugin's removal not confirmed may still land: then nothing is
+        # certain, and the error says so (`LiveUncertain`, #367).
+        unsure = may_have_landed(exc)
+        error = LiveUncertain if unsure else LiveError
+        what = (f"{removal.processor!r}'s removal was not confirmed ({exc})" if unsure
+                else f"not {removal.processor!r} ({exc})")
+        still = f"; {removal.processor!r} may still be removed: read /live" if unsure else ""
         try:
             m.add_live_copy(removal.copy, removal.track_id, removal.copy_before_id or 0,
                             removal.copy_before_id is None, address, controller)
         except Exception as again:  # noqa: BLE001
-            raise LiveError(
-                f"removed {removal.processor!r}'s copy to stereo {removal.copy!r} but not "
-                f"{removal.processor!r} ({exc}), and putting the copy back failed too ({again}): "
+            raise error(
+                f"removed {removal.processor!r}'s copy to stereo {removal.copy!r} but "
+                f"{what}, and putting the copy back failed too ({again}): "
                 f"{removal.processor!r} is on {removal.track!r} without its copy, so the right channel "
-                f"is silent after it. Remove {removal.processor!r} again, or restart the rig") from again
-        raise LiveError(
-            f"removed {removal.processor!r}'s copy to stereo {removal.copy!r} but not "
-            f"{removal.processor!r} ({exc}), so the copy was put back: nothing was removed") from exc
+                f"is silent after it. Remove {removal.processor!r} again, or restart the rig{still}") from again
+        raise error(
+            f"removed {removal.processor!r}'s copy to stereo {removal.copy!r} but "
+            f"{what}, so the copy was put back{still or ': nothing was removed'}") from exc
 
 
 def _changes_sushi(method):
