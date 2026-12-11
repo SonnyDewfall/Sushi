@@ -130,11 +130,20 @@ def fake_launch(monkeypatch, tmp_path):
     return calls
 
 
-def test_a_qpwgraph_that_stays_up_is_accepted_first_time(fake_launch, tmp_path):
-    from sushi_rig.qpwgraph import start_qpwgraph
+def _launched_and_kept(child, root, env, logs, attempts, settle):
+    """qpwgraph started and kept as a start does it: `launch_qpwgraph`, then
+    `keep_qpwgraph` from the moment it was launched."""
+    import time
 
+    launched = time.monotonic()
+    proc = qpwgraph.launch_qpwgraph(child, root, env, logs)
+    return None if proc is None else qpwgraph.keep_qpwgraph(
+        proc, child, root, env, logs, since=launched, attempts=attempts, settle=settle)
+
+
+def test_a_qpwgraph_that_stays_up_is_accepted_first_time(fake_launch, tmp_path):
     fake_launch["outcomes"] = [False]
-    proc = start_qpwgraph(
+    proc = _launched_and_kept(
         {"command": ["qpwgraph"], "env_unset": []}, tmp_path, {}, tmp_path,
         attempts=3, settle=0,
     )
@@ -146,10 +155,8 @@ def test_a_silent_exit_is_retried_rather_than_warned_about(fake_launch, tmp_path
     """qpwgraph exits with status 2 and writes nothing at all. Warning the user
     and carrying on leaves them with no audio; trying again usually just
     works."""
-    from sushi_rig.qpwgraph import start_qpwgraph
-
     fake_launch["outcomes"] = [True, True, False]
-    proc = start_qpwgraph(
+    proc = _launched_and_kept(
         {"command": ["qpwgraph"], "env_unset": []}, tmp_path, {}, tmp_path,
         attempts=3, settle=0,
     )
@@ -160,10 +167,8 @@ def test_a_silent_exit_is_retried_rather_than_warned_about(fake_launch, tmp_path
 def test_every_attempt_clears_the_lock_first(fake_launch, tmp_path):
     """A failed attempt can leave a socket of its own, which would then block
     the next one — so clearing has to happen per attempt, not once up front."""
-    from sushi_rig.qpwgraph import start_qpwgraph
-
     fake_launch["outcomes"] = [True, True, False]
-    start_qpwgraph(
+    _launched_and_kept(
         {"command": ["qpwgraph"], "env_unset": []}, tmp_path, {}, tmp_path,
         attempts=3, settle=0,
     )
@@ -173,10 +178,8 @@ def test_every_attempt_clears_the_lock_first(fake_launch, tmp_path):
 def test_giving_up_is_reported_rather_than_retried_forever(fake_launch, tmp_path):
     """Bounded: a patchbay that will not start should say so, not hang the
     start of the rig."""
-    from sushi_rig.qpwgraph import start_qpwgraph
-
     fake_launch["outcomes"] = [True, True, True]
-    proc = start_qpwgraph(
+    proc = _launched_and_kept(
         {"command": ["qpwgraph"], "env_unset": []}, tmp_path, {}, tmp_path,
         attempts=3, settle=0,
     )
@@ -328,3 +331,50 @@ def test_wait_for_links_gives_up_at_the_settle_and_names_what_is_missing(monkeyp
     assert qpwgraph.wait_for_links(wanted, lambda: NAMES, settle=0.0) == [
         ("Audient iD14:capture_AUX1", "sushi:audio_input_1")
     ]
+
+
+def test_keeping_qpwgraph_waits_only_what_is_left_of_its_watch(fake_launch, tmp_path, monkeypatch):
+    """The rig review's C2: the time spent starting the rest of the rig
+    since qpwgraph started counts towards its watch, so keeping it waits
+    only for the rest."""
+    from sushi_rig.qpwgraph import keep_qpwgraph
+
+    slept: list[float] = []
+    monkeypatch.setattr(qpwgraph.time, "monotonic", lambda: 101.0)
+    monkeypatch.setattr(qpwgraph.time, "sleep", slept.append)
+    proc = keep_qpwgraph(_FakeProc(False), {"command": ["qpwgraph"], "env_unset": []}, tmp_path, {},
+                         tmp_path, since=100.0, attempts=3, settle=1.3)
+    assert proc is not None and fake_launch["launched"] == 0
+    assert slept == [pytest.approx(0.3)], slept
+
+
+def test_keeping_a_qpwgraph_that_died_starts_it_again_in_the_rigs_group(monkeypatch, tmp_path):
+    from sushi_rig.qpwgraph import keep_qpwgraph
+
+    asked: list = []
+    outcomes = [True, False]
+
+    def launch(child, root, env, logs, process_group=None):
+        asked.append(process_group)
+        return _FakeProc(outcomes[len(asked) - 1])
+
+    monkeypatch.setattr(qpwgraph, "launch_qpwgraph", launch)
+    proc = keep_qpwgraph(_FakeProc(True), {"command": ["qpwgraph"]}, tmp_path, {}, tmp_path,
+                         since=0.0, attempts=3, settle=0.0, process_group=4242)
+    assert proc is not None and proc.poll() is None
+    assert asked == [4242, 4242], "two attempts after the first, each in the rig's group"
+
+
+def test_wait_for_links_looks_again_within_a_tenth_of_a_second(monkeypatch):
+    """The rig review's C2: a second look a whole second after the first was
+    most of a start whose amp's ports came up just after the first."""
+    wanted = [Link("x", "Audient iD14:capture_AUX0", "sushi", "sushi:audio_input_0")]
+    reads = iter([{}, {}, NAMES])
+    slept: list[float] = []
+    monkeypatch.setattr(
+        qpwgraph.subprocess, "run",
+        lambda *a, **k: SimpleNamespace(stdout=PW_LINK_LIST, stderr="", returncode=0),
+    )
+    monkeypatch.setattr(qpwgraph.time, "sleep", slept.append)
+    assert qpwgraph.wait_for_links(wanted, lambda: next(reads), settle=5.0) == []
+    assert len(slept) == 2 and max(slept) <= 0.1, slept

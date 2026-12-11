@@ -528,6 +528,7 @@ def exit_event(record: Mapping[str, Any]) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 
 _PHASES = (("preparing", "prepare"), ("starting qpwgraph", "qpwgraph"), ("waiting for sushi", "sushi_up"),
+           ("keeping qpwgraph", "qpwgraph_kept"),
            ("checking the patchbay", "links"), ("restoring the amp", "amp_knobs"), ("stopping", "stop"))
 
 

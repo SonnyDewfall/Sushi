@@ -7,7 +7,7 @@ which is why this much care is spent on a program that draws boxes and lines.
 It fails by exiting within a second with status 2 and writing nothing at all —
 no error, no crash, an empty log. Two causes are known and handled here; the
 rest is absorbed by verifying it stayed up and trying again. See
-`stop_existing_qpwgraph` and `start_qpwgraph`.
+`stop_existing_qpwgraph`, `launch_qpwgraph` and `keep_qpwgraph`.
 
 This is issue #14, and the flakiness is upstream's. What this module guarantees
 is that the patchbay either works or says so.
@@ -27,9 +27,9 @@ from .procs import stop_signals_preexec
 # How long to wait for a killed qpwgraph to actually exit before starting ours.
 QPWGRAPH_EXIT_TIMEOUT = 5.0
 # How many times to try starting qpwgraph, and how long to watch each attempt
-# before believing it. See `start_qpwgraph`.
+# before believing it. See `keep_qpwgraph`.
 # How many times to try starting qpwgraph, and how long to watch each attempt
-# before believing it. See `start_qpwgraph`.
+# before believing it. See `keep_qpwgraph`.
 QPWGRAPH_ATTEMPTS = 3
 QPWGRAPH_SETTLE = 1.5
 
@@ -45,6 +45,14 @@ PATCHBAY_SETTLE = 10.0
 
 # A bound on each `pw-link` call, so a hung one cannot hold up startup.
 PATCHBAY_TIMEOUT = 2.0
+
+# How long `wait_for_links` sleeps between looks. Every start looked twice
+# when Carla's ports were not up at the first look, so the second second of
+# a start was mostly this sleep; 0.1 s finds the links within about a tenth
+# of a second of their being made (the rig review's C2). Each look is a
+# `pw-link -l` and a `pw-dump`, so a start whose links never come makes a
+# few a second for `PATCHBAY_SETTLE`, where it made one.
+LINKS_POLL = 0.1
 
 
 class GraphUnreadable(OSError):
@@ -136,7 +144,7 @@ def wait_for_links(
         missing = unmade_links(wanted, read_names(), result.stdout)
         if not missing or time.monotonic() >= deadline:
             return missing
-        time.sleep(1.0)
+        time.sleep(LINKS_POLL)
 
 
 # How long to wait for Sushi's gRPC to start accepting connections.
@@ -204,21 +212,57 @@ def stop_existing_qpwgraph(timeout: float = QPWGRAPH_EXIT_TIMEOUT) -> None:
             pass
 
 
-def start_qpwgraph(
+def launch_qpwgraph(
     child: dict[str, Any],
     root: Path,
     env: dict[str, str],
     logs: Path,
-    attempts: int = QPWGRAPH_ATTEMPTS,
-    settle: float = QPWGRAPH_SETTLE,
     process_group: int | None = None,
 ) -> subprocess.Popen | None:
-    """Start qpwgraph, and keep trying until it actually stays up.
+    """Start qpwgraph once, returning at once: clear any qpwgraph and its
+    socket (`stop_existing_qpwgraph`), then start ours. None if it cannot be
+    executed. Whether it stays up is `keep_qpwgraph`'s to see, later, so
+    that a start can start the rest of the rig while it watches (the rig
+    review's C2).
 
     `process_group` is the rig's group when the agent starts it (#29): the
     agent is not the group's leader, so each child is put into the group the
     agent holds rather than inheriting the agent's own. None inherits, which
-    is what the forked supervisor wants, being the leader itself.
+    is what the forked supervisor wants, being the leader itself."""
+    child_env = dict(env)
+    for key in child.get("env_unset", ()):
+        child_env.pop(key, None)
+    stop_existing_qpwgraph()
+    with open(logs / "qpwgraph.log", "wb") as sink:
+        try:
+            return subprocess.Popen(
+                child["command"], cwd=root, env=child_env,
+                stdin=subprocess.DEVNULL, stdout=sink, stderr=sink,
+                preexec_fn=stop_signals_preexec(),  # #236
+                **({} if process_group is None else {"process_group": process_group}),
+            )
+        except OSError:
+            return None
+
+
+def keep_qpwgraph(
+    proc: subprocess.Popen,
+    child: dict[str, Any],
+    root: Path,
+    env: dict[str, str],
+    logs: Path,
+    *,
+    since: float,
+    attempts: int = QPWGRAPH_ATTEMPTS,
+    settle: float = QPWGRAPH_SETTLE,
+    process_group: int | None = None,
+) -> subprocess.Popen | None:
+    """A qpwgraph `launch_qpwgraph` started at `since` (`time.monotonic()`),
+    once it has stayed up `settle` seconds from then, or the next attempt's,
+    up to `attempts` in all; None when none stays up. Only what is left of
+    the first settle is waited for, so time spent starting the rest of the
+    rig meanwhile counts towards it. A retry is watched for its whole
+    settle.
 
     qpwgraph fails to start far more often than anything else here, and always
     the same way: it exits within a second or so with status 2, writing nothing
@@ -235,26 +279,17 @@ def start_qpwgraph(
     chase the rest.
 
     So: verify rather than assume, and retry rather than warn. Every attempt
-    clears the socket first, because a failed attempt can leave one of its own.
-    An honest bounded retry turns a silently broken patchbay into either a
-    working one or a loud message, which is the outcome that actually matters.
-    """
-    child_env = dict(env)
-    for key in child.get("env_unset", ()):
-        child_env.pop(key, None)
-
-    for attempt in range(attempts):
-        stop_existing_qpwgraph()
-        with open(logs / "qpwgraph.log", "wb") as sink:
-            try:
-                proc = subprocess.Popen(
-                    child["command"], cwd=root, env=child_env,
-                    stdin=subprocess.DEVNULL, stdout=sink, stderr=sink,
-                    preexec_fn=stop_signals_preexec(),  # #236
-                    **({} if process_group is None else {"process_group": process_group}),
-                )
-            except OSError:
-                return None
+    clears the socket first (`launch_qpwgraph`), because a failed attempt can
+    leave one of its own. An honest bounded retry turns a silently broken
+    patchbay into either a working one or a loud message, which is the
+    outcome that actually matters."""
+    time.sleep(max(0.0, since + settle - time.monotonic()))
+    if proc.poll() is None:
+        return proc
+    for _ in range(attempts - 1):
+        proc = launch_qpwgraph(child, root, env, logs, process_group=process_group)
+        if proc is None:
+            return None
         time.sleep(settle)
         if proc.poll() is None:
             return proc

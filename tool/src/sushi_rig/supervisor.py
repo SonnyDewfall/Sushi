@@ -102,7 +102,7 @@ from .paths import log_dir
 from .procs import (
     SHUTDOWN_STEPS, group_members, pgid_alive, stop_group, stop_recorded, stop_signals_preexec, threads_of,
 )
-from .qpwgraph import start_qpwgraph
+from .qpwgraph import keep_qpwgraph, launch_qpwgraph
 from .state import read_state, write_state
 
 # How often the agent looks at its children. A crash is in /health within
@@ -554,7 +554,10 @@ class World:
     # Why a restart must not stop the rig (`rig.restart_plugins_refusal`).
     restart_refusal: Callable[..., "str | None"] = rig_module.restart_plugins_refusal
     spawn: Callable[..., subprocess.Popen] = _spawn
-    start_qpwgraph: Callable[..., "subprocess.Popen | None"] = start_qpwgraph
+    # qpwgraph started, and then seen to stay up while the rest starts
+    # (`rig.start_children`, the rig review's C2).
+    launch_qpwgraph: Callable[..., "subprocess.Popen | None"] = launch_qpwgraph
+    keep_qpwgraph: Callable[..., "subprocess.Popen | None"] = keep_qpwgraph
     sushi_ready: Callable[["Callable[[], bool] | None"], bool] = rig_module.sushi_ready
     link_problems: Callable[[list, Path, set, bool], list[str]] = rig_module.link_problems
     replay_amp: Callable[[dict[str, float]], None] = rig_module._replay_amp
@@ -653,9 +656,14 @@ class Held:
         return self.holder.pid
 
     def add(self, name: str, proc: subprocess.Popen, log: Path | None) -> None:
-        # Called from the start's worker thread; a dict assignment, which the
-        # loop's snapshots (`list(...)`) never see half-done.
-        self.children[name] = Child(name, proc, log)
+        # Called from the start's worker thread. Kept in the plan's order,
+        # which the state file and /health show: qpwgraph is heard of after
+        # the children started while it was watched (the rig review's C2).
+        # A new dict, assigned whole, which the loop's snapshots
+        # (`list(...)`) never see half-done.
+        order = [entry["name"] for entry in self.launch.children]
+        added = {**self.children, name: Child(name, proc, log)}
+        self.children = {n: added[n] for n in sorted(added, key=lambda n: order.index(n) if n in order else len(order))}
 
     def provisional(self) -> dict[str, Any]:
         """A state record for what is running now: written as the state file
@@ -859,7 +867,8 @@ class Supervisor:
             _, problems, failure = await asyncio.to_thread(
                 rig_module.start_children, launch, env=env, logs=logs,
                 spawn=functools.partial(world.spawn, process_group=held.pgid),
-                start_qpwgraph=functools.partial(world.start_qpwgraph, process_group=held.pgid),
+                launch_qpwgraph=functools.partial(world.launch_qpwgraph, process_group=held.pgid),
+                keep_qpwgraph=functools.partial(world.keep_qpwgraph, process_group=held.pgid),
                 sushi_ready=world.sushi_ready,
                 link_problems=world.link_problems, replay_amp=world.replay_amp,
                 on_start=held.add, step=step, abandoned=abandoned.is_set,
@@ -1578,8 +1587,9 @@ class Supervisor:
         def reap() -> None:
             # A zombie still counts as a member of its group. The watch reaps
             # the children it knows; a start abandoned mid-step may have just
-            # started one it does not (qpwgraph, before `start_qpwgraph`
-            # returned it), so any child of ours in the group is reaped too.
+            # started one it does not (qpwgraph, before `keep_qpwgraph` kept
+            # it or after it started it again), so any child
+            # of ours in the group is reaped too.
             # Its exit status is lost to its Popen, which is a teardown's
             # to lose: these exits are the stop's.
             for proc in [held.holder, *(child.proc for child in list(held.children.values()))]:

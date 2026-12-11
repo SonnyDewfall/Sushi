@@ -123,6 +123,21 @@ and warns naming the pairs that were not: a channel whose source never reached
 it is silent while everything looks healthy, and that is said rather than
 discovered.
 
+qpwgraph is started first and watched for 1.5 s, since it can exit silently
+just after starting (#14), but the rest of the rig is started meanwhile
+(the rig review's C2): Sushi and the amp start, and Sushi's gRPC is waited
+for, while that watch runs, and only what is left of it is waited for after.
+A qpwgraph that died is started again, up to three attempts in all, as
+before; a start given up meanwhile stops there, with no links waited for.
+Its patchbay is activated, so the links of children up before it are
+expected to be made when it loads: **not yet watched on the rig**. The waits after poll faster too: Sushi's gRPC every 0.05 s
+(`procs.GRPC_POLL`, was 0.25), the patchbay's links every 0.1 s
+(`qpwgraph.LINKS_POLL`, was 1.0; each look is a `pw-link -l` and a
+`pw-dump`), Carla's OSC port every 0.05 s (`rig.CARLA_OSC_POLL`, was 0.2).
+The deadlines are unchanged. **Not timed on the rig**: the start was 2.1 to
+2.4 s there, and these are expected to take about 0.5 to 1.5 s off it (the
+review's estimate, a hypothesis).
+
 `up` starts everything and hands the prompt back — the rig is detached, so it
 survives closing the terminal. Child output goes to log files rather than your
 terminal; `status` prints the paths. It refuses to start a second rig on top of

@@ -2160,7 +2160,7 @@ def test_a_patchbay_that_will_not_stay_up_is_a_warning_not_a_failed_rig(
     monkeypatch.setattr(rig, "plan_children", lambda *a, **k: [{
         "name": "qpwgraph", "command": ["qpwgraph"], "optional": True,
     }])
-    monkeypatch.setattr(rig, "start_qpwgraph", lambda *a, **k: None)
+    monkeypatch.setattr(rig, "launch_qpwgraph", lambda *a, **k: None)
 
     assert rig.up(amp=False) == 0
 
@@ -2191,3 +2191,169 @@ def test_a_child_that_cannot_start_fails_up_and_takes_the_group_down_promptly(
         rig.up(amp=False)
     assert time.monotonic() - started < 3.0
     assert state_file.read_state() is None
+
+
+# --- qpwgraph watched while the rest starts (the rig review's C2) -----------
+
+
+class _StandIn:
+    """A started child that runs until killed."""
+
+    def __init__(self, name: str):
+        self.name, self.pid, self.returncode, self.killed = name, 0, None, False
+
+    def poll(self):
+        return -9 if self.killed else None
+
+    def kill(self):
+        self.killed = True
+
+    def wait(self, timeout=None):
+        return -9
+
+
+def _start_overlapped(tmp_path, *, ready=True, keep=lambda proc: proc, abandon_after=None, steps=None,
+                      abandon_in_keep=False, cannot_spawn=None):
+    """`start_children` over a plan of qpwgraph, Sushi and the amp, with
+    every step recorded in `events` as it happens."""
+    import time
+
+    events: list = []
+    made: dict[str, _StandIn] = {}
+    plan = [{"name": name, "command": [name], "optional": False} for name in ("qpwgraph", "sushi", "amp")]
+    launch = SimpleNamespace(root=tmp_path, children=plan, amp_model=None, amp_values={})
+
+    gave_up: list[bool] = []
+
+    def launch_qpwgraph(child, root, env, logs):
+        events.append(("launch", "qpwgraph", time.monotonic()))
+        made["qpwgraph"] = _StandIn("qpwgraph")
+        return made["qpwgraph"]
+
+    def keep_qpwgraph(proc, child, root, env, logs, *, since):
+        events.append(("keep", "qpwgraph", since))
+        if abandon_in_keep:
+            gave_up.append(True)  # the agent gave up while it was kept
+        return keep(proc)
+
+    def spawn(command, *, cwd, env, log):
+        if command[0] == cannot_spawn:
+            raise OSError(f"no {command[0]} (test)")
+        events.append(("spawn", command[0], time.monotonic()))
+        made[command[0]] = _StandIn(command[0])
+        return made[command[0]]
+
+    def sushi_ready(alive):
+        events.append(("grpc",))
+        time.sleep(0.2)  # Sushi loading: time qpwgraph's watch spends meanwhile
+        return ready
+
+    def link_problems(plan, root, running, rig_run):
+        events.append(("links", sorted(running)))
+        return []
+
+    def abandoned():
+        return bool(gave_up) or (abandon_after is not None and any(e[:2] == ("spawn", abandon_after) for e in events))
+
+    procs, problems, failure = rig.start_children(
+        launch, env={}, logs=tmp_path, spawn=spawn, launch_qpwgraph=launch_qpwgraph,
+        keep_qpwgraph=keep_qpwgraph, sushi_ready=sushi_ready, link_problems=link_problems,
+        replay_amp=lambda values: None, abandoned=abandoned,
+        on_start=lambda name, proc, log: events.append(("on_start", name)),
+        step=(steps.append if steps is not None else lambda doing: None),
+    )
+    return procs, problems, failure, events, made
+
+
+def test_sushi_and_the_amp_start_while_qpwgraph_is_watched(tmp_path):
+    """qpwgraph's 1.5 s watch for #14 came before anything else started, and
+    a start took it every time. It is started first and believed after
+    Sushi's gRPC is up: the watch overlaps the rest of the start. Once kept
+    it is handed on in the plan's place, and its links are checked."""
+    from sushi_rig.playlog import phase_name
+
+    steps: list[str] = []
+    procs, problems, failure, events, _ = _start_overlapped(tmp_path, steps=steps)
+    assert failure is None and problems == []
+    assert [phase_name(doing) for doing in steps] == [
+        "qpwgraph", "spawn_sushi", "spawn_amp", "sushi_up", "qpwgraph_kept", "links"], steps
+    assert [e[:2] for e in events] == [
+        ("launch", "qpwgraph"), ("spawn", "sushi"), ("on_start", "sushi"), ("spawn", "amp"),
+        ("on_start", "amp"), ("grpc",), ("keep", "qpwgraph"), ("on_start", "qpwgraph"),
+        ("links", ["amp", "qpwgraph", "sushi"])], events
+    launched = next(e[2] for e in events if e[0] == "launch")
+    since = next(e[2] for e in events if e[0] == "keep")
+    assert since == pytest.approx(launched, abs=0.05), "its watch counts from its start"
+    assert list(procs) == ["qpwgraph", "sushi", "amp"], "in the plan's order, as the state file had it"
+
+
+def test_a_qpwgraph_that_will_not_stay_up_while_the_rest_starts_is_the_patchbay_warning(tmp_path):
+    procs, problems, failure, events, _ = _start_overlapped(tmp_path, keep=lambda proc: None)
+    assert failure is None
+    assert problems == [rig.qpwgraph_problem(tmp_path)]
+    assert "qpwgraph" not in procs and ("on_start", "qpwgraph") not in events
+    assert not [e for e in events if e[0] == "links"], "no patchbay running, no links to check"
+
+
+def test_a_start_that_fails_before_qpwgraph_is_kept_hands_it_on_to_be_stopped(tmp_path):
+    """A qpwgraph not kept yet when the start fails is handed on with the
+    rest, which the caller stops; it is not left running unknown."""
+    procs, problems, failure, events, made = _start_overlapped(tmp_path, ready=False)
+    assert failure and "gRPC" in failure
+    assert procs["qpwgraph"] is made["qpwgraph"] and ("on_start", "qpwgraph") in events
+    assert not [e for e in events if e[0] == "keep"], "a failed start does not wait to believe it"
+
+
+def test_a_start_abandoned_before_qpwgraph_is_kept_kills_it(tmp_path):
+    procs, problems, failure, events, made = _start_overlapped(tmp_path, abandon_after="amp")
+    assert failure == "abandoned"
+    assert made["qpwgraph"].killed and made["amp"].killed
+    assert "qpwgraph" not in procs and ("on_start", "qpwgraph") not in events
+
+
+def test_up_without_an_agent_watches_qpwgraph_while_the_rest_starts(
+    real_supervisor, monkeypatch, capsys
+):
+    """The forked supervisor starts qpwgraph and keeps it as the agent does
+    (C2): one that dies is the patchbay warning, not a child that started
+    and exited."""
+    import subprocess
+    import sys
+
+    from sushi_rig.qpwgraph import QPWGRAPH_ATTEMPTS
+
+    monkeypatch.setattr(rig, "plan_children", lambda *a, **k: [{
+        "name": "qpwgraph", "command": ["qpwgraph"], "optional": True,
+    }])
+    monkeypatch.setattr(rig, "launch_qpwgraph", lambda child, root, env, logs, **k: subprocess.Popen(
+        [sys.executable, "-c", "pass"], stdin=subprocess.DEVNULL))
+    monkeypatch.setattr(rig, "keep_qpwgraph", lambda proc, *a, **k: (proc.wait(), None)[1])
+
+    assert rig.up(amp=False) == 0
+
+    printed = capsys.readouterr()
+    assert f"{QPWGRAPH_ATTEMPTS} attempts" in printed.err, printed.err
+    assert "exited" not in printed.err, printed.err
+
+
+def test_a_start_abandoned_while_qpwgraph_is_kept_kills_it_and_checks_no_links(tmp_path):
+    """#349's review: given up while qpwgraph was kept (its retries take up
+    to 3 s), the start went on to wait for the links of a rig torn down."""
+    procs, problems, failure, events, made = _start_overlapped(tmp_path, abandon_in_keep=True)
+    assert failure == "abandoned"
+    assert made["qpwgraph"].killed and "qpwgraph" not in procs
+    assert not [e for e in events if e[0] == "links"], events
+
+
+def test_a_start_abandoned_while_a_qpwgraph_that_never_stayed_up_was_kept_checks_no_links(tmp_path):
+    procs, problems, failure, events, _ = _start_overlapped(
+        tmp_path, abandon_in_keep=True, keep=lambda proc: None)
+    assert failure == "abandoned" and "qpwgraph" not in procs
+    assert not [e for e in events if e[0] == "links"], events
+
+
+def test_a_start_whose_child_cannot_be_started_hands_qpwgraph_on_to_be_stopped(tmp_path):
+    procs, problems, failure, events, made = _start_overlapped(tmp_path, cannot_spawn="amp")
+    assert failure and failure.startswith("amp did not start")
+    assert procs["qpwgraph"] is made["qpwgraph"] and ("on_start", "qpwgraph") in events
+    assert not [e for e in events if e[0] == "keep"]

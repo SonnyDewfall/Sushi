@@ -280,6 +280,12 @@ def port_is_open(host: str, port: int, timeout: float = 0.5) -> bool:
         return False
 
 
+# How often `wait_for_grpc` asks. Sushi loads a rig in 25 to 50 ms (its
+# own log, the rig review of 4 Dec), so a quarter-second poll was most of
+# the wait; a connect to a local port is cheap (the rig review's C2).
+GRPC_POLL = 0.05
+
+
 def wait_for_grpc(
     host: str,
     port: int,
@@ -305,7 +311,7 @@ def wait_for_grpc(
             return False
         if port_is_open(host, port):
             return True
-        time.sleep(0.25)
+        time.sleep(GRPC_POLL)
     return False
 
 

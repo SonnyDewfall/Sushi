@@ -944,3 +944,26 @@ def test_the_wiring_is_not_called_unwired_when_it_could_not_be_looked_at(tmp_pat
     assert wiring_said(None, checked=False, why="pw-dump is not installed") == {
         "wired": None, "problems": ["pw-dump is not installed"]}
     assert wiring_said([]) == {"wired": True, "problems": []}
+
+
+def test_the_knobs_are_sent_within_a_twentieth_of_a_second_of_carla_listening(monkeypatch):
+    """The rig review's C2: Carla's OSC port is asked about every 0.05 s,
+    not every 0.2 s, so a start waits that much less for its knobs."""
+    pytest.importorskip("pythonosc")
+    from sushi_rig import rig
+
+    answers = iter([False, False, True])
+    slept: list[float] = []
+
+    class Client:
+        def __init__(self, host, port):
+            pass
+
+        def send_message(self, address, payload):
+            pass
+
+    monkeypatch.setattr(rig, "port_is_open", lambda host, port: next(answers))
+    monkeypatch.setattr(rig.time, "sleep", slept.append)
+    monkeypatch.setattr("pythonosc.udp_client.SimpleUDPClient", Client)
+    rig._replay_amp({})
+    assert len(slept) == 2 and max(slept) <= 0.05, slept

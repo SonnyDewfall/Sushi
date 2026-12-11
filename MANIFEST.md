@@ -11567,3 +11567,37 @@ from a recorded `pw-dump` and stand-ins, not a PipeWire restarted under a
 rig; no disk has been filled under a real take. The page shows the graph
 problem as the supervisor's fault on the Agent lamp and does not yet word
 the record bar's `error` or `space`. *(2026-12-08)*
+
+**qpwgraph's watch overlaps the rest of the start, and the start's polls
+are tightened (rig review of 4 Dec, C2).** *Before:* a start ran in order: qpwgraph started and then watched for
+1.5 s before anything else (the check for #14, where it exits silently
+within about a second), then the recorder, Sushi and the amp, then Sushi's
+gRPC waited for. The 1.5 s was spent every start and every restart-type
+switch, with nothing else happening. *Now:* qpwgraph is started first and
+the rest is started at once; once Sushi's gRPC is up, only what is left of
+the 1.5 s is waited for (`qpwgraph.keep_qpwgraph`), and a qpwgraph that died
+is started again as before, up to three attempts, in the rig's process
+group. It is handed on in the plan's place, so the state file is unchanged,
+on the agent's path too (`Held.add` orders the children by the plan); a
+start that fails or is abandoned before then hands it on to be stopped
+with the rest, even a qpwgraph that has exited by then: a failed start has
+always said one that exited while it started, and a test holds it to
+that. A start abandoned while qpwgraph is kept stops there, with no links
+waited for. The agent and `up` with no agent do the same
+(`rig.start_children`, which takes `launch_qpwgraph` and `keep_qpwgraph`,
+both required; the old `qpwgraph.start_qpwgraph`, launch and keep in one,
+is gone, as nothing called it). The play log names the wait `qpwgraph_kept`. In a
+second commit, so each can be timed alone, the waits after poll faster:
+Sushi's gRPC every 0.05 s (was 0.25), the patchbay's links every 0.1 s (was
+1.0), Carla's OSC port every 0.05 s (was 0.2); the deadlines are unchanged.
+The wait for the amp's links after it is restarted alone keeps its own
+0.5 s. A start whose
+links never come now runs `pw-link -l` and `pw-dump` a few times a second
+for its 10 s, where it ran them once. Each part was shown failing with it
+taken out. **Not run**: on the rig, or with a
+real qpwgraph; tested with stand-ins. The time saved is not measured: the
+review's estimate is about 0.5 to 1.5 s of the 2.1 to 2.4 s start, a
+hypothesis. To measure: five timed `up`s and `restart`s before, after the
+first commit and after the second (the play log's `phases`). The links of children up before qpwgraph rest on
+its patchbay being activated, which it is, but has not been watched on the
+rig. *(2026-12-09)*
