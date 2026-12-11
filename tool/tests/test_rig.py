@@ -297,6 +297,35 @@ def test_up_says_an_amp_that_is_not_wired(up_world, monkeypatch, tmp_path, capsy
     assert heard == ["THE AMP IS NOT WIRED: rig-amp.qpwgraph has no link"]
 
 
+def test_a_rig_whose_amp_model_is_missing_starts_without_the_amp_on_the_dry_patchbay(
+        runtime, monkeypatch, tmp_path, frozen_root):
+    """The rig review of 4 Dec (B1): a model file missing at start refused
+    the whole rig, so there was no sound at all. A real frozen rig with an
+    amp, compiled and wired against the captured graph, with its model not
+    in amp/models: the plan has no Carla, qpwgraph loads the rig's own
+    patchbay (the guitar straight into Sushi), the amp is still recorded as
+    asked for (a restart tries it again), and the warning says NO AMP."""
+    from sushi_rig import patchbay
+
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: CAPTURED_DUMP)
+    monkeypatch.setattr(rig, "checkout_root", lambda: frozen_root)
+    monkeypatch.setattr(rig, "port_is_open", lambda *a, **k: False)
+    folder = stand_in_plugins(tmp_path / "plugins")
+    monkeypatch.setattr(rig, "plugins_folder", lambda root: folder)
+    present = rig.prepare_launch("electric-clean", amp=True, warn=lambda w: None, machine=str(MACHINE))
+    assert [c["name"] for c in present.children if c["name"] == "amp"] == ["amp"], "with its model: Carla"
+    (frozen_root / "amp" / "models" / "Neve 2.nam").unlink()
+    heard: list[str] = []
+    launch = rig.prepare_launch("electric-clean", amp=True, warn=heard.append, machine=str(MACHINE))
+    assert [c["name"] for c in launch.children if c["name"] == "amp"] == []
+    qpwgraph = rig._patchbay_in(launch.children, frozen_root)
+    assert qpwgraph.name == "electric-clean.qpwgraph", "the rig's own patchbay, not the amp's"
+    assert "NAM:Input" not in qpwgraph.read_text()
+    assert launch.amp_requested is True and launch.amp_model is None
+    [no_amp] = [w for w in heard if w.startswith("NO AMP")]
+    assert "the guitar plays DRY" in no_amp and "amp model not found" in no_amp
+
+
 def test_the_machine_file_is_recorded_as_an_absolute_path(tmp_path, monkeypatch):
     """The listener resolves it from its own directory, which is not where
     `up` was run: a relative path would fail every SAVE check."""
@@ -366,6 +395,79 @@ def test_a_link_to_a_child_that_is_not_running_is_not_waited_for(tmp_path, monke
     assert asked["sinks"] == set()
     rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph"})
     assert "sushi:audio_input_0" in asked["sinks"], "wanted once Sushi runs"
+
+
+AMP_PATCHBAY = """<patchbay name="rig" version="0.9.0"><items>
+  <item><output node="iD14" port="Audient iD14:capture_AUX0"/><input node="NAM" port="NAM:Input"/></item>
+  <item><output node="NAM" port="NAM:Output"/><input node="sushi" port="sushi:audio_input_0"/></item>
+  <item><output node="sushi" port="sushi:audio_output_0"/><input node="iD14" port="Audient iD14:playback_FL"/></item>
+</items></patchbay>"""
+
+
+def test_the_amps_links_are_waited_for_while_the_amp_runs_and_not_while_it_does_not(tmp_path, monkeypatch):
+    """#274: the check compared a link's node name with the children
+    running, which are child names, so it worked only where the two agree,
+    Sushi. `NAM` is the amp's node and never a child's name: every link to
+    or from the amp was left out as a child not running, even with the amp
+    up, and an amp qpwgraph did not link was said by nothing at the start.
+    The node is taken to its child (`CHILD_NODES`): the amp's links are
+    waited for and said while the amp runs, and left out while it does not.
+    """
+    patchbay = tmp_path / "p.qpwgraph"
+    patchbay.write_text(AMP_PATCHBAY)
+    monkeypatch.setattr("sushi_rig.patchbay.read_pw_dump", lambda *a, **k: "[]")
+    asked = {}
+
+    def record(wanted, read_names, settle=0):
+        asked["links"] = {(link.out_port, link.in_port) for link in wanted}
+        return []
+
+    monkeypatch.setattr("sushi_rig.qpwgraph.wait_for_links", record)
+    rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph", "amp"})
+    assert asked["links"] == {("Audient iD14:capture_AUX0", "NAM:Input"), ("NAM:Output", "sushi:audio_input_0"),
+                              ("sushi:audio_output_0", "Audient iD14:playback_FL")}
+    rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph"})
+    assert asked["links"] == {("sushi:audio_output_0", "Audient iD14:playback_FL")}, "no amp: not its links"
+    rig._unmade_link_problems(patchbay, {"amp", "qpwgraph"})
+    assert asked["links"] == {("Audient iD14:capture_AUX0", "NAM:Input")}, "no Sushi: not its links"
+    monkeypatch.setattr("sushi_rig.qpwgraph.wait_for_links",
+                        lambda wanted, read_names, settle=0: [("Audient iD14:capture_AUX0", "NAM:Input")])
+    (problem,) = rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph", "amp"}, rig_run=True)
+    assert problem.startswith("1 of the amp's link(s) in p.qpwgraph were not made: "
+                              "Audient iD14:capture_AUX0 -> NAM:Input. ")
+
+
+def test_the_amps_links_not_made_are_said_apart_from_the_rest_and_each_once(tmp_path, monkeypatch):
+    """#344's review: the amp's links not made are their own warning, so
+    the agent can take it back once its wiring look finds them made (a NAM
+    that registered after the settle) without losing the others; and a link
+    saved under two profiles of a device is named once, not twice."""
+    patchbay = tmp_path / "p.qpwgraph"
+    patchbay.write_text(AMP_PATCHBAY)
+    monkeypatch.setattr("sushi_rig.patchbay.read_pw_dump", lambda *a, **k: "[]")
+    monkeypatch.setattr("sushi_rig.qpwgraph.wait_for_links", lambda wanted, read_names, settle=0: [
+        ("Audient iD14:capture_AUX0", "NAM:Input"), ("sushi:audio_output_0", "Audient iD14:playback_FL"),
+        ("sushi:audio_output_0", "Audient iD14:playback_FL")])
+    others, amp = rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph", "amp"}, rig_run=True)
+    assert others.startswith("1 link(s) in p.qpwgraph were not made: sushi:audio_output_0 -> "
+                             "Audient iD14:playback_FL. ")
+    assert "NAM" not in others
+    assert amp.startswith("1 of the amp's link(s) in p.qpwgraph were not made: "
+                          "Audient iD14:capture_AUX0 -> NAM:Input. ")
+    from sushi_rig.agent import amp_unwired_warning
+
+    assert amp_unwired_warning(amp) and not amp_unwired_warning(others)
+
+
+def test_a_rig_node_is_taken_to_the_child_that_owns_it():
+    """`patchbay.child_of_node`, shared by doctor and the start's check
+    (#274): the amp's two nodes are the amp's, Sushi's is Sushi's, the forms
+    PipeWire's ALSA layer gives a name are matched, and a device is none."""
+    from sushi_rig.patchbay import child_of_node
+
+    assert [child_of_node(n) for n in ("NAM", "Carla", "sushi", "PipeWire ALSA [NAM]/ALSA Capture [NAM]",
+                                       "Audient iD14 Multichannel", "NAM Keys")] == \
+        ["amp", "amp", "sushi", "amp", None, None]
 
 
 OLD_TUNER_LINK = (
@@ -544,6 +646,43 @@ def test_only_the_audio_path_is_mandatory(plan_args):
     children = plan_children(root, config)
     optional = {c["name"] for c in children if c["optional"]}
     assert optional == {"qpwgraph"}
+
+
+def test_the_sleep_lock_is_planned_first_optional_and_blocking_sleep_idle_and_the_lid(plan_args):
+    """The rig review of 4 Dec (B6): nothing kept the laptop awake while a
+    rig was up, so sleeping, or closing the lid, stopped the sound. Asked
+    for, the sleep lock is the first child, optional (a lock logind refuses
+    still leaves a rig that plays), and holds logind's block inhibitor on
+    sleep, idle and the lid switch for as long as it runs, never waiting
+    on a password prompt nobody sees (the review of #339). Not asked for,
+    it is not planned."""
+    root, config = plan_args
+    children = plan_children(root, config, amp_project=root / "amp.carxp",
+                             recorder_socket=root / "recorder.sock", sleep_lock=True)
+    assert _names(children) == ["sleep-lock", "qpwgraph", "recorder", "sushi", "amp"]
+    lock = children[0]
+    assert lock["optional"] is True
+    assert lock["command"] == [
+        "systemd-inhibit", "--no-ask-password", "--what=sleep:idle:handle-lid-switch", "--who=sushi-rig",
+        "--why=a rig is up", "--mode=block", "sleep", "infinity"]
+    assert "env_set" not in lock, "not an audio client: no quantum to ask for"
+    assert "sleep-lock" not in _names(plan_children(root, config))
+
+
+def test_a_launch_plans_the_sleep_lock(runtime, monkeypatch, tmp_path, frozen_root):
+    """What `up` and the agent start, `prepare_launch`, asks for the sleep
+    lock (B6): a real frozen rig, compiled and wired against the captured
+    graph."""
+    from sushi_rig import patchbay
+
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: CAPTURED_DUMP)
+    monkeypatch.setattr(rig, "checkout_root", lambda: frozen_root)
+    monkeypatch.setattr(rig, "port_is_open", lambda *a, **k: False)
+    folder = stand_in_plugins(tmp_path / "plugins")
+    monkeypatch.setattr(rig, "plugins_folder", lambda root: folder)
+    launch = rig.prepare_launch("electric-clean", amp=True, warn=lambda w: None, machine=str(MACHINE))
+    assert _names(launch.children)[:2] == ["sleep-lock", "qpwgraph"]
+    assert launch.children[0]["command"][0] == "systemd-inhibit"
 
 
 def test_commands_carry_no_shell_metacharacters(plan_args):
@@ -1662,10 +1801,15 @@ def test_restart_of_a_rig_that_is_not_playing_brings_nothing_back(runtime, monke
 
 
 @pytest.mark.parametrize("model", ["there", "renamed", "named on the command line and gone"])
-def test_a_restart_whose_amp_model_is_gone_is_refused_before_down(model, runtime, monkeypatch, tmp_path, frozen_root):
-    """Review of PR #324: the check before `down` did not resolve the amp's
-    model, so a renamed .nam passed it, `down` ran, and both `up`s raised,
-    leaving no rig. The model is resolved first, read-only."""
+def test_a_restart_whose_amp_model_is_gone_goes_ahead_to_start_the_rig_dry(
+        model, runtime, monkeypatch, tmp_path, frozen_root):
+    """Review of PR #324 found a renamed .nam passing the check before
+    `down`, and both `up`s then raising, leaving no rig; it was refused
+    before `down`. Since a missing model starts the rig without its amp,
+    the guitar dry and said (B1, `amp.prepare`), `up` no longer raises on
+    it, and the restart goes ahead whatever the model: a rig whose Sushi
+    had crashed comes back dry rather than staying silent behind a
+    refusal. That it starts dry is `prepare_launch`'s test."""
     from sushi_rig import patchbay
 
     monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: CAPTURED_DUMP)
@@ -1680,19 +1824,11 @@ def test_a_restart_whose_amp_model_is_gone_is_refused_before_down(model, runtime
         amp_model_requested="Gone.nam" if model.startswith("named") else None))
     monkeypatch.setattr(rig, "pid_alive", lambda pid: True)
     monkeypatch.setattr(rig, "pgid_alive", lambda pgid: True)
-    if model == "there":
-        monkeypatch.setattr(rig, "down", lambda force=False: 0)
-        monkeypatch.setattr(rig, "up", lambda name, **kw: 0)
-        assert rig.restart() == 0
-        return
-    monkeypatch.setattr(rig, "down", lambda force=False: pytest.fail("stopped a rig the restart would not bring back"))
-    with pytest.raises(rig.RigError) as refused:
-        rig.restart()
-    said = str(refused.value)
-    gone = "Neve 2.nam" if model == "renamed" else "Gone.nam"
-    assert said.startswith(f"electric-clean was not restarted: amp model not found: ")
-    assert said.splitlines()[0].endswith(gone)
-    assert said.endswith("Nothing was stopped: electric-clean plays on. Put that right, then restart it again.")
+    steps = []
+    monkeypatch.setattr(rig, "down", lambda force=False: steps.append("down") or 0)
+    monkeypatch.setattr(rig, "up", lambda name, **kw: steps.append(("up", name, kw["amp"], kw["amp_model"])) or 0)
+    assert rig.restart() == 0
+    assert steps == ["down", ("up", "electric-clean", True, "Gone.nam" if model.startswith("named") else None)]
 
 
 def test_a_refused_restart_of_a_rig_whose_sushi_died_does_not_say_it_plays_on(runtime, monkeypatch, tmp_path):
@@ -1814,7 +1950,20 @@ def test_up_whose_failed_start_will_not_stop_says_so_and_keeps_a_state_file_that
         assert "the state file names it: sushi-rig down tries again" in said
         assert state_file.read_state()["pgid"] == 4242
     else:
+        # Review of #329: `_supervise` writes no state file before a FAIL, so
+        # this is the path a failed `up` takes, and `down` cannot see it.
+        assert "no state file names it, so sushi-rig down cannot stop it" in said
         assert "kill -KILL -- -4242" in said and state_file.read_state() is None
+
+
+def test_a_restart_not_brought_back_over_a_stuck_start_says_how_to_stop_it_per_path():
+    """Review of #329: the CLI said "no state file ... kill -KILL -- -N" and
+    then "stop that first (POST /rig/down, or sushi-rig down)", which cannot
+    see a group no state file names. The agent holds its stuck group, so
+    its `down` is the way there."""
+    cli = rig.not_brought_back_stuck("board")
+    assert "sushi-rig down" not in cli and "POST /rig/down" not in cli and "as said above" in cli
+    assert "POST /rig/down" in rig.not_brought_back_stuck("board", held=True)
 
 
 def test_the_rig_bytes_a_restart_brings_back_are_read_before_its_up_writes_over_the_config(

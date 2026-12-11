@@ -26,6 +26,7 @@ load the config at all ("Failed to load the initial processor states.", exit
 from __future__ import annotations
 
 import contextlib
+import math
 import threading
 
 import sys
@@ -60,13 +61,15 @@ def _controller(address: str):
         from elkpy import sushicontroller as sc
     except ImportError:
         raise ElkpyMissing(
-            "elkpy not found. Install it into the tool's venv: "
-            "pip install elkpy (see docs/reference/environment.md)"
+            "elkpy not found. Install the pinned one into the tool's venv, "
+            'from the checkout: pip install -e "tool[live]" '
+            "(see docs/reference/environment.md)"
         ) from None
     # Asked for by name: elkpy 1.3.0 subscribes to Sushi's notices of async
-    # commands by default, 1.4.0 (what pip gives Python 3.12, the rig
-    # container's) does not, and without the subscription no strict command
-    # is ever confirmed by its notice (#241).
+    # commands by default, 1.4.0 does not (the `live` extra pins the rig's
+    # 1.3.0, but a venv can still hold 1.4.0, as the rig container's did
+    # before the pin), and without the subscription no strict command is
+    # ever confirmed by its notice (#241).
     controller = sc.SushiController(address, auto_update_async_command_responses=True)
     # Before any command is sent on it, so no response is registered yet.
     controller.command_responses = Confirmations()
@@ -235,6 +238,72 @@ def connect(address: str = DEFAULT_GRPC_ADDRESS):
     """A new controller, for a caller that shares one among several calls
     (the `controller=` parameters below) and closes it itself."""
     return _controller(address)
+
+
+# How long a Sushi that is up has to answer one small question before it is
+# called not answering (the rig review's B2c): a stopped or hung Sushi was
+# shown as a rig up for `agent.LIVE_TIMEOUT`, 20 s, while the guitar was
+# silent. One RPC on loopback takes about a millisecond; a Sushi busy enough
+# to take 2 s over one is a Sushi not keeping up. A guess with room in it,
+# not a measurement on the rig.
+ANSWER_DEADLINE = 2.0
+
+
+class SushiNotAnswering(LiveError):
+    """Sushi's gRPC took the connection and gave no answer within
+    `ANSWER_DEADLINE`: stopped, hung, or not keeping up."""
+
+
+# The one call the probe makes, by its name on the wire: Sushi's
+# `sushi_rpc.SystemController.GetSushiVersion`, as declared in the proto
+# elkpy ships (`elkpy/rpc/sushi_rpc.proto`, the same in 1.3.0 and 1.4.0).
+# Its request, `GenericVoidValue`, has no fields, so it is sent as no bytes;
+# the answer is not read, only that one came.
+GET_SUSHI_VERSION = "/sushi_rpc.SystemController/GetSushiVersion"
+
+
+def answers(address: str = DEFAULT_GRPC_ADDRESS, deadline: float = ANSWER_DEADLINE) -> None:
+    """Ask Sushi its version with a gRPC deadline, on a channel of its own,
+    and raise `SushiNotAnswering` if no answer comes in time. Any other
+    outcome returns: an answer, or a Sushi that is not there at all (the
+    connect after says that in its own way, as before). Blocking, for no
+    longer than `deadline`: unlike elkpy's calls, which take no deadline
+    and leave a worker thread inside a call to a stopped Sushi until it
+    answers, this one ends.
+
+    The call is made with gRPC alone, by its name (`GET_SUSHI_VERSION`),
+    not through elkpy's stubs: no elkpy call takes a deadline (its
+    `SushiController` even makes a call of its own, with none, as it is
+    made), and where elkpy keeps its stubs is not something it offers:
+    1.3.0 compiles them from its proto (`grpc_gen`, `sushi_proto`), 1.4.0
+    (what pip gives Python 3.12, the rig container's) ships them generated
+    and has neither, which is what broke this probe there. elkpy is still
+    required, as for every call to Sushi: without it this raises
+    `ElkpyMissing`, as the connect after would."""
+    try:
+        import grpc
+        import elkpy  # noqa: F401 -- required as by every other call; see above
+    except ImportError:
+        raise ElkpyMissing(
+            "elkpy not found. Install it into the tool's venv: "
+            "pip install elkpy (see docs/reference/environment.md)"
+        ) from None
+    channel = grpc.insecure_channel(address)
+    try:
+        ask = channel.unary_unary(
+            GET_SUSHI_VERSION,
+            request_serializer=lambda _: b"",
+            response_deserializer=lambda raw: raw,
+        )
+        ask(None, timeout=deadline)
+    except grpc.RpcError as exc:
+        if exc.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
+            raise SushiNotAnswering(
+                f"Sushi is not answering: it took the connection on {address} but gave no answer "
+                f"within {deadline:g}s (stopped, hung, or not keeping up)"
+            ) from None
+    finally:
+        channel.close()
 
 
 def _safe(fn, *args):
@@ -717,8 +786,8 @@ def read_live_cc(address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None) ->
                 "parameter_name": parameters.get(connection.parameter_id, f"parameter {connection.parameter_id}"),
                 "channel": channel - 1 if 1 <= channel <= 16 else "all",
                 "port": connection.port, "cc_number": connection.cc_number,
-                # Compared within a tolerance (float32 on the wire): a range
-                # Sushi holds wrongly is not the mapping asked for (#210's review).
+                # As Sushi lists them: whole numbers on 1.3.0, so 0.25 reads
+                # 0 (`cc_range_reads_as`, which compares them).
                 "min_range": float(connection.min_range), "max_range": float(connection.max_range),
                 "mode": "relative" if connection.relative_mode else "absolute",
             })
@@ -1149,15 +1218,15 @@ def _moved(c, processor_id: int, track_id: int, before_id: int, add_to_back: boo
 
 def _holds_cc(c, proc_id: int, param_id: int, mapping: dict[str, Any]) -> bool:
     """Whether Sushi holds a CC connection with the mapping's own values on
-    that parameter, the ranges within `CC_READ_TOLERANCE` (float32 on the
-    wire)."""
+    that parameter, each range end as Sushi reads it back
+    (`cc_range_reads_as`)."""
     for held in c.midi_controller.get_cc_input_connections_for_processor(proc_id) or []:
         if (held.parameter_id == param_id
                 and held.channel == midi_channel(mapping.get("channel"))
                 and held.port == int(mapping.get("port", 0))
                 and held.cc_number == int(mapping["cc_number"])
-                and abs(float(held.min_range) - float(mapping["min_range"])) <= CC_READ_TOLERANCE
-                and abs(float(held.max_range) - float(mapping["max_range"])) <= CC_READ_TOLERANCE
+                and cc_range_reads_as(float(mapping["min_range"]), float(held.min_range))
+                and cc_range_reads_as(float(mapping["max_range"]), float(held.max_range))
                 and bool(held.relative_mode) == (mapping.get("mode") == "relative")):
             return True
     return False
@@ -1166,6 +1235,28 @@ def _holds_cc(c, proc_id: int, param_id: int, mapping: dict[str, Any]) -> bool:
 # How far a CC range read back may be from the one sent: float32 holds a
 # range to about 1e-7 of its size.
 CC_READ_TOLERANCE = 1e-5
+
+
+def cc_range_reads_as(sent: float, read: float) -> bool:
+    """Whether a CC mapping's range end that Sushi lists (`read`) is the one
+    sent (`sent`): within `CC_READ_TOLERANCE`, or the whole number Sushi
+    1.3.0 reports for it. Pure.
+
+    Sushi 1.3.0 plays a mapping's ranges as floats (midi_dispatcher.cpp:122)
+    but lists them as whole numbers: `populate_cc_connection` copies each
+    through `static_cast<int>` (src/engine/controller/midi_controller.cpp:59-60),
+    into `control::MidiCCConnection`'s int fields, and 1.4.0 still does. So
+    GetAllCCInputConnections and GetCCInputConnectionsForProcessor give 0.25
+    as 0 and 1 as 1, and a mapping with a fractional end, a volume pedal's
+    always, never read back as itself and was taken for "not there"
+    (observed: the real Sushi 1.3.0 binary, a config's 0.25-0.75 mapping
+    and a live one at 0.3-0.6, each listed as 0 and 0, 2026-12-08). A range
+    read back confirms its whole part and no more: two mappings on one CC
+    and parameter whose ends share whole parts cannot be told apart by it.
+    SaveSession's `midi_state` carries the floats, but on the same binary its
+    answer mostly failed to parse ("Exception deserializing response!": 30
+    of 30 calls over 10 starts, one run's parsed), so it is no way round."""
+    return abs(read - sent) <= CC_READ_TOLERANCE or read == math.trunc(sent)
 
 
 _PLUGIN_TYPE_NAMES = {"internal": "INTERNAL", "vst2x": "VST2X", "vst3x": "VST3X", "lv2": "LV2"}

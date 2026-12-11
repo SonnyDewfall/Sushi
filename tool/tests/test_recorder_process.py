@@ -196,7 +196,29 @@ def test_a_status_makes_no_engine_and_one_engine_serves_every_take(duo):
     for name in ("one", "two"):
         asked(recorder, {"op": "start", "name": name, "run": duo, "amp": None})
         asked(recorder, {"op": "stop"})
-    assert made == [(48000, 256)]
+    from sushi_rig.rig import QUANTUM
+
+    assert made == [(48000, QUANTUM)], "the rig's quantum (rig.QUANTUM), with none in the environment"
+
+
+@pytest.mark.parametrize("environment, quantum", [("64/48000", 64), ("512/48000", 512), ("100/48000", None)])
+def test_the_recorder_plans_its_takes_at_the_quantum_its_run_asked_for(duo, monkeypatch, environment, quantum):
+    """`plan_children` sets `PIPEWIRE_QUANTUM` on the recorder as on Sushi
+    (`up --quantum`): the engine and the take are made for that one, not for
+    `rig.QUANTUM` as it reads now. One it does not run at is not read."""
+    from sushi_rig.rig import QUANTUM
+
+    monkeypatch.setenv("PIPEWIRE_QUANTUM", environment)
+    made = []
+
+    def engine(rate, block):
+        made.append((rate, block))
+        return Pushing(rate, block)
+
+    recorder = RecorderCore(engine=engine, clock=FakeClock(), say=lambda m: None)
+    asked(recorder, {"op": "start", "name": "riff", "run": duo, "amp": None})
+    asked(recorder, {"op": "stop"})
+    assert made == [(48000, quantum or QUANTUM)]
 
 
 def test_a_take_from_start_to_stop_is_whole_and_says_how_long(duo):
@@ -211,9 +233,79 @@ def test_a_take_from_start_to_stop_is_whole_and_says_how_long(duo):
     stopped = asked(recorder, {"op": "stop"})
     assert stopped["ok"] and stopped["name"] == "riff-idea" and stopped["by"] == "request"
     assert stopped["problems"] == [] and stopped["complete"] is True
-    assert stopped["seconds"] == round(40 * 256 / 48000, 3), "the stems' own length, not the clock's"
+    from sushi_rig.rig import QUANTUM
+
+    assert stopped["seconds"] == round(40 * QUANTUM / 48000, 3), "the stems' own length, not the clock's"
     assert check_take(load_take(Path(duo["takes_dir"]) / "riff-idea")) == []
     assert asked(recorder, {"op": "status", "run": duo})["state"] == "idle"
+
+
+def test_a_take_whose_disk_fills_says_so_while_it_runs_and_once_in_the_log(duo, monkeypatch):
+    """B2f: the writer's error and the frames lost were in the take's folder
+    only once it was stopped; a status while it ran said nothing was wrong.
+    Now each status says them, as the stop will, and the log says it once."""
+    import time as clock_time
+
+    from sushi_rig import signals
+
+    def full(self, block):
+        raise OSError(28, "No space left on device")
+
+    said = []
+    recorder = RecorderCore(engine=Pushing, clock=FakeClock(), say=said.append,
+                            now=lambda: datetime(2026, 11, 2, 21, 0, 0, tzinfo=timezone.utc))
+    clean = core()
+    asked(clean, {"op": "start", "name": "fine", "run": duo, "amp": None})
+    assert {k: asked(clean, {"op": "status"})[k] for k in ("error", "lost_frames")} == {
+        "error": None, "lost_frames": 0}
+    asked(clean, {"op": "stop"})
+
+    monkeypatch.setattr(signals.WavWriter, "write", full)
+    asked(recorder, {"op": "start", "name": "full", "run": duo, "amp": None})
+    deadline = clock_time.monotonic() + 5
+    while not (now := asked(recorder, {"op": "status"}))["error"]:
+        assert clock_time.monotonic() < deadline, "the writer's failure was never said"
+        clock_time.sleep(0.005)
+    asked(recorder, {"op": "status"})
+    from sushi_rig.rig import QUANTUM
+
+    assert now["state"] == "recording" and "No space left on device" in now["error"]
+    assert now["lost_frames"] == 40 * QUANTUM, "everything pushed, none of it written"
+    assert [line for line in said if "stopped writing" in line] == [
+        f"full stopped writing: {now['error']}; the take keeps running and loses what it captures "
+        "until it is stopped"]
+    asked(recorder, {"op": "stop"})
+    capture = load_take(Path(duo["takes_dir"]) / "full").metadata["capture"]
+    assert (capture["error"], capture["lost_frames"]) == (now["error"], now["lost_frames"]), "as the stop says"
+
+
+@pytest.mark.parametrize("short, starts", [(None, True), (0, True), (1, False)])
+def test_a_take_is_not_started_with_less_than_a_minute_of_room(duo, monkeypatch, short, starts):
+    """B2f: a RECORD with seconds of disk left started, and stopped writing a
+    few seconds in. Measured where takes go, against what this take's stems
+    write: exactly a minute's room starts, a byte less does not. Room that
+    cannot be read is not refused."""
+    rate = asked(core(), {"op": "status", "run": duo})["bytes_per_second"]
+    free = None if short is None else recorder_process.MIN_RECORD_S * rate - short
+    seconds = None if free is None else free // rate
+    asked_where = []
+    monkeypatch.setattr(recorder_process, "free_bytes", lambda path: asked_where.append(path) or free)
+    recorder = core()
+    answer = asked(recorder, {"op": "start", "name": "short", "run": duo, "amp": None})
+    assert asked_where == [Path(duo["takes_dir"])]
+    if starts:
+        assert answer["ok"] and answer["state"] == "recording"
+        asked(recorder, {"op": "stop"})
+        return
+    assert answer == {"ok": False, "code": "space", "reason": (
+        f"only {seconds} s of takes fit in {duo['takes_dir']} ({free} bytes free, {rate} bytes a second): "
+        f"a take needs room for at least {recorder_process.MIN_RECORD_S} s; free some space there first")}
+    assert not (Path(duo["takes_dir"]) / "short").exists() and recorder.status()["state"] == "idle"
+
+
+def test_the_room_a_take_needs_is_measured_where_takes_go(tmp_path):
+    """`free_bytes` is the doctor's: the nearest folder that exists."""
+    assert recorder_process.free_bytes(tmp_path / "not" / "made") == __import__("shutil").disk_usage(tmp_path).free
 
 
 def test_record_while_recording_and_stop_while_stopped_are_refused(duo):

@@ -570,14 +570,145 @@ def test_a_port_that_will_not_open_is_a_named_problem_and_is_not_retried():
     served(agent, test)
 
 
-def test_a_port_that_dies_mid_set_is_reported():
+def test_a_port_that_dies_mid_set_is_reported_and_to_be_opened_again():
     agent, fake, world, *_ = midi_agent()
 
     async def test(client):
         port = await started(agent, world, client)
         port.inbox.put(PortError("the controller went away"))
         await until(lambda: agent._midi["state"] == "failed")
-        assert "the controller went away" in (await health(client))["problem"]
+        problem = (await health(client))["problem"]
+        assert "the controller went away" in problem and "Opening it again in 1 s" in problem
+
+    served(agent, test)
+
+
+def test_a_port_that_fails_to_read_is_opened_again_and_the_pedals_work_again(capsys):
+    """B7 (the rig review of 4 Dec): a read error turned the pedals off
+    "until the rig is next brought up or restarted". Now the port is opened
+    again a second later: /health says so meanwhile, and once it reads the
+    pedals act again, said on stderr once each way."""
+    agent, fake, world, *_ = midi_agent()
+
+    async def test(client):
+        port = await started(agent, world, client)
+        port.inbox.put(PortError("reading the controller failed: No space left on device"))
+        await until(lambda: agent._midi["state"] == "failed")
+        status = await health(client)
+        assert "Opening it again in 1 s" in status["problem"] and "No space left" in status["problem"]
+        assert status["feeds"][0]["read_failures"] == 1 and status["feeds"][0]["reopen_in"] == 1.0
+        await until(lambda: len(world.ports) == 2 and agent._midi["state"] == "listening", timeout=3)
+        assert world.opened == [PORT_NAME, PORT_NAME]
+        status = await health(client)
+        assert status["problem"] is None and status["feeds"][0]["read_failures"] == 1
+        world.ports[1].send(0x90, 36, 100)  # pad1 down, on the port opened again
+        await until(lambda: ("set_bypass", "drive", False) in fake.writes())
+
+    served(agent, test)
+    err = capsys.readouterr().err
+    assert err.count("stopped reading MIDI port") == 1 and err.count("is read again") == 1
+
+
+def test_a_port_that_keeps_failing_is_said_once_and_counted():
+    """B7's "what could break": a port failing for good logged every 5 s.
+    Said once on stderr; /health counts the failures and says the wait."""
+    agent, fake, world, *_ = midi_agent()
+    said: list[str] = []
+
+    async def test(client):
+        await started(agent, world, client)
+        agent._midi_say = said.append
+        generation = agent._midi_generation
+        for failures, wait in ((1, 1.0), (2, 2.0), (3, 5.0), (4, 5.0)):
+            agent._midi_reopening(generation, 0, PortError("No such device"), failures, wait)
+        status = await health(client)
+        assert status["state"] == "failed" and status["feeds"][0]["read_failures"] == 4
+        assert "Opening it again in 5 s (4 failed read(s) or reopen(s) so far)" in status["problem"]
+        assert len([line for line in said if "stopped reading" in line]) == 1
+
+    served(agent, test)
+
+
+def test_each_fault_and_each_recovery_is_said_once():
+    """#336's review: what was said was kept for the whole listening, so a
+    second fault after a recovery was silent and the last line on stderr
+    said "read again" over dead pedals. A fault is said once, however many
+    times it fails before it reads again, and its recovery once; a fault
+    after a recovery that was said is said again, even one inside the
+    listener's count (#339's review), so stderr's last line about a port is
+    always what it is doing. A recovery is a read that did not fail
+    (`_midi_reading`), not an open (#339's re-review)."""
+    agent, fake, world, *_ = midi_agent()
+    said: list[str] = []
+
+    async def test(client):
+        await started(agent, world, client)
+        agent._midi_say = said.append
+        generation = agent._midi_generation
+        for _ in range(2):
+            agent._midi_reopening(generation, 0, PortError("No space left on device"), 1, 1.0)
+            agent._midi_opened(generation, 0)
+            agent._midi_reading(generation, 0)
+        assert [line.split(" ")[0] for line in said] == ["stopped", "MIDI", "stopped", "MIDI"], said
+        assert "is read again" in said[1] and "is read again" in said[3]
+        agent._midi_reopening(generation, 0, PortError("No space left on device"), 2, 2.0)
+        assert len(said) == 5 and said[4].startswith("stopped"), (
+            "a flap inside the listener's count, after a said recovery: said again"
+        )
+        agent._midi_reopening(generation, 0, PortError("No space left on device"), 3, 4.0)
+        assert len(said) == 5, "the same fault failing again before it reads: not said again"
+        agent._midi_opened(generation, 0)
+        agent._midi_reading(generation, 0)
+        assert len(said) == 6 and "is read again" in said[5], said
+        agent._midi_reading(generation, 0)
+        assert len(said) == 6, "a recovery is said once"
+
+    served(agent, test)
+
+
+def test_a_port_that_opens_and_fails_its_first_read_every_time_is_said_once():
+    """#339's re-review: the listener says a reopened port is open before it
+    reads it, and "read again" was said then, so a port that reopened and
+    failed its first read, every 5 s, said a fault and a recovery each
+    time, for ever: two lines every 5 s in the journal. Opened is not read
+    again: the fault is said once, and nothing more while it goes on."""
+    agent, fake, world, *_ = midi_agent()
+    said: list[str] = []
+
+    async def test(client):
+        await started(agent, world, client)
+        agent._midi_say = said.append
+        generation = agent._midi_generation
+        # The listener's own order for such a port: a reopen said, the port
+        # opened (its pedal attached), its first read failing.
+        for failures in range(1, 11):
+            agent._midi_reopening(generation, 0, PortError("Input/output error"), failures, 5.0)
+            agent._midi_opened(generation, 0)
+        assert len(said) == 1 and said[0].startswith("stopped reading"), said
+        assert (await health(client))["feeds"][0]["read_failures"] == 10
+
+    served(agent, test)
+
+
+def test_a_reopen_that_finds_the_pedal_unplugged_waits_untimed_and_says_when_it_reads_again():
+    """#336's review: a reopen that found the pedal unplugged went on to wait
+    for it with `reopen_in` still set, and once it was plugged in "read
+    again" was never said, as the port was no longer `failed`."""
+    agent, fake, world, *_ = midi_agent()
+    said: list[str] = []
+
+    async def test(client):
+        await started(agent, world, client)
+        agent._midi_say = said.append
+        generation = agent._midi_generation
+        agent._midi_reopening(generation, 0, PortError("No space left on device"), 1, 1.0)
+        agent._midi_absent(generation, 0, "no MIDI port called it")
+        feed = (await health(client))["feeds"][0]
+        assert feed["state"] in ("waiting", "absent") and feed["reopen_in"] is None, feed
+        agent._midi_opened(generation, 0)
+        agent._midi_reading(generation, 0)
+        assert "is read again" in said[-1]
+        assert (await health(client))["feeds"][0]["state"] == "listening"
 
     served(agent, test)
 
@@ -1908,6 +2039,22 @@ class LinkingWorld(PedalboardWorld):
         port = super().open_port(name)
         port.linked, port.link_reason = True, f"linked by the agent: {name} to Sushi's MIDI input {link}"
         return port
+
+
+def test_a_reopen_after_a_read_error_asks_for_the_pedals_link_to_sushi_again():
+    """#336's review: the FBV's port opened again after a read error (B7) is
+    asked for the same link to Sushi's input as at the start."""
+    world = LinkingWorld(raw=[])
+    agent, *_ = midi_agent(world)
+
+    async def test(client):
+        await agent.midi_adopt()
+        await until(lambda: FBV_PORT in world.named and agent._midi["state"] == "listening")
+        world.named[FBV_PORT].inbox.put(PortError("reading the controller failed: No space left on device"))
+        await until(lambda: len(world.links) == 2 and agent._midi["state"] == "listening", timeout=3)
+        assert world.links == [(FBV_PORT, 0), (FBV_PORT, 0)]
+
+    served(agent, test)
 
 
 def test_a_switch_brings_a_new_listener_that_links_the_pedal_to_the_new_sushi():

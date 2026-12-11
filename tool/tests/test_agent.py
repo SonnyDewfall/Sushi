@@ -16,6 +16,7 @@ import dataclasses
 import os
 import sys
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -26,7 +27,7 @@ from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
 from sushi_rig import agent as agent_module  # noqa: E402
 from sushi_rig import stereo  # noqa: E402
-from sushi_rig.live import decide_move  # noqa: E402
+from sushi_rig.live import SushiNotAnswering, decide_move  # noqa: E402
 from sushi_rig.agent import (  # noqa: E402
     Agent,
     AgentError,
@@ -191,6 +192,86 @@ def test_health_reports_the_agent_and_the_rig_in_one_answer():
     assert body["agent"]["last_error"] is None
 
 
+def _lid_after(agent, message: str, timeout: float = 5.0) -> dict:
+    """/health's `lid` once a look has said `message`: the look is on a
+    thread of the agent's own, so the answer that starts it does not
+    carry it."""
+    deadline = time.monotonic() + timeout
+    while True:
+        lid = call(agent, "GET", "/health")[1]["agent"]["lid"]
+        if lid["message"] == message or time.monotonic() > deadline:
+            return lid
+        time.sleep(0.01)
+
+
+def test_health_says_what_closing_the_lid_does_and_looks_again_when_the_sleep_lock_changes():
+    """B6: doctor's `lid` check in /health, the one a page can poll, as
+    /doctor gives it. Looked at once per LID_REFRESH, not per poll, but
+    again when the rig's sleep lock starts or goes. A stand-in for logind."""
+    looks: list[int] = []
+
+    def lid():
+        looks.append(1)
+        return Check("lid", OK, f"look {len(looks)}")
+
+    rig = {"running": True, "children": {"sushi": {"pid": 10, "alive": True}}}
+    agent = Agent(describe=lambda: dict(rig))
+    agent.lid_check = lid
+    assert _lid_after(agent, "look 1") == {"name": "lid", "state": OK, "message": "look 1", "remedy": ""}
+    for _ in range(3):
+        assert call(agent, "GET", "/health")[1]["agent"]["lid"]["message"] == "look 1"
+    assert len(looks) == 1, "not looked at per poll"
+    rig["children"] = {**rig["children"], "sleep-lock": {"pid": 11, "alive": True}}
+    assert _lid_after(agent, "look 2")["message"] == "look 2", "the lock started"
+    rig["children"]["sleep-lock"] = {"pid": 11, "alive": False}
+    assert _lid_after(agent, "look 3")["message"] == "look 3", "the lock went"
+    agent.LID_REFRESH = 0.0
+    assert _lid_after(agent, "look 4")["message"] == "look 4", "and in time anyway"
+
+
+def test_health_does_not_wait_for_logind_and_looks_at_the_lid_once_at_a_time():
+    """The review of #339: /health waited on the lid's `busctl` calls, up to
+    5 s each, so one slow logind held every poll of the page. /health says
+    `unchecked` "looking" before the first look, the last look after, and
+    starts no second look while one is under way, however often it is
+    polled."""
+    go = threading.Event()
+    looks: list[int] = []
+
+    def slow_lid():
+        looks.append(1)
+        go.wait(10)
+        return Check("lid", OK, "looked")
+
+    agent = Agent(describe=lambda: dict(UP))
+    agent.lid_check = slow_lid
+    agent.LID_REFRESH = 0.0  # every poll would look, were one not under way
+    started = time.monotonic()
+    answers = [call(agent, "GET", "/health")[1]["agent"]["lid"] for _ in range(5)]
+    assert time.monotonic() - started < 5, "not held by the look"
+    assert answers == [{"name": "lid", "state": UNCHECKED,
+                        "message": "looking at what closing the lid does", "remedy": ""}] * 5
+    assert looks == [1], "one look at a time"
+    go.set()
+    assert _lid_after(agent, "looked")["state"] == OK
+
+
+def test_a_lid_look_that_fails_is_unchecked_and_health_still_answers():
+    """The review of #339: an exception in the lid's look made /health a
+    500. It is `unchecked`, saying why, and the rest of /health is
+    answered."""
+    def broken_lid():
+        raise OSError("busctl went away")
+
+    agent = Agent(describe=lambda: dict(UP))
+    agent.lid_check = broken_lid
+    message = "what closing the lid does could not be read: OSError: busctl went away"
+    lid = _lid_after(agent, message)
+    assert lid == {"name": "lid", "state": UNCHECKED, "message": message, "remedy": ""}
+    status, body = call(agent, "GET", "/health")
+    assert status == 200 and body["rig"] == UP
+
+
 def test_rig_is_what_status_would_say_as_data():
     assert call(Agent(describe=lambda: dict(DOWN)), "GET", "/rig") == (200, DOWN)
 
@@ -311,6 +392,21 @@ def test_a_restart_that_brought_the_rig_back_keeps_its_start_as_any_starts_and_n
     assert health["agent"]["last_error"]["kind"] == "lifecycle" and "rig" not in health["agent"]["last_error"]
     assert health["agent"]["warnings"] == ["amp exited during startup (status 1)"]
     assert agent._block_s is None and agent._master_capped is None
+
+
+def test_the_supervisor_is_told_sushi_is_hung_while_a_call_to_it_has_not_returned():
+    """B5: what makes a `down` kill a hung Sushi after half a second is the
+    agent's own count of calls it stopped waiting for."""
+    import concurrent.futures
+
+    agent = Agent(describe=lambda: dict(UP))
+    assert agent.supervisor.sushi_hung() is False
+    stuck = concurrent.futures.Future()
+    agent._abandon(stuck)
+    assert agent.supervisor.sushi_hung() is True
+    stuck.set_result(None)
+    agent._abandoned.discard(stuck)  # what its done-callback does once it returns
+    assert agent.supervisor.sushi_hung() is False
 
 
 def test_a_success_clears_the_last_error():
@@ -1026,6 +1122,36 @@ def test_sushi_gone_while_up_is_said_again_once_it_has_come_back_and_gone_again(
     assert capsys.readouterr().err.count("the rig is up but Sushi is not reachable") == 2
 
 
+def test_sushi_gone_while_up_is_said_once_however_its_words_change_from_poll_to_poll(capsys):
+    """Found by CI's leg on the rig's Python and elkpy (#331): gRPC names the
+    address it tried last, `ipv6:%5B::1%5D` one poll and `ipv4:127.0.0.1`
+    the next, and the line was keyed on its words, so it was said again at
+    each change, three times in three polls. Once an outage, in the words it
+    began with."""
+    elkpy_errors = pytest.importorskip("elkpy.sushierrors")
+    agent, fake = live_agent()
+    v6 = ("failed to connect to all addresses; last error: UNKNOWN: ipv6:%5B::1%5D:46625: "
+          "Failed to connect to remote host: Connection refused")
+    v4 = ("failed to connect to all addresses; last error: UNKNOWN: ipv4:127.0.0.1:46625: "
+          "Failed to connect to remote host: Connection refused")
+
+    async def go():
+        async with TestClient(TestServer(agent.app())) as client:
+            statuses = []
+            for words in (v6, v4, v6, v4):
+                fake.fail = elkpy_errors.SushiUnavailableError(words, "")
+                statuses.append((await client.get("/live")).status)
+            return statuses
+
+    assert asyncio.run(go()) == [503, 503, 503, 503]
+    said = [line for line in capsys.readouterr().err.splitlines()
+            if "the rig is up but Sushi is not reachable" in line]
+    assert len(said) == 1, said
+    assert "ipv6:%5B::1%5D:46625" in said[0], "the words it began with"
+    assert agent.last_error["message"].endswith(v4.split("UNKNOWN: ")[1] + "', '')"), \
+        "/health says what it says now"
+
+
 def unreachable_agent(runner=None):
     """An agent over FakeLive whose rig `state["rig"]` describes, and a way
     to make Sushi go and come back."""
@@ -1499,14 +1625,17 @@ def test_a_missing_elkpy_is_the_agents_install_not_sushi_and_is_not_a_bad_gatewa
     from sushi_rig.live import ElkpyMissing
 
     agent, fake = live_agent()
-    fake.fail = ElkpyMissing("elkpy not found. Install it into the tool's venv: pip install elkpy")
+    fake.fail = ElkpyMissing(
+        "elkpy not found. Install the pinned one into the tool's venv, "
+        'from the checkout: pip install -e "tool[live]"'
+    )
     for method, path, body in [
         ("GET", "/live", None),
         ("POST", "/live/bypass", {"processor": "drive", "bypassed": True}),
     ]:
         status, answer = call(agent, method, path, json=body)
         assert status == 500
-        assert "pip install elkpy" in answer["reason"]
+        assert 'pip install -e "tool[live]"' in answer["reason"]
     assert call(agent, "GET", "/rig")[0] == 200, "and the agent is still serving"
     assert call(agent, "GET", "/health")[1]["agent"]["last_error"]["kind"] == "live"
     fake.fail = None
@@ -2008,6 +2137,46 @@ def test_a_connect_that_never_returns_is_a_504_too(monkeypatch):
     assert status == 504 and "did not answer" in body["reason"]
 
 
+def test_a_sushi_that_does_not_answer_is_a_504_in_seconds_and_nothing_else_is_asked():
+    """The rig review's B2c: a stopped or hung Sushi took the connection
+    and never answered, and GET /live waited `LIVE_TIMEOUT`, 20 s, while
+    the page showed a rig up and the guitar was silent. The agent first
+    asks whether Sushi answers at all (`Live.answers`, a gRPC deadline of
+    2 s in live.py): no answer is a 504 that says so, remembered for
+    /health, and no connection is made."""
+    agent, fake = live_agent()
+    asked: list[int] = []
+
+    def answers():
+        asked.append(1)
+        raise SushiNotAnswering("Sushi is not answering: no answer within 2s")
+
+    fake.answers = answers
+    status, body = call(agent, "GET", "/live")
+    assert status == 504 and body["reason"].startswith("Sushi is not answering: no answer within 2s"), body
+    assert asked == [1] and fake.opened == [] and fake.calls == []
+    error = call(agent, "GET", "/health")[1]["agent"]["last_error"]
+    assert error["kind"] == "live" and "not answering" in error["message"]
+
+
+def test_the_real_live_asks_whether_sushi_answers_at_its_own_address():
+    """`Live.at` wires the question (B2c) to live.py's, at the address the
+    rest of it uses: without it the 2 s answer is the tests' alone."""
+    from sushi_rig import live as live_module
+
+    wired = Live.at("127.0.0.1:50999").answers
+    assert wired.func is live_module.answers and wired.args == ("127.0.0.1:50999",)
+
+
+def test_a_sushi_that_answers_the_question_is_read_as_before():
+    agent, fake = live_agent()
+    asked: list[int] = []
+    fake.answers = lambda: asked.append(1)
+    status, body = call(agent, "GET", "/live")
+    assert status == 200 and body["processors"] == {"reverb": {"parameters": {"Mix": 0.3}}}
+    assert asked == [1] and fake.calls == [("snapshot",)]
+
+
 def test_the_log_is_the_last_500_newest_last():
     agent, fake = live_agent()
 
@@ -2407,6 +2576,10 @@ def test_the_agent_runs_the_lifecycle_itself_through_its_supervisor():
     _, health = call(agent, "GET", "/health")
     assert health["agent"]["supervisor"] == {
         "holds": None, "crashed": [], "problems": [], "note": None,
+        # The guitar linked dry after the amp exited (the rig review's B1): not.
+        "amp_dry": None,
+        # The sleep lock's exit (B6), kept out of `crashed`: none.
+        "sleep_lock_lost": None,
         # The visualiser's tap (#195): none, with no rig held.
         "visualiser_tap": {"offered": None, "running": False, "pid": None, "pages": 0, "stops_in": None,
                            "refused": None, "stopped": None, "agent_pid": os.getpid(), "orphan": None}}

@@ -83,7 +83,7 @@ real files: `RIG_FILE`, the config `emit_compiled` makes of it (what `up
 --rig` would load), and a machine file (`MACHINE_FILE`). The takes are real
 folders, real stems and real take.yaml in a temporary folder. Invented: the
 machine file's port names, the engine (`Pushing`: forty blocks of a level per
-column, pushed at RECORD, so every take is 0.21 s however long it ran), and
+column, pushed at RECORD, so every take is forty quanta, 0.11 s at 128, however long it ran), and
 the clock the recorder times a take by (`FakeClock`, which a test moves), so
 the elapsed time is the test's to set. Nothing here is JACK or PipeWire.
 
@@ -1217,6 +1217,12 @@ class UiLifecycle:
         self.rig = up
         self.started = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=12)
         self.refuse_up: str | None = None
+        # A restart that fails after its `down`: the rig left down (the state
+        # file cleared, `on_down`), as `Supervisor.restart` leaves one whose
+        # `up` failed and that it did not bring back; or, `brought_back`, the
+        # rig up again as it was, and the failure still answered.
+        self.refuse_restart: str | None = None
+        self.brought_back = False
         self.refuse_switch: tuple[str, str] | None = None  # (reason, code), as `SwitchRefused` takes them
         self.how: dict = {}
         self.delay = 0.0
@@ -1250,7 +1256,8 @@ class UiLifecycle:
             return Outcome(True, 0, f"Rig up: {self.rig}\n", self._warned())
         if args[0] == "down":
             if self.rig is None:
-                return Outcome(False, 1, "", "error: no rig is running\n")
+                # As `rig.down` answers with no rig up: 0, said on stdout.
+                return Outcome(True, 0, "No rig is running.\n", "")
             self.rig = None
             if self.on_down:
                 self.on_down()
@@ -1258,6 +1265,12 @@ class UiLifecycle:
         if args[0] == "restart":
             if self.rig is None:
                 return Outcome(False, 1, "", "error: no rig to restart\n")
+            if self.refuse_restart:
+                if not self.brought_back:
+                    self.rig = None
+                    if self.on_down:
+                        self.on_down()
+                return Outcome(False, 1, "", f"error: {self.refuse_restart}\n")
             self.started = datetime.now(timezone.utc).replace(microsecond=0)
             if self.on_restart:
                 self.on_restart()

@@ -24,6 +24,7 @@ curl -X POST localhost:8029/rig/down
 curl -X POST localhost:8029/rig/restart                             # refused (409 unsaved) if it would drop changes no save has written
 curl -X POST localhost:8029/rig/restart -d '{"discard": true}'      # ... so this drops them, as `sushi-rig restart --discard` does
 curl -X POST localhost:8029/rig/restart -d '{"amp": true}'          # with the amp on, for a rig started with --no-amp (#246), as `sushi-rig restart --amp`
+curl -X POST localhost:8029/rig/restart -d '{"quantum": 256}'      # back at another quantum (64, 128, 256 or 512), as `sushi-rig restart --quantum 256`; "quantum" on /rig/up likewise
 curl -X POST localhost:8029/rig/switch -d '{"config_name": "electric-delay"}'   # live where it can be (#93)
 curl localhost:8029/midi             # the machine's MIDI devices, what each control may take, the rig's assignments (#191)
 curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "bypass": "board/drive"}'   # a pedal control in the running rig's file (#192)
@@ -60,6 +61,7 @@ curl localhost:8029/amp              # the amp as last SENT to Carla: its model,
 curl localhost:8029/amp/models       # amp/models, each model's rate and whether it can be played
 curl -X POST localhost:8029/amp/parameter -d '{"name": "Output Lvl", "value": -3}'   # dB, clamped and said
 curl -X POST localhost:8029/amp/model -d '{"model": "Some Model.nam"}'   # restarts Carla alone: the sound stops for a moment
+curl -X POST localhost:8029/amp/restart     # Carla alone, on the model it had, after it exited: the sound stops for a moment
 curl -X POST localhost:8029/rig/save                                # the running rig into its own rig file, in place (S4)
 curl -X POST localhost:8029/rig/save -d '{"name": "electric-board-2"}'   # save as a new rig, which becomes the running one
 curl localhost:8029/rigs/electric_board/saves                       # the points a rig can be reverted to: its saves, and its file's commits
@@ -105,13 +107,96 @@ killed it, when, and its log), on the agent's stderr, and as `CRASHED` in
 `sushi-rig status`. Each child is judged on its own, so a group signalled from
 outside the agent (`down --direct`, a `kill`) shows its children's exits there
 too, by signal. It is **not restarted** ([principle 9](../design/principles.md)): the agent heals nothing
-on its own, and the way back is `restart`, which you ask for. What is wrong
+on its own, and the way back is `restart`, which you ask for. The amp is the one
+exception in part: when Carla exits, the guitar is linked straight into the
+Sushi inputs the amp fed (from the patchbay the run loaded, with `pw-link`), so
+it plays dry rather than not at all. That is said in `agent.supervisor.amp_dry`
+(when, the links made, what could not be linked), in the crash's `means`, and
+on stderr. `POST /amp/restart` restarts Carla alone, on the model it had and
+with the parameters last sent: the dry links are taken away first, so the dry
+guitar never sounds under the amped one, and if no amp comes back the guitar is
+linked dry again. It answers `409` with nothing touched when no rig is held or
+the model file is gone, or when a dry link could not be removed (`dry_stuck`:
+Carla is not started next to it, and the guitar is linked dry again), and `502`
+with what became of the guitar when Carla does not start, or starts and the
+patchbay does not link it within its settle (`not_linked`: that Carla is
+stopped again and the guitar is linked dry again; with no qpwgraph running,
+the links are looked at once, with no wait). The model it had coming back at the second try is a `200` with
+`"restored": true`. The dry links are looked at again a second after they are
+made, and one taken away is said in `amp_dry.problems`; qpwgraph is started
+with `-n` (non-exclusive) so that it leaves them alone. The dry link is made
+only for a rig this agent started and holds: not for `up --direct`, not for a
+rig an earlier agent started, and not when Carla could not be spawned at all as
+the rig came up (an `OSError`: there is no exit to see). There the guitar,
+patched through the amp, is silent until the rig is restarted. A rig whose amp
+model file is gone starts without the amp, dry, with a `NO AMP` warning. What is wrong
 beyond a child, `agent.supervisor.problems` says (and `status`, as `PROBLEM`):
 the group holder dying on its own (the rig plays on, but `status` reads it as
 orphaned and `up` refuses until `down`), or a failed start whose processes
 would not stop, named by pid and still held, so `down` can be asked again. A
 child that exits during a start that fails is part of that failure's answer,
 not a crash, since there is no rig to restart.
+
+**Sushi's place in the audio graph** (the rig review's B2d). While a rig this
+agent holds plays and its Sushi runs, the supervisor runs `pw-dump` every 5 s
+(`supervisor.GRAPH_EVERY`, allowed 2 s) off its watch, and two looks in a row
+that find Sushi missing from the graph, or PipeWire not answering, are a
+problem of `kind: graph`, said on stderr and pushed to the pages: "Sushi is
+not in the audio graph, though it is running … restart the rig (Save first if
+you've changed it)" (PipeWire restarted: every child alive, no ports), "the
+audio graph is not answering … PipeWire may be stalled" (it did not answer in
+time), or "PipeWire is not running" (`pw-dump` could not reach it). For the
+last two the words say to restart PipeWire (`systemctl --user restart
+pipewire`), then restart the rig, and if that start is refused as cannot be
+wired, to wait a moment and try again (WirePlumber may not have the interface
+back yet): a rig restart is refused while PipeWire does not answer. A Restart,
+never Stop and Start, which reloads the rig file and loses unsaved changes
+with no guard. A look
+that finds it right again takes the problem away, said, since a stalled
+PipeWire comes back by itself; while it stands, a look that finds it wrong
+another way changes its words without saying it again, and a clean stop takes
+it away. A look that cannot be made (no `pw-dump`, one that cannot be run, an
+answer that cannot be read) is no finding either way: it neither counts as a
+miss nor clears the problem. On the
+page, from rig.js as it is, a supervisor problem is the Agent lamp red, "The
+rig's supervisor: …"; it is not the Broken band. **Not run against a real
+PipeWire**: the two failures were seen in the review on the rig's stand-in, and
+these looks are tested with stand-ins for `pw-dump`. A graph whose driver has
+stopped while PipeWire itself still answers is not caught: nothing here counts
+the graph's cycles.
+
+**The laptop is kept awake while a rig is up** (the rig review's B6). The
+first child planned is the sleep lock, `sleep-lock` in the state file:
+`systemd-inhibit --no-ask-password --what=sleep:idle:handle-lid-switch
+--who=sushi-rig --why="a rig is up" --mode=block sleep infinity`, in the
+rig's group, so `down` releases it with the rest. It is optional, as the
+patchbay is: one that will not start, or that logind refuses (polkit, or no
+logind; `--no-ask-password` refuses at once rather than wait on a prompt
+nobody sees), leaves a rig that plays. Its exit is never a crash: it is not in
+`agent.supervisor.crashed` but in `agent.supervisor.sleep_lock_lost` (an exit
+record, whose `means` is that nothing now stops the machine sleeping; null
+while the lock holds, cleared by a `down` that works and by the next start,
+and pushed to open pages as a crash is), and the agent says it once on its
+stderr. `sushi-rig status` asked of the agent prints it as `NO LOCK`, with
+what it means and its log, and the play log has it as a `child_exit` event. One that went during the start is also `up`'s warning
+(`sleep-lock exited during startup` or `sleep-lock did not start`), so in
+`agent.warnings`. **What the page shows for it**, from rig.js as it is: the
+notice a Start from the page leaves, "Started *rig* · 1 warning", with the
+warning in its text; no lamp, the Rig plate up, no Broken band and nothing
+more on the message line (none of the warning's words are ones
+`boxedWarnings` boxes). A lock lost after the start shows nothing on the page.
+`/health`'s `agent.lid` is doctor's `lid` check (`{name, state, message,
+remedy}`, as `/doctor` gives it). `/health` never waits for it: it answers
+the last look, or `unchecked` "looking at what closing the lid does" before
+the first, and starts a new look on a thread of its own, one at a time, on
+the first `/health` 30 s or more after the last look, or the first after the
+sleep lock starts or goes. A look is up to four `busctl` calls, each allowed
+5 s; one that fails is `unchecked`, saying why. With the lock held the check
+says so; a desktop that holds the lid switch too is still named, on the
+reading that its own setting may still act, which is **unverified**: no
+desktop has been tried. **Not yet tried on the rig**: in particular whether
+polkit grants the lock to the agent running as a user service, which is in
+no login session.
 
 **No lifecycle step holds the agent for ever.** `up`, `down` and `restart` are
 each given two minutes (`supervisor.LIFECYCLE_TIMEOUT`): past it the answer is `504`, saying what was still running (compiling the
@@ -154,7 +239,17 @@ and exec; only a process that *ignores* one (started that way by a script, a
 service wrapper or a non-interactive shell's `&`, and not yet handling it) gives
 its children `procs.stop_signals_preexec`, which resets the two and does
 nothing else. A stop step whose signal every member left in the group ignores
-is not waited out either: the next signal is sent at once.
+is not waited out either: the next signal is sent at once. Nor is one a frozen member cannot
+act on: half a second after SIGINT or SIGTERM, a group with a stopped member
+is sent SIGCONT once, so the member can act on the signal pending for it, and
+SIGKILL if one is still stopped half a second later (`procs.frozen_members`).
+A member in uninterruptible sleep is not counted: it acts on its signal once it
+leaves it, and SIGKILL would reach it no sooner. And while a call to
+Sushi has timed out and not returned (`stuck_live_calls` in /health), a `down`
+or `restart` stops the rig with `procs.HUNG_STEPS`: SIGINT, half a second for
+the rest of the group to let go, then SIGKILL; a call that never returns keeps
+it so until the agent is restarted. The rig review of 4 Dec saw a frozen Sushi
+take 9.3 s to restart.
 
 ## The rig outlives the agent
 
@@ -231,7 +326,10 @@ prints as it always printed them, and so does a restart's, and every switch's
 the warnings of the start that brought the running rig up, for as long as that
 run is up (a live switch keeps the run; a model change that brings Carla back,
 which keeps it too, drops the amp's own warnings and adds what it said of the
-links), since a switch by a pedal has no page to answer: before #246 a switch by restart kept only `up`'s stdout, and an amp
+links; and a warning of the amp's links not made goes once a look at them
+taken after it, `amp_wiring`, finds them made, since a NAM that registers
+after the start's settle is wired a moment later), since a switch by a pedal
+has no page to answer: before #246 a switch by restart kept only `up`'s stdout, and an amp
 that did not start, exited, or was not wired came up silent. The agent binds to localhost; `--host 0.0.0.0`
 opens it to the LAN, and until the local/remote permission split in #29 exists
 that is your call, not a default.
@@ -407,7 +505,13 @@ is logged for it; `500` that elkpy is not installed; `504` that Sushi did not
 answer within 20 seconds (`LIVE_TIMEOUT`), where the agent stops waiting and
 frees the next request, but the stuck call itself cannot be cancelled (its
 connection is closed when it does return), and a change that timed out may or
-may not have been applied: read `/live` before trying again. Calls to Sushi run
+may not have been applied: read `/live` before trying again. `GET /live` first
+asks Sushi its version with a gRPC deadline of 2 s (`live.ANSWER_DEADLINE`, the
+rig review's B2c), on a connection of its own: a stopped or hung Sushi, which
+takes the connection and never answers, is a `504` "Sushi is not answering"
+within about 2 s, with nothing else asked, instead of after 20 s; that call
+ends at its deadline, so it holds no thread. The 2 s is a guess with room in
+it, not a measurement on the rig; the reads and the changes keep the 20 s. Calls to Sushi run
 in a pool of their own, eight at a time; if a Sushi that never answers has them
 all, a request is `503` with the count rather than queued, and
 `GET /health` shows `agent.stuck_live_calls`. They are `409 busy` while a lifecycle command runs. Changes are
@@ -423,8 +527,9 @@ in-memory log of the last 500 (`/live/log`: `at`, `op`, `args`, and the
 **How a change is confirmed (#241).** Sushi carries a change out and says so
 on a notice stream of its own, which elkpy opens on a thread of its own when
 the connection is made; each request's connection is new, so the change is
-its first command. (elkpy 1.4.0, what Python 3.12 gets, subscribes to the
-notices only when asked; the agent asks.) elkpy loses that notice two ways: when it comes before the
+its first command. (elkpy 1.4.0, which Python 3.12 got before the `live`
+extra was pinned to the rig's 1.3.0, subscribes to the notices only when
+asked; the agent asks.) elkpy loses that notice two ways: when it comes before the
 command's own answer has been read (it is now kept, and confirms the command
 when the answer is), and when it comes before the stream is up (Sushi never
 sends it; nothing on the client recovers it). So a change with no notice
@@ -647,10 +752,11 @@ millisecond, is 30 dB down when the edit goes in, and is back within 1 dB about
 the block after it arrives: the block pw-top last measured (any `GET /rig/load`,
 or the load read before an add, keeps it until a lifecycle command), and
 1024 samples at 48 kHz where none has been measured, since the rig's own
-captured pw-top sample ran at 1024 though the rig asks for 256. So the wait is
-about 37 ms at 256 and 53 ms at 1024 or unmeasured (the answer's
-`dip.wait_ms`), and the master is more than 1 dB down for about 57 or 73 ms
-plus the edit's own commands, which have not been timed on the rig.
+captured pw-top sample ran at 1024 though the rig asks for 128 (256 until
+8 Dec 2026). So the wait is about 34 ms at 128, 37 ms at 256 and 53 ms at 1024
+or unmeasured (the answer's `dip.wait_ms`), and the master is more than 1 dB
+down for about 54, 57 or 73 ms plus the edit's own commands, which have not
+been timed on the rig.
 The undo of an add, a remove or a move dips as the route does, and so does the
 remove that takes back a plugin an undo could not set as it was; parameters, bypasses and
 the volumes never dip. A live switch dips once, around all its structural steps
@@ -1228,6 +1334,23 @@ list), `link_wanted` and `link` (why), and each change is a line on stderr:
 kept; `up` with no agent (and `--direct`) links the rig's own pedal once, by
 the same rule.
 
+**Opened again.** A port whose read fails (the sequencer's input
+overflowing, say) is closed and opened again after 1 s, 2 s, then every 5 s
+(the rig review's B7). Meanwhile its feed in `agent.midi.feeds` is `failed`,
+with `reopen_in` (the seconds to the next try; null once a try finds the
+pedal unplugged and waits for it instead) and `read_failures` (the failures
+and failed reopens so far, kept while the listener runs). Each fault is a
+line on stderr and its reading again one more: a failure is said unless one
+already said has not yet read again, so a port failing again soon after it
+read again, before the listener's count starts over, is said again, and the
+last line about a port is always what it is doing. Reading again is a read
+that did not fail with the pedal plugged in, not the port opening: a port
+that opens and fails its first read every time is one line, not two every
+5 s.
+The reopened port subscribes to the pedal again and asks for the same link to
+Sushi, so a link taken down by hand is made again then:
+[MIDI](midi.md).
+
 **Heard.** `/health`'s `agent.midi.seen` is the last message from each
 control of each device the listener reads, bound to anything or not:
 `{controller: {control: {count, value, ago}}}`, `ago` in seconds on the
@@ -1475,8 +1598,10 @@ the song it was on (null for a Play of another setlist):
   stage's list sends it with every tap. Without `base`, as before (`409
   none` with none playing).
 - `POST /rig/setlist/leave`: stop following the setlist, the rig left up: no
-  switch. `{how: "left", was: {name, song}}`, or `{how: "none", was: null}`
-  when none was playing, which is not refused.
+  switch. With no rig up, it drops the setlist kept through a stop (below),
+  so the next start follows none. `{how: "left", was: {name, song}}` (the
+  setlist that was playing, or else the one kept), or `{how: "none", was:
+  null}` when there was neither, which is not refused.
 
 How a song change is made:
 
@@ -1518,11 +1643,42 @@ How a song change is made:
 **What else follows the setlist.** A switch from the picker, a Program Change
 or a revert keeps following it at the song it was on: C then goes on to the
 song after, and `/health` says `on_song: false` meanwhile. A restart, a switch
-by restart and an agent restart keep it (the state file); `down` ends it, and
-`up` starts with none unless asked (`up --setlist NAME --song N`, or
-`"setlist"` and `"song"` on `POST /rig/up`, `song` from 0; a setlist that is
-not there is `409 gone`, a name that is not plain or a `song` without a
-`setlist` `400`, with nothing started).
+by restart and an agent restart keep it (the state file). A `down` the agent
+runs keeps it too, beside the state file (`setlist-kept.json` in the runtime
+dir, which `down` does not clear): `{rig, name, song, song_rig, at}`, the rig
+that stopped, the setlist and song it was at, the rig that song named then
+and when. The next `up` of that rig that asks for no setlist plays on in it
+at that song, whoever sends it (the desk's Start, a phone, `sushi-rig up`
+through the agent), and its answer says `resumed` (`{name, song, title,
+said}`, `said` "plays on in setlist NAME, song N"). A rig that was off its
+song (switched from the picker or by a Program Change) comes up as itself,
+following the setlist at that song, off it (`on_song: false`). A start that
+asks for none of it follows none and says why in `not_resumed`: the record
+was kept for another rig (or one renamed since); the setlist is gone, will not
+read, is shorter, or its song names another rig than it did; or the rig
+stopped more than 12 h before (`setlist.KEPT_FOR_S`). An `up` asks for a
+setlist with `up --setlist NAME --song N`, or `"setlist"` and `"song"` on
+`POST /rig/up`, `song` from 0, and for none with `up --no-setlist` or
+`"setlist": null` (a setlist that is not there is `409 gone`, a name that is
+not plain or a `song` without a `setlist` `400`, with nothing started). The
+record is dropped by any `up` that brings a rig up, by a `down` that stops a
+rig playing no setlist, and by Leave; a start that is refused or fails keeps
+it, and so do a `down` or a restart with no state file (`describe_rig`'s
+verdict `absent`: a second device's Stop, a `sushi-rig down` to make sure, a
+stale page's Restart), which stop nothing: `rig.down` answers 0, "No rig is
+running.", and the restart `409`. A rig orphaned (its holder dead, Sushi
+still sounding) or gone (a stale state file) is not `running`, but its state
+file names its setlist, which its `down`, or a restart that fails and leaves
+no rig up, keeps. A record
+kept for more than 12 h, or with a time more than a minute ahead of the
+machine's clock, is not played on in; a time that is not a number is taken
+as none. A restart that fails and leaves no rig up keeps the setlist as a
+`down` does. While no rig is up, `/health`'s `rig.kept_setlist` is `{rig, name, song,
+title, refusal}`: `refusal` the words a start would say why it follows none
+(`title` null then), else null. `sushi-rig up --direct` runs without the
+agent, so it neither plays on in the record nor drops it; after a `--direct`
+session (and its `down`), the desk's Start still prefers the rig of the
+record left from before, unless the agent would refuse to play on in it.
 
 **Undo.** An edit's Undo step is kind `setlist` (`act`: `setlist_new`,
 `setlist_songs`, `setlist_rename`, `setlist_delete`; `setlist` names it): each
@@ -1610,7 +1766,7 @@ committed is then gone for good.
   as `GET /rigs/bin` says), `committed: false`, `git` (whether HEAD has the
   file, whether the bytes binned are HEAD's, and the shell-quoted `git
   checkout` that brings HEAD's back; `null` with `git_note` when git cannot
-  be read or does not answer within `SAVE_TIMEOUT`, read outside the lock),
+  be read or does not answer within `GIT_TIMEOUT` (20 s, as a save's write), read outside the lock),
   `programs` when a number moves (`programs_deleted`: each later rig down
   one, `moved` as `{rig, from, to}` with the tables before and after),
   `setlists` (#224: each setlist with a song on the rig, which keeps it as
@@ -2011,7 +2167,19 @@ channel of every stem the take records, at its rate, in float32: four bytes a
 sample), and `space`: `free_bytes` of the takes folder's filesystem (the
 nearest folder that exists; a link to a drive not plugged in is `null`, with
 the `problem`, as `doctor`'s disk check says it), that rate, and
-`seconds_left`, the one over the other, rounded down. `GET /record/levels` is
+`seconds_left`, the one over the other, rounded down. A recording answer also
+carries the take's `error` (`null` while its writer writes) and `lost_frames`
+so far: a disk that fills mid-take is said while the take runs, as its stop
+will say it, not only in its folder afterwards, and once in the recorder's
+log. Frames still waiting in the ring are not counted until the writer has
+failed, when nothing will write them. A RECORD with less room than a minute
+of what the take's stems write (`recorder_process.MIN_RECORD_S`) is refused,
+409 `space`, with the seconds that would fit; room that cannot be read is not
+refused. The room is read once, before the start: a disk filled by
+something else after that is said by the take's `error` when it stops
+writing. **Not run on the rig:** shown with a writer made to fail and the
+free space stood in; no disk has been filled under a real take.
+`GET /record/levels` is
 the meters': each stem's peak per channel in dBFS since the last read (`null`
 for exact silence; `peaks_dbfs: null` for every stem on the first read after
 none), `idle` with no take. The recorder measures them in its writer thread,
@@ -2097,7 +2265,7 @@ It is `playlog.py`; its docstring has the detail.
 | `sample` | every 10 s while a rig is up | the rig, its run and the setlist's song; from pw-top, when the sample has a run (below): quantum and rate as granted, DSP load, the rig's xruns since the last run (`xruns`, the nodes the page's XRUNS tile counts) and the audio device's apart (`device_xruns`); CPU% and RSS from `/proc` for Sushi, Carla, the recorder, PipeWire and the agent; from `/sys` only cheap files: the CPU governor and clock, and the CPU's own temperature (coretemp, k10temp or zenpower hwmon) if there is one; pages connected, a count and total handler time per route (by its path pattern; anything else is `other`), MIDI messages heard, whether a take records; and `cost`, the sample's own CPU time and which pw-top run it had |
 | `sys` | at a run's start and end, at an xrun burst (at most once a minute), and every 5 min | what is read through ACPI or the embedded controller, which can stall a CPU: mains, the battery's percent and status, the ACPI thermal zones. At a run's start also each rig process's thread scheduling, read once: thread count, policies and the highest realtime priority (are Sushi's audio threads SCHED_FIFO?) |
 | `latency` | at each start, switch, amp restart and graph change (a node or the quantum changed between samples), once a pw-top run has shown the granted quantum; with the requested one, saying why, if pw-top does not list the rig's nodes or has not run a minute after the run began | the chain from the guitar's capture port to the monitors' playback port, read from one `pw-dump` (read-only): each device's ALSA period, period count and headroom, the latency PipeWire states on each port, the quantum, each plugin's declared latency (an LV2 latency port, which Sushi shows as a parameter named `latency`), and the predicted round trip in frames and ms. `quantum_from` says whether the quantum and rate are pw-top's (the graph's grant) or, with no pw-top run of that rig to go on, the requested ones and why. **Labelled "reported, not measured"**: the interface's converters and USB are in no report, and only a loopback cable measures them |
-| `event` | as it happens | starts, stops and restarts with their phases (prepare, qpwgraph, each child's spawn, Sushi's gRPC up, the links checked, the amp's knobs) and their time; switches with how they went; amp model restarts; a child's exit, at the next sample; a problem the page's Broken band would show, raised and cleared; an xrun burst (more than 3 of the rig's in a sample); a take started and stopped; the agent's start and stop |
+| `event` | as it happens | starts, stops and restarts with their phases (prepare, qpwgraph, each child's spawn, Sushi's gRPC up, the links checked, the amp's knobs) and their time, and for a start or restart the quantum its run asked for (`quantum`); switches with how they went; amp model restarts; a child's exit, at the next sample; a problem the page's Broken band would show, raised and cleared; an xrun burst (more than 3 of the rig's in a sample); a take started and stopped; the agent's start and stop |
 | `meta` | at the top of each file and at each rig start | the versions of Python, elkpy, Sushi, PipeWire and the kernel, the machine file's SHA-256 (not its name, nor its contents), the checkout's commit, the log's settings |
 
 **pw-top, and so PipeWire's profiler, is not run for the log alone more than
