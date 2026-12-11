@@ -203,6 +203,17 @@ def test_c_and_d_do_their_jobs_on_every_rig_and_a_files_line_on_one_is_not_used(
     assert out["words"] == ["Next", "Mute all", "Previous"]
 
 
+def test_an_assignment_that_may_have_been_made_is_said_not_confirmed(blank):
+    """#366's review: an assignment with no answer, a 504 or a 502
+    `not_held` may have been written, so it is "Not confirmed", as a
+    control's change is; a refusal is "Not assigned", as before."""
+    out = rigjs(blank, """
+      const a = (status, code) => ({ok: false, status, reason: 'r', body: {}, ...(code ? {code} : {})});
+      return [a(0), a(504), a(502, 'not_held'), a(502), a(409, 'rig_problem')]
+        .map((x) => R.pedalOutcome('A: board/overdrive on/off', x).title);""")
+    assert out == ["Not confirmed: A: board/overdrive on/off"] * 3 + ["Not assigned: A: board/overdrive on/off"] * 2
+
+
 def test_what_an_assignment_said(blank):
     out = rigjs(blank, """
       const ok = (body) => ({ok: true, status: 200, body: {ok: true, file: 'config/rigs/r.yaml', rig: 'r', ...body}});

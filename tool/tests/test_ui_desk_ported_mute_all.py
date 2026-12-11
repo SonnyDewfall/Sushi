@@ -173,6 +173,31 @@ def test_a_refused_mute_is_said_in_the_activity_zone(browser, pedals_served):
     page.close()
 
 
+@pytest.mark.parametrize("answer", ["not_held", "dropped"])
+def test_a_mute_that_may_have_landed_is_said_not_confirmed(browser, pedals_served, answer):
+    """#366's review: a 502 `not_held` (Sushi did not confirm the master's
+    mute in time) or a connection dropped is "Not confirmed" on the line,
+    not "Not muted": the master may go silent a moment later."""
+    s = pedals_served
+    page = desk_page(browser, s)
+    p = page.page
+
+    def answered(route):
+        if answer == "dropped":
+            route.abort()
+        else:
+            route.fulfill(status=502, content_type="application/json",
+                          body='{"ok": false, "code": "not_held", "reason": "Sushi did not confirm the master (test)"}')
+
+    p.route("**/rig/mute", answered)
+    mute(p).click()
+    expect(line(p)).to_have_text("Not confirmed")
+    expect(p.locator(".desk-msg")).to_have_attribute("data-tone", "bad")
+    expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile("Mute all may or may not have landed"))
+    p.unroute_all(behavior="wait")
+    page.close()
+
+
 def test_a_master_muted_beside_the_state_file_shows_muted_and_unmute_works(browser, pedals_served):
     """Sushi muted with the state file not saying so (its write failed, a
     call that timed out after Sushi took it, a /live/parameter change): the

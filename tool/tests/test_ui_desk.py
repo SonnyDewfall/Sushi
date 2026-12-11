@@ -1800,8 +1800,31 @@ def test_a_mute_press_past_its_limit_is_said_not_confirmed_as_it_may_have_landed
     assert out[0] == {"ok": False, "title": "Not confirmed", "reason": (
         "the agent did not answer in 15 s, so Mute all may or may not have landed: the key shows what the agent says next")}
     assert out[1]["title"] == "Not confirmed" and "so the unmute may or may not have landed" in out[1]["reason"]
-    # Refused at once (the agent gone), it did not land: said as before.
-    assert out[2] == {"ok": False, "title": "Not muted", "reason": "the agent did not answer (Failed to fetch)"}
+    # No answer at all before the limit (#366's review): the page cannot tell
+    # a connection refused from one dropped once the press was sent, so it
+    # may have landed, as any write's (`writeUncertain`). This said "Not
+    # muted" until #366's review.
+    assert out[2] == {"ok": False, "title": "Not confirmed", "reason": (
+        "the agent did not answer (Failed to fetch): Mute all may or may not have landed, the key shows what the agent "
+        "says next")}
+
+
+def test_a_mute_sushi_did_not_confirm_is_said_not_confirmed_and_a_refusal_not_muted(blank):
+    """#366's review: Mute all goes to Sushi as a set of the master, so the
+    agent answers 502 `not_held` where Sushi did not confirm it in time, and
+    the master may go silent a moment later; a 504 and a dropped connection
+    are as uncertain. Each is "Not confirmed"; a 502 with no code, a 409 and
+    a 500 are refusals, "Not muted" or "Not unmuted"."""
+    out = rigjs(blank, """
+      const a = (status, code = null) => ({ok: false, status, body: null, reason: `r${status}${code ? ' ' + code : ''}`,
+        ...(code ? {code} : {})});
+      return [[true, a(502, 'not_held')], [false, a(502, 'not_held')], [true, a(504)], [true, a(0)],
+              [true, a(502)], [false, a(409, 'busy')], [true, a(500)]].map(([m, x]) => R.muteOutcome(m, x));""")
+    assert [o["title"] for o in out] == ["Not confirmed", "Not confirmed", "Not confirmed", "Not confirmed",
+                                         "Not muted", "Not unmuted", "Not muted"]
+    assert out[0]["reason"] == "r502 not_held: Mute all may or may not have landed, the key shows what the agent says next"
+    assert out[1]["reason"].startswith("r502 not_held: the unmute may or may not have landed")
+    assert [o["reason"] for o in out[4:]] == ["r502", "r409 busy", "r500"]
 
 
 def hang_health(p):
