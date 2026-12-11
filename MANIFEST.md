@@ -11350,4 +11350,15 @@ another device makes meanwhile shows on the key once it ends. Test: a
 dial's drag with one write held 600 ms before it goes: no read of `/undo`
 from the first write sent to the last landed, and the first after it at
 least 150 ms on (failed 3 of 3 without the change, a read mid-drag).
-**Not run** on the rig. *(2026-12-11)*
+From the review: a write in flight held the read back for as long as it
+hung (a POST stuck on a dead phone connection, a long switch), so a change
+another device made meanwhile never reached the key; one held 6 s kept it
+stale throughout. A write now holds the read back for 3 s from when it was
+sent (`UNDO_WAIT_MS`, `R.writesHoldUndo`), the bound a press already waits:
+the key is stale no longer than that and a poll. Tests: the decision; a
+bypass of this page's held unanswered, another device's change named on
+the key after 3 s and a poll (4.3 s in 3 of 3 runs), not at 2 s (failed 3
+of 3 without the bound). *Known, not fixed here:* the same stuck write
+holds a push's read back for as long as it hangs (`settlePush` waits
+while any write is in flight), so the page shows another device's changes
+only at the 5 s read meanwhile. **Not run** on the rig. *(2026-12-11)*

@@ -4960,6 +4960,14 @@ export function pedalOutcome(what, answer) {
 // it. The history is the agent's (history.py), shared by every page and
 // kept until the agent restarts, so a reload keeps it.
 export const UNDO_CALL = { path: "/undo", json: {} };
+// Whether this page's writes in flight hold GET /undo back (the review of
+// #357): each is waited for, as the read would be stale until it lands,
+// but only for `waitMs` from when it was sent (`starts`, ms, as `now`). One
+// that hangs (a POST stuck on a dead phone connection, a long switch) no
+// longer keeps the Undo key stale for as long as the agent takes.
+export function writesHoldUndo(starts, now, waitMs) {
+  return (starts || []).some((at) => isNumber(at) && now - at < waitMs);
+}
 // A press, for the step the button showed (`next`, GET /undo's): its `seq`,
 // so a step another page or a later change put on top is refused
 // (`changed`), not undone in its place. `restart: false` until "Restart?"

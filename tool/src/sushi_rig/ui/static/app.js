@@ -309,7 +309,9 @@ const state = {
   heardAt: null, pollAt: null, heard: { health: null, live: null },
   // This page's own writes in flight and when the last ended; a push waiting,
   // its timer, and when a push last read the rig: see `pushed`.
-  writing: 0, lastWriteEnd: -Infinity, pushWaiting: false, pushTimer: null, pushedAt: -Infinity,
+  // `writesOut`: when each write in flight was sent (`Date.now()`), so a
+  // hung one stops holding Undo's read back (`undoHeld`).
+  writing: 0, writesOut: new Set(), lastWriteEnd: -Infinity, pushWaiting: false, pushTimer: null, pushedAt: -Infinity,
   lightsReading: false, lightsAgain: false,  // a "midi" push's /health read in flight, and one more asked: see `readLights`
   screen: null, regions: null, updaters: [], keys: new WeakMap(),
   // The activity zone (#245): what the regions said at this draw (`items`,
@@ -334,8 +336,10 @@ const PAGE_ID = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toS
 
 async function request(method, path, body) {
   const writes = method !== "GET";
+  const out = writes ? { at: Date.now() } : null;
   if (writes) {
     state.writing += 1;
+    state.writesOut.add(out);
     // Undo's pause starts again once no write of this page's is in flight
     // (`undoReadLater`, from `finally` below).
     clearTimeout(state.undo.timer);
@@ -378,7 +382,13 @@ async function request(method, path, body) {
     return { ok: false, status: 0, body: null, timedOut, reason: `the agent did not answer (${said})` };
   } finally {
     clearTimeout(timer);
-    if (writes) { state.writing -= 1; state.lastWriteEnd = Date.now(); undoPressesGo(); undoReadLater(); }
+    if (writes) {
+      state.writing -= 1;
+      state.writesOut.delete(out);
+      state.lastWriteEnd = Date.now();
+      undoPressesGo();
+      undoReadLater();
+    }
   }
 }
 
@@ -729,9 +739,9 @@ async function poll() {
     const health = await request("GET", "/health");
     const undoWrites = state.undo.writes;
     // Not while a burst of this page's writes goes on (a dial dragged), nor
-    // while one is in flight: `readUndo` reads once they pause, and a read
-    // now would be stale.
-    const readsUndo = health.ok && !state.undo.timer && !state.writing;
+    // while one is in flight, up to UNDO_WAIT_MS (`undoHeld`): `readUndo`
+    // reads once they pause, and a read now would be stale.
+    const readsUndo = health.ok && !state.undo.timer && !undoHeld();
     // /live less often while the push stream is open (A3): the answer held
     // stands meanwhile, if it is a good one of this run.
     const had = !!(state.live && state.live.ok && state.liveRun === R.runKeyOf(health));
@@ -1630,7 +1640,15 @@ async function move(unit, direction) {
 const UNDO_READ_MS = 150;
 // How long a press waits for that read, and for a write of this page's in
 // flight (a switch's can take minutes): then it is let go, said as busy.
+// And how long a write in flight holds the read itself back (`undoHeld`):
+// one that hangs leaves the key stale no longer than this and a poll.
 const UNDO_WAIT_MS = 3000;
+
+// Whether a write of this page's in flight holds GET /undo's read back:
+// one sent within UNDO_WAIT_MS (`R.writesHoldUndo`, the review of #357).
+function undoHeld() {
+  return R.writesHoldUndo([...state.writesOut].map((w) => w.at), Date.now(), UNDO_WAIT_MS);
+}
 
 // A write of this page's landed (`request`): it may be the newest step now,
 // so GET /undo's answer, read before it, is stale. The key is drawn as it
@@ -1647,13 +1665,14 @@ function undoWritten() {
 }
 
 // The pause before a stale answer is read again (`UNDO_READ_MS`), begun
-// only with no write of this page's in flight; a write sent meanwhile stops
-// it (`request`), and it begins again as the last one ends. A press reads at
-// once whatever is in flight (`undo`).
+// only with no write of this page's in flight (none sent within
+// UNDO_WAIT_MS: `undoHeld`); a write sent meanwhile stops it (`request`),
+// and it begins again as the last one ends. A press reads at once whatever
+// is in flight (`undo`).
 function undoReadLater() {
   const u = state.undo;
-  if (!u.stale || u.timer || u.reading || state.writing) return;
-  u.timer = setTimeout(() => { u.timer = null; if (!state.writing) readUndo(); }, UNDO_READ_MS);
+  if (!u.stale || u.timer || u.reading || undoHeld()) return;
+  u.timer = setTimeout(() => { u.timer = null; if (!undoHeld()) readUndo(); }, UNDO_READ_MS);
 }
 
 // The presses held for a fresh answer go on, once it is not stale and no
