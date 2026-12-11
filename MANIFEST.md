@@ -11716,6 +11716,37 @@ this look and the amp's wiring look each read PipeWire on their own, about
 every 10 s; one shared read of the graph per tick would serve all three.
 *(2026-12-08)*
 
+**The room a take needs, asked of the disk once in its test.**
+`test_recorder_process.py`'s
+`test_the_room_a_take_needs_is_measured_where_takes_go` compared
+`free_bytes` of a folder not yet made with a second reading of the disk's
+free space, and failed on a CI runner's 3.11 leg when something wrote to
+the disk between the two (92581498880 against 92581535744). What the test
+means is where the room is measured: the nearest folder that exists. It
+now gives `shutil.disk_usage` a stand-in that records the folder it is
+asked about and answers a fixed size, and asserts that folder and that
+size, with no tolerance. With a megabyte written and synced after every
+reading of the disk, the old test failed 3 runs of 3 and the new one
+passed 3 of 3; measuring the folder above instead fails it.
+*(2026-12-11)*
+
+**Sushi's tests ask for the rig's plugins as well as Sushi.** Six test
+files guarded on `./sushi` alone, and every config the compiler writes has
+the master's limiter in it, which Sushi loads from the rig's `plugins/`: on
+a machine with `./sushi` and no `plugins/` they failed (as the rig file's
+MIDI map test did) rather than skipping. `needs_sushi` in
+`test_limiter_sushi.py`, `test_pedals.py`, `test_render_spread.py`,
+`test_stereo.py` and `test_tuner_sushi.py` now asks for `plugins/` too, as
+`test_configs.py`'s and `test_take.py`'s do; `test_convert.py`'s two
+renders against the references take a guard of the same kind, and
+`test_stereo.py`'s port table, read with lilv over `plugins/` and no Sushi,
+takes the plugins half alone. In the CI image with `plugins/` moved away,
+226 of these tests failed before and skip now; as built, all 349 run and
+pass with no skip. `test_rigfile_live.py`, `test_blend_sushi.py`,
+`test_live_set_sushi.py` and `test_send_return.py` load no plugin and
+passed with `plugins/` away, so they keep their guard.
+*(2026-12-11)*
+
 **A channel's pan and mute in the mix (#141).** *Before:* a channel had a
 level and nothing else in the mix; its strip's pan and mute act after its
 send, on the stem, and a mute was only ever a pedal's. *Now:* `pan:` on a
