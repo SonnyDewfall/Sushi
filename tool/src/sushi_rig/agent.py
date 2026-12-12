@@ -606,7 +606,8 @@ from . import events as events_module  # pushed changes (#139): GET /events
 from . import setlist as setlist_module  # setlists (#224): the songs C steps through
 from . import tuner as tuner_module  # the guitar's tuner (#58): GET /tuner
 from . import playlog as playlog_module  # the play log: what the rig did while it was played
-from .live import DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveError, LiveNotHeld, Move, SushiNotAnswering
+from .live import (AS_BEFORE, DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveError, LiveUncertain, Move, PairEnd,
+                   SushiNotAnswering, failure_words, may_have_landed, pair_failure)
 from .live import is_send, is_tail, protected_processor
 from .rig import describe_rig
 from .save import NAME_PATTERN
@@ -2098,7 +2099,8 @@ def _add_with_copy(address: str, controller: Any, addition: "Addition") -> None:
     after it. Two of Sushi's commands, each strict; the read-back that
     follows confirms both or neither. If the copy cannot be added, the plugin
     is removed again, so a plugin is never left without its copy; if that
-    fails too, the error says what the chain holds (review, 2026-11-02)."""
+    fails too, the error says what the chain may hold (review, 2026-11-02;
+    #367)."""
     m = live_module
     m.add_live_processor(addition.name, addition.uri, addition.track_id, addition.before_id,
                          addition.add_to_back, address, controller)
@@ -2108,17 +2110,35 @@ def _add_with_copy(address: str, controller: Any, addition: "Addition") -> None:
         m.add_live_copy(addition.copy, addition.track_id, addition.before_id, addition.add_to_back,
                         address, controller)
     except Exception as exc:  # noqa: BLE001 -- undone, then said
+        # Each command failed may still have landed: every state possible
+        # is said, and only "nothing was added" is a refusal (#367).
+        name, copy, track = addition.name, addition.copy, addition.track
+        what = (f"its copy to stereo {copy!r} was not confirmed ({failure_words(exc)})"
+                if may_have_landed(exc) else f"not its copy to stereo {copy!r} ({failure_words(exc)})")
+        ends = {
+            AS_BEFORE: PairEnd("nothing was added"),
+            "plugin alone": PairEnd(
+                f"{name!r} is on {track!r} without its copy",
+                f", so the right channel is silent after it. Remove {name!r}, or restart the rig",
+                f"remove {name!r}, or restart the rig"),
+            "copy alone": PairEnd(
+                f"{copy!r} is on {track!r} without {name!r}",
+                f", folding what comes before it. Remove {copy!r}, or restart the rig",
+                f"remove {copy!r}, or restart the rig"),
+            "both": PairEnd(f"{name!r} and its copy were both added"),
+        }
+        def end(copy_added: bool, removed: bool) -> str:
+            if copy_added:
+                return "copy alone" if removed else "both"
+            return AS_BEFORE if removed else "plugin alone"
+        def fail(again: BaseException | None) -> LiveError:
+            return pair_failure(f"added {name!r} but {what}", exc, f"{name!r} was removed again",
+                                f"removing {name!r} again", again, end, ends)
         try:
             m.remove_live_processor_named(addition.name, addition.track_id, address, controller)
         except Exception as again:  # noqa: BLE001
-            raise LiveError(
-                f"added {addition.name!r} but not its copy to stereo {addition.copy!r} ({exc}), and "
-                f"removing {addition.name!r} again failed too ({again}): {addition.name!r} is on "
-                f"{addition.track!r} without its copy, so the right channel is silent after it. "
-                f"Remove {addition.name!r}, or restart the rig") from again
-        raise LiveError(
-            f"added {addition.name!r} but not its copy to stereo {addition.copy!r} ({exc}), so "
-            f"{addition.name!r} was removed again: nothing was added") from exc
+            raise fail(again) from again
+        raise fail(None) from exc
 
 
 def _remove_with_copy(address: str, controller: Any, removal: "Removal") -> None:
@@ -2126,7 +2146,7 @@ def _remove_with_copy(address: str, controller: Any, removal: "Removal") -> None
     has the right channel silent, which is what the rig had before the copy
     existed, rather than a lone copy folding whatever stereo came before. If
     the plugin cannot then be removed, the copy is put back where it was;
-    if that fails too, the error says what the chain holds."""
+    if that fails too, the error says what the chain may hold (#367)."""
     m = live_module
     if removal.copy_id is None:
         m.remove_live_processor(removal.processor_id, removal.track_id, address, controller)
@@ -2135,18 +2155,36 @@ def _remove_with_copy(address: str, controller: Any, removal: "Removal") -> None
     try:
         m.remove_live_processor(removal.processor_id, removal.track_id, address, controller)
     except Exception as exc:  # noqa: BLE001 -- undone, then said
+        # Each command failed may still have landed: every state possible
+        # is said, and only "nothing was removed" is a refusal (#367).
+        name, copy, track = removal.processor, removal.copy, removal.track
+        what = (f"{name!r}'s removal was not confirmed ({failure_words(exc)})"
+                if may_have_landed(exc) else f"not {name!r} ({failure_words(exc)})")
+        ends = {
+            AS_BEFORE: PairEnd("nothing was removed"),
+            "plugin alone": PairEnd(
+                f"{name!r} is on {track!r} without its copy",
+                f", so the right channel is silent after it. Remove {name!r} again, or restart the rig",
+                f"remove {name!r} again, or restart the rig"),
+            "copy alone": PairEnd(
+                f"{copy!r} is on {track!r} without {name!r}",
+                f", folding what comes before it. Remove {copy!r}, or restart the rig",
+                f"remove {copy!r}, or restart the rig"),
+            "both": PairEnd(f"{name!r} and its copy were both removed"),
+        }
+        def end(removed: bool, copy_back: bool) -> str:
+            if removed:
+                return "copy alone" if copy_back else "both"
+            return AS_BEFORE if copy_back else "plugin alone"
+        def fail(again: BaseException | None) -> LiveError:
+            return pair_failure(f"removed {name!r}'s copy to stereo {copy!r} but {what}", exc,
+                                "the copy was put back", "putting the copy back", again, end, ends)
         try:
             m.add_live_copy(removal.copy, removal.track_id, removal.copy_before_id or 0,
                             removal.copy_before_id is None, address, controller)
         except Exception as again:  # noqa: BLE001
-            raise LiveError(
-                f"removed {removal.processor!r}'s copy to stereo {removal.copy!r} but not "
-                f"{removal.processor!r} ({exc}), and putting the copy back failed too ({again}): "
-                f"{removal.processor!r} is on {removal.track!r} without its copy, so the right channel "
-                f"is silent after it. Remove {removal.processor!r} again, or restart the rig") from again
-        raise LiveError(
-            f"removed {removal.processor!r}'s copy to stereo {removal.copy!r} but not "
-            f"{removal.processor!r} ({exc}), so the copy was put back: nothing was removed") from exc
+            raise fail(again) from again
+        raise fail(None) from exc
 
 
 def _changes_sushi(method):
@@ -2859,12 +2897,18 @@ class Agent:
         - No Sushi to connect to is 503 when a request is only being read
           (nothing has changed), and 502 once a change is under way.
         - Sushi refusing, or not confirming (`LiveError`), or failing any other
-          way is 502, with the reason; a change sent twice and still not
-          held (`LiveNotHeld`) carries `code: "not_held"` as well, since it
-          may yet be applied. That includes a `TimeoutError` raised by
-          the call itself (a socket or gRPC deadline): on Python 3.11+ it is
-          the same class as `asyncio.TimeoutError`, so it is told from the
-          agent's own timeout by whether the call has returned.
+          way is 502, with the reason. One that may or may not have been
+          applied carries `code: "not_held"` as well, since it may yet land:
+          a change sent twice and still not held, or not confirmed in time
+          with a reading that could not tell (`LiveUncertain`), and Sushi
+          going away during a change. Any other 502 here is uncoded. That
+          is a refusal for Sushi's own words, but two are a known gap, not
+          refusals: a `TimeoutError` raised by the call itself (a socket or
+          gRPC deadline), and a raw `grpc.RpcError` elkpy passes on
+          (CANCELLED, INTERNAL); either may come after the command landed.
+          On Python 3.11+ the `TimeoutError` is the same class as
+          `asyncio.TimeoutError`, so it is told from the agent's own timeout
+          by whether the call has returned.
         - elkpy not installed (`ElkpyMissing`) is not Sushi's doing: 500.
         Everything but the 503s is remembered for /health until a live change
         next works.
@@ -2915,14 +2959,15 @@ class Agent:
         except LiveError as exc:  # our own words, not an elkpy type's
             self._remember(where, str(exc), kind="live")
             error = web.HTTPBadGateway(reason=str(exc))
-            if isinstance(exc, LiveNotHeld):
+            if isinstance(exc, LiveUncertain):
                 # Not held yet, where a refusal is certain: the page says
                 # "not confirmed" for this code alone (#359's review).
                 error.agent_code = "not_held"
             raise error
         except Exception as exc:  # noqa: BLE001 -- said, with its type, never swallowed
             message = " ".join(f"{type(exc).__name__}: {exc}".split())  # one line
-            if sushi_unreachable(exc):
+            gone = sushi_unreachable(exc)
+            if gone:
                 if reading:
                     self._unreachable_while_up(where, message)
                     raise web.HTTPServiceUnavailable(
@@ -2930,7 +2975,11 @@ class Agent:
                     )
                 message = f"Sushi went away during the change: {message}"
             self._remember(where, message, kind="live")
-            raise web.HTTPBadGateway(reason=message)
+            error = web.HTTPBadGateway(reason=message)
+            if gone:
+                # Gone mid-change: it may have landed before Sushi went.
+                error.agent_code = "not_held"
+            raise error
 
     def _unreachable_while_up(self, where: list[str], message: str) -> None:
         """A read that found no Sushi. Nothing is wrong when no rig is up (a
@@ -3276,10 +3325,15 @@ class Agent:
                 # `_connected` closes the connection after, a pedal's origin
                 # included) and on the request.
                 _keep_pending(request, exc)
-                combined = type(exc)(reason=f"{exc.reason}; and {problem}")
+                # A master left down is a rig not as it was, whatever the
+                # edit did: `not_held`, and a pool-full 503, a refusal to the
+                # page, is a 502 (#367's re-review).
+                kind = web.HTTPBadGateway if exc.status == 503 else type(exc)
+                combined = kind(reason=f"{exc.reason}; and {problem}")
                 for kept in ("pending", "agent_code", "agent_extra"):
                     if hasattr(exc, kept):
                         setattr(combined, kept, getattr(exc, kept))
+                combined.agent_code = "not_held"
                 raise combined from exc
             raise
         else:
@@ -3396,7 +3450,8 @@ class Agent:
         the ones already set are put back to what they were, in reverse, and
         the error is raised in its own class (502, or 504 with its
         `pending`), saying what was put back; one that cannot be put back is
-        said too. One that did not answer may or may not have been applied,
+        said too, and makes a 502 or a pool-full 503 a 502 `not_held`
+        (#367). One that did not answer may or may not have been applied,
         and is left as it is, said; after one, nothing more is sent through
         the stuck connection. What is left changed this way is not logged,
         and the answer says to read /live. Held to the master volume's top and
@@ -3450,9 +3505,20 @@ class Agent:
                     said.append(f"could not put back {', '.join(stuck)}: read /live")
                 if not done:
                     said.append("nothing else had been set")
-                raised = type(exc)(reason="; ".join(said))
+                # One not put back leaves the rig changed, or perhaps changed,
+                # so a pool-full 503, a refusal to the page, is a 502 then
+                # (#367's re-review).
+                raised = (web.HTTPBadGateway if stuck and exc.status == 503 else type(exc))(reason="; ".join(said))
                 if pending is not None:
                     raised.pending = pending
+                for kept in ("agent_code", "agent_extra"):  # a `not_held` stays one, as the dip's does
+                    if hasattr(exc, kept):
+                        setattr(raised, kept, getattr(exc, kept))
+                if stuck and raised.status == 502:
+                    # Not a refusal, whatever the set's own 502 was (#367's
+                    # review). A 504 says "may or may not" already, and is
+                    # left as it is.
+                    raised.agent_code = "not_held"
                 raise raised from exc
             done.append(parameter)
         if (ramp.MASTER, ramp.GAIN) in {(processor, name) for name in values}:
@@ -3661,9 +3727,10 @@ class Agent:
         """A plugin an undo put back whose bypass, read-back or values then
         failed -- refused (502), not answered in time (504) or a pool of
         stuck calls (503) -- is removed again, so an undo never leaves a plugin
-        half set and unlogged; 502 either way, saying what the track holds. A
-        call still running keeps the connection open until it returns
-        (`_keep_pending`)."""
+        half set and unlogged; 502 either way, saying what the track holds,
+        with `code: "not_held"` when it could not be removed again: the rig is
+        then not as it was (#367's review). A call still running keeps the
+        connection open until it returns (`_keep_pending`)."""
         _keep_pending(request, exc)
         what = f"put {addition.name!r} back on {addition.track!r}"
         try:
@@ -3677,11 +3744,17 @@ class Agent:
             if isinstance(again, web.HTTPException):
                 _keep_pending(request, again)
             said = getattr(again, "reason", None) or str(again)
+            # A removal that may have landed leaves the plugin there or not
+            # (#367's re-review): a 504, or a 502 `not_held`.
+            unsure = isinstance(again, web.HTTPException) and (
+                again.status == 504 or getattr(again, "agent_code", None) == "not_held")
+            where = (f"{addition.name!r} may or may not still be on {addition.track!r}" if unsure
+                     else f"{addition.name!r} is on {addition.track!r}")
+            fix = "Read /live, and remove it if it is there," if unsure else "Remove it,"
             self._unconfirmed(request, (
                 f"{what} but could not set it as it was ({exc.reason}), and removing it again failed "
-                f"too ({said}): {addition.name!r} is on {addition.track!r}, perhaps bypassed and with some "
-                f"of its values at the plugin's defaults, and the log does not have it. Remove it, or "
-                f"restart the rig"))
+                f"too ({said}): {where}, perhaps bypassed and with some of its values at the plugin's "
+                f"defaults, and the log does not have it. {fix} or restart the rig"), "not_held")
         self._unconfirmed(request, (
             f"{what} but could not set it as it was ({exc.reason}), so it was removed again: "
             f"nothing was put back, and {addition.track!r} is as it was"))
@@ -4519,7 +4592,7 @@ class Agent:
             what = f"removed {removal.processor!r} from {removal.track!r}"
             chains = self._confirm(request, after, removal.track, removal.expected, what)
             if _track_of(chains, removal.processor) is not None:
-                self._unconfirmed(request, f"Sushi confirmed it {what}, but it is still on the rig")
+                self._unconfirmed(request, f"Sushi confirmed it {what}, but it is still on the rig", "not_held")
         return removal, {"parameters": dict(values["parameters"]), "bypassed": values.get("bypassed")}
 
     def _confirm(
@@ -4531,18 +4604,26 @@ class Agent:
         500 (found by review)."""
         chains = reading.get("chains") if isinstance(reading, dict) else None
         if not isinstance(chains, dict):
-            self._unconfirmed(request, f"Sushi confirmed it {what}, but the read-back had no chains")
+            self._unconfirmed(request, f"Sushi confirmed it {what}, but the read-back had no chains", "not_held")
         try:
             confirm_chain(chains, track, expected, what)
         except Unconfirmed as exc:
-            self._unconfirmed(request, str(exc))
+            # Sent and confirmed, so the rig is not the one it was, whatever
+            # it now is: `not_held` (#367's review).
+            self._unconfirmed(request, str(exc), "not_held")
         return chains
 
-    def _unconfirmed(self, request, reason: str) -> None:
+    def _unconfirmed(self, request, reason: str, code: str | None = None) -> None:
         """502, remembered for /health, and nothing logged: the log holds edits
-        the rig was read back to have."""
+        the rig was read back to have. `code` "not_held" for a rig that may
+        not be as it was before the request (#367's review): one a confirmed
+        command left read back otherwise, or an undo that could not be taken
+        back; none for one certainly as it was."""
         self._remember([request.method, request.path], reason, kind="live")
-        raise web.HTTPBadGateway(reason=reason)
+        error = web.HTTPBadGateway(reason=reason)
+        if code:
+            error.agent_code = code
+        raise error
 
     # ======================================================================= #
     # (end of the library and chain edits' routes)

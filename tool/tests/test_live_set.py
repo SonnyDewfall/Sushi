@@ -135,6 +135,21 @@ def test_a_strict_wait_raises_on_an_error_and_on_silence():
         live._wait(_Response(set_=False), timeout=0.05, interval=0.01, strict=True)
 
 
+def test_a_strict_wait_tells_a_change_that_may_have_landed_from_one_that_did_not():
+    """#366's review: not confirmed in time, with a reading that cannot tell,
+    may or may not have been applied, and is `LiveUncertain` (the agent's
+    502 `not_held`); read back unapplied, or reported failed, it is certain,
+    and a plain `LiveError`."""
+    with pytest.raises(live.LiveUncertain, match="so it may or may not have been applied$"):
+        live._wait(_Response(set_=False), timeout=0.05, interval=0.01, strict=True, applied=lambda: None)
+    with pytest.raises(live.LiveError, match="reading it back shows it was not applied$") as caught:
+        live._wait(_Response(set_=False), timeout=0.05, interval=0.01, strict=True, applied=lambda: False)
+    assert not isinstance(caught.value, live.LiveUncertain)
+    with pytest.raises(live.LiveError, match="reported an error") as caught:
+        live._wait(_Response(error=True), strict=True)
+    assert not isinstance(caught.value, live.LiveUncertain)
+
+
 def test_a_lenient_wait_still_only_warns(capsys):
     """`push` builds a whole rig with it and carries on past a slow answer."""
     live._wait(_Response(error=True))
@@ -143,23 +158,26 @@ def test_a_lenient_wait_still_only_warns(capsys):
     assert "Sushi reported an error" in err and "not confirmed" in err
 
 
-@pytest.mark.parametrize("response, said", [(_Response(error=True), "reported an error"),
-                                             (_Response(set_=False), "did not confirm")])
+@pytest.mark.parametrize("response, said, uncertain", [(_Response(error=True), "reported an error", False),
+                                                       (_Response(set_=False), "did not confirm", True)])
 @pytest.mark.parametrize("call", [
     lambda: live.set_live_parameter("reverb", "Mix", 0.5),
     lambda: live.set_live_bypass("reverb", True),
 ])
-def test_a_setter_raises_when_sushi_does_not_confirm(controller, monkeypatch, response, said, call):
-    """The first send's own refusal, by its words: the read-back that follows
+def test_a_setter_raises_when_sushi_does_not_confirm(controller, monkeypatch, response, said, uncertain, call):
+    """The first send's own failure, by its words: the read-back that follows
     (`_not_held`) raises a `LiveError` of its own half a second later, so a
     first send that was not strict would still have raised one (#359's
-    review), and the resend's refusal has the same words: so the refusal is
-    also the only send made."""
+    review), and the resend's failure has the same words: so the failure is
+    also the only send made. Sushi reporting an error is a refusal; one not
+    confirmed, with a reading that cannot tell (this stand-in has none), is
+    `LiveUncertain`, the agent's `not_held` (#366's review)."""
     monkeypatch.setattr(live, "CONFIRM_TIMEOUT", 0.05)
     controller.response = response
     with pytest.raises(live.LiveError, match=said) as caught:
         call()
-    assert not isinstance(caught.value, live.LiveNotHeld), "refused, not held yet: no `not_held`"
+    assert not isinstance(caught.value, live.LiveNotHeld), "the first send's own failure, not the read-back's"
+    assert isinstance(caught.value, live.LiveUncertain) is uncertain
     sends = [c for c in controller.calls if c[0].startswith("set_")]
     assert len(sends) == 1, f"refused at the first send, not after a read-back and a resend: {sends}"
     assert controller.closed

@@ -296,6 +296,26 @@ def test_an_edit_and_a_level_that_both_fail_are_said_in_one_answer():
                                      "could not be put back")
 
 
+def test_an_edit_whose_dip_leaves_the_master_down_is_not_held():
+    """The add refused and the master's level not put back: the rig is not as
+    it was, so `not_held`, which the combined answer dropped (#367's
+    re-review). A pool-full 503, a refusal to the page, is a 502 then."""
+    from aiohttp import web
+
+    from sushi_rig.live import LiveError
+
+    for fail, said in ((LiveError("Sushi said no"), "Sushi said no"),
+                       (web.HTTPServiceUnavailable(reason="the pool is full (test)"), "the pool is full (test)")):
+        agent, fake = dip_agent()
+        fake.fail, fake.fail_on = fail, {"add", "set_parameter"}
+        fake.only = lambda name, args: name == "add" or (args[:1] == ("master",) and args[-1] != 0.0)
+        status, body = call(agent, "POST", "/live/add", json={"track": "guitar", "uri": DELAY, "name": "ts"})
+        assert (status, body.get("code")) == (502, "not_held"), body
+        assert body["reason"].startswith(f"{said}; and the master volume, turned down for the edit, "
+                                         "could not be put back")
+        assert master_gain(fake) == ramp.FLOOR, "left down"
+
+
 class _Snapshots(EditingLive):
     """EditingLive with GET /live's read."""
 

@@ -542,7 +542,25 @@ rig does not have (or a read-only one, or a track where a pedal is meant); what
 the rig has is read for that one request, not by walking every parameter, so a
 fader can send many changes a second. `503` means no rig is up; `502` that Sushi
 went away, refused, or did not confirm the change, with the reason, and nothing
-is logged for it; `500` that elkpy is not installed; `504` that Sushi did not
+is logged for it. **`code: "not_held"`** on a `502` means the rig may not be
+as it was before this request: read `/live`. A `502` carries it whenever the
+change, or any undo or put-back of it, may have landed, or certainly left the
+rig partly changed: a change not held after it was sent twice and read back;
+one Sushi did not confirm in time that a reading could not show unapplied
+(`live.LiveUncertain`); Sushi going away once a change was under way; an add
+or remove Sushi confirmed whose read-back is not what was meant; a
+`/live/parameters` batch with a parameter it could not put back (a `503`, the
+pool full, is then a `502` too); an edit whose dip could not put the master
+back (the same); an undo's plugin, put back, that could be neither set as it
+was nor removed again; and a move, add or remove of a plugin and its copy to
+stereo left anything but as it was, the answer naming each state the pair may
+be in ("…: either nothing moved, or 'x' and its copy moved together: read
+/live"). A `502` has no code
+only when the rig is certainly as it was: a refusal, so a page can tell the
+two apart. Two are a known gap, uncoded though they may come after a command
+landed: a `TimeoutError` raised by the call itself, and a raw gRPC error elkpy
+passes on (CANCELLED, INTERNAL).
+`500` means elkpy is not installed; `504` that Sushi did not
 answer within 20 seconds (`LIVE_TIMEOUT`), where the agent stops waiting and
 frees the next request, but the stuck call itself cannot be cancelled (its
 connection is closed when it does return), and a change that timed out may or
@@ -578,9 +596,10 @@ after a quarter of a second (`live.READBACK_AFTER`) is read back from Sushi,
 and again every quarter second: the parameter's value (within
 `verify.TOLERANCE`), the bypass, the chain's order, the processor or track
 there or gone, the CC mapping held or not. One Sushi holds is done; one it
-does not hold when `live.CONFIRM_TIMEOUT` (5 s) is up is `502` "not applied";
-a parameter that reads back as some other value is `502` "may or may not have
-been applied", since a stepped parameter is held at its step. A notice that
+does not hold when `live.CONFIRM_TIMEOUT` (5 s) is up is `502` "not applied",
+with no code; a parameter that reads back as some other value, or a reading
+that cannot tell, is `502` "may or may not have been applied", with `code:
+"not_held"`, since a stepped parameter is held at its step. A notice that
 says the change failed is a failure whatever a reading says. Tested against
 the real elkpy and a gRPC stand-in that loses the notice each way
 (`tests/test_live_confirm.py`), not against a real Sushi.
@@ -876,7 +895,9 @@ down as the agent timed its two sets), `kept` (a level someone else set during
 it, left), or `made: false` with `why` (a rig with no master track, a master
 already at its floor, a gain Sushi will not read: the edit goes ahead). A gain
 Sushi will not turn down stops the edit (502), after an attempt to put the level
-back. A level that cannot be put back after an edit that worked leaves the edit
+back; one it did not confirm turning down is `not_held` like any change that
+may have landed, though the edit was never sent, which errs on the safe side.
+A level that cannot be put back after an edit that worked leaves the edit
 standing and logged, with `dip.restored: false` and a `warning` saying the rig
 may be silent, printed on stderr and in `/health`: in `last_error` (kind
 `master`), which a later change may replace, and in `agent.master_down` (`at`,
@@ -886,9 +907,9 @@ live switch), a later dip puts a level back, or a
 lifecycle command succeeds. **A save while it stands** writes `level` as the
 master's, not the floor, and says so in the answer's `master`; once the player
 has set the master again, a save writes theirs. After an edit that failed, the
-answer's reason says both, as the edit's own error: a 504 stays a 504 with the
-call it left running, so its connection, a pedal's included, is closed only
-once that call returns. **Not run against a live Sushi**: the order of the
+answer's reason says both, as the edit's own error, with `code: "not_held"`:
+a 504 stays a 504 with the call it left running, so its connection, a pedal's
+included, is closed only once that call returns, and a 503 is a 502. **Not run against a live Sushi**: the order of the
 calls and every failure above are shown against the fakes only, and nothing of
 it has been heard.
 
@@ -934,7 +955,8 @@ not put anywhere else. What follows the predecessor now is not checked: it
 goes straight after it. If Sushi refuses, fails or does not answer in time
 anything after the add (the bypass, the read-back, a value), the plugin is
 removed again and the answer is `502` saying nothing was put back and the
-track is as it was (and, if that fails too, what the track holds); a call
+track is as it was (and, if that fails too, what the track holds, with `code:
+"not_held"`); a call
 still running keeps the connection open until it returns. Only an LV2 plugin is put back: a stray copy to stereo
 removed as a repair is not recreated. Each undo is logged in the shape of
 what it applied, an add's undo as a remove and a remove's as an add, with

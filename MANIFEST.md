@@ -11827,3 +11827,34 @@ recorder's close waits for a keep still writing, 2.5 s at most, inside the
 own links and makes a dropped one again, a look that fails as the graph
 changes said and not fatal. 15 more mutants, all caught, none by a hang.
 **Not run**: the arm's link look on the rig.
+
+**A live change that may have landed says so, however it failed.** The
+page says "Not confirmed" for a `502` with `code: "not_held"` and calls any
+other `502` a refusal, but several answers that left the rig changed, or
+perhaps changed, carried no code. `not_held` now means the rig may not be as
+it was before the request: read `/live`. A `502` carries it whenever the
+change, or any undo or put-back of it, may have landed, or certainly left the
+rig partly changed, and has no code only when the rig is certainly as it
+was. So: a strict command Sushi did not confirm in time, with a reading that
+could not show it unapplied, is `live.LiveUncertain` (of which `LiveNotHeld`
+is one); Sushi going away once a change is under way is coded;
+`POST /live/parameters` keeps a set's code, as the dip does, and is coded
+when a parameter could not be put back; so is an edit whose dip could not
+put the master back, and in both a pool-full `503`, which the page takes for
+a refusal, is a `502`; an add or remove Sushi confirmed whose read-back is
+not what was meant is coded; so is an undo's plugin, put back, that could be
+neither set as it was nor removed again, and the answer says it may or may
+not still be there when the removal may have landed. A plugin and its
+copy to stereo moved, added or removed, whose second command or undo failed,
+names every state the pair may be in (taking Sushi to carry out commands in
+order, not seen on a real Sushi: a second command that lands late lands
+before the undo), and is a plain refusal only for a second command refused
+and an undo done. A `TimeoutError` from the call and a raw gRPC error elkpy passes on are a known
+gap, left uncoded and said so in `_sushi`. Tests through the routes, the
+strict deadline through the real setters against a stand-in controller that
+never confirms, and each pair's wrapper against a stand-in graph for every
+second command and undo, refused or not confirmed, and for Sushi gone:
+without this change's source, 51 of the 53 new or reworded cases fail, five
+of those only for want of `LiveUncertain` (the cases that pin a certain
+failure as an uncoded refusal); the two that pass pin that a bypass read back
+unapplied and a plugin Sushi will not name stay refusals. *(2026-12-11)*

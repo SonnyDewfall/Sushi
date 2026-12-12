@@ -1653,11 +1653,12 @@ def test_a_change_sushi_refused_or_did_not_confirm_is_a_bad_gateway_and_not_logg
     cannot hold a change that never happened."""
     from sushi_rig.live import LiveError
 
+    said = "Sushi did not confirm the command within 5s, and reading it back shows it was not applied"
     agent, fake = live_agent()
-    fake.fail, fake.fail_on = LiveError("Sushi did not confirm the command within 5s"), fails
+    fake.fail, fake.fail_on = LiveError(said), fails
     status, answer = call(agent, "POST", path, json=body)
     assert status == 502
-    assert answer["reason"] == "Sushi did not confirm the command within 5s"
+    assert answer["reason"] == said
     assert "code" not in answer, "a refusal is certain: no `not_held` (#359's review)"
     assert call(agent, "GET", "/live/log")[1]["log"] == []
     assert call(agent, "GET", "/health")[1]["agent"]["last_error"]["kind"] == "live"
@@ -1687,6 +1688,282 @@ def test_a_change_sushi_does_not_hold_yet_is_a_bad_gateway_with_code_not_held(pa
     assert call(agent, "GET", "/live/log")[1]["log"] == []
     last = call(agent, "GET", "/health")[1]["agent"]["last_error"]
     assert last["kind"] == "live" and last["message"] == said
+
+
+@pytest.mark.parametrize("path, body, fails", [
+    ("/live/parameter", {"processor": "reverb", "parameter": "Mix", "value": 0.5}, "set_parameter"),
+    ("/live/bypass", {"processor": "drive", "bypassed": False}, "set_bypass"),
+    ("/live/move", {"processor": "drive", "direction": "up"}, "move"),
+])
+def test_a_change_sushi_did_not_confirm_and_cannot_be_read_back_is_not_held(path, body, fails):
+    """The twin of the refusal above (#366's review): not confirmed in time
+    with a reading that could not tell (`LiveUncertain`) may or may not have
+    been applied, so it is `not_held`; otherwise as a refusal: 502 with the
+    reason, nothing logged, remembered for /health."""
+    from sushi_rig.live import LiveUncertain
+
+    said = "Sushi did not confirm the command within 5s, so it may or may not have been applied"
+    agent, fake = live_agent()
+    fake.fail, fake.fail_on = LiveUncertain(said), fails
+    status, answer = call(agent, "POST", path, json=body)
+    assert status == 502
+    assert answer["code"] == "not_held" and answer["reason"] == said
+    assert call(agent, "GET", "/live/log")[1]["log"] == []
+    last = call(agent, "GET", "/health")[1]["agent"]["last_error"]
+    assert last["kind"] == "live" and last["message"] == said
+
+
+def test_a_pair_whose_copy_is_not_confirmed_moving_is_not_held_on_the_route(monkeypatch):
+    """#367: a move of a plugin and its copy to stereo whose copy's command
+    Sushi did not confirm, through the route and the real `send_live_move`:
+    the plugin is put back, and the copy may have moved first, so 502
+    `not_held` saying both. One left apart, the copy's move and the
+    put-back both refused, is `not_held` too: the rig is changed (#367's
+    review). Only a copy's move refused and the plugin put back is certain:
+    the old words, uncoded."""
+    from sushi_rig import live
+    from test_stereo_compile import PAIR, Graph, controller_of
+
+    monkeypatch.setattr(live, "CONFIRM_TIMEOUT", 0.05)
+
+    class PairMoves(FakeLive):
+        def __init__(self, graph):
+            super().__init__()
+            self.graph, self.chain = graph, list(graph.chain)
+
+        def send_move(self, connection, move):
+            self._enter("move", connection, move.processor, move.direction)
+            return live.send_live_move(move, controller=controller_of(self.graph))
+
+    body = {"processor": "comp", "direction": "down"}
+    agent, fake = live_agent(PairMoves(Graph(PAIR, unconfirmed={2})))
+    status, answer = call(agent, "POST", "/live/move", json=body)
+    assert status == 502 and answer["code"] == "not_held"
+    assert answer["reason"].endswith("so 'comp' was put back in front of it: either nothing moved, or 'comp' "
+                                     "and its copy moved together: read /live")
+    assert fake.graph.chain == PAIR
+    assert call(agent, "GET", "/live/log")[1]["log"] == []
+
+    for fail, unconfirmed in (({2, 3}, set()), ({2}, {3})):
+        agent, fake = live_agent(PairMoves(Graph(PAIR, fail=fail, unconfirmed=unconfirmed)))
+        status, answer = call(agent, "POST", "/live/move", json=body)
+        assert status == 502 and answer.get("code") == "not_held", (fail, unconfirmed, answer)
+        assert "the two are apart" in answer["reason"] and "move or remove 'comp_to_stereo'" in answer["reason"]
+        assert fake.graph.chain == ["comp_to_stereo", "eq", "comp", "board_send"]
+        assert call(agent, "GET", "/live/log")[1]["log"] == []
+
+    agent, fake = live_agent(PairMoves(Graph(PAIR, fail={2})))
+    status, answer = call(agent, "POST", "/live/move", json=body)
+    assert status == 502 and "code" not in answer, "a refusal is certain: no `not_held`"
+    assert answer["reason"].endswith("so 'comp' was put back in front of it: nothing moved")
+
+
+def test_a_batch_of_parameters_sushi_does_not_hold_yet_keeps_code_not_held():
+    """`POST /live/parameters` (the Mix knob, a profile's grouped controls)
+    re-raises a set's failure with what was put back said, in its own class:
+    it kept `pending` and dropped the code, so a change that may yet land was
+    a refusal to the page, where `/live/parameter` said `not_held` (#366's
+    review). The code now comes with it, as the dip's does; a refusal stays
+    uncoded."""
+    from sushi_rig.live import LiveError, LiveNotHeld
+
+    said = "Sushi does not hold reverb/Mix at 0.5: set twice, and read back for 0.5s, so it may or may not " \
+           "be applied yet: read /live"
+    body = {"processor": "reverb", "parameters": {"Mix": 0.5}}
+    agent, fake = live_agent()
+    fake.fail, fake.fail_on = LiveNotHeld(said), "set_parameter"
+    status, answer = call(agent, "POST", "/live/parameters", json=body)
+    assert status == 502
+    assert answer["code"] == "not_held"
+    assert answer["reason"] == f"reverb Mix: {said}; nothing else had been set"
+    assert call(agent, "GET", "/live/log")[1]["log"] == []
+
+    agent, fake = live_agent()
+    fake.fail, fake.fail_on = LiveError("Sushi would not set it"), "set_parameter"
+    status, answer = call(agent, "POST", "/live/parameters", json=body)
+    assert status == 502 and "code" not in answer, "a refusal is certain: no `not_held`"
+
+
+@pytest.mark.parametrize("put_back, said", [
+    ("refused", "Sushi would not set it"),
+    ("unconfirmed", "Sushi did not confirm the command within 5s, so it may or may not have been applied"),
+    ("done", None),
+])
+def test_a_batch_of_parameters_with_one_not_put_back_is_not_held(put_back, said):
+    """`POST /live/parameters` with Mix set, Size refused, and Mix's put-back
+    failing: Mix is left changed, or perhaps changed, whatever Size's own
+    502 was, so the answer is `not_held` either way (#367's review). A
+    put-back that works leaves the rig as it was: the refusal, uncoded."""
+    from sushi_rig.live import LiveError, LiveUncertain
+
+    class Batch(FakeLive):
+        def __init__(self):
+            super().__init__()
+            self.info["reverb"]["Size"] = {"automatable": True, "value": 0.2,
+                                           "min_domain_value": 0.0, "max_domain_value": 1.0}
+            self.sets = 0
+
+        def set_parameter(self, connection, processor, parameter, value):
+            self._enter("set_parameter", connection, processor, parameter, value)
+            self.sets += 1
+            if self.sets == 2:
+                raise LiveError("Sushi would not set Size")
+            if self.sets == 3 and put_back != "done":
+                raise (LiveError if put_back == "refused" else LiveUncertain)(said)
+            self.info[processor][parameter]["value"] = value
+
+    agent, fake = live_agent(Batch())
+    status, answer = call(agent, "POST", "/live/parameters",
+                          json={"processor": "reverb", "parameters": {"Mix": 0.5, "Size": 0.9}})
+    assert call(agent, "GET", "/live/log")[1]["log"] == []
+    if put_back == "done":
+        assert status == 502 and "code" not in answer, answer
+        assert answer["reason"] == "reverb Size: Sushi would not set Size; put back Mix as it was"
+        assert fake.info["reverb"]["Mix"]["value"] != 0.5, "put back"
+        return
+    assert status == 502 and answer.get("code") == "not_held", answer
+    assert answer["reason"] == f"reverb Size: Sushi would not set Size; could not put back Mix ({said}): read /live"
+    assert fake.info["reverb"]["Mix"]["value"] == 0.5, "left as the set left it"
+
+
+def test_a_batch_whose_put_back_finds_the_pool_full_is_not_held():
+    """Mix set, then Size and Mix's put-back both a pool-full 503 (`_sushi`'s,
+    stood in for by the fake raising it): Mix is left changed, so not a 503,
+    which the page takes for a refusal, but a 502 `not_held` (#367's
+    re-review)."""
+    from aiohttp import web
+
+    full = "8 calls to Sushi have not returned (test)"
+
+    class Full(FakeLive):
+        def __init__(self):
+            super().__init__()
+            self.info["reverb"]["Size"] = {"automatable": True, "value": 0.2,
+                                           "min_domain_value": 0.0, "max_domain_value": 1.0}
+            self.sets = 0
+
+        def set_parameter(self, connection, processor, parameter, value):
+            self._enter("set_parameter", connection, processor, parameter, value)
+            self.sets += 1
+            if self.sets > 1:
+                raise web.HTTPServiceUnavailable(reason=full)
+            self.info[processor][parameter]["value"] = value
+
+    agent, fake = live_agent(Full())
+    status, answer = call(agent, "POST", "/live/parameters",
+                          json={"processor": "reverb", "parameters": {"Mix": 0.5, "Size": 0.9}})
+    assert (status, answer.get("code")) == (502, "not_held"), answer
+    assert answer["reason"] == f"reverb Size: {full}; could not put back Mix ({full}): read /live"
+    assert fake.info["reverb"]["Mix"]["value"] == 0.5
+
+
+class _NeverConfirms:
+    """elkpy's controller, as tests/test_live_set.py stands it in, for a Sushi
+    that answers a set and never confirms it. `reads` is what reading the
+    change back gives: a value or state, or an exception (a reading that
+    cannot tell)."""
+
+    def __init__(self, reads):
+        self.audio_graph = self.parameters = self
+        self.reads = reads
+
+    def get_processor_id(self, name):
+        return 7
+
+    def get_parameter_id(self, pid, name):
+        return 3
+
+    def _read(self):
+        if isinstance(self.reads, Exception):
+            raise self.reads
+        return self.reads
+
+    def get_parameter_value(self, pid, param_id):
+        return self._read()
+
+    def get_processor_bypass_state(self, pid):
+        return self._read()
+
+    def _unconfirmed(self):
+        return dataclasses.make_dataclass("Unset", [("error", bool, False)],
+                                          namespace={"is_set": lambda self: False})()
+
+    def set_parameter_value(self, pid, param_id, value):
+        return self._unconfirmed()
+
+    def set_processor_bypass_state(self, pid, state):
+        return self._unconfirmed()
+
+
+class _SetsThroughLive(FakeLive):
+    """The stand-in rig, but a set goes through the real `live` setter,
+    `_wait` and all, against `controller`."""
+
+    def __init__(self, controller):
+        super().__init__()
+        self.controller = controller
+
+    def set_parameter(self, connection, processor, parameter, value):
+        from sushi_rig import live
+
+        self._enter("set_parameter", connection, processor, parameter, value)
+        live.set_live_parameter(processor, parameter, value, controller=self.controller)
+
+    def set_bypass(self, connection, processor, bypassed):
+        from sushi_rig import live
+
+        self._enter("set_bypass", connection, processor, bypassed)
+        live.set_live_bypass(processor, bypassed, controller=self.controller)
+
+
+@pytest.mark.parametrize("path, body, reads, code, said", [
+    # A parameter's read-back never says "not applied" (`live._holds_value`:
+    # a stepped one is held next to the value asked), so a set Sushi does not
+    # confirm in time may or may not have been applied.
+    ("/live/parameter", {"processor": "reverb", "parameter": "Mix", "value": 0.5}, 0.3, "not_held",
+     "Sushi did not confirm the command within 0.05s, so it may or may not have been applied"),
+    ("/live/parameter", {"processor": "reverb", "parameter": "Mix", "value": 0.5}, OSError("no reading"),
+     "not_held", "Sushi did not confirm the command within 0.05s, so it may or may not have been applied"),
+    ("/live/bypass", {"processor": "drive", "bypassed": True}, OSError("no reading"), "not_held",
+     "Sushi did not confirm the command within 0.05s, so it may or may not have been applied"),
+    # A bypass read back as it was is not applied: a refusal, uncoded.
+    ("/live/bypass", {"processor": "drive", "bypassed": True}, False, None,
+     "Sushi did not confirm the command within 0.05s, and reading it back shows it was not applied"),
+])
+def test_a_change_sushi_does_not_confirm_in_time_is_not_held_unless_read_back_unapplied(
+        monkeypatch, path, body, reads, code, said):
+    """#366's review: `live._wait`'s strict deadline, through the route and the
+    real setter. Not confirmed, and a reading that cannot show it unapplied,
+    is `LiveUncertain`: 502 `not_held`, as a change not held yet is. One read
+    back unapplied is certain, and stays a refusal with no code."""
+    from sushi_rig import live
+
+    monkeypatch.setattr(live, "CONFIRM_TIMEOUT", 0.05)
+    agent, fake = live_agent(_SetsThroughLive(_NeverConfirms(reads)))
+    status, answer = call(agent, "POST", path, json=body)
+    assert status == 502
+    assert answer["reason"] == said
+    assert answer.get("code") == code
+    assert call(agent, "GET", "/live/log")[1]["log"] == []
+
+
+@pytest.mark.parametrize("path, body, fails", [
+    ("/live/parameter", {"processor": "reverb", "parameter": "Mix", "value": 0.5}, "set_parameter"),
+    ("/live/parameters", {"processor": "reverb", "parameters": {"Mix": 0.5}}, "set_parameter"),
+    ("/live/bypass", {"processor": "drive", "bypassed": False}, "set_bypass"),
+    ("/live/move", {"processor": "drive", "direction": "up"}, "move"),
+])
+def test_sushi_gone_during_a_change_is_not_held(path, body, fails):
+    """#366's review: Sushi going away once a change is under way leaves it
+    unknown whether the change landed first, so the 502 says `not_held`, as
+    a change not held yet does. (A read that finds no Sushi is 503.)"""
+    elkpy_errors = pytest.importorskip("elkpy.sushierrors")
+    agent, fake = live_agent()
+    fake.fail, fake.fail_on = elkpy_errors.SushiUnavailableError("socket closed", ""), fails
+    status, answer = call(agent, "POST", path, json=body)
+    assert status == 502
+    assert answer["code"] == "not_held"
+    assert "went away during the change" in answer["reason"] and "socket closed" in answer["reason"]
 
 
 def test_a_change_queued_behind_a_change_is_busy_if_a_lifecycle_command_started_meanwhile():
