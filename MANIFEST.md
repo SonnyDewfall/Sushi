@@ -11858,3 +11858,19 @@ without this change's source, 51 of the 53 new or reworded cases fail, five
 of those only for want of `LiveUncertain` (the cases that pin a certain
 failure as an uncoded refusal); the two that pass pin that a bypass read back
 unapplied and a plugin Sushi will not name stay refusals. *(2026-12-11)*
+
+**The weekly dependency check (#143).** `docs/reference/dependencies.md`
+checked again; nothing was upgraded and no pinned version changed. New
+upstream since 2026-12-07: qpwgraph v1.1.0 (layout only: a layered
+arrangement, a tidier topological one, a coloured Find field; its one crash
+fix is for code the same release added, and the patchbay code is unchanged,
+so #321 stays pinned to v1.0.5), Playwright 1.66.0 (Chromium 160; its
+breaking changes, an awaited `wait_for_function` promise, `[required]` in aria
+snapshots, cookie default paths and Python-only regex syntax, were looked for
+in every branch on origin and none is used), Geist v1.10.0 (its Next.js
+package only, no font file), and Python 3.15.3 and 3.14.11. Ubuntu 26.04 has
+PipeWire 1.6.2-1ubuntu1.4 in `resolute-proposed` (a Bluetooth MIDI fix and
+`pw-record` writing more than two channels; the rig records nothing with
+`pw-record`). Read again from the source: Sushi's `master` and `develop` are
+still 1.4.0, and its JACK frontend still calls `jack_port_get_buffer(port,
+framecount)` once per 64-frame chunk. *(2026-12-14)*
