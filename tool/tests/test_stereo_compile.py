@@ -407,12 +407,14 @@ def test_the_refusals_for_a_copy_read_as_one_sentence():
 
 class Graph:
     """Sushi's audio graph as the live calls use it, over one track's chain
-    by id, failing the commands numbered in `fail` (1 = the first command)."""
+    by id, failing the commands numbered in `fail` (1 = the first command),
+    and never confirming nor carrying out those in `unconfirmed`, whose
+    read-back cannot tell (no chain to read here): may or may not."""
 
-    def __init__(self, chain, fail=()):
+    def __init__(self, chain, fail=(), unconfirmed=()):
         self.ids = {"board": 1, **{name: i + 2 for i, name in enumerate(chain)}}
         self.chain = list(chain)
-        self.fail, self.count = set(fail), 0
+        self.fail, self.unconfirmed, self.count = set(fail), set(unconfirmed), 0
 
     def _name(self, processor_id):
         return next(n for n, i in self.ids.items() if i == processor_id)
@@ -421,6 +423,8 @@ class Graph:
         from types import SimpleNamespace
 
         self.count += 1
+        if self.count in self.unconfirmed:
+            return SimpleNamespace(is_set=lambda: False, error=False)
         return SimpleNamespace(is_set=lambda: True, error=self.count in self.fail)
 
     def _place(self, name, before, add_to_back):
@@ -431,7 +435,7 @@ class Graph:
 
     def move_processor_on_track(self, processor, source_track, dest_track, before, add_to_back):
         answer = self._answer()
-        if not answer.error:
+        if answer.is_set() and not answer.error:
             name = self._name(processor)
             self.chain.remove(name)
             self._place(name, before, add_to_back)
@@ -439,14 +443,14 @@ class Graph:
 
     def create_processor_on_track(self, name, uid, path, processor_type, track_id, before_processor, add_to_back):
         answer = self._answer()
-        if not answer.error:
+        if answer.is_set() and not answer.error:
             self.ids[name] = max(self.ids.values()) + 1
             self._place(name, before_processor, add_to_back)
         return answer
 
     def delete_processor_from_track(self, processor, track):
         answer = self._answer()
-        if not answer.error:
+        if answer.is_set() and not answer.error:
             self.chain.remove(self._name(processor))
         return answer
 
@@ -546,6 +550,178 @@ def test_a_remove_whose_plugin_and_undo_both_fail_says_the_plugin_is_alone():
     with pytest.raises(LiveError, match="'comp' is on 'board' without its copy"):
         _remove_with_copy("unused", controller_of(graph), _removal(graph))
     assert graph.chain == ["comp", "eq", "board_send"]
+
+
+# #367 and its review: a command not confirmed, or Sushi gone while it was
+# sent, may still land, and Sushi carries out commands in the order they
+# were sent, so the second command landing late lands before the undo. The
+# error names every state the pair may be in, and is a plain refusal
+# (`LiveError`, uncoded) only when the rig is certainly as it was: the
+# second command refused and the undo done. Anything else is
+# `LiveUncertain`, the agent's 502 `not_held`. Every case is the same three
+# commands: the first, which works, the second (2) and the undo (3).
+
+@pytest.fixture
+def quick_confirm(monkeypatch):
+    from sushi_rig import live
+
+    monkeypatch.setattr(live, "CONFIRM_TIMEOUT", 0.05)
+
+
+REFUSED = "Sushi reported an error completing the command"
+UNSURE = "Sushi did not confirm the command within 0.05s, so it may or may not have been applied"
+MOVED = "moved 'comp' but "
+ADDED = "added 'drive' but "
+REMOVED = "removed 'comp''s copy to stereo 'comp_to_stereo' but "
+APART = ("the two are apart, so the right channel is silent after 'comp' and 'comp_to_stereo' folds what "
+         "comes before it. A copy with no plugin before it can be moved or removed: move or remove "
+         "'comp_to_stereo', or restart the rig")
+IF_APART = ". If the two are apart, move or remove 'comp_to_stereo', or restart the rig"
+IF_DRIVE = ". If 'drive' is on 'board' without its copy, remove 'drive', or restart the rig"
+IF_DRIVE_COPY = (". If 'drive_to_stereo' is on 'board' without 'drive', remove 'drive_to_stereo', or "
+                 "restart the rig")
+IF_COMP = ". If 'comp' is on 'board' without its copy, remove 'comp' again, or restart the rig"
+IF_COMP_COPY = ". If 'comp_to_stereo' is on 'board' without 'comp', remove 'comp_to_stereo', or restart the rig"
+BOTH_ADDED = "'drive' and its copy were both added"
+BOTH_REMOVED = "'comp' and its copy were both removed"
+TOGETHER = "'comp' and its copy moved together"
+
+# (what, second, undo, certain, message, chain): `second` and `undo` are
+# "refused" or "unconfirmed", `undo` also "done"; `certain` is True for the
+# one uncoded case. The chain is the fake's, where nothing unconfirmed lands.
+PAIR_FAILURES = [
+    ("move", "refused", "done", True,
+     MOVED + f"not its copy to stereo 'comp_to_stereo' ({REFUSED}), so 'comp' was put back in front of it: "
+     "nothing moved", PAIR),
+    ("move", "refused", "refused", False,
+     MOVED + f"not its copy to stereo 'comp_to_stereo' ({REFUSED}), and putting 'comp' back in front of it "
+     f"failed too ({REFUSED}): " + APART, ["comp_to_stereo", "eq", "comp", "board_send"]),
+    ("move", "refused", "unconfirmed", False,
+     MOVED + f"not its copy to stereo 'comp_to_stereo' ({REFUSED}), and putting 'comp' back in front of it "
+     f"failed too ({UNSURE}): either nothing moved, or the two are apart: read /live" + IF_APART,
+     ["comp_to_stereo", "eq", "comp", "board_send"]),
+    ("move", "unconfirmed", "done", False,
+     MOVED + f"its copy to stereo 'comp_to_stereo' was not confirmed ({UNSURE}), so 'comp' was put back in "
+     f"front of it: either nothing moved, or {TOGETHER}: read /live", PAIR),
+    ("move", "unconfirmed", "refused", False,
+     MOVED + f"its copy to stereo 'comp_to_stereo' was not confirmed ({UNSURE}), and putting 'comp' back in "
+     f"front of it failed too ({REFUSED}): either the two are apart, or {TOGETHER}: read /live" + IF_APART,
+     ["comp_to_stereo", "eq", "comp", "board_send"]),
+    ("move", "unconfirmed", "unconfirmed", False,
+     MOVED + f"its copy to stereo 'comp_to_stereo' was not confirmed ({UNSURE}), and putting 'comp' back in "
+     f"front of it failed too ({UNSURE}): either nothing moved, or the two are apart, or {TOGETHER}: "
+     "read /live" + IF_APART, ["comp_to_stereo", "eq", "comp", "board_send"]),
+    ("add", "refused", "done", True,
+     ADDED + f"not its copy to stereo 'drive_to_stereo' ({REFUSED}), so 'drive' was removed again: "
+     "nothing was added", PAIR),
+    ("add", "refused", "refused", False,
+     ADDED + f"not its copy to stereo 'drive_to_stereo' ({REFUSED}), and removing 'drive' again failed too "
+     f"({REFUSED}): 'drive' is on 'board' without its copy, so the right channel is silent after it. Remove "
+     "'drive', or restart the rig", ["comp", "comp_to_stereo", "eq", "drive", "board_send"]),
+    ("add", "refused", "unconfirmed", False,
+     ADDED + f"not its copy to stereo 'drive_to_stereo' ({REFUSED}), and removing 'drive' again failed too "
+     f"({UNSURE}): either nothing was added, or 'drive' is on 'board' without its copy: read /live" + IF_DRIVE,
+     ["comp", "comp_to_stereo", "eq", "drive", "board_send"]),
+    ("add", "unconfirmed", "done", False,
+     ADDED + f"its copy to stereo 'drive_to_stereo' was not confirmed ({UNSURE}), so 'drive' was removed "
+     "again: either nothing was added, or 'drive_to_stereo' is on 'board' without 'drive': read /live"
+     + IF_DRIVE_COPY, PAIR),
+    ("add", "unconfirmed", "refused", False,
+     ADDED + f"its copy to stereo 'drive_to_stereo' was not confirmed ({UNSURE}), and removing 'drive' again "
+     f"failed too ({REFUSED}): either 'drive' is on 'board' without its copy, or {BOTH_ADDED}: read /live"
+     + IF_DRIVE, ["comp", "comp_to_stereo", "eq", "drive", "board_send"]),
+    ("add", "unconfirmed", "unconfirmed", False,
+     ADDED + f"its copy to stereo 'drive_to_stereo' was not confirmed ({UNSURE}), and removing 'drive' again "
+     f"failed too ({UNSURE}): either nothing was added, or 'drive' is on 'board' without its copy, or "
+     f"'drive_to_stereo' is on 'board' without 'drive', or {BOTH_ADDED}: read /live" + IF_DRIVE
+     + IF_DRIVE_COPY, ["comp", "comp_to_stereo", "eq", "drive", "board_send"]),
+    ("remove", "refused", "done", True,
+     REMOVED + f"not 'comp' ({REFUSED}), so the copy was put back: nothing was removed", PAIR),
+    ("remove", "refused", "refused", False,
+     REMOVED + f"not 'comp' ({REFUSED}), and putting the copy back failed too ({REFUSED}): 'comp' is on "
+     "'board' without its copy, so the right channel is silent after it. Remove 'comp' again, or restart "
+     "the rig", ["comp", "eq", "board_send"]),
+    ("remove", "refused", "unconfirmed", False,
+     REMOVED + f"not 'comp' ({REFUSED}), and putting the copy back failed too ({UNSURE}): either nothing "
+     "was removed, or 'comp' is on 'board' without its copy: read /live" + IF_COMP,
+     ["comp", "eq", "board_send"]),
+    ("remove", "unconfirmed", "done", False,
+     REMOVED + f"'comp''s removal was not confirmed ({UNSURE}), so the copy was put back: either nothing was "
+     "removed, or 'comp_to_stereo' is on 'board' without 'comp': read /live" + IF_COMP_COPY, PAIR),
+    ("remove", "unconfirmed", "refused", False,
+     REMOVED + f"'comp''s removal was not confirmed ({UNSURE}), and putting the copy back failed too "
+     f"({REFUSED}): either 'comp' is on 'board' without its copy, or {BOTH_REMOVED}: read /live" + IF_COMP,
+     ["comp", "eq", "board_send"]),
+    ("remove", "unconfirmed", "unconfirmed", False,
+     REMOVED + f"'comp''s removal was not confirmed ({UNSURE}), and putting the copy back failed too "
+     f"({UNSURE}): either nothing was removed, or 'comp' is on 'board' without its copy, or 'comp_to_stereo' "
+     f"is on 'board' without 'comp', or {BOTH_REMOVED}: read /live" + IF_COMP + IF_COMP_COPY,
+     ["comp", "eq", "board_send"]),
+]
+
+
+def _pair_edit(what, graph):
+    """The pair's edit of `what` on `graph`, as the agent sends it."""
+    if what == "move":
+        return _move(graph, "comp", 1)
+    pytest.importorskip("elkpy")
+    from sushi_rig.agent import _add_with_copy, _remove_with_copy
+
+    if what == "add":
+        return _add_with_copy("unused", controller_of(graph), _addition(graph))
+    return _remove_with_copy("unused", controller_of(graph), _removal(graph))
+
+
+@pytest.mark.parametrize("what, second, undo, certain, message, chain", PAIR_FAILURES,
+                         ids=[f"{case[0]}-{case[1]}-undo-{case[2]}" for case in PAIR_FAILURES])
+def test_a_pair_whose_second_command_fails_names_every_state_it_may_be_in(
+        quick_confirm, what, second, undo, certain, message, chain):
+    from sushi_rig.live import LiveError, LiveUncertain
+
+    failing = {"refused": set(), "unconfirmed": set()}
+    failing[second].add(2)
+    if undo != "done":
+        failing[undo].add(3)
+    graph = Graph(PAIR, fail=failing["refused"], unconfirmed=failing["unconfirmed"])
+    with pytest.raises(LiveError) as caught:
+        _pair_edit(what, graph)
+    assert str(caught.value) == message
+    assert type(caught.value) is (LiveError if certain else LiveUncertain), "uncoded only as it was"
+    assert graph.chain == chain
+
+
+class _GoneGraph(Graph):
+    """Sushi gone as the second command is sent: elkpy's own error, whose
+    str is its arguments' tuple."""
+
+    def _answer(self):
+        from elkpy.sushierrors import SushiUnavailableError
+
+        if self.count + 1 == 2:
+            self.count += 1
+            raise SushiUnavailableError("failed to connect to all addresses", "Create processor on track")
+        return super()._answer()
+
+
+@pytest.mark.parametrize("what, said", [
+    ("move", f"{MOVED}its copy to stereo 'comp_to_stereo' was not confirmed (SushiUnavailableError: "),
+    ("add", f"{ADDED}its copy to stereo 'drive_to_stereo' was not confirmed (SushiUnavailableError: "),
+    ("remove", f"{REMOVED}'comp''s removal was not confirmed (SushiUnavailableError: "),
+], ids=["move", "add", "remove"])
+def test_a_pair_whose_second_command_finds_sushi_gone_may_have_changed(what, said):
+    """Sushi gone may come after the command landed (`may_have_landed`), so
+    the undo that worked does not make it certain: `LiveUncertain`, the
+    error named by its class, as `_sushi` names it (#367's review)."""
+    pytest.importorskip("elkpy")
+    from sushi_rig.live import LiveUncertain
+
+    graph = _GoneGraph(PAIR)
+    with pytest.raises(LiveUncertain) as caught:
+        _pair_edit(what, graph)
+    assert str(caught.value).startswith(said + "('failed to connect to all addresses', ")
+    assert str(caught.value).endswith(": read /live" + ("" if what == "move" else
+                                                        IF_DRIVE_COPY if what == "add" else IF_COMP_COPY))
+    assert graph.chain == PAIR
 
 
 def test_a_pair_moved_added_and_removed_through_the_fake_graph_stays_together():

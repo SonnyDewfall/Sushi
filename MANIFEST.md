@@ -11828,6 +11828,53 @@ own links and makes a dropped one again, a look that fails as the graph
 changes said and not fatal. 15 more mutants, all caught, none by a hang.
 **Not run**: the arm's link look on the rig.
 
+**A live change that may have landed says so, however it failed.** The
+page says "Not confirmed" for a `502` with `code: "not_held"` and calls any
+other `502` a refusal, but several answers that left the rig changed, or
+perhaps changed, carried no code. `not_held` now means the rig may not be as
+it was before the request: read `/live`. A `502` carries it whenever the
+change, or any undo or put-back of it, may have landed, or certainly left the
+rig partly changed, and has no code only when the rig is certainly as it
+was. So: a strict command Sushi did not confirm in time, with a reading that
+could not show it unapplied, is `live.LiveUncertain` (of which `LiveNotHeld`
+is one); Sushi going away once a change is under way is coded;
+`POST /live/parameters` keeps a set's code, as the dip does, and is coded
+when a parameter could not be put back; so is an edit whose dip could not
+put the master back, and in both a pool-full `503`, which the page takes for
+a refusal, is a `502`; an add or remove Sushi confirmed whose read-back is
+not what was meant is coded; so is an undo's plugin, put back, that could be
+neither set as it was nor removed again, and the answer says it may or may
+not still be there when the removal may have landed. A plugin and its
+copy to stereo moved, added or removed, whose second command or undo failed,
+names every state the pair may be in (taking Sushi to carry out commands in
+order, not seen on a real Sushi: a second command that lands late lands
+before the undo), and is a plain refusal only for a second command refused
+and an undo done. A `TimeoutError` from the call and a raw gRPC error elkpy passes on are a known
+gap, left uncoded and said so in `_sushi`. Tests through the routes, the
+strict deadline through the real setters against a stand-in controller that
+never confirms, and each pair's wrapper against a stand-in graph for every
+second command and undo, refused or not confirmed, and for Sushi gone:
+without this change's source, 51 of the 53 new or reworded cases fail, five
+of those only for want of `LiveUncertain` (the cases that pin a certain
+failure as an uncoded refusal); the two that pass pin that a bypass read back
+unapplied and a plugin Sushi will not name stay refusals. *(2026-12-11)*
+
+**The weekly dependency check (#143).** `docs/reference/dependencies.md`
+checked again; nothing was upgraded and no pinned version changed. New
+upstream since 2026-12-07: qpwgraph v1.1.0 (layout and Find only: a layered
+arrangement, a tidier topological one, a coloured Find field; its one crash
+fix is for code the same release added, and the patchbay code is unchanged,
+so #321 stays pinned to v1.0.5), Playwright 1.66.0 (Chromium 160; its
+breaking changes, an awaited `wait_for_function` promise, `[required]` in aria
+snapshots, cookie default paths and Python-only regex syntax, were looked for
+in every branch on origin and none is used), Geist v1.10.0 (its Next.js
+package only, no font file), and Python 3.15.3 and 3.14.11. Ubuntu 26.04 has
+PipeWire 1.6.2-1ubuntu1.4 in `resolute-proposed` (a Bluetooth MIDI fix and
+`pw-record` writing more than two channels, likely what limits the stereo
+spike, `stereo_check.py`, to two channels; not confirmed). Read again from the source: Sushi's `master` and `develop` are
+still 1.4.0, and its JACK frontend still calls `jack_port_get_buffer(port,
+framecount)` once per 64-frame chunk. *(2026-12-14)*
+
 **A channel's pan and mute in the mix (#141).** *Before:* a channel had a
 level and nothing else in the mix; its strip's pan and mute act after its
 send, on the stem, and a mute was only ever a pedal's. *Now:* `pan:` on a
