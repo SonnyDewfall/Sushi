@@ -133,14 +133,13 @@ def test_the_place_and_the_rigs_shelf(blank):
     assert (c["count"], c["note"]) == ("", "")
 
 
-def test_the_songs_rows_what_the_lock_holds_and_a_setlists_name(blank):
+def test_the_songs_rows_what_play_holds_a_setlists_name_and_a_deleted_rig(blank):
     out = rigjs(blank, """
       const rows = R.setlistRows([{rig: 'a', title: 'Opener', name: 'Opener', missing: false},
                                   {rig: 'gone', title: 'gone', name: null, missing: true},
                                   {rig: 'c', title: 'c', name: null, missing: false}], 2);
       return {
         rows,
-        locked: R.lockRefusal(true, 'setlist'), unlocked: R.lockRefusal(false, 'setlist'),
         blocked: [R.setlistEditBlocked({locked: true}), R.setlistEditBlocked({})],
         names: [R.checkSetlistName(''), R.checkSetlistName('Friday'), R.checkSetlistName('friday', ['friday']),
                 R.checkSetlistName('saturday-crown', ['friday'])],
@@ -150,7 +149,6 @@ def test_the_songs_rows_what_the_lock_holds_and_a_setlists_name(blank):
       };""")
     assert [r["missing"] for r in out["rows"]] == [False, True, False]
     assert out["rows"][2]["current"] is True and "C skips this song" in out["rows"][1]["why"]
-    assert out["locked"].startswith("Locked: editing a setlist") and out["unlocked"] is None
     # Play holds an edit, in the desk's words, not the old lock's.
     assert out["blocked"][0] == "Held in Play: editing a setlist changes what C steps through. Edit to change it."
     assert out["blocked"][1] is None

@@ -139,7 +139,6 @@ def test_the_lights_and_states(blank):
           R.pedalDeviceState(health({}, s, {problem: 'it broke'}), 'fbv').text),
         waiting: R.pedalDeviceState(health({}, 'waiting', {}), 'fbv').title,
         down: R.pedalDeviceState({ok: true, body: {agent: {midi: {state: 'off', reason: 'no rig is running', feeds: []}}}}, 'fbv').text,
-        locked: R.lockRefusal(true, 'pedal'), open: R.lockRefusal(false, 'pedal'),
       };""", MIDI)
     assert out["old"] is False, "a count first seen long after it was heard does not light"
     assert out["rows"] == [["A", "board/overdrive on/off", True, None], ["B", "nothing on this rig", False, None],
@@ -149,7 +148,6 @@ def test_the_lights_and_states(blank):
     assert out["states"] == ["listening", "not connected", "waiting", "it broke"]
     assert out["waiting"] == "Waiting: this rig needs it, and it is not plugged in"
     assert out["down"] == "not listened to: no rig is running"
-    assert "assigning a pedal" in out["locked"] and out["open"] is None
 
 
 def test_c_and_d_do_their_jobs_on_every_rig_and_a_files_line_on_one_is_not_used(blank):

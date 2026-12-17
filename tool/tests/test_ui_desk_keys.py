@@ -36,7 +36,7 @@ pytest.importorskip("aiohttp")
 from layout_hold import assert_holds  # noqa: E402
 from old_rack_values import RECORDED, plain  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
-from test_ui_desk import LONG_ARM_MS, desk_page, until  # noqa: E402
+from test_ui_desk import LONG_ARM_MS, OLD_LOCK_OPS, desk_page, until  # noqa: E402
 from test_ui_desk_rack import PROFILED, RACK, boxes, dial_names, held, rack_drawn, watched, who  # noqa: E402
 from ui_fake import Served, harder_rig  # noqa: E402
 
@@ -107,10 +107,10 @@ def test_in_play_the_ears_remove_and_the_pedal_are_held_by_the_one_rule(blank):
     # still lit, so assigned and not are told apart in Play too.
     assert k["pedal"]["title"].startswith("A on octave.\nHeld in Play: assigning a pedal")
     assert k["pedal"]["lit"]
-    # The rule's rows for them, and the lock's: each is in both.
-    rule = rigjs(blank, """return ['move', 'remove', 'pedal'].map((op) =>
-        [R.playRule(op), R.playHeld(false, op), R.LOCK_OPS.includes(op), R.lockRefusal(true, op) !== null]);""")
-    assert rule == [["held", None, True, True]] * 3
+    # The rule's rows for them, and the old lock's: each is in both.
+    rule = rigjs(blank, """return ['move', 'remove', 'pedal'].map((op) => [R.playRule(op), R.playHeld(false, op)]);""")
+    assert rule == [["held", None]] * 3
+    assert {"move", "remove", "pedal"} <= set(OLD_LOCK_OPS)
 
 
 def test_where_a_drop_lands(blank):

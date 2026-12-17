@@ -422,41 +422,37 @@ def test_one_rule_for_what_play_holds(blank):
     assert got["unknownWords"]["title"] == "Held in Play: it changes the rig. Edit to change it."
 
 
-# What the desk's rule calls each op the lock refuses (`R.LOCK_OPS`): the
-# stage's volume is a channel's, its rig picker is a switch. An op added to
-# the lock with no line here fails the test below.
-LOCK_TO_PLAY = {"move": "move", "add": "add", "remove": "remove", "load_channel": "load_channel",
+# Every op the old screens' lock refused (rig.js's `LOCK_OPS`, removed with
+# the old page), frozen here, each with what the desk's rule calls it: the
+# stage's volume is a channel's, its rig picker is a switch. Play holds
+# every one (the test below); the desk tests that say an action was or was
+# not the old lock's read it here.
+OLD_LOCK_OPS = {"move": "move", "add": "add", "remove": "remove", "load_channel": "load_channel",
                 "remove_channel": "remove_channel", "move_channel": "move_channel", "amp_model": "amp_model",
                 "amp_on": "amp_on", "add_amp": "add_amp", "pedal": "pedal", "reload": "reload", "setlist": "setlist",
                 "stage_volume": "channel_volume", "stage_switch": "switch"}
 
 
-def test_play_holds_everything_the_lock_refuses_and_what_the_rack_let_through(blank):
+def test_play_holds_everything_the_lock_refused_and_what_the_rack_let_through(blank):
     """Play is the lock on, with one rule where the lock had two
-    (DESIGN-REVIEW.md 4.1): whatever `lockRefusal` refuses, on either screen,
-    Play holds, each by a row of its own; what it lets through on the rack
-    and Play holds is listed."""
-    ops = rigjs(blank, "return R.LOCK_OPS;")
-    assert len(ops) == len(set(ops)) >= 14
-    unmapped = [op for op in ops if op not in LOCK_TO_PLAY]
-    assert unmapped == [], "ops the lock refuses that the desk's rule does not name"
-    got = rigjs(blank, """return arg.ops.map((op) => {
-        const action = arg.map[op];
-        return [op, R.lockRefusal(true, op), R.lockRefusal(false, op), Object.hasOwn(R.PLAY_RULE, action),
-                R.playRule(action), R.playHeld(false, action)];});""", {"ops": ops, "map": LOCK_TO_PLAY})
-    for op, refusal, unlocked, row, rule, edit in got:
-        assert refusal and refusal.startswith("Locked: "), op
-        assert unlocked is None and edit is None, op
-        assert row, f"{op}: no row for {LOCK_TO_PLAY[op]} in PLAY_RULE"
+    (DESIGN-REVIEW.md 4.1): whatever the old lock refused, on either screen
+    (`OLD_LOCK_OPS`), Play holds, each by a row of its own; what it let
+    through on the rack and Play holds is listed."""
+    assert len(OLD_LOCK_OPS) == 14
+    got = rigjs(blank, """return Object.entries(arg).map(([op, action]) =>
+        [op, Object.hasOwn(R.PLAY_RULE, action), R.playRule(action), R.playHeld(true, action), R.playHeld(false, action)]);""",
+                OLD_LOCK_OPS)
+    for op, row, rule, play, edit in got:
+        assert row, f"{op}: no row for {OLD_LOCK_OPS[op]} in PLAY_RULE"
         assert rule == "held", op
-    # What the lock lets through, sound, is not among them, and is live.
-    through = rigjs(blank, """return ['parameter', 'bypass', 'toString'].map((op) => [R.LOCK_OPS.includes(op), R.lockRefusal(true, op)])
-        .concat([[R.playRule('dial'), R.playRule('bypass')]]);""")
-    assert through == [[False, None], [False, None], [False, None], ["live", "live"]]
+        assert play and play["title"].startswith("Held in Play: "), op
+        assert edit is None, op
+    # What the lock let through, sound, is not among them, and is live.
+    assert not {"parameter", "bypass", "dial"} & set(OLD_LOCK_OPS)
+    assert rigjs(blank, "return [R.playRule('dial'), R.playRule('bypass')];") == ["live", "live"]
     # The rack's volumes, its rig picker and a plugin's other controls on the
     # stage were not behind the lock; in Play they are held. A song is not.
-    rack = rigjs(blank, """return ['volume', 'switch', 'panel', 'song', 'input', 'revert'].map((op) => R.lockRefusal(true, op));""")
-    assert rack == [None] * 6
+    assert not {"volume", "switch", "panel", "song", "input", "revert"} & set(OLD_LOCK_OPS)
     held = rigjs(blank, "return ['channel_volume', 'switch', 'panel', 'input', 'revert', 'song'].map((a) => R.playRule(a));")
     assert held == ["held"] * 5 + ["live"]
 

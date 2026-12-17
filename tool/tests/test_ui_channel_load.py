@@ -126,8 +126,6 @@ def test_what_a_load_says_and_the_second_tap_each_refusal_offers(blank):
         unswitched: R.loadOutcome('vocal', from, no('not_switched', 'the file was written',
           {midi_note: 'the pedals follow the rig as it runs'})).notes,
         midi: R.loadOutcome('vocal', from, no('midi', 'would orphan', {mappings}), {discard: true, label: 'old'}),
-        locked: R.lockRefusal(true, 'load_channel'),
-        unlocked: R.lockRefusal(false, 'load_channel'),
         made: R.rigFileOutcome('new', 'two', {ok: true, status: 200, body: {ok: true, library: null, rig: 'two',
           file: 'config/rigs/two.yaml', offer: 'start', channels: [{name: 'a', from: {rig: 'spare', channel: 'lead'}}]}}).text,
       };""")
@@ -144,8 +142,6 @@ def test_what_a_load_says_and_the_second_tap_each_refusal_offers(blank):
     assert out["midi"]["notes"] == ["pad1: bypass board/overdrive. the loaded chain has no overdrive."]
     assert out["midi"]["offer"] == {"label": "Drop 1 and load", "discard": True, "dropMidi": True}, \
         "the first yes (discard) is kept, and the label is this refusal's"
-    assert out["locked"].startswith("Locked: loading a channel changes the rig's structure")
-    assert out["unlocked"] is None
     assert out["made"] == "Wrote config/rigs/two.yaml, a new rig with 1 channel. Chains copied: a from spare / lead."
 
 
