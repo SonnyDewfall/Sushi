@@ -1588,7 +1588,7 @@ export function muteOutcome(muted, answer) {
   }
   if (writeUncertain(answer)) {
     return { ok: false, title: "Not confirmed",
-      reason: `${answer.reason || "no answer"}: ${which} may or may not have landed, the key shows what the agent says next` };
+      reason: `${answer.reason || "no answer"}: ${which} may or may not have landed: the key shows what the agent says next` };
   }
   if (!answer || !answer.ok) {
     return { ok: false, title: muted ? "Not muted" : "Not unmuted", reason: (answer && answer.reason) || "the agent did not answer" };
@@ -1680,11 +1680,16 @@ export function liveReadKey(e, rig) {
 
 // The kind of a failed read, from the start of the agent's words for it
 // (agent.py `_sushi`, `_unreachable_while_up`): Sushi gone, Sushi not
-// answering in time, or anything else (a refusal, a failure).
+// answering in time, or anything else (a refusal, a failure). Not answering
+// in time is said two ways: a call that ran out its 20 s ("Sushi did not
+// answer within"), and GET /live's first question, its version, that ran
+// out its 2 s deadline (live.py, the rig review's B2c: a 504 "Sushi is not
+// answering: …"). Both are one outage, so one class: a dismissal of the
+// one holds while the agent's words turn into the other.
 export function liveReadClass(message) {
   const text = typeof message === "string" ? message : "";
   if (/^the rig is up but Sushi is not reachable/.test(text)) return "unreachable";
-  if (/^Sushi did not answer within/.test(text)) return "timeout";
+  if (/^Sushi did not answer within|^Sushi is not answering\b/.test(text)) return "timeout";
   return "failed";
 }
 
@@ -2816,6 +2821,15 @@ export function failedLine(reason, uncertain = false) {
   return `${uncertain ? "Not confirmed" : "Refused"}: ${reason}`;
 }
 
+// The line's words for a write that failed, by the same decision: `word`
+// and what ("Not moved: delay up") for a refusal, "Not confirmed: " and
+// `verb` and what ("Not confirmed: move delay up") where it may have been
+// done (`writeUncertain`), so the line and the key's title agree (#366's
+// re-review).
+export function failedTitle(word, what, answer, verb = null) {
+  return writeUncertain(answer) ? `Not confirmed: ${verb ? `${verb} ` : ""}${what}` : `${word}: ${what}`;
+}
+
 // Sends a control's changes as they happen, one request in flight per control:
 // a drag makes changes faster than a round trip, and the newest wins, so
 // while one is in flight only the latest is kept to send next. The value
@@ -2974,11 +2988,13 @@ export function recordBar(health, answer, typed, pending) {
   if (answer && !answer.ok) return off(`The recorder could not be asked: ${answer.reason}`);
   if (!body) return { ...off("Asking the recorder…"), state: "unknown", title: "Record" };
   if (body.state === "recording") {
+    const trouble = recordTrouble(body);
     return {
       state: "recording", title: "Recording", reason: null, name: body.name, stems: stemsText(body.stems),
       record: { label: "Record", disabled: true },
       stop: { label: pending === "stop" || body.doing === "stopping" ? "Stopping…" : "Stop", disabled: pending === "stop" || body.doing === "stopping" },
-      note: body.said && body.said !== `recording ${body.name}` ? body.said : null,
+      note: trouble ? trouble.text : body.said && body.said !== `recording ${body.name}` ? body.said : null,
+      ...(trouble ? { noteTitle: trouble.title, bad: true, trouble } : {}),
     };
   }
   if (body.state !== "idle") return off(body.reason || "The recorder did not say why.");
@@ -2999,10 +3015,52 @@ export function recordBar(health, answer, typed, pending) {
   };
 }
 
+// What has gone wrong with a take while it runs (#344's page half), from
+// GET /record's recording answer: `error`, the writer's (null while it
+// writes: a disk that filled, a file that could not be written), and
+// `lost_frames` so far (recorder_process `_trouble`). `{text, word, title}`
+// or null when nothing has: `text` for the bar's note, `word` for the
+// Record plate and its lamp, `title` the whole of it. A take that stopped
+// writing keeps running and loses what it captures until it is stopped, so
+// the title says to stop it; frames lost while it still writes (the writer
+// fell behind) are said as lost, with how long that is at the take's rate.
+export function recordTrouble(body) {
+  if (!body || body.state !== "recording") return null;
+  const name = body.name || "The take";
+  const frames = isNumber(body.lost_frames) && body.lost_frames > 0 ? body.lost_frames : 0;
+  const rate = isNumber(body.rate) && body.rate > 0 ? body.rate : null;
+  const lost = frames ? `${frames} frame${frames === 1 ? "" : "s"}${rate ? ` (${lostTime(frames / rate)})` : ""} lost so far.` : "";
+  if (typeof body.error === "string" && body.error) {
+    return { text: "Not writing", word: "Not writing",
+      title: [`${name} stopped writing: ${body.error}.`, lost,
+        "It is still running and loses what it captures until it is stopped: press Stop."].filter(Boolean).join(" ") };
+  }
+  if (frames) {
+    return { text: "Audio lost", word: "Audio lost",
+      title: `${name} is losing audio: ${lost} It is still writing; the take will say what it lost when it stops.` };
+  }
+  return null;
+}
+const lostTime = (s) => (s < 1 ? `${Math.max(1, Math.round(s * 1000))} ms` : s < 120 ? `${Math.round(s)} s` : duration(Math.round(s)));
+
+// A RECORD refused for want of room (409 `space`, recorder_process
+// `_short_of_space`): "only 42 s of takes fit in /takes (… bytes free, …
+// bytes a second): a take needs room for at least 60 s; free some space
+// there first". The line says the cause, "Disk full", since the line is
+// the title alone (`deskMessage`); the seconds that would fit are its
+// text, and the agent's whole sentence the detail.
+function spaceRefused(reason) {
+  const m = /^only (\d+) s of takes fit\b/.exec(typeof reason === "string" ? reason : "");
+  return m ? `Only ${m[1]} s of takes fit` : null;
+}
+
 // What a start or a stop said, for the line under the buttons.
 export function recordOutcome(op, answer) {
   const body = answer.body || {};
   if (op === "start") {
+    if (!answer.ok && answer.code === "space") {
+      return { ok: false, title: "Disk full · not recording", text: spaceRefused(answer.reason), reason: answer.reason, code: "space" };
+    }
     if (!answer.ok) return { ok: false, title: "Not recording", reason: answer.reason, code: answer.code || null };
     return { ok: true, title: `Recording ${body.name}`, text: body.replaced ? body.said : null };
   }
@@ -3643,11 +3701,14 @@ export function loadWithAmp(byRig, from, rig) {
 // as it gave it. A refusal a second tap answers offers it: unsaved work
 // (drop it), MIDI mappings the load would orphan (drop them, each named).
 // `asked` is what the call already said yes to, kept by a second refusal.
+// A load that may have been made (`writeUncertain`) is "Not confirmed: load
+// …", as the Load key's title says it (`failedTitle`, #371's review).
 export function loadOutcome(channel, from, answer, asked = {}) {
   const body = answer.body || {};
   const name = `${from.rig} / ${from.channel}`;
   if (!answer.ok) {
-    const out = { ok: false, title: `Not loaded: ${name} onto ${channel}`, reason: answer.reason, notes: [], offer: null };
+    const out = { ok: false, title: failedTitle("Not loaded", `${name} onto ${channel}`, answer, "load"), reason: answer.reason,
+      notes: [], offer: null };
     if (body.midi_note) out.notes.push(`${body.midi_note}.`);
     if (answer.code === "unsaved") out.offer = { ...asked, label: "Load anyway", discard: true };
     if (answer.code === "midi") {
@@ -3727,9 +3788,11 @@ export function channelGoes(c, controls) {
 export function removeOutcome(channel, answer, asked = {}) {
   const body = answer.body || {};
   if (!answer.ok) {
-    // Written, and the rig not made to play it (`not_switched`, or 504): said
-    // as that, since the file no longer has the channel.
-    const title = body.written ? "Not switched" : "Not removed";
+    // Written, and the rig not made to play it (`not_switched`): said as
+    // that, since the file no longer has the channel. One that may have been
+    // made (`writeUncertain`: no answer, a 504) is "Not confirmed: remove
+    // vocal", as the Remove key's title says it (#371's review).
+    const title = writeUncertain(answer) ? `Not confirmed: remove ${channel}` : body.written ? "Not switched" : "Not removed";
     const out = { ok: false, title, reason: answer.reason, notes: [], offer: null, ask: null };
     if (body.midi_note) out.notes.push(`${body.midi_note}.`);
     if (answer.code === "unsaved") out.offer = { ...asked, label: "Remove anyway", discard: true };
@@ -3801,11 +3864,14 @@ export function fileChanged(answer) {
 // What a reload said: `{ok, title, said, text, offer, ask}`. A refusal a
 // second tap answers offers it: unsaved work (drop it); a reload that
 // restarts Sushi asks (`ask: "restart"`). `asked` is what the call already
-// said yes to, kept by the next.
-export function reloadOutcome(answer, asked = {}) {
+// said yes to, kept by the next. A reload that may have been made
+// (`writeUncertain`) is "Not confirmed: reload" and the rig (`rig`, when
+// known), as the Reload key's title says it (#371's review).
+export function reloadOutcome(answer, asked = {}, rig = null) {
   const body = answer.body || {};
   if (!answer.ok) {
-    const title = answer.code === "not_switched" || body.code === "not_switched" ? "Not switched" : "Not reloaded";
+    const title = writeUncertain(answer) ? `Not confirmed: reload${rig ? ` ${rig}` : ""}`
+      : answer.code === "not_switched" || body.code === "not_switched" ? "Not switched" : "Not reloaded";
     const out = { ok: false, title, said: shortSaid(answer.reason || "", 40, title), text: null, reason: answer.reason,
       notes: [], offer: null, ask: null };
     if (body.midi_note) out.notes.push(`${body.midi_note}.`);
@@ -5799,7 +5865,23 @@ function deskRead(health, live = null, record = null, heard = null) {
     }
   }
   for (const p of Array.isArray((agent.supervisor || {}).problems) ? agent.supervisor.problems : []) {
-    if (p && typeof p === "object") fault("agent", "a problem", `The rig's supervisor: ${p.message || p.kind || "a problem with no message"}`);
+    if (!p || typeof p !== "object") continue;
+    // Sushi's place in the audio graph (#344, the rig review's B2d): the
+    // sound, so the Engine's, said as what is wrong and what to press.
+    if (p.kind === "graph") {
+      const g = graphWords(p.message);
+      fault("engine", g.word, `The audio graph: ${p.message || "Sushi's place in it is wrong"}`, deskRestartTell(g.head, rig, busy, g.first));
+      continue;
+    }
+    fault("agent", "a problem", `The rig's supervisor: ${p.message || p.kind || "a problem with no message"}`);
+  }
+  // Every link of the loaded patchbay (#347, B2e): `supervisor.links`, the
+  // last look, null before the first. Links missing light the Links lamp
+  // red; a look that could not be made is no finding (the plain lamp says
+  // so, dark).
+  const looked = up && !busy ? linksLook(agent.supervisor) : null;
+  if (looked && looked.linked === false) {
+    fault("links", "not linked", linksSaid(looked), deskRestartTell("Not linked", rig, busy, LINKS_FIRST));
   }
   if (up && live && !live.ok) {
     const said = `The rig is up, but Sushi did not answer: ${live.reason}`;
@@ -5842,6 +5924,9 @@ function deskRead(health, live = null, record = null, heard = null) {
   if (up && !busy && rec && rec.state === "unavailable" && !RECORD_OFF[rec.code]) {
     fault("record", RECORD_BAD[rec.code] || "can't record", `Record: ${rec.reason || "no take can be recorded"}`);
   }
+  // A take that stopped writing or is losing audio (#344's page half).
+  const trouble = up && !busy ? recordTrouble(rec) : null;
+  if (trouble) fault("record", trouble.word.toLowerCase(), `Record: ${trouble.title}`);
 
   const off = (key, word, title) => lamp(key, "off", word, title);
   const held = (key) => off(key, busy.toLowerCase(), `${label[key]}: not read while the agent is ${busy.toLowerCase()}.`);
@@ -5858,8 +5943,11 @@ function deskRead(health, live = null, record = null, heard = null) {
     // With an amp, its links are looked at (`amp_wiring`): green only once
     // they were seen made; not looked at, or no way to tell, is dark.
     links: !up ? down("links") : busy ? held("links")
+      : looked && looked.linked === null ? off("links", "could not look",
+        `Links: could not look${looked.patchbay ? ` at ${looked.patchbay}` : ""}. ${looked.problem || "The agent did not say why."}`)
       : hasAmp && !(wiring && wiring.wired === true) ? off("links", "not looked at", "Links: the amp's links have not been looked at yet.")
-        : lamp("links", "ok", "made", hasAmp ? "Links: made, the amp's looked at." : "Links: none reported missing."),
+        : lamp("links", "ok", "made", [hasAmp ? "Links: made, the amp's looked at." : "Links: none reported missing.",
+          looked && looked.linked === true ? `Every link of ${looked.patchbay || "the patchbay"} is in the graph.` : null].filter(Boolean).join(" ")),
     pedals: midi.state === "listening" ? lamp("pedals", "ok", "heard", "Pedals: listening.")
       : off("pedals", midi.state === "absent" ? "not connected" : "off", `Pedals: ${midi.reason || midi.state || "off"}.`),
     record: !up ? down("record") : busy ? held("record") : !rec ? off("record", "not read", "Record: not read yet.")
@@ -5941,6 +6029,70 @@ export function deskBroken(word, rig = null, busy = null) {
   const name = rig.config_name || "the rig";
   return { text: `${word} · ${DESK_RESTART_KEYS}`, head: word,
     todo: `To bring it back, press Stop (it asks: press it again), then Start, which starts ${name} again.` };
+}
+
+// The audio graph's fault and links missing (#344, #347): the agent's
+// words name a Restart, which guards unsaved changes; the desk has no
+// Restart key (the owner, 5 Dec 2026), so these say the desk's own keys,
+// Stop then Start (`DESK_RESTART_KEYS`), and, since a Start reloads the
+// rig file, to Save first where there are unsaved changes. The desk's
+// Stop warns of unsaved changes as it arms, so that is not said twice.
+// `first`: what to do before the keys, where there is something (PipeWire
+// to restart). Null as `deskBroken` is.
+const DESK_SAVE_FIRST = "If the rig has unsaved changes, Save first: Stop and Start reload the rig file.";
+export function deskRestartTell(word, rig = null, busy = null, first = null) {
+  const t = deskBroken(word, rig, busy);
+  return t ? { ...t, todo: [first, t.todo, DESK_SAVE_FIRST].filter(Boolean).join(" ") } : null;
+}
+
+// A `kind: graph` problem in a word or two (supervisor.py
+// `sushi_graph_problem`): Sushi gone from the graph (PipeWire restarted
+// or dropped it), PipeWire not answering in time, or PipeWire not running.
+// `{word, head, first}`: the lamp's word, the line's head, and for
+// PipeWire what to do before Stop and Start.
+const PIPEWIRE_FIRST = "Restart PipeWire first (systemctl --user restart pipewire); if Start is then refused as cannot be wired, wait a moment and try again.";
+function graphWords(message) {
+  const text = typeof message === "string" ? message : "";
+  if (/^PipeWire is not running/.test(text)) return { word: "no PipeWire", head: "PipeWire not running", first: PIPEWIRE_FIRST };
+  if (/^the audio graph is not answering/.test(text)) return { word: "PipeWire stalled", head: "PipeWire stalled", first: PIPEWIRE_FIRST };
+  return { word: "not in graph", head: "Not in audio graph", first: null };
+}
+
+// The supervisor's last look at the patchbay's links, `{linked, missing,
+// patchbay, problem}`, or null when there is none to read (no rig held,
+// before the first look, an older agent).
+function linksLook(supervisor) {
+  const links = supervisor && typeof supervisor === "object" ? supervisor.links : null;
+  if (!links || typeof links !== "object" || ![true, false, null].includes(links.linked)) return null;
+  const missing = (Array.isArray(links.missing) ? links.missing : [])
+    .filter((pair) => Array.isArray(pair) && pair.length === 2 && pair.every((n) => typeof n === "string"));
+  return { linked: links.linked, missing, patchbay: typeof links.patchbay === "string" ? links.patchbay : null,
+    problem: typeof links.problem === "string" ? links.problem : null };
+}
+
+// A port of the patchbay as the owner knows it: Sushi's numbered from 1,
+// the amp's by its side, any other as its device and port.
+export function portWords(port) {
+  const [device, name] = String(port).split(/:(.*)/s);
+  if (name === undefined) return String(port);
+  const sushi = /^audio_(output|input)_(\d+)$/.exec(name);
+  if (device === "sushi" && sushi) return `Sushi ${sushi[1] === "output" ? "out" : "in"} ${Number(sushi[2]) + 1}`;
+  if (device === "NAM" && /^(Input|Output)$/.test(name)) return `Amp ${name === "Input" ? "in" : "out"}`;
+  return `${device} ${name.replace(/_/g, " ")}`;
+}
+
+// Links missing, for the Links lamp's title: "Not linked: Sushi out 1 →
+// iface playback FL", at most `LINKS_SHOWN` named, then how many more, and
+// the patchbay's own names after, as the agent's log says them.
+const LINKS_SHOWN = 4;
+const LINKS_FIRST = "With qpwgraph running, a device that comes back is linked again by it, and this goes green.";
+function linksSaid(looked) {
+  const pairs = looked.missing;
+  if (!pairs.length) return `Not linked: links of ${looked.patchbay || "the patchbay"} are missing.`;
+  const named = pairs.slice(0, LINKS_SHOWN).map(([o, i]) => `${portWords(o)} → ${portWords(i)}`);
+  const more = pairs.length > LINKS_SHOWN ? `, and ${pairs.length - LINKS_SHOWN} more` : "";
+  return [`Not linked: ${named.join("; ")}${more}.`,
+    `In ${looked.patchbay || "the patchbay"}: ${pairs.map(([o, i]) => `${o} -> ${i}`).join(", ")}.`].join("\n");
 }
 
 // A child of the rig in a word, for "<it> exited" (`brokenView`'s words).
@@ -7028,8 +7180,12 @@ export function deskRecord(health, answer, { pending = null, locked = false } = 
   if (bar.state === "recording") {
     const stopping = bar.stop.disabled;
     const take = takeShort(bar.name);
-    return out("recording", stopping ? "Stopping…" : `Recording${take ? ` · ${take}` : ""}`, "rec",
-      `Recording ${bar.name}${bar.stems ? `: ${bar.stems}` : ""}`,
+    // A take that stopped writing or is losing audio says so in the well,
+    // red, in place of "Recording" (#344's page half); the key stays Stop.
+    const trouble = !stopping ? bar.trouble : null;
+    return out("recording", stopping ? "Stopping…" : `${trouble ? trouble.word : "Recording"}${take ? ` · ${take}` : ""}`,
+      trouble ? "bad" : "rec",
+      `Recording ${bar.name}${bar.stems ? `: ${bar.stems}` : ""}${trouble ? `\n${trouble.title}` : ""}`,
       { label: "Stop", op: "stop", lit: true, busy: stopping,
         title: stopping ? `Stopping the take, ${bar.name}…` : `Stop the take, ${bar.name}. Nothing is lost.` });
   }
@@ -8254,6 +8410,17 @@ export function deskPedalBehind(board, { current = true } = {}) {
   if (!behind) return null;
   return { id: `pedals:behind:${board.rig}:${behind.text}`, ok: true, tone: "info", title: behind.text,
     detail: `${behind.title}\nRestart to play it: press Stop (it asks: press it again), then Start, which starts ${board.rig} again.` };
+}
+
+// A press said "Not confirmed" that the agent's own state answers (#345's
+// review: Mute all, past its limit or a 502 `not_held`): the Mute key shows
+// what /health says, so once a poll begun after the press (`seq`, past the
+// poll it was made at, `settleAfter`) has /health answered, the line need
+// not say it is unknown any more; Messages keeps it, past. A poll already
+// on its way when the press failed may have read the agent before it.
+export function unconfirmedOver(refusal, health, seq) {
+  if (!refusal || !Number.isInteger(refusal.settleAfter) || !Number.isInteger(seq)) return false;
+  return !!health && !!health.ok && seq > refusal.settleAfter;
 }
 
 // The page's own refused start, or restart, standing on the line: over

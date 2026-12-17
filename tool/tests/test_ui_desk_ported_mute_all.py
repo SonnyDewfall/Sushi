@@ -173,6 +173,27 @@ def test_a_refused_mute_is_said_in_the_activity_zone(browser, pedals_served):
     page.close()
 
 
+def hold_health(p):
+    """Every /health from now on held unanswered, once one is waiting:
+    "Not confirmed" stays on the line only until a later poll reads the
+    agent (`R.unconfirmedOver`), so a test reads it while none can. Returns
+    what lets them go. Pumped by waiting, not `pumped_until`, whose round
+    trip is a /health this would hold."""
+    held = []
+    p.route("**/health", lambda route: held.append(route))
+    for _ in range(50):
+        if held:
+            break
+        p.wait_for_timeout(100)
+    assert held
+
+    def release():
+        p.unroute("**/health")
+        for route in held:
+            route.continue_()
+    return release
+
+
 @pytest.mark.parametrize("answer", ["not_held", "dropped"])
 def test_a_mute_that_may_have_landed_is_said_not_confirmed(browser, pedals_served, answer):
     """#366's review: a 502 `not_held` (Sushi did not confirm the master's
@@ -189,11 +210,41 @@ def test_a_mute_that_may_have_landed_is_said_not_confirmed(browser, pedals_serve
             route.fulfill(status=502, content_type="application/json",
                           body='{"ok": false, "code": "not_held", "reason": "Sushi did not confirm the master (test)"}')
 
+    expect(mute(p)).to_have_attribute("aria-pressed", "false")
+    release = hold_health(p)
     p.route("**/rig/mute", answered)
     mute(p).click()
     expect(line(p)).to_have_text("Not confirmed")
     expect(p.locator(".desk-msg")).to_have_attribute("data-tone", "bad")
     expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile("Mute all may or may not have landed"))
+    release()
+    p.unroute_all(behavior="wait")
+    page.close()
+
+
+def test_a_mute_not_confirmed_goes_from_the_line_once_the_next_poll_reads_the_agent(browser, pedals_served):
+    """#345's review: "Not confirmed" said for Mute all stays only until a
+    poll begun after the press has /health answered, since the key then
+    shows what the agent says; Messages keeps it. /health is held while the
+    press is answered, so the line is seen saying it; the poll held then
+    (begun before the press failed) does not end it, the next one does."""
+    s = pedals_served
+    page = desk_page(browser, s)
+    p = page.page
+    expect(mute(p)).to_have_attribute("aria-pressed", "false")
+    release = hold_health(p)
+    p.route("**/rig/mute", lambda route: route.fulfill(
+        status=502, content_type="application/json",
+        body='{"ok": false, "code": "not_held", "reason": "Sushi did not confirm the master (test)"}'))
+    mute(p).click()
+    expect(line(p)).to_have_text("Not confirmed")
+    p.wait_for_timeout(1500)  # nothing reads the agent meanwhile: still said
+    expect(line(p)).to_have_text("Not confirmed")
+    release()
+    expect(line(p)).not_to_have_text("Not confirmed")
+    rows = p.locator("#desk-panel .desk-msg-row[data-msg]")
+    p.locator(".desk-msg").click()
+    expect(rows.filter(has_text="Not confirmed")).to_have_count(1)
     p.unroute_all(behavior="wait")
     page.close()
 

@@ -1805,8 +1805,24 @@ def test_a_mute_press_past_its_limit_is_said_not_confirmed_as_it_may_have_landed
     # may have landed, as any write's (`writeUncertain`). This said "Not
     # muted" until #366's review.
     assert out[2] == {"ok": False, "title": "Not confirmed", "reason": (
-        "the agent did not answer (Failed to fetch): Mute all may or may not have landed, the key shows what the agent "
+        "the agent did not answer (Failed to fetch): Mute all may or may not have landed: the key shows what the agent "
         "says next")}
+
+
+def test_a_not_confirmed_press_is_over_once_a_poll_begun_after_it_reads_the_agent(blank):
+    """#345's review: Mute all's "Not confirmed" stays on the line only
+    until a poll begun after the press (past the one it was made at) has
+    /health answered: the key then shows what the agent says. A poll
+    already on its way, or one whose /health did not answer, does not end
+    it; a refusal with no `settleAfter` is not ended this way."""
+    out = rigjs(blank, """
+      const up = {ok: true, status: 200, body: {}};
+      const down = {ok: false, status: 0, reason: 'x'};
+      const f = {title: 'Not confirmed', settleAfter: 7};
+      return [R.unconfirmedOver(f, up, 8), R.unconfirmedOver(f, up, 7), R.unconfirmedOver(f, down, 9),
+              R.unconfirmedOver(f, null, 9), R.unconfirmedOver({title: 'Not muted', settleAfter: null}, up, 9),
+              R.unconfirmedOver({title: 'Not muted'}, up, 9), R.unconfirmedOver(f, up, undefined)];""")
+    assert out == [True, False, False, False, False, False, False]
 
 
 def test_a_mute_sushi_did_not_confirm_is_said_not_confirmed_and_a_refusal_not_muted(blank):
@@ -1822,7 +1838,7 @@ def test_a_mute_sushi_did_not_confirm_is_said_not_confirmed_and_a_refusal_not_mu
               [true, a(502)], [false, a(409, 'busy')], [true, a(500)]].map(([m, x]) => R.muteOutcome(m, x));""")
     assert [o["title"] for o in out] == ["Not confirmed", "Not confirmed", "Not confirmed", "Not confirmed",
                                          "Not muted", "Not unmuted", "Not muted"]
-    assert out[0]["reason"] == "r502 not_held: Mute all may or may not have landed, the key shows what the agent says next"
+    assert out[0]["reason"] == "r502 not_held: Mute all may or may not have landed: the key shows what the agent says next"
     assert out[1]["reason"].startswith("r502 not_held: the unmute may or may not have landed")
     assert [o["reason"] for o in out[4:]] == ["r502", "r409 busy", "r500"]
 
@@ -2067,10 +2083,22 @@ def test_a_mute_press_the_agent_does_not_answer_says_sending_then_not_confirmed(
         line = p.locator(".desk-msg-text")
         expect(line).to_have_text("Sending…")
         expect(mute).to_be_disabled()
+        # "Not confirmed" stays on the line only until a poll begun after it
+        # reads the agent (#345's nit, `R.unconfirmedOver`): from a little
+        # before the limit every /health is held, so the line is read while
+        # none can, and held for less than a poll's own 15 s.
+        p.wait_for_timeout(max(0.0, pressed + 12 - time.monotonic()) * 1000)
+        polls = []
+        p.route("**/health", lambda route: polls.append(route))
+        waited(p, lambda: len(polls) >= 1)
         expect(line).to_have_text("Not confirmed", timeout=20000)
         assert 14 <= time.monotonic() - pressed < 19, "at its 15 s limit"
         expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(r"Mute all may or may not have landed"))
         expect(mute).to_be_enabled()
+        p.unroute("**/health")
+        for route in polls:
+            route.continue_()
+        expect(line).not_to_have_text("Not confirmed")
         p.unroute("**/rig/mute")
         let_go(held)
         page.close()

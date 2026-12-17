@@ -819,6 +819,47 @@ def refuse(path, reason):
     return path, handler
 
 
+def test_a_failed_writes_line_says_not_confirmed_where_it_may_have_been_done(blank):
+    """#366's re-review: a move's or a remove's line takes the decision its
+    key's title takes, so the two agree: "Not confirmed: move delay up"
+    where the write may have landed, "Not moved: delay up" where refused."""
+    out = rigjs(blank, """
+      const a = (status, code) => ({ok: false, status, reason: 'r', ...(code ? {code} : {})});
+      return [a(0), a(504), a(502, 'not_held'), a(502), a(409, 'busy')].map((x) =>
+        [R.failedTitle('Not moved', 'delay up', x, 'move'), R.failedTitle('Not removed from rig', 'delay', x, 'remove')]);""")
+    assert out == [["Not confirmed: move delay up", "Not confirmed: remove delay"]] * 3 \
+        + [["Not moved: delay up", "Not removed from rig: delay"]] * 2
+
+
+@pytest.mark.parametrize("which", ["remove", "move"])
+def test_a_remove_or_move_sushi_did_not_confirm_says_not_confirmed_on_the_key_and_the_line(browser, which):
+    """#366's re-review: a unit's Remove or a move answered 502 `not_held`
+    (Sushi did not confirm it; it may land after) says "Not confirmed: " in
+    the key's title, not "Refused: ", and the line says the same, not "Not
+    removed" or "Not moved"."""
+    with Served(save=True, pedals=True) as s:
+        page = desk(browser, s)
+        p = page.page
+        p.route(f"**/live/{which}", lambda route: route.fulfill(
+            status=502, json={"ok": False, "code": "not_held", "reason": "Sushi did not confirm it (test)"})
+            if route.request.method == "POST" else route.continue_())
+        if which == "remove":
+            keys = [key(p, "delay", "remove")]
+            keys[0].click()
+            said = "Not confirmed: remove delay"
+        else:
+            keys = [ear(p, "octave", "left"), ear(p, "octave", "right")]
+            ear(p, "octave").focus()
+            p.keyboard.press("ArrowUp")
+            said = "Not confirmed: move octave up"
+        for k in keys:
+            expect(k).to_have_class(re.compile(r"\bfailed\b"))
+            expect(k).to_have_attribute("title", re.compile(r"\nNot confirmed: Sushi did not confirm it \(test\)$"))
+        expect(p.locator(".desk-msg-text")).to_have_text(said)
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
 def test_a_refused_key_or_ear_is_marked_failed_with_the_reason_until_one_goes_through(browser):
     """As a dial is: the key's or ear's edge marked `failed`, "Refused: " and
     the agent's reason in its title; the next press of it that goes through

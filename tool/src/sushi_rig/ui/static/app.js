@@ -460,7 +460,9 @@ function fail(title, result, action = null) {
     // The desk's own few words for it, where it has them (`R.deskLifecycleWords`),
     // and a lifecycle refusal's op, for when it is over (`R.deskRefusalOver`);
     // a restart's words for when it is seen to have left no rig up (`downWords`).
-    words: result.words || null, op: result.op || null, downWords: result.downWords || null });
+    words: result.words || null, op: result.op || null, downWords: result.downWords || null,
+    // A press "Not confirmed" that the next poll's /health answers (`R.unconfirmedOver`).
+    settleAfter: Number.isInteger(result.settleAfter) ? result.settleAfter : null });
   state.failures.length = Math.min(state.failures.length, 4);
 }
 
@@ -468,8 +470,11 @@ function fail(title, result, action = null) {
 // after it (`R.deskRefusalOver`): no rig up, noted, and a restart's words
 // then say Start, as the agent's record of it does; a rig up since, over,
 // so it goes from the line to Messages' past, as the lamp's own item does.
-function noteRefusalsOver(health) {
+// A press said "Not confirmed" goes the same way once a poll begun after it
+// reads /health (`R.unconfirmedOver`, #345's review).
+function noteRefusalsOver(health, seq) {
   for (const f of [...state.failures]) {
+    if (R.unconfirmedOver(f, health, seq)) { state.failures.splice(state.failures.indexOf(f), 1); continue; }
     const over = R.deskRefusalOver(f, health);
     if (over === "down") {
       f.down = true;
@@ -798,7 +803,7 @@ async function poll() {
     if (health.ok) state.heard = { health, live };
     noteLastRig(health);
     noteKeptSetlist(health);
-    noteRefusalsOver(health);
+    noteRefusalsOver(health, seq);
     // Each control's light, from /health's counts (#192): a count that moved since the last poll lights it.
     state.pedalUi.lights = R.pedalLights(state.pedalUi.lights, health, pedalBoard().controller, Date.now());
     state.live = live;
@@ -1583,8 +1588,11 @@ async function setMuted(muted) {
   }
   const said = R.muteOutcome(muted, answer);
   if (!said.ok) {
-    // Past its limit (`R.MUTE_TIMEOUT_MS`) the press may have landed: said so.
-    fail(said.title, { ...answer, reason: said.reason });
+    // Past its limit (`R.MUTE_TIMEOUT_MS`), or not held by Sushi, the press
+    // may have landed: said so, until a poll after it reads the agent's
+    // state, which the key then shows (`R.unconfirmedOver`).
+    const settles = said.title === "Not confirmed" ? { settleAfter: state.pollSeq } : {};
+    fail(said.title, { ...answer, reason: said.reason, ...settles });
     ui.said = null;
   } else {
     // A mute is said by the band while it holds; an Unmute, or a mute
@@ -1642,7 +1650,7 @@ async function move(unit, direction) {
   const refusal = playRefusal("move");
   if (refusal) { fail(`Not moved: ${unit.name}`, { reason: refusal, lock: true }); render(); return null; }
   const answer = await request("POST", "/live/move", { processor: unit.name, direction });
-  if (!answer.ok) fail(`Not moved: ${unit.name} ${direction}`, answer);
+  if (!answer.ok) fail(R.failedTitle("Not moved", `${unit.name} ${direction}`, answer, "move"), answer);
   render();
   kick();
   return answer;
@@ -2373,12 +2381,12 @@ async function removeUnit(name) {
       // Its row is not on the page now (another tab, the chain redrawn):
       // said where it is seen, and the row is free to try again.
       state.removing.delete(name);
-      fail(`Not removed: ${name}`, answer);
+      fail(R.failedTitle("Not removed", name, answer, "remove"), answer);
     }
   }, () => {
     state.removing.delete(name);
     if (answer.ok) state.notice = { text: `Removed ${name} from ${rig}` };
-    else fail(`Not removed from ${rig}: ${name}`, answer);
+    else fail(R.failedTitle(`Not removed from ${rig}`, name, answer, "remove"), answer);
   });
   render();
   kick();
@@ -3741,7 +3749,7 @@ async function loadChannel(channel, rig, from, asked) {
   } finally {
     lu.pending = null;
   }
-  lu.result = { ...R.loadOutcome(channel, from, answer, asked), from, channel, rig };
+  lu.result = { ...R.loadOutcome(channel, from, answer, asked), from, channel, rig, uncertain: R.writeUncertain(answer) };
   render();
   if (answer.ok || (answer.body || {}).written) {
     const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
@@ -3812,7 +3820,7 @@ async function removeChannel(channel, rig, asked) {
   } finally {
     ru.pending = null;
   }
-  const said = { ...R.removeOutcome(channel, answer, asked), channel, rig };
+  const said = { ...R.removeOutcome(channel, answer, asked), channel, rig, uncertain: R.writeUncertain(answer) };
   if (answer.ok || (answer.body || {}).written) {
     // The channel is gone from the file, whether or not the rig was made to
     // play it ("Not switched"): its strip shows "Not in file", so what was
@@ -3899,7 +3907,7 @@ async function reload(rig, asked, channel = null) {
   } finally {
     ru.pending = null;
   }
-  const said = { ...R.reloadOutcome(answer, asked), rig, channel };
+  const said = { ...R.reloadOutcome(answer, asked, rig), rig, channel, uncertain: R.writeUncertain(answer) };
   if (said.ask === "restart") {
     ru.ask = { rig, offer: said.offer, why: said.why || [], reason: said.reason, channel };
     ru.result = null;
@@ -7174,8 +7182,11 @@ function deskChannelDraw(regions, name) {
   c.goes.title = keys.goes ? keys.goes.title : "";
 
   // The keys, in place: their words, held, off or busy, and armed.
-  const refused = { remove: ru.result && ru.result.channel === name && !ru.result.ok && !keys.ask.remove ? ru.result.reason : null,
-    load: lu.result && lu.result.channel === name && !lu.result.ok && !keys.ask.load ? lu.result.reason : null };
+  // A refusal's title line, or "Not confirmed: " where it may have been
+  // done (`R.failedLine`, #366's re-review).
+  const line = (r) => R.failedLine(r.reason, !!r.uncertain);
+  const refused = { remove: ru.result && ru.result.channel === name && !ru.result.ok && !keys.ask.remove ? line(ru.result) : null,
+    load: lu.result && lu.result.channel === name && !lu.result.ok && !keys.ask.load ? line(lu.result) : null };
   for (const which of R.DESK_KEY_IDS) {
     const el = c[which], k = keys[which];
     deskText(el, k.label);
@@ -7184,7 +7195,7 @@ function deskChannelDraw(regions, name) {
     el.classList.toggle("armed", k.armed);
     el.classList.toggle("failed", !k.armed && !!refused[which]);
     el.setAttribute("aria-label", k.armed ? `${k.label} ${k.aria}` : k.aria);
-    el.title = refused[which] && !k.armed ? `${k.title}\nRefused: ${refused[which]}` : k.title;
+    el.title = refused[which] && !k.armed ? `${k.title}\n${refused[which]}` : k.title;
     if (k.armed && state.deskArm) state.deskArm.tell = k.tell;
   }
   // Reload, and its well: what a reload of the file would do now.
@@ -7192,14 +7203,14 @@ function deskChannelDraw(regions, name) {
   deskText(c.reloadWell, rk.well.text);
   c.reloadWell.title = rk.well.title;
   const rr = state.reloadUi.result;
-  const reloadRefused = rr && rr.rig === view.rig && rr.channel === name && !rr.ok && !rk.armed ? rr.reason : null;
+  const reloadRefused = rr && rr.rig === view.rig && rr.channel === name && !rr.ok && !rk.armed ? line(rr) : null;
   deskText(c.reload, rk.label);
   deskHold(c.reload, rk.held);
   if (!rk.held && (rk.off || rk.busy)) c.reload.setAttribute("aria-disabled", "true");
   c.reload.classList.toggle("armed", rk.armed);
   c.reload.classList.toggle("failed", !!reloadRefused);
   c.reload.setAttribute("aria-label", rk.armed ? `${rk.label} ${rk.aria}` : rk.aria);
-  c.reload.title = reloadRefused ? `${rk.title}\nRefused: ${reloadRefused}` : rk.title;
+  c.reload.title = reloadRefused ? `${rk.title}\n${reloadRefused}` : rk.title;
   if (rk.armed && state.deskArm) state.deskArm.tell = rk.tell;
 }
 

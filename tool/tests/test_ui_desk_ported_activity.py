@@ -142,7 +142,9 @@ def test_the_pages_own_undo_is_never_said_as_made_elsewhere(browser):
 def test_a_write_whose_answer_never_came_is_not_said_as_made_elsewhere(browser, served):
     """Review finding 6: a write the agent made whose answer the page never
     had (the network dropped it) left the page not knowing its own entry.
-    For a few seconds after such a write, nothing new is said as elsewhere."""
+    For a few seconds after such a write, nothing new is said as elsewhere.
+    The move did land, and the page cannot know it: "Not confirmed", not
+    "Not moved" (#366's rule, which the desk's Move keeps)."""
     page = edit_desk(browser, served)
     p = page.page
 
@@ -155,11 +157,11 @@ def test_a_write_whose_answer_never_came_is_not_said_as_made_elsewhere(browser, 
     p.keyboard.press("ArrowUp")
     until(lambda: served.rig.chains["board"].index("delay") == 1)
     p.wait_for_timeout(2500)
-    expect(line(p)).to_have_text("Not moved: delay up")
+    expect(line(p)).to_have_text("Not confirmed: move delay up")
     messages(p)
     expect(p.locator("#desk-panel .desk-msg-from")).to_have_count(0)
     expect(rows(p).first).to_have_class(re.compile(r"\bbad\b"))
-    expect(rows(p).first.locator("strong")).to_have_text("Not moved: delay up")
+    expect(rows(p).first.locator("strong")).to_have_text("Not confirmed: move delay up")
     page.close()
 
 

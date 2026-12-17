@@ -77,7 +77,23 @@ From the top:
   (Mute all's check, an error it did not expect) is said once on the
   message line and kept in the Agent lamp's title, as are the exits of the
   group holder and the visualiser tap, which leave the sound as it was. With
-  an amp, Links is green only once its links were seen made. The agent's
+  an amp, Links is green only once its links were seen made. The
+  supervisor's look at Sushi's place in the audio graph (`kind: graph`,
+  agent.md, #344) lights Engine, not Agent: "Not in audio graph",
+  "PipeWire stalled" or "PipeWire not running", the line's "· Stop, then
+  Start" with, in its title, to restart PipeWire first for the last two,
+  and to Save first where the rig has unsaved changes, since Stop and Start
+  reload the rig file. The agent's own words name a Restart, which guards
+  unsaved work; the desk has no Restart key (the owner, 5 Dec 2026), so it
+  says its own keys (`deskRestartTell`); the rack's Broken band keeps its
+  Restart. Its look at every link of the patchbay (`supervisor.links`,
+  #347) lights Links red with the links missing named as the owner knows
+  them ("Not linked: Sushi out 1 → iface playback FL", at most four, then
+  how many more; the patchbay's own names after, `portWords`), and the
+  same keys; a look that could not be made is dark, "could not look", its
+  problem the title. It does not guess at the interface being unplugged:
+  every link of the patchbay touches the interface, so links missing
+  cannot tell it from one link taken away by hand. The agent's
   own words are in each lamp's `title`, never on the screen. A red lamp
   ignores a dismissal in Messages, which hides what is said, not that it is
   so. Beside the rig's state, "Unmeasured" says that up is not proof of
@@ -101,7 +117,9 @@ From the top:
   still sent, never faded or unlit on a timeout alone. A press of Mute all
   says "Sending…" on the line while it waits, and is given up at 15 s as
   "Not confirmed": it may or may not have landed, and the key shows what
-  the agent says next. A
+  the agent says next. So the line says it only until a poll begun after
+  the press has /health answered, and Messages keeps it
+  (`R.unconfirmedOver`). A
   child of the run that is gone with no crash record (an agent restarted
   and adopting the rig) is red on its lamp, laid out for a laptop or a
   phone alike (B2b).
@@ -361,7 +379,14 @@ From the top:
   nothing can be recorded the well says why in a word or two ("No
   recorder", "Old run", "Not answering", "No rig") and the reason is in the
   `title`s; Record stays in place, held, and a press says it on the message
-  line and sends nothing (`deskRecord`).
+  line and sends nothing (`deskRecord`). A take that stopped writing (GET
+  /record's `error`, a disk that filled) says "Not writing · take 02" in
+  the well, red, and that it loses what it captures until Stop; one losing
+  frames while it still writes (`lost_frames`), "Audio lost · take 02",
+  with how long that is; either lights the Record lamp red, and the key
+  stays Stop (`recordTrouble`). A Record refused for want of room (409
+  `space`) says "Disk full · not recording" on the line, the seconds that
+  would fit and the agent's sentence in its title.
   Every key in the column is built once and drawn in place, `aria-disabled`
   (never `disabled`) while it cannot act, so the keyboard's focus stays on
   it. `tests/test_ui_desk_left.py` holds it, and walks the column through
@@ -810,10 +835,16 @@ said as a refusal. That is not yet true of every 502 the agent gives
 with no code: a set past the agent's strict timeout ("may or may not
 have been applied"), Sushi gone during the change, and
 /live/parameters (the mix's knob, whose answer drops the code) may have
-landed too. #367, an agent change, marks each of those `not_held`. Mute all ("Not confirmed" on the line, past its 15 s limit
-as before), a pedal's assignment ("Not confirmed: A: …") and a unit's
-keys (remove, move, its pedal: "Not confirmed: " in the title) take the
-same decision.
+landed too. #367, an agent change, marks each of those `not_held`.
+Mute all ("Not confirmed" on the line, past its 15 s limit as before), a
+pedal's assignment ("Not confirmed: A: …"), a unit's keys (remove, move,
+its pedal: "Not confirmed: " in the title, and the line's "Not
+confirmed: move delay up" or "Not confirmed: remove delay", not "Not
+moved" or "Not removed", `R.failedTitle`) and the channel panel's Load,
+Remove and Reload (their titles, and the line's "Not confirmed: load
+spare / lead onto vocal", "Not confirmed: remove vocal" or "Not
+confirmed: reload electric_board", not "Not loaded", "Not removed" or
+"Not reloaded") take the same decision.
 
 **Changes are pushed (#139).** While it is shown, the page holds
 `GET /events` open ([the agent](agent.md#pushed-changes)): a server-sent event
