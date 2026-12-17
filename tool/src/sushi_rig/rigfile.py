@@ -2526,11 +2526,13 @@ GAIN_READ_TOLERANCE = 1.2e-7
 
 
 def _same_gains(read: tuple[Any, ...], compiled: tuple[float, ...]) -> bool:
-    """Whether the sends' captured gains are what the file compiles to, to
-    float32's precision: a save that moved nothing then keeps the file's
-    level and pan as written, where `mix_of` would read a very quiet side
-    as another pan (-118 dB at 0.5 came back as -119.371 hard right). Pure."""
-    return all(abs(float(r) - float(c)) <= GAIN_READ_TOLERANCE for r, c in zip(read, compiled))
+    """Whether the sends' captured gains are what the file compiles to, as
+    `emit` writes them (six decimals) and to float32's precision: a save
+    that moved nothing then keeps the file's level and pan as written, where
+    `mix_of` would read a very quiet side as another pan (-118 dB at 0.5
+    came back as -119.371 hard right), or round a level finer than its
+    thousandth of a dB. Pure."""
+    return all(abs(float(r) - round(float(c), 6)) <= GAIN_READ_TOLERANCE for r, c in zip(read, compiled))
 
 
 def _two_sends_routed(left: dict[str, Any], right: dict[str, Any]) -> str | None:
