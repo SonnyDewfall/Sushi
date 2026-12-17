@@ -1080,13 +1080,6 @@ def test_a_two_state_control_is_on_past_half_its_travel_whatever_its_scale(blank
     assert out == [False, True, False, "0.70", True, False]
 
 
-def test_the_lock_refuses_structure_and_lets_sound_through(blank):
-    out = rigjs(blank, """return [R.lockRefusal(true, 'move'), R.lockRefusal(true, 'add'),
-      R.lockRefusal(true, 'parameter'), R.lockRefusal(true, 'bypass'), R.lockRefusal(false, 'move')];""")
-    assert out[0].startswith("Locked: reordering") and out[1].startswith("Locked: adding")
-    assert out[2:] == [None, None, None]
-
-
 def test_changes_are_sent_one_at_a_time_and_the_newest_wins(blank):
     out = rigjs(blank, """
       const sent = [], replies = [], failures = [];
@@ -1471,7 +1464,6 @@ def test_the_amp_card_has_faders_for_the_panels_parameters_and_quality_shown_bes
     ({"known": "panel"}, {}, "started with the retired panel, which still writes to the amp: restart the rig"),
     ({"carla": {"pid": 4244, "alive": False}}, {}, "Carla is not running"),
     ({"held": False}, {}, "did not start the running rig"),
-    ({}, {"locked": True}, "Locked: changing the amp's model cuts the sound"),
     ({}, {"pending": "Edge.nam"}, "Loading Edge"),
 ])
 def test_the_model_picker_says_why_it_cannot_be_used_when_it_cannot(blank, over, options, why):
@@ -1600,11 +1592,9 @@ def test_a_switch_by_restart_that_warned_says_so_on_its_notice(blank):
 
 def test_an_amp_card_with_no_amp_offers_amp_on_only_for_a_rig_whose_file_has_one(blank):
     cards = rigjs(blank, """const no = (body) => ({ok: false, code: 'no_amp', reason: 'it was started with --no-amp', body});
-        return [R.ampCard(no({amp_on: true, rig: 'board'}), null), R.ampCard(no({amp_on: false}), null),
-                R.ampCard(no({amp_on: true, rig: 'board'}), null, {locked: true})];""")
+        return [R.ampCard(no({amp_on: true, rig: 'board'}), null), R.ampCard(no({amp_on: false}), null)];""")
     assert cards[0]["ampOn"] == {"rig": "board", "why": None}
     assert cards[1]["ampOn"] is None
-    assert cards[2]["ampOn"]["why"].startswith("Locked: turning the amp on restarts the rig")
     call = rigjs(blank, "return R.lifecycleCall('restart', 'board', {amp: true});")
     assert call == {"path": "/rig/restart", "json": {"amp": True}}
 
@@ -1612,13 +1602,12 @@ def test_an_amp_card_with_no_amp_offers_amp_on_only_for_a_rig_whose_file_has_one
 def test_an_amp_card_for_a_rig_whose_file_has_no_amp_offers_add_amp(blank):
     """#246's cause 1: no `amp:` in the file (`add_amp`) is offered Add amp,
     with the models GET /amp/models lists, over Amp on (a restart from that
-    file would bring none). Behind the lock, as Amp on is."""
+    file would bring none). Its Undo is held in Play, as Amp on's is."""
     out = rigjs(blank, """const no = (body) => ({ok: false, code: 'no_amp', reason: 'its config has no _amp', body});
         const models = {ok: true, body: {models: [{model: 'Room.nam', usable: true, declared: 'A room'},
                                                   {model: 'Slow.nam', usable: false, why: 'trained at 44100 Hz'}]}};
         return [R.ampCard(no({add_amp: true, amp_on: false, rig: 'board'}), models),
                 R.ampCard(no({add_amp: true, amp_on: true, rig: 'board'}), models),
-                R.ampCard(no({add_amp: true, rig: 'board'}), models, {locked: true}),
                 R.ampCard(no({add_amp: true, rig: 'board'}), {ok: true, body: {models: [models.body.models[1]]}}),
                 R.ampCard(no({add_amp: true, rig: 'board'}), null),
                 R.ampCard(no({add_amp: false, amp_on: false, rig: 'board'}), models),
@@ -1627,27 +1616,24 @@ def test_an_amp_card_for_a_rig_whose_file_has_no_amp_offers_add_amp(blank):
                 R.addAmpOutcome('board', 'Room.nam', {ok: true, body: {file: 'f', warnings: [arg]}}),
                 R.addAmpOutcome('board', 'Room.nam', {ok: false, code: 'unsaved', reason: 'board is running with 1 change', body: {}}),
                 R.undoButton({ok: true, body: {next: {kind: 'file', act: 'add_amp', label: 'add amp Room', can: true}}},
-                             {locked: true}),
-                R.lockRefusal(false, 'add_amp')];""", AMP_EXITED)
+                             {locked: true})];""", AMP_EXITED)
     assert out[0]["addAmp"] == {"rig": "board", "why": None, "options": [
         {"model": "Room.nam", "usable": True, "why": None, "declared": "A room", "label": "Room"},
         {"model": "Slow.nam", "usable": False, "why": "trained at 44100 Hz", "declared": None,
          "label": "Slow (cannot be played here)"}]}
     assert out[0]["ampOn"] is None
     assert out[1]["addAmp"]["rig"] == "board" and out[1]["ampOn"] is None, "Add amp, not Amp on"
-    assert out[2]["addAmp"]["why"].startswith("Locked: adding an amp writes the rig's file and restarts the rig")
-    assert out[3]["addAmp"]["why"] == "amp/models has no model that can be played here."
-    assert out[4]["addAmp"]["why"] == "Reading amp/models…"
-    assert out[5]["addAmp"] is None
-    assert out[6] == {"path": "/amp/add", "json": {"model": "Room.nam", "rig": "board"}}
-    assert out[7]["json"] == {"model": "Room.nam", "rig": "board", "discard": True}
-    assert out[8] == {"ok": True, "title": "Amp: Room",
+    assert out[2]["addAmp"]["why"] == "amp/models has no model that can be played here."
+    assert out[3]["addAmp"]["why"] == "Reading amp/models…"
+    assert out[4]["addAmp"] is None
+    assert out[5] == {"path": "/amp/add", "json": {"model": "Room.nam", "rig": "board"}}
+    assert out[6]["json"] == {"model": "Room.nam", "rig": "board", "discard": True}
+    assert out[7] == {"ok": True, "title": "Amp: Room",
                       "text": "Room added to config/rigs/board.yaml; board restarted with it. Not committed."}
-    assert out[9]["title"] == "Amp: Room · No amp" and out[9]["text"].endswith(AMP_EXITED)
-    assert out[10] == {"ok": False, "title": "Amp not added: Room", "reason": "board is running with 1 change",
-                       "offer": {"label": "Add anyway", "discard": True}}
-    assert out[11]["disabled"] is True, "its Undo restarts the rig: held while locked"
-    assert out[12] is None
+    assert out[8]["title"] == "Amp: Room · No amp" and out[8]["text"].endswith(AMP_EXITED)
+    assert out[9] == {"ok": False, "title": "Amp not added: Room", "reason": "board is running with 1 change",
+                      "offer": {"label": "Add anyway", "discard": True}}
+    assert out[10]["disabled"] is True, "its Undo restarts the rig: held while locked"
 
 
 def test_a_model_change_in_flight_is_said_as_the_amp_restarting(blank):

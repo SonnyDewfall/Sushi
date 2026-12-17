@@ -1638,8 +1638,8 @@ function sayFailuresAndNotice() {
 // refusal's reason, or null. The guard under the desk's keys, which hold the
 // same before they call: a call that comes another way (an ask armed in
 // Edit and answered in Play, an answer's second press) is still refused in
-// Play. It stands where the old screens' lock (`R.lockRefusal`) stood, each
-// for the same action, which Play holds as the lock did.
+// Play. It stands where the old screens' lock stood, each for the same
+// action, which Play holds as the lock did.
 function playRefusal(action) {
   const held = R.playHeld(state.locked, action);
   return held ? held.title : null;
@@ -1746,16 +1746,16 @@ async function readUndo() {
 // key when pressed (`shown`, its number) or the step is this page's own
 // (`mine`): another device's change, landed meanwhile, is drawn on the key
 // and asks for a second press, as a `changed` refusal does. Nothing to
-// undo, an answer that failed, and what the key would not send (locked, on
-// the stage a step of the rack's, or held in Play) say so.
-function undoPressStops(shown, screen, held) {
+// undo, an answer that failed, and what the key would not send (held in
+// Play) say so.
+function undoPressStops(shown, held) {
   const answer = state.undo.answer;
   if (!answer || !answer.ok) return { said: R.undoOutcome(answer || { ok: false, status: 0, reason: "" }) };
   const next = answer.body.next;
   if (!next) return { said: R.undoOutcome({ ok: false, code: "nothing_to_undo", body: {} }) };
   const refused = held ? held(answer) : null;
   if (refused) return { held: refused };
-  const view = R.undoButton(answer, { locked: state.locked, screen });
+  const view = R.undoButton(answer, { locked: state.locked });
   if (view.disabled) return { said: { ok: false, text: view.title, title: null, offer: null, ask: null } };
   if (next.seq !== shown && !next.mine) {
     return { said: R.undoOutcome({ ok: false, code: "changed", body: {},
@@ -1767,7 +1767,7 @@ function undoPressStops(shown, screen, held) {
 // The one Undo (#209): POST /undo, and what it said beside the button for
 // R.NOTICE_MS. Whatever it put back may be a rig file, the bin or the
 // pedals, so everything they show is read again.
-async function undo(opts = {}, step = null, { screen = "desk", held = null } = {}) {
+async function undo(opts = {}, step = null, { held = null } = {}) {
   const u = state.undo;
   if (u.pending) return;
   u.pending = true;
@@ -1786,7 +1786,7 @@ async function undo(opts = {}, step = null, { screen = "desk", held = null } = {
     const freshInTime = await Promise.race([fresh, late]);
     clearTimeout(timer);
     if (!freshInTime) u.waiting = u.waiting.filter((w) => w !== go);
-    const stop = freshInTime ? undoPressStops(shown, screen, held)
+    const stop = freshInTime ? undoPressStops(shown, held)
       : { said: { ok: false, text: "Busy: press again", offer: null, ask: null,
         title: "A change of this page's, or the agent's answer of what Undo would take back, is still on its way." } };
     if (stop) {

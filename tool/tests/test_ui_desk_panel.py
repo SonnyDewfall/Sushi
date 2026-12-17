@@ -35,7 +35,7 @@ pytest.importorskip("aiohttp")
 from layout_hold import assert_holds  # noqa: E402
 from old_rack_values import RECORDED, plain  # noqa: E402
 from test_ui import Page, blank, browser, expect, profiles_root, rigjs, served  # noqa: E402,F401
-from test_ui_desk import DESK, LONG_ARM_MS, desk_page, until  # noqa: E402
+from test_ui_desk import DESK, LONG_ARM_MS, OLD_LOCK_OPS, desk_page, until  # noqa: E402
 from test_ui_desk_keys import PITCH, calls, drag, key, midi_of, plugins  # noqa: E402
 from test_ui_desk_rack import PROFILED, boxes, dial_names, rack_drawn, who  # noqa: E402
 from ui_fake import LONG_NAME, Served, harder_rig  # noqa: E402
@@ -60,10 +60,11 @@ def test_more_says_what_it_opens_and_is_held_in_play_by_the_one_rule(blank):
         assert held["held"]["text"] == "Edit first"
         assert held["held"]["title"].startswith("Held in Play: ")
         assert held["title"] == "All of delay's controls.\n" + held["held"]["title"]
-    # The rule's row: held in Play. The old screens' lock does not refuse it
-    # (the old rack's row opens locked), so the lock's list is not changed.
-    rule = rigjs(blank, "return [R.playRule('panel'), R.playHeld(false, 'panel'), R.LOCK_OPS.includes('panel')];")
-    assert rule == ["held", None, False]
+    # The rule's row: held in Play. The old screens' lock did not refuse it
+    # (the old rack's row opened locked), so it is not in the lock's list.
+    rule = rigjs(blank, "return [R.playRule('panel'), R.playHeld(false, 'panel')];")
+    assert rule == ["held", None]
+    assert "panel" not in OLD_LOCK_OPS
 
 
 def test_the_panel_is_kept_by_its_plugins_name_not_its_place(blank):

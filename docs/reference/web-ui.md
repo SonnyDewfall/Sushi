@@ -173,8 +173,9 @@ From the top:
   | Held | adding, removing or moving a plugin; a pedal's assignment; the amp's model, turning it on, adding one; a channel's volume; a plugin's other controls (#280.3); a pedal's blend; adding, loading, removing or moving a channel, or changing its input; a reload; a setlist's edits; switching rig from the rigs; Revert; New rig, Save as, rename and Delete |
 
   An action not in the table is held. Play holds everything the old lock
-  refused (`lockRefusal`; the ops it refuses are `LOCK_OPS`, and a test
-  holds that each has a held row of its own in `PLAY_RULE`), and also what
+  refused (the lock went with the old page; test_ui_desk.py keeps the ops
+  it refused as `OLD_LOCK_OPS`, and holds that each has a held row of its
+  own in `PLAY_RULE`), and also what
   the old rack let through locked: channel volumes, switching rig, a
   plugin's other controls and the rigs' management, so the old lock's two
   rules (the design review's 4.1) are one. A control Play holds
@@ -558,7 +559,7 @@ From the top:
   rig's name still opens the Rigs tab. Both go through the calls the old
   screens made (`lifecycle`: POST /rig/up `{config_name, rig: true}` and /rig/down;
   `save`: POST /rig/save), and both are live in Play, as Start, Stop and
-  Save always were under the lock (`PLAY_RULE`; none is in `LOCK_OPS`).
+  Save always were under the lock (`PLAY_RULE`; none is in `OLD_LOCK_OPS`).
   **Save** is lit while the agent has seen changes no save has written,
   their count in its `title`, and pressable unlit too ("Nothing unsaved
   seen: Save writes FILE anyway", and "No unsaved changes seen since
@@ -664,7 +665,7 @@ From the top:
   every tab opens, as looking is live; Dismiss, Show hidden, Open folder
   and the takes are live, as they were on the old screens (the x was never behind
   the lock; the takes have a `PLAY_RULE` row of their own, "live", and are
-  not in `LOCK_OPS`); Drop is held, "Edit first", as the old lock held
+  not in `OLD_LOCK_OPS`); Drop is held, "Edit first", as the old lock held
   every pedal edit. None of these asks: Drop is taken back by Undo, and
   the others change nothing on the rig. The old pedal result's offer to restart and the old Broken band's fix
   keys are not on the desk (OFFERS, dropped): a failure a restart brings
@@ -690,7 +691,7 @@ From the top:
   keyed, hovered or focused. A channel in no blend has none, and its lane
   stays empty; the cuffs coming or going move nothing. **In Play they are
   held**, as the old lock held them (the "blend" row; "pedal" in
-  `LOCK_OPS`): in place, faded, `aria-disabled`, a press or a key saying
+  `OLD_LOCK_OPS`): in place, faded, `aria-disabled`, a press or a key saying
   "Edit first" and sending nothing. A blend made from another page shows
   once the page reads the rig's MIDI again (a run changed, or a reload). **Reload** (#142's, the old activity zone's, the
   same call: POST /rig/reload) is in a channel's panel, beside Order,

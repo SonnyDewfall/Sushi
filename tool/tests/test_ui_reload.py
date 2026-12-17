@@ -88,7 +88,6 @@ def test_the_calls_the_words_and_the_lock(blank):
               R.canMoveChannel(filed, 'keys', 'down'), R.canMoveChannel(filed, 'vocal', 'up'),
               R.canMoveChannel(filed, 'drums', 'up'), R.canMoveChannel(null, 'board', 'down')],
         words: [R.reloadWord('live'), R.reloadWord('restart'), R.reloadWord(null)],
-        locked: [R.lockRefusal(true, 'reload'), R.lockRefusal(true, 'move_channel'), R.lockRefusal(false, 'reload')],
         undo: ['reload', 'move_channel'].map((act) => R.undoButton({ok: true, body: {next: {seq: 3, kind: 'file', act,
           label: `${act} x`, can: true}}}, {locked: true})),
         busy: R.activityBusy({reloading: true}),
@@ -98,9 +97,6 @@ def test_the_calls_the_words_and_the_lock(blank):
     assert out["move"] == {"path": "/rigs/my%20rig/channels/my%20vocal/move", "json": {"direction": "up"}}
     assert out["can"] == [False, True, False, True, False, False]
     assert out["words"] == ["Live", "Restart?", "Restart?"]
-    assert out["locked"][0].startswith("Locked: a reload plays the rig's file as it is now")
-    assert out["locked"][1].startswith("Locked: moving a channel changes the rig's structure")
-    assert out["locked"][2] is None
     assert [u["disabled"] for u in out["undo"]] == [True, True], "the lock holds a reload's and a move's Undo"
     assert out["busy"] == "Reloading…"
 

@@ -316,8 +316,9 @@ class UiRig:
         (`float32`), those already held included. Off by default: much of
         the suite compares the values it sent exactly with what the fake
         holds, and turned on for every test it failed eleven of them on
-        nothing but the rounding (review of PR #184). The stage's volume
-        steps are tested with it on (`test_ui_stage.py`)."""
+        nothing but the rounding (review of PR #184). The desk's volumes
+        ported from the stage are tested with it on
+        (`test_ui_desk_ported_stage.py`)."""
         with self.lock:
             self.f32 = True
             for params in self.info.values():

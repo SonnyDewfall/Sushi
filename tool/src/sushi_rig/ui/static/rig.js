@@ -2422,48 +2422,6 @@ export function parseVolume(text, max = VOLUME_MAX_DB) {
   return { ok: true, db: kept, clamped: kept !== db };
 }
 
-// ---------------------------------------------------------------- the lock
-// Sound changes (a knob, a bypass) are allowed locked; structure (add, remove,
-// move) is refused, with the reason (the UX doc's rule 4). This is the page's
-// lock: the agent has no performance lock yet (#29), so another client is
-// not held by it. The desk (#desk) asks PLAY_RULE instead (`playRule`,
-// `playHeld`): the same flag, Play being the lock on, and a wider rule
-// that holds everything this one refuses, on either screen.
-const STRUCTURAL = { move: "reordering", add: "adding a plugin", remove: "removing a plugin",
-  load_channel: "loading a channel", remove_channel: "removing a channel", move_channel: "moving a channel" };
-// Every op the lock refuses, on the rack or the stage: what `lockRefusal`
-// reads first, so an op refused below and missing here is refused nowhere.
-// test_ui_desk.py reads it to hold that Play holds each of them.
-export const LOCK_OPS = [...Object.keys(STRUCTURAL), "amp_model", "amp_on", "add_amp", "stage_volume", "stage_switch",
-  "pedal", "reload", "setlist"];
-
-export function lockRefusal(locked, op) {
-  if (!locked || !LOCK_OPS.includes(op)) return null;
-  if (locked && op === "amp_model") {
-    return "Locked: changing the amp's model cuts the sound while the amp restarts, which the lock refuses. Unlock to change it.";
-  }
-  // Amp on (#246) restarts the whole rig, so the sound cuts out for longer.
-  if (locked && op === "amp_on") return "Locked: turning the amp on restarts the rig, which cuts the sound, and the lock refuses it. Unlock to turn it on.";
-  // Add amp (#246): it writes the rig's file and restarts the rig.
-  if (locked && op === "add_amp") return "Locked: adding an amp writes the rig's file and restarts the rig, which cuts the sound, and the lock refuses it. Unlock to add one.";
-  // The stage's own (#182): its volumes and its rig dropdown, which a thumb
-  // knocks mid-song. The rack's volumes and picker are not behind the lock.
-  if (locked && op === "stage_volume") return "Locked: the stage's volumes do not move while locked, so a stray thumb cannot change them. Unlock to set them.";
-  if (locked && op === "stage_switch") return "Locked: switching rigs is off while locked. Unlock to switch.";
-  // A pedal's assignment (#192): not the rig's structure, but what the board
-  // does on it, which a stray tap mid-song must not change.
-  if (locked && op === "pedal") return "Locked: assigning a pedal changes what the board does on this rig, which the lock refuses. Unlock to assign it.";
-  // A reload (#142) plays the rig's file as it is now: whatever the file
-  // changed, plugins and channels too, and it may restart the rig.
-  if (locked && op === "reload") return "Locked: a reload plays the rig's file as it is now, which can change the rig's structure or restart it, and the lock refuses it. Unlock to reload.";
-  // A setlist's edits (#224): what C steps through mid-set, the playing
-  // setlist's above all. Play and Leave are not edits: they switch rigs as
-  // the rack's picker does, which is not behind the lock on the rack.
-  if (locked && op === "setlist") return SETLIST_LOCKED;
-  if (!locked || !(op in STRUCTURAL)) return null;
-  return `Locked: ${STRUCTURAL[op]} changes the rig's structure, which the lock refuses. Unlock to edit it.`;
-}
-
 // ---------------------------------------------------------------- the amp
 // GET /amp is what the agent last SENT Carla (amp_live.py): Carla cannot be
 // read back, so nothing here says what the amp "is at", only what was sent,
@@ -2498,7 +2456,7 @@ export function ampText(param, v) {
 // "failed" (the read failed, said why), "up". Faders for the panel
 // parameters, Quality shown and not on one; and the model picker, with why
 // it cannot be used when it cannot.
-export function ampCard(answer, models, { locked = false, pending = null } = {}) {
+export function ampCard(answer, models, { pending = null } = {}) {
   if (!answer) return { state: "hidden" };
   if (!answer.ok) {
     if (answer.code === "no_rig" || answer.code === "busy") return { state: "hidden" };
@@ -2509,9 +2467,9 @@ export function ampCard(answer, models, { locked = false, pending = null } = {})
       // restart from that file would bring none: a model, then "Restart?".
       const b = answer.body || {};
       const rig = typeof b.rig === "string" && b.rig ? b.rig : null;
-      const addAmp = b.add_amp === true && rig ? addAmpOffer(rig, models, { locked, pending }) : null;
+      const addAmp = b.add_amp === true && rig ? addAmpOffer(rig, models, { pending }) : null;
       const ampOn = !addAmp && b.amp_on === true && rig
-        ? { rig, why: locked ? lockRefusal(true, "amp_on") : pending ? "Wait for the amp." : null } : null;
+        ? { rig, why: pending ? "Wait for the amp." : null } : null;
       return { state: "none", why: answer.reason, ampOn, addAmp };
     }
     return { state: "failed", why: answer.reason };
@@ -2550,7 +2508,6 @@ export function ampCard(answer, models, { locked = false, pending = null } = {})
   if (panel) why = "The rig was started with the retired panel, which still writes to the amp: restart the rig to change it here.";
   else if (down) why = "Carla is not running, so the amp cannot be changed: restart the rig.";
   else if (!b.held) why = "This agent did not start the running rig, so it cannot restart the amp alone: start the rig from here to change its model.";
-  else if (locked) why = lockRefusal(true, "amp_model");
   else if (pending) why = `Loading ${modelName(pending)}…`;
   else if (models && !models.ok) why = `amp/models could not be listed: ${models.reason}`;
   return {
@@ -2567,17 +2524,17 @@ export function ampCard(answer, models, { locked = false, pending = null } = {})
 
 // Add amp (#246): `{rig, why, options}` for a rig whose file has no `amp:`.
 // The models are GET /amp/models', as the card's picker lists them, each
-// with `usable` and `why` not; `why` says why none can be added now (the
-// lock, a change in flight, a list that could not be read or is empty).
-export function addAmpOffer(rig, models, { locked = false, pending = null } = {}) {
+// with `usable` and `why` not; `why` says why none can be added now (a
+// change in flight, a list that could not be read or is empty). Play holds
+// Add amp on the desk (`playHeld`, "add_amp"), not this.
+export function addAmpOffer(rig, models, { pending = null } = {}) {
   const listed = models && models.ok ? models.body.models || [] : [];
   const options = listed.map((m) => ({
     model: m.model, usable: !!m.usable, why: m.why || null, declared: m.declared || null,
     label: modelName(m.model) + (!m.usable ? " (cannot be played here)" : ""),
   }));
   let why = null;
-  if (locked) why = lockRefusal(true, "add_amp");
-  else if (pending) why = "Wait for the amp.";
+  if (pending) why = "Wait for the amp.";
   else if (!models) why = "Reading amp/models…";
   else if (!models.ok) why = `amp/models could not be listed: ${models.reason}`;
   else if (!options.some((o) => o.usable)) why = "amp/models has no model that can be played here.";
@@ -3741,8 +3698,9 @@ export const HELP = {
   setlists: { page: "setlists", label: "About setlists" },
 };
 
-// The screens the guide can go back to, by the page's screen (`currentScreen`).
-const HELP_FROM = { stage: "stage", rack: "rack", newrig: "new-rig", desk: "desk" };
+// The screens the guide can go back to: the desk, the one screen left (the
+// guide's Back still reads an old screen's `from`, from a link kept elsewhere).
+const HELP_FROM = { desk: "desk" };
 
 // Where feature `which` of HELP is served, opened from `screen`, and what
 // the link says: `{href, label, aria}`. The README is the guide's front
@@ -4912,7 +4870,7 @@ export function undoCall(next, { discard = false, restart = false } = {}) {
   if (discard) json.discard = true;
   return { path: UNDO_CALL.path, json };
 }
-// What the lock holds is what it holds of the change itself (`lockRefusal`):
+// What the lock holds is what the old lock held of the change itself:
 // the rig's structure (a move, an add, a remove), the amp's model (it
 // restarts the amp), a pedal's assignment, and what switches the rig back
 // (a revert's, a channel load's or a channel removal's Undo: the rig's
@@ -4929,15 +4887,13 @@ const UNDO_LOCKED_ACTS = ["pedal", "load", "revert", "remove_channel", "add_amp"
   "setlist_new", "setlist_songs", "setlist_rename", "setlist_delete"];
 
 // The button: `{disabled, title, cant}`. `answer` is GET /undo's (request's
-// shape). `screen` "desk" (the default) or "stage": the old stage's Undo was
-// for the live edits alone; nothing passes "stage" since the switch.
-export function undoButton(answer, { locked = false, screen = "desk", pending = false } = {}) {
+// shape); `locked` is Play.
+export function undoButton(answer, { locked = false, pending = false } = {}) {
   if (pending) return { disabled: true, title: "Undoing…", cant: false };
   if (!answer || !answer.ok) return { disabled: true, title: "Undo unknown", cant: false };
   const next = answer.body.next;
   if (!next) return { disabled: true, title: "Nothing to undo", cant: false };
   const live = next.kind === "live";
-  if (screen === "stage" && !live) return { disabled: true, title: `Undo ${next.label} on the rack`, cant: false };
   if (locked && (live ? UNDO_STRUCTURAL.includes(next.op) : UNDO_LOCKED_ACTS.includes(next.act))) {
     return { disabled: true, title: `Locked: ${next.label}`, cant: false };
   }
@@ -5167,8 +5123,6 @@ export function elsewhereSaid(entry) {
 // one Undo step each, the agent's. Play and Leave are the agent's song
 // routes (`POST /rig/setlist/play`, `/leave`), which are not Undo steps.
 // Songs count from 0 in every route and from 1 on the page.
-
-export const SETLIST_LOCKED = "Locked: editing a setlist changes what C steps through, which the lock refuses. Unlock to edit it.";
 
 const clampIndex = (x, lo, hi) => Math.min(hi, Math.max(lo, Number.isInteger(x) ? x : hi));
 
@@ -5949,11 +5903,10 @@ const PLAY_SUMMARY = "dials, a plugin's light, Mute, the master and Undo work; t
 // press says so on the message line. Nothing in Play asks a second press
 // of its own: an action not in the table is held, the side to err on.
 //
-// How it stands to `lockRefusal`, the rack's and the stage's rule, which it
-// does not replace while they are the page (the plan's pull request 14
-// retires that one):
-//  - everything `lockRefusal` refuses, on either screen, Play holds
-//    (test_ui_desk.py holds that);
+// How it stands to the old screens' lock (`lockRefusal`, the rack's and the
+// stage's rule, removed with them):
+//  - everything that lock refused, on either screen, Play holds
+//    (test_ui_desk.py holds that, against its list, `OLD_LOCK_OPS`);
 //  - Play also holds what the rack let through locked, which DESIGN-REVIEW.md
 //    4.1's table found two rules for: channel volumes (the stage held them,
 //    the rack did not), switching rig from the rigs (likewise), a plugin's
@@ -8259,7 +8212,7 @@ export function deskHelpLinks() {
 // its foot and toe at its top, as the fader's own scale runs. The same
 // cuffs, limits, keys and call as the old strip's (`cuffMoved`, `cuffKey`,
 // `cuffCall`), drawn upright. Held in Play by the "blend" row, as the old
-// lock holds them ("pedal", `lockRefusal`): in place, `aria-disabled`, the
+// lock held them ("pedal"): in place, `aria-disabled`, the
 // why in their titles. Null where the channel is in no blend or no rig is
 // up, and then the lane stays empty, its room kept. `fade` is a cuff being
 // moved, shown in place of the file's. `{held, heel, span, pedal, title,
