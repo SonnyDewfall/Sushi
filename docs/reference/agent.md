@@ -587,11 +587,15 @@ curl localhost:8029/health | jq .rig.visualiser
 
 It is read from the running config, not from the rig file, so it is the rig
 as it runs. After a live switch it is the new rig's look. If the file has been
-edited since, the edit does not show until it is loaded. The config is read
-off the loop once for each file as written (its path and modification time),
-not on every one of the desk's polls each second. A config that cannot be read
-gives no `visualiser`, and nothing is kept, so it is read again on the next
-poll; the rest of `/health` says what is wrong with it.
+edited since, the edit does not show until it is loaded: a Reload loads it,
+live, even when the look is all that changed. The config is looked at and
+read off the loop, once for each file as written, not on every one of the
+desk's polls each second. "As written" is its path, inode, modification time
+and size: a config is written whole and renamed into place, so one rewritten
+within a tick of the clock is still a new file. A config that cannot be
+looked at that way is read at each poll. One that cannot be read gives no
+`visualiser`, and nothing is kept, so it is read again on the next poll; the
+rest of `/health` says what is wrong with it.
 
 **Where the pedal is.** An expression pedal's CC (a control of `kind:
 expression` in the machine file, so the FBV's pedal) is pushed on `/events`
@@ -605,8 +609,12 @@ data: {"pedals":[{"controller":"fbv","control":"pedal","position":0.638}]}
 `position` runs from 0 at the heel to 1 at the toe, over the machine file's
 `range` for that pedal (0 to 127 when it gives none). It is clamped, so a
 pedal set to send less than its range still reads within 0 to 1, and it is
-rounded to three places. It is pushed whatever the pedal is bound to: a wah,
-a volume, a blend, or nothing.
+rounded to three places. It is pushed only while the agent listens to that
+controller: when the running rig's `midi:` map names it, or when the machine
+file gives one of its switches a job (#224: C as Next and D as Mute all on
+the FBV), which holds on every rig. Then it goes whatever the pedal itself is bound to: a wah,
+a volume, a blend, or nothing. A controller that is neither is not listened
+to, and its pedal sends nothing here (`midi_listener.plan_for`).
 
 - **Throttled to ten a second.** At most one `pedal` event goes on a stream
   every 0.1 s (`events.POSITION_GAP`). It carries the newest position of each

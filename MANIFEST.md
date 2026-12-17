@@ -11997,3 +11997,20 @@ was removed. Three gaps in the tests (the code was right) were closed:
 
 Against stand-ins and aiohttp's runner only. **Not run:** the rig, the FBV's
 pedal, or a page that reads any of this. *(2026-12-17)*
+
+**Review (#375).**
+- A Reload of a file whose only edit was `visualiser:` said there was
+  nothing to reload, since the switch's plan leaves the look out, and
+  /health kept the old look. `_plays_as` now compares the look too, so such
+  a reload goes live and writes the config /health reads.
+- The look's cache is keyed on the config's path, inode, modification time
+  and size, so a rewrite within one tick of the clock is read again. The
+  stat is off the loop with the read, and a config that cannot be looked at
+  is read at each poll.
+- agent.md says when a pedal's position is pushed at all: only while the
+  agent listens to its controller, which the rig's map names or whose
+  switches have a job.
+- The gap test no longer rests on wall time. It covers both orders, and the
+  two tests of ranges the machine file refuses say so.
+
+Mutants for these: 7 tried, all killed. *(2026-12-17)*

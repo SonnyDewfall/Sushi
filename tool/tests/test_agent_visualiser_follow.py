@@ -156,6 +156,67 @@ def test_the_config_is_read_once_per_file_as_written_not_per_poll(tmp_path):
     assert configs.reads == [first, second, first, first]
 
 
+@pytest.mark.parametrize("how", ["renamed into place", "rewritten in place"])
+def test_a_config_rewritten_within_one_tick_is_read_again(tmp_path, how):
+    """#375's review: a key of the path and modification time alone served
+    the old look for a config rewritten within one tick of the clock. The
+    agent writes a config whole and renames it into place (a new inode);
+    one rewritten in place to another length is a new size."""
+    path = written(tmp_path, "lead.json", {"a": 1})
+    configs = Configs({path: {rigfile.VISUALISER: LOOK}})
+    agent = agent_on({**UP, "config": path}, configs)
+    stamp = os.stat(path).st_mtime_ns
+    assert call(agent, "GET", "/health")[1]["rig"]["visualiser"] == LOOK
+    configs.configs[path] = {rigfile.VISUALISER: {"looks": ["Storm"]}}
+    if how == "renamed into place":
+        fresh = tmp_path / "lead.json.tmp"
+        fresh.write_text(json.dumps({"a": 2}))  # the same length
+        os.replace(fresh, path)
+    else:
+        with open(path, "w") as rewritten:
+            rewritten.write(json.dumps({"a": 22}))
+    os.utime(path, ns=(stamp, stamp))  # the same tick
+    assert call(agent, "GET", "/health")[1]["rig"]["visualiser"] == {"looks": ["Storm"]}
+    assert configs.reads == [path, path]
+
+
+def test_a_config_that_cannot_be_looked_at_is_read_each_time_and_nothing_kept(tmp_path):
+    """No stat (a path the stand-in serves that is not on this disk): read
+    at each poll, so a rewrite is never missed."""
+    path = str(tmp_path / "not-here.json")
+    configs = Configs({path: {rigfile.VISUALISER: LOOK}})
+    agent = agent_on({**UP, "config": path}, configs)
+    assert call(agent, "GET", "/health")[1]["rig"]["visualiser"] == LOOK
+    configs.configs[path] = {rigfile.VISUALISER: {"looks": ["Storm"]}}
+    assert call(agent, "GET", "/health")[1]["rig"]["visualiser"] == {"looks": ["Storm"]}
+    assert configs.reads == [path, path] and agent._visualiser_seen is None
+
+
+def test_the_config_is_looked_at_and_read_off_the_loop(tmp_path, monkeypatch):
+    """The stat as well as the read: neither on the loop's thread."""
+    import threading
+
+    path = written(tmp_path, "lead.json", {})
+    threads: list = []
+    real_stat = os.stat
+
+    def stat(*args, **kwargs):
+        threads.append(threading.current_thread())
+        return real_stat(*args, **kwargs)
+
+    agent = agent_on({**UP, "config": path}, Configs({path: {rigfile.VISUALISER: LOOK}}))
+
+    async def go():
+        monkeypatch.setattr(os, "stat", stat)
+        try:
+            return await agent._visualiser_of({**UP, "config": path}), threading.current_thread()
+        finally:
+            monkeypatch.setattr(os, "stat", real_stat)
+
+    look, loop_thread = asyncio.run(go())
+    assert look == LOOK and threads and loop_thread not in threads
+
+
 def test_what_one_answer_carries_cannot_change_the_next(tmp_path):
     path = written(tmp_path, "lead.json", {})
     agent = agent_on({**UP, "config": path}, Configs({path: {rigfile.VISUALISER: LOOK}}))
@@ -199,7 +260,9 @@ def board(sweeps=(("pedal", 0, 127),)):
     ((("pedal", 10, 110),), Message("cc", 0, 7, 60), ("pedal", 0.5)),
     ((("pedal", 10, 110),), Message("cc", 0, 7, 5), ("pedal", 0.0)),
     ((("pedal", 10, 110),), Message("cc", 0, 7, 120), ("pedal", 1.0)),
-    # Reversed: the heel sends the most.
+    # Reversed: the heel sends the most. The machine file refuses this
+    # (machine.py: a range is [heel, toe], heel below toe), so a feed planned
+    # from one never has it: a guard of `position` alone.
     ((("pedal", 127, 0),), Message("cc", 0, 7, 127), ("pedal", 0.0)),
     ((("pedal", 127, 0),), Message("cc", 0, 7, 32), ("pedal", 95 / 127)),
 ])
@@ -214,7 +277,9 @@ def test_a_pedals_cc_is_where_it_is_between_heel_and_toe(sweeps, message, expect
     (board(), Message("program", 0, 7)),
     (board(), Message("note_on", 0, 7, 64)),
     (board(()), Message("cc", 0, 7, 64)),  # a controller with no typed pedal
-    (board((("pedal", 64, 64),)), Message("cc", 0, 7, 64)),  # no travel: nowhere to be
+    # No travel: nowhere to be. The machine file refuses heel == toe, so a
+    # planned feed never has it: a guard of `position` alone, against dividing by 0.
+    (board((("pedal", 64, 64),)), Message("cc", 0, 7, 64)),
 ])
 def test_anything_else_is_no_position(feed, message):
     assert feed.position(message) is None
@@ -302,6 +367,7 @@ def test_a_rocked_pedal_sends_its_newest_position_at_most_every_gap():
             assert first["data"]["pedals"][0]["position"] == 0.0
             assert second["data"]["pedals"] == [
                 {"controller": "fbv", "control": "pedal", "position": round(100 / 127, 3)}]
+            assert events_module.POSITION_GAP == 0.1, "the throttle agent.md documents: ten a second"
             assert took >= events_module.POSITION_GAP * 0.9
             # Nothing more was waiting: no third position comes.
             agent.events.publish("marker")
@@ -314,19 +380,38 @@ def test_a_rocked_pedal_sends_its_newest_position_at_most_every_gap():
     asyncio.run(go())
 
 
-def test_positions_do_not_hold_up_a_change_nor_changes_a_position():
-    """Each kind keeps its own gap: a change published with a position goes
-    with it, neither waiting out the other's gap."""
+@pytest.mark.parametrize("order", ["together", "a position, then a change", "a change, then a position"])
+def test_positions_do_not_hold_up_a_change_nor_changes_a_position(monkeypatch, order):
+    """Each kind keeps its own gap: a change goes at once after a position
+    has just gone, a position after a change, and the two published together
+    go together. Both gaps are made far longer than the wait for the events,
+    so one that waited out the other's gap would not come at all; nothing
+    rests on how fast this machine is."""
+    monkeypatch.setattr(events_module, "GAP", 60.0)
+    monkeypatch.setattr(events_module, "POSITION_GAP", 60.0)
+
     async def go():
         async with served() as server:
             hub = server.agent.events
             stream = await opened(server)
-            began = time.monotonic()
-            hub.position("fbv", "pedal", 0.25)
-            hub.publish("midi")
-            got = {(await next_event(stream))["event"] for _ in range(2)}
-            assert got == {"pedal", "changed"}
-            assert time.monotonic() - began < min(events_module.GAP, events_module.POSITION_GAP)
+
+            async def heard(count):
+                return sorted([(await next_event(stream, timeout=10.0))["event"] for _ in range(count)])
+
+            if order == "together":
+                hub.position("fbv", "pedal", 0.25)
+                hub.publish("midi")
+                assert await heard(2) == ["changed", "pedal"]
+            elif order == "a position, then a change":
+                hub.position("fbv", "pedal", 0.25)
+                assert await heard(1) == ["pedal"]
+                hub.publish("midi")
+                assert await heard(1) == ["changed"]
+            else:
+                hub.publish("midi")
+                assert await heard(1) == ["changed"]
+                hub.position("fbv", "pedal", 0.25)
+                assert await heard(1) == ["pedal"]
             stream.close()
 
     asyncio.run(go())

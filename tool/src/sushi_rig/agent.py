@@ -5664,24 +5664,35 @@ class Agent:
         from its compiled config (`rigfile.VISUALISER`), so it is the rig as
         it runs, a live switch's too, not its file edited since: None for a
         rig that is down, a rig with none, or a config that cannot be read
-        (the rest of /health says what is wrong with that). Read off the loop once per config
-        file as written (its path and modification time), not per poll."""
+        (the rest of /health says what is wrong with that).
+
+        Looked at off the loop, and read once per config file as written,
+        not per poll: by its path, inode, modification time and size, since
+        a config is written whole and renamed into place (a rewrite within
+        one tick of the clock is a new inode). One that cannot be looked at
+        that way is read each time, and nothing kept."""
         path = described.get("config")
         if not described.get("running") or not path:
             return None
-        try:
-            stamp = os.stat(path).st_mtime_ns
-        except (OSError, TypeError, ValueError):
-            stamp = None
-        key = (str(path), stamp)
-        seen = self._visualiser_seen
-        if seen is None or seen[0] != key:
+
+        def look(seen: "tuple[tuple, dict[str, Any] | None] | None") -> "tuple[tuple | None, dict[str, Any] | None]":
             try:
-                config = await asyncio.to_thread(self.switching.read_config, path)
-            except Exception:  # noqa: BLE001 -- unreadable: nothing to show, and nothing kept
-                return None
+                stat = os.stat(path)
+                key: tuple | None = (str(path), stat.st_ino, stat.st_mtime_ns, stat.st_size)
+            except (OSError, TypeError, ValueError):
+                key = None
+            if key is not None and seen is not None and seen[0] == key:
+                return seen
+            config = self.switching.read_config(path)
             said = config.get(rigfile.VISUALISER) if isinstance(config, dict) else None
-            seen = self._visualiser_seen = (key, said if isinstance(said, dict) else None)
+            return key, said if isinstance(said, dict) else None
+
+        try:
+            seen = await asyncio.to_thread(look, self._visualiser_seen)
+        except Exception:  # noqa: BLE001 -- unreadable: nothing to show, and nothing kept
+            return None
+        if seen[0] is not None:
+            self._visualiser_seen = seen
         return copy.deepcopy(seen[1])
 
     def _midi_say(self, message: str) -> None:
@@ -11748,15 +11759,18 @@ class Agent:
 
     def _plays_as(self, running: dict[str, Any], compiled: dict[str, Any], state: dict[str, Any]) -> bool:
         """Whether `compiled` is what the running config `running` plays: the
-        switch would plan nothing, and the agent's own pedal bindings, which
-        the switch does not compare, are the same. Pure but for the amp's
-        models folder."""
+        switch would plan nothing, and the agent's own pedal bindings and the
+        visualiser's look (#229), which the switch does not compare, are the
+        same. Pure but for the amp's models folder."""
         decided = rigfile.diff(running, compiled, root=self._amp_root(), amp_off=state.get("amp_requested") is False)
         if not isinstance(decided, rigfile.SwitchPlan) or decided.steps:
             return False
         controller = rigfile.MIDI_CONTROLLER
         return (running.get(rigfile.AGENT_BINDINGS) == compiled.get(rigfile.AGENT_BINDINGS)
-                and (running.get("_meta") or {}).get(controller) == (compiled.get("_meta") or {}).get(controller))
+                and (running.get("_meta") or {}).get(controller) == (compiled.get("_meta") or {}).get(controller)
+                # A look edited alone is still a reload: the switch writes the
+                # config /health reads it from, so it shows once reloaded.
+                and running.get(rigfile.VISUALISER) == compiled.get(rigfile.VISUALISER))
 
     def _reload_compile(self, data: bytes, run: dict[str, Any], name: str) -> dict[str, Any]:
         """The file's bytes compiled as `up --rig` would, its plugins checked
