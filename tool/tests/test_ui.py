@@ -615,13 +615,12 @@ def test_the_rack_keeps_the_send_and_return_apart_by_role_or_by_name(blank, serv
     plugins = served.rig.plugins(None)
     out = rigjs(blank, """
       const shape = (m) => m.tracks.map((t) => [t.name, t.units.map((u) => u.name), t.send && t.send.name, t.ret && t.ret.name]);
-      return [shape(R.rackModel(arg.live, arg.plugins, {})), shape(R.rackModel(arg.live, null, null)),
-              R.channelLevels(R.rackModel(arg.live, arg.plugins, {}), arg.live)];""", {"live": live, "plugins": plugins})
+      return [shape(R.rackModel(arg.live, arg.plugins, {})), shape(R.rackModel(arg.live, null, null))];""",
+               {"live": live, "plugins": plugins})
     expected = [["board", ["overdrive", "octave", "delay"], "board_send", None],
                 ["vocal", ["vocal_delay"], "vocal_send", None],
                 ["master", [], None, "master_return"]]
     assert out[0] == expected and out[1] == expected
-    assert out[2] == [{"channel": "board", "text": "0 dB"}, {"channel": "vocal", "text": "−6 dB"}]
 
 
 def test_the_rack_does_not_show_a_mono_plugins_copy_to_stereo_by_role_or_by_name(blank, served):
@@ -928,18 +927,6 @@ def test_a_saves_answer_says_what_was_written_and_what_git_says_of_the_file(blan
     half = outcome("b", {"ok": False, "reason": "config/rigs/b.yaml was written ...", "code": None,
                          "body": {"ok": False, "recorded": False, "file": "config/rigs/b.yaml"}})
     assert half["title"] == "Written, but not running: config/rigs/b.yaml", "not \"not saved\": the file is there"
-
-
-def test_the_last_save_says_what_git_said_then_not_now(blank):
-    """From the log entry alone, so it cannot know of a commit since: it says
-    "when saved" (review, 2026-11-02)."""
-    last = {"file": "config/rigs/a.yaml", "at": at(5), "library": {"file": "changed"}}
-    assert rigjs(blank, "return R.lastSaveText(arg);", last) == {
-        "time": at(5), "file": "config/rigs/a.yaml", "then": "not committed when saved"}
-    assert rigjs(blank, "return R.lastSaveText(arg).then;", {**last, "library": {"file": "unchanged"}}) == \
-        "as its commit had it when saved"
-    assert rigjs(blank, "return R.lastSaveText(arg).then;", {**last, "library": None}) == "not committed when saved"
-    assert rigjs(blank, "return R.lastSaveText(null);") is None
 
 
 def test_the_last_save_is_the_newest_save_in_the_log(blank):
@@ -1519,18 +1506,11 @@ def test_a_model_is_titled_by_its_file_and_what_it_calls_itself_is_its_descripti
     models = {**MODELS, "body": {**MODELS["body"], "models": [
         {**MODELS["body"]["models"][0], "name": "Clean Room", "declared": "Twin Reverb Clean"},
         {**MODELS["body"]["models"][1], "declared": None}]}}
-    card, stage = rigjs(blank, "return [R.ampCard(arg.amp, arg.models), R.stageAmp(arg.amp)];",
-                        {"amp": amp, "models": models})
-    assert card["model"]["name"] == stage["name"] == "Clean Room"
+    card = rigjs(blank, "return R.ampCard(arg.amp, arg.models);", {"amp": amp, "models": models})
+    assert card["model"]["name"] == "Clean Room"
     assert card["model"]["declared"] == "Twin Reverb Clean"
     assert [(o["label"], o["declared"]) for o in card["picker"]["options"]] == [
         ("Clean Room (playing)", "Twin Reverb Clean"), ("Edge", None)]
-
-
-def test_the_stage_amp_is_the_model_and_the_output_level_only(blank):
-    view = rigjs(blank, "return [R.stageAmp(arg), R.stageAmp(null)];", amp_answer())
-    assert view[0]["name"] == "Clean Room" and view[0]["output"]["name"] == "Output Lvl"
-    assert view[1] is None
 
 
 def test_unsaved_amp_changes_are_what_was_sent_against_what_the_first_replaced(blank, served):
@@ -1791,22 +1771,6 @@ def test_what_a_start_or_stop_said_is_shown_as_it_was_said(blank):
     assert said[3]["title"] == "Not stopped"
     assert said[4:7] == [{"path": "/record/start", "json": {"name": "riff"}}, {"path": "/record/start", "json": {}},
                          {"path": "/record/stop", "json": {}}]
-
-
-def test_what_is_typed_is_what_differs_from_the_default_the_field_showed(blank):
-    """#134: the field starts as the agent's default, so only text that is
-    not it counts as the player's, and an emptied field is theirs no more."""
-    typed = rigjs(blank, """
-      const d = "electric_board-2026-11-12-take-03";
-      return [R.takeTyped(d, d), R.takeTyped("", d), R.takeTyped("   ", d), R.takeTyped(` ${d} `, d),
-              R.takeTyped("riff", d), R.takeTyped(d + "-solo", d), R.takeTyped("electric_board-2026-11-12-take-0", d),
-              R.takeTyped(" riff ", d), R.takeTyped("riff", null), R.takeTyped("", null), R.takeTyped(undefined, d)];
-    """)
-    assert typed == ["", "", "", "", "riff", "electric_board-2026-11-12-take-03-solo",
-                     "electric_board-2026-11-12-take-0", " riff ", "riff", "", ""]
-    # Only what was typed is sent: an untouched field sends no name, and the agent names the take.
-    assert rigjs(blank, 'return R.recordCall(R.takeTyped("x-take-03", "x-take-03"));') == {
-        "path": "/record/start", "json": {}}
 
 
 # The day the fake's agent names takes for (#134): its take clock is held, so

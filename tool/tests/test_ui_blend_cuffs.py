@@ -1,7 +1,7 @@
 """A blend's cuffs (#222): where each blended channel fades over the
 pedal's travel, set on the channel's own volume fader on the rack. The
-decisions in rig.js (`blendCuffs`, `cuffMoved`, `cuffKey`, `cuffPercent`,
-`cuffCall`, `cuffSaid`, `blendNote`, `blendEven`, `pedalTravel`). The cuffs
+decisions in rig.js (`blendCuffs`, `cuffMoved`, `cuffKey`, `cuffCall`,
+`cuffSaid`, `blendNote`, `blendEven`, `pedalTravel`). The cuffs
 on the desk's faders, against the agent, are test_ui_desk_rest.py's and
 test_ui_desk_ported.py's.
 
@@ -71,13 +71,10 @@ def test_a_cuff_moves_in_whole_percent_and_never_onto_the_other(blank):
                R.cuffKey([30, 60], 1, 'ArrowDown'), R.cuffKey([30, 60], 1, 'PageUp'), R.cuffKey([30, 60], 0, 'PageDown'),
                R.cuffKey([30, 60], 0, 'Home'), R.cuffKey([30, 60], 0, 'End'), R.cuffKey([30, 60], 1, 'End'),
                R.cuffKey([30, 31], 0, 'ArrowRight'), R.cuffKey([30, 60], 0, 'a')],
-        at: [R.cuffPercent(150, {left: 100, width: 200}), R.cuffPercent(50, {left: 100, width: 200}),
-             R.cuffPercent(10, {left: 0, width: 0})],
       };""")
     assert out["moved"] == [[20, 60], [59, 60], [0, 1], [0, 100], [0, 60], [0, 60]]
     assert out["keys"] == [[31, 60], [29, 60], [30, 61], [30, 59], [30, 70], [20, 60], [0, 60], [59, 60], [30, 100],
                            [30, 31], None]
-    assert out["at"] == [25, -25, None]
 
 
 def test_a_cuff_set_is_one_call_with_both_channels_fades_and_nothing_when_unchanged(blank):

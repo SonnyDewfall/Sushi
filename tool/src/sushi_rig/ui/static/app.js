@@ -1851,8 +1851,10 @@ function resultWords(result) {
 // (Restart?, Drop changes?, Stop?...), what is running, the last results
 // with their second taps (Restart, Load anyway, Remove anyway...), and Undo.
 // Each region says what it has to say as it draws (`actResult`, `actAsk`),
-// with the same buttons, running the same calls, it drew in place before;
-// the zone is drawn last (`activityRegion`) from what R.activityView picks.
+// with the same buttons, running the same calls, it drew in place before.
+// The desk's message line says the results (`R.deskMessage`) and Messages
+// lists them (`R.deskMessageRows`); the questions are only tracked
+// (`R.activitySeen`).
 // A result or question about a channel carries its chip, which shows that
 // channel's strip; the strip a question came from is marked.
 

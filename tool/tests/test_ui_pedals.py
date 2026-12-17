@@ -50,10 +50,15 @@ def panel(page, uri, values=None):
       const profile = (await (await fetch('/profiles')).json()).profiles[arg.uri];
       const p = R.unitPanel(arg.info, profile);
       const names = (cs) => cs.map((c) => c.label);
+      // A mix's value as its desk dial shows it: where its parameters sit on
+      // its curve (`mixPosition`), in its own words, the number alone.
+      const mix = p.groups.flatMap((g) => g.controls).find((c) => c.kind === 'mix');
+      const at = mix && R.mixPosition(mix, Object.fromEntries(mix.drives.map((d) => [d.parameter, arg.info[d.parameter].value])));
       return {groups: p.groups.map((g) => [g.label, names(g.controls)]), advanced: names(p.advanced),
               missing: names(p.missing), kinds: Object.fromEntries(p.groups.flatMap((g) => g.controls)
                 .map((c) => [c.label, c.control])),
-              summary: R.summaryOf({name: 'pedal', panel: p}, {parameter_info: {pedal: arg.info}})};""",
+              dials: R.deskDials({name: 'pedal', panel: p}).map((c) => c.label),
+              mixDial: at ? R.deskDialText(R.formatValue(mix, at.v)).short : null};""",
                  {"uri": uri, "info": info(uri, values)})
 
 
@@ -72,7 +77,7 @@ def test_the_tremolo_shows_speed_and_depth_then_its_dry_wet(blank):
     out = panel(blank, TREMOLO)
     assert out["groups"] == [["Tremolo", ["Speed", "Depth"]], ["Mix", ["Dry/Wet"]]]
     assert out["advanced"] == ["Wave"] and out["missing"] == []
-    assert out["summary"].startswith("Speed 5"), out["summary"]
+    assert out["dials"][0] == "Speed", out["dials"]
 
 
 def test_the_flanger_shows_its_sweep_then_its_dry_wet(blank):
@@ -87,7 +92,9 @@ def test_the_shimmer_shows_mix_first_and_hides_its_own_dry_wet(blank):
     assert out["advanced"] == ["Low decay", "Crossover", "Damping", "Mod depth", "Mod speed", "Mode",
                                "Control", "Envelope"]
     assert out["missing"] == []
-    assert out["summary"].startswith("Mix 50 %"), out["summary"]
+    assert out["dials"][0] == "Mix", out["dials"]
+    assert positions(blank, SHIMMER, info(SHIMMER))["mix"]["v"] == pytest.approx(0.5, abs=1e-3)
+    assert out["mixDial"] == "50", out["mixDial"]
 
 
 def test_the_echo_shows_mix_repeats_and_tempo_and_its_three_heads_and_hides_input(blank):
@@ -95,7 +102,9 @@ def test_the_echo_shows_mix_repeats_and_tempo_and_its_three_heads_and_hides_inpu
     assert out["groups"] == [["Mix", ["Mix"]], ["Echo", ["Repeats", "Tempo"]],
                              ["Heads", ["Head 1", "Head 2", "Head 3"]]]
     assert out["advanced"] == ["Level"] and out["missing"] == []
-    assert out["summary"].startswith("Mix 50 %"), out["summary"]
+    assert out["dials"][0] == "Mix", out["dials"]
+    assert positions(blank, ECHO, info(ECHO))["mix"]["v"] == pytest.approx(0.5, abs=1e-3)
+    assert out["mixDial"] == "50", out["mixDial"]
     # The heads declare an enumeration with no labels, so there is nothing
     # for a selector to list: rig.js draws a whole-number knob, 0 or 1.
     assert {out["kinds"][h] for h in ("Head 1", "Head 2", "Head 3")} == {"knob"}

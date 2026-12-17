@@ -316,14 +316,6 @@ export function onMixPath(mix, anchor, v, values) {
   return mixPath(mix, anchor, v).every((t) => isNumber(values[t.parameter]) && Math.abs(values[t.parameter] - t.value) <= TOLERANCE);
 }
 
-// The knob's value in a /live answer (or null), for a card's summary.
-export function mixValueOf(live, processor, mix) {
-  const values = {};
-  for (const d of mix.drives) values[d.parameter] = valueOf(live, processor, d.parameter);
-  const at = mixPosition(mix, values);
-  return at ? at.v : null;
-}
-
 export function realOf(ctrl, v) {
   return ctrl.hasRange ? ctrl.min + v * (ctrl.max - ctrl.min) : v;
 }
@@ -744,18 +736,6 @@ export function valueOf(live, processor, parameter) {
   return p && p[parameter] && isNumber(p[parameter].value) ? p[parameter].value : null;
 }
 
-// A card's one line on the phone: the profile's phone priorities first (the
-// `phone` judgement, 1 most important), else the first settable parameters.
-export function summaryOf(unit, live, count = 3) {
-  let controls = [...primaryControls(unit.panel), ...unit.panel.advanced].filter((c) => !c.missing && !c.readOnly);
-  if (unit.panel.mode === "profile") {
-    const ranked = controls.filter((c) => c.phone !== null && c.visibility === "primary");
-    if (ranked.length) controls = ranked.sort((a, b) => a.phone - b.phone);
-  }
-  return controls.slice(0, count)
-    .map((c) => `${c.label} ${formatValue(c, c.kind === "mix" ? mixValueOf(live, unit.name, c) : valueOf(live, unit.name, c.name))}`).join(" · ");
-}
-
 // The master's limiter (#137) as the Master tab's one line about it: what it
 // is and that it is fixed, from what Sushi holds. Null where the master has
 // none (a rig running from before it, or a v1 run): then the line says that
@@ -777,13 +757,6 @@ export function limiterLine(track, live) {
       ? `Limiter: bypassed in Sushi, which the rig never does. Restart the rig to put it right.`
       : `Limiter: mda Limiter at ${where}, last on the master. A safety net the rig always has: it does not change the sound below ${where}, and is not set from here.`,
   };
-}
-
-export function channelLevels(model, live) {
-  return model.tracks.filter((t) => t.send).map((t) => {
-    const ctrl = t.send.panel.groups[0].controls[0];
-    return { channel: t.name, text: formatValue(ctrl, valueOf(live, t.send.name, "gain")) };
-  });
 }
 
 // ---------------------------------------------------------------- which rig is shown
@@ -976,47 +949,6 @@ export function deskTabMarks(tabs, model, opts = {}) {
     out[tab.id] = { marked: !!note, title: note ? `${tab.label}\n${note}` : tab.label };
   }
   return out;
-}
-
-// A plugin's row. Bypassed, it is minimised: a slim row with its name, its
-// switch and its mono badge. `peeked` is a bypassed row the player opened to
-// set it up without switching it on; `expanded` is the row showing all its
-// controls (the name's button, as before #135). `bypassed` is true, false,
-// or null where Sushi did not say, which is drawn as on: nothing is hidden
-// on a guess.
-//   minimised: the slim row.
-//   all: every control is drawn (what the row holds under the slim one too,
-//     so a bypass arriving only hides it and never rebuilds a control).
-//   opened: what the name's button says of itself (aria-expanded): for a
-//     bypassed row, that it is open at all; for one that is on, that all its
-//     controls show.
-export function unitRow(bypassed, { expanded = false, peeked = false } = {}) {
-  const minimised = bypassed === true && !peeked;
-  return { minimised, all: expanded, opened: bypassed === true ? peeked : expanded };
-}
-
-// The name's button, tapped. On a bypassed row it opens it, with all its
-// controls, and closes it again to the slim row; on one that is on it shows
-// all the controls or the main ones, as it did.
-export function unitTapped(bypassed, { expanded = false, peeked = false } = {}) {
-  if (bypassed === true) return peeked ? { expanded: false, peeked: false } : { expanded: true, peeked: true };
-  return { expanded: !expanded, peeked: false };
-}
-
-// A bypass seen to change, from this page or anywhere (a pedal, another
-// device). Switched on, the row opens as it was left, and is no longer one
-// peeked into. Switched off, it minimises, unless the player is in the
-// middle of it (`inUse`: a knob being dragged, a value half typed): that
-// row stays open under their hand, as one tapped open does, until they close
-// it or change tab.
-export function bypassSeen(bypassed, { expanded = false, peeked = false } = {}, inUse = false) {
-  if (bypassed === true) return { expanded, peeked: peeked || !!inUse };
-  return { expanded, peeked: false };
-}
-
-// The tab changed: what was peeked into closes (`unitTapped`'s close).
-export function tabLeft(expanded, peeked) {
-  return { expanded: [...expanded].filter((name) => !peeked.includes(name)), peeked: [] };
 }
 
 // ---------------------------------------------------------------- the Library drawer (#130)
@@ -1781,10 +1713,6 @@ export function keyDismissed(dismissed, key) {
   return !!dismissed && Object.prototype.hasOwnProperty.call(dismissed, key);
 }
 
-export function isDismissed(dismissed, problem) {
-  return keyDismissed(dismissed, problemKey(problem));
-}
-
 // `dismissed` with `keys` added, each from `from`; the oldest dropped past
 // DISMISSED_MAX.
 export function dismiss(dismissed, keys, from) {
@@ -2259,16 +2187,6 @@ export function commitText(library) {
     case "ignored": return `Not committed: git ignores this file (on commit ${short}).${others}`;
     default: return `Not committed, on commit ${short}: whether this file differs from it could not be read.${tail}`;
   }
-}
-
-// The last save, for the line under the buttons, from its log entry: what
-// git said *when it was saved*, since a commit made since is not seen.
-export function lastSaveText(last, fmt = (iso) => iso) {
-  if (!last) return null;
-  const file = (last.library || {}).file;
-  const then = file === "unchanged" ? "as its commit had it when saved" : file === "ignored" ? "ignored by git"
-    : "not committed when saved";
-  return { time: fmt(last.at), file: last.file, then };
 }
 
 // ---------------------------------------------------------------- revert to a previous save
@@ -2763,16 +2681,6 @@ export function addAmpOutcome(rig, model, answer) {
   return { ok: true, title: `Amp: ${name}${tag ? ` · ${tag.text}` : ""}`, text };
 }
 
-// The stage screen's amp: the model's name and the output level, nothing
-// else, and only while the lock is off (app.js hides it while locked, as it
-// hides the rig picker). Null when there is no amp to show.
-export function stageAmp(answer) {
-  const card = ampCard(answer, null);
-  if (card.state !== "up") return null;
-  const output = card.faders.find((f) => f.name === "Output Lvl") || null;
-  return { name: card.model ? card.model.name : "no model", output, known: card.known };
-}
-
 export function ampParameterCall(name, value) {
   return { path: "/amp/parameter", json: { name, value } };
 }
@@ -2947,15 +2855,6 @@ export function checkTakeName(name) {
     return "A take's name is lowercase letters, digits, '-' and '_', starting with a letter or digit, at most 64 characters.";
   }
   return null;
-}
-
-// What the player has typed into the take's name, or "" when the field holds
-// nothing of theirs: it is empty, or it shows the agent's default as it was
-// put there (#134). Only what this returns is sent as a name and kept across
-// polls; with "" the agent names the take, by its own count at that moment.
-export function takeTyped(value, fallback) {
-  const text = typeof value === "string" ? value : "";
-  return !text.trim() || text.trim() === fallback ? "" : text;
 }
 
 function stemsText(stems) {
@@ -4876,12 +4775,6 @@ export function cuffSaid(cuffs, which, fade = null) {
     title: `Where ${cuffs.channel}'s fade ${cuffs.way} ${which === 0 ? "starts" : "ends"}: ${at}% of the pedal's travel. Drag, or the arrow keys.` };
 }
 
-// Where a pointer at `clientX` is on a track whose box is `rect`, in
-// percent, not rounded or clamped (`cuffMoved` does both).
-export function cuffPercent(clientX, rect) {
-  return rect && rect.width > 0 ? ((clientX - rect.left) / rect.width) * 100 : null;
-}
-
 // `fade` with its cuff `which` (0 the start, 1 the end) moved to `pct`:
 // whole percent, 0 to 100, and never onto or past the other cuff.
 export function cuffMoved(fade, which, pct) {
@@ -5180,7 +5073,9 @@ export function shortSaid(text, max = 40, heading = null) {
 // activity (what happened and what waits for an answer), and the controls
 // (the master, the Lock, the links). The activity is decided here; app.js
 // gathers what each region has to say (`items`, the results standing; `asks`,
-// the questions open) and draws what `activityView` picks.
+// the questions open). The desk's message line says the results
+// (`deskMessage`) and Messages lists them (`deskMessageRows`); the questions
+// are only tracked (`activitySeen`).
 //
 // An item is `{id, ok, title, said, detail, channel, ...}`: `id` stays the
 // same while it is the same result, so it keeps its place and its time. An
@@ -5190,27 +5085,8 @@ export function shortSaid(text, max = 40, heading = null) {
 
 // How many past results the "+n" list keeps.
 export const ACTIVITY_KEEP = 20;
-// How many standing results the bar shows: on a laptop the last few side by
-// side, on a phone only the latest; fewer beside a question or a busy line.
-export const ACTIVITY_SHOWN = { wide: 3, narrow: 1 };
 
 const newestFirst = (a, b) => (b.n ?? 0) - (a.n ?? 0);
-
-// What the bar shows: the newest question (`ask`, null for none), what is
-// running (`busy`), the newest results (`shown`), and the rest (`more`: the
-// older questions, still answerable, the results not shown, and the past,
-// `history`, less any that stand again), with their count.
-export function activityView(items, asks, history, { wide = true, busy = null } = {}) {
-  const open = [...asks].sort(newestFirst);
-  const ask = open[0] || null;
-  const standing = [...items].sort(newestFirst);
-  const room = wide ? ACTIVITY_SHOWN.wide - (ask || busy ? 1 : 0) : (ask || busy ? 0 : ACTIVITY_SHOWN.narrow);
-  const shown = standing.slice(0, room);
-  const now = new Set(standing.map((i) => i.id));
-  const past = history.filter((h) => !now.has(h.id));
-  const more = { asks: open.slice(1), items: standing.slice(room), past };
-  return { ask, busy: busy || null, shown, more, count: more.asks.length + more.items.length + past.length };
-}
 
 // What is kept of a result once it has gone (dismissed, expired, replaced):
 // its words, for the "+n" list, and never its buttons.
@@ -5991,7 +5867,7 @@ export function deskPast(health, live = null, record = null) {
 }
 
 // The message line's result for each red lamp: `{id, ok, title, detail}`, as
-// the rack's activity zone takes results (`activityView`). Its id is the
+// the activity zone takes results (`actResult`). Its id is the
 // lamp and the kind of each fault on it ("stuck", "exited", the refusal's
 // own words where it has them), never the whole of what it says: that
 // changes from poll to poll (a count of stuck calls, an "Also:" line), and
@@ -6435,9 +6311,10 @@ export const DESK_DIALS = 3;
 // A unit's dials: what can be turned, its own bypass or on switch left out
 // (`ownSwitch`: the unit's light does that job, and two switches on one
 // unit are one a player can leave off and not find). With a profile, its
-// own choice of the most important, by its phone priorities (`summaryOf`'s
-// rule), where it gives any; else, and with no profile, the first of what
-// the rack's row shows (`primaryControls`, in its order). Up to `count`.
+// own choice of the most important, by its phone priorities (lowest first,
+// among its primary controls), where it gives any; else, and with no
+// profile, the first of what the rack's row shows (`primaryControls`, in its
+// order). Up to `count`.
 // A control the running plugin lacks or that Sushi will not set is not a
 // dial: it could not be turned.
 export function deskDials(unit, count = DESK_DIALS) {
@@ -8552,7 +8429,7 @@ export function deskCuffs(cuffs, { locked = false, live = true, fade = null } = 
 
 // Where a pointer at `clientY` is on an upright lane whose box is `rect`, in
 // percent of the travel from its foot: not rounded or clamped (`cuffMoved`
-// does both, as it does the old lane's `cuffPercent`).
+// does both).
 export function deskCuffPercent(clientY, rect) {
   return rect && rect.height > 0 ? ((rect.bottom - clientY) / rect.height) * 100 : null;
 }

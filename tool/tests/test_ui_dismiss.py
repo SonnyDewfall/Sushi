@@ -70,12 +70,13 @@ def test_dismissed_keys_are_added_and_taken_away_and_only_strings_are_read_back(
       const one = R.dismiss({}, [R.problemKey(a)], 'agent');
       const two = R.dismiss(one, [R.problemKey(b)], 'agent');
       const back = R.undismiss(two, [R.problemKey(a)]);
+      const seen = (d, p) => R.keyDismissed(d, R.problemKey(p));
       return {
-        one: [R.isDismissed(one, a), R.isDismissed(one, b)],
-        two: [R.isDismissed(two, a), R.isDismissed(two, b)],
-        back: [R.isDismissed(back, a), R.isDismissed(back, b)],
+        one: [seen(one, a), seen(one, b)],
+        two: [seen(two, a), seen(two, b)],
+        back: [seen(back, a), seen(back, b)],
         untouched: Object.keys(one).length,
-        nothing: R.isDismissed(null, a),
+        nothing: seen(null, a),
         read: [R.readDismissed(null), R.readDismissed('not json'), R.readDismissed('[1, 2]'), R.readDismissed('7'),
                R.readDismissed(JSON.stringify({x: 'agent', y: 3, z: null})), R.readDismissed(JSON.stringify(two))],
         twoAsRead: JSON.stringify(R.readDismissed(JSON.stringify(two))) === JSON.stringify(two),
