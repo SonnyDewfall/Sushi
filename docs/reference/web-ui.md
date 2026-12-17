@@ -987,8 +987,9 @@ Rigs, Switching rigs, New rig, Load channel, The amp and Setlists
 guide's page in its `title`. Setlists, the last, fills the fourth row of
 three, so no other key moved for it.
 Each page has **Back to the rig** at the top, kept there while reading, which
-returns to the desk (`?from=desk`; the old screens' `from` values still lead
-to `/`, which is the desk). The Markdown is
+returns to the desk at `/` (`?from=desk`, `guide.BACK`; the old screens'
+`from` values, from a bookmark, lead there too, and `new-rig` to `/#new-rig`,
+which opens New rig's form). The Markdown is
 rendered by a small renderer of the project's own, for what the guide uses;
 a link out of `docs/guide/` (into the reference) is shown as the file's
 path, since only the guide is served.

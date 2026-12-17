@@ -684,10 +684,10 @@ def test_help_opens_the_guide_and_its_back_comes_back_to_the_desk(browser):
         p.locator('#desk-panel [data-help="pedals"]').click()
         p.wait_for_url(re.compile(r"/help/[^?]+\?from=desk"))
         back = p.locator(".guide-bar").get_by_role("link", name="← Back to the rig")
-        expect(back).to_have_attribute("href", "/#desk")
+        expect(back).to_have_attribute("href", "/")
         back.click()
         expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
-        assert p.url.endswith("/#desk")
+        assert p.url == s.url + "/"
         # Setlists, the last key: the setlists' guide, and Back to the desk.
         p.locator(PARTS["msg"]).click()
         tab(p, "help").click()
