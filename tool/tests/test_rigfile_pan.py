@@ -51,7 +51,10 @@ def captured(config, changes=None):
             parameters = {k: f32(v) for k, v in (state.get("parameters") or {}).items()}
             if plugin.get("uid") == rigfile.SEND_UID:
                 parameters.setdefault("gain", f32(level_to_gain(0.0)))
-                parameters.setdefault("channel_count", f32(2 / 16))
+                # Sushi's own defaults (send_plugin.cpp): all 16 channels, from 0 to 0.
+                parameters.setdefault("channel_count", f32(16 / 16))
+                parameters.setdefault("start_channel", 0.0)
+                parameters.setdefault("dest_channel", 0.0)
             processors[plugin["name"]] = {"parameters": parameters, "bypassed": bool(state.get("bypassed", False))}
     for name, values in (changes or {}).items():
         entry = processors.setdefault(name, {"parameters": {}})
@@ -102,7 +105,7 @@ def test_a_side_at_the_floor_reads_back_as_panned_away():
     assert mix_of(0.0, 0.0) == (-120.0, 0.0), "both at the floor: the floor, at the centre"
 
 
-def test_the_loudest_level_at_hard_pan_is_3_01_db_under_the_top():
+def test_the_loudest_level_at_hard_pan_is_3_00_db_under_the_top():
     assert EDGE == 21.0
     assert pan_problem(EDGE, 1.0) is None and pan_problem(EDGE, -1.0) is None
     assert "21.00 dB at most" in pan_problem(EDGE + 0.01, 1.0)
@@ -120,18 +123,28 @@ def test_pan_zero_and_mute_false_compile_exactly_as_a_file_without_them():
     assert lead_sends(json.loads(plain)) == [LEFT]
 
 
-@pytest.mark.parametrize("written, held", [(0.333, 0.33), (-0.996, -1.0), (1, 1.0), (0.004, 0.0), (-0.0, 0.0)])
-def test_a_pan_is_held_to_the_hundredth_a_save_writes(written, held):
+@pytest.mark.parametrize("written, held", [(33, 0.33), (-100, -1.0), (100, 1.0), (1, 0.01), (-1, -0.01), (50.0, 0.5),
+                                           (0, 0.0), (-0.0, 0.0)])
+def test_a_pan_is_a_whole_percentage_held_as_sushis_pan(written, held):
+    """The owner's decision of 2026-12-17: the file's pan is -100 (left) to
+    100 (right); Sushi's pan law takes -1 to 1."""
     (_, lead) = parse_rig(two(pan=written)).channels
     assert lead.pan == held and str(lead.pan) == str(held), "and never -0.0"
 
 
 @pytest.mark.parametrize("entry, said", [
-    ({"pan": 1.5}, "pan 1.5 is outside -1 (left) to 1 (right)"),
-    ({"pan": "left"}, "pan must be a number"),
-    ({"pan": True}, "pan must be a number"),
+    ({"pan": 150}, "pan 150 is outside -100 (left) to 100 (right), a percentage"),
+    ({"pan": "left"}, "pan must be a whole number from -100 (left) to 100 (right)"),
+    ({"pan": True}, "pan must be a whole number"),
+    ({"pan": float("nan")}, "pan must be a whole number"),
+    ({"pan": 0.5}, "pan 0.5 is a fraction, and a pan is a percentage now, -100 (left) to 100 (right): for this "
+                   "one write 50"),
+    ({"pan": -0.996}, "for this one write -100"),
+    ({"pan": 33.3}, "pan 33.3 must be a whole percentage: write 33"),
     ({"mute": "yes"}, "mute must be true or false"),
-    ({"pan": 1.0, "level": EDGE + 0.5}, "over the send's top of 24 dB"),
+    ({"pan": 100, "level": EDGE + 0.5}, "over the send's top of 24 dB"),
+    ({"pan": 40, "level": -120.0}, "the quieter side is 4.44 dB below the level"),
+    ({"pan": 90, "level": -100.0}, "at that pan the level is more than -100.00 dB"),
 ])
 def test_a_pan_or_mute_that_is_not_one_is_refused_by_name(entry, said):
     with pytest.raises(RigFileError, match="channel 'lead'|channels\\[1\\]") as caught:
@@ -151,7 +164,7 @@ def test_the_right_send_s_name_is_the_compilers(where):
 
 
 def test_a_panned_channel_compiles_to_two_sends_one_a_side_each_one_channel_wide():
-    config = emit_rig(parse_rig(two(level=-3.0, pan=-0.5)))
+    config = emit_rig(parse_rig(two(level=-3.0, pan=-50)))
     assert lead_sends(config) == [LEFT, RIGHT], "the left first, both last on the track"
     left, right = side_gains(-3.0, -0.5)
     assert state_of(config, LEFT)["parameters"] == {"gain": round(left, 6), "channel_count": 0.0625}
@@ -163,7 +176,7 @@ def test_a_panned_channel_compiles_to_two_sends_one_a_side_each_one_channel_wide
 
 
 def test_a_muted_channel_compiles_with_its_sends_bypassed_and_its_gain_kept():
-    config = emit_rig(parse_rig(two(level=-3.0, pan=0.25, mute=True)))
+    config = emit_rig(parse_rig(two(level=-3.0, pan=25, mute=True)))
     for name in (LEFT, RIGHT):
         assert state_of(config, name)["bypassed"] is True
     assert state_of(config, LEFT)["parameters"]["gain"] == round(side_gains(-3.0, 0.25)[0], 6)
@@ -171,7 +184,7 @@ def test_a_muted_channel_compiles_with_its_sends_bypassed_and_its_gain_kept():
 
 
 def test_a_panned_channels_two_sends_stay_last_left_first_after_the_chain():
-    raw = two(pan=0.5)
+    raw = two(pan=50)
     raw["channels"][1]["chain"] = [{"name": "drive", "uri": "http://drobilla.net/plugins/mda/Overdrive"}]
     config = emit_rig(parse_rig(raw))
     (track,) = [t for t in config["tracks"] if t["name"] == "lead"]
@@ -183,9 +196,13 @@ def test_a_panned_channels_two_sends_stay_last_left_first_after_the_chain():
 # --------------------------------------------------------------------------- #
 
 ROUND_TRIPS = [
-    {}, {"level": -6.0}, {"pan": -1.0}, {"pan": 1.0}, {"pan": -0.5, "level": -3.0},
-    {"pan": 1.0, "level": EDGE}, {"pan": -1.0, "level": EDGE}, {"pan": 0.01}, {"pan": -0.99, "level": 12.25},
-    {"pan": 0.3, "level": -40.0}, {"mute": True}, {"mute": True, "pan": 0.75, "level": 2.5},
+    {}, {"level": -6.0}, {"pan": -100}, {"pan": 100}, {"pan": -50, "level": -3.0},
+    {"pan": 100, "level": EDGE}, {"pan": -100, "level": EDGE}, {"pan": 1}, {"pan": -99, "level": 12.25},
+    {"pan": 30, "level": -40.0}, {"mute": True}, {"mute": True, "pan": 75, "level": 2.5},
+    {"pan": 0, "level": -6.0},
+    # Very quiet (#368's review): a side near the floor is not read as another pan by a save that moved nothing.
+    {"pan": 50, "level": -100.0}, {"pan": -99, "level": -79.0}, {"pan": 100, "level": -118.0},
+    {"level": -118.0}, {"level": -120.0},
 ]
 
 
@@ -198,11 +215,11 @@ def test_a_save_of_a_rig_nothing_moved_writes_the_file_it_came_from(lead):
 
 @pytest.mark.parametrize("level, pan", [(-2.0, 0.6), (EDGE, -1.0), (-9.5, 0.0), (0.0, 1.0)])
 def test_a_save_writes_a_level_and_pan_moved_live_on_two_sends(level, pan):
-    raw = two(pan=0.2)
+    raw = two(pan=20)
     left, right = side_gains(level, pan)
     folded = fold_state(copy.deepcopy(raw), captured(emit_rig(parse_rig(raw)), {
         LEFT: {"parameters": {"gain": left}}, RIGHT: {"parameters": {"gain": right}}}))
-    want = two(**({"level": level} if level else {}), **({"pan": pan} if pan else {}))
+    want = two(**({"level": level} if level else {}), **({"pan": round(pan * 100)} if pan else {}))
     assert folded == want, "a pan back at the centre is saved as none"
 
 
@@ -210,33 +227,112 @@ def test_a_save_after_a_pan_set_live_on_one_send_writes_the_pan():
     raw = two(level=-4.0)
     left, right = side_gains(-4.0, -0.35)
     folded = fold_state(copy.deepcopy(raw), captured(emit_rig(parse_rig(raw)), {
-        LEFT: {"parameters": {"gain": left, "channel_count": 1 / 16}}, RIGHT: {"parameters": {"gain": right}}}))
-    assert folded == two(level=-4.0, pan=-0.35)
+        LEFT: {"parameters": {"gain": left, "channel_count": 1 / 16}},
+        RIGHT: {"parameters": {"gain": right, "channel_count": 1 / 16, "start_channel": 1 / 16,
+                               "dest_channel": 1 / 16}}}))
+    assert folded == two(level=-4.0, pan=-35)
 
 
 def test_a_save_writes_a_mute_and_an_unmute_as_bypass_is_written():
-    raw = two(pan=0.5)
+    raw = two(pan=50)
     config = emit_rig(parse_rig(raw))
     muted = fold_state(copy.deepcopy(raw), captured(config, {LEFT: {"bypassed": True}, RIGHT: {"bypassed": True}}))
-    assert muted == two(pan=0.5, mute=True)
+    assert muted == two(pan=50, mute=True)
     unmuted = fold_state(copy.deepcopy(muted), captured(emit_rig(parse_rig(muted)), {
         LEFT: {"bypassed": False}, RIGHT: {"bypassed": False}}))
-    assert unmuted == two(pan=0.5, mute=False), "the file's `true` turned off, as a bypass is"
+    assert unmuted == two(pan=50, mute=False), "the file's `true` turned off, as a bypass is"
 
 
 def test_a_file_panned_whose_capture_has_one_send_keeps_its_level_and_pan():
-    raw = two(level=-3.0, pan=0.4)
+    raw = two(level=-3.0, pan=40)
     capture = captured(emit_rig(parse_rig(two(level=-3.0))), {LEFT: {"parameters": {"gain": level_to_gain(5.0)}}})
     assert fold_state(copy.deepcopy(raw), capture) == raw
 
 
 def test_a_channel_a_pedal_drives_saves_its_mute_and_neither_its_level_nor_pan():
-    raw = two(pan=0.5, level=-3.0)
+    raw = two(pan=50, level=-3.0)
     raw["midi"] = {"controller": "mpd218", "controls": [{"control": "knob1", "volume": "lead"}]}
     capture = captured(emit_rig(parse_rig(raw), controller=MPD218), {
-        LEFT: {"parameters": {"gain": 0.1}, "bypassed": True}, RIGHT: {"parameters": {"gain": 0.2}}})
+        LEFT: {"parameters": {"gain": 0.1}, "bypassed": True},
+        RIGHT: {"parameters": {"gain": 0.2}, "bypassed": True}})
     folded = fold_state(copy.deepcopy(raw), capture)
     assert folded["channels"][1] == {**raw["channels"][1], "mute": True}
+
+
+@pytest.mark.parametrize("pan", [0, 0.0, -0.0])
+def test_a_file_saying_pan_0_saves_a_level_moved_live(pan):
+    """#368's review, B1: `pan: 0` is the centre, one send, whose gain is the
+    level; the fold once skipped any channel with a `pan:` key."""
+    raw = two(level=-6.0, pan=pan)
+    folded = fold_state(copy.deepcopy(raw), captured(emit_rig(parse_rig(raw)), {
+        LEFT: {"parameters": {"gain": level_to_gain(-3.0)}}}))
+    assert folded == two(level=-3.0, pan=pan)
+
+
+ROUTED = {"channel_count": 1 / 16, "start_channel": 1 / 16, "dest_channel": 1 / 16}
+
+
+@pytest.mark.parametrize("right", [
+    {"gain": level_to_gain(0.0), "channel_count": 1.0, "start_channel": 0.0, "dest_channel": 0.0},  # Sushi's defaults
+    {"gain": level_to_gain(-9.0), "channel_count": 1 / 16, "start_channel": 0.0, "dest_channel": 0.0},
+    {"gain": level_to_gain(-9.0), "channel_count": 1 / 16, "start_channel": 1 / 16},  # one not read
+])
+def test_two_sends_not_routed_as_a_pan_keep_the_files_level_and_say_so(right):
+    """#368's review, L1: a live add whose cleanup failed can leave the
+    right send at Sushi's defaults; its gain is no side's."""
+    raw = two(level=-6.0)
+    capture = captured(emit_rig(parse_rig(raw)), {
+        LEFT: {"parameters": {"gain": level_to_gain(-6.0), "channel_count": 1 / 16}}, RIGHT: {"parameters": right}})
+    if "dest_channel" not in right:
+        capture["processors"][RIGHT]["parameters"].pop("dest_channel", None)
+    notes = []
+    assert fold_state(copy.deepcopy(raw), capture, notes=notes) == raw
+    assert notes and "channel 'lead': its level and pan are kept as the file says" in notes[0]
+    assert "not routed one channel a side" in notes[0]
+
+
+def test_two_sends_routed_as_a_pan_are_folded_and_nothing_is_said():
+    raw = two(level=-6.0)
+    left, right = side_gains(-6.0, 0.25)
+    notes = []
+    folded = fold_state(copy.deepcopy(raw), captured(emit_rig(parse_rig(raw)), {
+        LEFT: {"parameters": {"gain": left, "channel_count": 1 / 16}}, RIGHT: {"parameters": {"gain": right, **ROUTED}}}),
+        notes=notes)
+    assert folded == two(level=-6.0, pan=25) and notes == []
+
+
+@pytest.mark.parametrize("file_mute, left, right", [(True, False, True), (None, True, False), (False, False, True)])
+def test_sends_that_disagree_on_their_bypass_keep_the_files_mute_and_say_so(file_mute, left, right):
+    raw = two(pan=50, **({} if file_mute is None else {"mute": file_mute}))
+    notes = []
+    folded = fold_state(copy.deepcopy(raw), captured(emit_rig(parse_rig(raw)), {
+        LEFT: {"bypassed": left}, RIGHT: {"bypassed": right}}), notes=notes)
+    assert folded == raw
+    assert notes == ["channel 'lead': its mute is kept as the file says, since its two sends disagree "
+                     "(one bypassed, one not)"]
+
+
+@pytest.mark.parametrize("pan", [None, 50])
+def test_a_channel_the_agent_could_not_mute_after_the_start_keeps_its_files_mute(pan):
+    """#368's review, L1: the file's `mute: true` that Sushi did not hold,
+    the agent's bypass after the start failed too: a save keeps the file's."""
+    raw = two(mute=True, **({"pan": pan} if pan else {}))
+    unbypassed = {LEFT: {"bypassed": False}, **({RIGHT: {"bypassed": False}} if pan else {})}
+    notes = []
+    folded = fold_state(copy.deepcopy(raw), captured(emit_rig(parse_rig(raw)), unbypassed),
+                        unsure_mute={"lead"}, notes=notes)
+    assert folded == raw and len(notes) == 1 and "could not check or bypass its sends after the start" in notes[0]
+    assert fold_state(copy.deepcopy(raw), captured(emit_rig(parse_rig(raw)), unbypassed))["channels"][1]["mute"] \
+        is False, "without it, what Sushi holds is written"
+    quiet = []
+    assert fold_state(copy.deepcopy(raw), captured(emit_rig(parse_rig(raw))), unsure_mute={"lead"},
+                      notes=quiet) == raw and quiet == [], "a capture that agrees with the file says nothing"
+
+
+def test_a_save_without_notes_still_keeps_the_file():
+    raw = two(mute=True, pan=50)
+    capture = captured(emit_rig(parse_rig(raw)), {LEFT: {"bypassed": False}})
+    assert fold_state(copy.deepcopy(raw), capture) == raw
 
 
 # --------------------------------------------------------------------------- #
@@ -256,7 +352,7 @@ def test_a_capture_cannot_change_which_channels_a_send_carries():
 
 
 def test_a_capture_of_the_files_shape_keeps_its_gains_and_not_its_routing():
-    raw = two(level=-3.0, pan=0.5)
+    raw = two(level=-3.0, pan=50)
     spec, fixed = rigfile.compile_rig(parse_rig(raw))
     capture = {"processors": {LEFT: {"parameters": {"gain": 0.5, "channel_count": 2 / 16, "start_channel": 0.5}},
                               RIGHT: {"parameters": {"gain": 0.6, "dest_channel": 0.0}, "bypassed": True}}}
@@ -281,7 +377,7 @@ def midi(raw, controls):
 
 
 def test_a_volume_pedal_on_a_panned_channel_maps_each_side_and_snaps_both():
-    rig = midi(two(level=-3.0, pan=-0.5), [{"control": "knob1", "volume": "lead"}])
+    rig = midi(two(level=-3.0, pan=-50), [{"control": "knob1", "volume": "lead"}])
     section, agent = compile_midi(rig, MPD218)
     sides = rigfile.side_levels(-3.0, -0.5)
     ends = [(rigfile.db_to_gain(s - rigfile.VOLUME_FLOOR_DB), rigfile.db_to_gain(s)) for s in sides]
@@ -297,7 +393,7 @@ def test_a_volume_pedal_on_a_panned_channel_maps_each_side_and_snaps_both():
 
 
 def test_a_volume_pedal_on_a_hard_panned_channel_maps_the_side_it_is_on_alone():
-    section, agent = compile_midi(midi(two(pan=1.0), [{"control": "knob1", "volume": "lead"}]), MPD218)
+    section, agent = compile_midi(midi(two(pan=100), [{"control": "knob1", "volume": "lead"}]), MPD218)
     assert [m["plugin_name"] for m in section["cc_mappings"]] == [RIGHT]
     assert (agent[0]["low"], agent[0]["high"]) == (0.0, 0.0)
 
@@ -308,7 +404,7 @@ def test_a_volume_pedal_at_the_centre_compiles_as_before():
 
 
 def test_a_blend_of_a_panned_channel_blends_each_side_from_its_own_level():
-    rig = midi(two(level=-3.0, pan=0.5), [{"control": "knob1", "blend": ["clean", "lead"]}])
+    rig = midi(two(level=-3.0, pan=50), [{"control": "knob1", "blend": ["clean", "lead"]}])
     _, (blend,) = compile_midi(rig, MPD218)
     left, right = side_gains(-3.0, 0.5)
     assert blend["levels"] == [round(level_to_gain(0.0), 6), round(left, 6)]
@@ -369,8 +465,8 @@ def test_a_rig_whose_right_send_was_added_live_restarts_on_the_next_switch():
 
 
 @pytest.mark.parametrize("before, after, codes", [
-    ({}, {"pan": 0.5}, {"protected", "properties"}),
-    ({"pan": 0.5}, {}, {"protected", "parameter_default"}),
+    ({}, {"pan": 50}, {"protected", "properties"}),
+    ({"pan": 50}, {}, {"protected", "parameter_default"}),
 ])
 def test_a_switch_that_adds_or_takes_away_a_right_send_restarts(before, after, codes):
     running = emit_rig(parse_rig(two(**before)))
@@ -380,10 +476,10 @@ def test_a_switch_that_adds_or_takes_away_a_right_send_restarts(before, after, c
 
 
 @pytest.mark.parametrize("before, after, steps", [
-    ({"pan": 0.5}, {"pan": -0.5, "level": -2.0},
+    ({"pan": 50}, {"pan": -50, "level": -2.0},
      [("parameter", LEFT, "gain", round(side_gains(-2.0, -0.5)[0], 6)),
       ("parameter", RIGHT, "gain", round(side_gains(-2.0, -0.5)[1], 6))]),
-    ({"pan": 0.5, "mute": True}, {"pan": 0.5},
+    ({"pan": 50, "mute": True}, {"pan": 50},
      [("bypass", LEFT, None, False), ("bypass", RIGHT, None, False)]),
     ({}, {"mute": True}, [("bypass", LEFT, None, True)]),
 ])
@@ -394,3 +490,33 @@ def test_a_switch_between_rigs_of_the_same_shape_moves_the_sends_live(before, af
     sends = [(s.op, s.args["processor"], s.args.get("parameter"), s.args.get("value", s.args.get("bypassed")))
              for s in plan.steps if s.args.get("processor") in (LEFT, RIGHT)]
     assert sends == steps
+
+
+# --------------------------------------------------------------------------- #
+# Names that end like a send's (#368's review, L3)
+# --------------------------------------------------------------------------- #
+
+OVERDRIVE = "http://drobilla.net/plugins/mda/Overdrive"
+
+
+def test_a_plugin_whose_name_ends_like_a_right_send_keeps_its_capture():
+    raw = two()
+    raw["channels"][0]["chain"] = [{"name": "drive_send_r", "uri": OVERDRIVE}]
+    spec, fixed = rigfile.compile_rig(parse_rig(raw))
+    merged = merged_state(fixed, {"processors": {"drive_send_r": {"parameters": {"Drive": 0.25}, "bypassed": True}}})
+    assert merged["processors"]["drive_send_r"] == {"parameters": {"Drive": 0.25}, "bypassed": True}
+
+
+def test_a_blended_channel_whose_name_ends_like_a_right_send_keeps_its_files_gain():
+    raw = two()
+    raw["channels"][1]["name"] = "x_send_r"
+    raw["channels"][1]["level"] = -3.0
+    raw["midi"] = {"controller": "mpd218", "controls": [{"control": "knob1", "blend": ["clean", "x_send_r"]}]}
+    rig = parse_rig(raw)
+    spec, fixed = rigfile.compile_rig(rig, MPD218)
+    assert fixed["sends"] == {"clean_send": "clean", "x_send_r_send": "x_send_r"}
+    capture = {"processors": {"x_send_r_send": {"parameters": {"gain": 0.1}}, "x_send_r": {"parameters": {"gain": 0.5}}}}
+    merged = merged_state(fixed, capture, rigfile.blended_channels(rig))["processors"]
+    assert merged["x_send_r_send"]["parameters"] == {"gain": level_to_gain(-3.0)}, \
+        "the pedal's position is not the channel's level (2026-11-02)"
+    assert merged["x_send_r"] == {"parameters": {"gain": 0.5}}

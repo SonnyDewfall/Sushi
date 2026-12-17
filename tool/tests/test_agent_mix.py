@@ -162,20 +162,20 @@ def test_a_level_on_a_channel_with_one_send_sets_its_gain_and_is_logged_as_a_lev
 
 def test_panning_a_channel_with_one_send_adds_its_right_send_inside_the_dip():
     agent, live = mix_agent()
-    status, body = call(agent, "POST", "/live/pan", json={"channel": "gtr", "pan": -0.5})
+    status, body = call(agent, "POST", "/live/pan", json={"channel": "gtr", "pan": -50})
     assert status == 200, body
     (added,) = [c for c in live.calls if c[0] == "add_send"]
     left, right = rigfile.side_gains(-6.0, -0.5)
     assert added[1:5] == ("gtr", pytest.approx(left), pytest.approx(right), False)
     assert added[5] == ramp.FLOOR, "the master was down while it went in"
     assert body["dip"]["made"] is True and live.values[("master", "gain")] == pytest.approx(0.8)
-    assert (body["op"], body["args"]) == ("pan", {"channel": "gtr", "level": -6.0, "pan": -0.5})
+    assert (body["op"], body["args"]) == ("pan", {"channel": "gtr", "level": -6.0, "pan": -50})
     assert live.chains["gtr"] == ["comp", LEFT, RIGHT]
 
 
 def test_a_muted_channel_panned_live_gets_its_right_send_bypassed():
     agent, live = mix_agent(MixLive(muted=True))
-    status, _ = call(agent, "POST", "/live/pan", json={"channel": "gtr", "pan": 0.3})
+    status, _ = call(agent, "POST", "/live/pan", json={"channel": "gtr", "pan": 30})
     assert status == 200
     assert [c for c in live.calls if c[0] == "add_send"][0][4] is True and live.bypassed[RIGHT] is True
 
@@ -188,7 +188,7 @@ def test_a_channel_with_two_sends_sets_both_sides_together_and_keeps_its_pan_on_
     sets = [c for c in live.calls if c[0] == "set_parameters"]
     assert sets[0][1] == [(LEFT, "gain", pytest.approx(rigfile.side_gains(-10.0, 0.4)[0])),
                           (RIGHT, "gain", pytest.approx(rigfile.side_gains(-10.0, 0.4)[1]))]
-    assert level["args"] == {"channel": "gtr", "level": -10.0, "pan": 0.4}
+    assert level["args"] == {"channel": "gtr", "level": -10.0, "pan": 40}
     # Back to the centre: both sends kept, each at the level, until the rig reloads.
     assert pan["args"] == {"channel": "gtr", "level": -10.0, "pan": 0.0}
     assert live.chains["gtr"] == ["comp", LEFT, RIGHT]
@@ -198,7 +198,7 @@ def test_a_channel_with_two_sends_sets_both_sides_together_and_keeps_its_pan_on_
 
 def test_a_pan_whose_louder_side_would_be_over_the_top_is_refused_with_nothing_set():
     agent, live = mix_agent(MixLive(level=22.0))
-    status, body = call(agent, "POST", "/live/pan", json={"channel": "gtr", "pan": 1.0})
+    status, body = call(agent, "POST", "/live/pan", json={"channel": "gtr", "pan": 100})
     assert status == 400 and "over the send's top" in body["reason"]
     assert live.writes() == []
 
@@ -206,8 +206,11 @@ def test_a_pan_whose_louder_side_would_be_over_the_top_is_refused_with_nothing_s
 @pytest.mark.parametrize("path, body, said", [
     ("/live/level", {"channel": "gtr"}, "'level' is required"),
     ("/live/level", {"channel": "gtr", "level": 30}, "from -120 to 24"),
-    ("/live/pan", {"channel": "gtr", "pan": -1.5}, "from -1 to 1"),
-    ("/live/pan", {"channel": "gtr", "pan": True}, "from -1 to 1"),
+    ("/live/pan", {"channel": "gtr", "pan": -150}, "outside -100 (left) to 100 (right), a percentage"),
+    ("/live/pan", {"channel": "gtr", "pan": True}, "a whole number from -100 (left) to 100 (right)"),
+    ("/live/pan", {"channel": "gtr", "pan": 0.5}, "a pan is a percentage now, -100 (left) to 100 (right): for "
+                                                  "this one write 50"),
+    ("/live/pan", {"channel": "gtr", "pan": 33.3}, "must be a whole percentage: write 33"),
     ("/live/mute", {"channel": "gtr", "muted": "yes"}, "true or false"),
     ("/live/mute", {"channel": "gtr", "muted": True, "send": "x"}, "unknown key"),
     ("/live/level", {"channel": "", "level": 0}, "non-empty"),
@@ -221,10 +224,14 @@ def test_a_mix_request_that_is_not_one_is_refused_400(path, body, said):
     assert live.writes() == []
 
 
-def test_a_pan_is_kept_to_a_hundredth_as_the_rig_file_holds_it():
-    agent, _ = mix_agent()
-    status, body = call(agent, "POST", "/live/pan", json={"channel": "gtr", "pan": 0.333})
-    assert status == 200 and body["args"]["pan"] == 0.33
+def test_a_pan_is_a_whole_percentage_as_the_rig_file_holds_it():
+    """The owner's decision of 2026-12-17: -100 (left) to 100 (right)."""
+    agent, live = mix_agent()
+    status, body = call(agent, "POST", "/live/pan", json={"channel": "gtr", "pan": 33.0})
+    assert status == 200 and body["args"]["pan"] == 33 and type(body["args"]["pan"]) is int
+    left, right = rigfile.side_gains(-6.0, 0.33)
+    assert gain(live, LEFT) == pytest.approx(left) and gain(live, RIGHT) == pytest.approx(right), \
+        "33 percent is Sushi's 0.33"
 
 
 @pytest.mark.parametrize("binding", [
@@ -232,7 +239,7 @@ def test_a_pan_is_kept_to_a_hundredth_as_the_rig_file_holds_it():
     {"control": "exp2", "cc": 8, "blend": ["gtr", "vox"], "sends": ["gtr_send", "vox_send"]},
 ])
 @pytest.mark.parametrize("path, body", [
-    ("/live/pan", {"channel": "gtr", "pan": 0.5}),
+    ("/live/pan", {"channel": "gtr", "pan": 50}),
     ("/live/level", {"channel": "gtr", "level": -3.0}),
 ])
 def test_a_pedal_channels_level_and_pan_are_refused_409_pointing_to_the_rig_file(binding, path, body):
@@ -251,7 +258,7 @@ def test_a_pedal_channel_may_still_be_muted():
 
 def test_panning_without_a_live_add_is_a_restart_not_a_half_pan():
     agent, live = mix_agent(MixLive(add=False))
-    status, body = call(agent, "POST", "/live/pan", json={"channel": "gtr", "pan": 0.5})
+    status, body = call(agent, "POST", "/live/pan", json={"channel": "gtr", "pan": 50})
     assert status == 409 and body["code"] == "restart" and "`pan:`" in body["reason"]
     assert live.writes() == []
 
@@ -326,7 +333,7 @@ def test_a_mute_whose_second_send_is_not_held_keeps_the_code_that_says_so(monkey
 def test_get_live_says_each_channels_level_pan_and_mute():
     agent, _ = mix_agent(MixLive(level=-4.0, pan=0.25, muted=True))
     status, body = call(agent, "GET", "/live")
-    assert status == 200 and body["mix"] == {"gtr": {"level": -4.0, "pan": 0.25, "muted": True}}
+    assert status == 200 and body["mix"] == {"gtr": {"level": -4.0, "pan": 25, "muted": True}}
 
 
 # --------------------------------------------------------------------------- #
@@ -337,7 +344,7 @@ def test_a_level_a_pan_and_a_mute_are_undone_newest_first_to_what_they_were():
     agent, live = mix_agent()
     answers = calls(agent,
                     ("POST", "/live/level", {"channel": "gtr", "level": -2.0}),
-                    ("POST", "/live/pan", {"channel": "gtr", "pan": 0.6}),
+                    ("POST", "/live/pan", {"channel": "gtr", "pan": 60}),
                     ("POST", "/live/mute", {"channel": "gtr", "muted": True}),
                     ("POST", "/live/undo", None), ("POST", "/live/undo", None), ("POST", "/live/undo", None))
     assert [s for s, _ in answers] == [200] * 6, answers
@@ -369,7 +376,7 @@ def test_an_older_change_of_the_one_send_is_undone_as_the_channels_level_once_it
                     ("POST", "/live/parameter", {"processor": LEFT, "parameter": "gain",
                                                  "value": rigfile.level_to_gain(-1.0)}),
                     ("POST", "/live/bypass", {"processor": LEFT, "bypassed": True}),
-                    ("POST", "/live/pan", {"channel": "gtr", "pan": -0.4}),
+                    ("POST", "/live/pan", {"channel": "gtr", "pan": -40}),
                     ("POST", "/live/undo", None), ("POST", "/live/undo", None), ("POST", "/live/undo", None))
     assert [s for s, _ in answers] == [200] * 6, answers
     assert live.chains["gtr"] == ["comp", LEFT, RIGHT]
@@ -378,9 +385,9 @@ def test_an_older_change_of_the_one_send_is_undone_as_the_channels_level_once_it
 
 
 def test_undo_inverse_of_a_level_a_pan_and_a_mute():
-    before = {"level": -6.0, "pan": 0.0, "gains": {LEFT: 0.79}}
-    assert undo_inverse({"op": "pan", "args": {"channel": "gtr", "level": -6.0, "pan": 0.5}, "previous": before}) \
-        == ("mix", {"channel": "gtr", "level": -6.0, "pan": 0.0})
+    before = {"level": -6.0, "pan": 0, "gains": {LEFT: 0.79}}
+    assert undo_inverse({"op": "pan", "args": {"channel": "gtr", "level": -6.0, "pan": 50}, "previous": before}) \
+        == ("mix", {"channel": "gtr", "level": -6.0, "pan": 0})
     assert undo_inverse({"op": "mute", "args": {"channel": "gtr", "muted": True}, "previous": False}) \
         == ("mute", {"channel": "gtr", "muted": False})
     with pytest.raises(agent_module.StaleUndo):
@@ -389,8 +396,8 @@ def test_undo_inverse_of_a_level_a_pan_and_a_mute():
 
 def test_a_discard_puts_back_each_send_a_level_or_mute_touched():
     values, bypasses, structural = agent_module._touched([
-        {"op": "level", "args": {"channel": "gtr", "level": -2.0, "pan": 0.5},
-         "previous": {"level": -6.0, "pan": 0.5, "gains": {LEFT: 0.7, RIGHT: 0.6}}},
+        {"op": "level", "args": {"channel": "gtr", "level": -2.0, "pan": 50},
+         "previous": {"level": -6.0, "pan": 50, "gains": {LEFT: 0.7, RIGHT: 0.6}}},
         {"op": "mute", "args": {"channel": "gtr", "muted": True, "sends": [LEFT, RIGHT]}, "previous": False},
     ])
     assert values == {(LEFT, "gain"): 0.7, (RIGHT, "gain"): 0.6}
@@ -523,8 +530,8 @@ def test_mixes_reads_a_channel_with_one_send_or_two_and_leaves_out_what_it_canno
                   "vox_send": {"parameters": {"gain": rigfile.level_to_gain(2.0)}, "bypassed": True},
                   "bass_send": {"parameters": {}}}
     tracks = {"gtr": [], "vox": [], "bass": [], "master": []}
-    assert mixes(tracks, processors) == {"gtr": {"level": -3.0, "pan": -1.0, "muted": False},
-                                         "vox": {"level": 2.0, "pan": 0.0, "muted": True}}
+    assert mixes(tracks, processors) == {"gtr": {"level": -3.0, "pan": -100, "muted": False},
+                                         "vox": {"level": 2.0, "pan": 0, "muted": True}}
 
 
 def test_a_volume_pedal_on_a_panned_channel_sets_both_sides_where_it_is():

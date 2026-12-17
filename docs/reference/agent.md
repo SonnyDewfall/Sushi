@@ -49,7 +49,7 @@ curl -X POST localhost:8029/live/parameter -d '{"processor": "reverb", "paramete
 curl -X POST localhost:8029/live/parameters -d '{"processor": "hall", "parameters": {"dry": 0.7, "early": 0.57}}'   # all or none, one change (#154)
 curl -X POST localhost:8029/live/bypass -d '{"processor": "drive", "bypassed": true}'
 curl -X POST localhost:8029/live/level -d '{"channel": "guitar", "level": -3.0}'   # a channel in the mix (#141), dB
-curl -X POST localhost:8029/live/pan -d '{"channel": "guitar", "pan": -0.25}'     # -1 left to 1 right
+curl -X POST localhost:8029/live/pan -d '{"channel": "guitar", "pan": -25}'       # -100 left to 100 right, percent
 curl -X POST localhost:8029/live/mute -d '{"channel": "guitar", "muted": true}'   # out of the mix; its stem still plays
 curl -X POST localhost:8029/live/move -d '{"processor": "drive", "direction": "up"}'
 curl localhost:8029/live/plugins     # which plugin each running processor is, with its role and width
@@ -654,8 +654,9 @@ as one change:
 
 - `POST /live/level`, `{"channel", "level"}`: the level in dB (-120 to 24) at
   the channel's pan as Sushi holds it.
-- `POST /live/pan`, `{"channel", "pan"}`: -1 (left) to 1 (right), rounded to
-  a hundredth as the rig file holds it, at the channel's level. A channel at
+- `POST /live/pan`, `{"channel", "pan"}`: a whole percentage, -100 (left)
+  to 100 (right), as the rig file holds it, at the channel's level; a
+  fraction (`0.25`) is refused with the percentage to send instead. A channel at
   the centre with one send gets its right send added, at the back of its
   chain, inside the master's dip (the answer's `dip`, as a move's), muted if
   the channel is. One panned back to the centre keeps both sends until the
@@ -669,12 +670,14 @@ as one change:
   muted, sends}`, `previous` the state before.
 
 A level or pan whose louder side would be over the send's top of +24 dB (a
-level over 21 dB hard over) is `400`, with the arithmetic; so is a channel
+level over 21 dB hard over), or whose quieter side would be at its floor of
+-120 dB short of hard over (where it reads back as panned all the way), is
+`400`, with the arithmetic; so is a channel
 the running rig does not have, the master or the tuner, a value out of range
 and any other key. A level or pan is logged `op: "level"` or `"pan"`, `args:
 {channel, level, pan}` (the mix it left), `previous: {level, pan, gains}`.
 `GET /live` carries `mix`: each channel's `{level, pan, muted}` read from its
-sends (the level to a thousandth of a dB, the pan to a hundredth).
+sends (the level to a thousandth of a dB, the pan as a whole percentage).
 
 **Refused, with a `code`:**
 
@@ -709,8 +712,8 @@ bypass was held at load on one send and on two, so this has not been seen
 to set anything. A live switch checks bypass with the rest of its state.
 
 Undo puts a level or pan back to the level and pan before, with both gains,
-`stale` if either was moved since (within a hundredth of a dB and of the
-pan), and a mute to the state before. An older entry on a channel's one
+`stale` if either was moved since (within a hundredth of a dB, and the
+same whole percent of pan), and a mute to the state before. An older entry on a channel's one
 send, from before it was panned live, is undone as the channel's: a `gain`
 as its level at today's pan, a bypass as its mute. Not run against a live
 Sushi: shown against the fake. The right send's add, on its own, was run

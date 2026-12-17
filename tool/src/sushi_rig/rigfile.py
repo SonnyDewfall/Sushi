@@ -17,7 +17,7 @@ the UI never means editing a bus number.
         chain:
           - {name: guitar_compressor, uri: http://...}
         level: -6.0             # optional, dB: the channel in the mix, its send's gain
-        pan: -0.5               # optional, -1 (left) to 1 (right): the mix only (#141)
+        pan: -50                # optional, -100 (left) to 100 (right), percent: the mix only (#141)
         mute: true              # optional: the channel out of the mix, its level kept
     master:
       output: monitor-out       # a role in the machine file
@@ -66,8 +66,8 @@ module adds no second path to Sushi.
   do the same; doing it inside Sushi spends one input instead of two.
 - **A channel's pan and mute are its sends' (#141)**, never its strip's:
   Sushi applies a track's gain, pan and mute after its plugins, so after the
-  send, where they would change the stem and not the mix. `pan:` (-1 hard
-  left to 1 hard right) splits the send in two, `<channel>_send` carrying the
+  send, where they would change the stem and not the mix. `pan:` (-100 hard
+  left to 100 hard right, a whole percent) splits the send in two, `<channel>_send` carrying the
   left side and `<channel>_send_r` the right, each one channel wide, their
   gains the channel's level on Sushi's own pan law (`side_gains`). A channel
   at the centre keeps its one send, so a file without `pan:` compiles as
@@ -278,8 +278,9 @@ class Channel:
     # after the send and change the stem, so the strip stays at unity and the
     # level lives here. 0 is unity; the send allows -120 to +24.
     level: float = 0.0
-    # Its place left to right in the mix (#141), -1 to 1, 0 the centre: the
-    # sends' (`side_gains`), so the stem is as played. A stereo input's is a
+    # Its place left to right in the mix (#141), -1 to 1 as Sushi's pan law
+    # takes it, 0 the centre; the file and the agent say it in percent
+    # (`PAN_PERCENT`): the sends' (`side_gains`), so the stem is as played. A stereo input's is a
     # balance: each side keeps its own half.
     pan: float = 0.0
     # Out of the mix, its stem still recorded (#141, as #210's pedal mutes
@@ -728,9 +729,49 @@ def gain_to_level(gain: float) -> float:
 # the same with one send or two.
 
 PAN_RANGE = (-1.0, 1.0)
+# What the owner writes and reads (2026-12-17): a pan in whole percent, -100
+# hard left to 100 hard right, 0 the centre, in the rig file and from the
+# agent; Sushi's -1 to 1 (`PAN_RANGE`) inside. A hundredth of Sushi's pan,
+# the precision a save writes back, is one percent.
+PAN_PERCENT = 100
+
+
+def pan_percent_problem(value: Any) -> str | None:
+    """Why `value` is not a pan as the file and the agent take it, a whole
+    number from -100 (left) to 100 (right), or None. A fraction of 1 or less
+    is what a pan was before it was a percentage (#141, before 2026-12-17),
+    and is refused saying what to write rather than read as under 1 %.
+    Pure."""
+    low, high = -PAN_PERCENT, PAN_PERCENT
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return f"pan must be a whole number from {low} (left) to {high} (right), a percentage (got {value!r})"
+    if not low <= value <= high:
+        return f"pan {value:g} is outside {low} (left) to {high} (right), a percentage"
+    if value != int(value):
+        if abs(value) <= 1:
+            return (f"pan {value:g} is a fraction, and a pan is a percentage now, -100 (left) to 100 "
+                    f"(right): for this one write {round(value * PAN_PERCENT)}")
+        return f"pan {value:g} must be a whole percentage: write {round(value)}"
+    return None
+
+
+def pan_fraction(percent: Any) -> float:
+    """A pan in percent (`pan_percent_problem` has passed it) as Sushi's pan
+    law takes it, -1 to 1. Pure."""
+    return int(percent) / PAN_PERCENT + 0.0
+
+
+def pan_percent(pan: float) -> int:
+    """Sushi's -1 to 1 as a whole percent, the way the file and the agent
+    say a pan. Pure."""
+    return int(round(float(pan) * PAN_PERCENT)) + 0
+
+
 # Sushi 1.3.0's track.cpp, `calc_l_r_gain`: the pan law a track's own pan
 # uses, so a pan here is the one Sushi would give. The centre is unity on
-# both sides; hard over is +3 dB on that side and nothing on the other.
+# both sides; hard over is +3 dB on that side (1.412537 is 10^(3/20)) and
+# nothing on the other, which as a send's gain is the send's floor, -120 dB,
+# not silence.
 PAN_GAIN_3_DB = 1.412537
 # The send's channel_count, start_channel and dest_channel: whole numbers 0
 # to 16 (MAX_TRACK_CHANNELS), stored normalised (read back live: count 1 is
@@ -784,19 +825,38 @@ def db_to_gain(db: float) -> float:
 
 def pan_lift(pan: float) -> float:
     """How far above the channel's level, in dB, its louder side is at
-    `pan`: 0 at the centre, +3.01 hard over. Pure."""
+    `pan`: 0 at the centre, +3.00 hard over. Pure."""
     return max(_db(side) for side in pan_sides(pan))
 
 
 def pan_problem(level: float, pan: float) -> str | None:
-    """Why `pan` cannot be had at `level`: its louder side would be over the
-    send's top. None when it can. Pure."""
-    top = LEVEL_RANGE[1]
+    """Why `pan` cannot be had at `level`, None when it can. Pure.
+
+    Over the top: its louder side would be over the send's top. At the
+    bottom (#368's review): a pan short of hard over whose quieter side
+    would be at the send's floor, -120 dB, where its gain is 0 and the two
+    sends read back as panned away (`mix_of`), so the pan would be lost to
+    the next level, undo and save: at pan 40, -120 dB read back as 100."""
+    low, top = LEVEL_RANGE
     if float(level) + pan_lift(pan) > top + 1e-9:
-        return (f"panned {pan:g}, the louder side is {pan_lift(pan):.2f} dB above the level, so a level of "
-                f"{level:g} dB would put it over the send's top of {top:g} dB: at that pan the level is "
-                f"{top - pan_lift(pan):.2f} dB at most")
+        return (f"panned {pan_percent(pan):g}, the louder side is {pan_lift(pan):.2f} dB above the level, so a "
+                f"level of {level:g} dB would put it over the send's top of {top:g} dB: at that pan the level "
+                f"is {top - pan_lift(pan):.2f} dB at most")
+    drop = pan_drop(pan)
+    if pan != 0.0 and drop is not None and float(level) - drop <= low:
+        return (f"panned {pan_percent(pan):g}, the quieter side is {drop:.2f} dB below the level, so a level of "
+                f"{level:g} dB would put it at the send's floor of {low:g} dB, where it reads as panned all the "
+                f"way: at that pan the level is more than {low + drop:.2f} dB")
     return None
+
+
+def pan_drop(pan: float) -> float | None:
+    """How far below the channel's level, in dB, its quieter side is at
+    `pan`: 0 at the centre (both sides at the floor read back as the
+    centre, so that is no problem), None hard over, where that side is
+    panned away and is meant to be at the floor. Pure."""
+    quiet = min(pan_sides(pan))
+    return None if quiet <= 0.0 else -_db(quiet) + 0.0
 
 
 def mix_of(left_gain: float, right_gain: float) -> tuple[float, float]:
@@ -1183,20 +1243,15 @@ def _level(where: str, entry: dict, problems: list[str], what: str) -> float:
 
 
 def _pan(where: str, entry: dict, problems: list[str]) -> float:
-    """A channel's `pan:` (#141), -1 hard left to 1 hard right, 0.0 when it
-    has none: to a hundredth, the precision SAVE writes back, so a file
-    holding more is not rewritten by a save that changed nothing."""
+    """A channel's `pan:` (#141) as Sushi's pan law takes it, -1 to 1, 0.0
+    when it has none, from the file's whole percent (`pan_percent_problem`)."""
     if "pan" not in entry:
         return 0.0
-    value = entry["pan"]
-    low, high = PAN_RANGE
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        problems.append(f"{where}: pan must be a number from {low:g} (left) to {high:g} (right) (got {value!r})")
-    elif not low <= value <= high:
-        problems.append(f"{where}: pan {value} is outside {low:g} (left) to {high:g} (right)")
-    else:
-        return round(float(value), 2) + 0.0
-    return 0.0
+    problem = pan_percent_problem(entry["pan"])
+    if problem:
+        problems.append(f"{where}: {problem}")
+        return 0.0
+    return pan_fraction(entry["pan"])
 
 
 def parse_rig(raw: Any) -> Rig:
@@ -1863,10 +1918,15 @@ def compile_rig(
         host["midi_inputs"] = max(host.get("midi_inputs") or 0, rig.midi.port + 1)
     tracks = []
     processors: dict[str, Any] = copy.deepcopy(rig.settings)
+    # Each send's channel, by the compiler's own names (#141's review): a
+    # name's suffix cannot say it, since a plugin or a channel may itself
+    # end in `_send_r`.
+    owners: dict[str, str] = {}
     next_input = 0
     for index, channel in enumerate(rig.channels):
         send = channel.name + SEND_SUFFIX
         sends = channel_sends(channel.name, channel.pan != 0.0)
+        owners.update({name: channel.name for name in sends})
         tracks.append(TrackSpec(
             name=channel.name,
             channels=2,
@@ -1936,7 +1996,7 @@ def compile_rig(
     problems = spec.validate()
     if problems:
         raise RigFileError(problems)
-    fixed: dict[str, Any] = {"processors": processors}
+    fixed: dict[str, Any] = {"processors": processors, "sends": owners}
     if agent_bindings:
         # Their own key, not a pseudo-processor in the map above: that map is
         # read as processors by everything that touches it. `emit_compiled`
@@ -2013,10 +2073,15 @@ def merged_state(
     took = captured.get("processors") or {}
     sends = {name for name, values in fixed["processors"].items()
              if "destination_name" in (values.get("properties") or {})}
+    # Each send's channel as the compiler named them, never read off a
+    # name's suffix: a plugin `drive_send_r`, or a channel `x_send_r`, is no
+    # send's (#141's review). A right send added live is the one name a
+    # channel's right send would have.
+    owners = fixed.get("sends") or {}
+    rights = {channel + RIGHT_SEND_SUFFIX: channel for channel in set(owners.values())}
     # The channels whose capture has another shape than the file's (#141).
-    reshaped = {name.removesuffix(SEND_SUFFIX) for name in sends if name.endswith(SEND_SUFFIX)
-                and ((name.removesuffix(SEND_SUFFIX) + RIGHT_SEND_SUFFIX in sends)
-                     != (name.removesuffix(SEND_SUFFIX) + RIGHT_SEND_SUFFIX in took))}
+    reshaped = {channel for channel in set(owners.values())
+                if (channel + RIGHT_SEND_SUFFIX in sends) != (channel + RIGHT_SEND_SUFFIX in took)}
     # The file's settings first, a capture over them: a capture is newer, the
     # same relation a capture has to a v1 rig.yaml's.
     processors = copy.deepcopy(fixed["processors"])
@@ -2025,11 +2090,11 @@ def merged_state(
             # A copy to stereo is the compiler's, with nothing to set: a
             # captured bypass of one is never written into the config.
             continue
-        if name.endswith(RIGHT_SEND_SUFFIX) and name not in sends:
+        if name in rights and name not in sends:
             continue  # a right send added live (#141): the file's pan decides
         entry = processors.setdefault(name, {})
-        channel = name.removesuffix(SEND_SUFFIX).removesuffix(RIGHT_SEND_SUFFIX)
-        if name in sends and (channel in blended or channel in reshaped):
+        channel = owners.get(name)
+        if name in sends and channel is not None and (channel in blended or channel in reshaped):
             if isinstance(values.get("parameters"), dict):
                 kept = {k: v for k, v in values["parameters"].items() if k != "gain"}
                 values = {k: v for k, v in values.items() if k != "parameters"}
@@ -2157,7 +2222,7 @@ def _differs(value: Any, defaults: dict[str, Any], name: str) -> bool:
 
 def fold_state(
     raw: dict[str, Any], captured: dict[str, Any] | None, edits: dict[str, Any] | None = None,
-    ignore: Any = frozenset(),
+    ignore: Any = frozenset(), *, unsure_mute: Collection[str] = (), notes: list[str] | None = None,
 ) -> dict[str, Any]:
     """The rig file's document with a live capture folded into it: what SAVE
     writes for a rig of channels (#30's last slice).
@@ -2203,6 +2268,14 @@ def fold_state(
 
     A `meta.version` (`RETIRED_META`, #143) is left out of what is written,
     so a save, in place or as a new name, writes the file without it.
+
+    A channel's level, pan and mute (#141) are taken from its sends only
+    where the capture can say them: two sends routed as a pan compiles them
+    (`_two_sends_routed`), sends that agree on their bypass, and not a
+    channel in `unsure_mute` (the agent could not check its mute after the
+    start). Elsewhere the file's stay, and `notes`, when given, gets a line
+    saying which and why. Sends whose gains are the file's, to float32's
+    precision, keep the file's level and pan as written (`_same_gains`).
     """
     rig = parse_rig(copy.deepcopy(raw))  # refuse what load_rig would refuse
     captured = captured or {}
@@ -2334,6 +2407,10 @@ def fold_state(
             return said["defaults"]
         return None
 
+    def said(note: str) -> None:
+        if notes is not None:
+            notes.append(note)
+
     # A line on a switch with a job (`ignore`, #266) drives no volume.
     blended = blended_channels(rig, ignore)
     out = copy.deepcopy(raw)
@@ -2350,15 +2427,28 @@ def fold_state(
             continue
         if channel.get("chain") or any(captured_on(n) == channel.get("name") for n in new):
             channel["chain"] = fold_chain(channel.get("chain") or [], channel["name"])
-        send = processors.get(str(channel.get("name")) + SEND_SUFFIX) or {}
-        right = processors.get(str(channel.get("name")) + RIGHT_SEND_SUFFIX)
-        # Muted (#141): the send bypassed, live by the web UI or a pedal
+        name = str(channel.get("name"))
+        send = processors.get(name + SEND_SUFFIX) or {}
+        right = processors.get(name + RIGHT_SEND_SUFFIX)
+        sides = [send] + ([right] if isinstance(right, dict) else [])
+        # Muted (#141): the sends bypassed, live by the web UI or a pedal
         # (#210). Written as `bypassed` is: `true` where it is, and `false`
         # only over a file's `true`, so an unmuted channel's file is untouched.
-        bypassed = send.get("bypassed") if isinstance(send, dict) else None
-        if bypassed is True:
+        # Only where the capture can say: every send of the channel read, and
+        # all alike. Sends that disagree (a mute half done), or a channel the
+        # agent could not mute after the start (`unsure_mute`), keep the
+        # file's mute, said in `notes`, rather than a reading of half a mute.
+        held = {side.get("bypassed") if isinstance(side, dict) else None for side in sides}
+        reading = True if held == {True} else False if held == {False} else None
+        if held == {True, False}:
+            said(f"channel {name!r}: its mute is kept as the file says, since its two sends disagree "
+                 "(one bypassed, one not)")
+        elif reading is not None and reading != (channel.get("mute") is True) and name in unsure_mute:
+            said(f"channel {name!r}: its mute is kept as the file says, since the agent could not "
+                 "check or bypass its sends after the start")
+        elif reading is True:
             channel["mute"] = True
-        elif bypassed is False and channel.get("mute"):
+        elif reading is False and channel.get("mute"):
             channel["mute"] = False
         # The send's gain moved live is the channel's level (#18). Written
         # when it differs from what the file says, as a level in dB. Not for
@@ -2371,6 +2461,9 @@ def fold_state(
         gain = (send.get("parameters") or {}).get("gain") if isinstance(send, dict) else None
         if not _is_number(gain):
             continue
+        # The file's level and pan as it compiles them (`_pan`), and the
+        # gains that gives its sends.
+        file_level, file_pan = channel.get("level", 0.0), pan_fraction(channel.get("pan", 0))
         if isinstance(right, dict):
             # Two sends (#141): the level and the pan, read back from the
             # sides' gains (`mix_of`). A pan brought back to the centre live
@@ -2378,22 +2471,32 @@ def fold_state(
             right_gain = (right.get("parameters") or {}).get("gain")
             if not _is_number(right_gain):
                 continue
+            routed = _two_sends_routed(send, right)
+            if routed is not None:
+                # Not the two sends a pan compiles to (a live add half done
+                # leaves the right one at Sushi's defaults): their gains are
+                # not a channel's sides, so the file's level and pan stay.
+                said(f"channel {name!r}: its level and pan are kept as the file says, since its two sends "
+                     f"are not routed one channel a side ({routed})")
+                continue
+            if _same_gains((gain, right_gain), side_gains(file_level, file_pan)):
+                continue  # moved nothing: the file stays as written (#141's review)
             level, pan = mix_of(gain, right_gain)
-        elif "pan" in channel:
+        elif file_pan != 0.0:
             # A file panned, its capture with one send: not a reading of the
             # mix this can take apart, so the file's level and pan stay.
             continue
         else:
+            if _same_gains((gain,), (level_to_gain(file_level),)):
+                continue
             level, pan = gain_to_level(gain), 0.0
-        if level != channel.get("level", 0.0):
+        if level != file_level:
             channel["level"] = level
-        # Against the file's pan as it compiles (`_pan`: to a hundredth), so
-        # a file holding more is not rewritten by a save that moved nothing.
-        if pan != round(channel.get("pan", 0.0), 2):
+        if pan != file_pan:
             if pan == 0.0:
                 del channel["pan"]
             else:
-                channel["pan"] = pan
+                channel["pan"] = pan_percent(pan)
     master = out.get("master")
     if isinstance(master, dict) and (master.get("chain") or any(captured_on(n) == MASTER for n in new)):
         master["chain"] = fold_chain(master.get("chain") or [], MASTER)
@@ -2414,6 +2517,38 @@ def fold_state(
             if level != master.get("level", 0.0):
                 master["level"] = level
     return out
+
+
+# A gain read back from Sushi is float32 (0.35 reads 0.3500000238418579), so
+# a send's gain is the file's when it is within float32's step of it: an
+# eighth of a millionth on gains of at most 1.
+GAIN_READ_TOLERANCE = 1.2e-7
+
+
+def _same_gains(read: tuple[Any, ...], compiled: tuple[float, ...]) -> bool:
+    """Whether the sends' captured gains are what the file compiles to, to
+    float32's precision: a save that moved nothing then keeps the file's
+    level and pan as written, where `mix_of` would read a very quiet side
+    as another pan (-118 dB at 0.5 came back as -119.371 hard right). Pure."""
+    return all(abs(float(r) - float(c)) <= GAIN_READ_TOLERANCE for r, c in zip(read, compiled))
+
+
+def _two_sends_routed(left: dict[str, Any], right: dict[str, Any]) -> str | None:
+    """None when a captured left and right send are routed as a panned
+    channel compiles them (one channel wide each, 0 to 0 and 1 to 1);
+    otherwise what is not, in a few words. A routing the capture does not
+    hold is not that routing. Pure."""
+    wanted = ((left, {"channel_count": send_channel(1), "start_channel": 0.0, "dest_channel": 0.0}, "left"),
+              (right, {"channel_count": send_channel(1), "start_channel": send_channel(1),
+                       "dest_channel": send_channel(1)}, "right"))
+    for side, routing, which in wanted:
+        held = side.get("parameters") or {}
+        for key, value in routing.items():
+            got = held.get(key)
+            if not _is_number(got) or abs(float(got) - value) > GAIN_READ_TOLERANCE:
+                shown = "not read" if not _is_number(got) else f"{round(float(got) * SEND_CHANNELS, 2):g}"
+                return f"the {which} send's {key} is {shown}, not {round(value * SEND_CHANNELS):g}"
+    return None
 
 
 def pin_monitor_path(config: dict[str, Any]) -> dict[str, Any]:

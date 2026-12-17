@@ -1139,9 +1139,9 @@ def bypass_request(body: Any) -> tuple[str, bool]:
 
 def mix_request(body: Any, key: str) -> tuple[str, Any]:
     """`(channel, value)` of a channel's place in the mix (#141), or
-    `AgentError`: `level` in dB on the send's range, `pan` from -1 (left) to
-    1 (right), to a hundredth as the rig file holds it, or `muted`, true or
-    false."""
+    `AgentError`: `level` in dB on the send's range, `pan` a whole
+    percentage from -100 (left) to 100 (right), as the rig file holds it
+    (`rigfile.pan_percent_problem`), or `muted`, true or false."""
     body = _object(body)
     unknown = sorted(set(body) - {"channel", key})
     if unknown:
@@ -1154,12 +1154,16 @@ def mix_request(body: Any, key: str) -> tuple[str, Any]:
         if not isinstance(value, bool):
             raise AgentError(f"'muted' must be true or false, not {value!r}")
         return channel, value
-    low, high = rigfile.LEVEL_RANGE if key == "level" else rigfile.PAN_RANGE
+    if key == "pan":
+        problem = rigfile.pan_percent_problem(value)
+        if problem:
+            raise AgentError(problem)
+        return channel, int(value)
+    low, high = rigfile.LEVEL_RANGE
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
             or not low <= value <= high:
-        what = "dB" if key == "level" else "(-1 is left, 1 right)"
-        raise AgentError(f"{key!r} must be a number from {low:g} to {high:g} {what}, not {value!r}")
-    return channel, (float(value) if key == "level" else round(float(value), 2)) + 0.0
+        raise AgentError(f"{key!r} must be a number from {low:g} to {high:g} dB, not {value!r}")
+    return channel, float(value) + 0.0
 
 
 def pedal_channels(config: Any) -> dict[str, str]:
@@ -1190,13 +1194,28 @@ def muted_sends(config: Any) -> list[str]:
                     for t in tracks if isinstance(t, str))]
 
 
+def send_channels(config: Any) -> dict[str, str]:
+    """Each send of a compiled config's channels, a left and a right one, by
+    name, with its channel: the track whose own send it is by the
+    compiler's names, never a name's suffix alone. Pure."""
+    out: dict[str, str] = {}
+    for track in (config or {}).get("tracks") or []:
+        name = track.get("name") if isinstance(track, dict) else None
+        plugins = {p.get("name") for p in track.get("plugins") or [] if isinstance(p, dict)} if name else set()
+        for send in (f"{name}{rigfile.SEND_SUFFIX}", f"{name}{rigfile.RIGHT_SEND_SUFFIX}") if name else ():
+            if send in plugins:
+                out[send] = name
+    return out
+
+
 def channel_mix(channel: str, left: float, right: float | None) -> dict[str, Any]:
     """A channel's place in the mix (#141) from its sends' gains, normalised:
     `{channel, sends, level, pan}`, one send's gain its level at the centre,
-    two read back by `rigfile.mix_of`. Pure."""
+    two read back by `rigfile.mix_of`; the pan in whole percent, as the
+    agent says one (`rigfile.pan_percent`). Pure."""
     sends = rigfile.channel_sends(channel, right is not None)
     level, pan = rigfile.mix_of(left, right) if right is not None else (rigfile.gain_to_level(left), 0.0)
-    return {"channel": channel, "sends": sends, "level": level, "pan": pan}
+    return {"channel": channel, "sends": sends, "level": level, "pan": rigfile.pan_percent(pan)}
 
 
 def mixes(tracks: Any, processors: Any) -> dict[str, dict[str, Any]]:
@@ -1222,8 +1241,8 @@ def _number(value: Any) -> bool:
 
 def check_undo_mix(entry: dict[str, Any], mix: dict[str, Any]) -> None:
     """`StaleUndo` unless a channel's level and pan are still where a level
-    or pan change left them (#141), within a hundredth of a dB and of the
-    pan: as `check_undo_state` asks of a parameter."""
+    or pan change left them (#141), within a hundredth of a dB and the same
+    whole percent of pan: as `check_undo_state` asks of a parameter."""
     args = entry["args"]
     if abs(mix["level"] - args["level"]) > MIX_TOLERANCE_DB or abs(mix["pan"] - args["pan"]) > PAN_TOLERANCE:
         raise StaleUndo(
@@ -1239,9 +1258,10 @@ def mix_before(mix: dict[str, Any]) -> dict[str, Any]:
 
 
 # How near a channel's level and pan must be to what a change left for its
-# undo (#141): read back from two float32 gains (`rigfile.mix_of`).
+# undo (#141): read back from two float32 gains (`rigfile.mix_of`). A pan
+# is a whole percent, so it is the same one or it moved.
 MIX_TOLERANCE_DB = 0.01
-PAN_TOLERANCE = 0.005
+PAN_TOLERANCE = 0.5
 
 
 def move_request(body: Any) -> tuple[str, str]:
@@ -2361,6 +2381,10 @@ class Agent:
         self.started = clock()
         self.started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self.last_error: dict[str, Any] | None = None
+        # The channels whose file mute could not be checked after the start
+        # (#141, `_muted_sends_after_start`), until each is next muted or
+        # unmuted live: a save keeps the file's mute for them.
+        self._mute_unsure: set[str] = set()
         self.busy = None  # the lifecycle command running, if one is (a property: a change is pushed)
         self._lock = asyncio.Lock()  # lifecycle: one command at a time
         self._live_lock = asyncio.Lock()  # live: one change at a time; waits, not 409. Reads do not take it
@@ -2904,33 +2928,56 @@ class Agent:
         """Each send the running config loads bypassed, a muted channel's
         (#141, `muted_sends`), read once the rig is up and bypassed where
         Sushi does not hold it so, read back (`set_live_bypass`). Nothing is
-        logged: it is the file's mute, not a change. One that cannot be
-        checked or bypassed is said on stderr and in /health (`last_error`,
-        kind "mute"), as Mute all's is: a muted channel that may be heard.
+        logged: it is the file's mute, not a change. Every send is checked,
+        one that fails not stopping the rest (#368's review). A send found
+        not held and bypassed here is said on stderr; one that cannot be
+        checked or bypassed is said on stderr and in /health (kind "mute"),
+        beside a failure already there rather than over it (Mute all's, a
+        lifecycle failure's): a muted channel that may be heard. Its channel
+        is `_mute_unsure` until its mute is next set live, and a save keeps
+        the file's mute for it (`rigfile.fold_state`).
         A live switch needs none: its verification compares every bypass
         the next config states (`verify.diff_state`)."""
+        self._mute_unsure = set()
         try:
             state = await asyncio.to_thread(self.switching.read_state) or {}
-            names = muted_sends(await asyncio.to_thread(self._read_running_config, state))
+            config = await asyncio.to_thread(self._read_running_config, state)
+            names = muted_sends(config)
         except Exception:  # noqa: BLE001 -- no state file or config: nothing known to be muted
             return
         if not names:
             return
+        owners = send_channels(config)
         origin = _MidiOrigin("agent", "mute")
-        name = names[0]
+        failed: list[tuple[str, str]] = []
         try:
             async with self._connected(origin) as controller:
                 for name in names:
-                    reading = await self._sushi(origin, self.live.bypass, controller, name, reading=True)
-                    if check_bypass(reading, name) is not True:
-                        await self._sushi(origin, self.live.set_bypass, controller, name, True, reading=False)
-            return
-        except Exception as exc:  # noqa: BLE001 -- said: a muted channel that may be heard
+                    try:
+                        reading = await self._sushi(origin, self.live.bypass, controller, name, reading=True)
+                        if check_bypass(reading, name) is not True:
+                            await self._sushi(origin, self.live.set_bypass, controller, name, True, reading=False)
+                            print(f"sushi-rig agent: {name} is muted in the rig file and Sushi did not hold it "
+                                  "bypassed after the start: bypassed now", file=sys.stderr, flush=True)
+                    except Exception as exc:  # noqa: BLE001 -- said below; the next send is still checked
+                        failed.append((name, exc.reason if isinstance(exc, web.HTTPException)
+                                       else f"{type(exc).__name__}: {exc}"))
+                        if isinstance(exc, web.HTTPGatewayTimeout):
+                            raise  # a call still inside the connection: no more on it
+        except Exception as exc:  # noqa: BLE001 -- no connection, or a timeout: the rest unchecked
             reason = exc.reason if isinstance(exc, web.HTTPException) else f"{type(exc).__name__}: {exc}"
-        said = (f"{name} is muted in the rig file, and could not be checked or bypassed after the start "
-                f"({reason}): its channel may be heard")
+            done = {name for name, _ in failed}
+            failed += [(name, f"not checked: {reason}") for name in names if name not in done]
+        if not failed:
+            return
+        self._mute_unsure = {owners.get(name, name) for name, _ in failed}
+        said = "; ".join(f"{name} is muted in the rig file, and could not be checked or bypassed after the "
+                         f"start ({reason}): its channel may be heard" for name, reason in failed)
         print(f"sushi-rig agent: {said}", file=sys.stderr, flush=True)
-        self._remember(["mute"], said, kind="mute")
+        if self.last_error is None:
+            self._remember(["mute"], said, kind="mute")
+        else:
+            self.last_error.setdefault("also", []).append(said)
 
     async def _muted_after_start(self) -> None:
         """A run the state file says is muted (Mute all, #224, `up --muted`)
@@ -3745,7 +3792,8 @@ class Agent:
         return await self._live_mix(request, "level")
 
     async def live_pan(self, request):
-        """`{"channel", "pan"}`, -1 (left) to 1 (right) at its level. A
+        """`{"channel", "pan"}`, -100 (left) to 100 (right), a whole
+        percentage, at its level. A
         channel at the centre with one send gets its right send, added
         inside the master's dip (`Live.add_send`); one brought back to the
         centre keeps both until the rig reloads, and a save writes no pan."""
@@ -3825,13 +3873,15 @@ class Agent:
         mix["gains"] = dict(zip(mix["sends"], gains))
         return mix
 
-    async def _apply_mix(self, origin, controller, mix: dict[str, Any], level: float, pan: float) -> None:
-        """Set a channel read by `_read_mix` to `level` dB at `pan`: its one
-        send's gain at the centre, or both sides' (`rigfile.side_gains`)
-        together, read back; a channel with one send panned gets its right
-        send first, inside the master's dip. A pan whose louder side would
-        be over the send's top is `AgentError`."""
+    async def _apply_mix(self, origin, controller, mix: dict[str, Any], level: float, percent: int) -> None:
+        """Set a channel read by `_read_mix` to `level` dB at `percent`, its
+        pan as the agent says one: its one send's gain at the centre, or
+        both sides' (`rigfile.side_gains`) together, read back; a channel
+        with one send panned gets its right send first, inside the master's
+        dip. A pan whose louder side would be over the send's top is
+        `AgentError`."""
         channel, sends = mix["channel"], mix["sends"]
+        pan = rigfile.pan_fraction(percent)
         problem = rigfile.pan_problem(level, pan) if pan else None
         if problem:
             raise AgentError(f"{channel}: {problem}")
@@ -3895,6 +3945,7 @@ class Agent:
                             setattr(combined, kept, getattr(exc, kept))
                     raise combined from exc
                 raise
+        self._mute_unsure.discard(channel)  # set now, as the page asked: a save can read it
         return previous, sends
 
     def _refuse_one_side(self, reading: dict[str, Any], processor: str) -> None:
@@ -8115,6 +8166,11 @@ class Agent:
                         "amp": amp_said,
                         **({"master": master_said} if master_said else {}),
                     }
+                    if kept.get("notes"):
+                        # A channel's level, pan or mute the capture could not
+                        # say, kept as the file had it (#141's review).
+                        answer["kept"] = list(kept["notes"])
+                        answer["note"] += "; " + "; ".join(kept["notes"])
                     if created:
                         failure, pending = await self._save_as_running(state, out.stem)
                         if pending:
@@ -8237,8 +8293,12 @@ class Agent:
         def write() -> tuple[Path, dict[str, Any] | None, bytes]:
             if kept is not None:  # what the file held, for Undo (#209)
                 kept["before"] = target.read_bytes() if target.exists() else None
+            notes: list[str] = []
             out = save_rig(target.stem, source, amp_model=model, amp_parameters=parameters, state=captured,
-                           edits=edits, machine_file=Path(machine) if machine else None)
+                           edits=edits, machine_file=Path(machine) if machine else None,
+                           unsure_mute=frozenset(self._mute_unsure), notes=notes)
+            if kept is not None and notes:
+                kept["notes"] = notes  # what the file kept that the capture could not say (#141)
             written = out.read_bytes()
             if state is not None and kept is not None and out == source:
                 kept["played"] = self._stamp_after_write(state, kept.get("before"), written)

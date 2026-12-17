@@ -11831,13 +11831,15 @@ changes said and not fatal. 15 more mutants, all caught, none by a hang.
 **A channel's pan and mute in the mix (#141).** *Before:* a channel had a
 level and nothing else in the mix; its strip's pan and mute act after its
 send, on the stem, and a mute was only ever a pedal's. *Now:* `pan:` on a
-channel (-1 left to 1 right, to a hundredth) and `mute: true`. A channel at
+channel (a whole percentage, -100 left to 100 right; a fraction is refused
+with the percentage to write) and `mute: true`. A channel at
 the centre keeps its one send, so a rig file without them compiles to the
 same config, byte for byte. A panned channel has two sends,
 `<channel>_send` the left side and `<channel>_send_r` the right, each one
 channel wide, at its side's gain on Sushi's own pan law (`calc_l_r_gain`:
-+3.01 dB on the side it is turned to, so the level is 21 dB at most hard
-over, refused with the arithmetic past it). On a stereo input it is a
++3.00 dB on the side it is turned to, so the level is 21 dB at most hard
+over, refused with the arithmetic past it; short of hard over, a level that
+would put the quieter side at the send's -120 dB floor is refused too). On a stereo input it is a
 balance, not a pan. A mute bypasses the sends in `initial_state`, their
 gain kept, and the agent checks after `up` or a restart that Sushi holds
 each. SAVE writes level and pan back from the two sends, a pan back at the
