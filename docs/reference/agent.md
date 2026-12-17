@@ -249,16 +249,29 @@ in `/health` says what a step is doing while it runs.
 **Silent or playing (#230).** `/health`'s `agent.busy` names the command
 running; `agent.busy_detail` says what it means for the sound, so a page can
 tell a rig that has gone quiet from one that plays on. It is `null` when
-nothing runs; `{"silent": true, "rig", "since"}` while `up`, `restart` or a
-switch that restarts has the rig down to bring one up, from the first step
-(a switch's `down`) until the last returns, a failed switch's `up` of the rig
-it was on included (`rig` is the one coming up, `null` where it is not known;
-`since` is when the silence began, the same through every step); and
-`{"silent": false}` for anything else: a live switch, a save, a `down`, and
-the mute checks and the rest a start still does after Sushi is up. `busy`
-keeps its values and is never left out. Each change of it is pushed as
-`busy` on `/events`, its start too, unlike `busy`'s. In the agent's tests
-against a stand-in runner; not yet seen on the rig.
+nothing runs; `{"silent": true, "rig", "since"}` while a command has the
+sound stopped to bring a rig up (`up`, `restart`, a switch that restarts, a
+failed switch's `up` of the rig it was on included) or to restart its amp
+alone (`POST /amp/restart`, `/amp/model`); and `{"silent": false}` for
+anything else: a live switch, a save, a `down`, a command refused, and the
+mute checks and the rest a start still does after Sushi is up. `rig` is the
+one coming up (`null` where it is not known), and `since` is when the sound
+stopped, the same through every step. `busy` keeps its values and is never
+left out.
+
+The silence begins when the supervisor says the sound stops, past every
+refusal that leaves the rig playing: as a `down` begins its escalation (a
+switch's, or a restart's once `World.restart_refusal` has passed it), as a
+start begins the rig's children (once `up` has been prepared, so an `up`
+refused against a rig already running says nothing), and as an amp restart
+begins taking the dry links away and stopping Carla. It ends when the
+command's steps return, however they end. What remains: a `down` that fails
+partway may leave some of the rig playing while it is said silent, until
+the command returns; and an amp restart whose dry links cannot all be
+removed (`dry_stuck`) is said silent for the moment it took to put them
+back. Each change into or out of silence is pushed as `busy` on `/events`,
+unlike `busy`'s own start. In the agent's and the supervisor's tests
+against stand-ins; not yet seen on the rig.
 
 ## The CLI asks the agent when it is running
 

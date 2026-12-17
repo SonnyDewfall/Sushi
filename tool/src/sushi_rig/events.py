@@ -23,9 +23,9 @@ The agent publishes (`Hub.publish`) when:
 - an entry goes into the operation log (`Agent._record`): a pedal's change
   is in it, and sends no request;
 - `busy` ends (a lifecycle command, a switch, a save done, from a page or
-  a pedal); not as it starts, which `Agent.busy` says why; and `busy` as a
-  rig goes silent to come up and as its sound is back (`Agent.busy_detail`,
-  #230);
+  a pedal); not as it starts, which `Agent.busy` says why; and `busy` as
+  the sound stops to bring a rig up or restart its amp, and as it is back
+  (`Agent.busy_detail`, #230);
 - the MIDI listener hears a message of a control the machine file names
   (the pedals' lights, `/health`'s counts), or a Program Change, or what
   /health says of the last message changes (decided, refused, dropped):

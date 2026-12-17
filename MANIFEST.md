@@ -11888,5 +11888,12 @@ there however the steps end, so the mute checks after a start are not
 silence. Each change is pushed as `busy` on `/events`, its start too, so a
 page shows something while the rig is quiet (the visualiser, #333, reads it
 later). Ten agent tests against the stand-in runner, all failing without the
-change; each part was also removed alone and a test failed. Not seen on the
-rig. *(2026-12-17)*
+change. Not seen on the rig. *(2026-12-17)* **Review (#372):** the silence
+now begins when the supervisor says the sound stops (`sound_stops`: a
+`down` beginning its escalation, a start beginning the children, Carla
+stopped alone), so a restart refused before `down`, an `up` refused against
+a running rig, or a switch whose `down` is refused, is never said silent,
+and `since` is when the sound stopped; an amp restart or model change is
+silent too; its clearing on a failure or an exception and the rig named for
+`up`'s first argument alone are pinned by tests. What remains is in
+agent.md. *(2026-12-17)*
