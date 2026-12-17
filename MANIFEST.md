@@ -11929,3 +11929,48 @@ right sends a pan added live are kept outside the live log, which trims at
 500 entries; a right send whose add Sushi did not confirm and a second look
 reads as absent is a plain failure, the master put back; a pan suggestion
 rounds a half away from 0. Against stand-ins only. *(2026-12-17)*
+
+**The visualiser follows the rig (#229).** A rig file may now carry
+`visualiser:`, with a `palette` (colours) and `looks` (favourite looks).
+The names are the page's own: the equaliser's octave colours and the looks'
+menu names. A test reads them from `rig.js`, so the two lists cannot drift
+apart. A bad value is refused by name, as the rest of the file is. The look
+is compiled into the config as `_visualiser`, which Sushi ignores, and a
+switch between rigs that differ only in it stays live. The agent serves it
+on `/health`'s `rig.visualiser` and on `/rig`, read from the running config
+(so it is the rig as it runs) once per file as written, not on every poll.
+Like `setlist`, it is there only for a rig that has one.
+
+The expression pedal's position is pushed on `/events` as a `pedal` event:
+0 at the heel to 1 at the toe over the machine file's `range`, clamped.
+Only the newest position of each pedal goes, at most one event every 0.1 s
+(`POSITION_GAP`, a guess: the visualiser draws at 30 frames a second at
+most and eases between positions). It carries no `id` and moves no `seq`,
+since it is not a change a page needs to poll for. The `changed` events keep
+their own gap, and neither kind waits for the other. The issue said the
+listener already computed the position; it computed only a blend's. The
+position is new, worked out from the machine file's `range`.
+
+A position changes colours, never brightness. The page's flashes stay under
+its own limit (`flashGap`: two a second, under the guidance of three).
+Scenes wait on #224, and the page does not read any of this yet.
+
+The look is placed in `nulltest.NOT_RENDERED`: it is drawn, never heard, so
+it is left out of a reference's hash. A test shows that changing it leaves
+what Sushi renders the same on every frozen rig.
+
+Mutants: 44 tried, 41 killed by the tests. Two are equivalent:
+- a parse result with problems, which `parse_rig` refuses anyway;
+- a sweep's kind check, since the machine file gives a range only to an
+  expression pedal.
+
+One was dead code, a CC-only guard that `control_of` already made, and it
+was removed. Three gaps in the tests (the code was right) were closed:
+- a change or position left waiting out its gap, sent only when the stream
+  was next woken, would have passed;
+- a stream spinning through a gap rather than sleeping would have passed;
+- a config rewritten in place, with no switch between, left unread would
+  have passed.
+
+Against stand-ins and aiohttp's runner only. **Not run:** the rig, the FBV's
+pedal, or a page that reads any of this. *(2026-12-17)*

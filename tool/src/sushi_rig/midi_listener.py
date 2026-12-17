@@ -1102,9 +1102,9 @@ class Feed:
         """`(control, where)` for a CC of one of its expression pedals
         (`sweeps`), `where` 0 at the heel to 1 at the toe, clamped (a pedal
         set to send less than its range still reads within it); None for
-        any other message. What the visualiser's swirl follows (#229). Pure."""
-        if message.kind != "cc":
-            return None
+        any other message (a sweep is only ever a CC control, `_sweeps_of`,
+        so `control_of` names one only for a CC). What the visualiser's
+        swirl follows (#229). Pure."""
         control = self.control_of(message)
         for name, heel, toe in self.sweeps:
             if name == control and toe != heel:

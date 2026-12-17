@@ -149,6 +149,11 @@ def test_the_config_is_read_once_per_file_as_written_not_per_poll(tmp_path):
     os.utime(first, ns=(stamp + 10**9, stamp + 10**9))
     assert call(agent, "GET", "/health")[1]["rig"]["visualiser"] == {"palette": ["green"]}
     assert configs.reads == [first, second, first]
+    # And written again in place, with no switch between: read again.
+    configs.configs[first] = {rigfile.VISUALISER: {"palette": ["cyan"]}}
+    os.utime(first, ns=(stamp + 2 * 10**9, stamp + 2 * 10**9))
+    assert call(agent, "GET", "/health")[1]["rig"]["visualiser"] == {"palette": ["cyan"]}
+    assert configs.reads == [first, second, first, first]
 
 
 def test_what_one_answer_carries_cannot_change_the_next(tmp_path):
@@ -327,13 +332,38 @@ def test_positions_do_not_hold_up_a_change_nor_changes_a_position():
     asyncio.run(go())
 
 
+@pytest.mark.parametrize("first", ["change", "position"])
+def test_what_waits_out_its_gap_still_goes_when_the_other_kind_has_gone(first):
+    """A change and a position together, the one just sent so it waits out
+    its gap while the other goes at once: the one waiting still goes, after
+    its gap, with nothing more published to wake the stream."""
+    async def go():
+        async with served() as server:
+            hub = server.agent.events
+            stream = await opened(server)
+            if first == "change":
+                hub.publish("x")
+            else:
+                hub.position("fbv", "pedal", 0.0)
+            await next_event(stream)
+            hub.publish("y")
+            hub.position("fbv", "pedal", 1.0)
+            got = [await next_event(stream, timeout=1.0) for _ in range(2)]
+            assert sorted(event["event"] for event in got) == ["changed", "pedal"]
+            stream.close()
+
+    asyncio.run(go())
+
+
 def test_two_pedals_go_in_one_event_each_at_its_newest():
+    """In the order of their names, whichever moved first."""
     async def go():
         async with served() as server:
             hub = server.agent.events
             stream = await opened(server)
             hub.position("fbv", "pedal", 0.0)
             await next_event(stream)
+            hub.position("mpd218", "knob1", 0.5)
             hub.position("fbv", "pedal", 0.5)
             hub.position("mpd218", "knob1", 0.25)
             hub.position("fbv", "pedal", 0.75)
@@ -356,6 +386,34 @@ def test_a_quiet_stream_sleeps_after_a_position():
             (only,) = hub.streams
             await asyncio.sleep(events_module.POSITION_GAP * 2)
             assert not only.wake.is_set() and not only.positions
+            stream.close()
+
+    asyncio.run(go())
+
+
+def test_a_stream_waiting_out_a_gap_sleeps_through_it_not_spins():
+    """While a change waits out `GAP` the stream sleeps until it is due: a
+    handful of wakes for the lot, not one per turn of the loop."""
+    class Counting(asyncio.Event):
+        waits = 0
+
+        async def wait(self):
+            Counting.waits += 1
+            return await super().wait()
+
+    async def go():
+        async with served() as server:
+            hub = server.agent.events
+            stream = await opened(server)
+            (only,) = hub.streams
+            only.wake = Counting()
+            hub.publish("x")
+            await next_event(stream)
+            hub.publish("y")
+            hub.position("fbv", "pedal", 0.5)
+            got = [(await next_event(stream))["event"] for _ in range(2)]
+            assert sorted(got) == ["changed", "pedal"]
+            assert Counting.waits < 20, Counting.waits
             stream.close()
 
     asyncio.run(go())

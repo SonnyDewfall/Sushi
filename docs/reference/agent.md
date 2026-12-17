@@ -487,6 +487,10 @@ at once, as it does every second, because its poll is the one place its
 answers are put together, and a `/live` made for every change would be a full
 read of Sushi whether a page was open or not.
 
+One event is not a change: `pedal` (#229), where an expression pedal is, for
+the visualiser ([below](#the-visualiser-following-the-rig-229)). It has no
+`id`, moves no `seq`, and asks for no poll.
+
 Server-sent events, not a WebSocket: the push is one way (the page still
 sends each change over HTTP), it is aiohttp's own streamed answer behind the
 same middlewares, so the cross-site guard covers it, and it needs no new
@@ -534,6 +538,78 @@ load against their ETag. The page has no service worker
 Shown against the agent over aiohttp's runner (`test_agent_events.py`) and
 in Chromium, two pages, over the UI's fake rig (`test_ui_push.py`); **not
 tried on the rig, from a phone, through a proxy, or with a pedal.**
+
+## The visualiser following the rig (#229)
+
+The laptop's visualiser can take two things from the rig: the running rig's
+look, and where the wah pedal is.
+
+**The rig's look.** A rig file's `visualiser:` ([the rig
+file](rig-file.md#the-visualisers-look-229)), compiled into the config as
+`_visualiser`, is on `/health`'s `rig.visualiser` and on `/rig`'s
+`visualiser`, as written: `{"palette": [...], "looks": [...]}`, either list
+alone. Like `rig.setlist`, it is there only while a rig with one runs; a rig
+without one answers as before.
+
+```bash
+curl localhost:8029/health | jq .rig.visualiser
+# {"palette": ["deep red", "violet"], "looks": ["Tide", "Aurora"]}
+```
+
+It is read from the running config, not from the rig file, so it is the rig
+as it runs. After a live switch it is the new rig's look. If the file has been
+edited since, the edit does not show until it is loaded. The config is read
+off the loop once for each file as written (its path and modification time),
+not on every one of the desk's polls each second. A config that cannot be read
+gives no `visualiser`, and nothing is kept, so it is read again on the next
+poll; the rest of `/health` says what is wrong with it.
+
+**Where the pedal is.** An expression pedal's CC (a control of `kind:
+expression` in the machine file, so the FBV's pedal) is pushed on `/events`
+as it moves:
+
+```
+event: pedal
+data: {"pedals":[{"controller":"fbv","control":"pedal","position":0.638}]}
+```
+
+`position` runs from 0 at the heel to 1 at the toe, over the machine file's
+`range` for that pedal (0 to 127 when it gives none). It is clamped, so a
+pedal set to send less than its range still reads within 0 to 1, and it is
+rounded to three places. It is pushed whatever the pedal is bound to: a wah,
+a volume, a blend, or nothing.
+
+- **Throttled to ten a second.** At most one `pedal` event goes on a stream
+  every 0.1 s (`events.POSITION_GAP`). It carries the newest position of each
+  pedal that moved, and earlier positions are dropped. A pedal rocked heel to
+  toe sends a CC per step, a hundred and more a second. The visualiser draws
+  at 30 frames a second at most and eases its swirl between positions, so ten
+  a second keeps it smooth for a few hundred bytes a second. Ten is a guess,
+  not measured on the rig.
+- **Its own gap.** The `changed` events keep their 0.25 s gap, and neither
+  kind waits for the other. A pedal's CC is still a `midi` change, as it was
+  before (its count on `/health`), so a page that polls on `changed` keeps
+  doing so; `pedal` adds nothing to that.
+- **No change, no poll.** A position is not something `/health` or `/live`
+  would answer differently, so `pedal` has no `id` and moves no `seq`. A page
+  that reconnects has missed nothing it needs back, since the next move sends
+  the next one.
+- **No flashes from here.** A position changes the visualiser's colours,
+  never its brightness. Anything that flashes on the page is held to the
+  page's own limit (`rig.js` `VISUALISER.flashGap`: at most two flashes a
+  second, under the photosensitivity guidance of three a second, WCAG
+  2.3.1), whatever this sends. A page that ever drove a flash from `pedal`
+  events would have to hold to that limit itself, since ten events a second
+  is above it.
+
+The page does not read either yet: it listens for `changed` alone, so a
+`pedal` event is ignored by the page as it is today. Scenes are left out,
+pending #224.
+
+Shown with a `describe` and a stand-in config read, and over aiohttp's runner
+with stand-in feeds (`test_agent_visualiser_follow.py`; the rig file's side
+is in `test_rigfile_visualiser.py`). **Not tried on the rig, with the FBV's
+pedal, from a phone, or with a page that draws it.**
 
 ## Live operations
 
