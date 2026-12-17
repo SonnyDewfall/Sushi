@@ -606,7 +606,7 @@ from . import events as events_module  # pushed changes (#139): GET /events
 from . import setlist as setlist_module  # setlists (#224): the songs C steps through
 from . import tuner as tuner_module  # the guitar's tuner (#58): GET /tuner
 from . import playlog as playlog_module  # the play log: what the rig did while it was played
-from .live import (AS_BEFORE, DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveError, LiveUncertain, Move, PairEnd,
+from .live import (AS_BEFORE, DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveDoubled, LiveError, LiveUncertain, Move, PairEnd,
                    SushiNotAnswering, failure_words, may_have_landed, pair_failure)
 from .live import is_send, is_tail, protected_processor
 from .rig import describe_rig
@@ -1138,6 +1138,133 @@ def bypass_request(body: Any) -> tuple[str, bool]:
     return processor, body["bypassed"]
 
 
+def mix_request(body: Any, key: str) -> tuple[str, Any]:
+    """`(channel, value)` of a channel's place in the mix (#141), or
+    `AgentError`: `level` in dB on the send's range, `pan` a whole
+    percentage from -100 (left) to 100 (right), as the rig file holds it
+    (`rigfile.pan_percent_problem`), or `muted`, true or false."""
+    body = _object(body)
+    unknown = sorted(set(body) - {"channel", key})
+    if unknown:
+        raise AgentError(f"unknown key(s) {', '.join(map(repr, unknown))}: the body is {{\"channel\", \"{key}\"}}")
+    channel = _name(body, "channel")
+    if key not in body:
+        raise AgentError(f"{key!r} is required")
+    value = body[key]
+    if key == "muted":
+        if not isinstance(value, bool):
+            raise AgentError(f"'muted' must be true or false, not {value!r}")
+        return channel, value
+    if key == "pan":
+        problem = rigfile.pan_percent_problem(value)
+        if problem:
+            raise AgentError(problem)
+        return channel, int(value)
+    low, high = rigfile.LEVEL_RANGE
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+            or not low <= value <= high:
+        raise AgentError(f"{key!r} must be a number from {low:g} to {high:g} dB, not {value!r}")
+    return channel, float(value) + 0.0
+
+
+def pedal_channels(config: Any) -> dict[str, str]:
+    """The channels a pedal drives the level of on the running rig (#141),
+    by channel, each with its control: a volume pedal's (`snap`) and a
+    blend's two, from the compiled config's agent bindings. Pure."""
+    out: dict[str, str] = {}
+    bindings = config.get(rigfile.AGENT_BINDINGS) if isinstance(config, dict) else None
+    for binding in bindings if isinstance(bindings, list) else []:
+        if not isinstance(binding, dict):
+            continue
+        control = str(binding.get("control"))
+        if isinstance(binding.get("snap"), str):
+            out[binding["snap"]] = control
+        elif isinstance(binding.get("blend"), list):
+            out.update({name: control for name in binding["blend"] if isinstance(name, str)})
+    return out
+
+
+def muted_sends(config: Any) -> list[str]:
+    """The sends a compiled config loads bypassed: its muted channels'
+    (#141), each checked after a start (`Agent._muted_sends_after_start`).
+    Pure."""
+    tracks = {t.get("name") for t in (config or {}).get("tracks") or [] if isinstance(t, dict)}
+    return [entry["processor"] for entry in (config or {}).get("initial_state") or []
+            if isinstance(entry, dict) and entry.get("bypassed") is True and isinstance(entry.get("processor"), str)
+            and any(entry["processor"] in (t + rigfile.SEND_SUFFIX, t + rigfile.RIGHT_SEND_SUFFIX)
+                    for t in tracks if isinstance(t, str))]
+
+
+def send_channels(config: Any) -> dict[str, str]:
+    """Each send of a compiled config's channels, a left and a right one, by
+    name, with its channel: the track whose own send it is by the
+    compiler's names, never a name's suffix alone. Pure."""
+    out: dict[str, str] = {}
+    for track in (config or {}).get("tracks") or []:
+        name = track.get("name") if isinstance(track, dict) else None
+        plugins = {p.get("name") for p in track.get("plugins") or [] if isinstance(p, dict)} if name else set()
+        for send in (f"{name}{rigfile.SEND_SUFFIX}", f"{name}{rigfile.RIGHT_SEND_SUFFIX}") if name else ():
+            if send in plugins:
+                out[send] = name
+    return out
+
+
+def channel_mix(channel: str, left: float, right: float | None) -> dict[str, Any]:
+    """A channel's place in the mix (#141) from its sends' gains, normalised:
+    `{channel, sends, level, pan}`, one send's gain its level at the centre,
+    two read back by `rigfile.mix_of`; the pan in whole percent, as the
+    agent says one (`rigfile.pan_percent`). Pure."""
+    sends = rigfile.channel_sends(channel, right is not None)
+    level, pan = rigfile.mix_of(left, right) if right is not None else (rigfile.gain_to_level(left), 0.0)
+    return {"channel": channel, "sends": sends, "level": level, "pan": rigfile.pan_percent(pan)}
+
+
+def mixes(tracks: Any, processors: Any) -> dict[str, dict[str, Any]]:
+    """GET /live's `mix` (#141): each channel's `{level, pan, muted}` from
+    its sends as a read of the rig has them, a channel whose send gives no
+    gain left out. Pure."""
+    out = {}
+    for track in tracks if isinstance(tracks, dict) else {}:
+        if track in (rigfile.MASTER, rigfile.TUNER_TRACK) or not isinstance(processors, dict):
+            continue
+        send, right = processors.get(track + rigfile.SEND_SUFFIX), processors.get(track + rigfile.RIGHT_SEND_SUFFIX)
+        gains = [((p or {}).get("parameters") or {}).get("gain") if isinstance(p, dict) else None for p in (send, right)]
+        if not _number(gains[0]) or (right is not None and not _number(gains[1])):
+            continue
+        mix = channel_mix(track, gains[0], gains[1] if right is not None else None)
+        out[track] = {"level": mix["level"], "pan": mix["pan"], "muted": bool((send or {}).get("bypassed"))}
+    return out
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def check_undo_mix(entry: dict[str, Any], mix: dict[str, Any]) -> None:
+    """`StaleUndo` unless a channel's level and pan are still where a level
+    or pan change left them (#141), within a hundredth of a dB and the same
+    whole percent of pan: as `check_undo_state` asks of a parameter."""
+    args = entry["args"]
+    if abs(mix["level"] - args["level"]) > MIX_TOLERANCE_DB or abs(mix["pan"] - args["pan"]) > PAN_TOLERANCE:
+        raise StaleUndo(
+            f"cannot undo the {entry['op']} of {args['channel']!r}: it is no longer as the change left it "
+            f"(it is now {mix['level']:g} dB, pan {mix['pan']:g}; the change left {args['level']:g} dB, "
+            f"pan {args['pan']:g})")
+
+
+def mix_before(mix: dict[str, Any]) -> dict[str, Any]:
+    """A level or pan change's `previous` (#141): the channel's level and
+    pan, and each send's gain, which a discard puts back (`_touched`)."""
+    return {"level": mix["level"], "pan": mix["pan"], "gains": dict(mix["gains"])}
+
+
+# How near a channel's level and pan must be to what a change left for its
+# undo (#141): read back from two float32 gains (`rigfile.mix_of`). A pan
+# is a whole percent, so it is the same one or it moved.
+MIX_TOLERANCE_DB = 0.01
+PAN_TOLERANCE = 0.5
+
+
 def move_request(body: Any) -> tuple[str, str]:
     """`(processor, direction)`, the direction as the word it came as."""
     body = _object(body)
@@ -1276,6 +1403,12 @@ OPPOSITE = {"up": "down", "down": "up"}
 PARAMETER_TOLERANCE = 1e-4
 
 
+class PedalUndo(AgentError):
+    """A level or pan undo on a channel a pedal now drives (#141, #368's
+    review): answered 409 `code: "pedal"`, as the route refuses a level or
+    pan set there, and a skip may give up on it."""
+
+
 class StaleUndo(AgentError):
     """An entry that cannot be put back because the rig is no longer as the
     entry assumes, or never told us what to put back. The undo route answers it
@@ -1342,7 +1475,7 @@ class UndoBarrier(AgentError):
     `nothing_to_undo` with this reason."""
 
 
-def pick_undo(log: list[dict[str, Any]], first: int) -> tuple[int, dict[str, Any]] | None:
+def pick_undo(log: list[dict[str, Any]], first: int, floor: int = 0) -> tuple[int, dict[str, Any]] | None:
     """`(index, entry)` of the newest entry that is not an undo or a skip and
     has been neither undone nor marked stale, or None. `first` is the index of
     `log[0]`.
@@ -1365,11 +1498,18 @@ def pick_undo(log: list[dict[str, Any]], first: int) -> tuple[int, dict[str, Any
     by restart, and one that failed) is a barrier, raising
     `UndoBarrier`: what came before it was done to another rig, and the rig now
     up may have processors of the same names, so undoing it would change one
-    nobody touched since. It is neither undone nor skipped past.
+    nobody touched since. It is neither undone nor skipped past. So is
+    `floor`, the index of the first entry since the rig was last started or
+    stopped (`up`, `restart`, `down`): a restart reloads the file, so what
+    came before it was done to the run before (#368's review).
     """
     handled: set[int] = set()
     for position in range(len(log) - 1, -1, -1):
         entry = log[position]
+        if first + position < floor:
+            raise UndoBarrier(
+                "nothing to undo: the rig was started or stopped since, which loaded its file again, and "
+                "what came before was done to the run that was up then")
         if entry["op"] == "rig":
             raise UndoBarrier(
                 f"nothing to undo: a rig switch to {entry['args'].get('rig')!r} is in the way, and "
@@ -1401,8 +1541,18 @@ def undo_inverse(entry: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     undo is `remove`; the undo's log entry names the op it undid (`of`).
     """
     op, args, previous = entry["op"], entry["args"], entry["previous"]
-    if op not in ("parameter", "parameters", "bypass", "move", "add", "remove"):
+    if op not in ("parameter", "parameters", "bypass", "move", "add", "remove", "level", "pan", "mute"):
         raise AgentError(f"cannot undo an entry of op {op!r}")
+    if op in ("level", "pan"):
+        # A channel's place in the mix (#141): back to the level and pan it
+        # had, through the same path, one send or two.
+        if not isinstance(previous, dict):
+            raise StaleUndo(f"cannot undo the {op} of {args['channel']!r}: the log did not record the mix before it")
+        return "mix", {"channel": args["channel"], "level": previous["level"], "pan": previous["pan"]}
+    if op == "mute":
+        if not isinstance(previous, bool):
+            raise StaleUndo(f"cannot undo the mute of {args['channel']!r}: Sushi did not say whether it was muted")
+        return "mute", {"channel": args["channel"], "muted": previous}  # its sends, as they are then
     if op == "add":
         return "remove", {"processor": args["name"]}
     if op == "remove":
@@ -1667,6 +1817,12 @@ def add_request(body: Any, library: dict[str, Any]) -> AddRequest:
         raise AgentError(
             f"{name!r} is a name the compiler gives the master track, its return or its limiter, "
             "or the guitar's tuner: give the plugin another name")
+    if name in (track + rigfile.SEND_SUFFIX, track + rigfile.RIGHT_SEND_SUFFIX):
+        # The channel's sends' names (#141, #368's review): a plugin called
+        # `<channel>_send_r` would be taken for its right send, by the mix,
+        # its mute and a save.
+        raise AgentError(
+            f"{name!r} is a name the compiler gives {track}'s send to the master: give the plugin another name")
     after = body.get("after")
     if after is not None and (not isinstance(after, str) or not after):
         raise AgentError(f"'after' must name a processor on the track, or be left out, not {after!r}")
@@ -1757,6 +1913,14 @@ def check_add(reading: dict[str, Any], request: AddRequest) -> Addition:
                        "output: add the plugin to a channel")
     if name in chains:
         raise Conflict(f"{name!r} is a track of the running rig; give the processor another name", "name_taken")
+    for asked in (name, request.copy):
+        owner = next((t for t in chains if asked in (t + rigfile.SEND_SUFFIX, t + rigfile.RIGHT_SEND_SUFFIX)), None)
+        if asked is not None and owner is not None and _track_of(chains, asked) is None:
+            # A channel's send that it has not got (yet): a right send is
+            # added by a pan (#141), and a plugin by its name would be taken
+            # for it (#368's review).
+            raise Conflict(f"{asked!r} is the name of {owner}'s send to the master, which a pan adds: "
+                           "give the processor another name", "name_taken")
     holder = _track_of(chains, name)
     if holder is not None:
         what = "give a 'name'" if not request.named else "give another name"
@@ -2050,6 +2214,11 @@ class Live:
     # None (or a stand-in without it) is no such question: a stopped Sushi
     # then takes `LIVE_TIMEOUT` to be called not answering, as before.
     answers: Callable[[], None] | None = None
+    # -- a channel at the centre panned live (#141): (c, track, left gain,
+    # right gain, bypassed) -> None, its right send added and its send made
+    # the left (`live.add_live_right_send`). None (or a stand-in without
+    # it) is "only by the rig file and a restart".
+    add_send: Callable[[Any, str, float, float, bool], None] | None = None
 
     @classmethod
     def at(cls, address: str = DEFAULT_GRPC_ADDRESS) -> "Live":
@@ -2090,6 +2259,8 @@ class Live:
             tuner_find=m.find_tuner,  # #58
             tuner_read=m.read_tuner,
             answers=functools.partial(m.answers, address),  # B2c
+            add_send=lambda c, track, left, right, bypassed: m.add_live_right_send(  # #141
+                track, left, right, bypassed, address, c),
         )
 
 
@@ -2275,6 +2446,13 @@ class Agent:
         self.started = clock()
         self.started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self.last_error: dict[str, Any] | None = None
+        # The channels whose file mute could not be checked after the start
+        # (#141, `_muted_sends_after_start`), until each is next muted or
+        # unmuted live: a save keeps the file's mute for them.
+        self._mute_unsure: set[str] = set()
+        # The live log's index from which undo may reach (`pick_undo`): the
+        # first entry since the rig was last started or stopped.
+        self._undo_floor = 0
         self.busy = None  # the lifecycle command running, if one is (a property: a change is pushed)
         self._lock = asyncio.Lock()  # lifecycle: one command at a time
         self._live_lock = asyncio.Lock()  # live: one change at a time; waits, not 409. Reads do not take it
@@ -2285,6 +2463,13 @@ class Agent:
         # hours of knob moves ago. Cut at each save or switch, so it holds only
         # the running rig's own chain edits since then.
         self._chain_log: list[dict[str, Any]] = []
+        # The log's entries that added a channel's right send live (#141,
+        # `_live_right_sends`), kept apart from the log for the same reason
+        # (#368's delta review: 500 knob moves after a pan, trimming lost
+        # it). Emptied at each switch, which reloads the rig's sends, and at
+        # each start or stop, which `since` cuts anyway, so it stays a few
+        # entries; not at a save, which leaves them on the rig.
+        self._right_log: list[dict[str, Any]] = []
         self._trimmed = 0  # entries dropped from the front, so log[i] has index _trimmed + i
         # One Undo (#209): what the page's Undo button steps back through,
         # newest last; see history.py and the "One Undo" block.
@@ -2409,6 +2594,9 @@ class Agent:
         app.router.add_post("/live/parameter", self.live_parameter)
         app.router.add_post("/live/parameters", self.live_parameters)
         app.router.add_post("/live/bypass", self.live_bypass)
+        app.router.add_post("/live/level", self.live_level)  # a channel in the mix (#141)
+        app.router.add_post("/live/pan", self.live_pan)
+        app.router.add_post("/live/mute", self.live_mute)
         app.router.add_post("/live/move", self.live_move)
         app.router.add_post("/live/undo", self.live_undo)
         app.router.add_get("/tuner", self.tuner_route)  # the guitar's tuner (#58)
@@ -2775,7 +2963,11 @@ class Agent:
         started = outcome if outcome.ok else back
         if started is not None:
             # A rig started or stopped afresh: no master is left down by a
-            # dip, and the block pw-top measured belonged to the run before.
+            # dip, and the block pw-top measured belonged to the run before;
+            # and nothing before it is undone live (`pick_undo`'s floor), nor
+            # a right send added live counted as still on the rig.
+            self._undo_floor = self._trimmed + len(self.log)
+            self._right_log.clear()
             self._master_back()
             self._master_capped = None
             self._block_s = None
@@ -2808,7 +3000,65 @@ class Agent:
                 outcome = Outcome(False, outcome.returncode, outcome.stdout, outcome.stderr.strip() + restored)
         if started is not None and args[:1] in (["up"], ["restart"]):
             await self._muted_after_start()
+            await self._muted_sends_after_start()
         return outcome, args
+
+    async def _muted_sends_after_start(self) -> None:
+        """Each send the running config loads bypassed, a muted channel's
+        (#141, `muted_sends`), read once the rig is up and bypassed where
+        Sushi does not hold it so, read back (`set_live_bypass`). Nothing is
+        logged: it is the file's mute, not a change. Every send is checked,
+        one that fails not stopping the rest (#368's review). A send found
+        not held and bypassed here is said on stderr; one that cannot be
+        checked or bypassed is said on stderr and in /health (kind "mute"),
+        beside a failure already there rather than over it (Mute all's, a
+        lifecycle failure's): a muted channel that may be heard. Its channel
+        is `_mute_unsure` until its mute is next set live, and a save keeps
+        the file's mute for it (`rigfile.fold_state`).
+        A live switch needs none: its verification compares every bypass
+        the next config states (`verify.diff_state`)."""
+        self._mute_unsure = set()
+        before = self.last_error  # `_sushi` remembers each failure over it: put back below
+        try:
+            state = await asyncio.to_thread(self.switching.read_state) or {}
+            config = await asyncio.to_thread(self._read_running_config, state)
+            names = muted_sends(config)
+        except Exception:  # noqa: BLE001 -- no state file or config: nothing known to be muted
+            return
+        if not names:
+            return
+        owners = send_channels(config)
+        origin = _MidiOrigin("agent", "mute")
+        failed: list[tuple[str, str]] = []
+        try:
+            async with self._connected(origin) as controller:
+                for name in names:
+                    try:
+                        reading = await self._sushi(origin, self.live.bypass, controller, name, reading=True)
+                        if check_bypass(reading, name) is not True:
+                            await self._sushi(origin, self.live.set_bypass, controller, name, True, reading=False)
+                            print(f"sushi-rig agent: {name} is muted in the rig file and Sushi did not hold it "
+                                  "bypassed after the start: bypassed now", file=sys.stderr, flush=True)
+                    except Exception as exc:  # noqa: BLE001 -- said below; the next send is still checked
+                        failed.append((name, exc.reason if isinstance(exc, web.HTTPException)
+                                       else f"{type(exc).__name__}: {exc}"))
+                        if isinstance(exc, web.HTTPGatewayTimeout):
+                            raise  # a call still inside the connection: no more on it
+        except Exception as exc:  # noqa: BLE001 -- no connection, or a timeout: the rest unchecked
+            reason = exc.reason if isinstance(exc, web.HTTPException) else f"{type(exc).__name__}: {exc}"
+            done = {name for name, _ in failed}
+            failed += [(name, f"not checked: {reason}") for name in names if name not in done]
+        if not failed:
+            return
+        self._mute_unsure = {owners.get(name, name) for name, _ in failed}
+        said = "; ".join(f"{name} is muted in the rig file, and could not be checked or bypassed after the "
+                         f"start ({reason}): its channel may be heard" for name, reason in failed)
+        print(f"sushi-rig agent: {said}", file=sys.stderr, flush=True)
+        if before is None:
+            self._remember(["mute"], said, kind="mute")
+        else:
+            self.last_error = before
+            before.setdefault("also", []).append(said)
 
     async def _muted_after_start(self) -> None:
         """A run the state file says is muted (Mute all, #224, `up --muted`)
@@ -2963,7 +3213,7 @@ class Agent:
                 # Not held yet, where a refusal is certain: the page says
                 # "not confirmed" for this code alone (#359's review).
                 error.agent_code = "not_held"
-            raise error
+            raise error from exc  # the cause kept: a right send's `LiveDoubled` holds a dip down
         except Exception as exc:  # noqa: BLE001 -- said, with its type, never swallowed
             message = " ".join(f"{type(exc).__name__}: {exc}".split())  # one line
             gone = sushi_unreachable(exc)
@@ -3149,6 +3399,12 @@ class Agent:
                 self._refuse_while_busy()
                 yield controller
 
+    def _live_right_sends(self, state: dict[str, Any]) -> set[str]:
+        """The channels whose right send a pan added live and is still on
+        the rig of `state` (the state file), the run's start its `since`:
+        however many changes have been logged since (`_right_log`)."""
+        return right_sends_added(self._right_log, since=state.get("started_at"))
+
     def _record(self, op: str, args: dict[str, Any], previous: Any, **marks: int) -> dict[str, Any]:
         """Append one entry (`marks`: `undoes` or `stale`, see `log_entry`)."""
         entry = log_entry(
@@ -3164,6 +3420,10 @@ class Agent:
             self._chain_log.append(entry)
             if op in ("rig", "save"):
                 del self._chain_log[:-1]
+        if op == "rig":
+            self._right_log.clear()
+        elif _added_a_right_send(entry):
+            self._right_log.append(entry)
         before = len(self.log)
         trim_log(self.log, self.log_limit)
         self._trimmed += before - len(self.log)
@@ -3227,6 +3487,9 @@ class Agent:
             "processors": processors,
             "tracks": rig.get("tracks", {}),
             "parameter_info": rig.get("parameter_info", {}),
+            # Each channel's level, pan and mute (#141), from its one send or
+            # two: what POST /live/level, /live/pan and /live/mute set.
+            "mix": mixes(rig.get("tracks", {}), processors),
         })
 
     def _hide_dip(self, processors: Any, before: float | None, dips_before: int) -> Any:
@@ -3316,7 +3579,22 @@ class Agent:
             await self.sleep(wait)
             yield said
         except BaseException as exc:
-            problem = await self._undip(request, controller, level, said, started, asked=asked)
+            if said.get("hold"):
+                # The body left the rig so that bringing the master back
+                # would be heard wrong (a right send that may double a
+                # channel, #368's review): it stays down, said as one a dip
+                # could not put back is, until the rig is restarted.
+                problem = (f"the master volume is left down, since {said['hold']}: restart the rig, and the "
+                           "master comes back with it")
+                said.update(restored=False, why=problem)
+                print(f"sushi-rig agent: {problem}", file=sys.stderr, flush=True)
+                self._remember([getattr(request, "method", "MIDI"), getattr(request, "path", "")], problem,
+                               kind="master")
+                self._master_down = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                     "message": problem, "level": level}
+                self._dip_left = None
+            else:
+                problem = await self._undip(request, controller, level, said, started, asked=asked)
             if problem and isinstance(exc, web.HTTPException):
                 # The edit's failure and the master's both, in one answer: a
                 # silent master after a failed add must not read as the add's
@@ -3418,15 +3696,19 @@ class Agent:
 
     async def _apply_parameter(
         self, request, controller, processor: str, parameter: str, value: float,
-        *, expect: Callable[[Any], None] | None = None, dry_run: bool = False,
+        *, expect: Callable[[Any], None] | None = None, dry_run: bool = False, alone: bool = False,
     ) -> float:
         """Set one parameter and return the value it replaced. The master
         volume's top and the limiter's fixed settings (#137) are refused
         here, before Sushi is asked anything, so that every path that sets a
-        parameter (the routes, an undo, a switch's step) is held to them."""
+        parameter (the routes, an undo, a switch's step) is held to them.
+        `alone`, for a route: one of a channel's two sends is refused
+        (`_refuse_one_side`, #141)."""
         _refuse_fixed(processor, {parameter: value})
         reading = await self._sushi(
             request, self.live.parameter, controller, processor, parameter, reading=True)
+        if alone:
+            self._refuse_one_side(reading, processor)
         previous = check_parameter(reading, processor, parameter)
         if expect:
             expect(previous)
@@ -3441,7 +3723,7 @@ class Agent:
 
     async def _apply_parameters(
         self, request, controller, processor: str, values: dict[str, float],
-        *, expect: Callable[[Any], None] | None = None, dry_run: bool = False,
+        *, expect: Callable[[Any], None] | None = None, dry_run: bool = False, alone: bool = False,
     ) -> dict[str, float]:
         """Set several of one processor's parameters, all or none, and return
         the values they replaced. Every one is read and checked before any
@@ -3461,6 +3743,8 @@ class Agent:
         for parameter in values:
             reading = await self._sushi(
                 request, self.live.parameter, controller, processor, parameter, reading=True)
+            if alone:
+                self._refuse_one_side(reading, processor)  # #141, as `_apply_parameter`'s
             previous[parameter] = check_parameter(reading, processor, parameter)
         if expect:
             expect(previous)
@@ -3530,15 +3814,17 @@ class Agent:
 
     async def _apply_bypass(
         self, request, controller, processor: str, bypassed: bool,
-        *, expect: Callable[[Any], None] | None = None, dry_run: bool = False,
+        *, expect: Callable[[Any], None] | None = None, dry_run: bool = False, alone: bool = False,
     ) -> bool | None:
         """Bypass or un-bypass one processor and return the state it replaced.
         The master's limiter is never bypassed (#137); un-bypassing it is
-        allowed, since that puts it right."""
+        allowed, since that puts it right. `alone` as `_apply_parameter`'s."""
         why = limiter_problem(processor, bypassed=bypassed) or rigfile.tuner_problem(processor, bypassed=bypassed)
         if why:
             raise AgentError(why)
         reading = await self._sushi(request, self.live.bypass, controller, processor, reading=True)
+        if alone:
+            self._refuse_one_side(reading, processor)
         previous = check_bypass(reading, processor)
         if expect:
             expect(previous)
@@ -3585,7 +3871,7 @@ class Agent:
             raise web.HTTPBadRequest(reason=str(exc))
         async with self._connected_for_a_change(request) as controller:
             try:
-                previous = await self._apply_parameter(request, controller, processor, parameter, value)
+                previous = await self._apply_parameter(request, controller, processor, parameter, value, alone=True)
             except AgentError as exc:
                 raise web.HTTPBadRequest(reason=str(exc))
             entry = self._record(
@@ -3606,7 +3892,7 @@ class Agent:
             raise web.HTTPBadRequest(reason=str(exc))
         async with self._connected_for_a_change(request) as controller:
             try:
-                previous = await self._apply_parameters(request, controller, processor, values)
+                previous = await self._apply_parameters(request, controller, processor, values, alone=True)
             except AgentError as exc:
                 raise web.HTTPBadRequest(reason=str(exc))
             entry = self._record("parameters", {"processor": processor, "parameters": values}, previous)
@@ -3620,11 +3906,244 @@ class Agent:
             raise web.HTTPBadRequest(reason=str(exc))
         async with self._connected_for_a_change(request) as controller:
             try:
-                previous = await self._apply_bypass(request, controller, processor, bypassed)
+                previous = await self._apply_bypass(request, controller, processor, bypassed, alone=True)
             except AgentError as exc:
                 raise web.HTTPBadRequest(reason=str(exc))
             entry = self._record("bypass", {"processor": processor, "bypassed": bypassed}, previous)
         return web.json_response({"ok": True, **entry})
+
+    # ------------------------------------------------- a channel in the mix (#141)
+    #
+    # A channel's level, pan and mute are its sends': one send at the centre,
+    # two (`<channel>_send`, the left, and `<channel>_send_r`) once panned,
+    # their gains on Sushi's own pan law (`rigfile.side_gains`). These routes
+    # set them together, read back, logged as one change each (`op`
+    # "level", "pan", "mute") and undone as one. A send of a channel with two
+    # is not set alone (`_refuse_one_side`): one side's gain is half a pan.
+
+    async def live_level(self, request):
+        """`{"channel", "level"}`, dB: the channel's level at its pan."""
+        return await self._live_mix(request, "level")
+
+    async def live_pan(self, request):
+        """`{"channel", "pan"}`, -100 (left) to 100 (right), a whole
+        percentage, at its level. A
+        channel at the centre with one send gets its right send, added
+        inside the master's dip (`Live.add_send`); one brought back to the
+        centre keeps both until the rig reloads, and a save writes no pan."""
+        return await self._live_mix(request, "pan")
+
+    async def _live_mix(self, request, op: str):
+        try:
+            channel, value = mix_request(await self._json_body(request), op)
+        except AgentError as exc:
+            raise web.HTTPBadRequest(reason=str(exc))
+        async with self._connected_for_a_change(request) as controller:
+            # Read under the lock (#368's review): an assignment landing
+            # between the look and the set is not missed.
+            pedal = await self._pedal_of(channel, op)
+            if pedal:
+                raise _conflict(pedal, "pedal")
+            try:
+                mix = await self._read_mix(request, controller, channel)
+                level, pan = (value, mix["pan"]) if op == "level" else (mix["level"], value)
+                await self._apply_mix(request, controller, mix, level, pan)
+            except AgentError as exc:
+                raise web.HTTPBadRequest(reason=str(exc))
+            entry = self._record(op, {"channel": channel, "level": level, "pan": pan}, mix_before(mix))
+        return web.json_response({"ok": True, **entry, **_dip_answer(request)})
+
+    async def live_mute(self, request):
+        """`{"channel", "muted"}`: every send of the channel bypassed, or
+        none, their gain kept (#210's mute, on one send or two)."""
+        try:
+            channel, muted = mix_request(await self._json_body(request), "muted")
+        except AgentError as exc:
+            raise web.HTTPBadRequest(reason=str(exc))
+        async with self._connected_for_a_change(request) as controller:
+            try:
+                previous, sends = await self._apply_mute(request, controller, channel, muted)
+            except AgentError as exc:
+                raise web.HTTPBadRequest(reason=str(exc))
+            entry = self._record("mute", {"channel": channel, "muted": muted, "sends": sends}, previous)
+        return web.json_response({"ok": True, **entry})
+
+    async def _pedal_of(self, channel: str, op: str) -> str | None:
+        """Why `channel`'s `op` (a level or pan) is not set live, where a
+        pedal drives it, else None. A pedal's mapping is on the sends as the
+        rig file compiled them (#191, #267): a level or pan set here would
+        be its position's until the next value, and a right send added live
+        has none."""
+        pedal = (await self._pedal_channels()).get(channel)
+        if pedal is None:
+            return None
+        return (f"{channel}'s level is the {pedal} pedal's, so its {op} is not set live: set `{op}:` on "
+                f"{channel} in the rig file and restart the rig, and the pedal follows it")
+
+    async def _pedal_channels(self) -> dict[str, str]:
+        """`pedal_channels` of the running rig's config, {} where it will not read."""
+        try:
+            state = await asyncio.to_thread(self.switching.read_state) or {}
+        except Exception:  # noqa: BLE001 -- no state: no running config, no pedal to know of
+            return {}
+        return pedal_channels(await asyncio.to_thread(self._read_running_config, state))
+
+    @staticmethod
+    def _channel_of(reading: dict[str, Any], channel: str) -> list[str]:
+        """The chain of `channel` on the running rig, or `AgentError`."""
+        chains = reading.get("chains") or {}
+        if channel in (rigfile.MASTER, rigfile.TUNER_TRACK) or channel not in chains:
+            names = sorted(t for t in chains if t not in (rigfile.MASTER, rigfile.TUNER_TRACK))
+            raise AgentError(f"the running rig has no channel {channel!r}: it has {names}")
+        if channel + rigfile.SEND_SUFFIX not in chains[channel]:
+            raise AgentError(f"{channel!r} has no send ({channel}{rigfile.SEND_SUFFIX}): it is not in the mix")
+        return list(chains[channel])
+
+    async def _read_mix(self, origin, controller, channel: str) -> dict[str, Any]:
+        """`channel_mix` of `channel` as Sushi holds it, with its `chains`."""
+        send, right = channel + rigfile.SEND_SUFFIX, channel + rigfile.RIGHT_SEND_SUFFIX
+        reading = await self._sushi(origin, self.live.parameter, controller, send, "gain", reading=True)
+        chain = self._channel_of(reading, channel)
+        gains = [check_parameter(reading, send, "gain")]
+        if right in chain:
+            other = await self._sushi(origin, self.live.parameter, controller, right, "gain", reading=True)
+            gains.append(check_parameter(other, right, "gain"))
+        for name, gain in zip((send, right), gains):
+            if not _number(gain):
+                raise AgentError(f"Sushi would not say {name}'s gain, so {channel}'s place in the mix is not known")
+        mix = channel_mix(channel, gains[0], gains[1] if len(gains) > 1 else None)
+        mix["chains"] = reading.get("chains") or {}
+        mix["gains"] = dict(zip(mix["sends"], gains))
+        return mix
+
+    async def _apply_mix(self, origin, controller, mix: dict[str, Any], level: float, percent: int) -> None:
+        """Set a channel read by `_read_mix` to `level` dB at `percent`, its
+        pan as the agent says one: its one send's gain at the centre, or
+        both sides' (`rigfile.side_gains`) together, read back; a channel
+        with one send panned gets its right send first, inside the master's
+        dip. A pan whose louder side would be over the send's top is
+        `AgentError`."""
+        channel, sends = mix["channel"], mix["sends"]
+        pan = rigfile.pan_fraction(percent)
+        problem = rigfile.pan_problem(level, pan) if pan else None
+        if problem:
+            raise AgentError(f"{channel}: {problem}")
+        if len(sends) == 1 and pan == 0.0:
+            await self._sushi(origin, self.live.set_parameter, controller, sends[0], "gain",
+                              rigfile.level_to_gain(level), reading=False)
+            return
+        left, right = rigfile.side_gains(level, pan)
+        if len(sends) == 1:
+            add = getattr(self.live, "add_send", None)
+            if add is None:
+                raise _conflict(f"panning {channel} adds its second send, which this agent cannot do live: "
+                                f"set `pan:` on {channel} in the rig file and restart the rig", "restart")
+            reading = await self._sushi(origin, self.live.bypass, controller, sends[0], reading=True)
+            muted = check_bypass(reading, sends[0]) is True
+            async with self._dip(origin, controller, mix["chains"]) as dipped:
+                try:
+                    await self._sushi(origin, add, controller, channel, left, right, muted, reading=False)
+                except web.HTTPException as exc:
+                    if isinstance(exc.__cause__, LiveDoubled):
+                        dipped["hold"] = f"{channel} may be heard twice on the right"
+                    raise
+            return
+        changes = [(sends[0], "gain", left), (sends[1], "gain", right)]
+        together = getattr(self.live, "set_parameters", None)
+        try:
+            if callable(together):
+                await self._sushi(origin, together, controller, changes, reading=False)
+                return
+            for processor, parameter, value in changes:
+                await self._sushi(origin, self.live.set_parameter, controller, processor, parameter, value,
+                                  reading=False)
+        except web.HTTPException as exc:
+            if getattr(exc, "pending", None) is not None:
+                raise  # a call still running: nothing more through the stuck connection
+            await self._put_back_gains(origin, controller, channel, mix["gains"], exc)
+
+    async def _put_back_gains(self, origin, controller, channel: str, gains: dict[str, float],
+                              exc: web.HTTPException) -> None:
+        """A level or pan on two sends that failed part-way (#368's review):
+        each send's gain put back as `_read_mix` read it, so the channel is
+        not left half panned without saying so, and `exc` raised in its own
+        class with what became of it. One that cannot be put back makes it
+        `not_held`: the rig may not be as it was."""
+        stuck = []
+        for send, gain in gains.items():
+            try:
+                await self._sushi(origin, self.live.set_parameter, controller, send, "gain", gain, reading=False)
+            except web.HTTPException as again:
+                _keep_pending(origin, again)
+                stuck.append(f"{send} ({again.reason})")
+                if getattr(again, "pending", None) is not None:
+                    break  # nothing more through the stuck connection
+        said = (f"{' and '.join(gains)} were put back as they were" if not stuck else
+                f"{', '.join(stuck)} could not be put back, so {channel} may be half panned: read /live")
+        combined = type(exc)(reason=f"{exc.reason}; {said}")
+        for kept in ("agent_code", "agent_extra"):
+            if hasattr(exc, kept):
+                setattr(combined, kept, getattr(exc, kept))
+        if stuck:
+            combined.agent_code = "not_held"
+        raise combined from exc
+
+    async def _apply_mute(
+        self, origin, controller, channel: str, muted: bool,
+        *, expect: Callable[[Any], None] | None = None, dry_run: bool = False,
+    ) -> tuple[bool | None, list[str]]:
+        """Bypass every send of `channel`, or none, and return the left
+        send's state before, and the sends. A second send that fails puts the first back,
+        where Sushi is answering, so a channel is never left half muted and
+        unlogged without saying so."""
+        send, right = channel + rigfile.SEND_SUFFIX, channel + rigfile.RIGHT_SEND_SUFFIX
+        reading = await self._sushi(origin, self.live.bypass, controller, send, reading=True)
+        chain = self._channel_of(reading, channel)
+        previous = check_bypass(reading, send)
+        sends = [send] + ([right] if right in chain else [])
+        if expect:
+            expect(previous)
+        if dry_run:
+            return previous, sends
+        for index, name in enumerate(sends):
+            try:
+                await self._sushi(origin, self.live.set_bypass, controller, name, muted, reading=False)
+            except web.HTTPException as exc:
+                if index and getattr(exc, "pending", None) is None and isinstance(previous, bool):
+                    stuck = None
+                    try:
+                        await self._sushi(origin, self.live.set_bypass, controller, send, previous, reading=False)
+                        said = f"{send} was put back as it was"
+                    except web.HTTPException as again:
+                        # A put-back that timed out leaves its call running:
+                        # kept on the request, for the connection's close.
+                        _keep_pending(origin, again)
+                        stuck = again
+                        said = f"{send} could not be put back ({again.reason}): read /live"
+                    combined = type(exc)(reason=f"{name}: {exc.reason}; {said}")
+                    # Its code with it (`not_held`: the second send may yet
+                    # be bypassed, so the rig may not be as it was), as the
+                    # dip's rewrap keeps it; and `not_held` where the first
+                    # could not be put back: half muted (#368's review).
+                    for kept in ("agent_code", "agent_extra"):
+                        if hasattr(exc, kept):
+                            setattr(combined, kept, getattr(exc, kept))
+                    if stuck is not None:
+                        combined.agent_code = "not_held"
+                    raise combined from exc
+                raise
+        self._mute_unsure.discard(channel)  # set now, as the page asked: a save can read it
+        return previous, sends
+
+    def _refuse_one_side(self, reading: dict[str, Any], processor: str) -> None:
+        """409 `two_sends` for a set of one send of a channel that has two
+        (#141): one side's gain or bypass alone is half a pan or half a mute."""
+        for track, chain in (reading.get("chains") or {}).items():
+            if (processor in (track + rigfile.SEND_SUFFIX, track + rigfile.RIGHT_SEND_SUFFIX)
+                    and track + rigfile.RIGHT_SEND_SUFFIX in (chain or [])):
+                raise _conflict(
+                    f"{processor!r} is one of {track!r}'s two sends, which carry its level, pan and mute "
+                    f"together: set them with POST /live/level, /live/pan or /live/mute", "two_sends")
 
     async def live_move(self, request):
         """Move one processor a step earlier ("up") or later ("down") in its
@@ -3653,19 +4172,97 @@ class Agent:
     # How undo puts each op back: (previous, state) -- what the undo replaced,
     # and the state it set. `args` is `undo_inverse`'s, the route's own words.
 
+    async def _undo_mix(self, request, controller, undone, args, dry_run):
+        pedal = await self._pedal_of(args["channel"], undone["op"])
+        if pedal:
+            raise PedalUndo(f"cannot undo the {undone['op']} of {args['channel']!r}: {pedal}")
+        mix = await self._read_mix(request, controller, args["channel"])
+        check_undo_mix(undone, mix)
+        if not dry_run:
+            await self._apply_mix(request, controller, mix, args["level"], args["pan"])
+        return mix_before(mix), args
+
+    async def _undo_mute(self, request, controller, undone, args, dry_run):
+        left = undone["args"]["muted"]
+
+        def still(current: Any) -> None:
+            if current is not left:
+                raise StaleUndo(f"cannot undo the mute of {args['channel']!r}: it is no longer as the change "
+                                f"left it (muted is now {current!r}, the change left {left!r})")
+
+        previous, sends = await self._apply_mute(request, controller, args["channel"], args["muted"],
+                                                 expect=still, dry_run=dry_run)
+        return previous, {**args, "sends": sends}
+
+    async def _one_side_now(self, request, controller, processor: str) -> str | None:
+        """The channel whose send `processor` is, where that channel has two
+        sends now (#141), else None: an older entry on its one send, from
+        before it was panned live, is undone as the channel's level or mute."""
+        if not processor.endswith(rigfile.SEND_SUFFIX):
+            return None
+        channel = processor[: -len(rigfile.SEND_SUFFIX)]
+        reading = await self._sushi(request, self.live.bypass, controller, processor, reading=True)
+        chain = (reading.get("chains") or {}).get(channel) or []
+        return channel if channel + rigfile.RIGHT_SEND_SUFFIX in chain else None
+
     async def _undo_parameter(self, request, controller, undone, args, dry_run):
+        processor, parameter = args["processor"], args["parameter"]
+        channel = await self._one_side_now(request, controller, processor)
+        if channel is not None:
+            return await self._undo_one_side(request, controller, channel, processor,
+                                             {parameter: undone["args"]["value"]}, {parameter: args["value"]},
+                                             dry_run), args
         previous = await self._apply_parameter(
-            request, controller, args["processor"], args["parameter"], args["value"],
+            request, controller, processor, parameter, args["value"],
             expect=lambda current: check_undo_state(undone, current), dry_run=dry_run)
         return previous, args
 
     async def _undo_parameters(self, request, controller, undone, args, dry_run):
+        processor = args["processor"]
+        channel = await self._one_side_now(request, controller, processor)
+        if channel is not None:
+            gain = await self._undo_one_side(request, controller, channel, processor,
+                                             dict(undone["args"]["parameters"]), dict(args["parameters"]),
+                                             dry_run)
+            return {"gain": gain}, args
         previous = await self._apply_parameters(
-            request, controller, args["processor"], args["parameters"],
+            request, controller, processor, args["parameters"],
             expect=lambda current: check_undo_state(undone, current), dry_run=dry_run)
         return previous, args
 
+    async def _undo_one_side(self, request, controller, channel: str, processor: str,
+                             left: dict[str, Any], back: dict[str, Any], dry_run: bool) -> float:
+        """An older change of a channel's one send, undone once the channel
+        has two (#141): a gain alone is the channel's level then, put back
+        as a level at the pan it has now, `StaleUndo` if the level moved
+        since; any other parameter of the send (its channels, say) is
+        `StaleUndo`, since putting back one side's would undo half of what
+        the pan set. Returns the send's gain before, as the entry's
+        `previous`."""
+        if set(back) != {"gain"}:
+            raise StaleUndo(
+                f"cannot undo the change of {processor!r} ({', '.join(sorted(back))}): {channel} has two sends "
+                f"now, and putting back one of them alone would undo half of its pan; set its level, pan and "
+                f"mute with POST /live/level, /live/pan and /live/mute, or load the rig again")
+        pedal = await self._pedal_of(channel, "level")
+        if pedal:
+            raise PedalUndo(f"cannot undo the change of {processor!r}, {channel}'s level then: {pedal}")
+        mix = await self._read_mix(request, controller, channel)
+        was = rigfile.gain_to_level(left["gain"])
+        if abs(mix["level"] - was) > MIX_TOLERANCE_DB:
+            raise StaleUndo(
+                f"cannot undo the change of {processor!r}: {channel} is no longer at the level it left (it is "
+                f"now {mix['level']:g} dB, the change left {was:g} dB)")
+        if not dry_run:
+            await self._apply_mix(request, controller, mix, rigfile.gain_to_level(back["gain"]), mix["pan"])
+        return rigfile.level_to_gain(mix["level"])
+
     async def _undo_bypass(self, request, controller, undone, args, dry_run):
+        channel = await self._one_side_now(request, controller, args["processor"])
+        if channel is not None:
+            # The channel's mute when it had one send (#141): every send now.
+            return await self._undo_mute(request, controller, {"args": {"muted": undone["args"]["bypassed"]}},
+                                         {"channel": channel, "muted": args["bypassed"]}, dry_run)
         previous = await self._apply_bypass(
             request, controller, args["processor"], args["bypassed"],
             expect=lambda current: check_undo_state(undone, current), dry_run=dry_run)
@@ -3853,6 +4450,7 @@ class Agent:
                     "parameter": self._undo_parameter, "parameters": self._undo_parameters,
                     "bypass": self._undo_bypass,
                     "move": self._undo_move, "add": self._undo_add, "remove": self._undo_remove,
+                    "level": self._undo_mix, "pan": self._undo_mix, "mute": self._undo_mute,  # #141
                 }[undone["op"]](request, controller, undone, args, skip)
             except AgentError as exc:
                 if not skip:
@@ -3860,6 +4458,8 @@ class Agent:
                             'send {"skip": true}')
                     if isinstance(exc, StaleUndo):
                         raise _conflict(hint, "stale")
+                    if isinstance(exc, PedalUndo):
+                        raise _conflict(hint, "pedal")
                     if isinstance(exc, Unconfirmed):
                         self._unconfirmed(request, hint)
                     raise web.HTTPBadRequest(reason=hint)
@@ -3887,7 +4487,7 @@ class Agent:
         409 `nothing_to_undo` with the reason (skip included: a switch is not
         an entry that could not be undone, it is the end of what can be)."""
         try:
-            return pick_undo(self.log, self._trimmed)
+            return pick_undo(self.log, self._trimmed, self._undo_floor)
         except UndoBarrier as exc:
             raise _conflict(str(exc), "nothing_to_undo")
 
@@ -5447,13 +6047,13 @@ class Agent:
 
     def _midi_pedal_changes(self, action: Any, value: int) -> list[tuple[str, str, float]]:
         """The sets a pedal at `value` makes, in the order they are sent: a
-        volume's send to what its heel binding gives (`Binding.gain_at`), or
-        a blend's two sends, the heel channel's first (`Binding.blend_at`).
-        Pure."""
+        volume's send to what its heel binding gives (`Binding.snap_at`), or
+        a blend's two sends, the heel channel's first (`Binding.blend_at`),
+        and a panned channel's right send after its left (#141). Pure."""
         binding = action.binding
         if binding.action == "blend":
             return [(processor, "gain", gain) for processor, gain in binding.blend_at(value)]
-        return [(action.processor, "gain", binding.gain_at(value))]
+        return [(processor, "gain", gain) for processor, gain in binding.snap_at(value)]
 
     async def _midi_set_pedal(self, origin: Any, controller: Any, changes: list[tuple[str, str, float]]) -> None:
         """`changes` sent to Sushi in their order, through the live path
@@ -5808,12 +6408,42 @@ class Agent:
         after the send, and it silenced only the channel's stem (heard on the
         laptop, 2026-11-23). The send's `gain`, which a volume pedal drives,
         is not touched, so the two do not fight. The channel's stem, its own
-        output after the send, still plays."""
+        output after the send, still plays.
+
+        A panned channel's two sends (#141) are looked up as it acts, on the
+        running rig, since a pan set live adds one: both are bypassed or
+        neither (`_apply_mute`), logged as one `op: "mute"`. Whether it is
+        muted now is read from both (#368's review): where they disagree
+        (one bypassed, after a mute that failed part-way) it is neither, so
+        a switch that says its state sets both, and a toggle mutes, the
+        side that leaves nothing half heard. A channel with one send is the
+        bypass it always was, logged as before."""
         send = action.track + rigfile.SEND_SUFFIX
-        if isinstance(action, midi_listener.SetMute):
-            await self._midi_bypass(origin, midi_listener.SetBypass(action.control, send, action.muted))
-        else:
-            await self._midi_bypass(origin, midi_listener.ToggleBypass(action.control, send))
+        right = action.track + rigfile.RIGHT_SEND_SUFFIX
+        want = action.muted if isinstance(action, midi_listener.SetMute) else None
+        async with self._connected_for_a_change(origin) as controller:
+            reading = await self._sushi(origin, self.live.bypass, controller, send, reading=True)
+            previous = check_bypass(reading, send)
+            chain = (reading.get("chains") or {}).get(action.track) or []
+            if right not in chain:
+                muted = midi_listener.next_bypass(previous, want)
+                if muted == previous:
+                    return
+                await self._sushi(origin, self.live.set_bypass, controller, send, muted, reading=False)
+                self._midi_logged(
+                    self._record("bypass", {"processor": send, "bypassed": muted}, previous), action.control)
+                return
+            other = check_bypass(await self._sushi(origin, self.live.bypass, controller, right, reading=True), right)
+            if {previous, other} == {True, False}:
+                previous, muted = None, True if want is None else want
+            else:
+                previous = previous if previous == other else None
+                muted = midi_listener.next_bypass(previous, want)
+            if muted == previous:
+                return
+            _, sends = await self._apply_mute(origin, controller, action.track, muted)
+            self._midi_logged(self._record("mute", {"channel": action.track, "muted": muted, "sends": sends},
+                                           previous), action.control)
 
     async def _midi_switch(self, action: Any) -> None:
         """Switch to rig `action.rig` by the path `POST /rig/switch` takes
@@ -6095,6 +6725,9 @@ class Agent:
         async with self._live_lock:
             refusal = rigfile_refusal(state, self.log)
             edits = live_edits(self._chain_log, since=state.get("started_at"))
+            # The right sends a pan added live (#368's review): not edits a
+            # save folds, but on the rig until it reloads.
+            edits["right_sends"] = self._live_right_sends(state)
 
             def work() -> dict[str, Any]:
                 try:
@@ -7781,6 +8414,11 @@ class Agent:
                         "amp": amp_said,
                         **({"master": master_said} if master_said else {}),
                     }
+                    if kept.get("notes"):
+                        # A channel's level, pan or mute the capture could not
+                        # say, kept as the file had it (#141's review).
+                        answer["kept"] = list(kept["notes"])
+                        answer["note"] += "; " + "; ".join(kept["notes"])
                     if created:
                         failure, pending = await self._save_as_running(state, out.stem)
                         if pending:
@@ -7903,8 +8541,12 @@ class Agent:
         def write() -> tuple[Path, dict[str, Any] | None, bytes]:
             if kept is not None:  # what the file held, for Undo (#209)
                 kept["before"] = target.read_bytes() if target.exists() else None
+            notes: list[str] = []
             out = save_rig(target.stem, source, amp_model=model, amp_parameters=parameters, state=captured,
-                           edits=edits, machine_file=Path(machine) if machine else None)
+                           edits=edits, machine_file=Path(machine) if machine else None,
+                           unsure_mute=frozenset(self._mute_unsure), notes=notes)
+            if kept is not None and notes:
+                kept["notes"] = notes  # what the file kept that the capture could not say (#141)
             written = out.read_bytes()
             if state is not None and kept is not None and out == source:
                 kept["played"] = self._stamp_after_write(state, kept.get("before"), written)
@@ -10112,7 +10754,7 @@ class Agent:
         undone, refused = 0, []
         while entry["indices"] and self.history.newest() is entry:
             try:
-                picked = pick_undo(self.log, self._trimmed)
+                picked = pick_undo(self.log, self._trimmed, self._undo_floor)
             except UndoBarrier as exc:
                 raise CantUndo(str(exc)) from exc
             if picked is None or picked[0] not in entry["indices"]:
@@ -10352,8 +10994,9 @@ class Agent:
                 running = self.switching.read_config(run["described"].get("config"))
             except Exception as exc:  # noqa: BLE001 -- the file is back; the restart plays it
                 return {"not_live": [{"code": "unreadable", "detail": f"{type(exc).__name__}: {exc}"}], "cc_plan": None}
-            not_live, cc_plan = self._map_plan(running, compiled,
-                                               live_edits(self._chain_log, since=state.get("started_at")))
+            edits = live_edits(self._chain_log, since=state.get("started_at"))
+            edits["right_sends"] = self._live_right_sends(state)
+            not_live, cc_plan = self._map_plan(running, compiled, edits)
             if not not_live:
                 unrecorded = self._record_running(path, state, outcome, running_with_map(running, compiled, midi=False))
                 not_live = [unrecorded] if unrecorded else []
@@ -12394,6 +13037,16 @@ def _touched(entries: list[dict[str, Any]]) -> tuple[dict[tuple[str, str], Any],
                                   previous.get(name) if isinstance(previous, dict) else None)
         elif op == "bypass" and isinstance(args.get("processor"), str):
             bypasses.setdefault(args["processor"], previous)
+        elif op in ("level", "pan", "mix") and isinstance(previous, dict) and isinstance(previous.get("gains"), dict):
+            # A channel's place in the mix (#141): each send's gain before.
+            # One that added a right send added a plugin, as an add does:
+            # a chain the running config does not have (#368's review).
+            for send, gain in previous["gains"].items():
+                values.setdefault((send, "gain"), gain)
+            structural = structural or _added_a_right_send(entry)
+        elif op == "mute" and isinstance(args.get("sends"), list):
+            for send in args["sends"]:
+                bypasses.setdefault(send, previous)
     return values, bypasses, structural
 
 
@@ -13011,7 +13664,7 @@ def assignment_not_live(running: dict[str, Any] | None, compiled: dict[str, Any]
     switch (`edits`, `live_edits`'). A channel added to the file and not yet
     restarted, or a plugin taken out live, is not there to switch (#192's
     review): those wait for the restart."""
-    from .rigfile import AGENT_BINDINGS, SEND_SUFFIX
+    from .rigfile import AGENT_BINDINGS, RIGHT_SEND_SUFFIX, SEND_SUFFIX
 
     if not isinstance(running, dict):
         return [{"code": "unreadable", "detail": "the running rig's compiled config could not be read"}]
@@ -13019,26 +13672,87 @@ def assignment_not_live(running: dict[str, Any] | None, compiled: dict[str, Any]
     if (running.get("midi") or {}) != (compiled.get("midi") or {}):
         reasons.append({"code": "midi", "detail": "the cc_mappings (Sushi's midi section) differ"})
     on = _on_the_running_rig(running, edits)
-    missing = []
+    live_right = set((edits or {}).get("right_sends") or ())
+    missing: list[str] = []
+    two: list[str] = []
     for binding in compiled.get(AGENT_BINDINGS) or []:
         if not isinstance(binding, dict):
             continue
         if isinstance(binding.get("bypass"), str):
             names = [binding["bypass"].split("/")[-1]]
         elif isinstance(binding.get("mute"), str):
-            names = [binding["mute"] + SEND_SUFFIX]  # a mute bypasses the send (#210)
+            # A mute bypasses the send (#210), and a right send too where
+            # the running rig has one (#141): looked up as it acts.
+            names = [binding["mute"] + SEND_SUFFIX]
         elif isinstance(binding.get("snap"), str):
-            names = [binding["snap"] + SEND_SUFFIX]
+            names = [binding["snap"] + SEND_SUFFIX] + ([binding["snap"] + RIGHT_SEND_SUFFIX]
+                                                     if isinstance(binding.get("right"), dict) else [])
         elif isinstance(binding.get("sends"), list):
-            names = [n for n in binding["sends"] if isinstance(n, str)]  # a blend's two (#267)
+            # A blend's two (#267), and a panned channel's right send (#141).
+            names = [n for n in binding["sends"] + (binding.get("right_sends") or []) if isinstance(n, str)]
         else:
             continue
         missing += [name for name in names if name not in on and name not in missing]
+        two += [channel for channel in _one_sided(binding, on, live_right)
+                if channel not in two]
+    if two:
+        reasons.append({"code": "two_sends", "detail": (
+            f"{', '.join(two)} {'has' if len(two) == 1 else 'have'} two sends on the running rig (panned live, "
+            "or panned in the file it started from) and the pedal's mapping in the file drives one, so it "
+            "would move the left side alone: the restart plays the file")})
     if missing:
         reasons.append({"code": "not_running", "detail": (
             f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} in the file but not on the running rig "
             "(added to the file since it started, or taken out live): the restart plays the file")})
     return reasons
+
+
+def _one_sided(binding: dict[str, Any], on: set, live_right: set) -> list[str]:
+    """The channels a volume pedal or blend `binding` drives one send of
+    where the running rig has two (#368's review): a right send in the
+    running config (`on`) or added live by a pan (`live_right`), with no
+    right side in the binding for it. Pure."""
+    from .rigfile import RIGHT_SEND_SUFFIX
+
+    if isinstance(binding.get("snap"), str):
+        sides = [(binding["snap"], isinstance(binding.get("right"), dict))]
+    elif isinstance(binding.get("blend"), list):
+        rights = binding.get("right_sends") or []
+        sides = [(channel, index < len(rights) and isinstance(rights[index], str))
+                 for index, channel in enumerate(binding["blend"]) if isinstance(channel, str)]
+    else:
+        return []
+    return [channel for channel, right in sides
+            if not right and (channel + RIGHT_SEND_SUFFIX in on or channel in live_right)]
+
+
+def _added_a_right_send(entry: dict[str, Any]) -> bool:
+    """Whether a level, pan or undo entry set a pan off the centre on a
+    channel whose `previous` held one send's gain: one that added the
+    channel's right send live (#141). Pure."""
+    args, previous = entry.get("args") or {}, entry.get("previous")
+    return (entry.get("op") in ("level", "pan", "undo") and isinstance(previous, dict)
+            and isinstance(previous.get("gains"), dict) and len(previous["gains"]) == 1
+            and isinstance(args.get("channel"), str) and args.get("pan") not in (None, 0))
+
+
+def right_sends_added(log: list[dict[str, Any]], since: Any = None) -> set[str]:
+    """The channels whose right send a level, pan or undo added live (#141):
+    an entry that set a pan off the centre on a channel whose `previous`
+    held one send's gain. Read back to the newest rig switch and to `since`,
+    the run's start, which reload the rig's sends; not to a save, which
+    leaves them on the rig. Pure over the log."""
+    out: set[str] = set()
+    cut = _log_time(since) if since is not None else None
+    for entry in reversed(log):
+        at = entry.get("at")
+        if cut is not None and isinstance(at, str) and at < cut:
+            break
+        if entry.get("op") == "rig":
+            break
+        if _added_a_right_send(entry):
+            out.add(entry["args"]["channel"])
+    return out
 
 
 def _on_the_running_rig(running: dict[str, Any], edits: dict[str, Any] | None) -> set:
@@ -13538,6 +14252,10 @@ def describe_change(entry: dict[str, Any]) -> str:
         return f"{args.get('processor')} {', '.join(args.get('parameters') or {})}"
     if op == "bypass":
         return f"bypass {args.get('processor')}"
+    if op in ("level", "pan"):
+        return f"{args.get('channel')}'s {op}"
+    if op == "mute":
+        return f"{'mute' if args.get('muted') else 'unmute'} {args.get('channel')}"
     if op == "move":
         return f"{args.get('processor')} moved {args.get('direction')}"
     if op == "add":

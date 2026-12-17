@@ -194,6 +194,13 @@ AppImage CI uses, run by hand here first, 2026-11-23):
 So an offline render of a config with a send bypassed in it hears that
 channel; a running rig does not.
 
+**A panned channel has two sends** (#141, [the rig
+file](rig-file.md#pan-and-mute-141)), `<channel>_send` and `<channel>_send_r`,
+and its mute bypasses both, or neither. The agent looks the sends up on the
+running rig as it acts, so a channel panned live is muted whole: one with one
+send is the one bypass it always was, logged `op: "bypass"`, and one with two
+is logged `op: "mute"`.
+
 The page has no mute of its own to fix: a channel's volume at **-∞** is the
 send's gain at its floor, which is heard, and the volume of a channel a pedal
 drives is not movable from the page.
@@ -393,6 +400,16 @@ the pedal puts it back on the pedal's scale, whose top is still the compiled
 level. SAVE does not write the pedal's position into the file. To change the top,
 change `level:` in the rig file and bring the rig up again, or switch to it.
 
+**On a panned channel (#141)** the pedal drives both sends, each side from
+40 dB below its own level to that level, so the pan holds through the sweep:
+two mappings, one a side, and the agent's heel silences both. A channel panned
+hard over has a side that is silent at any position, and only the side it is
+on is mapped. The pan, like the top, is the rig file's: the agent refuses a
+pan or a level set live on a channel a pedal drives (`409`, code `pedal`), so
+**set `pan:` on the channel in the rig file** and bring the rig up again, or
+switch to it. The compiled snap carries the right side's ends as `"right":
+{"low", "high"}`; a channel at the centre compiles as before.
+
 ## A pedal blending two channels (#267)
 
 `blend: [heel channel, toe channel]` fades one channel out as the other comes
@@ -438,6 +455,13 @@ with each channel's level as its send's normalised gain, and the curve's ends
 (the pedal's travel), and, where either channel's cuffs are not the whole
 travel, `"fades": [[0, 60], [30, 100]]`, the heel channel's first
 ([below](#where-each-channel-fades-the-cuffs-222)).
+A panned channel (#141) is blended a side at a time: its `levels` entry is
+its left side's gain, and `"right_sends"` and `"right_levels"` give its right
+send and that side's gain, `null` in both for a channel of the pair at the
+centre, written only when one of the two is panned. Each CC sets the left
+sends and then the right, on the same curve, so the pan holds through the
+blend. A live pan or level on a blended channel is refused, as a volume's is
+(above): its pan is the rig file's.
 The curve, its ends and its cuffs are set in one place (`midi_listener.BLEND_CURVE`,
 `BLEND_HEEL`, `BLEND_TOE`, `BLEND_FADES`, `blend_db`, `blend_gains`).
 
