@@ -1036,6 +1036,24 @@ class Feed:
     # a message of one changes is in /live, not only /health. (A blend is
     # the agent's own write since #267, and pushes "live" itself.)
     sushi_ccs: tuple[tuple[int, int | None], ...] = ()
+    # Its expression pedals (#229), `(name, heel, toe)`: what each sends at
+    # either end of its travel, the machine file's `range`, so a message of
+    # one says where the pedal is (`position`). Empty for a controller with
+    # no type, whose controls say nothing of their travel.
+    sweeps: tuple[tuple[str, int, int], ...] = ()
+
+    def position(self, message: "Message") -> tuple[str, float] | None:
+        """`(control, where)` for a CC of one of its expression pedals
+        (`sweeps`), `where` 0 at the heel to 1 at the toe, clamped (a pedal
+        set to send less than its range still reads within it); None for
+        any other message. What the visualiser's swirl follows (#229). Pure."""
+        if message.kind != "cc":
+            return None
+        control = self.control_of(message)
+        for name, heel, toe in self.sweeps:
+            if name == control and toe != heel:
+                return name, min(1.0, max(0.0, (message.value - heel) / (toe - heel)))
+        return None
 
     def moves_sushi(self, message: "Message") -> bool:
         """Whether `message` is a CC Sushi moves a parameter by (`sushi_ccs`)."""
@@ -1252,7 +1270,7 @@ def plan_for(described: dict[str, Any], root: Path) -> Plan | Off:
         ccs = tuple((m["cc_number"], m.get("channel") if type(m.get("channel")) is int else None)
                     for m in mappings if type(m.get("cc_number")) is int) if sushi_port is not None else ()
         out.append(Feed(c, port, b, c == required, *heard, sushi_port=sushi_port, link_reason=reason,
-                        sushi_ccs=ccs))
+                        sushi_ccs=ccs, sweeps=_sweeps_of(by_controller.get(c))))
     return Plan(rig_name, feeds=tuple(out), running=rig_name or name, rig_problem=rig_problem)
 
 
@@ -1284,6 +1302,21 @@ def _heard_by(controller: dict[str, Any] | None) -> tuple[tuple[tuple[str, str, 
     channel = controller.get("channel", "all")
     controls = tuple((name, kind, number) for name, (kind, number) in sorted(controller.get("controls", {}).items()))
     return controls, None if channel == "all" else channel
+
+
+def _sweeps_of(controller: dict[str, Any] | None) -> tuple[tuple[str, int, int], ...]:
+    """A feed's `sweeps`: each expression pedal of `MachineSpec.controller`'s
+    description of its controller that sends a CC, with its range."""
+    if not controller:
+        return ()
+    model, controls = controller.get("model") or {}, controller.get("controls") or {}
+    out = []
+    for name, (kind, _number) in sorted(controls.items()):
+        m = model.get(name) or {}
+        ends = m.get("range")
+        if kind == "cc" and m.get("kind") == "expression" and isinstance(ends, list) and len(ends) == 2:
+            out.append((name, int(ends[0]), int(ends[1])))
+    return tuple(out)
 
 
 def rig_in_order(source: Any, root: Path) -> str | None:

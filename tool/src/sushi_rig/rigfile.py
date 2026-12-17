@@ -128,6 +128,10 @@ MIDI_IGNORED = "midi_ignored"
 MIDI_UNCONFIRMED = "_midi_unconfirmed"
 # Where the compiled config records each track's machine roles, for `diff`.
 WIRING = "_wiring"
+# Where the compiled config carries the rig file's `visualiser:` (#229), for
+# the page: Sushi ignores an underscored key, and a switch needs no restart
+# for it (`diff`), since the agent reads it from the running config.
+VISUALISER = "_visualiser"
 SEND_UID = "sushi.testing.send"
 RETURN_UID = "sushi.testing.return"
 MASTER_BUS = 0
@@ -205,7 +209,7 @@ MASTER_LEVEL_MAX = 0.0
 VOLUME_FLOOR_DB = 40.0
 
 _KEYS = ("kind", "schema_version", "name", "description", "meta", "host", "amp",
-         "channels", "master", "midi")
+         "channels", "master", "midi", "visualiser")
 # What `meta` once held and the format no longer has. A rig's version number
 # (`meta.version`, MAJOR with the chain and MINOR with the values) was a rule
 # nothing enforced: every rig said 1.0 and no save ever changed it. Dropped
@@ -238,6 +242,15 @@ TARGET_SHAPES = {
     "volume": "a channel name, not the master",
 }
 _CHANNEL_KEYS = ("name", "input", "width", "strip", "chain", "level")
+# A rig's look on the laptop's visualiser (#229): `palette`, colours by name,
+# and `looks`, its favourite looks by name, each a list. The names are the
+# page's own (ui/static/rig.js: `EQ_COLOURS`, the octave colours its
+# equaliser looks draw in, and `VISUALISER_LOOKS`), held to them by
+# test_rigfile_visualiser.py, so a file can say nothing the page cannot draw.
+_VISUALISER_KEYS = ("palette", "looks")
+VISUALISER_COLOURS = ("deep red", "red", "orange", "yellow", "green", "cyan", "blue", "violet")
+VISUALISER_LOOKS = ("Embers", "Tide", "Bloom", "Tunnel", "Shutter", "Smoke", "Mirror", "Storm", "Eclipse",
+                    "Bars", "Curve", "Aurora", "Mono bars")
 _MASTER_KEYS = ("output", "chain", "level")
 _PLUGIN_KEYS = ("name", "uri", "path", "uid", "type")
 # A component's settings, as `emit` writes them into `initial_state`.
@@ -338,6 +351,9 @@ class Rig:
     amp: dict[str, Any] | None = None
     meta: dict[str, Any] = field(default_factory=dict)
     midi: MidiMap | None = None
+    # The file's `visualiser:` (#229) as written, `{"palette"?, "looks"?}`,
+    # or None: the page's to draw, nothing of the sound's.
+    visualiser: dict[str, Any] | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -1040,6 +1056,37 @@ def _level(where: str, entry: dict, problems: list[str], what: str) -> float:
     return 0.0
 
 
+def _parse_visualiser(raw: Any, problems: list[str]) -> dict[str, Any] | None:
+    """A rig file's `visualiser:` (#229), `{"palette"?, "looks"?}` as
+    written, each a list of names the page draws (`VISUALISER_COLOURS`,
+    `VISUALISER_LOOKS`) with none twice; or None, each problem added to
+    `problems`. A mapping that names neither says nothing, and is refused
+    as `strip: {}` is."""
+    if not isinstance(raw, dict):
+        problems.append(f"visualiser must be a mapping of palette and looks (got {raw!r})")
+        return None
+    found = _unknown("visualiser", raw, _VISUALISER_KEYS)
+    if not found and not set(raw) & set(_VISUALISER_KEYS):
+        found.append("visualiser must name a palette, looks, or both")
+    for key, known, what in (("palette", VISUALISER_COLOURS, "colours"), ("looks", VISUALISER_LOOKS, "looks")):
+        if key not in raw:
+            continue
+        names = raw[key]
+        if not isinstance(names, list) or not names:
+            found.append(f"visualiser: {key} must be a list of the visualiser's {what}, at least one "
+                         f"(one of {', '.join(known)}; got {names!r})")
+            continue
+        for name in names:
+            if name not in known:
+                found.append(f"visualiser: {key}: {name!r} is not one of the visualiser's {what} "
+                             f"({', '.join(known)})")
+        twice = sorted({n for n in names if isinstance(n, str) and names.count(n) > 1})
+        if twice:
+            found.append(f"visualiser: {key} names {', '.join(map(repr, twice))} more than once")
+    problems += found
+    return None if found else {key: list(raw[key]) for key in _VISUALISER_KEYS if key in raw}
+
+
 def parse_rig(raw: Any) -> Rig:
     """A `Rig` from a parsed YAML document, or `RigFileError` naming every problem."""
     if not isinstance(raw, dict):
@@ -1112,6 +1159,7 @@ def parse_rig(raw: Any) -> Rig:
             channels.append(Channel(entry["name"], str(entry.get("input")), entry["width"], chain, level))
 
     midi = _parse_midi(raw.get("midi"), problems) if "midi" in raw else None
+    visualiser = _parse_visualiser(raw.get("visualiser"), problems) if "visualiser" in raw else None
 
     description = raw.get("description")
     if description is not None and not isinstance(description, str):
@@ -1133,7 +1181,7 @@ def parse_rig(raw: Any) -> Rig:
         raise RigFileError(problems)
     meta = {k: v for k, v in (raw.get("meta") or {}).items() if k not in RETIRED_META}
     rig = Rig(str(name), tuple(channels), master, description or "", host,
-              settings, raw.get("amp"), meta, midi)
+              settings, raw.get("amp"), meta, midi, visualiser)
     problems = check_rig(rig)
     if problems:
         raise RigFileError(problems)
@@ -2209,6 +2257,8 @@ def emit_compiled(
     config = pin_monitor_path(emit(spec, state))
     if rig.amp:
         config["_amp"] = copy.deepcopy(rig.amp)
+    if rig.visualiser:
+        config[VISUALISER] = copy.deepcopy(rig.visualiser)
     if bindings:
         # What the agent serves: Sushi ignores an underscored key, as it does
         # `_amp` and `_meta`, and `up` leaves nothing of the map unrecorded.
@@ -2614,7 +2664,7 @@ def diff(
 
     # -- what Sushi takes only at load, and what the agent cannot reach -------
     handled = {"tracks", "initial_state", "host_config", "midi", "_amp", WIRING,
-               "_meta", AGENT_BINDINGS, MIDI_UNCONFIRMED}
+               "_meta", AGENT_BINDINGS, MIDI_UNCONFIRMED, VISUALISER}
     if running.get("host_config") != next_config.get("host_config"):
         need("host", f"host config {running.get('host_config')} is {next_config.get('host_config')} in the next rig")
     if (running.get("midi") or {}) != (next_config.get("midi") or {}):
@@ -2623,7 +2673,8 @@ def diff(
         need("midi_unconfirmed", f"the running rig's CC mappings are not known: {running[MIDI_UNCONFIRMED]}")
     for key in sorted((set(running) | set(next_config)) - handled):
         # `_meta` is provenance and `_midi_agent` is the agent's own listener,
-        # which follows the next rig on its own; anything else unknown is
+        # which follows the next rig on its own, and `_visualiser` the page's
+        # (#229), read from the running config; anything else unknown is
         # refused rather than assumed harmless.
         if running.get(key) != next_config.get(key):
             need("config_section", f"{key!r} differs")
