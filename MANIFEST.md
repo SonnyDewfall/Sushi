@@ -11874,3 +11874,19 @@ PipeWire 1.6.2-1ubuntu1.4 in `resolute-proposed` (a Bluetooth MIDI fix and
 spike, `stereo_check.py`, to two channels; not confirmed). Read again from the source: Sushi's `master` and `develop` are
 still 1.4.0, and its JACK frontend still calls `jack_port_get_buffer(port,
 framecount)` once per 64-frame chunk. *(2026-12-14)*
+
+**Silent or playing: a detail beside `busy` (#230).** A page could not tell
+a restart, which takes the sound away for seconds, from a live switch, which
+plays on: both are `busy` (`up`, `restart`, `switch`). `/health`'s agent now
+has `busy_detail` beside it, `null` when nothing runs, `{"silent": true,
+"rig", "since"}` while a lifecycle command has the rig down to bring one up
+(`up`, `restart`, a switch that restarts, from its first step until its last
+returns, a failed switch's fallback `up` included) and `{"silent": false}`
+otherwise; `busy` keeps its values. It is set in `_lifecycle_steps`, the one
+place `up`, `restart` and a restarting switch run their commands, and cleared
+there however the steps end, so the mute checks after a start are not
+silence. Each change is pushed as `busy` on `/events`, its start too, so a
+page shows something while the rig is quiet (the visualiser, #333, reads it
+later). Ten agent tests against the stand-in runner, all failing without the
+change; each part was also removed alone and a test failed. Not seen on the
+rig. *(2026-12-17)*

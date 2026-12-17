@@ -246,6 +246,20 @@ started is stopped. The stuck part runs in a thread that cannot be interrupted;
 it is left to finish and nothing it does afterwards is kept. `agent.supervisor.doing`
 in `/health` says what a step is doing while it runs.
 
+**Silent or playing (#230).** `/health`'s `agent.busy` names the command
+running; `agent.busy_detail` says what it means for the sound, so a page can
+tell a rig that has gone quiet from one that plays on. It is `null` when
+nothing runs; `{"silent": true, "rig", "since"}` while `up`, `restart` or a
+switch that restarts has the rig down to bring one up, from the first step
+(a switch's `down`) until the last returns, a failed switch's `up` of the rig
+it was on included (`rig` is the one coming up, `null` where it is not known;
+`since` is when the silence began, the same through every step); and
+`{"silent": false}` for anything else: a live switch, a save, a `down`, and
+the mute checks and the rest a start still does after Sushi is up. `busy`
+keeps its values and is never left out. Each change of it is pushed as
+`busy` on `/events`, its start too, unlike `busy`'s. In the agent's tests
+against a stand-in runner; not yet seen on the rig.
+
 ## The CLI asks the agent when it is running
 
 A running agent writes where it
@@ -471,7 +485,9 @@ data: {"seq":44,"what":["/live/parameter","log"]}
 of a write answered (any `POST`, whatever its answer, but the visualiser's
 tap lease), `log` (an entry in the operation log: a pedal's change too),
 `busy` (a lifecycle command, a switch, a save ending; not starting, since
-while one runs a page draws no chain, and most take a fraction of a second), `midi` (a
+while one runs a page draws no chain, and most take a fraction of a second;
+but also as a rig goes silent to come up and as its sound is back,
+`agent.busy_detail`), `midi` (a
 message of a control the machine file names, a Program Change, or what
 `/health` says became of the last message or action: the page reads
 `/health` alone for it), `live` (with `midi`, for a message that moves a

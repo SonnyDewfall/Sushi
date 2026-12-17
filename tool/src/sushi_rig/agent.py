@@ -2275,6 +2275,10 @@ class Agent:
         self.started = clock()
         self.started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self.last_error: dict[str, Any] | None = None
+        # While a lifecycle command brings a rig up (#230): `{"silent": True,
+        # "rig", "since"}`, `busy_detail`'s, from the first step until the
+        # last returns (`_lifecycle_steps`, which clears it however it ends).
+        self._silent: dict[str, Any] | None = None
         self.busy = None  # the lifecycle command running, if one is (a property: a change is pushed)
         self._lock = asyncio.Lock()  # lifecycle: one command at a time
         self._live_lock = asyncio.Lock()  # live: one change at a time; waits, not 409. Reads do not take it
@@ -2455,6 +2459,8 @@ class Agent:
                 "started_at": self.started_at,
                 "uptime_seconds": round(self.clock() - self.started, 1),
                 "busy": self.busy,
+                # What `busy` means for the sound (#230): `{silent, rig, since}`.
+                "busy_detail": self.busy_detail,
                 "stuck_live_calls": self.stuck_live_calls,
                 "last_error": self.last_error,
                 # A master a dip could not put back (#137): until it is put right.
@@ -2756,18 +2762,32 @@ class Agent:
         restarts after deciding it cannot switch live."""
         restored = ""
         restarting = None
-        for step, args in enumerate(steps):
-            began, was = time.monotonic(), self._playlog_rig_before(args)
-            if args[:1] == ["restart"]:
-                restarting = self._restarting_rig()
-            outcome = await self.run(args)
-            self._playlog_lifecycle(args, outcome, began, was)
-            if not outcome.ok:
-                if fallback is not None and step > 0:
-                    back = await self.run(fallback)
-                    restored = (f"; {fallback[1]} was brought back" if back.ok else
-                                f"; bringing {fallback[1]} back failed too: {back.reason}")
-                break
+        coming = next((args for args in steps if args[:1] in (["up"], ["restart"])), None)
+        if coming is not None:
+            # A rig is brought up (#230): silent from the first step (a
+            # switch's `down`) until the last returns.
+            self._go_silent(_rig_coming_up(coming) if coming[0] == "up" else self._restarting_rig())
+        try:
+            for step, args in enumerate(steps):
+                began, was = time.monotonic(), self._playlog_rig_before(args)
+                if args[:1] == ["restart"]:
+                    restarting = self._restarting_rig()
+                outcome = await self.run(args)
+                self._playlog_lifecycle(args, outcome, began, was)
+                if not outcome.ok:
+                    if fallback is not None and step > 0:
+                        self._go_silent(_rig_coming_up(fallback))
+                        back = await self.run(fallback)
+                        restored = (f"; {fallback[1]} was brought back" if back.ok else
+                                    f"; bringing {fallback[1]} back failed too: {back.reason}")
+                    break
+        finally:
+            if self._silent is not None:
+                # The sound is back, or will not be: whatever the command
+                # still does under `busy` (the mute checks, the listener)
+                # is not silence.
+                self._silent = None
+                self.events.publish("busy")
         # A restart that failed and brought the rig back as it was
         # (`Supervisor.restart`) started a run all the same: kept as any
         # start's is (review of PR #324).
@@ -4247,6 +4267,28 @@ class Agent:
         self._busy = value
         if ended:
             self.events.publish("busy")
+
+    @property
+    def busy_detail(self) -> dict[str, Any] | None:
+        """What `busy` means for the sound (#230), in /health beside it:
+        None when nothing runs; `{"silent": true, "rig", "since"}` while a
+        lifecycle command has the rig down to bring one up (`up`, `restart`,
+        a switch that restarts, from its first step until its last returns,
+        the fallback's `up` included, `rig` the one coming up, None where
+        not known, `since` when it began); else `{"silent": false}`, a
+        command that leaves the sound as it is (a live switch, a save) or
+        stops it for good (`down`). Pushed as it starts and as it ends,
+        unlike `busy`'s start: a page shows something while the rig is
+        silent, and stops the moment the sound is back."""
+        if self._busy is None:
+            return None
+        return dict(self._silent) if self._silent is not None else {"silent": False}
+
+    def _go_silent(self, rig: str | None) -> None:
+        """`busy_detail` silent from now, for `rig`, said to the open pages."""
+        since = (self._silent or {}).get("since") or datetime.now(timezone.utc).isoformat(timespec="seconds")
+        self._silent = {"silent": True, "rig": rig, "since": since}
+        self.events.publish("busy")
 
     @web.middleware if web else (lambda f: f)
     async def _push_changes(self, request, handler):
@@ -12019,6 +12061,13 @@ def plugin_width(plugin: dict[str, Any], ports: dict[str, Any]) -> str | None:
     if said is None:
         return None
     return "mono" if said.outputs == 1 else "stereo" if said.outputs >= 2 else None
+
+
+def _rig_coming_up(args: Sequence[str]) -> str | None:
+    """The rig an `up` command's arguments bring up (`["up", rig, ...]`),
+    or None. Pure."""
+    rig = args[1] if len(args) > 1 else None
+    return rig if isinstance(rig, str) and rig and not rig.startswith("-") else None
 
 
 def switch_steps(state: dict[str, Any], rig: str) -> list[list[str]]:
