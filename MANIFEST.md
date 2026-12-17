@@ -11952,3 +11952,65 @@ and `since` is when the sound stopped; an amp restart or model change is
 silent too; its clearing on a failure or an exception and the rig named for
 `up`'s first argument alone are pinned by tests. What remains is in
 agent.md. *(2026-12-17)*
+
+**The visualiser follows the rig (#229).** A rig file may now carry
+`visualiser:`, with a `palette` (colours) and `looks` (favourite looks).
+The names are the page's own: the equaliser's octave colours and the looks'
+menu names. A test reads them from `rig.js`, so the two lists cannot drift
+apart. A bad value is refused by name, as the rest of the file is. The look
+is compiled into the config as `_visualiser`, which Sushi ignores, and a
+switch between rigs that differ only in it stays live. The agent serves it
+on `/health`'s `rig.visualiser` and on `/rig`, read from the running config
+(so it is the rig as it runs) once per file as written, not on every poll.
+Like `setlist`, it is there only for a rig that has one.
+
+The expression pedal's position is pushed on `/events` as a `pedal` event:
+0 at the heel to 1 at the toe over the machine file's `range`, clamped.
+Only the newest position of each pedal goes, at most one event every 0.1 s
+(`POSITION_GAP`, a guess: the visualiser draws at 30 frames a second at
+most and eases between positions). It carries no `id` and moves no `seq`,
+since it is not a change a page needs to poll for. The `changed` events keep
+their own gap, and neither kind waits for the other. The issue said the
+listener already computed the position; it computed only a blend's. The
+position is new, worked out from the machine file's `range`.
+
+A position changes colours, never brightness. The page's flashes stay under
+its own limit (`flashGap`: two a second, under the guidance of three).
+Scenes wait on #224, and the page does not read any of this yet.
+
+The look is placed in `nulltest.NOT_RENDERED`: it is drawn, never heard, so
+it is left out of a reference's hash. A test shows that changing it leaves
+what Sushi renders the same on every frozen rig.
+
+Mutants: 44 tried, 41 killed by the tests. Two are equivalent:
+- a parse result with problems, which `parse_rig` refuses anyway;
+- a sweep's kind check, since the machine file gives a range only to an
+  expression pedal.
+
+One was dead code, a CC-only guard that `control_of` already made, and it
+was removed. Three gaps in the tests (the code was right) were closed:
+- a change or position left waiting out its gap, sent only when the stream
+  was next woken, would have passed;
+- a stream spinning through a gap rather than sleeping would have passed;
+- a config rewritten in place, with no switch between, left unread would
+  have passed.
+
+Against stand-ins and aiohttp's runner only. **Not run:** the rig, the FBV's
+pedal, or a page that reads any of this. *(2026-12-17)*
+
+**Review (#375).**
+- A Reload of a file whose only edit was `visualiser:` said there was
+  nothing to reload, since the switch's plan leaves the look out, and
+  /health kept the old look. `_plays_as` now compares the look too, so such
+  a reload goes live and writes the config /health reads.
+- The look's cache is keyed on the config's path, inode, modification time
+  and size, so a rewrite within one tick of the clock is read again. The
+  stat is off the loop with the read, and a config that cannot be looked at
+  is read at each poll.
+- agent.md says when a pedal's position is pushed at all: only while the
+  agent listens to its controller, which the rig's map names or whose
+  switches have a job.
+- The gap test no longer rests on wall time. It covers both orders, and the
+  two tests of ranges the machine file refuses say so.
+
+Mutants for these: 7 tried, all killed. *(2026-12-17)*
