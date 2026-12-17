@@ -3962,7 +3962,7 @@ def test_a_qpwgraph_started_again_while_kept_is_in_the_rigs_group(world):
     leave it running."""
     asked: list = []
 
-    def keep(proc, child, root, env, logs, *, since, process_group=None):
+    def keep(proc, child, root, env, logs, *, since, process_group=None, retried=None):
         asked.append(process_group)
         return proc
 
@@ -3977,6 +3977,39 @@ def test_a_qpwgraph_started_again_while_kept_is_in_the_rigs_group(world):
 
     pgid = run(go())
     assert asked == [pgid]
+
+
+def test_a_qpwgraph_started_again_is_said_in_the_agents_log_counted_and_warned_of(world):
+    """#349's run on the rig: a retry was said nowhere. Each is a line of the
+    agent's log as it is made, the count is kept for the play log, and `up`
+    warns that it took one; a start with none counts 1, and says nothing."""
+    def keep(proc, child, root, env, logs, *, since, process_group=None, retried):
+        retried(2, 2)
+        return proc
+
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go(supervisor):
+        outcome = await supervisor.up("t")
+        attempts = supervisor.qpwgraph_attempts
+        await supervisor.down()
+        return outcome, attempts
+
+    first, attempts = run(go(supervisor))
+    assert first.ok and attempts == 1 and "qpwgraph" not in first.stderr
+    assert not any(line.startswith("qpwgraph exited") for line in lines)
+    world.world = dataclasses.replace(world.world, keep_qpwgraph=keep)
+    supervisor = Supervisor(world.world, say=lines.append)
+    outcome, attempts = run(go(supervisor))
+    assert outcome.ok and attempts == 2
+    assert [line for line in lines if line.startswith("qpwgraph exited")] == [rig.qpwgraph_retry_line(2, 2)]
+    assert f"warning: {rig.qpwgraph_kept_problem([2])}\n" in outcome.stderr
+    # A later start that fails before qpwgraph is kept counts nothing: not
+    # the last start's attempts, which the play log would give it.
+    supervisor.world = dataclasses.replace(supervisor.world, sushi_ready=lambda alive: False)
+    failed, attempts = run(go(supervisor))
+    assert not failed.ok and attempts is None
 
 
 def test_the_agents_state_file_lists_the_children_in_the_plans_order(world):

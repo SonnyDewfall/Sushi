@@ -294,10 +294,14 @@ def keep_qpwgraph(
     attempts: int = QPWGRAPH_ATTEMPTS,
     settle: float = QPWGRAPH_SETTLE,
     process_group: int | None = None,
+    retried: Callable[[int, "int | None"], None] = lambda attempt, status: None,
 ) -> subprocess.Popen | None:
     """A qpwgraph `launch_qpwgraph` started at `since` (`time.monotonic()`),
     once it has stayed up `settle` seconds from then, or the next attempt's,
-    up to `attempts` in all; None when none stays up. Only what is left of
+    up to `attempts` in all; None when none stays up. `retried` hears each
+    attempt after the first as it is made, `(its number, the exit status of
+    the one that died)`, so a start can say how many it took (#349's run on
+    the rig: a retry was said nowhere). Only what is left of
     the first settle is waited for, so time spent starting the rest of the
     rig meanwhile counts towards it. A retry is watched for its whole
     settle.
@@ -324,7 +328,8 @@ def keep_qpwgraph(
     time.sleep(max(0.0, since + settle - time.monotonic()))
     if proc.poll() is None:
         return proc
-    for _ in range(attempts - 1):
+    for attempt in range(2, attempts + 1):
+        retried(attempt, proc.poll())
         proc = launch_qpwgraph(child, root, env, logs, process_group=process_group)
         if proc is None:
             return None

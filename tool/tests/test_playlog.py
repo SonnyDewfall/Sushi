@@ -668,6 +668,15 @@ def test_a_lifecycle_event_has_its_phases_and_a_failures_last_line():
     assert event["reason"] == "Sushi exited during startup"
 
 
+def test_a_start_says_how_many_qpwgraph_starts_it_took():
+    """#349's run on the rig: a retry showed only as a long `qpwgraph_kept`."""
+    log = PlayLog(Path("/nonexistent"), say=lambda m: None)
+    log.lifecycle("up", ok=True, seconds=2.0, marks=[], rig="board", qpwgraph_attempts=2)
+    assert json.loads(log._pending[-1])["qpwgraph_attempts"] == 2
+    log.lifecycle("down", ok=True, seconds=1.0, marks=[], rig="board")
+    assert "qpwgraph_attempts" not in json.loads(log._pending[-1]), "none given, none written"
+
+
 def test_a_restart_that_brought_the_rig_back_logs_why_as_well_as_what_became_of_it():
     """Review of PR #324: the last line of a restart that failed and brought
     the rig back says only that it was brought back; why it failed is the

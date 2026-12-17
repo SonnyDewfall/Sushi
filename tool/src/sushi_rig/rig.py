@@ -48,7 +48,7 @@ from .paths import checkout_root, log_dir, recorder_socket, runtime_dir, state_p
 from .procs import (
     HUNG_STEPS, SHUTDOWN_STEPS, pgid_alive, pid_alive, port_is_open, stop_group, stop_signals_preexec, wait_for_grpc,
 )
-from .qpwgraph import QPWGRAPH_ATTEMPTS, keep_qpwgraph, launch_qpwgraph, patchbay_argument
+from .qpwgraph import QPWGRAPH_ATTEMPTS, QPWGRAPH_SETTLE, keep_qpwgraph, launch_qpwgraph, patchbay_argument
 from .state import RETIRED_CHILDREN, clear_state, is_real_id, liveness, read_state, write_state
 
 DEFAULT_CONFIG_NAME = "electric_board"
@@ -868,6 +868,22 @@ def qpwgraph_problem(root: Path) -> str:
     )
 
 
+def qpwgraph_retry_line(attempt: int, status: int | None) -> str:
+    """The agent's log line for one more qpwgraph start (#14). Pure."""
+    return (f"qpwgraph exited (status {status}) within {QPWGRAPH_SETTLE:g} s of starting; "
+            f"starting it again, attempt {attempt} of {QPWGRAPH_ATTEMPTS}")
+
+
+def qpwgraph_kept_problem(statuses: list[int | None]) -> str:
+    """What `up` warns of when qpwgraph stayed up only after a retry: the
+    attempt it took and why the ones before went (#14). Pure."""
+    attempt = len(statuses) + 1
+    which = "the first" if attempt == 2 else f"the first {attempt - 1}"
+    went = ", ".join(str(s) for s in statuses)
+    return (f"qpwgraph stayed up on attempt {attempt} of {QPWGRAPH_ATTEMPTS}: {which} exited "
+            f"(status {went}) within {QPWGRAPH_SETTLE:g} s of starting (#14)")
+
+
 def startup_exit_problem(name: str, returncode: int | None, logs: Path) -> str:
     """What to say about a child that started and then exited before the rig
     was up. The amp gets more, because its absence is a sound, not a silence."""
@@ -978,6 +994,8 @@ def start_children(
     on_start: Callable[[str, subprocess.Popen, Path], None] = lambda name, proc, log: None,
     step: Callable[[str], None] = lambda doing: None,
     abandoned: Callable[[], bool] = lambda: False,
+    say: Callable[[str], None] = lambda line: None,
+    qpwgraph_attempts: Callable[[int], None] = lambda attempts: None,
 ) -> tuple[dict[str, subprocess.Popen], list[str], str | None]:
     """Start the planned children, in order, with every check a start makes:
     `(the children started, the problems to warn of, the failure that stopped
@@ -997,6 +1015,11 @@ def start_children(
     up first are made when it does (from qpwgraph's `-a`; not yet watched on
     the rig). It is handed on once kept; a start that fails or is abandoned
     before then hands it on as it is, to be stopped with the rest.
+
+    A qpwgraph started again is said as it is (`say`, a line in the agent's
+    log), and how many attempts it took is handed on once known
+    (`qpwgraph_attempts`, for the play log's start event); one kept after a
+    retry is a warning too, so `up` says it whichever way it ran.
 
     `on_start` hears each child as it starts (qpwgraph once kept), so the
     agent watches it from the first moment; `step` hears what is being done, for the agent to say what
@@ -1069,10 +1092,19 @@ def start_children(
         child, proc, since = unkept
         unkept = None
         step("keeping qpwgraph: seeing it stay up, and starting it again if it died")
-        kept = keep_qpwgraph(proc, child, root, env, logs, since=since)
+        statuses: list["int | None"] = []
+
+        def retried(attempt: int, status: "int | None") -> None:
+            statuses.append(status)
+            say(qpwgraph_retry_line(attempt, status))
+
+        kept = keep_qpwgraph(proc, child, root, env, logs, since=since, retried=retried)
+        qpwgraph_attempts(1 + len(statuses))
         if kept is None:
             problems.append(qpwgraph_problem(root))
         else:
+            if statuses:
+                problems.append(qpwgraph_kept_problem(statuses))
             started("qpwgraph", kept, logs / "qpwgraph.log")  # killed, if given up meanwhile
         # In the plan's place, as before: the forked supervisor's state file
         # lists it first (the agent's orders its own, `Held.add`).

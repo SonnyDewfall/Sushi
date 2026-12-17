@@ -150,6 +150,32 @@ def test_a_start_through_the_agent_is_an_event_with_its_rig_and_a_latency_line_f
     assert any(line.get("event") == "xrun_burst" for line in lines) is False
 
 
+def test_a_start_by_the_agents_own_supervisor_carries_its_qpwgraph_attempts(tmp_path):
+    """#349: the count the supervisor kept (`qpwgraph_attempts`) goes in the
+    start event; a stop has none."""
+    directory, said = tmp_path / "playlogs", []
+    state = [DOWN]
+    agent, log = make(tmp_path, directory, state, said)
+
+    async def runner(args):
+        state[0] = UP if args[0] == "up" else DOWN
+        if args[0] == "up":  # a stop leaves it, as the supervisor's does
+            agent.supervisor.qpwgraph_attempts = 3
+        return Outcome(True, 0, "ok\n", "")
+
+    agent.supervisor.run = agent.run = runner  # the agent's own supervisor, as `serve` runs it
+
+    async def steps(client):
+        assert (await client.post("/rig/up", json={"config_name": "electric_board"})).status == 200
+        assert (await client.post("/rig/down")).status == 200
+
+    serve(agent, steps)
+    lines = read(directory)
+    start = next(line for line in lines if line.get("event") == "start")
+    stop = next(line for line in lines if line.get("event") == "stop")
+    assert start["qpwgraph_attempts"] == 3 and "qpwgraph_attempts" not in stop
+
+
 @pytest.mark.parametrize("how", ["a folder that cannot be made", "a full disk"])
 def test_a_log_that_cannot_write_leaves_the_routes_and_the_rig_as_they_were(tmp_path, how):
     said = []

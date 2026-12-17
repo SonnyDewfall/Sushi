@@ -11963,3 +11963,24 @@ hypothesis. To measure: five timed `up`s and `restart`s before, after the
 first commit and after the second (the play log's `phases`). The links of children up before qpwgraph rest on
 its patchbay being activated, which it is, but has not been watched on the
 rig. *(2026-12-09)*
+
+**A qpwgraph started again is said (#349, after its run on the rig).**
+
+On the rig, #349's start passed: restarts went from 3.77 s to 2.38 s mean
+over five each, and the kill test recovered. One gap showed. When qpwgraph
+died during `up` and was started again, neither `up`'s output nor the agent's
+log said so. Only the play log's `qpwgraph_kept` phase hinted at it: 2.97 s,
+about two watches.
+
+Now:
+- `keep_qpwgraph` reports each retry with its number and the status the one
+  before exited with.
+- `start_children` writes a line to the agent's log for each retry.
+- One that stayed up after a retry is a warning from `up`, with the attempt it
+  took, with or without the agent.
+- The play log's start event carries `qpwgraph_attempts`. It is reset at each
+  start, so a start that fails before qpwgraph is kept carries none.
+
+Mutants: 14 tried, all killed.
+
+Against stand-ins only; **not run on the rig.** *(2026-12-17)*

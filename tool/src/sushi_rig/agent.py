@@ -4709,7 +4709,9 @@ class Agent:
                 reason=None if outcome.ok else outcome.reason,
                 cause=getattr(outcome, "cause", None),
                 started=outcome.ok or getattr(outcome, "back", None) is not None,
-                quantum=asked if isinstance(asked, int) and args[0] in ("up", "restart") else None)
+                quantum=asked if isinstance(asked, int) and args[0] in ("up", "restart") else None,
+                qpwgraph_attempts=getattr(self.supervisor, "qpwgraph_attempts", None)
+                if mine and args[0] in ("up", "restart") else None)
         except Exception:  # noqa: BLE001 -- never the agent's problem
             pass
 

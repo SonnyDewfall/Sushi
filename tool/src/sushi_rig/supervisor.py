@@ -771,6 +771,10 @@ class Supervisor:
         # ending with ("end", clock): timing marks for the play log
         # (`playlog.phases`), which change nothing the step does.
         self.marks: list[tuple[str, float]] = []
+        # How many qpwgraph starts the last start took (#349: 1, or 2 or 3
+        # when it died and was started again), for the play log's start
+        # event; None for a start that never got as far as keeping one.
+        self.qpwgraph_attempts: int | None = None
         # The visualiser's tap (#195): one start or stop of it at a time; the
         # last refusal and the last stop, for /health and doctor.
         self._tap_lock = asyncio.Lock()
@@ -908,12 +912,16 @@ class Supervisor:
         self.held, self.crashed, self.problems, self.dry = held, [], [], None
         self.sleep_lock_lost = None
         self.tap_refused = self.tap_stopped = None
+        self.qpwgraph_attempts = None
         held.task = asyncio.create_task(self._watch(held))
         abandoned = threading.Event()
 
         def step(doing: str) -> None:
             self.doing = doing
             self._mark(doing)
+
+        def attempts(count: int) -> None:
+            self.qpwgraph_attempts = count
 
         try:
             _, problems, failure = await asyncio.to_thread(
@@ -924,6 +932,7 @@ class Supervisor:
                 sushi_ready=world.sushi_ready,
                 link_problems=world.link_problems, replay_amp=world.replay_amp,
                 on_start=held.add, step=step, abandoned=abandoned.is_set,
+                say=self._say, qpwgraph_attempts=attempts,  # each retry in the agent's log (#349)
             )
             if failure is None:
                 record = held.provisional()

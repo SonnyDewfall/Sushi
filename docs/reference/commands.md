@@ -129,6 +129,21 @@ just after starting (#14), but the rest of the rig is started meanwhile
 for, while that watch runs, and only what is left of it is waited for after.
 A qpwgraph that died is started again, up to three attempts in all, as
 before; a start given up meanwhile stops there, with no links waited for.
+A retry is said (#349's run on the rig, where one was said nowhere and showed
+only as a `qpwgraph_kept` phase about two watches long):
+
+- each retry is a line in the agent's log as it is made, with the status the
+  one before exited with ("qpwgraph exited (status 2) within 1.5 s of
+  starting; starting it again, attempt 2 of 3");
+- one that stayed up after a retry is a warning from `up`, with or without
+  the agent ("qpwgraph stayed up on attempt 2 of 3: the first exited
+  (status 2) within 1.5 s of starting (#14)"). One that never stayed up is
+  the warning it was before;
+- the play log's start event says how many starts it took
+  (`qpwgraph_attempts`, [the agent](agent.md#the-play-log)).
+
+A start that stops before qpwgraph is kept counts none. Without the agent
+there is no agent log, so the warning is what says it.
 Its patchbay is activated, so the links of children up before it are
 expected to be made when it loads: **not yet watched on the rig**. The waits after poll faster too: Sushi's gRPC every 0.05 s
 (`procs.GRPC_POLL`, was 0.25), the patchbay's links every 0.1 s

@@ -2295,7 +2295,7 @@ def _start_overlapped(tmp_path, *, ready=True, keep=lambda proc: proc, abandon_a
         made["qpwgraph"] = _StandIn("qpwgraph")
         return made["qpwgraph"]
 
-    def keep_qpwgraph(proc, child, root, env, logs, *, since):
+    def keep_qpwgraph(proc, child, root, env, logs, *, since, retried=None):
         events.append(("keep", "qpwgraph", since))
         if abandon_in_keep:
             gave_up.append(True)  # the agent gave up while it was kept
