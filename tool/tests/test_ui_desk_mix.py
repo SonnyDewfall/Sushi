@@ -44,9 +44,11 @@ pytest.importorskip("aiohttp")
 from layout_hold import assert_holds  # noqa: E402
 from old_rack_values import RECORDED, plain  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
+from test_ui_channel_load import SPARE  # noqa: E402
 from test_ui_desk import DESK, LONG_ARM_MS, until  # noqa: E402
 from test_ui_desk_keys import calls, drag  # noqa: E402
 from test_ui_desk_left import press_held, settled  # noqa: E402
+from test_ui_reload import hand_edit_delay  # noqa: E402
 from ui_fake import RIG_FILE, Served  # noqa: E402
 
 from sushi_rig import agent_client  # noqa: E402
@@ -888,22 +890,94 @@ def test_remove_asks_on_its_own_key_and_a_second_press_removes(browser):
         page.close()
 
 
+def test_a_channels_failed_load_remove_or_reload_says_not_confirmed_where_it_may_have_been_done(blank):
+    """#371's review: a channel's load, removal or reload with no answer, a
+    504 or a 502 `not_held` may have been made, so what it said is "Not
+    confirmed: " and what (as its key's title says it, `R.failedLine`); a
+    refusal keeps its own words, "Not switched" included."""
+    out = rigjs(blank, """
+      const a = (status, code, body = {}) => ({ok: false, status, reason: 'r', ...(code ? {code} : {}), body});
+      const from = {rig: 'spare', channel: 'lead'};
+      return [a(0), a(504, null, {written: true}), a(502, 'not_held'), a(502), a(409, 'unsaved'),
+              a(409, 'not_switched', {written: true, code: 'not_switched'})].map((x) =>
+        [R.loadOutcome('vocal', from, x).title, R.removeOutcome('vocal', x).title,
+         R.reloadOutcome(x, {}, 'electric_board').title, R.reloadOutcome(x).title]);""")
+    sure = ["Not confirmed: load spare / lead onto vocal", "Not confirmed: remove vocal",
+            "Not confirmed: reload electric_board", "Not confirmed: reload"]
+    assert out == [sure] * 3 + [
+        ["Not loaded: spare / lead onto vocal", "Not removed", "Not reloaded", "Not reloaded"],
+        ["Not loaded: spare / lead onto vocal", "Not removed", "Not reloaded", "Not reloaded"],
+        ["Not loaded: spare / lead onto vocal", "Not switched", "Not switched", "Not switched"]]
+
+
+def unanswered(p, path):
+    """POSTs to `path` dropped, as a connection lost with no answer."""
+    p.route(path, lambda route: route.abort() if route.request.method == "POST" else route.continue_())
+
+
+def said_unconfirmed(p, key, said):
+    """`key` marked failed, "Not confirmed: " in its title, and the line and
+    its title saying `said`, the same decision (#371's review)."""
+    expect(key).to_have_class(re.compile(r"\bfailed\b"))
+    expect(key).to_have_attribute("title", re.compile(r"\nNot confirmed: the agent did not answer"))
+    assert "Refused" not in key.get_attribute("title")
+    expect(line(p)).to_have_text(said)
+    expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(
+        rf"^{re.escape(said)}\n.*the agent did not answer"))
+
+
 def test_a_channel_remove_with_no_answer_says_not_confirmed_in_its_keys_title(browser):
     """#366's re-review: the panel's Remove with its connection dropped may
     have removed the channel, so its title says "Not confirmed: ", not
-    "Refused: ", as a unit's keys do (`R.failedLine`)."""
+    "Refused: ", as a unit's keys do (`R.failedLine`); and (#371's review)
+    the line says it too, "Not confirmed: remove vocal", not "Not removed"."""
     with Served(save=True) as s:
         page = mix_page(browser, s)
         p = page.page
         opened(p, "vocal")
         remove = chan_key(p, "remove")
-        p.route("**/remove", lambda route: route.abort() if route.request.method == "POST" else route.continue_())
+        unanswered(p, "**/remove")
         remove.click()
         expect(remove).to_have_text("Sure?")
         remove.click()
-        expect(remove).to_have_class(re.compile(r"\bfailed\b"))
-        expect(remove).to_have_attribute("title", re.compile(r"\nNot confirmed: the agent did not answer"))
-        assert "Refused" not in remove.get_attribute("title")
+        said_unconfirmed(p, remove, "Not confirmed: remove vocal")
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def test_a_channel_load_with_no_answer_says_not_confirmed_on_its_key_and_the_line(browser):
+    """#371's review: the panel's Load with its connection dropped may have
+    loaded the channel: "Not confirmed: " in the Load key's title, and the
+    line says "Not confirmed: load spare / lead onto vocal", not "Not
+    loaded"."""
+    with Served(save=True) as s:
+        (s.save.root / "config" / "rigs" / "spare.yaml").write_text(SPARE)
+        page = mix_page(browser, s)
+        p = page.page
+        opened(p, "vocal")
+        unanswered(p, "**/rig/channels/*/load")
+        p.get_by_label("Channel to load onto vocal").select_option(label="spare / lead")
+        load = chan_key(p, "load")
+        load.click()
+        said_unconfirmed(p, load, "Not confirmed: load spare / lead onto vocal")
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def test_a_channel_reload_with_no_answer_says_not_confirmed_on_its_key_and_the_line(browser):
+    """#371's review: the panel's Reload with its connection dropped may have
+    played the file: "Not confirmed: " in the Reload key's title, and the
+    line says "Not confirmed: reload electric_board", not "Not reloaded"."""
+    with Served(save=True) as s:
+        page = mix_page(browser, s)
+        p = page.page
+        opened(p, "vocal")
+        hand_edit_delay(s, 0.3)
+        reload = chan_key(p, "reload")
+        expect(p.locator(".desk-chan-reload-well")).to_have_text("Live", timeout=12000)
+        unanswered(p, "**/rig/reload")
+        reload.click()
+        said_unconfirmed(p, reload, "Not confirmed: reload electric_board")
         p.unroute_all(behavior="wait")
         page.close()
 
