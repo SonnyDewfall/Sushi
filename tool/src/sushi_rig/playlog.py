@@ -528,6 +528,7 @@ def exit_event(record: Mapping[str, Any]) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 
 _PHASES = (("preparing", "prepare"), ("starting qpwgraph", "qpwgraph"), ("waiting for sushi", "sushi_up"),
+           ("keeping qpwgraph", "qpwgraph_kept"),
            ("checking the patchbay", "links"), ("restoring the amp", "amp_knobs"), ("stopping", "stop"))
 
 
@@ -1075,7 +1076,8 @@ class PlayLog:
 
     def lifecycle(self, command: str, *, ok: bool, seconds: float, marks: Sequence[tuple[str, float]],
                   rig: str | None, reason: str | None = None, cause: str | None = None,
-                  started: bool | None = None, quantum: int | None = None) -> None:
+                  started: bool | None = None, quantum: int | None = None,
+                  qpwgraph_attempts: int | None = None) -> None:
         """A start, stop or restart the agent ran, with its phases. `reason`'s
         last line is what became of it; `cause`, a restart's failed start in
         its own words, why (its first line that is not a warning). `started`
@@ -1083,9 +1085,13 @@ class PlayLog:
         rig back did too; by default, a start or restart that worked.
         `quantum` is the one the run that began asked PipeWire for
         (`rig.QUANTUM`, or `up --quantum`); the samples' pw-top fields say
-        the one the graph granted."""
+        the one the graph granted. `qpwgraph_attempts` is how many qpwgraph
+        starts it took (#349: more than 1 when it died and was started again,
+        which `qpwgraph_kept`'s length alone only hints at)."""
         try:
             fields: dict[str, Any] = {"ok": ok, "seconds": round(seconds, 3), "phases": phases(marks)}
+            if qpwgraph_attempts is not None:
+                fields["qpwgraph_attempts"] = qpwgraph_attempts
             if rig:
                 fields["rig"] = rig
             if quantum is not None:

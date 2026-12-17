@@ -359,6 +359,7 @@ def test_a_childs_exit_is_its_record_without_its_logs_path():
     ("starting amp", "spawn_amp"),
     ("starting vistap", "spawn_vistap"),
     ("waiting for Sushi's gRPC on localhost:51051", "sushi_up"),
+    ("keeping qpwgraph: seeing it stay up, and starting it again if it died", "qpwgraph_kept"),
     ("checking the patchbay's links were made", "links"),
     ("restoring the amp's knobs", "amp_knobs"),
     ("stopping the rig (rig.down: the shutdown escalation)", "stop"),
@@ -665,6 +666,15 @@ def test_a_lifecycle_event_has_its_phases_and_a_failures_last_line():
     assert event["event"] == "start" and event["ok"] is False and event["seconds"] == 2.346
     assert event["phases"] == [{"phase": "spawn_sushi", "s": 1.0}] and event["rig"] == "board"
     assert event["reason"] == "Sushi exited during startup"
+
+
+def test_a_start_says_how_many_qpwgraph_starts_it_took():
+    """#349's run on the rig: a retry showed only as a long `qpwgraph_kept`."""
+    log = PlayLog(Path("/nonexistent"), say=lambda m: None)
+    log.lifecycle("up", ok=True, seconds=2.0, marks=[], rig="board", qpwgraph_attempts=2)
+    assert json.loads(log._pending[-1])["qpwgraph_attempts"] == 2
+    log.lifecycle("down", ok=True, seconds=1.0, marks=[], rig="board")
+    assert "qpwgraph_attempts" not in json.loads(log._pending[-1]), "none given, none written"
 
 
 def test_a_restart_that_brought_the_rig_back_logs_why_as_well_as_what_became_of_it():
