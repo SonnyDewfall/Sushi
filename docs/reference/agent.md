@@ -249,6 +249,33 @@ started is stopped. The stuck part runs in a thread that cannot be interrupted;
 it is left to finish and nothing it does afterwards is kept. `agent.supervisor.doing`
 in `/health` says what a step is doing while it runs.
 
+**Silent or playing (#230).** `/health`'s `agent.busy` names the command
+running; `agent.busy_detail` says what it means for the sound, so a page can
+tell a rig that has gone quiet from one that plays on. It is `null` when
+nothing runs; `{"silent": true, "rig", "since"}` while a command has the
+sound stopped to bring a rig up (`up`, `restart`, a switch that restarts, a
+failed switch's `up` of the rig it was on included) or to restart its amp
+alone (`POST /amp/restart`, `/amp/model`); and `{"silent": false}` for
+anything else: a live switch, a save, a `down`, a command refused, and the
+mute checks and the rest a start still does after Sushi is up. `rig` is the
+one coming up (`null` where it is not known), and `since` is when the sound
+stopped, the same through every step. `busy` keeps its values and is never
+left out.
+
+The silence begins when the supervisor says the sound stops, past every
+refusal that leaves the rig playing: as a `down` begins its escalation (a
+switch's, or a restart's once `World.restart_refusal` has passed it), as a
+start begins the rig's children (once `up` has been prepared, so an `up`
+refused against a rig already running says nothing), and as an amp restart
+begins taking the dry links away and stopping Carla. It ends when the
+command's steps return, however they end. What remains: a `down` that fails
+partway may leave some of the rig playing while it is said silent, until
+the command returns; and an amp restart whose dry links cannot all be
+removed (`dry_stuck`) is said silent for the moment it took to put them
+back. Each change into or out of silence is pushed as `busy` on `/events`,
+unlike `busy`'s own start. In the agent's and the supervisor's tests
+against stand-ins; not yet seen on the rig.
+
 ## The CLI asks the agent when it is running
 
 A running agent writes where it
@@ -474,7 +501,9 @@ data: {"seq":44,"what":["/live/parameter","log"]}
 of a write answered (any `POST`, whatever its answer, but the visualiser's
 tap lease), `log` (an entry in the operation log: a pedal's change too),
 `busy` (a lifecycle command, a switch, a save ending; not starting, since
-while one runs a page draws no chain, and most take a fraction of a second), `midi` (a
+while one runs a page draws no chain, and most take a fraction of a second;
+but also as a rig goes silent to come up and as its sound is back,
+`agent.busy_detail`), `midi` (a
 message of a control the machine file names, a Program Change, or what
 `/health` says became of the last message or action: the page reads
 `/health` alone for it), `live` (with `midi`, for a message that moves a

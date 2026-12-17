@@ -2438,6 +2438,9 @@ class Agent:
         # answering: a `down` or `restart` kills it after half a second
         # rather than waiting out six of signals it will not act on (B5).
         self.supervisor.sushi_hung = lambda: self.stuck_live_calls > 0
+        # The sound stopping now, past the supervisor's refusals (#230's
+        # review): `busy_detail` goes silent then, for a command that armed it.
+        self.supervisor.sound_stops = self._sound_stops
         # A lifecycle step is CLI arguments (`lifecycle_arguments`), run by the
         # supervisor in this process (#29); a test stands in a runner instead.
         self.run = run or self.supervisor.run
@@ -2446,6 +2449,14 @@ class Agent:
         self.started = clock()
         self.started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self.last_error: dict[str, Any] | None = None
+        # While a command that brings a rig up, or restarts its amp, has the
+        # sound stopped (#230): `{"silent": True, "rig", "since"}`,
+        # `busy_detail`'s, from when the supervisor says the sound stops
+        # until the command's steps return (`_silent_while`, which clears it
+        # however they end). `_silent_for` is `(rig,)` while such a command
+        # runs, the rig to name once the sound stops; None otherwise.
+        self._silent: dict[str, Any] | None = None
+        self._silent_for: tuple[str | None] | None = None
         # The channels whose file mute could not be checked after the start
         # (#141, `_muted_sends_after_start`), until each is next muted or
         # unmuted live: a save keeps the file's mute for them.
@@ -2643,6 +2654,8 @@ class Agent:
                 "started_at": self.started_at,
                 "uptime_seconds": round(self.clock() - self.started, 1),
                 "busy": self.busy,
+                # What `busy` means for the sound (#230): `{silent, rig, since}`.
+                "busy_detail": self.busy_detail,
                 "stuck_live_calls": self.stuck_live_calls,
                 "last_error": self.last_error,
                 # A master a dip could not put back (#137): until it is put right.
@@ -2944,18 +2957,28 @@ class Agent:
         restarts after deciding it cannot switch live."""
         restored = ""
         restarting = None
-        for step, args in enumerate(steps):
-            began, was = time.monotonic(), self._playlog_rig_before(args)
-            if args[:1] == ["restart"]:
-                restarting = self._restarting_rig()
-            outcome = await self.run(args)
-            self._playlog_lifecycle(args, outcome, began, was)
-            if not outcome.ok:
-                if fallback is not None and step > 0:
-                    back = await self.run(fallback)
-                    restored = (f"; {fallback[1]} was brought back" if back.ok else
-                                f"; bringing {fallback[1]} back failed too: {back.reason}")
-                break
+        coming = next((args for args in steps if args[:1] in (["up"], ["restart"])), None)
+        # A rig is brought up (#230): silent once the sound stops (a switch's
+        # `down`, a restart's, a start's children) until the last step returns.
+        silence = contextlib.nullcontext() if coming is None else self._silent_while(
+            _rig_coming_up(coming) if coming[0] == "up" else self._restarting_rig())
+        with silence:
+            for step, args in enumerate(steps):
+                began, was = time.monotonic(), self._playlog_rig_before(args)
+                if args[:1] == ["restart"]:
+                    restarting = self._restarting_rig()
+                outcome = await self.run(args)
+                self._playlog_lifecycle(args, outcome, began, was)
+                if not outcome.ok:
+                    if fallback is not None and step > 0:
+                        # The rig coming up is the one it was on now.
+                        self._silent_for = (_rig_coming_up(fallback),)
+                        if self._silent is not None:
+                            self._go_silent(self._silent_for[0])
+                        back = await self.run(fallback)
+                        restored = (f"; {fallback[1]} was brought back" if back.ok else
+                                    f"; bringing {fallback[1]} back failed too: {back.reason}")
+                    break
         # A restart that failed and brought the rig back as it was
         # (`Supervisor.restart`) started a run all the same: kept as any
         # start's is (review of PR #324).
@@ -4847,6 +4870,59 @@ class Agent:
         self._busy = value
         if ended:
             self.events.publish("busy")
+
+    @property
+    def busy_detail(self) -> dict[str, Any] | None:
+        """What `busy` means for the sound (#230), in /health beside it:
+        None when nothing runs; `{"silent": true, "rig", "since"}` while a
+        command has the sound stopped to bring a rig up (`up`, `restart`, a
+        switch that restarts, the fallback's `up` included) or to restart
+        its amp (`/amp/restart`, `/amp/model`), from when the supervisor
+        says the sound stops (`_sound_stops`) until the command's steps
+        return, `rig` the one coming up (None where not known), `since`
+        when the sound stopped; else `{"silent": false}`, a command that
+        leaves the sound as it is (a live switch, a save, one refused) or
+        stops it for good (`down`). Each change into or out of silence is
+        pushed, unlike `busy`'s start: a page shows something while the rig
+        is silent, and stops the moment the sound is back."""
+        if self._busy is None:
+            return None
+        return dict(self._silent) if self._silent is not None else {"silent": False}
+
+    def _go_silent(self, rig: str | None) -> None:
+        """`busy_detail` silent from now, for `rig`, said to the open pages
+        when that is news; `since` kept from a silence already begun."""
+        since = (self._silent or {}).get("since") or datetime.now(timezone.utc).isoformat(timespec="seconds")
+        silent = {"silent": True, "rig": rig, "since": since}
+        if silent != self._silent:
+            self._silent = silent
+            self.events.publish("busy")
+
+    def _sound_stops(self) -> None:
+        """The supervisor's word that the sound stops now (#230's review): a
+        `down` beginning its escalation, a start beginning the rig's
+        children, Carla about to be stopped alone, each past the refusals
+        that leave the rig playing. Silent, for the rig armed, while a
+        command that brings one up or restarts its amp runs
+        (`_silent_while`); nothing for any other (a `down`, which stops the
+        sound for good)."""
+        if self._silent_for is not None:
+            self._go_silent(self._silent_for[0])
+
+    @contextlib.contextmanager
+    def _silent_while(self, rig: str | None):
+        """Arm the silence for `rig` (`_sound_stops`) for the body, and end
+        it as the body ends, however: the sound is back, or will not be, and
+        whatever the command still does under `busy` (the mute checks, the
+        listener) is not silence. Its end is pushed."""
+        self._silent_for = (rig,)
+        try:
+            yield
+        finally:
+            self._silent_for = None
+            if self._silent is not None:
+                self._silent = None
+                self.events.publish("busy")
 
     @web.middleware if web else (lambda f: f)
     async def _push_changes(self, request, handler):
@@ -7906,8 +7982,9 @@ class Agent:
                     started = self.clock()
                     print("sushi-rig agent: restarting the amp alone: THE SOUND STOPS while Carla starts",
                           file=sys.stderr, flush=True)
-                    result = await self.supervisor.restart_amp(
-                        carla_project(path), dict(amp.values), model=None, override=None)
+                    with self._silent_while(self._restarting_rig()):
+                        result = await self.supervisor.restart_amp(
+                            carla_project(path), dict(amp.values), model=None, override=None)
                     seconds = round(self.clock() - started, 3)
                     if result.pid is not None:
                         # A Carla this restart started is running (`AmpRestart.pid`):
@@ -8145,8 +8222,9 @@ class Agent:
                     started = self.clock()
                     print(f"sushi-rig agent: changing the amp's model to {path.name}: THE SOUND STOPS while "
                           "Carla restarts", file=sys.stderr, flush=True)
-                    result = await self.supervisor.restart_amp(
-                        carla_project(path), dict(amp.values), model=stored, override=recorded)
+                    with self._silent_while(self._restarting_rig()):
+                        result = await self.supervisor.restart_amp(
+                            carla_project(path), dict(amp.values), model=stored, override=recorded)
                     seconds = round(self.clock() - started, 3)
                     if result.pid is not None:
                         # A Carla this restart started is running: the new
@@ -12662,6 +12740,13 @@ def plugin_width(plugin: dict[str, Any], ports: dict[str, Any]) -> str | None:
     if said is None:
         return None
     return "mono" if said.outputs == 1 else "stereo" if said.outputs >= 2 else None
+
+
+def _rig_coming_up(args: Sequence[str]) -> str | None:
+    """The rig an `up` command's arguments bring up (`["up", rig, ...]`),
+    or None. Pure."""
+    rig = args[1] if len(args) > 1 else None
+    return rig if isinstance(rig, str) and rig and not rig.startswith("-") else None
 
 
 def switch_steps(state: dict[str, Any], rig: str) -> list[list[str]]:
