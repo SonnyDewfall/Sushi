@@ -30,6 +30,7 @@ import pytest
 pytest.importorskip("aiohttp")
 
 from test_ui import Page, browser, expect, post, until  # noqa: E402,F401
+from test_ui_desk import pumped  # noqa: E402
 from test_ui_desk_library import key, lib_page, open_tab, tab  # noqa: E402
 from test_ui_desk_ported_knobs import knob  # noqa: E402
 from test_ui_tabs import settled  # noqa: E402
@@ -477,7 +478,7 @@ def test_the_same_plugin_added_at_once_from_two_pages_is_named_again_not_refused
         place(p).select_option(label="After overdrive")
     for p in ps:
         add(p, MDA_DELAY).click()
-    until(lambda: len(sent[0]) + len(sent[1]) >= 2)
+    pumped(ps[0], lambda: len(sent[0]) + len(sent[1]) >= 2)  # one connection: either page pumps both
     held.set()
     until(lambda: {"mda_delay", "mda_delay_2"} <= set(lib.rig.chains["board"]))
     for p in ps:

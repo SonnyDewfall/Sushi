@@ -12121,7 +12121,21 @@ now unroutes and closes every context a browser test left open. Shown
 with the move's fetch delayed 300 ms in the page: `until` fails as CI did,
 `pumped_until` passes, and a test failing so fails the next with CI's
 error 3 of 3 without the fixture (Playwright 1.65.3) and 0 of 3 with it
-(1.65.3 and 1.66.0 each). *(2026-12-17)*
+(1.65.3 and 1.66.0 each). *(2026-12-17)* #371's CI run (3.13) failed the
+same pair on a branch without this fix, and two more ways a test's
+handlers outlive it were found. A handler still inside its `route.fetch`
+when a test that passed closed its page raised "Route.fetch: Request
+context disposed" in the next test's first call: every close of a page or
+a context in a browser test now ends its handlers first, their errors
+ignored, however the test closes it. `test_ui_pages_end.py` holds both
+ends, each failing without its part (the closed page's 2 of 2, the page
+left open 3 of 3 with CI's ECONNREFUSED). And nine waits on what
+`page.on("request")` records (`posts`, `calls`, `adds`) slept with
+`until`: they wait with `pumped`, which waits in the page and makes no
+request, so a held /health or agent cannot stall it. Shown on the restart
+test with its POST sent 300 ms late: `until` fails 2 of 2, `pumped`
+passes the wait. Not changed here: about 25 asserts that read such a list
+straight after an `until` on the agent's state, the same race. *(2026-12-17)*
 
 *A route's handler waited on by sleeping.* Playwright runs a test's route
 and event handlers only inside its own calls, so `until`, which sleeps,

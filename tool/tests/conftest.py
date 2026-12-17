@@ -97,24 +97,57 @@ def _no_test_reads_the_live_graph(monkeypatch):
     monkeypatch.setattr(transport, "_live_jack_names", lambda: GraphAsWritten())
 
 
+def _ending_routes_first(close, of):
+    """`close` of a Playwright Page or BrowserContext that first ends the
+    route handlers of each page `of` gives (and a context's own), ignoring
+    what they raise from then on (`unroute_all(behavior="ignoreErrors")`,
+    as Playwright's own hint says). Without it a handler still inside a
+    `route.fetch` when its page closed raised "Route.fetch: Request context
+    disposed" in the next test's first Playwright call, though this test
+    had passed and closed its page."""
+
+    def closing(self, *args, **kwargs):
+        if not self.is_closed():
+            for routed in of(self):
+                if not routed.is_closed():
+                    routed.unroute_all(behavior="ignoreErrors")
+        return close(self, *args, **kwargs)
+
+    return closing
+
+
+def end_contexts_left_open(module_browser, before):
+    """Close each context of `module_browser` not in `before`: those a test
+    opened and left open, its route handlers ended first."""
+    for context in [c for c in module_browser.contexts if c not in before]:
+        context.close()
+
+
 @pytest.fixture(autouse=True)
-def _a_browser_tests_pages_end_with_it(request):
-    """A browser test that fails before its `page.close()` left its page open
-    on the module's browser, and its route handlers with it: one whose event
-    Playwright still held then ran inside the next test, against a server
-    already closed (`Route.fetch: connect ECONNREFUSED`, #366's CI run).
-    Each context a test opened and left open is unrouted, its handlers'
-    errors ignored (the test is over), and closed."""
+def _a_browser_tests_pages_end_with_it(request, monkeypatch):
+    """A browser test's route handlers end with its pages, so none runs in
+    the next test against a server already closed.
+
+    Every close of a page or a context ends its handlers first, their
+    errors ignored (`_ending_routes_first`), however the test closes it
+    (the `Page` helper, `p.close()`, a context's close). And a test that
+    fails before its `page.close()` leaves its page open on the module's
+    browser, its handlers with it: one whose event Playwright still held
+    ran inside the next test (`Route.fetch: connect ECONNREFUSED`, #366's
+    and #371's CI runs), so each context the test opened and left open is
+    closed once it is over."""
     if "browser" not in request.fixturenames:
         yield
         return
-    module_browser = request.getfixturevalue("browser")
+    module_browser = request.getfixturevalue("browser")  # skips where playwright is not installed
+    from playwright.sync_api import BrowserContext, Page
+
+    monkeypatch.setattr(Page, "close", _ending_routes_first(Page.close, lambda page: [page]))
+    monkeypatch.setattr(BrowserContext, "close",
+                        _ending_routes_first(BrowserContext.close, lambda context: [*context.pages, context]))
     before = set(module_browser.contexts)
     yield
-    for context in [c for c in module_browser.contexts if c not in before]:
-        for page in context.pages:
-            page.unroute_all(behavior="ignoreErrors")
-        context.close()
+    end_contexts_left_open(module_browser, before)
 
 
 @pytest.fixture(autouse=True)

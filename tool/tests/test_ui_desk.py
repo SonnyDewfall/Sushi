@@ -662,10 +662,28 @@ REGIONS = ["Tuner", "Song", "Record", "Rack", "Mix"]
 
 
 def until(check, timeout=10.0):
+    """Wait for `check`, a condition on the agent's own state, by sleeping.
+    Not for what a Playwright handler fills (`page.on("request")`, a
+    route's): those run only inside a Playwright call (`pumped`)."""
     deadline = time.monotonic() + timeout
     while not check():
         assert time.monotonic() < deadline, "not within the time"
         time.sleep(0.05)
+
+
+def pumped(p, check, timeout=10.0):
+    """Wait for `check`, a condition on what a Playwright handler fills (a
+    `page.on("request")` list, a route handler's): the sync API runs those
+    only inside a Playwright call, and a click can return before its
+    request's event is delivered, after which `until`'s sleeping delivers
+    nothing (#371's CI run). Each round waits in the page, so Playwright
+    delivers what it holds; no request is made, so a routed and held
+    /health, or an agent held, cannot stall it (as `pumped_until`'s round
+    trip can)."""
+    deadline = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < deadline, "not within the time"
+        p.wait_for_timeout(50)
 
 
 # Edit's first press held this long (ms) where a test asks: longer than any

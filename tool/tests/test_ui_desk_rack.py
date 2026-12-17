@@ -32,7 +32,7 @@ import pytest
 from layout_hold import assert_holds
 from old_rack_values import RECORDED, plain
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: F401
-from test_ui_desk import LONG_ARM_MS, agent_silent, desk_page, engine_down, modes, plugin_off, until
+from test_ui_desk import LONG_ARM_MS, agent_silent, desk_page, engine_down, modes, plugin_off, pumped, until
 from ui_fake import GXTS9, LONG_NAME, MDA_DELAY, X42_DARC, Served, UiRig, fixture_library, harder_rig
 
 from sushi_rig import agent_client
@@ -531,7 +531,7 @@ def test_a_dial_and_a_light_send_what_the_old_rack_sends(browser):
         expect(dial).to_have_attribute("aria-valuetext", "0.62")
         sent = posts(p)
         turn_and_switch(p, dial, light, s, 0)
-        until(lambda: len(sent) == 2)
+        pumped(p, lambda: len(sent) == 2)
         got["desk"] = (list(sent), s.rig.writes())
         page.close()
     assert plain(got["desk"]) == RECORDED["test_a_dial_and_a_light_send_what_the_old_rack_sends"]
