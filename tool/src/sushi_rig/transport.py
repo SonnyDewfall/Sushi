@@ -666,8 +666,10 @@ def rig_stems(rig: Any, machine: Any, config: dict[str, Any],
     return tuple(stems)
 
 
-def _capture_engine(sample_rate: int, quantum: int) -> Engine:
+def _capture_engine(sample_rate: int, quantum: int, client_name: str | None = None) -> Engine:
     """The real engine, or `CaptureUnavailable` if JACK-Client cannot load.
+    `client_name` is the client's name in the graph, `capture.CLIENT_NAME`
+    by default; Keep that's buffer has its own (`keep.KEEP_CLIENT_NAME`).
 
     Loaded here, when a take is planned, so a machine without it says so in
     the refusal. `CaptureEngine.prepare` is not called: the recorder starts
@@ -678,7 +680,9 @@ def _capture_engine(sample_rate: int, quantum: int) -> Engine:
     from .capture import CaptureEngine, load_jack
 
     load_jack()
-    return CaptureEngine(sample_rate, quantum)
+    if client_name is None:
+        return CaptureEngine(sample_rate, quantum)
+    return CaptureEngine(sample_rate, quantum, client_name=client_name)
 
 
 def _live_jack_names() -> dict[str, list[str]]:

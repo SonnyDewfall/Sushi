@@ -514,6 +514,7 @@ def take_metadata(
     capture: dict[str, Any] | None = None,
     rig: str | None = None,
     library: dict[str, Any] | None = None,
+    kept: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """take.yaml as written: what a person needs first, first.
 
@@ -528,6 +529,12 @@ def take_metadata(
     that could not be read. Both are written as null rather than left out, so
     a take from before they existed and a take that had nothing to say look
     the same, on purpose: neither names a rig.
+
+    `kept` is for a take Keep that saved from the recorder's buffer (#225):
+    `{"seconds", "mode"}`, how much of what had just been played it holds
+    (its `recorded_at` being when that began) and which of the buffer's
+    modes held it, `mix` or `stems`. Left out of any other take, whose
+    take.yaml is as it always was.
     """
     failure = capture_failure(capture)
     if complete:
@@ -547,6 +554,7 @@ def take_metadata(
         "name": name,
         "complete": complete,
         "recorded_at": recorded_at.astimezone(timezone.utc).isoformat(timespec="seconds"),
+        **({"kept": dict(kept)} if kept is not None else {}),
         **({"capture": dict(capture)} if capture is not None else {}),
         "alignment": {
             "note": note,
@@ -1065,6 +1073,7 @@ def start_take(
     now: datetime | None = None,
     rig_text: str | None = None,
     library: dict[str, Any] | None = None,
+    kept: dict[str, Any] | None = None,
 ) -> dict[str, Path]:
     """Make the take's folder before a sample is recorded. Returns stem -> path.
 
@@ -1076,7 +1085,8 @@ def start_take(
     `rig_text` is the v2 rig file the config was compiled from, copied in as
     rig.yaml beside config.json for the same reason the config is: the file in
     config/rigs/ moves on, the take must not. None for a v1 config. `library`
-    is `library_state`'s answer, recorded as it is.
+    is `library_state`'s answer, recorded as it is. `kept` marks a take
+    Keep that saved (`take_metadata`).
 
     Refuses, writing nothing, if the plan cannot make an honest take.
     """
@@ -1119,7 +1129,7 @@ def start_take(
         _write_metadata(folder, take_metadata(
             name, stems, sample_rate=sample_rate, subtype=subtype, quantum=quantum,
             recorded_at=now, config_source=config_source, complete=False,
-            rig=RIG_FILE if rig_text is not None else None, library=library,
+            rig=RIG_FILE if rig_text is not None else None, library=library, kept=kept,
         ))
     except OSError:
         # A full disk here would leave a folder that is not a take and does not
@@ -1211,6 +1221,7 @@ def finish_take(
         # Kept always: the rig and the library are what was true at the start.
         rig=meta.get("rig"),
         library=meta.get("library"),
+        kept=meta.get("kept") if isinstance(meta.get("kept"), dict) else None,
     ))
     return load_take(folder)
 
@@ -1262,6 +1273,8 @@ def take_summary(folder: Path) -> dict[str, Any]:
         "stems": [stem.filename for stem in take.stems],
         "lost_ms": round(1000.0 * lost / rate, 1) if rate else None,
         "problems": check_take(take),
+        # A take Keep that saved (#225) says so; any other has no such key.
+        **({"kept": dict(meta["kept"])} if isinstance(meta.get("kept"), dict) else {}),
     }
 
 

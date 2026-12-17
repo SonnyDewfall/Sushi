@@ -238,6 +238,12 @@ def test_what_is_heard_offline_is_the_master_alone():
 # --------------------------------------------------------------------------- #
 
 SUSHI = ROOT / "sushi"
+# And the rig's plugins/, which every rendered rig's plugins and the master's
+# limiter are loaded from.
+needs_sushi = pytest.mark.skipif(
+    not SUSHI.exists() or not (ROOT / "plugins").is_dir(),
+    reason="needs the Sushi binary and the rig's plugins",
+)
 # The committed rigs: this one is about config/rigs/ and config/sound/ as they
 # are. Those that are rigs: one that does not compile is test_rig_fixtures.py's
 # to fail on, by name, and has no sound to compare.
@@ -256,7 +262,7 @@ def _rendered(name, view, tmp_path, request):
     return measure(source, ROOT, tmp_path / name, sushi_bin=str(SUSHI), retried=spread_table.retries(request.config))
 
 
-@pytest.mark.skipif(not SUSHI.exists(), reason="needs the Sushi binary")
+@needs_sushi
 @pytest.mark.slow
 @pytest.mark.parametrize("name", frozen_names())
 def test_every_frozen_rig_sounds_like_its_reference(name, tmp_path, request):
@@ -278,7 +284,7 @@ def test_every_frozen_rig_sounds_like_its_reference(name, tmp_path, request):
         assert found == [], f"frozen {channel}: " + "; ".join(str(f) for f in found)
 
 
-@pytest.mark.skipif(not SUSHI.exists(), reason="needs the Sushi binary")
+@needs_sushi
 @pytest.mark.slow
 @pytest.mark.committed_rigs  # reads each rig file for its hash, and assumes nothing of what it holds
 @pytest.mark.parametrize("rig", RIGS, ids=lambda p: p.stem)

@@ -45,6 +45,96 @@ class LiveError(Exception):
     not confirm in time. The change may or may not have been applied."""
 
 
+class LiveUncertain(LiveError):
+    """A change that may or may not have been applied: Sushi did not
+    confirm it in time and reading it back could not tell (`_wait`), or it
+    was sent twice and is still not held (`LiveNotHeld`). Unlike a refusal,
+    it may yet land. The agent answers it 502 with `code: "not_held"`,
+    which the page tells from a refusal by (#359's review); every caller
+    that took a `LiveError` for a failure takes this one the same way."""
+
+
+def may_have_landed(exc: BaseException) -> bool:
+    """Whether a change that failed with `exc` may or may not have been
+    applied: not confirmed or not held (`LiveUncertain`), or Sushi gone
+    while it was sent (elkpy's `SushiUnavailableError`). Anything else is
+    certain: a refusal. For a two-command edit's second command, whose
+    "nothing changed" is only true of a certain failure (#367)."""
+    if isinstance(exc, LiveUncertain):
+        return True
+    try:
+        from elkpy.sushierrors import SushiUnavailableError
+    except ImportError:
+        return False
+    return isinstance(exc, SushiUnavailableError)
+
+
+def failure_words(exc: BaseException) -> str:
+    """How a stereo pair's error quotes a failure: our own words as they are,
+    anything else by its class too, as the agent's `_sushi` does. elkpy's
+    `SushiUnavailableError` has no words of its own: its str is its
+    arguments' tuple (#367's review)."""
+    return str(exc) if isinstance(exc, LiveError) else f"{type(exc).__name__}: {exc}"
+
+
+@dataclass(frozen=True)
+class PairEnd:
+    """One state a stereo pair's failed edit may have left the rig in.
+    `said` names it; `alone` follows it when it is the only state possible;
+    `fix` is what to do about it, when it is one of several."""
+    said: str
+    alone: str = ""
+    fix: str = ""
+
+
+AS_BEFORE = "as before"  # the one end a pair's failure is uncoded for
+
+
+def pair_failure(
+    done: str, exc: BaseException, undone: str, undoing: str, again: BaseException | None,
+    end: Callable[[bool, bool], str], ends: dict[str, PairEnd],
+) -> LiveError:
+    """The error for a stereo pair's edit whose second command failed with
+    `exc`, after an undo that worked (`again` None) or failed with `again`.
+
+    Sushi is taken to carry out commands in the order they are sent (not
+    seen on a real Sushi), so a second command that lands late lands before
+    the undo. `end(second, undone)` is the state left for the second command
+    landed or not and the undo landed or not. A command that worked landed,
+    one refused did not, and one that failed in a way that may have landed
+    (`may_have_landed`) may have done either. The error says every state
+    possible, in `ends`' order; it is a plain
+    `LiveError`, a refusal, only when the rig is certainly as it was
+    (`AS_BEFORE`), and `LiveUncertain` (502 `not_held`) otherwise (#367's
+    review)."""
+    seconds = (False, True) if may_have_landed(exc) else (False,)
+    undos = (True,) if again is None else (False, True) if may_have_landed(again) else (False,)
+    possible = {end(second, undo) for second in seconds for undo in undos}
+    names = [name for name in ends if name in possible]
+    text = (f"{done}, so {undone}" if again is None
+            else f"{done}, and {undoing} failed too ({failure_words(again)})")
+    if len(names) == 1:
+        text += f": {ends[names[0]].said}{ends[names[0]].alone}"
+    else:
+        text += ": either " + ", or ".join(ends[name].said for name in names) + ": read /live"
+        text += "".join(f". If {ends[name].said}, {ends[name].fix}" for name in names if ends[name].fix)
+    return (LiveError if names == [AS_BEFORE] else LiveUncertain)(text)
+
+
+class LiveDoubled(LiveUncertain):
+    """A channel's right send added live (#141) that may be on the rig
+    beside a left send still carrying both sides: one that could not be
+    taken off again after a step failed, or whose create Sushi did not
+    confirm and a reading could not rule out. The channel may be heard
+    twice on the right until the rig is restarted, so the agent keeps the
+    master down rather than bring it back over that (#368's review)."""
+
+
+class LiveNotHeld(LiveUncertain):
+    """A change Sushi answered and still does not hold after it was sent
+    twice and read back (`_not_held`): it may yet be applied."""
+
+
 class ElkpyMissing(LiveError):
     """elkpy is not installed. Not Sushi's doing, and not a reason to exit the
     process from a library: the CLI turns it into an exit (`cli.main`), and a
@@ -575,7 +665,7 @@ def set_live_parameter(
     address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
 ) -> None:
     """Set one parameter of a running Sushi, by processor and parameter name,
-    to a *normalised* (0.0-1.0) value.
+    to a *normalised* (0.0-1.0) value, and return once Sushi holds it.
 
     Names, not ids, as everywhere here: the ids are looked up on the same
     connection that sets the value. An unknown name is Sushi's refusal
@@ -583,15 +673,40 @@ def set_live_parameter(
     caller that wants it refused before this runs has `read_live_parameter`.
     Raises `LiveError` if Sushi reports an error or does not confirm.
 
+    **Then the value is read back until Sushi holds it** (#270), as a
+    pedal's sets are (`set_live_parameters`, `_until_held`): on a real Sushi
+    1.3.0 its answer came before it held the value (#269's CI run), so a
+    read straight after, the page's `/live`, a live switch's check or a
+    Save, could find the value from before. The value it held before the set
+    is read first: a read back that is the value asked, or one that is no
+    longer the value from before (a parameter Sushi holds at a step or a
+    clamp next to the one asked, `_holds_value`), is held. One still at the
+    value from before within `HELD_TIMEOUT` is sent once more, and is
+    `LiveError` if it is still not held after that.
+
     Unverified against a live Sushi when written: `get_processor_id` is used
     by `push` and `get_parameter_id` / `set_parameter_value` are read from
-    elkpy 1.3.0's source, not run.
+    elkpy 1.3.0's source, not run. The read-back is shown against stand-ins
+    only (`tests/test_live_set.py`).
     """
     with _connection(address, controller) as c:
         proc_id = c.audio_graph.get_processor_id(processor)
         param_id = c.parameters.get_parameter_id(proc_id, parameter)
-        _wait(c.parameters.set_parameter_value(proc_id, param_id, float(value)), strict=True,
-              applied=lambda: _holds_value(c, proc_id, param_id, float(value)))
+        value = float(value)
+        margin = _unchanged_margin(c, proc_id, param_id)
+        before = _value_now(c, proc_id, param_id)
+        _wait(c.parameters.set_parameter_value(proc_id, param_id, value), strict=True,
+              applied=lambda: _holds_value(c, proc_id, param_id, value, before, margin))
+        _until_held(c, [(proc_id, param_id, value)], {(proc_id, param_id): (processor, parameter)},
+                    before={(proc_id, param_id): before}, margins={(proc_id, param_id): margin},
+                    timeout=HELD_TIMEOUT, poll=HELD_POLL)
+
+
+# How long a page's set (`set_live_parameter`) is read back for Sushi to hold
+# it, before it is sent once more, and again before giving up (#270); and how
+# often it is read. The pedal's own are below.
+HELD_TIMEOUT = 0.25
+HELD_POLL = 0.002
 
 
 # How often a pedal's sets look for Sushi's confirmation (#267). `_wait`'s
@@ -637,9 +752,13 @@ def set_live_parameters(
     which holds one connection for as long as the pedal moves, looks its
     sends up once: two RPCs a set where it was four. A connection is
     never kept past a switch or a restart (the task ends with the
-    listener's generation), and a send is the compiler's, never removed or
-    added live (`protected_processor`), so its id holds for the
-    connection's life.
+    listener's generation), and a channel's send is the compiler's, never
+    removed live (`protected_processor`), so its id holds for the
+    connection's life. A right send is added live by a pan (#141,
+    `add_live_right_send`), and taken off again only by that add's own
+    cleanup, before it was ever set here; a pedal whose mapping in the file
+    does not drive it is not served live on a rig that has one (the agent's
+    `assignment_not_live`), so no pedal's task looks up one that goes away.
 
     Not run against a real Sushi: against tool/spikes/blend_curve/'s
     stand-in gRPC server only."""
@@ -664,41 +783,106 @@ def set_live_parameters(
             _wait(response, strict=True, interval=PEDAL_CONFIRM_POLL,
                   applied=lambda p=proc_id, q=param_id, v=value: _holds_value(c, p, q, v))
         names = {(proc_id, param_id): key for key, (proc_id, param_id) in known.items()}
-        pending = ids
-        for attempt in (1, 2):
-            deadline = time.monotonic() + PEDAL_HELD_TIMEOUT
-            while True:
-                pending = [(p, q, v) for p, q, v in pending
-                           if not _read_back(lambda p=p, q=q, v=v: _holds_value(c, p, q, v))]
-                if not pending or time.monotonic() > deadline:
-                    break
-                time.sleep(PEDAL_CONFIRM_POLL)
-            if not pending:
-                return
-            if attempt == 1:
-                for p, q, v in pending:  # in the order given, as the first time
-                    _wait(c.parameters.set_parameter_value(p, q, v), strict=True, interval=PEDAL_CONFIRM_POLL,
-                          applied=lambda p=p, q=q, v=v: _holds_value(c, p, q, v))
+        _until_held(c, ids, names, timeout=PEDAL_HELD_TIMEOUT, poll=PEDAL_CONFIRM_POLL)
+
+
+def _value_now(c, proc_id: int, param_id: int) -> float | None:
+    """The value a parameter holds, or None if it cannot be read."""
+    try:
+        return float(c.parameters.get_parameter_value(proc_id, param_id))
+    except Exception:  # noqa: BLE001 -- a reading that fails says nothing
+        return None
+
+
+def _until_held(
+    c, sets: list[tuple[int, int, float]], names: dict[tuple[int, int], tuple[str, str]],
+    *, timeout: float, poll: float, before: dict[tuple[int, int], float | None] | None = None,
+    margins: dict[tuple[int, int], float] | None = None,
+) -> None:
+    """Read each `(processor id, parameter id, value)` already sent back
+    until Sushi holds it (`_holds_value`, with the value from `before` where
+    the caller read one), every `poll`. Those not held within `timeout` are
+    sent once more, in the order given, and read back again; any still not
+    held then is `LiveError`, naming them by `names`. Shared by a page's set
+    (#270) and a pedal's (#267): Sushi's answer to a set comes before it
+    holds the value, so neither is done until a read shows it. `margins`
+    is each parameter's `_unchanged_margin`, where the caller read one."""
+    before = before or {}
+    margins = margins or {}
+
+    def holds(p: int, q: int, v: float) -> bool | None:
+        return _holds_value(c, p, q, v, before.get((p, q)), margins.get((p, q), UNCHANGED))
+
+    def resend(p: int, q: int, v: float) -> None:
+        _wait(c.parameters.set_parameter_value(p, q, v), strict=True, interval=poll,
+              applied=lambda: holds(p, q, v))
+
+    pending = _not_held(sets, lambda s: holds(*s), resend=lambda s: resend(*s), timeout=timeout, poll=poll)
+    if pending:
         said = ", ".join(f"{'/'.join(names.get((p, q), (str(p), str(q))))} at {v:g}" for p, q, v in pending)
-        raise LiveError(f"Sushi does not hold {said}: set twice, and read back for "
-                        f"{2 * PEDAL_HELD_TIMEOUT:g}s")
+        raise LiveNotHeld(f"Sushi does not hold {said}: set twice, and read back for {2 * timeout:g}s, "
+                        f"so it may or may not be applied yet: read /live")
+
+
+def _not_held(sets: list, holds: Callable[[Any], bool | None], *, resend: Callable[[Any], None],
+              timeout: float, poll: float) -> list:
+    """The sets already sent that Sushi still does not hold: each read back
+    (`holds`, a reading that fails or cannot tell taken as not held) every
+    `poll` until it is held; those not held within `timeout` sent once more
+    (`resend`), in the order given, and read back again. Empty when every
+    one is held. The read-back of a page's parameter set and a pedal's
+    (`_until_held`) and of a bypass (`set_live_bypass`): Sushi 1.3.0's answer
+    to a command can come before it holds the change."""
+    pending = list(sets)
+    for attempt in (1, 2):
+        deadline = time.monotonic() + timeout
+        while True:
+            pending = [one for one in pending if not _read_back(lambda: holds(one))]
+            if not pending or time.monotonic() > deadline:
+                break
+            time.sleep(poll)
+        if not pending:
+            return []
+        if attempt == 1:
+            for one in pending:  # in the order given, as the first time
+                resend(one)
+    return pending
 
 
 def set_live_bypass(
     processor: str, bypassed: bool,
     address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
 ) -> None:
-    """Bypass or un-bypass one processor of a running Sushi, by name.
+    """Bypass or un-bypass one processor of a running Sushi, by name, and
+    return once Sushi holds it.
 
     Not for a track: a track's bypass cascades to every processor on it (see
     `capture`), which is a different operation from switching one pedal.
     Raises `LiveError` if Sushi reports an error or does not confirm.
-    Unverified against a live Sushi when written, as `set_live_parameter`.
-    """
+
+    **Then the state is read back until Sushi holds it**, as a parameter's
+    set is (#270, `_not_held`): on a real Sushi 1.3.0 a channel's send, read
+    the moment Sushi had answered its bypass, still had the state from
+    before in 18 to 28 of 40 (the internal gain and passthrough plugins in
+    none). A bypass is a state, on or off, so held is exactly the state
+    asked. One not held within `HELD_TIMEOUT` is sent once more, and one
+    still not held then is `LiveError`, naming it."""
+    wanted = bool(bypassed)
     with _connection(address, controller) as c:
         proc_id = c.audio_graph.get_processor_id(processor)
-        _wait(c.audio_graph.set_processor_bypass_state(proc_id, bool(bypassed)), strict=True,
-              applied=lambda: bool(c.audio_graph.get_processor_bypass_state(proc_id)) == bool(bypassed))
+
+        def holds(_=None) -> bool:
+            return bool(c.audio_graph.get_processor_bypass_state(proc_id)) == wanted
+
+        def send(_=None) -> None:
+            _wait(c.audio_graph.set_processor_bypass_state(proc_id, wanted), strict=True,
+                  interval=HELD_POLL, applied=holds)
+
+        _wait(c.audio_graph.set_processor_bypass_state(proc_id, wanted), strict=True, applied=holds)
+        if _not_held([proc_id], holds, resend=send, timeout=HELD_TIMEOUT, poll=HELD_POLL):
+            state = "bypassed" if wanted else "not bypassed"
+            raise LiveNotHeld(f"Sushi does not hold {processor} {state}: set twice, and read back for "
+                            f"{2 * HELD_TIMEOUT:g}s, so it may or may not be applied yet: read /live")
 
 
 # --------------------------------------------------------------------------- #
@@ -1059,18 +1243,32 @@ def send_live_move(
                 send(c, command)
             except Exception as exc:  # noqa: BLE001 -- put the plugin back, then say so
                 head, copy = move.unit[0], move.unit[-1]
+                # `move.back` puts the plugin in front of its copy wherever
+                # the copy is: a copy's move that lands late has the two
+                # moved together. Every state possible is said (#367).
+                what = (f"its copy to stereo {copy!r} was not confirmed ({failure_words(exc)})"
+                        if may_have_landed(exc) else f"not its copy to stereo {copy!r} ({failure_words(exc)})")
+                ends = {
+                    AS_BEFORE: PairEnd("nothing moved"),
+                    "apart": PairEnd(
+                        "the two are apart",
+                        f", so the right channel is silent after {head!r} and {copy!r} folds what comes "
+                        f"before it. A copy with no plugin before it can be moved or removed: move or remove "
+                        f"{copy!r}, or restart the rig",
+                        f"move or remove {copy!r}, or restart the rig"),
+                    "together": PairEnd(f"{head!r} and its copy moved together"),
+                }
+                def end(copy_moved: bool, head_back: bool) -> str:
+                    return "together" if copy_moved else AS_BEFORE if head_back else "apart"
+                def fail(again: BaseException | None) -> LiveError:
+                    return pair_failure(
+                        f"moved {head!r} but {what}", exc, f"{head!r} was put back in front of it",
+                        f"putting {head!r} back in front of it", again, end, ends)
                 try:
                     send(c, move.back)
                 except Exception as again:  # noqa: BLE001
-                    raise LiveError(
-                        f"moved {head!r} but not its copy to stereo {copy!r} ({exc}), and putting "
-                        f"{head!r} back in front of it failed too ({again}): the two are apart, so the "
-                        f"right channel is silent after {head!r} and {copy!r} folds what comes before it. "
-                        f"A copy with no plugin before it can be moved or removed: move or remove "
-                        f"{copy!r}, or restart the rig") from again
-                raise LiveError(
-                    f"moved {head!r} but not its copy to stereo {copy!r} ({exc}), so {head!r} was put "
-                    "back in front of it: nothing moved") from exc
+                    raise fail(again) from again
+                raise fail(None) from exc
     return replace(move, outcome="moved")
 
 
@@ -1103,7 +1301,8 @@ def _wait(
     a slow answer with a warning. With `strict`, a command Sushi reports as
     failed, or does not confirm within `timeout` (`CONFIRM_TIMEOUT`), raises
     `LiveError` instead: the live setters and `move_live_processor` use it, because
-    their callers report the change as made.
+    their callers report the change as made. One not confirmed that a reading
+    could not show unapplied is `LiveUncertain`: it may or may not have been.
 
     `applied` reads the change back from Sushi: True if Sushi holds it, False
     if it does not, None if the reading cannot tell (or fails). It is what
@@ -1139,7 +1338,7 @@ def _wait(
                         f"Sushi did not confirm the command within {timeout:g}s, and reading it "
                         "back shows it was not applied"
                     )
-                raise LiveError(
+                raise LiveUncertain(
                     f"Sushi did not confirm the command within {timeout:g}s, so it "
                     "may or may not have been applied"
                 )
@@ -1185,15 +1384,88 @@ def _negate(seen: bool | None) -> bool | None:
     return None if seen is None else not seen
 
 
-def _holds_value(c, proc_id: int, param_id: int, value: float) -> bool | None:
-    """A parameter reads back as set, within `verify.TOLERANCE` (the margin
-    the switch's own check gives: float32 on the wire). Any other value
-    cannot say it was not set, since Sushi may hold a stepped or clamped
-    parameter at a value next to the one asked: None."""
+# How far apart two readings of a parameter must be to be two values: well
+# above float32's step in 0..1 (about 6e-8), far below any change a page or a
+# pedal makes. A reading that is not a change is the same float every time.
+UNCHANGED = 1e-6
+
+# How many of float32's steps, at the far end of a parameter's domain, a
+# normalised value may move on its way through Sushi (#359's review): Sushi
+# holds a parameter as a float32 value in its domain, so a normalised value
+# sent comes back as the domain value nearest it, normalised again. Within
+# half a step each way, and a step more for the arithmetic either side.
+ROUNDING_STEPS = 4
+
+
+def _float32_step(x: float) -> float:
+    """The gap between float32 values near `x`: 2**-23 of the power of two
+    at or below |x|, and float32's smallest step of all (a subnormal's) at
+    zero."""
+    x = abs(float(x))
+    if x == 0.0 or not math.isfinite(x):
+        return math.ldexp(1.0, -149) if x == 0.0 else math.inf
+    return math.ldexp(1.0, math.frexp(x)[1] - 24)
+
+
+def _unchanged_margin(c, proc_id: int, param_id: int) -> float:
+    """How far apart two normalised values of this parameter must be to be
+    two values Sushi can hold: `UNCHANGED`, or more for a domain far from
+    zero for its width (#359's review). A normalised value is held as the
+    float32 domain value nearest it, whose step is that of the domain's far
+    end, `max(|min|, |max|)`; normalised, the step is that over the width,
+    and the margin `ROUNDING_STEPS` of them. On [990, 1000] the step is
+    about 6e-6, so a value worked out outside Sushi that only becomes the
+    value held after that round trip differs from it by more than
+    `UNCHANGED`, and would be read as a change not yet held
+    (`_holds_value`), the route's 502. On [0, 1], as on any domain whose far
+    end is within twice its width of zero, the margin is under `UNCHANGED`,
+    which stands.
+
+    Read with `get_parameter_info` (one call); a domain that cannot be read,
+    or is empty, is `UNCHANGED`."""
+    try:
+        info = c.parameters.get_parameter_info(proc_id, param_id)
+        low, high = float(info.min_domain_value), float(info.max_domain_value)
+    except Exception:  # noqa: BLE001 -- no domain known: the plain margin
+        return UNCHANGED
+    width = abs(high - low)  # a domain written high to low is as wide
+    if not (math.isfinite(width) and width > 0):
+        return UNCHANGED
+    return max(UNCHANGED, ROUNDING_STEPS * _float32_step(max(abs(low), abs(high))) / width)
+
+
+def _holds_value(c, proc_id: int, param_id: int, value: float, before: float | None = None,
+                 margin: float = UNCHANGED) -> bool | None:
+    """Whether a parameter reads back as set: True, or None when the reading
+    cannot say (it is never False: Sushi may hold a stepped or clamped
+    parameter at a value next to the one asked).
+
+    With `before`, the value it held before the set (`set_live_parameter`
+    reads it), a set to a value other than that (by more than `margin`:
+    `UNCHANGED`, or the parameter's `_unchanged_margin` where the caller read
+    it, since the value asked has not been through Sushi's float32 round
+    trip) is held once a reading is no longer it, by more than `UNCHANGED`:
+    both are Sushi's own readings, so a change is any difference, and a
+    margin there would take a set Sushi holds just past it for one not yet
+    held (#359's second review): at the value asked, or at a step
+    or clamp next to it. Not by `verify.TOLERANCE`, which would take a
+    change smaller than it (0.5 to 0.504) for held on the first read, before
+    Sushi held it (#358's review). A set to the value it already held is
+    held at once. Without `before` (the pedal's sets, which read nothing
+    first, or a reading before that failed), a reading within
+    `verify.TOLERANCE` of the value asked (the switch's own check's margin:
+    float32 on the wire) is held, so a pedal's change smaller than that can
+    be taken for held before it is."""
     from .verify import TOLERANCE
 
-    now = c.parameters.get_parameter_value(proc_id, param_id)
-    return True if abs(float(now) - value) <= TOLERANCE else None
+    now = float(c.parameters.get_parameter_value(proc_id, param_id))
+    if before is not None:
+        if abs(value - before) <= margin or abs(now - before) > UNCHANGED:
+            return True
+        return None
+    if abs(now - value) <= TOLERANCE:
+        return True
+    return None
 
 
 def _on_track(c, track_id: int, *, name: str | None = None, processor_id: int | None = None) -> bool:
@@ -1369,12 +1641,13 @@ def is_tuner(track: str, processor: str) -> bool:
 
 
 def is_send(track: str, processor: str, uid: str | None = None) -> bool:
-    """Whether `processor` on `track` is the channel's send: what an add goes
-    in front of, and `protected_processor`'s send half, so the two cannot
-    disagree about which processor is the send."""
-    from .rigfile import SEND_SUFFIX, SEND_UID
+    """Whether `processor` on `track` is one of the channel's sends: what an
+    add goes in front of, and `protected_processor`'s send half, so the two
+    cannot disagree about which processor is a send. A panned channel's right
+    send (`<track>_send_r`, #141) is one too."""
+    from .rigfile import RIGHT_SEND_SUFFIX, SEND_SUFFIX, SEND_UID
 
-    return uid == SEND_UID or processor == track + SEND_SUFFIX
+    return uid == SEND_UID or processor in (track + SEND_SUFFIX, track + RIGHT_SEND_SUFFIX)
 
 
 def is_limiter(track: str, processor: str) -> bool:
@@ -1550,6 +1823,96 @@ def remove_live_processor_named(
         processor_id = c.audio_graph.get_processor_id(name)
         _wait(c.audio_graph.delete_processor_from_track(processor_id, track_id), strict=True,
               applied=lambda: _negate(_on_track(c, track_id, processor_id=processor_id)))
+
+
+def add_live_right_send(
+    track: str, left_gain: float, right_gain: float, bypassed: bool,
+    address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
+) -> None:
+    """A channel at the centre panned live (#141): its right send added and
+    its one send made the left. In order, on one connection: `<track>_send_r`
+    created at the back of `track` (after the send), as `compile_rig` writes
+    it, one channel wide from channel 1 to the master's return's 1, at
+    `right_gain`, bypassed when the channel is muted; then the left send made
+    one channel wide at `left_gain`. Each set is read back until held
+    (`set_live_parameter`, `set_live_bypass`), the destination by reading
+    the property. The caller holds the master down around it (the agent's
+    dip): between the add and the left's narrowing the right side is heard
+    twice.
+
+    On any failure after the add, the right send is deleted again and the
+    left send's channel count put back to what it read, so the channel is
+    one send carrying both sides as before, and the failure is raised. If
+    that fails too, `LiveDoubled` says so, both reasons in it: the channel
+    may be heard twice on the right. A create Sushi refuses, or that reads
+    back as not applied, leaves the channel as it was; one not confirmed
+    that a reading cannot rule out is looked for again: taken off if it is
+    there, a plain failure if it is not (as `_wait` takes a reading of not
+    applied), and `LiveDoubled` if that look cannot tell (#368's review): it
+    may yet land.
+
+    Observed against Sushi 1.3.0 in dummy mode (2026-12-11): the add, the
+    routing parameters and the destination read back as set; the sound of it
+    is in rigfile's offline renders of the compiled two sends, not of this."""
+    from elkpy import sushi_info_types as info
+
+    from .rigfile import RETURN, RIGHT_SEND_SUFFIX, SEND_SUFFIX, SEND_UID, send_channel
+
+    left, right = track + SEND_SUFFIX, track + RIGHT_SEND_SUFFIX
+    with _connection(address, controller) as c:
+        track_id = c.audio_graph.get_track_id(track)
+        left_id = c.audio_graph.get_processor_id(left)
+        count_id = c.parameters.get_parameter_id(left_id, "channel_count")
+        count_before = c.parameters.get_parameter_value(left_id, count_id)
+        response = c.audio_graph.create_processor_on_track(
+            name=right, uid=SEND_UID, path="", processor_type=info.PluginType.INTERNAL,
+            track_id=track_id, before_processor=0, add_to_back=True)
+        try:
+            _wait(response, strict=True, applied=lambda: _on_track(c, track_id, name=right))
+        except LiveUncertain as exc:
+            # Not confirmed, and the reading could not tell: it may be on
+            # the track now, or land later. Taken off if it is there.
+            try:
+                there = _on_track(c, track_id, name=right)
+                if there:
+                    remove_live_processor_named(right, track_id, address, c)
+            except Exception as again:  # noqa: BLE001 -- both said
+                there, exc = None, LiveDoubled(f"{exc}; and looking for it, or taking it off, failed "
+                                               f"({type(again).__name__}: {again})")
+            if there:
+                raise LiveError(f"panning {track}: Sushi did not confirm adding {right} in time, and it was "
+                                f"taken off again: {track} is as it was") from exc
+            if there is False:
+                # Read as not there: not applied, as `_wait` takes a reading
+                # of False at its deadline (#368's delta review).
+                raise LiveError(f"panning {track}: Sushi did not confirm adding {right} in time, and reading "
+                                f"the track shows it was not added: {track} is as it was") from exc
+            raise LiveDoubled(
+                f"panning {track}: adding {right}: {exc}: it may yet go on beside {left}, which still "
+                f"carries both sides, and {track} would be heard twice on the right, so restart the rig") from exc
+        try:
+            right_id = c.audio_graph.get_processor_id(right)
+            if bypassed:
+                set_live_bypass(right, True, address, c)
+            for parameter, value in (("channel_count", send_channel(1)), ("start_channel", send_channel(1)),
+                                     ("dest_channel", send_channel(1)), ("gain", right_gain)):
+                set_live_parameter(right, parameter, value, address, c)
+            prop = next(p.id for p in c.parameters.get_processor_properties(right_id)
+                        if p.name == "destination_name")
+            _wait(c.parameters.set_property_value(right_id, prop, RETURN), strict=True,
+                  applied=lambda: c.parameters.get_property_value(right_id, prop) == RETURN)
+            set_live_parameter(left, "channel_count", send_channel(1), address, c)
+            set_live_parameter(left, "gain", left_gain, address, c)
+        except Exception as exc:
+            try:
+                remove_live_processor_named(right, track_id, address, c)
+                set_live_parameter(left, "channel_count", count_before, address, c)
+            except Exception as again:  # noqa: BLE001 -- both said
+                raise LiveDoubled(
+                    f"panning {track}: {type(exc).__name__}: {exc}; and taking the right send off again "
+                    f"failed too ({type(again).__name__}: {again}): {track} may be heard twice on the "
+                    "right, so restart the rig") from exc
+            raise
 
 
 def remove_live_processor(

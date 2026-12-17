@@ -48,6 +48,9 @@ curl localhost:8029/tuner            # the guitar's tuner (#58): note, octave an
 curl -X POST localhost:8029/live/parameter -d '{"processor": "reverb", "parameter": "Mix", "value": 0.4}'
 curl -X POST localhost:8029/live/parameters -d '{"processor": "hall", "parameters": {"dry": 0.7, "early": 0.57}}'   # all or none, one change (#154)
 curl -X POST localhost:8029/live/bypass -d '{"processor": "drive", "bypassed": true}'
+curl -X POST localhost:8029/live/level -d '{"channel": "guitar", "level": -3.0}'   # a channel in the mix (#141), dB
+curl -X POST localhost:8029/live/pan -d '{"channel": "guitar", "pan": -25}'       # -100 left to 100 right, percent
+curl -X POST localhost:8029/live/mute -d '{"channel": "guitar", "muted": true}'   # out of the mix; its stem still plays
 curl -X POST localhost:8029/live/move -d '{"processor": "drive", "direction": "up"}'
 curl localhost:8029/live/plugins     # which plugin each running processor is, with its role and width
 curl localhost:8029/profiles         # the component profiles of tool/examples/profiles/
@@ -70,6 +73,7 @@ curl localhost:8029/record           # recording, idle, or why recording is off 
 curl -X POST localhost:8029/record/start -d '{"name": "riff-idea"}'   # a take; no name is <rig>-<date>-take-<nn>
 curl -X POST localhost:8029/record/stop                              # finish it: take check's verdict in the answer
 curl localhost:8029/record/levels    # the running take's levels: each stem's peak per channel in dBFS since the last read (#139)
+curl -X POST localhost:8029/record/keep -d '{}'   # Keep that: the last minute or so played, as a take (#225); off unless the machine file turns it on
 curl localhost:8029/takes            # the takes, newest first, each with take check's verdict
 curl -O localhost:8029/takes/riff-idea/master.wav   # one file of a take, read-only; ?download=1 to save it (#139)
 curl -X POST localhost:8029/takes/open   # open the takes folder in this machine's file manager; loopback only (#189)
@@ -164,6 +168,46 @@ PipeWire**: the two failures were seen in the review on the rig's stand-in, and
 these looks are tested with stand-ins for `pw-dump`. A graph whose driver has
 stopped while PipeWire itself still answers is not caught: nothing here counts
 the graph's cycles.
+
+**Every link of the loaded patchbay** (the rig review's B2e). While a rig this
+agent holds plays, the supervisor looks at every link of the patchbay qpwgraph
+loaded every 10 s (`supervisor.LINKS_EVERY`, as often as the amp's own look),
+off its watch: one `pw-link -l` and one `pw-dump`, no waiting
+(`rig.patchbay_links_now`). The links wanted are the start's: those of a child
+not running are left out, and so are the amp's own two, which `amp_wiring`
+says. /health has the last look as `supervisor.links`: `linked` (true, false,
+or null when it could not be looked at, with `problem`), `missing` (each link
+the graph lacks, `[out, in]` by the patchbay's names), the `patchbay` file's
+name and `at`; null before the first look, with no rig held, and for a rig
+stopping or stuck. It is kept through an amp restarted alone, whose links are
+not among them. A change is said on stderr and pushed to the pages:
+
+- links missing ("not linked now in …", at most six named, then "and N
+  more"). `missing` holds only links missing from two looks in a row: a link
+  one look finds missing is looked at again `supervisor.LINKS_SETTLE` (2 s)
+  later, so a link qpwgraph remakes at once, or a device gone for a moment,
+  is not said, and one that comes and goes beside a link really gone does
+  not hold that one back. Looks go back to every 10 s once nothing waits to
+  be seen again, and after three a settle apart (`LINKS_SETTLES`). A look
+  that cannot be made keeps what two looks found missing. The advice follows
+  qpwgraph: running, a device that comes back is linked again by it,
+  otherwise restart the rig; gone, restart the rig (Save first if you've
+  changed it);
+- "every link in … is made again" only of links that were said missing, and
+  only when a look over the same children finds them made: a child that exits
+  takes its links out of the wanted ones, and that is the crash's to say, not
+  links made.
+
+A look whose children changed while it was under way is dropped. Links the
+start already warned of ("N link(s) in … were not made"; not the amp's own,
+"N of the amp's link(s) …") are kept, once two looks find them, without
+being said again, and their being made is not said either. No look is taken while a child is
+restarted alone, and a drop seen once before it is looked at afresh after.
+It says, it does not remake: with qpwgraph running a dropped link comes back
+in about 0.2 s; with it gone, a restart makes them. The page does not read
+`links` yet; it belongs to the Links lamp ("Not linked: sushi → monitors").
+**Not run against a real PipeWire**: tested with a stand-in `pw-link -l` and
+looks stood in.
 
 **The laptop is kept awake while a rig is up** (the rig review's B6). The
 first child planned is the sleep lock, `sleep-lock` in the state file:
@@ -501,7 +545,25 @@ rig does not have (or a read-only one, or a track where a pedal is meant); what
 the rig has is read for that one request, not by walking every parameter, so a
 fader can send many changes a second. `503` means no rig is up; `502` that Sushi
 went away, refused, or did not confirm the change, with the reason, and nothing
-is logged for it; `500` that elkpy is not installed; `504` that Sushi did not
+is logged for it. **`code: "not_held"`** on a `502` means the rig may not be
+as it was before this request: read `/live`. A `502` carries it whenever the
+change, or any undo or put-back of it, may have landed, or certainly left the
+rig partly changed: a change not held after it was sent twice and read back;
+one Sushi did not confirm in time that a reading could not show unapplied
+(`live.LiveUncertain`); Sushi going away once a change was under way; an add
+or remove Sushi confirmed whose read-back is not what was meant; a
+`/live/parameters` batch with a parameter it could not put back (a `503`, the
+pool full, is then a `502` too); an edit whose dip could not put the master
+back (the same); an undo's plugin, put back, that could be neither set as it
+was nor removed again; and a move, add or remove of a plugin and its copy to
+stereo left anything but as it was, the answer naming each state the pair may
+be in ("…: either nothing moved, or 'x' and its copy moved together: read
+/live"). A `502` has no code
+only when the rig is certainly as it was: a refusal, so a page can tell the
+two apart. Two are a known gap, uncoded though they may come after a command
+landed: a `TimeoutError` raised by the call itself, and a raw gRPC error elkpy
+passes on (CANCELLED, INTERNAL).
+`500` means elkpy is not installed; `504` that Sushi did not
 answer within 20 seconds (`LIVE_TIMEOUT`), where the agent stops waiting and
 frees the next request, but the stuck call itself cannot be cancelled (its
 connection is closed when it does return), and a change that timed out may or
@@ -537,12 +599,172 @@ after a quarter of a second (`live.READBACK_AFTER`) is read back from Sushi,
 and again every quarter second: the parameter's value (within
 `verify.TOLERANCE`), the bypass, the chain's order, the processor or track
 there or gone, the CC mapping held or not. One Sushi holds is done; one it
-does not hold when `live.CONFIRM_TIMEOUT` (5 s) is up is `502` "not applied";
-a parameter that reads back as some other value is `502` "may or may not have
-been applied", since a stepped parameter is held at its step. A notice that
+does not hold when `live.CONFIRM_TIMEOUT` (5 s) is up is `502` "not applied",
+with no code; a parameter that reads back as some other value, or a reading
+that cannot tell, is `502` "may or may not have been applied", with `code:
+"not_held"`, since a stepped parameter is held at its step. A notice that
 says the change failed is a failure whatever a reading says. Tested against
 the real elkpy and a gRPC stand-in that loses the notice each way
 (`tests/test_live_confirm.py`), not against a real Sushi.
+
+**A parameter is done when Sushi holds it (#270).** Sushi 1.3.0 answers a
+parameter's set before it holds the value: read the moment the answer came,
+a send still had its old gain (#269's CI run, and 26 to 32 of 40 sets on a
+real Sushi here). So every parameter the agent sets (`POST /live/parameter`
+and `/live/parameters`, an undo, a live switch's step, the master's dip and
+its putting back, an added plugin's copied values) goes through
+`live.set_live_parameter`, which reads the value Sushi held before the set,
+sends it, and reads it back every 2 ms until Sushi holds it: until a reading
+is no longer the value from before, whether the value asked or a step or
+clamp next to it (`live._holds_value`). A set to the value already held is
+held at once. "No longer" is any difference over 1e-6 (`live.UNCHANGED`),
+both values being Sushi's own readings. "Already" is by 1e-6 too, or, on a
+parameter whose domain lies far from zero for its width, by a few of
+float32's steps at its far end over the width (`live._unchanged_margin`,
+from the parameter's domain, one more call): Sushi holds the float32 domain
+value nearest the one sent, so on [990, 1000] a value worked out outside
+Sushi can come back 3e-6 from itself and would otherwise never read as
+held. Where the value from before could not be read, a reading
+within `verify.TOLERANCE` (0.005) of the value asked is held instead, so a
+change smaller than that can be taken for held before it is; a pedal's sets
+(`set_live_parameters`), which read nothing first, are held that way. One
+not held within a quarter of a second (`live.HELD_TIMEOUT`) is sent once
+more, and one still not held is `502` "Sushi does not hold ...", with
+`code: "not_held"` (`live.LiveNotHeld`) and nothing logged; a refusal from
+Sushi is `502` with no code, so a page can tell the two apart. The set may still land after that, so the error says it may
+or may not be applied yet; one that lands is in Sushi and not in the log. Otherwise
+a `GET /live`, a switch's check or a Save straight after reads the value
+set. On a real Sushi 1.3.0 here, a call took 4 to 7 ms (median), 17 ms at
+most, to the value held (`tests/test_live_set_sushi.py`, which the container
+runs), and a change of 0.003 was held when the call returned where before it
+read stale 20 to 25 times in 40. A set Sushi does not hold keeps the live
+lock for the two windows and the resend, about half a second, and a pedal's
+set or a page's next change waits behind it that long: never seen on a real
+Sushi, where every set was held in the first window. A set to a stepped
+parameter at a value that rounds to the step it already holds cannot be told
+from a set not yet held, and is that `502` (`tests/test_live_set.py` pins
+it); whether Sushi holds such a parameter at its step has not been seen.
+
+**A bypass is done when Sushi holds it, too.** Sushi 1.3.0 answered a
+channel's send's bypass before it held it: read on another connection the
+moment the answer came, 18 to 28 of 40 still had the state from before (the
+internal gain and passthrough plugins never did; no LV2 plugin was tried).
+So `live.set_live_bypass`, behind `POST /live/bypass`, a pad or CC switch
+(and a mute, which bypasses the channel's send), an undo (of a bypass, and
+of a remove, whose plugin comes back bypassed) and a live switch's steps,
+reads the state back the same way (`live._not_held`, the loop a parameter's
+set uses): held is exactly the state asked, sent once more if not held
+within `HELD_TIMEOUT`, and `502` "Sushi does not hold <processor> bypassed"
+(or "not bypassed"), `code: "not_held"`, if still not. From a pad, that is the page's last error,
+"MIDI" and the pad, and nothing is logged; the next press reads Sushi's
+state again, so the pad is not left out of step. On a real Sushi 1.3.0 here
+a bypass took 3 to 4 ms (median), 14 ms at most, to be held. A move read
+straight after was never stale (0 of 39, five runs), so a move is read back
+only as before (#241).
+
+### A channel's level, pan and mute (#141)
+
+A channel's place in the mix is its sends': one, `<channel>_send`, at the
+centre, and two once panned, `<channel>_send` carrying the left side and
+`<channel>_send_r` the right, their gains on Sushi's own pan law ([the rig
+file](rig-file.md#pan-and-mute-141)). Three routes set them together, each
+read back until Sushi holds it as any parameter or bypass is, and each logged
+as one change:
+
+- `POST /live/level`, `{"channel", "level"}`: the level in dB (-120 to 24) at
+  the channel's pan as Sushi holds it.
+- `POST /live/pan`, `{"channel", "pan"}`: a whole percentage, -100 (left)
+  to 100 (right), as the rig file holds it, at the channel's level; a
+  fraction (`0.25`) is refused with the percentage to send instead. A channel at
+  the centre with one send gets its right send added, at the back of its
+  chain, inside the master's dip (the answer's `dip`, as a move's), muted if
+  the channel is. One panned back to the centre keeps both sends until the
+  rig is loaded again, both at the level; SAVE then writes no `pan:`. The
+  rig no longer matches its config after an add, so the next switch to any
+  rig is a restart (`drifted`), and a discard of unsaved work that holds
+  the add counts it as structural, as a plugin's add. If the add fails and
+  its right send cannot be taken off again, or Sushi did not confirm the
+  add and a reading cannot rule it out, the channel may be heard twice on
+  the right: the master is left down (`502`, `code: "not_held"`, said in
+  `/health` as `master_down`) until the rig is restarted.
+- On two sends, a level or pan whose second set fails puts both gains back
+  as they were read and says so; one that cannot be put back is `502` with
+  `code: "not_held"`, since the channel may be half panned.
+- `POST /live/mute`, `{"channel", "muted"}`: every send of the channel
+  bypassed, or none, their gain kept. If the second of two fails, the first
+  is put back and the error says so, with `code: "not_held"` where the
+  second was not held, since it may yet be bypassed, or where the first
+  could not be put back. Logged `op: "mute"`, `args: {channel,
+  muted, sends}`, `previous` the state before.
+
+A level or pan whose louder side would be over the send's top of +24 dB (a
+level over 21 dB hard over), or whose quieter side would be at its floor of
+-120 dB short of hard over, or near enough that a config would write its
+gain as 0 (where it reads back as panned all the way), is
+`400`, with the arithmetic; so is a channel
+the running rig does not have, the master or the tuner, a value out of range
+and any other key. A level or pan is logged `op: "level"` or `"pan"`, `args:
+{channel, level, pan}` (the mix it left), `previous: {level, pan, gains}`.
+`GET /live` carries `mix`: each channel's `{level, pan, muted}` read from its
+sends (the level to a thousandth of a dB, the pan as a whole percentage).
+
+**Refused, with a `code`:**
+
+- `409 pedal`: a level or pan of a channel a pedal drives, a volume pedal's
+  or either channel of a blend. The pedal's mapping is compiled from the rig
+  file's `level:` and `pan:`, so a value set here would last only until the
+  pedal's next message, and a right send added live has no mapping at all.
+  **To pan a channel a pedal drives, set `pan:` on it in the rig file and
+  bring the rig up again, or switch to it.** Its mute is allowed. Looked
+  for once the change holds the live lock, and on an undo of a level or
+  pan (or an older gain of its send) on a channel a pedal drives now,
+  which a skip can give up on.
+- `409 two_sends`: `POST /live/parameter` or `/live/parameters` on a send of
+  a channel that has two, or `/live/bypass` on one: one side's gain is half a
+  pan, and one side's bypass half a mute. The page's channel fader and its
+  mute use those routes today, so on a panned channel they are refused with
+  this until the page uses `/live/level` and `/live/mute`; the routes above,
+  a pedal and a switch are not affected, and an undo is as below. A channel with one send
+  takes them as before. (The page also knows one send a channel, and from
+  its code it would show the right send's gain as a panned channel's volume:
+  read, not seen.)
+- `409 restart`: a pan of a channel with one send where the agent has no
+  way to add a send live (a stand-in without it).
+
+A MIDI mute (#210) looks the sends up on the running rig as it acts: a
+channel with one send is the one bypass it always was, logged `op:
+"bypass"`; a channel with two bypasses both, logged `op: "mute"`. Whether
+it is muted is read from both: two that disagree (one bypassed, after a
+mute that failed part-way) are neither, so a switch that says its state
+sets both and a toggle mutes both.
+
+After `up` or a restart, the agent reads the bypass of each send the config
+loads bypassed (a channel's `mute: true`) and sets it where Sushi does not
+hold it, logging nothing, and says on stderr each one it set. Every send
+is checked, one that fails not stopping the next (a timeout stops the rest,
+said as not checked). One it cannot check or set is said on stderr and in
+`/health` (`last_error`, kind `"mute"`, or in its `also` beside a failure
+already there, such as a Mute all that did not apply), and a SAVE keeps the
+file's mute for its channel until the channel is next muted or unmuted
+live. On Sushi 1.3.0 in dummy mode the config's
+bypass was held at load on one send and on two, so this has not been seen
+to set anything. A live switch checks bypass with the rest of its state.
+
+Undo puts a level or pan back to the level and pan before, with both gains,
+`stale` if either was moved since (within a hundredth of a dB, and the
+same whole percent of pan), and a mute to the state before. An older entry
+on a channel's one send, from before it was panned live, is undone as the
+channel's: a `gain` (from `/live/parameter` or `/live/parameters`) as its
+level at today's pan, `stale` if the level moved since, and a bypass as its
+mute. Any other parameter of that send (its `channel_count`, say) is
+`stale`, alone or with the gain: put back on one side alone, it would undo
+half of the pan. Not run against a live
+Sushi: shown against the fake. The right send's add, on its own, was run
+against Sushi 1.3.0 in dummy mode (2026-12-11): it went on at the back of
+the chain, one channel wide from 1 to 1, to the master's return, bypassed
+when asked, and the left send became one channel wide at its side's gain,
+each read back. What it sounds like while it is added, inside the dip, has
+not been heard.
 
 ### Undo
 
@@ -559,7 +781,9 @@ the agent started, not places in the list, because the list is trimmed at the
 front; `/live/log` says the index of the first it holds (`first`). It refuses
 rather than guess, with nothing applied or logged, and a `409` carries a `code`
 beside its `reason`: `busy`; `nothing_to_undo` (an empty log or one of undos
-only, said without a Sushi to ask); `stale`, when the rig is not as the entry
+only, said without a Sushi to ask, or a rig switch, `up`, `restart` or
+`down` since the newest entry: the rig was loaded again, so what came before
+was done to the run before); `stale`, when the rig is not as the entry
 assumes — a move's processor is not exactly where the move left it, a parameter
 or bypass was changed since (so an undo never overwrites a change made from
 outside the agent),
@@ -641,7 +865,11 @@ A plugin cannot be added live under the compiler's names (`master`,
 `master_return`, `master_limiter`; `400`, `agent.add_request`, as `check_rig`
 refuses them in a file): on a rig started before the limiter, one added as
 `master_limiter` would be protected by its name, and then could be neither
-removed, bypassed nor saved.
+removed, bypassed nor saved. Nor under a channel's send's name,
+`<channel>_send` or `<channel>_send_r` (#141): `400` on its own track, and
+`409 name_taken` on another's, even one with no right send yet, since a pan
+adds it, and a plugin of that name would be taken for it by the mix, its
+mute and a save.
 
 **The master volume stops at 0 dB**, because Sushi applies the master's gain
 after its plugins, the limiter included. A set of the master's `gain` above
@@ -780,7 +1008,9 @@ down as the agent timed its two sets), `kept` (a level someone else set during
 it, left), or `made: false` with `why` (a rig with no master track, a master
 already at its floor, a gain Sushi will not read: the edit goes ahead). A gain
 Sushi will not turn down stops the edit (502), after an attempt to put the level
-back. A level that cannot be put back after an edit that worked leaves the edit
+back; one it did not confirm turning down is `not_held` like any change that
+may have landed, though the edit was never sent, which errs on the safe side.
+A level that cannot be put back after an edit that worked leaves the edit
 standing and logged, with `dip.restored: false` and a `warning` saying the rig
 may be silent, printed on stderr and in `/health`: in `last_error` (kind
 `master`), which a later change may replace, and in `agent.master_down` (`at`,
@@ -790,9 +1020,9 @@ live switch), a later dip puts a level back, or a
 lifecycle command succeeds. **A save while it stands** writes `level` as the
 master's, not the floor, and says so in the answer's `master`; once the player
 has set the master again, a save writes theirs. After an edit that failed, the
-answer's reason says both, as the edit's own error: a 504 stays a 504 with the
-call it left running, so its connection, a pedal's included, is closed only
-once that call returns. **Not run against a live Sushi**: the order of the
+answer's reason says both, as the edit's own error, with `code: "not_held"`:
+a 504 stays a 504 with the call it left running, so its connection, a pedal's
+included, is closed only once that call returns, and a 503 is a 502. **Not run against a live Sushi**: the order of the
 calls and every failure above are shown against the fakes only, and nothing of
 it has been heard.
 
@@ -838,7 +1068,8 @@ not put anywhere else. What follows the predecessor now is not checked: it
 goes straight after it. If Sushi refuses, fails or does not answer in time
 anything after the add (the bypass, the read-back, a value), the plugin is
 removed again and the answer is `502` saying nothing was put back and the
-track is as it was (and, if that fails too, what the track holds); a call
+track is as it was (and, if that fails too, what the track holds, with `code:
+"not_held"`); a call
 still running keeps the connection open until it returns. Only an LV2 plugin is put back: a stray copy to stereo
 removed as a repair is not recreated. Each undo is logged in the shape of
 what it applied, an add's undo as a remove and a remove's as an add, with
@@ -1284,7 +1515,10 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
   `midi_live` saying what happened. **Unverified on a real Sushi**: if 1.3.0
   does not honour the calls, every such assignment is the restart, as before.
 - Any other (a target in the file but not on the running rig,
-  `not_running`; anything `rigfile.diff` must restart for) changes what
+  `not_running`; a volume pedal or blend whose mapping drives one send of
+  a channel the running rig has two of, panned live or in the file it
+  started from, `two_sends` (#141); anything `rigfile.diff` must restart
+  for) changes what
   Sushi maps or names what it does not run: `how: "restart"`,
   `offer: "restart"` and `why`, `rigfile.diff`'s reasons as a channel edit
   gives them (`midi`, and `host` when the rig had no MIDI input before), and
@@ -2214,6 +2448,112 @@ back (at Sonny's word; MANIFEST, 2026-11-14), with no figures kept. Still not
 run on the rig: a stereo dry tap, the engine's own match by JACK alias, which
 is the second line when the first resolution cannot read the graph, and a
 stop, switch or model change made while a take is recording.
+
+### Keep that (#225)
+
+`POST /record/keep {"name"?}` saves what the recorder has just heard as a take
+of its own: the last `keep_seconds` (60 to 120, 90 by default) of the master
+(`keep: mix`) or of every stem (`keep: stems`), as the machine file's
+`recorder:` says ([the machine file](machine-file.md#the-recorder-225)). **Off
+unless the machine file turns it on**: with `keep: off`, the default, the
+agent sends the recorder nothing new and the recorder arms nothing, so no JACK
+client is opened and no memory held.
+
+- **The buffer.** While a rig of channels runs and its machine file says keep
+  is on, the agent sends the recorder `arm` with the run's files every 2 s
+  (`KEEP_ARM_S`) and at once after a lifecycle command, and once more when the
+  file turns it off. The recorder plans the buffer as it plans a take
+  (`plan_for_run`: the same ports, at its quantum) and captures through a JACK
+  client of its own, `sushi-rig-keep`, into a history of `keep_seconds` plus
+  5 s that nothing drains: the oldest frame is written over. It is kept while
+  the rig file, the stems, the rate, the quantum and the setting stay the
+  same, its config refreshed, and **starts again, empty, when any changes**: a
+  rig switch empties it. A take started while it is armed for the same ports
+  reads its client rather than opening a second, and that take's
+  `capture.engine.client` says `sushi-rig-keep`.
+- **A keep** is a take named as a start names one (no name is the next
+  `<rig>-<date>-take-<nn>`), with the amp as the agent last sent it. The amp's
+  lock is held only while the amp is read; the record lock for the whole keep,
+  so a start or a stop through the agent waits for its write (120 s of eight
+  columns took 0.3 s on a development machine; not timed on the rig). The
+  recorder holds its own lock only while it checks the keep and makes its
+  folder: its write runs beside an arm, a start or a stop, and a take of the
+  keep's name is refused meanwhile. Its config is the one Sushi
+  loaded, as last read at an arm; its rig.yaml the rig file now. It holds what
+  was played up to the keep, written oldest first from the live buffer (no
+  copy of it made first), and is finished and checked as a stop finishes a
+  take: the answer is `take check`'s verdict, with `name`, `seconds`,
+  `complete`, `problems`, `stems`, `mode`, `said`, `amp` and the log `entry`
+  (`op: "record"`, `action: "keep"`, `by`). Its take.yaml says `kept:
+  {seconds, mode}`, and its `recorded_at` is when the playing it holds began.
+- **During a take** a keep is a take of its own and the running take carries
+  on; it may not take the running take's name.
+- **The witnesses are the window's.** Its `capture` counts xruns, quantum
+  changes, blocks the engine skipped or could not push, engine errors and
+  columns that went silent only where they fell inside the kept window, not
+  over the evening the buffer ran (`keep.KeepBuffer.window_capture`); an
+  engine counter is marked when it is read, every 0.1 s, so one just before
+  the window's start may be counted in it. `slowest_callback_us` is the
+  slowest since the buffer was armed. If playing overtakes the write (it has
+  5 s in hand), the take is cut where it was and says so, `complete: false`.
+  A take sharing the buffer's client is accounted over its own window:
+  its errors and push errors (what its own push raised is counted for it,
+  never in a keep's window), and the slowest callback since it started.
+- **A take sharing the client is linked as any take is.** Before it reads the
+  buffer's client, each of the plan's sources is matched by name, the rate and
+  quantum checked, and each link read back and made again where it went (an
+  interface replugged takes its links with it); a take whose links cannot be
+  made is refused with why, as a take on its own client is. The buffer's own
+  links are looked at on every arm too, a take reading it or not: a read of
+  the links of each of its ports, and the sources matched and the links made
+  again only where one went. One that cannot be made, or a look that failed
+  as the graph changed under it, is said once, and in `keep.links` while it
+  lasts; the arm goes on.
+- **A buffer whose capture stopped** (the server shut its client down, or
+  nothing has reached it for 2 s) is `stalled`: a keep is refused `stale` and
+  saves nothing, since what it holds is old, and the next arm starts it again,
+  empty. While a take reads it, the keep is refused all the same; once
+  stopped, the take says "the capture engine failed: …" as a take on its own
+  client does; and the buffer is started again by the first arm after.
+- **The recorder stopping** (a `down`) finishes a running take, then waits
+  for a keep still being written, 2.5 s at most (`KEEP_CLOSE_S`), and says
+  one it left unfinished: inside the 3 s a `down` gives it before SIGTERM. A
+  longer keep is cut off there, its take `complete: false`. A `down` through
+  the agent waits for a keep the agent is making first, since the keep holds
+  the record lock its take's finish takes (30 s at most, `KEEP_TIMEOUT`).
+- **Refused**, each with a `code`: `busy`, `no_rig`, `v1`, `no_recorder`
+  (409); `not_armed` (409: keep is off, or the buffer could not be armed, with
+  why), `empty` (409: nothing held yet), `space` (409: less room than the keep
+  plus a minute of the take's stems, and a minute more of a take recording
+  meanwhile), `stale` (409: the buffer's capture had stopped); `name` (400,
+  also a name a keep is being written under); `failed` (502);
+  `recorder_timeout` (504, past 30 s, `KEEP_TIMEOUT`).
+- **Where it is.** Every `GET /record` answer from the recorder carries
+  `keep`: `state` (`off`, `filling`, `ready`, `stalled` or `error`), `mode`,
+  `length_s`, and while armed `held_s` and `stems`; `reason` when off, stalled
+  or in error, `note` for a change put off until a running take that reads the
+  buffer stops, `links` while one of its links cannot be made again, and
+  `saving`, the names of keeps being written. A take's own
+  `doing` is never a keep's. `/health`'s `agent.keep` is `{buffer, last}`: what
+  the last arm said, `null` when none was sent (always, with keep off) and once
+  an arm has turned it off, and the last keep this agent made.
+- **The arm.** Every 2 s, and at once when a rig comes up or changes. With
+  keep off and the machine file unchanged since it said so, that is one stat
+  of the file and nothing more. Turned off while a take reads the buffer, it
+  is sent until the recorder answers `off`, which it does once the take
+  stops. The recorder parses the machine file only when a stat of it
+  changes, never at every arm: the arm reaches the process whose callback
+  captures.
+- **A pedal**: a switch whose machine-file `job` is `keep` does the same
+  ([MIDI](midi.md#c-is-next-and-d-is-mute-all-224)), as a task of its own: a
+  press of another switch meanwhile is not held up by the keep's write. No machine file gives a
+  switch that job. The page's button is not built yet; it will call this
+  route and read `GET /record`'s `keep`.
+
+**Not run on the rig**: a buffer against a live PipeWire, its xruns over a long
+session at quantum 128 with it on and off, the memory it leaves, a keep's write
+time while playing, a keep passing `take check` there, a pedal press, and a
+switch re-arming it. Run here with stand-in engines: everything else.
 
 ## The play log
 

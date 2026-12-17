@@ -172,7 +172,25 @@ def _patchbay(args: argparse.Namespace) -> int:
     root = checkout_root()
 
     if args.patchbay_command == "check":
-        path = args.file or root / "Patchbay" / "rig.qpwgraph"
+        path = args.file
+        if path is None:
+            # The patchbay the running rig's qpwgraph loaded, not the
+            # committed v1 file no rig of channels loads (the rig review's A2).
+            from .doctor import run_patchbay
+            from .rig import describe_rig
+            from .state import read_state
+
+            path, why, unasked = run_patchbay(describe_rig(read_state()), root)
+            if path is None:
+                # Exit 0 when there is nothing loaded to compare (no rig up,
+                # no qpwgraph, or one with no patchbay): the check run at the
+                # wrong moment, not a node gone, which must not fail a script
+                # (exit 1 means a node is definitely gone, below). Exit 2 when
+                # there may be one but qpwgraph could not be asked: something
+                # is wrong, and it is not a node gone either.
+                print(f"no patchbay to check: {why}; name one: sushi-rig patchbay check FILE",
+                      file=sys.stderr)
+                return 2 if unasked else 0
         # The read and the live query are separate steps so that a failure in
         # one is not reported as the other: a pw-dump that cannot be executed
         # raises OSError too, and "cannot read rig.qpwgraph" would send the
@@ -1219,11 +1237,13 @@ def _main(argv: list[str] | None = None) -> int:
         "check",
         help="saved links whose node is not in the live PipeWire graph. Exit 1 "
         "means a node is definitely gone; nodes the rig itself starts are "
-        "reported as unchecked when it is down, and do not fail",
+        "reported as unchecked when it is down, and do not fail. With no FILE "
+        "and no patchbay loaded (no rig up, no qpwgraph) it exits 0; exit 2 "
+        "means the running rig's qpwgraph could not be asked which it loaded",
     )
     q.add_argument(
         "file", type=Path, nargs="?",
-        help="patchbay to check [default: Patchbay/rig.qpwgraph at the repo root]",
+        help="patchbay to check [default: the one the running rig's qpwgraph loaded]",
     )
     q = patchbay_sub.add_parser(
         "generate",
@@ -1299,7 +1319,7 @@ def _main(argv: list[str] | None = None) -> int:
     )
     p.add_argument(
         "--patchbay", type=Path,
-        help="patchbay to check [default: Patchbay/rig.qpwgraph at the repo root]",
+        help="patchbay to check [default: the one the running rig's qpwgraph loaded]",
     )
 
     p = sub.add_parser("status", help="what is running, if anything")

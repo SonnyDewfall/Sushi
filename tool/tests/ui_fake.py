@@ -1356,7 +1356,8 @@ class Served:
             await self._runner.setup()
             site = web.TCPSite(self._runner, "127.0.0.1", self._port)
             await site.start()
-            self.url = "http://127.0.0.1:%d" % site._server.sockets[0].getsockname()[1]
+            self._listening = site._server.sockets
+            self.url = "http://127.0.0.1:%d" % self._listening[0].getsockname()[1]
 
         self._loop.run_until_complete(start())
         if self.pedals:
@@ -1372,6 +1373,19 @@ class Served:
         async def stop():
             if self.pedals:
                 await self.agent.midi_release()
+            # Stop accepting, then let a connection already taken off the
+            # listening socket become one of the server's before it closes.
+            # asyncio makes its transport a turn later; made after the close
+            # it fails half-built with its socket open, and the garbage
+            # collector says so later, as an unraisable exception, in
+            # whatever test is running. Three turns: the transport, its
+            # `connection_made`, and aiohttp's handler, which before Python
+            # 3.12 starts a turn after that and only then waits for a request
+            # its shutdown can cancel; still starting, it holds the shutdown.
+            for sock in self._listening:
+                self._loop.remove_reader(sock.fileno())
+            for _ in range(3):
+                await asyncio.sleep(0)
             await self._runner.cleanup()
 
         asyncio.run_coroutine_threadsafe(stop(), self._loop).result(10)

@@ -89,8 +89,9 @@ PAGE: contextvars.ContextVar[str | None] = contextvars.ContextVar("sushi_rig_und
 # drag sends many of (a plugin dragged to a new place is a run of moves).
 # The rest (a save, a switch, a take, an undo, a skip's marker) are not
 # entries here.
-LIVE_OPS = ("parameter", "parameters", "bypass", "move", "add", "remove", "amp", "amp_model")
-DRAGGED = ("parameter", "parameters", "amp", "move")
+LIVE_OPS = ("parameter", "parameters", "bypass", "move", "add", "remove", "amp", "amp_model",
+            "level", "pan", "mute")
+DRAGGED = ("parameter", "parameters", "amp", "move", "level", "pan")
 
 
 def digest(data: bytes | None) -> str | None:
@@ -110,8 +111,13 @@ def live_label(entry: dict[str, Any]) -> str:
         processor = str(args.get("processor"))
         if processor.endswith(SEND_SUFFIX):
             # A channel's mute is its send bypassed (#210): said as the mute.
+            # (A panned channel's, two sends, is `op: "mute"`, #141.)
             return f"{'mute' if args.get('bypassed') else 'unmute'} {processor[: -len(SEND_SUFFIX)]}"
         return f"{'bypass' if args.get('bypassed') else 'enable'} {processor}"
+    if op in ("level", "pan"):
+        return f"{args.get('channel')} {op}"  # a channel in the mix (#141)
+    if op == "mute":
+        return f"{'mute' if args.get('muted') else 'unmute'} {args.get('channel')}"
     if op == "move":
         return f"move {args.get('processor')}"
     if op == "add":
@@ -134,6 +140,8 @@ def _target(entry: dict[str, Any]) -> tuple | None:
         return (op, args.get("processor"), tuple(sorted(args.get("parameters") or {})))
     if op == "amp":
         return (op, args.get("name"))
+    if op in ("level", "pan"):
+        return (op, args.get("channel"))
     if op == "move":
         return (op, args.get("processor"))
     return None

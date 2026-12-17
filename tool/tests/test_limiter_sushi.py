@@ -53,7 +53,12 @@ from sushi_rig.rigfile import LIMITER, LIMITER_SETTINGS  # noqa: E402
 
 ROOT = checkout_root()
 SUSHI = ROOT / "sushi"
-needs_sushi = pytest.mark.skipif(not SUSHI.exists(), reason="needs the Sushi binary")
+# And the rig's plugins/: every config the compiler writes has the master's
+# limiter in it, which Sushi loads from there, as it does every plugin here.
+needs_sushi = pytest.mark.skipif(
+    not SUSHI.exists() or not (ROOT / "plugins").is_dir(),
+    reason="needs the Sushi binary and the rig's plugins",
+)
 pytestmark = [pytest.mark.slow, needs_sushi]
 
 RIGS = valid_committed()

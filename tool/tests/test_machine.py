@@ -459,9 +459,10 @@ def test_every_job_has_its_word_for_the_page_and_the_compilers_warning():
     from sushi_rig.machine import JOB_WORDS, JOBS
 
     assert set(JOB_WORDS) == set(JOBS)
-    assert JOB_WORDS == {"next": "Next", "mute-all": "Mute all", "previous-rig": "Previous"}
+    assert JOB_WORDS == {"next": "Next", "mute-all": "Mute all", "keep": "Keep that", "previous-rig": "Previous"}
     rigjs = (Path(__file__).resolve().parents[1] / "src" / "sushi_rig" / "ui" / "static" / "rig.js").read_text()
-    assert 'const JOB_WORDS = { next: "Next", "mute-all": "Mute all", "previous-rig": "Previous" };' in rigjs
+    assert ('const JOB_WORDS = { next: "Next", "mute-all": "Mute all", keep: "Keep that", '
+            '"previous-rig": "Previous" };') in rigjs
 
 
 @pytest.mark.parametrize("controllers, said", [
@@ -474,7 +475,7 @@ def test_every_job_has_its_word_for_the_page_and_the_compilers_warning():
     (_fbv(c={"note": 40, "kind": "switch", "behaviour": "latching"}), "a note is a press"),
     (_fbv(c={"cc": 22, "kind": "switch", "behaviour": "momentary", "range": [0, 127]}), "a switch has none"),
     (_fbv(c={"cc": 22, "kind": "switch", "behaviour": "momentary", "job": "tuner"}),
-     "job must be next, mute-all or previous-rig (next-rig is next)"),
+     "job must be next, mute-all, keep or previous-rig (next-rig is next)"),
     (_fbv(a={"cc": 20, "kind": "switch", "behaviour": "momentary", "job": "next-rig"}), "are both next"),
     (_fbv(a={"cc": 20, "kind": "switch", "behaviour": "momentary", "job": "mute-all"}), "are both mute-all"),
     (_fbv(pedal={"note": 7, "kind": "expression"}), "sends a cc, not a note"),
