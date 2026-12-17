@@ -11471,8 +11471,8 @@ the rig" (`guide.BACK`) goes to `/` for `desk`, `stage` and `rack`, where
 it went to `/#desk`, `/#stage` and `/#rack`, which the desk drew the same
 or put back to `/`; `new-rig` still goes to `/#new-rig`, which opens New
 rig's form. Tests: test_guide.py's expected hrefs and a new pure test of
-all four, and test_ui_desk_tabs.py's Help test, each failing with the old
-`BACK`. tool/tests/REPLACED-TESTS.md had nothing left to move (its
+all four, and test_ui_desk_tabs.py's two Help tests, each failing with the
+old `BACK`. tool/tests/REPLACED-TESTS.md had nothing left to move (its
 section 4 empty): its "Feature gaps for the owner" is now web-ui.md's
 "Old features left off the desk", the owner's 5 Dec drops (TAKENAME,
 OFFERS, SAVEASSIGN, STEPS, ADDCHAN: "leave it") and HELDSLOT, with what

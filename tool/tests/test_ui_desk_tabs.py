@@ -237,7 +237,7 @@ def test_the_guides_pages_from_the_desk_come_back_to_it(blank):
         assert re.match(r"^/help/[^?]*\?from=desk(#[\w-]+)?$", link["href"]), link
         assert 1 <= len(link["label"].split()) <= 2, link
         assert link["title"].endswith(". Its Back comes here."), link
-    assert guide.back_from("desk") == "desk" and guide.back_href("desk") == "/#desk"
+    assert guide.back_from("desk") == "desk" and guide.back_href("desk") == "/"
 
 
 # --------------------------------------------------------------------------- #
