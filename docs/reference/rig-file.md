@@ -123,9 +123,10 @@ where they change the stem and not what the monitors hear.
   arithmetic.
 - **Nor can the quieter side go under the floor.** The send's gain stops at
   -120 dB, and a side there reads back as nothing, so as a pan all the way
-  over. A level and pan that would put the quieter side at the floor are
-  refused, with the arithmetic (at 40, the level is more than -115.56 dB); hard
-  over and at the centre the floor is not in the way.
+  over. A level and pan that would put the quieter side at the floor, or so
+  near it that the compiled config writes its gain as 0 (to six decimals),
+  are refused, naming the lowest level that pan takes (at 40, -115.562 dB);
+  hard over and at the centre the floor is not in the way.
 - **On a stereo input it is a balance, not a pan.** The left send carries the
   chain's left half and the right send its right half: turning it right turns
   the left half down, and never moves the left half to the right. On a mono

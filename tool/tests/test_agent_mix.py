@@ -595,6 +595,8 @@ def mix_now(agent):
     (dict(pan=0.4), "/live/level", {"channel": "gtr", "level": -120.0}),
     (dict(level=-100.0), "/live/pan", {"channel": "gtr", "pan": 90}),
     (dict(level=-110.0, pan=0.5), "/live/level", {"channel": "gtr", "level": -117.0}),
+    # The delta review: over the floor by 6e-5 dB, which the config writes as 0.
+    (dict(level=-90.0, pan=-0.94), "/live/level", {"channel": "gtr", "level": -95.563}),
 ])
 def test_a_level_or_pan_that_would_floor_the_quieter_side_is_refused_and_keeps_the_pan(start, path, body):
     # B1: a side at the send's -120 dB floor reads back as panned all the
@@ -766,6 +768,20 @@ def test_the_right_sends_a_pan_added_live_are_read_from_the_log_since_the_run_be
     # A save does not take a send off the rig; a switch or a restart reloads it.
     assert right_sends_added(log) == {"gtr", "vox"}
     assert right_sends_added(log, since="2026-12-17T10:03:30+00:00") == {"vox"}
+
+
+def test_a_right_send_added_live_is_kept_past_the_logs_trim_and_dropped_at_a_switch():
+    # #368's delta review: read from the live log, it was lost once
+    # `log_limit` later changes trimmed the pan away.
+    agent, live = mix_agent(MixLive())
+    assert call(agent, "POST", "/live/pan", json={"channel": "gtr", "pan": 50})[0] == 200
+    assert live.chains["gtr"][-1] == RIGHT and agent._live_right_sends({}) == {"gtr"}
+    for i in range(agent.log_limit):
+        agent._record("level", {"channel": "gtr", "level": -6.0 - i % 2, "pan": 50}, None)
+    assert all(e["op"] == "level" for e in agent.log)
+    assert agent._live_right_sends({}) == {"gtr"}
+    agent._record("rig", {"rig": "duo", "how": "live"}, None)
+    assert agent._live_right_sends({}) == set(), "a switch reloads the rig's sends"
 
 
 ADDABLE = {"plugins": [{"uri": "urn:x", "name": "Gtr Send R", "addable": True, "audio": {"inputs": 2, "outputs": 2}}]}

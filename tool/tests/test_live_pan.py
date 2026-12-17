@@ -240,6 +240,27 @@ def test_a_create_not_confirmed_found_on_the_track_is_taken_off_again(quick, mon
     assert ("delete", RIGHT) in rig.done and rig.track() == ["comp", LEFT]
 
 
+def test_a_create_not_confirmed_then_read_as_not_on_the_track_is_not_applied(quick, monkeypatch):
+    # #368's delta review: a look that reads the track without it is "not
+    # applied", as `_wait` takes such a reading at its deadline, not doubled:
+    # the agent's dip then puts the master back.
+    rig = _SlowRig()
+    waited = live._wait
+
+    def wait(*args, **kwargs):
+        try:
+            return waited(*args, **kwargs)
+        finally:
+            rig.created, rig.lands = False, rig.reads + 1  # the next look reads the track, without it
+
+    monkeypatch.setattr(live, "_wait", wait)
+    with pytest.raises(live.LiveError, match="was not added") as caught:
+        live.add_live_right_send(TRACK, 0.7, 0.6, False, controller=rig)
+    assert not isinstance(caught.value, live.LiveUncertain), "as it was: certain, so not LiveDoubled"
+    assert ("delete", RIGHT) not in rig.done and rig.track() == ["comp", LEFT]
+    assert rig.value(LEFT, "channel_count") == 1.0
+
+
 def test_a_failure_whose_putting_back_fails_too_is_doubled():
     rig = _Rig(fail=[("destination", RIGHT), ("delete", RIGHT)])
     with pytest.raises(live.LiveDoubled):

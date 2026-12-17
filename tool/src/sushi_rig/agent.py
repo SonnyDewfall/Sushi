@@ -2463,6 +2463,13 @@ class Agent:
         # hours of knob moves ago. Cut at each save or switch, so it holds only
         # the running rig's own chain edits since then.
         self._chain_log: list[dict[str, Any]] = []
+        # The log's entries that added a channel's right send live (#141,
+        # `_live_right_sends`), kept apart from the log for the same reason
+        # (#368's delta review: 500 knob moves after a pan, trimming lost
+        # it). Emptied at each switch, which reloads the rig's sends, and at
+        # each start or stop, which `since` cuts anyway, so it stays a few
+        # entries; not at a save, which leaves them on the rig.
+        self._right_log: list[dict[str, Any]] = []
         self._trimmed = 0  # entries dropped from the front, so log[i] has index _trimmed + i
         # One Undo (#209): what the page's Undo button steps back through,
         # newest last; see history.py and the "One Undo" block.
@@ -2957,8 +2964,10 @@ class Agent:
         if started is not None:
             # A rig started or stopped afresh: no master is left down by a
             # dip, and the block pw-top measured belonged to the run before;
-            # and nothing before it is undone live (`pick_undo`'s floor).
+            # and nothing before it is undone live (`pick_undo`'s floor), nor
+            # a right send added live counted as still on the rig.
             self._undo_floor = self._trimmed + len(self.log)
+            self._right_log.clear()
             self._master_back()
             self._master_capped = None
             self._block_s = None
@@ -3390,6 +3399,12 @@ class Agent:
                 self._refuse_while_busy()
                 yield controller
 
+    def _live_right_sends(self, state: dict[str, Any]) -> set[str]:
+        """The channels whose right send a pan added live and is still on
+        the rig of `state` (the state file), the run's start its `since`:
+        however many changes have been logged since (`_right_log`)."""
+        return right_sends_added(self._right_log, since=state.get("started_at"))
+
     def _record(self, op: str, args: dict[str, Any], previous: Any, **marks: int) -> dict[str, Any]:
         """Append one entry (`marks`: `undoes` or `stale`, see `log_entry`)."""
         entry = log_entry(
@@ -3405,6 +3420,10 @@ class Agent:
             self._chain_log.append(entry)
             if op in ("rig", "save"):
                 del self._chain_log[:-1]
+        if op == "rig":
+            self._right_log.clear()
+        elif _added_a_right_send(entry):
+            self._right_log.append(entry)
         before = len(self.log)
         trim_log(self.log, self.log_limit)
         self._trimmed += before - len(self.log)
@@ -6708,7 +6727,7 @@ class Agent:
             edits = live_edits(self._chain_log, since=state.get("started_at"))
             # The right sends a pan added live (#368's review): not edits a
             # save folds, but on the rig until it reloads.
-            edits["right_sends"] = right_sends_added(self.log, since=state.get("started_at"))
+            edits["right_sends"] = self._live_right_sends(state)
 
             def work() -> dict[str, Any]:
                 try:
@@ -10976,7 +10995,7 @@ class Agent:
             except Exception as exc:  # noqa: BLE001 -- the file is back; the restart plays it
                 return {"not_live": [{"code": "unreadable", "detail": f"{type(exc).__name__}: {exc}"}], "cc_plan": None}
             edits = live_edits(self._chain_log, since=state.get("started_at"))
-            edits["right_sends"] = right_sends_added(self.log, since=state.get("started_at"))
+            edits["right_sends"] = self._live_right_sends(state)
             not_live, cc_plan = self._map_plan(running, compiled, edits)
             if not not_live:
                 unrecorded = self._record_running(path, state, outcome, running_with_map(running, compiled, midi=False))

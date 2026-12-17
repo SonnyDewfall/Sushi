@@ -699,7 +699,8 @@ as one change:
 
 A level or pan whose louder side would be over the send's top of +24 dB (a
 level over 21 dB hard over), or whose quieter side would be at its floor of
--120 dB short of hard over (where it reads back as panned all the way), is
+-120 dB short of hard over, or near enough that a config would write its
+gain as 0 (where it reads back as panned all the way), is
 `400`, with the arithmetic; so is a channel
 the running rig does not have, the master or the tuner, a value out of range
 and any other key. A level or pan is logged `op: "level"` or `"pan"`, `args:

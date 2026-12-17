@@ -112,6 +112,28 @@ def test_the_loudest_level_at_hard_pan_is_3_00_db_under_the_top():
     assert pan_problem(TOP, 0.0) is None and pan_problem(TOP, 0.01) is not None
 
 
+def test_a_side_the_config_would_write_as_0_is_the_floor_and_refused():
+    # #368's delta review: at pan -94, -95.563 dB puts the right side 6e-5
+    # dB over the floor, which emit writes as gain 0.0 and the rig reads back
+    # as -100. Refused; the level the refusal names is the lowest kept.
+    assert "-95.562 dB at least" in pan_problem(-95.563, -0.94)
+    with pytest.raises(RigFileError, match="send's floor"):
+        parse_rig(two(level=-95.563, pan=-94))
+    config = emit_rig(parse_rig(two(level=-95.562, pan=-94)))
+    gains = {e["processor"]: e["parameters"]["gain"] for e in config["initial_state"]
+             if e["processor"] in (LEFT, RIGHT)}
+    assert gains[RIGHT] > 0.0 and mix_of(gains[LEFT], gains[RIGHT])[1] == -0.94
+
+
+def test_the_lowest_level_a_floor_refusal_names_is_kept_at_every_pan():
+    for percent in [p for p in range(-99, 100) if p]:
+        pan = percent / 100
+        lowest = rigfile._lowest_level(pan)
+        assert pan_problem(lowest, pan) is None, percent
+        assert pan_problem(round(lowest - 0.001, 3), pan) is not None, percent
+        assert min(round(g, 6) for g in side_gains(lowest, pan)) > 0.0, percent
+
+
 # --------------------------------------------------------------------------- #
 # Parsing and compiling
 # --------------------------------------------------------------------------- #
@@ -141,10 +163,16 @@ def test_a_pan_is_a_whole_percentage_held_as_sushis_pan(written, held):
                    "one write 50"),
     ({"pan": -0.996}, "for this one write -100"),
     ({"pan": 33.3}, "pan 33.3 must be a whole percentage: write 33"),
+    # A half rounds away from 0 (#368's delta review), not to the even number.
+    ({"pan": 2.5}, "write 3"),
+    ({"pan": -50.5}, "write -51"),
+    ({"pan": 0.005}, "for this one write 1"),
+    ({"pan": -0.015}, "for this one write -2"),
+    ({"pan": 0.145}, "for this one write 15"),  # 0.145 * 100 is 14.499999999999998 as a float
     ({"mute": "yes"}, "mute must be true or false"),
     ({"pan": 100, "level": EDGE + 0.5}, "over the send's top of 24 dB"),
     ({"pan": 40, "level": -120.0}, "the quieter side is 4.44 dB below the level"),
-    ({"pan": 90, "level": -100.0}, "at that pan the level is more than -100.00 dB"),
+    ({"pan": 90, "level": -100.0}, "at that pan the level is -99.999 dB at least"),
 ])
 def test_a_pan_or_mute_that_is_not_one_is_refused_by_name(entry, said):
     with pytest.raises(RigFileError, match="channel 'lead'|channels\\[1\\]") as caught:
@@ -203,6 +231,9 @@ ROUND_TRIPS = [
     # Very quiet (#368's review): a side near the floor is not read as another pan by a save that moved nothing.
     {"pan": 50, "level": -100.0}, {"pan": -99, "level": -79.0}, {"pan": 100, "level": -118.0},
     {"level": -118.0}, {"level": -120.0},
+    # A level finer than the thousandth a save reads (#368's delta review): one
+    # send whose gain, as emit writes it, is the file's, keeps it as written.
+    {"level": -5.9999},
 ]
 
 

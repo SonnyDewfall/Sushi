@@ -11921,4 +11921,11 @@ added a right send is structural to a discard; a live add under a send's
 name is refused; a half pan or mute that cannot be put back, and a right
 send that may double the channel (the master then left down), are
 `not_held`; no live undo reaches past a start or a stop; a MIDI mute reads
-both sends. Against stand-ins only. *(2026-12-17)*
+both sends. Against stand-ins only. *(2026-12-17)* **Delta review:** the
+floor is where the compiled config writes a side's gain as 0 at its six
+decimals, not the -120 dB itself (-95.563 dB at pan -94 was kept and read
+back as -100), and the refusal names the lowest level that pan takes; the
+right sends a pan added live are kept outside the live log, which trims at
+500 entries; a right send whose add Sushi did not confirm and a second look
+reads as absent is a plain failure, the master put back; a pan suggestion
+rounds a half away from 0. Against stand-ins only. *(2026-12-17)*

@@ -103,12 +103,14 @@ refused by name.
 from __future__ import annotations
 
 import copy
+import decimal
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Collection
 
 from . import stereo
+from .emit import PARAMETER_DECIMALS
 from .save import NAME_PATTERN
 from .spec import PluginSpec, RigSpec, TrackSpec, looks_like_rig_file  # noqa: F401 (re-exported)
 
@@ -750,9 +752,17 @@ def pan_percent_problem(value: Any) -> str | None:
     if value != int(value):
         if abs(value) <= 1:
             return (f"pan {value:g} is a fraction, and a pan is a percentage now, -100 (left) to 100 "
-                    f"(right): for this one write {round(value * PAN_PERCENT)}")
-        return f"pan {value:g} must be a whole percentage: write {round(value)}"
+                    f"(right): for this one write {_whole(value, PAN_PERCENT)}")
+        return f"pan {value:g} must be a whole percentage: write {_whole(value)}"
     return None
+
+
+def _whole(value: float, times: int = 1) -> int:
+    """`value` times `times` to the nearest whole number, a half away from
+    0 (2.5 is 3, -50.5 is -51), as written: Python's `round` takes a half to
+    the even number, and a float's product can fall short of the half. Pure."""
+    exact = decimal.Decimal(repr(float(value))) * times
+    return int(exact.quantize(decimal.Decimal(1), rounding=decimal.ROUND_HALF_UP)) + 0
 
 
 def pan_fraction(percent: Any) -> float:
@@ -836,18 +846,36 @@ def pan_problem(level: float, pan: float) -> str | None:
     bottom (#368's review): a pan short of hard over whose quieter side
     would be at the send's floor, -120 dB, where its gain is 0 and the two
     sends read back as panned away (`mix_of`), so the pan would be lost to
-    the next level, undo and save: at pan 40, -120 dB read back as 100."""
+    the next level, undo and save: at pan 40, -120 dB read back as 100.
+    The floor as the config holds it (#368's delta review): a side `emit`
+    writes as gain 0 at its `PARAMETER_DECIMALS`, as -95.563 dB at pan -94
+    did, a side 6e-5 dB over the floor, read back as -100."""
     low, top = LEVEL_RANGE
     if float(level) + pan_lift(pan) > top + 1e-9:
         return (f"panned {pan_percent(pan):g}, the louder side is {pan_lift(pan):.2f} dB above the level, so a "
                 f"level of {level:g} dB would put it over the send's top of {top:g} dB: at that pan the level "
                 f"is {top - pan_lift(pan):.2f} dB at most")
     drop = pan_drop(pan)
-    if pan != 0.0 and drop is not None and float(level) - drop <= low:
+    if pan != 0.0 and drop is not None and _floored(level, pan):
         return (f"panned {pan_percent(pan):g}, the quieter side is {drop:.2f} dB below the level, so a level of "
                 f"{level:g} dB would put it at the send's floor of {low:g} dB, where it reads as panned all the "
-                f"way: at that pan the level is more than {low + drop:.2f} dB")
+                f"way: at that pan the level is {_lowest_level(pan):.3f} dB at least")
     return None
+
+
+def _floored(level: float, pan: float) -> bool:
+    """Whether a side of a channel at `level` panned to `pan` is written to
+    the config as gain 0, the send's floor (`emit`'s decimals). Pure."""
+    return min(round(gain, PARAMETER_DECIMALS) for gain in side_gains(level, pan)) <= 0.0
+
+
+def _lowest_level(pan: float) -> float:
+    """The lowest level, to the thousandth a file holds, at which neither
+    side at `pan` (short of hard over) is floored. Pure."""
+    level = math.ceil((LEVEL_RANGE[0] + pan_drop(pan)) * 1000) / 1000
+    while _floored(level, pan):
+        level = round(level + 0.001, 3)
+    return level
 
 
 def pan_drop(pan: float) -> float | None:

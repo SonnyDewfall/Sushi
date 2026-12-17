@@ -1846,8 +1846,10 @@ def add_live_right_send(
     that fails too, `LiveDoubled` says so, both reasons in it: the channel
     may be heard twice on the right. A create Sushi refuses, or that reads
     back as not applied, leaves the channel as it was; one not confirmed
-    that a reading cannot rule out is taken off if it is there, and is
-    `LiveDoubled` unless it was (#368's review): it may yet land.
+    that a reading cannot rule out is looked for again: taken off if it is
+    there, a plain failure if it is not (as `_wait` takes a reading of not
+    applied), and `LiveDoubled` if that look cannot tell (#368's review): it
+    may yet land.
 
     Observed against Sushi 1.3.0 in dummy mode (2026-12-11): the add, the
     routing parameters and the destination read back as set; the sound of it
@@ -1880,6 +1882,11 @@ def add_live_right_send(
             if there:
                 raise LiveError(f"panning {track}: Sushi did not confirm adding {right} in time, and it was "
                                 f"taken off again: {track} is as it was") from exc
+            if there is False:
+                # Read as not there: not applied, as `_wait` takes a reading
+                # of False at its deadline (#368's delta review).
+                raise LiveError(f"panning {track}: Sushi did not confirm adding {right} in time, and reading "
+                                f"the track shows it was not added: {track} is as it was") from exc
             raise LiveDoubled(
                 f"panning {track}: adding {right}: {exc}: it may yet go on beside {left}, which still "
                 f"carries both sides, and {track} would be heard twice on the right, so restart the rig") from exc
