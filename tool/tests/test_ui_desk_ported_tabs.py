@@ -754,6 +754,9 @@ def test_a_profile_arriving_under_a_drag_waits_for_the_drag_to_end(browser, serv
     p.goto(served.url + "/#desk")
     expect(unit(p, "overdrive")).to_be_visible(timeout=5000)  # past the wait, plain
     expect(dial_names(p, "overdrive")).not_to_have_text(PROFILED)
+    # Drawn before they are read: "not PROFILED" holds of none at all too, and
+    # names read as none would be compared with the drawn ones after.
+    expect(dial_names(p, "overdrive")).not_to_have_count(0)
     plain = dial_names(p, "overdrive").all_inner_texts()
     dial = unit(p, "overdrive").get_by_role("slider", name="overdrive Drive")
     box = dial.bounding_box()

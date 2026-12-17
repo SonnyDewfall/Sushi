@@ -98,6 +98,26 @@ def _no_test_reads_the_live_graph(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _a_browser_tests_pages_end_with_it(request):
+    """A browser test that fails before its `page.close()` left its page open
+    on the module's browser, and its route handlers with it: one whose event
+    Playwright still held then ran inside the next test, against a server
+    already closed (`Route.fetch: connect ECONNREFUSED`, #366's CI run).
+    Each context a test opened and left open is unrouted, its handlers'
+    errors ignored (the test is over), and closed."""
+    if "browser" not in request.fixturenames:
+        yield
+        return
+    module_browser = request.getfixturevalue("browser")
+    before = set(module_browser.contexts)
+    yield
+    for context in [c for c in module_browser.contexts if c not in before]:
+        for page in context.pages:
+            page.unroute_all(behavior="ignoreErrors")
+        context.close()
+
+
+@pytest.fixture(autouse=True)
 def _the_play_log_writes_to_the_tests_own_folder(tmp_path, monkeypatch):
     """The play log is on by default in every agent `serve` starts
     (playlog.py), test_phone.py's agents in a subprocess included: no test

@@ -583,9 +583,20 @@ def test_a_stale_press_whose_read_fails_says_so_sends_nothing_and_the_key_comes_
     at = fades(s, "board")[1]
     undo.click()
     expect(undo).to_have_attribute("title", "Undoing…")
+
+    # The press's read reaches the route only while Playwright is pumped,
+    # which can be after the click has returned: let reads through before it
+    # is held, and it is answered as Sushi would, not 503. So every read held
+    # is answered 503 until the press is over, and only then are reads let go.
+    def failed():
+        while held:
+            held.pop(0).fulfill(status=503, json={"ok": False, "status": 503, "reason": "sushi did not answer (test)"})
+        return undo.get_attribute("title") != "Undoing…"
+
+    pumped_until(p, failed)
     holding.clear()
     for route in held:
-        route.fulfill(status=503, json={"ok": False, "status": 503, "reason": "sushi did not answer (test)"})
+        route.fallback()
     expect(p.locator(".desk-msg-text")).to_have_text("Sushi not answering")
     expect(undo).to_be_enabled()
     expect(undo).to_have_attribute("title", "Undo pedal")
