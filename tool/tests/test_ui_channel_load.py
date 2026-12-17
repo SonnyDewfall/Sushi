@@ -93,7 +93,6 @@ def test_every_rigs_channels_are_offered_as_rig_slash_channel_but_the_one_loaded
         back: [R.sourceFrom('r\\u0000c'), R.sourceFrom('')],
         calls: [R.channelLoadCall('my board', {rig: 'spare', channel: 'lead', x: 1}, {discard: true, dropMidi: true, label: 'x'}),
                 R.channelLoadCall('board', {rig: 'spare', channel: 'lead'})],
-        add: R.addChannelCall('electric_board', {name: 'keys', input: 'keys-in', width: 'mono', from: {rig: 'spare', channel: 'lead', y: 2}}),
       };""")
     labels = [[o["label"] for o in g["options"]] for g in out["all"]]
     assert labels == [["electric_board / board", "electric_board / vocal"], ["spare / lead"], []]
@@ -106,7 +105,6 @@ def test_every_rigs_channels_are_offered_as_rig_slash_channel_but_the_one_loaded
     assert out["calls"][0] == {"path": "/rig/channels/my%20board/load",
                                "json": {"from": {"rig": "spare", "channel": "lead"}, "discard": True, "drop_midi": True}}
     assert out["calls"][1] == {"path": "/rig/channels/board/load", "json": {"from": {"rig": "spare", "channel": "lead"}}}
-    assert out["add"]["json"]["from"] == {"rig": "spare", "channel": "lead"}
 
 
 def test_what_a_load_says_and_the_second_tap_each_refusal_offers(blank):

@@ -3393,10 +3393,6 @@ export function newRigCall(name, channels) {
   return { path: "/rigs/new", json: { name, channels: channels.map(channelJson) } };
 }
 
-export function addChannelCall(rig, channel) {
-  return { path: `/rigs/${encodeURIComponent(rig)}/channels/add`, json: channelJson(channel) };
-}
-
 export function inputCall(rig, channel, change) {
   return { path: `/rigs/${encodeURIComponent(rig)}/channels/${encodeURIComponent(channel)}/input`, json: change };
 }
@@ -5242,14 +5238,6 @@ export function setlistEdit(songs, edit, current = null) {
   return null;
 }
 
-// The gap a drop lands in: before the first row whose middle is below the
-// pointer, or after the last. `mids` are the rows' middles, top to bottom.
-export function gapAt(mids, y) {
-  let i = 0;
-  while (i < mids.length && y > mids[i]) i++;
-  return i;
-}
-
 // Where Add puts a rig (the drawer's Place): at the start, after each song,
 // or at the end, which follows the list as it grows. `value` is the
 // select's: "end", or the index the new song takes.
@@ -5329,43 +5317,6 @@ export function setlistEditBlocked({ locked = false, pending = false } = {}) {
   return null;
 }
 
-// Play, Go and Leave, for setlist `name` open with `rows`: Play from song 1
-// (the first whose rig is there, as the agent chooses) or from the song
-// chosen; while it plays, Leave, and Go to a chosen song other than the
-// current one. None is an edit, and none is behind the lock (the rack's
-// picker switches rigs locked too). Each `{label, disabled, title, song}`.
-export function setlistActs({ name, rows, playing, running, chosen = null, pending = false }) {
-  const here = !!playing && playing.name === name;
-  const pick = Number.isInteger(chosen) && rows[chosen] ? rows[chosen] : null;
-  const busy = pending ? "Wait: a song change is under way." : null;
-  const startable = (row) => (row.missing ? `Song ${row.n}, ${row.title}, is missing: ${row.rig} is not in config/rigs/.` : null);
-  const switches = (row) => `switches to ${row.rig}, live where it can`;
-  if (here) {
-    const leave = { label: "Leave", disabled: !!busy, song: null,
-      title: busy || `Leave ${name}: ${playing.rig || "the rig that is up"} stays up, and C goes back to stepping through every rig.` };
-    let go = null;
-    if (pick && pick.index !== playing.song) {
-      const why = busy || startable(pick);
-      go = { label: "Go", disabled: !!why, song: pick.index,
-        title: why || `Go to song ${pick.n}, ${pick.title}: ${switches(pick)}. Not an Undo step.` };
-    }
-    return { play: null, leave, go };
-  }
-  let why = busy;
-  if (!why && !running) why = "Start a rig first: Play switches from the rig that is up.";
-  if (!why && !rows.length) why = `${name} has no songs yet: add rigs to it.`;
-  if (!why && rows.every((r) => r.missing)) why = `Every song of ${name} is missing: none of its rigs is in config/rigs/.`;
-  if (!why && pick) why = startable(pick);
-  const first = rows.find((r) => !r.missing);
-  const from = pick || first;
-  const other = playing ? ` It leaves ${playing.name}.` : "";
-  return {
-    play: { label: "Play", disabled: !!why, song: pick ? pick.index : null,
-      title: why || `Play ${name} from song ${from.n}, ${from.title}: ${switches(from)}. C then steps through its songs.${other}` },
-    leave: null, go: null,
-  };
-}
-
 // A new setlist's name, as the agent checks it (save.validate_name, the
 // rule a rig's name follows): the reason it will not do, or null.
 export function checkSetlistName(name, taken = []) {
@@ -5413,21 +5364,14 @@ export function songChangeSaid(answer) {
     detail: `${b.setlist}: song ${(b.song ?? 0) + 1} of ${b.count}, ${b.title}, ${how}. A song change is not an Undo step.` };
 }
 
-// The Rigs tab's search: every word typed, in any case, in the rig's name.
-export function rigMatch(name, query) {
-  const words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
-  const hay = String(name || "").toLowerCase();
-  return words.every((w) => hay.includes(w));
-}
-
 // ---------------------------------------------------------------- the stage's song band (#224, part 4)
 // While a setlist plays, the stage shows "3 / 12", the song, and "C Next
 // <song>", all from /health's `rig.setlist` (the agent's `setlist.band`):
 // where C goes next is the agent's answer, missing songs skipped and round
-// from the last to the first, never worked out here. Unlocked, the song
-// opens the list of songs (any one played by the play route, as the rack's
-// Go), and the slim row under the tiles has Back (the agent's `back`, round
-// from the first song to the last) and Leave. None is an Undo step.
+// from the last to the first, never worked out here. The slim row under
+// the tiles has Back (the agent's `back`, round from the first song to the
+// last) and Leave. None is an Undo step. (The list of songs the stage's song
+// opened, to jump to any one by the song route, went with the old page.)
 
 // The switch whose job is Next on the device the agent reads (GET /midi),
 // as the band names it ("C"), or null: no device, or none has the job.
@@ -5510,28 +5454,6 @@ export function songBand(health, { control = null, locked = false, pending = fal
     title: busy || `Leave ${name}: ${up || "the rig that is up"} stays up, and C goes back to stepping through every rig.` };
   return { name, song: band.song, count, countText: `${n} / ${count}`, title, problem: null, missing: !!band.missing,
     canOpen, hereTitle: here.join(" "), next, back, leave };
-}
-
-// A jump from the band's list to song `index`: `POST /rig/setlist/song` with
-// what it was chosen from (`base`: the setlist and song the band showed
-// playing, and the songs as read), which the agent refuses `changed` when
-// any of it is no longer so (#224's part 4 review): a Leave, a Play, a
-// press of C or an edit elsewhere never turns a tap into another song.
-export function jumpCall(view, index, songs) {
-  return { path: "/rig/setlist/song",
-    json: { song: index, base: { setlist: view.name, song: view.song, songs: songsBody(songs) } } };
-}
-
-// The band's list of songs (`setlistRows`), each to jump to by the song
-// route: `{index, n, title, tag, disabled, why}`. The song playing and a
-// missing one are there, off, with why; all are off while a change runs.
-export function bandSongs(rows, { name, pending = false } = {}) {
-  return rows.map((r) => {
-    const why = r.current ? "The song playing" : r.missing ? r.why : pending ? "Wait: a song change is under way." : null;
-    return { index: r.index, n: r.n, title: r.title, current: r.current, missing: r.missing,
-      tag: r.current ? "now" : r.missing ? "missing" : null, disabled: !!why,
-      why: why || `Go to song ${r.n} of ${name}, ${r.title}${r.rig !== r.title ? ` (on ${r.rig})` : ""}: switches to ${r.rig} where it is not up. Not an Undo step.` };
-  });
 }
 
 // ---------------------------------------------------------------- the desk (#desk)
