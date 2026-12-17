@@ -3954,3 +3954,92 @@ def test_the_settle_looks_come_back_once_nothing_waits(world):
     run(go())
     found = len(turns) + 1  # the look that found the drop
     assert looks[found + 1] - looks[found] < 0.2, [round(b - a, 2) for a, b in zip(looks, looks[1:])]
+
+
+# --------------------------------------------------------------------------- #
+# When the sound stops (#230's review): past every refusal that leaves it playing
+# --------------------------------------------------------------------------- #
+
+def _hearing(supervisor, world=None):
+    """The supervisor's `sound_stops` calls, each as what it was doing then
+    (and how many of the world's events had happened, where it has them)."""
+    heard = []
+    supervisor.sound_stops = lambda: heard.append(
+        (supervisor.doing, len(world.events) if world is not None else None))
+    return heard
+
+
+def test_the_sound_stops_as_a_down_begins_and_as_a_start_starts_the_children(world):
+    supervisor = Supervisor(world.world, say=lambda m: None)
+    heard = _hearing(supervisor)
+
+    async def go():
+        assert (await supervisor.up("t", amp=False)).ok
+        started = list(heard)
+        assert (await supervisor.restart()).ok
+        restarted = heard[len(started):]
+        await supervisor.down()
+        return started, restarted, heard[len(started) + len(restarted):]
+
+    started, restarted, stopped = run(go())
+    # A start's: once prepared (its refusals past), before a child starts.
+    assert len(started) == 1 and started[0][0].startswith("preparing the rig"), started
+    assert [doing.split(" (")[0] for doing, _ in restarted] == ["stopping the rig", "preparing the rig"], restarted
+    assert [doing.split(" (")[0] for doing, _ in stopped] == ["stopping the rig"], "a down's own"
+
+
+def test_a_restart_refused_before_down_and_a_second_up_never_say_the_sound_stops(world, monkeypatch):
+    def unwireable(name, root, machine_file=None, **kw):
+        raise rig.RigError(f"{name}.yaml cannot be wired on this machine")
+
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t", amp=False)).ok
+        heard = _hearing(supervisor)
+        monkeypatch.setattr(rig, "check_rig", unwireable)
+        refused = await supervisor.restart()
+        monkeypatch.undo()
+        said = list(heard)
+        await supervisor.down()
+        return refused, said
+
+    refused, said = run(go())
+    assert not refused.ok and "plays on" in refused.reason
+    assert said == [], "the rig played on"
+
+    world.world = dataclasses.replace(world.world, prepare=rig.prepare_launch)
+    monkeypatch.setattr(rig, "checkout_root", lambda: world.root)
+    as_rig_of_channels(monkeypatch, world)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def again():
+        assert (await supervisor.up("t", amp=False)).ok
+        heard = _hearing(supervisor)
+        second = await supervisor.up("t", amp=False)
+        said = list(heard)
+        await supervisor.down()
+        return second, said
+
+    second, said = run(again())
+    assert not second.ok and "a rig is already running" in second.reason
+    assert said == []
+
+
+def test_the_sound_stops_before_an_amp_restart_takes_the_dry_links_away(dry_world):
+    world = dry_world
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await crash_the_amp(supervisor)
+        world.events.clear()
+        heard = _hearing(supervisor, world)
+        result = await supervisor.restart_amp("<old project/>", {"Output Lvl": 6.0}, model=None, override=None)
+        said = list(heard)
+        await supervisor.down()
+        return result, said
+
+    result, said = run(go())
+    assert result.ok, result
+    assert [events for _, events in said] == [0], "said once, before the dry links were unlinked"
