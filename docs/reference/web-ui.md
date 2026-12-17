@@ -27,7 +27,8 @@ is the desk, left as it is. Where the sections below say "the old"
 rack's, stage's or row's call, they name the code path the desk reuses (in
 `app.js`: `lifecycle`, `save`, `addPlugin`, `revertTo`, `pedalPanel` and the
 rest), which the old screens' tests held and the desk's tests hold now
-(`tool/tests/REPLACED-TESTS.md` maps each old test to its desk counterpart).
+(REPLACED-TESTS.md mapped each old test to its desk counterpart: see
+[Old features left off the desk](#old-features-left-off-the-desk)).
 
 **On a phone** (a viewport up to 932 px wide, `R.deskPhoneQuery`; the class
 `.desk-stacked`) the same desk is stacked in one column: the message line,
@@ -1317,6 +1318,42 @@ percentile a frame: at 640 by 400 (a 1280 by 800 buffer), Bars and Mono bars
 passes over 24 points took 15 ms at 1280 by 800 and 37 at 1920 by 1080. If the
 median of an equaliser look's last frames is over 10 ms, it draws at 15
 frames a second instead of 30 (`eqFps`). Not measured with a GPU.
+
+## Old features left off the desk
+
+When the desk replaced the old screens (step 14), each thing they did that
+the desk did not do yet was put to the owner. On 5 Dec 2026 the owner left
+these off the desk, in their words "leave it":
+
+- **TAKENAME**: naming a take before recording, in a field prefilled with
+  the agent's next name, typed over and checked before it is sent. The
+  desk's Record takes the agent's name.
+- **OFFERS**: a Restart, Save & drop or Switch button on a result, pressed
+  from where the result is said. The desk says these things in words only.
+- **SAVEASSIGN**: Save & assign, a pedal sweep refused for unsaved work
+  saved and then assigned in one press. It was an offer, so it went with
+  OFFERS.
+- **STEPS**: the stage's half-dB step buttons on a volume.
+- **ADDCHAN**: Add channel to the running rig, new or copied from another
+  rig's channel, with the reload it then offered.
+
+And **HELDSLOT** the other way, the owner's choice of the same day (#314):
+while a dial is held the rack stays as drawn, and the chain is drawn as it
+is once the dial is let go.
+
+The rest were built on the desk: SONGGUARD and RUNGUARD (#314); BROKEN,
+NOTPLAYING and DRIVENVOL (#315); TABMARKS, NOTMEASURED, PHONEURL, TYPEDVOL,
+MONOMARK, PLUGNAME, STRIPTAB and SETLISTDRAG (#316); BACK (#317), which
+stops at the first song, as the owner was told; AMPALONE and RIGBOX
+(#319).
+
+`tool/tests/REPLACED-TESTS.md` listed every old-page test the switch
+removed, replaced or ported, beside the desk test that holds it now, and
+each feature above with the old tests that held it. It was removed once
+nothing was left to move; the test files still cite it by name. Its last
+version is in git history:
+
+    git show "$(git log -1 --format=%H --diff-filter=D -- tool/tests/REPLACED-TESTS.md)^:tool/tests/REPLACED-TESTS.md"
 
 ## Not built yet
 

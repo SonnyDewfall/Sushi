@@ -5,7 +5,7 @@ stage's Lock was, the Rigs tab's rows where its Rig dropdown was, the
 stacked desk where the phone's stage was, and the Rig plate's Stop and
 Save where the rig box's were.
 
-Each keeps the old test's name. tool/tests/REPLACED-TESTS.md lists each
+Each keeps the old test's name. REPLACED-TESTS.md listed each
 beside the one it came from, with what did not come across.
 
 Chromium against a real agent over the stand-in rig (`ui_fake`); not a

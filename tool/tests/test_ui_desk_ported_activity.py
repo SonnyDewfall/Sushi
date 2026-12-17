@@ -6,8 +6,8 @@ rig's name and state were.
 
 A change made elsewhere is said on the line in the desk's few words, its
 whole in the line's title, and marked "Elsewhere" in Messages, where the
-old zone marked it "elsewhere" on the line. tool/tests/REPLACED-TESTS.md
-lists each test beside the one it came from.
+old zone marked it "elsewhere" on the line. REPLACED-TESTS.md
+listed each test beside the one it came from.
 
 Chromium against a real agent over the stand-in rig (`ui_fake`). Not here:
 a real phone, and Safari.
