@@ -1635,6 +1635,11 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 .desk-vis-pick:focus-visible, .desk-vis-idle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .desk-vis-note { flex: 1; min-width: 0; height: var(--control); padding: 0 var(--space-3); line-height: 42px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Help's Skin (the plan's pull request 17): Rack and Glass, a key each a
+   thumb high and one width, the one in use lit. None on the desk stacked,
+   which is always Rack. */
+.desk-lib-skin[hidden] { display: none; }
+.desk-skin-key { width: 120px; height: var(--control); }
 
 /* ---------------------------------------------------------------- the desk on a phone (#desk)
    The desk stacked for a narrow screen (the UI plan's pull request 13): any

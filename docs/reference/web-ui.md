@@ -843,29 +843,72 @@ page of another site cannot open one (the cross-site guard, 403).
 
 A skin is a stylesheet chosen per browser, loaded after `style.css` (the UI
 plan's pull request 16). Rack, the desk as the mock-up "Rack" drew it, is
-the default and for now the only one: `skins/rack.css`. A skin holds what a
-skin changes: the palette, every colour either sheet uses, by name (below),
-and the desk's paint, each surface's ground and shading in its states
-(`background`, `box-shadow` and `filter`, under the same
-selectors as in `style.css` and in the same order). `style.css` keeps where
-everything is and how big, the type, the scale, and the comments that say
-what each rule is for; its colours are the skin's names. The page's other
-sheet, the guide's `guide.css`, is not skinned. The choice is
-`sushi-rig.skin` in the browser's storage, read by `skin.js`, a plain
-script `index.html` runs before the body is drawn, so a choice would be the
-page's from its first paint; one the page does not know is Rack, and so is
-storage that refuses. It is said on `<html>` as `data-skin`, which nothing
-reads yet, by design: it is there for the second skin's rules and its
-test of the first paint. Nothing offers
-a choice yet: the second skin brings its own. Moving the paint changed
-nothing drawn: over ten states of the desk (Play, Edit, Messages, the Setlists,
-Rigs and plugins panels, the Pedals list, muted, a plugin off and the engine
-down) at seven sizes (1280x800, 1440x900, 320, 360, 390, 430 and 844
-sideways), every element's computed style was the same before and after,
-none of 29.4 million values differing, and 60 of the 70 screenshots were
-the same bytes, the other ten differing by at most 5 in 255 on a channel,
-less than two runs of the same page differ (`test_ui_skins.py` holds the
-link and the choice; the layout tests hold where everything is).
+the default: `skins/rack.css`. A skin holds what a skin changes: the
+palette, every colour either sheet uses, by name (below), and the desk's
+paint, each surface's ground and shading in its states (`background`,
+`box-shadow` and `filter`, under the same selectors as in `style.css` and
+in the same order). `style.css` keeps where everything is and how big, the
+type, the scale, and the comments that say what each rule is for; its
+colours are the skin's names. The page's other sheet, the guide's
+`guide.css`, is not skinned. The choice is `sushi-rig.skin` in the
+browser's storage, read by `skin.js`, a plain script `index.html` runs
+before the body is drawn, so a choice is the page's from its first paint;
+one the page does not know is Rack, and so is storage that refuses. It is
+said on `<html>` as `data-skin`. Moving the paint into Rack's sheet changed
+nothing drawn: over ten states of the desk (Play, Edit, Messages, the
+Setlists, Rigs and plugins panels, the Pedals list, muted, a plugin off and
+the engine down) at seven sizes (1280x800, 1440x900, 320, 360, 390, 430
+and 844 sideways), every element's computed style was the same before and
+after, none of 29.4 million values differing, and 60 of the 70 screenshots
+were the same bytes, the other ten differing by at most 5 in 255 on a
+channel, less than two runs of the same page differ.
+
+**Glass** (the plan's pull request 17), the mock-up "Glass on the sea":
+glass plates, gel keys and lit lenses over a photo of the sea. Chosen in
+Help, under Visualiser: **Skin**, Rack or Glass, a key each, the one in use
+lit (`R.deskSkinChoice`), kept in this browser. Offered on a laptop's width
+only: the desk stacked (a phone, or a window 932 px wide or under) has no
+Skin in Help and is always Rack (the owner: "a phone always gets Option 1,
+stacked"), whatever was chosen, and widened again is Glass.
+
+- *Laid over Rack.* `skins/glass.css` is linked after `rack.css`, which
+  stays; what Glass does not paint is Rack's, so a part added to the desk
+  later is drawn in Rack's paint until Glass gives it its own. Its link's
+  media is `not all and (max-width: 932px)`, the complement of
+  `R.deskPhoneQuery`, so the browser applies it only where the desk is not
+  stacked.
+- *Paint only.* Glass sets a surface's `background` (and its attachment),
+  `box-shadow`, `filter`, `backdrop-filter`, `border-color`, `color` and
+  `text-shadow`, never a size, a place, a border's width, a face or a
+  transform (`test_ui_tokens.py` holds the list), so nothing on the desk is
+  anywhere else in Glass. The desk's layout tests, the 32 that walk the
+  laptop's desk with `assert_holds` (all but the visualiser key's, which
+  runs in a browser of its own), run once in each skin (`[rack]` and `[glass]`,
+  the `desk_skin` fixture in `tests/conftest.py`), and changing the skin in
+  Help moves nothing on the desk or in Help. Its type is the page's own: the
+  mock-up's faces would have to be bundled, and are not.
+- *Its colours* are named in its own `:root`, beside Rack's and never
+  Rack's again: lime for going and on, coral for what stops or is armed,
+  sun for what is lit, aqua for what is open or shown, the gel's ink and
+  rim, the lens and the glass.
+- *First paint.* `skin.js` writes Glass's link with `document.write`, the
+  one way of adding it that holds the first paint until the sheet is in (a
+  link added as a node, or its media changed, does not, in Chromium); on a
+  phone, whose link's media is unmet, nothing waits for it. A choice made in
+  Help links or unlinks it at once.
+- *The sea* is a photograph bundled with the page (`skins/sea/sea.jpg`,
+  1920x1080, 97 KB), so the rig needs no internet, and asked for only where
+  Glass is drawn. `skins/sea/SOURCE.txt` says whose it is (Angelo Pantazis,
+  on Unsplash, under the Unsplash License), where it came from, how it was
+  made and its checksum, which `test_ui_skins.py` holds. The mock-up's own
+  photo could not be traced to a source or a licence, so it is not used;
+  this is the nearest found that can be bundled, and a dark wash is laid
+  over it, as it is lighter than the mock-up's. Until it has loaded the sea
+  is its deep blue.
+
+`test_ui_skins.py` holds the link and the choice, Glass where it is drawn
+and where it is not, its first paint, Help's Skin, and the sea; the layout
+tests hold where everything is.
 
 ## The named values
 

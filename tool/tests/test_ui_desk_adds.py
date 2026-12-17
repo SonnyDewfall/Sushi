@@ -221,6 +221,7 @@ TAB_PARTS = {
 
 
 @pytest.mark.parametrize("size", SIZES)
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_as_a_tab_is_marked_and_cleared(browser, size):
     """The amp down with another tab open (the board's marked) and back, the
     amp's tab open while it is down, and Play and Edit. The mark is watched
@@ -337,6 +338,7 @@ RIG_PARTS = {"Rig plate": ".desk-rig", "Start or Stop": ".desk-power", "Save": "
 
 
 @pytest.mark.parametrize("size", SIZES)
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_as_unmeasured_comes_and_goes(browser, size):
     """The rig down and up, muted, switching, the engine down (Unmeasured
     empty in each but muted), and Play and Edit. Unmeasured, measured empty,
@@ -450,6 +452,7 @@ def test_help_says_localhost_only_when_it_is(browser, served, size):
 
 
 @pytest.mark.parametrize("size", SIZES)
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_in_help_with_the_phones_address_in_it(browser, on_the_network, size):
     """Help open over the network's agent: Play and Edit (on the laptop: on a
     phone the panel covers the page, Mode with it), and the agent not
@@ -582,6 +585,7 @@ MIX_PARTS = {"Mix plate": ".desk-mix", "mix frame": ".desk-mix-frame",
 
 
 @pytest.mark.parametrize("size", SIZES)
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_as_a_level_is_typed_into_a_strip(browser, size):
     """A level half typed into vocal's field (and let go with Escape), a
     level typed and entered (and put back), and one refused, on both sizes."""
@@ -717,6 +721,7 @@ def test_a_mono_plugin_with_nothing_stereo_before_it_is_marked_mono_quietly(brow
 
 
 @pytest.mark.parametrize("size", SIZES)
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_as_a_mono_mark_comes_and_goes(browser, size):
     """The stereo reverb moved from before the mono overdrive to after it
     (its mark from a warning to quiet) and back, the overdrive off, and
@@ -841,6 +846,7 @@ def test_the_plugins_names_arriving_late_change_a_units_text_and_nothing_else(br
 
 
 @pytest.mark.parametrize("size", SIZES)
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_as_the_plugins_names_come(browser, size):
     """The library held and let go (the names written in), a plugin off, and
     Play and Edit: the labels and the units where they were."""
@@ -979,6 +985,7 @@ def test_in_play_a_strip_still_opens_its_tab_and_its_held_fader_does_not(browser
 
 
 @pytest.mark.parametrize("size", SIZES)
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_as_a_strip_opens_its_chain(browser, size):
     """The vocal's chain opened by its strip and the board's again; the
     master's by its tab (no strip marked); Play and Edit: the strips, their
@@ -1201,6 +1208,7 @@ def test_on_a_phone_a_swipe_from_add_scrolls_and_a_hold_carries_the_rig(browser,
 
 
 @pytest.mark.parametrize("size", SIZES)
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_as_a_rig_is_carried_into_the_songs(browser, size):
     """The rig held over the gap between songs 1 and 2, and below the last,
     and let go away: the songs, their keys, Add's row and the tabs where

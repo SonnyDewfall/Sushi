@@ -308,6 +308,7 @@ def test_with_a_dozen_rigs_new_rig_save_as_and_revert_each_work_as_they_did(brow
 
 
 @pytest.mark.parametrize("size", [pytest.param(LAPTOP, id="1440x900"), pytest.param((390, 844), id="390x844")])
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_in_the_rigs_tab_with_a_dozen_rigs(browser, twelve, size):
     """`assert_holds`, strict; on a phone the window put back before each
     measurement. The tab's head and the row of three, where they were and
@@ -744,6 +745,7 @@ AMP_ALONE = {
 }
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_on_the_amp_alone_through_a_level_turned_and_the_chains_coming(browser):
     """`assert_holds`, strict: the amp alone and the seven places beside it,
     through a level turned and back, and Sushi answering (the chains come,
@@ -1072,6 +1074,7 @@ def test_a_place_chosen_on_one_chain_is_not_gone_from_another(browser):
         s.__exit__(None, None, None)
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_in_plugins_as_its_place_goes_and_comes_back(browser):
     """`assert_holds`, strict: the tab's place, search, line and the first
     plugins' Add, through the place chosen going (delay removed elsewhere)
