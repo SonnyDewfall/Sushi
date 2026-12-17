@@ -108,10 +108,10 @@ def _a_browser_tests_pages_end_with_it(request):
     if "browser" not in request.fixturenames:
         yield
         return
-    browser = request.getfixturevalue("browser")
-    before = set(browser.contexts)
+    module_browser = request.getfixturevalue("browser")
+    before = set(module_browser.contexts)
     yield
-    for context in [c for c in browser.contexts if c not in before]:
+    for context in [c for c in module_browser.contexts if c not in before]:
         for page in context.pages:
             page.unroute_all(behavior="ignoreErrors")
         context.close()
