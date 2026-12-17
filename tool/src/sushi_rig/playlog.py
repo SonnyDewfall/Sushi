@@ -25,8 +25,9 @@ pre-empt it, are read on the slow schedule only. A failure of the log is said
 once and backed off from; nothing it does is the rig's or the agent's problem.
 
 **Private by construction.** No machine file's name (they are named after the
-host), and the home folder (as `~`) and the host's names (as `<host>`) are
-taken out of every value written and every file bundled (`Scrubber`).
+host), and the home folder (as `~`), the host's names (as `<host>`) and the
+login's names (as `<user>`) are taken out of every value written and every
+file bundled (`Scrubber`).
 """
 
 from __future__ import annotations
@@ -127,29 +128,57 @@ NOT_HOST_NAMES = frozenset({
     "dummy-driver", "freewheel-driver", "midi-bridge"})
 
 
-class Scrubber:
-    """Takes the home folder (to `~`) and the host's names (to `<host>`, any
-    case) out of text. Machine files are named after the host, and a host's
-    name may be its owner's. A name is taken out only as a whole token (not
-    inside a longer word), never when it is a process's or node's name the
-    log writes about (`NOT_HOST_NAMES`, `keep`), and never when it is shorter
-    than four letters, so a host's name cannot mangle the log's own words."""
+def login_names() -> frozenset[str]:
+    """This process's login names: its user's, and `USER` and `LOGNAME`. A
+    desktop may name itself by one in what logind lists (GNOME's gsd-power
+    did on the laptop, #349), and a login name may be its owner's."""
+    names = {os.environ.get("USER"), os.environ.get("LOGNAME")}
+    try:
+        import pwd
 
-    def __init__(self, home: str | None = None, hosts: Iterable[str] = ()) -> None:
+        names.add(pwd.getpwuid(os.getuid()).pw_name)
+    except (ImportError, KeyError):
+        pass
+    return frozenset(n for n in names if n)
+
+
+# Login names that are nobody's own and a word the log uses.
+NOT_USER_NAMES = frozenset({"root"})
+
+
+class Scrubber:
+    """Takes the home folder (to `~`), the host's names (to `<host>`, any
+    case) and the login's names (to `<user>`, any case) out of text. Machine
+    files are named after the host, and a host's or login's name may be its
+    owner's. A name is taken out only as a whole token (not inside a longer
+    word), never when it is a process's or node's name the log writes about
+    (`NOT_HOST_NAMES`, `keep`), and never when it is shorter than four
+    letters for a host or three for a login, so a name cannot mangle the
+    log's own words."""
+
+    def __init__(self, home: str | None = None, hosts: Iterable[str] = (), users: Iterable[str] = ()) -> None:
         self.home = str(home).rstrip("/") if home and str(home).rstrip("/") else None
         self._names: set[str] = set()
+        self._users: set[str] = set()
         self._kept: set[str] = set(NOT_HOST_NAMES)
         self._host: re.Pattern | None = None
+        self._user: re.Pattern | None = None
         self.add(*hosts)
+        self.add_users(*users)
 
     @classmethod
     def here(cls) -> "Scrubber":
         names = {socket.gethostname(), os.uname().nodename}
         names |= {n.split(".")[0] for n in names}
-        return cls(os.environ.get("HOME") or str(Path.home()), names)
+        return cls(os.environ.get("HOME") or str(Path.home()), names, login_names())
 
     def add(self, *names: str | None) -> None:
         self._names |= {n for n in names if isinstance(n, str) and len(n) >= 4}
+        self._compile()
+
+    def add_users(self, *names: str | None) -> None:
+        self._users |= {n for n in names
+                        if isinstance(n, str) and len(n) >= 3 and n.casefold() not in NOT_USER_NAMES}
         self._compile()
 
     def keep(self, *names: str | None) -> None:
@@ -160,14 +189,20 @@ class Scrubber:
             self._compile()
 
     def _compile(self) -> None:
-        ordered = sorted((n for n in self._names if n.casefold() not in self._kept), key=len, reverse=True)
-        self._host = (re.compile("(?<![A-Za-z0-9])(?:" + "|".join(map(re.escape, ordered)) + ")(?![A-Za-z0-9])", re.I)
-                      if ordered else None)
+        self._host = self._pattern(self._names)
+        self._user = self._pattern(self._users)
+
+    def _pattern(self, names: set[str]) -> re.Pattern | None:
+        ordered = sorted((n for n in names if n.casefold() not in self._kept), key=len, reverse=True)
+        return (re.compile("(?<![A-Za-z0-9])(?:" + "|".join(map(re.escape, ordered)) + ")(?![A-Za-z0-9])", re.I)
+                if ordered else None)
 
     def text(self, text: str) -> str:
         if self.home:
             text = text.replace(self.home, "~")
-        return self._host.sub("<host>", text) if self._host else text
+        if self._host:  # first: a host named after its owner goes whole
+            text = self._host.sub("<host>", text)
+        return self._user.sub("<user>", text) if self._user else text
 
     def value(self, value: Any) -> Any:
         if isinstance(value, str):

@@ -1070,6 +1070,44 @@ def test_the_scrubber_takes_out_the_home_folder_and_the_hosts_names_in_any_case(
         assert Scrubber.here().text(f"on {name.upper()}") == "on <host>"
 
 
+def test_the_scrubber_takes_out_the_logins_names_as_whole_tokens(monkeypatch):
+    """A desktop may name itself by the login in what logind lists (the
+    laptop run, #349), and a login name may be its owner's. Fake names."""
+    scrub = Scrubber("/home/alice-test", ["alice-test-xps"], ["alice-test", "bob", "pi", "root", "sushi"])
+    assert scrub.text("by alice-test and ALICE-TEST") == "by <user> and <user>"
+    assert scrub.text("/home/alice-test/x on alice-test-xps") == "~/x on <host>", "home, then host whole"
+    assert scrub.text("bob, bobsleigh and pi") == "<user>, bobsleigh and pi", "whole tokens, three letters up"
+    assert scrub.text("the checkout root and sushi-rig") == "the checkout root and sushi-rig", \
+        "root is nobody's, and the log's own words stay"
+    assert scrub.value({"who": ["alice-test"], "alice-test": 1}) == {"who": ["<user>"], "<user>": 1}
+    monkeypatch.setenv("USER", "alice-test")
+    monkeypatch.setenv("LOGNAME", "carol-test")
+    assert {"alice-test", "carol-test"} <= playlog.login_names()
+    assert Scrubber.here().text("held by alice-test for carol-test") == "held by <user> for <user>"
+
+
+def test_no_line_and_no_bundle_member_names_the_login(tmp_path):
+    """What the agent writes of the lid (a holder named by the login) and
+    anything else that names it is scrubbed as queued and again as bundled."""
+    login = "alice-test"
+    scrub = Scrubber(None, [], [login])
+    log = driven(tmp_path, [], scrub=scrub)
+    log.event("note", lid=f"{login} holds the lid switch", who=[login.upper()])
+    asyncio.run(log._flush())
+    text = (tmp_path / "logs" / f"{DAY}.jsonl").read_text()
+    assert "<user> holds the lid switch" in text and login not in text.lower()
+    old = tmp_path / "logs" / "2026-12-04.jsonl"
+    old.write_text(json.dumps({"type": "meta", "t": "2026-12-04T10:00:00.000Z", "who": login}) + "\n"
+                   + json.dumps(sample(0) | {"t": "2026-12-04T10:00:10.000Z", "load_error": f"as {login}"}) + "\n")
+    out = tmp_path / "out.tar.gz"
+    assert playlog.main("2026-12-04", make_bundle=True, out=out, directory=tmp_path / "logs", scrub=scrub) == 0
+    with tarfile.open(out) as tar:
+        members = [(m.name, tar.extractfile(m).read().decode()) for m in tar.getmembers()]
+    assert members
+    for name, content in members:
+        assert login not in content.lower() and login not in name.lower(), name
+
+
 def test_no_line_and_no_bundle_member_names_the_home_folder_or_the_host(tmp_path, capsys):
     """The review (#311): machine files are named after the host, and the
     host's name may be its owner's."""

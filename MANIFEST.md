@@ -11952,3 +11952,22 @@ and `since` is when the sound stopped; an amp restart or model change is
 silent too; its clearing on a failure or an exception and the rig named for
 `up`'s first argument alone are pinned by tests. What remains is in
 agent.md. *(2026-12-17)*
+
+**The rig's lid lock said beside a desktop's, and no login name said
+(#349's laptop run).** With GNOME's gsd-power holding a `handle-lid-switch`
+inhibitor beside the rig's sleep lock, doctor's `lid` check (and so
+`/health`'s `agent.lid`) named only the desktop. It now says the rig's lock
+holds the lid switch first and names the desktop after it, with who wins as
+logind's documentation gives it (logind.conf(5), systemd.io's "Inhibitor
+Locks", org.freedesktop.login1(5)): any holder stops logind acting on the
+lid, the desktop does what its own power settings say, and a suspend it then
+asks for is refused by the lock's `sleep` block from systemd 257, not before
+for the lock's own user. The remedy says to set the desktop not to suspend
+on the lid and to check `systemctl --version`. gsd-power gives the user's
+login as its `who`: a holder named by this login is said as "a program of
+this login's session", and the play log's `Scrubber` now takes the login's
+names (`USER`, `LOGNAME`, the uid's) out as `<user>`, whole tokens of three
+letters or more, not `root` nor the log's own words, from every line and
+every bundle; it did not before (home and host only). Tests use fake names;
+13 mutants, all killed; the non-UI suite passes run as a named login. Not
+tried with a real logind, GNOME or KDE. *(2026-12-17)*

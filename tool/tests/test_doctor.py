@@ -1164,8 +1164,8 @@ def test_the_rigs_own_sleep_lock_is_not_taken_for_a_desktops():
     """The sleep lock (B6) holds the lid switch as `sushi-rig`. Taken for a
     desktop's, the check would send the player to the desktop's power
     settings for a lid that does nothing while the rig is up. Beside a
-    desktop's, the desktop is still named alone: its own setting can still
-    act."""
+    desktop's, the rig's lock is said first and the desktop after it (the
+    next test)."""
     lid = (("HandleLidSwitch", "suspend"), ("HandleLidSwitchExternalPower", "suspend"))
     check = doctor.check_lid(environment(lid_actions=lid, lid_inhibitors=("sushi-rig",)))
     assert check.state == OK
@@ -1173,7 +1173,32 @@ def test_the_rigs_own_sleep_lock_is_not_taken_for_a_desktops():
                                     "so closing the lid leaves it playing")
     assert "HandleLidSwitch=suspend" in check.message and check.remedy == ""
     both = doctor.check_lid(environment(lid_actions=lid, lid_inhibitors=("sushi-rig", "PowerDevil")))
-    assert both.message.startswith("PowerDevil holds the lid switch")
+    assert both.message.startswith("the rig's sleep lock holds the lid switch")
+
+
+@pytest.mark.parametrize("order", [("sushi-rig", "PowerDevil"), ("PowerDevil", "sushi-rig")])
+def test_the_rigs_lock_beside_a_desktops_is_said_first_with_the_desktop_and_who_wins(order):
+    """The laptop run (#349): GNOME's gsd-power held a lid-switch lock beside
+    the rig's, and the check named only the desktop, so the rig's own lock
+    was hidden. Who wins is logind's documented rule (logind.conf(5),
+    org.freedesktop.login1(5)), not a guess: any holder stops logind acting
+    on the lid, the desktop then does its own setting, and a suspend it asks
+    for is refused by the rig's sleep block from systemd 257 only."""
+    lid = (("HandleLidSwitch", "suspend"), ("HandleLidSwitchExternalPower", "ignore"))
+    both = doctor.check_lid(environment(lid_actions=lid, lid_inhibitors=order))
+    assert (both.name, both.state) == ("lid", OK)
+    assert both.message.startswith("the rig's sleep lock holds the lid switch and sleep while the rig is up, "
+                                   "so logind does nothing when the lid closes (HandleLidSwitch=suspend, "
+                                   "HandleLidSwitchExternalPower=ignore are not used); PowerDevil holds the "
+                                   "lid switch too (a handle-lid-switch inhibitor), so the desktop's own power "
+                                   "settings decide what closing the lid does")
+    assert "refuses that on systemd 257 and later" in both.message
+    assert "an older logind lets a suspend asked for by the rig's own user through" in both.message
+    assert "sushi-rig" not in both.message, "the rig's lock is said as the rig's, not by its logind name"
+    assert "GNOME: Settings, Power" in both.remedy and "systemctl --version" in both.remedy
+    assert "playing-out.md" in both.remedy
+    alone = doctor.check_lid(environment(lid_actions=lid, lid_inhibitors=("PowerDevil",)))
+    assert alone.message.startswith("PowerDevil holds the lid switch"), "a desktop's alone is as it was"
 
 
 def test_lid_now_is_check_lid_on_what_logind_says(monkeypatch):
@@ -1213,6 +1238,54 @@ def test_who_holds_the_lid_is_read_from_list_inhibitors_block_mode_only():
               '"PowerDevil" "KDE handles power events" "block" 1000 1650 "handle-lid-switch" "Odd" "x" "delay" 0 1')
     assert doctor.lid_inhibitors_from(listed) == ("PowerDevil",)
     assert doctor.lid_inhibitors_from("a(ssssuu) 0") == ()
+
+
+# A login name no real machine has (the tests never use a real one).
+FAKE_LOGIN = "alice-test"
+GNOME_LISTED = ('a(ssssuu) 2 "sleep:idle:handle-lid-switch" "sushi-rig" "a rig is up" "block" 1000 4242 '
+                f'"handle-lid-switch" "{FAKE_LOGIN}" "GNOME handles the lid switch" "block" 1000 1650')
+
+
+def test_a_holder_named_by_the_login_is_said_without_the_name():
+    """gsd-power gives the user's login as its `who` (the laptop run, #349),
+    and the lid's message goes to /health, doctor and the play log."""
+    logins = frozenset({FAKE_LOGIN, "other-test"})
+    assert doctor.lid_inhibitors_from(GNOME_LISTED, logins) == ("sushi-rig", doctor.LOGIN_SESSION_WHO)
+    assert doctor.lid_inhibitors_from(GNOME_LISTED) == ("sushi-rig", FAKE_LOGIN), "only a login's name is hidden"
+    lid = (("HandleLidSwitch", "suspend"), ("HandleLidSwitchExternalPower", "suspend"))
+    check = doctor.check_lid(environment(lid_actions=lid,
+                                         lid_inhibitors=doctor.lid_inhibitors_from(GNOME_LISTED, logins)))
+    assert check.message.startswith("the rig's sleep lock holds the lid switch")
+    assert "a program of this login's session holds the lid switch too" in check.message
+    assert FAKE_LOGIN not in check.message + check.remedy
+
+
+def test_lid_now_asks_logind_and_hides_this_logins_name(monkeypatch):
+    """`lid_now` as the agent's /health runs it, with `busctl` stood in: the
+    login's names are this process's (`USER`, `LOGNAME`, its user's)."""
+    from types import SimpleNamespace
+
+    from sushi_rig import playlog
+
+    asked = []
+
+    def run(argv, **kwargs):
+        asked.append(argv)
+        if "ListInhibitors" in argv:
+            return SimpleNamespace(returncode=0, stdout=GNOME_LISTED, stderr="")
+        if "BlockInhibited" in argv:
+            return SimpleNamespace(returncode=0, stdout='s "sleep:idle:handle-lid-switch"', stderr="")
+        return SimpleNamespace(returncode=0, stdout='s "suspend"', stderr="")
+
+    monkeypatch.setattr(doctor.subprocess, "run", run)
+    monkeypatch.setenv("USER", FAKE_LOGIN)
+    monkeypatch.setenv("LOGNAME", FAKE_LOGIN)
+    assert FAKE_LOGIN in playlog.login_names()
+    check = doctor.lid_now()
+    assert any("ListInhibitors" in argv for argv in asked)
+    assert check.message.startswith("the rig's sleep lock holds the lid switch")
+    assert "a program of this login's session" in check.message
+    assert FAKE_LOGIN not in json.dumps(check.as_dict())
 
 
 # --------------------------------------------------------------------------- #
