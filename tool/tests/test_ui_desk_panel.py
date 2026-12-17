@@ -35,7 +35,7 @@ pytest.importorskip("aiohttp")
 from layout_hold import assert_holds  # noqa: E402
 from old_rack_values import RECORDED, plain  # noqa: E402
 from test_ui import Page, blank, browser, expect, profiles_root, rigjs, served  # noqa: E402,F401
-from test_ui_desk import DESK, LONG_ARM_MS, desk_page, pumped, until  # noqa: E402
+from test_ui_desk import DESK, LONG_ARM_MS, desk_page, until  # noqa: E402
 from test_ui_desk_keys import PITCH, calls, drag, key, midi_of, plugins  # noqa: E402
 from test_ui_desk_rack import PROFILED, boxes, dial_names, rack_drawn, who  # noqa: E402
 from ui_fake import LONG_NAME, Served, harder_rig  # noqa: E402
@@ -281,7 +281,7 @@ def test_each_control_in_the_panel_sends_what_the_old_racks_sends(browser, tmp_p
         assert parts(where, "Time")
         sent = calls(p)
         gestures(p, where, light, s)
-        pumped(p, lambda: len([c for c in sent if c[0].startswith("live/")]) == 5)
+        until(lambda: len([c for c in sent if c[0].startswith("live/")]) == 5)
         got["desk"] = ([c for c in sent if c[0].startswith("live/")], s.rig.writes()[-5:])
         expect(panel(p)).to_be_visible()
         # The rack's own light shows what the panel's did.

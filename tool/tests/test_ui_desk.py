@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 
+import ui_wait
 from layout_hold import assert_holds
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: F401
 from ui_fake import Served, harder_rig
@@ -662,28 +663,14 @@ REGIONS = ["Tuner", "Song", "Record", "Rack", "Mix"]
 
 
 def until(check, timeout=10.0):
-    """Wait for `check`, a condition on the agent's own state, by sleeping.
-    Not for what a Playwright handler fills (`page.on("request")`, a
-    route's): those run only inside a Playwright call (`pumped`)."""
+    """Wait for `check`, on the agent's state or on what a Playwright handler
+    fills (a `page.on("request")` list, a route's): each pause waits in a
+    page still open, so Playwright delivers what it holds, and sends no
+    request (`ui_wait.moment`)."""
     deadline = time.monotonic() + timeout
     while not check():
         assert time.monotonic() < deadline, "not within the time"
-        time.sleep(0.05)
-
-
-def pumped(p, check, timeout=10.0):
-    """Wait for `check`, a condition on what a Playwright handler fills (a
-    `page.on("request")` list, a route handler's): the sync API runs those
-    only inside a Playwright call, and a click can return before its
-    request's event is delivered, after which `until`'s sleeping delivers
-    nothing (#371's CI run). Each round waits in the page, so Playwright
-    delivers what it holds; no request is made, so a routed and held
-    /health, or an agent held, cannot stall it (as `pumped_until`'s round
-    trip can)."""
-    deadline = time.monotonic() + timeout
-    while not check():
-        assert time.monotonic() < deadline, "not within the time"
-        p.wait_for_timeout(50)
+        ui_wait.moment(0.05)
 
 
 # Edit's first press held this long (ms) where a test asks: longer than any

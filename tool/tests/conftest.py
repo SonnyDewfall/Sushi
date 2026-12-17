@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 import rig_fixtures
+import ui_wait
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 
@@ -146,7 +147,11 @@ def _a_browser_tests_pages_end_with_it(request, monkeypatch):
     monkeypatch.setattr(BrowserContext, "close",
                         _ending_routes_first(BrowserContext.close, lambda context: [*context.pages, context]))
     before = set(module_browser.contexts)
-    yield
+    ui_wait.BROWSERS[:] = [module_browser]  # the waits pump through its pages
+    try:
+        yield
+    finally:
+        ui_wait.BROWSERS.clear()
     end_contexts_left_open(module_browser, before)
 
 

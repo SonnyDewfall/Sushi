@@ -35,7 +35,7 @@ pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
-from test_ui_desk import DESK, LONG_ARM_MS, desk_page, lamp, modes, on_loop, pumped, recorder_ready, until  # noqa: E402
+from test_ui_desk import DESK, LONG_ARM_MS, desk_page, lamp, modes, on_loop, recorder_ready, until  # noqa: E402
 from test_ui_desk_left import posts, press_held, settled  # noqa: E402
 from test_ui_desk_mix import chan_key, opened  # noqa: E402
 from ui_fake import Served, UiLifecycle  # noqa: E402
@@ -533,7 +533,7 @@ def test_start_stop_and_save_make_the_old_pages_calls(browser):
             sent = posts(p, "/rig/")
             act(p, s)
             if how == "save":
-                pumped(p, lambda: any(path == "rig/save" for path, _ in sent))
+                until(lambda: any(path == "rig/save" for path, _ in sent))
                 expect(p.locator(".desk-msg-text")).to_contain_text("Saved electric_board")
             else:
                 until(lambda: len(s.lifecycle.calls) == 1)

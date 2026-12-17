@@ -34,7 +34,7 @@ pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
-from test_ui_desk import LONG_ARM_MS, pumped, until  # noqa: E402
+from test_ui_desk import LONG_ARM_MS, until  # noqa: E402
 from test_ui_desk_left import posts, press_held, settled  # noqa: E402
 from ui_fake import MDA_DELAY, RIG_FILE, Served, fixture_library  # noqa: E402
 
@@ -1139,7 +1139,7 @@ def test_a_plugin_added_from_the_library_at_the_place_chosen_and_undo_takes_it_o
         add = p.locator(f'#desk-panel .desk-lib-plugin[data-uri="{MDA_DELAY}"] .desk-lib-key')
         expect(add).to_have_attribute("title", "Add MDA Delay to board after overdrive")
         add.click()
-        pumped(p, lambda: len(sent) == 1)
+        until(lambda: len(sent) == 1)
         assert sent[0][1]["uri"] == MDA_DELAY and sent[0][1]["track"] == "board" and sent[0][1]["after"] == "overdrive"
         expect(line(p)).to_have_text(re.compile(r"^Added "))
         expect(p.locator(".desk-rack .desk-unit .desk-light")).to_have_count(4)
@@ -1205,7 +1205,7 @@ def test_plugins_open_across_a_switch_adds_nothing_to_the_rig_switched_to(browse
         expect(add).to_have_attribute("title", "Add MDA Delay to board after delay")
         expect(target_says(p)).to_have_text("")
         add.click()
-        pumped(p, lambda: len(sent) == 1)
+        until(lambda: len(sent) == 1)
         assert sent[0][1]["uri"] == MDA_DELAY and sent[0][1]["track"] == "board"
         expect(line(p)).to_have_text(re.compile(r"^Added "))
         page.close()
@@ -1246,7 +1246,7 @@ def test_plugins_open_through_a_restart_keeps_its_adds_off_for_the_new_run(brows
         open_tab(p, "add", "plugins")
         expect(add).not_to_have_attribute("aria-disabled", "true")
         add.click()
-        pumped(p, lambda: len(sent) == 1)
+        until(lambda: len(sent) == 1)
         page.close()
     finally:
         s.__exit__(None, None, None)
@@ -1274,7 +1274,7 @@ def test_plugins_opened_with_no_rig_up_adds_to_the_first_run_that_comes_up(brows
         expect(add).to_have_attribute("title", "Add MDA Delay to board after delay")
         expect(target_says(p)).to_have_text("")
         add.click()
-        pumped(p, lambda: len(sent) == 1)
+        until(lambda: len(sent) == 1)
         page.close()
     finally:
         s.__exit__(None, None, None)

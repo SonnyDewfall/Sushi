@@ -59,7 +59,7 @@ pytest.importorskip("aiohttp")
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
 from test_ui_desk import (DESK, LONG_ARM_MS, GONE, amp_exited, desk_page, engine_down, lamp,  # noqa: E402
-                          pumped, recorder_ready, start_refused, sushi_silent, until)
+                          recorder_ready, start_refused, sushi_silent, until)
 from test_ui_desk_keys import calls, drag  # noqa: E402
 from test_ui_desk_left import settled  # noqa: E402
 from test_ui_desk_mix import fader, gain_db, gain_posts, strip, well  # noqa: E402
@@ -631,7 +631,7 @@ def test_restart_refused_for_unsaved_work_asks_drop_and_then_drops_it(browser):
         key = restart_now(p)
         key.click()
         key.click()
-        pumped(p, lambda: len(sent) == 1)
+        until(lambda: len(sent) == 1)
         expect(key).to_have_text("Drop?")
         restart_fits(p, messages(p).filter(has_text="Not playing yet"))
         assert s.lifecycle.calls == [], "refused: nothing restarted"

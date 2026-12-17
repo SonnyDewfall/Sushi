@@ -12129,13 +12129,18 @@ context disposed" in the next test's first call: every close of a page or
 a context in a browser test now ends its handlers first, their errors
 ignored, however the test closes it. `test_ui_pages_end.py` holds both
 ends, each failing without its part (the closed page's 2 of 2, the page
-left open 3 of 3 with CI's ECONNREFUSED). And nine waits on what
-`page.on("request")` records (`posts`, `calls`, `adds`) slept with
-`until`: they wait with `pumped`, which waits in the page and makes no
-request, so a held /health or agent cannot stall it. Shown on the restart
-test with its POST sent 300 ms late: `until` fails 2 of 2, `pumped`
-passes the wait. Not changed here: about 25 asserts that read such a list
-straight after an `until` on the agent's state, the same race. *(2026-12-17)*
+left open 3 of 3 with CI's ECONNREFUSED). And `until` itself slept: nine
+waits on what `page.on("request")` records (`posts`, `calls`, `adds`), and
+about 25 asserts that read such a list straight after an `until` on the
+agent's state, could miss a request the agent already had. Each `until`
+of the UI tests (test_ui.py's, test_ui_desk.py's, test_ui_setlists.py's,
+test_ui_undo.py's) now pauses with `ui_wait.moment`: in a browser test
+with a page still open it waits in that page, so Playwright delivers what
+it holds, and sends no request; otherwise it sleeps, as before. Its limit,
+message and 50 ms pause are unchanged. Shown with the move's and the
+restart's POST each sent 300 ms late: the old `until` fails both 2 of 2,
+the new one passes both 2 of 2 (the restart's later `assert sent == [{},
+{"discard": True}]` included). *(2026-12-17)*
 
 *A route's handler waited on by sleeping.* Playwright runs a test's route
 and event handlers only inside its own calls, so `until`, which sleeps,
