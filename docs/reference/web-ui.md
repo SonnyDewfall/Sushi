@@ -841,7 +841,10 @@ pedal's assignment ("Not confirmed: A: …"), a unit's keys (remove, move,
 its pedal: "Not confirmed: " in the title, and the line's "Not
 confirmed: move delay up" or "Not confirmed: remove delay", not "Not
 moved" or "Not removed", `R.failedTitle`) and the channel panel's Load,
-Remove and Reload (their titles) take the same decision.
+Remove and Reload (their titles, and the line's "Not confirmed: load
+spare / lead onto vocal", "Not confirmed: remove vocal" or "Not
+confirmed: reload electric_board", not "Not loaded", "Not removed" or
+"Not reloaded") take the same decision.
 
 **Changes are pushed (#139).** While it is shown, the page holds
 `GET /events` open ([the agent](agent.md#pushed-changes)): a server-sent event

@@ -3701,11 +3701,14 @@ export function loadWithAmp(byRig, from, rig) {
 // as it gave it. A refusal a second tap answers offers it: unsaved work
 // (drop it), MIDI mappings the load would orphan (drop them, each named).
 // `asked` is what the call already said yes to, kept by a second refusal.
+// A load that may have been made (`writeUncertain`) is "Not confirmed: load
+// …", as the Load key's title says it (`failedTitle`, #371's review).
 export function loadOutcome(channel, from, answer, asked = {}) {
   const body = answer.body || {};
   const name = `${from.rig} / ${from.channel}`;
   if (!answer.ok) {
-    const out = { ok: false, title: `Not loaded: ${name} onto ${channel}`, reason: answer.reason, notes: [], offer: null };
+    const out = { ok: false, title: failedTitle("Not loaded", `${name} onto ${channel}`, answer, "load"), reason: answer.reason,
+      notes: [], offer: null };
     if (body.midi_note) out.notes.push(`${body.midi_note}.`);
     if (answer.code === "unsaved") out.offer = { ...asked, label: "Load anyway", discard: true };
     if (answer.code === "midi") {
@@ -3785,9 +3788,11 @@ export function channelGoes(c, controls) {
 export function removeOutcome(channel, answer, asked = {}) {
   const body = answer.body || {};
   if (!answer.ok) {
-    // Written, and the rig not made to play it (`not_switched`, or 504): said
-    // as that, since the file no longer has the channel.
-    const title = body.written ? "Not switched" : "Not removed";
+    // Written, and the rig not made to play it (`not_switched`): said as
+    // that, since the file no longer has the channel. One that may have been
+    // made (`writeUncertain`: no answer, a 504) is "Not confirmed: remove
+    // vocal", as the Remove key's title says it (#371's review).
+    const title = writeUncertain(answer) ? `Not confirmed: remove ${channel}` : body.written ? "Not switched" : "Not removed";
     const out = { ok: false, title, reason: answer.reason, notes: [], offer: null, ask: null };
     if (body.midi_note) out.notes.push(`${body.midi_note}.`);
     if (answer.code === "unsaved") out.offer = { ...asked, label: "Remove anyway", discard: true };
@@ -3859,11 +3864,14 @@ export function fileChanged(answer) {
 // What a reload said: `{ok, title, said, text, offer, ask}`. A refusal a
 // second tap answers offers it: unsaved work (drop it); a reload that
 // restarts Sushi asks (`ask: "restart"`). `asked` is what the call already
-// said yes to, kept by the next.
-export function reloadOutcome(answer, asked = {}) {
+// said yes to, kept by the next. A reload that may have been made
+// (`writeUncertain`) is "Not confirmed: reload" and the rig (`rig`, when
+// known), as the Reload key's title says it (#371's review).
+export function reloadOutcome(answer, asked = {}, rig = null) {
   const body = answer.body || {};
   if (!answer.ok) {
-    const title = answer.code === "not_switched" || body.code === "not_switched" ? "Not switched" : "Not reloaded";
+    const title = writeUncertain(answer) ? `Not confirmed: reload${rig ? ` ${rig}` : ""}`
+      : answer.code === "not_switched" || body.code === "not_switched" ? "Not switched" : "Not reloaded";
     const out = { ok: false, title, said: shortSaid(answer.reason || "", 40, title), text: null, reason: answer.reason,
       notes: [], offer: null, ask: null };
     if (body.midi_note) out.notes.push(`${body.midi_note}.`);
@@ -8404,12 +8412,6 @@ export function deskPedalBehind(board, { current = true } = {}) {
     detail: `${behind.title}\nRestart to play it: press Stop (it asks: press it again), then Start, which starts ${board.rig} again.` };
 }
 
-// The page's own refused start, or restart, standing on the line: over
-// once a rig has come up since the page saw none up after it (`down`, kept
-// on the refusal), as the old Broken band went once something started. A
-// refusal made while a rig was up (a rig up already, unsaved work) is
-// kept: no rig came up since. Returns "down" (none up: note it), "over"
-// (drop it: Messages keeps it, past), or null (as it is).
 // A press said "Not confirmed" that the agent's own state answers (#345's
 // review: Mute all, past its limit or a 502 `not_held`): the Mute key shows
 // what /health says, so once a poll begun after the press (`seq`, past the
@@ -8421,6 +8423,12 @@ export function unconfirmedOver(refusal, health, seq) {
   return !!health && !!health.ok && seq > refusal.settleAfter;
 }
 
+// The page's own refused start, or restart, standing on the line: over
+// once a rig has come up since the page saw none up after it (`down`, kept
+// on the refusal), as the old Broken band went once something started. A
+// refusal made while a rig was up (a rig up already, unsaved work) is
+// kept: no rig came up since. Returns "down" (none up: note it), "over"
+// (drop it: Messages keeps it, past), or null (as it is).
 export function deskRefusalOver(refusal, health) {
   if (!refusal || (refusal.op !== "start" && refusal.op !== "restart")) return null;
   if (!health || !health.ok) return null;

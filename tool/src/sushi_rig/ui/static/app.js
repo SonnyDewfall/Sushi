@@ -3907,7 +3907,7 @@ async function reload(rig, asked, channel = null) {
   } finally {
     ru.pending = null;
   }
-  const said = { ...R.reloadOutcome(answer, asked), rig, channel, uncertain: R.writeUncertain(answer) };
+  const said = { ...R.reloadOutcome(answer, asked, rig), rig, channel, uncertain: R.writeUncertain(answer) };
   if (said.ask === "restart") {
     ru.ask = { rig, offer: said.offer, why: said.why || [], reason: said.reason, channel };
     ru.result = null;
