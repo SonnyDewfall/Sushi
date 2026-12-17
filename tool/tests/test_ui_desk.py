@@ -1122,7 +1122,10 @@ def test_a_held_undo_answers_for_the_step_it_held_never_a_newer_one(browser):
         p.wait_for_timeout(1500)  # a poll or two, with the next step held still
         expect(undo).to_have_text("Undo?")
         undo.click()
-        until(lambda: len(sent) == 2)
+        # `sent` is filled by `hold_undo`'s handler, which runs only while
+        # Playwright is pumped, as in the test above.
+        from test_ui_desk_library import pumped_until
+        pumped_until(p, lambda: len(sent) == 2)
         assert sent[1] == {"restart": False, "seq": 1, "discard": True}
         expect(p.locator(".desk-msg-text")).to_have_text("Changed: press again")
         assert s.rig.bypassed["overdrive"] is True and s.rig.bypassed["delay"] is True, "nothing undone"
