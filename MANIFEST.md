@@ -11506,5 +11506,7 @@ live line, `recordCall("")`, another test already asserts); nine keep
 their live checks and lose only the lines on removed code, six of them
 asking the live function instead (dismissed keys through `keyDismissed`,
 and five cards' first dials through `deskDials` where their phone summary
-was read). No CSS, route or desk behaviour changes. **Not run** on the rig.
+was read); the shimmer's and the echo's Mix value, which the summary said,
+is asserted as the desk's dial says it (`mixPosition`, `formatValue`,
+`deskDialText`: "50"). No CSS, route or desk behaviour changes. **Not run** on the rig.
 *(2026-12-17)*
