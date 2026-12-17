@@ -12109,7 +12109,19 @@ time, on 3.11), on a branch without this fix. Its sibling in
 overdrive's plain names once after waiting only for them not to be the
 profile's, which none would satisfy too; it now waits for them to be drawn
 first. No failure of that one has been seen, so this is a guard, not a fix
-shown failing. *(2026-12-11)*
+shown failing. *(2026-12-11)* *A route handler waited on by sleeping
+(#366's CI run).* A test's route handler runs only inside a Playwright
+call, and `until` only sleeps: when the key press returned before the
+move reached the route, the move never reached the agent ("not within the
+time"). The activity test and the held-undo test, whose conditions a
+handler fills, wait with `pumped_until`. The failed test's page stayed
+open on the module's browser and its held handler ran in the next test
+against the closed server (`Route.fetch: connect ECONNREFUSED`): conftest
+now unroutes and closes every context a browser test left open. Shown
+with the move's fetch delayed 300 ms in the page: `until` fails as CI did,
+`pumped_until` passes, and a test failing so fails the next with CI's
+error 3 of 3 without the fixture (Playwright 1.65.3) and 0 of 3 with it
+(1.65.3 and 1.66.0 each). *(2026-12-17)*
 
 *A route's handler waited on by sleeping.* Playwright runs a test's route
 and event handlers only inside its own calls, so `until`, which sleeps,
