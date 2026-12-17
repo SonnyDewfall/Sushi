@@ -11930,6 +11930,29 @@ right sends a pan added live are kept outside the live log, which trims at
 reads as absent is a plain failure, the master put back; a pan suggestion
 rounds a half away from 0. Against stand-ins only. *(2026-12-17)*
 
+**Silent or playing: a detail beside `busy` (#230).** A page could not tell
+a restart, which takes the sound away for seconds, from a live switch, which
+plays on: both are `busy` (`up`, `restart`, `switch`). `/health`'s agent now
+has `busy_detail` beside it, `null` when nothing runs, `{"silent": true,
+"rig", "since"}` while a lifecycle command has the rig down to bring one up
+(`up`, `restart`, a switch that restarts, from its first step until its last
+returns, a failed switch's fallback `up` included) and `{"silent": false}`
+otherwise; `busy` keeps its values. It is set in `_lifecycle_steps`, the one
+place `up`, `restart` and a restarting switch run their commands, and cleared
+there however the steps end, so the mute checks after a start are not
+silence. Each change is pushed as `busy` on `/events`, its start too, so a
+page shows something while the rig is quiet (the visualiser, #333, reads it
+later). Ten agent tests against the stand-in runner, all failing without the
+change. Not seen on the rig. *(2026-12-17)* **Review (#372):** the silence
+now begins when the supervisor says the sound stops (`sound_stops`: a
+`down` beginning its escalation, a start beginning the children, Carla
+stopped alone), so a restart refused before `down`, an `up` refused against
+a running rig, or a switch whose `down` is refused, is never said silent,
+and `since` is when the sound stopped; an amp restart or model change is
+silent too; its clearing on a failure or an exception and the rig named for
+`up`'s first argument alone are pinned by tests. What remains is in
+agent.md. *(2026-12-17)*
+
 **qpwgraph's watch overlaps the rest of the start, and the start's polls
 are tightened (rig review of 4 Dec, C2).** *Before:* a start ran in order: qpwgraph started and then watched for
 1.5 s before anything else (the check for #14, where it exits silently

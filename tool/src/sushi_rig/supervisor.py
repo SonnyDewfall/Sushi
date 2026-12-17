@@ -790,6 +790,12 @@ class Supervisor:
         # timed out): a `down` then gives the polite signal half a second,
         # not six (`procs.HUNG_STEPS`, B5). The agent sets it; never by default.
         self.sushi_hung: Callable[[], bool] = lambda: False
+        # Called on the loop as the sound stops, past every refusal that
+        # leaves the rig playing (#230's review): a `down` about to begin its
+        # escalation, a start about to start the rig's children, Carla about
+        # to be stopped alone (its dry links first). The agent's
+        # `busy_detail` goes silent then. Nothing by default.
+        self.sound_stops: Callable[[], None] = lambda: None
         self._say = say or (lambda message: print(f"sushi-rig agent: {message}", file=sys.stderr, flush=True))
 
     # ------------------------------------------------------------- the runner
@@ -903,6 +909,7 @@ class Supervisor:
 
     async def _start(self, launch: "rig_module.Launch", warnings: list[str]) -> Outcome:
         world = self.world
+        self.sound_stops()  # prepared, past `up`'s refusals: the children start now
         logs = world.log_dir()
         logs.mkdir(parents=True, exist_ok=True)
         env = _rig_env(launch)
@@ -998,6 +1005,7 @@ class Supervisor:
             held.stopping = True
         self.doing = "stopping the rig (rig.down: the shutdown escalation)"
         self._mark(self.doing)
+        self.sound_stops()
         out, err = io.StringIO(), io.StringIO()
         # In a thread: the escalation sleeps. Exited children are reaped by the
         # watch on the loop meanwhile, since a zombie still counts as a member
@@ -1109,6 +1117,7 @@ class Supervisor:
         named = model or "its model"
         held.restarting.add("amp")
         try:
+            self.sound_stops()  # the dry links go, then Carla: past every refusal that leaves it playing
             had_dry = bool((self.dry or {}).get("links"))
             unlinked = await self._undry(held)
             if unlinked:
