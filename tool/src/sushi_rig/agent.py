@@ -520,15 +520,15 @@ in a block of their own at the end of the routes, before the MIDI section.
 `/rigs` lists config/rigs/ by name, as a Program Change counts them
 (`midi_listener.program_order`), because `/rig`'s `programs` exists only
 while a MIDI map switches rigs, and the page's picker needs the list always.
-`/rig/load` is `sushi-rig top`'s reading (`top.read_pw_top`, `load_report`)
-as data, for the stage screen's LOAD and XRUNS: one `pw-top -b -n 2` off the
-loop with a deadline (`LOAD_TIMEOUT`), killed past it, and shared: one run
-at a time, its output answering every request for `LOAD_SHARED` seconds, so
-pages polling do not keep pw-top running beside the rig. A pw-top that is
-missing (500), fails or prints fewer than two samples (502) or overruns (504) is
-refused with a `code` and the reason, and said once on stderr when it starts
-or its reason changes; it is not `last_error`, which a figure polled every
-two seconds would keep displacing. No rig up is 409 `no_rig`. Nothing
+`/rig/load` is `sushi-rig top`'s reading (`top.read_pw_top`, `load_report`) as
+data, for the desk's Load plate (the load and the xruns): one `pw-top -b -n 2`
+off the loop with a deadline (`LOAD_TIMEOUT`), killed past it, and shared: one
+run at a time, its output answering every request for `LOAD_SHARED` seconds,
+so pages polling do not keep pw-top running beside the rig. A pw-top that is
+missing (500), fails or prints fewer than two samples (502) or overruns (504)
+is refused with a `code` and the reason, and said once on stderr when it
+starts or its reason changes; it is not `last_error`, which a figure polled
+every two seconds would keep displacing. No rig up is 409 `no_rig`. Nothing
 measures sound, so it is not here.
 
 ## Pushed changes (#139): GET /events
@@ -2366,7 +2366,7 @@ class Agent:
         rig = self.describe()
         if not rig.get("running"):
             self._unreachable_over()  # a rig that is down has no Sushi to miss (#111)
-        # The playing setlist for the stage's band (#224, `_setlist_band`):
+        # The playing setlist for the desk's Song plate (#224, `_setlist_band`):
         # the song, the count, the current song and where C goes next. Only
         # while one plays on a rig that is up, as `muted` is only while muted.
         rig.pop("setlist", None)
@@ -8521,7 +8521,7 @@ class Agent:
     async def setlist_route(self, request):
         """`GET /setlists/{name}`: its songs, each `{index, rig, name, title,
         missing}` (`name` null where the file gives none, `title` what the
-        stage shows), `count`, and `playing` with `song`, the current song's
+        desk shows), `count`, and `playing` with `song`, the current song's
         index, while it is the setlist the agent follows (`song` null
         otherwise). 409 `invalid` for a file that will not read, with every
         problem; 404 for none of that name. A read: no lock."""
@@ -8539,9 +8539,9 @@ class Agent:
         return web.json_response({"ok": True, **(await asyncio.to_thread(read))})
 
     def _setlist_band(self) -> dict[str, Any] | None:
-        """/health's `rig.setlist`: the playing setlist for the stage's band
-        (`setlist_module.band`: the song, the count, the current song's
-        title and rig, where C goes next and where the stage's Back goes),
+        """/health's `rig.setlist`: the playing setlist for the desk's Song
+        plate (`setlist_module.band`: the song, the count, the current song's
+        title and rig, where C goes next and where Back goes),
         with `on_song` (whether the rig up is the current song's: a switch
         from the page or a Program Change leaves the setlist where it was),
         or None with none playing.
@@ -8926,9 +8926,10 @@ class Agent:
     async def setlist_back_route(self, request):
         """`POST /rig/setlist/back {"round"?}`: the song before, skipping
         missing ones, stopping at the first (409 `first`); with `"round":
-        true` (the stage's Back, #224's part 4), round from the first song
-        to the last, as C goes round the other way (409 `only` when no
-        other song is there). The page's: no pedal has it as a job."""
+        true` (the old stage's Back, #224's part 4), round from the first
+        song to the last, as C goes round the other way (409 `only` when no
+        other song is there). The page's: no pedal has it as a job. The
+        desk's Back (#317) sends no body, so it stops at the first."""
         body = await self._setlist_body(request, {"round": (bool,)})
         return await self._song_route(request, "back", wrap=body.get("round", False))
 

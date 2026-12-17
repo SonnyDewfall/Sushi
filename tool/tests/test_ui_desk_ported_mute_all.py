@@ -7,7 +7,7 @@ Chromium against a real agent over the fake of `ui_fake.py` with pedals
 (`Served(save=True, pedals=True)`): the machine file's FBV gives C `job:
 next` and D `job: mute-all`, and the agent's real `POST /rig/mute` sets the
 fake rig's master mute and keeps it in the fake's state file. What a
-monitor hears is not here. tool/tests/REPLACED-TESTS.md lists each test
+monitor hears is not here. REPLACED-TESTS.md listed each test
 beside the one it came from.
 """
 

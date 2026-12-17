@@ -6,7 +6,7 @@ test_ui_broken_meters.py, ported to the desk at the switch (the UI plan of
 A blend is made in a channel's panel (its Pedal section's Blend row, the
 old strip's), shows on both strips as the blend's cuffs, in the Pedals
 list, and on the message line. The meters stand in the Record plate's
-well. tool/tests/REPLACED-TESTS.md lists each test beside the one it came
+well. REPLACED-TESTS.md listed each test beside the one it came
 from.
 
 Chromium against the real agent over `ui_fake` (`Served(save=True,

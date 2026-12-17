@@ -1,6 +1,6 @@
 """The owner's small additions to the desk (`#desk`, 5 Dec 2026): what the
 old rack and stage did and the desk lacked, each test of the old page's
-that held it left as a gap in tests/REPLACED-TESTS.md ("gap: being built").
+that held it left as a gap in REPLACED-TESTS.md ("gap: being built").
 
 One part a feature, each laid out as the other desk tests are: rig.js's
 decision imported into a bare page and called, then the desk in Chromium

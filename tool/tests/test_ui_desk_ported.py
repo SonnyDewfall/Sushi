@@ -2,7 +2,7 @@
 2026, its pull request 14), where nothing on the desk held what they held.
 
 Each keeps the old test's name where its words still fit, and says which
-it came from; tool/tests/REPLACED-TESTS.md lists every test the switch
+it came from; REPLACED-TESTS.md listed every test the switch
 removed, replaced or ported. Ported tests that fitted their own file (the
 tuner's, the push's, the install's) were ported in place; these are here
 because their files are imported by the desk's own tests, which would make

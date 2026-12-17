@@ -11,7 +11,7 @@ phone is involved, so a thumb's press is a pointer's here.
 
 The stage is gone (step 14), and its browser tests went with the step
 buttons, which the owner left off the desk (STEPS, 5 Dec 2026:
-tests/REPLACED-TESTS.md). The decisions stay, with rig.js.
+REPLACED-TESTS.md). The decisions stay, with rig.js.
 """
 
 from __future__ import annotations

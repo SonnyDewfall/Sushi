@@ -1,7 +1,7 @@
 """The guitar's tuner on the page (#58): its decisions, and how the desk's
 Tuner plate asks for it. The plate's drawing is test_ui_desk_left.py's; the
 rack's pill, the stage's band and the big tuner muted went with those
-screens (the switch, the UI plan's pull request 14: tool/tests/REPLACED-TESTS.md).
+screens (the switch, the UI plan's pull request 14: REPLACED-TESTS.md).
 
 Chromium against a real agent over `ui_fake.UiRig`, whose `tuner` is what
 GxTuner's FREQ reads (None: a rig with no tuner). The agent's reader and GET

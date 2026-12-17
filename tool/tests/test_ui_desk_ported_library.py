@@ -11,7 +11,7 @@ so the rack shows a name twice; the old test was dropped
 nothing to the next: the desk does that since #314, in its own tests
 (RUNGUARD).
 
-Each keeps the old test's name. tool/tests/REPLACED-TESTS.md lists each
+Each keeps the old test's name. REPLACED-TESTS.md listed each
 beside the one it came from, with what did not come across.
 
 Chromium against a real agent over the stand-in rig (`ui_fake`), with the

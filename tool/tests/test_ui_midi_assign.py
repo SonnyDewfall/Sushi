@@ -6,7 +6,7 @@ its "heard" light and the device's state.
 rig.js's decisions imported into a bare page. The rack's tests in Chromium
 went with the old screens at the switch (the UI plan's pull request 14):
 their ports to the desk are in test_ui_desk_ported.py, and
-tests/REPLACED-TESTS.md lists each. The helpers here stay for the tests
+REPLACED-TESTS.md listed each. The helpers here stay for the tests
 that import them.
 
 What stands in for what: Sushi is `ui_fake.UiRig`, the board is bytes put on

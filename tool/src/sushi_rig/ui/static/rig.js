@@ -8926,9 +8926,10 @@ export function deskCuffPickAt(fade, pressed, pct, height, grab = CUFF_GRAB_PX) 
 // The desk is the page (the UI plan of 2 Dec 2026, its pull request 14): `/`
 // opens it at every width, the laptop's above DESK_PHONE_MAX and stacked at
 // it and below. The old screens' addresses still come: a bookmark, the
-// guide's "Back to the rig", and a phone that installed the page before
-// this, whose home-screen icon opens `/#stage` until its browser reads the
-// new manifest. Each opens the desk too, keeping what it meant where the
+// guide's "Back to the rig" opened from New rig (`guide.BACK`'s `new-rig`;
+// the rest go to `/`), and a phone that installed the page before this,
+// whose home-screen icon opens `/#stage` until its browser reads the new
+// manifest. Each opens the desk too, keeping what it meant where the
 // desk has the same: `#new-rig`, the New rig screen, opens the Rigs tab with
 // New rig's form (in Edit; Play holds the form, so there only the tab);
 // `#stage` (the screen for playing) and `#rack` the desk as it is, in the
