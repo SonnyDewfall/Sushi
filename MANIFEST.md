@@ -11473,10 +11473,16 @@ or put back to `/`; `new-rig` still goes to `/#new-rig`, which opens New
 rig's form. Tests: test_guide.py's expected hrefs and a new pure test of
 all four, and test_ui_desk_tabs.py's two Help tests, each failing with the
 old `BACK`. tool/tests/REPLACED-TESTS.md had nothing left to move (its
-section 4 empty): its "Feature gaps for the owner" is now web-ui.md's
-"Old features left off the desk", the owner's 5 Dec drops (TAKENAME,
-OFFERS, SAVEASSIGN, STEPS, ADDCHAN: "leave it") and HELDSLOT, with what
-was built instead, and the file is removed. The test files that named it
+section 4 empty): its "Feature gaps for the owner" table is moved whole,
+every row and column in its own words, into web-ui.md's "Old features
+left off the desk" (the owner's 5 Dec decisions, the sizes, the old tests
+that held each, and the caveats: RIGBOX still ported (part) for the top
+third, the desk without a master strip, BACK stopping at the first song),
+and the file is removed. The test files that named it
 by path name it alone, in the past tense; web-ui.md says how to read its
-last version from git. No code, CSS, route or test is removed. **Not run**
+last version from git. What only ui/__init__.py's old docstring said and
+the desk still does is now in web-ui.md: a stop's `take check` verdict and
+the recorder's clock (Record), Save's count of what the agent saw and its
+refusal for a v1 run (the Rig plate), and Save as's name rule (Rigs). No
+code, CSS, route or test is removed. **Not run**
 on the rig. *(2026-12-17)*

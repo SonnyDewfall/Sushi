@@ -376,7 +376,15 @@ From the top:
   the agent accepted, the plate is ready at once ("Ready", then "Ready ·
   take 03" once GET /record answers), never "Asking" between
   (`recordStopped`). They send POST /record/start with the agent's name and
-  POST /record/stop, in Play and in Edit; a take is not an Undo step. A take
+  POST /record/stop, in Play and in Edit; a take is not an Undo step. A
+  stop is said on the message line, "Recorded NAME", with `take check`'s
+  verdict and the take's folder in its detail (`recordOutcome`,
+  `takeVerdict`): "0:42 · Whole · 3 stems · nothing lost", gone after
+  `NOTICE_MS`; with problems, their number and the first, and it stays
+  until it is dismissed. The take's time is the
+  recorder's (GET /record's `elapsed`, by its clock), counted on by this
+  page's clock between answers (`elapsedNow`), so a phone whose clock is
+  wrong still shows the take's length. A take
   is never named on the desk (the owner, 5 Dec 2026: TAKENAME, dropped). Where
   nothing can be recorded the well says why in a word or two ("No
   recorder", "Old run", "Not answering", "No rig") and the reason is in the
@@ -492,7 +500,10 @@ From the top:
   its width picker's reasons in its `title`, observation 45; its key reads
   "Close form" while it is open; each field a row, its word then its control
   at 44 px, a channel's name field saying Name under its Channel N legend),
-  Save as's name and key, and the running
+  Save as's name and key (the name checked before it is sent by the rule
+  the agent saves by, `checkRigName` on `NAME_PATTERN`, save.NAME_PATTERN:
+  the key says "Name first" or "Check name" until it passes, the reason
+  in its `title`), and the running
   rig's saves, each with its Revert and how long ago in a word. Opening a
   part is looking, so Save as… and Revert… open in Play, what is in them
   held. Each goes through the code the old screens used
@@ -548,6 +559,13 @@ From the top:
   screens made (`lifecycle`: POST /rig/up `{config_name, rig: true}` and /rig/down;
   `save`: POST /rig/save), and both are live in Play, as Start, Stop and
   Save always were under the lock (`PLAY_RULE`; none is in `LOCK_OPS`).
+  **Save** is lit while the agent has seen changes no save has written,
+  their count in its `title`, and pressable unlit too ("Nothing unsaved
+  seen: Save writes FILE anyway", and "No unsaved changes seen since
+  …"), since the agent sees only the changes made through it
+  (`deskSaveKey`, `saveView`). With no rig file to save into it is off,
+  "No file": a v1 run, started from a v1 config by an older sushi-rig, is
+  told to restart it, which runs config/rigs/NAME.yaml, and save that.
   **Stop asks on its own key**: a first press turns it red, "Sure?", and
   the line says "Press Stop again to stop electric_board: the sound
   stops"; a second press asks the agent which rig is up (GET /rig) and
@@ -993,7 +1011,8 @@ three, so no other key moved for it.
 Each page has **Back to the rig** at the top, kept there while reading, which
 returns to the desk at `/` (`?from=desk`, `guide.BACK`; the old screens'
 `from` values, from a bookmark, lead there too, and `new-rig` to `/#new-rig`,
-which opens New rig's form). The Markdown is
+which opens the Rigs tab with New rig's form in Edit (the tab alone in
+Play), the address put back to `/`). The Markdown is
 rendered by a small renderer of the project's own, for what the guide uses;
 a link out of `docs/guide/` (into the reference) is shown as the file's
 path, since only the guide is served.
@@ -1324,39 +1343,47 @@ frames a second instead of 30 (`eqFps`). Not measured with a GPU.
 
 ## Old features left off the desk
 
-When the desk replaced the old screens (step 14), each thing they did that
-the desk did not do yet was put to the owner. On 5 Dec 2026 the owner left
-these off the desk, in their words "leave it":
-
-- **TAKENAME**: naming a take before recording, in a field prefilled with
-  the agent's next name, typed over and checked before it is sent. The
-  desk's Record takes the agent's name.
-- **OFFERS**: a Restart, Save & drop or Switch button on a result, pressed
-  from where the result is said. The desk says these things in words only.
-- **SAVEASSIGN**: Save & assign, a pedal sweep refused for unsaved work
-  saved and then assigned in one press. It was an offer, so it went with
-  OFFERS.
-- **STEPS**: the stage's half-dB step buttons on a volume.
-- **ADDCHAN**: Add channel to the running rig, new or copied from another
-  rig's channel, with the reload it then offered.
-
-And **HELDSLOT** the other way, the owner's choice of the same day (#314):
-while a dial is held the rack stays as drawn, and the chain is drawn as it
-is once the dial is let go.
-
-The rest were built on the desk: SONGGUARD and RUNGUARD (#314); BROKEN,
-NOTPLAYING and DRIVENVOL (#315); TABMARKS, NOTMEASURED, PHONEURL, TYPEDVOL,
-MONOMARK, PLUGNAME, STRIPTAB and SETLISTDRAG (#316); BACK (#317), which
-stops at the first song, as the owner was told; AMPALONE and RIGBOX
-(#319).
-
+When the desk replaced the old screens (step 14),
 `tool/tests/REPLACED-TESTS.md` listed every old-page test the switch
-removed, replaced or ported, beside the desk test that holds it now, and
-each feature above with the old tests that held it. It was removed once
-nothing was left to move; the test files still cite it by name. Its last
-version is in git history:
+removed, replaced or ported, beside the desk test that holds it now. It was
+removed once nothing was left to move (its section 4 empty); the test files
+still cite it by name. Its last version is in git history, read from
+anywhere in the checkout with:
 
-    git show "$(git log -1 --format=%H --diff-filter=D -- tool/tests/REPLACED-TESTS.md)^:tool/tests/REPLACED-TESTS.md"
+    git show "$(git log -1 --format=%H --diff-filter=D -- :/tool/tests/REPLACED-TESTS.md)^:tool/tests/REPLACED-TESTS.md"
+
+Its "Feature gaps for the owner" is here as it was, every row, with the
+owner's decision of 5 Dec 2026 (and what was built since) first in each.
+"Section 1" and "section 4" below are that file's: section 1 its table of
+removed and ported tests, section 4 the old-page tests still in the tree
+while the desk lacked what they tested.
+
+Every gap section 4 had, grouped by what the player loses, the owner's decision (5 Dec 2026) first in each, with the three gaps removed in section 1 and the steps missing from its "ported (part)" rows where the missing step is a feature. Size is a rough guess at the work on the desk: S a day or less, M a few days, L a week or more.
+
+| feature | what it does for the player | size | old tests that hold it |
+|---|---|---|---|
+| TAKENAME | **Dropped by the owner (5 Dec 2026): "leave it".** Name a take before recording: a field prefilled with the agent's next name, typed over, checked against the naming rule before it is sent, and the take number always in view. | M | `test_ui.py::test_a_default_selected_whole_stays_selected_whole_when_a_longer_one_replaces_it`<br>`test_ui.py::test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[no 2D context]`<br>`test_ui.py::test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[the ruler has no width]`<br>`test_ui.py::test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[the ruler throws]`<br>`test_ui.py::test_a_measure_that_cannot_be_made_shows_the_line_and_never_takes_the_page_down[there is no ruler]`<br>`test_ui.py::test_a_name_the_rule_refuses_is_said_before_sending_and_a_reused_one_warns`<br>`test_ui.py::test_a_new_default_keeps_the_caret_the_player_placed`<br>`test_ui.py::test_a_press_into_the_untouched_field_leaves_the_default_selected_once_released[0]`<br>`test_ui.py::test_a_press_into_the_untouched_field_leaves_the_default_selected_once_released[250]`<br>`test_ui.py::test_an_emptied_field_goes_back_to_the_default`<br>`test_ui.py::test_an_untouched_field_follows_the_agent_through_midnight_and_a_rig_switch`<br>`test_ui.py::test_record_and_stop_do_not_move_between_a_press_and_its_release[bottom]`<br>`test_ui.py::test_record_and_stop_do_not_move_between_a_press_and_its_release[top]`<br>`test_ui.py::test_text_the_browser_enlarges_past_its_computed_size_is_measured_as_it_is_drawn`<br>`test_ui.py::test_the_line_under_the_field_follows_what_is_typed_and_the_field_is_left_alone`<br>`test_ui.py::test_the_take_name_is_prefilled_with_the_agents_default_which_record_uses`<br>`test_ui.py::test_the_take_number_is_always_on_the_page_whatever_the_rigs_name[1280-900]`<br>`test_ui.py::test_the_take_number_is_always_on_the_page_whatever_the_rigs_name[390-844]`<br>`test_ui.py::test_two_pages_show_the_same_next_name_and_each_gets_a_take_of_its_own`<br>`test_ui.py::test_typing_replaces_the_default_and_what_is_typed_is_kept_until_it_is_used`<br>`test_ui_tabs.py::test_the_take_name_on_the_stage_survives_a_pedal_and_a_tab_switch_on_the_rack` |
+| OFFERS | **Dropped by the owner (5 Dec 2026): "leave it".** Offers on the message line: a Restart, Save & drop or Switch button attached to a result, pressed from where the result is said. The desk says these things in words only. | L | `test_ui_mute_all.py::test_a_drop_refused_for_unsaved_work_offers_save_and_drop`<br>`test_ui_midi_assign.py::test_a_pedal_on_a_parameter_from_the_effects_row_offers_the_restart` (ported (part): the Restart offer)<br>`test_ui_midi_assign.py::test_a_save_as_whose_file_waits_for_a_restart_says_so_and_offers_it` (ported (part): the Restart offer)<br>`test_ui_midi_assign.py::test_a_sweep_refused_for_unsaved_work_is_saved_then_assigned_and_the_restart_offered` (ported (part): the Restart offer)<br>`test_ui.py::test_a_new_rig_is_made_from_the_pickers_screen_and_offered_to_switch_to` (ported (part): the Switch offer) |
+| SAVEASSIGN | **Dropped by the owner (5 Dec 2026): "leave it".** Save & assign: a pedal sweep refused for unsaved work saves the rig and then assigns, in one press, following only its own save. It was an offer, so it rides on OFFERS. | M | `test_ui_midi_assign.py::test_save_then_assign_waits_for_its_own_save_and_is_off_while_one_runs` (gap, removed in section 1)<br>`test_ui_midi_assign.py::test_save_then_assign_assigns_nothing_when_its_save_is_refused` (gap, removed in section 1)<br>`test_ui_midi_assign.py::test_a_sweep_refused_for_unsaved_work_is_saved_then_assigned_and_the_restart_offered` (ported (part): Save & assign) |
+| BROKEN | **Done on the desk (#315), as messages on the message line and in the Messages tab; its eight ids ported (part), the old tests out.** The broken state: when Sushi or the amp has crashed or a start failed, a band at the foot says so with the fix (Start again, Stop) to press, without moving anything. | M | `test_ui_broken_meters.py::test_a_crashed_amp_is_broken_on_both_screens_with_its_fix_working_locked[rack]` (ported (part), in section 1)<br>`test_ui_broken_meters.py::test_a_crashed_amp_is_broken_on_both_screens_with_its_fix_working_locked[stage]` (ported (part), in section 1)<br>`test_ui_broken_meters.py::test_a_failed_start_is_broken_and_start_again_runs_it_once_more` (ported (part), in section 1)<br>`test_ui_broken_meters.py::test_broken_coming_moves_nothing_on_the_page_and_sits_at_the_foot_in_view[rack-1280]` (ported (part), in section 1)<br>`test_ui_broken_meters.py::test_broken_coming_moves_nothing_on_the_page_and_sits_at_the_foot_in_view[rack-390]` (ported (part), in section 1)<br>`test_ui_broken_meters.py::test_broken_coming_moves_nothing_on_the_page_and_sits_at_the_foot_in_view[stage-390]` (ported (part), in section 1)<br>`test_ui_broken_meters.py::test_broken_fits_a_phone_without_sideways_scroll` (ported (part), in section 1)<br>`test_ui_broken_meters.py::test_stop_from_broken_asks_and_a_no_changes_nothing` (ported (part), in section 1) |
+| STEPS | **Dropped by the owner (5 Dec 2026): "leave it".** The stage's half-dB step buttons on a volume: one press moves 0.5 dB, a hold repeats and always stops, and the master stops at 0 dB. | M | `test_ui_limiter.py::test_a_master_over_the_top_is_not_turned_down_by_a_step_up`<br>`test_ui_stage.py::test_a_held_step_button_repeats_at_a_steady_rate_and_stops_when_let_go`<br>`test_ui_stage.py::test_a_hold_keeps_the_visualiser_away_and_its_dismissal_steps_nothing`<br>`test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[slid off the button]`<br>`test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[the lock engaged]`<br>`test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[the page hidden]`<br>`test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[the region drawn again]`<br>`test_ui_stage.py::test_a_hold_stops_sending_however_the_press_is_lost[the window losing the focus]`<br>`test_ui_stage.py::test_a_hold_whose_release_is_never_heard_stops_at_six_db`<br>`test_ui_stage.py::test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[1280]`<br>`test_ui_stage.py::test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[320]`<br>`test_ui_stage.py::test_a_step_button_moves_exactly_half_a_db_and_the_master_stops_at_0[390]`<br>`test_ui_stage.py::test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[1280]`<br>`test_ui_stage.py::test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[320]`<br>`test_ui_stage.py::test_on_a_master_over_its_top_plus_does_nothing_and_minus_goes_to_0[390]` |
+| ADDCHAN | **Dropped by the owner (5 Dec 2026): "leave it".** Add channel to the running rig, new or copied from another rig's channel, with the reload it then offers; and a channel in the file but not yet playing shown as one (the desk draws strips from what plays, so it has none to remove). | M | `test_ui.py::test_a_channel_is_added_to_the_running_rig_and_a_reload_is_offered`<br>`test_ui_channel_load.py::test_a_channel_is_added_from_another_rigs_channel`<br>`test_ui_channel_remove.py::test_a_channel_not_yet_playing_is_said_as_removed_from_the_file` |
+| SONGGUARD | **Done on the desk (#314); its four ids ported.** A song pressed goes with what its list showed: a list changed since (a hand edit, a leave or another setlist played elsewhere) is refused as 'Changed elsewhere' and read again, and a list reopened shows nothing to press until it is read again. The desk's Go sends only the setlist and the song's place, so a reordered list plays a song its key did not name. | S | `test_ui_song_band.py::test_a_song_tapped_after_a_hand_reorder_is_refused_then_the_list_is_read_again`<br>`test_ui_song_band.py::test_a_song_tapped_after_a_leave_or_a_play_elsewhere_is_refused_and_nothing_switches[another played]`<br>`test_ui_song_band.py::test_a_song_tapped_after_a_leave_or_a_play_elsewhere_is_refused_and_nothing_switches[left]`<br>`test_ui_song_band.py::test_reopened_the_list_shows_nothing_to_tap_until_it_is_read_again` |
+| HELDSLOT | **Dropped: held dial freezes the rack (#314), the owner's choice of 5 Dec 2026; its four ids removed.** The rack drawn as the chain is while a dial is held: on the desk, a plugin added from elsewhere ahead of a held unit leaves that unit's place as it was until the dial is let go, so a name is shown twice and another not at all. | S | `test_ui_library.py::test_another_devices_add_and_remove_keep_a_drag_under_way_and_rebuild_no_row`<br>`test_ui_tabs.py::test_a_drag_and_a_typed_value_survive_a_plugin_added_and_one_moved_from_elsewhere`<br>`test_ui_tabs.py::test_a_drag_ends_cleanly_when_its_pointer_is_lost_and_a_reorder_keeps_the_dragged_row`<br>`test_ui_tabs.py::test_a_drag_survives_a_plugin_added_and_moved_while_their_plugins_are_read_slowly` |
+| RUNGUARD | **Done on the desk (#314); its two ids ported.** A library opened for one run adds nothing to the next: after a switch or a restart it says the rig changed since it was opened, and its adds stay off until it is opened again. The desk's Plugins tab follows the rig up and adds to the new run at the place chosen before. | S | `test_ui_library.py::test_a_drawer_open_across_a_switch_adds_nothing_to_the_rig_switched_to`<br>`test_ui_library.py::test_the_open_drawer_turns_its_adds_off_while_the_rig_restarts_and_stays_off_for_the_new_run` |
+| STRIPTAB | **Done on the desk (#316); its id ported (part), the old test out. The desk has no master strip.** A channel's strip opens its chain's tab, and the strip of the tab open is marked as open; before #316 a desk strip opened nothing and none was marked. | S | `test_ui_tabs.py::test_a_strip_opens_its_tab_and_the_open_tabs_strip_is_marked` (ported (part), in section 1)<br>`test_ui_tabs.py::test_a_rig_of_one_channel_still_has_its_tab_and_master` (ported (part): the open tab's strip marked) |
+| AMPALONE | **Built on the desk (#319): the amp's unit on its own at the head of the rack's frame while no chain of this run is read, its levels turned (`R.deskAmpAlone`); its two ids ported, in section 1.** The amp shown on its own when no chain has been read (Sushi not answering from the first, or a new run's first polls), so Carla's levels still work; before #319 the desk drew no amp unit without tabs. | S | `test_ui_tabs.py::test_a_failed_live_keeps_the_amp_card_where_it_is_and_a_drag_on_its_fader` (ported, in section 1)<br>`test_ui_tabs.py::test_the_amps_tab_waits_for_the_new_runs_own_tabs` (ported, in section 1) |
+| PLUGNAME | **Done on the desk (#316); its id replaced, the old test out.** The plugin's own name, from the library, under a unit's name ("GxTubeScreamer · profile"). Before #316 the desk fetched the names and drew none. | S | `test_ui_tabs.py::test_the_plugins_names_arriving_late_change_a_rows_text_and_nothing_else` (replaced, in section 1) |
+| RIGBOX | **Built on the desk (#319): New rig, Save as… and Revert… one row above the Rigs tab's list, each opening its part under it, in sight with a dozen rigs; its two ids re-pointed, still ported (part), in section 1: the row is not in the window's top third, where the old box was.** New rig, Save as and Revert at the top of the rigs, in view with a dozen rigs (the owner's #257). Before #319 they were under the Rigs tab's list, out of view with a dozen rigs; Stop and Save, on the Rig plate, are always in view. | S | `test_ui_rig_box.py::test_on_a_laptop_the_five_are_in_view_without_scrolling_with_a_dozen_rigs[1440x900]` (ported (part), in section 1: the top third)<br>`test_ui_rig_box.py::test_on_a_laptop_the_five_are_in_view_without_scrolling_with_a_dozen_rigs[1280x800]` (ported (part), in section 1: the top third) |
+| NOTPLAYING | **Done on the desk (#315), as a message on the message line and in the Messages tab; its id ported (part).** Pedals says 'Not playing yet' for a pedal map the file has and the running rig does not, with Restart beside it. | S | `test_ui_midi_assign.py::test_a_file_whose_map_waits_for_a_restart_offers_it_in_pedals` (ported (part), in section 1) |
+| DRIVENVOL | **Done on the desk (#315), as a message on the line when the fader is touched; its row's missing step now held.** A volume fader with a pedal on it says 'driven by pedal' (the desk says 'Pedal sets it' only for a blend). | S | `test_ui_midi_assign.py::test_a_pedal_on_a_channels_volume_from_its_strip` (ported (part): 'driven by pedal') |
+| BACK | **Done on the desk (#317), under Next on the Song plate; its two ids ported (part), the old tests out. It stops at the first song: the owner was told and has not asked for it to go round.** Back: go to the song before in the setlist, and round from the first to the last. | S | `test_ui_song_band.py::test_back_and_leave_in_the_slim_row_keep_the_focus` (ported (part), in section 1)<br>`test_ui_song_band.py::test_back_goes_to_the_song_before_and_round_from_the_first` (ported (part), in section 1) |
+| SETLISTDRAG | **Done on the desk (#316), the rig carried by the Add key; its two ids ported (part), the old tests out.** Drag a rig from the library into a gap in a setlist (before #316 the desk added only by its Add key at a chosen place). | S | `test_ui_setlists.py::test_a_drag_let_go_away_from_the_setlist_adds_nothing` (ported (part), in section 1)<br>`test_ui_setlists.py::test_a_rig_dragged_from_the_library_lands_in_the_gap_and_undo_takes_it_out` (ported (part), in section 1) |
+| TABMARKS | **Done on the desk (#316); its two ids ported (part), the old tests out.** A channel's tab is marked when its amp stops or its models cannot be listed, so a fault on a hidden channel shows. | S | `test_ui_tabs.py::test_an_amp_that_stops_is_said_on_its_tab_while_another_is_open` (ported (part), in section 1)<br>`test_ui_tabs.py::test_an_amp_whose_models_cannot_be_listed_marks_its_tab` (ported (part), in section 1) |
+| MONOMARK | **Done on the desk (#316); its three ids ported (part), the old tests out.** A plugin that turns the chain mono is marked mono on its unit in the rack. | S | `test_ui_knobs.py::test_a_copy_given_a_null_role_is_nowhere_and_its_plugin_is_marked_mono[rack]` (ported (part), in section 1)<br>`test_ui_knobs.py::test_a_copy_given_a_null_role_is_nowhere_and_its_plugin_is_marked_mono[stage]` (ported (part), in section 1)<br>`test_ui_knobs.py::test_a_mono_plugin_with_nothing_stereo_before_it_is_marked_mono_quietly` (ported (part), in section 1)<br>`test_ui_library.py::test_a_mono_plugin_comes_with_its_hidden_copy_and_its_remove_takes_both` (ported (part): the mono badge on the unit)<br>`test_ui_library.py::test_the_collapse_warning_is_shown_before_a_mono_plugin_follows_a_stereo_one` (ported (part): the mono badge on the unit) |
+| TYPEDVOL | **Done on the desk (#316); its two ids ported (part), the old tests out.** A volume half typed into a strip is kept and given back when the strips are drawn again. | S | `test_ui_knobs.py::test_a_half_typed_volume_is_given_back_when_the_strips_must_be_rebuilt` (ported (part), in section 1)<br>`test_ui_knobs.py::test_a_half_typed_volume_survives_a_master_chain_change` (ported (part), in section 1) |
+| PHONEURL | **Done on the desk (#316), in Help; its two ids ported (part), the old tests out.** The page says the address a phone can open, or that the agent listens on this machine only. | S | `test_ui_phone.py::test_the_rack_says_localhost_only_when_it_is` (ported (part), in section 1)<br>`test_ui_phone.py::test_the_rack_shows_the_phones_url_when_the_agent_listens_on_the_network` (ported (part), in section 1) |
+| NOTMEASURED | **Done on the desk (#316), 'Unmeasured' beside Up; its id ported (part), the old test out.** The status says the rig is up and, beside it, that its sound is not measured, so up is never read as proof of sound (R.rigStatus's detail; before #316 the desk's Rig plate did not show it). | S | `test_ui.py::test_one_glance_says_which_rig_whether_it_is_up_and_what_is_not_measured` (ported (part), in section 1) |
 
 ## Not built yet
 

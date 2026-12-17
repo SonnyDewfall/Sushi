@@ -321,12 +321,14 @@ def test_a_picture_is_served_as_itself(small):
 def test_back_to_the_rig_is_the_desk_and_an_old_new_rig_from_opens_its_form():
     """The desk is the page at `/`: the desk's own `from` and the old
     screens' go back there, not to an old screen's address, and `new-rig`
-    to `#new-rig`, which the desk opens as New rig's form (R.deskAddress).
+    to `#new-rig`, which opens the Rigs tab with New rig's form in Edit (the
+    tab alone in Play), the address put back to `/` (R.deskAddress).
     Anything else is the page."""
     assert [guide.back_href(b) for b in ("desk", "stage", "rack")] == ["/", "/", "/"]
     assert guide.back_href("new-rig") == "/#new-rig"
     assert guide.back_href(None) == guide.back_href("x") == "/"
     assert guide.page_href("saving", "desk") == "/help/saving?from=desk"
+
 
 def test_a_page_the_guide_has_not_is_an_html_404_with_the_way_back(small):
     [(status, headers, body)] = fetch(agent(small), "/help/nothing-here?from=stage")

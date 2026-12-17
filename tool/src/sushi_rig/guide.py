@@ -83,8 +83,9 @@ PAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 IMAGE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*\.(png|jpe?g|gif|webp)$")
 
 # Where "Back to the rig" goes, by `from`. The desk is the page at `/`; an
-# old screen's `from` goes there too, and `new-rig` to `#new-rig`, which the
-# desk opens as New rig's form (`R.deskAddress`) and then puts back to `/`.
+# old screen's `from` goes there too, and `new-rig` to `#new-rig`, which
+# opens the Rigs tab with New rig's form in Edit (the tab alone in Play),
+# the address put back to `/` (`R.deskAddress`).
 BACK = {"stage": "/", "rack": "/", "new-rig": "/#new-rig", "desk": "/"}
 
 

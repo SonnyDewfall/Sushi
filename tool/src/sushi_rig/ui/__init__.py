@@ -38,12 +38,14 @@ Decisions are pure and tested (principle 1), in two places:
 ## What the page reads and sends
 
 docs/reference/web-ui.md ("How it reads the rig") has the whole of it. In
-short: a poll once a second asks GET /health, the log and GET /undo; GET
-/live, a full read of Sushi, only while a rig is up and no lifecycle
-command runs (`readsLive`), once a second while the agent's push stream
+short: a poll once a second asks GET /health, and with the agent answering
+the log (GET /live/log) and GET /undo (held back while this page's own
+writes land). While a rig is up and no lifecycle command runs
+(`readsLive`), every poll also asks GET /amp and GET /record, and GET
+/live, a full read of Sushi, once a second while the agent's push stream
 (GET /events) is down or silent and every 5 s while it is heard on
-(`pollReadsLive`). The rest (the amp, the tuner, the takes, the rigs, the
-setlists, the library and the profiles) is asked for as the desk needs it.
+(`pollReadsLive`). The rest (the tuner, the takes, the rigs, the setlists,
+the library and the profiles) is asked for as the desk needs it.
 Every change goes through the agent's routes, a refusal's `reason` is shown
 on the desk, and nothing is reverted without saying why.
 
