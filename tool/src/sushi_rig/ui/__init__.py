@@ -1,9 +1,12 @@
-"""The web UI (#31, v0.1 #111): the rack (S1), with Save (S4) and the takes folder (S8),
-and the stage screen (S5), with the record bar (S7).
+"""The web UI (#31): one screen, the desk (the UI plan of 2 Dec 2026, step 14).
 
 The agent serves the page at `/` and its files under `/ui/` (`/ui/` itself
 redirects to `/`), and the page reads and changes the rig through the
-agent's own routes, nothing else.
+agent's own routes, nothing else. The desk is drawn at every width: the
+laptop's, and stacked on a phone. The old screens' addresses (`#rack`,
+`#stage`, `#new-rig`) still open it (`R.deskAddress`). What each part of the
+desk shows and why is docs/reference/web-ui.md's; this says how the UI is
+built.
 
 ## Plain files, no build step and no framework
 
@@ -11,7 +14,7 @@ HTML, CSS and JavaScript modules, written as they are served. The rig machine
 has no Node, and the UI must run from a checkout: a `git pull` and an agent
 restart are the whole deployment, with nothing to compile, install or keep in
 step. A framework would also be a moving part the size of the rest of the UI
-(principle 3), and the screens are small enough to do without: two screens, a
+(principle 3), and the page is small enough to do without: one screen, a
 poll, a few kinds of control. The fonts the mockups name are bundled
 (`static/fonts/`, #139, its README says from where), so the page is drawn in
 them and needs no network (the UX doc's rule 6). It installs to a phone's
@@ -25,58 +28,30 @@ Decisions are pure and tested (principle 1), in two places:
 - here, `panel_profile`: what a profile says about each control, flattened
   for the browser and checked by pytest without one;
 - `static/rig.js`: everything decided from what the agent answers -- a value in real
-  units, which controls a card shows, what is unsaved, the rig's state line,
-  whether the lock refuses an edit. No DOM in it, so `test_ui.py` runs its
-  functions in a bare page and asserts on what they return.
+  units, what each plate, unit and tab of the desk shows, what is unsaved,
+  the rig's state, what Play holds (`playHeld`). No DOM in it, so
+  `test_ui.py` runs its functions in a bare page and asserts on what they
+  return.
 
 `static/app.js` is the DOM and the network: polling, sending, drawing.
 
-## What the page reads
+## What the page reads and sends
 
-    GET /health        once a second: up or down, which rig since when, the last error, MIDI,
-                       the takes folder and whether this page may ask to open it
-    GET /live          once a second, and only while /health says a rig is up and no
-                       lifecycle command is running (`readsLive` in rig.js): tracks,
-                       chains, values, ranges, bypass
-    GET /live/log      once a second: what is unsaved, and what undo would take back
-    GET /rig/load      every 2 s while a rig is up: pw-top's load and xruns for the
-                       LOAD and XRUNS tiles. Slower than /live because each is a
-                       pw-top run of about a second on the rig
-    GET /rigs          config/rigs/, for the picker: until it answers, and again
-                       after every start, stop or switch
-    GET /live/plugins  which plugin each processor is: again whenever the processors'
-                       names change or the rig does (its name, its start, a rig
-                       switch in the log), since a rig of the same names can hold
-                       another plugin
-    GET /profiles      the profiles, flattened by `panel_profile`: beside the poll,
-                       never holding it up, until it answers (asked again every
-                       10 s while it fails; a profile that would not load is a
-                       problem shown, not a failure)
-    GET /library       the plugins' names, the same way
-    GET /amp           with /live, and only when /live is asked: the amp as last
-                       sent to Carla, for the amp card and the stage's amp
-    GET /amp/models    amp/models for the amp card's picker: once, and again after
-                       a model change
-    GET /record        with /live, and only when /live is asked: whether a take is
-                       recording, its name and elapsed time, or why recording is off
-    GET /machine/roles also when the visualiser first starts (screensaver.js): which
-                       input is the guitar's
-    POST /visualiser/tap  when the visualiser is about to listen, and every 10 s while it
-                       does (visualiser-tap.js): the rig's output, for as long as the lease
-                       is renewed; POST /visualiser/tap/release when it stops listening
-    GET /events        held open while the page is shown (#139): each `changed` event
-                       makes the page poll at once, so a change made elsewhere shows
-                       here without waiting for the second; the poll stays for what
-                       the agent cannot see, and while the stream is down
+docs/reference/web-ui.md ("How it reads the rig") has the whole of it. In
+short: a poll once a second asks GET /health, the log and GET /undo; GET
+/live, a full read of Sushi, only while a rig is up and no lifecycle
+command runs (`readsLive`), once a second while the agent's push stream
+(GET /events) is down or silent and every 5 s while it is heard on
+(`pollReadsLive`). The rest (the amp, the tuner, the takes, the rigs, the
+setlists, the library and the profiles) is asked for as the desk needs it.
+Every change goes through the agent's routes, a refusal's `reason` is shown
+on the desk, and nothing is reverted without saying why.
 
-and sends POST /live/parameter, /live/bypass, /live/move and /live/undo as
-they happen, POST /amp/parameter from the amp's faders, POST /amp/model from
-its picker, POST /rig/up, /rig/down and /rig/switch from the rig picker, and
-POST /rig/save from the rack's Save and Save as…, POST /record/start and
-/record/stop from the record bar, and POST /takes/open from the rack's Open
-folder. A
-refusal's `reason` is shown on screen; nothing is reverted without saying
-why.
+/live is not asked while the rig is down (#111): it can only answer 503
+then, and a 503 a second was a console error a second, 110 of them in one
+session, burying any real failure. A rig that is down is shown as a state,
+not as a failure; a /live failure while the rig is up is still shown as the
+failure it is.
 
 ## The visualiser (#176)
 
@@ -94,108 +69,16 @@ reference (docs/reference/web-ui.md) says why each is what it is.
 ## The amp
 
 The amp runs in Carla, not Sushi, and what the agent knows of it is what it
-last sent (amp_live.py), so the card says "values are what was last sent,
-not read back", and a value never sent is "not sent", not a default. The
-rack's card (above the channels, since the amp is in front of the board)
-has the model and what it declares, faders for its two level parameters,
-Quality shown and not on a fader (amp.PANEL_PARAMETERS says why), and a
-model picker that is a two-step change: choose, then a confirm that says the
-sound cuts out for a moment, since a model change restarts Carla. The lock
-refuses a model change, as it refuses structure. On the stage, only the
-model's name and the output level, and only while the lock is off.
-
-/live is not asked while the rig is down (#111): it can only answer 503
-then, and a 503 a second was a console error a second, 110 of them in one
-session, burying any real failure. A rig that is down is shown as a state
-(muted, not red); a /live failure while the rig is up is still shown as the
-failure it is.
-
-## Start, stop and switch (#111)
-
-A picker lists config/rigs/ (the rack's left column, as the mockups' S1 has
-it; on the stage screen only while the lock is off, since a Stop within a
-thumb's reach on stage is what the lock is for). A start is always a rig of
-channels. Stop takes a second tap
-within eight seconds, because it cuts the sound. While a lifecycle command
-runs, from this page or another, nothing is offered (the agent would answer
-409 busy) and what is running is said. A switch says how it was made, live
-or by restart, and for a restart why.
-
-## Save (S4)
-
-Below the unsaved changes in the rack, never on the stage screen. Save
-writes the running rig's own file (POST /rig/save) and is offered whenever
-a rig that can be saved from here is up, not only while the unsaved list
-has something: that list is what the agent saw, so with nothing seen it
-says "no changes seen since" when. A v1 run is not offered and is told how
-to save instead. Save as… asks for a name, checked before sending by the
-rule the agent saves by (`checkRigName`, save.NAME_PATTERN), and the new rig
-becomes the running one. The agent writes and never commits: the answer is
-shown with the file written, that it is not committed and the commit it
-sits on, or the agent's reason for refusing. The unsaved list counts from
-the newest save in the log (`unsavedChanges`), so a change or an undo after
-it is unsaved again; undo passes over a save, as the agent's does.
-
-## Recording (S7, S8)
-
-The stage screen's record bar, under the rig's state, as the mockups' Record
-frame has it: a take name, a big Record and a big Stop, and while a take
-runs its name and elapsed time in red. Two buttons, each enabled when it
-would be acted on, and whether a take runs is GET /record's answer, never
-the page's: a page reloaded mid-take, or a second one, shows the take
-running (#57's reason for two buttons). Both work with the lock on, since
-recording is a stage action, and Stop takes no confirm, since stopping a
-take loses nothing. The name field shows the agent's default for the next
-take (GET /record's `default_name`, `<rig>-<date>-take-<nn>`, #134), which
-is the agent's to work out, never the page's, so two pages show the same
-one. Record on an untouched field sends no name, and the agent names the
-take by its count at that moment: the name shown, unless a take was made
-since, and then the next number. Entering the field selects a default, so
-typing replaces it: once the press that gave the focus is over, not in the
-focus event, where WebKit undoes it (untested on WebKit: only Chromium is
-here). Only entering selects: a rebuild that hands the focus back puts the
-caret or selection where it was. Only what the player typed is kept
-(`takeTyped`), through polls, a rig switch and finished takes, until it is
-recorded with or cleared, and a field left empty shows the default again. A
-name the field is too narrow to show whole (on a phone it holds about 31
-characters, and a default is at least the rig's name and 19 more, its number
-last) is also on a line under the field, wrapped (`drawNameWhole`), so the
-take's number is always on the page; the field itself, its type size and
-its caret are left as they are. The line is of the name Record would use,
-so with the field emptied it holds the default, and leaving the field (as a
-press on Record does) moves nothing in the bar. A name is checked
-before sending (`checkTakeName`, the rule take.check_name keeps); a
-name a take already has (GET /record's `names`) says the earlier take will
-move to the archive. The elapsed time is the recorder's (`elapsed`, by its clock),
-counted on by this page's clock between answers (`elapsedNow`), so it keeps
-moving if a poll is slow and a phone with a wrong clock still shows the
-take's length. Why recording is off is said on the bar: no rig, a v1 run,
-the recorder missing or crashed, or the recorder's own reason.
-
-A stop says the take's name, its folder and `take check`'s verdict
-(`recordOutcome`): whole, which goes after `NOTICE_MS`, or the number of
-problems and the first, a take with problems (or a stop that failed) in the
-refusal colour as an alert, until it is dismissed.
-
-The rack lists no takes (#189: the list stayed for ever, and the takes
-folder is where takes are looked at), and the page asks for no GET /takes.
-Beside Save, one line names the takes folder (`takesFolder`, from /health's
-`agent.takes`), and on the laptop itself, where /health says this request
-came from a loopback peer (`can_open`), Open folder asks the agent to open it
-in the desktop's file manager (POST /takes/open, which refuses anyone else).
-A phone sees the path and no button. What the open said goes after
-`NOTICE_MS` if it worked, and stays until dismissed if not. The mockup's
-meters are not built: nothing measures levels yet.
+last sent (amp_live.py), so its values are what was last sent, not read
+back, and a value never sent is "not sent", not a default.
 
 ## Notices that go by themselves (#189)
 
-A notice that something worked leaves after `NOTICE_MS` (15 s,
-`noticesLeft`, on the monotonic clock): a rig deleted or put back, its
-Undo, the takes folder opened, a whole take stopped. A refusal stays until its × is pressed, so an error is never gone
-unread. The Undos of deletes are this page's only, and no longer kept across
-a reload (#129 kept them in `sushi-rig.binned`, which the page now removes
-as it loads and never reads): the file stays in config/rigs/.deleted/, to
-move back by hand.
+A notice that something worked leaves after `NOTICE_MS` (15 s); a refusal
+stays until it is dismissed, so an error is never gone unread. The Undos of
+deletes are no longer kept across a reload (#129 kept them in
+`sushi-rig.binned`, which the page now removes as it loads and never reads):
+the file stays in config/rigs/.deleted/, to move back by hand.
 """
 
 from __future__ import annotations

@@ -20,9 +20,10 @@ well as driving the page) and `app.js` draws.
 of 1 Dec; the mock-up is "Rack", Option 1). It was built beside the old
 screens at `/#desk` and became the page in step 14 of that plan: the rack,
 the stage and the New rig screen it replaced are gone, and `#rack`,
-`#stage`, `#new-rig` and `#desk` are put back to `/` (`R.deskAddress`), each
+`#stage` and `#new-rig` are put back to `/` (`R.deskAddress`), each
 opening the desk with what it meant where the desk has it
-(`tests/test_ui_desk_switch.py`). Where the sections below say "the old"
+(`tests/test_ui_desk_switch.py`); any other address, `#desk` among them,
+is the desk, left as it is. Where the sections below say "the old"
 rack's, stage's or row's call, they name the code path the desk reuses (in
 `app.js`: `lifecycle`, `save`, `addPlugin`, `revertTo`, `pedalPanel` and the
 rest), which the old screens' tests held and the desk's tests hold now
@@ -265,7 +266,7 @@ From the top:
   restart to put it in", the last two in the warning colour), the old line
   whole in its `title`; where Sushi has not given its threshold, "Ceiling
   not read · not set from here", the rig's own −1.0 dBFS in the `title`,
-  not stated as read (the old line's fallback, which the old page keeps). Its light only shows, lit while the limiter is in
+  not stated as read (the fallback the old line had). Its light only shows, lit while the limiter is in
   and not bypassed; it has nothing to press. `tests/test_ui_desk_amp.py`
   holds both, and walks them with `assert_holds` through a level turned, a
   model loaded, the amp down, More pressed in Play, a bypassed limiter,
@@ -493,7 +494,7 @@ From the top:
   Save as's name and key, and the running
   rig's saves, each with its Revert and how long ago in a word. Opening a
   part is looking, so Save as… and Revert… open in Play, what is in them
-  held. Each makes the old page's call
+  held. Each goes through the code the old screens used
   (`lifecycle`, `deleteRig`, `save`, `revertTo`, the New rig form's).
   **Setlists**: a select of the setlists by name alone, their state in the
   `title` (observation 40); **Leave** and **Delete**; its songs, a row
@@ -542,8 +543,8 @@ From the top:
 - **The Rig plate's keys** (the plan's eleventh step; #280.7, observations
   25, 32 and 44). Left of the rig's name, one key, 84x64, that is **Start**
   with no rig up and **Stop** with one; right of it **Save**, 72x64. The
-  rig's name still opens the Rigs tab. Both go through the old page's
-  calls (`lifecycle`: POST /rig/up `{config_name, rig: true}` and /rig/down;
+  rig's name still opens the Rigs tab. Both go through the calls the old
+  screens made (`lifecycle`: POST /rig/up `{config_name, rig: true}` and /rig/down;
   `save`: POST /rig/save), and both are live in Play, as Start, Stop and
   Save always were under the lock (`PLAY_RULE`; none is in `LOCK_OPS`).
   **Stop asks on its own key**: a first press turns it red, "Sure?", and
@@ -636,15 +637,15 @@ From the top:
   is the machine's, an expression pedal's value; a rig file's line that is
   not used says "Old line" under its row, with **Drop** (POST
   /rig/midi/assign, the old Drop's call; Undo puts the line back). Where
-  the machine has no pedals it says "No pedals". Assigning a pedal is a unit's pedal key and a channel's panel (above). **Help**: the old page's links into the
+  the machine has no pedals it says "No pedals". Assigning a pedal is a unit's pedal key and a channel's panel (above). **Help**: links into the
   guide, twelve keys of a word or two, each `?from=desk`, so the guide's
   "Back to the rig" comes back to the desk (`guide.BACK`). Under them, the Visualiser's settings (below) and **Phone**:
   the address a phone can open, as a link, or "Localhost only" where the
   agent listens on this machine alone (`R.deskPhone`, #316). **In Play**
   every tab opens, as looking is live; Dismiss, Show hidden, Open folder
-  and the takes are live, as the old page has them (the x was never behind
+  and the takes are live, as they were on the old screens (the x was never behind
   the lock; the takes have a `PLAY_RULE` row of their own, "live", and are
-  not in `LOCK_OPS`); Drop is held, "Edit first", as the old lock holds
+  not in `LOCK_OPS`); Drop is held, "Edit first", as the old lock held
   every pedal edit. None of these asks: Drop is taken back by Undo, and
   the others change nothing on the rig. The old pedal result's offer to restart and the old Broken band's fix
   keys are not on the desk (OFFERS, dropped): a failure a restart brings
@@ -1365,8 +1366,8 @@ parameter_info, and rigfile.py records it as -120 to +24 dB from 1.3.0's
 source, unobserved), a revert's live switch into the rig already up, the New
 rig screen and a channel's input change, and the knobs' feel on the rig's
 touch screen. Nor is the page recorded as opened from a phone's own browser
-(MANIFEST, 2026-11-02): the stage screen is tested at a phone's width in
-Chromium.
+(MANIFEST, 2026-11-02): the stacked desk is tested at a phone's width in
+Chromium (`tests/test_ui_desk_phone.py`).
 
 Not run on the rig (2026-11-16): deleting a rig from the picker and its Undo
 (#129). Tested in headless Chromium against the agent's real routes moving
@@ -1436,7 +1437,9 @@ moving a plugin from the page (#130). Tested in headless Chromium against the
 fake rig, which applies the agent's adds, removes and moves as the agent sends
 them; that a real Sushi places a processor as `create_processor_on_track` and
 `move_processor_on_track` are told is the agent's assumption (`live.py`), not
-seen. Nor has the drawer been opened on a phone or the rig's touch screen.
+seen. Nor was the drawer opened on a phone or the rig's touch screen before
+it went, and the desk's Plugins tab, which does its adds now, is not
+recorded as opened on either.
 
 Not run on the rig (2026-11-15): the tabs and the minimised rows (#135). They
 are tested in headless Chromium against the fake rig, where a tap is a click

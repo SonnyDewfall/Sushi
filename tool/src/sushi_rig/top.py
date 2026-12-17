@@ -328,7 +328,7 @@ def read_pw_top(timeout: float) -> str:
     does that) rather than left running beside the agent.
 
     `sample()` above, for `sushi-rig top`, shows an empty frame when pw-top
-    fails; a figure on the stage screen must not quietly become nothing, so
+    fails; a figure on the desk's Load plate must not quietly become nothing, so
     every way this fails is said."""
     try:
         result = subprocess.run(
