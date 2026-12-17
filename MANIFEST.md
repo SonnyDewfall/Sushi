@@ -11875,6 +11875,61 @@ spike, `stereo_check.py`, to two channels; not confirmed). Read again from the s
 still 1.4.0, and its JACK frontend still calls `jack_port_get_buffer(port,
 framecount)` once per 64-frame chunk. *(2026-12-14)*
 
+**A channel's pan and mute in the mix (#141).** *Before:* a channel had a
+level and nothing else in the mix; its strip's pan and mute act after its
+send, on the stem, and a mute was only ever a pedal's. *Now:* `pan:` on a
+channel (a whole percentage, -100 left to 100 right; a fraction is refused
+with the percentage to write) and `mute: true`. A channel at
+the centre keeps its one send, so a rig file without them compiles to the
+same config, byte for byte. A panned channel has two sends,
+`<channel>_send` the left side and `<channel>_send_r` the right, each one
+channel wide, at its side's gain on Sushi's own pan law (`calc_l_r_gain`:
++3.00 dB on the side it is turned to, so the level is 21 dB at most hard
+over, refused with the arithmetic past it; short of hard over, a level that
+would put the quieter side at the send's -120 dB floor is refused too). On a stereo input it is a
+balance, not a pan. A mute bypasses the sends in `initial_state`, their
+gain kept, and the agent checks after `up` or a restart that Sushi holds
+each. SAVE writes level and pan back from the two sends, a pan back at the
+centre as none, and a mute as `bypassed` is written; compiled, read back
+through a float32 capture and folded, the file comes back the same, hard
+left and right and at the 21 dB edge included. The agent's
+`POST /live/level`, `/live/pan` and `/live/mute` set a channel's sends
+together, read back, logged and undone as one; a pan of a channel with one
+send adds its right send inside the master's dip, kept until the rig loads
+again (so the next switch restarts). A volume pedal on a panned channel
+maps each side; a blend blends each side from its own level; a MIDI mute
+bypasses every send the channel has as it acts. **Refused:** a level or pan
+set live on a channel a pedal drives (`409 pedal`: set `pan:` in the rig
+file), and `/live/parameter`, `/live/parameters` or `/live/bypass` on one
+send of a channel with two (`409 two_sends`), which is what the page's
+fader and mute use today, so on a panned channel they are refused until
+the page uses the new routes. Older single-send undo entries are undone as
+the channel's level or mute. **Observed** on Sushi 1.3.0: the compiled
+sends rendered offline on the law to the sample; in dummy mode a compiled
+mute held at load on one send and on two, and the live add of the right
+send read back as set. **Not run**: the agent's routes, undo and pedal
+paths against a real Sushi (stand-ins only); the sound of a live add inside
+the dip; any of it on the rig. *(2026-12-11)* **Review (#368):** a pan is
+a whole percentage in the file and the agent; SAVE leaves a file whose
+sends read back as its own level and pan, reads two sends as a pan only
+when routed as compiled, and keeps the file's mute where the sends disagree
+or the start could not check them, each kept said in the answer; a level
+that would floor the quieter side is refused; an older one-send gain is
+undone as the level (another of its parameters `stale`); a pedal or blend
+driving one of a channel's two sends waits for the restart; a pan that
+added a right send is structural to a discard; a live add under a send's
+name is refused; a half pan or mute that cannot be put back, and a right
+send that may double the channel (the master then left down), are
+`not_held`; no live undo reaches past a start or a stop; a MIDI mute reads
+both sends. Against stand-ins only. *(2026-12-17)* **Delta review:** the
+floor is where the compiled config writes a side's gain as 0 at its six
+decimals, not the -120 dB itself (-95.563 dB at pan -94 was kept and read
+back as -100), and the refusal names the lowest level that pan takes; the
+right sends a pan added live are kept outside the live log, which trims at
+500 entries; a right send whose add Sushi did not confirm and a second look
+reads as absent is a plain failure, the master put back; a pan suggestion
+rounds a half away from 0. Against stand-ins only. *(2026-12-17)*
+
 **Silent or playing: a detail beside `busy` (#230).** A page could not tell
 a restart, which takes the sound away for seconds, from a live switch, which
 plays on: both are `busy` (`up`, `restart`, `switch`). `/health`'s agent now

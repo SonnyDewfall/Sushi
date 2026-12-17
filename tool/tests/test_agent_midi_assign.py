@@ -2072,3 +2072,68 @@ def test_a_pedals_range_moved_in_the_machine_file_says_ranges_changed():
     assert blend_scale_only(running, both)
     swapped = {AGENT_BINDINGS: [dict(BLEND_BINDING, blend=["vocal", "board"], sends=["vocal_send", "board_send"])]}
     assert map_behind(running, swapped)["ranges"] is False, "a Swap is not a range"
+
+
+def test_a_blend_on_a_channel_panned_live_and_back_waits_for_the_restart(served):
+    """A channel panned live keeps its right send until the rig reloads, even
+    panned back and saved (#141): a blend assigned on it from a file at the
+    centre would drive its left send alone, so it waits for the restart
+    (#368's review, B3)."""
+    from ui_fake import send
+
+    rig = served.rig
+
+    def add_send(connection, track, left, right, bypassed):
+        with rig.lock:
+            name = track + "_send_r"
+            rig.chains[track].append(name)
+            rig.info[name] = send(0.0)
+            rig.info[name]["gain"]["value"] = right
+            rig.info[track + "_send"]["gain"]["value"] = left
+            rig.bypassed[name] = bypassed
+            rig.classes[name] = dict(rig.classes[track + "_send"])
+
+    rig.add_send = add_send
+    listening(served)
+    for pan in (30, 0):
+        status, body = ask(served, "POST", "/live/pan", {"channel": "vocal", "pan": pan})
+        assert status == 200, body
+    assert ask(served, "POST", "/rig/save", {})[0] == 200
+    assert "pan:" not in rig_text(served)
+    status, body = assign(served, control="pedal", blend=["board", "vocal"])
+    assert status == 200, body
+    assert body["how"] == "restart" and [r["code"] for r in body["why"]][:1] == ["two_sends"], body
+
+
+def test_a_right_send_added_live_is_remembered_past_the_logs_trim(served):
+    """The right send a pan added live is on the rig however many changes
+    follow it: the live log keeps its newest `log_limit` entries, and the
+    pan is not one of them by the time a pedal is assigned (#368's delta
+    review: 500 changes later, a blend on that channel was made live)."""
+    from ui_fake import send
+
+    rig = served.rig
+
+    def add_send(connection, track, left, right, bypassed):
+        with rig.lock:
+            name = track + "_send_r"
+            rig.chains[track].append(name)
+            rig.info[name] = send(0.0)
+            rig.info[name]["gain"]["value"] = right
+            rig.info[track + "_send"]["gain"]["value"] = left
+            rig.bypassed[name] = bypassed
+            rig.classes[name] = dict(rig.classes[track + "_send"])
+
+    rig.add_send = add_send
+    listening(served)
+    for pan in (30, 0):
+        status, body = ask(served, "POST", "/live/pan", {"channel": "vocal", "pan": pan})
+        assert status == 200, body
+    for i in range(served.agent.log_limit):
+        status, body = ask(served, "POST", "/live/level", {"channel": "vocal", "level": -6.0 - i % 2})
+        assert status == 200, body
+    assert all(e["op"] == "level" for e in served.agent.log), "the pans are trimmed away"
+    assert ask(served, "POST", "/rig/save", {})[0] == 200
+    status, body = assign(served, control="pedal", blend=["board", "vocal"])
+    assert status == 200, body
+    assert body["how"] == "restart" and [r["code"] for r in body["why"]][:1] == ["two_sends"], body
