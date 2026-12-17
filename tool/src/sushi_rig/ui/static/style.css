@@ -505,15 +505,6 @@ a.rig-act { display: inline-flex; align-items: center; justify-content: center; 
 .volume .driven:empty { display: none; }
 .volume.is-driven input[type=range] { opacity: .6; }
 .volume.failed { border-color: var(--refused); }
-/* On the stage (#182), one row a thumb high: a cell with the name over the
-   value, the value field filling it so it is 44 px to tap, then −0.5, the
-   fader and +0.5; locked, the lock's icon in the cell and a dim fader. A
-   note ("over the top", "driven by") takes a line of its own under it. */
-.volume-stage { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; flex: 1; min-width: 0; padding: 0 6px; border-radius: 14px; }
-
-.volume-stage input[type=range] { flex: 1 1 0; width: auto; min-width: 0; min-height: 44px; margin: 0; }
-.volume-stage .driven { flex: 1 0 100%; padding: 0 0 6px 5px; }
-
 .levels .level { flex: 1 1 100%; padding: 0; }
 .levels .level .volume { border: none; background: transparent; }
 
@@ -538,21 +529,11 @@ a.rig-act { display: inline-flex; align-items: center; justify-content: center; 
 }
 .rig-problem, .problem span, .takes code, .files code { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
-  /* The header's master takes the bar's width and its fader shrinks, so no
-     font makes the bar wider than the phone. */
-  .volume-rack { flex: 1 1 100%; min-width: 0; }
-  .volume-rack input[type=range] { flex: 1 1 auto; width: auto; min-width: 60px; }
   .knob .text { min-width: 0; }
 }
 .files { gap: 14px; }
 .files .agent { margin-top: auto; font-size: 12px; color: var(--muted); line-height: 1.5; }
 
-.volume-strip { display: grid; grid-template-columns: 1fr 6em; grid-template-areas: "k field" "fader fader" "driven driven";
-  align-items: center; gap: 4px 8px; padding: 8px 10px; border-radius: 12px; }
-.volume-strip .k { grid-area: k; }
-.volume-strip .value-field { grid-area: field; font-size: 15px; font-weight: 600; }
-.volume-strip input[type=range] { grid-area: fader; width: 100%; min-height: 44px; }
-.volume-strip .driven { grid-area: driven; }
 /* A blended channel's cuffs (#222), on its fader's own track: while it is
    blended the track is the pedal's travel (heel at the left), the thumb is
    put away, and the two cuffs are slim marks a thumb high to grab. */
@@ -729,7 +710,6 @@ a.rig-act { display: inline-flex; align-items: center; justify-content: center; 
 .volume .vol-muted[hidden] { display: none; }
 .volume.is-muted { border-color: var(--recording); }
 .volume.is-muted input[type=range] { opacity: .35; filter: grayscale(1); }
-.volume-stage .vol-muted { position: absolute; left: 5px; bottom: 6px; pointer-events: none; }
 
 .mute-all { min-height: 44px; min-width: 44px; padding: 0 14px; border-radius: 22px; background: transparent; border: 1px solid var(--edge);
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 14px; cursor: pointer; white-space: nowrap; }
