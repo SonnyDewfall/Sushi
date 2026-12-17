@@ -1,6 +1,7 @@
 """The stage's song band while a setlist plays (#224, part 4): rig.js's
-decisions (`songBand`, `bandSongs`, `nextControl`) imported into a bare
-page, as test_ui.py has them.
+decisions (`songBand`, `nextControl`) imported into a bare page, as
+test_ui.py has them. The band's list of songs to jump to (`bandSongs`,
+`jumpCall`) went with the old page.
 
 The stage went with the switch (step 14). Its Back is the desk's now, on
 the Song plate (#317, test_ui_desk_back.py; REPLACED-TESTS.md, BACK), and
@@ -167,27 +168,3 @@ def test_a_current_song_past_the_end_counts_as_the_last_and_back_is_not_round(bl
     assert p["back"]["title"].startswith("Back to song 3 of 3, lead: "), "a step back, not round"
     assert f["back"]["title"].startswith("Back to song 1 of 3, clean, skipping 2 missing songs: ")
     assert p["next"]["round"] is True and p["next"]["title"].startswith("Next goes round to song 1")
-
-
-def test_a_jump_says_what_it_was_chosen_from(blank):
-    call = rigjs(blank, """
-      const view = R.songBand(arg);
-      return R.jumpCall(view, 4, [{rig: 'clean', name: null, title: 'clean'}, {rig: 'lead', name: 'Solo', title: 'Solo'}]);""",
-                 health(2))
-    assert call == {"path": "/rig/setlist/song", "json": {"song": 4, "base": {
-        "setlist": "friday-crown", "song": 2, "songs": [{"rig": "clean"}, {"rig": "lead", "name": "Solo"}]}}}
-
-
-def test_the_band_list_plays_any_song_but_the_current_and_the_missing(blank):
-    items = rigjs(blank, """
-      const rows = R.setlistRows([{rig: 'clean', title: 'clean', missing: false},
-                                  {rig: 'gone', title: 'gone', missing: true},
-                                  {rig: 'lead', title: 'Solo', name: 'Solo', missing: false}], 0);
-      return {free: R.bandSongs(rows, {name: 'gig'}), busy: R.bandSongs(rows, {name: 'gig', pending: true})};""")
-    now, gone, solo = items["free"]
-    assert (now["tag"], now["disabled"], now["why"]) == ("now", True, "The song playing")
-    assert (gone["tag"], gone["disabled"]) == ("missing", True) and "C skips this song" in gone["why"]
-    assert (solo["tag"], solo["disabled"], solo["n"]) == (None, False, 3)
-    assert solo["why"] == "Go to song 3 of gig, Solo (on lead): switches to lead where it is not up. Not an Undo step."
-    assert items["busy"][2]["disabled"] and items["busy"][2]["why"] == "Wait: a song change is under way."
-

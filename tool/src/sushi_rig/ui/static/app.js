@@ -2642,8 +2642,8 @@ function knowAdded(track, entry, args) {
 // Rigs tab. What a setlist is, and every edit's Undo, is the agent's: each
 // edit here sends the whole list (`POST /setlists/<name>/songs`), one Undo
 // step through the one Undo (#209); Play and Leave are its song routes,
-// which are not. The decisions are rig.js's (`setlistEdit`, `setlistActs`,
-// `rigShelf`, `placeChoices`, `gapAt`...).
+// which are not. The decisions are rig.js's (`setlistEdit`, `rigShelf`,
+// `placeChoices`...).
 //
 // A rig goes into a setlist by a drag from the Library's Rigs tab into a gap
 // between songs (pointer events, a mouse or a pen: the drawer is docked
