@@ -5002,7 +5002,9 @@ export function shortSaid(text, max = 40, heading = null) {
 // activity (what happened and what waits for an answer), and the controls
 // (the master, the Lock, the links). The activity is decided here; app.js
 // gathers what each region has to say (`items`, the results standing; `asks`,
-// the questions open) and the desk's message line shows them.
+// the questions open). The desk's message line says the results
+// (`deskMessage`) and Messages lists them (`deskMessageRows`); the questions
+// are only tracked (`activitySeen`).
 //
 // An item is `{id, ok, title, said, detail, channel, ...}`: `id` stays the
 // same while it is the same result, so it keeps its place and its time. An
