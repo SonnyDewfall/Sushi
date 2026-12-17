@@ -194,3 +194,47 @@ def pytest_terminal_summary(terminalreporter):
         for note in retried:
             terminalreporter.write_line(f"{RETRIED_PREFIX} {note}")
         terminalreporter.write_line(f"{len(retried)} render(s) retried after a NaN, each once")
+
+
+# The skins (the UI plan's pull request 17): the desk's layout tests run once
+# per skin. A test that uses `desk_skin` (`@pytest.mark.usefixtures`) is run
+# twice, `[rack]` and `[glass]`: in Rack, the default, as every other test
+# is; in Glass, chosen in every page it opens (each page and context of its
+# `browser` stores the choice before the page's own scripts run, as a
+# browser that chose it has). Each run fails unless it was what it says:
+# Glass's sheet asked for in the Glass run, and never in Rack's. Glass is
+# for a laptop's width, so a phone's size run in Glass is drawn in Rack: it
+# holds that choosing Glass changes nothing there.
+GLASS_SHEET = "/ui/skins/glass.css"
+
+
+def pytest_generate_tests(metafunc):
+    if "desk_skin" in metafunc.fixturenames:
+        metafunc.parametrize("desk_skin", ["rack", "glass"], indirect=True)
+
+
+@pytest.fixture
+def desk_skin(request):
+    skin = request.param
+    browser = request.getfixturevalue("browser")
+    asked = []
+    choose = f"try {{ localStorage.setItem('sushi-rig.skin', {skin!r}); }} catch (e) {{}}"
+    new_page, new_context = browser.new_page, browser.new_context
+
+    def watched(made):
+        made.on("request", lambda r: asked.append(r.url))
+        if skin != "rack":
+            made.add_init_script(choose)
+        return made
+
+    browser.new_page = lambda *a, **k: watched(new_page(*a, **k))
+    browser.new_context = lambda *a, **k: watched(new_context(*a, **k))
+    try:
+        yield skin
+    finally:
+        del browser.new_page, browser.new_context
+    glass = [url for url in asked if url.split("?")[0].endswith(GLASS_SHEET)]
+    if skin == "glass":
+        assert glass, "run in Glass, and no page asked for Glass's sheet"
+    else:
+        assert not glass, f"run in Rack, and a page asked for Glass's sheet: {glass}"

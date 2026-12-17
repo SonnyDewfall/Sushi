@@ -1673,6 +1673,7 @@ def held_in_play(s):
 
 
 @pytest.mark.parametrize("rig", ["harder", "plain"])
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_on_the_desk_in_any_state(browser, rig):
     """REAL-RIG.md section 3, held: every part of the desk, in every state
     the plan names, where it was at rest and the size it was, on the harder

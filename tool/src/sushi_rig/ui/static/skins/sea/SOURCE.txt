@@ -1,0 +1,44 @@
+The sea under the Glass skin (skins/glass.css): "close up photo of water",
+Kalogria Beach, Greece, by Angelo Pantazis (@angelopantazis), published on
+Unsplash on 2020-08-25.
+Unsplash License: https://unsplash.com/license ("an irrevocable,
+nonexclusive, worldwide copyright license to download, copy, modify,
+distribute, perform, and use images from Unsplash for free, including for
+commercial purposes, without permission from or attributing the
+photographer or Unsplash"; not permitted: selling an image without
+significant modification, or compiling images to replicate a similar or
+competing service). Credited here all the same.
+
+Where this file comes from
+  The photo's page: https://unsplash.com/photos/close-up-photo-of-water-2mqR3N-9bDY
+  The original, fetched on 2026-12-17 from
+  https://images.unsplash.com/photo-1598387359873-d41ed984c553
+  (no query: the file as uploaded), a JPEG 6048x3402 in sRGB IEC61966-2.1,
+  2,027,375 bytes,
+  sha256 a9e3c93501575d7b2aab7cb86bab77b6b825c2c9a07b9b804426214efc901160
+
+  sea.jpg  that file made 1920x1080 for a laptop's page, with Pillow 13.0.0:
+           Image.open(original).convert("RGB").resize((1920, 1080),
+           Image.LANCZOS).save("sea.jpg", quality=78, optimize=True,
+           progressive=True, icc_profile=<the original's sRGB profile>);
+           nothing else changed. 96,614 bytes,
+           sha256 023022d7b7abaad6ca6b918768b7047143e31c018ea00980b096eb92e2bdf582
+
+  The checksum is held by tests/test_ui_skins.py: a changed file fails the
+  suite until this note says what it is now.
+
+Why this photo
+  The mock-up "Glass on the sea" (the UI plan's Option 3) was drawn over a
+  photo whose source and licence were never recorded: a 1280x800 JPEG of
+  173,073 bytes (sha256
+  72e4b05dfc24bc0af7d313582ffc5eac3577e3cafd353e78c3edaa12266fe17a) with no
+  metadata in it, and no address for it in the design's history. It could
+  not be traced, so it is not used. This one is the nearest found with a
+  licence that allows bundling it: the sea seen from its surface, rippled
+  and dark below, blurred to a dusk horizon above. It is lighter and warmer
+  than the mock-up's, and glass.css lays a dark wash over it to bring it
+  nearer.
+
+Bundled, not fetched: the rig needs no internet (the UI plan: "the sea
+photo bundled"), and the page loads it only where Glass is chosen, on a
+laptop's width.

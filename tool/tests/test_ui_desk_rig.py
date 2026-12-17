@@ -1065,6 +1065,7 @@ def test_start_opens_the_rigs_and_takes_them_over_from_the_rigs_name(browser):
 PLATE = {**DESK, "Start or Stop": ".desk-power", "Save": ".desk-save"}
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_through_stop_armed_save_lit_no_rig_a_refused_start_and_play(browser):
     life = Refusing()
     life.rig = "electric_board"

@@ -721,6 +721,7 @@ PANEL_HELD = {"panel": "#desk-panel", "close": "#desk-panel .desk-panel-close",
                  for t in ("rigs", "setlists", "plugins", "takes", "pedals", "messages", "help")}}
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_the_parts_that_open_the_tabs_and_the_status_plate_hold_as_each_tab_opens(browser):
     """The message line, the Record plate and the Status plate where they
     were and the size they were, as their openers are pressed and the
@@ -763,6 +764,7 @@ def test_the_parts_that_open_the_tabs_and_the_status_plate_hold_as_each_tab_open
         page.close()
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_the_tabs_and_their_keys_hold_through_play_a_problem_dismissed_and_a_message(browser):
     with Served(save=True, pedals=True, rig_file=STALE) as s:
         page = tabs_page(browser, s, edit=True)

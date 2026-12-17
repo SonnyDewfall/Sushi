@@ -263,8 +263,10 @@ def test_the_ui_files_are_in_the_package_data_a_wheel_carries():
                             "ui/static/icons/icon-maskable.svg", "ui/static/icons/icon.svg",
                             "ui/static/index.html", "ui/static/manifest.webmanifest", "ui/static/rig.js",
                             "ui/static/screensaver.js",
-                            # The skin (the UI plan's pull request 16): its choice, and Rack.
-                            "ui/static/skin.js", "ui/static/skins/rack.css", "ui/static/style.css",
+                            # The skins (the UI plan's pull requests 16 and 17): the choice,
+                            # Glass, its sea and where the sea is from, and Rack.
+                            "ui/static/skin.js", "ui/static/skins/glass.css", "ui/static/skins/rack.css",
+                            "ui/static/skins/sea/SOURCE.txt", "ui/static/skins/sea/sea.jpg", "ui/static/style.css",
                             "ui/static/vendor/butterchurn-2.6.7/LICENSE", "ui/static/vendor/butterchurn-2.6.7/SOURCE.txt",
                             "ui/static/vendor/butterchurn-2.6.7/butterchurn.min.js",
                             "ui/static/visualiser-eq.js", "ui/static/visualiser-presets.js", "ui/static/visualiser-tap.js",

@@ -958,6 +958,7 @@ def assigned(s, name):
 
 
 @pytest.mark.parametrize("rig", ["harder", "plain"])
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_as_the_keys_and_ears_are_used(browser, rig):
     """REAL-RIG.md section 3 with the keys and ears: every place, its light,
     name, ears, Remove and pedal, the first unit's dials and their ticks,
