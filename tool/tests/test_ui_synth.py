@@ -40,7 +40,7 @@ def panel(page, uri, values):
               missing: names(p.missing), notes: all.flatMap((c) => c.notes || []),
               kinds: Object.fromEntries(all.map((c) => [c.label, c.control])),
               shown: Object.fromEntries(all.filter((c) => !c.drives).map((c) => [c.label, R.formatValue(c, arg.info[c.name].value)])),
-              summary: R.summaryOf({name: 'unit', panel: p}, {parameter_info: {unit: arg.info}})};""",
+              dials: R.deskDials({name: 'unit', panel: p}).map((c) => c.label)};""",
                  {"uri": uri, "info": info(uri, values)})
 
 
@@ -67,7 +67,7 @@ def test_the_filter_card_shows_its_sweep_its_shape_and_a_safe_level(blank):
     assert out["missing"] == [] and out["notes"] == []
     assert out["kinds"]["Mode"] == "selector"
     assert out["shown"]["Mode"] == "24dB/oct Lowpass"
-    assert out["summary"].startswith("Sensitivity 45 %"), out["summary"]
+    assert out["dials"][0] == "Sensitivity", out["dials"]
     for gain in ("Input Gain", "Output Gain", "Activation"):
         assert gain not in out["kinds"], gain
 

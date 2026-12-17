@@ -53,7 +53,7 @@ def panel(page, uri, values=None):
       return {groups: p.groups.map((g) => [g.label, names(g.controls)]), advanced: names(p.advanced),
               missing: names(p.missing), kinds: Object.fromEntries(p.groups.flatMap((g) => g.controls)
                 .map((c) => [c.label, c.control])),
-              summary: R.summaryOf({name: 'pedal', panel: p}, {parameter_info: {pedal: arg.info}})};""",
+              dials: R.deskDials({name: 'pedal', panel: p}).map((c) => c.label)};""",
                  {"uri": uri, "info": info(uri, values)})
 
 
@@ -72,7 +72,7 @@ def test_the_tremolo_shows_speed_and_depth_then_its_dry_wet(blank):
     out = panel(blank, TREMOLO)
     assert out["groups"] == [["Tremolo", ["Speed", "Depth"]], ["Mix", ["Dry/Wet"]]]
     assert out["advanced"] == ["Wave"] and out["missing"] == []
-    assert out["summary"].startswith("Speed 5"), out["summary"]
+    assert out["dials"][0] == "Speed", out["dials"]
 
 
 def test_the_flanger_shows_its_sweep_then_its_dry_wet(blank):
@@ -87,7 +87,7 @@ def test_the_shimmer_shows_mix_first_and_hides_its_own_dry_wet(blank):
     assert out["advanced"] == ["Low decay", "Crossover", "Damping", "Mod depth", "Mod speed", "Mode",
                                "Control", "Envelope"]
     assert out["missing"] == []
-    assert out["summary"].startswith("Mix 50 %"), out["summary"]
+    assert out["dials"][0] == "Mix", out["dials"]
 
 
 def test_the_echo_shows_mix_repeats_and_tempo_and_its_three_heads_and_hides_input(blank):
@@ -95,7 +95,7 @@ def test_the_echo_shows_mix_repeats_and_tempo_and_its_three_heads_and_hides_inpu
     assert out["groups"] == [["Mix", ["Mix"]], ["Echo", ["Repeats", "Tempo"]],
                              ["Heads", ["Head 1", "Head 2", "Head 3"]]]
     assert out["advanced"] == ["Level"] and out["missing"] == []
-    assert out["summary"].startswith("Mix 50 %"), out["summary"]
+    assert out["dials"][0] == "Mix", out["dials"]
     # The heads declare an enumeration with no labels, so there is nothing
     # for a selector to list: rig.js draws a whole-number knob, 0 or 1.
     assert {out["kinds"][h] for h in ("Head 1", "Head 2", "Head 3")} == {"knob"}

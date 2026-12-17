@@ -1,7 +1,8 @@
 """The rack's tabs and its minimised rows (#135): the centre column shows one
 channel's chain at a time behind a tab per channel and Master, the amp in the
-tab of the channel it is in front of, and a bypassed plugin is a slim row
-that opens when it is switched on or tapped.
+tab of the channel it is in front of, and a bypassed plugin was a slim row
+that opened when it was switched on or tapped (its decisions went with the
+old page; the desk's units are its own).
 
 Two layers, as test_ui.py has them: rig.js's decisions imported into a bare
 page, then the rack driven in Chromium against a real agent over the fake
@@ -190,40 +191,6 @@ def test_a_tab_says_what_is_behind_it_that_is_said_nowhere_else(blank):
     assert out[8] == {"board": carla, "vocal": carla, "master": None}, \
         "the amp's tab not known yet: its fault on every channel's tab, hidden by none"
     assert out[9] is None
-
-
-def test_a_row_is_slim_when_bypassed_and_opens_by_its_switch_or_a_tap(blank):
-    out = rigjs(blank, """
-      const st = (expanded, peeked) => ({expanded, peeked});
-      return {
-        rows: [R.unitRow(true, st(false, false)), R.unitRow(true, st(true, true)), R.unitRow(true, st(true, false)),
-               R.unitRow(false, st(false, false)), R.unitRow(false, st(true, false)), R.unitRow(null, st(false, false))],
-        taps: [R.unitTapped(true, st(false, false)), R.unitTapped(true, st(true, true)), R.unitTapped(true, st(false, true)),
-               R.unitTapped(false, st(false, false)), R.unitTapped(false, st(true, false)), R.unitTapped(null, st(false, false))],
-        seen: [R.bypassSeen(true, st(false, false), false), R.bypassSeen(true, st(true, false), false),
-               R.bypassSeen(true, st(false, false), true), R.bypassSeen(false, st(true, true), false),
-               R.bypassSeen(false, st(false, true), false), R.bypassSeen(null, st(false, true), false)],
-        left: R.tabLeft(['overdrive', 'octave', 'delay'], ['octave']),
-      };""")
-    row = lambda minimised, all_, opened: {"minimised": minimised, "all": all_, "opened": opened}  # noqa: E731
-    assert out["rows"] == [
-        row(True, False, False),    # bypassed: the slim row
-        row(False, True, True),     # bypassed and tapped open: all its controls
-        row(True, True, False),     # bypassed, left showing all when it was on: slim, and they are there under it
-        row(False, False, False),   # on: its main controls
-        row(False, True, True),     # on and opened: all of them
-        row(False, False, False),   # Sushi did not say: drawn as on, nothing hidden on a guess
-    ]
-    st = lambda expanded, peeked: {"expanded": expanded, "peeked": peeked}  # noqa: E731
-    assert out["taps"] == [st(True, True), st(False, False), st(False, False), st(True, False), st(False, False), st(True, False)]
-    assert out["seen"] == [
-        st(False, False),  # switched off: minimised
-        st(True, False),   # off while showing all: minimised, and showing all again when it comes back on
-        st(False, True),   # off under the player's hand: it stays open
-        st(True, False),   # switched on while peeked into: stays as it was, no longer a peek
-        st(False, False), st(False, False),
-    ]
-    assert out["left"] == {"expanded": ["overdrive", "delay"], "peeked": []}, "the tab changed: what was peeked into closes"
 
 
 # --------------------------------------------------------------------------- #
