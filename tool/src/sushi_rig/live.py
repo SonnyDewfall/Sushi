@@ -121,6 +121,15 @@ def pair_failure(
     return (LiveError if names == [AS_BEFORE] else LiveUncertain)(text)
 
 
+class LiveDoubled(LiveUncertain):
+    """A channel's right send added live (#141) that may be on the rig
+    beside a left send still carrying both sides: one that could not be
+    taken off again after a step failed, or whose create Sushi did not
+    confirm and a reading could not rule out. The channel may be heard
+    twice on the right until the rig is restarted, so the agent keeps the
+    master down rather than bring it back over that (#368's review)."""
+
+
 class LiveNotHeld(LiveUncertain):
     """A change Sushi answered and still does not hold after it was sent
     twice and read back (`_not_held`): it may yet be applied."""
@@ -743,9 +752,13 @@ def set_live_parameters(
     which holds one connection for as long as the pedal moves, looks its
     sends up once: two RPCs a set where it was four. A connection is
     never kept past a switch or a restart (the task ends with the
-    listener's generation), and a send is the compiler's, never removed or
-    added live (`protected_processor`), so its id holds for the
-    connection's life.
+    listener's generation), and a channel's send is the compiler's, never
+    removed live (`protected_processor`), so its id holds for the
+    connection's life. A right send is added live by a pan (#141,
+    `add_live_right_send`), and taken off again only by that add's own
+    cleanup, before it was ever set here; a pedal whose mapping in the file
+    does not drive it is not served live on a rig that has one (the agent's
+    `assignment_not_live`), so no pedal's task looks up one that goes away.
 
     Not run against a real Sushi: against tool/spikes/blend_curve/'s
     stand-in gRPC server only."""
@@ -1830,8 +1843,11 @@ def add_live_right_send(
     On any failure after the add, the right send is deleted again and the
     left send's channel count put back to what it read, so the channel is
     one send carrying both sides as before, and the failure is raised. If
-    that fails too, `LiveError` says so, both reasons in it: the channel may
-    be heard twice on the right.
+    that fails too, `LiveDoubled` says so, both reasons in it: the channel
+    may be heard twice on the right. A create Sushi refuses, or that reads
+    back as not applied, leaves the channel as it was; one not confirmed
+    that a reading cannot rule out is taken off if it is there, and is
+    `LiveDoubled` unless it was (#368's review): it may yet land.
 
     Observed against Sushi 1.3.0 in dummy mode (2026-12-11): the add, the
     routing parameters and the destination read back as set; the sound of it
@@ -1849,7 +1865,24 @@ def add_live_right_send(
         response = c.audio_graph.create_processor_on_track(
             name=right, uid=SEND_UID, path="", processor_type=info.PluginType.INTERNAL,
             track_id=track_id, before_processor=0, add_to_back=True)
-        _wait(response, strict=True, applied=lambda: _on_track(c, track_id, name=right))
+        try:
+            _wait(response, strict=True, applied=lambda: _on_track(c, track_id, name=right))
+        except LiveUncertain as exc:
+            # Not confirmed, and the reading could not tell: it may be on
+            # the track now, or land later. Taken off if it is there.
+            try:
+                there = _on_track(c, track_id, name=right)
+                if there:
+                    remove_live_processor_named(right, track_id, address, c)
+            except Exception as again:  # noqa: BLE001 -- both said
+                there, exc = None, LiveDoubled(f"{exc}; and looking for it, or taking it off, failed "
+                                               f"({type(again).__name__}: {again})")
+            if there:
+                raise LiveError(f"panning {track}: Sushi did not confirm adding {right} in time, and it was "
+                                f"taken off again: {track} is as it was") from exc
+            raise LiveDoubled(
+                f"panning {track}: adding {right}: {exc}: it may yet go on beside {left}, which still "
+                f"carries both sides, and {track} would be heard twice on the right, so restart the rig") from exc
         try:
             right_id = c.audio_graph.get_processor_id(right)
             if bypassed:
@@ -1868,7 +1901,7 @@ def add_live_right_send(
                 remove_live_processor_named(right, track_id, address, c)
                 set_live_parameter(left, "channel_count", count_before, address, c)
             except Exception as again:  # noqa: BLE001 -- both said
-                raise LiveError(
+                raise LiveDoubled(
                     f"panning {track}: {type(exc).__name__}: {exc}; and taking the right send off again "
                     f"failed too ({type(again).__name__}: {again}): {track} may be heard twice on the "
                     "right, so restart the rig") from exc

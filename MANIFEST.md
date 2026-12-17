@@ -11909,4 +11909,16 @@ sends rendered offline on the law to the sample; in dummy mode a compiled
 mute held at load on one send and on two, and the live add of the right
 send read back as set. **Not run**: the agent's routes, undo and pedal
 paths against a real Sushi (stand-ins only); the sound of a live add inside
-the dip; any of it on the rig. *(2026-12-11)*
+the dip; any of it on the rig. *(2026-12-11)* **Review (#368):** a pan is
+a whole percentage in the file and the agent; SAVE leaves a file whose
+sends read back as its own level and pan, reads two sends as a pan only
+when routed as compiled, and keeps the file's mute where the sends disagree
+or the start could not check them, each kept said in the answer; a level
+that would floor the quieter side is refused; an older one-send gain is
+undone as the level (another of its parameters `stale`); a pedal or blend
+driving one of a channel's two sends waits for the restart; a pan that
+added a right send is structural to a discard; a live add under a send's
+name is refused; a half pan or mute that cannot be put back, and a right
+send that may double the channel (the master then left down), are
+`not_held`; no live undo reaches past a start or a stop; a MIDI mute reads
+both sends. Against stand-ins only. *(2026-12-17)*

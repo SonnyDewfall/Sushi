@@ -681,11 +681,20 @@ as one change:
   the channel is. One panned back to the centre keeps both sends until the
   rig is loaded again, both at the level; SAVE then writes no `pan:`. The
   rig no longer matches its config after an add, so the next switch to any
-  rig is a restart (`drifted`).
+  rig is a restart (`drifted`), and a discard of unsaved work that holds
+  the add counts it as structural, as a plugin's add. If the add fails and
+  its right send cannot be taken off again, or Sushi did not confirm the
+  add and a reading cannot rule it out, the channel may be heard twice on
+  the right: the master is left down (`502`, `code: "not_held"`, said in
+  `/health` as `master_down`) until the rig is restarted.
+- On two sends, a level or pan whose second set fails puts both gains back
+  as they were read and says so; one that cannot be put back is `502` with
+  `code: "not_held"`, since the channel may be half panned.
 - `POST /live/mute`, `{"channel", "muted"}`: every send of the channel
   bypassed, or none, their gain kept. If the second of two fails, the first
   is put back and the error says so, with `code: "not_held"` where the
-  second was not held, since it may yet be bypassed. Logged `op: "mute"`, `args: {channel,
+  second was not held, since it may yet be bypassed, or where the first
+  could not be put back. Logged `op: "mute"`, `args: {channel,
   muted, sends}`, `previous` the state before.
 
 A level or pan whose louder side would be over the send's top of +24 dB (a
@@ -705,13 +714,16 @@ sends (the level to a thousandth of a dB, the pan as a whole percentage).
   file's `level:` and `pan:`, so a value set here would last only until the
   pedal's next message, and a right send added live has no mapping at all.
   **To pan a channel a pedal drives, set `pan:` on it in the rig file and
-  bring the rig up again, or switch to it.** Its mute is allowed.
+  bring the rig up again, or switch to it.** Its mute is allowed. Looked
+  for once the change holds the live lock, and on an undo of a level or
+  pan (or an older gain of its send) on a channel a pedal drives now,
+  which a skip can give up on.
 - `409 two_sends`: `POST /live/parameter` or `/live/parameters` on a send of
   a channel that has two, or `/live/bypass` on one: one side's gain is half a
   pan, and one side's bypass half a mute. The page's channel fader and its
   mute use those routes today, so on a panned channel they are refused with
   this until the page uses `/live/level` and `/live/mute`; the routes above,
-  a pedal, a switch and an undo are not affected. A channel with one send
+  a pedal and a switch are not affected, and an undo is as below. A channel with one send
   takes them as before. (The page also knows one send a channel, and from
   its code it would show the right send's gain as a panned channel's volume:
   read, not seen.)
@@ -720,21 +732,32 @@ sends (the level to a thousandth of a dB, the pan as a whole percentage).
 
 A MIDI mute (#210) looks the sends up on the running rig as it acts: a
 channel with one send is the one bypass it always was, logged `op:
-"bypass"`; a channel with two bypasses both, logged `op: "mute"`.
+"bypass"`; a channel with two bypasses both, logged `op: "mute"`. Whether
+it is muted is read from both: two that disagree (one bypassed, after a
+mute that failed part-way) are neither, so a switch that says its state
+sets both and a toggle mutes both.
 
 After `up` or a restart, the agent reads the bypass of each send the config
 loads bypassed (a channel's `mute: true`) and sets it where Sushi does not
-hold it, logging nothing; one it cannot check or set is said on stderr and
-in `/health` (`last_error`, kind `"mute"`), as a Mute all that did not apply
-is. On Sushi 1.3.0 in dummy mode the config's
+hold it, logging nothing, and says on stderr each one it set. Every send
+is checked, one that fails not stopping the next (a timeout stops the rest,
+said as not checked). One it cannot check or set is said on stderr and in
+`/health` (`last_error`, kind `"mute"`, or in its `also` beside a failure
+already there, such as a Mute all that did not apply), and a SAVE keeps the
+file's mute for its channel until the channel is next muted or unmuted
+live. On Sushi 1.3.0 in dummy mode the config's
 bypass was held at load on one send and on two, so this has not been seen
 to set anything. A live switch checks bypass with the rest of its state.
 
 Undo puts a level or pan back to the level and pan before, with both gains,
 `stale` if either was moved since (within a hundredth of a dB, and the
-same whole percent of pan), and a mute to the state before. An older entry on a channel's one
-send, from before it was panned live, is undone as the channel's: a `gain`
-as its level at today's pan, a bypass as its mute. Not run against a live
+same whole percent of pan), and a mute to the state before. An older entry
+on a channel's one send, from before it was panned live, is undone as the
+channel's: a `gain` (from `/live/parameter` or `/live/parameters`) as its
+level at today's pan, `stale` if the level moved since, and a bypass as its
+mute. Any other parameter of that send (its `channel_count`, say) is
+`stale`, alone or with the gain: put back on one side alone, it would undo
+half of the pan. Not run against a live
 Sushi: shown against the fake. The right send's add, on its own, was run
 against Sushi 1.3.0 in dummy mode (2026-12-11): it went on at the back of
 the chain, one channel wide from 1 to 1, to the master's return, bypassed
@@ -757,7 +780,9 @@ the agent started, not places in the list, because the list is trimmed at the
 front; `/live/log` says the index of the first it holds (`first`). It refuses
 rather than guess, with nothing applied or logged, and a `409` carries a `code`
 beside its `reason`: `busy`; `nothing_to_undo` (an empty log or one of undos
-only, said without a Sushi to ask); `stale`, when the rig is not as the entry
+only, said without a Sushi to ask, or a rig switch, `up`, `restart` or
+`down` since the newest entry: the rig was loaded again, so what came before
+was done to the run before); `stale`, when the rig is not as the entry
 assumes — a move's processor is not exactly where the move left it, a parameter
 or bypass was changed since (so an undo never overwrites a change made from
 outside the agent),
@@ -839,7 +864,11 @@ A plugin cannot be added live under the compiler's names (`master`,
 `master_return`, `master_limiter`; `400`, `agent.add_request`, as `check_rig`
 refuses them in a file): on a rig started before the limiter, one added as
 `master_limiter` would be protected by its name, and then could be neither
-removed, bypassed nor saved.
+removed, bypassed nor saved. Nor under a channel's send's name,
+`<channel>_send` or `<channel>_send_r` (#141): `400` on its own track, and
+`409 name_taken` on another's, even one with no right send yet, since a pan
+adds it, and a plugin of that name would be taken for it by the mix, its
+mute and a save.
 
 **The master volume stops at 0 dB**, because Sushi applies the master's gain
 after its plugins, the limiter included. A set of the master's `gain` above
@@ -1485,7 +1514,10 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
   `midi_live` saying what happened. **Unverified on a real Sushi**: if 1.3.0
   does not honour the calls, every such assignment is the restart, as before.
 - Any other (a target in the file but not on the running rig,
-  `not_running`; anything `rigfile.diff` must restart for) changes what
+  `not_running`; a volume pedal or blend whose mapping drives one send of
+  a channel the running rig has two of, panned live or in the file it
+  started from, `two_sends` (#141); anything `rigfile.diff` must restart
+  for) changes what
   Sushi maps or names what it does not run: `how: "restart"`,
   `offer: "restart"` and `why`, `rigfile.diff`'s reasons as a channel edit
   gives them (`midi`, and `host` when the rig had no MIDI input before), and

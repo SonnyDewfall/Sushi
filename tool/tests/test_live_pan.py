@@ -176,3 +176,71 @@ def test_an_add_sushi_refuses_leaves_the_channel_as_it_was():
 def test_a_right_send_is_the_compilers_as_the_send_is():
     assert live.is_send(TRACK, RIGHT) and live.protected_processor(TRACK, RIGHT)
     assert not live.is_send(TRACK, "other_send_r") and not live.is_send(TRACK, "gtr_send_rx")
+
+
+class _Pending:
+    """A response whose notice never comes."""
+    error = False
+
+    def is_set(self):
+        return False
+
+
+class _SlowRig(_Rig):
+    """A create Sushi does not confirm, whose reading cannot tell (the
+    track's processors cannot be read) until `lands` reads, after which it
+    is on the track."""
+
+    def __init__(self, lands=None, **kwargs):
+        super().__init__(**kwargs)
+        self.reads, self.lands, self.created = 0, lands, False
+
+    def create_processor_on_track(self, name, uid, path, processor_type, track_id, before_processor, add_to_back):
+        self.done.append(("create", None))
+        self.created = name
+        return _Pending()
+
+    def get_track_processors(self, tid):
+        self.reads += 1
+        if self.lands is None or self.reads < self.lands:
+            raise RuntimeError("Sushi would not list the track")
+        if self.created and 4 not in self.chain:
+            self.names[4] = self.created
+            self.chain.append(4)
+        return super().get_track_processors(tid)
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setattr(live, "CONFIRM_TIMEOUT", 0.1)
+
+
+def test_a_create_not_confirmed_that_a_reading_cannot_rule_out_is_doubled_not_as_before(quick):
+    # L8: it may yet land beside a left send carrying both sides.
+    rig = _SlowRig()
+    with pytest.raises(live.LiveDoubled, match="heard twice on the right"):
+        live.add_live_right_send(TRACK, 0.7, 0.6, False, controller=rig)
+    assert rig.value(LEFT, "channel_count") == 1.0, "the left still carries both sides"
+
+
+def test_a_create_not_confirmed_found_on_the_track_is_taken_off_again(quick, monkeypatch):
+    rig = _SlowRig()
+    waited = live._wait
+
+    def wait(*args, **kwargs):
+        try:
+            return waited(*args, **kwargs)
+        finally:
+            rig.lands = rig.reads + 1  # it lands after the wait: the next look sees it
+
+    monkeypatch.setattr(live, "_wait", wait)
+    with pytest.raises(live.LiveError, match="taken off again") as caught:
+        live.add_live_right_send(TRACK, 0.7, 0.6, False, controller=rig)
+    assert not isinstance(caught.value, live.LiveUncertain), "as it was: certain"
+    assert ("delete", RIGHT) in rig.done and rig.track() == ["comp", LEFT]
+
+
+def test_a_failure_whose_putting_back_fails_too_is_doubled():
+    rig = _Rig(fail=[("destination", RIGHT), ("delete", RIGHT)])
+    with pytest.raises(live.LiveDoubled):
+        live.add_live_right_send(TRACK, 0.7, 0.6, False, controller=rig)
