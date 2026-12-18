@@ -123,6 +123,8 @@
   --rack-shadow: #08090A;
   --key-highlight: #454853;
   --well-shade: rgba(0, 0, 0, .6);
+  /* Over a take's cover in the Record well (#228): the ground, mostly. */
+  --cover-shade: rgba(15, 16, 18, .7);
   --glow-ok: rgba(127, 178, 74, .45);
   --glow-red: rgba(224, 81, 75, .45);
   --glow-accent: rgba(245, 165, 36, .45);
@@ -1045,6 +1047,12 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-rec-foot { font-variant-numeric: tabular-nums; font-size: var(--size-small); line-height: 14px; color: var(--muted); }
 .desk-rec-foot[data-tone="warn"] { color: var(--accent-soft); }
 .desk-rec-foot[data-tone="over"] { color: var(--refused); font-weight: 600; }
+/* The last take's cover (#228): the well's ground, its middle, under a
+   shade, so its words read over it; nothing in the well moves for it. */
+.desk-rec-well[data-cover="true"] {
+  background-image: linear-gradient(var(--cover-shade), var(--cover-shade)), var(--cover, none);
+  background-size: cover; background-position: center;
+}
 /* The meters (#139): a standing bar a stem in a box that never changes
    size, its fill the peak, a line its hold, red at a clip. */
 .desk-rec-meters { flex: none; width: 48px; height: 36px; display: flex; gap: 2px; align-items: stretch; }
@@ -1682,6 +1690,10 @@ button.desk-well.open { border-color: var(--accent); }
 /* Takes: the folder in a well, in the mono face, cut at its start's end. */
 .desk-takes-well { flex: 1; height: var(--control); display: flex; align-items: center; padding: 0 var(--space-2); overflow: hidden; }
 .desk-takes-dir { display: block; min-width: 0; font-family: var(--mono); font-size: var(--size-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The chosen take's cover (#228), over its stems. */
+.desk-take-cover { display: block; width: 160px; height: 160px; border-radius: var(--radius-box); overflow: hidden; }
+.desk-take-cover[hidden] { display: none; }
+.desk-take-cover-img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .desk-stem .desk-stem-name { flex: none; width: 120px; }
 .desk-stem-audio { flex: 1; min-width: 0; height: var(--control); }
 a.desk-key { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }

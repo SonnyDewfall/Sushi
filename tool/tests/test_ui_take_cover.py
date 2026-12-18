@@ -1,0 +1,386 @@
+"""A take's cover (#228) in the page: when a take stops, a page that has the
+visualiser drawing, or drew it during the take, sends one frame of it to the
+agent (POST /record/cover), and the Record plate and the Takes tab show the
+cover of the take that has just stopped.
+
+Three layers, as test_ui_visualiser.py has them: rig.js's decisions in a bare
+page; the visualiser's frame itself (butterchurn's WebGL canvas read straight
+after a render); then pages in Chromium against a real agent over
+`ui_fake.py`'s rig with its recorder (`Served(record=True)`), whose takes are
+real folders. What stands in for what is test_ui_visualiser.py's: Chromium's
+fake capture device and a chord of its own for the guitar, SwiftShader for a
+GPU (renamed so the visualiser does not refuse it), a mouse for a hand. A
+take is started and stopped over HTTP, as another device would, except where
+the page's own Stop is the point. Nothing here is the rig, a real GPU, a real
+PipeWire, or anybody's eyes on what the cover shows.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import struct
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+
+pytest.importorskip("aiohttp")
+
+from sushi_rig import agent_client  # noqa: E402
+
+from layout_hold import assert_holds  # noqa: E402
+from test_take_cover import png  # noqa: E402
+from test_ui import FIRST, blank, browser, expect, record_served, rigjs  # noqa: E402,F401
+from test_ui_desk_ported_takes import DeskPage  # noqa: E402
+from test_ui_visualiser import CHORD, VPage, media_browser, opened, served  # noqa: E402,F401
+
+COVER = "cover.png"
+
+
+# --------------------------------------------------------------------------- #
+# rig.js: the decisions
+# --------------------------------------------------------------------------- #
+
+def answer(body, ok=True):
+    return {"ok": ok, "status": 200 if ok else 0, "body": body}
+
+
+def test_a_take_has_ended_when_an_answer_says_it_is_running_no_longer(blank):
+    got = rigjs(blank, """
+      const was = { name: "riff", elapsed: 2.5, at: 10000 };
+      const ended = (a) => R.takeEnded(was, a);
+      return {
+        idle: ended(arg.idle), other: ended(arg.other), same: ended(arg.same), off: ended(arg.off),
+        failed: ended(arg.failed), none: ended(null), never: R.takeEnded(null, arg.idle),
+        began: R.takeBegan(was), noTime: R.takeBegan({ name: "riff", at: 5 }),
+      };""", {"idle": answer({"state": "idle"}), "other": answer({"state": "recording", "name": "next"}),
+              "same": answer({"state": "recording", "name": "riff"}),
+              "off": answer({"state": "unavailable", "code": "no_rig"}),
+              "failed": {"ok": False, "status": 0, "body": None, "reason": "the agent did not answer"}})
+    assert got["idle"] == {"name": "riff", "since": 7500} == got["other"] == got["off"]
+    assert got["same"] is None, "still running"
+    assert got["failed"] is None and got["none"] is None, "an answer that failed says nothing of the take"
+    assert got["never"] is None
+    assert got["began"] == 7500 and got["noTime"] is None
+
+
+def test_the_record_plate_shows_the_last_takes_cover_only_while_idle(blank):
+    got = rigjs(blank, """
+      const health = { ok: true, body: { rig: { running: true }, agent: {} } };
+      const plate = (body) => R.deskRecord(health, { ok: true, status: 200, body }).cover;
+      return {
+        covered: plate({ state: "idle", stems: [], last_take: { name: "riff", cover: "/takes/riff/cover.png" } }),
+        none: plate({ state: "idle", stems: [], last_take: { name: "riff", cover: null } }),
+        first: plate({ state: "idle", stems: [], last_take: null }),
+        older: plate({ state: "idle", stems: [] }),
+        recording: plate({ state: "recording", name: "next", stems: [], last_take: { name: "riff", cover: "/x" } }),
+        call: R.coverCall("riff idea/x"),
+        side: R.COVER_SIDE,
+      };""")
+    assert got["covered"] == {"src": "/takes/riff/cover.png", "name": "riff",
+                              "title": "riff: a frame of the visualiser as the take stopped"}
+    assert got["none"] is None and got["first"] is None and got["older"] is None and got["recording"] is None
+    assert got["call"] == "/record/cover?take=riff%20idea%2Fx"
+    assert got["side"] == 512
+
+
+def test_the_takes_list_offers_a_takes_cover_where_it_has_one(blank):
+    got = rigjs(blank, """return R.takeChoices(arg).map((t) => [t.name, t.cover]);""",
+                answer({"takes": [{"name": "a", "stems": [], "cover": True}, {"name": "b", "stems": [], "cover": False},
+                                  {"name": "c", "stems": []}]}))
+    assert got == [["a", "/takes/a/cover.png"], ["b", None], ["c", None]]
+
+
+# --------------------------------------------------------------------------- #
+# The frame
+# --------------------------------------------------------------------------- #
+
+# A frame for a cover, as app.js asks screensaver.js for one, with its
+# size and the spread of its pixels' luminance (0 for a blank frame).
+FRAME = """(since) => { let frame = null;
+  document.dispatchEvent(new CustomEvent('sushi-rig:cover', { detail: { since, reply: (c) => { frame = c; } } }));
+  if (!frame) return null;
+  const d = frame.getContext('2d').getImageData(0, 0, frame.width, frame.height).data; let s = 0, s2 = 0; const n = d.length / 4;
+  for (let i = 0; i < d.length; i += 4) { const y = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; s += y; s2 += y * y; }
+  const mean = s / n; return { width: frame.width, height: frame.height, mean, sd: Math.sqrt(Math.max(0, s2 / n - mean * mean)) }; }"""
+
+
+@pytest.mark.parametrize("look", ["Embers", "Tide", "Bars"])
+def test_the_frame_given_is_what_the_visualiser_draws_not_a_blank(opened, look):
+    """butterchurn's canvas is WebGL without preserveDrawingBuffer: read at
+    any moment but straight after a render, it is blank. The frame is 512
+    square and has a picture in it: light, and not all one shade."""
+    v = opened(settings={"look": look}, init=[CHORD])
+    v.shown()
+    v.page.wait_for_timeout(1500)
+    frames = []
+    for _ in range(5):
+        frames.append(v.page.evaluate(FRAME, 0))
+        if frames[-1] and frames[-1]["mean"] >= 0.5 and frames[-1]["sd"] >= 4:
+            break
+        v.page.wait_for_timeout(300)
+    frame = frames[-1]
+    assert frame is not None and (frame["width"], frame["height"]) == (512, 512)
+    assert frame["mean"] >= 0.5 and frame["sd"] >= 4, frames
+    assert v.state()["phase"] == "shown" and v.state()["session"]["drawing"], "taking it disturbed nothing"
+
+
+def test_no_frame_from_a_visualiser_that_is_off_or_never_shown(opened):
+    v = opened(settings={"on": False})
+    assert v.page.evaluate(FRAME, 0) is None
+    w = opened()
+    assert w.state()["phase"] == "off" and w.page.evaluate(FRAME, 0) is None
+
+
+def test_the_frame_kept_as_it_went_is_given_only_for_a_take_begun_before_it(opened):
+    """Put away (a press), it keeps the frame it last drew, and gives it for
+    a take that was running then, never for one begun after."""
+    v = opened(settings={"look": "Embers"}, init=[CHORD])
+    v.shown()
+    v.page.wait_for_timeout(800)
+    v.page.mouse.move(300, 300)
+    v.page.mouse.move(320, 310)
+    state = v.off()
+    kept = state["kept"]
+    assert kept and kept["side"] == 512
+    frame = v.page.evaluate(FRAME, kept["at"] - 1000)
+    assert frame and frame["sd"] >= 4, frame
+    assert v.page.evaluate(FRAME, kept["at"] + 1) is None
+
+
+# --------------------------------------------------------------------------- #
+# The page and the agent
+# --------------------------------------------------------------------------- #
+
+def take_and_stop(s, *pages):
+    """A take started and stopped by another device (HTTP, no page input),
+    stopped once each of `pages` has seen it running: a page knows a take
+    has stopped from having seen it run (R.takeEnded)."""
+    status, body = agent_client.ask(s.url, "POST", "/record/start", {})
+    assert status == 200, body
+    for p in pages:
+        expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Recording"))
+    status, body = agent_client.ask(s.url, "POST", "/record/stop")
+    assert status == 200, body
+    return body["name"]
+
+
+def cover_of(s, name, timeout=20.0):
+    path = s.recorder.takes / name / COVER
+    deadline = time.monotonic() + timeout
+    while not path.exists():
+        assert time.monotonic() < deadline, f"no {path}"
+        time.sleep(0.05)
+    return path.read_bytes()
+
+
+def size_of(png):
+    assert png.startswith(b"\x89PNG\r\n\x1a\n") and png[12:16] == b"IHDR"
+    return struct.unpack(">II", png[16:24])
+
+
+def plate_cover(p):
+    """The Record well's cover, as the page set it: the picture's address
+    (from its `--cover`), and whether the well shows it and the picture
+    loads, decoded, at its size: `{src, shown, width}`, src None for none."""
+    return p.evaluate("""async () => { const w = document.querySelector('.desk-rec-well');
+      const m = /url\\("([^"]+)"\\)/.exec(w.style.getPropertyValue('--cover'));
+      const shown = w.dataset.cover === 'true' && getComputedStyle(w).backgroundImage.includes(m ? m[1] : '\\u0000');
+      if (!m) return { src: null, shown, width: null };
+      const img = new Image(); img.src = m[1]; await img.decode(); return { src: m[1], shown, width: img.naturalWidth }; }""")
+
+
+def cover_posts(v):
+    return [u for u in v.requested if "/record/cover" in u]
+
+
+@pytest.fixture
+def vrec(media_browser, record_served):
+    """Pages with the visualiser, over the agent with a recorder. The
+    recorder times its takes by the real clock here, not the stand-in's
+    still one: a page dates a take's start from its `elapsed`, which
+    otherwise reads 0 at every poll, as if each poll began it again."""
+    record_served.recorder.core.clock = time.monotonic
+    pages = []
+
+    def make(**kwargs):
+        page = VPage(media_browser, record_served, **kwargs)
+        pages.append(page)
+        return page
+    yield make
+    for page in pages:
+        page.close()
+
+
+def test_a_take_stopped_elsewhere_while_the_visualiser_draws_gets_a_frame_of_it(vrec, record_served, browser):
+    v = vrec(settings={"look": "Embers"}, init=[CHORD])
+    v.shown()
+    p = v.page
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Ready"))
+    expect(p.locator(".desk-rec-well")).to_have_attribute("data-cover", "false")
+    name = take_and_stop(record_served, p)
+    assert name == FIRST
+    png = cover_of(record_served, name)
+    assert size_of(png) == (512, 512)
+    v.until("() => sushiRigVisualiser().covers === 1")
+    assert v.state()["phase"] == "shown", "the visualiser drew on"
+    # The Record plate shows it, from GET /record's last_take.
+    expect(p.locator(".desk-rec-well")).to_have_attribute("data-cover", "true")
+    assert plate_cover(p) == {"src": f"/takes/{name}/{COVER}", "shown": True, "width": 512}
+    expect(p.locator(".desk-rec-well")).to_have_attribute(
+        "title", re.compile(re.escape(f"\n{name}: a frame of the visualiser as the take stopped") + "$"))
+    assert len(cover_posts(v)) == 1
+    # Another page, with no visualiser, shows the same cover, on the plate
+    # and in Takes.
+    other = DeskPage(browser, record_served)
+    q = other.page
+    expect(q.locator(".desk-rec-well")).to_have_attribute("data-cover", "true")
+    assert plate_cover(q)["src"] == f"/takes/{name}/{COVER}"
+    q.locator(".desk-rec-well").click()
+    expect(q.locator("#desk-panel .desk-take-cover-img")).to_have_attribute("src", f"/takes/{name}/{COVER}")
+    expect(q.locator("#desk-panel .desk-take-cover")).to_be_visible()
+    q.wait_for_function("() => document.querySelector('#desk-panel .desk-take-cover-img').naturalWidth === 512")
+    assert not [u for u in other.asked if "/record/cover" in u], "a page with no visualiser sends none"
+    other.close()
+
+
+def test_the_pages_own_stop_after_coming_back_from_the_visualiser_sends_its_last_frame(vrec, record_served):
+    """The usual way a take ends on the laptop: the visualiser is up while
+    the take runs, the player touches the page (which puts it away, the
+    touch reaching nothing), then presses Stop. The frame it showed as it
+    went is the cover."""
+    v = vrec(settings={"look": "Tide"}, init=[CHORD])
+    v.shown()
+    p = v.page
+    assert agent_client.ask(record_served.url, "POST", "/record/start", {})[0] == 200
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Recording"))
+    p.wait_for_timeout(500)
+    p.mouse.move(200, 200)
+    p.mouse.move(220, 210)
+    v.off()
+    p.locator(".desk-rec").click()
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Ready"))
+    assert size_of(cover_of(record_served, FIRST)) == (512, 512)
+    v.until("() => sushiRigVisualiser().covers === 1")
+    expect(p.locator(".desk-rec-well")).to_have_attribute("data-cover", "true")
+    assert plate_cover(p)["src"] == f"/takes/{FIRST}/{COVER}"
+
+
+def test_with_two_pages_drawing_the_first_cover_is_kept_and_the_other_refused(vrec, record_served):
+    pages = [vrec(settings={"look": look}, init=[CHORD]) for look in ("Embers", "Bars")]
+    answers = []
+    for v in pages:
+        v.shown()
+        v.page.on("response", lambda r: answers.append(r.status) if "/record/cover" in r.url else None)
+    take_and_stop(record_served, *(v.page for v in pages))
+    kept = cover_of(record_served, FIRST)
+    for v in pages:
+        v.until("() => sushiRigVisualiser().covers === 1")
+    deadline = time.monotonic() + 20
+    while len(answers) < 2:
+        assert time.monotonic() < deadline, answers
+        pages[0].page.wait_for_timeout(50)
+    assert sorted(answers) == [200, 409], "one written, the other refused: the first stays"
+    assert (record_served.recorder.takes / FIRST / COVER).read_bytes() == kept
+    for v in pages:
+        expect(v.page.locator(".desk-rec-well")).to_have_attribute("data-cover", "true")
+        assert plate_cover(v.page)["src"] == f"/takes/{FIRST}/{COVER}"
+
+
+def test_with_the_visualiser_off_there_is_no_cover_and_nothing_fails(vrec, record_served):
+    v = vrec(settings={"on": False})
+    p = v.page
+    name = take_and_stop(record_served, p)
+    expect(p.locator(".desk-rec-state")).to_have_text("Ready · take 02")
+    p.wait_for_timeout(1500)  # a poll or two after the stop
+    assert cover_posts(v) == [] and v.state()["covers"] == 0
+    assert not (record_served.recorder.takes / name / COVER).exists()
+    expect(p.locator(".desk-rec-well")).to_have_attribute("data-cover", "false")
+    assert plate_cover(p) == {"src": None, "shown": False, "width": None}
+    status, now = agent_client.ask(record_served.url, "GET", "/record")
+    assert now["last_take"] == {"name": name, "cover": None}
+
+
+def test_a_visualiser_switched_off_during_the_take_gives_no_cover(vrec, record_served):
+    """Shown while the take ran, then switched off (Help's switch, by its
+    event): off is off, and the frame it kept as it went is not sent."""
+    v = vrec(settings={"look": "Embers"}, init=[CHORD])
+    v.shown()
+    p = v.page
+    assert agent_client.ask(record_served.url, "POST", "/record/start", {})[0] == 200
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Recording"))
+    p.wait_for_timeout(300)
+    p.evaluate("() => document.dispatchEvent(new CustomEvent('sushi-rig:visualiser-set', { detail: { update: { on: false } } }))")
+    assert v.off()["kept"], "it kept its frame as it went"
+    assert agent_client.ask(record_served.url, "POST", "/record/stop")[0] == 200
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Ready"))
+    p.wait_for_timeout(1500)
+    assert cover_posts(v) == [] and v.state()["covers"] == 0
+    assert not (record_served.recorder.takes / FIRST / COVER).exists()
+
+
+def test_a_visualiser_put_away_before_the_take_began_gives_no_cover(vrec, record_served):
+    """Shown, then put away, and the take run and stopped after: its last
+    frame is from before the take, so there is no cover. Nothing is drawn
+    afresh for one."""
+    v = vrec(settings={"look": "Embers", "idle": 600}, init=[CHORD])
+    p = v.page
+    p.evaluate("() => document.dispatchEvent(new CustomEvent('sushi-rig:visualiser-set', { detail: { show: true } }))")
+    v.shown()
+    p.mouse.move(200, 200)
+    p.mouse.move(220, 210)
+    assert v.off()["kept"]
+    p.wait_for_timeout(50)
+    assert agent_client.ask(record_served.url, "POST", "/record/start", {})[0] == 200
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Recording"))
+    assert agent_client.ask(record_served.url, "POST", "/record/stop")[0] == 200
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Ready"))
+    p.wait_for_timeout(1500)
+    assert cover_posts(v) == [] and v.state()["covers"] == 0
+    assert not (record_served.recorder.takes / FIRST / COVER).exists()
+
+
+def test_the_cover_box_holds_its_place_with_a_cover_and_without(browser, record_served):
+    """Nothing on the Record plate moves, comes or goes as a cover comes and
+    goes: the cover is the well's ground, not a part of its own. And the
+    clock of a take of an hour still fits beside the meters."""
+    page = DeskPage(browser, record_served)
+    p = page.page
+    name = take_and_stop(record_served, p)
+    expect(p.locator(".desk-rec-state")).to_have_text("Ready · take 02")
+    def covered(q):
+        status, body = post_cover(record_served, name, png(512, 512))
+        assert status == 200, body
+        expect(q.locator(".desk-rec-well")).to_have_attribute("data-cover", "true")
+        assert plate_cover(q)["shown"]
+
+    def next_take(q):
+        assert agent_client.ask(record_served.url, "POST", "/record/start", {})[0] == 200
+        expect(q.locator(".desk-rec-state")).to_have_text(re.compile(r"^Recording"))
+        expect(q.locator(".desk-rec-well")).to_have_attribute("data-cover", "false")
+
+    def stopped(q):
+        assert agent_client.ask(record_served.url, "POST", "/record/stop")[0] == 200
+        expect(q.locator(".desk-rec-state")).to_have_text("Ready · take 03")
+
+    controls = {"record plate": ".desk-record", "Record": ".desk-rec", "take well": ".desk-rec-well",
+                "take state": ".desk-rec-state", "time": ".desk-rec-time",
+                "meters": ".desk-rec-meters", "stems and space": ".desk-rec-foot"}
+    assert_holds(p, controls, {"a cover": (covered, next_take), "recording": (lambda q: None, stopped)})
+    for clock in ("59:59", "1:02:03"):
+        assert p.evaluate("""(t) => { const e = document.querySelector('.desk-rec-time'); e.textContent = t;
+          return e.scrollWidth <= e.clientWidth; }""", clock), clock
+    page.close()
+
+
+def post_cover(s, name, data):
+    """POST /record/cover as curl would: the PNG as the body."""
+    request = urllib.request.Request(f"{s.url}/record/cover?take={name}", data=data, method="POST",
+                                     headers={"Content-Type": "image/png"})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read())

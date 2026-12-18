@@ -165,6 +165,10 @@ const state = {
   revert: { open: false, rig: null, list: null, choice: null, pending: false, drop: null, restart: null },  // Revert…: GET /rigs/<rig>/saves, the point reverted to, the "Drop changes?" and "Restart?" asked
   confirming: false, confirmTimer: null,  // Stop's second tap
   record: null, recordBase: null,  // GET /record, with /live; and {elapsed, at} of the take running
+  // The take last seen running ({name, elapsed, at}, as recordBase), kept
+  // through an answer that failed, so its stop is seen by the next that
+  // says so (R.takeEnded); and its cover's send (#228): {name, status, code}.
+  takeRunning: null, cover: null,
   takesOpen: { pending: false, result: null },  // the rack's Open folder (#189): in flight, and what it said
   takeName: "",              // what the player typed in the record bar's name; "" while it shows the agent's default
   recordPending: null,       // "start" or "stop", from this page, in flight
@@ -766,9 +770,49 @@ async function poll() {
 
 // GET /record's answer, and the base the elapsed time counts on from.
 function noteRecord(record) {
+  const ended = R.takeEnded(state.takeRunning, record);
   state.record = record;
   const body = record && record.ok ? record.body : null;
   state.recordBase = body && body.state === "recording" ? { elapsed: body.elapsed, at: Date.now(), name: body.name } : null;
+  if (state.recordBase) state.takeRunning = state.recordBase;
+  else if (ended) state.takeRunning = null;
+  if (ended) takeStopped(ended);
+}
+
+// A take's cover (#228). When a take stops, however it stopped and from
+// whichever page, this page asks the visualiser (screensaver.js, by the
+// "sushi-rig:cover" event) for a frame: the one it is drawing, or the last
+// it drew before it went if that was during the take (`since`). With none
+// (no visualiser here, or not shown during the take) this page sends
+// nothing. A frame is sent as a PNG to POST /record/cover, which keeps the
+// first a take is sent: another page's, sent first, is the one kept. Asked
+// once a take, and never in the way of anything: nothing waits for it and
+// nothing is said of it, only kept (`state.cover`) for the tests.
+const coversAsked = new Set();
+function takeStopped({ name, since }) {
+  if (coversAsked.has(name)) return;
+  coversAsked.add(name);
+  let frame = null;
+  document.dispatchEvent(new CustomEvent("sushi-rig:cover", { detail: { since, reply: (canvas) => { frame = canvas; } } }));
+  if (!frame) { state.cover = { name, status: null, code: "no_frame" }; return; }
+  frame.toBlob((blob) => {
+    if (!blob) { state.cover = { name, status: null, code: "no_png" }; return; }
+    sendCover(name, blob);
+  }, "image/png");
+}
+
+async function sendCover(name, blob) {
+  let status = 0, code = null;
+  try {
+    const response = await fetch(R.coverCall(name), { method: "POST", cache: "no-store", body: blob,
+      headers: { "x-sushi-rig-page": PAGE_ID, "content-type": "image/png" } });
+    status = response.status;
+    try { code = (await response.json()).code || null; } catch { /* not JSON */ }
+  } catch { /* the agent did not answer: no cover from here */ }
+  state.cover = { name, status, code };
+  kick();
+  // The Takes tab, if it shows, read the list before the cover was written.
+  if (status === 200 && (state.player.open || deskLibTab() === "takes")) readTakes();
 }
 
 // After a gesture that changes the rig's structure, or a change the agent
@@ -4142,6 +4186,8 @@ function deskLeftPlates(regions) {
   // The meters (#139), one a stem, drawn in place (`drawDeskMeters`).
   regions.recMeters = h("span", { class: "desk-rec-meters", role: "group", "aria-label": "Levels" });
   regions.recFoot = box("desk-rec-foot");
+  // The last take's cover (#228) is the well's own ground, under a shade
+  // (`deskRecCover`): nothing is added to the well, so nothing in it moves.
   regions.recWell = h("div", { class: "desk-well desk-rec-well", role: "group", "aria-label": "Take" },
     regions.recState, h("span", { class: "desk-rec-mid" }, regions.recTime, regions.recMeters), regions.recFoot);
   // Pressed, the well opens Takes in the panel (the plan's pull request 12),
@@ -4232,12 +4278,13 @@ function renderDeskLeft(regions) {
   const rec = deskRecordView();
   deskText(regions.recState, rec.word);
   regions.recWell.dataset.tone = rec.tone;
-  regions.recWell.title = rec.title;
+  regions.recWell.title = [rec.title, rec.cover ? rec.cover.title : null].filter(Boolean).join("\n");
   deskText(regions.recFoot, rec.foot);
   regions.recFoot.dataset.tone = rec.footTone;
   regions.recFoot.title = rec.footTitle;
   deskLeftKey(regions.rec, rec.key);
   regions.rec.classList.toggle("recording", rec.recording);
+  deskRecCover(regions.recWell, rec.cover);
   const result = state.recordResult;
   if (result) {
     actResult({ id: actId(result, "k"), ok: !!result.ok, title: result.title,
@@ -4247,6 +4294,31 @@ function renderDeskLeft(regions) {
   metersFollow();
   drawDeskMeters();
   tickElapsed();
+}
+
+// The last take's cover (#228) as the Record well's ground (style.css lays
+// a shade over it, so the well's words read as before), or none. Set only
+// when it changes, so a poll never asks for the picture again.
+function deskRecCover(well, cover) {
+  const src = cover ? cover.src : "";
+  if (well.dataset.coverSrc !== src) {
+    well.dataset.coverSrc = src;
+    if (src) well.style.setProperty("--cover", `url("${src}")`);
+    else well.style.removeProperty("--cover");
+  }
+  well.dataset.cover = String(!!src);
+}
+
+// The chosen take's cover in Takes (#228), set only when it changes.
+function deskTakeCover(box, img, cover) {
+  const src = cover ? cover.src : "";
+  if (img.dataset.src !== src) {
+    img.dataset.src = src;
+    if (src) img.src = src; else img.removeAttribute("src");
+  }
+  box.hidden = !src;
+  const title = cover ? cover.title : "";
+  if (box.title !== title) box.title = title;
 }
 
 // The Tuner plate, in place, ten times a second as the stage's is.
@@ -7334,10 +7406,13 @@ function deskLibraryBody() {
   t.pick = h("div", { class: "desk-lib-pick" });
   t.read = key("t:read", "desk-lib-wide");
   t.says = says();
+  // The chosen take's cover (#228), where it has one.
+  t.coverImg = h("img", { class: "desk-take-cover-img", alt: "" });
+  t.cover = h("span", { class: "desk-take-cover", hidden: true }, t.coverImg);
   t.stems = h("ul", { class: "desk-lib-list desk-stems", "aria-label": "Stems" });
   t.el = h("div", { class: "desk-lib-tab", "data-tab": "takes" },
     section("Folder", "folder", row(t.well, t.open)),
-    section("Takes", "takes", row(t.pick, t.read), t.says, t.stems));
+    section("Takes", "takes", row(t.pick, t.read), t.says, t.cover, t.stems));
 
   // Pedals (the plan's pull request 12): the old rack's PEDALS, the device
   // and its state, each control and what it does, its light and value.
@@ -7880,6 +7955,8 @@ function deskTakesDraw(lib, views) {
   // Rebuilt only when the take chosen or its stems change, so a stem that
   // is playing is never rebuilt by a poll.
   const take = v.chosen;
+  deskTakeCover(t.cover, t.coverImg, take && take.cover
+    ? { src: take.cover, title: `${take.name}: a frame of the visualiser as the take stopped` } : null);
   deskLibPatch(t.stems, JSON.stringify(take ? [take.name, take.stems] : null), () => (!take ? null
     : take.stems.map((st) => h("li", { class: "desk-lib-item desk-stem", "data-file": st.file },
       h("span", { class: "desk-lib-name desk-stem-name", title: st.file }, st.label),

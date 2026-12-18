@@ -70,6 +70,8 @@ const state = {
   broken: null,            // why it cannot be made here, the same
   lost: 0,                 // WebGL contexts the browser took away
   reopened: 0,             // inputs heard again after one ended: for the tests
+  kept: null,              // the last frame drawn before it went: {canvas, at (Date.now)}, for a cover (#228)
+  covers: 0,               // frames given for a cover: for the tests
 };
 
 // ---------------------------------------------------------------- what the page is
@@ -260,8 +262,51 @@ async function start(now = false) {
   drawSettings();
 }
 
+// ---------------------------------------------------------------- a take's cover (#228)
+// When a take stops, app.js asks for a frame ("sushi-rig:cover", `{since,
+// reply}`). The visualiser drawing now gives the frame it draws. Gone (the
+// player came back to the page, most often to press Stop, which is a press
+// the visualiser itself takes), it gives the last frame it drew before it
+// went, if that was during the take (`since`, by Date.now). Nothing is drawn
+// for it that was not already on the screen: a visualiser that did not show
+// during the take, or is switched off, gives none, and there is no cover.
+
+function drawing() {
+  return state.phase === "shown" && !!state.session && state.session.stats().drawing;
+}
+
+// The frame showing, kept as the visualiser goes (a close, a tab hidden).
+function keepFrame() {
+  if (!drawing()) return;
+  try {
+    const canvas = state.session.snapshot(R.COVER_SIDE);
+    if (canvas) state.kept = { canvas, at: Date.now() };
+  } catch { /* no frame to keep: no cover from it */ }
+}
+
+function coverFrame(since) {
+  if (!state.settings.on) return null;
+  if (drawing()) {
+    try {
+      const canvas = state.session.snapshot(R.COVER_SIDE);
+      if (canvas) return canvas;
+    } catch { /* the kept one, if any */ }
+  }
+  const kept = state.kept;
+  return kept && Number.isFinite(since) && kept.at >= since ? kept.canvas : null;
+}
+
+document.addEventListener("sushi-rig:cover", (event) => {
+  const d = event.detail || {};
+  if (typeof d.reply !== "function") return;
+  const frame = coverFrame(d.since);
+  if (frame) state.covers += 1;
+  d.reply(frame);
+});
+
 // Put the page back. `atOnce`: no press to wait out.
 async function close(atOnce = false) {
+  keepFrame();
   state.generation += 1;
   if (state.phase === "off") return;
   if (state.phase !== "closing") state.closingSince = performance.now();
@@ -381,7 +426,7 @@ setInterval(() => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) letGo();
   if (!state.session || state.phase !== "shown") return;
-  if (document.hidden) { T.release(); state.session.stop(); return; }
+  if (document.hidden) { keepFrame(); T.release(); state.session.stop(); return; }
   const generation = state.generation;
   import("./visualiser.js").then((V) => listenAndRun(V, generation)).catch((error) => {
     state.error = `The visualiser could not hear the input again: ${error && error.message || error}`;
@@ -565,5 +610,6 @@ window.sushiRigVisualiser = () => ({
   idle: state.settings.idle, on: state.settings.on, look: state.settings.look, pick: state.pick, held: [...state.held],
   due: state.due, attempts: state.attempts, tripped: state.tripped, broken: state.broken, lost: state.lost,
   reopened: state.reopened, tap: { holding: T.isHolding(), reason: T.reason(), page: T.page },
+  kept: state.kept ? { at: state.kept.at, side: state.kept.canvas.width } : null, covers: state.covers,
   session: state.session ? state.session.stats() : null,
 });
