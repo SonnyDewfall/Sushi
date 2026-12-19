@@ -12059,11 +12059,42 @@ unchanged: a stated `clock:` device would be a format change for the owner
 to decide. 8 mutants, all killed. Not tried on the rig or with a USB
 microphone. *(2026-12-19)*
 
-**A play-log test waits for the sample that counts its requests.**
+The review found the guitar's device told by name alone, the old match of a
+node's name starting with the client's and a space: with generic names a
+microphone called "USB Audio Device" counted as an interface called "USB
+Audio", and a rig it clocked read as ok. The guitar's device is now
+PipeWire's `device.id` (`doctor.device_key`, else the node's `node.name`),
+read off the nodes whose names equal one the file gives it
+(`doctor.devices_named`), so any node of that device, its playback too, is
+its clock and a node of another device is not; where no node has the exact
+name the name match stands. Tested with the capture's two devices given
+generic names, the mic named and not, and with the iD14's playback node as
+the driver; 4 more mutants, all killed, and the 8 above rerun against the new
+code, all killed. Not tried with a real USB microphone, whose `device.id`
+and names are only what a USB audio device's usually are. *(2026-12-19)*
+
+**The play log's stop loses no line (#384's review).**
 `test_a_rig_up_for_a_few_samples_writes_well_formed_lines` failed now and
-then: it waited for any four samples, but a request is counted into the next
-sample to take the counts, so under load its three requests could end after
-the fourth and no sample said them (shown by making them late: `0 >= 3`). It
-now waits for the second sample after they end. That this was the failure
-seen is an inference: the failing assertion was not recorded, and it did not
-fail again here in 45 runs. *(2026-12-19)*
+then with `3 >= 4`. The cause, found in review: `PlayLog.stop` cancels the
+sampling task, and when that task was inside `_flush` it had already taken
+the lines off the queue and was waiting on the thread that writes them;
+cancelled, a write that had not yet started was dropped with its lines. Each
+write is now its own task (`PlayLog._write`), awaited through
+`asyncio.shield` so a cancelled flush does not cancel it, and each waits for
+the write before it, so `stop`'s own flush, `agent_stop` in it, lands after
+any write under way and last. Chained rather than putting the lines back on
+the queue on cancellation: a write already under way may still land, and its
+lines put back would be written twice. `stop` now also cancels a pending
+delayed flush, whose lines its own flush then writes. A test with one writer
+thread kept busy stops the log while a write waits its turn and wants every
+line, in order (before the fix it got `['agent_stop']`); another wants
+`agent_stop` after a write that was under way. 3 mutants (no shield, no
+chain, the old flush), all killed.
+
+The test itself waits for the second sample after its requests end, not for
+any four (a request is counted into the next sample to take the counts, so a
+sample under way may already have taken them), and fails after 30 s rather
+than hanging if the samples stall: pytest-timeout is not installed here.
+The `3 >= 4` failure was the reviewer's, under full CPU load: 4 runs in 25
+before the wait was changed, 2 in 25 after, none in 30 with the write
+shielded. Not run on the rig. *(2026-12-19)*

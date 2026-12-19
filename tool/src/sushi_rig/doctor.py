@@ -178,6 +178,24 @@ def _answers_to(names: set[str], clients: set[str]) -> bool:
         name.startswith(f"{client} ") for name in names for client in clients)
 
 
+def device_key(props: dict) -> Any:
+    """What one device's nodes share and no other device's do: PipeWire's
+    `device.id` (the iD14's capture and playback nodes have one between
+    them), else the node's own `node.name`, else None."""
+    device = props.get("device.id")
+    return device if type(device) is int else props.get("node.name")
+
+
+def devices_named(nodes: dict[int, dict], clients: set[str]) -> set[Any]:
+    """The devices (`device_key`) of the nodes known *exactly* by one of
+    `clients`: a machine file's client is a node's `node.nick` or card
+    name, as the JACK client name comes from it. Exactly, so a generic
+    "USB Audio" is not "USB Audio Device" (#384's review)."""
+    keys = {device_key(props) for props in nodes.values() if driver_names(props) & clients}
+    keys.discard(None)
+    return keys
+
+
 def driver_names(props: dict) -> set[str]:
     """Every name a node might be recognised by, for matching against the
     machine file. Generous on purpose, the same way `live_node_names` is: the
@@ -259,13 +277,24 @@ def check_clock_driver(nodes: dict[int, dict], clients: set[str], guitar: set[st
             f"file names; it has no {GUITAR_ROLE} role, so any device it names "
             f"was accepted as the rig's clock",
         )
-    if guitar is not None and _answers_to(names, guitar):
+    # The guitar's device by a property only it has (`devices_named`) where
+    # the graph shows a node by its exact name; else by name, as before. A
+    # driver of another device then counts as named only by a device the
+    # file names other than the guitar's.
+    devices = devices_named(nodes, guitar) if guitar is not None else set()
+    if devices:
+        guitars = device_key(driver) in devices
+        named = _answers_to(names, clients - guitar)
+    else:
+        guitars = guitar is not None and _answers_to(names, guitar)
+        named = _answers_to(names, clients)
+    if guitar is not None and guitars:
         return Check(
             "clock-driver", OK,
             f"the rig is clocked by {describe_node(driver)}, the device the machine "
             f"file's {GUITAR_ROLE} is on",
         )
-    if guitar is not None and _answers_to(names, clients):
+    if guitar is not None and named:
         return Check(
             "clock-driver", FAULT,
             f"the rig is clocked by {describe_node(driver)}, a device the machine file "

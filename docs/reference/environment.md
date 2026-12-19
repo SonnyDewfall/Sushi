@@ -157,8 +157,14 @@ Another device the file names, such as a USB microphone on a role of its
 own, has its own clock: a rig it clocks is resampled to it and inherits its
 xruns, so that is a fault naming both devices, as a device the file does not
 name at all (the webcam) is. A machine file with no `guitar-in` accepts any
-device it names, and the line says so. Tested against the 2026-10-26 capture
-with its fields moved, not yet with a USB microphone on the rig.
+device it names, and the line says so. The guitar's device is told by
+PipeWire's `device.id`, read off the nodes whose names equal a name the
+file gives it, so a microphone called "USB Audio Device" is not taken for an
+interface called "USB Audio", and the interface's playback node, if it is the
+one chosen, counts as the guitar's clock; where no node has the exact name,
+the match by name (a node's name starting with the client's and a space)
+stands as before. Tested against the 2026-10-26 capture with its fields
+moved, not yet with a USB microphone on the rig.
 
 Three states, and the third is the point: a check that *could not run* is
 reported as `unchecked`, never as a pass. Most of these questions need PipeWire

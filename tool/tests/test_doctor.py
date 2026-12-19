@@ -307,6 +307,61 @@ def test_a_rig_clocked_by_another_device_the_machine_file_names_is_a_fault_namin
     assert old.state == OK, "without the guitar's device it is accepted, as said next"
 
 
+def generic_usb_names(driver: int) -> dict[int, dict]:
+    """The capture with both devices given generic names, the iD14 "USB
+    Audio" and the webcam "USB Audio Device", and the rig clocked by
+    `driver`. Names a USB microphone and interface may well have."""
+    nodes = nodes_with({"node.driver-id": driver})
+    nodes[AUDIENT_ID].update({"node.nick": "USB Audio", "api.alsa.card.name": "USB Audio",
+                              "node.description": "USB Audio Multichannel"})
+    nodes[WEBCAM_ID].update({"node.nick": "USB Audio Device", "api.alsa.card.name": "USB Audio Device",
+                             "node.description": "USB Audio Device Analog Stereo"})
+    return nodes
+
+
+@pytest.mark.parametrize("clients", [{"USB Audio"}, {"USB Audio", "USB Audio Device"}],
+                         ids=["the mic not named", "the mic named"])
+def test_a_generic_named_device_is_not_taken_for_the_guitars_by_its_name_beginning_alike(clients):
+    """#384's review: "USB Audio Device" begins with "USB Audio", and the
+    name match took a rig clocked by the mic as clocked by the guitar's
+    interface. The guitar's device is told by its device id."""
+    guitar = {"USB Audio"}
+    assert doctor.check_clock_driver(generic_usb_names(AUDIENT_ID), clients, guitar=guitar).state == OK
+    check = doctor.check_clock_driver(generic_usb_names(WEBCAM_ID), clients, guitar=guitar)
+    assert check.state == FAULT and "USB Audio Device Analog Stereo" in check.message
+    if "USB Audio Device" in clients:
+        assert "a device the machine file names but not the one its guitar-in is on (USB Audio)" in check.message
+    else:
+        assert "which is not a device the machine file names (USB Audio)" in check.message
+
+
+def test_a_device_whose_nodes_the_graph_does_not_name_exactly_is_still_matched_by_name():
+    """Where no node is known exactly by the guitar's client, its device
+    cannot be told by id, and the name match stands as it was."""
+    nodes = nodes_with({"node.driver-id": AUDIENT_ID})
+    for props in nodes.values():  # each of the iD14's nodes, its capture and its playback
+        if props.get("device.id") == nodes[AUDIENT_ID]["device.id"]:
+            props.update({"node.nick": "Audient iD14 Pro", "api.alsa.card.name": "Audient iD14 Pro"})
+    assert doctor.devices_named(nodes, {"Audient iD14"}) == set()
+    check = doctor.check_clock_driver(nodes, CLIENTS, guitar=CLIENTS)
+    assert check.state == OK and "guitar-in is on" in check.message
+
+
+AUDIENT_PLAYBACK_ID = 231  # the iD14's playback node in the capture: its device id, another node.name
+
+
+def test_the_guitars_device_clocks_the_rig_through_a_node_the_machine_file_does_not_name():
+    """A machine file may name the iD14 by its capture node's description;
+    its playback node answers to neither that nor the nick, yet is the same
+    device and so the same clock. The device id is what says so."""
+    guitar = {"Audient iD14 Multichannel"}
+    nodes = nodes_with({"node.driver-id": AUDIENT_PLAYBACK_ID})
+    assert nodes[AUDIENT_PLAYBACK_ID]["device.id"] == nodes[AUDIENT_ID]["device.id"]
+    assert not doctor.driver_names(nodes[AUDIENT_PLAYBACK_ID]) & guitar
+    check = doctor.check_clock_driver(nodes, guitar, guitar=guitar)
+    assert check.state == OK and "guitar-in is on" in check.message
+
+
 def test_with_no_guitar_role_any_named_device_may_clock_the_rig_and_it_says_so():
     clients = doctor.interface_clients({"vocal-in": ["Audient iD14:capture_AUX1"],
                                         "mic2-in": [f"{WEBCAM_CLIENT}:capture_MONO"]})

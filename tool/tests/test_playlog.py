@@ -687,6 +687,80 @@ def test_a_restart_that_brought_the_rig_back_logs_why_as_well_as_what_became_of_
     assert "cause" not in json.loads(log._pending[-1]) and log._started_here is False
 
 
+def test_a_stop_while_a_write_waits_its_turn_loses_no_line_and_keeps_their_order(tmp_path):
+    """#384's review: `stop` cancelled the sampling task while its flush,
+    the lines already taken off the queue, waited for a thread to write
+    them. A write not yet begun was cancelled with it, and the log lost its
+    last lines (seen as 3 samples of 4 under full load). Here the one thread
+    is held busy, so the flush's write waits its turn when `stop` comes."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    log = PlayLog(tmp_path / "logs", say=lambda m: None, today=lambda: DAY, scrub=Scrubber(None, []))
+
+    async def go():
+        loop = asyncio.get_running_loop()
+        pool = ThreadPoolExecutor(max_workers=1)
+        loop.set_default_executor(pool)
+        log._loop = loop
+        release = threading.Event()
+        busy = loop.run_in_executor(None, release.wait, 30.0)  # the one thread, busy
+        log._queue({"type": "event", "t": "x", "event": "one"})
+        log._queue({"type": "event", "t": "x", "event": "two"})
+        log._task = asyncio.ensure_future(log._flush())  # as the sampling task, flushing
+        deadline = time.monotonic() + 10.0
+        while log._pending:
+            assert time.monotonic() < deadline, "the flush never took its lines"
+            await asyncio.sleep(0.01)
+        stopping = asyncio.ensure_future(log.stop())
+        while not log._task.done():
+            assert time.monotonic() < deadline, "stop never cancelled the sampling task"
+            await asyncio.sleep(0.01)
+        release.set()
+        await asyncio.wait_for(stopping, 10.0)
+        await busy
+
+    asyncio.run(go())
+    events = [line.get("event") for line in written(tmp_path) if line["type"] == "event"]
+    assert events == ["one", "two", "agent_stop"]
+
+
+def test_a_write_waits_for_the_one_before_it_so_agent_stop_is_last(tmp_path):
+    """The other half of that fix: with a thread for each, a later write
+    (stop's) could land before an earlier one still writing. Each waits for
+    the one before. The pause before the first is let go gives an unordered
+    write the time to land first; with the order kept it changes nothing."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    log = PlayLog(tmp_path / "logs", say=lambda m: None, today=lambda: DAY, scrub=Scrubber(None, []))
+    real, entered, release = log.writer.write, threading.Event(), threading.Event()
+
+    def write(lines):
+        if not entered.is_set():
+            entered.set()
+            release.wait(30.0)
+        return real(lines)
+
+    log.writer.write = write
+
+    async def go():
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=4))
+        log._loop = loop
+        log._queue({"type": "event", "t": "x", "event": "one"})
+        log._task = asyncio.ensure_future(log._flush())
+        assert await asyncio.to_thread(entered.wait, 10.0), "the first write never began"
+        stopping = asyncio.ensure_future(log.stop())
+        await asyncio.sleep(0.2)
+        release.set()
+        await asyncio.wait_for(stopping, 10.0)
+
+    asyncio.run(go())
+    events = [line.get("event") for line in written(tmp_path) if line["type"] == "event"]
+    assert events == ["one", "agent_stop"]
+
+
 def test_the_queue_drops_its_oldest_past_its_most_and_counts_them(tmp_path, monkeypatch):
     monkeypatch.setattr(playlog, "QUEUE_MAX", 3)
     log = PlayLog(tmp_path, say=lambda m: None, today=lambda: "2026-12-05")
