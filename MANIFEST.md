@@ -12015,6 +12015,37 @@ pedal, or a page that reads any of this. *(2026-12-17)*
 
 Mutants for these: 7 tried, all killed. *(2026-12-17)*
 
+**The rig's lid lock said beside a desktop's, and no login name said
+(#349's laptop run).** With GNOME's gsd-power holding a `handle-lid-switch`
+inhibitor beside the rig's sleep lock, doctor's `lid` check (and so
+`/health`'s `agent.lid`) named only the desktop. It now says the rig's lock
+holds the lid switch first and names the desktop after it, with who wins as
+logind's documentation gives it (logind.conf(5), systemd.io's "Inhibitor
+Locks", org.freedesktop.login1(5)): any holder stops logind acting on the
+lid, the desktop does what its own power settings say, and a suspend it then
+asks for is refused by the lock's `sleep` block from systemd 257, not before
+for the lock's own user. The remedy says to set the desktop not to suspend
+on the lid and to check `systemctl --version`. gsd-power gives the user's
+login as its `who`: a holder named by this login is said as "a program of
+this login's session", and the play log's `Scrubber` now takes the login's
+names (`USER`, `LOGNAME`, the uid's) out as `<user>`, whole tokens of three
+letters or more, not `root` nor the log's own words, from every line and
+every bundle; it did not before (home and host only). Tests use fake names;
+13 mutants, all killed; the non-UI suite passes run as a named login. Not
+tried with a real logind, GNOME or KDE. *(2026-12-17)* **Review (#381):** a login
+that is a short word wrecked the log: with `rig`, the key `rig` became
+`<user>`, `rig_seen` `<user>_seen` and `sushi-rig` `sushi-<user>`. Keys now
+keep login-sized words except in maps of names; a login that is one of the
+log's words (`playlog.log_words`), all digits, `user` or `host` is not taken
+out; a login's token edges take in `_`; scrubbing twice is scrubbing once (a
+login `user` wrote `<<user>>` on a bundle's second pass), and a host called
+`user` or `host` is not taken out either. The rig's own lock keeps its name
+in the lid check whatever the login is called. Run under the logins `root`,
+`rig`, `max`, `why`, `user`, `host` and `1000`; 10 more mutants, all killed.
+Left as it was: with `ListInhibitors` failing while logind says the lid
+switch is held, the holder is still said as "a desktop program", which may
+be the rig's own lock. *(2026-12-19)*
+
 **qpwgraph's watch overlaps the rest of the start, and the start's polls
 are tightened (rig review of 4 Dec, C2).** *Before:* a start ran in order: qpwgraph started and then watched for
 1.5 s before anything else (the check for #14, where it exits silently

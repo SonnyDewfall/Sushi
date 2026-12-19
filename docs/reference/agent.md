@@ -236,9 +236,21 @@ the first, and starts a new look on a thread of its own, one at a time, on
 the first `/health` 30 s or more after the last look, or the first after the
 sleep lock starts or goes. A look is up to four `busctl` calls, each allowed
 5 s; one that fails is `unchecked`, saying why. With the lock held the check
-says so; a desktop that holds the lid switch too is still named, on the
-reading that its own setting may still act, which is **unverified**: no
-desktop has been tried. **Not yet tried on the rig**: in particular whether
+says so first, and a desktop that holds the lid switch too is named after it
+(on the laptop GNOME's gsd-power held one beside the lock, and the check named
+only the desktop). Who wins when both hold it, from logind's documentation
+(logind.conf(5), `HandleLidSwitch=`; systemd.io's "Inhibitor Locks";
+org.freedesktop.login1(5), `Inhibit()`), not tried: while any
+`handle-lid-switch` block lock is held logind does nothing on the lid, so
+neither outranks the other, and the desktop holding one does what its own
+power settings say. A suspend it asks for then meets the lock's `sleep`
+block, which refuses it from systemd 257 unless the desktop asks to skip
+inhibitors; before 257 a block lock did not bind the user who holds it, so a
+desktop running as the rig's user gets through. The check says this and tells
+the player to set the desktop not to suspend on the lid. A holder logind
+lists by this login's name (gsd-power gives the user's) is said as "a program
+of this login's session", so the login name is not in `/health`, doctor or
+the play log. **Not yet tried on the rig**: in particular whether
 polkit grants the lock to the agent running as a user service, which is in
 no login session.
 
@@ -2701,13 +2713,21 @@ first seen (a restart while a page is open) is not used for it: the old
 Sushi's cumulative counts would read as the new one's xruns.
 
 **Private.** Machine files are named after the host, so no line holds one's
-name. The home folder (written `~`) and the host's names (`<host>`, in any
-case, as a whole token only) are taken out of every value as it is queued,
+name. The home folder (written `~`), the host's names (`<host>`) and the
+login's names (`<user>`: its user's, `USER` and `LOGNAME`, three letters or
+more, not `root`), each in any case and as a whole token only, are taken out
+of every value as it is queued,
 failure reasons, `pw-dump`'s errors and what is written as its `repr`
 included, from each file's first `meta`, and again from each file `--bundle`
 packs. A host named as a process or node the log writes about (`sushi`,
 `carla`, `pipewire`, a node pw-top lists) is left alone, so the log keeps its
-own words.
+own words. So is a login that is one of the log's words (`rig`, `why`, `max`:
+each word of `playlog.py`'s strings, `playlog.log_words`), all digits, or
+`user` or `host`, and a login is never taken out of a word it is joined to by
+`_` (`rig_seen`). A key keeps its login-sized words, since keys are the log's
+own, except in a map of names (`children`, `tracks`, `plugins_by_track`,
+`nodes`, `procs`, `scheduling`, `http`). Scrubbing a line twice, as a bundle
+does, leaves it as once.
 
 **What it costs.** No process is left running and no client joins the audio
 graph: a sample is reads of `/proc` for the rig's known processes (found once

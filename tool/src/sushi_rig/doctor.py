@@ -1155,6 +1155,30 @@ def check_lid(environment: Environment) -> Check:
 
     holders = tuple(h for h in environment.lid_inhibitors or () if h != SLEEP_LOCK_WHO)
     locked = SLEEP_LOCK_WHO in (environment.lid_inhibitors or ())
+    if locked and holders:
+        # Both (the laptop run of #349: GNOME's gsd-power held one beside the
+        # rig's, and this said only the desktop's). logind's documentation
+        # (logind.conf, HandleLidSwitch=; systemd.io/INHIBITOR_LOCKS):
+        # while any handle-lid-switch block lock is held, logind takes no
+        # action on the lid, so neither lock outranks the other, and the
+        # desktop that holds one does its own handling. A suspend it then
+        # asks for is held off by the rig's sleep block from systemd 257
+        # (unless it asks to skip inhibitors, which polkit must allow);
+        # before 257 a block lock did not bind the user who holds it, who
+        # is the desktop's user on a laptop played as its owner
+        # (org.freedesktop.login1(5), "Inhibit()" and "block-weak").
+        return Check(
+            "lid", OK,
+            "the rig's sleep lock holds the lid switch and sleep while the rig is up, so logind does "
+            f"nothing when the lid closes ({said} are not used); {', '.join(holders)} holds the lid "
+            "switch too (a handle-lid-switch inhibitor), so the desktop's own power settings decide "
+            "what closing the lid does. If they suspend, the rig's sleep lock refuses that on systemd "
+            "257 and later (unless the desktop asks logind to skip inhibitors); an older logind lets a "
+            "suspend asked for by the rig's own user through",
+            "to be sure the rig plays on with the lid closed, set the desktop not to suspend on it "
+            "(KDE: System Settings, Power Management, \"When laptop lid closed\"; GNOME: Settings, Power), "
+            f"and check `systemctl --version`; see {LID_GUIDE}",
+        )
     if holders:
         # A desktop program has taken the lid from logind (review of PR
         # #185): what HandleLidSwitch says does not happen; its setting does.
@@ -1304,18 +1328,33 @@ def _lid_inhibitors() -> tuple[str, ...] | None:
                                 capture_output=True, text=True, check=False, timeout=5.0)
     except (OSError, subprocess.SubprocessError):
         return None
-    return lid_inhibitors_from(listed.stdout if listed.returncode == 0 else "") or ("a desktop program",)
+    from .playlog import login_names
+
+    return lid_inhibitors_from(listed.stdout if listed.returncode == 0 else "", login_names()) or (
+        "a desktop program",)
+
+
+# What a holder that names itself by this login's name is called instead
+# (`playlog.login_names`): GNOME's gsd-power gave the user's login as its
+# `who` on the laptop (#349), and the lid's message goes to /health, doctor
+# and the play log.
+LOGIN_SESSION_WHO = "a program of this login's session"
 
 
 _INHIBITOR = re.compile(r'"((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)" "(?:[^"\\]|\\.)*" "((?:[^"\\]|\\.)*)" \d+ \d+')
 
 
-def lid_inhibitors_from(text: str) -> tuple[str, ...]:
+def lid_inhibitors_from(text: str, logins: frozenset[str] = frozenset()) -> tuple[str, ...]:
     """Who holds a block `handle-lid-switch` inhibitor, from `busctl call
     ... ListInhibitors`, which prints `a(ssssuu) N "what" "who" "why"
-    "mode" uid pid ...`. Pure."""
+    "mode" uid pid ...`; one that gives one of `logins` as its name is
+    `LOGIN_SESSION_WHO`, so no login name is said, except the rig's own
+    lock's (a login called `sushi-rig` is still the lock's). Pure."""
+    from .rig import SLEEP_LOCK_WHO
+
     who = []
     for what, name, mode in _INHIBITOR.findall(text):
+        name = LOGIN_SESSION_WHO if name in logins and name != SLEEP_LOCK_WHO else name
         if mode == "block" and "handle-lid-switch" in what.split(":") and name not in who:
             who.append(name)
     return tuple(who)
