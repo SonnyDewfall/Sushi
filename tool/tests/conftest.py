@@ -259,9 +259,11 @@ def desk_skin(request):
     else:
         assert not glass, f"run in Rack, and a page asked for Glass's sheet: {glass}"
     # Applied: the sea under every page drawn in Glass on a laptop's width,
-    # and under none other; and at least one page read so.
+    # and under none other (a run at a phone's width is Rack's paint, Glass
+    # chosen or not); and, where a page was read at a laptop's width, at
+    # least one read so.
     desk = [d for d in drawn if d["skin"]]
     wrong = [d for d in desk if d["sea"] != (skin == "glass" and d["skin"] == "glass" and d["width"] > 932)]
     assert wrong == [], f"run in {skin}, and a page drawn so: {wrong}"
-    if skin == "glass":
+    if skin == "glass" and any(d["width"] > 932 for d in desk):
         assert any(d["sea"] for d in desk), f"run in Glass, and no page was seen drawn in it: {drawn}"
