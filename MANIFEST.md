@@ -12097,4 +12097,16 @@ sample under way may already have taken them), and fails after 30 s rather
 than hanging if the samples stall: pytest-timeout is not installed here.
 The `3 >= 4` failure was the reviewer's, under full CPU load: 4 runs in 25
 before the wait was changed, 2 in 25 after, none in 30 with the write
-shielded. Not run on the rig. *(2026-12-19)*
+shielded. Not run on the rig.
+
+That chain broke CI on 3.11: a test runs one log under two `asyncio.run`s,
+and the second's first write waited on the first loop's last write, a task
+of a loop closed by then (`Event loop is closed`; 3.14 refuses it too, 3.13
+let it by). A write now waits only for one still running in its own loop: a
+finished one has nothing to wait for, and one of another loop never finishes
+in this one. A test runs a log under three loops, the last after a write
+left pending in a loop since closed, and wants every line; it fails without
+the check on 3.11, 3.13 and 3.14. Dropping the finished-write half of the
+check alone changes nothing a test can see (a finished write of this loop
+is waited for at once, one of another loop is caught by the loop half), so
+that mutant survives as equivalent. *(2026-12-19)*

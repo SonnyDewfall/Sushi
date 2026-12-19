@@ -1244,8 +1244,16 @@ class PlayLog:
         still waiting for a thread was dropped with its lines (#384's
         review). Chained rather than put back on the queue, since a write
         already under way may still land: put back, its lines would be
-        written twice."""
+        written twice.
+
+        Only a write still running in this loop is waited for: one already
+        done has nothing to wait for (and a task of a loop since closed
+        cannot be awaited at all, which is what a second `asyncio.run` on
+        the same log met), and one left running in another loop will never
+        finish in this one."""
         before = self._writing
+        if before is not None and (before.done() or before.get_loop() is not asyncio.get_running_loop()):
+            before = None
 
         async def write() -> None:
             if before is not None:

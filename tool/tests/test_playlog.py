@@ -761,6 +761,33 @@ def test_a_write_waits_for_the_one_before_it_so_agent_stop_is_last(tmp_path):
     assert events == ["one", "agent_stop"]
 
 
+def test_a_log_run_again_in_a_new_loop_writes_without_waiting_on_the_old_ones_writes(tmp_path):
+    """#384's CI: chaining each write onto the one before broke a log used
+    under a second `asyncio.run`, whose first write waited on a task of the
+    first loop, closed by then (3.11 and 3.14 refused it, 3.13 let it by).
+    A write done needs no waiting for, and one of another loop cannot be
+    waited for here: one left pending in a closed loop stands for that, and
+    fails on every Python without the check."""
+    log = PlayLog(tmp_path / "logs", say=lambda m: None, today=lambda: DAY, scrub=Scrubber(None, []))
+
+    async def flush(event):
+        log._loop = asyncio.get_running_loop()
+        log._queue({"type": "event", "t": "x", "event": event})
+        await asyncio.wait_for(log._flush(), 10.0)
+
+    asyncio.run(flush("one"))
+    assert log._writing is not None and log._writing.done()
+    asyncio.run(flush("two"))
+    gone = asyncio.new_event_loop()
+    try:
+        log._writing = gone.create_future()  # a write that never finished, its loop closed
+    finally:
+        gone.close()
+    asyncio.run(flush("three"))
+    events = [line.get("event") for line in written(tmp_path) if line["type"] == "event"]
+    assert events == ["one", "two", "three"]
+
+
 def test_the_queue_drops_its_oldest_past_its_most_and_counts_them(tmp_path, monkeypatch):
     monkeypatch.setattr(playlog, "QUEUE_MAX", 3)
     log = PlayLog(tmp_path, say=lambda m: None, today=lambda: "2026-12-05")
