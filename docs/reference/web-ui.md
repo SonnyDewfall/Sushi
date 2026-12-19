@@ -2378,7 +2378,13 @@ of the visualiser, 512 px square, the middle of what it showed, scaled.
   answer that says the take it last saw running is running no longer
   (`R.takeEnded`), however it stopped (this page's Stop, another device's, a
   rig stop or switch that finished it). An answer that failed is not taken
-  for a stop. A page that never saw the take running asks nothing.
+  for a stop, nor is one that says the recorder did not answer
+  (`unavailable` with `no_recorder` or `recorder_timeout`): the take may
+  be running still, and a missed poll taken for a stop sent the cover
+  early, to be refused, and left the real stop unasked. The run's own
+  `unavailable` answers (no rig, an old run) are a stop: the agent finishes
+  a take before the rig goes down. A page that never saw the take running
+  asks nothing.
 - **Which frame** (screensaver.js, `coverFrame`). The visualiser drawing at
   that moment gives the frame it is drawing. Put away by then, it gives the
   last frame it drew before it went, if it went while the take was running:

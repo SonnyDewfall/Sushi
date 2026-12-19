@@ -12103,7 +12103,10 @@ not the name, so a take started (or started and stopped) under the same name
 while a cover was arriving never gets it. A page asks once a take, by its
 name and when it began, so a retake under the same name on a page left open
 is asked too, and a cover's address carries which cover it is (`?v=`, the
-file's inode and time), so the page then shows the new one. The owner chose the visualiser's frame over a picture drawn from
+file's inode and time), so the page then shows the new one. A GET /record
+answer that says the recorder did not answer (`no_recorder`,
+`recorder_timeout`) is not taken for a stop: a missed poll mid-take once
+sent the cover early, was refused, and left the take's real stop unasked. The owner chose the visualiser's frame over a picture drawn from
 the take's spectrum. **Which frame:** the visualiser is a screensaver that any
 touch puts away, and Stop on the laptop is pressed after the touch that put it
 away, so a page asked only for "a frame if it is drawing now" would give none
@@ -12127,7 +12130,7 @@ the caps and how far a body is read, the write off the loop, a take started
 or started and stopped while a cover arrived, the frame not blank, the frame
 kept and when it is given (as it closes, and as its tab is hidden), the
 page's own Stop, two pages, a retake under the same name on a page left
-open, Takes read again once the cover is written, the visualiser off, and
+open, a poll the recorder missed mid-take, Takes read again once the cover is written, the visualiser off, and
 the plate held in place; each shown failing with its change taken out, but
 the take check one, which passes either way. **Not run** on the rig, a real
 GPU or a phone: Chromium with SwiftShader passed off as a GPU, a chord for the

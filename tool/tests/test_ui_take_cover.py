@@ -53,9 +53,12 @@ def test_a_take_has_ended_when_an_answer_says_it_is_running_no_longer(blank):
     got = rigjs(blank, """
       const was = { name: "riff", elapsed: 2.5, at: 10000 };
       const ended = (a) => R.takeEnded(was, a);
+      const answer = (state, code) => ({ ok: true, status: 200, body: { state, code, reason: "x" } });
       const run = (startedAt) => R.takeEnded({ ...was, started_at: startedAt }, arg.idle).run;
       return {
         idle: ended(arg.idle), other: ended(arg.other), same: ended(arg.same), off: ended(arg.off),
+        silent: ["no_recorder", "recorder_timeout"].map((code) => ended(answer("unavailable", code))),
+        oldRun: ended(answer("unavailable", "v1")),
         failed: ended(arg.failed), none: ended(null), never: R.takeEnded(null, arg.idle),
         began: R.takeBegan(was), noTime: R.takeBegan({ name: "riff", at: 5 }),
         runs: [run("2026-12-19T21:58:00+00:00"), run("2026-12-19T21:59:00+00:00"), run(7)],
@@ -67,6 +70,8 @@ def test_a_take_has_ended_when_an_answer_says_it_is_running_no_longer(blank):
     # Which take of that name it was, so a retake is a take of its own.
     assert got["runs"] == ["2026-12-19T21:58:00+00:00", "2026-12-19T21:59:00+00:00", None]
     assert got["same"] is None, "still running"
+    assert got["silent"] == [None, None], "the recorder not answering says nothing of the take"
+    assert got["oldRun"] == got["idle"], "a run the agent does not record has no take running"
     assert got["failed"] is None and got["none"] is None, "an answer that failed says nothing of the take"
     assert got["never"] is None
     assert got["began"] == 7500 and got["noTime"] is None
@@ -356,6 +361,27 @@ def test_the_takes_tab_open_shows_the_cover_once_it_is_written(vrec, record_serv
     expect(p.locator("#desk-panel .desk-take-cover-img")).to_have_attribute("src", address(record_served, name))
     expect(p.locator("#desk-panel .desk-take-cover")).to_be_visible()
     assert v.state()["phase"] == "shown", "nothing put the visualiser away"
+
+
+def test_a_poll_the_recorder_missed_mid_take_is_not_a_stop_and_the_take_gets_its_cover(vrec, record_served):
+    """The recorder does not answer one poll while the take runs (GET
+    /record: unavailable, `no_recorder`): that is not the take stopping, so
+    nothing is sent then; the take's real stop is, and its cover is kept."""
+    v = vrec(settings={"look": "Embers"}, init=[CHORD])
+    v.shown()
+    p = v.page
+    assert agent_client.ask(record_served.url, "POST", "/record/start", {})[0] == 200
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Recording"))
+    record_served.recorder.link.down = "the recorder missed a poll"
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^No recorder"))
+    p.wait_for_timeout(300)
+    assert cover_posts(v) == [] and v.state()["covers"] == 0, "nothing sent for a missed poll"
+    record_served.recorder.link.down = None
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Recording"))
+    assert agent_client.ask(record_served.url, "POST", "/record/stop")[0] == 200
+    assert size_of(cover_of(record_served, FIRST)) == (512, 512)
+    v.until("() => sushiRigVisualiser().covers === 1")
+    assert len(cover_posts(v)) == 1, "one cover, sent at the real stop"
 
 
 def test_with_two_pages_drawing_the_first_cover_is_kept_and_the_other_refused(vrec, record_served):

@@ -3102,11 +3102,18 @@ export function takeBegan(base) {
 // no longer, by an answer that says so; null otherwise. `run` is which take
 // of that name it was (the recorder's `started_at`), so a retake under the
 // same name is another take, not one already seen. An answer that failed
-// (the agent not answering) says nothing of the take, so is not a stop.
+// (the agent not answering) says nothing of the take, so is not a stop; nor
+// is one that says the recorder did not answer (`RECORDER_SILENT`): the take
+// may be running still, and a page that took a missed poll for a stop sent
+// its cover early, was refused, and was not asked again at the real stop.
+// The other `unavailable` answers are the run's own (no rig, an old run),
+// which no take outlives: the agent finishes one before the rig goes down.
+export const RECORDER_SILENT = ["no_recorder", "recorder_timeout"];
 export function takeEnded(was, answer) {
   if (!was || typeof was.name !== "string" || !was.name) return null;
   if (!answer || !answer.ok || !answer.body) return null;
   const body = answer.body;
+  if (body.state === "unavailable" && RECORDER_SILENT.includes(body.code)) return null;
   if (body.state === "recording" && body.name === was.name) return null;
   return { name: was.name, since: takeBegan(was), run: typeof was.started_at === "string" ? was.started_at : null };
 }
