@@ -393,28 +393,82 @@ def contrast(a, b):
 
 
 def test_glass_s_focus_ring_stands_out_from_each_glow_and_the_sea():
-    """A ring drawn 2 px off a key lies in its glow, or on the glass over the
-    sea: the accent's amber was lost in a sun-lit key's (review of #374).
-    Glass's ring is 3:1 or more against the sun, lime and aqua it lights
-    keys with, and against the sea."""
+    """The accent's amber was lost in a sun-lit key's glow (review of #374).
+    Glass's ring is 3:1 or more against the named colours: the sun, lime and
+    aqua it lights keys with, and the sea. Not coral (1.49), and not the page
+    as drawn: a ring 2 px off a key lies in its glow or on the glass, a blend
+    of the two, against which it was 1.05 to 1.6 (review of #389). There it
+    is told by its hue, which no gel has."""
     names = glass_names()
     ring = names["--orchid"].strip()
     assert {name: round(contrast(ring, names[name].strip()), 2) for name in ("--sun", "--lime", "--aqua", "--sea")
             if contrast(ring, names[name].strip()) < 3} == {}
 
 
+# A focus ring is drawn in the accent by an outline (the shorthand, or its
+# colour), a border's colour or a box shadow; Glass draws each in orchid,
+# under the same selector, so it wins as the later sheet.
+ACCENT_RING = {
+    "outline-color": r"outline(?:-color)?\s*:[^;]*var\(--accent\)",
+    "border-color": r"border(?:-color)?\s*:[^;]*var\(--accent\)",
+    "box-shadow": r"box-shadow\s*:[^;]*var\(--accent\)",
+}
+
+
+def rings(css, colour):
+    """Each (selector, property) of a focus rule of `css` that draws its ring
+    in `colour` (`ACCENT_RING`'s properties, the colour swapped in)."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    found = set()
+    for block, body in re.findall(r"([^{}]+)\{([^}]*)\}", css):
+        for prop, pattern in ACCENT_RING.items():
+            if re.search(pattern.replace("--accent", colour), body):
+                found |= {(sel.strip(), prop) for sel in block.split(",") if ":focus" in sel}
+    return found
+
+
+@pytest.mark.parametrize("css, ring", [
+    (".a:focus-visible { outline: 2px solid var(--accent); }", (".a:focus-visible", "outline-color")),
+    (".a:focus-visible { outline-color: var(--accent); }", (".a:focus-visible", "outline-color")),
+    (".a:focus { border-color: var(--accent); }", (".a:focus", "border-color")),
+    (".a:focus-visible { box-shadow: 0 0 0 2px var(--accent); }", (".a:focus-visible", "box-shadow")),
+])
+def test_what_counts_as_a_ring_in_the_accent(css, ring):
+    assert rings(css, "--accent") == {ring}
+
+
 def test_glass_rings_in_orchid_wherever_style_css_rings_in_the_accent():
-    """Each focus ring style.css draws in the accent, Glass draws in its own
-    colour, under the same selector, so it wins as the later sheet."""
-    style = re.sub(r"/\*.*?\*/", "", (UI_DIR / "style.css").read_text(encoding="utf-8"), flags=re.S)
-    glass = re.sub(r"/\*.*?\*/", "", (UI_DIR / "skins" / "glass.css").read_text(encoding="utf-8"), flags=re.S)
+    style = (UI_DIR / "style.css").read_text(encoding="utf-8")
+    glass = (UI_DIR / "skins" / "glass.css").read_text(encoding="utf-8")
+    accent = rings(style, "--accent")
+    assert accent and sorted(accent - rings(glass, "--orchid")) == []
 
-    def selectors(css, declaration):
-        return {s.strip() for block, body in re.findall(r"([^{}]+)\{([^}]*)\}", css)
-                if re.search(declaration, body) for s in block.split(",") if ":focus-visible" in s}
 
-    accent = selectors(style, r"outline:[^;]*var\(--accent\)")
-    assert accent and sorted(accent - selectors(glass, r"outline-color:\s*var\(--orchid\)")) == []
+def test_a_level_typed_in_is_bordered_in_glass_s_ring(browser, served):  # noqa: F811
+    """A strip's level, a value field, shows its focus by its border, in
+    orchid in Glass (style.css's own rule for it is the more specific), and
+    in the accent in Rack."""
+    rack = dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", (UI_DIR / "skins" / "rack.css").read_text(encoding="utf-8")))
+    for stored, name, names in (("glass", "--orchid", glass_names()), ("rack", "--accent", rack)):
+        context, page = glass_page(browser, served, stored)
+        level = page.locator(".desk-strip-db.value-field").first
+        expect(level).to_be_visible()
+        level.focus()
+        border = level.evaluate("(e) => [document.activeElement === e, getComputedStyle(e).borderTopColor]")
+        assert border == [True, rgb(names[name].strip())], (stored, border)
+        context.close()
+
+
+@pytest.mark.usefixtures("desk_skin")
+def test_a_test_in_each_skin_is_a_browser_test_though_it_never_names_the_browser(request, served):  # noqa: F811
+    """`desk_skin` depends on `browser`, so its tests are browser tests by
+    their fixtures as collected (`request.node.fixturenames`), not only by
+    each naming `browser` too (review of #389)."""
+    assert "browser" in request.node.fixturenames
+    page = request.getfixturevalue("browser").new_page(viewport={"width": 1280, "height": 800})
+    page.goto(served.url + "/#desk")
+    expect(page.locator('.desk-lamp[data-state="ok"]').first).to_be_visible()
+    page.close()
 
 
 def test_a_sun_lit_key_s_focus_ring_is_glass_s_own(browser, served):  # noqa: F811

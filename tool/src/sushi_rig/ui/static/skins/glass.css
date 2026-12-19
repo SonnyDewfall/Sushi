@@ -107,9 +107,10 @@
   --knob-low: #8FA3B8;
   --knob-deep: #6F859B;
   --knob-ring: rgba(95, 224, 255, .55);
-  /* The focus ring: orchid, a hue no gel lit has, and at least 3:1 against
-     the sun's glow, lime's and aqua's, and the sea (tests/test_ui_skins.py),
-     where the page's amber was lost in a lit key's sun. */
+  /* The focus ring: orchid, where the page's amber was lost in a lit key's
+     sun. 3:1 against the named colours, the sun, lime, aqua and the sea
+     (tests/test_ui_skins.py), not coral; on the glass, where it lies in a
+     key's glow, distinct by hue, not by 3:1. */
   --orchid: #B82BD9;
 }
 
@@ -237,3 +238,5 @@ button.desk-well:focus-visible, .desk-tab:focus-visible, .desk-dial:focus-visibl
 .desk-light:focus-visible, .desk-fader:focus-visible, .desk-amp-bar:focus-visible, .desk-panel-tab:focus-visible,
 .desk-lib-select:focus-visible, .desk-lib-field:focus-visible, .desk-hit:focus-visible, .desk-vis-pick:focus-visible,
 .desk-vis-idle:focus-visible { outline-color: var(--orchid); }
+/* A value field's focus is its border, as style.css draws it. */
+.value-field:focus, .desk-strip-db.value-field:focus { border-color: var(--orchid); }

@@ -224,9 +224,11 @@ DRAWN = """() => ({skin: document.documentElement.dataset.skin || null, width: i
 
 
 @pytest.fixture
-def desk_skin(request):
+def desk_skin(request, browser):
+    """Asks for `browser` itself, so a test that uses it is a browser test by
+    its fixtures, as pytest collects it, whether or not it names `browser`."""
     skin = request.param
-    module_browser = request.getfixturevalue("browser")
+    module_browser = browser
     asked, drawn = [], []
     choose = f"try {{ localStorage.setItem('sushi-rig.skin', {skin!r}); }} catch (e) {{}}"
     new_page, new_context = module_browser.new_page, module_browser.new_context
