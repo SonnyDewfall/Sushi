@@ -36,9 +36,19 @@ def open_page():
 
 def moment(seconds: float = 0.05) -> None:
     """Pause `seconds`: in a page still open, where there is one and this is
-    the thread Playwright runs in, so its handlers run; otherwise asleep."""
+    the thread Playwright runs in, so its handlers run; otherwise asleep.
+    A page that closes during the pause ends its wait (TargetClosedError):
+    the rest of the pause is slept."""
     page = open_page() if threading.current_thread() is threading.main_thread() else None
     if page is None:
         time.sleep(seconds)
-    else:
+        return
+    from playwright.sync_api import Error
+
+    end = time.monotonic() + seconds
+    try:
         page.wait_for_timeout(seconds * 1000)
+    except Error:
+        if not page.is_closed():
+            raise
+        time.sleep(max(0.0, end - time.monotonic()))

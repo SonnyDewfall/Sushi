@@ -12140,7 +12140,24 @@ it holds, and sends no request; otherwise it sleeps, as before. Its limit,
 message and 50 ms pause are unchanged. Shown with the move's and the
 restart's POST each sent 300 ms late: the old `until` fails both 2 of 2,
 the new one passes both 2 of 2 (the restart's later `assert sent == [{},
-{"discard": True}]` included). *(2026-12-17)*
+{"discard": True}]` included). *(2026-12-17)* Review: the close's wrap
+asked a context `is_closed()`, which Playwright has only from 1.59, and
+pyproject allows 1.49; a context now counts as closed, where it cannot
+say, once its browser no longer lists it. The floor stays where it is,
+for a test helper's three lines; nothing has been run on 1.49 to 1.58,
+so whether the rest of the suite needs a newer one is not known. The wraps are put on
+for the session, not each test, so a module-scoped fixture's page or
+context, closed after a test's patches are undone, ends its handlers too.
+`moment` in a page that closes during its pause sleeps the rest of it.
+`test_ui_pages_end.py` gains a test for each, each failing without its
+part: a context closed while a handler of its page's or its own is in
+`route.fetch` (the next call raised "Request context disposed"), a
+context closed twice with `is_closed` taken away (AttributeError), a
+request list filled after the call that caused it returned, waited for
+with `until` (fails when `moment` only sleeps), a page that closes itself
+during a `moment` (TargetClosedError), and the closes a module-scoped
+fixture sees at its setup (unwrapped when patched per test).
+*(2026-12-19)*
 
 *A route's handler waited on by sleeping.* Playwright runs a test's route
 and event handlers only inside its own calls, so `until`, which sleeps,
