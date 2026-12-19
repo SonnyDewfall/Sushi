@@ -168,6 +168,7 @@ NOT_RENDERED_CHANGES = {
     "each channel's input": lambda raw: [c.update(input="vocal-in") for c in raw["channels"]],
     "the master's output": lambda raw: raw["master"].update(output="phones-out"),
     "the rig's name": lambda raw: raw.update(name="renamed"),
+    "the visualiser's look": lambda raw: raw.update(visualiser={"palette": ["violet"], "looks": ["Storm"]}),
 }
 
 

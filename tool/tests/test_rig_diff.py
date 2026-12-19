@@ -325,7 +325,8 @@ NEVER_CODES = {
     "midi_unconfirmed": "only the agent marks a running config, after a live CC change it could not confirm",
 }
 # The sections of a compiled config `diff` knows; any other that differs is `config_section`.
-_SECTIONS = {"tracks", "initial_state", "host_config", "midi", "_amp", WIRING, "_meta", rigfile.AGENT_BINDINGS}
+_SECTIONS = {"tracks", "initial_state", "host_config", "midi", "_amp", WIRING, "_meta", rigfile.AGENT_BINDINGS,
+             rigfile.VISUALISER}
 # The compiler's own processors, by uid: a send, the return, a copy to stereo.
 _COMPILERS = {SEND_UID, rigfile.RETURN_UID, stereo.COPY_UID}
 

@@ -543,14 +543,16 @@ RIG_HASH_RULE = 2
 #   Carla, outside Sushi and outside any render); `midi`, which a render
 #   compiles without (no controller); a channel's `input` and the master's
 #   `output`, which are machine roles, written to `_wiring` for the patchbay
-#   and never to Sushi. Sushi ignores an underscored key.
+#   and never to Sushi; `visualiser` (#229: `_visualiser`), the laptop
+#   visualiser's look, which is drawn and never heard. Sushi ignores an
+#   underscored key.
 RENDERED = {
     "rig": ("schema_version", "host", "channels", "master"),
     "channel": ("name", "width", "strip", "chain", "level", "pan", "mute"),
     "master": ("chain", "level"),
 }
 NOT_RENDERED = {
-    "rig": ("kind", "name", "description", "meta", "amp", "midi"),
+    "rig": ("kind", "name", "description", "meta", "amp", "midi", "visualiser"),
     "channel": ("input",),
     "master": ("output",),
 }
