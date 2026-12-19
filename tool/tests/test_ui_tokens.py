@@ -76,9 +76,10 @@ mark marktext selecteditem selecteditemtext visitedtext
 SKIN = "skins/rack.css"
 GLASS = "skins/glass.css"
 # What Glass may set, laid over Rack: a surface's paint, the colour of its
-# edge and its words, never where anything is or how big (skins/glass.css).
+# edge, its words and its focus ring, never where anything is or how big
+# (skins/glass.css).
 PAINT = {"background", "background-attachment", "box-shadow", "filter", "backdrop-filter", "border-color", "color",
-         "text-shadow"}
+         "text-shadow", "outline-color"}
 
 
 def sheet(name: str = "style.css") -> str:

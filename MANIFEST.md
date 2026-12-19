@@ -11441,3 +11441,25 @@ what it holds. Two tests changed: the unknown skins Rack falls back to are
 now `sea` and `Glass`, since `glass` is known; and the package's file list
 names Glass and the sea. **Not run** on the rig, and not seen at playing
 distance. *(2026-12-17)*
+
+**Skins: Glass polished (review of the UI plan's pull request 17).**
+*Fixed.* Three things the review of Glass found. A lamp that was off said
+its name as brightly as one that was on: its word is now a dimmer blue
+(`--lens-text-dim`) and only an ok lamp's is the lens's light; a bad
+lamp's stays coral. The focus ring, the page's amber, was lost on a key
+lit in the sun: Glass now rings in orchid (`--orchid`, 3.1:1 to 3.3:1
+against the sun's glow, lime's, aqua's and the sea) on every selector
+`style.css` rings in the accent, and `outline-color` joins the paint
+Glass may set. The `desk_skin` fixture checked that a Glass run asked for
+Glass's sheet, not that the sheet was applied: it now reads each page as
+it loads and fails a Glass run at a laptop's width whose page has no sea
+(Glass's gradient on `<html>`), and a run in Rack, or stacked, whose page
+has one. The photo and the Master slider's colour are unchanged. Tests: an
+off lamp's word dimmer than an ok one's in both skins, and Glass's the
+two named colours; orchid's contrast against each glow and the sea; every
+accent ring in `style.css` rung in orchid in Glass; a lit Play key's ring
+orchid in Glass and amber in Rack; and the paint list. Each fails without
+its part: the fixture, with Glass's link given a media that is never met
+(the sheet asked for, not applied), errors the Glass runs of a layout test
+the old one passed. **Not run** on the rig, and not seen at playing
+distance. *(2026-12-19)*

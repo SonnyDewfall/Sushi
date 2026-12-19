@@ -333,3 +333,100 @@ def test_the_sea_is_asked_for_only_where_glass_is_drawn(browser, served, stored,
         page.wait_for_timeout(1000)
     assert any(url.endswith("/ui/skins/sea/sea.jpg") for url in asked) == fetched
     context.close()
+
+
+# --------------------------------------------------------------------------- #
+# Glass's polish (review of #374): its lamps' words, its focus ring, and
+# (conftest.py's `desk_skin`) its sheet seen applied, not only asked for.
+
+def glass_page(browser, served, stored="glass", size=(1280, 800)):  # noqa: F811
+    """The desk in a fresh browser with `stored` as its choice, its lamps read."""
+    context = browser.new_context(viewport={"width": size[0], "height": size[1]})
+    page = context.new_page()
+    page.add_init_script(f"try {{ localStorage.setItem('sushi-rig.skin', {stored!r}); }} catch (e) {{}}")
+    page.goto(served.url + "/#desk")
+    expect(page.locator('.desk-lamp[data-state="ok"]').first).to_be_visible()
+    expect(page.locator('.desk-lamp[data-state="off"]').first).to_be_visible()
+    return context, page
+
+
+def lamp_words(page):
+    """Each lamp's state and its label's colour, as drawn."""
+    return page.evaluate("""() => [...document.querySelectorAll('.desk-lamp')].map((l) =>
+      [l.dataset.state, getComputedStyle(l.querySelector('.desk-lamp-label')).color])""")
+
+
+def rgb(hex_colour):
+    r, g, b = (int(hex_colour[i:i + 2], 16) for i in (1, 3, 5))
+    return f"rgb({r}, {g}, {b})"
+
+
+def glass_names():
+    css = (UI_DIR / "skins" / "glass.css").read_text(encoding="utf-8")
+    return dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", css))
+
+
+@pytest.mark.parametrize("stored", ["glass", "rack"])
+def test_a_lamp_that_is_off_says_its_name_dimmer_than_one_that_is_on(browser, served, stored):  # noqa: F811
+    """Glass lit every lamp's label as brightly as an "ok" lamp's (review of
+    #374): an off lamp's is the lens's dimmer words, as Rack's is muted."""
+    context, page = glass_page(browser, served, stored)
+    words = lamp_words(page)
+    on = {colour for state, colour in words if state == "ok"}
+    off = {colour for state, colour in words if state == "off"}
+    assert len(on) == 1 and len(off) == 1 and on != off, words
+    if stored == "glass":
+        names = glass_names()
+        assert (on, off) == ({rgb(names["--lens-text"])}, {rgb(names["--lens-text-dim"])}), words
+    context.close()
+
+
+def luminance(hex_colour):
+    channels = [int(hex_colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(a, b):
+    high, low = sorted((luminance(a), luminance(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def test_glass_s_focus_ring_stands_out_from_each_glow_and_the_sea():
+    """A ring drawn 2 px off a key lies in its glow, or on the glass over the
+    sea: the accent's amber was lost in a sun-lit key's (review of #374).
+    Glass's ring is 3:1 or more against the sun, lime and aqua it lights
+    keys with, and against the sea."""
+    names = glass_names()
+    ring = names["--orchid"].strip()
+    assert {name: round(contrast(ring, names[name].strip()), 2) for name in ("--sun", "--lime", "--aqua", "--sea")
+            if contrast(ring, names[name].strip()) < 3} == {}
+
+
+def test_glass_rings_in_orchid_wherever_style_css_rings_in_the_accent():
+    """Each focus ring style.css draws in the accent, Glass draws in its own
+    colour, under the same selector, so it wins as the later sheet."""
+    style = re.sub(r"/\*.*?\*/", "", (UI_DIR / "style.css").read_text(encoding="utf-8"), flags=re.S)
+    glass = re.sub(r"/\*.*?\*/", "", (UI_DIR / "skins" / "glass.css").read_text(encoding="utf-8"), flags=re.S)
+
+    def selectors(css, declaration):
+        return {s.strip() for block, body in re.findall(r"([^{}]+)\{([^}]*)\}", css)
+                if re.search(declaration, body) for s in block.split(",") if ":focus-visible" in s}
+
+    accent = selectors(style, r"outline:[^;]*var\(--accent\)")
+    assert accent and sorted(accent - selectors(glass, r"outline-color:\s*var\(--orchid\)")) == []
+
+
+def test_a_sun_lit_key_s_focus_ring_is_glass_s_own(browser, served):  # noqa: F811
+    """Drawn: Play, lit in the sun, focused from the keyboard, rings in
+    orchid in Glass, and in the accent in Rack."""
+    rack = dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", (UI_DIR / "skins" / "rack.css").read_text(encoding="utf-8")))
+    for stored, name, names in (("glass", "--orchid", glass_names()), ("rack", "--accent", rack)):
+        context, page = glass_page(browser, served, stored)
+        play = page.locator(".desk-play.lit")
+        expect(play).to_have_count(1)
+        play.focus()
+        ring = play.evaluate("(e) => [e.matches(':focus-visible'), getComputedStyle(e).outlineStyle, "
+                             "getComputedStyle(e).outlineColor]")
+        assert ring == [True, "solid", rgb(names[name].strip())], (stored, ring)
+        context.close()
