@@ -12045,3 +12045,16 @@ in the lid check whatever the login is called. Run under the logins `root`,
 Left as it was: with `ListInhibitors` failing while logind says the lid
 switch is held, the holder is still said as "a desktop program", which may
 be the rig's own lock. *(2026-12-19)*
+
+**The rig's clock is the guitar's device (#382).** `doctor`'s `clock-driver`
+passed when the rig was clocked by any device the machine file names, so
+with a USB microphone added as a third input role a rig it clocked would have
+read as ok. It now wants the device the `guitar-in` role's ports are on
+(`doctor.role_clients`): clocked by it is ok; by another device the file
+names is a fault naming both, with the remedy of a higher `priority.driver`
+for the guitar's interface (a suggestion, not tried); by a device the file
+does not name keeps the webcam message it had. A file with no `guitar-in`
+accepts any device it names and says so. The machine file's format is
+unchanged: a stated `clock:` device would be a format change for the owner
+to decide. 8 mutants, all killed. Not tried on the rig or with a USB
+microphone. *(2026-12-19)*
