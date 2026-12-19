@@ -1099,7 +1099,8 @@ def start_children(
             say(qpwgraph_retry_line(attempt, status))
 
         kept = keep_qpwgraph(proc, child, root, env, logs, since=since, retried=retried)
-        qpwgraph_attempts(1 + len(statuses))
+        if not abandoned():  # else the next step may have begun, and the count is its own
+            qpwgraph_attempts(1 + len(statuses))
         if kept is None:
             problems.append(qpwgraph_problem(root))
         else:

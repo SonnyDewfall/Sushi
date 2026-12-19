@@ -143,8 +143,9 @@ only as a `qpwgraph_kept` phase about two watches long):
   (`qpwgraph_attempts`, [the agent](agent.md#the-play-log)).
 
 A start that stops before qpwgraph is kept counts none, and so does a step
-refused before it starts anything (an `up` while a rig runs): never the
-running rig's count. A restart that fails and brings the rig back counts the
+refused before it starts anything (an `up` while a rig runs), or a start
+given up on (past its time) while qpwgraph was kept: never another start's
+count. A restart that fails and brings the rig back counts the
 bringing back's starts, the qpwgraph that now runs; the failed start's
 retries are still each a line of the agent's log. Without the agent there is
 no agent log, so the warning is what says it.

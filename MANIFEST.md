@@ -12076,4 +12076,6 @@ start's `qpwgraph_attempts` onto its start event: the count is now cleared
 at each step, as the marks are. A restart that fails and brings the rig back
 counts the bringing back's starts, the qpwgraph that now runs, documented and
 pinned by a test (the failed start's retries are still in the agent's log).
-*(2026-12-19)*
+*(2026-12-19)* A start given up on while qpwgraph was kept no longer counts
+when its thread's keep returns, which could land after the next step had
+cleared the count for its own start. *(2026-12-19)*

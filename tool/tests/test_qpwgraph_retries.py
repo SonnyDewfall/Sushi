@@ -125,3 +125,26 @@ def test_a_start_that_fails_before_qpwgraph_is_kept_counts_nothing(tmp_path):
         qpwgraph_attempts=counted.append,
     )
     assert failure and counted == []
+
+
+def test_a_start_abandoned_while_qpwgraph_is_kept_counts_nothing(tmp_path):
+    """#349's review: an abandoned start's thread goes on, and its count came
+    in when the keep returned, perhaps after the next step had cleared the
+    count for its own start. Given up while kept, it counts nothing."""
+    plan = [{"name": name, "command": [name], "optional": False} for name in ("qpwgraph", "sushi")]
+    launch = SimpleNamespace(root=tmp_path, children=plan, amp_model=None, amp_values={})
+    counted: list[int] = []
+    gave_up: list[bool] = []
+
+    def keep(proc, child, root, env, logs, *, since, retried):
+        retried(2, 2)
+        gave_up.append(True)  # the step's time ran out while this one was kept
+        return proc
+
+    _, _, failure = rig.start_children(
+        launch, env={}, logs=tmp_path, spawn=lambda command, *, cwd, env, log: _Proc(),
+        launch_qpwgraph=lambda child, root, env, logs: _Proc(), keep_qpwgraph=keep,
+        sushi_ready=lambda alive: True, link_problems=lambda *a: [], replay_amp=lambda values: None,
+        abandoned=lambda: bool(gave_up), qpwgraph_attempts=counted.append,
+    )
+    assert failure and "abandoned" in failure and gave_up and counted == []
