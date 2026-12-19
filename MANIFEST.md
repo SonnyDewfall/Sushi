@@ -12063,7 +12063,7 @@ The review found the guitar's device told by name alone, the old match of a
 node's name starting with the client's and a space: with generic names a
 microphone called "USB Audio Device" counted as an interface called "USB
 Audio", and a rig it clocked read as ok. The guitar's device is now
-PipeWire's `device.id` (`doctor.device_key`, else the node's `node.name`),
+PipeWire's `device.id` (`doctor.device_id`),
 read off the nodes whose names equal one the file gives it
 (`doctor.devices_named`), so any node of that device, its playback too, is
 its clock and a node of another device is not; where no node has the exact
@@ -12072,6 +12072,15 @@ generic names, the mic named and not, and with the iD14's playback node as
 the driver; 4 more mutants, all killed, and the 8 above rerun against the new
 code, all killed. Not tried with a real USB microphone, whose `device.id`
 and names are only what a USB audio device's usually are. *(2026-12-19)*
+
+The re-review found a driver with no `device.id` judged by id all the same:
+with the ids gone and the iD14's playback node driving under only its longer
+name, it read as a device the file does not name, where by name it was the
+guitar's. A driver without an integer `device.id` is now told by name, as
+before ids were read, and `device_id` no longer stands in a node's
+`node.name` for its device. A test has that playback node drive with no id
+of its own, beside a capture node with one and with every id gone; 2 more
+mutants, both killed. *(2026-12-19)*
 
 **The play log's stop loses no line (#384's review).**
 `test_a_rig_up_for_a_few_samples_writes_well_formed_lines` failed now and
@@ -12110,3 +12119,17 @@ the check on 3.11, 3.13 and 3.14. Dropping the finished-write half of the
 check alone changes nothing a test can see (a finished write of this loop
 is waited for at once, one of another loop is caught by the loop half), so
 that mutant survives as equivalent. *(2026-12-19)*
+
+The re-review: `stop` waited for a write under way only by queuing its own
+behind it, so with nothing of its own to write it could return mid-write;
+and its cancelling of the delayed flush could be taken out with no test
+failing, since `agent_stop`'s event asked for a new one at once. `stop` now
+ends by cancelling the delayed flush there is then (its lines written just
+before) and waiting for the last write, each only if it is still running in
+this loop (`_of_this_loop`, which `_write` uses too); the early cancel went,
+as that end does its work. Two tests: a stop with no line of its own while a
+write is held is not done until the write is let go, and a stop leaves the
+delayed flush cancelled, not waited out, and no task of the log pending. 3
+mutants (no wait for the write, no cancel, 1f26170's stop) killed on 3.11,
+3.13 and 3.14; keeping a finished task in `_of_this_loop` survives, as
+equivalent for the reason above. *(2026-12-19)*

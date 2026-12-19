@@ -761,6 +761,67 @@ def test_a_write_waits_for_the_one_before_it_so_agent_stop_is_last(tmp_path):
     assert events == ["one", "agent_stop"]
 
 
+def test_a_stop_with_no_line_of_its_own_still_waits_for_a_write_under_way(tmp_path):
+    """The #384 re-review: `stop` waited for a write under way only by
+    queuing its own behind it, so a stop with no line to write (here the
+    queue refuses `agent_stop`, as `event` swallows that) returned while
+    the write was still going."""
+    import threading
+
+    log = PlayLog(tmp_path / "logs", say=lambda m: None, today=lambda: DAY, scrub=Scrubber(None, []))
+    real, entered, release = log.writer.write, threading.Event(), threading.Event()
+
+    def write(lines):
+        entered.set()
+        release.wait(30.0)
+        return real(lines)
+
+    log.writer.write = write
+
+    async def go():
+        log._loop = asyncio.get_running_loop()
+        log._queue({"type": "event", "t": "x", "event": "one"})
+        log._task = asyncio.ensure_future(log._flush())
+        assert await asyncio.to_thread(entered.wait, 10.0), "the write never began"
+
+        def refuse(line):
+            raise RuntimeError("the queue refuses it")
+
+        log._queue = refuse
+        stopping = asyncio.ensure_future(log.stop())
+        await asyncio.sleep(0.2)
+        still_writing = not stopping.done()
+        release.set()
+        await asyncio.wait_for(stopping, 10.0)
+        return still_writing
+
+    try:
+        assert asyncio.run(go()), "stop returned with the write still under way"
+    finally:
+        release.set()
+    assert [line.get("event") for line in written(tmp_path) if line["type"] == "event"] == ["one"]
+
+
+def test_a_stop_leaves_no_flush_of_the_log_pending(tmp_path):
+    """`stop` writes what the delayed flush would have, so that flush, and
+    the one `agent_stop` asks for, are cancelled rather than left to wake
+    after the log has stopped, or sat out by `stop` waiting for it: half a
+    second of a shutdown spent on a flush with nothing left to write. The
+    #384 re-review found nothing failed with the cancelling taken out."""
+    log = PlayLog(tmp_path / "logs", say=lambda m: None, today=lambda: DAY, scrub=Scrubber(None, []))
+
+    async def go():
+        log._loop = asyncio.get_running_loop()
+        log.event("one")  # its flush is delayed half a second
+        assert log._flush_task is not None and not log._flush_task.done()
+        await asyncio.wait_for(log.stop(), 10.0)
+        assert log._flush_task.cancelled(), "stop waited the delayed flush out"
+        return [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+
+    assert asyncio.run(go()) == []
+    assert [line.get("event") for line in written(tmp_path) if line["type"] == "event"] == ["one", "agent_stop"]
+
+
 def test_a_log_run_again_in_a_new_loop_writes_without_waiting_on_the_old_ones_writes(tmp_path):
     """#384's CI: chaining each write onto the one before broke a log used
     under a second `asyncio.run`, whose first write waited on a task of the

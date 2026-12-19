@@ -362,6 +362,24 @@ def test_the_guitars_device_clocks_the_rig_through_a_node_the_machine_file_does_
     assert check.state == OK and "guitar-in is on" in check.message
 
 
+def test_a_driver_without_a_device_id_is_told_the_guitars_by_name_as_before():
+    """The #384 re-review: with no `device.id` on the node that clocks the
+    rig there is no device to compare, and its name decides, as it did
+    before ids were read. Here the iD14's playback node drives, knowing only
+    its longer name, while the capture node still has its id."""
+    nodes = nodes_with({"node.driver-id": AUDIENT_PLAYBACK_ID})
+    playback = nodes[AUDIENT_PLAYBACK_ID]
+    for key in ("device.id", "node.nick", "api.alsa.card.name"):
+        del playback[key]
+    assert doctor.devices_named(nodes, CLIENTS) == {nodes[AUDIENT_ID]["device.id"]}
+    check = doctor.check_clock_driver(nodes, CLIENTS, guitar=CLIENTS)
+    assert check.state == OK and "Audient iD14 Analog Surround 4.0" in check.message
+    for props in nodes.values():  # as the reviewer had it: no node with an id
+        props.pop("device.id", None)
+    check = doctor.check_clock_driver(nodes, CLIENTS, guitar=CLIENTS)
+    assert check.state == OK and "guitar-in is on" in check.message
+
+
 def test_with_no_guitar_role_any_named_device_may_clock_the_rig_and_it_says_so():
     clients = doctor.interface_clients({"vocal-in": ["Audient iD14:capture_AUX1"],
                                         "mic2-in": [f"{WEBCAM_CLIENT}:capture_MONO"]})
