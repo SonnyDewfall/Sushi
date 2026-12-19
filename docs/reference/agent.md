@@ -2721,7 +2721,13 @@ failure reasons, `pw-dump`'s errors and what is written as its `repr`
 included, from each file's first `meta`, and again from each file `--bundle`
 packs. A host named as a process or node the log writes about (`sushi`,
 `carla`, `pipewire`, a node pw-top lists) is left alone, so the log keeps its
-own words.
+own words. So is a login that is one of the log's words (`rig`, `why`, `max`:
+each word of `playlog.py`'s strings, `playlog.log_words`), all digits, or
+`user` or `host`, and a login is never taken out of a word it is joined to by
+`_` (`rig_seen`). A key keeps its login-sized words, since keys are the log's
+own, except in a map of names (`children`, `tracks`, `plugins_by_track`,
+`nodes`, `procs`, `scheduling`, `http`). Scrubbing a line twice, as a bundle
+does, leaves it as once.
 
 **What it costs.** No process is left running and no client joins the audio
 graph: a sample is reads of `/proc` for the rig's known processes (found once

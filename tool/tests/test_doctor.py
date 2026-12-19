@@ -1252,6 +1252,8 @@ def test_a_holder_named_by_the_login_is_said_without_the_name():
     logins = frozenset({FAKE_LOGIN, "other-test"})
     assert doctor.lid_inhibitors_from(GNOME_LISTED, logins) == ("sushi-rig", doctor.LOGIN_SESSION_WHO)
     assert doctor.lid_inhibitors_from(GNOME_LISTED) == ("sushi-rig", FAKE_LOGIN), "only a login's name is hidden"
+    assert doctor.lid_inhibitors_from(GNOME_LISTED, frozenset({"sushi-rig", FAKE_LOGIN})) == (
+        "sushi-rig", doctor.LOGIN_SESSION_WHO), "the rig's own lock is the lock's, whatever the login is called"
     lid = (("HandleLidSwitch", "suspend"), ("HandleLidSwitchExternalPower", "suspend"))
     check = doctor.check_lid(environment(lid_actions=lid,
                                          lid_inhibitors=doctor.lid_inhibitors_from(GNOME_LISTED, logins)))

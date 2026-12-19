@@ -12032,4 +12032,16 @@ names (`USER`, `LOGNAME`, the uid's) out as `<user>`, whole tokens of three
 letters or more, not `root` nor the log's own words, from every line and
 every bundle; it did not before (home and host only). Tests use fake names;
 13 mutants, all killed; the non-UI suite passes run as a named login. Not
-tried with a real logind, GNOME or KDE. *(2026-12-17)*
+tried with a real logind, GNOME or KDE. *(2026-12-17)* **Review (#381):** a login
+that is a short word wrecked the log: with `rig`, the key `rig` became
+`<user>`, `rig_seen` `<user>_seen` and `sushi-rig` `sushi-<user>`. Keys now
+keep login-sized words except in maps of names; a login that is one of the
+log's words (`playlog.log_words`), all digits, `user` or `host` is not taken
+out; a login's token edges take in `_`; scrubbing twice is scrubbing once (a
+login `user` wrote `<<user>>` on a bundle's second pass), and a host called
+`user` or `host` is not taken out either. The rig's own lock keeps its name
+in the lid check whatever the login is called. Run under the logins `root`,
+`rig`, `max`, `why`, `user`, `host` and `1000`; 10 more mutants, all killed.
+Left as it was: with `ListInhibitors` failing while logind says the lid
+switch is held, the holder is still said as "a desktop program", which may
+be the rig's own lock. *(2026-12-19)*

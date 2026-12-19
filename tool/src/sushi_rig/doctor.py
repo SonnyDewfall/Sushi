@@ -1348,10 +1348,13 @@ def lid_inhibitors_from(text: str, logins: frozenset[str] = frozenset()) -> tupl
     """Who holds a block `handle-lid-switch` inhibitor, from `busctl call
     ... ListInhibitors`, which prints `a(ssssuu) N "what" "who" "why"
     "mode" uid pid ...`; one that gives one of `logins` as its name is
-    `LOGIN_SESSION_WHO`, so no login name is said. Pure."""
+    `LOGIN_SESSION_WHO`, so no login name is said, except the rig's own
+    lock's (a login called `sushi-rig` is still the lock's). Pure."""
+    from .rig import SLEEP_LOCK_WHO
+
     who = []
     for what, name, mode in _INHIBITOR.findall(text):
-        name = LOGIN_SESSION_WHO if name in logins else name
+        name = LOGIN_SESSION_WHO if name in logins and name != SLEEP_LOCK_WHO else name
         if mode == "block" and "handle-lid-switch" in what.split(":") and name not in who:
             who.append(name)
     return tuple(who)
