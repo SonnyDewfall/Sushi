@@ -12082,6 +12082,17 @@ before ids were read, and `device_id` no longer stands in a node's
 of its own, beside a capture node with one and with every id gone; 2 more
 mutants, both killed. *(2026-12-19)*
 
+The #386 review: that name match still let a microphone called "USB Audio
+Device", with no id, pass as the guitar's "USB Audio" by its name's
+beginning, even with the file naming "USB Audio Device" exactly for another
+role. Without ids the match now goes in order: exactly the guitar's device's
+name is ok, exactly another named device's is a fault, and only then does a
+name beginning with the guitar's count as it. Tests: the mic case, the
+iD14's playback node by its longer name (still ok), and the iD14 named twice
+in a file, its nick for `guitar-in` and its description for another role,
+still ok. 2 mutants (the old prefix match, no exact-guitar first), both
+killed. *(2026-12-19)*
+
 **The play log's stop loses no line (#384's review).**
 `test_a_rig_up_for_a_few_samples_writes_well_formed_lines` failed now and
 then with `3 >= 4`. The cause, found in review: `PlayLog.stop` cancels the
@@ -12133,3 +12144,31 @@ delayed flush cancelled, not waited out, and no task of the log pending. 3
 mutants (no wait for the write, no cancel, 1f26170's stop) killed on 3.11,
 3.13 and 3.14; keeping a finished task in `_of_this_loop` survives, as
 equivalent for the reason above. *(2026-12-19)*
+
+The #386 review: a write whose thread never returns (a stuck disk) made
+`stop` wait for ever and hung the agent's shutdown. `stop`'s flush and its
+wait are now bounded by `PlayLog(stop_wait=)`, 10 s by default
+(`playlog.STOP_WAIT`); past it `stop` says in the agent's log that it
+stopped without its last writes and how many lines may not have been
+written (`_unwritten`, counted as writes begin and end). The write given up
+is shielded, not cancelled: it may yet land. A test holds a write in its
+thread with `stop_wait` at 0.3 s, with and without a line of `stop`'s own,
+after a write of three lines that ended first, and wants `stop` back and
+exactly the stuck write's lines said; 5 mutants (unbounded, no shield,
+lines not counted, never subtracted, nothing said), all killed on 3.11,
+3.13 and 3.14.
+
+Not fixed: the stuck thread itself. The agent runs under aiohttp's
+`web.run_app`, which closes its loop without waiting for the default
+executor (`loop.close()` shuts it down without waiting), so the loop and
+the rest of the cleanup end on time. What holds the process is
+`concurrent.futures`' exit hook, which joins the executor's worker threads
+at interpreter exit: a stuck write thread holds the exit until it returns,
+and with `systemd/sushi-rig-agent.service` setting no `TimeoutStopSec`,
+systemd's default of 90 s passes before it kills the agent (seen here, on
+3.11, 3.13 and 3.14: a loop closed as `run_app` closes it with a 3 s thread
+in its executor closed at once, and the process ended 3 s later). The
+writes could run on `in_daemon` (playlog.py), whose daemon thread the exit
+does not join, so the exit would no longer wait. But no choice of thread
+frees one stuck in the kernel on a disk that does not answer: the thread
+stays where it is, and only the exit stops waiting for it. *(2026-12-19)*

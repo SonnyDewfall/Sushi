@@ -380,6 +380,39 @@ def test_a_driver_without_a_device_id_is_told_the_guitars_by_name_as_before():
     assert check.state == OK and "guitar-in is on" in check.message
 
 
+def without_device_ids(driver: int) -> dict[int, dict]:
+    nodes = generic_usb_names(driver)
+    for props in nodes.values():
+        props.pop("device.id", None)
+    return nodes
+
+
+def test_without_device_ids_a_mic_the_file_names_exactly_is_not_the_guitars_by_its_names_beginning():
+    """The #386 review: with no ids to tell them apart, "USB Audio Device"
+    began with the guitar's "USB Audio" and the mic clocking the rig read as
+    ok, though the file names it exactly as another role's device. An exact
+    name is weighed before a beginning; the iD14 is still ok."""
+    clients, guitar = {"USB Audio", "USB Audio Device"}, {"USB Audio"}
+    mic = doctor.check_clock_driver(without_device_ids(WEBCAM_ID), clients, guitar=guitar)
+    assert mic.state == FAULT
+    assert "USB Audio Device Analog Stereo, a device the machine file names but not the one its " \
+           "guitar-in is on (USB Audio)" in mic.message
+    assert doctor.check_clock_driver(without_device_ids(AUDIENT_ID), clients, guitar=guitar).state == OK
+
+
+def test_without_device_ids_the_guitars_exact_name_wins_over_another_roles_for_the_same_device():
+    """The other order's other half: a file naming the iD14 twice, its nick
+    for guitar-in and its description for another role, is still clocked by
+    the guitar's device when the iD14 drives. The guitar's exact name is
+    weighed first."""
+    nodes = nodes_with({"node.driver-id": AUDIENT_ID})
+    for props in nodes.values():
+        props.pop("device.id", None)
+    clients = {"Audient iD14", "Audient iD14 Multichannel"}
+    check = doctor.check_clock_driver(nodes, clients, guitar={"Audient iD14"})
+    assert check.state == OK and "guitar-in is on" in check.message
+
+
 def test_with_no_guitar_role_any_named_device_may_clock_the_rig_and_it_says_so():
     clients = doctor.interface_clients({"vocal-in": ["Audient iD14:capture_AUX1"],
                                         "mic2-in": [f"{WEBCAM_CLIENT}:capture_MONO"]})
