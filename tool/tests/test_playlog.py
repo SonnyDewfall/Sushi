@@ -802,6 +802,53 @@ def test_a_stop_with_no_line_of_its_own_still_waits_for_a_write_under_way(tmp_pa
     assert [line.get("event") for line in written(tmp_path) if line["type"] == "event"] == ["one"]
 
 
+@pytest.mark.parametrize("own_line", [True, False], ids=["agent_stop queued behind it", "no line of its own"])
+def test_a_stop_gives_up_a_write_whose_thread_never_returns_and_says_so(tmp_path, own_line):
+    """The #386 review: with a write stuck in its thread (a stuck disk),
+    `stop` waited for it for ever and the agent's shutdown hung. It waits
+    `stop_wait` seconds, here a fraction of one, then says what it left.
+    Given up, the write is not cancelled (`asyncio.shield`): it may yet
+    land, and its lines are counted among those left."""
+    import threading
+
+    said: list[str] = []
+    log = PlayLog(tmp_path / "logs", say=said.append, today=lambda: DAY, scrub=Scrubber(None, []),
+                  stop_wait=0.3)
+    entered, release = threading.Event(), threading.Event()
+
+    def stuck(lines):
+        entered.set()
+        release.wait(30.0)
+
+    log.writer.write = stuck
+
+    async def go():
+        try:
+            log._loop = asyncio.get_running_loop()
+            log._queue({"type": "event", "t": "x", "event": "one"})
+            log._task = asyncio.ensure_future(log._flush())
+            assert await asyncio.to_thread(entered.wait, 10.0), "the write never began"
+            if not own_line:
+                def refuse(line):
+                    raise RuntimeError("the queue refuses it")
+
+                log._queue = refuse
+            began = time.monotonic()
+            await asyncio.wait_for(log.stop(), 5.0)
+            return time.monotonic() - began
+        finally:
+            release.set()
+
+    try:
+        took = asyncio.run(go())
+    finally:
+        release.set()
+    assert took < 5.0
+    assert len(said) == 1 and "stopped without its last writes, still not done after 0.3 s" in said[0]
+    left = 2 if own_line else 1  # "one", and agent_stop if it was queued behind it
+    assert f"{left} line(s) may not have been written" in said[0]
+
+
 def test_a_stop_leaves_no_flush_of_the_log_pending(tmp_path):
     """`stop` writes what the delayed flush would have, so that flush, and
     the one `agent_stop` asks for, are cancelled rather than left to wake

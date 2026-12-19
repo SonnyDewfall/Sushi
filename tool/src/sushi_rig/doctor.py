@@ -279,14 +279,18 @@ def check_clock_driver(nodes: dict[int, dict], clients: set[str], guitar: set[st
         )
     # The guitar's device by a property only it has (`devices_named`) where
     # the graph shows a node by its exact name and the driver has one too;
-    # else by name, as before. A driver of another device then counts as
-    # named only by a device the file names other than the guitar's.
+    # else by name: exactly the guitar's device's, then exactly another's
+    # the file names, and only then a name beginning with the guitar's, so a
+    # "USB Audio Device" the file names is not taken for its "USB Audio". A
+    # driver of another device then counts as named only by a device the
+    # file names other than the guitar's.
     devices = devices_named(nodes, guitar) if guitar is not None else set()
     if devices and device_id(driver) is not None:
         guitars = device_id(driver) in devices
         named = _answers_to(names, clients - guitar)
     else:
-        guitars = guitar is not None and _answers_to(names, guitar)
+        others = names & (clients - guitar) if guitar is not None else set()
+        guitars = guitar is not None and bool(names & guitar or not others and _answers_to(names, guitar))
         named = _answers_to(names, clients)
     if guitar is not None and guitars:
         return Check(

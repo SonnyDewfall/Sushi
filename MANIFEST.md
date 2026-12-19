@@ -12082,6 +12082,17 @@ before ids were read, and `device_id` no longer stands in a node's
 of its own, beside a capture node with one and with every id gone; 2 more
 mutants, both killed. *(2026-12-19)*
 
+The #386 review: that name match still let a microphone called "USB Audio
+Device", with no id, pass as the guitar's "USB Audio" by its name's
+beginning, even with the file naming "USB Audio Device" exactly for another
+role. Without ids the match now goes in order: exactly the guitar's device's
+name is ok, exactly another named device's is a fault, and only then does a
+name beginning with the guitar's count as it. Tests: the mic case, the
+iD14's playback node by its longer name (still ok), and the iD14 named twice
+in a file, its nick for `guitar-in` and its description for another role,
+still ok. 2 mutants (the old prefix match, no exact-guitar first), both
+killed. *(2026-12-19)*
+
 **The play log's stop loses no line (#384's review).**
 `test_a_rig_up_for_a_few_samples_writes_well_formed_lines` failed now and
 then with `3 >= 4`. The cause, found in review: `PlayLog.stop` cancels the
@@ -12133,3 +12144,20 @@ delayed flush cancelled, not waited out, and no task of the log pending. 3
 mutants (no wait for the write, no cancel, 1f26170's stop) killed on 3.11,
 3.13 and 3.14; keeping a finished task in `_of_this_loop` survives, as
 equivalent for the reason above. *(2026-12-19)*
+
+The #386 review: a write whose thread never returns (a stuck disk) made
+`stop` wait for ever and hung the agent's shutdown. `stop`'s flush and its
+wait are now bounded by `PlayLog(stop_wait=)`, 10 s by default
+(`playlog.STOP_WAIT`); past it `stop` says in the agent's log that it
+stopped without its last writes and how many lines may not have been
+written (`_unwritten`, counted as writes begin and end). The write given up
+is shielded, not cancelled: it may yet land. A test holds a write in its
+thread with `stop_wait` at 0.3 s, with and without a line of `stop`'s own,
+and wants `stop` back and the lines said; 4 mutants (unbounded, no shield,
+lines not counted, nothing said), all killed on 3.11, 3.13 and 3.14. Not
+fixed: the stuck thread itself. `asyncio.run` and aiohttp's runner wait for
+the default executor's threads when the loop closes (seen here: a 3 s
+thread held `asyncio.run` 3 s past its coroutine on all three), so a
+truly stuck write still holds the process's exit after `stop` and the rest
+of the cleanup have run, until the service manager's stop timeout ends it.
+*(2026-12-19)*
