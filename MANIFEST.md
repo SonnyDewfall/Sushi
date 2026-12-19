@@ -12157,7 +12157,21 @@ request list filled after the call that caused it returned, waited for
 with `until` (fails when `moment` only sleeps), a page that closes itself
 during a `moment` (TargetClosedError), and the closes a module-scoped
 fixture sees at its setup (unwrapped when patched per test).
-*(2026-12-19)*
+*(2026-12-19)* *The visualiser's idle time counted the wall's.*
+`test_the_idle_time_is_set_from_the_page` failed on #385's CI run (3.11,
+68 minutes) with `due` 1 after 3.9 s of a 4 s idle time. Its fake clock
+was installed and never paused, and an installed clock runs on with the
+wall between a test's calls, so the time the runner took between the
+Enter that set the idle time and the `advance` counted too. With 0.3 s
+of real sleep there it failed 2 of 3, and with 0.4 or 0.6 s 3 of 3,
+always `assert 1 == 0` on that line; the two other tests that count up to
+an idle time (`test_it_starts_after_the_idle_time_...` and
+`test_input_keeps_it_away`) failed the same way with 0.6 s. Each now
+pauses the clock first (`VPage.hold_clock`, as the random-order test
+already did), and the three pass with the 0.6 s added (3 of 3).
+`test_the_idle_count_is_the_tests_not_the_walls` keeps the sleep: it
+fails 3 of 3 without the pause. Not reproduced by load alone here (6
+busy loops on 4 CPUs, the old tests passing 10 of 10). *(2026-12-19)*
 
 *A route's handler waited on by sleeping.* Playwright runs a test's route
 and event handlers only inside its own calls, so `until`, which sleeps,
