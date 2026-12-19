@@ -5319,13 +5319,14 @@ export function songChangeSaid(answer) {
 }
 
 // ---------------------------------------------------------------- the stage's song band (#224, part 4)
-// While a setlist plays, the stage shows "3 / 12", the song, and "C Next
+// While a setlist plays, the band says "3 / 12", the song, and "C Next
 // <song>", all from /health's `rig.setlist` (the agent's `setlist.band`):
 // where C goes next is the agent's answer, missing songs skipped and round
-// from the last to the first, never worked out here. The slim row under
-// the tiles has Back (the agent's `back`, round from the first song to the
-// last) and Leave. None is an Undo step. (The list of songs the stage's song
-// opened, to jump to any one by the song route, went with the old page.)
+// from the last to the first, never worked out here, and Back (the agent's
+// `back`, round from the first song to the last). Neither is an Undo step.
+// The desk's Song plate and Back key read it (`deskSong`, `deskBack`). The
+// stage that showed it went with the old page, and with it the list of
+// songs to jump to and the band's own Leave: Leave is the Setlists tab's.
 
 // The switch whose job is Next on the device the agent reads (GET /midi),
 // as the band names it ("C"), or null: no device, or none has the job.
@@ -5342,9 +5343,9 @@ function songsPassed(from, to, count) {
 }
 
 // The band, or null with no setlist playing. `control` is `nextControl`'s,
-// `up` the rig up's name, `pending` a song change under way. Labels are a
-// word or two; the detail is in each `title`.
-export function songBand(health, { control = null, locked = false, pending = false } = {}) {
+// `pending` a song change under way. Labels are a word or two; the detail
+// is in each `title`.
+export function songBand(health, { control = null, pending = false } = {}) {
   const band = setlistPlaying(health);
   if (!band) return null;
   const rig = health.body.rig || {};
@@ -5353,12 +5354,10 @@ export function songBand(health, { control = null, locked = false, pending = fal
   const who = control || "Next";
   if (band.problem || !Number.isInteger(band.count)) {
     const why = band.problem || `${name} cannot be read.`;
-    return { name, song: band.song, count: null, countText: "—", title: "Unreadable", problem: why, canOpen: false,
+    return { name, song: band.song, count: null, countText: "—", title: "Unreadable", problem: why,
       hereTitle: `${name}: ${why}`, missing: false,
       next: { key: control, label: "Next", value: "—", song: null, title: `${who}: ${why}` },
-      back: { label: "Back", disabled: true, song: null, title: why },
-      leave: { label: "Leave", disabled: !!pending, title: pending ? "Wait: a song change is under way."
-        : `Leave ${name}: ${up || "the rig that is up"} stays up, and C goes back to stepping through every rig.` } };
+      back: { label: "Back", disabled: true, song: null, title: why } };
   }
   const count = band.count;
   // A current song past the end (the file shortened by hand, #224's part 4
@@ -5369,12 +5368,10 @@ export function songBand(health, { control = null, locked = false, pending = fal
   const n = count ? at + 1 : 0;
   const title = band.title || band.rig || "—";
   const busy = pending ? "Wait: a song change is under way." : null;
-  const canOpen = !locked;
   const here = [past ? `${name} has ${count} song${count === 1 ? "" : "s"}, and the song playing was song ${band.song + 1}: `
     + "C counts it as the last." : `Song ${n} of ${count} of ${name}: ${title}${band.rig && band.rig !== title ? `, on ${band.rig}` : ""}.`];
   if (band.missing) here.push(`Its rig, ${band.rig}, is not in config/rigs/: the rig up stays, and C goes on.`);
   else if (band.on_song === false && up) here.push(`The rig up is ${up}, not this song's: C goes on to the song after.`);
-  if (canOpen) here.push(`Tap for the songs: go to any of them, or leave ${name}.`);
   let next;
   if (!band.next) {
     next = { key: control, label: "Next", value: "None", song: null, round: false,
@@ -5404,10 +5401,8 @@ export function songBand(health, { control = null, locked = false, pending = fal
       title: `Back to song ${to.song + 1} of ${count}, ${to.title}${round ? ", round from the first song to the last" : ""}`
         + `${passed ? `, skipping ${passed} missing song${passed === 1 ? "" : "s"}` : ""}: switches to ${to.rig} where it is not up. Not an Undo step.` };
   }
-  const leave = { label: "Leave", disabled: !!busy,
-    title: busy || `Leave ${name}: ${up || "the rig that is up"} stays up, and C goes back to stepping through every rig.` };
   return { name, song: band.song, count, countText: `${n} / ${count}`, title, problem: null, missing: !!band.missing,
-    canOpen, hereTitle: here.join(" "), next, back, leave };
+    hereTitle: here.join(" "), next, back };
 }
 
 // ---------------------------------------------------------------- the desk (#desk)
@@ -6708,7 +6703,7 @@ export function deskTuner(answer) {
 }
 
 // The Song plate: `{count, now, next, title, key, back}`, the stage's song band
-// (`songBand`, as locked: nothing here opens the list) laid out one way
+// (`songBand`) laid out one way
 // at every width (the review's observation 31). Its key is Next: what pedal
 // C does with a setlist playing, `POST /rig/setlist/next`, one press in
 // Play or Edit, as C (`PLAY_RULE`'s "next"). `key`: `{label, held, busy,
@@ -6728,7 +6723,7 @@ export const DESK_NEXT_WORDS = "Next";
 export const DESK_SONG_LEGENDS = { playing: "Setlist", none: "Song" };
 export function deskSong(health, { control = null, pending = false, locked = false } = {}) {
   const pedal = control ? ` Pedal ${control} does the same.` : "";
-  const band = songBand(health, { control, locked: true, pending });
+  const band = songBand(health, { control, pending });
   const play = playHeld(locked, "next");
   const key = (title, held = null, busy = false) => ({ label: DESK_NEXT_WORDS, held: play || held, busy,
     title: [`Next song.${pedal}`, title, play ? play.title : null].filter(Boolean).join("\n") });
@@ -6789,7 +6784,7 @@ export function deskBack(health, { pending = false, locked = false } = {}) {
   const play = playHeld(locked, "back");
   const key = (title, held = null, busy = false) => ({ label: DESK_BACK_WORDS, held: play || held, busy,
     title: ["Back a song.", title, play ? play.title : null].filter(Boolean).join("\n") });
-  const band = songBand(health, { locked: true, pending });
+  const band = songBand(health, { pending });
   if (!band) {
     const rig = health && health.ok ? health.body.rig || {} : {};
     const why = !health || !health.ok ? "The agent is not answering, so no setlist is known."

@@ -1,7 +1,8 @@
 """The stage's song band while a setlist plays (#224, part 4): rig.js's
 decisions (`songBand`, `nextControl`) imported into a bare page, as
 test_ui.py has them. The band's list of songs to jump to (`bandSongs`,
-`jumpCall`) went with the old page.
+`jumpCall`) went with the old page, and so did its `canOpen`, its
+`locked` option and its own Leave (Leave is the Setlists tab's).
 
 The stage went with the switch (step 14). Its Back is the desk's now, on
 the Song plate (#317, test_ui_desk_back.py; REPLACED-TESTS.md, BACK), and
@@ -89,7 +90,7 @@ def test_the_band_says_n_of_n_the_song_and_where_c_goes(blank):
         none: R.songBand({ok: true, body: {rig: {running: true, config_name: 'x'}}}),
         down: R.songBand({ok: true, body: {rig: {running: false, setlist: h.body.rig.setlist}}}),
         control, noDevice: R.nextControl({ok: true, controls: []}), unread: R.nextControl(null),
-        locked: R.songBand(h, {control, locked: true}), unlocked: R.songBand(h, {control}), bare: R.songBand(h),
+        band: R.songBand(h, {control}), bare: R.songBand(h),
         wrap: R.songBand(wrap, {control}), skip: R.songBand(skip, {control}), only: R.songBand(only, {control}),
         last: R.songBand(last, {control}), busy: R.songBand(h, {control, pending: true}),
         problem: R.songBand(problem, {control}), named: R.songBand(named, {control}),
@@ -101,18 +102,13 @@ def test_the_band_says_n_of_n_the_song_and_where_c_goes(blank):
               health(0, count=3, title="Opener", rig="electric_board", nxt=(1, "clean"), back=(2, "lead"))])
     assert out["none"] is None and out["down"] is None, "no setlist playing (or no rig up): no band"
     assert (out["control"], out["noDevice"], out["unread"]) == ("C", None, None)
-    v = out["locked"]
-    assert (v["countText"], v["title"], v["canOpen"]) == ("3 / 12", "electric_board", False)
+    v = out["band"]
+    assert (v["countText"], v["title"]) == ("3 / 12", "electric_board")
     assert (v["next"]["key"], v["next"]["label"], v["next"]["value"], v["next"]["round"]) == ("C", "Next", "electric-delay", False)
     assert v["next"]["title"] == "C goes on to song 4 of 12, electric-delay."
     assert v["hereTitle"] == "Song 3 of 12 of friday-crown: electric_board."
-    u = out["unlocked"]
-    assert u["canOpen"] is True and u["hereTitle"].endswith("Tap for the songs: go to any of them, or leave friday-crown.")
-    assert u["back"] == {"label": "Back", "disabled": False, "song": 1, "title":
+    assert v["back"] == {"label": "Back", "disabled": False, "song": 1, "title":
                          "Back to song 2 of 12, electric-chorus: switches to electric-chorus where it is not up. Not an Undo step."}
-    assert u["leave"]["label"] == "Leave" and not u["leave"]["disabled"]
-    assert u["leave"]["title"] == ("Leave friday-crown: electric_board stays up, and C goes back to stepping through "
-                                   "every rig.")
     # With no device naming Next, the band says Next without a key.
     assert out["bare"]["next"]["key"] is None and out["bare"]["next"]["title"].startswith("Next goes on to song 4")
     # The last song: C goes round to song 1, as the agent said.
@@ -133,13 +129,12 @@ def test_the_band_says_n_of_n_the_song_and_where_c_goes(blank):
     # Back round from the first song.
     assert out["named"]["back"]["title"].startswith("Back to song 3 of 3, lead, round from the first song to the last")
     assert out["named"]["hereTitle"].startswith("Song 1 of 3 of friday-crown: Opener, on electric_board.")
-    # While a song change runs, Back and Leave wait.
-    assert out["busy"]["back"]["disabled"] and out["busy"]["leave"]["disabled"]
+    # While a song change runs, Back waits.
+    assert out["busy"]["back"]["disabled"]
     assert out["busy"]["back"]["title"] == "Wait: a song change is under way."
-    # A setlist that will not read: said, nothing to open or go back to, Leave still there.
+    # A setlist that will not read: said, and nothing to go back to.
     pr = out["problem"]
-    assert (pr["countText"], pr["title"], pr["canOpen"], pr["back"]["disabled"], pr["leave"]["disabled"]) == (
-        "—", "Unreadable", False, True, False)
+    assert (pr["countText"], pr["title"], pr["back"]["disabled"]) == ("—", "Unreadable", True)
     assert "cannot be read" in pr["hereTitle"]
 
 

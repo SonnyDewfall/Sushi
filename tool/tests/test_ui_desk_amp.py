@@ -38,7 +38,7 @@ pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import MODELS, Page, amp_answer, blank, browser, expect, rig_file, rigjs, served  # noqa: E402,F401
-from test_ui_desk import LONG_ARM_MS, OLD_LOCK_OPS, agent_silent, engine_down, modes, until  # noqa: E402
+from test_ui_desk import LONG_ARM_MS, agent_silent, engine_down, modes, until  # noqa: E402
 from test_ui_desk_left import press_held, settled  # noqa: E402
 from ui_fake import Served, UiLifecycle, fixture_library, harder_rig, nam, rig_of  # noqa: E402
 
@@ -116,7 +116,7 @@ def test_play_follows_the_old_lock_dials_live_the_model_and_restarts_held(blank)
     assert rows["dial"] == (None, None), "a level is live in Play, as the old fader was under the lock"
     for action in ("panel", "amp_model", "amp_on", "add_amp"):
         assert rows[action][0]["text"] == "Edit first" and rows[action][1] is None, action
-    assert all(a in OLD_LOCK_OPS and rule["play"] == "held" for a, rule in out["ops"]), out["ops"]
+    assert all(rule["play"] == "held" for _, rule in out["ops"]), out["ops"]
     held, edit, opened, held_open = out["more"]
     assert held["held"]["text"] == "Edit first" and held["title"].startswith("The amp's model and levels.\nHeld in Play")
     assert edit["held"] is None and edit["open"] is False and edit["label"] == "More"

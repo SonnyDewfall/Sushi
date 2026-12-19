@@ -46,7 +46,7 @@ import ui_fake  # noqa: E402
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
 from test_ui_blend_cuffs import CUFFED  # noqa: E402
-from test_ui_desk import DESK, LONG_ARM_MS, OLD_LOCK_OPS, until  # noqa: E402
+from test_ui_desk import DESK, LONG_ARM_MS, until  # noqa: E402
 from test_ui_desk_amp import MODELS, amp_answer, amp_desk, amp_drawn, amp_panel  # noqa: E402
 from test_ui_desk_amp import opened as amp_opened  # noqa: E402
 from test_ui_desk_left import press_held, settled  # noqa: E402
@@ -95,9 +95,9 @@ def test_the_desks_cuffs_are_the_old_cuffs_upright_and_held_in_play(blank):
                                         "Held in Play: a pedal's blend is set in Edit. Edit to change it.")
     assert p["title"].endswith("\nHeld in Play: a pedal's blend is set in Edit. Edit to change it.")
     assert out["none"] is None and out["dark"] is None
-    # The rule's rows: as the old lock (it refuses a pedal's assignment, cuffs among them).
+    # The rule's rows: as the old lock (it refused a pedal's assignment, cuffs
+    # among them; test_ui_desk.py holds Play to every op it refused).
     assert out["rule"] == ["held", "live", "held"]
-    assert "pedal" in OLD_LOCK_OPS
 
 
 def test_an_upright_lane_reads_from_its_foot_and_picks_as_the_old_one_does(blank):

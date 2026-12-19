@@ -629,8 +629,8 @@ whether 1.3.0 honours these calls on a running rig at all (`live.py`, "A
 pedal's mapping, live"); if it does not, every such assignment is the restart.
 
 A restart is refused while the rig holds unsaved changes, and so is an
-assignment that needs one, which the restart would drop: the page offers
-**Save & assign**, which saves, assigns again and offers the restart. An
+assignment that needs one, which the restart would drop: the page says
+so, and the player saves (the desk's Save key) and assigns again. An
 assignment that is tried live is not refused for unsaved work: if it falls
 back, the restart it offers asks for the save itself.
 

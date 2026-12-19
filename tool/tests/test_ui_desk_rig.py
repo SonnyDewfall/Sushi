@@ -35,7 +35,7 @@ pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
-from test_ui_desk import DESK, LONG_ARM_MS, OLD_LOCK_OPS, desk_page, lamp, modes, on_loop, recorder_ready, until  # noqa: E402
+from test_ui_desk import DESK, LONG_ARM_MS, desk_page, lamp, modes, on_loop, recorder_ready, until  # noqa: E402
 from test_ui_desk_left import posts, press_held, settled  # noqa: E402
 from test_ui_desk_mix import chan_key, opened  # noqa: E402
 from ui_fake import Served, UiLifecycle  # noqa: E402
@@ -186,10 +186,9 @@ def test_start_starts_the_rig_kept_at_once_and_with_none_opens_the_rigs_never_a_
     assert (got["asking"]["op"], got["asking"]["off"]["text"]) == (None, "Asking")
     assert (got["silent"]["op"], got["silent"]["off"]["text"]) == (None, "No agent")
     assert "the agent did not answer" in got["silent"]["off"]["title"]
-    # Start, Stop and Save are live in Play (PLAY_RULE), and the old lock
-    # never refused them (OLD_LOCK_OPS): nothing of the plate is held.
+    # Start, Stop and Save are live in Play (PLAY_RULE), as the old lock
+    # never refused them: nothing of the plate is held.
     assert got["rule"] == ["live"] * 4
-    assert not {"start", "stop", "save"} & set(OLD_LOCK_OPS)
 
 
 def test_stop_asks_on_its_own_key_and_says_the_rig_only_in_its_title(blank):
