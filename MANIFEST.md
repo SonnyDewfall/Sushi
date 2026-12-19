@@ -2393,7 +2393,7 @@ Sushi is remembered in `/health` and printed once until Sushi answers again.
 Tested against the real elkpy with nothing listening, in a child process: three
 polls with no rig print nothing at all, three with one "up" print one line.
 `Live.at`'s close path is untouched: elkpy's leaking `close()` is fixed apart
-(claude/elkpy-close), and the child in that test leaves with `os._exit` because
+(PR #114), and the child in that test leaves with `os._exit` because
 those leaked controllers are torn down noisily at exit. (4) **`/ui/` answered a
 JSON 403**: `/ui` and `/ui/` now 302 to `/`. (5) **Start, stop and switch from the
 page.** `GET /rigs` lists config/rigs/ in program order with the running rig
@@ -2895,7 +2895,7 @@ against a live Sushi**: every undo above, and `get_processor_id` for an added
 processor's id. *(2026-11-02)*
 
 **Record from the web UI: the live test's findings.** The first RECORD on the
-rig (`RESULTS-ui-2026-11-02.md` on `claude/ui-tests`) was refused every time:
+rig (`RESULTS-ui-2026-11-02.md` in PR #132) was refused every time:
 `cannot record ui-take-1: the capture engine did not start: no port called
 'Audient iD14:capture_AUX0' (for board-dry.wav) is in the graph; output ports
 in the graph include: ... Audient iD14 Multichannel:capture_AUX0, ...`. **Two
@@ -4885,14 +4885,14 @@ said); the workflow's shell runs as GitHub runs a step, `bash --noprofile
 `test_render_spread.py` prices the frozen rigs against
 `rig_fixtures.FROZEN_SOUND`; its v1 row still reads config/sound/'s
 `.v1-mono`, the only reference of a v1 config there is, so when
-`claude/plugin-update` retires electric-octave-up that row needs its path
+PR #159 retires electric-octave-up that row needs its path
 then. Docs: `testing.md`, `rig-file.md`, `saving.md`. Merged master's #157
 (a spike), MANIFEST kept both. **Run here:** the fast suite, 4683 passed and 35 skipped. **Not
 run here:** Sushi, the slow tests, the spread table, the container job.
 *(2026-11-16)*
 
 **#144 after #152: master's octave removal merged, every reference stamped,
-and all of it rendered.** ebc7db0 (PR #159) merged into `claude/sound-refs`.
+and all of it rendered.** ebc7db0 (PR #159) merged into PR #158's branch.
 MANIFEST kept both sides. `config/sound/` takes #159's four re-recorded
 references as they are on master, byte for byte (electric_board,
 electric-delay, electric-spacey-delay, hard-feelings-record.board); the merge
@@ -5658,7 +5658,7 @@ renders in Sushi. **Not run:** the rig, by ear, a phone, the container job.
 *(2026-11-17)*
 
 **The shimmer on #166's stress signal (#165, PR #173).** #166's survey
-(`tool/spikes/synth_research/`, branch claude/synth-research) saw
+(`tool/spikes/synth_research/`, PR #175) saw
 Gxshimmizita reach +20 dBFS on its 70 s stress signal (the guitar three
 times, full-scale noise, a DC step, a full-scale 30 Hz sine, ten seconds of
 silence). Rebuilt here from its `measures.stress()` and rendered through
