@@ -1070,6 +1070,87 @@ def test_the_scrubber_takes_out_the_home_folder_and_the_hosts_names_in_any_case(
         assert Scrubber.here().text(f"on {name.upper()}") == "on <host>"
 
 
+def test_the_scrubber_takes_out_the_logins_names_as_whole_tokens(monkeypatch):
+    """A desktop may name itself by the login in what logind lists (the
+    laptop run, #349), and a login name may be its owner's. Fake names."""
+    scrub = Scrubber("/home/alice-test", ["alice-test-xps"], ["alice-test", "bob", "pi", "root", "sushi"])
+    assert scrub.text("by alice-test and ALICE-TEST") == "by <user> and <user>"
+    assert scrub.text("/home/alice-test/x on alice-test-xps") == "~/x on <host>", "home, then host whole"
+    assert scrub.text("bob, bobsleigh and pi") == "<user>, bobsleigh and pi", "whole tokens, three letters up"
+    assert scrub.text("the checkout root and sushi-rig") == "the checkout root and sushi-rig", \
+        "root is nobody's, and the log's own words stay"
+    assert scrub.value({"who": ["alice-test"], "alice-test": 1}) == {"who": ["<user>"], "alice-test": 1}, \
+        "a key is the log's own word (#381's review); only a map of names has the login's taken out"
+    assert scrub.value({"procs": {"alice-test": {"pid": 3}}}) == {"procs": {"<user>": {"pid": 3}}}
+    monkeypatch.setenv("USER", "alice-test")
+    monkeypatch.setenv("LOGNAME", "carol-test")
+    assert {"alice-test", "carol-test"} <= playlog.login_names()
+    assert Scrubber.here().text("held by alice-test for carol-test") == "held by <user> for <user>"
+
+
+@pytest.mark.parametrize("login", ["rig", "max", "why"])
+def test_a_login_that_is_one_of_the_logs_words_leaves_its_keys_and_whys_alone(monkeypatch, login):
+    """#381's review: with the login `rig`, the key `rig` was written
+    `<user>`, `rig_seen` `<user>_seen` and `sushi-rig` `sushi-<user>`, and
+    the play log's own readers lost them. Such a login is not taken out."""
+    monkeypatch.setenv("USER", login)
+    monkeypatch.setenv("LOGNAME", login)
+    assert login in playlog.log_words()
+    scrub = Scrubber.here()
+    line = {"type": "meta", "why": "rig_seen", "rig": "board", "child": "sushi-rig",
+            "load": {"max": 1.0, "min": 0.5}, "procs": {"sushi": {"pid": 3}}, "note": f"why the {login} max"}
+    assert scrub.value(line) == line
+    log = PlayLog(Path("/nonexistent"), say=lambda m: None)  # its own Scrubber.here()
+    log.lifecycle("up", ok=False, seconds=1.0, marks=[], rig="board", reason="Sushi exited during startup")
+    event = json.loads(log._pending[-1])
+    assert event["rig"] == "board" and event["event"] == "start"
+    lines = a_session()
+    assert summarise([scrub.value(one) for one in lines]) == summarise(lines)
+    assert format_summary(summarise([scrub.value(one) for one in lines])) == format_summary(summarise(lines))
+
+
+def test_a_login_is_taken_out_whole_never_from_a_word_joined_by_an_underscore_nor_all_digits():
+    scrub = Scrubber(None, [], ["alice", "1000"])
+    assert scrub.text("alice, alice-test, alice_seen, x_alice") == "<user>, <user>-test, alice_seen, x_alice"
+    assert scrub.text("uid 1000 at 2026-12-04T10:00:00.1000Z") == "uid 1000 at 2026-12-04T10:00:00.1000Z", \
+        "an all-digit login is not taken out: it would take digits out of times and counts"
+
+
+@pytest.mark.parametrize("users, hosts", [(["user"], []), (["host"], []), (["alice-test"], ["host"]),
+                                          (["alice-test", "user"], ["alice-test-xps", "user"])])
+def test_scrubbing_twice_is_scrubbing_once(users, hosts):
+    """#381's review: a bundle scrubs each line again, and a login `user`
+    wrote `<<user>>`; one called `host` broke `<host>`."""
+    scrub = Scrubber("/home/alice-test", hosts, users)
+    text = "/home/alice-test/x on alice-test-xps by alice-test, user and host <host> <user>"
+    once = scrub.text(text)
+    assert scrub.text(once) == once
+    value = {"who": text, "procs": {"alice-test": text}}
+    assert scrub.value(scrub.value(value)) == scrub.value(value)
+
+
+def test_no_line_and_no_bundle_member_names_the_login(tmp_path):
+    """What the agent writes of the lid (a holder named by the login) and
+    anything else that names it is scrubbed as queued and again as bundled."""
+    login = "alice-test"
+    scrub = Scrubber(None, [], [login])
+    log = driven(tmp_path, [], scrub=scrub)
+    log.event("note", lid=f"{login} holds the lid switch", who=[login.upper()])
+    asyncio.run(log._flush())
+    text = (tmp_path / "logs" / f"{DAY}.jsonl").read_text()
+    assert "<user> holds the lid switch" in text and login not in text.lower()
+    old = tmp_path / "logs" / "2026-12-04.jsonl"
+    old.write_text(json.dumps({"type": "meta", "t": "2026-12-04T10:00:00.000Z", "who": login}) + "\n"
+                   + json.dumps(sample(0) | {"t": "2026-12-04T10:00:10.000Z", "load_error": f"as {login}"}) + "\n")
+    out = tmp_path / "out.tar.gz"
+    assert playlog.main("2026-12-04", make_bundle=True, out=out, directory=tmp_path / "logs", scrub=scrub) == 0
+    with tarfile.open(out) as tar:
+        members = [(m.name, tar.extractfile(m).read().decode()) for m in tar.getmembers()]
+    assert members
+    for name, content in members:
+        assert login not in content.lower() and login not in name.lower(), name
+
+
 def test_no_line_and_no_bundle_member_names_the_home_folder_or_the_host(tmp_path, capsys):
     """The review (#311): machine files are named after the host, and the
     host's name may be its owner's."""
