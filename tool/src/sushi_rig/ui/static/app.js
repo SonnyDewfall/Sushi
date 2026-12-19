@@ -1988,12 +1988,10 @@ async function lifecycle(op, name, opts = {}) {
     // starting it again is one tap.
     state.chosen = op === "stop" ? name : null;
   } else {
-    // A restart that would drop unsaved changes is refused by the agent;
-    // dropping them is a second, deliberate tap, never the default.
-    const discard = op === "restart" && answer.code === "unsaved"
-      ? { label: "Restart anyway", run: () => lifecycle("restart", name, { ...opts, discard: true }) } : null;
+    // A restart that would drop unsaved changes is refused by the agent, and
+    // said as refused: dropping them is never the default.
     fail(said.title, { reason: said.reason, code: answer.code, words: R.deskLifecycleWords(op, name, answer), op,
-      downWords: op === "restart" ? R.deskLifecycleWords(op, name, answer, { down: true }) : null }, discard);
+      downWords: op === "restart" ? R.deskLifecycleWords(op, name, answer, { down: true }) : null });
   }
   render();
   kick();
