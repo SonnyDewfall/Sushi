@@ -12166,12 +12166,18 @@ Enter that set the idle time and the `advance` counted too. With 0.3 s
 of real sleep there it failed 2 of 3, and with 0.4 or 0.6 s 3 of 3,
 always `assert 1 == 0` on that line; the two other tests that count up to
 an idle time (`test_it_starts_after_the_idle_time_...` and
-`test_input_keeps_it_away`) failed the same way with 0.6 s. Each now
-pauses the clock first (`VPage.hold_clock`, as the random-order test
-already did), and the three pass with the 0.6 s added (3 of 3).
-`test_the_idle_count_is_the_tests_not_the_walls` keeps the sleep: it
-fails 3 of 3 without the pause. Not reproduced by load alone here (6
-busy loops on 4 CPUs, the old tests passing 10 of 10). *(2026-12-19)*
+`test_input_keeps_it_away`) failed the same way with 0.6 s. The clock
+is now paused as it is installed, before the page loads (`VPage`), so
+the wall's time is counted nowhere, from the page's load on (the last
+input's time starts there); pausing it only once the page was up left
+the time before that counted, and 2.5 s of it failed the idle test 3 of
+3 in review. The three pass with the 0.6 s added (3 of 3), and every
+clock test of the module passes (the random-order test no longer pauses
+it itself). `test_the_idle_count_is_the_tests_not_the_walls` sleeps
+3.5 s after the page is up, before any input, and 0.6 s between an input
+and the `advance`: it fails 3 of 3 (`assert 1 == 0`) without the pause at
+install. Not reproduced by load alone here (6 busy loops on 4 CPUs, the
+old tests passing 10 of 10). *(2026-12-19)*
 
 *A route's handler waited on by sleeping.* Playwright runs a test's route
 and event handlers only inside its own calls, so `until`, which sleeps,
