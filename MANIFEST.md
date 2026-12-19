@@ -12153,11 +12153,22 @@ stopped without its last writes and how many lines may not have been
 written (`_unwritten`, counted as writes begin and end). The write given up
 is shielded, not cancelled: it may yet land. A test holds a write in its
 thread with `stop_wait` at 0.3 s, with and without a line of `stop`'s own,
-and wants `stop` back and the lines said; 4 mutants (unbounded, no shield,
-lines not counted, nothing said), all killed on 3.11, 3.13 and 3.14. Not
-fixed: the stuck thread itself. `asyncio.run` and aiohttp's runner wait for
-the default executor's threads when the loop closes (seen here: a 3 s
-thread held `asyncio.run` 3 s past its coroutine on all three), so a
-truly stuck write still holds the process's exit after `stop` and the rest
-of the cleanup have run, until the service manager's stop timeout ends it.
-*(2026-12-19)*
+after a write of three lines that ended first, and wants `stop` back and
+exactly the stuck write's lines said; 5 mutants (unbounded, no shield,
+lines not counted, never subtracted, nothing said), all killed on 3.11,
+3.13 and 3.14.
+
+Not fixed: the stuck thread itself. The agent runs under aiohttp's
+`web.run_app`, which closes its loop without waiting for the default
+executor (`loop.close()` shuts it down without waiting), so the loop and
+the rest of the cleanup end on time. What holds the process is
+`concurrent.futures`' exit hook, which joins the executor's worker threads
+at interpreter exit: a stuck write thread holds the exit until it returns,
+and with `systemd/sushi-rig-agent.service` setting no `TimeoutStopSec`,
+systemd's default of 90 s passes before it kills the agent (seen here, on
+3.11, 3.13 and 3.14: a loop closed as `run_app` closes it with a 3 s thread
+in its executor closed at once, and the process ended 3 s later). The
+writes could run on `in_daemon` (playlog.py), whose daemon thread the exit
+does not join, so the exit would no longer wait. But no choice of thread
+frees one stuck in the kernel on a disk that does not answer: the thread
+stays where it is, and only the exit stops waiting for it. *(2026-12-19)*

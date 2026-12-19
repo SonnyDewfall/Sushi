@@ -808,15 +808,18 @@ def test_a_stop_gives_up_a_write_whose_thread_never_returns_and_says_so(tmp_path
     `stop` waited for it for ever and the agent's shutdown hung. It waits
     `stop_wait` seconds, here a fraction of one, then says what it left.
     Given up, the write is not cancelled (`asyncio.shield`): it may yet
-    land, and its lines are counted among those left."""
+    land, and its lines are counted among those left; the lines of a write
+    that ended before it are not."""
     import threading
 
     said: list[str] = []
     log = PlayLog(tmp_path / "logs", say=said.append, today=lambda: DAY, scrub=Scrubber(None, []),
                   stop_wait=0.3)
-    entered, release = threading.Event(), threading.Event()
+    real, entered, release = log.writer.write, threading.Event(), threading.Event()
 
     def stuck(lines):
+        if any('"before"' in line for line in lines):
+            return real(lines)  # the write that ends first
         entered.set()
         release.wait(30.0)
 
@@ -825,6 +828,10 @@ def test_a_stop_gives_up_a_write_whose_thread_never_returns_and_says_so(tmp_path
     async def go():
         try:
             log._loop = asyncio.get_running_loop()
+            for n in range(3):
+                log._queue({"type": "event", "t": "x", "event": "before", "n": n})
+            await asyncio.wait_for(log._flush(), 10.0)
+            assert log._unwritten == 0
             log._queue({"type": "event", "t": "x", "event": "one"})
             log._task = asyncio.ensure_future(log._flush())
             assert await asyncio.to_thread(entered.wait, 10.0), "the write never began"
@@ -845,8 +852,9 @@ def test_a_stop_gives_up_a_write_whose_thread_never_returns_and_says_so(tmp_path
         release.set()
     assert took < 5.0
     assert len(said) == 1 and "stopped without its last writes, still not done after 0.3 s" in said[0]
-    left = 2 if own_line else 1  # "one", and agent_stop if it was queued behind it
-    assert f"{left} line(s) may not have been written" in said[0]
+    left = 2 if own_line else 1  # "one", and agent_stop if it was queued behind it; not the three before
+    assert f"; {left} line(s) may not have been written" in said[0]
+    assert [line.get("n") for line in written(tmp_path) if line.get("event") == "before"] == [0, 1, 2]
 
 
 def test_a_stop_leaves_no_flush_of_the_log_pending(tmp_path):
