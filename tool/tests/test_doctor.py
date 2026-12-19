@@ -264,6 +264,149 @@ def test_interface_clients_takes_the_ports_and_ignores_what_is_not_one():
     }) == {"Audient iD14", "Other Box"}
 
 
+# --------------------------------------------------------------------------- #
+# The clock is the guitar's device (#382): a third input on a USB microphone
+# --------------------------------------------------------------------------- #
+
+# A machine file with a third role on another device. The webcam of the
+# capture stands in for that device: it drives a group of its own there,
+# and has a clock of its own, as a USB microphone does.
+WEBCAM_CLIENT = "Logitech BRIO"
+WITH_A_USB_MIC = {"guitar-in": ["Audient iD14:capture_AUX0"], "vocal-in": ["Audient iD14:capture_AUX1"],
+                  "mic2-in": [f"{WEBCAM_CLIENT}:capture_MONO"],
+                  "monitor-out": ["Audient iD14:playback_AUX0", "Audient iD14:playback_AUX1"]}
+
+
+def test_the_guitars_device_is_read_off_its_role_and_none_without_one():
+    assert doctor.role_clients(WITH_A_USB_MIC, "guitar-in") == {"Audient iD14"}
+    assert doctor.role_clients(WITH_A_USB_MIC, "mic2-in") == {WEBCAM_CLIENT}
+    assert doctor.role_clients({"vocal-in": ["Audient iD14:capture_AUX1"]}, "guitar-in") is None
+    spec = MachineSpec.load(THIS_MACHINE)
+    assert doctor.role_clients(spec.role_ports(), doctor.GUITAR_ROLE) == CLIENTS
+
+
+def test_a_rig_clocked_by_the_guitars_device_is_ok_beside_another_named_device():
+    clients = doctor.interface_clients(WITH_A_USB_MIC)
+    check = doctor.check_clock_driver(captured_nodes(), clients, guitar={"Audient iD14"})
+    assert check.state == OK
+    assert check.message == ("the rig is clocked by Audient iD14 Multichannel, the device the machine "
+                             "file's guitar-in is on")
+
+
+def test_a_rig_clocked_by_another_device_the_machine_file_names_is_a_fault_naming_both():
+    """#382: with a USB mic on a role of its own, a rig it clocked read as ok,
+    since the check took any device the file names."""
+    clients = doctor.interface_clients(WITH_A_USB_MIC)
+    check = doctor.check_clock_driver(nodes_with({"node.driver-id": WEBCAM_ID}), clients, guitar={"Audient iD14"})
+    assert check.state == FAULT
+    assert check.message.startswith("the rig is clocked by BRIO Ultra HD Webcam Analog Stereo, a device the "
+                                    "machine file names but not the one its guitar-in is on (Audient iD14)")
+    assert "resampled to that device's clock" in check.message
+    assert "priority.driver" in check.remedy and "BRIO" in check.remedy
+    old = doctor.check_clock_driver(nodes_with({"node.driver-id": WEBCAM_ID}), clients)
+    assert old.state == OK, "without the guitar's device it is accepted, as said next"
+
+
+def generic_usb_names(driver: int) -> dict[int, dict]:
+    """The capture with both devices given generic names, the iD14 "USB
+    Audio" and the webcam "USB Audio Device", and the rig clocked by
+    `driver`. Names a USB microphone and interface may well have."""
+    nodes = nodes_with({"node.driver-id": driver})
+    nodes[AUDIENT_ID].update({"node.nick": "USB Audio", "api.alsa.card.name": "USB Audio",
+                              "node.description": "USB Audio Multichannel"})
+    nodes[WEBCAM_ID].update({"node.nick": "USB Audio Device", "api.alsa.card.name": "USB Audio Device",
+                             "node.description": "USB Audio Device Analog Stereo"})
+    return nodes
+
+
+@pytest.mark.parametrize("clients", [{"USB Audio"}, {"USB Audio", "USB Audio Device"}],
+                         ids=["the mic not named", "the mic named"])
+def test_a_generic_named_device_is_not_taken_for_the_guitars_by_its_name_beginning_alike(clients):
+    """#384's review: "USB Audio Device" begins with "USB Audio", and the
+    name match took a rig clocked by the mic as clocked by the guitar's
+    interface. The guitar's device is told by its device id."""
+    guitar = {"USB Audio"}
+    assert doctor.check_clock_driver(generic_usb_names(AUDIENT_ID), clients, guitar=guitar).state == OK
+    check = doctor.check_clock_driver(generic_usb_names(WEBCAM_ID), clients, guitar=guitar)
+    assert check.state == FAULT and "USB Audio Device Analog Stereo" in check.message
+    if "USB Audio Device" in clients:
+        assert "a device the machine file names but not the one its guitar-in is on (USB Audio)" in check.message
+    else:
+        assert "which is not a device the machine file names (USB Audio)" in check.message
+
+
+def test_a_device_whose_nodes_the_graph_does_not_name_exactly_is_still_matched_by_name():
+    """Where no node is known exactly by the guitar's client, its device
+    cannot be told by id, and the name match stands as it was."""
+    nodes = nodes_with({"node.driver-id": AUDIENT_ID})
+    for props in nodes.values():  # each of the iD14's nodes, its capture and its playback
+        if props.get("device.id") == nodes[AUDIENT_ID]["device.id"]:
+            props.update({"node.nick": "Audient iD14 Pro", "api.alsa.card.name": "Audient iD14 Pro"})
+    assert doctor.devices_named(nodes, {"Audient iD14"}) == set()
+    check = doctor.check_clock_driver(nodes, CLIENTS, guitar=CLIENTS)
+    assert check.state == OK and "guitar-in is on" in check.message
+
+
+AUDIENT_PLAYBACK_ID = 231  # the iD14's playback node in the capture: its device id, another node.name
+
+
+def test_the_guitars_device_clocks_the_rig_through_a_node_the_machine_file_does_not_name():
+    """A machine file may name the iD14 by its capture node's description;
+    its playback node answers to neither that nor the nick, yet is the same
+    device and so the same clock. The device id is what says so."""
+    guitar = {"Audient iD14 Multichannel"}
+    nodes = nodes_with({"node.driver-id": AUDIENT_PLAYBACK_ID})
+    assert nodes[AUDIENT_PLAYBACK_ID]["device.id"] == nodes[AUDIENT_ID]["device.id"]
+    assert not doctor.driver_names(nodes[AUDIENT_PLAYBACK_ID]) & guitar
+    check = doctor.check_clock_driver(nodes, guitar, guitar=guitar)
+    assert check.state == OK and "guitar-in is on" in check.message
+
+
+def test_with_no_guitar_role_any_named_device_may_clock_the_rig_and_it_says_so():
+    clients = doctor.interface_clients({"vocal-in": ["Audient iD14:capture_AUX1"],
+                                        "mic2-in": [f"{WEBCAM_CLIENT}:capture_MONO"]})
+    for driver in (AUDIENT_ID, WEBCAM_ID):
+        check = doctor.check_clock_driver(nodes_with({"node.driver-id": driver}), clients, guitar=None)
+        assert check.state == OK
+        assert check.message.endswith("which the machine file names; it has no guitar-in role, so any device "
+                                      "it names was accepted as the rig's clock")
+
+
+def test_the_webcam_case_says_what_it_said_with_the_guitars_device_known():
+    """A device the machine file does not name at all keeps its message
+    (2026-10-26), whether or not the guitar's device is known."""
+    nodes = nodes_with({"node.driver-id": WEBCAM_ID})
+    known = doctor.check_clock_driver(nodes, CLIENTS, guitar=CLIENTS)
+    assert known == doctor.check_clock_driver(nodes, CLIENTS)
+    assert known.state == FAULT and known.message.startswith(
+        "the rig is clocked by BRIO Ultra HD Webcam Analog Stereo, which is not a device the machine file "
+        "names (Audient iD14)")
+    assert "autoconnect" in known.remedy
+
+
+@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+def test_the_examination_wants_the_device_the_machine_files_guitar_is_on(tmp_path, monkeypatch):
+    """Through `run`: the machine file's guitar role, not any of its devices."""
+    import yaml
+
+    from sushi_rig import patchbay
+
+    raw = yaml.safe_load(THIS_MACHINE.read_text())
+    raw["roles"]["mic2-in"] = {"ports": [f"{WEBCAM_CLIENT}:capture_MONO"], "mono_to_stereo": True}
+    machine = tmp_path / "with-a-usb-mic.yaml"
+    machine.write_text(yaml.safe_dump(raw))
+    assert MachineSpec.load(machine).validate() == []
+    dump = json.loads(CAPTURED)
+    for obj in dump:
+        props = (obj.get("info") or {}).get("props") or {}
+        if props.get("node.name") == "sushi":
+            props["node.driver-id"] = WEBCAM_ID
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: json.dumps(dump))
+    monkeypatch.setattr(doctor, "record_check", lambda *a, **k: Check("record-ports", UNCHECKED, "stood in"))
+    clock = one(doctor.run(ROOT, machine_file=machine), "clock-driver")
+    assert clock.state == FAULT and "not the one its guitar-in is on (Audient iD14)" in clock.message
+
+
 @pytest.mark.parametrize("problems, readable, state", [
     ([], True, OK),
     (["role 'guitar-in': has no ports"], True, FAULT),

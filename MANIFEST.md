@@ -12045,3 +12045,68 @@ in the lid check whatever the login is called. Run under the logins `root`,
 Left as it was: with `ListInhibitors` failing while logind says the lid
 switch is held, the holder is still said as "a desktop program", which may
 be the rig's own lock. *(2026-12-19)*
+
+**The rig's clock is the guitar's device (#382).** `doctor`'s `clock-driver`
+passed when the rig was clocked by any device the machine file names, so
+with a USB microphone added as a third input role a rig it clocked would have
+read as ok. It now wants the device the `guitar-in` role's ports are on
+(`doctor.role_clients`): clocked by it is ok; by another device the file
+names is a fault naming both, with the remedy of a higher `priority.driver`
+for the guitar's interface (a suggestion, not tried); by a device the file
+does not name keeps the webcam message it had. A file with no `guitar-in`
+accepts any device it names and says so. The machine file's format is
+unchanged: a stated `clock:` device would be a format change for the owner
+to decide. 8 mutants, all killed. Not tried on the rig or with a USB
+microphone. *(2026-12-19)*
+
+The review found the guitar's device told by name alone, the old match of a
+node's name starting with the client's and a space: with generic names a
+microphone called "USB Audio Device" counted as an interface called "USB
+Audio", and a rig it clocked read as ok. The guitar's device is now
+PipeWire's `device.id` (`doctor.device_key`, else the node's `node.name`),
+read off the nodes whose names equal one the file gives it
+(`doctor.devices_named`), so any node of that device, its playback too, is
+its clock and a node of another device is not; where no node has the exact
+name the name match stands. Tested with the capture's two devices given
+generic names, the mic named and not, and with the iD14's playback node as
+the driver; 4 more mutants, all killed, and the 8 above rerun against the new
+code, all killed. Not tried with a real USB microphone, whose `device.id`
+and names are only what a USB audio device's usually are. *(2026-12-19)*
+
+**The play log's stop loses no line (#384's review).**
+`test_a_rig_up_for_a_few_samples_writes_well_formed_lines` failed now and
+then with `3 >= 4`. The cause, found in review: `PlayLog.stop` cancels the
+sampling task, and when that task was inside `_flush` it had already taken
+the lines off the queue and was waiting on the thread that writes them;
+cancelled, a write that had not yet started was dropped with its lines. Each
+write is now its own task (`PlayLog._write`), awaited through
+`asyncio.shield` so a cancelled flush does not cancel it, and each waits for
+the write before it, so `stop`'s own flush, `agent_stop` in it, lands after
+any write under way and last. Chained rather than putting the lines back on
+the queue on cancellation: a write already under way may still land, and its
+lines put back would be written twice. `stop` now also cancels a pending
+delayed flush, whose lines its own flush then writes. A test with one writer
+thread kept busy stops the log while a write waits its turn and wants every
+line, in order (before the fix it got `['agent_stop']`); another wants
+`agent_stop` after a write that was under way. 3 mutants (no shield, no
+chain, the old flush), all killed.
+
+The test itself waits for the second sample after its requests end, not for
+any four (a request is counted into the next sample to take the counts, so a
+sample under way may already have taken them), and fails after 30 s rather
+than hanging if the samples stall: pytest-timeout is not installed here.
+The `3 >= 4` failure was the reviewer's, under full CPU load: 4 runs in 25
+before the wait was changed, 2 in 25 after, none in 30 with the write
+shielded. Not run on the rig.
+
+That chain broke CI on 3.11: a test runs one log under two `asyncio.run`s,
+and the second's first write waited on the first loop's last write, a task
+of a loop closed by then (`Event loop is closed`; 3.14 refuses it too, 3.13
+let it by). A write now waits only for one still running in its own loop: a
+finished one has nothing to wait for, and one of another loop never finishes
+in this one. A test runs a log under three loops, the last after a write
+left pending in a loop since closed, and wants every line; it fails without
+the check on 3.11, 3.13 and 3.14. Dropping the finished-write half of the
+check alone changes nothing a test can see (a finished write of this loop
+is waited for at once, one of another loop is caught by the loop half), so
+that mutant survives as equivalent. *(2026-12-19)*
