@@ -142,8 +142,12 @@ only as a `qpwgraph_kept` phase about two watches long):
 - the play log's start event says how many starts it took
   (`qpwgraph_attempts`, [the agent](agent.md#the-play-log)).
 
-A start that stops before qpwgraph is kept counts none. Without the agent
-there is no agent log, so the warning is what says it.
+A start that stops before qpwgraph is kept counts none, and so does a step
+refused before it starts anything (an `up` while a rig runs): never the
+running rig's count. A restart that fails and brings the rig back counts the
+bringing back's starts, the qpwgraph that now runs; the failed start's
+retries are still each a line of the agent's log. Without the agent there is
+no agent log, so the warning is what says it.
 Its patchbay is activated, so the links of children up before it are
 expected to be made when it loads: **not yet watched on the rig**. The waits after poll faster too: Sushi's gRPC every 0.05 s
 (`procs.GRPC_POLL`, was 0.25), the patchbay's links every 0.1 s

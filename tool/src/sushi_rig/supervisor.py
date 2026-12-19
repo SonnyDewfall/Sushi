@@ -820,6 +820,9 @@ class Supervisor:
         said = " ".join(args)
         self.doing = f"running '{said}'"
         self.marks = []
+        # A step refused before it starts anything carries no qpwgraph count:
+        # not the running start's (#349's review). `_start` counts its own.
+        self.qpwgraph_attempts = None
         self.first_failure = None
         task = asyncio.ensure_future(self._dispatch(command, options))
         try:

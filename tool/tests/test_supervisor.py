@@ -1025,6 +1025,39 @@ def test_a_restart_whose_up_fails_brings_back_the_rig_that_was_playing(world):
     assert [(a["amp"], a["rig_bytes"]) for a in asked] == [(False, None), (True, None), (False, played)]
 
 
+def test_a_restart_whose_up_fails_counts_the_qpwgraph_of_the_rig_brought_back(world):
+    """#349's review: a restart that fails and brings the rig back records
+    the bringing back's qpwgraph count, as documented: it is the qpwgraph
+    that now runs. The failed start's retries are each a line of the
+    agent's log all the same. Each start here takes one more attempt than
+    the one before, so the counts differ."""
+    playing_world(world)
+    counts: list[int] = []
+
+    def keep(proc, child, root, env, logs, *, since, process_group=None, retried):
+        for attempt in range(2, len(counts) + 2):
+            retried(attempt, 2)
+        counts.append(len(counts) + 1)
+        return proc
+
+    world.world = dataclasses.replace(world.world, keep_qpwgraph=keep)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t", amp=False)).ok
+        world.fail = True
+        outcome = await supervisor.run(["restart"])
+        attempts = supervisor.qpwgraph_attempts
+        await supervisor.down()
+        return outcome, attempts
+
+    outcome, attempts = run(go())
+    assert not outcome.ok and "so t was brought back" in outcome.reason, outcome.reason
+    assert len(counts) >= 2 and attempts == counts[-1] != counts[0], (counts, attempts)
+    assert len([line for line in lines if line.startswith("qpwgraph exited")]) == sum(n - 1 for n in counts)
+
+
 def test_a_restart_whose_up_fails_and_whose_rig_will_not_come_back_says_both(world):
     played, asked = playing_world(world)
     supervisor = Supervisor(world.world, say=lambda m: None)
@@ -4094,6 +4127,24 @@ def test_a_qpwgraph_started_again_is_said_in_the_agents_log_counted_and_warned_o
     assert outcome.ok and attempts == 2
     assert [line for line in lines if line.startswith("qpwgraph exited")] == [rig.qpwgraph_retry_line(2, 2)]
     assert f"warning: {rig.qpwgraph_kept_problem([2])}\n" in outcome.stderr
+
+    # #349's review: a step refused before any start (an `up` while a rig
+    # runs, which `rig.prepare_launch` refuses; stood in here) carries none
+    # either, not the running start's.
+    def second_rig(*args, **kwargs):
+        raise rig.RigError("a rig is already running (t): take it down first")
+
+    async def refused(supervisor):
+        assert (await supervisor.up("t")).ok and supervisor.qpwgraph_attempts == 2
+        prepare, supervisor.world = supervisor.world, dataclasses.replace(supervisor.world, prepare=second_rig)
+        try:
+            return await supervisor.run(["up", "t"]), supervisor.qpwgraph_attempts
+        finally:
+            supervisor.world = prepare
+            await supervisor.down()
+
+    again, attempts = run(refused(supervisor))
+    assert not again.ok and attempts is None, again
     # A later start that fails before qpwgraph is kept counts nothing: not
     # the last start's attempts, which the play log would give it.
     supervisor.world = dataclasses.replace(supervisor.world, sushi_ready=lambda alive: False)
