@@ -1053,6 +1053,15 @@ class Writer:
 # The log itself, as the agent runs it
 # --------------------------------------------------------------------------- #
 
+def _of_this_loop(task: asyncio.Future | None) -> asyncio.Future | None:
+    """`task` if it is still running in the running loop, else None: one
+    done has nothing to wait for, and one of another loop (a second
+    `asyncio.run` on the same log) cannot be awaited or cancelled here."""
+    if task is None or task.done() or task.get_loop() is not asyncio.get_running_loop():
+        return None
+    return task
+
+
 class PlayLog:
     """The agent's play log. Every method the agent calls notes something and
     never raises. What the agent knows is asked through `snapshot` (async,
@@ -1203,7 +1212,7 @@ class PlayLog:
 
     async def stop(self, app: Any = None) -> None:
         try:
-            tasks = [t for t in (self._task, self._latency_task, self._flush_task) if t is not None]
+            tasks = [t for t in (self._task, self._latency_task) if t is not None]
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -1211,6 +1220,15 @@ class PlayLog:
             await self._flush()  # after any write under way: `_write` keeps the order
         except Exception:  # noqa: BLE001 -- the agent's stop must not fail for the log
             pass
+        # Nothing of the log's is left running. The delayed flush the events
+        # asked for, `agent_stop`'s among them, has had its lines written
+        # just now and is cancelled; a write still under way is waited for,
+        # even one this flush had no lines to queue behind.
+        flushing = _of_this_loop(self._flush_task)
+        if flushing is not None:
+            flushing.cancel()
+        await asyncio.gather(*(t for t in (flushing, _of_this_loop(self._writing)) if t is not None),
+                             return_exceptions=True)
 
     # ---------------------------------------------------------- the samples
 
@@ -1251,9 +1269,7 @@ class PlayLog:
         cannot be awaited at all, which is what a second `asyncio.run` on
         the same log met), and one left running in another loop will never
         finish in this one."""
-        before = self._writing
-        if before is not None and (before.done() or before.get_loop() is not asyncio.get_running_loop()):
-            before = None
+        before = _of_this_loop(self._writing)
 
         async def write() -> None:
             if before is not None:

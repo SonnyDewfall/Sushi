@@ -178,20 +178,20 @@ def _answers_to(names: set[str], clients: set[str]) -> bool:
         name.startswith(f"{client} ") for name in names for client in clients)
 
 
-def device_key(props: dict) -> Any:
+def device_id(props: dict) -> int | None:
     """What one device's nodes share and no other device's do: PipeWire's
     `device.id` (the iD14's capture and playback nodes have one between
-    them), else the node's own `node.name`, else None."""
+    them), or None for a node without one."""
     device = props.get("device.id")
-    return device if type(device) is int else props.get("node.name")
+    return device if type(device) is int else None
 
 
-def devices_named(nodes: dict[int, dict], clients: set[str]) -> set[Any]:
-    """The devices (`device_key`) of the nodes known *exactly* by one of
+def devices_named(nodes: dict[int, dict], clients: set[str]) -> set[int]:
+    """The devices (`device_id`) of the nodes known *exactly* by one of
     `clients`: a machine file's client is a node's `node.nick` or card
     name, as the JACK client name comes from it. Exactly, so a generic
     "USB Audio" is not "USB Audio Device" (#384's review)."""
-    keys = {device_key(props) for props in nodes.values() if driver_names(props) & clients}
+    keys = {device_id(props) for props in nodes.values() if driver_names(props) & clients}
     keys.discard(None)
     return keys
 
@@ -278,12 +278,12 @@ def check_clock_driver(nodes: dict[int, dict], clients: set[str], guitar: set[st
             f"was accepted as the rig's clock",
         )
     # The guitar's device by a property only it has (`devices_named`) where
-    # the graph shows a node by its exact name; else by name, as before. A
-    # driver of another device then counts as named only by a device the
-    # file names other than the guitar's.
+    # the graph shows a node by its exact name and the driver has one too;
+    # else by name, as before. A driver of another device then counts as
+    # named only by a device the file names other than the guitar's.
     devices = devices_named(nodes, guitar) if guitar is not None else set()
-    if devices:
-        guitars = device_key(driver) in devices
+    if devices and device_id(driver) is not None:
+        guitars = device_id(driver) in devices
         named = _answers_to(names, clients - guitar)
     else:
         guitars = guitar is not None and _answers_to(names, guitar)
