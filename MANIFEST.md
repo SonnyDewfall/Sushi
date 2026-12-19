@@ -12058,3 +12058,12 @@ accepts any device it names and says so. The machine file's format is
 unchanged: a stated `clock:` device would be a format change for the owner
 to decide. 8 mutants, all killed. Not tried on the rig or with a USB
 microphone. *(2026-12-19)*
+
+**A play-log test waits for the sample that counts its requests.**
+`test_a_rig_up_for_a_few_samples_writes_well_formed_lines` failed now and
+then: it waited for any four samples, but a request is counted into the next
+sample to take the counts, so under load its three requests could end after
+the fourth and no sample said them (shown by making them late: `0 >= 3`). It
+now waits for the second sample after they end. That this was the failure
+seen is an inference: the failing assertion was not recorded, and it did not
+fail again here in 45 runs. *(2026-12-19)*
