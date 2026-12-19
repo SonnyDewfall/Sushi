@@ -116,6 +116,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -1291,6 +1292,18 @@ def write_cover(folder: Path, data: bytes) -> Path:
     return path
 
 
+def cover_version(folder: Path) -> str | None:
+    """Which cover.png `folder` has, for its address (`?v=`), or None for
+    none: its inode and its modification time, so a cover written later
+    under the same take name, the earlier take archived, is another address
+    and a page shows the new picture, not the one it had (#228)."""
+    try:
+        st = os.stat(Path(folder) / COVER_FILE)
+    except OSError:
+        return None
+    return f"{st.st_ino:x}-{st.st_mtime_ns:x}" if stat.S_ISREG(st.st_mode) else None
+
+
 # --------------------------------------------------------------------------- #
 # A list of takes, for the web UI (S8)
 # --------------------------------------------------------------------------- #
@@ -1304,7 +1317,7 @@ TAKES_LISTED = 50
 def take_summary(folder: Path) -> dict[str, Any]:
     """One take as a list shows it: its name, when, how long, its stems,
     whether it was finished, any audio lost, whether it has a cover
-    (`cover`, #228), and `take check`'s verdict
+    (`cover`, #228, and which: `cover_v`, `cover_version`), and `take check`'s verdict
     (`problems`, the same list `sushi-rig take check` prints; empty when the
     take is whole). A folder that is not a take is said as one (`take:
     false`), with why, rather than left out.
@@ -1320,7 +1333,8 @@ def take_summary(folder: Path) -> dict[str, Any]:
         take = load_take(folder)
     except TakeError as exc:
         return {**shown, "take": False, "complete": False, "recorded_at": None, "seconds": None,
-                "stems": [], "lost_ms": None, "cover": False, "problems": list(exc.problems)}
+                "stems": [], "lost_ms": None, "cover": False, "cover_v": None,
+                "problems": list(exc.problems)}
     meta = take.metadata
     rate = meta.get("sample_rate") if type(meta.get("sample_rate")) is int and meta["sample_rate"] > 0 else None
     frames = None
@@ -1332,13 +1346,14 @@ def take_summary(folder: Path) -> dict[str, Any]:
             continue  # unreadable, which `check_take` says; the next may be readable
     capture = meta.get("capture") if isinstance(meta.get("capture"), dict) else {}
     lost = _count(capture.get("lost_frames"))
+    cover = cover_version(folder)
     return {
         **shown, "take": True, "complete": take.complete and take.failed is None,
         "recorded_at": meta.get("recorded_at") if isinstance(meta.get("recorded_at"), str) else None,
         "seconds": round(frames / rate, 3) if frames is not None and rate else None,
         "stems": [stem.filename for stem in take.stems],
         "lost_ms": round(1000.0 * lost / rate, 1) if rate else None,
-        "cover": (folder / COVER_FILE).is_file(),
+        "cover": cover is not None, "cover_v": cover,
         "problems": check_take(take),
     }
 

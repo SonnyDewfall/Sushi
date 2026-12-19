@@ -2398,7 +2398,9 @@ of the visualiser, 512 px square, the middle of what it showed, scaled.
   copy, made as it closes or its tab is hidden.
 - **Sent and kept.** The page sends it as a PNG to `POST
   /record/cover?take=NAME`, once a take, and nothing waits for it or says
-  it. The agent writes it into the folder of the take it last stopped,
+  it. Once a take is by its name and when it began (GET /record's
+  `started_at`), so a retake under the same name on a page left open is
+  sent one too. The agent writes it into the folder of the take it last stopped,
   checked as a PNG, at most 2 MiB and 1024 a side, atomically, and only
   once: with several pages open, the first written is kept and the others
   are refused (`409 cover_exists`). No page open, or none with the
@@ -2407,7 +2409,9 @@ of the visualiser, 512 px square, the middle of what it showed, scaled.
   ground, under a shade, from the take's stop until the next take starts
   (GET /record's `last_take`): nothing in the well moves for it, and its
   title names it. In Takes, the chosen take's cover is shown over its stems
-  where it has one (GET /takes's `cover`).
+  where it has one (GET /takes's `cover`). Each is at an address that
+  says which cover it is (`?v=`, the agent's `cover_v`), so after a retake
+  under the same name the page shows the new cover, not the one it had.
 
 Tested in Chromium with no GPU (SwiftShader passed off as one, as the
 visualiser's own tests do), a chord for the guitar, against the stand-in

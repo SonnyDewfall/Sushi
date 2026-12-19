@@ -2317,7 +2317,10 @@ request, or finished by a stop, restart, switch or model change), the
 takes folder and that take's name: the folder is never one from the request,
 and `take` is only compared with that name, so a cover sent for another take
 is refused (`409 not_latest`), as is one before any take has stopped here or
-after the next has started (`409 no_take`). The body is checked as a PNG
+after the next has started (`409 no_take`). That is asked again, by the
+stop and not the name, under the record lock just before the write: a take
+started, or started and stopped, under the same name while the body was
+still arriving makes it `409 no_take`, and neither take gets that cover. The body is checked as a PNG
 (its signature, header and end; at most 1024 px a side: `take.check_cover`)
 and read no further than 2 MiB (`413 too_large`, by its `Content-Length`
 before reading where it has one); `400 not_png` says what is wrong with it.
@@ -2325,11 +2328,14 @@ Written atomically and in a thread (`take.write_cover`), after the take is
 finished and in the agent, never the recorder. **One cover a take**: the
 first written stays and any later one is `409 cover_exists`, so with several
 pages open the first to send wins. `409 no_folder` when the take's folder has
-gone. `200` with `name`, `cover` (its address) and `said`. `GET /record`'s
-idle answer carries `last_take`, `{name, cover}`, the take this agent last
-stopped and its cover's address once it has one (`null` before any stop and
-while a take runs), and `GET /takes` says `cover: true` of each take that has
-one. The cover is served by `GET /takes/{take}/cover.png` as `image/png`,
+gone. `200` with `name`, `cover` (its address), `cover_v` and `said`. `GET
+/record`'s idle answer carries `last_take`, `{name, cover, cover_v}`, the
+take this agent last stopped and its cover's address once it has one (`null`
+before any stop and while a take runs), and `GET /takes` says `cover: true`
+and `cover_v` of each take that has one. `cover_v` says which cover it is
+(the file's inode and modification time, `take.cover_version`), and the
+address carries it (`/takes/{take}/cover.png?v=…`), so a retake's cover
+under the same name is another address and a page shows it. The cover is served by `GET /takes/{take}/cover.png` as `image/png`,
 with the `nosniff` and sandboxing CSP of every take file. No page open, or
 the visualiser off: no cover, and nothing fails.
 

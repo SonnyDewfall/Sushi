@@ -11403,6 +11403,9 @@ class Agent:
         # the one take POST /record/cover will give a cover (#228). Its folder
         # is worked out from this and the takes folder, never sent by a page.
         self._last_take: str | None = None
+        # Counts each change of `_last_take` (a start, a stop), so a cover
+        # sent for one stop is told from another of the same name (#228).
+        self._last_take_run = 0
 
     def _record_routes(self, app) -> None:
         app.router.add_get("/record", self.record_route)
@@ -11602,7 +11605,7 @@ class Agent:
                     name = await self._default_take_name(state)
                 # A take starting: the one before it is no longer the one a
                 # cover is for (it may be this take's name, archived now).
-                self._last_take = None
+                self._last_take, self._last_take_run = None, self._last_take_run + 1
                 amp, amp_said = await self._take_amp()
                 run = recorder_run(state, self._midi_root(), self.takes_dir)
                 answer = await self._recorder_call(
@@ -11635,17 +11638,19 @@ class Agent:
         return web.json_response(answer, status=200 if answer["ok"] else 502)
 
     async def _last_take_said(self) -> dict[str, Any] | None:
-        """GET /record's `last_take`: `{name, cover}` for the take this agent
-        last stopped, `cover` its address (GET /takes/{take}/cover.png) once
-        it has one, else None; None before any take has stopped here, and
-        once another starts. Read off the loop: a stat."""
-        from .take import COVER_FILE
+        """GET /record's `last_take`: `{name, cover, cover_v}` for the take
+        this agent last stopped, `cover` its address (GET
+        /takes/{take}/cover.png?v=, `take.cover_version`, so a retake's
+        cover is another address) once it has one, else None; None before
+        any take has stopped here, and once another starts. Read off the
+        loop: a stat."""
+        from .take import cover_version
 
         name = self._last_take
         if name is None:
             return None
-        has = await asyncio.to_thread((self._takes_dir_shown / name / COVER_FILE).is_file)
-        return {"name": name, "cover": f"/takes/{name}/{COVER_FILE}" if has else None}
+        version = await asyncio.to_thread(cover_version, self._takes_dir_shown / name)
+        return {"name": name, "cover": _cover_address(name, version), "cover_v": version}
 
     async def record_cover_route(self, request):
         """`POST /record/cover?take=NAME` with a PNG as the body (#228): the
@@ -11660,16 +11665,16 @@ class Agent:
         holding the record lock for the write alone, so no take starts under
         it: the audio is the recorder's, in its own process, and finished.
 
-        200 with `name`, `cover` (its address) and `said`. Refusals: 409
-        `no_take` (no take has stopped here since the agent started, or one
-        has started since), 409 `not_latest`, 409 `cover_exists` (a cover was
+        200 with `name`, `cover` (its address, versioned), `cover_v` and
+        `said`. Refusals: 409 `no_take` (no take has stopped here since the
+        agent started, or one has started or stopped since), 409 `not_latest`, 409 `cover_exists` (a cover was
         written first, by this page or another, and it stays), 400 `not_png`
         (with why), 413 `too_large`, 409 `no_folder` when the take's folder
         is gone. Nothing in the take changes but the one file."""
-        from .take import COVER_FILE, COVER_MAX_BYTES, TakeError, check_cover, write_cover
+        from .take import COVER_MAX_BYTES, TakeError, check_cover, cover_version, write_cover
 
         meant = request.query.get("take")
-        latest = self._last_take
+        latest, run = self._last_take, self._last_take_run
         if latest is None:
             raise _conflict("no take has stopped here since the agent started, or another has started since: "
                             "a cover is only for the take that has just stopped", "no_take")
@@ -11682,10 +11687,11 @@ class Agent:
             error = web.HTTPBadRequest(reason=" ".join("; ".join(problems).split())[:500])
             error.agent_code = "not_png"
             raise error
-        # Under the record lock, and asked again: a start while the body was
-        # read may have archived the take, and made one of the same name.
+        # Under the record lock, and asked again, by the stop and not the
+        # name: a take started while the body was read, and perhaps stopped,
+        # archived the take and made one of the same name.
         async with self._record_lock:
-            if self._last_take != latest:
+            if self._last_take_run != run:
                 raise _conflict(f"another take has started since {latest} stopped: a cover is only for the "
                                 "take that has just stopped", "no_take")
             try:
@@ -11695,8 +11701,9 @@ class Agent:
             except TakeError as exc:
                 raise _conflict(f"{latest} is no longer a take in {self._takes_dir_shown}: {exc.problems[0]}",
                                 "no_folder")
-        return web.json_response({"ok": True, "name": latest, "cover": f"/takes/{latest}/{COVER_FILE}",
-                                  "said": f"{latest} has a cover"})
+            version = await asyncio.to_thread(cover_version, self._takes_dir_shown / latest)
+        return web.json_response({"ok": True, "name": latest, "cover": _cover_address(latest, version),
+                                  "cover_v": version, "said": f"{latest} has a cover"})
 
     def _recorder_refused(self, origin, answer: dict[str, Any]):
         """The HTTP error a recorder's refusal means (`RECORD_CODES`; 502 for
@@ -11738,6 +11745,7 @@ class Agent:
         from .take import check_name
 
         self._last_take = None if check_name(answer["name"]) else answer["name"]
+        self._last_take_run += 1
         entry = self._record("record", {
             "action": "stop", "name": answer["name"], "seconds": answer.get("seconds"),
             "problems": len(answer.get("problems") or []), "by": by,
@@ -12732,6 +12740,14 @@ TAKE_FILE_TYPES = {".wav": "audio/wav", ".png": "image/png", ".yaml": "text/plai
 # A take's name and a file's, as a path segment may carry them: one plain
 # name, not hidden, not the archive or anything else starting with `_`.
 _TAKE_SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,254}")
+
+
+def _cover_address(name: str, version: str | None) -> str | None:
+    """A take's cover as GET /takes/{take}/cover.png serves it, with which
+    cover it is (`?v=`, `take.cover_version`), or None for none (#228)."""
+    from .take import COVER_FILE
+
+    return f"/takes/{name}/{COVER_FILE}?v={version}" if version else None
 
 
 async def _read_body(request, limit: int, what: str) -> bytes:

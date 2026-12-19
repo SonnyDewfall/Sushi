@@ -3079,6 +3079,15 @@ export function coverCall(take) {
   return `/record/cover?take=${encodeURIComponent(take)}`;
 }
 
+// A take's cover as the agent serves it, with which cover it is (`?v=`, the
+// agent's `cover_v`): a retake under the same name, the earlier one
+// archived, has another cover at another address, so a page that showed
+// the first shows the second, not the picture it has already.
+export function coverUrl(take, version) {
+  const url = takeFileUrl(take, COVER_FILE);
+  return typeof version === "string" && version ? `${url}?v=${encodeURIComponent(version)}` : url;
+}
+
 // When the take a GET /record answer said was running began, by this
 // page's clock (`base` is app.js's `recordBase`: the recorder's `elapsed`
 // and when this page read it), for a frame kept since then. Null for none.
@@ -3089,15 +3098,17 @@ export function takeBegan(base) {
 
 // The take that has just stopped, from what this page held of GET /record
 // before (`was`, its `recordBase`: the take running and its time) and the
-// answer now: `{name, since}` when the take running before is running no
-// longer, by an answer that says so; null otherwise. An answer that failed
+// answer now: `{name, since, run}` when the take running before is running
+// no longer, by an answer that says so; null otherwise. `run` is which take
+// of that name it was (the recorder's `started_at`), so a retake under the
+// same name is another take, not one already seen. An answer that failed
 // (the agent not answering) says nothing of the take, so is not a stop.
 export function takeEnded(was, answer) {
   if (!was || typeof was.name !== "string" || !was.name) return null;
   if (!answer || !answer.ok || !answer.body) return null;
   const body = answer.body;
   if (body.state === "recording" && body.name === was.name) return null;
-  return { name: was.name, since: takeBegan(was) };
+  return { name: was.name, since: takeBegan(was), run: typeof was.started_at === "string" ? was.started_at : null };
 }
 
 // The last take's cover, for the Record plate while the recorder is idle:
@@ -3107,7 +3118,7 @@ export function takeEnded(was, answer) {
 export function takeCover(body) {
   const last = body && body.state === "idle" ? body.last_take : null;
   if (!last || typeof last.name !== "string" || !last.name || !last.cover) return null;
-  return { src: takeFileUrl(last.name, COVER_FILE), name: last.name,
+  return { src: coverUrl(last.name, last.cover_v), name: last.name,
     title: `${last.name}: a frame of the visualiser as the take stopped` };
 }
 
@@ -3126,7 +3137,7 @@ export function takeChoices(answer, recording = null) {
       title: [t.folder, (t.problems || [])[0]].filter(Boolean).join(" · ") || null,
       stems: (t.stems || []).map((file) => ({ file, label: stemLabel(file), src: takeFileUrl(t.name, file),
         save: takeFileUrl(t.name, file, true) })),
-      cover: t.cover === true ? takeFileUrl(t.name, COVER_FILE) : null,
+      cover: t.cover === true ? coverUrl(t.name, t.cover_v) : null,
     };
   });
 }

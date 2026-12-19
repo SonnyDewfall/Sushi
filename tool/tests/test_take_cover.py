@@ -162,10 +162,32 @@ def test_sushi_rig_take_check_says_ok_of_a_take_with_a_cover(tmp_path, capsys):
 def test_a_takes_summary_says_whether_it_has_a_cover(tmp_path):
     folder = finished(tmp_path)
     assert take.take_summary(folder)["cover"] is False
+    assert take.take_summary(folder)["cover_v"] is None
     write_cover(folder, png())
     summary = take.take_summary(folder)
     assert summary["cover"] is True and summary["problems"] == []
+    assert summary["cover_v"] == take.cover_version(folder) and summary["cover_v"]
     assert take.take_summary(tmp_path / "nothing")["cover"] is False
+    assert take.take_summary(tmp_path / "nothing")["cover_v"] is None
+
+
+def test_a_cover_written_later_under_the_same_name_is_another_version(tmp_path):
+    """A retake under the same name archives the first take, cover and all,
+    and its own cover is another version: another address for a page, which
+    then shows the new picture rather than the one it has (#228)."""
+    import os
+
+    folder = finished(tmp_path)
+    write_cover(folder, png(shade=0x10))
+    first = take.cover_version(folder)
+    archived = tmp_path / "_archive" / "riff-idea"
+    archived.parent.mkdir()
+    os.rename(folder, archived)
+    folder = finished(tmp_path)
+    assert take.cover_version(folder) is None
+    write_cover(folder, png(shade=0xE0))
+    assert take.cover_version(folder) not in (None, first)
+    assert take.cover_version(archived) == first
 
 
 def test_a_cover_written_after_the_list_was_read_is_in_the_next_list(tmp_path):
@@ -190,10 +212,14 @@ def test_the_take_that_has_just_stopped_gets_the_cover_a_page_sends(root):
     _, (_, idle), _ = calls(agent, START, STATUS, STOP)
     (status, said), (_, now), (_, listed) = calls(agent, cover(), STATUS, ("GET", "/takes", {}))
     assert status == 200, said
-    assert said == {"ok": True, "name": "riff-idea", "cover": "/takes/riff-idea/cover.png", "said": "riff-idea has a cover"}
+    version = take.cover_version(root / "takes" / "riff-idea")
+    address = f"/takes/riff-idea/cover.png?v={version}"
+    assert said == {"ok": True, "name": "riff-idea", "cover": address, "cover_v": version,
+                    "said": "riff-idea has a cover"}
     assert (root / "takes" / "riff-idea" / COVER_FILE).read_bytes() == png()
-    assert now["state"] == "idle" and now["last_take"] == {"name": "riff-idea", "cover": "/takes/riff-idea/cover.png"}
+    assert now["state"] == "idle" and now["last_take"] == {"name": "riff-idea", "cover": address, "cover_v": version}
     assert listed["takes"][0]["cover"] is True and listed["takes"][0]["problems"] == []
+    assert listed["takes"][0]["cover_v"] == version
     assert check_take(load_take(root / "takes" / "riff-idea")) == []
 
 
@@ -205,7 +231,7 @@ def test_the_cover_is_served_as_a_picture_that_runs_nothing(root):
         from aiohttp.test_utils import TestClient, TestServer
 
         async with TestClient(TestServer(agent.app())) as client:
-            response = await client.get("/takes/riff-idea/cover.png")
+            response = await client.get(f"/takes/riff-idea/cover.png?v={take.cover_version(root / 'takes' / 'riff-idea')}")
             return response.status, dict(response.headers), await response.read()
 
     status, headers, body = asyncio.run(go())
@@ -219,7 +245,7 @@ def test_idle_says_the_last_take_without_a_cover_until_one_is_sent(root):
     agent, _, _, _ = record_agent(root)
     (_, before), _, _, (_, after) = calls(agent, STATUS, START, STOP, STATUS)
     assert before["last_take"] is None, "no take has stopped here yet"
-    assert after["last_take"] == {"name": "riff-idea", "cover": None}
+    assert after["last_take"] == {"name": "riff-idea", "cover": None, "cover_v": None}
 
 
 def test_of_two_pages_covers_the_first_is_kept_and_the_second_refused(root):
@@ -259,10 +285,13 @@ def test_once_another_take_starts_the_last_one_gets_no_cover(root):
     assert sorted(p.name for p in root.rglob(COVER_FILE)) == []
 
 
-def test_a_take_started_while_a_cover_was_coming_in_does_not_get_it(root):
+@pytest.mark.parametrize("meanwhile", [(START,), (START, STOP)], ids=["started", "started and stopped"])
+def test_a_take_started_while_a_cover_was_coming_in_does_not_get_it(root, meanwhile):
     """The cover's body is still arriving when the next take starts, under
     the same name: the stopped take is archived and a new folder made. The
-    cover is refused, and neither take has one."""
+    cover is refused, and neither take has one, even once that take has
+    stopped too and is the last stopped under the same name: told apart by
+    the stop, not the name. The second take's own cover is then kept."""
     from aiohttp.test_utils import TestClient, TestServer
 
     agent, _, _, _ = record_agent(root)
@@ -288,15 +317,20 @@ def test_a_take_started_while_a_cover_was_coming_in_does_not_get_it(root):
             sending = asyncio.ensure_future(send_cover())
             await half_sent.wait()
             await asyncio.sleep(0.2)  # the agent is reading the body by now
-            method, path, kwargs = START
-            began = await client.request(method, path, **kwargs)
-            assert began.status == 200, await began.text()
+            for method, path, kwargs in meanwhile:
+                began = await client.request(method, path, **kwargs)
+                assert began.status == 200, await began.text()
             started.set()
             return await sending
 
     status, said = asyncio.run(go())
     assert (status, said["code"]) == (409, "no_take"), said
     assert sorted(p.relative_to(root) for p in root.rglob(COVER_FILE)) == []
+    if meanwhile[-1] is STOP:
+        second = png(shade=0xE0)
+        assert calls(agent, cover(data=second))[0][0] == 200
+        assert sorted(p.relative_to(root) for p in root.rglob(COVER_FILE)) == [Path("takes/riff-idea") / COVER_FILE]
+        assert (root / "takes" / "riff-idea" / COVER_FILE).read_bytes() == second
 
 
 def test_a_take_finished_by_a_rig_stop_gets_its_cover(root):
@@ -325,20 +359,50 @@ def test_a_picture_over_the_limit_is_413_by_its_length_and_not_written(root):
     assert not (root / "takes" / "riff-idea" / COVER_FILE).exists()
 
 
-def test_a_body_sent_without_a_length_is_read_no_further_than_the_limit(root):
+def test_a_body_sent_without_a_length_is_read_no_further_than_the_limit(root, monkeypatch):
     """Chunked: no Content-Length to refuse it by, so it is counted as it
-    comes, and refused once it is past the limit, not read to its end."""
+    comes, and refused once it is past the limit, not read to its end.
+
+    What is counted is what the handler reads (`_read_body`, through the
+    request it is given), not what the client sent: once the handler has
+    answered, aiohttp may go on draining the rest of the body to keep the
+    connection, which is aiohttp's and not the handler's, so this test says
+    nothing of it."""
+    import sushi_rig.agent as agent_module
+
     agent, _, _, _ = record_agent(root)
-    sent = []
+    read: list[int] = []
+    real = agent_module._read_body
+
+    class Counted:
+        """The request as `_read_body` uses it, its body's reads counted."""
+
+        def __init__(self, request):
+            self.content_length = request.content_length
+            self._content = request.content
+
+        @property
+        def content(self):
+            return self
+
+        async def read(self, n=-1):
+            chunk = await self._content.read(n)
+            read.append(len(chunk))
+            return chunk
+
+    async def counted(request, limit, what):
+        return await real(Counted(request), limit, what)
 
     async def body():
         for _ in range(64):
-            sent.append(1)
             yield bytes(256 * 1024)
 
+    monkeypatch.setattr(agent_module, "_read_body", counted)
     _, _, (status, said) = calls(agent, START, STOP, cover(data=body()))
     assert (status, said["code"]) == (413, "too_large")
     assert not (root / "takes" / "riff-idea" / COVER_FILE).exists()
+    assert sum(read) > take.COVER_MAX_BYTES >= sum(read) - read[-1], "read until just past the limit, no further"
+    assert sum(read) < 64 * 256 * 1024
 
 
 def test_a_take_whose_folder_has_gone_is_said_so(root):

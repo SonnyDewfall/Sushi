@@ -773,7 +773,8 @@ function noteRecord(record) {
   const ended = R.takeEnded(state.takeRunning, record);
   state.record = record;
   const body = record && record.ok ? record.body : null;
-  state.recordBase = body && body.state === "recording" ? { elapsed: body.elapsed, at: Date.now(), name: body.name } : null;
+  state.recordBase = body && body.state === "recording"
+    ? { elapsed: body.elapsed, at: Date.now(), name: body.name, started_at: body.started_at } : null;
   if (state.recordBase) state.takeRunning = state.recordBase;
   else if (ended) state.takeRunning = null;
   if (ended) takeStopped(ended);
@@ -786,12 +787,15 @@ function noteRecord(record) {
 // (no visualiser here, or not shown during the take) this page sends
 // nothing. A frame is sent as a PNG to POST /record/cover, which keeps the
 // first a take is sent: another page's, sent first, is the one kept. Asked
-// once a take, and never in the way of anything: nothing waits for it and
-// nothing is said of it, only kept (`state.cover`) for the tests.
+// once a take, by its name and which take of that name it was (`run`, when
+// it began), so a retake under the same name on a page left open is asked
+// too; never in the way of anything: nothing waits for it and nothing is
+// said of it, only kept (`state.cover`) for the tests.
 const coversAsked = new Set();
-function takeStopped({ name, since }) {
-  if (coversAsked.has(name)) return;
-  coversAsked.add(name);
+function takeStopped({ name, since, run }) {
+  const key = JSON.stringify([name, run]);
+  if (coversAsked.has(key)) return;
+  coversAsked.add(key);
   let frame = null;
   document.dispatchEvent(new CustomEvent("sushi-rig:cover", { detail: { since, reply: (canvas) => { frame = canvas; } } }));
   if (!frame) { state.cover = { name, status: null, code: "no_frame" }; return; }

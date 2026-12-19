@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timezone
 import struct
 import time
 import urllib.error
@@ -29,6 +30,7 @@ import pytest
 pytest.importorskip("aiohttp")
 
 from sushi_rig import agent_client  # noqa: E402
+from sushi_rig.take import cover_version  # noqa: E402
 
 from layout_hold import assert_holds  # noqa: E402
 from test_take_cover import png  # noqa: E402
@@ -51,15 +53,19 @@ def test_a_take_has_ended_when_an_answer_says_it_is_running_no_longer(blank):
     got = rigjs(blank, """
       const was = { name: "riff", elapsed: 2.5, at: 10000 };
       const ended = (a) => R.takeEnded(was, a);
+      const run = (startedAt) => R.takeEnded({ ...was, started_at: startedAt }, arg.idle).run;
       return {
         idle: ended(arg.idle), other: ended(arg.other), same: ended(arg.same), off: ended(arg.off),
         failed: ended(arg.failed), none: ended(null), never: R.takeEnded(null, arg.idle),
         began: R.takeBegan(was), noTime: R.takeBegan({ name: "riff", at: 5 }),
+        runs: [run("2026-12-19T21:58:00+00:00"), run("2026-12-19T21:59:00+00:00"), run(7)],
       };""", {"idle": answer({"state": "idle"}), "other": answer({"state": "recording", "name": "next"}),
               "same": answer({"state": "recording", "name": "riff"}),
               "off": answer({"state": "unavailable", "code": "no_rig"}),
               "failed": {"ok": False, "status": 0, "body": None, "reason": "the agent did not answer"}})
-    assert got["idle"] == {"name": "riff", "since": 7500} == got["other"] == got["off"]
+    assert got["idle"] == {"name": "riff", "since": 7500, "run": None} == got["other"] == got["off"]
+    # Which take of that name it was, so a retake is a take of its own.
+    assert got["runs"] == ["2026-12-19T21:58:00+00:00", "2026-12-19T21:59:00+00:00", None]
     assert got["same"] is None, "still running"
     assert got["failed"] is None and got["none"] is None, "an answer that failed says nothing of the take"
     assert got["never"] is None
@@ -72,6 +78,9 @@ def test_the_record_plate_shows_the_last_takes_cover_only_while_idle(blank):
       const plate = (body) => R.deskRecord(health, { ok: true, status: 200, body }).cover;
       return {
         covered: plate({ state: "idle", stems: [], last_take: { name: "riff", cover: "/takes/riff/cover.png" } }),
+        versioned: plate({ state: "idle", stems: [],
+          last_take: { name: "riff", cover: "/takes/riff/cover.png?v=1f-2a", cover_v: "1f-2a" } }).src,
+        url: [R.coverUrl("riff idea", "1f-2a"), R.coverUrl("riff", null), R.coverUrl("riff", "")],
         none: plate({ state: "idle", stems: [], last_take: { name: "riff", cover: null } }),
         first: plate({ state: "idle", stems: [], last_take: null }),
         older: plate({ state: "idle", stems: [] }),
@@ -81,6 +90,9 @@ def test_the_record_plate_shows_the_last_takes_cover_only_while_idle(blank):
       };""")
     assert got["covered"] == {"src": "/takes/riff/cover.png", "name": "riff",
                               "title": "riff: a frame of the visualiser as the take stopped"}
+    # Which cover it is, in its address: a retake's cover is another one.
+    assert got["versioned"] == "/takes/riff/cover.png?v=1f-2a"
+    assert got["url"] == ["/takes/riff%20idea/cover.png?v=1f-2a", "/takes/riff/cover.png", "/takes/riff/cover.png"]
     assert got["none"] is None and got["first"] is None and got["older"] is None and got["recording"] is None
     assert got["call"] == "/record/cover?take=riff%20idea%2Fx"
     assert got["side"] == 512
@@ -88,9 +100,10 @@ def test_the_record_plate_shows_the_last_takes_cover_only_while_idle(blank):
 
 def test_the_takes_list_offers_a_takes_cover_where_it_has_one(blank):
     got = rigjs(blank, """return R.takeChoices(arg).map((t) => [t.name, t.cover]);""",
-                answer({"takes": [{"name": "a", "stems": [], "cover": True}, {"name": "b", "stems": [], "cover": False},
-                                  {"name": "c", "stems": []}]}))
-    assert got == [["a", "/takes/a/cover.png"], ["b", None], ["c", None]]
+                answer({"takes": [{"name": "a", "stems": [], "cover": True, "cover_v": "1f-2a"},
+                                  {"name": "b", "stems": [], "cover": False, "cover_v": None},
+                                  {"name": "c", "stems": []}, {"name": "d", "stems": [], "cover": True}]}))
+    assert got == [["a", "/takes/a/cover.png?v=1f-2a"], ["b", None], ["c", None], ["d", "/takes/d/cover.png"]]
 
 
 # --------------------------------------------------------------------------- #
@@ -150,6 +163,27 @@ def test_the_frame_kept_as_it_went_is_given_only_for_a_take_begun_before_it(open
     assert v.page.evaluate(FRAME, kept["at"] + 1) is None
 
 
+def test_the_frame_kept_as_the_tab_is_hidden_is_given_for_the_take_running(opened):
+    """The tab hidden (another tab chosen, the laptop's lid): the visualiser
+    stops drawing, and keeps the frame it last drew as it does, for a take
+    that was running then. Hidden as Chromium says it, by `document.hidden`
+    and the event; headless Chromium hides no tab of its own."""
+    v = opened(settings={"look": "Embers"}, init=[CHORD])
+    v.shown()
+    v.page.wait_for_timeout(800)
+    began = v.page.evaluate("() => Date.now()") - 500
+    assert v.state()["kept"] is None
+    v.page.evaluate("""() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange')); }""")
+    state = v.state()
+    assert not state["session"]["drawing"], "hidden, it draws no more"
+    assert state["kept"] and state["kept"]["side"] == 512
+    frame = v.page.evaluate(FRAME, began)
+    assert frame and (frame["width"], frame["height"]) == (512, 512) and frame["sd"] >= 4, frame
+    assert v.page.evaluate(FRAME, state["kept"]["at"] + 1) is None, "not for a take begun after"
+
+
 # --------------------------------------------------------------------------- #
 # The page and the agent
 # --------------------------------------------------------------------------- #
@@ -174,6 +208,13 @@ def cover_of(s, name, timeout=20.0):
         assert time.monotonic() < deadline, f"no {path}"
         time.sleep(0.05)
     return path.read_bytes()
+
+
+def address(s, name):
+    """The cover's address as the agent gives it: which cover it is in it."""
+    version = cover_version(s.recorder.takes / name)
+    assert version, f"{name} has no cover"
+    return f"/takes/{name}/{COVER}?v={version}"
 
 
 def size_of(png):
@@ -228,7 +269,7 @@ def test_a_take_stopped_elsewhere_while_the_visualiser_draws_gets_a_frame_of_it(
     assert v.state()["phase"] == "shown", "the visualiser drew on"
     # The Record plate shows it, from GET /record's last_take.
     expect(p.locator(".desk-rec-well")).to_have_attribute("data-cover", "true")
-    assert plate_cover(p) == {"src": f"/takes/{name}/{COVER}", "shown": True, "width": 512}
+    assert plate_cover(p) == {"src": address(record_served, name), "shown": True, "width": 512}
     expect(p.locator(".desk-rec-well")).to_have_attribute(
         "title", re.compile(re.escape(f"\n{name}: a frame of the visualiser as the take stopped") + "$"))
     assert len(cover_posts(v)) == 1
@@ -237,9 +278,9 @@ def test_a_take_stopped_elsewhere_while_the_visualiser_draws_gets_a_frame_of_it(
     other = DeskPage(browser, record_served)
     q = other.page
     expect(q.locator(".desk-rec-well")).to_have_attribute("data-cover", "true")
-    assert plate_cover(q)["src"] == f"/takes/{name}/{COVER}"
+    assert plate_cover(q)["src"] == address(record_served, name)
     q.locator(".desk-rec-well").click()
-    expect(q.locator("#desk-panel .desk-take-cover-img")).to_have_attribute("src", f"/takes/{name}/{COVER}")
+    expect(q.locator("#desk-panel .desk-take-cover-img")).to_have_attribute("src", address(record_served, name))
     expect(q.locator("#desk-panel .desk-take-cover")).to_be_visible()
     q.wait_for_function("() => document.querySelector('#desk-panel .desk-take-cover-img').naturalWidth === 512")
     assert not [u for u in other.asked if "/record/cover" in u], "a page with no visualiser sends none"
@@ -265,7 +306,56 @@ def test_the_pages_own_stop_after_coming_back_from_the_visualiser_sends_its_last
     assert size_of(cover_of(record_served, FIRST)) == (512, 512)
     v.until("() => sushiRigVisualiser().covers === 1")
     expect(p.locator(".desk-rec-well")).to_have_attribute("data-cover", "true")
-    assert plate_cover(p)["src"] == f"/takes/{FIRST}/{COVER}"
+    assert plate_cover(p)["src"] == address(record_served, FIRST)
+
+
+def test_a_retake_under_the_same_name_on_a_page_left_open_gets_its_own_cover(vrec, record_served):
+    """The same name twice, the page open throughout with the visualiser
+    drawing: the first take, archived by the second's start, keeps its
+    cover, and the second gets one of its own, which the plate then shows,
+    at another address than the first's (which a browser may hold)."""
+    minutes = iter(range(1000))
+    record_served.recorder.core.now = lambda: datetime(2026, 12, 19, 21, next(minutes) % 60, tzinfo=timezone.utc)
+    v = vrec(settings={"look": "Embers"}, init=[CHORD])
+    v.shown()
+    p = v.page
+    seen = []
+    for n in (1, 2):
+        status, body = agent_client.ask(record_served.url, "POST", "/record/start", {"name": "riff"})
+        assert status == 200, body
+        expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Recording"))
+        assert agent_client.ask(record_served.url, "POST", "/record/stop")[0] == 200
+        v.until(f"() => sushiRigVisualiser().covers === {n}")
+        cover_of(record_served, "riff")
+        expect(p.locator(".desk-rec-well")).to_have_attribute("data-cover", "true")
+        src = address(record_served, "riff")
+        p.wait_for_function("(src) => document.querySelector('.desk-rec-well').dataset.coverSrc === src", arg=src)
+        assert plate_cover(p) == {"src": src, "shown": True, "width": 512}
+        seen.append(src)
+    assert len(cover_posts(v)) == 2, "one a take, the retake asked too"
+    assert seen[0] != seen[1], "the retake's cover is at another address"
+    covers = sorted(record_served.recorder.takes.rglob(COVER))
+    assert len(covers) == 2 and covers[0].relative_to(record_served.recorder.takes).parts[:2] == ("_archive", "riff")
+    assert covers[1] == record_served.recorder.takes / "riff" / COVER, covers
+    assert size_of(covers[0].read_bytes()) == size_of(covers[1].read_bytes()) == (512, 512)
+
+
+def test_the_takes_tab_open_shows_the_cover_once_it_is_written(vrec, record_served):
+    """Takes open beneath the visualiser, a take run and stopped elsewhere:
+    GET /takes is not polled, so the list is read again once this page's
+    cover is written, and shows it."""
+    v = vrec(settings={"look": "Embers", "idle": 600}, init=[CHORD])
+    p = v.page
+    p.locator(".desk-rec-well").click()
+    expect(p.locator("#desk-panel .desk-take-cover")).to_be_hidden()
+    p.evaluate("() => document.dispatchEvent(new CustomEvent('sushi-rig:visualiser-set', { detail: { show: true } }))")
+    v.shown()
+    name = take_and_stop(record_served, p)
+    cover_of(record_served, name)
+    v.until("() => sushiRigVisualiser().covers === 1")
+    expect(p.locator("#desk-panel .desk-take-cover-img")).to_have_attribute("src", address(record_served, name))
+    expect(p.locator("#desk-panel .desk-take-cover")).to_be_visible()
+    assert v.state()["phase"] == "shown", "nothing put the visualiser away"
 
 
 def test_with_two_pages_drawing_the_first_cover_is_kept_and_the_other_refused(vrec, record_served):
@@ -286,7 +376,7 @@ def test_with_two_pages_drawing_the_first_cover_is_kept_and_the_other_refused(vr
     assert (record_served.recorder.takes / FIRST / COVER).read_bytes() == kept
     for v in pages:
         expect(v.page.locator(".desk-rec-well")).to_have_attribute("data-cover", "true")
-        assert plate_cover(v.page)["src"] == f"/takes/{FIRST}/{COVER}"
+        assert plate_cover(v.page)["src"] == address(record_served, FIRST)
 
 
 def test_with_the_visualiser_off_there_is_no_cover_and_nothing_fails(vrec, record_served):
@@ -300,7 +390,7 @@ def test_with_the_visualiser_off_there_is_no_cover_and_nothing_fails(vrec, recor
     expect(p.locator(".desk-rec-well")).to_have_attribute("data-cover", "false")
     assert plate_cover(p) == {"src": None, "shown": False, "width": None}
     status, now = agent_client.ask(record_served.url, "GET", "/record")
-    assert now["last_take"] == {"name": name, "cover": None}
+    assert now["last_take"] == {"name": name, "cover": None, "cover_v": None}
 
 
 def test_a_visualiser_switched_off_during_the_take_gives_no_cover(vrec, record_served):
