@@ -33,6 +33,9 @@ master:
   chain: []
   level: -3.0                   # optional, dB: the master volume, 0 at most
 midi: ...                       # optional: see the MIDI page
+visualiser:                     # optional: the laptop visualiser's look for this rig (#229)
+  palette: [deep red, violet]
+  looks: [Tide, Aurora]
 ```
 
 A chain entry carries its settings (`bypassed`, `program`, `parameters`,
@@ -172,6 +175,52 @@ restart too, since the live switch does not add or take away a send; one
 between two pans of it, or a mute and none, is live, the sends' gains and
 bypass set as any processor's are (`rigfile.diff`; tested on configs, not run
 on the rig).
+
+## The visualiser's look (#229)
+
+`visualiser:` is optional. It gives the laptop's visualiser a look for this
+rig: `palette`, a list of colours, and `looks`, a list of its looks. Either
+may be given alone.
+
+```yaml
+visualiser:
+  palette: [deep red, violet]
+  looks: [Tide, Aurora]
+```
+
+The names are the page's own, and a file can name nothing the page cannot
+draw:
+
+- **Colours:** `deep red`, `red`, `orange`, `yellow`, `green`, `cyan`,
+  `blue`, `violet`. These are the octave colours the equaliser looks draw in
+  (`EQ_COLOURS` in the page).
+- **Looks:** `Embers`, `Tide`, `Bloom`, `Tunnel`, `Shutter`, `Smoke`,
+  `Mirror`, `Storm`, `Eclipse`, `Bars`, `Curve`, `Aurora`, `Mono bars`.
+  These are the names the visualiser's menu gives them.
+
+Names are written as shown, with the same capitals and spaces. A test holds
+these lists to the page's, so a look added to the page and not here fails the
+build rather than the rig.
+
+Anything else is refused by name when the rig is loaded, as the rest of the
+file is:
+
+- `visualiser:` that is not a mapping;
+- one that names neither `palette` nor `looks`;
+- a key other than those two;
+- a list that is empty, or not a list;
+- a name that is not one of the above;
+- a name given twice.
+
+The look is carried into the compiled config as `_visualiser`, which Sushi
+ignores, and the agent serves it on `/health` and `/rig` ([the
+agent](agent.md#the-visualiser-following-the-rig-229)). A Save keeps it as
+written. A switch between two rigs that differ only in their looks is a live
+switch, not a restart.
+
+The page does not read it yet; what it does with a palette and a list of
+looks is the page's work, still to come. Scenes per song are left out,
+pending #224.
 
 ## What `emit` makes of it
 

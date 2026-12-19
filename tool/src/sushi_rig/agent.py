@@ -2481,6 +2481,9 @@ class Agent:
         # each start or stop, which `since` cuts anyway, so it stays a few
         # entries; not at a save, which leaves them on the rig.
         self._right_log: list[dict[str, Any]] = []
+        # The running rig's `visualiser:` (#229, `_visualiser_of`): (its
+        # compiled config's path and when it was written, what it says).
+        self._visualiser_seen: tuple[tuple, dict[str, Any] | None] | None = None
         self._trimmed = 0  # entries dropped from the front, so log[i] has index _trimmed + i
         # One Undo (#209): what the page's Undo button steps back through,
         # newest last; see history.py and the "One Undo" block.
@@ -2647,6 +2650,11 @@ class Agent:
                 if band.get("problem") is None:
                     band.update(await self._rig_as_is())
                 rig["setlist"] = band
+            # The running rig's look on the visualiser (#229): only for a rig
+            # with one, as `setlist` is only while one plays.
+            look = await self._visualiser_of(rig)
+            if look is not None:
+                rig["visualiser"] = look
         return web.json_response({
             "ok": True,
             "agent": {
@@ -5012,6 +5020,11 @@ class Agent:
             await response.prepare(request)
             await self._events_send(response, events_module.opening(self.events.seq))
             quiet = 0.0
+            clock = asyncio.get_running_loop().time
+            # When each kind may next go: a change within `GAP` of the last
+            # `changed`, or a position within `POSITION_GAP` of the last
+            # `pedal`, waits, and goes in the next.
+            changes_due = positions_due = 0.0
             while not stream.closing:
                 try:
                     await asyncio.wait_for(stream.wake.wait(), events_module.LOOK)
@@ -5025,12 +5038,18 @@ class Agent:
                     continue
                 if stream.closing:
                     break
-                seq = self.events.seq
-                await self._events_send(response, events_module.event(
-                    "changed", {"seq": seq, "what": stream.take()}, seq))
-                quiet = 0.0
-                # What changes meanwhile waits, and goes in the next event.
-                await asyncio.sleep(events_module.GAP)
+                if stream.pending and clock() >= changes_due:
+                    seq = self.events.seq
+                    await self._events_send(response, events_module.event(
+                        "changed", {"seq": seq, "what": stream.take()}, seq))
+                    changes_due, quiet = clock() + events_module.GAP, 0.0
+                if stream.positions and clock() >= positions_due:
+                    await self._events_send(response, events_module.pedal_event(stream.take_positions()))
+                    positions_due, quiet = clock() + events_module.POSITION_GAP, 0.0
+                due = [when for when, waiting in ((changes_due, stream.pending), (positions_due, stream.positions))
+                       if waiting]
+                if due:
+                    await asyncio.sleep(max(0.0, min(due) - clock()))
         except ConnectionError:
             pass  # the page went: its stream ends here
         except TimeoutError:
@@ -5637,7 +5656,46 @@ class Agent:
         if plan is not None and plan.programs:
             rigs = await asyncio.to_thread(self._midi_world.rigs, self._midi_root())
             described["programs"] = midi_listener.programs_table(rigs)
+        look = await self._visualiser_of(described)
+        if look is not None:
+            described["visualiser"] = look  # #229, as on /health
         return described
+
+    async def _visualiser_of(self, described: dict[str, Any]) -> dict[str, Any] | None:
+        """The running rig's `visualiser:` (#229), `{"palette"?, "looks"?}`,
+        from its compiled config (`rigfile.VISUALISER`), so it is the rig as
+        it runs, a live switch's too, not its file edited since: None for a
+        rig that is down, a rig with none, or a config that cannot be read
+        (the rest of /health says what is wrong with that).
+
+        Looked at off the loop, and read once per config file as written,
+        not per poll: by its path, inode, modification time and size, since
+        a config is written whole and renamed into place (a rewrite within
+        one tick of the clock is a new inode). One that cannot be looked at
+        that way is read each time, and nothing kept."""
+        path = described.get("config")
+        if not described.get("running") or not path:
+            return None
+
+        def look(seen: "tuple[tuple, dict[str, Any] | None] | None") -> "tuple[tuple | None, dict[str, Any] | None]":
+            try:
+                stat = os.stat(path)
+                key: tuple | None = (str(path), stat.st_ino, stat.st_mtime_ns, stat.st_size)
+            except (OSError, TypeError, ValueError):
+                key = None
+            if key is not None and seen is not None and seen[0] == key:
+                return seen
+            config = self.switching.read_config(path)
+            said = config.get(rigfile.VISUALISER) if isinstance(config, dict) else None
+            return key, said if isinstance(said, dict) else None
+
+        try:
+            seen = await asyncio.to_thread(look, self._visualiser_seen)
+        except Exception:  # noqa: BLE001 -- unreadable: nothing to show, and nothing kept
+            return None
+        if seen[0] is not None:
+            self._visualiser_seen = seen
+        return copy.deepcopy(seen[1])
 
     def _midi_say(self, message: str) -> None:
         print(f"sushi-rig agent: MIDI: {message}", file=sys.stderr, flush=True)
@@ -6020,6 +6078,11 @@ class Agent:
             self.events.publish("midi")
         if plan.feeds[feed].moves_sushi(message):
             self.events.publish("live")
+        # Where an expression pedal is, for the visualiser's swirl (#229):
+        # pushed as it is, throttled per stream, moving no `seq`.
+        swept = plan.feeds[feed].position(message)
+        if swept is not None:
+            self.events.position(plan.feeds[feed].controller, *swept)
         try:
             if message.kind == "program":
                 if bindings.programs is None:
@@ -11698,15 +11761,18 @@ class Agent:
 
     def _plays_as(self, running: dict[str, Any], compiled: dict[str, Any], state: dict[str, Any]) -> bool:
         """Whether `compiled` is what the running config `running` plays: the
-        switch would plan nothing, and the agent's own pedal bindings, which
-        the switch does not compare, are the same. Pure but for the amp's
-        models folder."""
+        switch would plan nothing, and the agent's own pedal bindings and the
+        visualiser's look (#229), which the switch does not compare, are the
+        same. Pure but for the amp's models folder."""
         decided = rigfile.diff(running, compiled, root=self._amp_root(), amp_off=state.get("amp_requested") is False)
         if not isinstance(decided, rigfile.SwitchPlan) or decided.steps:
             return False
         controller = rigfile.MIDI_CONTROLLER
         return (running.get(rigfile.AGENT_BINDINGS) == compiled.get(rigfile.AGENT_BINDINGS)
-                and (running.get("_meta") or {}).get(controller) == (compiled.get("_meta") or {}).get(controller))
+                and (running.get("_meta") or {}).get(controller) == (compiled.get("_meta") or {}).get(controller)
+                # A look edited alone is still a reload: the switch writes the
+                # config /health reads it from, so it shows once reloaded.
+                and running.get(rigfile.VISUALISER) == compiled.get(rigfile.VISUALISER))
 
     def _reload_compile(self, data: bytes, run: dict[str, Any], name: str) -> dict[str, Any]:
         """The file's bytes compiled as `up --rig` would, its plugins checked
