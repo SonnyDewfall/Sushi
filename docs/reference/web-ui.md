@@ -898,8 +898,10 @@ stacked"), whatever was chosen, and widened again is Glass.
   a key lit in the sun hid: 3:1 against the named colours (the sun, lime,
   aqua and the sea; not coral), and distinct by hue on the glass. Drawn, a
   ring lies in its key's glow or on the glass, a blend of the two, and
-  measured pixel by pixel against what is under it, it is 1.05 to 1.6:1
-  there: told by its hue, not its contrast. A two-tone ring (a light or
+  measured pixel by pixel against what is under it, it is about 1.05 to
+  1.6:1 for most rings drawn outside a key (the song well's 2.23; rings
+  drawn inside a key about 3.1 to 3.3): told there by its hue, not its
+  contrast. A two-tone ring (a light or
   dark band beside it) would have to be a box shadow, which is each key's
   own paint. A value field's focus is its border, orchid too.
 - *First paint.* `skin.js` writes Glass's link with `document.write`, the

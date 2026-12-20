@@ -392,13 +392,14 @@ def contrast(a, b):
     return (high + 0.05) / (low + 0.05)
 
 
-def test_glass_s_focus_ring_stands_out_from_each_glow_and_the_sea():
+def test_glass_s_focus_ring_is_3_to_1_against_the_named_colours():
     """The accent's amber was lost in a sun-lit key's glow (review of #374).
     Glass's ring is 3:1 or more against the named colours: the sun, lime and
     aqua it lights keys with, and the sea. Not coral (1.49), and not the page
     as drawn: a ring 2 px off a key lies in its glow or on the glass, a blend
-    of the two, against which it was 1.05 to 1.6 (review of #389). There it
-    is told by its hue, which no gel has."""
+    of the two, against which it was about 1.05 to 1.6 for most rings drawn
+    outside a key (the song well's 2.23; rings drawn inside a key about 3.1
+    to 3.3; review of #389). There it is told by its hue, which no gel has."""
     names = glass_names()
     ring = names["--orchid"].strip()
     assert {name: round(contrast(ring, names[name].strip()), 2) for name in ("--sun", "--lime", "--aqua", "--sea")
