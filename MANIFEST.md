@@ -12172,3 +12172,20 @@ writes could run on `in_daemon` (playlog.py), whose daemon thread the exit
 does not join, so the exit would no longer wait. But no choice of thread
 frees one stuck in the kernel on a disk that does not answer: the thread
 stays where it is, and only the exit stops waiting for it. *(2026-12-19)*
+
+**The weekly dependency check (#143).** `docs/reference/dependencies.md`
+checked again; nothing was upgraded and no pinned version changed. New
+upstream since 2026-12-14: Neural Amp Modeler LV2 v0.2.4 and v0.2.5 (the
+plugin's own source unchanged; its NeuralAudio submodule faster, with no
+allocation on the audio thread in WaveNet and dynamic LSTM processing, and sequential and linear models; whether
+either is newer than the rig's build is not known), Ardour 9.12 (nothing
+under `libs/plugins/` changed, so `a-reverb` is 9.10's), PyYAML 6.0.5 (merge
+key regressions and a cap on base60 ints; no YAML file in the repository has
+a `<<` merge key), Playwright 1.66.1 (browser rolls only, Chromium 161; the
+browser tests were not run against it), Python 3.16.0a3 (a pre-release), a
+rebuilt `ubuntu:24.04` (2026-12-20) and Ubuntu 24.04's `python3.12`
+3.12.3-1ubuntu0.19 (security fixes). PipeWire 1.6.2-1ubuntu1.4 is still in
+`resolute-proposed`. Read again from the source: Sushi's `master` and
+`develop` are still 1.4.0 (`c6ddde6`), and its JACK frontend still calls
+`jack_port_get_buffer(port, framecount)` once per 64-frame chunk
+(`jack_frontend.cpp`, lines 295 to 300 and 345). *(2026-12-21)*
