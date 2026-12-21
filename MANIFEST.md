@@ -12177,7 +12177,7 @@ stays where it is, and only the exit stops waiting for it. *(2026-12-19)*
 checked again; nothing was upgraded and no pinned version changed. New
 upstream since 2026-12-14: Neural Amp Modeler LV2 v0.2.4 and v0.2.5 (the
 plugin's own source unchanged; its NeuralAudio submodule faster, with no
-allocation on the audio thread and sequential and linear models; whether
+allocation on the audio thread in WaveNet and dynamic LSTM processing, and sequential and linear models; whether
 either is newer than the rig's build is not known), Ardour 9.12 (nothing
 under `libs/plugins/` changed, so `a-reverb` is 9.10's), PyYAML 6.0.5 (merge
 key regressions and a cap on base60 ints; no YAML file in the repository has
