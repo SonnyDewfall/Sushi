@@ -1105,6 +1105,9 @@ def test_setlist_edits_new_and_delete_act_at_once_and_undo_takes_them_back(brows
             expect(p.locator(".desk-undo")).to_have_attribute("title", "Undo songs of friday")
             p.locator(".desk-undo").click()
             until(lambda: songs_of(s) == want)
+            # The file is back before the agent lets go of the Undo; pressed
+            # before the page has the answer, the next edit is refused busy.
+            expect(p.locator(".desk-undo")).not_to_have_attribute("title", "Undoing…")
         # A new setlist, by its name; then deleted, and back by Undo.
         p.locator('#desk-panel input[name="desk-setlist-name"]').fill("saturday")
         key(p, "s:create").click()
