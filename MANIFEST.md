@@ -11510,7 +11510,16 @@ box changed; each accent outline in `style.css` banded in Glass; a lit
 Play key's ring in Glass and in Rack. Each fails on the orchid outline.
 A knob's dial, the amp's picker and the old board's controls are not drawn
 in those states, and are held by their rules alone. Below 3:1 at some
-point, found by a scan of every control and not fixed: a control faded or
-held, a rack unit's light and round keys, and the rack's tabs. **Not run**
+point, or with points where no band shows, measured over all 50 controls
+the desk draws and not fixed: Next, Back and Record held and a pedal's
+faded keys (about 1.13); the Visualiser key, faded (no band's own pixel);
+a unit's lights (1.07–1.1), round remove keys (1.12–1.16), dials
+(1.16–1.17, the ring cut top and bottom by the unit's frame) and ears,
+`.desk-handle-left` (1.0, points missing); the rack's "board" tab (2.71,
+points missing); `.desk-hit` (2.2, clipped). On screen most of these
+bands are visible; they fall short where a frame cuts or covers the ring,
+or the control is faded. `a.desk-key.desk-help-link` is static inside
+`li.desk-help-item`, so the raise does nothing there and its ring is not
+raised. **Not run**
 on the rig, not seen at playing distance, and not seen in forced colours.
 *(2026-12-22)*

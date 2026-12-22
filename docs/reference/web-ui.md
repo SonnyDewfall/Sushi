@@ -910,11 +910,19 @@ stacked"), whatever was chosen, and widened again is Glass.
   and the near-black. A focused desk key, well, tab, dial, unit key or
   light is raised above its neighbours (`z-index: 1` in `style.css`, which
   moves nothing), since a key 4 px away would otherwise cover the outer
-  band, Play's under Edit. Not met, found by a scan of every control and
-  not tested: a control faded or held, whose ring fades with it, and a
-  rack unit's light, its round keys and the rack's tabs, where a frame
-  cuts the ring or lies over it. It is drawn as shadows, so nothing
-  moves, the control's outline made transparent (forced colours, which drop
+  band, Play's under Edit. Below 3:1 at some point, or with points where
+  no band shows, measured over all 50 controls the desk draws and not
+  fixed: Next, Back and Record held and a pedal's faded keys (about 1.13);
+  the Visualiser key, faded (no band's own pixel found); a unit's lights
+  (1.07 to 1.1); its round remove keys (1.12 to 1.16); the rack's "board"
+  tab (2.71, points missing); a unit's dials (1.16 to 1.17, the ring cut
+  top and bottom by the unit's frame); `.desk-hit` (2.2, clipped); and a
+  unit's ears, `.desk-handle-left` (1.0, points missing). On screen most
+  of these bands are visible: they fall short where a frame cuts or covers
+  the ring, or the control is faded. The help link,
+  `a.desk-key.desk-help-link`, is static inside `li.desk-help-item`, so
+  the raise does nothing there and its ring is not raised. It is drawn as
+  shadows, so nothing moves, the control's outline made transparent (forced colours, which drop
   shadows, repaint the outline: not tested). The focus never writes `box-shadow`:
   it sets `--glass-ring`, and each focusable control's shadow in Glass
   names it first, before its own shadows, so a key keeps its drop and its
