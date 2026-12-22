@@ -12261,9 +12261,10 @@ saved under a name and put back live, through the agent only (no page yet).
 all of one plugin's presets in `config/presets/<plugin>.yaml`, found by the
 URI inside it, named after the profile; names of 1 to 40 characters, one
 plugin's differing by more than case; the plan of a recall.
-`GET /plugin-presets`, `POST /plugin-presets/save` (every control the
-running plugin has, its own bypass switch included, the profile's version
-recorded; a file step of the one Undo, kind `presets`) and
+`GET /plugin-presets`, `POST /plugin-presets/save` (every control of the
+running plugin Sushi can set, its automatable ones, its own bypass switch
+included, the profile's version recorded; a file step of the one Undo, kind
+`presets`) and
 `POST /live/preset` (as `/live/parameters`: one log entry, one Undo step
 "preset Slapback on tape"). Not `/presets`: that was the retired channel
 presets' listing (#208), which stays a 404 so nothing that still asks for
@@ -12273,6 +12274,32 @@ one the plugin lacks, and names each; it refuses only when nothing is left
 to set. The rig file does not record which preset was recalled. A file
 that will not read is never written over. Not in the slice: factory
 presets, amp presets, rename and delete, a pushed event, comparing the
-plugin's version. Tests against a stand-in Sushi (`tests/test_presets.py`),
-mutants all killed; not run against a real Sushi or on the rig.
-*(2026-12-22)*
+plugin's version. Tests against a stand-in Sushi (`tests/test_presets.py`);
+not run against a real Sushi or on the rig. *(2026-12-22)*
+
+The review of #370's first slice found seven things, all fixed with a test
+that fails without the fix. Two recalls within two seconds merged into one
+Undo step (the history merges a drag's changes of one control set): a
+recall is now a step of its own. A plugin with no profile is named after
+the last part of its URI, so two (`darc#mono`, `fil4#mono`) both wanted
+`mono.yaml` and the second save was always refused; a new file is now
+numbered (`mono-2.yaml`) where another plugin's file has its name, numbered
+rather than named from more of the URI because a number always settles it
+and the URI inside the file is what finds it. A recall read which controls
+the pedals drive from the running config alone, and said nothing when that
+would not read or its mappings were not confirmed: it now reads Sushi's own
+list (`live.read_live_cc`) beside the config, and says so where neither can
+be trusted. A newline in a hand-edited `plugin.name` broke the file's
+comment on the next save: the name is checked as one line, and the comment
+and a new file's name are made one line. The listing of every plugin did
+not say when two files claim one plugin, as the docs said every answer
+does. A save of the bytes already there was an Undo step: it now writes
+nothing and is none. A value Sushi gives that is not a number was dropped
+unsaid: it is in `problems`. The docs had a plugin with no profile named
+after its name (it is its URI) and a preset holding every control (it is
+those Sushi can set). The first slice's note that every mutant was killed
+was wrong: two survived, the guard against an identical save being an Undo
+step, and the `presets` branch of the Undo's check before a press (its
+undoer checks again, so only `GET /undo`'s `can` showed it). Both are now
+killed, with 13 mutants for the review's fixes and the first slice's 19
+again. *(2026-12-22)*

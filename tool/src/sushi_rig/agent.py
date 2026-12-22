@@ -10523,6 +10523,12 @@ class Agent:
                 problems.append(f"{path.name} cannot be read: {exc}".replace("\n", "; "))
                 continue
             plugins.append(one(path, presets))
+        by_uri: dict[str, list[str]] = {}
+        for plugin in plugins:
+            by_uri.setdefault(plugin["uri"], []).append(Path(plugin["file"]).name)
+        for claimed, names in by_uri.items():
+            if len(names) > 1:  # as `presets.for_uri` says it of one plugin's
+                problems.append(f"{', '.join(names)} are all for {claimed}; using {names[0]}")
         return {"plugins": plugins, "problems": problems}
 
     async def _preset_plugin(self, request, controller, processor: str) -> dict[str, Any]:
@@ -10553,11 +10559,15 @@ class Agent:
 
     async def preset_save_route(self, request):
         """`POST /plugin-presets/save {"processor", "name", "replace"?}`: the running
-        plugin's values (every control it has, its own bypass switch among
-        them, as Sushi holds them) saved as preset `name` in its plugin's
+        plugin's values (every control Sushi can set, its automatable ones,
+        the plugin's own bypass switch among them, as Sushi holds them; a
+        value Sushi gives that is not a number is left out and said in
+        `problems`) saved as preset `name` in its plugin's
         file, config/presets/<plugin>.yaml, made if it is not there; the
         profile's plugin `version` recorded with it. Written, never
-        committed. One Undo step, which puts the file back.
+        committed. One Undo step, which puts the file back; a save that
+        would write the bytes already there writes nothing and is no step
+        (`unchanged: true`).
 
         400 for the body, or a processor with no presets (`_preset_plugin`);
         409 `taken` for a name the plugin has (case aside) without
@@ -10572,7 +10582,7 @@ class Agent:
         async with self._connected_for_a_change(request) as controller:
             plugin = await self._preset_plugin(request, controller, processor)
             values = await self._sushi(request, self.live.values, controller, processor, reading=True)
-        parameters = presets_module.rounded((values or {}).get("parameters") or {})
+        parameters, dropped = presets_module.rounded((values or {}).get("parameters") or {})
         if not parameters:
             raise _conflict(f"{processor} has no control Sushi can read, so there is nothing to save", "nothing")
         uri = plugin["uri"]
@@ -10591,9 +10601,10 @@ class Agent:
             written, replaced = presets_module.with_saved(
                 current, uri, plugin_name or presets_module.file_stem(uri), preset, replace=replace)
             text = presets_module.dump(written)
-            presets_module.write(path, text)
+            if before != text.encode():
+                presets_module.write(path, text)
             return {"path": path, "before": before, "after": text.encode(), "replaced": replaced,
-                    "problems": problems, "plugin": written.name}
+                    "problems": [*problems, *dropped], "plugin": written.name}
 
         async with self._presets_lock:
             try:
@@ -10615,7 +10626,7 @@ class Agent:
         return web.json_response({
             "ok": True, "processor": processor, "uri": uri, "plugin": done["plugin"],
             "file": _relative(done["path"], root), "preset": preset.listed(), "replaced": done["replaced"],
-            "problems": done["problems"]})
+            "unchanged": done["before"] == done["after"], "problems": done["problems"]})
 
     async def live_preset(self, request):
         """`POST /live/preset {"processor", "preset"}`: a preset of the running
@@ -10626,9 +10637,10 @@ class Agent:
         record which preset it was.
 
         Left as they are, and named in `skipped` (`{"parameter", "why"}`)
-        and `said`: a control a pedal drives on the running rig (`pedal`),
-        and one this plugin does not have (`absent`: another version of
-        it). 400 for the body or a processor with no presets; 409 `unknown`
+        and `said`: a control a pedal drives on the running rig (`pedal`,
+        `_preset_pedals`), and one this plugin does not have (`absent`:
+        another version of it). Where which controls the pedals drive is not
+        known, `problems` and `said` say so. 400 for the body or a processor with no presets; 409 `unknown`
         (no preset of that name for this plugin: `presets` lists them),
         `nothing` (every control skipped: `skipped` says why); refusals of
         the set as POST /live/parameters'."""
@@ -10650,12 +10662,14 @@ class Agent:
                 raise error
             values = await self._sushi(request, self.live.values, controller, processor, reading=True)
             running = ((values or {}).get("parameters") or {}).keys()
-            pedals = presets_module.pedal_parameters(await self._running_config_now(), processor)
+            pedals, unsure = await self._preset_pedals(request, controller, processor)
+            problems = [*problems, *unsure]
             apply, skipped = presets_module.recall_plan(preset, running, pedals)
-            said = presets_module.skipped_said(skipped, found[2].name)
+            said = "; ".join(part for part in (presets_module.skipped_said(skipped, found[2].name), *unsure)
+                             if part) or None
             if not apply:
                 error = _conflict(f"nothing of preset {preset.name} can be set on {processor}: {said}", "nothing")
-                error.agent_extra = {"skipped": skipped}
+                error.agent_extra = {"skipped": skipped, "problems": problems}
                 raise error
             try:
                 previous = await self._apply_parameters(request, controller, processor, apply, alone=True)
@@ -10665,6 +10679,30 @@ class Agent:
                                                 "preset": preset.name}, previous)
         return web.json_response({"ok": True, **entry, "preset": preset.name, "applied": list(apply),
                                   "skipped": skipped, "said": said, "problems": problems})
+
+    async def _preset_pedals(self, request, controller, processor: str) -> tuple[set[str], list[str]]:
+        """`(the controls of `processor` a pedal drives, why that may be
+        short)`. Sushi's own list of its CC mappings, where this agent's
+        connection reads it (`Live.cc_connections`, `live.read_live_cc`),
+        with the running config's beside it: what Sushi holds is what a
+        pedal moves. Without it, the running config's `cc_mappings` alone,
+        and said when it will not read or the agent marked its mappings not
+        known (`rigfile.MIDI_UNCONFIRMED`, a live mapping that failed): a
+        recall may then set a control a pedal drives."""
+        config = await self._running_config_now()
+        pedals = presets_module.pedal_parameters(config, processor)
+        reader = getattr(self.live, "cc_connections", None)
+        if callable(reader):
+            held = await self._sushi(request, reader, controller, reading=True)
+            return pedals | presets_module.pedal_parameters({"midi": {"cc_mappings": held or []}}, processor), []
+        if config is None:
+            return pedals, [("the running rig's config could not be read, so which controls the pedals drive "
+                             "is not known: one may be set by this preset")]
+        unconfirmed = config.get(rigfile.MIDI_UNCONFIRMED)
+        if unconfirmed:
+            why = "; ".join(map(str, unconfirmed)) if isinstance(unconfirmed, list) else str(unconfirmed)
+            return pedals, [f"which controls the pedals drive is not confirmed ({why}): one may be set by this preset"]
+        return pedals, []
 
     async def _running_config_now(self) -> dict[str, Any] | None:
         """The running rig's compiled config, or None where it will not read."""
@@ -11064,7 +11102,8 @@ class Agent:
         done: `channel`, `input`, `pedal`, `save`, `save_as`, `revert`,
         `new_rig`, `delete`, `load`, `remove_channel`, `add_amp`, and the
         setlists' (#224) `setlist_new`, `setlist_songs`, `setlist_rename`,
-        `setlist_delete`; the page's lock reads it), `can` and `why` when it cannot
+        `setlist_delete`, and a plugin preset's (#370) `preset_save`; the
+        page's lock reads it), `can` and `why` when it cannot
         be), `depth` (steps held) and `limit`. `next` is null with nothing
         to undo. A live step's `can` is true until it is tried: whether the
         rig is still as the change left it is Sushi's to say."""

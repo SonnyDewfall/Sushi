@@ -141,8 +141,11 @@ def test_the_controls_a_pedal_drives_are_read_off_the_running_configs_mappings()
 
 
 def test_a_plugins_values_are_kept_from_0_to_1_to_six_places():
-    assert presets.rounded({"a": 0.1234567, "b": 1.5, "c": -0.2, "d": None, "e": True, "f": float("nan")}) == \
-        {"a": 0.123457, "b": 1.0, "c": 0.0}
+    kept, dropped = presets.rounded({"a": 0.1234567, "b": 1.5, "c": -0.2, "d": None, "e": True, "f": float("nan")})
+    assert kept == {"a": 0.123457, "b": 1.0, "c": 0.0}
+    assert dropped == ["d is not in the preset: Sushi gave None, not a number",
+                       "e is not in the preset: Sushi gave True, not a number",
+                       "f is not in the preset: Sushi gave nan, not a number"]
 
 
 def test_the_file_for_a_plugin_is_the_one_that_says_its_uri_whatever_it_is_called(tmp_path):
@@ -430,3 +433,163 @@ def test_every_plugins_presets_are_listed_without_a_uri(served):
     status, none = call(agent, "GET", "/plugin-presets", params={"uri": "urn:none"})
     assert status == 200 and (none["file"], none["presets"]) == (None, [])
     assert call(agent, "GET", "/plugin-presets", params={"uri": " "})[0] == 400
+
+
+# --------------------------------------------------------------------------- #
+# The review of the first slice (#370)
+# --------------------------------------------------------------------------- #
+
+def test_two_recalls_in_a_row_are_two_undo_steps(served):
+    """A recall is a step of its own: two within the history's merge window
+    (two seconds) once merged, so one Undo went back past both, labelled
+    with the first."""
+    agent, fake, _, _ = served
+    assert call(agent, "POST", "/plugin-presets/save", json={"processor": "tape", "name": "A"})[0] == 200
+    fake.values_of["tape"]["parameters"].update(Drive=0.9, Gain=0.8, Tone=0.1, BYPASS=0.0)
+    assert call(agent, "POST", "/plugin-presets/save", json={"processor": "tape", "name": "B"})[0] == 200
+    fake.values_of["tape"]["parameters"].update(Drive=0.0, Gain=0.0, Tone=0.0, BYPASS=0.0)
+    before = dict(fake.values_of["tape"]["parameters"])
+    for name in ("A", "B"):
+        status, body = call(agent, "POST", "/live/preset", json={"processor": "tape", "preset": name})
+        assert status == 200, body
+    _, next_step = call(agent, "GET", "/undo")
+    assert next_step["next"]["label"] == "preset B on tape"
+    status, undone = call(agent, "POST", "/undo")
+    assert status == 200, undone
+    assert fake.values_of["tape"]["parameters"] == {"Drive": 0.25, "Gain": 0.5, "Tone": 0.75, "BYPASS": 1.0}, \
+        "one Undo lands on A"
+    _, next_step = call(agent, "GET", "/undo")
+    assert next_step["next"]["label"] == "preset A on tape"
+    assert call(agent, "POST", "/undo")[0] == 200
+    assert fake.values_of["tape"]["parameters"] == before
+
+
+MONO_A, MONO_B = "urn:a:darc#mono", "urn:b:fil4#mono"
+
+
+def test_two_plugins_with_one_last_uri_part_get_a_file_each(served):
+    """Two plugins with no profile whose URIs end alike: the second's file
+    is numbered, not refused as another plugin's."""
+    agent, fake, _, _ = served
+    for name, uri, drive in (("first", MONO_A, 0.1), ("second", MONO_B, 0.2)):
+        fake.session[name] = {"track": "board", "uri": uri, "uid": None, "type": "lv2"}
+        fake.values_of[name] = {"parameters": {"Drive": drive}, "bypassed": False}
+    for processor, file in (("first", "mono.yaml"), ("second", "mono-2.yaml")):
+        status, body = call(agent, "POST", "/plugin-presets/save", json={"processor": processor, "name": "Mine"})
+        assert status == 200, body
+        assert body["file"] == f"config/presets/{file}"
+    fake.values_of["first"]["parameters"]["Drive"] = fake.values_of["second"]["parameters"]["Drive"] = 0.5
+    for processor, drive in (("first", 0.1), ("second", 0.2)):
+        assert call(agent, "POST", "/live/preset", json={"processor": processor, "preset": "Mine"})[0] == 200
+        assert fake.values_of[processor]["parameters"]["Drive"] == drive
+
+
+def test_a_new_file_steps_past_other_plugins_names_but_not_a_broken_one(tmp_path):
+    where = tmp_path / presets.FOLDER
+    where.mkdir(parents=True)
+    for file, uri in (("mono.yaml", MONO_A), ("mono-2.yaml", "urn:c#mono")):
+        (where / file).write_text(presets.dump(PresetFile(uri=uri, name="x")))
+    path, before, current, _ = presets.find(tmp_path, MONO_B, "mono")
+    assert (path.name, before, current) == ("mono-3.yaml", None, None)
+    (where / "mono-3.yaml").write_text("kind: [\n")
+    with pytest.raises(PresetError, match="mono-3.yaml is there and is not a presets file"):
+        presets.find(tmp_path, MONO_B, "mono")
+
+
+def unreadable(path):
+    raise OSError("the running config is gone")
+
+
+@pytest.mark.parametrize("how", ["unreadable", "unconfirmed"])
+def test_a_recall_says_when_which_controls_the_pedals_drive_is_not_known(served, how):
+    agent, _, config, _ = served
+    assert call(agent, "POST", "/plugin-presets/save", json={"processor": "tape", "name": "Slapback"})[0] == 200
+    if how == "unreadable":
+        agent.switching = Switching(read_state=lambda: {"config": "running.json"}, read_config=unreadable)
+        expected = "the running rig's config could not be read"
+    else:
+        config["_midi_unconfirmed"] = "a live mapping failed"
+        expected = "which controls the pedals drive is not confirmed (a live mapping failed)"
+    status, body = call(agent, "POST", "/live/preset", json={"processor": "tape", "preset": "Slapback"})
+    assert status == 200, body
+    assert [p for p in body["problems"] if expected in p], body["problems"]
+    assert expected in body["said"]
+
+
+def test_a_recall_reads_which_controls_the_pedals_drive_from_sushi_where_it_can(served):
+    """Sushi's own list beside the running config's: a mapping only Sushi
+    holds still keeps its control, and an unreadable config is then no
+    doubt to say."""
+    agent, fake, config, _ = served
+    assert call(agent, "POST", "/plugin-presets/save", json={"processor": "tape", "name": "Slapback"})[0] == 200
+    config["midi"]["cc_mappings"].append({"plugin_name": "tape", "parameter_name": "Gain", "cc_number": 7})
+
+    def cc_connections(connection):
+        fake._enter("cc_connections", connection)
+        return [{"plugin_name": "tape", "parameter_name": "Drive", "cc_number": 4},
+                {"plugin_name": "delay", "parameter_name": "Tone", "cc_number": 5}]
+
+    fake.cc_connections = cc_connections
+    status, body = call(agent, "POST", "/live/preset", json={"processor": "tape", "preset": "Slapback"})
+    assert status == 200, body
+    assert body["skipped"] == [{"parameter": "Drive", "why": "pedal"}, {"parameter": "Gain", "why": "pedal"}]
+    assert body["problems"] == []
+    agent.switching = Switching(read_state=lambda: {"config": "running.json"}, read_config=unreadable)
+    status, body = call(agent, "POST", "/live/preset", json={"processor": "tape", "preset": "Slapback"})
+    assert status == 200 and body["problems"] == [] and body["skipped"] == [{"parameter": "Drive", "why": "pedal"}]
+
+
+def test_a_plugin_name_is_one_line_in_the_file_and_its_comment():
+    with pytest.raises(PresetError, match="plugin.name is one line of text"):
+        presets.parse({"kind": "presets", "schema_version": 1, "plugin": {"uri": TAPE, "name": "Gx\nTape"}})
+    assert presets.header("Gx\nTape").count("\n") == 1
+    made, _ = presets.with_saved(None, TAPE, "Gx\nTape\x7f", Preset(name="A", parameters={"Drive": 0.1}))
+    assert made.name == "Gx Tape"
+    assert presets.load_text(presets.dump(made)) == made
+
+
+def test_every_plugins_listing_says_two_files_for_one_plugin(served):
+    agent, _, _, root = served
+    where = root / "config" / "presets"
+    where.mkdir(parents=True)
+    (where / "a.yaml").write_text(presets.dump(a_file("One")))
+    (where / "b.yaml").write_text(presets.dump(a_file("Two")))
+    status, listed = call(agent, "GET", "/plugin-presets")
+    assert status == 200
+    assert listed["problems"] == [f"a.yaml, b.yaml are all for {TAPE}; using a.yaml"]
+
+
+def test_a_value_sushi_gives_that_is_not_a_number_is_left_out_and_said(served):
+    agent, fake, _, root = served
+    fake.values_of["tape"]["parameters"]["Odd"] = None
+    status, body = call(agent, "POST", "/plugin-presets/save", json={"processor": "tape", "name": "Slapback"})
+    assert status == 200, body
+    assert body["problems"] == ["Odd is not in the preset: Sushi gave None, not a number"]
+    assert "Odd" not in saved_file(root)["presets"][0]["parameters"]
+
+
+def test_saving_the_same_preset_again_writes_nothing_and_is_no_undo_step(served):
+    agent, _, _, root = served
+    assert call(agent, "POST", "/plugin-presets/save", json={"processor": "tape", "name": "Slapback"})[0] == 200
+    path = root / "config" / "presets" / "gxtape.yaml"
+    first = path.stat()
+    status, body = call(agent, "POST", "/plugin-presets/save",
+                        json={"processor": "tape", "name": "Slapback", "replace": True})
+    assert status == 200 and body["unchanged"] is True and body["replaced"] is True
+    again = path.stat()
+    assert (again.st_ino, again.st_mtime_ns) == (first.st_ino, first.st_mtime_ns), "not written again"
+    _, state = call(agent, "GET", "/undo")
+    assert state["depth"] == 1
+    assert call(agent, "POST", "/undo")[0] == 200
+    assert not (root / "config" / "presets" / "gxtape.yaml").exists(), "the one step was the first save"
+
+
+def test_undo_says_beforehand_that_a_save_cannot_be_put_back_over_a_hand_edit(served):
+    agent, _, _, root = served
+    assert call(agent, "POST", "/plugin-presets/save", json={"processor": "tape", "name": "Slapback"})[0] == 200
+    _, state = call(agent, "GET", "/undo")
+    assert state["next"]["can"] is True
+    path = root / "config" / "presets" / "gxtape.yaml"
+    path.write_text(path.read_text() + "# edited by hand\n")
+    _, state = call(agent, "GET", "/undo")
+    assert state["next"]["can"] is False and "gxtape.yaml has changed since" in state["next"]["why"]

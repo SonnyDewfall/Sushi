@@ -144,6 +144,8 @@ def _target(entry: dict[str, Any]) -> tuple | None:
     if op == "parameter":
         return (op, args.get("processor"), args.get("parameter"))
     if op == "parameters":
+        if args.get("preset"):  # a recall (#370) is a step of its own, never a drag's
+            return None
         return (op, args.get("processor"), tuple(sorted(args.get("parameters") or {})))
     if op == "amp":
         return (op, args.get("name"))

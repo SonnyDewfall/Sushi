@@ -2231,10 +2231,16 @@ presets, no rename or delete (edit the file by hand for those).
 **Where they live.** All presets of one plugin are one file,
 `config/presets/<plugin>.yaml`, in the repo as the rigs are: the agent
 writes it and never commits it. A new file is named after the plugin's
-profile (`gxtape.yaml`), else its name, else the last part of its URI. The
-URI inside a file is what counts, so a file renamed by hand still serves
-its plugin; two files for one plugin use the first in name order, and
-every answer's `problems` says so, as it says a file that will not read.
+profile (`gxtape.yaml`); a plugin with no profile, after the last part of
+its URI (`mono.yaml`). Where another plugin's file has that name already
+(`darc#mono` and `fil4#mono` both end in `mono`), the new one is numbered:
+`mono-2.yaml`, `mono-3.yaml`. A file there that will not read is never
+stepped past or written over: it may be this plugin's own. The URI inside a
+file is what counts, so a file renamed by hand still serves its plugin; two
+files for one plugin use the first in name order, and every answer's
+`problems` says so (the listing of every plugin's too), as it says a file
+that will not read. A plugin's `name` is one line: a hand-edited name with
+a newline in it is a problem said, not a file read.
 
 ```yaml
 # Presets for GxTape: saved from the agent (POST /plugin-presets/save), or edit by hand (docs/reference/agent.md).
@@ -2252,10 +2258,11 @@ presets:
     Drive: 0.42
 ```
 
-**What a preset holds.** Every control the running plugin lets Sushi set,
-not only those its profile shows, the plugin's own bypass switch among
+**What a preset holds.** Every control the running plugin lets Sushi set
+(its automatable ones), not only those its profile shows, the plugin's own bypass switch among
 them (guitarix's `BYPASS`), by name, normalised from 0 to 1 as Sushi holds
-them, to six places. Not Sushi's processor bypass (`/live/bypass`), and no
+them, to six places; a value Sushi gives that is not a number is left out
+and said in the save's `problems`. Not Sushi's processor bypass (`/live/bypass`), and no
 properties (file paths). `version` is the plugin version the profile
 names, when there is a profile; it is recorded, not compared. A name is 1
 to 40 characters of one line, no space at either end, and one plugin's
@@ -2271,7 +2278,9 @@ channel presets' listing (#208), and it stays a 404.
 running plugin's values and saves them as preset `name` in its file, made
 if it is not there. It changes nothing on the rig. A name the plugin has
 already (case aside) is **409 `taken`** until `"replace": true`, which
-saves over it in its place. **One Undo step** (kind `presets`). `409
+saves over it in its place. **One Undo step** (kind `presets`); a save
+that would write the bytes already there (the same preset again, the same
+day) writes nothing and is no step, and says `unchanged: true`. `409
 nothing` for a plugin with no control Sushi can read; `409 unreadable` when
 the plugin's file, or the file a new one would be, will not read: it is
 never written over, and `problems` says why. `full` past 200 presets.
@@ -2280,13 +2289,21 @@ never written over, and `problems` says why. `full` past 200 presets.
 running plugin's file on it, as `POST /live/parameters` sets several: all
 or none of what it sets, each read back, **one log entry** (`op:
 "parameters"`, with `preset` in its `args`) and **one Undo step**, labelled
-"preset Slapback on tape". The preset's name is matched case aside. It is
+"preset Slapback on tape". Two recalls are two steps however quickly they
+come: a recall never merges with the change before it, as a knob's drag
+does. The preset's name is matched case aside. It is
 unsaved work like any knob, and a Save writes the values into the rig
 file; the rig file does not record which preset it was. Two kinds of
 control are **left as they are and named**, never a refusal of the whole
 preset: one a pedal drives on the running rig (`why: "pedal"`: the pedal
 keeps the control it drives), and one this plugin does not have (`why:
-"absent"`: a preset saved from another version of it). The answer has
+"absent"`: a preset saved from another version of it). Which controls the
+pedals drive is read from Sushi's own list of its CC mappings, with the
+running config's `cc_mappings` beside it; with a connection that cannot
+read Sushi's list, from the running config alone, and where that will not
+read, or the agent marked its mappings not confirmed (a live mapping that
+failed), `problems` and `said` say that a control a pedal drives may be
+set. The answer has
 `applied`, `skipped` (`{"parameter", "why"}`) and `said`, a sentence of
 the skipped ones for the page to show. **409 `unknown`** for a name the
 plugin has no preset of (`presets` lists those it has), **409 `nothing`**

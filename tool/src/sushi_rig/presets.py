@@ -19,9 +19,10 @@ the repo as the rigs are: the agent writes it and never commits it
         BYPASS: 1.0
         Drive: 0.42
 
-**What a preset holds.** Every control the running plugin has, as Sushi
+**What a preset holds.** Every control of the running plugin Sushi can
+set (its automatable ones, what `live.read_live_values` reads), as Sushi
 holds it and a rig file stores it: by the control's name, normalised from 0
-to 1. Not only the controls a profile shows, so a preset sounds the same on
+to 1 (`rounded`; a value that is not a number is left out, and said). Not only the controls a profile shows, so a preset sounds the same on
 every rig, and the plugin's own bypass switch (guitarix's `BYPASS`) with
 them. No properties (file paths), and not Sushi's processor bypass: a
 preset is the plugin's knobs. `version` is the profile's plugin version
@@ -30,8 +31,9 @@ installed version cheaply.
 
 **Which file.** The plugin's URI inside a file is what counts, so a file
 renamed by hand still serves its plugin (`find`). A new file is named after
-the plugin's profile (`gxtape.yaml`), else its name, else the URI's last
-part (`file_stem`).
+the plugin's profile (its file, `gxtape.yaml`), else the last part of the
+URI (`file_stem`), with `-2`, `-3`... after it where another plugin's file
+has that name (`find`).
 
 **Recall** (`recall_plan`) applies the controls the preset names that the
 running plugin has and no pedal drives; the rest are left as they are and
@@ -69,15 +71,25 @@ MAX_PRESETS = 200
 # largest profiled, has 16): a preset naming more is not one plugin's.
 MAX_PARAMETERS = 256
 # A file's stem: the rig-name rule (`save.NAME_PATTERN`), lowercase, digits, `-` and `_`.
+# How far `find` numbers a new file whose name another plugin's has.
+MAX_NUMBERED = 99
 _STEM = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
+def one_line(text: str) -> str:
+    """`text` with each control character (a newline among them) a space,
+    and trimmed: a plugin's name as a file's comment and `plugin.name` hold
+    it."""
+    return _CONTROL.sub(" ", text).strip()
+
+
 def header(plugin_name: str) -> str:
     """What the agent writes at the top of a file: what it is, and where it
-    is described. A hand-written file's own comments are not kept by a save
-    (the whole file is written), as a setlist's are not."""
-    return (f"# Presets for {plugin_name}: saved from the agent (POST /plugin-presets/save), "
+    is described, on one line whatever the name holds (`one_line`). A
+    hand-written file's own comments are not kept by a save (the whole file
+    is written), as a setlist's are not."""
+    return (f"# Presets for {one_line(plugin_name)}: saved from the agent (POST /plugin-presets/save), "
             f"or edit by hand (docs/reference/agent.md).\n")
 
 
@@ -155,8 +167,10 @@ def name_problem(value: Any) -> str | None:
 
 def file_stem(uri: str, profile_file: str | None = None, plugin_name: str | None = None) -> str:
     """The stem of a new presets file: the plugin's profile file's
-    (`gxtape.yaml` gives `gxtape`), else its name's, else the URI's last
-    part's, each made to follow the rig-name rule; `plugin` when none can."""
+    (`gxtape.yaml` gives `gxtape`), else the name the profile gives
+    (`plugin_name`: the agent passes the profile's only), else the URI's
+    last part's, each made to follow the rig-name rule; `plugin` when none
+    can. Two plugins may share one: `find` numbers the second."""
     candidates = []
     if profile_file:
         candidates.append(Path(profile_file).stem)
@@ -237,6 +251,8 @@ def parse(raw: Any) -> PresetFile:
             problems.append("plugin.uri is the plugin's URI, which the file is for")
         if name is not None and not isinstance(name, str):
             problems.append(f"plugin.name is text, not {name!r}")
+        elif isinstance(name, str) and _CONTROL.search(name):
+            problems.append(f"plugin.name is one line of text, with no control characters: {name!r}")
     listed = raw.get("presets")
     presets: list[Preset] = []
     if listed is None:
@@ -295,7 +311,7 @@ def with_saved(current: PresetFile | None, uri: str, plugin_name: str, preset: P
     if why:
         raise PresetRefused(why, "name")
     if current is None:
-        current = PresetFile(uri=uri, name=plugin_name or uri)
+        current = PresetFile(uri=uri, name=one_line(plugin_name or "") or uri)
     existing = current.named(preset.name)
     if existing is not None and not replace:
         raise PresetRefused(
@@ -353,11 +369,15 @@ def pedal_parameters(config: Any, processor: str) -> set[str]:
         if isinstance(mappings, list) else set()
 
 
-def rounded(values: Mapping[str, Any]) -> dict[str, float]:
-    """A plugin's values as a preset stores them: the numbers from 0 to 1,
-    to six places, as a rig file's are close enough to; anything else (a
-    value Sushi would not give) left out."""
-    return {str(k): round(min(max(float(v), 0.0), 1.0), 6) for k, v in values.items() if _number(v)}
+def rounded(values: Mapping[str, Any]) -> tuple[dict[str, float], list[str]]:
+    """`(a plugin's values as a preset stores them, what was left out)`: the
+    numbers from 0 to 1, to six places, as a rig file's are close enough
+    to; anything else (a value Sushi would not give: none, NaN, not a
+    number) left out, and each said."""
+    kept = {str(k): round(min(max(float(v), 0.0), 1.0), 6) for k, v in values.items() if _number(v)}
+    dropped = [f"{k} is not in the preset: Sushi gave {v!r}, not a number" for k, v in values.items()
+               if not _number(v)]
+    return kept, dropped
 
 
 # --------------------------------------------------------------------------- #
@@ -406,15 +426,30 @@ def for_uri(root: Path, uri: str) -> tuple[tuple[Path, bytes, PresetFile] | None
 
 def find(root: Path, uri: str, stem: str) -> tuple[Path, bytes | None, PresetFile | None, list[str]]:
     """`(path, bytes, presets, problems)` for a save of plugin `uri`'s: its
-    file (`for_uri`), else `<stem>.yaml`, which is not there (`None, None`)
-    or is something else (`PresetError`: never written over)."""
+    file (`for_uri`), else a new one (`None, None`): `<stem>.yaml`, or where
+    another plugin's presets file has that name (two plugins with no
+    profile and one last URI part, `darc#mono` and `fil4#mono`),
+    `<stem>-2.yaml`, `-3`... to `MAX_NUMBERED`. Numbered rather than named
+    from more of the URI because a number always settles it (two plugins'
+    URIs may share their last two parts too), and the URI inside the file
+    is what finds it, not its name. A file there that is not a presets
+    file, or will not read, may be this plugin's own broken one:
+    `PresetError`, never written over and never stepped past."""
     found, problems = for_uri(root, uri)
     if found is not None:
         return (*found, problems)
-    path = folder(root) / f"{stem}.yaml"
-    if path.exists() or path.is_symlink():
-        raise PresetError([f"{path.name} is there and is not a presets file for {uri}: it is not written over"])
-    return path, None, None, problems
+    for number in range(1, MAX_NUMBERED + 1):
+        path = folder(root) / (f"{stem}.yaml" if number == 1 else f"{stem}-{number}.yaml")
+        if not (path.exists() or path.is_symlink()):
+            return path, None, None, problems
+        try:
+            _, other = read(path)
+        except (OSError, PresetError) as exc:
+            raise PresetError([f"{path.name} is there and is not a presets file for {uri}: it is not "
+                               f"written over ({exc})".replace("\n", "; ")]) from exc
+        if other.uri == uri:  # written since `for_uri` looked: not stepped past
+            raise PresetError([f"{path.name} was written for {uri} while this save looked: save again"])
+    raise PresetError([f"{stem}.yaml to {stem}-{MAX_NUMBERED}.yaml are all other plugins' presets"])
 
 
 def write(path: Path, text: str) -> None:
