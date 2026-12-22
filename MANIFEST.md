@@ -12046,6 +12046,150 @@ Left as it was: with `ListInhibitors` failing while logind says the lid
 switch is held, the holder is still said as "a desktop program", which may
 be the rig's own lock. *(2026-12-19)*
 
+**The rig's clock is the guitar's device (#382).** `doctor`'s `clock-driver`
+passed when the rig was clocked by any device the machine file names, so
+with a USB microphone added as a third input role a rig it clocked would have
+read as ok. It now wants the device the `guitar-in` role's ports are on
+(`doctor.role_clients`): clocked by it is ok; by another device the file
+names is a fault naming both, with the remedy of a higher `priority.driver`
+for the guitar's interface (a suggestion, not tried); by a device the file
+does not name keeps the webcam message it had. A file with no `guitar-in`
+accepts any device it names and says so. The machine file's format is
+unchanged: a stated `clock:` device would be a format change for the owner
+to decide. 8 mutants, all killed. Not tried on the rig or with a USB
+microphone. *(2026-12-19)*
+
+The review found the guitar's device told by name alone, the old match of a
+node's name starting with the client's and a space: with generic names a
+microphone called "USB Audio Device" counted as an interface called "USB
+Audio", and a rig it clocked read as ok. The guitar's device is now
+PipeWire's `device.id` (`doctor.device_id`),
+read off the nodes whose names equal one the file gives it
+(`doctor.devices_named`), so any node of that device, its playback too, is
+its clock and a node of another device is not; where no node has the exact
+name the name match stands. Tested with the capture's two devices given
+generic names, the mic named and not, and with the iD14's playback node as
+the driver; 4 more mutants, all killed, and the 8 above rerun against the new
+code, all killed. Not tried with a real USB microphone, whose `device.id`
+and names are only what a USB audio device's usually are. *(2026-12-19)*
+
+The re-review found a driver with no `device.id` judged by id all the same:
+with the ids gone and the iD14's playback node driving under only its longer
+name, it read as a device the file does not name, where by name it was the
+guitar's. A driver without an integer `device.id` is now told by name, as
+before ids were read, and `device_id` no longer stands in a node's
+`node.name` for its device. A test has that playback node drive with no id
+of its own, beside a capture node with one and with every id gone; 2 more
+mutants, both killed. *(2026-12-19)*
+
+The #386 review: that name match still let a microphone called "USB Audio
+Device", with no id, pass as the guitar's "USB Audio" by its name's
+beginning, even with the file naming "USB Audio Device" exactly for another
+role. Without ids the match now goes in order: exactly the guitar's device's
+name is ok, exactly another named device's is a fault, and only then does a
+name beginning with the guitar's count as it. Tests: the mic case, the
+iD14's playback node by its longer name (still ok), and the iD14 named twice
+in a file, its nick for `guitar-in` and its description for another role,
+still ok. 2 mutants (the old prefix match, no exact-guitar first), both
+killed. *(2026-12-19)*
+
+**The play log's stop loses no line (#384's review).**
+`test_a_rig_up_for_a_few_samples_writes_well_formed_lines` failed now and
+then with `3 >= 4`. The cause, found in review: `PlayLog.stop` cancels the
+sampling task, and when that task was inside `_flush` it had already taken
+the lines off the queue and was waiting on the thread that writes them;
+cancelled, a write that had not yet started was dropped with its lines. Each
+write is now its own task (`PlayLog._write`), awaited through
+`asyncio.shield` so a cancelled flush does not cancel it, and each waits for
+the write before it, so `stop`'s own flush, `agent_stop` in it, lands after
+any write under way and last. Chained rather than putting the lines back on
+the queue on cancellation: a write already under way may still land, and its
+lines put back would be written twice. `stop` now also cancels a pending
+delayed flush, whose lines its own flush then writes. A test with one writer
+thread kept busy stops the log while a write waits its turn and wants every
+line, in order (before the fix it got `['agent_stop']`); another wants
+`agent_stop` after a write that was under way. 3 mutants (no shield, no
+chain, the old flush), all killed.
+
+The test itself waits for the second sample after its requests end, not for
+any four (a request is counted into the next sample to take the counts, so a
+sample under way may already have taken them), and fails after 30 s rather
+than hanging if the samples stall: pytest-timeout is not installed here.
+The `3 >= 4` failure was the reviewer's, under full CPU load: 4 runs in 25
+before the wait was changed, 2 in 25 after, none in 30 with the write
+shielded. Not run on the rig.
+
+That chain broke CI on 3.11: a test runs one log under two `asyncio.run`s,
+and the second's first write waited on the first loop's last write, a task
+of a loop closed by then (`Event loop is closed`; 3.14 refuses it too, 3.13
+let it by). A write now waits only for one still running in its own loop: a
+finished one has nothing to wait for, and one of another loop never finishes
+in this one. A test runs a log under three loops, the last after a write
+left pending in a loop since closed, and wants every line; it fails without
+the check on 3.11, 3.13 and 3.14. Dropping the finished-write half of the
+check alone changes nothing a test can see (a finished write of this loop
+is waited for at once, one of another loop is caught by the loop half), so
+that mutant survives as equivalent. *(2026-12-19)*
+
+The re-review: `stop` waited for a write under way only by queuing its own
+behind it, so with nothing of its own to write it could return mid-write;
+and its cancelling of the delayed flush could be taken out with no test
+failing, since `agent_stop`'s event asked for a new one at once. `stop` now
+ends by cancelling the delayed flush there is then (its lines written just
+before) and waiting for the last write, each only if it is still running in
+this loop (`_of_this_loop`, which `_write` uses too); the early cancel went,
+as that end does its work. Two tests: a stop with no line of its own while a
+write is held is not done until the write is let go, and a stop leaves the
+delayed flush cancelled, not waited out, and no task of the log pending. 3
+mutants (no wait for the write, no cancel, 1f26170's stop) killed on 3.11,
+3.13 and 3.14; keeping a finished task in `_of_this_loop` survives, as
+equivalent for the reason above. *(2026-12-19)*
+
+The #386 review: a write whose thread never returns (a stuck disk) made
+`stop` wait for ever and hung the agent's shutdown. `stop`'s flush and its
+wait are now bounded by `PlayLog(stop_wait=)`, 10 s by default
+(`playlog.STOP_WAIT`); past it `stop` says in the agent's log that it
+stopped without its last writes and how many lines may not have been
+written (`_unwritten`, counted as writes begin and end). The write given up
+is shielded, not cancelled: it may yet land. A test holds a write in its
+thread with `stop_wait` at 0.3 s, with and without a line of `stop`'s own,
+after a write of three lines that ended first, and wants `stop` back and
+exactly the stuck write's lines said; 5 mutants (unbounded, no shield,
+lines not counted, never subtracted, nothing said), all killed on 3.11,
+3.13 and 3.14.
+
+Not fixed: the stuck thread itself. The agent runs under aiohttp's
+`web.run_app`, which closes its loop without waiting for the default
+executor (`loop.close()` shuts it down without waiting), so the loop and
+the rest of the cleanup end on time. What holds the process is
+`concurrent.futures`' exit hook, which joins the executor's worker threads
+at interpreter exit: a stuck write thread holds the exit until it returns,
+and with `systemd/sushi-rig-agent.service` setting no `TimeoutStopSec`,
+systemd's default of 90 s passes before it kills the agent (seen here, on
+3.11, 3.13 and 3.14: a loop closed as `run_app` closes it with a 3 s thread
+in its executor closed at once, and the process ended 3 s later). The
+writes could run on `in_daemon` (playlog.py), whose daemon thread the exit
+does not join, so the exit would no longer wait. But no choice of thread
+frees one stuck in the kernel on a disk that does not answer: the thread
+stays where it is, and only the exit stops waiting for it. *(2026-12-19)*
+
+**The weekly dependency check (#143).** `docs/reference/dependencies.md`
+checked again; nothing was upgraded and no pinned version changed. New
+upstream since 2026-12-14: Neural Amp Modeler LV2 v0.2.4 and v0.2.5 (the
+plugin's own source unchanged; its NeuralAudio submodule faster, with no
+allocation on the audio thread in WaveNet and dynamic LSTM processing, and sequential and linear models; whether
+either is newer than the rig's build is not known), Ardour 9.12 (nothing
+under `libs/plugins/` changed, so `a-reverb` is 9.10's), PyYAML 6.0.5 (merge
+key regressions and a cap on base60 ints; no YAML file in the repository has
+a `<<` merge key), Playwright 1.66.1 (browser rolls only, Chromium 161; the
+browser tests were not run against it), Python 3.16.0a3 (a pre-release), a
+rebuilt `ubuntu:24.04` (2026-12-20) and Ubuntu 24.04's `python3.12`
+3.12.3-1ubuntu0.19 (security fixes). PipeWire 1.6.2-1ubuntu1.4 is still in
+`resolute-proposed`. Read again from the source: Sushi's `master` and
+`develop` are still 1.4.0 (`c6ddde6`), and its JACK frontend still calls
+`jack_port_get_buffer(port, framecount)` once per 64-frame chunk
+(`jack_frontend.cpp`, lines 295 to 300 and 345). *(2026-12-21)*
+
 **qpwgraph's watch overlaps the rest of the start, and the start's polls
 are tightened (rig review of 4 Dec, C2).** *Before:* a start ran in order: qpwgraph started and then watched for
 1.5 s before anything else (the check for #14, where it exits silently

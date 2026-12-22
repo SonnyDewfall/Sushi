@@ -14,6 +14,7 @@ import asyncio
 import inspect
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -71,7 +72,13 @@ def test_a_rig_up_for_a_few_samples_writes_well_formed_lines(tmp_path):
     async def steps(client):
         for _ in range(3):
             assert (await client.get("/health")).status == 200
-        while log.samples < 4:
+        # A request is counted into the next sample to take the counts. The
+        # one under way now may have taken them before these three ended, so
+        # wait for the one after it, not for any four: under load the three
+        # could end after the fourth, and no sample said them.
+        counted, deadline = log.samples + 2, time.monotonic() + 30.0
+        while log.samples < max(4, counted):
+            assert time.monotonic() < deadline, f"{log.samples} samples in 30 s: the play log stalled"
             await asyncio.sleep(0.02)
             assert (await client.get("/health")).status == 200
 

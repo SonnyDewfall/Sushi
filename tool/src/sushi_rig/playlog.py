@@ -62,6 +62,7 @@ SLOW_SYS_EVERY = 300.0
 SLOW_SYS_BURST_GAP = 60.0
 KEEP_DAYS = 30
 MAX_BYTES = 50 * 1024 * 1024
+STOP_WAIT = 10.0  # seconds `PlayLog.stop` waits for the log's writes before it gives them up
 XRUN_BURST = 3  # more of the rig's xruns than this between two pw-top runs is a burst
 BACKOFF_FIRST = 60.0
 BACKOFF_MAX = 900.0
@@ -1054,6 +1055,15 @@ class Writer:
 # The log itself, as the agent runs it
 # --------------------------------------------------------------------------- #
 
+def _of_this_loop(task: asyncio.Future | None) -> asyncio.Future | None:
+    """`task` if it is still running in the running loop, else None: one
+    done has nothing to wait for, and one of another loop (a second
+    `asyncio.run` on the same log) cannot be awaited or cancelled here."""
+    if task is None or task.done() or task.get_loop() is not asyncio.get_running_loop():
+        return None
+    return task
+
+
 class PlayLog:
     """The agent's play log. Every method the agent calls notes something and
     never raises. What the agent knows is asked through `snapshot` (async,
@@ -1067,8 +1077,10 @@ class PlayLog:
                  slow_sys: SlowSys | None = None, say: Callable[[str], None] | None = None,
                  clock: Callable[[], float] = time.monotonic, today: Callable[[], str] | None = None,
                  keep_days: int = KEEP_DAYS, max_bytes: int = MAX_BYTES, xrun_burst: int = XRUN_BURST,
-                 why_settings: str | None = None, scrub: Scrubber | None = None) -> None:
+                 why_settings: str | None = None, scrub: Scrubber | None = None,
+                 stop_wait: float = STOP_WAIT) -> None:
         self.directory, self.interval, self.root = Path(directory), interval, root
+        self.stop_wait = stop_wait
         self.snapshot, self.latency_facts = snapshot, latency_facts
         self.proc = proc or ProcReader()
         self.sys = sys_reader or SysReader()
@@ -1088,6 +1100,10 @@ class PlayLog:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._task: asyncio.Task | None = None
         self._flush_task: asyncio.Task | None = None
+        # The newest write of lines taken off the queue (`_write`): each waits
+        # for the one before, and none is cancelled with what asked for it.
+        self._writing: asyncio.Task | None = None
+        self._unwritten = 0  # lines handed to a write that has not yet ended
         self._latency_task: asyncio.Task | None = None
         self._latency_wanted: str | None = None
         self._granted: tuple[int, int] | None = None  # pw-top's quantum and rate, this run
@@ -1211,9 +1227,36 @@ class PlayLog:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             self.event("agent_stop")
-            await self._flush()
         except Exception:  # noqa: BLE001 -- the agent's stop must not fail for the log
             pass
+        # Bounded: a write whose thread never returns (a stuck disk) must not
+        # hang the agent's shutdown. Given up, it is said what was left.
+        try:
+            await asyncio.wait_for(self._finish(), self.stop_wait)
+        except TimeoutError:
+            self.say(f"play log: stopped without its last writes, still not done after "
+                     f"{self.stop_wait:g} s (is the disk stuck?); {self._unwritten} line(s) may "
+                     f"not have been written. The rig and the agent are not affected")
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def _finish(self) -> None:
+        """`stop`'s writing: its own flush, then nothing of the log's left
+        running. The delayed flush the events asked for, `agent_stop`'s
+        among them, has had its lines written by then and is cancelled; a
+        write still under way is waited for, even one this flush had no
+        lines to queue behind, through `asyncio.shield`, so a `stop` that
+        gives up leaves it to finish rather than cancelling it."""
+        try:
+            await self._flush()  # after any write under way: `_write` keeps the order
+        except Exception:  # noqa: BLE001 -- the agent's stop must not fail for the log
+            pass
+        flushing = _of_this_loop(self._flush_task)
+        if flushing is not None:
+            flushing.cancel()
+        writing = _of_this_loop(self._writing)
+        await asyncio.gather(*(t for t in (flushing, writing and asyncio.shield(writing)) if t is not None),
+                             return_exceptions=True)
 
     # ---------------------------------------------------------- the samples
 
@@ -1238,7 +1281,36 @@ class PlayLog:
             lines.insert(0, dumps({"type": "event", "t": _now_iso(), "event": "lines_lost", "count": self._lost}))
             self._lost = 0
         if lines:
-            await asyncio.to_thread(self.writer.write, lines)
+            await asyncio.shield(self._write(lines))
+
+    def _write(self, lines: list[str]) -> asyncio.Task:
+        """Write `lines`, taken off the queue, after the write before them.
+        Its own task, awaited through `asyncio.shield`: cancelling a flush
+        (the sampling task, at `stop`) cancelled its write too, and a write
+        still waiting for a thread was dropped with its lines (#384's
+        review). Chained rather than put back on the queue, since a write
+        already under way may still land: put back, its lines would be
+        written twice.
+
+        Only a write still running in this loop is waited for: one already
+        done has nothing to wait for (and a task of a loop since closed
+        cannot be awaited at all, which is what a second `asyncio.run` on
+        the same log met), and one left running in another loop will never
+        finish in this one."""
+        before = _of_this_loop(self._writing)
+
+        async def write() -> None:
+            try:
+                if before is not None:
+                    await asyncio.gather(before, return_exceptions=True)  # its failure was its flush's
+                await asyncio.to_thread(self.writer.write, lines)
+            finally:
+                self._unwritten -= len(lines)
+
+        self._unwritten += len(lines)
+
+        self._writing = asyncio.ensure_future(write())
+        return self._writing
 
     async def _run_loop(self) -> None:
         while True:

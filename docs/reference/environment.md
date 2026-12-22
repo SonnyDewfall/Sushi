@@ -151,6 +151,22 @@ where every fault in the 2026-10-26 new-machine session actually was — a dead
 amp, a webcam clocking the graph at a 2048 quantum, a tuner dragging that webcam
 into the rig's clock domain.
 
+**`clock-driver`** follows Sushi's `node.driver-id` to the device that
+clocks the rig and wants the one the machine file's `guitar-in` is on (#382).
+Another device the file names, such as a USB microphone on a role of its
+own, has its own clock: a rig it clocks is resampled to it and inherits its
+xruns, so that is a fault naming both devices, as a device the file does not
+name at all (the webcam) is. A machine file with no `guitar-in` accepts any
+device it names, and the line says so. The guitar's device is told by
+PipeWire's `device.id`, read off the nodes whose names equal a name the
+file gives it, so a microphone called "USB Audio Device" is not taken for an
+interface called "USB Audio", and the interface's playback node, if it is the
+one chosen, counts as the guitar's clock; where no node has the exact name,
+or the clocking node has no `device.id`, it goes by name: exactly the
+guitar's device's name, then exactly another named device's (a fault), and
+only then a name starting with the guitar's client and a space. Tested against the 2026-10-26 capture with its fields
+moved, not yet with a USB microphone on the rig.
+
 Three states, and the third is the point: a check that *could not run* is
 reported as `unchecked`, never as a pass. Most of these questions need PipeWire
 and a running rig, so on a bare machine `doctor` tells you what it could not

@@ -57,7 +57,7 @@ from typing import Any, NamedTuple
 
 from . import patchbay
 from .machine import MachineError, MachineSpec, machine_path
-from .patchbay import PatchbayError
+from .patchbay import GUITAR_ROLE, PatchbayError
 from .procs import threads_of  # noqa: F401 -- read by the checks below, and doctor.threads_of to callers
 from .qpwgraph import patchbay_argument
 
@@ -164,6 +164,38 @@ def interface_clients(role_ports: dict[str, list[str]]) -> set[str]:
     }
 
 
+def role_clients(role_ports: dict[str, list[str]], role: str) -> set[str] | None:
+    """The devices one role's ports are on, or None when the machine file
+    has no such role (#382: the guitar's, which the rig's clock should be)."""
+    if role not in role_ports:
+        return None
+    return interface_clients({role: role_ports[role]})
+
+
+def _answers_to(names: set[str], clients: set[str]) -> bool:
+    """Whether a node known by `names` (`driver_names`) is one of `clients`."""
+    return bool(names & clients) or any(
+        name.startswith(f"{client} ") for name in names for client in clients)
+
+
+def device_id(props: dict) -> int | None:
+    """What one device's nodes share and no other device's do: PipeWire's
+    `device.id` (the iD14's capture and playback nodes have one between
+    them), or None for a node without one."""
+    device = props.get("device.id")
+    return device if type(device) is int else None
+
+
+def devices_named(nodes: dict[int, dict], clients: set[str]) -> set[int]:
+    """The devices (`device_id`) of the nodes known *exactly* by one of
+    `clients`: a machine file's client is a node's `node.nick` or card
+    name, as the JACK client name comes from it. Exactly, so a generic
+    "USB Audio" is not "USB Audio Device" (#384's review)."""
+    keys = {device_id(props) for props in nodes.values() if driver_names(props) & clients}
+    keys.discard(None)
+    return keys
+
+
 def driver_names(props: dict) -> set[str]:
     """Every name a node might be recognised by, for matching against the
     machine file. Generous on purpose, the same way `live_node_names` is: the
@@ -181,8 +213,15 @@ def describe_node(props: dict) -> str:
     return "an unnamed node"
 
 
-def check_clock_driver(nodes: dict[int, dict], clients: set[str]) -> Check:
+def check_clock_driver(nodes: dict[int, dict], clients: set[str], guitar: set[str] | None = None) -> Check:
     """Is the rig clocked by its own interface, or by something else entirely?
+
+    Its own interface is the device the guitar's role is on (`guitar`, from
+    `role_clients`; #382): a machine file may name other devices, such as a
+    USB microphone on a role of its own, which has its own clock and should
+    never drive the rig, so a driver that is merely named is a fault too.
+    With no guitar role (`guitar` None), any device the file names may clock
+    the rig, and the check says that is what it accepted.
 
     The failure: the tuner the rig then ran (removed in #262) reached
     PipeWire through the ALSA compatibility layer, which auto-connects to the
@@ -231,13 +270,45 @@ def check_clock_driver(nodes: dict[int, dict], clients: set[str]) -> Check:
             "bring the rig down and up again — the device it was clocked by has gone",
         )
     names = driver_names(driver)
-    if names & clients or any(
-        name.startswith(f"{client} ") for name in names for client in clients
-    ):
+    if guitar is None and _answers_to(names, clients):
         return Check(
             "clock-driver", OK,
             f"the rig is clocked by {describe_node(driver)}, which the machine "
-            f"file names",
+            f"file names; it has no {GUITAR_ROLE} role, so any device it names "
+            f"was accepted as the rig's clock",
+        )
+    # The guitar's device by a property only it has (`devices_named`) where
+    # the graph shows a node by its exact name and the driver has one too;
+    # else by name: exactly the guitar's device's, then exactly another's
+    # the file names, and only then a name beginning with the guitar's, so a
+    # "USB Audio Device" the file names is not taken for its "USB Audio". A
+    # driver of another device then counts as named only by a device the
+    # file names other than the guitar's.
+    devices = devices_named(nodes, guitar) if guitar is not None else set()
+    if devices and device_id(driver) is not None:
+        guitars = device_id(driver) in devices
+        named = _answers_to(names, clients - guitar)
+    else:
+        others = names & (clients - guitar) if guitar is not None else set()
+        guitars = guitar is not None and bool(names & guitar or not others and _answers_to(names, guitar))
+        named = _answers_to(names, clients)
+    if guitar is not None and guitars:
+        return Check(
+            "clock-driver", OK,
+            f"the rig is clocked by {describe_node(driver)}, the device the machine "
+            f"file's {GUITAR_ROLE} is on",
+        )
+    if guitar is not None and named:
+        return Check(
+            "clock-driver", FAULT,
+            f"the rig is clocked by {describe_node(driver)}, a device the machine file "
+            f"names but not the one its {GUITAR_ROLE} is on "
+            f"({', '.join(sorted(guitar)) or 'no device'}): the audio path, the guitar's "
+            f"included, is resampled to that device's clock and inherits its xruns",
+            f"PipeWire chose {describe_node(driver)} to drive the rig's group. Bring the "
+            f"rig down and up again; if it is chosen again, the guitar's interface "
+            f"needs a higher `priority.driver` than it (a WirePlumber rule), so that "
+            f"PipeWire picks it",
         )
     return Check(
         "clock-driver", FAULT,
@@ -432,8 +503,10 @@ def graph_checks(
     expected_quantum: int,
     expected_rate: int = EXPECTED_RATE,
     reason: str = "",
+    guitar: set[str] | None = None,
 ) -> list[Check]:
-    """Everything the live graph can answer.
+    """Everything the live graph can answer. `guitar` is the devices the
+    guitar's role is on (`role_clients`), None with no such role.
 
     `nodes=None` means the graph could not be read at all, and comes back as one
     `unchecked` naming the four questions rather than four identical lines — the
@@ -450,7 +523,7 @@ def graph_checks(
             "there is nothing here to check",
         )]
     return [
-        check_clock_driver(nodes, clients),
+        check_clock_driver(nodes, clients, guitar),
         check_one_clock(nodes),
         check_quantum(nodes, expected_quantum),
         check_rate(nodes, expected_rate),
@@ -1578,6 +1651,7 @@ def run(root: Path, machine_file: Path | None = None,
     # than as a fault in each of them.
     machine_file = machine_file or machine_path(root)
     clients: set[str] = set()
+    guitar: set[str] | None = None
     try:
         spec = MachineSpec.load(machine_file)
     except MachineError as exc:
@@ -1588,6 +1662,7 @@ def run(root: Path, machine_file: Path | None = None,
         checks.append(machine_check(problems, file_name=machine_file.name))
         if not problems:
             clients = interface_clients(spec.role_ports())
+            guitar = role_clients(spec.role_ports(), GUITAR_ROLE)
 
     # Read and parsed inside one try. `pw-dump` exiting 0 with output that is
     # not JSON raises from the parse, not the read, and that used to escape as a
@@ -1610,6 +1685,7 @@ def run(root: Path, machine_file: Path | None = None,
         expected_quantum=expected_quantum(rig, QUANTUM, state),
         expected_rate=EXPECTED_RATE,
         reason=why,
+        guitar=guitar,
     )
 
     # The patchbay the running rig's qpwgraph loaded, unless one is named

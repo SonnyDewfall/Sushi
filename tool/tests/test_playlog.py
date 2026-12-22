@@ -697,6 +697,223 @@ def test_a_restart_that_brought_the_rig_back_logs_why_as_well_as_what_became_of_
     assert "cause" not in json.loads(log._pending[-1]) and log._started_here is False
 
 
+def test_a_stop_while_a_write_waits_its_turn_loses_no_line_and_keeps_their_order(tmp_path):
+    """#384's review: `stop` cancelled the sampling task while its flush,
+    the lines already taken off the queue, waited for a thread to write
+    them. A write not yet begun was cancelled with it, and the log lost its
+    last lines (seen as 3 samples of 4 under full load). Here the one thread
+    is held busy, so the flush's write waits its turn when `stop` comes."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    log = PlayLog(tmp_path / "logs", say=lambda m: None, today=lambda: DAY, scrub=Scrubber(None, []))
+
+    async def go():
+        loop = asyncio.get_running_loop()
+        pool = ThreadPoolExecutor(max_workers=1)
+        loop.set_default_executor(pool)
+        log._loop = loop
+        release = threading.Event()
+        busy = loop.run_in_executor(None, release.wait, 30.0)  # the one thread, busy
+        log._queue({"type": "event", "t": "x", "event": "one"})
+        log._queue({"type": "event", "t": "x", "event": "two"})
+        log._task = asyncio.ensure_future(log._flush())  # as the sampling task, flushing
+        deadline = time.monotonic() + 10.0
+        while log._pending:
+            assert time.monotonic() < deadline, "the flush never took its lines"
+            await asyncio.sleep(0.01)
+        stopping = asyncio.ensure_future(log.stop())
+        while not log._task.done():
+            assert time.monotonic() < deadline, "stop never cancelled the sampling task"
+            await asyncio.sleep(0.01)
+        release.set()
+        await asyncio.wait_for(stopping, 10.0)
+        await busy
+
+    asyncio.run(go())
+    events = [line.get("event") for line in written(tmp_path) if line["type"] == "event"]
+    assert events == ["one", "two", "agent_stop"]
+
+
+def test_a_write_waits_for_the_one_before_it_so_agent_stop_is_last(tmp_path):
+    """The other half of that fix: with a thread for each, a later write
+    (stop's) could land before an earlier one still writing. Each waits for
+    the one before. The pause before the first is let go gives an unordered
+    write the time to land first; with the order kept it changes nothing."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    log = PlayLog(tmp_path / "logs", say=lambda m: None, today=lambda: DAY, scrub=Scrubber(None, []))
+    real, entered, release = log.writer.write, threading.Event(), threading.Event()
+
+    def write(lines):
+        if not entered.is_set():
+            entered.set()
+            release.wait(30.0)
+        return real(lines)
+
+    log.writer.write = write
+
+    async def go():
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=4))
+        log._loop = loop
+        log._queue({"type": "event", "t": "x", "event": "one"})
+        log._task = asyncio.ensure_future(log._flush())
+        assert await asyncio.to_thread(entered.wait, 10.0), "the first write never began"
+        stopping = asyncio.ensure_future(log.stop())
+        await asyncio.sleep(0.2)
+        release.set()
+        await asyncio.wait_for(stopping, 10.0)
+
+    asyncio.run(go())
+    events = [line.get("event") for line in written(tmp_path) if line["type"] == "event"]
+    assert events == ["one", "agent_stop"]
+
+
+def test_a_stop_with_no_line_of_its_own_still_waits_for_a_write_under_way(tmp_path):
+    """The #384 re-review: `stop` waited for a write under way only by
+    queuing its own behind it, so a stop with no line to write (here the
+    queue refuses `agent_stop`, as `event` swallows that) returned while
+    the write was still going."""
+    import threading
+
+    log = PlayLog(tmp_path / "logs", say=lambda m: None, today=lambda: DAY, scrub=Scrubber(None, []))
+    real, entered, release = log.writer.write, threading.Event(), threading.Event()
+
+    def write(lines):
+        entered.set()
+        release.wait(30.0)
+        return real(lines)
+
+    log.writer.write = write
+
+    async def go():
+        log._loop = asyncio.get_running_loop()
+        log._queue({"type": "event", "t": "x", "event": "one"})
+        log._task = asyncio.ensure_future(log._flush())
+        assert await asyncio.to_thread(entered.wait, 10.0), "the write never began"
+
+        def refuse(line):
+            raise RuntimeError("the queue refuses it")
+
+        log._queue = refuse
+        stopping = asyncio.ensure_future(log.stop())
+        await asyncio.sleep(0.2)
+        still_writing = not stopping.done()
+        release.set()
+        await asyncio.wait_for(stopping, 10.0)
+        return still_writing
+
+    try:
+        assert asyncio.run(go()), "stop returned with the write still under way"
+    finally:
+        release.set()
+    assert [line.get("event") for line in written(tmp_path) if line["type"] == "event"] == ["one"]
+
+
+@pytest.mark.parametrize("own_line", [True, False], ids=["agent_stop queued behind it", "no line of its own"])
+def test_a_stop_gives_up_a_write_whose_thread_never_returns_and_says_so(tmp_path, own_line):
+    """The #386 review: with a write stuck in its thread (a stuck disk),
+    `stop` waited for it for ever and the agent's shutdown hung. It waits
+    `stop_wait` seconds, here a fraction of one, then says what it left.
+    Given up, the write is not cancelled (`asyncio.shield`): it may yet
+    land, and its lines are counted among those left; the lines of a write
+    that ended before it are not."""
+    import threading
+
+    said: list[str] = []
+    log = PlayLog(tmp_path / "logs", say=said.append, today=lambda: DAY, scrub=Scrubber(None, []),
+                  stop_wait=0.3)
+    real, entered, release = log.writer.write, threading.Event(), threading.Event()
+
+    def stuck(lines):
+        if any('"before"' in line for line in lines):
+            return real(lines)  # the write that ends first
+        entered.set()
+        release.wait(30.0)
+
+    log.writer.write = stuck
+
+    async def go():
+        try:
+            log._loop = asyncio.get_running_loop()
+            for n in range(3):
+                log._queue({"type": "event", "t": "x", "event": "before", "n": n})
+            await asyncio.wait_for(log._flush(), 10.0)
+            assert log._unwritten == 0
+            log._queue({"type": "event", "t": "x", "event": "one"})
+            log._task = asyncio.ensure_future(log._flush())
+            assert await asyncio.to_thread(entered.wait, 10.0), "the write never began"
+            if not own_line:
+                def refuse(line):
+                    raise RuntimeError("the queue refuses it")
+
+                log._queue = refuse
+            began = time.monotonic()
+            await asyncio.wait_for(log.stop(), 5.0)
+            return time.monotonic() - began
+        finally:
+            release.set()
+
+    try:
+        took = asyncio.run(go())
+    finally:
+        release.set()
+    assert took < 5.0
+    assert len(said) == 1 and "stopped without its last writes, still not done after 0.3 s" in said[0]
+    left = 2 if own_line else 1  # "one", and agent_stop if it was queued behind it; not the three before
+    assert f"; {left} line(s) may not have been written" in said[0]
+    assert [line.get("n") for line in written(tmp_path) if line.get("event") == "before"] == [0, 1, 2]
+
+
+def test_a_stop_leaves_no_flush_of_the_log_pending(tmp_path):
+    """`stop` writes what the delayed flush would have, so that flush, and
+    the one `agent_stop` asks for, are cancelled rather than left to wake
+    after the log has stopped, or sat out by `stop` waiting for it: half a
+    second of a shutdown spent on a flush with nothing left to write. The
+    #384 re-review found nothing failed with the cancelling taken out."""
+    log = PlayLog(tmp_path / "logs", say=lambda m: None, today=lambda: DAY, scrub=Scrubber(None, []))
+
+    async def go():
+        log._loop = asyncio.get_running_loop()
+        log.event("one")  # its flush is delayed half a second
+        assert log._flush_task is not None and not log._flush_task.done()
+        await asyncio.wait_for(log.stop(), 10.0)
+        assert log._flush_task.cancelled(), "stop waited the delayed flush out"
+        return [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+
+    assert asyncio.run(go()) == []
+    assert [line.get("event") for line in written(tmp_path) if line["type"] == "event"] == ["one", "agent_stop"]
+
+
+def test_a_log_run_again_in_a_new_loop_writes_without_waiting_on_the_old_ones_writes(tmp_path):
+    """#384's CI: chaining each write onto the one before broke a log used
+    under a second `asyncio.run`, whose first write waited on a task of the
+    first loop, closed by then (3.11 and 3.14 refused it, 3.13 let it by).
+    A write done needs no waiting for, and one of another loop cannot be
+    waited for here: one left pending in a closed loop stands for that, and
+    fails on every Python without the check."""
+    log = PlayLog(tmp_path / "logs", say=lambda m: None, today=lambda: DAY, scrub=Scrubber(None, []))
+
+    async def flush(event):
+        log._loop = asyncio.get_running_loop()
+        log._queue({"type": "event", "t": "x", "event": event})
+        await asyncio.wait_for(log._flush(), 10.0)
+
+    asyncio.run(flush("one"))
+    assert log._writing is not None and log._writing.done()
+    asyncio.run(flush("two"))
+    gone = asyncio.new_event_loop()
+    try:
+        log._writing = gone.create_future()  # a write that never finished, its loop closed
+    finally:
+        gone.close()
+    asyncio.run(flush("three"))
+    events = [line.get("event") for line in written(tmp_path) if line["type"] == "event"]
+    assert events == ["one", "two", "three"]
+
+
 def test_the_queue_drops_its_oldest_past_its_most_and_counts_them(tmp_path, monkeypatch):
     monkeypatch.setattr(playlog, "QUEUE_MAX", 3)
     log = PlayLog(tmp_path, say=lambda m: None, today=lambda: "2026-12-05")
