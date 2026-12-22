@@ -12,7 +12,7 @@ amp:
   model: amp/models/Neve 3.nam
   parameters:
     Input Lvl: 0.0
-    Output Lvl: 4.0
+    Output Lvl: 0.0
     Quality: 1.0
 channels:
 - name: board
