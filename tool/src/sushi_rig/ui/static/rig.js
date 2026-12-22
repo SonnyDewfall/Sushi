@@ -8520,6 +8520,26 @@ export function deskVisualiserKey(v, stacked) {
   return { label: "Visualiser", aria: "Show the visualiser", off, title: off ? `${DESK_VIS_KEY_TITLE}\n${off.title}` : DESK_VIS_KEY_TITLE };
 }
 
+// The skin, chosen in Help (the plan's pull request 17): Rack or Glass, a
+// key each, the one in use checked. Offered on the laptop's desk only: the
+// desk stacked (`stacked`, a phone or a window as narrow) is always Rack
+// (the owner: "a phone always gets Option 1, stacked"), so there it is
+// null and Help has no Skin. `chosen` is skin.js's (`sushiSkin.chosen()`),
+// and one not listed here is Rack, as skin.js reads it. A choice changes
+// nothing on the rig, so Play holds neither key. DESK_SKINS is skin.js's
+// list, in its order
+// (test_ui_skins.py holds them the same).
+export const DESK_SKINS = [
+  ["rack", "Rack", "Rack: the desk in the page's own colours, plates on a dark rack. A phone always shows Rack."],
+  ["glass", "Glass", "Glass: glass plates and gel keys over the sea, on a laptop-sized screen; a phone, or a window "
+    + "as narrow, shows Rack."],
+];
+export function deskSkinChoice(chosen, stacked) {
+  if (stacked) return null;
+  const at = DESK_SKINS.some(([skin]) => skin === chosen) ? chosen : "rack";
+  return DESK_SKINS.map(([skin, label, title]) => ({ skin, label, checked: skin === at, title: `${title} Kept in this browser.` }));
+}
+
 // ---------------------------------------------------------------- the desk on a phone (#desk)
 // The desk stacked for a narrow screen (the UI plan of 2 Dec 2026, its pull
 // request 13; the owner: "a phone always gets Option 1, stacked"; the

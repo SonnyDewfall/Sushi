@@ -943,6 +943,7 @@ def record_states():
     return {"recording": (on, off), "no recorder": (none, back)}
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_in_the_left_column_in_any_state(browser):
     """REAL-RIG.md section 3 on the left column: the tuner's values, a song
     changed by Next and by Back, Back held at the first song, no setlist,

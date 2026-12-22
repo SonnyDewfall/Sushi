@@ -1104,6 +1104,7 @@ MIX = {
 OUTSIDE = {name: sel for name, sel in DESK.items() if name != "Rack plate"}
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_on_the_mix_moves(browser):
     """REAL-RIG.md section 3 over the Mix plate: `assert_holds`, strict
     defaults, its strips' parts by place, through a fader moved, a level
@@ -1187,6 +1188,7 @@ def test_nothing_on_the_mix_moves(browser):
         page.close()
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_one_channel_leaves_a_blank_strip_in_the_second_place_and_nothing_moves(browser):
     """One channel, then two and back: the second place a blank strip, then
     the channel's, every part in the same box."""
