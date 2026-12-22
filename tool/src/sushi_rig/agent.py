@@ -2730,8 +2730,8 @@ class Agent:
                 # What `up` warned of as the running rig came up (#246), and
                 # whether its amp is wired (`_amp_wiring`): an amp that is
                 # missing or unwired looks healthy by every other measure.
-                # And the power profile, when a rig is up and it is not
-                # performance (`power_status`).
+                # And the power profile, when a rig is up, its power hold
+                # runs, and the profile is not performance (`power_status`).
                 "warnings": self._run_warnings(rig, wiring := await self._amp_wiring(rig, wait=False))
                 + ([power["warning"]] if (power := self.power_status(rig)).get("warning") else []),
                 # The last look, without waiting on a new one (`wait`).
@@ -2885,8 +2885,15 @@ class Agent:
         try:
             found = (self.power_check or (lambda _rig: power.look()))(rig)
             said = {**check_power_profile(found, rig).as_dict(), "warning": None}
-            if rig.get("running"):
-                said["warning"] = power.warning(found, child=(rig.get("children") or {}).get(POWER_HOLD))
+            hold = (rig.get("children") or {}).get(POWER_HOLD)
+            # A line only while the rig's hold runs and the daemon answers:
+            # a hold dropped by hand, or outranked. One that never started,
+            # was refused or has gone was said once by `up` or as
+            # `power_hold_lost` (one cause, one warning), and a machine with
+            # no daemon has doctor's `unchecked`: a warning there for every
+            # run would teach the player to read past warnings.
+            if rig.get("running") and found is not None and hold and hold.get("alive"):
+                said["warning"] = power.warning(found, child=hold)
         except Exception as exc:  # noqa: BLE001 -- the rest of /health is still worth answering
             said = {"name": "power-profile", "state": UNCHECKED, "remedy": "", "warning": None,
                     "message": f"the power profile could not be read: {type(exc).__name__}: {exc}"}

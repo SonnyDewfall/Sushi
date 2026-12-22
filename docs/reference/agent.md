@@ -241,8 +241,12 @@ in the rig's group, so `down` lets it go with the rest. power-profiles-daemon's
 D-Bus interface (org.freedesktop.UPower.PowerProfiles, `HoldProfile`) holds
 a profile "until either the caller quits, "ReleaseProfile" is called, or the
 "ActiveProfile" is changed by the user", and puts back the profile in place
-before. So a rig killed whole, with no `down`, lets it go too
+before
 ([its documentation](https://freedesktop-team.pages.debian.net/power-profiles-daemon/gdbus-org.freedesktop.UPower.PowerProfiles.html)).
+So it is held until `down`, or until the rig's whole group goes (killed
+whole, with no `down`), as the sleep lock is. A crash of Sushi or Carla
+leaves the group up, and the hold with it, until `down`. Stopping the
+agent's service leaves the rig and its hold running (`KillMode=process`).
 A live switch and an amp restarted alone keep it. A restart is a `down` and
 an `up`, so the new group holds it again.
 
@@ -265,12 +269,16 @@ powerprofilesctl is not installed …`), so in `agent.warnings`.
 A change made by hand drops the hold but leaves its holder running, so no
 exit says it. That is `/health`'s `agent.power`: doctor's `power-profile`
 check (`{name, state, message, remedy}`) plus `warning`. The warning is a
-line while a rig is up and the profile is not performance, and null
-otherwise. It says:
+line while a rig is up, its `power-hold` runs, the daemon answers, and the
+profile is not performance. Otherwise it is null: a hold that never
+started, was refused or has gone was already said by `up` or as
+`power_hold_lost` (one cause, one warning). A machine with no daemon has
+doctor's `unchecked` and `up`'s note, not a warning for the whole run. It
+says:
 
 - the profile, and who holds it;
-- why the rig's hold is not doing its job: dropped by hand, refused or gone,
-  never started, or outranked (a power-saver hold wins);
+- why the rig's hold is not doing its job: dropped by hand, or outranked (a
+  power-saver hold wins);
 - the command that fixes it;
 - that a profile set by hand outlasts the rig.
 
@@ -282,13 +290,20 @@ its power hold starts or exits. A look is up to three `busctl --json=short
 get-property` calls: `ActiveProfile`, `ActiveProfileHolds` and
 `PerformanceDegraded`.
 
-**What the page shows for it**, from rig.js as it is: the Start notice's "1
-warning", and nothing on the desk's message line or lamps. `boxedWarnings`
-boxes only the amp's and the links' warnings, so showing it there needs a
-change to rig.js.
+**What the page shows for it.** `boxedWarnings` boxes the line (it starts
+"the laptop is in X, not performance"), as it boxes the amp's and the
+links'. So on the desk it lights the Engine lamp red, "not in Performance",
+and the message line says "Engine: not in Performance", the whole line in
+its title and in Messages. The old page has a "Not in Performance" problem
+box. A hold that exited during the start is `up`'s warning only: the
+Start notice's "1 warning", no lamp.
 
-**Not run against a real power-profiles-daemon**: tested with a stand-in
-`powerprofilesctl` whose daemon counts a hold only while its holder runs.
+**Read from power-profiles-daemon 0.30's source, not run on the rig**:
+`powerprofilesctl launch` prints an error and exits 1 without running its
+command when `HoldProfile` is refused; on SIGTERM it forwards the signal,
+releases the hold and exits; the daemon releases a hold when its holder's
+bus name goes. Tested with a stand-in `powerprofilesctl` whose daemon
+counts a hold only while its holder runs.
 **Not tried from the user service.** Polkit maps a process in no login
 session to the user's display session (`sd_uid_get_display`), so the hold
 should be granted while that session is active, but this is not verified

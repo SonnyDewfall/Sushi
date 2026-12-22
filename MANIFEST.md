@@ -12321,8 +12321,10 @@ Now a rig holds performance while it is up. A new optional child,
 sushi-rig -- sleep infinity`, in the rig's group. power-profiles-daemon holds
 a profile until its holder quits, `ReleaseProfile` is called, or the profile
 is changed by hand, and then puts back the profile set before (its D-Bus
-interface's documentation). So `down` lets the hold go, and so does a rig
-that dies without one. A live switch and an amp restart keep it; a restart's
+interface's documentation). So it is held until `down`, or until the rig's
+whole group goes, as the sleep lock is. A crash of Sushi or Carla leaves
+it held until `down`, and stopping the agent's service leaves the rig and
+its hold running. A live switch and an amp restart keep it; a restart's
 new group takes it again.
 
 Its exit is kept apart from crashes, as the sleep lock's is:
@@ -12333,16 +12335,19 @@ warning says what it costs and gives `powerprofilesctl set performance`.
 
 A change by hand drops the hold with its holder still running. That is seen
 by a look at the daemon, by `busctl --json`, as the lid is looked at: off the
-loop, every 10 s and when the rig or its hold changes. While a rig is up and
-the profile is not performance, `/health`'s `agent.power.warning` says the
-profile, who holds it, why the rig's hold is not doing its job and the fix,
-and that line is in `agent.warnings` too (`POWER` in `status`). doctor has a
+loop, every 10 s and when the rig or its hold changes. While a rig is up, its
+hold runs, the daemon answers and the profile is not performance,
+`/health`'s `agent.power.warning` says the profile, who holds it, why the
+rig's hold is not doing its job (dropped by hand, or outranked by a
+power-saver hold) and the fix. That line is in `agent.warnings` too
+(`POWER` in `status`). A hold that exited is not said again, and a machine
+with no daemon gets no warning for the whole run. doctor has a
 new check, `power-profile`: a fault for power-saver with a rig up, unchecked
 with no daemon, ok otherwise, naming the holds.
 
-The page shows the warning only in the Start notice's count. The desk's
-message line boxes only the amp's and the links' warnings, so showing it
-there needs a change to rig.js, not made here.
+The desk shows it: rig.js's `boxedWarnings` boxes the line, which lights
+the Engine lamp red ("not in Performance") and is said on the message line.
+The old page has a problem box for it.
 
 Tests:
 
@@ -12354,7 +12359,10 @@ Tests:
   no daemon, not installed, lost while playing (and a change by hand not
   taken for a loss), and not listed beside a failed start's cause;
 - a live switch's state;
-- `/health`'s look and its refresh;
+- `/health`'s look, its refresh, its "looking" after the rig or its hold
+  changes, and no warning for a hold already said or for no daemon;
+- the desk's Engine lamp and message line and the old page's box, in
+  Chromium, against a real agent with its look stood in;
 - doctor's three outcomes and its run;
 - `status`;
 - the play log;
@@ -12366,7 +12374,10 @@ power-profiles-daemon 0.30-2, with `powerprofilesctl` and its polkit policy
 (packages.ubuntu.com, resolute). tuned-ppd offers the same interface, but
 whether it ships `powerprofilesctl` is not known here.
 
-**Not run** on the rig, against a real daemon, or from the user service. For
+How `powerprofilesctl launch` behaves on a refusal and on SIGTERM, and that
+the daemon releases a hold when its holder's bus name goes, is read from
+power-profiles-daemon 0.30's source, not run on the rig. **Not run** on the
+rig, against a real daemon, or from the user service. For
 the user service: polkit maps a process in no login session to the user's
 display session, so the hold should be granted while that session is active,
 but this is not verified. *(2026-12-22)*

@@ -221,20 +221,35 @@ in two minutes.
 So **while a rig is up, it holds the Performance profile**, and when the rig
 comes down the laptop goes back to whatever profile it was in. There is
 nothing to do by hand. `powerprofilesctl list-holds` shows the hold while the
-rig is up: `sushi-rig`, profile `performance`, reason "a rig is up". The hold
-belongs to a process in the rig's own group, so a rig that crashes lets it go
-too, and the laptop is never left stuck in Performance.
+rig is up: `sushi-rig`, profile `performance`, reason "a rig is up".
 
-The hold can be missing. The page's Start notice says so as a warning, and so
-do `sushi-rig up` and `sushi-rig status`, each with the command that fixes it:
+The hold belongs to a process in the rig's own group, as the lock that keeps
+the laptop awake does. It is held until `down`, or until the rig's whole group
+goes, for example when the laptop restarts, and the laptop is never left
+stuck in Performance after that. A crash of Sushi or the amp leaves the group,
+and the hold, in place until you press Stop. Stopping the agent's service
+leaves the rig playing, and the hold with it.
+
+The hold can be missing. `sushi-rig up` and the page's Start notice say so
+once, with the command that fixes it, and `sushi-rig status` says it as
+`NO HOLD`:
 
 - **No power-profiles daemon**: nothing to hold. Set the laptop's power mode
-  to Performance in its settings while you play.
+  to Performance in its settings while you play. On a laptop that has no
+  daemon this is the only word of it: `doctor` says it could not check.
 - **The hold was refused**: the system allows it only to someone logged in at
   the laptop. Run `powerprofilesctl set performance`.
-- **You changed the profile by hand while the rig was up**, in the desktop's
+
+While the hold is running, the profile can still leave Performance. The
+desk's **Engine** lamp goes red and the message line says **Engine: not in
+Performance**, with the fix when you hover over it or open Messages. The old
+page shows it as **Not in Performance**. This happens when:
+
+- **you change the profile by hand while the rig is up**, in the desktop's
   power menu or with `powerprofilesctl set`: the daemon drops every hold when
-  you do. `sushi-rig restart` takes the hold again, or set Performance by hand.
+  you do. `sushi-rig restart` takes the hold again, or set Performance by hand;
+- **something holds power-saver**, for example the desktop on a low battery:
+  power-saver wins over the rig's hold. Plug the laptop in.
 
 A profile you set by hand stays set after the rig is down. Put it back
 afterwards, for example with `powerprofilesctl set balanced`.

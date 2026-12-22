@@ -15,14 +15,24 @@ group (`rig.POWER_HOLD`, planned beside the sleep lock), so `down` lets it
 go with the rest. Its D-Bus interface, org.freedesktop.UPower.PowerProfiles,
 says a hold lasts "until either the caller quits, "ReleaseProfile" is
 called, or the "ActiveProfile" is changed by the user", and that the
-profile in place before comes back when it goes. A rig that dies takes the
-hold with it, so the laptop is never left in performance after a crash.
+profile in place before comes back when it goes. So it is held until
+`down`, or until the rig's whole group goes (killed whole, or the machine
+restarting), as the sleep lock is. A crash of Sushi or Carla leaves the
+group up, and the hold with it, until `down`; stopping the agent's service
+leaves the rig and its hold running (`KillMode=process`).
 https://freedesktop-team.pages.debian.net/power-profiles-daemon/gdbus-org.freedesktop.UPower.PowerProfiles.html
+Read from power-profiles-daemon 0.30's source, not run on the rig:
+`powerprofilesctl launch` prints an error and exits 1 without running its
+command when HoldProfile is refused; on SIGTERM it forwards the signal,
+releases the hold and exits; and the daemon releases a hold when its
+holder's bus name goes.
 
 The hold can be missing. There may be no daemon. Polkit may refuse it:
 the daemon's `hold-profile` action allows only an active local session. Or
 a change made by hand drops it while the rig is up. Any of these leaves a
-rig that plays, and says so (`warning`).
+rig that plays, and says so once: `up`, or the hold's exit, for the first
+two; /health's `warning` while the holder runs on for the last, or while
+a power-saver hold outranks the rig's.
 
 What this module reads is the daemon's own answer, by `busctl --json`:
 the active profile, the holds on it, and whether performance runs

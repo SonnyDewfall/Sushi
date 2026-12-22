@@ -241,11 +241,12 @@ def _power_after(agent, message, timeout=5.0):
 
 def test_health_warns_while_a_rig_is_up_and_the_laptop_is_not_in_performance():
     """Sonny's crackle of 22 Dec. /health carries doctor's `power-profile`
-    check, looked at off the loop as the lid is, and while a rig is up and
-    the profile is not performance, a line in `warnings` with the command
-    that fixes it. Looked at again when the rig's power hold exits, so a
-    hold dropped by a change by hand (its holder running on) and one that
-    went are each said in their own words. A stand-in for the daemon."""
+    check, looked at off the loop as the lid is, and while a rig is up, its
+    power hold runs and the profile is not performance, a line in
+    `warnings` with the command that fixes it: a hold dropped by a change
+    by hand (its holder running on), or outranked by a power-saver hold.
+    Looked at again when the rig's power hold exits. A stand-in for the
+    daemon."""
     from sushi_rig.power import Hold, Look
 
     ours = Hold("sushi-rig", "performance", "a rig is up")
@@ -268,21 +269,76 @@ def test_health_warns_while_a_rig_is_up_and_the_laptop_is_not_in_performance():
     assert "was dropped" in line and "`powerprofilesctl set performance`" in line
     assert health["power"]["warning"] == line and health["power"]["state"] == OK
 
-    answers.append(Look("power-saver"))
-    rig["children"]["power-hold"] = {"pid": 12, "alive": False}  # refused, or gone
-    health = _power_after(agent, "the power profile is power-saver (nothing holds it), with a rig up: the sound "
-                                 "can crackle")
+    # Outranked: GNOME's power-saver hold on a low battery beside the rig's.
+    gnome = Hold("org.gnome.SettingsDaemon.Power", "power-saver", "low battery")
+    answers.append(Look("power-saver", (ours, gnome)))
+    health = _power_after(agent, "the power profile is power-saver (held by sushi-rig (performance, \"a rig is up\"), "
+                                 "org.gnome.SettingsDaemon.Power (power-saver, \"low battery\")), with a rig up: the "
+                                 "sound can crackle")
     assert health["power"]["state"] == FAULT
     [line] = health["warnings"]
-    assert "was refused or has gone" in line
+    assert line.startswith("the laptop is in power-saver, not performance") and "power-saver wins" in line
 
-    answers.append(None)  # no daemon
+    # The hold refused, or gone: its exit is `up`'s warning or `power_hold_lost`
+    # already, so not said twice. Doctor's check still says the profile.
+    answers.append(Look("power-saver"))
+    rig["children"]["power-hold"] = {"pid": 12, "alive": False}
+    health = _power_after(agent, "the power profile is power-saver (nothing holds it), with a rig up: the sound "
+                                 "can crackle")
+    assert health["power"]["state"] == FAULT and health["power"]["warning"] is None
+    assert health["warnings"] == []
+    # Never started (no powerprofilesctl): `up` said so.
+    del rig["children"]["power-hold"]
+    answers.append(Look("balanced"))
+    health = _power_after(agent, "the power profile is balanced (nothing holds it), with a rig up: not performance")
+    assert health["power"]["warning"] is None and health["warnings"] == []
+
+    # No daemon, on a machine that has none: doctor's unchecked, and no
+    # warning for the whole run, even with a holder running.
+    rig["children"]["power-hold"] = {"pid": 13, "alive": True}
+    answers.append(None)
     health = _power_after(agent, "no power-profiles daemon answered on the system bus "
                                  "(org.freedesktop.UPower.PowerProfiles), so the power profile could not be read, "
                                  "and a rig cannot hold it at performance")
-    assert health["power"]["state"] == UNCHECKED
-    [line] = health["warnings"]
-    assert line.startswith("the power profile could not be read")
+    assert health["power"]["state"] == UNCHECKED and health["power"]["warning"] is None
+    assert health["warnings"] == []
+
+
+def test_health_says_looking_until_the_new_look_is_in_not_the_last_rig_s_answer():
+    """The first /health after the rig's power hold changes (a restart's
+    new holder, one that exited) or the rig comes up or goes says
+    "looking at the power profile", not the look of the rig before."""
+    from sushi_rig.power import Hold, Look
+
+    gate = threading.Event()
+    looks: list[int] = []
+
+    def look(described):
+        looks.append(1)
+        if len(looks) > 1:
+            gate.wait(5)
+        return Look("performance", (Hold("sushi-rig", "performance", "a rig is up"),))
+
+    rig = {"running": True, "children": {"power-hold": {"pid": 12, "alive": True}}}
+    agent = Agent(describe=lambda: dict(rig))
+    agent.power_check = look
+    agent.POWER_REFRESH = 3600.0
+    held = 'the power profile is performance (held by sushi-rig (performance, "a rig is up")), with a rig up'
+    assert _power_after(agent, held)["power"]["message"] == held
+    looking = {"name": "power-profile", "state": UNCHECKED, "message": "looking at the power profile",
+               "remedy": "", "warning": None}
+    try:
+        rig["children"] = {"power-hold": {"pid": 14, "alive": True}}  # a restart's new holder
+        assert call(agent, "GET", "/health")[1]["agent"]["power"] == looking
+    finally:
+        gate.set()
+    assert _power_after(agent, held)["power"]["message"] == held
+    gate.clear()
+    try:
+        rig["running"] = False
+        assert call(agent, "GET", "/health")[1]["agent"]["power"] == looking
+    finally:
+        gate.set()
 
 
 def test_health_looks_at_the_power_profile_once_per_refresh_and_again_when_the_hold_or_the_rig_changes():

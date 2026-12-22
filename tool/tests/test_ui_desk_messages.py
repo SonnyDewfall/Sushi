@@ -376,6 +376,70 @@ def test_a_crashed_amp_says_so_on_the_line_and_in_messages_and_goes_once_stop_an
         page.close()
 
 
+POWER_LINE = ("the laptop is in power-saver, not performance (held by sushi-rig (performance, \"a rig is up\"), "
+              "org.gnome.SettingsDaemon.Power (power-saver, \"low battery\")): the sound can crackle. The rig's hold "
+              "on performance is held, but a power-saver hold wins over it. Run `powerprofilesctl set performance`")
+
+
+def test_the_power_warning_lights_the_engine_and_is_said_on_the_line_and_on_the_old_page(blank):
+    """Sonny's crackle of 22 Dec could come back mid-set (a profile changed
+    by hand, GNOME's power-saver hold on a low battery outranking the
+    rig's): /health's power line lights the Engine lamp, the sound's, and
+    the line says it, the whole line with its fix in the title. The old
+    page boxes it too. `up`'s other warnings stay on their notice."""
+    got = rigjs(blank, """return {
+      desk: R.deskLampItems(R.deskLamps(arg.h, arg.live, arg.ready)),
+      lamp: R.deskLamps(arg.h, arg.live, arg.ready).find((l) => l.key === 'engine'),
+      old: R.agentProblems(arg.h).map((p) => [p.title, p.reason]),
+      boxed: R.boxedWarnings(['no machine file at box.yaml', arg.line]),
+      other: R.deskLampItems(R.deskLamps(arg.other, arg.live, arg.ready)),
+    };""", {"h": health(warnings=[POWER_LINE]), "live": LIVE_OK, "ready": READY, "line": POWER_LINE,
+            "other": health(warnings=["the power profile is balanced, and no machine file at box.yaml"])})
+    assert [(i["title"], i["detail"]) for i in got["desk"]] == [("Engine: not in Performance",
+                                                                 f"Engine: not in Performance.\n{POWER_LINE}")]
+    assert got["lamp"]["state"] == "bad" and got["lamp"]["word"] == "not in Performance"
+    assert got["old"] == [["Not in Performance", POWER_LINE]]
+    assert got["boxed"] == [POWER_LINE]
+    assert got["other"] == [], "only the warning's own words light it"
+
+
+def test_the_power_warning_is_on_the_desk_line_while_it_holds_and_goes_when_performance_is_back(browser):
+    """Against a real agent: its power look stood in (the daemon answering
+    balanced while the rig's hold runs, as after a change by hand), the
+    desk's Engine lamp goes red and the line says it; performance back, the
+    lamp is green again."""
+    from sushi_rig.power import Hold, Look
+
+    with Served() as s:
+        own = s.state["describe"]
+
+        def holding():
+            up = own()
+            return {**up, "children": {**up.get("children", {}), "power-hold": {"pid": 4246, "alive": True}}}
+
+        s.state["describe"] = holding
+        ours = Hold("sushi-rig", "performance", "a rig is up")
+        answers = [Look("performance", (ours,))]
+        s.agent.power_check = lambda described: answers[-1]
+        s.agent.POWER_REFRESH = 0.0
+        page = desk_page(browser, s)
+        p = page.page
+        recorder_ready(p)
+        expect(lamp(p, "engine")).to_have_attribute("data-state", "ok")
+        answers.append(Look("balanced"))
+        expect(lamp(p, "engine")).to_have_attribute("data-state", "bad")
+        expect(line(p)).to_have_text("Engine: not in Performance")
+        title = p.locator(".desk-msg").get_attribute("title")
+        assert "the laptop is in balanced, not performance" in title and "`powerprofilesctl set performance`" in title
+        assert "`sushi-rig restart` holds it again" in title, title
+        answers.append(Look("performance", (ours,)))
+        expect(lamp(p, "engine")).to_have_attribute("data-state", "ok")
+        expect(line(p)).not_to_have_text("Engine: not in Performance")
+        assert page.errors == []
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
 def test_sushi_not_answering_says_so_and_what_to_press_until_it_answers(browser):
     with Served() as s:
         page = desk_page(browser, s)
