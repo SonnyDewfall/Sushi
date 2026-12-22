@@ -197,10 +197,17 @@ def test_glass_names_colours_of_its_own_and_never_rack_s_again():
 def test_glass_paints_and_never_lays_out():
     """Glass sets a surface's paint, its edge's colour and its words'
     colour, never a width, a margin, a border's width, a position, a face
-    or a transform: so the desk's layout tests hold in it as in Rack."""
+    or a transform: so the desk's layout tests hold in it as in Rack. A name
+    it sets in a rule (its focus ring's, `--glass-ring`) is paint too: each
+    property that uses it is one of those."""
     outside = sheet(GLASS).replace(root_block(sheet(GLASS)), "", 1)
-    props = {prop for prop, _ in DECLARATION.findall(outside)}
-    assert props and sorted(props - PAINT) == []
+    declarations = DECLARATION.findall(outside)
+    props = {prop for prop, _ in declarations}
+    names = {prop for prop in props if prop.startswith("--")}
+    assert props and sorted(props - names - PAINT) == []
+    for name in names:
+        uses = {prop for prop, value in declarations if re.search(rf"var\(\s*{name}\b", value)}
+        assert uses and sorted(uses - PAINT) == [], (name, uses)
 
 
 def test_a_colour_is_named_once():

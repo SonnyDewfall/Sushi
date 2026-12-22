@@ -11475,3 +11475,34 @@ its part: the fixture, with Glass's link given a media that is never met
 (the sheet asked for, not applied), errors the Glass runs of a layout test
 the old one passed. **Not run** on the rig, and not seen at playing
 distance. *(2026-12-19)*
+
+**Skins: Glass's focus ring in three bands.** *Changed.* Glass's focus
+ring was an outline in orchid, which a lit key's glow and the glass lost:
+measured on the desk as drawn, pixel by pixel against what lies under it,
+it was about 1:1 on Play lit, Start lit, Mute lit in coral, a plain key, a
+dial and a key in the mix (1.09 on a lens). It is now three bands of 2 px,
+white, orchid and near-black (`--orchid-ink`, new) from the control
+outward, drawn as shadows (the outline made transparent), so nothing
+moves: against every pixel it lies on, one band or the other is 3:1 or
+more (4.45 at the worst, on those seven), and the orchid is 3:1 or more
+against the white and the near-black beside it. Each control keeps its
+own shadows under the ring: the focus sets one name, `--glass-ring`, and
+each focusable control's shadow in Glass names it first, a no-op until
+focused; the few focusable controls whose shadow was Rack's or
+`style.css`'s (a failed ear, a lifted key, the old board's selected tab
+and lit badge) have it repeated in Glass, ring first, the same paint
+otherwise. Where `style.css` draws the ring inside a control (a key
+in the mix, a unit's ear), the bands are inside, the near-black at the
+edge. A value field's focus stays its orchid border. `test_ui_tokens.py`'s
+paint list takes a name Glass sets in a rule only where each property
+using it is paint. Tests: the bands against the named colours (coral
+now among them) and each other; the measured ring on the seven controls;
+every control the desk draws, in its panel at each tab and on each unit,
+in Play, with Mute lit and the rig down, focused: its shadow the bands and
+then its own as they were, its outline transparent, no other shadow and no
+box changed; each accent outline in `style.css` banded in Glass; a lit
+Play key's ring in Glass and in Rack. Each fails on the orchid outline.
+A knob's dial, the amp's picker and the old board's controls are not drawn
+in those states, and are held by their rules alone. **Not run** on the
+rig, not seen at playing distance, and not seen in forced colours.
+*(2026-12-22)*

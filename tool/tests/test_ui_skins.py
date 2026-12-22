@@ -29,10 +29,14 @@ from sushi_rig.ui import UI_DIR  # noqa: E402
 
 import hashlib  # noqa: E402
 import re  # noqa: E402
+import struct  # noqa: E402
 import time  # noqa: E402
+import zlib  # noqa: E402
 
-from test_ui import blank, browser, call, expect, rigjs, served, ui_agent  # noqa: E402,F401
-from ui_fake import UiRig  # noqa: E402
+from sushi_rig import agent_client  # noqa: E402
+from test_ui import Page, blank, browser, call, expect, rigjs, served, ui_agent  # noqa: E402,F401
+from test_ui_desk_panel import delay_root  # noqa: E402
+from ui_fake import Served, UiRig  # noqa: E402
 
 GROUND = "rgb(15, 16, 18)"  # --ground, #0F1012
 PANEL = "rgb(20, 21, 25)"  # --panel, #141519: a plate's face
@@ -366,6 +370,11 @@ def glass_names():
     return dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", css))
 
 
+def rack_names():
+    css = (UI_DIR / "skins" / "rack.css").read_text(encoding="utf-8")
+    return dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", css))
+
+
 @pytest.mark.parametrize("stored", ["glass", "rack"])
 def test_a_lamp_that_is_off_says_its_name_dimmer_than_one_that_is_on(browser, served, stored):  # noqa: F811
     """Glass lit every lamp's label as brightly as an "ok" lamp's (review of
@@ -392,18 +401,34 @@ def contrast(a, b):
     return (high + 0.05) / (low + 0.05)
 
 
+def band_names():
+    """Glass's ring's bands, from the control outward, as `--glass-ring`
+    names them in the rule that draws it outside a control."""
+    css = re.sub(r"/\*.*?\*/", "", (UI_DIR / "skins" / "glass.css").read_text(encoding="utf-8"), flags=re.S)
+    outside = [v for v in re.findall(r"--glass-ring\s*:\s*([^;]+);", css) if "inset" not in v]
+    assert len(outside) == 1, outside
+    return re.findall(r"var\((--[\w-]+)\)", outside[0])
+
+
 def test_glass_s_focus_ring_is_3_to_1_against_the_named_colours():
-    """The accent's amber was lost in a sun-lit key's glow (review of #374).
-    Glass's ring is 3:1 or more against the named colours: the sun, lime and
-    aqua it lights keys with, and the sea. Not coral (1.49), and not the page
-    as drawn: a ring 2 px off a key lies in its glow or on the glass, a blend
-    of the two, against which it was about 1.05 to 1.6 for most rings drawn
-    outside a key (the song well's 2.23; rings drawn inside a key about 3.1
-    to 3.3; review of #389). There it is told by its hue, which no gel has."""
-    names = glass_names()
-    ring = names["--orchid"].strip()
-    assert {name: round(contrast(ring, names[name].strip()), 2) for name in ("--sun", "--lime", "--aqua", "--sea")
-            if contrast(ring, names[name].strip()) < 3} == {}
+    """The accent's amber was lost in a sun-lit key's glow (review of #374),
+    and orchid alone in a coral one's (1.49). Glass's ring is three bands,
+    white, orchid and near-black: against each colour it lights a key or a
+    lamp with (sun, lime, aqua, coral), its glass's gel and lens and the
+    sea, one band or another is 3:1 or more; and each band is 3:1 or more
+    against the band beside it, so the orchid between reads on any ground.
+    `test_glass_s_focus_ring_reads_at_3_to_1_on_whatever_it_lies_on` measures
+    it on the page as drawn."""
+    names = glass_names() | rack_names()
+    bands = [names[name].strip() for name in band_names()]
+    assert len(bands) == 3, bands
+    grounds = ("--sun", "--sun-low", "--lime", "--lime-low", "--aqua", "--aqua-low", "--coral", "--coral-soft",
+               "--lens-solid", "--sea")
+    solid = {name: names[name].strip() for name in grounds}
+    assert all(re.fullmatch(r"#[0-9A-F]{6}", colour) for colour in solid.values()), solid
+    assert {name: [round(contrast(band, colour), 2) for band in bands] for name, colour in solid.items()
+            if max(contrast(band, colour) for band in bands) < 3} == {}
+    assert [round(contrast(a, b), 2) for a, b in zip(bands, bands[1:]) if contrast(a, b) < 3] == []
 
 
 # A focus ring is drawn in the accent by an outline (the shorthand, or its
@@ -438,11 +463,27 @@ def test_what_counts_as_a_ring_in_the_accent(css, ring):
     assert rings(css, "--accent") == {ring}
 
 
-def test_glass_rings_in_orchid_wherever_style_css_rings_in_the_accent():
+def banded(css):
+    """Each selector of a focus rule of `css` that rings in Glass's bands:
+    its outline made transparent and `--glass-ring` set."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    return {sel.strip() for block, body in re.findall(r"([^{}]+)\{([^}]*)\}", css)
+            if re.search(r"outline-color\s*:\s*transparent", body) and re.search(r"--glass-ring\s*:", body)
+            for sel in block.split(",") if ":focus" in sel}
+
+
+def test_glass_rings_in_its_bands_wherever_style_css_rings_in_the_accent():
+    """Where style.css rings a control in the accent by an outline, Glass
+    rings it in its three bands (its outline transparent); where by a
+    field's border, the border is orchid."""
     style = (UI_DIR / "style.css").read_text(encoding="utf-8")
     glass = (UI_DIR / "skins" / "glass.css").read_text(encoding="utf-8")
     accent = rings(style, "--accent")
-    assert accent and sorted(accent - rings(glass, "--orchid")) == []
+    outlined = {sel for sel, prop in accent if prop != "border-color"}
+    bordered = {(sel, prop) for sel, prop in accent if prop == "border-color"}
+    assert outlined and bordered
+    assert sorted(outlined - banded(glass)) == []
+    assert sorted(bordered - rings(glass, "--orchid")) == []
 
 
 def test_a_level_typed_in_is_bordered_in_glass_s_ring(browser, served):  # noqa: F811
@@ -472,16 +513,264 @@ def test_a_test_in_each_skin_is_a_browser_test_though_it_never_names_the_browser
     page.close()
 
 
+def ring_layers(names, inset=False):
+    """The bands as getComputedStyle writes them, from the control outward
+    (inset: from its edge inward, the near-black at the edge)."""
+    colours = [rgb(names[name].strip()) for name in band_names()]
+    if inset:
+        return ", ".join(f"{c} 0px 0px 0px {2 * i}px inset" for i, c in enumerate(reversed(colours), 1))
+    return ", ".join(f"{c} 0px 0px 0px {2 * i}px" for i, c in enumerate(colours, 1))
+
+
 def test_a_sun_lit_key_s_focus_ring_is_glass_s_own(browser, served):  # noqa: F811
     """Drawn: Play, lit in the sun, focused from the keyboard, rings in
-    orchid in Glass, and in the accent in Rack."""
+    Glass's three bands over its own shadows, its outline transparent; in
+    Rack, in an outline in the accent."""
     rack = dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", (UI_DIR / "skins" / "rack.css").read_text(encoding="utf-8")))
-    for stored, name, names in (("glass", "--orchid", glass_names()), ("rack", "--accent", rack)):
+    for stored in ("glass", "rack"):
         context, page = glass_page(browser, served, stored)
         play = page.locator(".desk-play.lit")
         expect(play).to_have_count(1)
+        own = play.evaluate("(e) => getComputedStyle(e).boxShadow")
+        page.keyboard.press("Shift")
         play.focus()
+        page.wait_for_timeout(100)  # style.css's 40 ms on a key's shadow
         ring = play.evaluate("(e) => [e.matches(':focus-visible'), getComputedStyle(e).outlineStyle, "
-                             "getComputedStyle(e).outlineColor]")
-        assert ring == [True, "solid", rgb(names[name].strip())], (stored, ring)
+                             "getComputedStyle(e).outlineColor, getComputedStyle(e).boxShadow]")
+        if stored == "glass":
+            names = glass_names() | rack
+            assert own.startswith("rgba(0, 0, 0, 0) 0px 0px 0px 0px, "), own
+            assert ring == [True, "solid", "rgba(0, 0, 0, 0)",
+                            ring_layers(names) + own.removeprefix("rgba(0, 0, 0, 0) 0px 0px 0px 0px")], ring
+        else:
+            assert ring == [True, "solid", rgb(rack["--accent"].strip()), own], ring
         context.close()
+
+
+# The ring as drawn on the desk (Glass, a laptop's width), over a rig with
+# units, as test_ui_desk*.py draw it: the visualiser off, the lock off, and
+# the page's transitions off, so a shadow read is the one it settles on.
+
+def glass_desk(browser, s, width=1280, height=800):  # noqa: F811
+    page = Page(browser, s.url + "/#desk", width=width, height=height)
+    p = page.page
+    p.evaluate("""() => { localStorage.setItem('sushi-rig.skin', 'glass');
+      localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }));
+      localStorage.setItem('sushi-rig.locked', 'off'); }""")
+    p.reload()
+    expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+    expect(p.locator(".desk-unit .desk-unit-name")).to_have_text(["overdrive", "octave", "delay"])
+    assert "sea.jpg" in p.evaluate("() => getComputedStyle(document.documentElement).backgroundImage")
+    p.add_style_tag(content="*, *::before, *::after { transition: none !important; }")
+    return page
+
+
+def png_rows(data):
+    """A screenshot's pixels, (r, g, b) by row: Chromium's PNG, 8 bits, RGB
+    or RGBA, not interlaced."""
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    at, idat = 8, b""
+    while at < len(data):
+        size, kind = struct.unpack(">I4s", data[at:at + 8])
+        body = data[at + 8:at + 8 + size]
+        at += 12 + size
+        if kind == b"IHDR":
+            width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", body)
+            assert depth == 8 and colour in (2, 6) and interlace == 0, (depth, colour, interlace)
+        elif kind == b"IDAT":
+            idat += body
+    step = 3 if colour == 2 else 4
+    raw, stride, rows, prev, i = zlib.decompress(idat), width * step, [], bytearray(width * step), 0
+    for _ in range(height):
+        kind, line = raw[i], bytearray(raw[i + 1:i + 1 + stride])
+        i += 1 + stride
+        for x in range(stride):
+            a = line[x - step] if x >= step else 0
+            b, c = prev[x], (prev[x - step] if x >= step else 0)
+            if kind == 1:
+                line[x] = (line[x] + a) & 255
+            elif kind == 2:
+                line[x] = (line[x] + b) & 255
+            elif kind == 3:
+                line[x] = (line[x] + (a + b) // 2) & 255
+            elif kind == 4:
+                guess = a + b - c
+                pa, pb, pc = abs(guess - a), abs(guess - b), abs(guess - c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append([tuple(line[x:x + 3]) for x in range(0, stride, step)])
+        prev = line
+    return rows
+
+
+def hex_of(pixel):
+    return "#%02X%02X%02X" % tuple(pixel)
+
+
+def drawn_bands(locator):
+    """The ring's bands as the focused control draws them: its outline's
+    colour where one shows, and each shadow that is only a spread (no
+    offset, no blur), a band of a ring."""
+    style, width, colour, shadows = locator.evaluate("""(e) => { const cs = getComputedStyle(e);
+      const shadows = cs.boxShadow === 'none' ? [] : cs.boxShadow.split(/,(?![^(]*\\))/).map((s) => s.trim());
+      return [cs.outlineStyle, cs.outlineWidth, cs.outlineColor, shadows]; }""")
+    bands = []
+    if style != "none" and width != "0px" and colour.startswith("rgb("):
+        bands.append(colour)
+    for shadow in shadows:
+        found = re.fullmatch(r"(rgb\([^)]*\)) 0px 0px 0px (\d+(?:\.\d+)?)px(?: inset)?", shadow)
+        if found and float(found.group(2)) > 0:
+            bands.append(found.group(1))
+    return [hex_of(int(n) for n in re.findall(r"\d+", band)[:3]) for band in bands]
+
+
+def ring_on(p, locator, pad=10):
+    """What the ring of `locator`, focused from the keyboard, lies on: the
+    page's pixels where focusing it changed them, read unfocused. Returns
+    the worst, over those pixels, of the best band's contrast there, and
+    each band's worst."""
+    locator.scroll_into_view_if_needed()
+    p.evaluate("() => document.activeElement && document.activeElement.blur()")
+    box = locator.bounding_box()
+    clip = {"x": box["x"] - pad, "y": box["y"] - pad,
+            "width": box["width"] + 2 * pad, "height": box["height"] + 2 * pad}
+    before = png_rows(p.screenshot(clip=clip))
+    p.keyboard.press("Shift")
+    locator.focus()
+    assert locator.evaluate("(e) => e.matches(':focus-visible')")
+    after = png_rows(p.screenshot(clip=clip))
+    bands = drawn_bands(locator)
+    p.evaluate("() => document.activeElement && document.activeElement.blur()")
+    grounds = {hex_of(b) for row_b, row_a in zip(before, after) for b, a in zip(row_b, row_a)
+               if max(abs(x - y) for x, y in zip(b, a)) > 24}
+    assert bands and grounds, (bands, len(grounds))
+    worst = min(max(contrast(band, ground) for band in bands) for ground in grounds)
+    each = {band: round(min(contrast(band, ground) for ground in grounds), 2) for band in bands}
+    return round(worst, 2), each
+
+
+def test_glass_s_focus_ring_reads_at_3_to_1_on_whatever_it_lies_on(browser):  # noqa: F811
+    """Measured on the desk as drawn: each pixel a focused control's ring
+    covers, read before the focus, is what the ring lies on there (the
+    glass, a lens, a key's face, a lit key's glow); against each, one band
+    or another of the ring is 3:1 or more. Play lit in the sun, Start lit
+    in lime and Mute lit in coral, in whose glows orchid alone was lost, a
+    plain key, a lens, a dial, and a key in the mix, ringed inside it."""
+    measured = {}
+    with Served() as s:
+        page = glass_desk(browser, s)
+        p = page.page
+        p.locator(".desk-play").click()
+        expect(p.locator(".desk-play")).to_have_class(re.compile(r"\blit\b"))
+        p.mouse.move(0, 0)
+        for name, where in (("Play, lit", ".desk-play.lit"), ("a plain key", ".desk-save"),
+                            ("a lens", ".desk-song-well"), ("a dial", ".desk-dial"),
+                            ("a key in the mix", ".desk-mix .desk-key")):
+            measured[name] = ring_on(p, p.locator(where).first)
+        agent_client.ask(s.url, "POST", "/rig/mute", {"muted": True})
+        expect(p.locator(".desk-mute.lit")).to_have_count(1)
+        measured["Mute, lit in coral"] = ring_on(p, p.locator(".desk-mute.lit"))
+        agent_client.ask(s.url, "POST", "/rig/mute", {"muted": False})
+        agent_client.ask(s.url, "POST", "/rig/down", {})
+        expect(p.locator(".desk-power")).to_have_class(re.compile(r"\bgo\b"))
+        measured["Start, lit in lime"] = ring_on(p, p.locator(".desk-power.go"))
+        page.close()
+    assert {name: got for name, got in measured.items() if got[0] < 3} == {}, measured
+
+
+# The checks of the selectors above hold the ring's rules; this holds what
+# they draw, on every control the desk draws in the states below.
+FOCUSABLE = re.sub(r"\s+", " ", """.knob .dial, .tab, .add, .pedal-badge, .desk-key, button.desk-well, .desk-tab,
+    .desk-dial, .desk-unit-key, .desk-handle, .desk-panel .switch, .desk-panel .selector select, .desk-light,
+    .desk-fader, .desk-amp-bar, .desk-panel-tab, .desk-lib-select, .desk-lib-field, .desk-hit, .desk-vis-pick,
+    .desk-vis-idle""")
+
+KEEPS = """async ([sel, ring, inset]) => {
+  const layers = (v) => v === 'none' ? [] : v.split(/,(?![^(]*\\))/).map((s) => s.trim());
+  const all = [...document.querySelectorAll('body *')];
+  const snap = () => all.map((e) => { const r = e.getBoundingClientRect();
+    return [getComputedStyle(e).boxShadow, r.x, r.y, r.width, r.height].join(' | '); });
+  const name = (e) => e.tagName.toLowerCase() + '.' + [...e.classList].join('.');
+  const bad = [], seen = [];
+  for (const e of document.querySelectorAll(sel)) {
+    if (!e.getClientRects().length || getComputedStyle(e).visibility === 'hidden') continue;
+    if (document.activeElement) document.activeElement.blur();
+    const before = snap(), own = getComputedStyle(e).boxShadow;
+    e.focus({ preventScroll: true });
+    if (document.activeElement !== e) continue;  // disabled, or not to be focused
+    seen.push(name(e));
+    if (!e.matches(':focus-visible')) { bad.push([name(e), 'not :focus-visible']); continue; }
+    const after = snap(), cs = getComputedStyle(e), mine = layers(own);
+    const want = parseFloat(cs.outlineOffset) < 0 ? inset : ring;
+    if (mine[0] !== 'rgba(0, 0, 0, 0) 0px 0px 0px 0px') bad.push([name(e), 'no place for the ring, first', own]);
+    else if (cs.boxShadow !== [want, ...mine.slice(1)].join(', ')) bad.push([name(e), cs.boxShadow, 'was', own]);
+    if (cs.outlineColor !== 'rgba(0, 0, 0, 0)') bad.push([name(e), 'outline', cs.outlineColor]);
+    const i = all.indexOf(e);
+    before.forEach((b, j) => {
+      const [, ...where] = b.split(' | '), [, ...now] = after[j].split(' | ');
+      if (j === i ? where.join() !== now.join() : b !== after[j]) bad.push([name(e), 'and', name(all[j]), b, after[j]]);
+    });
+    e.blur();
+  }
+  return [bad, seen];
+}"""
+
+
+def test_a_focused_control_in_glass_is_the_ring_over_its_own_shadows_and_nothing_moves(browser, tmp_path):  # noqa: F811
+    """Every control the desk draws that style.css rings in the accent,
+    focused from the keyboard in Glass: its shadow is the ring's bands and
+    then its own shadows as they were unfocused (a lit key's glow, a key's
+    drop, a lens's shade), the bands inside it where style.css rings it
+    inside; its outline transparent; and no element's shadow but its own,
+    nor any element's box, changes. Over the desk as drawn, its panel at
+    each tab, Mute lit and the rig down."""
+    names = glass_names() | rack_names()
+    ring, inset = ring_layers(names), ring_layers(names, inset=True)
+    bad, seen = [], set()
+
+    def check(p, state):
+        p.keyboard.press("Shift")
+        got, kinds = p.evaluate(KEEPS, [FOCUSABLE, ring, inset])
+        bad.extend([state, *b] for b in got)
+        seen.update(kinds)
+
+    with Served(root=delay_root(tmp_path)) as s:
+        page = glass_desk(browser, s)
+        p = page.page
+        check(p, "the desk")
+        p.locator(".desk-rig-well").click()
+        tabs = p.locator(".desk-panel-tab")
+        expect(tabs.first).to_be_visible()
+        for i in range(tabs.count()):
+            tab = tabs.nth(i)
+            tab.click()
+            expect(tab).to_have_attribute("aria-selected", "true")
+            check(p, f"the panel at {tab.inner_text().strip()}")
+        p.keyboard.press("Escape")
+        expect(p.locator("#desk-panel")).to_be_hidden()
+        for unit in ("overdrive", "octave", "delay"):
+            p.locator(f'.desk-unit[data-unit="{unit}"] .desk-more').click()
+            expect(p.locator(".desk-panel-name")).to_have_text(unit)
+            check(p, f"the panel on {unit}")
+            p.keyboard.press("Escape")
+            expect(p.locator("#desk-panel")).to_be_hidden()
+        p.locator(".desk-play").click()
+        expect(p.locator(".desk-play")).to_have_class(re.compile(r"\blit\b"))
+        check(p, "Play")
+        page.close()
+    with Served() as s:  # the checkout's own root, whose rig goes down
+        page = glass_desk(browser, s)
+        p = page.page
+        agent_client.ask(s.url, "POST", "/rig/mute", {"muted": True})
+        expect(p.locator(".desk-mute.lit")).to_have_count(1)
+        check(p, "Mute lit")
+        agent_client.ask(s.url, "POST", "/rig/mute", {"muted": False})
+        agent_client.ask(s.url, "POST", "/rig/down", {})
+        expect(p.locator(".desk-power")).to_have_class(re.compile(r"\bgo\b"))
+        check(p, "the rig down")
+        page.close()
+    assert bad == []
+    kinds = {".".join(kind.split(".")[:2]).rstrip(".") for kind in seen}
+    assert kinds >= {"a.desk-key", "button.desk-key", "button.desk-well", "button.desk-tab", "span.desk-dial",
+                     "button.desk-unit-key", "span.desk-ear", "div.desk-fader", "button.desk-panel-tab",
+                     "button.desk-hit", "button.desk-light", "button.switch", "select", "select.desk-lib-select",
+                     "input.desk-lib-field", "select.desk-vis-pick", "input.desk-vis-idle"}, " ".join(sorted(kinds))
