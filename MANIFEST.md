@@ -12322,9 +12322,10 @@ still gate: the pairs and sets of `test_rig_diff.py`, the copies to stereo,
 and the frozen-rigs check of `test_rig_fixtures.py`. Before this, nine
 tests with cases from `config/rigs/` were unmarked: the probes' two, three
 of `test_stereo.py`, the detune spread, a mix step, the plugin-parameter
-check, and the pairs. Not moved, and so still read by the gating
-container job: `verify --all`, which checks only `config/rigs/`, and
-`nulltest --all`, which renders the frozen rigs and the committed ones
-together. A committed rig's STALE reference is only a warning there, but one
-that renders NaN, silent, one-sided or unbalanced still fails that job.
-*(2026-12-22)*
+check, and the pairs. The container's two commands are split the same
+way. `verify --all` checks `config/rigs/` alone, so it moved to `rigs.yml`.
+`nulltest` has a new `--only frozen|committed`, and `--all` alone is still
+both halves. The gating job runs `--only frozen` (the frozen rigs and any
+v1 config), which reads nothing of `config/rigs/`, and `rigs.yml` runs
+`--only committed`, with its STALE and orphan warnings. Each half's orphan
+check looks only at its own references. *(2026-12-22)*

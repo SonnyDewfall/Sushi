@@ -484,3 +484,27 @@ def test_what_the_gating_jobs_run_does_not_follow_config_rigs(tmp_path):
     assert "tests/test_rig_fixtures.py::test_every_committed_rig_parses_compiles_and_wires[other-accustomed]" in marked
     assert not [i for i in collected(none, COMMITTED_RIGS, "tests/test_rig_fixtures.py") if "parses_compiles" in i
                 and "NOTSET" not in i]
+
+
+def _commands(path, job: str) -> list[str]:
+    """Each `sushi-rig` command line the job's steps run, its continuation
+    lines joined."""
+    found = []
+    for s in yaml.safe_load(path.read_text())["jobs"][job]["steps"]:
+        run = re.sub(r"\\\n\s*", " ", s.get("run", ""))
+        found += [m.group(0) for m in re.finditer(r"sushi-rig (?:verify|nulltest)\b[^|\n]*", run)]
+    return found
+
+
+def test_the_gating_container_job_checks_only_the_frozen_half():
+    """No `verify --all` (it reads config/rigs/ alone), and each nulltest is
+    `--all --only frozen`; rigs.yml has the committed half of each."""
+    gating = _commands(CONTAINER, "slow")
+    assert gating and all(c.startswith("sushi-rig nulltest --all --only frozen ") for c in gating), gating
+    assert not [c for c in gating if "verify" in c]
+    assert len(gating) == 2  # the check, and its candidates on a failure
+    rigs = _commands(RIGS, "rigs")
+    assert "sushi-rig verify --all --sushi ./sushi 2>&1 " in rigs, rigs
+    nulltests = [c for c in rigs if c.startswith("sushi-rig nulltest")]
+    assert len(nulltests) == 2 and all(c.startswith("sushi-rig nulltest --all --only committed ") for c in nulltests)
+    assert "--candidates /candidates" in nulltests[0] and "--calibrate" in nulltests[1]

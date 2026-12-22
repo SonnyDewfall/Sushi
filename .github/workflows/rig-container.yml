@@ -1,8 +1,10 @@
 # Builds the "dummy rig" image (ci/Dockerfile) and runs, inside it, the checks
 # that need a real Sushi or a system lilv: the pytest suite less the browser
-# tests, `sushi-rig verify --all`, and `sushi-rig nulltest --all` against the
-# sound references in config/sound/ and tool/tests/fixtures/sound/ (the frozen
-# rigs', #144). ci.yml runs the fast suite on a bare runner, where
+# tests, and `sushi-rig nulltest --all --only frozen` against the frozen rigs'
+# sound references in tool/tests/fixtures/sound/ (#144). Nothing here reads
+# config/rigs/, Sonny's rigs, which change often (Sonny's decision, 22 Dec
+# 2026): their tests, `verify --all` and their half of nulltest run in
+# rigs.yml, which never blocks a merge. ci.yml runs the fast suite on a bare runner, where
 # the lilv- and Sushi-guarded tests skip; this job is the only place they run.
 # The browser tests (marker `browser`) need neither, and run in ci.yml's
 # browser-tests job, which fails on any skip as this one does (review A15).
@@ -130,30 +132,21 @@ jobs:
             exit 1
           fi
 
-      - name: verify --all
-        run: |
-          set -o pipefail
-          if ! docker run --rm -w /rig sushi-rig-ci sushi-rig verify --all --sushi ./sushi 2>&1 | tee verify.log; then
-            echo "::error title=verify --all failed::$(tail -n 40 verify.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
-            exit 1
-          fi
+      # No `verify --all` here: it checks config/rigs/ alone, Sonny's rigs,
+      # which since 22 Dec 2026 no gating job reads. rigs.yml runs it.
 
       # #40: a change in the rig's sound fails the build. References are
       # calibrated in this container -- decided 2026-10-30, because a check CI
       # cannot run protects nothing -- so a reference describes this image's
       # plugin set, and the rig machine's own sound is selftest's to cover.
       #
-      # #144: what fails and what only warns. The frozen rigs' references
-      # (tool/tests/fixtures/sound/) and the v1 configs' (`.v1-mono`) are held
-      # exactly: a change of sound, a missing reference or an orphan fails. A
-      # committed rig (config/rigs/, the owner's, saved from the page) is
-      # compared exactly while its reference was made from the rig as it is
-      # (`made_from` in the reference, a hash of the parsed rig file); one
-      # that has changed, or has no reference, is STALE: rendered and held to
-      # being finite, two-sided and balanced, and then a warning, with its
-      # candidate reference attached, not a failure. A committed rig's
-      # orphaned reference is a warning too. Any rig whose render is NaN,
-      # silent or one-sided fails, whatever its reference says.
+      # #144: the frozen rigs' references (tool/tests/fixtures/sound/) and
+      # the v1 configs' (`.v1-mono`) are held exactly: a change of sound, a
+      # missing reference or an orphan fails, as does a render that is NaN,
+      # silent or one-sided. `--only frozen` (22 Dec 2026): the committed
+      # rigs, config/rigs/, are the other half, rendered by rigs.yml, where
+      # a rig changed since its reference is STALE, a warning, with its
+      # candidate attached; nothing of config/rigs/ is read here.
       #
       # It fingerprints Sushi's chain only. The neural amp runs in Carla outside
       # Sushi and is not in this image, so a config's `_amp` section is never
@@ -184,12 +177,9 @@ jobs:
             # and string-machine chorus, built (#177), from no package.
             cat /rig/plugins/rubberband.lv2/BUILT-FROM
             cat /rig/plugins/string-machine-chorus.lv2/BUILT-FROM'
-          # Made here, so the runner owns it; nulltest writes a candidate into
-          # it for each STALE channel (`--candidates`), and only for those.
-          mkdir -p stale-candidates
           status=0
-          docker run --rm -w /rig -v "$PWD/stale-candidates:/candidates" sushi-rig-ci \
-              sushi-rig nulltest --all --sushi ./sushi --candidates /candidates 2>&1 \
+          docker run --rm -w /rig sushi-rig-ci \
+              sushi-rig nulltest --all --only frozen --sushi ./sushi 2>&1 \
               | tee nulltest.log || status=$?
           # nulltest's summary prints one `RETRIED-NAN:` line per retry, and
           # only the summary does; the lines beside each channel are not counted.
@@ -197,49 +187,13 @@ jobs:
           if [ "$retries" -gt 0 ]; then
             echo "::warning title=nulltest: ${retries} render(s) retried after a NaN::$(grep '^RETRIED-NAN: ' nulltest.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           fi
-          # The warnings, each a line of the summary alone (`nulltest.STALE_PREFIX`,
-          # `ORPHAN_PREFIX`). A STALE one names the channel, says why, and
-          # carries the candidate to commit as config/sound/<name>.yaml: in
-          # the annotation, printed below, and in the stale-sound-references
-          # artifact. Committing it is the same deliberate act as running
-          # `nulltest --calibrate` by hand: read it first.
-          stale="$(grep -c '^STALE-REFERENCE: ' nulltest.log || true)"
-          if [ "$stale" -gt 0 ]; then
-            body="$(grep '^STALE-REFERENCE: ' nulltest.log
-                    for f in stale-candidates/*.yaml; do
-                      [ -e "$f" ] || continue
-                      echo "===== BEGIN config/sound/${f#stale-candidates/} ====="
-                      cat "$f"
-                      echo "===== END config/sound/${f#stale-candidates/} ====="
-                    done)"
-            printf '%s\n' "$body"
-            names="$(grep '^STALE-REFERENCE: ' nulltest.log | cut -d' ' -f2 | tr -d ':' | tr '\n' ' ')"
-            # The names go in the message, not the title: a workflow command's
-            # properties are split on `,` and end at `::`, so a title holds
-            # neither (review of PR #158; test_sound_refs.py parses it so).
-            body="$(printf 'Held to the generic checks only, with no reference made from the rig as it is: %s\n%s' \
-                "$names" "$body")"
-            echo "::warning title=${stale} rig channel(s) STALE::$(printf '%s\n' "$body" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
-          fi
-          orphans="$(grep -c '^ORPHANED-REFERENCE: ' nulltest.log || true)"
-          if [ "$orphans" -gt 0 ]; then
-            echo "::warning title=${orphans} orphaned reference(s) of committed rigs::$(grep '^ORPHANED-REFERENCE: ' nulltest.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
-          fi
           if [ "$status" != 0 ]; then
             # Neutral on purpose: this fails on a changed sound, a missing
             # reference, a config that cannot be rendered or checked, and one
             # that stopped being renderable. The log line says which.
-            echo "::error title=nulltest --all failed::$(tail -n 40 nulltest.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            echo "::error title=nulltest --all --only frozen failed::$(tail -n 40 nulltest.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
             exit 1
           fi
-
-      - name: Upload the stale rigs' candidate references
-        if: ${{ !cancelled() && hashFiles('stale-candidates/*.yaml') != '' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: stale-sound-references
-          path: stale-candidates/
-          if-no-files-found: ignore
 
       # Only when the check above failed. Calibrates every config afresh and
       # hands the result back, so the person fixing the failure has the numbers
@@ -275,7 +229,7 @@ jobs:
           status=0
           docker run --rm -w /rig -v "$PWD/sound-candidates:/rig/config/sound" \
               -v "$PWD/sound-candidates/frozen:/rig/tool/tests/fixtures/sound" \
-              sushi-rig-ci sushi-rig nulltest --all --calibrate --sushi ./sushi 2>&1 \
+              sushi-rig-ci sushi-rig nulltest --all --only frozen --calibrate --sushi ./sushi 2>&1 \
               | tee calibrate.log || status=$?
           for f in sound-candidates/*.yaml sound-candidates/frozen/*.yaml; do
             [ -e "$f" ] || continue

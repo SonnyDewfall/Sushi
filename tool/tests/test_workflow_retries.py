@@ -23,21 +23,25 @@ from sushi_rig.paths import checkout_root
 from sushi_rig.render import RETRIED, RETRIED_PREFIX
 
 WORKFLOW = checkout_root() / ".github" / "workflows" / "rig-container.yml"
+RIGS_WORKFLOW = checkout_root() / ".github" / "workflows" / "rigs.yml"
 TESTS = Path(__file__).parent
 
 
-def _patterns() -> list[str]:
+def _patterns(workflow=WORKFLOW) -> list[str]:
     """Every pattern the workflow counts a log's lines with."""
-    return re.findall(r"grep -c '([^']*)' (?:suite|nulltest)\.log", WORKFLOW.read_text())
+    return re.findall(r"grep -c '([^']*)' (?:suite|nulltest)\.log", workflow.read_text())
 
 
 def test_the_workflow_counts_only_the_prefixed_lines():
-    """Retries: one count for the suite's log, one for nulltest's. And
-    nulltest's two warnings (#144, test_sound_refs.py), once each."""
+    """Retries: one count for the suite's log, one for nulltest's. And, in
+    rigs.yml, which renders the committed rigs (22 Dec 2026), its nulltest's
+    retries and its two warnings (#144, test_sound_refs.py), once each."""
     from sushi_rig.nulltest import ORPHAN_PREFIX, STALE_PREFIX
 
-    assert sorted(_patterns()) == sorted([f"^{RETRIED_PREFIX} "] * 2 + [f"^{STALE_PREFIX} ", f"^{ORPHAN_PREFIX} "])
-    assert "grep -q 'retried after a NaN'" not in WORKFLOW.read_text()
+    assert sorted(_patterns()) == sorted([f"^{RETRIED_PREFIX} "] * 2)
+    assert sorted(_patterns(RIGS_WORKFLOW)) == sorted([f"^{RETRIED_PREFIX} ", f"^{STALE_PREFIX} ", f"^{ORPHAN_PREFIX} "])
+    for workflow in (WORKFLOW, RIGS_WORKFLOW):
+        assert "grep -q 'retried after a NaN'" not in workflow.read_text()
 
 
 class _Reporter:
