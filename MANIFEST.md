@@ -12289,7 +12289,10 @@ and the URI inside the file is what finds it. A recall read which controls
 the pedals drive from the running config alone, and said nothing when that
 would not read or its mappings were not confirmed: it now reads Sushi's own
 list (`live.read_live_cc`) beside the config, and says so where neither can
-be trusted. A newline in a hand-edited `plugin.name` broke the file's
+be trusted. That read is not yet seen on a real Sushi, and the real
+connection always makes it, so (from the re-review) a read Sushi refuses
+(502) falls back to the config's list, said, rather than failing every
+recall; a read that times out (504) still stops the recall. A newline in a hand-edited `plugin.name` broke the file's
 comment on the next save: the name is checked as one line, and the comment
 and a new file's name are made one line. The listing of every plugin did
 not say when two files claim one plugin, as the docs said every answer

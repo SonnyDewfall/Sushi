@@ -2303,7 +2303,10 @@ running config's `cc_mappings` beside it; with a connection that cannot
 read Sushi's list, from the running config alone, and where that will not
 read, or the agent marked its mappings not confirmed (a live mapping that
 failed), `problems` and `said` say that a control a pedal drives may be
-set. The answer has
+set. Sushi's list (`live.read_live_cc`) has not yet been read from a real
+Sushi: when Sushi refuses it (502), the recall goes on with the running
+config's list and says so, the config's own doubts after it; a read that
+times out (504) stops the recall, setting nothing. The answer has
 `applied`, `skipped` (`{"parameter", "why"}`) and `said`, a sentence of
 the skipped ones for the page to show. **409 `unknown`** for a name the
 plugin has no preset of (`presets` lists those it has), **409 `nothing`**

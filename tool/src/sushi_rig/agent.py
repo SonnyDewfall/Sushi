@@ -10688,21 +10688,34 @@ class Agent:
         pedal moves. Without it, the running config's `cc_mappings` alone,
         and said when it will not read or the agent marked its mappings not
         known (`rigfile.MIDI_UNCONFIRMED`, a live mapping that failed): a
-        recall may then set a control a pedal drives."""
+        recall may then set a control a pedal drives.
+
+        Sushi's list is `read_live_cc`, not yet seen on a real Sushi (#370's
+        review): a read Sushi refuses (502) falls back to the running
+        config's, said, with the config's own doubts after it. A read that
+        timed out (504) is not passed over: the connection's call is still
+        running, and the recall stops there, setting nothing."""
         config = await self._running_config_now()
         pedals = presets_module.pedal_parameters(config, processor)
         reader = getattr(self.live, "cc_connections", None)
+        notes: list[str] = []
         if callable(reader):
-            held = await self._sushi(request, reader, controller, reading=True)
-            return pedals | presets_module.pedal_parameters({"midi": {"cc_mappings": held or []}}, processor), []
+            try:
+                held = await self._sushi(request, reader, controller, reading=True)
+            except web.HTTPBadGateway as exc:
+                notes.append(f"Sushi's list of its CC mappings could not be read ({exc.reason}): which "
+                             f"controls the pedals drive is from the running config")
+            else:
+                return pedals | presets_module.pedal_parameters({"midi": {"cc_mappings": held or []}}, processor), []
         if config is None:
-            return pedals, [("the running rig's config could not be read, so which controls the pedals drive "
-                             "is not known: one may be set by this preset")]
+            return pedals, [*notes, ("the running rig's config could not be read, so which controls the pedals "
+                                     "drive is not known: one may be set by this preset")]
         unconfirmed = config.get(rigfile.MIDI_UNCONFIRMED)
         if unconfirmed:
             why = "; ".join(map(str, unconfirmed)) if isinstance(unconfirmed, list) else str(unconfirmed)
-            return pedals, [f"which controls the pedals drive is not confirmed ({why}): one may be set by this preset"]
-        return pedals, []
+            return pedals, [*notes,
+                            f"which controls the pedals drive is not confirmed ({why}): one may be set by this preset"]
+        return pedals, notes
 
     async def _running_config_now(self) -> dict[str, Any] | None:
         """The running rig's compiled config, or None where it will not read."""

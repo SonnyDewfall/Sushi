@@ -17,6 +17,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from sushi_rig import presets
 from sushi_rig.agent import Agent, Switching
 from sushi_rig.library import PROFILES_DIR
+from sushi_rig.live import LiveError, SushiNotAnswering
 from sushi_rig.presets import Preset, PresetError, PresetFile, PresetRefused
 
 TAPE = "http://guitarix.sourceforge.net/plugins/gxtape#tape"
@@ -593,3 +594,63 @@ def test_undo_says_beforehand_that_a_save_cannot_be_put_back_over_a_hand_edit(se
     path.write_text(path.read_text() + "# edited by hand\n")
     _, state = call(agent, "GET", "/undo")
     assert state["next"]["can"] is False and "gxtape.yaml has changed since" in state["next"]["why"]
+
+
+# --------------------------------------------------------------------------- #
+# The re-review of the first slice (#370)
+# --------------------------------------------------------------------------- #
+
+def refused_cc_read(connection):
+    raise LiveError("StatusCode.UNIMPLEMENTED: get_all_cc_input_connections")
+
+
+@pytest.mark.parametrize("config_reads", [True, False])
+def test_a_cc_list_sushi_refuses_falls_back_to_the_running_config_and_says_so(served, config_reads):
+    """`read_live_cc` is not yet seen on a real Sushi: a refusal (502) of it
+    must not stop every recall. The config's pedal control is still kept,
+    and its own doubt still said after the fallback's."""
+    agent, fake, config, _ = served
+    assert call(agent, "POST", "/plugin-presets/save", json={"processor": "tape", "name": "Slapback"})[0] == 200
+    fake.values_of["tape"]["parameters"].update(Drive=0.0, Gain=0.0)
+    config["midi"]["cc_mappings"].append({"plugin_name": "tape", "parameter_name": "Gain", "cc_number": 7})
+    fake.cc_connections = refused_cc_read
+    fallback = "Sushi's list of its CC mappings could not be read (StatusCode.UNIMPLEMENTED"
+    if not config_reads:
+        agent.switching = Switching(read_state=lambda: {"config": "running.json"}, read_config=unreadable)
+    status, body = call(agent, "POST", "/live/preset", json={"processor": "tape", "preset": "Slapback"})
+    assert status == 200, body
+    assert body["problems"][0].startswith(fallback) and fallback in body["said"]
+    assert "which controls the pedals drive is from the running config" in body["problems"][0]
+    if config_reads:
+        assert body["skipped"] == [{"parameter": "Gain", "why": "pedal"}] and len(body["problems"]) == 1
+        assert fake.values_of["tape"]["parameters"]["Gain"] == 0.0, "the pedal's control left"
+    else:
+        assert "the running rig's config could not be read" in body["problems"][1]
+        assert "the running rig's config could not be read" in body["said"]
+    assert fake.values_of["tape"]["parameters"]["Drive"] == 0.25
+
+
+def test_a_cc_list_read_that_timed_out_stops_the_recall(served):
+    """A 504 is not passed over: the connection's call may still be running."""
+    agent, fake, _, _ = served
+    assert call(agent, "POST", "/plugin-presets/save", json={"processor": "tape", "name": "Slapback"})[0] == 200
+    fake.values_of["tape"]["parameters"]["Drive"] = 0.0
+
+    def not_answering(connection):
+        raise SushiNotAnswering("Sushi did not answer")
+
+    fake.cc_connections = not_answering
+    status, _ = call(agent, "POST", "/live/preset", json={"processor": "tape", "preset": "Slapback"})
+    assert status == 504 and fake.sets() == []
+
+
+def test_a_file_written_for_the_plugin_while_a_save_looked_is_not_stepped_past(tmp_path, monkeypatch):
+    """`for_uri` found none, and then the name is this plugin's own file
+    (another save landing between the two looks): refused, not numbered
+    past, which would make two files for one plugin."""
+    where = tmp_path / presets.FOLDER
+    where.mkdir(parents=True)
+    (where / "gxtape.yaml").write_text(presets.dump(a_file("One")))
+    monkeypatch.setattr(presets, "for_uri", lambda root, uri: (None, []))
+    with pytest.raises(PresetError, match="gxtape.yaml was written for .* while this save looked"):
+        presets.find(tmp_path, TAPE, "gxtape")
