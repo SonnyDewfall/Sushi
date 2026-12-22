@@ -879,8 +879,10 @@ stacked"), whatever was chosen, and widened again is Glass.
   stacked.
 - *Paint only.* Glass sets a surface's `background` (and its attachment),
   `box-shadow`, `filter`, `backdrop-filter`, `border-color`, `color`,
-  `text-shadow` and a focus ring's `outline-color`, never a size, a place, a border's width, a face or a
-  transform (`test_ui_tokens.py` holds the list), so nothing on the desk is
+  `text-shadow` and a focus ring's `outline-color`, and one name of its own
+  in a rule, `--glass-ring`, used only in a shadow; never a size, a place,
+  a border's width, a face or a transform (`test_ui_tokens.py` holds the
+  list), so nothing on the desk is
   anywhere else in Glass. The desk's layout tests, the 32 that walk the
   laptop's desk with `assert_holds` (all but the visualiser key's, which
   runs in a browser of its own), run once in each skin (`[rack]` and `[glass]`,
@@ -893,17 +895,46 @@ stacked"), whatever was chosen, and widened again is Glass.
   Rack's again: lime for going and on, coral for what stops or is armed,
   sun for what is lit, aqua for what is open or shown, the gel's ink and
   rim, the lens and the glass. A lamp's word is the lens's light where it
-  is on and a dimmer blue where it is off (`--lens-text-dim`). The focus
-  ring is orchid (`--orchid`), where the page's is the amber accent, which
-  a key lit in the sun hid: 3:1 against the named colours (the sun, lime,
-  aqua and the sea; not coral), and distinct by hue on the glass. Drawn, a
-  ring lies in its key's glow or on the glass, a blend of the two, and
-  measured pixel by pixel against what is under it, it is about 1.05 to
-  1.6:1 for most rings drawn outside a key (the song well's 2.23; rings
-  drawn inside a key about 3.1 to 3.3): told there by its hue, not its
-  contrast. A two-tone ring (a light or
-  dark band beside it) would have to be a box shadow, which is each key's
-  own paint. A value field's focus is its border, orchid too.
+  is on and a dimmer blue where it is off (`--lens-text-dim`).
+- *The focus ring* is three bands, 2 px each, white, orchid (`--orchid`)
+  and near-black (`--orchid-ink`) from the control outward, where the
+  page's is an outline in the amber accent, which a key lit in the sun hid,
+  and where orchid alone was lost in a lit key's glow and on the glass
+  (about 1:1 against both, measured). At every point round a focused
+  control, one band or another, as drawn, is 3:1 or more against what it
+  covers there, the glass, a lens, a key's face or a lit key's glow:
+  measured band by band, each band's own pixels against the same pixels
+  unfocused, on Play lit, Start lit, Mute lit, a plain key, a lens, a dial
+  and a key in the mix, 3.41 at the worst (Play lit, beside Edit), 4.1 or
+  more on the rest. The orchid between is 3:1 or more against the white
+  and the near-black. A focused desk key, well, tab, dial, unit key or
+  light is raised above its neighbours (`z-index: 1` in `style.css`, which
+  moves nothing), since a key 4 px away would otherwise cover the outer
+  band, Play's under Edit. Below 3:1 at some point, or with points where
+  no band shows, measured over all 50 controls the desk draws and not
+  fixed: Next, Back and Record held and a pedal's faded keys (about 1.13);
+  the Visualiser key, faded (no band's own pixel found); a unit's lights
+  (1.07 to 1.1); its round remove keys (1.12 to 1.16); the rack's "board"
+  tab (2.71, points missing); a unit's dials (1.16 to 1.17, the ring cut
+  top and bottom by the unit's frame); `.desk-hit` (2.2, clipped); and a
+  unit's ears, `.desk-handle-left` (1.0, points missing). On screen most
+  of these bands are visible: they fall short where a frame cuts or covers
+  the ring, or the control is faded. The help link,
+  `a.desk-key.desk-help-link`, is static inside `li.desk-help-item`, so
+  the raise does nothing there and its ring is not raised. It is drawn as
+  shadows, so nothing moves, the control's outline made transparent (forced colours, which drop
+  shadows, repaint the outline: not tested). The focus never writes `box-shadow`:
+  it sets `--glass-ring`, and each focusable control's shadow in Glass
+  names it first, before its own shadows, so a key keeps its drop and its
+  glow under the ring; a control whose shadow is Rack's or `style.css`'s
+  has it repeated in Glass with the ring first. Where `style.css` draws the
+  ring inside a control (a negative offset: a key in the mix, whose frame
+  cuts what passes its edge, a rack unit's ear), the bands are inside too,
+  the near-black at the edge. `test_ui_skins.py` focuses every such
+  control the desk draws, its panel at each tab and on each unit, Play,
+  Mute lit and the rig down, and checks its shadow is the bands and then
+  its own, and that no other shadow and no box changes. A value field's
+  focus is its border, orchid.
 - *First paint.* `skin.js` writes Glass's link with `document.write`, the
   one way of adding it that holds the first paint until the sheet is in (a
   link added as a node, or its media changed, does not, in Chromium); on a
