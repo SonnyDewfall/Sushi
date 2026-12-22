@@ -194,20 +194,29 @@ def test_glass_names_colours_of_its_own_and_never_rack_s_again():
     assert sorted(set(declared(sheet(GLASS))) & (set(declared(sheet(SKIN))) | set(declared(sheet())))) == []
 
 
+# The one name Glass may set in a rule, not in its `:root`: its focus ring's
+# bands, set on focus and named first in each focusable control's shadow.
+GLASS_RULE_NAMES = {"--glass-ring"}
+
+
 def test_glass_paints_and_never_lays_out():
     """Glass sets a surface's paint, its edge's colour and its words'
     colour, never a width, a margin, a border's width, a position, a face
     or a transform: so the desk's layout tests hold in it as in Rack. A name
-    it sets in a rule (its focus ring's, `--glass-ring`) is paint too: each
-    property that uses it is one of those."""
+    it sets in a rule is one of `GLASS_RULE_NAMES` only, declared in no
+    sheet's `:root` (so never one of style.css's or Rack's, redefined), and
+    every property in any sheet that uses it is paint."""
     outside = sheet(GLASS).replace(root_block(sheet(GLASS)), "", 1)
-    declarations = DECLARATION.findall(outside)
-    props = {prop for prop, _ in declarations}
+    props = {prop for prop, _ in DECLARATION.findall(outside)}
     names = {prop for prop in props if prop.startswith("--")}
     assert props and sorted(props - names - PAINT) == []
-    for name in names:
-        uses = {prop for prop, value in declarations if re.search(rf"var\(\s*{name}\b", value)}
-        assert uses and sorted(uses - PAINT) == [], (name, uses)
+    assert sorted(names - GLASS_RULE_NAMES) == []
+    sheets = ("style.css", SKIN, GLASS)
+    for name in GLASS_RULE_NAMES:
+        assert [s for s in sheets if name in declared(sheet(s))] == [], name
+        uses = {(s, prop) for s in sheets for prop, value in DECLARATION.findall(sheet(s))
+                if re.search(rf"var\(\s*{re.escape(name)}(?![\w-])", value)}
+        assert uses and sorted((s, prop) for s, prop in uses if prop not in PAINT) == [], (name, sorted(uses))
 
 
 def test_a_colour_is_named_once():
