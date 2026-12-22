@@ -28,6 +28,7 @@ pytest.importorskip("aiohttp")
 from sushi_rig.ui import UI_DIR  # noqa: E402
 
 import hashlib  # noqa: E402
+import math  # noqa: E402
 import re  # noqa: E402
 import struct  # noqa: E402
 import time  # noqa: E402
@@ -551,8 +552,18 @@ def test_a_sun_lit_key_s_focus_ring_is_glass_s_own(browser, served):  # noqa: F8
 # units, as test_ui_desk*.py draw it: the visualiser off, the lock off, and
 # the page's transitions off, so a shadow read is the one it settles on.
 
-def glass_desk(browser, s, width=1280, height=800):  # noqa: F811
-    page = Page(browser, s.url + "/#desk", width=width, height=height)
+class ScaledPage(Page):
+    """`Page`, at `scale` device pixels to a CSS pixel."""
+
+    def __init__(self, browser, url, width, height, scale):  # noqa: F811
+        self.page = browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=scale)
+        self.errors = []
+        self.page.on("pageerror", lambda error: self.errors.append(str(error)))
+        self.page.goto(url)
+
+
+def glass_desk(browser, s, width=1280, height=800, scale=1):  # noqa: F811
+    page = ScaledPage(browser, s.url + "/#desk", width, height, scale)
     p = page.page
     p.evaluate("""() => { localStorage.setItem('sushi-rig.skin', 'glass');
       localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }));
@@ -606,66 +617,126 @@ def hex_of(pixel):
     return "#%02X%02X%02X" % tuple(pixel)
 
 
+BAND_STYLE = """(e) => { const cs = getComputedStyle(e);
+  const shadows = cs.boxShadow === 'none' ? [] : cs.boxShadow.split(/,(?![^(]*\\))/).map((s) => s.trim());
+  return [cs.outlineStyle, cs.outlineWidth, cs.outlineOffset, cs.outlineColor, shadows,
+          [cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomRightRadius, cs.borderBottomLeftRadius],
+          parseFloat(cs.borderTopWidth)]; }"""
+
+
 def drawn_bands(locator):
-    """The ring's bands as the focused control draws them: its outline's
-    colour where one shows, and each shadow that is only a spread (no
-    offset, no blur), a band of a ring."""
-    style, width, colour, shadows = locator.evaluate("""(e) => { const cs = getComputedStyle(e);
-      const shadows = cs.boxShadow === 'none' ? [] : cs.boxShadow.split(/,(?![^(]*\\))/).map((s) => s.trim());
-      return [cs.outlineStyle, cs.outlineWidth, cs.outlineColor, shadows]; }""")
+    """The ring's bands as the focused control draws them, each its colour
+    and where it lies, in px from the control's edge, outward (inside it,
+    negative): its outline where one shows, and each shadow that is only a
+    spread (no offset, no blur), the part of it not under one before it (an
+    inset one from inside the border)."""
+    style, width, offset, colour, shadows, radii, border = locator.evaluate(BAND_STYLE)
     bands = []
     if style != "none" and width != "0px" and colour.startswith("rgb("):
-        bands.append(colour)
+        lo = float(offset[:-2])
+        bands.append((colour, lo, lo + float(width[:-2])))
+    reach = {False: 0.0, True: 0.0}
     for shadow in shadows:
-        found = re.fullmatch(r"(rgb\([^)]*\)) 0px 0px 0px (\d+(?:\.\d+)?)px(?: inset)?", shadow)
-        if found and float(found.group(2)) > 0:
-            bands.append(found.group(1))
-    return [hex_of(int(n) for n in re.findall(r"\d+", band)[:3]) for band in bands]
+        found = re.fullmatch(r"(rgb\([^)]*\)) 0px 0px 0px (\d+(?:\.\d+)?)px( inset)?", shadow)
+        if not found:
+            continue
+        spread, inset = float(found.group(2)), bool(found.group(3))
+        if spread > reach[inset]:
+            lo, hi = (-spread - border, -reach[inset] - border) if inset else (reach[inset], spread)
+            bands.append((found.group(1), lo, hi))
+            reach[inset] = spread
+    return [(hex_of(int(n) for n in re.findall(r"\d+", c)[:3]), lo, hi) for c, lo, hi in bands], radii
 
 
-def ring_on(p, locator, pad=10):
-    """What the ring of `locator`, focused from the keyboard, lies on: the
-    page's pixels where focusing it changed them, read unfocused. Returns
-    the worst, over those pixels, of the best band's contrast there, and
-    each band's worst."""
+def from_edge(x, y, box, radii):
+    """How far (x, y) is outside the box's rounded edge (inside, negative),
+    and the point of the edge nearest it, along the edge's normal."""
+    x0, y0, x1, y1 = box
+    right, low = x > (x0 + x1) / 2, y > (y0 + y1) / 2
+    r = radii[(2 if right else 3) if low else (1 if right else 0)]
+    cx, cy = (x1 - r if right else x0 + r), (y1 - r if low else y0 + r)
+    if r and (x - cx) * (1 if right else -1) > 0 and (y - cy) * (1 if low else -1) > 0:
+        n = math.hypot(x - cx, y - cy)
+        return n - r, (cx + r * (x - cx) / n, cy + r * (y - cy) / n)
+    if x0 <= x <= x1 and y0 <= y <= y1:
+        return min((x0 - x, (x0, y)), (x - x1, (x1, y)), (y0 - y, (x, y0)), (y - y1, (x, y1)), key=lambda g: -g[0])
+    return max(x0 - x, x - x1, y0 - y, y - y1), (min(max(x, x0), x1), min(max(y, y0), y1))
+
+
+def ring_on(p, locator, scale=2, pad=10, margin=0.3, own=48):
+    """The ring of `locator`, focused from the keyboard, band by band, at
+    `scale` pixels to a px. A band's own pixels are those where it lies, by
+    its computed place (`margin` px clear of its edges, which blend), whose
+    colour as drawn is still near its own (within `own` of each channel:
+    a neighbour's soft shadow may lie over it; not a neighbour, a child or
+    the edge of a frame that hides it). Each is measured, as drawn, against
+    the pixel it covers in the unfocused shot, and placed at a point round
+    the control: 2 px of its box's edge, nearest it along the edge's
+    normal. A point's contrast is that of the band that stands out most
+    there, each band by its worst pixel there. Returns the worst point's
+    contrast; each band's worst pixel at that point, and where the point is
+    (px from the box's corner); and how many points the ring should lie at
+    and no band's own pixel does."""
     locator.scroll_into_view_if_needed()
     p.evaluate("() => document.activeElement && document.activeElement.blur()")
-    box = locator.bounding_box()
-    clip = {"x": box["x"] - pad, "y": box["y"] - pad,
-            "width": box["width"] + 2 * pad, "height": box["height"] + 2 * pad}
+    rect = locator.bounding_box()
+    left, top = math.floor(rect["x"]) - pad, math.floor(rect["y"]) - pad
+    clip = {"x": left, "y": top, "width": math.ceil(rect["width"]) + 2 * pad + 1,
+            "height": math.ceil(rect["height"]) + 2 * pad + 1}
     before = png_rows(p.screenshot(clip=clip))
     p.keyboard.press("Shift")
     locator.focus()
     assert locator.evaluate("(e) => e.matches(':focus-visible')")
     after = png_rows(p.screenshot(clip=clip))
-    bands = drawn_bands(locator)
+    bands, radii = drawn_bands(locator)
     p.evaluate("() => document.activeElement && document.activeElement.blur()")
-    grounds = {hex_of(b) for row_b, row_a in zip(before, after) for b, a in zip(row_b, row_a)
-               if max(abs(x - y) for x, y in zip(b, a)) > 24}
-    assert bands and grounds, (bands, len(grounds))
-    worst = min(max(contrast(band, ground) for band in bands) for ground in grounds)
-    each = {band: round(min(contrast(band, ground) for ground in grounds), 2) for band in bands}
-    return round(worst, 2), each
+    assert bands, "no ring drawn"
+    colours = [tuple(int(band[i:i + 2], 16) for i in (1, 3, 5)) for band, _, _ in bands]
+    box = (rect["x"], rect["y"], rect["x"] + rect["width"], rect["y"] + rect["height"])
+    side = min(rect["width"], rect["height"])
+    radii = [min(float(r[:-1]) / 100 * side if r.endswith("%") else float(r.split("px")[0]), side / 2) for r in radii]
+    x0, y0, x1, y1 = box
+    points, ringed = {}, set()
+    for j, (row_b, row_a) in enumerate(zip(before, after)):
+        for i, (b, a) in enumerate(zip(row_b, row_a)):
+            x, y = left + (i + 0.5) / scale, top + (j + 0.5) / scale
+            d, (ex, ey) = from_edge(x, y, box, radii)
+            band = next((k for k, (_, lo, hi) in enumerate(bands) if lo + margin <= d <= hi - margin), None)
+            if band is None:
+                continue
+            at = (round(ex / 2), round(ey / 2))  # a point: 2 px of the edge
+            ringed.add(at)
+            if max(abs(u - v) for u, v in zip(a, colours[band])) > own:
+                continue  # something drawn over the band here (a neighbour, a child), or it is cut off
+            point = points.setdefault(at, {})
+            point.setdefault(bands[band][0], []).append(contrast(hex_of(a), hex_of(b)))
+    missing = len(ringed - points.keys())
+    best = {at: max(min(got) for got in by_band.values()) for at, by_band in points.items()}
+    worst = min(best, key=best.get)
+    each = {band: round(min(got), 2) for band, got in points[worst].items()}
+    return round(best[worst], 2), each, (2 * worst[0] - round(x0), 2 * worst[1] - round(y0)), missing
 
 
 def test_glass_s_focus_ring_reads_at_3_to_1_on_whatever_it_lies_on(browser):  # noqa: F811
-    """Measured on the desk as drawn: each pixel a focused control's ring
-    covers, read before the focus, is what the ring lies on there (the
-    glass, a lens, a key's face, a lit key's glow); against each, one band
-    or another of the ring is 3:1 or more. Play lit in the sun, Start lit
-    in lime and Mute lit in coral, in whose glows orchid alone was lost, a
-    plain key, a lens, a dial, and a key in the mix, ringed inside it."""
+    """Measured on the desk as drawn, at twice the pixels (`ring_on`): at
+    every point round a focused control, one band or another of its ring,
+    as drawn, is 3:1 or more against what that band covers there, read
+    before the focus (the glass, a lens, a key's face or drop, a lit key's
+    glow), and no point the ring should lie at is hidden. A plain key, a
+    lens, a dial and a key in the mix (ringed inside it), in Edit; Play lit
+    in the sun, beside Edit 4 px away; Mute lit in coral; Start lit in lime.
+    Not a control faded, held or disabled: its ring fades with it."""
     measured = {}
     with Served() as s:
-        page = glass_desk(browser, s)
+        page = glass_desk(browser, s, scale=2)
         p = page.page
+        for name, where in (("a plain key", ".desk-save"), ("a lens", ".desk-song-well"), ("a dial", ".desk-dial"),
+                            ("a key in the mix", ".desk-mix .desk-key")):
+            measured[name] = ring_on(p, p.locator(where).first)
         p.locator(".desk-play").click()
         expect(p.locator(".desk-play")).to_have_class(re.compile(r"\blit\b"))
         p.mouse.move(0, 0)
-        for name, where in (("Play, lit", ".desk-play.lit"), ("a plain key", ".desk-save"),
-                            ("a lens", ".desk-song-well"), ("a dial", ".desk-dial"),
-                            ("a key in the mix", ".desk-mix .desk-key")):
-            measured[name] = ring_on(p, p.locator(where).first)
+        measured["Play, lit"] = ring_on(p, p.locator(".desk-play.lit"))
         agent_client.ask(s.url, "POST", "/rig/mute", {"muted": True})
         expect(p.locator(".desk-mute.lit")).to_have_count(1)
         measured["Mute, lit in coral"] = ring_on(p, p.locator(".desk-mute.lit"))
@@ -674,7 +745,7 @@ def test_glass_s_focus_ring_reads_at_3_to_1_on_whatever_it_lies_on(browser):  # 
         expect(p.locator(".desk-power")).to_have_class(re.compile(r"\bgo\b"))
         measured["Start, lit in lime"] = ring_on(p, p.locator(".desk-power.go"))
         page.close()
-    assert {name: got for name, got in measured.items() if got[0] < 3} == {}, measured
+    assert {name: got for name, got in measured.items() if got[0] < 3 or got[3]} == {}, measured
 
 
 # The checks of the selectors above hold the ring's rules; this holds what

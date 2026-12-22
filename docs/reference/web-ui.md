@@ -900,11 +900,20 @@ stacked"), whatever was chosen, and widened again is Glass.
   and near-black (`--orchid-ink`) from the control outward, where the
   page's is an outline in the amber accent, which a key lit in the sun hid,
   and where orchid alone was lost in a lit key's glow and on the glass
-  (about 1:1 against both, measured). Whatever a band lies on, the glass,
-  a lens, a key's face or a lit key's glow, the white or the near-black is
-  3:1 or more against it (4.45 or more, measured on Play, Start, Mute lit,
-  a plain key, a lens, a dial and a key in the mix), and the orchid
-  between is 3:1 or more against both. It is drawn as shadows, so nothing
+  (about 1:1 against both, measured). At every point round a focused
+  control, one band or another, as drawn, is 3:1 or more against what it
+  covers there, the glass, a lens, a key's face or a lit key's glow:
+  measured band by band, each band's own pixels against the same pixels
+  unfocused, on Play lit, Start lit, Mute lit, a plain key, a lens, a dial
+  and a key in the mix, 3.41 at the worst (Play lit, beside Edit), 4.1 or
+  more on the rest. The orchid between is 3:1 or more against the white
+  and the near-black. A focused desk key, well, tab, dial, unit key or
+  light is raised above its neighbours (`z-index: 1` in `style.css`, which
+  moves nothing), since a key 4 px away would otherwise cover the outer
+  band, Play's under Edit. Not met, found by a scan of every control and
+  not tested: a control faded or held, whose ring fades with it, and a
+  rack unit's light, its round keys and the rack's tabs, where a frame
+  cuts the ring or lies over it. It is drawn as shadows, so nothing
   moves, the control's outline made transparent (forced colours, which drop
   shadows, repaint the outline: not tested). The focus never writes `box-shadow`:
   it sets `--glass-ring`, and each focusable control's shadow in Glass

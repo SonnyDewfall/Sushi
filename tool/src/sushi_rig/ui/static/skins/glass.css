@@ -109,11 +109,13 @@
   --knob-ring: rgba(95, 224, 255, .55);
   /* The focus ring: three bands, white, orchid and near-black, from the
      control outward, where the page's amber was lost in a lit key's sun
-     and a ring of orchid alone in a coral key's glow. Whatever a band lies
-     on, the glass, the sea, a key's face or its glow, the white or the
-     near-black is 3:1 or more against it, and the orchid between them is
-     3:1 or more against both (tests/test_ui_skins.py, measured on the page
-     as drawn). */
+     and a ring of orchid alone in a coral key's glow. At every point round
+     a focused control, one band or another, as drawn, is 3:1 or more
+     against what it covers there (3.41 at the worst, on Play lit, Edit's
+     neighbour), and the orchid between is 3:1 or more against the white
+     and the near-black (tests/test_ui_skins.py, measured band by band on
+     the page as drawn). A focused key is raised above its neighbours by
+     style.css, so a key 4 px away does not cover the outer band. */
   --orchid: #B82BD9;
   --orchid-ink: #12051A;
 }

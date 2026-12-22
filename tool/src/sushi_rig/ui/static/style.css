@@ -732,6 +732,11 @@ html.on-desk .visualiser-settings { display: none; }
 }
 .desk-key:disabled { opacity: var(--fade); cursor: default; }
 .desk-key:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* A focused control is drawn above those beside it (a flex or grid item, or
+   one placed, takes a z-index; nothing moves), so a ring a skin draws as a
+   shadow, Glass's, 6 px out, is not under a key 4 px away. */
+.desk-key:focus-visible, button.desk-well:focus-visible, .desk-tab:focus-visible, .desk-dial:focus-visible,
+.desk-unit-key:focus-visible, .desk-light:focus-visible, .desk-panel-tab:focus-visible { z-index: 1; }
 .desk-key.lit { color: var(--on-accent); }
 
 /* Rig: the rig's name and its state, between the places of its keys. */
