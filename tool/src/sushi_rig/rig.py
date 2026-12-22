@@ -48,7 +48,7 @@ from .paths import checkout_root, log_dir, recorder_socket, runtime_dir, state_p
 from .procs import (
     HUNG_STEPS, SHUTDOWN_STEPS, pgid_alive, pid_alive, port_is_open, stop_group, stop_signals_preexec, wait_for_grpc,
 )
-from .qpwgraph import QPWGRAPH_ATTEMPTS, patchbay_argument, start_qpwgraph
+from .qpwgraph import QPWGRAPH_ATTEMPTS, QPWGRAPH_SETTLE, keep_qpwgraph, launch_qpwgraph, patchbay_argument
 from .state import RETIRED_CHILDREN, clear_state, is_real_id, liveness, read_state, write_state
 
 DEFAULT_CONFIG_NAME = "electric_board"
@@ -60,6 +60,11 @@ GRPC_PORT = 51051
 # anything that ignores the polite one.
 # How long to wait for Sushi's gRPC to start accepting connections.
 GRPC_TIMEOUT = 15.0
+
+# How often `_replay_amp` asks whether Carla's OSC port is up: a local
+# connect, cheap, and the knobs are sent that much sooner (the rig review's
+# C2).
+CARLA_OSC_POLL = 0.05
 
 # The buffer size the rig asks PipeWire for, in samples at the graph rate.
 #
@@ -863,6 +868,22 @@ def qpwgraph_problem(root: Path) -> str:
     )
 
 
+def qpwgraph_retry_line(attempt: int, status: int | None) -> str:
+    """The agent's log line for one more qpwgraph start (#14). Pure."""
+    return (f"qpwgraph exited (status {status}) within {QPWGRAPH_SETTLE:g} s of starting; "
+            f"starting it again, attempt {attempt} of {QPWGRAPH_ATTEMPTS}")
+
+
+def qpwgraph_kept_problem(statuses: list[int | None]) -> str:
+    """What `up` warns of when qpwgraph stayed up only after a retry: the
+    attempt it took and why the ones before went (#14). Pure."""
+    attempt = len(statuses) + 1
+    which = "the first" if attempt == 2 else f"the first {attempt - 1}"
+    went = ", ".join(str(s) for s in statuses)
+    return (f"qpwgraph stayed up on attempt {attempt} of {QPWGRAPH_ATTEMPTS}: {which} exited "
+            f"(status {went}) within {QPWGRAPH_SETTLE:g} s of starting (#14)")
+
+
 def startup_exit_problem(name: str, returncode: int | None, logs: Path) -> str:
     """What to say about a child that started and then exited before the rig
     was up. The amp gets more, because its absence is a sound, not a silence."""
@@ -965,25 +986,43 @@ def start_children(
     env: dict[str, str],
     logs: Path,
     spawn: Callable[..., subprocess.Popen],
-    start_qpwgraph: Callable[..., "subprocess.Popen | None"],
+    launch_qpwgraph: Callable[..., "subprocess.Popen | None"],
+    keep_qpwgraph: Callable[..., "subprocess.Popen | None"],
     sushi_ready: Callable[["Callable[[], bool] | None"], bool],
     link_problems: Callable[[list, Path, set, bool], list[str]],
     replay_amp: Callable[[dict[str, float]], None],
     on_start: Callable[[str, subprocess.Popen, Path], None] = lambda name, proc, log: None,
     step: Callable[[str], None] = lambda doing: None,
     abandoned: Callable[[], bool] = lambda: False,
+    say: Callable[[str], None] = lambda line: None,
+    qpwgraph_attempts: Callable[[int], None] = lambda attempts: None,
 ) -> tuple[dict[str, subprocess.Popen], list[str], str | None]:
     """Start the planned children, in order, with every check a start makes:
     `(the children started, the problems to warn of, the failure that stopped
     the start or None)`. Blocking.
 
     The one start routine (#29): the forked supervisor runs it in its own
-    process, and the agent runs it in a worker thread with `spawn` and
-    `start_qpwgraph` bound to the group it holds. What a start checks, and in
+    process, and the agent runs it in a worker thread with `spawn`,
+    `launch_qpwgraph` and `keep_qpwgraph` bound to the group it holds. What a start checks, and in
     what order, therefore cannot drift between the two, as it had begun to.
 
-    `on_start` hears each child as it starts, so the agent watches it from the
-    first moment; `step` hears what is being done, for the agent to say what
+    qpwgraph is started first and believed later (the rig review's C2):
+    `launch_qpwgraph` starts one and returns at once, the rest of the rig is
+    started and Sushi's gRPC waited for meanwhile, and then `keep_qpwgraph`
+    waits out what is left of its settle and starts it again if it died. Its
+    1.5 s watch for #14 overlaps the rest of the start instead of coming
+    before it. Its patchbay is activated, so the links of children that came
+    up first are made when it does (from qpwgraph's `-a`; not yet watched on
+    the rig). It is handed on once kept; a start that fails or is abandoned
+    before then hands it on as it is, to be stopped with the rest.
+
+    A qpwgraph started again is said as it is (`say`, a line in the agent's
+    log), and how many attempts it took is handed on once known
+    (`qpwgraph_attempts`, for the play log's start event); one kept after a
+    retry is a warning too, so `up` says it whichever way it ran.
+
+    `on_start` hears each child as it starts (qpwgraph once kept), so the
+    agent watches it from the first moment; `step` hears what is being done, for the agent to say what
     was still running if it gives up waiting; `abandoned` is asked after each
     process starts, and once it says yes nothing more is started, and what was
     started last is stopped (the agent has torn the rest down by then).
@@ -991,6 +1030,8 @@ def start_children(
     root = launch.root
     procs: dict[str, subprocess.Popen] = {}
     problems: list[str] = []
+    # A qpwgraph started and not yet kept: (its plan entry, the process, when).
+    unkept: tuple[dict[str, Any], subprocess.Popen, float] | None = None
 
     def started(name: str, proc: subprocess.Popen, log: Path) -> bool:
         if abandoned():
@@ -1001,18 +1042,28 @@ def start_children(
         on_start(name, proc, log)
         return True
 
+    def given_up(failure: str) -> tuple[dict[str, subprocess.Popen], list[str], str]:
+        # A qpwgraph not kept yet is handed on as it is, to be stopped with
+        # the rest (or killed here, the start being abandoned). One that has
+        # exited already is handed on too, as it was before it was watched
+        # meanwhile: its exit is said with the failure, as part of what went
+        # wrong in that start (`test_a_child_that_exits_during_a_failed_start_
+        # is_the_failures_not_a_crash`).
+        if unkept is not None:
+            started("qpwgraph", unkept[1], logs / "qpwgraph.log")
+        return procs, problems, failure
+
     for child in launch.children:
         if abandoned():
-            return procs, problems, "abandoned"
+            return given_up("abandoned")
         name = child["name"]
         if name == "qpwgraph":
             step("starting qpwgraph, clearing any it finds first")
-            proc = start_qpwgraph(child, root, env, logs)
+            proc = launch_qpwgraph(child, root, env, logs)
             if proc is None:
                 problems.append(qpwgraph_problem(root))
                 continue
-            if not started(name, proc, logs / "qpwgraph.log"):
-                return procs, problems, "abandoned"
+            unkept = (child, proc, time.monotonic())
             continue
         step(f"starting {name}")
         try:
@@ -1021,9 +1072,9 @@ def start_children(
             if child["optional"]:
                 problems.append(f"{name} did not start ({exc})")
                 continue
-            return procs, problems, f"{name} did not start: {exc}"
+            return given_up(f"{name} did not start: {exc}")
         if not started(name, proc, log):
-            return procs, problems, "abandoned"
+            return given_up("abandoned")
 
     sushi_proc = procs.get("sushi")
     alive = (lambda: sushi_proc.poll() is None) if sushi_proc else None
@@ -1034,9 +1085,37 @@ def start_children(
             if sushi_proc and sushi_proc.poll() is not None
             else f"Sushi's gRPC never came up on {GRPC_HOST}:{GRPC_PORT}"
         )
-        return procs, problems, f"{why} — see {logs / 'sushi.log'}"
+        return given_up(f"{why} — see {logs / 'sushi.log'}")
     if abandoned():
-        return procs, problems, "abandoned"
+        return given_up("abandoned")
+    if unkept is not None:
+        child, proc, since = unkept
+        unkept = None
+        step("keeping qpwgraph: seeing it stay up, and starting it again if it died")
+        statuses: list["int | None"] = []
+
+        def retried(attempt: int, status: "int | None") -> None:
+            statuses.append(status)
+            say(qpwgraph_retry_line(attempt, status))
+
+        kept = keep_qpwgraph(proc, child, root, env, logs, since=since, retried=retried)
+        if not abandoned():  # else the next step may have begun, and the count is its own
+            qpwgraph_attempts(1 + len(statuses))
+        if kept is None:
+            problems.append(qpwgraph_problem(root))
+        else:
+            if statuses:
+                problems.append(qpwgraph_kept_problem(statuses))
+            started("qpwgraph", kept, logs / "qpwgraph.log")  # killed, if given up meanwhile
+        # In the plan's place, as before: the forked supervisor's state file
+        # lists it first (the agent's orders its own, `Held.add`).
+        order = [entry["name"] for entry in launch.children]
+        for name in sorted(procs, key=lambda n: order.index(n) if n in order else len(order)):
+            procs[name] = procs.pop(name)
+    if abandoned():
+        # Given up while qpwgraph was kept (its retries take up to 3 s): no
+        # links to wait for in a rig torn down.
+        return given_up("abandoned")
 
     # A child that starts and *then* exits was, until this check, silent.
     # Popen succeeding only means the binary existed; Carla dying a second
@@ -1142,7 +1221,8 @@ def _supervise(launch: "Launch", *, ready_w: int) -> None:
         # The module's names, looked up now, so a test that stands one in
         # (the real-fork tests do) has it reach the routine.
         procs, problems, failure = start_children(
-            launch, env=env, logs=logs, spawn=spawn_child, start_qpwgraph=start_qpwgraph,
+            launch, env=env, logs=logs, spawn=spawn_child, launch_qpwgraph=launch_qpwgraph,
+            keep_qpwgraph=keep_qpwgraph,
             sushi_ready=sushi_ready, link_problems=link_problems, replay_amp=_replay_amp,
         )
         if failure is not None:
@@ -1329,7 +1409,7 @@ def _replay_amp(values: dict[str, float], timeout: float = 5.0) -> None:
     while time.monotonic() < deadline:
         if port_is_open("127.0.0.1", CARLA_OSC_PORT):
             break
-        time.sleep(0.2)
+        time.sleep(CARLA_OSC_POLL)
     else:
         raise RuntimeError("Carla's OSC server never came up")
 
