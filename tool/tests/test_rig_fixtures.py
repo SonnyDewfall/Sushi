@@ -39,12 +39,13 @@ import pytest
 import rig_fixtures
 import yaml
 from rig_fixtures import (
-    COMMITTED, COMMITTED_MACHINE, FIXTURES, FROZEN, FROZEN_MACHINE, STRAY, committed, committed_that, compiled,
-    frozen, frozen_files, frozen_names, valid, valid_committed,
+    COMMITTED, COMMITTED_MACHINE, FIXTURES, FROZEN, FROZEN_LAPTOP, FROZEN_MACHINE, FROZEN_PATCHBAY, LIVE_MACHINES,
+    LIVE_PATCHBAY, STRAY, committed, committed_that, compiled, frozen, frozen_files, frozen_names, valid,
+    valid_committed,
 )
 
 from sushi_rig import rig, rigfile
-from sushi_rig.machine import MachineSpec
+from sushi_rig.machine import MachineError, MachineSpec
 from sushi_rig.patchbay import parse_patchbay, patchbay_for
 from sushi_rig.paths import checkout_root
 
@@ -79,7 +80,7 @@ def _wired(xml: str, channels: list[str], name: str) -> None:
 # The committed rigs: valid, and nothing else asked
 # --------------------------------------------------------------------------- #
 
-@pytest.mark.committed_rigs  # with the tests it keeps from being vacuous, in the rigs job (22 Dec)
+@pytest.mark.rig_setup  # with the tests it keeps from being vacuous, in the rigs job (22 Dec)
 def test_there_are_committed_rigs():
     """Not vacuous. With config/rigs/ emptied, every test over the committed
     rigs has no cases and the suite passed, 444 tests lighter and none the
@@ -99,7 +100,7 @@ def test_the_frozen_rigs_are_the_eleven():
     ]
 
 
-@pytest.mark.committed_rigs
+@pytest.mark.rig_setup
 @pytest.mark.parametrize("path", committed(), ids=lambda p: p.stem)
 def test_every_committed_rig_parses_compiles_and_wires(path):
     """The whole of what the fast suite asks of a rig in config/rigs/ by
@@ -129,7 +130,7 @@ def test_every_committed_rig_parses_compiles_and_wires(path):
 
 @needs_sushi
 @pytest.mark.slow
-@pytest.mark.committed_rigs  # takes its cases from config/rigs/ (rig_fixtures.committed_that): Sonny's, and they change
+@pytest.mark.rig_setup  # takes its cases from config/rigs/ (rig_fixtures.committed_that): Sonny's, and they change
 @pytest.mark.parametrize("path", valid_committed(), ids=lambda p: p.stem)
 def test_every_parameter_a_committed_rig_names_is_one_its_plugin_has(path, tmp_path):
     """`verify`'s names check, against Sushi's own list of each plugin's
@@ -176,11 +177,16 @@ def _absent_from_plugins(config: dict) -> str:
             "scripts/build-rubberband4.sh, docs/reference/plugins.md)")
 
 
-def test_the_committed_machine_file_is_a_machine_file():
+@pytest.mark.parametrize("path", [
+    pytest.param(FROZEN_LAPTOP, id="frozen"),
+    pytest.param(COMMITTED_MACHINE, id="live", marks=pytest.mark.rig_setup)])
+def test_the_committed_machine_file_is_a_machine_file(path):
     """The committed rigs are wired against it, so it is held to what they
     are: valid, and nothing pinned of what it holds. (The tests that know a
-    port's name read the frozen copy.)"""
-    machine = MachineSpec.load(COMMITTED_MACHINE)
+    port's name read the frozen copy.) `frozen`: the laptop's file as it was
+    frozen with the tests (22 Dec 2026), which gates; `live`: machines/ as it
+    is, in the non-blocking job."""
+    machine = MachineSpec.load(path)
     assert machine.validate() == []
     assert machine.role_ports(), "no role names a port"
 
@@ -284,6 +290,10 @@ def test_every_frozen_rig_is_still_a_rig(name, frozen_root, tmp_path):
 # under `meta:`, taken out when the format dropped the field (#143,
 # 2026-11-26, rigfile.RETIRED_META); every other byte as frozen.
 CHECKSUMS = {
+    # The machine's set-up, from master at 616b21a (2026-12-22): its
+    # machines/ laptop file and Patchbay/rig.qpwgraph, byte for byte.
+    "setup/laptop.yaml": "fc9188a2282544b8a7ce98f3cd792083fb64c6734901017ae7825b4043788e9b",
+    "setup/rig.qpwgraph": "75fe1e5be23e0e88c32ea9383327b0e1edbf805e075233f955180172c7697544",
     "machines/sonny-dewfall-XPS-9320.yaml": "f90c8f537dae347caf32ff648d2b3ac1f72a7d3fd4d15f1113a1bc431631f82a",
     "rigs/accustomed.yaml": "5a861c692c874d0cda2a7dbd770577303c54bf9b2d900235a8ae2de300fb3d13",
     "rigs/electric-chorus-2.yaml": "b717955b7c456769a64c9e9f28dc620f280fac0dea0bbfe34484326026d359f5",
@@ -375,7 +385,7 @@ def _strays_made(read) -> list[tuple[str, str, str]]:
     before = len(STRAY)
     try:
         read()
-    except (OSError, rig.RigError, rigfile.RigFileError):
+    except (OSError, rig.RigError, rigfile.RigFileError, MachineError):
         pass
     made = STRAY[before:]
     del STRAY[before:]
@@ -418,10 +428,36 @@ def test_the_guard_sees_config_rigs_read_by_any_spelling_and_through_code_given_
         "rigs_to_check(ROOT)": lambda: rigs_to_check(ROOT),
     }
     if committed():  # it asks whether the file is there before it opens it
-        ways["compile_named_rig(name, ROOT)"] = lambda: rig.compile_named_rig(Path(name).stem, ROOT, COMMITTED_MACHINE)
+        ways["compile_named_rig(name, ROOT)"] = lambda: rig.compile_named_rig(Path(name).stem, ROOT, FROZEN_MACHINE)
     for way, read in ways.items():
         made = _strays_made(read)
         assert made and all(path.startswith(os.path.realpath(COMMITTED)) for _, path, _ in made), way
+
+
+@pytest.mark.parametrize("live, name", [(LIVE_MACHINES, COMMITTED_MACHINE.name),
+                                        (LIVE_PATCHBAY, "rig.qpwgraph")], ids=["machines", "Patchbay"])
+def test_the_guard_sees_the_machines_own_set_up_read(monkeypatch, live, name):
+    """machines/ and Patchbay/ (22 Dec 2026), as config/rigs/: each machine
+    the rig runs on has its own, so an unmarked test that reads either is
+    failed. Opened, listed, through code, and by a relative path. (A name
+    that is not there is a read all the same: the open is heard first. So
+    this holds on a checkout with neither folder, as on another machine.)"""
+    real = os.path.realpath(live)
+    ways = {
+        "opened": lambda: (live / name).read_bytes(),
+        "listed": lambda: sorted(live.iterdir()),
+        "a string": lambda: open(os.path.join(str(ROOT), live.name, name)).close(),
+        "through code": lambda: (MachineSpec.load(live / name) if live == LIVE_MACHINES
+                                 else parse_patchbay((live / name).read_text())),
+    }
+    for way, read in ways.items():
+        made = _strays_made(read)
+        assert made and all(path.startswith(real) for _, path, _ in made), way
+    monkeypatch.chdir(ROOT)
+    made = _strays_made(lambda: open(os.path.join(live.name, name)).close())
+    assert [event for event, _, _ in made] == ["open"] and made[0][1] == os.path.join(real, name)
+    # and their frozen copies are let be
+    assert _strays_made(lambda: (FROZEN_LAPTOP.read_text(), FROZEN_PATCHBAY.read_text())) == []
 
 
 def test_the_guard_sees_a_relative_path_read_from_inside_the_folder(monkeypatch):
@@ -483,7 +519,7 @@ def test_the_guard_leaves_the_frozen_rigs_a_copy_of_them_and_the_readers_alone(f
     assert _strays_made(reads) == []
 
 
-@pytest.mark.committed_rigs
+@pytest.mark.rig_setup
 def test_a_test_marked_as_reading_the_committed_rigs_may():
     before = len(STRAY)
     for path in committed():
@@ -496,4 +532,4 @@ def test_a_stray_read_is_said_with_the_line_that_made_it_and_what_to_do_instead(
     made = _strays_made(lambda: (COMMITTED / _a_committed_name()).read_text())
     message = rig_fixtures.said(made)
     assert "test_rig_fixtures.py:" in message and "config/rigs/" in message
-    assert "rig_fixtures.frozen" in message and "committed_rigs" in message
+    assert "rig_fixtures.frozen" in message and "rig_setup" in message

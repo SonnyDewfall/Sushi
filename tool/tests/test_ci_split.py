@@ -27,7 +27,7 @@ from test_ci_rig_python import CI, CONTAINER, browser_job, fast_job, step
 from sushi_rig.paths import checkout_root
 
 TOOL = checkout_root() / "tool"
-RIGS = checkout_root() / ".github" / "workflows" / "rigs.yml"
+RIGS = checkout_root() / ".github" / "workflows" / "rig-setup.yml"
 TESTS = TOOL / "tests"
 
 # Each job's pytest run, read from the workflows; the job that can run each
@@ -53,7 +53,7 @@ def selections() -> dict[str, str]:
         FAST: _marker_expression(step(fast_job(), "Run the fast test suite")["run"]),
         BROWSER_JOB: _marker_expression(step(browser_job(), "Run the browser tests")["run"]),
         CONTAINER_JOB: _marker_expression(container),
-        RIGS_JOB: _marker_expression(step(rigs_job(), "The committed rigs' tests")["run"]),
+        RIGS_JOB: _marker_expression(step(rigs_job(), "The rig set-up's tests")["run"]),
     }
 
 
@@ -74,7 +74,7 @@ KINDS = {
     "test_slow": ["slow"],
     "test_browser": [BROWSER],
     "test_slow_browser": ["slow", BROWSER],
-    # Sonny's rigs' tests, of every kind (22 Dec 2026): rigs.yml's alone.
+    # Sonny's rigs' tests, of every kind (22 Dec 2026): rig-setup.yml's alone.
     "test_committed": [COMMITTED_RIGS],
     "test_committed_slow": [COMMITTED_RIGS, "slow"],
     "test_committed_browser": [COMMITTED_RIGS, BROWSER],
@@ -116,7 +116,7 @@ def test_every_kind_of_test_runs_in_a_job_that_can_run_it(selected):
         "test_slow": {CONTAINER_JOB},
         "test_browser": {BROWSER_JOB},
         "test_slow_browser": {CONTAINER_JOB},
-        # The committed rigs' tests run in rigs.yml's job and in no gating
+        # The rig set-up's tests run in rig-setup.yml's job and in no gating
         # one, whatever else they are: config/rigs/ is Sonny's and changes.
         "test_committed": {RIGS_JOB},
         "test_committed_slow": {RIGS_JOB},
@@ -348,7 +348,7 @@ def test_the_rigs_job_builds_the_image_rig_container_builds():
     assert rigs["env"] == container["env"] and rigs["permissions"] == container["permissions"]
     assert rigs_job()["runs-on"] == slow["runs-on"]
     ours, theirs = rigs[True], container[True]  # YAML 1.1 reads the `on:` key as True
-    assert set(ours["pull_request"]["paths"]) == set(theirs["pull_request"]["paths"]) | {".github/workflows/rigs.yml"}
+    assert set(ours["pull_request"]["paths"]) == set(theirs["pull_request"]["paths"]) | {".github/workflows/rig-setup.yml"}
     assert ours["push"] == theirs["push"] and "workflow_dispatch" in ours
 
 
@@ -380,13 +380,13 @@ def _fake_docker(tmp_path, log: str, status: int):
 def test_a_broken_rig_fails_the_rigs_job_naming_it(tmp_path):
     """The run step, as the workflow has it: a failing run is an error
     annotation that names each failed test, the rig in its id."""
-    script = step(rigs_job(), "The committed rigs' tests")["run"]
+    script = step(rigs_job(), "The rig set-up's tests")["run"]
     failed = "FAILED tests/test_rig_fixtures.py::test_every_committed_rig_parses_compiles_and_wires[broken] - boom"
     env = _fake_docker(tmp_path, f"..F\n{failed}\n1 failed, 2 passed\n", 1)
     done = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True,
                           timeout=60)
     assert done.returncode == 1, done
-    assert "::error title=A committed rig fails its checks (non-blocking)::" in done.stdout
+    assert "::error title=The rig set-up fails its checks (non-blocking)::" in done.stdout
     assert "parses_compiles_and_wires[broken]" in done.stdout.split("::error", 1)[1]
     env = _fake_docker(tmp_path, "...\n3 passed\n", 0)
     done = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True,
@@ -395,9 +395,9 @@ def test_a_broken_rig_fails_the_rigs_job_naming_it(tmp_path):
 
 
 def test_the_rigs_job_fails_on_any_skip(tmp_path):
-    check = step(rigs_job(), "No committed rig test skipped")
+    check = step(rigs_job(), "No rig set-up test skipped")
     assert check["if"] == "${{ !cancelled() && (steps.rigs.outcome == 'success' || steps.rigs.outcome == 'failure') }}"
-    assert step(rigs_job(), "The committed rigs' tests")["id"] == "rigs"
+    assert step(rigs_job(), "The rig set-up's tests")["id"] == "rigs"
 
     def run(log):
         here = tmp_path / str(len(list(tmp_path.iterdir())))
@@ -407,14 +407,14 @@ def test_the_rigs_job_fails_on_any_skip(tmp_path):
         return subprocess.run(["bash", "-e", "-c", check["run"]], cwd=here, capture_output=True, text=True, timeout=60)
 
     skipped = run("s.\nSKIPPED [1] tests/test_stereo.py:40: needs the Sushi binary\n1 passed, 1 skipped\n")
-    assert skipped.returncode == 1 and "::error title=Committed rig tests were skipped::" in skipped.stdout
+    assert skipped.returncode == 1 and "::error title=Rig set-up tests were skipped::" in skipped.stdout
     assert run(None).returncode == 1
     assert run("..\n2 passed\n").returncode == 0
 
 
 def test_the_default_run_leaves_the_committed_rigs_out_and_m_names_them_in():
-    """conftest: no `-m`, or one that does not name `committed_rigs`, leaves
-    them out; `-m committed_rigs` runs them, and only them."""
+    """conftest: no `-m`, or one that does not name `rig_setup`, leaves
+    them out; `-m rig_setup` runs them, and only them."""
     target = "tests/test_rig_fixtures.py"
     marked = set(_collect("-m", COMMITTED_RIGS, target))
     default = set(_collect(target))
@@ -437,29 +437,39 @@ def pytest_collection(session):
     sys.path.insert(0, os.environ["RIGS_STANDIN_TESTS"])
     import rig_fixtures
 
-    rig_fixtures.COMMITTED = Path(os.environ["RIGS_STANDIN"])
+    standin = Path(os.environ["RIGS_STANDIN"])
+    rig_fixtures.COMMITTED = standin / "rigs"
+    rig_fixtures.LIVE_MACHINES = standin / "machines"
+    rig_fixtures.LIVE_PATCHBAY = standin / "Patchbay"
+    rig_fixtures.COMMITTED_MACHINE = standin / "machines" / rig_fixtures.COMMITTED_MACHINE.name
 """
 
 
 @pytest.mark.slow
-def test_what_the_gating_jobs_run_does_not_follow_config_rigs(tmp_path):
-    """The whole suite less `committed_rigs`, collected with the committed
-    rigs as they are, with none, and with eleven others under other names
-    (the frozen set): the same tests, case for case. So a test that takes
-    cases from config/rigs/ and lacks the marker fails here, whichever rigs
-    there are, rather than in a gating job the day a rig changes. (The guard
-    catches a read inside a test; a read at import, to parametrize, is
-    `rig_fixtures`' own and allowed, and this is what catches it unmarked.)"""
-    from rig_fixtures import FROZEN
+def test_what_the_gating_jobs_run_does_not_follow_the_rig_set_up(tmp_path):
+    """The whole suite less `rig_setup`, collected with the checkout's own
+    set-up as it is, with none (no rigs, no machine file, no patchbay), and
+    with another's (eleven other rigs under other names, another machine's
+    file, another patchbay): the same tests, case for case. So a test that
+    takes cases from config/rigs/, machines/ or Patchbay/ and lacks the
+    marker fails here, whatever they hold, rather than in a gating job the
+    day one changes or on another machine. (The guard catches a read inside
+    a test; a read at import, to parametrize, is `rig_fixtures`' own and
+    allowed, and this is what catches it unmarked.)"""
+    from rig_fixtures import FIXTURES, FROZEN, FROZEN_MACHINE
 
     plugin = tmp_path / "plugin"
     plugin.mkdir()
     (plugin / "rigs_standin.py").write_text(_STANDIN_PLUGIN)
     none, others = tmp_path / "none", tmp_path / "others"
-    none.mkdir()
-    others.mkdir()
+    for standin in (none, others):
+        for folder in ("rigs", "machines", "Patchbay"):
+            (standin / folder).mkdir(parents=True)
     for path in sorted(FROZEN.glob("*.yaml")):
-        (others / f"other-{path.name}").write_bytes(path.read_bytes())
+        (others / "rigs" / f"other-{path.name}").write_bytes(path.read_bytes())
+    (others / "machines" / "other-host.yaml").write_bytes(FROZEN_MACHINE.read_bytes())
+    (others / "Patchbay" / "rig.qpwgraph").write_bytes((FIXTURES / "patchbay-handmade.qpwgraph").read_bytes())
+
     def collected(standin=None, expression=f"not {COMMITTED_RIGS}", *targets):
         env = dict(os.environ)
         if standin is not None:
@@ -498,7 +508,7 @@ def _commands(path, job: str) -> list[str]:
 
 def test_the_gating_container_job_checks_only_the_frozen_half():
     """No `verify --all` (it reads config/rigs/ alone), and each nulltest is
-    `--all --only frozen`; rigs.yml has the committed half of each."""
+    `--all --only frozen`; rig-setup.yml has the committed half of each."""
     gating = _commands(CONTAINER, "slow")
     assert gating and all(c.startswith("sushi-rig nulltest --all --only frozen ") for c in gating), gating
     assert not [c for c in gating if "verify" in c]

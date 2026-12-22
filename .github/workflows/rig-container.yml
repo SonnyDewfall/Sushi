@@ -2,10 +2,12 @@
 # that need a real Sushi or a system lilv: the pytest suite less the browser
 # tests, and `sushi-rig nulltest --all --only frozen` against the frozen rigs'
 # sound references in tool/tests/fixtures/sound/ (#144). Nothing here reads
-# config/rigs/, Sonny's rigs, which change often (Sonny's decision, 22 Dec
-# 2026): their tests, `verify --all` and their half of nulltest run in
-# rigs.yml, which never blocks a merge. ci.yml runs the fast suite on a bare runner, where
-# the lilv- and Sushi-guarded tests skip; this job is the only place they run.
+# config/rigs/, machines/ or Patchbay/, Sonny's rig set-up, which changes
+# often and differs on each machine the rig runs on (Sonny's decision,
+# 22 Dec 2026): its tests, `verify --all` and the committed rigs' half of
+# nulltest run in rig-setup.yml, which never blocks a merge. ci.yml runs the
+# fast suite on a bare runner, where the lilv- and Sushi-guarded tests skip;
+# this job is the only place they run.
 # The browser tests (marker `browser`) need neither, and run in ci.yml's
 # browser-tests job, which fails on any skip as this one does (review A15).
 # Between the two workflows every test must run somewhere
@@ -104,10 +106,11 @@ jobs:
           # most of this step's time (review A15).
           # PY_COLORS=0: plain skip lines for the `^SKIPPED` check below
           # (a coloured one starts with an escape); read before FORCE_COLOR.
-          # Not the committed rigs' tests (marker `committed_rigs`), which
-          # rigs.yml runs in this image on its own, never blocking a merge:
-          # config/rigs/ is Sonny's and changes often (22 Dec 2026).
-          docker run --rm -e PY_COLORS=0 sushi-rig-ci python -m pytest -rs -m "(not browser or slow) and not committed_rigs" 2>&1 | tee suite.log || status=$?
+          # Not the rig set-up's tests (marker `rig_setup`: config/rigs/,
+          # machines/, Patchbay/), which rig-setup.yml runs in this image on
+          # its own, never blocking a merge: they are Sonny's, change often
+          # and differ from machine to machine (22 Dec 2026).
+          docker run --rm -e PY_COLORS=0 sushi-rig-ci python -m pytest -rs -m "(not browser or slow) and not rig_setup" 2>&1 | tee suite.log || status=$?
           # A null-test render retried after gx_detune_'s known NaN passes, and
           # says so at the end of the run, one `RETRIED-NAN:` line per retry
           # (render.RETRIED_PREFIX, conftest); this puts it on the check run
@@ -133,7 +136,7 @@ jobs:
           fi
 
       # No `verify --all` here: it checks config/rigs/ alone, Sonny's rigs,
-      # which since 22 Dec 2026 no gating job reads. rigs.yml runs it.
+      # which since 22 Dec 2026 no gating job reads. rig-setup.yml runs it.
 
       # #40: a change in the rig's sound fails the build. References are
       # calibrated in this container -- decided 2026-10-30, because a check CI
@@ -144,7 +147,7 @@ jobs:
       # the v1 configs' (`.v1-mono`) are held exactly: a change of sound, a
       # missing reference or an orphan fails, as does a render that is NaN,
       # silent or one-sided. `--only frozen` (22 Dec 2026): the committed
-      # rigs, config/rigs/, are the other half, rendered by rigs.yml, where
+      # rigs, config/rigs/, are the other half, rendered by rig-setup.yml, where
       # a rig changed since its reference is STALE, a warning, with its
       # candidate attached; nothing of config/rigs/ is read here.
       #

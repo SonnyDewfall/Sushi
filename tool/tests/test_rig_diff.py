@@ -58,14 +58,14 @@ COMMITTED_COMPILED = {path.stem: config for path, config in committed_that(compi
 SETS = {"frozen": COMPILED, "committed": COMMITTED_COMPILED}
 EVERY_PAIR = [(where, a, b) for where, rigs in SETS.items() for a, b in itertools.permutations(sorted(rigs), 2)]
 EVERY_PAIR_IDS = [f"{where}:{a}->{b}" for where, a, b in EVERY_PAIR]
-# The committed set's cases are `committed_rigs`: they run in the rigs job,
+# The committed set's cases are `rig_setup`: they run in the rigs job,
 # not the gating ones, since config/rigs/ is Sonny's and changes (22 Dec).
-COMMITTED_CASE = pytest.mark.committed_rigs
+COMMITTED_CASE = pytest.mark.rig_setup
 
 
 def _cases(where_first: list[tuple], ids: list[str]) -> list:
     """`where_first` (each case's first item is the set it is of) as params,
-    the committed set's marked `committed_rigs`."""
+    the committed set's marked `rig_setup`."""
     return [pytest.param(*case, id=i, marks=[COMMITTED_CASE] if case[0] == "committed" else [])
             for case, i in zip(where_first, ids)]
 
@@ -959,7 +959,7 @@ def _adds_with_a_copy(where):
     return [s for s in adds if "copy" in s.args]
 
 
-@pytest.mark.committed_rigs  # the committed pairs' half of the test above, split from it on 22 Dec
+@pytest.mark.rig_setup  # the committed pairs' half of the test above, split from it on 22 Dec
 def test_a_committed_pairs_add_names_its_copy_as_the_routes_take_it():
     """What the test above asks of an add with a copy, of config/rigs/'s
     pairs, which it asked of them too until they moved to the rigs job. Not

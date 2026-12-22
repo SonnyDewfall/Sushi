@@ -12307,25 +12307,38 @@ undoer checks again, so only `GET /undo`'s `can` showed it). Both are now
 killed, with 13 mutants for the review's fixes and the first slice's 19
 again. *(2026-12-22)*
 
-**Sonny's rigs no longer gate a merge.** `config/rigs/` changes often, so
-the tests marked `committed_rigs` now run in a job of their own, `rigs.yml`
-("your rigs (non-blocking)"), and in no job that gates a merge (Sonny's
-decision, 22 Dec). That job builds the same image as `rig-container.yml`
-and runs every such test, slow and browser ones too. It fails on any skip,
-and a failure is a red check with an annotation naming each failed test,
-and so the rig. It is a workflow of its own, not `continue-on-error`, which
-would show it green. `conftest.py` leaves the marker out of any run whose
-`-m` does not name it, so plain `pytest` runs without them, and each gating
-job's `-m` also says `not committed_rigs`. A test that took its cases from
-both the committed rigs and the frozen ones is split so its frozen cases
-still gate: the pairs and sets of `test_rig_diff.py`, the copies to stereo,
-and the frozen-rigs check of `test_rig_fixtures.py`. Before this, nine
-tests with cases from `config/rigs/` were unmarked: the probes' two, three
-of `test_stereo.py`, the detune spread, a mix step, the plugin-parameter
-check, and the pairs. The container's two commands are split the same
-way. `verify --all` checks `config/rigs/` alone, so it moved to `rigs.yml`.
-`nulltest` has a new `--only frozen|committed`, and `--all` alone is still
-both halves. The gating job runs `--only frozen` (the frozen rigs and any
-v1 config), which reads nothing of `config/rigs/`, and `rigs.yml` runs
-`--only committed`, with its STALE and orphan warnings. Each half's orphan
-check looks only at its own references. *(2026-12-22)*
+**Sonny's rig set-up no longer gates a merge.** The rigs of `config/rigs/`
+change often, and the machine file (`machines/`) and qpwgraph patchbay
+(`Patchbay/`) will differ on each machine the rig runs on, so the gating
+run no longer depends on any of them (Sonny's decision, 22 Dec, so the rig
+can run on other machines). Tests that check them as they are now carry one
+marker, `rig_setup` (it was `committed_rigs`, rigs only), and run in a job
+of their own, `rig-setup.yml` ("your rig set-up (non-blocking)"), and in no
+job that gates a merge. That job builds the same image as
+`rig-container.yml` and runs every such test, slow and browser ones too. It
+fails on any skip, and a failure is a red check with an annotation naming
+each failed test, and so the rig or file. It is a workflow of its own, not
+`continue-on-error`, which would show it green. `conftest.py` leaves the
+marker out of any run whose `-m` does not name it, so plain `pytest` runs
+without them, and each gating job's `-m` also says `not rig_setup`. Tests
+that need a machine file or patchbay they know now read frozen copies,
+`tests/fixtures/setup/laptop.yaml` and `setup/rig.qpwgraph`, checksummed
+with the other frozen files; where a test also checked the live file, it
+keeps a marked live case beside the frozen one. The guard now also fails an
+unmarked test that reads `machines/` or `Patchbay/`; it failed 48 test
+cases here that read one, among them the agent's own `/machine/roles` and `/doctor`
+reading the laptop's file through the checkout root. A test that took its
+cases from both the committed rigs and the frozen ones is split so its
+frozen cases still gate: the pairs and sets of `test_rig_diff.py`, the
+copies to stereo, and the frozen-rigs check of `test_rig_fixtures.py`.
+Before this, nine tests with cases from `config/rigs/` were unmarked: the
+probes' two, three of `test_stereo.py`, the detune spread, a mix step, the
+plugin-parameter check, and the pairs. The container's two commands are
+split the same way. `verify --all` checks `config/rigs/` alone, so it moved
+to `rig-setup.yml`. `nulltest` has a new `--only frozen|committed`, and
+`--all` alone is still both halves. The gating job runs `--only frozen`
+(the frozen rigs and any v1 config), which reads nothing of the set-up, and
+`rig-setup.yml` runs `--only committed`, with its STALE and orphan
+warnings. Each half's orphan check looks only at its own references. How the
+rig finds its machine file and patchbay at run time is unchanged.
+*(2026-12-22)*

@@ -16,7 +16,7 @@ it; without them those tests skip, and the rest of each file still runs:
 pip install -e "tool[ui-test]" && python -m playwright install chromium
 ```
 
-## The rule about `config/rigs/` and the frozen fixtures
+## The rule about the rig set-up and the frozen fixtures
 
 **A test may fail because the code is wrong, or because a committed rig is
 not a valid rig. It must not fail because a rig changed.** `config/rigs/` is
@@ -39,7 +39,7 @@ conversions of #30 are held to their v1 configs there, and as `convert`
 writes them today; the rig in `config/rigs/` is the one to edit and is not
 compared with the config it came from. A guard keeps this so: every file
 opened and folder listed in the test process is audited, and a test that
-reads `config/rigs/` without the marker `committed_rigs` fails, however the
+reads `config/rigs/` without the marker `rig_setup` fails, however the
 path was spelt and whatever code did the reading (`rig_fixtures.py` says what
 it cannot see). The sound check makes the same split (#144): the frozen rigs'
 references, under `tests/fixtures/sound/`, are what pin the rig's sound and
@@ -47,17 +47,31 @@ fail; a committed rig's reference is compared exactly only while it was made
 from the rig as it is, and a rig changed or added is a warning, not a failure.
 See `nulltest --all` under [CI](#ci).
 
-**The committed rigs' tests do not gate a merge** (Sonny's decision,
-22 Dec 2026). `config/rigs/` changes often, so the tests marked
-`committed_rigs` are a report on Sonny's rigs, not on the code. `conftest.py`
+**The machine file and the patchbay are held the same way** (Sonny's
+decision, 22 Dec 2026, so the rig can run on other machines, each with its
+own machine file and qpwgraph patchbay). A test that knows a port's name, a
+controller's CC or a link reads a frozen copy under `tests/fixtures/`:
+`setup/laptop.yaml` (the laptop's machine file with its FBV board) and
+`setup/rig.qpwgraph` (`Patchbay/rig.qpwgraph`), both as master held them at
+616b21a, or `machines/` above. A test that checks `machines/` or
+`Patchbay/` as they are (that each machine file validates, that the
+patchbay is what `patchbay generate` makes of the machine file) is marked
+`rig_setup`, as the rigs' tests are, and the guard fails any other test
+that reads either folder. One marker for the three: they are one set-up, a
+machine's, run in one job.
+
+**The rig set-up's tests do not gate a merge** (Sonny's decision,
+22 Dec 2026). `config/rigs/` changes often, and `machines/` and `Patchbay/`
+differ from machine to machine, so the tests marked `rig_setup` are a
+report on Sonny's set-up, not on the code. `conftest.py`
 leaves them out of every run whose `-m` does not name the marker, so plain
-`pytest` and every gating CI job (which also say `not committed_rigs` in
+`pytest` and every gating CI job (which also say `not rig_setup` in
 their `-m`) run without them, and their outcome is the same whatever
-`config/rigs/` holds. They run, all of them, slow and browser ones too, in
-`rigs.yml` (see [CI](#ci)). To run them here: `pytest -m committed_rigs`; to
-run everything: `pytest -m "committed_rigs or not committed_rigs"`. A test
-that takes some of its cases from `config/rigs/` and some from the frozen
-set is marked on its committed case alone, so the frozen cases still gate.
+`config/rigs/`, `machines/` and `Patchbay/` hold. They run, all of them, slow and browser ones too, in
+`rig-setup.yml` (see [CI](#ci)). To run them here: `pytest -m rig_setup`; to
+run everything: `pytest -m "rig_setup or not rig_setup"`. A test
+that takes some of its cases from the set-up and some from the frozen
+set is marked on its live case alone, so the frozen cases still gate.
 `tests/test_ci_split.py` holds each job's selection to this.
 
 ## The documentation's links
@@ -89,19 +103,19 @@ workflows because no single runner has everything:
 - `rig-container.yml` builds `ci/Dockerfile` (system lilv, the distro plugins,
   a real Sushi 1.3.0) and runs the whole suite in it **less the browser
   tests** and the committed rigs' (`-m "(not browser or slow) and not
-  committed_rigs"`: a browser test that is also slow needs Sushi and stays
+  rig_setup"`: a browser test that is also slow needs Sushi and stays
   here; there are none), failing the job on any
   `SKIPPED`. That is what makes the first workflow's skips safe.
-- `rigs.yml` builds the same image (its fetch and build steps are
+- `rig-setup.yml` builds the same image (its fetch and build steps are
   `rig-container.yml`'s word for word, held so by `tests/test_ci_split.py`)
-  and runs only the committed rigs' tests (`-m committed_rigs`), failing on
+  and runs only the rig set-up's tests (`-m rig_setup`), failing on
   any skip. **It never blocks a merge**: it is a workflow of its own, so a
-  broken rig shows as a red check, "your rigs (non-blocking)", with an error
-  annotation naming each failed test and so the rig, while the gating
-  checks stay green. Not `continue-on-error`, which would show it green
-  and hide the rig. Master has no required checks; if any are ever set,
+  broken rig or machine file shows as a red check, "your rig set-up
+  (non-blocking)", with an error annotation naming each failed test and so
+  the rig or file, while the gating checks stay green. Not
+  `continue-on-error`, which would show it green and hide what broke. Master has no required checks; if any are ever set,
   this one stays out of them. Every other job's `-m` says
-  `not committed_rigs`, as `conftest.py` does by default.
+  `not rig_setup`, as `conftest.py` does by default.
   `tests/test_ci_split.py` holds the three jobs' selections to running
   every kind of test somewhere that can run it. Its
   plugins include Rubber Band 4.0, built by `scripts/build-rubberband4.sh`,
@@ -114,7 +128,7 @@ workflows because no single runner has everything:
 - The same job runs `nulltest --all --only frozen`, so **a change in the
   code or a plugin that alters the sound fails the build**. `--only frozen`
   is the frozen rigs and any v1 config; `--only committed`, the rigs of
-  `config/rigs/`, is `rigs.yml`'s, with `verify --all` (which checks
+  `config/rigs/`, is `rig-setup.yml`'s, with `verify --all` (which checks
   `config/rigs/` alone), so the gating job reads nothing of `config/rigs/`
   (Sonny's decision, 22 Dec 2026). `--all` alone is both, as before; each
   half's orphan check is its own folder's (a v1 config's references in
@@ -127,7 +141,7 @@ workflows because no single runner has everything:
   channel's level as well as the whole render's, so a channel lost is a
   finding of its own; a silent right channel used to read as only 3 dB down.
   The check runs even when the suite failed. What fails and what warns
-  (#144), the right-hand column in `rigs.yml`, which never blocks a merge:
+  (#144), the right-hand column in `rig-setup.yml`, which never blocks a merge:
 
   | | v1 config, frozen rig | committed rig (`config/rigs/`) |
   |---|---|---|
@@ -167,7 +181,7 @@ workflows because no single runner has everything:
   frozen rigs (`tests/test_rig_fixtures.py`). When the check fails, the job
   calibrates its half afresh and attaches the result
   (`sound-reference-candidates`: in `rig-container.yml` the frozen rigs'
-  under `frozen/`, in `rigs.yml` the committed rigs'; printed in the log). Commit those only if the change was meant; if it was
+  under `frozen/`, in `rig-setup.yml` the committed rigs'; printed in the log). Commit those only if the change was meant; if it was
   not, they are the evidence and the fix is in the config. A frozen rig's new
   reference goes in with its new sha256, in the same commit. A config is rendered whole when Sushi's
   offline frontend can host it, which also checks how its channels mix. One it

@@ -88,7 +88,7 @@ def test_a_copy_follows_each_mono_plugin_and_no_stereo_one():
         "the copy has nothing to set, and is never bypassed by the config"
 
 
-@pytest.mark.parametrize("which", ["frozen", pytest.param("committed", marks=pytest.mark.committed_rigs)])
+@pytest.mark.parametrize("which", ["frozen", pytest.param("committed", marks=pytest.mark.rig_setup)])
 def test_every_committed_guitar_chain_gets_its_copies(which):
     """Of the frozen rigs, which are known to hold both plugins
     (rig_fixtures.py); and, as `committed` (in the rigs job since 22 Dec,

@@ -23,7 +23,7 @@ from sushi_rig.paths import checkout_root
 from sushi_rig.render import RETRIED, RETRIED_PREFIX
 
 WORKFLOW = checkout_root() / ".github" / "workflows" / "rig-container.yml"
-RIGS_WORKFLOW = checkout_root() / ".github" / "workflows" / "rigs.yml"
+RIGS_WORKFLOW = checkout_root() / ".github" / "workflows" / "rig-setup.yml"
 TESTS = Path(__file__).parent
 
 
@@ -34,7 +34,7 @@ def _patterns(workflow=WORKFLOW) -> list[str]:
 
 def test_the_workflow_counts_only_the_prefixed_lines():
     """Retries: one count for the suite's log, one for nulltest's. And, in
-    rigs.yml, which renders the committed rigs (22 Dec 2026), its nulltest's
+    rig-setup.yml, which renders the committed rigs (22 Dec 2026), its nulltest's
     retries and its two warnings (#144, test_sound_refs.py), once each."""
     from sushi_rig.nulltest import ORPHAN_PREFIX, STALE_PREFIX
 
@@ -83,7 +83,7 @@ def test_the_spread_table_is_left_out_unless_asked_for():
             # The committed rigs' test selected too, which the default run
             # leaves out as well (22 Dec 2026): the count is the spread's.
             [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider",
-             "-m", "committed_rigs or not committed_rigs", str(TESTS / "test_render_spread.py")],
+             "-m", "rig_setup or not rig_setup", str(TESTS / "test_render_spread.py")],
             capture_output=True, text=True, cwd=TESTS.parent, env=env,
         )
         return result.stdout

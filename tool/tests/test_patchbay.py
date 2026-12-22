@@ -27,7 +27,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from rig_fixtures import FROZEN_MACHINE, frozen
+from rig_fixtures import FROZEN_LAPTOP, FROZEN_MACHINE, FROZEN_PATCHBAY, FROZEN_SRC, LIVE_MACHINES, frozen
 
 from sushi_rig import cli, patchbay
 from sushi_rig.amp import amp_patchbay
@@ -50,6 +50,12 @@ from sushi_rig.paths import checkout_root
 from sushi_rig.spec import RigSpec, TrackSpec
 
 COMMITTED = checkout_root() / "Patchbay" / "rig.qpwgraph"
+# The tests of the committed patchbay take it twice (22 Dec 2026): frozen,
+# a copy versioned with the tests, which gates; and the laptop's own,
+# Patchbay/rig.qpwgraph as it is, `rig_setup`, in the non-blocking job,
+# since each machine the rig runs on will have its own (Sonny's decision).
+PATCHBAYS = [pytest.param(FROZEN_PATCHBAY, id="frozen"),
+             pytest.param(COMMITTED, id="live", marks=pytest.mark.rig_setup)]
 # The patchbay as it was hand-wired in qpwgraph's GUI, kept now that the
 # committed one is generated (#18). It is what the check was written against,
 # and the stale links in it are real ones rather than invented: a dead `Pro`
@@ -229,10 +235,11 @@ def test_a_supplied_node_replaces_the_fallback():
 # --- the file shape -----------------------------------------------------------
 
 
-def test_rendering_the_committed_patchbay_reproduces_it_byte_for_byte():
+@pytest.mark.parametrize("committed", PATCHBAYS)
+def test_rendering_the_committed_patchbay_reproduces_it_byte_for_byte(committed):
     """qpwgraph reads this file, so the shape is matched exactly — DOCTYPE,
     indentation, attribute order, and the blank line after the closing tag."""
-    text = COMMITTED.read_text()
+    text = committed.read_text()
     assert render_patchbay(parse_patchbay(text)) == text
 
 
@@ -611,10 +618,11 @@ def test_checking_the_handmade_patchbay_against_the_running_rig():
     assert len(result.missing["Audient iD14 Pro"]) == 8
 
 
-def test_the_committed_patchbay_is_clean_against_the_capture():
+@pytest.mark.parametrize("committed", PATCHBAYS)
+def test_the_committed_patchbay_is_clean_against_the_capture(committed):
     """The point of generating it. Every node it names was in the graph on the
     machine the capture came from, so nothing in it is a dead link."""
-    result = check_nodes(parse_patchbay(COMMITTED.read_text()), live_node_names(CAPTURED))
+    result = check_nodes(parse_patchbay(committed.read_text()), live_node_names(CAPTURED))
     assert result.missing == {} and result.not_running == {}
 
 
@@ -993,8 +1001,13 @@ def test_machine_check_reports_every_problem_and_exits_nonzero(tmp_path, capsys)
     assert "role 'a': has no ports" in out and "role 'b'" in out
 
 
-def test_the_committed_example_passes_machine_check(capsys):
-    assert cli.main(["machine", "check", str(checkout_root() / "machines" / "example.yaml")]) == 0
+# `frozen`: the laptop's file frozen with the tests, which gates; `example`:
+# machines/example.yaml as it is, the machines' own set-up, `rig_setup`.
+@pytest.mark.parametrize("path", [
+    pytest.param(FROZEN_LAPTOP, id="frozen"),
+    pytest.param(LIVE_MACHINES / "example.yaml", id="example", marks=pytest.mark.rig_setup)])
+def test_the_committed_example_passes_machine_check(capsys, path):
+    assert cli.main(["machine", "check", str(path)]) == 0
 
 
 def test_check_lists_missing_nodes_and_exits_nonzero(tmp_path, monkeypatch, capsys):
@@ -1080,7 +1093,7 @@ def test_a_pw_dump_that_cannot_run_is_not_reported_as_an_unreadable_patchbay(mon
 
     monkeypatch.setattr(patchbay.subprocess, "run", not_executable)
     with pytest.raises(SystemExit) as caught:
-        cli.main(["patchbay", "check", str(COMMITTED)])
+        cli.main(["patchbay", "check", str(FROZEN_PATCHBAY)])
     message = str(caught.value)
     assert "pw-dump could not be run" in message
     assert "rig.qpwgraph: cannot check" in message and "cannot read" not in message
@@ -1097,7 +1110,7 @@ def test_check_that_cannot_ask_says_so_rather_than_passing(monkeypatch):
 
     monkeypatch.setattr(patchbay, "read_pw_dump", unavailable)
     with pytest.raises(SystemExit, match="cannot check"):
-        cli.main(["patchbay", "check", str(COMMITTED)])
+        cli.main(["patchbay", "check", str(FROZEN_PATCHBAY)])
 
 
 # --- no tuner tap (#262) --------------------------------------------------------
@@ -1150,36 +1163,42 @@ def test_no_tuner_is_still_taken_and_changes_nothing(files, capsys):
 # --- the committed patchbay is generated, not hand-wired ----------------------
 
 
-def test_the_committed_patchbay_is_what_generate_produces(monkeypatch, capsys):
+@pytest.mark.parametrize("committed, source, machine", [
+    pytest.param(FROZEN_PATCHBAY, FROZEN_SRC / "guitar_vocal.yaml", FROZEN_MACHINE, id="frozen"),
+    pytest.param(COMMITTED, checkout_root() / "config" / "retired" / "v1" / "src" / "guitar_vocal.yaml",
+                 LIVE_MACHINES / "sonny-dewfall-XPS-9320.yaml", id="live", marks=pytest.mark.rig_setup),
+])
+def test_the_committed_patchbay_is_what_generate_produces(monkeypatch, capsys, committed, source, machine):
     """The claim this whole exercise rests on, checked rather than asserted: the
     committed file is byte-for-byte what the command produces from the committed
     rig, the committed machine file and the captured graph. If someone edits it
-    in qpwgraph's GUI, this fails and says to regenerate it instead."""
-    root = checkout_root()
+    in qpwgraph's GUI, this fails and says to regenerate it instead. `frozen`:
+    the frozen copies, the code's half; `live`: the laptop's own files."""
     monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: CAPTURED)
     assert cli.main([
         # guitar_vocal's v1 source, retired with the v1 configs (#218).
-        "patchbay", "generate", str(root / "config" / "retired" / "v1" / "src" / "guitar_vocal.yaml"),
-        "--machine", str(root / "machines" / "sonny-dewfall-XPS-9320.yaml"),
+        "patchbay", "generate", str(source), "--machine", str(machine),
     ]) == 0
-    assert capsys.readouterr().out == COMMITTED.read_text()
+    assert capsys.readouterr().out == committed.read_text()
 
 
-def test_the_committed_patchbay_centres_the_guitar():
+@pytest.mark.parametrize("committed", PATCHBAYS)
+def test_the_committed_patchbay_centres_the_guitar(committed):
     """The symptom that started this: the guitar came out of the left speaker
     only, because one capture port fed Sushi's input 0 and nothing fed input 1."""
     into = {
-        l.in_port: l.out_port for l in parse_patchbay(COMMITTED.read_text())
+        l.in_port: l.out_port for l in parse_patchbay(committed.read_text())
         if l.in_node == "sushi"
     }
     assert into["sushi:audio_input_0"] == into["sushi:audio_input_1"]
 
 
-def test_the_committed_patchbay_keeps_the_two_channels_apart():
+@pytest.mark.parametrize("committed", PATCHBAYS)
+def test_the_committed_patchbay_keeps_the_two_channels_apart(committed):
     """#18's measurable claim. The vocal microphone must not reach the guitar's
     inputs, and the guitar must not reach the vocal track's."""
     into = {
-        l.in_port: l.out_port for l in parse_patchbay(COMMITTED.read_text())
+        l.in_port: l.out_port for l in parse_patchbay(committed.read_text())
         if l.in_node == "sushi"
     }
     guitar = {into["sushi:audio_input_0"], into["sushi:audio_input_1"]}

@@ -1,24 +1,28 @@
-# Sonny's rigs: the tests marked `committed_rigs`, which read config/rigs/
-# as it is today and assume nothing of what it holds (tests/rig_fixtures.py,
-# docs/reference/testing.md). config/rigs/ is Sonny's, saved from the page and
-# committed often, so since 22 Dec 2026 (Sonny's decision) no gating job runs
-# these: ci.yml and rig-container.yml each say `not committed_rigs` in their
-# -m, and the suite run by default leaves them out too (conftest.py). Here
-# they run alone, all of them, slow and browser ones included, in the same
-# image rig-container.yml builds (Sushi, lilv, the plugins and Chromium).
+# Sonny's rig set-up: the tests marked `rig_setup`, which read the
+# checkout's own set-up as it is today and assume nothing of what it holds
+# (tests/rig_fixtures.py, docs/reference/testing.md): the rigs of
+# config/rigs/, saved from the page and committed often, and the machine's
+# own files, machines/ and Patchbay/, which differ on each machine the rig
+# runs on. Since 22 Dec 2026 (Sonny's decision, so the rig can run on other
+# machines) no gating job reads any of them: ci.yml and rig-container.yml
+# each say `not rig_setup` in their -m, the suite run by default leaves them
+# out too (conftest.py), and rig-container.yml runs nulltest on the frozen
+# rigs alone. Here they run alone, all of them, slow and browser ones
+# included, in the image rig-container.yml builds (Sushi, lilv, the plugins
+# and Chromium), with `verify --all` and nulltest's committed half.
 #
 # NEVER BLOCKS A MERGE, and must not be made to. Its own workflow and check,
-# "rigs (non-blocking) / your rigs (non-blocking)", so a broken rig is a red
-# check on the PR, named, that says which rig and why, while the gating
-# checks (CI's fast-tests and browser-tests, rig-container's slow) stay
-# green. Not `continue-on-error`, which would show the job green whatever
-# failed and hide the broken rig. Master has no required checks today; if
-# branch protection is ever turned on, leave this check out of the required
-# ones.
+# "rig set-up (non-blocking) / your rig set-up (non-blocking)", so a broken
+# rig or machine file is a red check on the PR, named, that says which and
+# why, while the gating checks (CI's fast-tests and browser-tests,
+# rig-container's slow) stay green. Not `continue-on-error`, which would show
+# the job green whatever failed and hide what broke. Master has no required
+# checks today; if branch protection is ever turned on, leave this check out
+# of the required ones.
 #
 # The fetch and build steps are rig-container.yml's, word for word
 # (test_ci_split.py holds them so): one image, one Sushi.
-name: rigs (non-blocking)
+name: rig set-up (non-blocking)
 
 on:
   pull_request:
@@ -26,7 +30,7 @@ on:
       - ci/**
       - scripts/**
       - .github/workflows/rig-container.yml
-      - .github/workflows/rigs.yml
+      - .github/workflows/rig-setup.yml
       - plugin-manifest.txt
       - plugin-ports.txt
       - config/**
@@ -52,7 +56,7 @@ env:
 
 jobs:
   rigs:
-    name: your rigs (non-blocking)
+    name: your rig set-up (non-blocking)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -91,7 +95,7 @@ jobs:
             exit 1
           fi
 
-      # Every `committed_rigs` test, whatever else it is marked: the image
+      # Every `rig_setup` test, whatever else it is marked: the image
       # has all a slow or a browser one needs. `-rfEs`: each failure and
       # error named in the summary, for the annotation below, which is what
       # the check run shows without opening the log; skips too, for the
@@ -101,27 +105,27 @@ jobs:
       # per rig (seen here with pytest 9.2: "- AssertionError: chorus-wide /
       # board: ..."). `python -m pytest` and PY_COLORS=0 as in
       # rig-container.yml, for the same reasons.
-      - name: The committed rigs' tests
+      - name: The rig set-up's tests
         id: rigs
         run: |
           set -o pipefail
           status=0
-          docker run --rm -e PY_COLORS=0 -e COLUMNS=400 sushi-rig-ci python -m pytest -rfEs -m "committed_rigs" 2>&1 | tee rigs.log || status=$?
+          docker run --rm -e PY_COLORS=0 -e COLUMNS=400 sushi-rig-ci python -m pytest -rfEs -m "rig_setup" 2>&1 | tee rigs.log || status=$?
           if [ "$status" != 0 ]; then
             failed="$(grep -E '^(FAILED|ERROR) ' rigs.log || true)"
-            echo "::error title=A committed rig fails its checks (non-blocking)::$(printf '%s\n\n%s\n' "${failed:-no FAILED or ERROR line: read the log}" "$(tail -n 40 rigs.log)" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            echo "::error title=The rig set-up fails its checks (non-blocking)::$(printf '%s\n\n%s\n' "${failed:-no FAILED or ERROR line: read the log}" "$(tail -n 40 rigs.log)" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
             exit 1
           fi
 
       # As rig-container.yml's: nothing these tests need is missing in the
       # image, so a skip is a broken image, and would be a green check that
       # checked nothing.
-      - name: No committed rig test skipped
+      - name: No rig set-up test skipped
         if: ${{ !cancelled() && (steps.rigs.outcome == 'success' || steps.rigs.outcome == 'failure') }}
         run: |
           test -f rigs.log || { echo "::error title=No rigs.log::the run's log is missing, so its skips cannot be checked"; exit 1; }
           if grep -q '^SKIPPED' rigs.log; then
-            echo "::error title=Committed rig tests were skipped::$(grep '^SKIPPED' rigs.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            echo "::error title=Rig set-up tests were skipped::$(grep '^SKIPPED' rigs.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
             exit 1
           fi
 

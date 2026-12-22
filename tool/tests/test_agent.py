@@ -2311,7 +2311,7 @@ def test_a_queued_change_connects_while_it_waits_so_the_lock_covers_only_read_an
     assert fake.one_connection_per_request_all_closed()
 
 
-def test_a_sushi_that_is_stuck_for_good_fills_a_bounded_pool_of_its_own_and_is_then_refused(monkeypatch):
+def test_a_sushi_that_is_stuck_for_good_fills_a_bounded_pool_of_its_own_and_is_then_refused(monkeypatch, tmp_path):
     """The default executor has min(32, cpus + 4) workers and /doctor shares
     it: a stuck Sushi exhausted it after a handful of 504s, after which every
     request queued for a worker and was reported as Sushi not answering though
@@ -2319,7 +2319,9 @@ def test_a_sushi_that_is_stuck_for_good_fills_a_bounded_pool_of_its_own_and_is_t
     says so."""
     monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", 0.2)
     monkeypatch.setattr(agent_module, "LIVE_WORKERS", 2)
-    agent, fake = live_agent()
+    # A checkout of its own: /doctor reads machines/<this host>.yaml, the
+    # machine's set-up, which the checkout holds on the rig's own laptop.
+    agent, fake = live_agent(root=tmp_path)
     fake.hang_on, fake.hang_times = "bypass", 2
     body = {"processor": "drive", "bypassed": False}
 

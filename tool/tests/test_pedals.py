@@ -17,7 +17,7 @@ widened fails here. A level is the render's against the same channel with the
 pedal bypassed, on a -20 dBFS sweep: RMS, and peak against peak.
 
 The rigs in config/rigs/ are the owner's (#133's rule): the tests that read
-them are marked `committed_rigs` and ask only what holds of any rig's channel
+them are marked `rig_setup` and ask only what holds of any rig's channel
 that has one of the four, whatever there is (the pedals rig, today).
 """
 
@@ -257,7 +257,7 @@ def _profiled_entries():
             for entry in chain if entry.get("uri") in PRESET_PLUGINS and entry.get("uri") in profiles]
 
 
-@pytest.mark.committed_rigs
+@pytest.mark.rig_setup
 def test_every_committed_channel_sits_on_its_profiles_controls():
     """Whatever rigs there are (the pedals rig, the owner's): a plugin whose
     profile has controls is saved where each of them is on its curve, inside
@@ -499,7 +499,7 @@ def test_the_shimmer_does_not_run_away_at_its_longest_and_most_shifted(shift, tm
 
 @needs_sushi
 @pytest.mark.slow
-@pytest.mark.committed_rigs
+@pytest.mark.rig_setup
 def test_every_committed_channel_with_these_pedals_renders(tmp_path):
     """Each committed rig's channel with one of the four in it (whatever
     there is), its chain alone on a mono channel: finite, on both sides, and

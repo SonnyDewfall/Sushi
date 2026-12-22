@@ -29,6 +29,7 @@ from sushi_rig import nulltest, render, signals  # noqa: E402
 from sushi_rig.nulltest import (  # noqa: E402
     BALANCE_DB, RIG_HASH_RULE, MadeFrom, from_dict, heard_findings, made_from_of, rig_hash, staleness, to_dict,
 )
+from rig_fixtures import FIXTURES, FROZEN_LAPTOP, FROZEN_MACHINE, FROZEN_PATCHBAY  # noqa: E402
 
 PORTS = Path(__file__).resolve().parents[2] / "plugin-ports.txt"
 # The real one: the stand-in for Sushi is put in its place (`_sushi`).
@@ -756,12 +757,21 @@ def test_all_without_only_is_both_halves_as_before(tmp_path, monkeypatch, capsys
 
 @pytest.mark.parametrize("broken", ["invalid", "empty", "swapped"])
 def test_only_frozen_reads_nothing_of_config_rigs(tmp_path, monkeypatch, capsys, broken):
-    """What the gating job runs: whatever config/rigs/ holds (a rig that does
-    not parse, nothing, other rigs), the same answer, and the folder is never
-    opened or listed (os.scandir: `Path.glob` lists with it)."""
+    """What the gating job runs: whatever config/rigs/, machines/ and
+    Patchbay/ hold (a file that does not parse, nothing, another's), the
+    same answer, and none of the three is ever opened or listed (os.scandir:
+    `Path.glob` lists with it). machines/ and Patchbay/ since 22 Dec 2026,
+    when Sonny had them treated as the rigs are, so the rig can run on
+    other machines."""
     import os
 
     nulltest_, rig = _both_halves(tmp_path, monkeypatch, capsys)
+    machines, patchbays = tmp_path / "machines", tmp_path / "Patchbay"
+    machines.mkdir()
+    patchbays.mkdir()
+    machine_file = machines / f"{os.uname().nodename}.yaml"
+    machine_file.write_text(FROZEN_LAPTOP.read_text())
+    (patchbays / "rig.qpwgraph").write_text(FROZEN_PATCHBAY.read_text())
     (tmp_path / "config" / "sound" / "renamed-away.board.yaml").unlink()
     (tmp_path / "config" / "sound" / "gone.v1-mono.yaml").unlink()
     (tmp_path / render.FROZEN_SOUND / "gone.yaml").unlink()
@@ -769,11 +779,17 @@ def test_only_frozen_reads_nothing_of_config_rigs(tmp_path, monkeypatch, capsys,
     before = capsys.readouterr()
     if broken == "invalid":
         rig.write_text("kind: [rig\n")
+        machine_file.write_text("not: [a machine file\n")
+        (patchbays / "rig.qpwgraph").write_text("<not a patchbay")
     elif broken == "empty":
         rig.unlink()
+        machine_file.unlink()
+        (patchbays / "rig.qpwgraph").unlink()
     else:
         rig.unlink()
         (rig.parent / "other.yaml").write_text(RIG.format(name="other"))
+        machine_file.write_text(FROZEN_MACHINE.read_text())  # another machine's: no FBV
+        (patchbays / "rig.qpwgraph").write_text((FIXTURES / "patchbay-handmade.qpwgraph").read_text())
     rigs = str(rig.parent)
     _WATCHING.append([])
     try:
@@ -781,7 +797,7 @@ def test_only_frozen_reads_nothing_of_config_rigs(tmp_path, monkeypatch, capsys,
     finally:
         touched = _WATCHING.pop()
     after = capsys.readouterr()
-    assert [p for p in touched if p.startswith(rigs)] == []
+    assert [p for p in touched if p.startswith((rigs, str(machines), str(patchbays)))] == []
     assert after.out == before.out and after.err == before.err
     # Not vacuous: the watch does see the committed half read the folder.
     _WATCHING.append([])
@@ -858,8 +874,8 @@ def test_every_frozen_rigs_channel_has_a_reference_and_nothing_else_is_there():
 # --------------------------------------------------------------------------- #
 
 # The committed rigs' half of the sound check, where STALE and orphans arise,
-# is rigs.yml's since 22 Dec 2026 (rig-container.yml runs `--only frozen`).
-WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "rigs.yml"
+# is rig-setup.yml's since 22 Dec 2026 (rig-container.yml runs `--only frozen`).
+WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "rig-setup.yml"
 
 
 def _warning_script() -> str:

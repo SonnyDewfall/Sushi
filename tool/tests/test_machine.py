@@ -14,6 +14,7 @@ import pytest
 
 from sushi_rig.machine import MachineError, MachineSpec, machine_path
 from sushi_rig.paths import checkout_root
+from rig_fixtures import FROZEN_LAPTOP, LIVE_MACHINES
 
 GOOD = """
 schema_version: 1
@@ -40,6 +41,7 @@ def test_a_good_file_loads_and_validates(tmp_path):
     assert machine.interface == "Audient iD14"
 
 
+@pytest.mark.rig_setup  # machines/example.yaml as it is: the machines' own set-up, in the non-blocking job
 def test_the_committed_example_is_valid():
     """The worked example is what the next machine starts from. One that does not
     validate would teach the wrong thing."""
@@ -494,14 +496,21 @@ def test_a_device_model_that_is_not_one_is_named(controllers, said):
     assert any(said in p for p in problems), problems
 
 
-@pytest.mark.parametrize("name", ["example.yaml", "sonny-dewfall-XPS-9320.yaml"])
-def test_the_committed_machine_files_describe_the_fbv_as_aseqdump_heard_it(name):
+# `frozen` is the laptop's file frozen with the tests (rig_fixtures.FROZEN_LAPTOP),
+# which gates; the others are machines/ as it is, Sonny's set-up, `rig_setup`
+# (22 Dec 2026: each machine the rig runs on will have its own).
+FBV_FILES = [pytest.param(FROZEN_LAPTOP, id="frozen")] + [
+    pytest.param(LIVE_MACHINES / name, id=name, marks=pytest.mark.rig_setup)
+    for name in ("example.yaml", "sonny-dewfall-XPS-9320.yaml")]
+
+
+@pytest.mark.parametrize("path", FBV_FILES)
+def test_the_committed_machine_files_describe_the_fbv_as_aseqdump_heard_it(path):
     """The FBV Express MkII as captured on the laptop on 2026-11-22, after
     FBV Control set it up (machines/fbv/sushi-rig-line-6.fbv): A to D on CC
     20 to 23, each a single message a press (CC n = 0, then CC 0 = 0 on
     release); the pedal CC 7 in Vol and CC 11 in Wah, its heel 8 to 13 at rest; the
     toe switch CC 43 toggling 127 / 0. No guess is left marked unverified."""
-    path = checkout_root() / "machines" / name
     machine = MachineSpec.load(path)
     assert machine.validate() == []
     fbv = machine.controller("fbv")
@@ -522,11 +531,18 @@ def test_the_committed_machine_files_describe_the_fbv_as_aseqdump_heard_it(name)
     assert fbv["model"]["pedal"]["range"] == [20, 127] and fbv["model"]["wah"]["range"] == [20, 127]
     text = path.read_text()
     assert "unverified" not in text[text.index("  fbv:"):]
-    assert (checkout_root() / "machines" / "fbv" / "sushi-rig-line-6.fbv").read_bytes().startswith(b"FBVP")
 
 
-def test_the_rig_machines_mpd218_is_unchanged_beside_the_fbv():
-    machine = MachineSpec.load(checkout_root() / "machines" / "sonny-dewfall-XPS-9320.yaml")
+@pytest.mark.rig_setup  # machines/fbv/ as it is: the board's own setup file, Sonny's
+def test_the_fbv_controls_setup_file_is_one():
+    assert (LIVE_MACHINES / "fbv" / "sushi-rig-line-6.fbv").read_bytes().startswith(b"FBVP")
+
+
+@pytest.mark.parametrize("path", [
+    pytest.param(FROZEN_LAPTOP, id="frozen"),
+    pytest.param(LIVE_MACHINES / "sonny-dewfall-XPS-9320.yaml", id="live", marks=pytest.mark.rig_setup)])
+def test_the_rig_machines_mpd218_is_unchanged_beside_the_fbv(path):
+    machine = MachineSpec.load(path)
     assert machine.controller("mpd218") == {
         "port": "MPD218:MPD218 Port A", "channel": "all",
         "controls": {"knob1": ("cc", 3), "pad1": ("note", 36), "pad2": ("note", 38),

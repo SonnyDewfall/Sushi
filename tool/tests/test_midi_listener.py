@@ -1531,7 +1531,18 @@ def test_an_unreadable_rig_file_behind_a_map_of_sweeps_is_said_not_swallowed(tmp
     assert plan_for(described, tmp_path).rig_problem is None, "no map of sweeps, nothing it needs"
 
 
-def test_the_real_fbvs_messages_through_the_committed_machine_file_and_a_rig_using_every_control():
+# The laptop's machine file: frozen with the tests (rig_fixtures.FROZEN_LAPTOP),
+# which gates, and machines/ as it is, Sonny's set-up, `rig_setup` (22 Dec
+# 2026: each machine the rig runs on will have its own).
+def _laptop_files(*names):
+    from rig_fixtures import FROZEN_LAPTOP, LIVE_MACHINES
+
+    return [pytest.param(FROZEN_LAPTOP, id="frozen")] + [
+        pytest.param(LIVE_MACHINES / name, id=name, marks=pytest.mark.rig_setup) for name in names]
+
+
+@pytest.mark.parametrize("machine_file", _laptop_files("sonny-dewfall-XPS-9320.yaml"))
+def test_the_real_fbvs_messages_through_the_committed_machine_file_and_a_rig_using_every_control(machine_file):
     """What the FBV Express MkII was heard to send on the laptop (2026-11-22,
     after FBV Control): each switch CC n = 0 on a press and CC 0 = 0 on
     release, the pedal CC 7 in Vol and CC 11 in Wah with the heel resting at 8
@@ -1541,10 +1552,9 @@ def test_the_real_fbvs_messages_through_the_committed_machine_file_and_a_rig_usi
     press is one action and its release none, the heel silences the volume
     and the travel above it does not, the toe follows its mode."""
     from sushi_rig.machine import MachineSpec
-    from sushi_rig.paths import checkout_root
     from sushi_rig.rigfile import compile_midi, parse_rig
 
-    fbv = MachineSpec.load(checkout_root() / "machines" / "sonny-dewfall-XPS-9320.yaml").controller("fbv")
+    fbv = MachineSpec.load(machine_file).controller("fbv")
     rig = parse_rig({
         "kind": "rig", "schema_version": 1, "name": "fbv-all",
         "channels": [
@@ -1595,23 +1605,23 @@ def test_the_real_fbvs_messages_through_the_committed_machine_file_and_a_rig_usi
     ]
 
 
-def test_the_real_fbvs_c_and_d_do_their_jobs_through_the_committed_machine_file():
+@pytest.mark.parametrize("machine_file", _laptop_files("sonny-dewfall-XPS-9320.yaml", "example.yaml"))
+def test_the_real_fbvs_c_and_d_do_their_jobs_through_the_committed_machine_file(machine_file):
     """#224: on a rig whose map takes A and B only, the real board's C (CC 22,
     a single press of CC n = 0) steps on, round from the last rig to the
     first, and D (CC 23) toggles Mute all; their releases (CC 0) do nothing."""
     from sushi_rig.machine import MachineSpec
-    from sushi_rig.paths import checkout_root
 
-    for name in ("sonny-dewfall-XPS-9320.yaml", "example.yaml"):
-        fbv = MachineSpec.load(checkout_root() / "machines" / name).controller("fbv")
-        parsed = ml.Bindings(ml.job_bindings(fbv))
-        switches: dict = {}
-        seen = []
-        for number, value, at in ((22, 0, 0.0), (0, 0, 0.3), (23, 0, 1.0), (0, 0, 1.3), (23, 0, 2.0)):
-            action, switches = dispatch(cc(value, number), parsed, switches, now=at)
-            seen.append(action)
-        assert seen == [ml.StepRig("c", "next"), None, ml.MuteAll("d"), None, ml.MuteAll("d")], name
-        assert ml.step_to(seen[0], ["a", "fbv-all", "z"], "z") == ml.StepTo("c", "next", 0, "a")
+    name = machine_file.name
+    fbv = MachineSpec.load(machine_file).controller("fbv")
+    parsed = ml.Bindings(ml.job_bindings(fbv))
+    switches: dict = {}
+    seen = []
+    for number, value, at in ((22, 0, 0.0), (0, 0, 0.3), (23, 0, 1.0), (0, 0, 1.3), (23, 0, 2.0)):
+        action, switches = dispatch(cc(value, number), parsed, switches, now=at)
+        seen.append(action)
+    assert seen == [ml.StepRig("c", "next"), None, ml.MuteAll("d"), None, ml.MuteAll("d")], name
+    assert ml.step_to(seen[0], ["a", "fbv-all", "z"], "z") == ml.StepTo("c", "next", 0, "a")
 
 
 # --------------------------------------------------------------------------- #

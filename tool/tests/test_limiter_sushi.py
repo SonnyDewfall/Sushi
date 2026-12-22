@@ -187,7 +187,7 @@ def test_a_nan_passes_and_the_master_recovers(tmp_path):
     assert db(rendered[2000:]) == pytest.approx(-20.0, abs=0.01)
 
 
-@pytest.mark.committed_rigs
+@pytest.mark.rig_setup
 @pytest.mark.parametrize("rig", RIGS, ids=lambda p: p.stem)
 def test_each_committed_rigs_master_plays_through_the_limiter_and_catches_a_hot_input(rig, tmp_path):
     config = compiled_to_render(rig)

@@ -21,6 +21,11 @@ from sushi_rig import rig
 from sushi_rig.machine import MachineSpec
 from sushi_rig.paths import checkout_root
 
+# Every test here is of machines/ as it is, the loopback test's machine file
+# beside the laptop's: the machines' own set-up, which runs in the
+# non-blocking job (Sonny's decision, 22 Dec 2026).
+pytestmark = pytest.mark.rig_setup
+
 MACHINES = checkout_root() / "machines"
 LOOPBACK = MACHINES / "loopback-test.yaml"
 CAPTURED_DUMP = (Path(__file__).parent / "fixtures" / "pw-dump-rig.json").read_text()
