@@ -88,13 +88,16 @@ def test_a_copy_follows_each_mono_plugin_and_no_stereo_one():
         "the copy has nothing to set, and is never bypassed by the config"
 
 
-def test_every_committed_guitar_chain_gets_its_copies():
-    """Of the rigs in config/rigs/ as they are, and of the frozen ones, which
-    are known to hold both plugins (rig_fixtures.py)."""
+@pytest.mark.parametrize("which", ["frozen", pytest.param("committed", marks=pytest.mark.committed_rigs)])
+def test_every_committed_guitar_chain_gets_its_copies(which):
+    """Of the frozen rigs, which are known to hold both plugins
+    (rig_fixtures.py); and, as `committed` (in the rigs job since 22 Dec,
+    config/rigs/ being Sonny's and changing), of the rigs in config/rigs/
+    as they are with the frozen ones, as this asked of them all before."""
     from rig_fixtures import FROZEN, compiled, valid_committed
 
     seen, without = set(), []
-    for path in valid_committed() + sorted(FROZEN.glob("*.yaml")):
+    for path in (valid_committed() if which == "committed" else []) + sorted(FROZEN.glob("*.yaml")):
         config = compiled(path)
         for track in config["tracks"]:
             names = [p["name"] for p in track["plugins"]]

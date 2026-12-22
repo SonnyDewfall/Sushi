@@ -76,8 +76,10 @@ def test_the_spread_table_is_left_out_unless_asked_for():
 
     def collected(env):
         result = subprocess.run(
+            # The committed rigs' test selected too, which the default run
+            # leaves out as well (22 Dec 2026): the count is the spread's.
             [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider",
-             str(TESTS / "test_render_spread.py")],
+             "-m", "committed_rigs or not committed_rigs", str(TESTS / "test_render_spread.py")],
             capture_output=True, text=True, cwd=TESTS.parent, env=env,
         )
         return result.stdout

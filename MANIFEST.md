@@ -12306,3 +12306,25 @@ step, and the `presets` branch of the Undo's check before a press (its
 undoer checks again, so only `GET /undo`'s `can` showed it). Both are now
 killed, with 13 mutants for the review's fixes and the first slice's 19
 again. *(2026-12-22)*
+
+**Sonny's rigs no longer gate a merge.** `config/rigs/` changes often, so
+the tests marked `committed_rigs` now run in a job of their own, `rigs.yml`
+("your rigs (non-blocking)"), and in no job that gates a merge (Sonny's
+decision, 22 Dec). That job builds the same image as `rig-container.yml`
+and runs every such test, slow and browser ones too. It fails on any skip,
+and a failure is a red check with an annotation naming each failed test,
+and so the rig. It is a workflow of its own, not `continue-on-error`, which
+would show it green. `conftest.py` leaves the marker out of any run whose
+`-m` does not name it, so plain `pytest` runs without them, and each gating
+job's `-m` also says `not committed_rigs`. A test that took its cases from
+both the committed rigs and the frozen ones is split so its frozen cases
+still gate: the pairs and sets of `test_rig_diff.py`, the copies to stereo,
+and the frozen-rigs check of `test_rig_fixtures.py`. Before this, nine
+tests with cases from `config/rigs/` were unmarked: the probes' two, three
+of `test_stereo.py`, the detune spread, a mix step, the plugin-parameter
+check, and the pairs. Not moved, and so still read by the gating
+container job: `verify --all`, which checks only `config/rigs/`, and
+`nulltest --all`, which renders the frozen rigs and the committed ones
+together. A committed rig's STALE reference is only a warning there, but one
+that renders NaN, silent, one-sided or unbalanced still fails that job.
+*(2026-12-22)*

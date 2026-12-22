@@ -315,6 +315,7 @@ def check_first_steps(halls, steps):
             assert db(dry, moved["dry"]) < 0.2, f"{where}: dry moved {db(dry, moved['dry']):.2f} dB in one step"
 
 
+@pytest.mark.committed_rigs  # each hall setting in config/rigs/ (rig_fixtures.committed_that): Sonny's, and they change
 def test_the_first_step_from_each_committed_hall_moves_each_level_one_way_and_a_little(blank, served):
     check_first_steps(COMMITTED_HALLS, first_steps(blank, COMMITTED_HALLS))
 

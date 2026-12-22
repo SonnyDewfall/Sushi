@@ -563,6 +563,7 @@ def _plan_with_the_amp(spec):
     return plan
 
 
+@pytest.mark.committed_rigs  # takes its cases from config/rigs/ (rig_fixtures.committed_that): Sonny's, and they change
 @pytest.mark.parametrize("name,spec", committed_rigs(), ids=lambda v: v if isinstance(v, str) else "")
 def test_no_probe_shares_a_sushi_port_with_the_rig(name, spec):
     """The whole of #81's finding: a Sushi input with two links carries 64
@@ -600,6 +601,7 @@ def test_no_probe_shares_a_sushi_port_with_the_rig(name, spec):
     }
 
 
+@pytest.mark.committed_rigs  # takes its cases from config/rigs/ (rig_fixtures.committed_that): Sonny's, and they change
 @pytest.mark.parametrize("name,spec", committed_rigs(), ids=lambda v: v if isinstance(v, str) else "")
 def test_the_probe_track_is_a_track_the_rig_could_hold(name, spec):
     """Beside the rig's own tracks it must still validate: its name and its

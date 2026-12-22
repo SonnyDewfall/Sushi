@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -224,6 +225,16 @@ def frozen_root(tmp_path):
 SPREAD_ENV = "SUSHI_RIG_SPREAD"
 
 
+# The committed rigs' tests (`committed_rigs`, rig_fixtures.py) are left out
+# unless `-m` names the marker: config/rigs/ is Sonny's, saved from the page
+# and committed often, so the suite run by default, and every gating CI job,
+# does not depend on what it holds (Sonny's decision, 22 Dec 2026).
+# They run in their own job, rigs.yml, which reports a broken rig and never
+# blocks a merge. `-m committed_rigs` runs them alone; `-m "committed_rigs or
+# not committed_rigs"` runs everything.
+COMMITTED_RIGS_NAMED = re.compile(rf"\b{rig_fixtures.MARKER}\b")
+
+
 # The marker of a test that drives the page in Chromium: one that uses the
 # `browser` fixture (test_ui.py), however it gets it. Given here, from the
 # fixtures, so it cannot be forgotten. CI runs these in one job, in shards
@@ -253,8 +264,10 @@ def shard_of(nodeids, k: int, n: int) -> set:
 def pytest_collection_modifyitems(config, items):
     """Around every other plugin's selection, `-m` and `-k` included. Before
     it: mark each test that uses Chromium `browser`, so `-m` can read the
-    mark, and leave the `spread` tests out unless `SUSHI_RIG_SPREAD=1`.
-    After it: keep only `--shard`'s share of what is left."""
+    mark, leave the `spread` tests out unless `SUSHI_RIG_SPREAD=1`, and the
+    `committed_rigs` tests unless `-m` names that marker
+    (`COMMITTED_RIGS_NAMED`). After it: keep only `--shard`'s share of what
+    is left."""
     import os
 
     for item in items:
@@ -265,6 +278,11 @@ def pytest_collection_modifyitems(config, items):
         if left_out:
             config.hook.pytest_deselected(items=left_out)
             items[:] = [item for item in items if not item.get_closest_marker("spread")]
+    if not COMMITTED_RIGS_NAMED.search(config.getoption("markexpr") or ""):
+        left_out = [item for item in items if item.get_closest_marker(rig_fixtures.MARKER)]
+        if left_out:
+            config.hook.pytest_deselected(items=left_out)
+            items[:] = [item for item in items if not item.get_closest_marker(rig_fixtures.MARKER)]
     yield
     shard = config.getoption("--shard")
     if shard:

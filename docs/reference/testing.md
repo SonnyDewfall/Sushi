@@ -47,6 +47,19 @@ fail; a committed rig's reference is compared exactly only while it was made
 from the rig as it is, and a rig changed or added is a warning, not a failure.
 See `nulltest --all` under [CI](#ci).
 
+**The committed rigs' tests do not gate a merge** (Sonny's decision,
+22 Dec 2026). `config/rigs/` changes often, so the tests marked
+`committed_rigs` are a report on Sonny's rigs, not on the code. `conftest.py`
+leaves them out of every run whose `-m` does not name the marker, so plain
+`pytest` and every gating CI job (which also say `not committed_rigs` in
+their `-m`) run without them, and their outcome is the same whatever
+`config/rigs/` holds. They run, all of them, slow and browser ones too, in
+`rigs.yml` (see [CI](#ci)). To run them here: `pytest -m committed_rigs`; to
+run everything: `pytest -m "committed_rigs or not committed_rigs"`. A test
+that takes some of its cases from `config/rigs/` and some from the frozen
+set is marked on its committed case alone, so the frozen cases still gate.
+`tests/test_ci_split.py` holds each job's selection to this.
+
 ## The documentation's links
 
 `tests/test_docs.py` is part of the fast suite: every relative link and image
@@ -75,9 +88,20 @@ workflows because no single runner has everything:
   `python -m pytest -m "browser and not slow" --shard 2/6`.
 - `rig-container.yml` builds `ci/Dockerfile` (system lilv, the distro plugins,
   a real Sushi 1.3.0) and runs the whole suite in it **less the browser
-  tests** (`-m "not browser or slow"`: a browser test that is also slow
-  needs Sushi and stays here; there are none), failing the job on any
+  tests** and the committed rigs' (`-m "(not browser or slow) and not
+  committed_rigs"`: a browser test that is also slow needs Sushi and stays
+  here; there are none), failing the job on any
   `SKIPPED`. That is what makes the first workflow's skips safe.
+- `rigs.yml` builds the same image (its fetch and build steps are
+  `rig-container.yml`'s word for word, held so by `tests/test_ci_split.py`)
+  and runs only the committed rigs' tests (`-m committed_rigs`), failing on
+  any skip. **It never blocks a merge**: it is a workflow of its own, so a
+  broken rig shows as a red check, "your rigs (non-blocking)", with an error
+  annotation naming each failed test and so the rig, while the gating
+  checks stay green. Not `continue-on-error`, which would show it green
+  and hide the rig. Master has no required checks; if any are ever set,
+  this one stays out of them. Every other job's `-m` says
+  `not committed_rigs`, as `conftest.py` does by default.
   `tests/test_ci_split.py` holds the three jobs' selections to running
   every kind of test somewhere that can run it. Its
   plugins include Rubber Band 4.0, built by `scripts/build-rubberband4.sh`,

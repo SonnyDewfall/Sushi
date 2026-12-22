@@ -53,7 +53,7 @@ testpaths = ["tests"]
 markers = [
     "slow: starts a real Sushi and takes seconds, not milliseconds",
     "spread: the 520-render investigation of 2026-11-03 (test_render_spread.py); deselected unless SUSHI_RIG_SPREAD=1",
-    "committed_rigs: reads the checkout's config/rigs/ on purpose, every rig and nothing assumed of them (tests/rig_fixtures.py); any other test that reads it fails",
+    "committed_rigs: reads the checkout's config/rigs/ on purpose, every rig and nothing assumed of them (tests/rig_fixtures.py); any other test that reads it fails. Left out unless -m names it (conftest.py), and run in CI only by rigs.yml, which never blocks a merge: config/rigs/ is Sonny's and changes often (Sonny's decision, 22 Dec 2026). `pytest -m committed_rigs` runs them",
     "browser: drives the page in Chromium; given by conftest to every test that uses the `browser` fixture, never by hand",
 ]
 # A misspelt marker (`@pytest.mark.slwo`) is otherwise a warning on a test that

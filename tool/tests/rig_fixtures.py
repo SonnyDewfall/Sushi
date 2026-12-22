@@ -45,6 +45,18 @@ table and changes with the compiler; and nothing of amp/models/, where a
 frozen checkout holds an empty stand-in under each name its rigs give, since
 no test reads a model's contents.
 
+**Where they run** (Sonny's decision, 22 Dec 2026): not in the suite run by
+default, nor in any CI job that gates a merge. The rigs change often, so a
+test over them is a report on Sonny's rigs, not on the code: conftest.py
+leaves every test marked `committed_rigs` out unless `-m` names the marker,
+every gating job's -m says `not committed_rigs`, and
+.github/workflows/rigs.yml runs `-m committed_rigs`, all of them, in the
+container, as a check of its own that shows red on a broken rig and never
+blocks a merge. `pytest -m committed_rigs` runs them here. So a test that
+takes even one case from config/rigs/ is marked, on that case if the others
+are frozen (`pytest.param(..., marks=pytest.mark.committed_rigs)`), and its
+frozen cases stay in the gating run.
+
 **What a committed rig is held to** (`valid`, and test_rig_fixtures.py): it
 parses; it compiles, its MIDI map for a controller a machine file describes;
 its amp's model is a file, found as `up` finds it; its amp's parameters are

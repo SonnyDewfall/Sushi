@@ -102,7 +102,10 @@ jobs:
           # most of this step's time (review A15).
           # PY_COLORS=0: plain skip lines for the `^SKIPPED` check below
           # (a coloured one starts with an escape); read before FORCE_COLOR.
-          docker run --rm -e PY_COLORS=0 sushi-rig-ci python -m pytest -rs -m "not browser or slow" 2>&1 | tee suite.log || status=$?
+          # Not the committed rigs' tests (marker `committed_rigs`), which
+          # rigs.yml runs in this image on its own, never blocking a merge:
+          # config/rigs/ is Sonny's and changes often (22 Dec 2026).
+          docker run --rm -e PY_COLORS=0 sushi-rig-ci python -m pytest -rs -m "(not browser or slow) and not committed_rigs" 2>&1 | tee suite.log || status=$?
           # A null-test render retried after gx_detune_'s known NaN passes, and
           # says so at the end of the run, one `RETRIED-NAN:` line per retry
           # (render.RETRIED_PREFIX, conftest); this puts it on the check run

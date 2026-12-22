@@ -58,6 +58,21 @@ COMMITTED_COMPILED = {path.stem: config for path, config in committed_that(compi
 SETS = {"frozen": COMPILED, "committed": COMMITTED_COMPILED}
 EVERY_PAIR = [(where, a, b) for where, rigs in SETS.items() for a, b in itertools.permutations(sorted(rigs), 2)]
 EVERY_PAIR_IDS = [f"{where}:{a}->{b}" for where, a, b in EVERY_PAIR]
+# The committed set's cases are `committed_rigs`: they run in the rigs job,
+# not the gating ones, since config/rigs/ is Sonny's and changes (22 Dec).
+COMMITTED_CASE = pytest.mark.committed_rigs
+
+
+def _cases(where_first: list[tuple], ids: list[str]) -> list:
+    """`where_first` (each case's first item is the set it is of) as params,
+    the committed set's marked `committed_rigs`."""
+    return [pytest.param(*case, id=i, marks=[COMMITTED_CASE] if case[0] == "committed" else [])
+            for case, i in zip(where_first, ids)]
+
+
+EVERY_PAIR_CASES = _cases(EVERY_PAIR, EVERY_PAIR_IDS)
+SET_CASES = [pytest.param(where, id=where, marks=[COMMITTED_CASE] if where == "committed" else [])
+             for where in sorted(SETS)]
 
 
 def compiled(name, where="frozen"):
@@ -198,7 +213,7 @@ def inversions(before, after):
 # Every pair of rigs: the frozen ones, and the ones in config/rigs/ today
 # --------------------------------------------------------------------------- #
 
-@pytest.mark.parametrize("where, running, upcoming", EVERY_PAIR, ids=EVERY_PAIR_IDS)
+@pytest.mark.parametrize("where, running, upcoming", EVERY_PAIR_CASES)
 def test_every_pair_is_a_plan_that_reaches_the_next_rig_or_a_named_restart(where, running, upcoming):
     """The contract: a plan, played on what the running rig holds, leaves
     exactly what loading the next rig would -- chains, plugins, values and
@@ -254,7 +269,7 @@ def test_every_pair_restarts_exactly_where_the_live_operations_cannot_reach(runn
         assert any(s.op == "amp" for s in decided.steps), "the amp's settings are steps"
 
 
-@pytest.mark.parametrize("where, running, upcoming", EVERY_PAIR, ids=EVERY_PAIR_IDS)
+@pytest.mark.parametrize("where, running, upcoming", EVERY_PAIR_CASES)
 def test_every_pair_whose_tracks_or_amp_differ_is_a_restart_that_says_so(where, running, upcoming):
     """The half of the test above that holds of any two rigs, so of the
     committed ones whatever they come to hold: tracks that differ (none are
@@ -271,7 +286,7 @@ def test_every_pair_whose_tracks_or_amp_differ_is_a_restart_that_says_so(where, 
         assert "amp" in decided.codes
 
 
-@pytest.mark.parametrize("where, running, upcoming", EVERY_PAIR, ids=EVERY_PAIR_IDS)
+@pytest.mark.parametrize("where, running, upcoming", EVERY_PAIR_CASES)
 def test_a_reading_that_is_the_running_config_makes_the_same_plan(where, running, upcoming):
     """With the rig as its config says, the plan made from a live reading is
     the plan made from the config."""
@@ -473,7 +488,7 @@ def _restarts_only_for_what_shows(before, after, pair):
     return decided
 
 
-@pytest.mark.parametrize("where", sorted(SETS))
+@pytest.mark.parametrize("where", SET_CASES)
 def test_every_pair_restarts_for_what_the_two_rigs_show_and_for_nothing_else(where):
     """What the count protected (how many pairs switch live, which moved from
     26 to 72 of 110 when the amp's parameters became steps), said of any
@@ -588,10 +603,14 @@ def test_a_rig_may_hold_anything_a_rig_file_can_and_the_pair_test_still_holds_of
     assert decided("as it is", "another sample rate").codes == ["host"]
 
 
-def test_the_reasons_that_cannot_arise_between_two_rig_files_do_not():
+@pytest.mark.parametrize("where", SET_CASES)
+def test_the_reasons_that_cannot_arise_between_two_rig_files_do_not(where):
     """`NEVER_CODES`, each with why: asked of every pair there is here, the
-    sixteen saves among them."""
-    everything = {**COMPILED, **COMMITTED_COMPILED, **{name: _electric_clean(change) for name, change in _SAVES.items()}}
+    sixteen saves among them. `frozen`: the frozen rigs and the saves;
+    `committed` (in the rigs job, 22 Dec): those and config/rigs/ too, as
+    this asked of them all before."""
+    committed = COMMITTED_COMPILED if where == "committed" else {}
+    everything = {**COMPILED, **committed, **{name: _electric_clean(change) for name, change in _SAVES.items()}}
     seen = set()
     for running, upcoming in itertools.permutations(sorted(everything), 2):
         decided = diff(copy.deepcopy(everything[running]), copy.deepcopy(everything[upcoming]))
@@ -928,11 +947,24 @@ def test_steps_name_only_what_the_routes_take():
         plan = diff(compiled(running), compiled(upcoming))
         assert plan.steps and all(set(s.args) - ({"copy"} if s.op == "add" else set()) == bodies[s.op]
                                   for s in plan.steps)
-    adds = [s for where, a, b in EVERY_PAIR
-            for s in getattr(diff(compiled(a, where), compiled(b, where)), "steps", ()) if s.op == "add"]
-    with_copy = [s for s in adds if "copy" in s.args]
+    with_copy = _adds_with_a_copy("frozen")
     assert with_copy, "not vacuous: some pair adds a mono plugin (the frozen rigs have such pairs)"
     assert all(s.args["copy"] == stereo.copy_name(s.args["name"]) for s in with_copy)
+
+
+def _adds_with_a_copy(where):
+    """Every add with a copy to stereo, of every pair of the set `where`."""
+    adds = [s for w, a, b in EVERY_PAIR if w == where
+            for s in getattr(diff(compiled(a, w), compiled(b, w)), "steps", ()) if s.op == "add"]
+    return [s for s in adds if "copy" in s.args]
+
+
+@pytest.mark.committed_rigs  # the committed pairs' half of the test above, split from it on 22 Dec
+def test_a_committed_pairs_add_names_its_copy_as_the_routes_take_it():
+    """What the test above asks of an add with a copy, of config/rigs/'s
+    pairs, which it asked of them too until they moved to the rigs job. Not
+    held to there being one: Sonny's rigs may have no such pair."""
+    assert all(s.args["copy"] == stereo.copy_name(s.args["name"]) for s in _adds_with_a_copy("committed"))
 
 
 # --------------------------------------------------------------------------- #

@@ -294,6 +294,7 @@ COMMITTED_DETUNES = _committed_detunes()
 
 @needs_sushi
 @pytest.mark.slow
+@pytest.mark.committed_rigs  # each gx_detune_ setting in config/rigs/ (rig_fixtures.committed_that): Sonny's, and they change
 def test_each_gx_detune_of_the_committed_rigs_renders_only_its_known_nan(tmp_path, request):
     """The guard above is of the frozen electric-octave-up's octave_up, which
     is the plugin as it was set when the NaN was found. What the owner plays

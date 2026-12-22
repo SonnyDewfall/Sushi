@@ -55,6 +55,10 @@ jobs:
       # Browser tests (marker `browser`, which conftest gives every test that
       # uses the `browser` fixture) are browser-tests' below, all of them on
       # every push, shared between its shards.
+      # Nor the committed rigs' (marker `committed_rigs`): config/rigs/ is
+      # Sonny's and changes often, so they run in rigs.yml's own job, which
+      # reports a broken rig and never blocks a merge (Sonny's decision,
+      # 22 Dec 2026). Every gating job says so in its -m, as here.
       # `python -m`, not the `pytest` script: elkpy 1.3.0 compiles Sushi's
       # proto when a controller is constructed, into the working directory,
       # and imports it from there, which only `-m` puts on sys.path.
@@ -67,7 +71,7 @@ jobs:
           PY_COLORS: "0"
         run: |
           set -o pipefail
-          python -m pytest -q -rs -m "not slow and not browser" 2>&1 | tee fast.log
+          python -m pytest -q -rs -m "not slow and not browser and not committed_rigs" 2>&1 | tee fast.log
 
       # Where elkpy is installed, a test that skips for want of it means the
       # install is broken, and the job would be green while testing less.
@@ -146,7 +150,7 @@ jobs:
           PY_COLORS: "0"  # plain skip lines, for the check below
         run: |
           set -o pipefail
-          python -m pytest -q -rs -m "browser and not slow" --shard ${{ matrix.shard }}/6 tests/test_ui*.py 2>&1 | tee browser.log
+          python -m pytest -q -rs -m "browser and not slow and not committed_rigs" --shard ${{ matrix.shard }}/6 tests/test_ui*.py 2>&1 | tee browser.log
 
       # Nothing a browser test needs is missing here, so a skip means a broken
       # install (a Chromium that is not there skips them all) and the shard

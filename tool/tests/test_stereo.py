@@ -184,6 +184,7 @@ VARIANTS = ("as is", "bypassed", "+ mono_summing", "bypassed + mono_summing")
 @needs_sushi
 @pytest.mark.slow
 @pytest.mark.parametrize("variant", VARIANTS)
+@pytest.mark.committed_rigs  # each plugin config/rigs/ uses (rig_fixtures.committed_that): Sonny's, and they change
 @pytest.mark.parametrize("uri", PLUGIN_URIS)
 def test_each_plugin_alone_on_a_stereo_track(uri, variant, tmp_path, request, lilv_ports):
     plugins = [{"name": "plugin", "type": "lv2", "uri": uri}]
@@ -218,6 +219,7 @@ def _balanced(what, balance, limit=BALANCE_DB):
 @needs_sushi
 @pytest.mark.slow
 @pytest.mark.parametrize("variant", ("as compiled", "without the copies to stereo"))
+@pytest.mark.committed_rigs  # takes its cases from config/rigs/ (rig_fixtures.committed_that): Sonny's, and they change
 @pytest.mark.parametrize("rig", RIGS, ids=lambda p: p.stem)
 def test_each_rig_through_the_master(rig, variant, tmp_path, request):
     """As compiled, the guarantee: left and right within BALANCE_DB. Without
@@ -242,6 +244,7 @@ def test_each_rig_through_the_master(rig, variant, tmp_path, request):
 
 @needs_sushi
 @pytest.mark.slow
+@pytest.mark.committed_rigs  # each plugin config/rigs/ uses (rig_fixtures.committed_that): Sonny's, and they change
 @pytest.mark.parametrize("uri", PLUGIN_URIS)
 def test_each_plugin_compiled_alone_is_balanced(uri, tmp_path, request, lilv_ports):
     """Each plugin the rigs use, alone on a mono channel as the compiler

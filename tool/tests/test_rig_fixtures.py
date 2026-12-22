@@ -79,13 +79,19 @@ def _wired(xml: str, channels: list[str], name: str) -> None:
 # The committed rigs: valid, and nothing else asked
 # --------------------------------------------------------------------------- #
 
-def test_there_are_committed_rigs_and_the_frozen_ones_are_the_eleven():
+@pytest.mark.committed_rigs  # with the tests it keeps from being vacuous, in the rigs job (22 Dec)
+def test_there_are_committed_rigs():
     """Not vacuous. With config/rigs/ emptied, every test over the committed
     rigs has no cases and the suite passed, 444 tests lighter and none the
-    wiser (review, 2026-11-12): so an empty folder fails here. And the
-    frozen rigs are the eleven of c494625 by name: one gone or renamed fails
-    here, once, and not as a missing file in whichever test asked first."""
+    wiser (review, 2026-11-12): so an empty folder fails here."""
     assert committed(), "config/rigs/ holds no rig, so nothing was checked of the committed rigs"
+
+
+def test_the_frozen_rigs_are_the_eleven():
+    """The frozen rigs are the eleven of c494625 by name: one gone or renamed
+    fails here, once, and not as a missing file in whichever test asked
+    first. (Split from the committed rigs' check above on 22 Dec, when those
+    moved to their own job: this half reads no committed rig.)"""
     assert frozen_names() == [
         "accustomed", "electric-chorus", "electric-chorus-2", "electric-chorus-hall", "electric-clean",
         "electric-delay", "electric-octave-up", "electric-spacey-delay", "electric_board", "guitar_vocal",
@@ -123,6 +129,7 @@ def test_every_committed_rig_parses_compiles_and_wires(path):
 
 @needs_sushi
 @pytest.mark.slow
+@pytest.mark.committed_rigs  # takes its cases from config/rigs/ (rig_fixtures.committed_that): Sonny's, and they change
 @pytest.mark.parametrize("path", valid_committed(), ids=lambda p: p.stem)
 def test_every_parameter_a_committed_rig_names_is_one_its_plugin_has(path, tmp_path):
     """`verify`'s names check, against Sushi's own list of each plugin's
