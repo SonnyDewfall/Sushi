@@ -571,3 +571,14 @@ def test_a_recorded_process_is_stopped_through_a_pidfd_only_if_it_is_the_one_rec
         if proc.poll() is None:
             proc.kill()
         proc.wait()
+
+
+def test_wait_for_grpc_asks_again_within_a_twentieth_of_a_second(monkeypatch):
+    """Sushi loads a rig in 25 to 50 ms; a quarter-second poll was most of
+    the wait (the rig review's C2)."""
+    answers = iter([False, False, True])
+    slept: list[float] = []
+    monkeypatch.setattr(procs, "port_is_open", lambda host, port: next(answers))
+    monkeypatch.setattr(procs.time, "sleep", slept.append)
+    assert procs.wait_for_grpc("127.0.0.1", 1, timeout=5.0)
+    assert len(slept) == 2 and max(slept) <= 0.05, slept

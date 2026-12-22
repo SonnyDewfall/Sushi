@@ -121,12 +121,13 @@ def world(runtime, tmp_path, monkeypatch):
                           amp_model=amp_model, visualiser_tap=visualiser_tap))
         return state["launch"](config_name, visualiser_tap_requested=visualiser_tap)
 
-    def start_qpwgraph(child, root, env, logs, process_group=None):
+    def launch_qpwgraph(child, root, env, logs, process_group=None):
         return spawner(child["command"], cwd=root, env=env, log=logs / "qpwgraph.log",
                        process_group=process_group)
 
     made = World(
-        prepare=prepare, spawn=spawner, start_qpwgraph=start_qpwgraph,
+        prepare=prepare, spawn=spawner, launch_qpwgraph=launch_qpwgraph,
+        keep_qpwgraph=lambda proc, *a, **k: proc,
         sushi_ready=lambda alive: True,
         link_problems=lambda plan, root, running, rig_run: [],
         replay_amp=lambda values: None, shutdown_steps=QUICK_STEPS, watch_interval=0.05,
@@ -1024,6 +1025,39 @@ def test_a_restart_whose_up_fails_brings_back_the_rig_that_was_playing(world):
     assert [(a["amp"], a["rig_bytes"]) for a in asked] == [(False, None), (True, None), (False, played)]
 
 
+def test_a_restart_whose_up_fails_counts_the_qpwgraph_of_the_rig_brought_back(world):
+    """#349's review: a restart that fails and brings the rig back records
+    the bringing back's qpwgraph count, as documented: it is the qpwgraph
+    that now runs. The failed start's retries are each a line of the
+    agent's log all the same. Each start here takes one more attempt than
+    the one before, so the counts differ."""
+    playing_world(world)
+    counts: list[int] = []
+
+    def keep(proc, child, root, env, logs, *, since, process_group=None, retried):
+        for attempt in range(2, len(counts) + 2):
+            retried(attempt, 2)
+        counts.append(len(counts) + 1)
+        return proc
+
+    world.world = dataclasses.replace(world.world, keep_qpwgraph=keep)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t", amp=False)).ok
+        world.fail = True
+        outcome = await supervisor.run(["restart"])
+        attempts = supervisor.qpwgraph_attempts
+        await supervisor.down()
+        return outcome, attempts
+
+    outcome, attempts = run(go())
+    assert not outcome.ok and "so t was brought back" in outcome.reason, outcome.reason
+    assert len(counts) >= 2 and attempts == counts[-1] != counts[0], (counts, attempts)
+    assert len([line for line in lines if line.startswith("qpwgraph exited")]) == sum(n - 1 for n in counts)
+
+
 def test_a_restart_whose_up_fails_and_whose_rig_will_not_come_back_says_both(world):
     played, asked = playing_world(world)
     supervisor = Supervisor(world.world, say=lambda m: None)
@@ -1514,7 +1548,7 @@ def test_a_start_that_hangs_is_abandoned_and_what_it_started_is_stopped(world):
         release.wait(30)
         return proc
 
-    world.world = dataclasses.replace(world.world, start_qpwgraph=stuck_qpwgraph)
+    world.world = dataclasses.replace(world.world, launch_qpwgraph=stuck_qpwgraph)
     supervisor = Supervisor(world.world, say=lambda m: None, timeout=0.5)
 
     async def go():
@@ -1698,7 +1732,7 @@ def amp_world(world, runtime):
         fields.update(over)
         return Launch(**fields)
 
-    def start_qpwgraph(child, root, env, logs, process_group=None):
+    def launch_qpwgraph(child, root, env, logs, process_group=None):
         return world.spawner(child["command"], cwd=root, env=env, log=logs / "qpwgraph.log",
                              process_group=process_group)
 
@@ -1708,7 +1742,7 @@ def amp_world(world, runtime):
     # One look at them, taken when no qpwgraph runs (`World.amp_links_now`).
     world.links_now = {"wired": True, "problems": []}
     world.world = dataclasses.replace(world.world, spawn=world.spawner, replay_amp=replay,
-                                      start_qpwgraph=start_qpwgraph, amp_wired=lambda patchbay: world.wired,
+                                      launch_qpwgraph=launch_qpwgraph, amp_wired=lambda patchbay: world.wired,
                                       amp_links_now=lambda patchbay: world.links_now)
     world.state["launch"] = launch
     world.child_pids = child_pids
@@ -3400,7 +3434,6 @@ def test_pipewire_down_is_said_and_only_a_look_that_cannot_be_made_says_nothing(
     assert sushi_graph_problem().startswith("Sushi is not in the audio graph"), "an empty graph has no Sushi"
 
 
-
 # --------------------------------------------------------------------------- #
 # Every link of the loaded patchbay, while a rig plays (the rig review's B2e)
 # --------------------------------------------------------------------------- #
@@ -4043,3 +4076,96 @@ def test_the_sound_stops_before_an_amp_restart_takes_the_dry_links_away(dry_worl
     result, said = run(go())
     assert result.ok, result
     assert [events for _, events in said] == [0], "said once, before the dry links were unlinked"
+
+
+def test_a_qpwgraph_started_again_while_kept_is_in_the_rigs_group(world):
+    """`keep_qpwgraph` starts qpwgraph again when the first died: that one
+    must be in the group the agent holds, as the first is, or `down` would
+    leave it running."""
+    asked: list = []
+
+    def keep(proc, child, root, env, logs, *, since, process_group=None, retried=None):
+        asked.append(process_group)
+        return proc
+
+    world.world = dataclasses.replace(world.world, keep_qpwgraph=keep)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        pgid = supervisor.held.pgid
+        await supervisor.down()
+        return pgid
+
+    pgid = run(go())
+    assert asked == [pgid]
+
+
+def test_a_qpwgraph_started_again_is_said_in_the_agents_log_counted_and_warned_of(world):
+    """#349's run on the rig: a retry was said nowhere. Each is a line of the
+    agent's log as it is made, the count is kept for the play log, and `up`
+    warns that it took one; a start with none counts 1, and says nothing."""
+    def keep(proc, child, root, env, logs, *, since, process_group=None, retried):
+        retried(2, 2)
+        return proc
+
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go(supervisor):
+        outcome = await supervisor.up("t")
+        attempts = supervisor.qpwgraph_attempts
+        await supervisor.down()
+        return outcome, attempts
+
+    first, attempts = run(go(supervisor))
+    assert first.ok and attempts == 1 and "qpwgraph" not in first.stderr
+    assert not any(line.startswith("qpwgraph exited") for line in lines)
+    world.world = dataclasses.replace(world.world, keep_qpwgraph=keep)
+    supervisor = Supervisor(world.world, say=lines.append)
+    outcome, attempts = run(go(supervisor))
+    assert outcome.ok and attempts == 2
+    assert [line for line in lines if line.startswith("qpwgraph exited")] == [rig.qpwgraph_retry_line(2, 2)]
+    assert f"warning: {rig.qpwgraph_kept_problem([2])}\n" in outcome.stderr
+
+    # #349's review: a step refused before any start (an `up` while a rig
+    # runs, which `rig.prepare_launch` refuses; stood in here) carries none
+    # either, not the running start's.
+    def second_rig(*args, **kwargs):
+        raise rig.RigError("a rig is already running (t): take it down first")
+
+    async def refused(supervisor):
+        assert (await supervisor.up("t")).ok and supervisor.qpwgraph_attempts == 2
+        prepare, supervisor.world = supervisor.world, dataclasses.replace(supervisor.world, prepare=second_rig)
+        try:
+            return await supervisor.run(["up", "t"]), supervisor.qpwgraph_attempts
+        finally:
+            supervisor.world = prepare
+            await supervisor.down()
+
+    again, attempts = run(refused(supervisor))
+    assert not again.ok and attempts is None, again
+    # A later start that fails before qpwgraph is kept counts nothing: not
+    # the last start's attempts, which the play log would give it.
+    supervisor.world = dataclasses.replace(supervisor.world, sushi_ready=lambda alive: False)
+    failed, attempts = run(go(supervisor))
+    assert not failed.ok and attempts is None
+
+
+def test_the_agents_state_file_lists_the_children_in_the_plans_order(world):
+    """#349's review: qpwgraph is handed on once kept, after the children
+    started while it was watched, and the agent's state file listed it after
+    them. The children are kept in the plan's order, as before."""
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        recorded = list(state_file.read_state()["children"])
+        described = list(supervisor.held.children)
+        plan = [entry["name"] for entry in supervisor.held.launch.children]
+        await supervisor.down()
+        return recorded, described, plan
+
+    recorded, described, plan = run(go())
+    assert "qpwgraph" in recorded and recorded[0] == "qpwgraph", recorded
+    assert recorded == [name for name in plan if name in recorded] == described, (recorded, plan)
