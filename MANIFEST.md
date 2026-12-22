@@ -12189,3 +12189,25 @@ rebuilt `ubuntu:24.04` (2026-12-20) and Ubuntu 24.04's `python3.12`
 `develop` are still 1.4.0 (`c6ddde6`), and its JACK frontend still calls
 `jack_port_get_buffer(port, framecount)` once per 64-frame chunk
 (`jack_frontend.cpp`, lines 295 to 300 and 345). *(2026-12-21)*
+
+**Plugin presets, the first slice (#370).** One plugin's control values
+saved under a name and put back live, through the agent only (no page yet).
+`presets.py` holds the file format and every decision that needs no Sushi:
+all of one plugin's presets in `config/presets/<plugin>.yaml`, found by the
+URI inside it, named after the profile; names of 1 to 40 characters, one
+plugin's differing by more than case; the plan of a recall.
+`GET /plugin-presets`, `POST /plugin-presets/save` (every control the
+running plugin has, its own bypass switch included, the profile's version
+recorded; a file step of the one Undo, kind `presets`) and
+`POST /live/preset` (as `/live/parameters`: one log entry, one Undo step
+"preset Slapback on tape"). Not `/presets`: that was the retired channel
+presets' listing (#208), which stays a 404 so nothing that still asks for
+it gets an answer of another shape. A recall leaves a control a pedal
+drives on the running rig (read off the running config's MIDI mappings) and
+one the plugin lacks, and names each; it refuses only when nothing is left
+to set. The rig file does not record which preset was recalled. A file
+that will not read is never written over. Not in the slice: factory
+presets, amp presets, rename and delete, a pushed event, comparing the
+plugin's version. Tests against a stand-in Sushi (`tests/test_presets.py`),
+mutants all killed; not run against a real Sushi or on the rig.
+*(2026-12-22)*

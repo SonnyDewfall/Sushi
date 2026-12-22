@@ -39,6 +39,11 @@ its listener are retired (#139, #218); the page is the control surface.
     POST /live/parameter  {"processor", "parameter", "value"}   value is normalised, 0 to 1
     POST /live/parameters {"processor", "parameters": {name: value, ...}} -- several of one
                         processor's at once, all or none, one log entry, one undo (#154)
+    POST /live/preset   {"processor", "preset"} -- a saved preset of the running plugin put on it live
+                        (#370): one log entry, one undo; what a pedal drives and what it lacks left, said
+    GET  /plugin-presets ?uri= one plugin's presets, from config/presets/<plugin>.yaml; none: every plugin's
+    POST /plugin-presets/save {"processor", "name", "replace"?} -- the running plugin's values as a preset in its
+                        file (#370); written, never committed; one undo
     POST /live/bypass   {"processor", "bypassed"}
     POST /live/move     {"processor", "direction": "up" | "down"}
     GET  /live/log      the changes made through /live, newest last (the last 500), and
@@ -604,6 +609,7 @@ from . import ramp  # the master's dip around a live structural edit (#137)
 from . import history as history_module  # One Undo (#209): the history POST /undo steps back through
 from . import events as events_module  # pushed changes (#139): GET /events
 from . import setlist as setlist_module  # setlists (#224): the songs C steps through
+from . import presets as presets_module  # plugin presets (#370): config/presets/
 from . import tuner as tuner_module  # the guitar's tuner (#58): GET /tuner
 from . import playlog as playlog_module  # the play log: what the rig did while it was played
 from .live import (AS_BEFORE, DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveDoubled, LiveError, LiveUncertain, Move, PairEnd,
@@ -1126,6 +1132,50 @@ def parameters_request(body: Any) -> tuple[str, dict[str, float]]:
         _, parameter, number = parameter_request({"processor": processor, "parameter": name, "value": value})
         out[parameter] = number
     return processor, out
+
+
+def _relative(path: Path, root: Path) -> str:
+    """`path` as the checkout names it (config/presets/gxtape.yaml), or whole
+    where it is not under `root`."""
+    try:
+        return str(Path(path).relative_to(root))
+    except ValueError:
+        return str(path)
+
+
+def preset_save_request(body: Any) -> tuple[str, str, bool]:
+    """`(processor, name, replace)` of POST /plugin-presets/save, or `AgentError`:
+    the name a preset's (`presets.name_problem`), `replace` true or false."""
+    body = _object(body)
+    unknown = sorted(set(body) - {"processor", "name", "replace"})
+    if unknown:
+        raise AgentError(f"unknown key(s) {', '.join(map(repr, unknown))}: the body is "
+                         f"{{\"processor\", \"name\", \"replace\"?}}")
+    processor = _name(body, "processor")
+    if "name" not in body:
+        raise AgentError("'name' is required: the preset's name")
+    why = presets_module.name_problem(body["name"])
+    if why:
+        raise AgentError(why)
+    replace = body.get("replace", False)
+    if not isinstance(replace, bool):
+        raise AgentError(f"'replace' must be true or false, not {replace!r}")
+    return processor, body["name"], replace
+
+
+def preset_recall_request(body: Any) -> tuple[str, str]:
+    """`(processor, preset)` of POST /live/preset, or `AgentError`."""
+    body = _object(body)
+    unknown = sorted(set(body) - {"processor", "preset"})
+    if unknown:
+        raise AgentError(f"unknown key(s) {', '.join(map(repr, unknown))}: the body is {{\"processor\", \"preset\"}}")
+    processor = _name(body, "processor")
+    if "preset" not in body:
+        raise AgentError("'preset' is required: the name of one of the plugin's presets")
+    why = presets_module.name_problem(body["preset"])
+    if why:
+        raise AgentError(why)
+    return processor, body["preset"]
 
 
 def bypass_request(body: Any) -> tuple[str, bool]:
@@ -2467,6 +2517,7 @@ class Agent:
         self.busy = None  # the lifecycle command running, if one is (a property: a change is pushed)
         self._lock = asyncio.Lock()  # lifecycle: one command at a time
         self._live_lock = asyncio.Lock()  # live: one change at a time; waits, not 409. Reads do not take it
+        self._presets_lock = asyncio.Lock()  # config/presets/ (#370): one write at a time, a save's or an undo's
         self.log: list[dict[str, Any]] = []  # operations made through /live, newest last
         # The log's adds, removes, their undos, and the saves and switches that
         # bound them: what a save needs (`live_edits`), kept apart from the log
@@ -2627,6 +2678,7 @@ class Agent:
         self._bin_routes(app)  # deleting a rig file into the bin, and Undo (#129): see its block
         self._setlist_routes(app)  # setlists, and the songs C steps through (#224): see its block
         self._undo_routes(app)  # One Undo for everything (#209): see its block
+        self._preset_routes(app)  # plugin presets (#370): see its block
         self._channel_load_routes(app)  # a channel from another rig (#208): see its block
         self._channel_remove_routes(app)  # a channel removed from the running rig (#190): see its block
         self._reload_routes(app)  # the running rig's file reloaded, and a channel moved (#142): see its block
@@ -10412,6 +10464,254 @@ class Agent:
     # ======================================================================= #
 
     # ======================================================================= #
+    # Plugin presets (#370, the first slice): GET /plugin-presets,
+    # POST /plugin-presets/save, POST /live/preset
+    # ======================================================================= #
+    #
+    # A preset is one plugin's control values under a name, kept with the
+    # plugin's others in config/presets/<plugin>.yaml (presets.py, which
+    # decides everything that can be decided without Sushi). A save reads
+    # the running plugin's values and writes the file: one Undo step (kind
+    # `presets`), which puts the file's bytes back while it is still as the
+    # save left it. A recall sets the values live as POST /live/parameters
+    # sets several, one log entry and one Undo step, leaving what a pedal
+    # drives and what this plugin lacks, and naming them. The file writes
+    # are serialised by `_presets_lock`; Sushi's part takes the live lock,
+    # as any change does. Rename, delete and the page come later.
+
+    def _preset_routes(self, app) -> None:
+        app.router.add_get("/plugin-presets", self.presets_route)
+        app.router.add_post("/plugin-presets/save", self.preset_save_route)
+        app.router.add_post("/live/preset", self.live_preset)
+
+    def _preset_profile(self, uri: str) -> dict[str, Any] | None:
+        """The profile for plugin `uri`, or None; off the loop (files)."""
+        directory = self._midi_root() / library_module.PROFILES_DIR
+        profiles, _ = library_module.load_profiles(directory)
+        return profiles.get(uri)
+
+    async def presets_route(self, request):
+        """`GET /plugin-presets?uri=`: plugin `uri`'s presets (`presets`, each its
+        `name`, `saved`, `version` where known, `parameters` and how many
+        `controls`; `file`, null when it has none yet), or with no `uri`
+        every plugin's (`plugins`). `problems`: files that would not read,
+        two files for one plugin. A read: no lock, and no rig needed."""
+        uri = request.query.get("uri")
+        if uri is not None and not uri.strip():
+            raise web.HTTPBadRequest(reason="'uri' names a plugin by its URI; leave it out for every plugin")
+        return web.json_response({"ok": True, **(await asyncio.to_thread(self._presets_listing, uri))})
+
+    def _presets_listing(self, uri: str | None) -> dict[str, Any]:
+        root = self._midi_root()
+
+        def one(path: Path, presets: presets_module.PresetFile) -> dict[str, Any]:
+            return {"uri": presets.uri, "name": presets.name, "file": _relative(path, root),
+                    "presets": [p.listed() for p in presets.presets]}
+
+        if uri is not None:
+            found, problems = presets_module.for_uri(root, uri)
+            if found is None:
+                return {"uri": uri, "name": None, "file": None, "presets": [], "problems": problems}
+            return {**one(found[0], found[2]), "problems": problems}
+        plugins, problems = [], []
+        for path in presets_module.files(root):
+            try:
+                _, presets = presets_module.read(path)
+            except (OSError, presets_module.PresetError) as exc:
+                problems.append(f"{path.name} cannot be read: {exc}".replace("\n", "; "))
+                continue
+            plugins.append(one(path, presets))
+        return {"plugins": plugins, "problems": problems}
+
+    async def _preset_plugin(self, request, controller, processor: str) -> dict[str, Any]:
+        """Which plugin running `processor` is (`{"uri", "track", ...}`), from
+        Sushi's session, or a 400 that says why it has no presets: not on
+        the rig, the compiler's own (a send, a return, the limiter, the
+        tuner, a copy to stereo), or a plugin Sushi does not name. 501 from
+        a `Live` that cannot say which plugin a processor is."""
+        plugins = getattr(self.live, "plugins", None)
+        if plugins is None:
+            raise web.HTTPNotImplemented(
+                reason="this agent's connection to Sushi cannot say which plugin each processor is")
+        found = (await self._sushi(request, plugins, controller, reading=True)) or {}
+        plugin = found.get(processor)
+        if plugin is None:
+            names = sorted(found)
+            raise web.HTTPBadRequest(reason=f"the running rig has no processor {processor!r}: it has {names}")
+        track = plugin.get("track") or ""
+        if (track == rigfile.TUNER_TRACK or processor in (rigfile.TUNER, rigfile.TUNER_TRACK)
+                or stereo.is_copy(processor, plugin.get("uid"))
+                or protected_processor(track, processor, plugin.get("uid"))):
+            raise web.HTTPBadRequest(
+                reason=f"{processor} is the rig's own (a send, a return, the limiter, the tuner or a copy "
+                       f"to stereo), not a plugin of a channel: it has no presets")
+        if not isinstance(plugin.get("uri"), str) or not plugin["uri"]:
+            raise web.HTTPBadRequest(reason=f"Sushi does not say which plugin {processor} is, so it has no presets")
+        return plugin
+
+    async def preset_save_route(self, request):
+        """`POST /plugin-presets/save {"processor", "name", "replace"?}`: the running
+        plugin's values (every control it has, its own bypass switch among
+        them, as Sushi holds them) saved as preset `name` in its plugin's
+        file, config/presets/<plugin>.yaml, made if it is not there; the
+        profile's plugin `version` recorded with it. Written, never
+        committed. One Undo step, which puts the file back.
+
+        400 for the body, or a processor with no presets (`_preset_plugin`);
+        409 `taken` for a name the plugin has (case aside) without
+        `"replace": true`, `name`, `full`, `nothing` (a plugin with no
+        control to save), `unreadable` (the plugin's file, or the file the
+        new one would be, will not read: never written over, `problems`
+        says why); Sushi's 502, 503 and 504 as for any change."""
+        try:
+            processor, name, replace = preset_save_request(await self._json_body(request))
+        except AgentError as exc:
+            raise web.HTTPBadRequest(reason=str(exc))
+        async with self._connected_for_a_change(request) as controller:
+            plugin = await self._preset_plugin(request, controller, processor)
+            values = await self._sushi(request, self.live.values, controller, processor, reading=True)
+        parameters = presets_module.rounded((values or {}).get("parameters") or {})
+        if not parameters:
+            raise _conflict(f"{processor} has no control Sushi can read, so there is nothing to save", "nothing")
+        uri = plugin["uri"]
+        profile = await asyncio.to_thread(self._preset_profile, uri) or {}
+        described = profile.get("plugin") if isinstance(profile.get("plugin"), dict) else {}
+        plugin_name = described.get("name") if isinstance(described.get("name"), str) else None
+        version = described.get("version")
+        preset = presets_module.Preset(
+            name=name, parameters=parameters, saved=datetime.now(timezone.utc).date().isoformat(),
+            version=str(version) if isinstance(version, (str, int, float)) and not isinstance(version, bool) else None)
+        root = self._midi_root()
+        stem = presets_module.file_stem(uri, profile.get("_file"), plugin_name)
+
+        def work() -> dict[str, Any]:
+            path, before, current, problems = presets_module.find(root, uri, stem)
+            written, replaced = presets_module.with_saved(
+                current, uri, plugin_name or presets_module.file_stem(uri), preset, replace=replace)
+            text = presets_module.dump(written)
+            presets_module.write(path, text)
+            return {"path": path, "before": before, "after": text.encode(), "replaced": replaced,
+                    "problems": problems, "plugin": written.name}
+
+        async with self._presets_lock:
+            try:
+                done = await asyncio.to_thread(work)
+            except presets_module.PresetRefused as exc:
+                raise _conflict(str(exc), exc.code)
+            except presets_module.PresetError as exc:
+                error = _conflict(f"the presets of {processor} cannot be written: {'; '.join(exc.problems)}",
+                                  "unreadable")
+                error.agent_extra = {"problems": exc.problems}
+                raise error
+            except OSError as exc:
+                raise web.HTTPInternalServerError(
+                    reason=f"the presets file could not be written: {type(exc).__name__}: {exc}")
+            if done["before"] != done["after"]:
+                self.history.push("presets", f"save preset {preset.name}", act="preset_save",
+                                  path=str(done["path"]), before=done["before"],
+                                  after=history_module.digest(done["after"]))
+        return web.json_response({
+            "ok": True, "processor": processor, "uri": uri, "plugin": done["plugin"],
+            "file": _relative(done["path"], root), "preset": preset.listed(), "replaced": done["replaced"],
+            "problems": done["problems"]})
+
+    async def live_preset(self, request):
+        """`POST /live/preset {"processor", "preset"}`: a preset of the running
+        plugin's file put on it live, as POST /live/parameters sets several:
+        all or none of what is set, each read back, one log entry (`op:
+        "parameters"`, its `preset` named) and one Undo step ("preset
+        Slapback on tape"), saved as any knob is. The rig file does not
+        record which preset it was.
+
+        Left as they are, and named in `skipped` (`{"parameter", "why"}`)
+        and `said`: a control a pedal drives on the running rig (`pedal`),
+        and one this plugin does not have (`absent`: another version of
+        it). 400 for the body or a processor with no presets; 409 `unknown`
+        (no preset of that name for this plugin: `presets` lists them),
+        `nothing` (every control skipped: `skipped` says why); refusals of
+        the set as POST /live/parameters'."""
+        try:
+            processor, name = preset_recall_request(await self._json_body(request))
+        except AgentError as exc:
+            raise web.HTTPBadRequest(reason=str(exc))
+        root = self._midi_root()
+        async with self._connected_for_a_change(request) as controller:
+            plugin = await self._preset_plugin(request, controller, processor)
+            found, problems = await asyncio.to_thread(presets_module.for_uri, root, plugin["uri"])
+            preset = found[2].named(name) if found is not None else None
+            if preset is None:
+                names = [p.name for p in found[2].presets] if found is not None else []
+                error = _conflict(f"{processor} has no preset called {name!r}"
+                                  + (f": its presets are {', '.join(names)}" if names else ": it has none saved"),
+                                  "unknown")
+                error.agent_extra = {"presets": names, "problems": problems}
+                raise error
+            values = await self._sushi(request, self.live.values, controller, processor, reading=True)
+            running = ((values or {}).get("parameters") or {}).keys()
+            pedals = presets_module.pedal_parameters(await self._running_config_now(), processor)
+            apply, skipped = presets_module.recall_plan(preset, running, pedals)
+            said = presets_module.skipped_said(skipped, found[2].name)
+            if not apply:
+                error = _conflict(f"nothing of preset {preset.name} can be set on {processor}: {said}", "nothing")
+                error.agent_extra = {"skipped": skipped}
+                raise error
+            try:
+                previous = await self._apply_parameters(request, controller, processor, apply, alone=True)
+            except AgentError as exc:
+                raise web.HTTPBadRequest(reason=str(exc))
+            entry = self._record("parameters", {"processor": processor, "parameters": apply,
+                                                "preset": preset.name}, previous)
+        return web.json_response({"ok": True, **entry, "preset": preset.name, "applied": list(apply),
+                                  "skipped": skipped, "said": said, "problems": problems})
+
+    async def _running_config_now(self) -> dict[str, Any] | None:
+        """The running rig's compiled config, or None where it will not read."""
+        try:
+            state = await asyncio.to_thread(self.switching.read_state) or {}
+        except Exception:  # noqa: BLE001 -- no state: no running config, no pedal to know of
+            return None
+        return await asyncio.to_thread(self._read_running_config, state)
+
+    def _presets_undo_blocked(self, entry: dict[str, Any]) -> str | None:
+        """Why a preset save cannot be put back, or None: its file changed
+        since (another save, an edit by hand)."""
+        path = Path(entry["path"])
+        try:
+            now = path.read_bytes() if path.exists() else None
+        except OSError as exc:
+            return f"{path.name} could not be read: {type(exc).__name__}: {exc}"
+        if history_module.digest(now) != entry["after"]:
+            return f"{path.name} has changed since"
+        return None
+
+    async def _undo_presets_step(self, request, entry: dict[str, Any], asked: dict[str, Any]) -> dict[str, Any]:
+        """A preset save put back: the file's bytes before written back whole
+        (a file the save made removed), while it is still as the save left
+        it. Nothing plays differently: a preset's file is not the rig."""
+
+        def work() -> None:
+            why = self._presets_undo_blocked(entry)
+            if why is not None:
+                raise CantUndo(why)
+            path = Path(entry["path"])
+            if entry["before"] is None:
+                path.unlink()
+            else:
+                presets_module.write(path, entry["before"].decode())
+
+        async with self._presets_lock:
+            try:
+                await asyncio.to_thread(work)
+            except OSError as exc:
+                raise web.HTTPInternalServerError(
+                    reason=f"the presets file could not be put back: {type(exc).__name__}: {exc}")
+        return {"how": "file"}
+
+    # ======================================================================= #
+    # (end of the presets)
+    # ======================================================================= #
+
+    # ======================================================================= #
     # Revert to a previous save (2026-11-06): GET /rigs/{name}/saves,
     # POST /rigs/{name}/revert
     # ======================================================================= #
@@ -10724,7 +11024,7 @@ class Agent:
     # live lock, as an edit of it does.
 
     _UNDOERS = {"live": "_undo_live_step", "file": "_undo_file_step", "bin": "_undo_bin_step",
-                "setlist": "_undo_setlist_step"}
+                "setlist": "_undo_setlist_step", "presets": "_undo_presets_step"}
 
     def _undo_routes(self, app) -> None:
         app.router.add_get("/undo", self.undo_state_route)
@@ -10802,6 +11102,8 @@ class Agent:
                 return f"{path.name} has changed since"
         if kind == "setlist":
             return self._setlist_undo_blocked(entry)
+        if kind == "presets":
+            return self._presets_undo_blocked(entry)
         if kind == "bin":
             root = self._midi_root()
             if rigbin.rig_path(root, entry["rig"]).exists():

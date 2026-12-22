@@ -47,6 +47,9 @@ curl localhost:8029/live             # the running rig's parameters, bypass and 
 curl localhost:8029/tuner            # the guitar's tuner (#58): note, octave and cents, A4 = 440 Hz
 curl -X POST localhost:8029/live/parameter -d '{"processor": "reverb", "parameter": "Mix", "value": 0.4}'
 curl -X POST localhost:8029/live/parameters -d '{"processor": "hall", "parameters": {"dry": 0.7, "early": 0.57}}'   # all or none, one change (#154)
+curl -X POST localhost:8029/live/preset -d '{"processor": "tape", "preset": "Slapback"}'   # a saved preset put on the running plugin, one change (#370)
+curl localhost:8029/plugin-presets?uri=http://guitarix.sourceforge.net/plugins/gxtape%23tape   # one plugin's presets; no uri: every plugin's
+curl -X POST localhost:8029/plugin-presets/save -d '{"processor": "tape", "name": "Slapback"}'   # the running plugin's values as a preset, in config/presets/
 curl -X POST localhost:8029/live/bypass -d '{"processor": "drive", "bypassed": true}'
 curl -X POST localhost:8029/live/level -d '{"channel": "guitar", "level": -3.0}'   # a channel in the mix (#141), dB
 curl -X POST localhost:8029/live/pan -d '{"channel": "guitar", "pan": -25}'       # -100 left to 100 right, percent
@@ -2189,6 +2192,10 @@ were made elsewhere (#245).
 - **`setlist`**: an edit of `config/setlists/` (#224): a setlist made, its
   songs saved, renamed or deleted, put back from its bytes before while the
   files are as it left them ([Setlists](#setlists-224)).
+- **`presets`**: a preset saved into `config/presets/` (#370), put back
+  from the file's bytes before (a file the save made is removed) while the
+  file is still as the save left it ([Plugin presets](#plugin-presets-370)).
+  A preset recalled is a `live` step ("preset Slapback on tape").
 - **`none`**: a Save as, recorded so Undo does not step past it as if it had
   not happened, which it cannot take back (the new rig is the running one).
 
@@ -2213,6 +2220,85 @@ reversing method is in `Agent._UNDOERS`. A channel load (`POST
 (#190) likewise, label "remove channel vocal", `act: "remove_channel"`
 (`apply="none"` for a channel that was not yet playing). Putting a removed
 channel back is always a restart: the live operations make no tracks. Not run against a live Sushi or on the rig.
+
+## Plugin presets (#370)
+
+A preset is one plugin's control values under a name the player chooses
+("Slapback", "Big wobble"), saved from the running rig and put back on it
+live. This is the first slice: the agent's routes, no page, no factory
+presets, no rename or delete (edit the file by hand for those).
+
+**Where they live.** All presets of one plugin are one file,
+`config/presets/<plugin>.yaml`, in the repo as the rigs are: the agent
+writes it and never commits it. A new file is named after the plugin's
+profile (`gxtape.yaml`), else its name, else the last part of its URI. The
+URI inside a file is what counts, so a file renamed by hand still serves
+its plugin; two files for one plugin use the first in name order, and
+every answer's `problems` says so, as it says a file that will not read.
+
+```yaml
+# Presets for GxTape: saved from the agent (POST /plugin-presets/save), or edit by hand (docs/reference/agent.md).
+kind: presets
+schema_version: 1
+plugin:
+  uri: http://guitarix.sourceforge.net/plugins/gxtape#tape
+  name: GxTape
+presets:
+- name: Slapback
+  saved: '2026-12-22'
+  version: '43.0'
+  parameters:
+    BYPASS: 1.0
+    Drive: 0.42
+```
+
+**What a preset holds.** Every control the running plugin lets Sushi set,
+not only those its profile shows, the plugin's own bypass switch among
+them (guitarix's `BYPASS`), by name, normalised from 0 to 1 as Sushi holds
+them, to six places. Not Sushi's processor bypass (`/live/bypass`), and no
+properties (file paths). `version` is the plugin version the profile
+names, when there is a profile; it is recorded, not compared. A name is 1
+to 40 characters of one line, no space at either end, and one plugin's
+names differ by more than case.
+
+**`GET /plugin-presets?uri=<the plugin's URI>`** answers that plugin's `presets`
+(each its `name`, `saved`, `version`, `parameters` and how many `controls`)
+and its `file`, null while it has none. Without `uri`, `plugins`: every
+file's. A read: no rig is needed. Not `/presets`: that was the retired
+channel presets' listing (#208), and it stays a 404.
+
+**`POST /plugin-presets/save {"processor", "name", "replace"?}`** reads the
+running plugin's values and saves them as preset `name` in its file, made
+if it is not there. It changes nothing on the rig. A name the plugin has
+already (case aside) is **409 `taken`** until `"replace": true`, which
+saves over it in its place. **One Undo step** (kind `presets`). `409
+nothing` for a plugin with no control Sushi can read; `409 unreadable` when
+the plugin's file, or the file a new one would be, will not read: it is
+never written over, and `problems` says why. `full` past 200 presets.
+
+**`POST /live/preset {"processor", "preset"}`** puts a preset of the
+running plugin's file on it, as `POST /live/parameters` sets several: all
+or none of what it sets, each read back, **one log entry** (`op:
+"parameters"`, with `preset` in its `args`) and **one Undo step**, labelled
+"preset Slapback on tape". The preset's name is matched case aside. It is
+unsaved work like any knob, and a Save writes the values into the rig
+file; the rig file does not record which preset it was. Two kinds of
+control are **left as they are and named**, never a refusal of the whole
+preset: one a pedal drives on the running rig (`why: "pedal"`: the pedal
+keeps the control it drives), and one this plugin does not have (`why:
+"absent"`: a preset saved from another version of it). The answer has
+`applied`, `skipped` (`{"parameter", "why"}`) and `said`, a sentence of
+the skipped ones for the page to show. **409 `unknown`** for a name the
+plugin has no preset of (`presets` lists those it has), **409 `nothing`**
+when every control would be skipped (`skipped` says why). Its refusals
+otherwise are `/live/parameters'`.
+
+Both POSTs read which plugin the processor is from Sushi's session (as
+`/live/plugins` does), so both need the rig up, and both refuse **400**
+a processor that is not on the running rig, the rig's own (a send, a
+return, the limiter, the tuner, a copy to stereo), or one Sushi names no
+plugin for. Tested against a stand-in Sushi (`tests/test_presets.py`);
+**not run against a real Sushi or on the rig**.
 
 ## A channel from another rig
 

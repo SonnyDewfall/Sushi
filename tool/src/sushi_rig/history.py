@@ -36,6 +36,11 @@ happens and one method:
   `before` None for one that was not there) and a digest of what the edit
   left (`after`, None for one it removed), put back only while each is as
   the edit left it; the playing setlist follows, as the edit made it follow.
+- `presets`: a preset saved into config/presets/ (#370). It holds the
+  file's bytes before (`before`, None for a file the save made) and a
+  digest of what the save wrote (`after`), put back only while the file is
+  still as the save left it. Nothing plays differently: a recall is a
+  `live` step.
 - `none`: a change recorded so Undo does not skip past it as if it had not
   happened, which cannot be put back (`why`): a Save as, which makes a new
   rig the running one.
@@ -106,6 +111,8 @@ def live_label(entry: dict[str, Any]) -> str:
     if op == "parameter":
         return f"{args.get('processor')} {args.get('parameter')}"
     if op == "parameters":
+        if args.get("preset"):  # a preset recalled (#370)
+            return f"preset {args['preset']} on {args.get('processor')}"
         return f"{args.get('processor')}"
     if op == "bypass":
         processor = str(args.get("processor"))
