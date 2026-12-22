@@ -9,8 +9,8 @@
    paint is Rack's, so a part added to the desk later is drawn, in Rack's
    paint, until Glass gives it its own. Its rules are under the same
    selectors as Rack's and style.css's, and each repaints a surface in its
-   states: its ground, its shading, the colour of its edge and of the
-   words on it. Never where anything is or how big: no width, height,
+   states: its ground, its shading, the colour of its edge, of the words
+   on it and of its focus ring. Never where anything is or how big: no width, height,
    margin, padding, border width, position, display, font or transform
    (tests/test_ui_tokens.py holds the properties to that list), so the
    desk's layout tests hold the same in both skins. Its type is the page's
@@ -59,6 +59,8 @@
   --lens-sun: rgba(58, 42, 0, .55);
   --lens-solid: #062238;
   --lens-text: #DFF8FF;
+  /* A lens's words where nothing is lit: a lamp that is off. */
+  --lens-text-dim: #7FA3B5;
   --lens-glow: rgba(95, 224, 255, .7);
   /* A gel key: pale, its ink dark, a rim and a drop under it. */
   --gel-top: rgba(255, 255, 255, .92);
@@ -105,6 +107,11 @@
   --knob-low: #8FA3B8;
   --knob-deep: #6F859B;
   --knob-ring: rgba(95, 224, 255, .55);
+  /* The focus ring: orchid, where the page's amber was lost in a lit key's
+     sun. 3:1 against the named colours, the sun, lime, aqua and the sea
+     (tests/test_ui_skins.py), not coral; on the glass, where it lies in a
+     key's glow, distinct by hue, not by 3:1. */
+  --orchid: #B82BD9;
 }
 
 html {
@@ -154,7 +161,8 @@ body { background: transparent; }
   box-shadow: inset 0 1px 0 var(--white), 0 3px 0 var(--coral-ink), 0 0 18px var(--coral);
 }
 .desk-lamp { border-color: var(--glass-light-side); background: var(--lens); }
-.desk-lamp-label { color: var(--lens-text); }
+.desk-lamp-label { color: var(--lens-text-dim); }
+.desk-lamp[data-state="ok"] .desk-lamp-label { color: var(--lens-text); }
 .desk-led { border-color: var(--aqua-ink);
   background: radial-gradient(circle at 34% 28%, var(--orb-off-light) 0%, var(--orb-off-mid) 55%, var(--orb-off-deep) 100%); }
 .desk-lamp[data-state="ok"] .desk-led, .desk-vis-on[aria-checked="true"] .desk-led, .desk-light.on .desk-light-led,
@@ -222,3 +230,13 @@ body { background: transparent; }
 .desk-msg-row { background: var(--lens); }
 .desk-msg-row.bad { background: var(--lens-bad); }
 .desk-vis-pick, .desk-vis-idle { background: var(--lens-solid); box-shadow: inset 0 3px 8px var(--shadow-deep); }
+
+/* The focus ring, in orchid, wherever style.css draws it in the accent. */
+.knob .dial:focus-visible, .tab:focus-visible, .add:focus-visible, .pedal-badge:focus-visible, .desk-key:focus-visible,
+button.desk-well:focus-visible, .desk-tab:focus-visible, .desk-dial:focus-visible, .desk-unit-key:focus-visible,
+.desk-handle:focus-visible, .desk-panel .switch:focus-visible, .desk-panel .selector select:focus-visible,
+.desk-light:focus-visible, .desk-fader:focus-visible, .desk-amp-bar:focus-visible, .desk-panel-tab:focus-visible,
+.desk-lib-select:focus-visible, .desk-lib-field:focus-visible, .desk-hit:focus-visible, .desk-vis-pick:focus-visible,
+.desk-vis-idle:focus-visible { outline-color: var(--orchid); }
+/* A value field's focus is its border, as style.css draws it. */
+.value-field:focus, .desk-strip-db.value-field:focus { border-color: var(--orchid); }

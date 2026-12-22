@@ -878,19 +878,32 @@ stacked"), whatever was chosen, and widened again is Glass.
   `R.deskPhoneQuery`, so the browser applies it only where the desk is not
   stacked.
 - *Paint only.* Glass sets a surface's `background` (and its attachment),
-  `box-shadow`, `filter`, `backdrop-filter`, `border-color`, `color` and
-  `text-shadow`, never a size, a place, a border's width, a face or a
+  `box-shadow`, `filter`, `backdrop-filter`, `border-color`, `color`,
+  `text-shadow` and a focus ring's `outline-color`, never a size, a place, a border's width, a face or a
   transform (`test_ui_tokens.py` holds the list), so nothing on the desk is
   anywhere else in Glass. The desk's layout tests, the 32 that walk the
   laptop's desk with `assert_holds` (all but the visualiser key's, which
   runs in a browser of its own), run once in each skin (`[rack]` and `[glass]`,
-  the `desk_skin` fixture in `tests/conftest.py`), and changing the skin in
+  the `desk_skin` fixture in `tests/conftest.py`, which fails a Glass run
+  whose desk was not drawn in Glass's sheet, its sea's gradient on the
+  page, as well as one that never asked for it), and changing the skin in
   Help moves nothing on the desk or in Help. Its type is the page's own: the
   mock-up's faces would have to be bundled, and are not.
 - *Its colours* are named in its own `:root`, beside Rack's and never
   Rack's again: lime for going and on, coral for what stops or is armed,
   sun for what is lit, aqua for what is open or shown, the gel's ink and
-  rim, the lens and the glass.
+  rim, the lens and the glass. A lamp's word is the lens's light where it
+  is on and a dimmer blue where it is off (`--lens-text-dim`). The focus
+  ring is orchid (`--orchid`), where the page's is the amber accent, which
+  a key lit in the sun hid: 3:1 against the named colours (the sun, lime,
+  aqua and the sea; not coral), and distinct by hue on the glass. Drawn, a
+  ring lies in its key's glow or on the glass, a blend of the two, and
+  measured pixel by pixel against what is under it, it is about 1.05 to
+  1.6:1 for most rings drawn outside a key (the song well's 2.23; rings
+  drawn inside a key about 3.1 to 3.3): told there by its hue, not its
+  contrast. A two-tone ring (a light or
+  dark band beside it) would have to be a box shadow, which is each key's
+  own paint. A value field's focus is its border, orchid too.
 - *First paint.* `skin.js` writes Glass's link with `document.write`, the
   one way of adding it that holds the first paint until the sheet is in (a
   link added as a node, or its media changed, does not, in Chromium); on a

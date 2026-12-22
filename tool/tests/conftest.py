@@ -202,9 +202,11 @@ def pytest_terminal_summary(terminalreporter):
 # is; in Glass, chosen in every page it opens (each page and context of its
 # `browser` stores the choice before the page's own scripts run, as a
 # browser that chose it has). Each run fails unless it was what it says:
-# Glass's sheet asked for in the Glass run, and never in Rack's. Glass is
-# for a laptop's width, so a phone's size run in Glass is drawn in Rack: it
-# holds that choosing Glass changes nothing there.
+# Glass's sheet asked for in the Glass run, and never in Rack's, and each
+# page read once loaded drawn on Glass's sea exactly where it is Glass on a
+# laptop's width (`DRAWN`). Glass is for a laptop's width, so a phone's
+# size run in Glass is drawn in Rack: it holds that choosing Glass changes
+# nothing there.
 GLASS_SHEET = "/ui/skins/glass.css"
 
 
@@ -213,28 +215,57 @@ def pytest_generate_tests(metafunc):
         metafunc.parametrize("desk_skin", ["rack", "glass"], indirect=True)
 
 
-@pytest.fixture
-def desk_skin(request):
-    skin = request.param
-    browser = request.getfixturevalue("browser")
-    asked = []
-    choose = f"try {{ localStorage.setItem('sushi-rig.skin', {skin!r}); }} catch (e) {{}}"
-    new_page, new_context = browser.new_page, browser.new_context
+# What a page drew, read once it has loaded: its skin, its width, and
+# whether the page's own ground is Glass's sea (a gradient), as Rack's is
+# never. A sheet asked for is not one applied: a link whose media does not
+# match is still fetched (review of #374).
+DRAWN = """() => ({skin: document.documentElement.dataset.skin || null, width: innerWidth,
+  sea: getComputedStyle(document.documentElement).backgroundImage.includes('linear-gradient')})"""
 
-    def watched(made):
+
+@pytest.fixture
+def desk_skin(request, browser):
+    """Asks for `browser` itself, so a test that uses it is a browser test by
+    its fixtures, as pytest collects it, whether or not it names `browser`."""
+    skin = request.param
+    module_browser = browser
+    asked, drawn = [], []
+    choose = f"try {{ localStorage.setItem('sushi-rig.skin', {skin!r}); }} catch (e) {{}}"
+    new_page, new_context = module_browser.new_page, module_browser.new_context
+
+    def read(page):
+        try:
+            drawn.append(page.evaluate(DRAWN))
+        except Exception:  # noqa: BLE001 -- closed, or gone on: nothing drawn to read
+            pass
+
+    def watched(made, page=False):
         made.on("request", lambda r: asked.append(r.url))
+        if page:
+            made.on("load", read)
+        else:  # a context: each page it makes
+            made.on("page", lambda p: p.on("load", read))
         if skin != "rack":
             made.add_init_script(choose)
         return made
 
-    browser.new_page = lambda *a, **k: watched(new_page(*a, **k))
-    browser.new_context = lambda *a, **k: watched(new_context(*a, **k))
+    module_browser.new_page = lambda *a, **k: watched(new_page(*a, **k), page=True)
+    module_browser.new_context = lambda *a, **k: watched(new_context(*a, **k))
     try:
         yield skin
     finally:
-        del browser.new_page, browser.new_context
+        del module_browser.new_page, module_browser.new_context
     glass = [url for url in asked if url.split("?")[0].endswith(GLASS_SHEET)]
     if skin == "glass":
         assert glass, "run in Glass, and no page asked for Glass's sheet"
     else:
         assert not glass, f"run in Rack, and a page asked for Glass's sheet: {glass}"
+    # Applied: the sea under every page drawn in Glass on a laptop's width,
+    # and under none other (a run at a phone's width is Rack's paint, Glass
+    # chosen or not); and, where a page was read at a laptop's width, at
+    # least one read so.
+    desk = [d for d in drawn if d["skin"]]
+    wrong = [d for d in desk if d["sea"] != (skin == "glass" and d["skin"] == "glass" and d["width"] > 932)]
+    assert wrong == [], f"run in {skin}, and a page drawn so: {wrong}"
+    if skin == "glass" and any(d["width"] > 932 for d in desk):
+        assert any(d["sea"] for d in desk), f"run in Glass, and no page was seen drawn in it: {drawn}"
