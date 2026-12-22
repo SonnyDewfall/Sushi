@@ -630,6 +630,15 @@ def write_compiled(name: str, compiled: dict[str, Any], runtime: Path) -> Path:
 SLEEP_LOCK = "sleep-lock"
 SLEEP_LOCK_WHO = "sushi-rig"
 
+# The power hold (Sonny's crackle of 22 Dec): power-profiles-daemon holds
+# the performance profile for as long as the rig is up, and puts back what
+# was set before when it goes (power.py says why and how). The child's name
+# in the state file.
+POWER_HOLD = "power-hold"
+# The rig's children whose exit costs no sound and is no crash: kept apart
+# by the supervisor (`Supervisor.sleep_lock_lost`, `power_hold_lost`).
+HOLDS = (SLEEP_LOCK, POWER_HOLD)
+
 
 def plan_children(
     root: Path,
@@ -640,6 +649,7 @@ def plan_children(
     recorder_socket: Path | None = None,
     quantum: int | None = None,
     sleep_lock: bool = False,
+    power_hold: bool = False,
 ) -> list[dict[str, Any]]:
     """The children to start, in order, as data.
 
@@ -666,6 +676,8 @@ def plan_children(
 
     `sleep_lock` plans the sleep lock first (`SLEEP_LOCK`): logind's block
     on sleep, idle and the lid switch, for as long as the rig is up.
+    `power_hold` plans the power hold next (`POWER_HOLD`): the performance
+    power profile, held for as long as the rig is up.
 
     No tuner: the external one this started first was removed (#262), and a
     tuner in the rig is to replace it (#58, not built yet).
@@ -689,6 +701,24 @@ def plan_children(
             "command": ["systemd-inhibit", "--no-ask-password", "--what=sleep:idle:handle-lid-switch",
                         f"--who={SLEEP_LOCK_WHO}", "--why=a rig is up", "--mode=block",
                         "sleep", "infinity"],
+            "optional": True,
+        })
+
+    if power_hold:
+        # Before the sound too, so the CPU is at speed when it starts.
+        # `powerprofilesctl launch` holds the profile while the command it
+        # runs runs, which never ends by itself; the daemon lets the hold go
+        # when its holder quits however it quits, so `down`, or a rig that
+        # dies, puts back the profile that was set before. Optional, and
+        # never a crash, as the sleep lock: a hold refused (polkit, or no
+        # daemon) leaves a rig that plays and a warning
+        # (`Supervisor.power_hold_lost`, `power.warning`).
+        from .power import HOLD_APP, HOLD_REASON, PERFORMANCE
+
+        children.append({
+            "name": POWER_HOLD,
+            "command": ["powerprofilesctl", "launch", "--profile", PERFORMANCE, "--reason", HOLD_REASON,
+                        "--appid", HOLD_APP, "--", "sleep", "infinity"],
             "optional": True,
         })
 
@@ -902,7 +932,22 @@ def startup_exit_problem(name: str, returncode: int | None, logs: Path) -> str:
             "(a rig the agent started is, and /health's amp_dry says so) "
             "or the amp is restarted"
         )
-    return problem
+    return problem + power_hold_note(name)
+
+
+def power_hold_note(name: str, *, started: bool = True) -> str:
+    """What the power hold's absence means, said with the start's words
+    for it: "" for any other child. `started`: whether `powerprofilesctl`
+    ran at all. Pure."""
+    if name != POWER_HOLD:
+        return ""
+    from .power import GUIDE, SET_BY_HAND
+
+    why = ("power-profiles-daemon refused the hold (polkit allows it only to an active local session) "
+           "or is not running: the log says which" if started
+           else "`powerprofilesctl` is not installed: it comes with power-profiles-daemon")
+    return (f"; the performance power profile is not held, so a laptop in a power-saving mode can "
+            f"crackle ({why}). Run `{SET_BY_HAND}` while playing; see {GUIDE}")
 
 
 def up_summary(config_name: str, state: dict[str, Any]) -> str:
@@ -1070,7 +1115,7 @@ def start_children(
             proc, log = start_child(child, root=root, env=env, logs=logs, spawn=spawn)
         except OSError as exc:
             if child["optional"]:
-                problems.append(f"{name} did not start ({exc})")
+                problems.append(f"{name} did not start ({exc}){power_hold_note(name, started=False)}")
                 continue
             return given_up(f"{name} did not start: {exc}")
         if not started(name, proc, log):
@@ -1616,7 +1661,7 @@ def prepare_launch(
     children_plan = plan_children(
         root, config, amp_project=amp_project, patchbay=amp_patch,
         recorder_socket=recorder_socket(), quantum=QUANTUM if quantum is None else quantum,
-        sleep_lock=True,
+        sleep_lock=True, power_hold=True,
     )
 
     return Launch(

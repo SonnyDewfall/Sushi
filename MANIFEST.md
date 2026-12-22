@@ -12306,3 +12306,67 @@ step, and the `presets` branch of the Undo's check before a press (its
 undoer checks again, so only `GET /undo`'s `can` showed it). Both are now
 killed, with 13 mutants for the review's fixes and the first slice's 19
 again. *(2026-12-22)*
+
+**The performance power profile held while a rig is up.** Sonny's rig
+crackled through a set on 22 Dec 2026. A capture on the laptop found it in
+power-saver: the ACPI platform profile "quiet", the CPU near 1.3 GHz.
+PipeWire counted about two errors a second on the interface's input, and the
+monitors lost 149 whole periods of 128 samples in 117 s, though Sushi's busy
+share of a quantum had a median of 0.10 and NAM's 0.24. The rig left the
+profile alone.
+
+Now a rig holds performance while it is up. A new optional child,
+`power-hold`, comes after the sleep lock and before the sound:
+`powerprofilesctl launch --profile performance --reason "a rig is up" --appid
+sushi-rig -- sleep infinity`, in the rig's group. power-profiles-daemon holds
+a profile until its holder quits, `ReleaseProfile` is called, or the profile
+is changed by hand, and then puts back the profile set before (its D-Bus
+interface's documentation). So `down` lets the hold go, and so does a rig
+that dies without one. A live switch and an amp restart keep it; a restart's
+new group takes it again.
+
+Its exit is kept apart from crashes, as the sleep lock's is:
+`supervisor.power_hold_lost`, `NO HOLD` in `status`, a `child_exit` in the
+play log. A hold refused (polkit allows it only to an active local session),
+no daemon, or no `powerprofilesctl` leaves a rig that plays, and `up`'s
+warning says what it costs and gives `powerprofilesctl set performance`.
+
+A change by hand drops the hold with its holder still running. That is seen
+by a look at the daemon, by `busctl --json`, as the lid is looked at: off the
+loop, every 10 s and when the rig or its hold changes. While a rig is up and
+the profile is not performance, `/health`'s `agent.power.warning` says the
+profile, who holds it, why the rig's hold is not doing its job and the fix,
+and that line is in `agent.warnings` too (`POWER` in `status`). doctor has a
+new check, `power-profile`: a fault for power-saver with a rig up, unchecked
+with no daemon, ok otherwise, naming the holds.
+
+The page shows the warning only in the Start notice's count. The desk's
+message line boxes only the amp's and the links' warnings, so showing it
+there needs a change to rig.js, not made here.
+
+Tests:
+
+- the plan;
+- `up`'s words;
+- with a stand-in `powerprofilesctl` whose daemon counts a hold only while
+  its holder runs: held in the group, let go by `down` and by the group
+  killed whole, taken again by a restart, kept by an amp restart, refused,
+  no daemon, not installed, lost while playing (and a change by hand not
+  taken for a loss), and not listed beside a failed start's cause;
+- a live switch's state;
+- `/health`'s look and its refresh;
+- doctor's three outcomes and its run;
+- `status`;
+- the play log;
+- the parsers on busctl 255's JSON shape.
+
+Each test fails with its piece taken out (by mutation), except the live
+switch's, which guards behaviour that was already there. Ubuntu 26.04 ships
+power-profiles-daemon 0.30-2, with `powerprofilesctl` and its polkit policy
+(packages.ubuntu.com, resolute). tuned-ppd offers the same interface, but
+whether it ships `powerprofilesctl` is not known here.
+
+**Not run** on the rig, against a real daemon, or from the user service. For
+the user service: polkit maps a process in no login session to the user's
+display session, so the hold should be granted while that session is active,
+but this is not verified. *(2026-12-22)*

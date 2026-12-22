@@ -246,7 +246,8 @@ def lifecycle_result(status: int, body: Any) -> tuple[int, str, str]:
 
 def status_text(health: dict[str, Any]) -> str:
     """`status` from the agent's /health: what `status` prints from the state
-    file, then each child the agent saw crash, the sleep lock lost (B6) and
+    file, then each child the agent saw crash, the sleep lock lost (B6), the
+    power hold lost and
     each problem it found (a lost group holder, a start that left
     processes), which the state file cannot say. Pure.
 
@@ -276,6 +277,16 @@ def status_text(health: dict[str, Any]) -> str:
         lines.append(f"  NO LOCK    {lost.get('name')} (pid {lost.get('pid')}) {how} at {lost.get('at')}: "
                      f"{lost.get('means') or 'nothing keeps the machine awake'}"
                      f"{' — see ' + lost['log'] if lost.get('log') else ''}")
+    lost = supervisor.get("power_hold_lost")
+    if isinstance(lost, dict):
+        # The power hold's exit: not a crash either, said as the lock's is.
+        how = f"killed by {lost['signal']}" if lost.get("signal") else f"exited {lost.get('returncode')}"
+        lines.append(f"  NO HOLD    {lost.get('name')} (pid {lost.get('pid')}) {how} at {lost.get('at')}: "
+                     f"{lost.get('means') or 'nothing holds the performance power profile'}"
+                     f"{' — see ' + lost['log'] if lost.get('log') else ''}")
+    power = (health.get("agent") or {}).get("power") or {}
+    if power.get("warning"):
+        lines.append(f"  POWER      {power['warning']}")
     for problem in supervisor.get("problems") or []:
         lines.append(f"  PROBLEM    {problem.get('message')}")
     if supervisor.get("note"):

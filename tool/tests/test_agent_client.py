@@ -129,6 +129,30 @@ def test_status_through_the_agent_says_why_the_sleep_lock_is_dead_and_where_its_
     assert "CRASHED" not in text
 
 
+def test_status_through_the_agent_says_the_power_hold_lost_and_the_profile_it_left():
+    """The power hold's exit is not a crash either: `status` says what it
+    means and where its log is, and /health's power warning, with the
+    command that fixes it."""
+    running = {
+        "verdict": "running", "running": True, "message": "board, up 5s",
+        "config": "/c/board.json", "rig": None, "pgid": 4000, "amp_model": None,
+        "log_dir": "/logs", "children": {"power-hold": {"pid": 4004, "alive": False},
+                                         "sushi": {"pid": 4002, "alive": True}},
+    }
+    health = {"rig": running, "agent": {
+        "supervisor": {"crashed": [], "problems": [], "note": None, "sleep_lock_lost": None,
+                       "power_hold_lost": {"name": "power-hold", "pid": 4004, "returncode": 1, "signal": None,
+                                           "at": "T", "log": "/logs/power-hold.log",
+                                           "means": "nothing holds the performance power profile"}},
+        "power": {"warning": "the laptop is in power-saver, not performance: run `powerprofilesctl set performance`"}}}
+    text = agent_client.status_text(health)
+    assert ("  NO HOLD    power-hold (pid 4004) exited 1 at T: nothing holds the performance power profile — "
+            "see /logs/power-hold.log") in text, text
+    assert ("  POWER      the laptop is in power-saver, not performance: run `powerprofilesctl set performance`"
+            in text), text
+    assert "CRASHED" not in text and "NO LOCK" not in text
+
+
 def test_status_through_an_agent_from_before_262_says_nothing_of_its_tuner():
     """Back-compat for #262: an agent still running the code from before can
     hold a rig with fmit and a crash of it. `status` asked of it from an

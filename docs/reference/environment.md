@@ -189,6 +189,17 @@ the rig can play, in `amp/models` or wherever a config's `_amp` points, was
 trained at the rig's 48 kHz, since a model at the wrong rate changes the tone
 without saying so.
 
+**`power-profile`** reads power-profiles-daemon's answer over D-Bus: the
+profile in force, what holds it, and whether performance runs degraded.
+Power-saver with a rig up is a fault: it is where the crackle of 22 Dec 2026
+was found. Any other profile but performance with a rig up is ok, with the
+remedy. With no rig up it is ok whatever the profile, since a rig holds
+performance while it is up
+([Playing out](../guide/playing-out.md#the-power-profile)). No daemon to ask
+is unchecked. Ubuntu 26.04 ships power-profiles-daemon 0.30 (with
+`powerprofilesctl`); tuned-ppd provides the same D-Bus interface, but
+whether it ships a `powerprofilesctl` is not known here.
+
 What it does not cover yet: whether Carla really starts a JACK client under
 `pw-jack` (that needs launching it), `clock.allowed-rates` (that needs
 `pw-metadata`), a loopback cable, and the iD14's volume control

@@ -2730,7 +2730,10 @@ class Agent:
                 # What `up` warned of as the running rig came up (#246), and
                 # whether its amp is wired (`_amp_wiring`): an amp that is
                 # missing or unwired looks healthy by every other measure.
-                "warnings": self._run_warnings(rig, wiring := await self._amp_wiring(rig, wait=False)),
+                # And the power profile, when a rig is up and it is not
+                # performance (`power_status`).
+                "warnings": self._run_warnings(rig, wiring := await self._amp_wiring(rig, wait=False))
+                + ([power["warning"]] if (power := self.power_status(rig)).get("warning") else []),
                 # The last look, without waiting on a new one (`wait`).
                 "amp_wiring": wiring,
                 # The rig this agent holds, and its children that exited with
@@ -2743,6 +2746,9 @@ class Agent:
                 # and whether the rig's sleep lock holds it, the one check
                 # of doctor's a page has no other way to read in time.
                 "lid": self.lid_status(rig),
+                # Doctor's `power-profile` check, and what to say of it while
+                # a rig is up (Sonny's crackle of 22 Dec): the last look.
+                "power": power,
                 # The takes folder, for the rack's line naming it (#189), and
                 # whether this request came from this machine, the one peer
                 # POST /takes/open serves: only then is Open folder offered.
@@ -2832,6 +2838,59 @@ class Agent:
             said = {"name": "lid", "state": UNCHECKED, "remedy": "",
                     "message": f"what closing the lid does could not be read: {type(exc).__name__}: {exc}"}
         self._lid_seen = (time.monotonic(), key, said)
+
+    # Doctor's `power-profile` check for /health, looked at as the lid is: the
+    # last look, never waited on, a new one on its own thread on the first
+    # /health POWER_REFRESH seconds after the last, or at once when a rig
+    # comes up or goes, or its power hold starts or exits. A look is up to
+    # three `busctl` calls. A change made by hand while the rig holds the
+    # profile is seen within POWER_REFRESH. `power_check` is what looks
+    # (`power.look` when None), given the rig; the tests' stand-in for the
+    # daemon.
+    POWER_REFRESH = 10.0
+    _power_seen: tuple[float, Any, dict] | None = None
+    _power_looking: threading.Thread | None = None
+    power_check: Callable[[dict], Any] | None = None
+
+    def power_status(self, rig: dict) -> dict:
+        """`{name, state, message, remedy, warning}`: doctor's
+        `power-profile` check for `rig` (`describe`'s answer), as last
+        looked at, and `power.warning`'s line (None when there is nothing
+        to warn of). Never blocks and never raises."""
+        from .doctor import UNCHECKED
+        from .rig import POWER_HOLD
+
+        hold = (rig.get("children") or {}).get(POWER_HOLD) if rig.get("running") else None
+        key = bool(rig.get("running")), (hold or {}).get("pid"), (hold or {}).get("alive")
+        seen = self._power_seen
+        stale = seen is None or time.monotonic() - seen[0] >= self.POWER_REFRESH or seen[1] != key
+        looking = self._power_looking
+        if stale and (looking is None or not looking.is_alive()):
+            self._power_looking = threading.Thread(target=self._power_look, args=(key, rig),
+                                                   name="sushi-rig power look", daemon=True)
+            self._power_looking.start()
+        if seen is None or seen[1] != key:
+            # Not an old rig's answer for a new one: "looking" until the
+            # new look is in.
+            return {"name": "power-profile", "state": UNCHECKED, "message": "looking at the power profile",
+                    "remedy": "", "warning": None}
+        return seen[2]
+
+    def _power_look(self, key: Any, rig: dict) -> None:
+        """One look at the power profile, on its own thread (`power_status`)."""
+        from . import power
+        from .doctor import UNCHECKED, check_power_profile
+        from .rig import POWER_HOLD
+
+        try:
+            found = (self.power_check or (lambda _rig: power.look()))(rig)
+            said = {**check_power_profile(found, rig).as_dict(), "warning": None}
+            if rig.get("running"):
+                said["warning"] = power.warning(found, child=(rig.get("children") or {}).get(POWER_HOLD))
+        except Exception as exc:  # noqa: BLE001 -- the rest of /health is still worth answering
+            said = {"name": "power-profile", "state": UNCHECKED, "remedy": "", "warning": None,
+                    "message": f"the power profile could not be read: {type(exc).__name__}: {exc}"}
+        self._power_seen = (time.monotonic(), key, said)
 
     async def rig(self, request):
         return web.json_response(await self._rig_answer())
@@ -4832,7 +4891,8 @@ class Agent:
         described = self.describe()
         snap: dict[str, Any] = {"described": described, "pages": len(self.events.streams),
                                 "agent_pid": os.getpid(), "crashed": list(self.supervisor.crashed),
-                                "sleep_lock_lost": self.supervisor.sleep_lock_lost}
+                                "sleep_lock_lost": self.supervisor.sleep_lock_lost,
+                                "power_hold_lost": self.supervisor.power_hold_lost}
         if not described.get("running"):
             return snap
         snap["children"] = self._load_children(described) or {}

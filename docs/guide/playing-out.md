@@ -210,6 +210,42 @@ and if the browser warns that the site is not secure, choose to continue.
 
 These are what each is documented to do, not yet tried with this rig.
 
+## The power profile
+
+A laptop in its power-saving profile plays with crackles. The CPU runs
+slowly, around 1.3 GHz on the rig's laptop, and the sound misses its
+moments even though it has time to spare. A capture on 22 Dec 2026 found the
+interface's input erroring about twice a second, and 149 whole periods lost
+in two minutes.
+
+So **while a rig is up, it holds the Performance profile**, and when the rig
+comes down the laptop goes back to whatever profile it was in. There is
+nothing to do by hand. `powerprofilesctl list-holds` shows the hold while the
+rig is up: `sushi-rig`, profile `performance`, reason "a rig is up". The hold
+belongs to a process in the rig's own group, so a rig that crashes lets it go
+too, and the laptop is never left stuck in Performance.
+
+The hold can be missing. The page's Start notice says so as a warning, and so
+do `sushi-rig up` and `sushi-rig status`, each with the command that fixes it:
+
+- **No power-profiles daemon**: nothing to hold. Set the laptop's power mode
+  to Performance in its settings while you play.
+- **The hold was refused**: the system allows it only to someone logged in at
+  the laptop. Run `powerprofilesctl set performance`.
+- **You changed the profile by hand while the rig was up**, in the desktop's
+  power menu or with `powerprofilesctl set`: the daemon drops every hold when
+  you do. `sushi-rig restart` takes the hold again, or set Performance by hand.
+
+A profile you set by hand stays set after the rig is down. Put it back
+afterwards, for example with `powerprofilesctl set balanced`.
+
+`sushi-rig doctor` says which profile is in force and what holds it
+(`power-profile`). Power-saver with a rig up is a fault.
+
+**Not yet tried on the rig's laptop.** In particular, it is not yet known
+whether the system grants the hold to the agent running as a service. Check
+with `powerprofilesctl list-holds` while a rig is up.
+
 ## With the lid closed
 
 To play with the laptop shut, on the floor or in a bag, the lid must not send

@@ -136,6 +136,20 @@ def _no_agent_asks_logind_what_the_lid_does(monkeypatch):
     monkeypatch.setattr(Agent, "lid_check", staticmethod(lambda: said))
 
 
+@pytest.fixture(autouse=True)
+def _no_test_asks_the_power_profiles_daemon(monkeypatch):
+    """/health and doctor read the power profile (`power.look`): up to
+    three `busctl` calls to the machine's power-profiles daemon. No test
+    makes them: what they said would depend on the machine. The stand-in
+    says performance, held by a rig, which warns of nothing; a test of the
+    power profile gives its own (`Agent.power_check`, or `power.look`
+    patched again)."""
+    from sushi_rig import power
+
+    held = power.Look(power.PERFORMANCE, (power.Hold(power.HOLD_APP, power.PERFORMANCE, power.HOLD_REASON),))
+    monkeypatch.setattr(power, "look", lambda: held)
+
+
 @pytest.fixture(scope="session")
 def page_files_origin():
     """An origin that serves the page's own files, `/ui/<file>` from

@@ -229,6 +229,118 @@ def test_health_says_what_closing_the_lid_does_and_looks_again_when_the_sleep_lo
     assert _lid_after(agent, "look 4")["message"] == "look 4", "and in time anyway"
 
 
+def _power_after(agent, message, timeout=5.0):
+    """/health's `power` once its message is `message`, or the last after `timeout`."""
+    deadline = time.monotonic() + timeout
+    while True:
+        health = call(agent, "GET", "/health")[1]["agent"]
+        if health["power"]["message"] == message or time.monotonic() > deadline:
+            return health
+        time.sleep(0.01)
+
+
+def test_health_warns_while_a_rig_is_up_and_the_laptop_is_not_in_performance():
+    """Sonny's crackle of 22 Dec. /health carries doctor's `power-profile`
+    check, looked at off the loop as the lid is, and while a rig is up and
+    the profile is not performance, a line in `warnings` with the command
+    that fixes it. Looked at again when the rig's power hold exits, so a
+    hold dropped by a change by hand (its holder running on) and one that
+    went are each said in their own words. A stand-in for the daemon."""
+    from sushi_rig.power import Hold, Look
+
+    ours = Hold("sushi-rig", "performance", "a rig is up")
+    answers = [Look("performance", (ours,))]
+    rig = {"running": True, "children": {"sushi": {"pid": 10, "alive": True},
+                                         "power-hold": {"pid": 12, "alive": True}}}
+    agent = Agent(describe=lambda: dict(rig))
+    agent.power_check = lambda described: answers[-1]
+    agent.POWER_REFRESH = 0.0
+    held = 'the power profile is performance (held by sushi-rig (performance, "a rig is up")), with a rig up'
+    health = _power_after(agent, held)
+    assert health["power"] == {"name": "power-profile", "state": OK, "message": held, "remedy": "",
+                               "warning": None}
+    assert health["warnings"] == []
+
+    answers.append(Look("balanced"))  # changed by hand: the hold dropped, its holder running
+    health = _power_after(agent, "the power profile is balanced (nothing holds it), with a rig up: not performance")
+    [line] = health["warnings"]
+    assert line.startswith("the laptop is in balanced, not performance")
+    assert "was dropped" in line and "`powerprofilesctl set performance`" in line
+    assert health["power"]["warning"] == line and health["power"]["state"] == OK
+
+    answers.append(Look("power-saver"))
+    rig["children"]["power-hold"] = {"pid": 12, "alive": False}  # refused, or gone
+    health = _power_after(agent, "the power profile is power-saver (nothing holds it), with a rig up: the sound "
+                                 "can crackle")
+    assert health["power"]["state"] == FAULT
+    [line] = health["warnings"]
+    assert "was refused or has gone" in line
+
+    answers.append(None)  # no daemon
+    health = _power_after(agent, "no power-profiles daemon answered on the system bus "
+                                 "(org.freedesktop.UPower.PowerProfiles), so the power profile could not be read, "
+                                 "and a rig cannot hold it at performance")
+    assert health["power"]["state"] == UNCHECKED
+    [line] = health["warnings"]
+    assert line.startswith("the power profile could not be read")
+
+
+def test_health_looks_at_the_power_profile_once_per_refresh_and_again_when_the_hold_or_the_rig_changes():
+    """Not a look per poll: once per POWER_REFRESH, and at once when the
+    rig's power hold starts or exits, or a rig comes up or goes."""
+    from sushi_rig.power import Look
+
+    looks: list[int] = []
+
+    def look(described):
+        looks.append(1)
+        return Look(f"look-{len(looks)}")
+
+    rig = {"running": True, "children": {"sushi": {"pid": 10, "alive": True}}}
+    agent = Agent(describe=lambda: dict(rig))
+    agent.power_check = look
+    agent.POWER_REFRESH = 3600.0
+    first = "the power profile is look-1 (nothing holds it), with a rig up: not performance"
+    assert _power_after(agent, first)["power"]["message"] == first
+    for _ in range(3):
+        assert call(agent, "GET", "/health")[1]["agent"]["power"]["message"] == first
+    assert len(looks) == 1, "not looked at per poll"
+    rig["children"] = {**rig["children"], "power-hold": {"pid": 12, "alive": True}}
+    assert "look-2" in _power_after(agent, first.replace("1", "2"))["power"]["message"], "the hold started"
+    rig["children"]["power-hold"] = {"pid": 12, "alive": False}
+    assert "look-3" in _power_after(agent, first.replace("1", "3"))["power"]["message"], "the hold exited"
+    rig["running"] = False
+    assert "look-4" in _power_after(agent, "the power profile is look-4 (nothing holds it); a rig holds "
+                                           "performance while it is up")["power"]["message"], "the rig went"
+
+
+def test_health_says_nothing_of_the_power_profile_with_no_rig_up_and_never_waits_on_the_daemon():
+    """No rig up: the check, never a warning. A daemon that answers slowly
+    holds no /health: "looking" until the look is in, one at a time."""
+    from sushi_rig.power import Look
+
+    go = threading.Event()
+    looks: list[int] = []
+
+    def slow(described):
+        looks.append(1)
+        go.wait(10)
+        return Look("power-saver")
+
+    agent = Agent(describe=lambda: dict(DOWN))
+    agent.power_check = slow
+    agent.POWER_REFRESH = 0.0
+    started = time.monotonic()
+    answers = [call(agent, "GET", "/health")[1]["agent"] for _ in range(5)]
+    assert time.monotonic() - started < 5
+    assert all(a["power"]["message"] == "looking at the power profile" and a["warnings"] == [] for a in answers)
+    assert len(looks) == 1, "one look at a time"
+    go.set()
+    health = _power_after(agent, "the power profile is power-saver (nothing holds it); a rig holds performance "
+                                 "while it is up")
+    assert health["power"]["state"] == OK and health["power"]["warning"] is None and health["warnings"] == []
+
+
 def test_health_does_not_wait_for_logind_and_looks_at_the_lid_once_at_a_time():
     """The review of #339: /health waited on the lid's `busctl` calls, up to
     5 s each, so one slow logind held every poll of the page. /health says
@@ -2884,6 +2996,8 @@ def test_the_agent_runs_the_lifecycle_itself_through_its_supervisor():
         "amp_dry": None,
         # The sleep lock's exit (B6), kept out of `crashed`: none.
         "sleep_lock_lost": None,
+        # The power hold's exit, kept out of `crashed` too: none.
+        "power_hold_lost": None,
         # The visualiser's tap (#195): none, with no rig held.
         "visualiser_tap": {"offered": None, "running": False, "pid": None, "pages": 0, "stops_in": None,
                            "refused": None, "stopped": None, "agent_pid": os.getpid(), "orphan": None},
@@ -3650,6 +3764,16 @@ def test_the_state_after_a_live_switch_names_the_next_rig_and_keeps_the_rest():
                                                                    "/run/rigs/lead.json")
     assert {k: v for k, v in after.items() if k not in ("config_name", "rig", "config", "switched_at")} == \
         {k: v for k, v in HEADLESS.items() if k not in ("config_name", "rig", "config")}
+
+
+def test_a_live_switch_keeps_the_power_hold_and_the_sleep_lock():
+    """A live switch keeps the group and its children: the power hold and
+    the sleep lock hold on through it, and the state file still names
+    them, so `status` shows them and `down` stops them."""
+    holding = {**HEADLESS, "children": {"sleep-lock": 4240, "power-hold": 4241, **HEADLESS["children"]}}
+    after = switched_state(holding, "lead", "/run/rigs/lead.json")
+    assert after["children"] == {"sleep-lock": 4240, "power-hold": 4241, "sushi": 4243, "amp": 4244}
+    assert after["pgid"] == holding["pgid"]
 
 
 def test_an_add_goes_in_front_of_what_follows_it_and_never_behind_a_send():
