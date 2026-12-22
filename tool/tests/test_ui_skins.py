@@ -523,6 +523,13 @@ def ring_layers(names, inset=False):
     return ", ".join(f"{c} 0px 0px 0px {2 * i}px" for i, c in enumerate(colours, 1))
 
 
+def settled(locator):
+    """Waits until `locator`'s own transitions are over. A key's shadow eases
+    into each state it takes (style.css, 40 ms: lit as the page comes up,
+    focused), and one read on the way is neither state."""
+    locator.page.wait_for_function("(e) => e.getAnimations().length === 0", arg=locator.element_handle())
+
+
 def test_a_sun_lit_key_s_focus_ring_is_glass_s_own(browser, served):  # noqa: F811
     """Drawn: Play, lit in the sun, focused from the keyboard, rings in
     Glass's three bands over its own shadows, its outline transparent; in
@@ -532,10 +539,11 @@ def test_a_sun_lit_key_s_focus_ring_is_glass_s_own(browser, served):  # noqa: F8
         context, page = glass_page(browser, served, stored)
         play = page.locator(".desk-play.lit")
         expect(play).to_have_count(1)
+        settled(play)  # lit as the page came up: its shadow eases in
         own = play.evaluate("(e) => getComputedStyle(e).boxShadow")
         page.keyboard.press("Shift")
         play.focus()
-        page.wait_for_timeout(100)  # style.css's 40 ms on a key's shadow
+        settled(play)  # and again into the ring
         ring = play.evaluate("(e) => [e.matches(':focus-visible'), getComputedStyle(e).outlineStyle, "
                              "getComputedStyle(e).outlineColor, getComputedStyle(e).boxShadow]")
         if stored == "glass":
