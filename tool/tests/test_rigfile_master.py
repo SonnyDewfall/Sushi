@@ -22,7 +22,12 @@ from sushi_rig.rigfile import MASTER, RigFileError, diff, emit_rig, fold_state, 
 # config/rigs/, which may come to (rig_fixtures.py; the page has a master
 # fader, and Save writes it).
 # The committed ones that are rigs: one that is not is test_rig_fixtures.py's to fail on.
-RIGS = [("frozen", path) for path in sorted(FROZEN.glob("*.yaml"))] + [("committed", path) for path in valid_committed()]
+# The committed ones are `rig_setup` on their own cases, so the frozen ones
+# gate (review of #399: the test was marked whole, and its eleven frozen
+# cases gated nowhere).
+RIGS = [pytest.param("frozen", path, id=f"frozen:{path.stem}") for path in sorted(FROZEN.glob("*.yaml"))] + [
+    pytest.param("committed", path, id=f"committed:{path.stem}", marks=pytest.mark.rig_setup)
+    for path in valid_committed()]
 
 
 def doc(**master):
@@ -38,8 +43,7 @@ def master_state(config):
     return [e for e in config.get("initial_state", []) if e["processor"] == MASTER]
 
 
-@pytest.mark.rig_setup
-@pytest.mark.parametrize("where, path", RIGS, ids=[f"{where}:{path.stem}" for where, path in RIGS])
+@pytest.mark.parametrize("where, path", RIGS)
 def test_every_rig_compiles_as_before_with_no_master_level(where, path):
     """Unity writes nothing: a rig that states no master level gets no master
     entry, and stating `level: 0` changes nothing either. No frozen rig

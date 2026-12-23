@@ -11,10 +11,9 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from rig_fixtures import FROZEN_EXAMPLE, FROZEN_LAPTOP, LIVE_MACHINES
 
 from sushi_rig.machine import MachineError, MachineSpec, machine_path
-from sushi_rig.paths import checkout_root
-from rig_fixtures import FROZEN_LAPTOP, LIVE_MACHINES
 
 GOOD = """
 schema_version: 1
@@ -41,11 +40,15 @@ def test_a_good_file_loads_and_validates(tmp_path):
     assert machine.interface == "Audient iD14"
 
 
-@pytest.mark.rig_setup  # machines/example.yaml as it is: the machines' own set-up, in the non-blocking job
-def test_the_committed_example_is_valid():
+# `frozen`: the template as frozen with the tests (review of #399), which
+# gates; `live`: machines/example.yaml as it is, in the non-blocking job,
+# with the rest of machines/.
+@pytest.mark.parametrize("example", [
+    pytest.param(FROZEN_EXAMPLE, id="frozen"),
+    pytest.param(LIVE_MACHINES / "example.yaml", id="live", marks=pytest.mark.rig_setup)])
+def test_the_committed_example_is_valid(example):
     """The worked example is what the next machine starts from. One that does not
     validate would teach the wrong thing."""
-    example = checkout_root() / "machines" / "example.yaml"
     assert MachineSpec.load(example).validate() == []
 
 
@@ -385,7 +388,9 @@ def test_rig_controller_is_one_helper_for_every_caller(tmp_path):
 
 
 def test_the_rig_machines_file_describes_the_mpd218():
-    from rig_fixtures import FROZEN_MACHINE  # the file as it was when the MPD218 was measured
+    from rig_fixtures import (
+        FROZEN_MACHINE,  # the file as it was when the MPD218 was measured
+    )
 
     machine = MachineSpec.load(FROZEN_MACHINE)
     assert machine.validate() == []
@@ -499,7 +504,7 @@ def test_a_device_model_that_is_not_one_is_named(controllers, said):
 # `frozen` is the laptop's file frozen with the tests (rig_fixtures.FROZEN_LAPTOP),
 # which gates; the others are machines/ as it is, Sonny's set-up, `rig_setup`
 # (22 Dec 2026: each machine the rig runs on will have its own).
-FBV_FILES = [pytest.param(FROZEN_LAPTOP, id="frozen")] + [
+FBV_FILES = [pytest.param(FROZEN_LAPTOP, id="frozen"), pytest.param(FROZEN_EXAMPLE, id="frozen-example")] + [
     pytest.param(LIVE_MACHINES / name, id=name, marks=pytest.mark.rig_setup)
     for name in ("example.yaml", "sonny-dewfall-XPS-9320.yaml")]
 

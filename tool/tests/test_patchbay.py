@@ -27,7 +27,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from rig_fixtures import FROZEN_LAPTOP, FROZEN_MACHINE, FROZEN_PATCHBAY, FROZEN_SRC, LIVE_MACHINES, frozen
+from rig_fixtures import FROZEN_EXAMPLE, FROZEN_LAPTOP, FROZEN_MACHINE, FROZEN_PATCHBAY, FROZEN_SRC, LIVE_MACHINES, frozen
 
 from sushi_rig import cli, patchbay
 from sushi_rig.amp import amp_patchbay
@@ -1005,6 +1005,7 @@ def test_machine_check_reports_every_problem_and_exits_nonzero(tmp_path, capsys)
 # machines/example.yaml as it is, the machines' own set-up, `rig_setup`.
 @pytest.mark.parametrize("path", [
     pytest.param(FROZEN_LAPTOP, id="frozen"),
+    pytest.param(FROZEN_EXAMPLE, id="frozen-example"),
     pytest.param(LIVE_MACHINES / "example.yaml", id="example", marks=pytest.mark.rig_setup)])
 def test_the_committed_example_passes_machine_check(capsys, path):
     assert cli.main(["machine", "check", str(path)]) == 0

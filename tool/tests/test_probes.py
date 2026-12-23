@@ -526,12 +526,14 @@ def committed_rigs():
     """The v1 sources, the frozen rigs, and every rig in config/rigs/ as it
     is today. What the tests below know of a rig (that it has an output pair
     free for the probe) they know of the first two; of a committed rig they
-    ask only what holds of any."""
+    ask only what holds of any. The committed ones are marked `rig_setup`
+    on their own cases, so the v1 and frozen cases gate."""
     from sushi_rig.rigfile import spec_of
 
     return [(path.name, RigSpec.load(path)) for path in sorted(SOURCES.glob("*.yaml"))] + [
         (f"frozen/{path.name}", spec_of(path)) for path in sorted(FROZEN.glob("*.yaml"))] + [
-        (f"rigs/{path.name}", spec) for path, spec in committed_that(spec_of)
+        pytest.param(f"rigs/{path.name}", spec, marks=pytest.mark.rig_setup)
+        for path, spec in committed_that(spec_of)
     ]
 
 
@@ -563,7 +565,6 @@ def _plan_with_the_amp(spec):
     return plan
 
 
-@pytest.mark.rig_setup  # takes its cases from config/rigs/ (rig_fixtures.committed_that): Sonny's, and they change
 @pytest.mark.parametrize("name,spec", committed_rigs(), ids=lambda v: v if isinstance(v, str) else "")
 def test_no_probe_shares_a_sushi_port_with_the_rig(name, spec):
     """The whole of #81's finding: a Sushi input with two links carries 64
@@ -601,7 +602,6 @@ def test_no_probe_shares_a_sushi_port_with_the_rig(name, spec):
     }
 
 
-@pytest.mark.rig_setup  # takes its cases from config/rigs/ (rig_fixtures.committed_that): Sonny's, and they change
 @pytest.mark.parametrize("name,spec", committed_rigs(), ids=lambda v: v if isinstance(v, str) else "")
 def test_the_probe_track_is_a_track_the_rig_could_hold(name, spec):
     """Beside the rig's own tracks it must still validate: its name and its

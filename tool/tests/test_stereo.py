@@ -65,14 +65,16 @@ import stereo_table  # noqa: E402
 from sushi_rig import nulltest, rigfile, stereo  # noqa: E402
 from sushi_rig.analysis import channel_balance, check_finite  # noqa: E402
 from sushi_rig.paths import checkout_root  # noqa: E402
-from rig_fixtures import FROZEN_V1, committed_that, compiled_to_render, valid_committed  # noqa: E402
+from rig_fixtures import FROZEN, FROZEN_V1, committed_that, compiled_to_render, valid_committed  # noqa: E402
 from sushi_rig.render import Stimulus, channels_of, render_offline  # noqa: E402
 
 ROOT = checkout_root()
 SUSHI = ROOT / "sushi"
-# Every committed rig that is one, whatever it holds: balance is asked of any
-# rig, and one that does not compile is test_rig_fixtures.py's to fail on.
-RIGS = valid_committed()
+# The frozen rigs, which gate, and every committed rig that is one, whatever
+# it holds, marked `rig_setup` (Sonny's, and they change): balance is asked of
+# any rig, and one that does not compile is test_rig_fixtures.py's to fail on.
+RIGS = [pytest.param(path, id=f"frozen/{path.stem}") for path in sorted(FROZEN.glob("*.yaml"))] + [
+    pytest.param(path, id=path.stem, marks=pytest.mark.rig_setup) for path in valid_committed()]
 # The v1 configs, as frozen in tests/fixtures/v1/: config/ held them until
 # they were retired to config/retired/v1/ (#218), and a glob of config/ then
 # came back empty, so this measured nothing and was skipped (CI's slow job,
@@ -104,22 +106,36 @@ needs_sushi = pytest.mark.skipif(
 )
 
 
-def _rig_uris() -> list[str]:
+def _rig_uris(rigs) -> list[str]:
     found: dict[str, None] = {}
-    for _, rig in committed_that(rigfile.load_rig):  # at import: one that does not load is not this module's to raise
+    for rig in rigs:
         for plugin in [p for c in rig.channels for p in c.chain] + list(rig.master.chain):
             if plugin.uri:
                 found[plugin.uri] = None
     return sorted(found)
 
 
-PLUGIN_URIS = _rig_uris()
+# Each plugin the frozen rigs use, which gates, and each other plugin the
+# committed rigs use, marked `rig_setup`: Sonny's, and they change. A plugin
+# both use is the frozen case's, run once (review of #399).
+FROZEN_URIS = _rig_uris(rigfile.load_rig(path) for path in sorted(FROZEN.glob("*.yaml")))
+COMMITTED_URIS = _rig_uris(  # at import: one that does not load is not this module's to raise
+    rig for _, rig in committed_that(rigfile.load_rig))
+PLUGIN_URIS = [pytest.param(uri, id=f"frozen:{uri}") for uri in FROZEN_URIS] + [
+    pytest.param(uri, id=uri, marks=pytest.mark.rig_setup) for uri in COMMITTED_URIS if uri not in FROZEN_URIS]
+
+
+def _ports_of(lilv_ports: dict, uri: str) -> tuple[int, int]:
+    assert uri in lilv_ports, f"lilv cannot find {uri} under plugins/"
+    return lilv_ports[uri]
 
 
 @pytest.fixture(scope="session")
 def lilv_ports():
     """`{uri: (audio in, audio out)}` from lilv, over plugins/ alone as the
-    rig and Sushi see it (`verify.sushi_env`)."""
+    rig and Sushi see it (`verify.sushi_env`), for each plugin it finds of
+    those the rigs use; a test asks for its own (`_ports_of`), so that a
+    committed rig's missing plugin fails its own case, not a frozen one."""
     lilv = pytest.importorskip("lilv")
 
     before = os.environ.get("LV2_PATH")
@@ -129,9 +145,10 @@ def lilv_ports():
         world.load_all()
         lv2 = world.ns.lv2
         ports = {}
-        for uri in PLUGIN_URIS:
+        for uri in dict.fromkeys(FROZEN_URIS + COMMITTED_URIS):
             plugin = world.get_all_plugins().get_by_uri(world.new_uri(uri))
-            assert plugin is not None, f"lilv cannot find {uri} under plugins/"
+            if plugin is None:
+                continue
             ports[uri] = (plugin.get_num_ports_of_class(lv2.AudioPort, lv2.InputPort),
                           plugin.get_num_ports_of_class(lv2.AudioPort, lv2.OutputPort))
         return ports
@@ -184,7 +201,6 @@ VARIANTS = ("as is", "bypassed", "+ mono_summing", "bypassed + mono_summing")
 @needs_sushi
 @pytest.mark.slow
 @pytest.mark.parametrize("variant", VARIANTS)
-@pytest.mark.rig_setup  # each plugin config/rigs/ uses (rig_fixtures.committed_that): Sonny's, and they change
 @pytest.mark.parametrize("uri", PLUGIN_URIS)
 def test_each_plugin_alone_on_a_stereo_track(uri, variant, tmp_path, request, lilv_ports):
     plugins = [{"name": "plugin", "type": "lv2", "uri": uri}]
@@ -192,7 +208,7 @@ def test_each_plugin_alone_on_a_stereo_track(uri, variant, tmp_path, request, li
         plugins.append(_summing("plugin"))
     state = [{"processor": "plugin", "bypassed": True}] if variant.startswith("bypassed") else []
     rendered = _render(tmp_path, "alone", _alone(plugins, state))
-    ins, outs = lilv_ports[uri]
+    ins, outs = _ports_of(lilv_ports, uri)
     _record(request, "each plugin alone on a stereo track, default settings",
             f"{uri.rsplit('/', 1)[-1]} [{variant}]", f"{ins}/{outs}", rendered)
 
@@ -219,8 +235,7 @@ def _balanced(what, balance, limit=BALANCE_DB):
 @needs_sushi
 @pytest.mark.slow
 @pytest.mark.parametrize("variant", ("as compiled", "without the copies to stereo"))
-@pytest.mark.rig_setup  # takes its cases from config/rigs/ (rig_fixtures.committed_that): Sonny's, and they change
-@pytest.mark.parametrize("rig", RIGS, ids=lambda p: p.stem)
+@pytest.mark.parametrize("rig", RIGS)
 def test_each_rig_through_the_master(rig, variant, tmp_path, request):
     """As compiled, the guarantee: left and right within BALANCE_DB. Without
     the copies, the measurement of what they fix, asserted on nothing."""
@@ -244,7 +259,6 @@ def test_each_rig_through_the_master(rig, variant, tmp_path, request):
 
 @needs_sushi
 @pytest.mark.slow
-@pytest.mark.rig_setup  # each plugin config/rigs/ uses (rig_fixtures.committed_that): Sonny's, and they change
 @pytest.mark.parametrize("uri", PLUGIN_URIS)
 def test_each_plugin_compiled_alone_is_balanced(uri, tmp_path, request, lilv_ports):
     """Each plugin the rigs use, alone on a mono channel as the compiler
@@ -256,7 +270,7 @@ def test_each_plugin_compiled_alone_is_balanced(uri, tmp_path, request, lilv_por
         "master": {"output": "monitor-out", "chain": []},
     }
     ((_, view),) = rigfile.heard(rigfile.emit_rig(rigfile.parse_rig(raw)))
-    ins, outs = lilv_ports[uri]
+    ins, outs = _ports_of(lilv_ports, uri)
     what = f"{uri.rsplit('/', 1)[-1]} [compiled]"
     _balanced(what, _record(request, "each plugin compiled alone on a mono channel, through the master",
                             what, f"{ins}/{outs}", _render(tmp_path, "compiled", view)),

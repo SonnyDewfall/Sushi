@@ -44,9 +44,12 @@ held at c494625 (2026-11-07):
   master held at 616b21a. `laptop.yaml` (`FROZEN_LAPTOP`) is the laptop's
   machine file, the frozen one above with the FBV board added (#191);
   `rig.qpwgraph` (`FROZEN_PATCHBAY`) is Patchbay/rig.qpwgraph, which
-  `patchbay generate` makes from the frozen machine file. Named for what
-  they are, not for the machine: the rig is to run on others, each with
-  its own machine file and patchbay (Sonny's decision, 22 Dec 2026).
+  `patchbay generate` makes from the frozen machine file. `example.yaml`
+  (`FROZEN_EXAMPLE`) and `loopback-test.yaml` (`FROZEN_LOOPBACK`) are
+  machines/' template and the loopback test's file, frozen in the review of
+  #399. Named for what they are, not for the machine: the rig is to run on
+  others, each with its own machine file and patchbay (Sonny's decision,
+  22 Dec 2026).
 
 `frozen_checkout` lays them out as a checkout. Two things a frozen rig still
 takes from the real one, and why: `plugin-ports.txt`, which is the compiler's
@@ -147,6 +150,10 @@ FROZEN_SOUND = FIXTURES / "sound"
 FROZEN_SETUP = FIXTURES / "setup"
 FROZEN_LAPTOP = FROZEN_SETUP / "laptop.yaml"
 FROZEN_PATCHBAY = FROZEN_SETUP / "rig.qpwgraph"
+# machines/example.yaml, the template doctor tells a new machine to copy, and
+# machines/loopback-test.yaml, the loopback test's (review of #399).
+FROZEN_EXAMPLE = FROZEN_SETUP / "example.yaml"
+FROZEN_LOOPBACK = FROZEN_SETUP / "loopback-test.yaml"
 COMMITTED = checkout_root() / "config" / "rigs"
 # The machine file the committed rigs are wired against: the rig machine's.
 COMMITTED_MACHINE = checkout_root() / "machines" / "sonny-dewfall-XPS-9320.yaml"

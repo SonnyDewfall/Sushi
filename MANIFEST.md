@@ -12342,3 +12342,21 @@ to `rig-setup.yml`. `nulltest` has a new `--only frozen|committed`, and
 warnings. Each half's orphan check looks only at its own references. How the
 rig finds its machine file and patchbay at run time is unchanged.
 *(2026-12-22)*
+
+**Review of #399: frozen cases that gated nowhere now gate, and the gating
+run no longer depends on what the set-up holds.** Three tests that mixed
+frozen and committed cases were marked as a whole (two in `test_probes.py`,
+one in `test_rigfile_master.py`), so 39 frozen and v1 cases ran in no gating
+job; each is now marked on its committed cases alone, and a new check fails
+if any case whose id says "frozen" is left to the non-blocking job. Checks of
+the code and plugins that had only committed cases now have frozen ones
+that gate: `test_stereo.py`'s plugin and rig balance tests, and the plugin
+parameter names check. `machines/loopback-test.yaml` and the template
+`machines/example.yaml` are frozen too (`tests/fixtures/setup/`), and their
+tests gate on the copies. The template is shipped rather than Sonny's, but a
+gating check of the live one would fail on any checkout whose `machines/`
+held something else; the non-blocking job still checks it. The guard's own
+tests now read a name that is never there, so a rig or machine file that
+does not parse cannot fail them. With every file of `config/rigs/`,
+`machines/` and `Patchbay/` replaced by invalid YAML and two rigs added, the
+whole fast gating selection passes. *(2026-12-23)*

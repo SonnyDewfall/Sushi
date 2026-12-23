@@ -52,8 +52,12 @@ decision, 22 Dec 2026, so the rig can run on other machines, each with its
 own machine file and qpwgraph patchbay). A test that knows a port's name, a
 controller's CC or a link reads a frozen copy under `tests/fixtures/`:
 `setup/laptop.yaml` (the laptop's machine file with its FBV board) and
-`setup/rig.qpwgraph` (`Patchbay/rig.qpwgraph`), both as master held them at
-616b21a, or `machines/` above. A test that checks `machines/` or
+`setup/rig.qpwgraph` (`Patchbay/rig.qpwgraph`), with `setup/example.yaml`
+and `setup/loopback-test.yaml` (`machines/`' template and the loopback
+test's file), all as master held them at 616b21a, or `machines/` above.
+The template is frozen too, though it is shipped rather than Sonny's: a
+gating test of the live one would fail on a checkout whose `machines/` held
+anything else, and the non-blocking job still reports the live one. A test that checks `machines/` or
 `Patchbay/` as they are (that each machine file validates, that the
 patchbay is what `patchbay generate` makes of the machine file) is marked
 `rig_setup`, as the rigs' tests are, and the guard fails any other test
@@ -71,7 +75,11 @@ their `-m`) run without them, and their outcome is the same whatever
 `rig-setup.yml` (see [CI](#ci)). To run them here: `pytest -m rig_setup`; to
 run everything: `pytest -m "rig_setup or not rig_setup"`. A test
 that takes some of its cases from the set-up and some from the frozen
-set is marked on its live case alone, so the frozen cases still gate.
+set is marked on its live case alone, so the frozen cases still gate; a
+frozen case's id says "frozen", and `tests/test_ci_split.py` fails if one
+is in the `rig_setup` selection. A check of the code or the plugins that
+takes its cases from the set-up has frozen cases too (the stereo balance of
+each plugin and rig, the plugin parameter names), so it gates on them.
 `tests/test_ci_split.py` holds each job's selection to this.
 
 ## The documentation's links

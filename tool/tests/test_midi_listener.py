@@ -1535,9 +1535,12 @@ def test_an_unreadable_rig_file_behind_a_map_of_sweeps_is_said_not_swallowed(tmp
 # which gates, and machines/ as it is, Sonny's set-up, `rig_setup` (22 Dec
 # 2026: each machine the rig runs on will have its own).
 def _laptop_files(*names):
-    from rig_fixtures import FROZEN_LAPTOP, LIVE_MACHINES
+    from rig_fixtures import FROZEN_EXAMPLE, FROZEN_LAPTOP, LIVE_MACHINES
 
-    return [pytest.param(FROZEN_LAPTOP, id="frozen")] + [
+    frozen = [pytest.param(FROZEN_LAPTOP, id="frozen")]
+    if "example.yaml" in names:
+        frozen.append(pytest.param(FROZEN_EXAMPLE, id="frozen-example"))
+    return frozen + [
         pytest.param(LIVE_MACHINES / name, id=name, marks=pytest.mark.rig_setup) for name in names]
 
 

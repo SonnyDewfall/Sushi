@@ -425,6 +425,19 @@ def test_the_default_run_leaves_the_committed_rigs_out_and_m_names_them_in():
     assert everything == marked | default
 
 
+def test_no_frozen_case_is_left_to_the_non_blocking_job():
+    """A test that takes cases from both the frozen set and the live set-up
+    is marked `rig_setup` on its live cases alone, so its frozen ones gate
+    (review of #399: two of test_probes.py's and one of
+    test_rigfile_master.py's were marked whole, and 39 frozen cases gated
+    nowhere). Every frozen case says so in its id (test_probes.py's v1
+    sources do not, but share their test with frozen cases that do)."""
+    marked = _collect("-m", COMMITTED_RIGS)
+    # Not vacuous, whatever the set-up holds (a count would follow it):
+    assert "tests/test_rig_fixtures.py::test_a_test_marked_as_reading_the_committed_rigs_may" in marked
+    assert [i for i in marked if "frozen" in i.lower()] == []
+
+
 _STANDIN_PLUGIN = """
 import os, sys
 from pathlib import Path

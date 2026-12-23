@@ -130,8 +130,10 @@ def test_every_committed_rig_parses_compiles_and_wires(path):
 
 @needs_sushi
 @pytest.mark.slow
-@pytest.mark.rig_setup  # takes its cases from config/rigs/ (rig_fixtures.committed_that): Sonny's, and they change
-@pytest.mark.parametrize("path", valid_committed(), ids=lambda p: p.stem)
+# The frozen rigs, which gate, and the committed ones, `rig_setup`: Sonny's,
+# and they change (review of #399: the names check gated nowhere).
+@pytest.mark.parametrize("path", [pytest.param(path, id=f"frozen/{path.stem}") for path in sorted(FROZEN.glob("*.yaml"))]
+                         + [pytest.param(path, id=path.stem, marks=pytest.mark.rig_setup) for path in valid_committed()])
 def test_every_parameter_a_committed_rig_names_is_one_its_plugin_has(path, tmp_path):
     """`verify`'s names check, against Sushi's own list of each plugin's
     parameters: the half of validity no file here can answer. A rig is
@@ -291,9 +293,12 @@ def test_every_frozen_rig_is_still_a_rig(name, frozen_root, tmp_path):
 # 2026-11-26, rigfile.RETIRED_META); every other byte as frozen.
 CHECKSUMS = {
     # The machine's set-up, from master at 616b21a (2026-12-22): its
-    # machines/ laptop file and Patchbay/rig.qpwgraph, byte for byte.
+    # machines/ laptop file and Patchbay/rig.qpwgraph, byte for byte; and
+    # (review of #399) machines/example.yaml and loopback-test.yaml.
     "setup/laptop.yaml": "fc9188a2282544b8a7ce98f3cd792083fb64c6734901017ae7825b4043788e9b",
     "setup/rig.qpwgraph": "75fe1e5be23e0e88c32ea9383327b0e1edbf805e075233f955180172c7697544",
+    "setup/example.yaml": "7d2d65f24db4160988eba4cd3b66924f14c127d8cb98caadc6b3d692724172bc",
+    "setup/loopback-test.yaml": "3bc429a9f57a544ddf5273360d18e82afa4a98befe746fb13c36a637286df892",
     "machines/sonny-dewfall-XPS-9320.yaml": "f90c8f537dae347caf32ff648d2b3ac1f72a7d3fd4d15f1113a1bc431631f82a",
     "rigs/accustomed.yaml": "5a861c692c874d0cda2a7dbd770577303c54bf9b2d900235a8ae2de300fb3d13",
     "rigs/electric-chorus-2.yaml": "b717955b7c456769a64c9e9f28dc620f280fac0dea0bbfe34484326026d359f5",
@@ -392,10 +397,12 @@ def _strays_made(read) -> list[tuple[str, str, str]]:
     return made
 
 
-def _a_committed_name() -> str:
-    """A rig file's name in config/rigs/: one that is there, or, on the day
-    the folder is empty (which is another test's to fail on), one that is not."""
-    return (committed() or [COMMITTED / "not-there.yaml"])[0].name
+# A name in the set-up's folders that is never there. A read of it is a read
+# all the same (the guard hears an open before it is tried), and what it
+# finds cannot depend on what the folder holds: a rig or machine file that
+# does not parse, saved by Sonny or on another machine, would otherwise fail
+# or pass these tests by its contents (review of #399).
+NOT_THERE = "not-there"
 
 
 def test_no_test_module_reads_config_rigs_as_it_is_imported_but_through_rig_fixtures():
@@ -413,7 +420,7 @@ def test_the_guard_sees_config_rigs_read_by_any_spelling_and_through_code_given_
     the folder, whatever the line that asked was spelt like."""
     from sushi_rig.render import rigs_to_check
 
-    name = _a_committed_name()
+    name = f"{NOT_THERE}.yaml"
     listed = _strays_made(lambda: sorted((ROOT / "config/rigs").glob("*.yaml")))
     assert listed and {(event in ("os.scandir", "os.listdir"), path) for event, path, _ in listed} == {
         (True, os.path.realpath(COMMITTED))}
@@ -427,21 +434,23 @@ def test_the_guard_sees_config_rigs_read_by_any_spelling_and_through_code_given_
         "load_rig": lambda: rigfile.load_rig(COMMITTED / name),
         "rigs_to_check(ROOT)": lambda: rigs_to_check(ROOT),
     }
-    if committed():  # it asks whether the file is there before it opens it
-        ways["compile_named_rig(name, ROOT)"] = lambda: rig.compile_named_rig(Path(name).stem, ROOT, FROZEN_MACHINE)
+    # Not compile_named_rig(name, ROOT): it asks whether the file is there
+    # before it opens it, so with a name that is not there it reads nothing,
+    # and with one that is, what it says is the rig's (review of #399). The
+    # code that is handed the root is rigs_to_check's case, which lists.
     for way, read in ways.items():
         made = _strays_made(read)
         assert made and all(path.startswith(os.path.realpath(COMMITTED)) for _, path, _ in made), way
 
 
-@pytest.mark.parametrize("live, name", [(LIVE_MACHINES, COMMITTED_MACHINE.name),
-                                        (LIVE_PATCHBAY, "rig.qpwgraph")], ids=["machines", "Patchbay"])
+@pytest.mark.parametrize("live, name", [(LIVE_MACHINES, f"{NOT_THERE}.yaml"),
+                                        (LIVE_PATCHBAY, f"{NOT_THERE}.qpwgraph")], ids=["machines", "Patchbay"])
 def test_the_guard_sees_the_machines_own_set_up_read(monkeypatch, live, name):
     """machines/ and Patchbay/ (22 Dec 2026), as config/rigs/: each machine
     the rig runs on has its own, so an unmarked test that reads either is
-    failed. Opened, listed, through code, and by a relative path. (A name
-    that is not there is a read all the same: the open is heard first. So
-    this holds on a checkout with neither folder, as on another machine.)"""
+    failed. Opened, listed, through code, and by a relative path, each of a
+    name that is not there (NOT_THERE), so that this holds whatever the
+    folders hold, or on a checkout with neither, as on another machine."""
     real = os.path.realpath(live)
     ways = {
         "opened": lambda: (live / name).read_bytes(),
@@ -465,9 +474,9 @@ def test_the_guard_sees_a_relative_path_read_from_inside_the_folder(monkeypatch)
     config/rigs/: passed unseen while only the path as given was looked at
     (review of 0ae6593)."""
     monkeypatch.chdir(COMMITTED)
-    made = _strays_made(lambda: open(_a_committed_name()).close())
+    made = _strays_made(lambda: open(f"{NOT_THERE}.yaml").close())
     assert [event for event, _, _ in made] == ["open"]
-    assert made[0][1] == os.path.join(os.path.realpath(COMMITTED), _a_committed_name())
+    assert made[0][1] == os.path.join(os.path.realpath(COMMITTED), f"{NOT_THERE}.yaml")
     monkeypatch.chdir(TESTS)
     assert _strays_made(lambda: open("conftest.py").close()) == [], "and a relative path anywhere else is let be"
 
@@ -489,7 +498,6 @@ def test_a_read_no_test_was_failed_for_fails_the_run_when_it_ends():
     conftest.pytest_sessionfinish(session, session.exitstatus)
     assert session.exitstatus == pytest.ExitCode.OK
     before = len(STRAY)
-    (COMMITTED / _a_committed_name()).exists() and (COMMITTED / _a_committed_name()).read_text()
     sorted(COMMITTED.glob("*.yaml"))
     try:
         assert len(STRAY) > before
@@ -529,7 +537,7 @@ def test_a_test_marked_as_reading_the_committed_rigs_may():
 
 def test_a_stray_read_is_said_with_the_line_that_made_it_and_what_to_do_instead():
     """What conftest's fixture says of a stray read: where, and what to do."""
-    made = _strays_made(lambda: (COMMITTED / _a_committed_name()).read_text())
+    made = _strays_made(lambda: (COMMITTED / f"{NOT_THERE}.yaml").read_text())
     message = rig_fixtures.said(made)
     assert "test_rig_fixtures.py:" in message and "config/rigs/" in message
     assert "rig_fixtures.frozen" in message and "rig_setup" in message
