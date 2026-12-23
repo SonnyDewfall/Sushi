@@ -250,8 +250,11 @@ def test_a_rebound_page_can_read_nothing(path, kind):
 
 @pytest.mark.parametrize("name", ["127.0.0.1", "localhost", f"{HOSTNAME}.local", "192.168.1.20", "[::1]"])
 @pytest.mark.parametrize("kind", GETS, ids=GETS.keys())
-def test_the_agents_own_page_loads_and_reads_by_any_name_it_answers_to(name, kind):
-    served, _ = agent()
+def test_the_agents_own_page_loads_and_reads_by_any_name_it_answers_to(name, kind, tmp_path):
+    # A checkout of its own, with no machines/: /machine/roles would read the
+    # checkout's machines/<this host>.yaml, which is the machine's set-up
+    # (rig_fixtures.py) and is there on the rig's own laptop.
+    served, _ = agent(root=tmp_path)
     for path in ("/", "/ui/app.js", "/health", "/rig", "/help/", "/help/recording",
                  "/ui/screensaver.js", "/ui/visualiser.js", "/ui/visualiser-presets.js",
                  "/ui/vendor/butterchurn-2.6.7/butterchurn.min.js", "/machine/roles"):

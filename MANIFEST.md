@@ -12381,3 +12381,57 @@ rig, against a real daemon, or from the user service. For
 the user service: polkit maps a process in no login session to the user's
 display session, so the hold should be granted while that session is active,
 but this is not verified. *(2026-12-22)*
+
+**Sonny's rig set-up no longer gates a merge.** The rigs of `config/rigs/`
+change often, and the machine file (`machines/`) and qpwgraph patchbay
+(`Patchbay/`) will differ on each machine the rig runs on, so the gating
+run no longer depends on any of them (Sonny's decision, 22 Dec, so the rig
+can run on other machines). Tests that check them as they are now carry one
+marker, `rig_setup` (it was `committed_rigs`, rigs only), and run in a job
+of their own, `rig-setup.yml` ("your rig set-up (non-blocking)"), and in no
+job that gates a merge. That job builds the same image as
+`rig-container.yml` and runs every such test, slow and browser ones too. It
+fails on any skip, and a failure is a red check with an annotation naming
+each failed test, and so the rig or file. It is a workflow of its own, not
+`continue-on-error`, which would show it green. `conftest.py` leaves the
+marker out of any run whose `-m` does not name it, so plain `pytest` runs
+without them, and each gating job's `-m` also says `not rig_setup`. Tests
+that need a machine file or patchbay they know now read frozen copies,
+`tests/fixtures/setup/laptop.yaml` and `setup/rig.qpwgraph`, checksummed
+with the other frozen files; where a test also checked the live file, it
+keeps a marked live case beside the frozen one. The guard now also fails an
+unmarked test that reads `machines/` or `Patchbay/`; it failed 48 test
+cases here that read one, among them the agent's own `/machine/roles` and `/doctor`
+reading the laptop's file through the checkout root. A test that took its
+cases from both the committed rigs and the frozen ones is split so its
+frozen cases still gate: the pairs and sets of `test_rig_diff.py`, the
+copies to stereo, and the frozen-rigs check of `test_rig_fixtures.py`.
+Before this, nine tests with cases from `config/rigs/` were unmarked: the
+probes' two, three of `test_stereo.py`, the detune spread, a mix step, the
+plugin-parameter check, and the pairs. The container's two commands are
+split the same way. `verify --all` checks `config/rigs/` alone, so it moved
+to `rig-setup.yml`. `nulltest` has a new `--only frozen|committed`, and
+`--all` alone is still both halves. The gating job runs `--only frozen`
+(the frozen rigs and any v1 config), which reads nothing of the set-up, and
+`rig-setup.yml` runs `--only committed`, with its STALE and orphan
+warnings. Each half's orphan check looks only at its own references. How the
+rig finds its machine file and patchbay at run time is unchanged.
+*(2026-12-22)*
+
+**Review of #399: frozen cases that gated nowhere now gate, and the gating
+run no longer depends on what the set-up holds.** Three tests that mixed
+frozen and committed cases were marked as a whole (two in `test_probes.py`,
+one in `test_rigfile_master.py`), so 39 frozen and v1 cases ran in no gating
+job; each is now marked on its committed cases alone, and a new check fails
+if any case whose id says "frozen" is left to the non-blocking job. Checks of
+the code and plugins that had only committed cases now have frozen ones
+that gate: `test_stereo.py`'s plugin and rig balance tests, and the plugin
+parameter names check. `machines/loopback-test.yaml` and the template
+`machines/example.yaml` are frozen too (`tests/fixtures/setup/`), and their
+tests gate on the copies. The template is shipped rather than Sonny's, but a
+gating check of the live one would fail on any checkout whose `machines/`
+held something else; the non-blocking job still checks it. The guard's own
+tests now read a name that is never there, so a rig or machine file that
+does not parse cannot fail them. With every file of `config/rigs/`,
+`machines/` and `Patchbay/` replaced by invalid YAML and two rigs added, the
+whole fast gating selection passes. *(2026-12-23)*

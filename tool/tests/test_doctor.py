@@ -21,7 +21,7 @@ import json
 from pathlib import Path
 
 import pytest
-from rig_fixtures import FROZEN_MACHINE, frozen
+from rig_fixtures import FROZEN_MACHINE, FROZEN_PATCHBAY, frozen
 
 from sushi_rig import doctor
 from sushi_rig.doctor import FAULT, OK, UNCHECKED, Check, Environment
@@ -435,7 +435,7 @@ def test_the_webcam_case_says_what_it_said_with_the_guitars_device_known():
     assert "autoconnect" in known.remedy
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_the_examination_wants_the_device_the_machine_files_guitar_is_on(tmp_path, monkeypatch):
     """Through `run`: the machine file's guitar role, not any of its devices."""
     import yaml
@@ -627,7 +627,7 @@ def test_an_appimage_is_recognised_by_its_magic_not_its_name(tmp_path):
     assert doctor._is_appimage(extracted) is False
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_gathering_the_environment_runs_and_answers_in_the_right_types():
     """The effect, exercised. What it finds depends on the machine, so only the
     shape is asserted — the decisions above are where the meaning is tested."""
@@ -648,7 +648,7 @@ def test_the_captured_fixture_is_still_a_dump_of_nodes_and_ports():
     assert {"sushi", "Carla", "NAM"} <= names
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_the_command_runs_end_to_end_and_names_every_check(capsys):
     """The anti-rot guarantee #48 asks for. What it *finds* depends on the
     machine — this container has no PipeWire, the rig machine has all of it — so
@@ -685,7 +685,7 @@ def test_the_command_runs_end_to_end_and_names_every_check(capsys):
     assert len(verdicts) == 1, f"expected one patchbay verdict, got {verdicts}"
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_a_pw_dump_that_is_not_json_does_not_abort_the_command(monkeypatch, capsys):
     """`pw-dump` exiting 0 with output that is not JSON raises from the *parse*,
     not the read. That escaped as a traceback, while the identical exception
@@ -760,7 +760,7 @@ def test_a_takes_folder_linked_to_an_unplugged_drive_is_a_fault(tmp_path):
     assert check.state == FAULT and "connect the drive" in check.remedy
 
 
-@pytest.mark.committed_rigs
+@pytest.mark.rig_setup
 def test_the_committed_amp_models_are_trained_at_the_rigs_rate():
     """Real files: both Neve models declare 48 kHz. A superset, so committing a
     third good model does not break the test of the property it shares."""
@@ -1064,7 +1064,7 @@ def test_an_unexpected_error_planning_the_take_is_that_checks_fault_not_doctors_
     assert check.state == FAULT and "failed unexpectedly: KeyError: 'tracks'" in check.message
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_run_reports_the_recorders_ports(tmp_path, monkeypatch):
     """The whole examination, with the graph, the rig and JACK stood in: the
     check is there, between the patchbay and the machine around it."""
@@ -1195,7 +1195,7 @@ def _without_fmit(dump: str) -> str:
     return json.dumps([o for o in objects if o.get("id") not in gone and "fmit" not in json.dumps(o)])
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 @pytest.mark.parametrize("fmit_in_graph", [True, False])
 def test_an_old_patchbay_and_state_file_with_the_tuner_show_no_tuner_anywhere(tmp_path, monkeypatch, fmit_in_graph):
     """Back-compat for #262: doctor on a rig an older `up` started, with the
@@ -1625,7 +1625,7 @@ def test_whether_realtime_can_be_had_is_read_from_the_agents_limit_and_rtkit(mon
     assert doctor._realtime_grant(99) == (True, "rtkit-daemon is running")
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_the_examination_reads_the_agents_tap_and_its_threads_by_pid(tmp_path, monkeypatch):
     from sushi_rig import patchbay, rig as rig_module, state as state_module
 
@@ -1787,7 +1787,7 @@ def test_a_dead_qpwgraph_has_exited(tmp_path):
     assert path is None and not unasked and "has exited" in why, why
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_doctor_checks_the_patchbay_the_running_rig_loaded(tmp_path, monkeypatch):
     """The rig review's A2: doctor and the page's /doctor checked the
     committed v1 patchbay, which no rig of channels loads, whatever was
@@ -1814,7 +1814,7 @@ def test_doctor_checks_the_patchbay_the_running_rig_loaded(tmp_path, monkeypatch
     assert "gone since" in stale.remedy and "Save first" in stale.remedy, stale.remedy
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_with_no_rig_up_doctor_says_there_is_no_patchbay_to_compare(tmp_path, monkeypatch):
     from sushi_rig import patchbay, rig as rig_module, state as state_module
 
@@ -1832,7 +1832,7 @@ def test_a_named_patchbay_is_still_checked_with_advice_for_one_made_by_hand():
     assert "patchbay generate" in stale.remedy and "gone since" not in stale.remedy
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_doctor_given_the_run_patchbay_by_name_gives_the_advice_for_it(tmp_path, monkeypatch):
     """`doctor --patchbay` naming the running rig's own file is that file,
     not one made by hand."""
@@ -1873,7 +1873,7 @@ def test_patchbay_check_checks_the_patchbay_the_running_rig_loaded(tmp_path, run
 
     loaded = tmp_path / "rigs" / "guitar_vocal.qpwgraph"
     loaded.parent.mkdir()
-    loaded.write_text((ROOT / "Patchbay" / "rig.qpwgraph").read_text()
+    loaded.write_text(FROZEN_PATCHBAY.read_text()
                       .replace('node="Audient iD14 Multichannel"', 'node="Gone Interface"', 1))
     proc = _qpwgraph_proc(tmp_path, 4242, ["qpwgraph", "-a", str(loaded), "-n", "-m"])
     monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: CAPTURED)

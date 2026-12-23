@@ -45,7 +45,7 @@ from sushi_rig.state import liveness
 from pathlib import Path
 
 
-from rig_fixtures import FROZEN_MACHINE, declaring, fake_lv2_system, stand_in_plugins  # noqa: E402
+from rig_fixtures import FROZEN_MACHINE, FROZEN_PATCHBAY, declaring, fake_lv2_system, stand_in_plugins  # noqa: E402
 
 ROOT = checkout_root()
 CAPTURED_DUMP = (Path(__file__).parent / "fixtures" / "pw-dump-rig.json").read_text()
@@ -361,7 +361,7 @@ def test_the_planned_patchbay_is_qpwgraphs_positional_argument_wherever_a_is():
 
 def test_unmade_links_are_one_loud_problem_and_an_unaskable_graph_is_said(tmp_path, monkeypatch):
     patchbay = tmp_path / "p.qpwgraph"
-    patchbay.write_text((ROOT / "Patchbay" / "rig.qpwgraph").read_text())
+    patchbay.write_text(FROZEN_PATCHBAY.read_text())
     monkeypatch.setattr("sushi_rig.patchbay.read_pw_dump", lambda *a, **k: "[]")
     monkeypatch.setattr("sushi_rig.qpwgraph.wait_for_links",
                         lambda wanted, read_names, settle=0: [("Audient iD14:capture_AUX1", "sushi:audio_input_1")])
@@ -388,7 +388,7 @@ def test_a_link_to_a_child_that_is_not_running_is_not_waited_for(tmp_path, monke
     about it, since a child that failed to start is already reported as
     that. Every link of the committed patchbay touches Sushi."""
     patchbay = tmp_path / "p.qpwgraph"
-    patchbay.write_text((ROOT / "Patchbay" / "rig.qpwgraph").read_text())
+    patchbay.write_text(FROZEN_PATCHBAY.read_text())
     monkeypatch.setattr("sushi_rig.patchbay.read_pw_dump", lambda *a, **k: "[]")
     asked = {}
 
@@ -544,9 +544,10 @@ OLD_TUNER_LINK = (
 
 
 def old_patchbay_with_the_tuner() -> str:
-    """The committed patchbay as it was before the tuner was removed (#262):
+    """The committed patchbay (its frozen copy, rig_fixtures.FROZEN_PATCHBAY)
+    as it was before the tuner was removed (#262):
     the same links and the tuner's tap after them."""
-    text = (ROOT / "Patchbay" / "rig.qpwgraph").read_text()
+    text = FROZEN_PATCHBAY.read_text()
     return text.replace(" </items>", OLD_TUNER_LINK + " </items>")
 
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -28,6 +29,7 @@ from sushi_rig import nulltest, render, signals  # noqa: E402
 from sushi_rig.nulltest import (  # noqa: E402
     BALANCE_DB, RIG_HASH_RULE, MadeFrom, from_dict, heard_findings, made_from_of, rig_hash, staleness, to_dict,
 )
+from rig_fixtures import FIXTURES, FROZEN_LAPTOP, FROZEN_MACHINE, FROZEN_PATCHBAY  # noqa: E402
 
 PORTS = Path(__file__).resolve().parents[2] / "plugin-ports.txt"
 # The real one: the stand-in for Sushi is put in its place (`_sushi`).
@@ -691,6 +693,127 @@ def test_a_frozen_reference_nothing_produces_fails(tmp_path, monkeypatch, capsys
     assert "ORPHANED-REFERENCE:" not in err
 
 
+# --------------------------------------------------------------------------- #
+# `--only`: the gating job's half and the rigs job's (22 Dec 2026)
+# --------------------------------------------------------------------------- #
+
+# Each path opened or listed while a list is on this stack, into the top one.
+_WATCHING: list[list[str]] = []
+
+
+def _watch(event, args):
+    if _WATCHING and event in ("open", "os.scandir", "os.listdir") and args and isinstance(args[0], (str, Path)):
+        _WATCHING[-1].append(str(args[0]))
+
+
+sys.addaudithook(_watch)
+
+
+def _both_halves(tmp_path, monkeypatch, capsys):
+    """A checkout with a committed rig, a frozen one and a v1 config, every
+    reference made; then an orphan of each kind in its folder."""
+    nulltest_, rig = _checkout(tmp_path, monkeypatch)
+    _frozen(tmp_path)
+    (tmp_path / "config" / "electric-delay.json").write_text("{}")
+    assert nulltest_("--all", "--calibrate") == 0
+    sound, frozen_sound = tmp_path / "config" / "sound", tmp_path / render.FROZEN_SOUND
+    (sound / "renamed-away.board.yaml").write_text(_reference(tmp_path).read_text())
+    (sound / "gone.v1-mono.yaml").write_text(_v1_reference(tmp_path).read_text())
+    (frozen_sound / "gone.yaml").write_text((frozen_sound / "electric-clean.yaml").read_text())
+    capsys.readouterr()
+    return nulltest_, rig
+
+
+def test_only_frozen_checks_the_frozen_rigs_and_v1_configs_and_their_orphans(tmp_path, monkeypatch, capsys):
+    nulltest_, _ = _both_halves(tmp_path, monkeypatch, capsys)
+    assert nulltest_("--all", "--only", "frozen") == 1  # the two orphans of its own half
+    out, err = capsys.readouterr()
+    assert "frozen electric-clean.yaml: sounds the same" in out and "electric-delay.json" in out
+    assert "tool/tests/fixtures/sound/gone.yaml: ORPHANED REFERENCE —" in err
+    assert "config/sound/gone.v1-mono.yaml: ORPHANED REFERENCE —" in err
+    assert "clean.yaml" not in out.replace("electric-clean.yaml", "") and "renamed-away" not in err
+    assert "ORPHANED-REFERENCE:" not in err and "STALE" not in err
+
+
+def test_only_committed_checks_the_committed_rigs_and_their_orphans(tmp_path, monkeypatch, capsys):
+    nulltest_, _ = _both_halves(tmp_path, monkeypatch, capsys)
+    assert nulltest_("--all", "--only", "committed") == 0  # its orphan only warns
+    out, err = capsys.readouterr()
+    assert "clean.yaml: sounds the same" in out
+    assert "frozen" not in out + err and "electric-delay" not in out + err and "gone" not in err
+    assert _prefixed(err, nulltest.ORPHAN_PREFIX) == ["ORPHANED-REFERENCE: config/sound/renamed-away.board.yaml"]
+
+
+def test_all_without_only_is_both_halves_as_before(tmp_path, monkeypatch, capsys):
+    nulltest_, _ = _both_halves(tmp_path, monkeypatch, capsys)
+    assert nulltest_("--all") == 1
+    out, err = capsys.readouterr()
+    assert "frozen electric-clean.yaml: sounds the same" in out and "clean.yaml: sounds the same" in out
+    assert "electric-delay.json" in out
+    assert "tool/tests/fixtures/sound/gone.yaml: ORPHANED REFERENCE —" in err
+    assert "config/sound/gone.v1-mono.yaml: ORPHANED REFERENCE —" in err
+    assert _prefixed(err, nulltest.ORPHAN_PREFIX) == ["ORPHANED-REFERENCE: config/sound/renamed-away.board.yaml"]
+
+
+@pytest.mark.parametrize("broken", ["invalid", "empty", "swapped"])
+def test_only_frozen_reads_nothing_of_config_rigs(tmp_path, monkeypatch, capsys, broken):
+    """What the gating job runs: whatever config/rigs/, machines/ and
+    Patchbay/ hold (a file that does not parse, nothing, another's), the
+    same answer, and none of the three is ever opened or listed (os.scandir:
+    `Path.glob` lists with it). machines/ and Patchbay/ since 22 Dec 2026,
+    when Sonny had them treated as the rigs are, so the rig can run on
+    other machines."""
+    import os
+
+    nulltest_, rig = _both_halves(tmp_path, monkeypatch, capsys)
+    machines, patchbays = tmp_path / "machines", tmp_path / "Patchbay"
+    machines.mkdir()
+    patchbays.mkdir()
+    machine_file = machines / f"{os.uname().nodename}.yaml"
+    machine_file.write_text(FROZEN_LAPTOP.read_text())
+    (patchbays / "rig.qpwgraph").write_text(FROZEN_PATCHBAY.read_text())
+    (tmp_path / "config" / "sound" / "renamed-away.board.yaml").unlink()
+    (tmp_path / "config" / "sound" / "gone.v1-mono.yaml").unlink()
+    (tmp_path / render.FROZEN_SOUND / "gone.yaml").unlink()
+    assert nulltest_("--all", "--only", "frozen") == 0
+    before = capsys.readouterr()
+    if broken == "invalid":
+        rig.write_text("kind: [rig\n")
+        machine_file.write_text("not: [a machine file\n")
+        (patchbays / "rig.qpwgraph").write_text("<not a patchbay")
+    elif broken == "empty":
+        rig.unlink()
+        machine_file.unlink()
+        (patchbays / "rig.qpwgraph").unlink()
+    else:
+        rig.unlink()
+        (rig.parent / "other.yaml").write_text(RIG.format(name="other"))
+        machine_file.write_text(FROZEN_MACHINE.read_text())  # another machine's: no FBV
+        (patchbays / "rig.qpwgraph").write_text((FIXTURES / "patchbay-handmade.qpwgraph").read_text())
+    rigs = str(rig.parent)
+    _WATCHING.append([])
+    try:
+        assert nulltest_("--all", "--only", "frozen") == 0
+    finally:
+        touched = _WATCHING.pop()
+    after = capsys.readouterr()
+    assert [p for p in touched if p.startswith((rigs, str(machines), str(patchbays)))] == []
+    assert after.out == before.out and after.err == before.err
+    # Not vacuous: the watch does see the committed half read the folder.
+    _WATCHING.append([])
+    try:
+        nulltest_("--all", "--only", "committed")
+    finally:
+        seen = _WATCHING.pop()
+    assert [p for p in seen if p.startswith(rigs)], seen
+
+
+def test_only_needs_all(tmp_path, monkeypatch):
+    nulltest_, rig = _checkout(tmp_path, monkeypatch)
+    with pytest.raises(SystemExit, match="give --all too"):
+        nulltest_(str(rig), "--only", "committed")
+
+
 def test_a_frozen_rig_given_by_name_is_held_as_frozen(tmp_path, monkeypatch, capsys):
     nulltest_, _ = _checkout(tmp_path, monkeypatch)
     frozen = _frozen(tmp_path)
@@ -750,14 +873,16 @@ def test_every_frozen_rigs_channel_has_a_reference_and_nothing_else_is_there():
 # The container job's warning, run as the job runs it
 # --------------------------------------------------------------------------- #
 
-WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "rig-container.yml"
+# The committed rigs' half of the sound check, where STALE and orphans arise,
+# is rig-setup.yml's since 22 Dec 2026 (rig-container.yml runs `--only frozen`).
+WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "rig-setup.yml"
 
 
 def _warning_script() -> str:
     """The part of the job's nulltest step that turns nulltest's warning
     lines into annotations: from its count of STALE lines to the check of
     nulltest's own status, as the workflow holds it."""
-    step = next(s for s in yaml.safe_load(WORKFLOW.read_text())["jobs"]["slow"]["steps"]
+    step = next(s for s in yaml.safe_load(WORKFLOW.read_text())["jobs"]["rigs"]["steps"]
                 if s.get("id") == "nulltest")["run"]
     start = step.index('stale="$(grep -c')
     return step[start:step.index('if [ "$status" != 0 ]', start)]
