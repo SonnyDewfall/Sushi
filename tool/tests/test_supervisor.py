@@ -633,6 +633,284 @@ def test_a_failed_start_does_not_list_the_sleep_locks_exit_beside_its_cause(worl
 
 
 # --------------------------------------------------------------------------- #
+# The power hold (Sonny's crackle of 22 Dec)
+# --------------------------------------------------------------------------- #
+
+# A stand-in for `powerprofilesctl launch` and the daemon behind it. The
+# daemon is a folder: `base` is the profile set by hand, each `hold-<pid>`
+# a hold its holder took. The daemon's interface says a hold lasts "until
+# either the caller quits, "ReleaseProfile" is called, or the
+# "ActiveProfile" is changed by the user" (power.py), so a hold counts only
+# while its holder runs (`ppd_look`), and a change by hand drops them all
+# (`set_by_hand`). No folder is no daemon; a `refuse` file is polkit
+# refusing the hold. Both exit at once, as `powerprofilesctl` does when
+# HoldProfile fails, before running its command.
+FAKE_POWERPROFILESCTL = """
+import json, os, sys, time
+daemon = sys.argv[1]
+if not os.path.isdir(daemon):
+    sys.stderr.write("GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown\\n")
+    sys.exit(1)
+if os.path.exists(os.path.join(daemon, "refuse")):
+    sys.stderr.write("GDBus.Error:org.freedesktop.DBus.Error.AccessDenied\\n")
+    sys.exit(1)
+with open(os.path.join(daemon, f"hold-{os.getpid()}"), "w") as f:
+    json.dump({"app": "sushi-rig", "profile": "performance", "reason": "a rig is up"}, f)
+time.sleep(3600)
+"""
+
+
+def _running(pid: int) -> bool:
+    """Whether `pid` runs: not gone, and not a zombie nobody has reaped."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return False
+
+
+def ppd_look(daemon: Path):
+    """What the stand-in daemon answers, as `power.look` would read it:
+    the holds whose holder still runs, and the profile they make (a
+    power-saver hold wins, as the daemon's interface says)."""
+    from sushi_rig import power
+
+    holds = tuple(power.Hold(**json.loads(f.read_text())) for f in sorted(daemon.glob("hold-*"))
+                  if _running(int(f.name.removeprefix("hold-"))))
+    base = (daemon / "base").read_text()
+    profiles = {h.profile for h in holds}
+    active = "power-saver" if "power-saver" in profiles else "performance" if profiles else base
+    return power.Look(active, holds)
+
+
+def set_by_hand(daemon: Path, profile: str) -> None:
+    """`powerprofilesctl set <profile>`: every hold dropped, its holder left running."""
+    (daemon / "base").write_text(profile)
+    for hold in daemon.glob("hold-*"):
+        hold.unlink()
+
+
+def _with_power_hold(world, base: str = "power-saver", *, daemon: bool = True) -> Path:
+    """The world's launches plan the sleep lock and the power hold, as
+    `prepare_launch` does, and its `powerprofilesctl` is the stand-in,
+    over a daemon whose profile set by hand is `base` (none at all when
+    not `daemon`). The daemon's folder."""
+    folder = world.root / "ppd"
+    if daemon:
+        folder.mkdir()
+        (folder / "base").write_text(base)
+    launch = world.state["launch"]
+    world.state["launch"] = lambda name="t", **over: launch(name, children=plan_children(
+        world.root, world.root / "config" / "t.json", sleep_lock=True, power_hold=True), **over)
+    world.spawner.scripts["powerprofilesctl"] = [sys.executable, "-c", FAKE_POWERPROFILESCTL, str(folder)]
+    return folder
+
+
+async def _held_until(what, timeout: float = 5.0):
+    """`what()` once it is truthy, or its last answer after `timeout`."""
+    deadline = time.monotonic() + timeout
+    while not (said := what()) and time.monotonic() < deadline:
+        await asyncio.sleep(0.02)
+    return said
+
+
+def test_the_power_hold_holds_performance_while_the_rig_is_up_and_down_puts_back_what_was_set(world):
+    """Up holds performance, in the rig's own group, after the sleep lock;
+    `down` lets it go with the rest, not as a crash, and the profile set
+    before (power-saver, as Sonny's laptop was) is back."""
+    daemon = _with_power_hold(world, "power-saver")
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        held = supervisor.held
+        hold = held.children["power-hold"].proc
+        in_group = os.getpgid(hold.pid) == held.pgid
+        during = await _held_until(lambda: ppd_look(daemon).profile == "performance" and ppd_look(daemon))
+        stopped = await supervisor.down()
+        after = await _held_until(lambda: ppd_look(daemon).profile == "power-saver" and ppd_look(daemon))
+        return outcome, in_group, during, stopped, after, list(supervisor.crashed), supervisor.power_hold_lost
+
+    outcome, in_group, during, stopped, after, crashed, lost = run(go())
+    assert outcome.ok, outcome
+    assert world.spawner.commands()[:4] == [sys.executable, "systemd-inhibit", "powerprofilesctl", "qpwgraph"]
+    assert in_group
+    assert during and during.ours(), during
+    assert stopped.ok and after and after.holds == (), after
+    assert crashed == [] and lost is None
+
+
+def test_the_power_hold_is_let_go_when_the_rig_dies_without_a_down(world):
+    """Never left in performance after a crash: the hold's holder is a
+    member of the rig's group, so a rig killed whole, with no `down`,
+    takes the hold with it, and the daemon puts the profile back."""
+    daemon = _with_power_hold(world, "balanced")
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        held = await _held_until(lambda: ppd_look(daemon).ours())
+        os.killpg(supervisor.held.pgid, signal.SIGKILL)
+        after = await _held_until(lambda: ppd_look(daemon).profile == "balanced" and ppd_look(daemon))
+        await supervisor.down()
+        return held, after
+
+    held, after = run(go())
+    assert held
+    assert after and after.holds == (), after
+
+
+def test_a_power_hold_kept_over_a_restart_is_held_again_by_the_new_group(world):
+    """`restart` is a `down` and an `up`: the old group's hold goes with it
+    and the new group holds performance again."""
+    daemon = _with_power_hold(world, "power-saver")
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        first = supervisor.held.children["power-hold"].proc.pid
+        restarted = await supervisor.restart()
+        second = supervisor.held.children["power-hold"].proc
+        after = await _held_until(lambda: ppd_look(daemon).ours() and ppd_look(daemon))
+        out = restarted, first, second.pid, second.poll(), after
+        await supervisor.down()
+        return out
+
+    restarted, first, second, polled, after = run(go())
+    assert restarted.ok, restarted
+    assert first != second and polled is None
+    assert after and after.profile == "performance"
+
+
+def test_a_power_hold_refused_leaves_a_rig_that_plays_and_up_says_how_to_set_it_by_hand(world):
+    """Polkit refuses the hold (it allows it only to an active local
+    session): `powerprofilesctl` exits at once. The rig comes up all the
+    same, the exit is `power_hold_lost`, not a crash, and `up` says what
+    it costs with the command that sets the profile by hand."""
+    daemon = _with_power_hold(world, "power-saver")
+    (daemon / "refuse").write_text("")
+
+    def slow_ready(alive):
+        time.sleep(0.3)  # long enough for the hold to have gone
+        return True
+
+    world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
+    said: list[str] = []
+    supervisor = Supervisor(world.world, say=said.append)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        playing = supervisor.held.children["sushi"].proc.poll() is None
+        described = supervisor.describe()
+        await supervisor.down()
+        return outcome, playing, described
+
+    outcome, playing, described = run(go())
+    assert outcome.ok and playing, outcome
+    assert "warning: power-hold exited during startup (status 1)" in outcome.stderr
+    assert "the performance power profile is not held" in outcome.stderr
+    assert "`powerprofilesctl set performance`" in outcome.stderr
+    assert described["crashed"] == [] and described["problems"] == []
+    assert described["sleep_lock_lost"] is None
+    record = described["power_hold_lost"]
+    assert (record["name"], record["phase"]) == ("power-hold", "startup")
+    assert record["label"] == "the power hold (powerprofilesctl)"
+    assert "`powerprofilesctl set performance`" in record["means"]
+    assert ppd_look(daemon).profile == "power-saver"
+
+
+def test_no_power_profiles_daemon_leaves_a_rig_that_plays_and_says_so(world):
+    """No daemon on the system bus: the hold exits at once, as a refused
+    one does. A rig that plays, a warning, no crash."""
+    _with_power_hold(world, daemon=False)
+
+    def slow_ready(alive):
+        time.sleep(0.3)
+        return True
+
+    world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        described = supervisor.describe()
+        await supervisor.down()
+        return outcome, described
+
+    outcome, described = run(go())
+    assert outcome.ok, outcome
+    assert "warning: power-hold exited during startup (status 1)" in outcome.stderr
+    assert described["crashed"] == [] and described["power_hold_lost"]["name"] == "power-hold"
+
+
+def test_no_powerprofilesctl_is_a_warning_that_says_it_is_not_installed(world):
+    """`powerprofilesctl` missing: the rig is up without the hold, and `up`
+    says why and how to set the profile by hand."""
+    _with_power_hold(world)
+    world.spawner.refuse.add("powerprofilesctl")
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        await supervisor.down()
+        return outcome
+
+    outcome = run(go())
+    assert outcome.ok, outcome
+    assert "warning: power-hold did not start" in outcome.stderr
+    assert "`powerprofilesctl` is not installed" in outcome.stderr
+    assert "`powerprofilesctl set performance`" in outcome.stderr
+
+
+def test_a_power_hold_that_goes_while_the_rig_plays_is_not_a_crash_and_a_down_forgets_it(world):
+    """The holder killed after the rig is up: `power_hold_lost`, not a
+    crash, pushed to the pages, the daemon's profile put back. A `down`
+    that works forgets it. A change by hand drops the hold but leaves its
+    holder running: that is /health's `power` look to say, not this."""
+    daemon = _with_power_hold(world, "power-saver")
+    supervisor = Supervisor(world.world, say=lambda m: None)
+    pushed: list[object] = []
+    supervisor.changed = lambda: pushed.append(supervisor.power_hold_lost)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _held_until(lambda: ppd_look(daemon).ours())
+        set_by_hand(daemon, "balanced")
+        await asyncio.sleep(0.3)
+        by_hand = supervisor.power_hold_lost, supervisor.held.children["power-hold"].proc.poll(), ppd_look(daemon)
+        supervisor.held.children["power-hold"].proc.kill()
+        lost = await _held_until(lambda: supervisor.power_hold_lost)
+        described = supervisor.describe()
+        assert (await supervisor.down()).ok
+        return by_hand, lost, described, supervisor.power_hold_lost
+
+    by_hand, lost, described, after = run(go())
+    assert by_hand[0] is None and by_hand[1] is None, "dropped by hand: the holder runs on"
+    assert by_hand[2].profile == "balanced" and not by_hand[2].ours()
+    assert lost["name"] == "power-hold" and lost["phase"] != "startup"
+    assert described["crashed"] == [] and described["power_hold_lost"] == lost
+    assert any(isinstance(p, dict) and p.get("name") == "power-hold" for p in pushed), pushed
+    assert after is None, "a down that worked forgets it"
+
+
+def test_a_failed_start_does_not_list_the_power_holds_exit_beside_its_cause(world):
+    """A start that fails for another reason, the hold refused too: the
+    hold is not among the children said to have exited while starting."""
+    daemon = _with_power_hold(world)
+    (daemon / "refuse").write_text("")
+
+    def never(alive):
+        time.sleep(0.3)  # the hold has gone by now
+        return False
+
+    world.world = dataclasses.replace(world.world, sushi_ready=never)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+    outcome = run(supervisor.up("t"))
+    assert not outcome.ok
+    assert "Sushi's gRPC never came up" in outcome.reason
+    assert "power-hold" not in outcome.stderr, outcome.stderr
+
+
+# --------------------------------------------------------------------------- #
 # down and restart act on what the agent holds
 # --------------------------------------------------------------------------- #
 
@@ -1756,6 +2034,36 @@ def amp_world(world, runtime):
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             pass
+
+
+def test_the_power_hold_is_kept_over_an_amp_restarted_alone(amp_world):
+    """POST /amp/restart restarts Carla alone, in the held group: the power
+    hold is the same process, holding, before and after."""
+    world = amp_world
+    daemon = world.root / "ppd"
+    daemon.mkdir()
+    (daemon / "base").write_text("power-saver")
+    launch = world.state["launch"]
+    world.state["launch"] = lambda name="t", **over: launch(name, children=plan_children(
+        world.root, world.root / "config" / "t.json", amp_project=world.project, power_hold=True), **over)
+    world.spawner.scripts["powerprofilesctl"] = [sys.executable, "-c", FAKE_POWERPROFILESCTL, str(daemon)]
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        before = supervisor.held.children["power-hold"].proc
+        await _held_until(lambda: ppd_look(daemon).ours())
+        result = await supervisor.restart_amp("<old project/>", {"Output Lvl": 6.0}, model=None, override=None)
+        after = supervisor.held.children["power-hold"].proc
+        out = result, before.pid, after.pid, after.poll(), ppd_look(daemon), state_file.read_state()
+        await supervisor.down()
+        return out
+
+    result, before, after, polled, look, recorded = run(go())
+    assert result.ok, result
+    assert before == after and polled is None
+    assert look.ours() and look.profile == "performance"
+    assert recorded["children"]["power-hold"] == after
 
 
 GUITAR_DRY = ("guitar:out", "sushi:audio_input_0")

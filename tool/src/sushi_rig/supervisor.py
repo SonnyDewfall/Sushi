@@ -358,6 +358,10 @@ CHILD_ROLES: dict[str, tuple[str, str]] = {
     rig_module.SLEEP_LOCK: ("the sleep lock (systemd-inhibit)",
                             "the sound is unaffected, but nothing now stops this machine sleeping, or "
                             "suspending when its lid closes, while the rig is up: its log says why"),
+    rig_module.POWER_HOLD: ("the power hold (powerprofilesctl)",
+                            "the sound is unaffected for now, but nothing holds the performance power profile "
+                            "while the rig is up, and a laptop in a power-saving mode can crackle: its log "
+                            "says why; `powerprofilesctl set performance` sets it by hand"),
     "group holder": ("the rig's group holder",
                      "the children play on, but `status` reads the rig as orphaned"),
     vistap.CHILD: ("the visualiser tap (pw-loopback)",
@@ -762,6 +766,12 @@ class Supervisor:
         # `boxedWarnings` boxes none of its words), and in /health's
         # `sleep_lock_lost`.
         self.sleep_lock_lost: dict[str, Any] | None = None
+        # The power hold's exit (`rig.POWER_HOLD`), kept as the sleep lock's
+        # is, for the same reasons: a hold refused (polkit, or no daemon)
+        # costs no sound by itself. A hold the daemon drops on a change by
+        # hand leaves its process running, so it is not here: /health's
+        # `power` look says that one (`power.warning`).
+        self.power_hold_lost: dict[str, Any] | None = None
         # The guitar linked dry after the held rig's amp exited (`_go_dry`):
         # when, the links made (by `pw-link -l`'s names) and what could not
         # be. None while the amp plays, or no rig is held.
@@ -920,7 +930,7 @@ class Supervisor:
         held = Held(launch=launch, holder=holder, logs=logs,
                     tap_leases=vistap.Leases(world.tap_lease, world.tap_linger))
         self.held, self.crashed, self.problems, self.dry = held, [], [], None
-        self.sleep_lock_lost = None
+        self.sleep_lock_lost = self.power_hold_lost = None
         self.tap_refused = self.tap_stopped = None
         self.qpwgraph_attempts = None
         held.task = asyncio.create_task(self._watch(held))
@@ -957,7 +967,7 @@ class Supervisor:
                 for exited in held.startup_exits:
                     # Seen before the state file existed: stamped with the run now.
                     exited.update(pgid=held.pgid, started_at=record.get("started_at"))
-                    if exited["name"] == rig_module.SLEEP_LOCK:
+                    if exited["name"] in rig_module.HOLDS:
                         self._lock_lost(exited)
                         continue
                     self.crashed.append(exited)
@@ -977,11 +987,11 @@ class Supervisor:
             # recorded as a crash.
             self._sweep(held)
             said = " ".join([failure, *problems]).lower()
-            # The sleep lock's exit is no cause of a failed start (B6): not
-            # listed beside the failure as if it were.
+            # The sleep lock's exit is no cause of a failed start (B6), nor
+            # the power hold's: not listed beside the failure as if it were.
             also = [
                 f"{e['name']} {_how(e)} while starting; see {e['log']}"
-                for e in held.startup_exits if e["name"].lower() not in said and e["name"] != rig_module.SLEEP_LOCK
+                for e in held.startup_exits if e["name"].lower() not in said and e["name"] not in rig_module.HOLDS
             ]
             torn = await self._tear_down(held)
             reason = failure + "".join(f"\n{line}" for line in also) + (f"\n{torn}" if torn else "")
@@ -1033,7 +1043,7 @@ class Supervisor:
             # A graph problem was the rig's that is down now (#344's review).
             self.problems = [p for p in self.problems if p["kind"] not in ("stuck", "graph")]
             self.dry = None
-            self.sleep_lock_lost = None
+            self.sleep_lock_lost = self.power_hold_lost = None
         return Outcome(code == 0, code, out.getvalue(), err.getvalue())
 
     def _hung(self) -> bool:
@@ -1493,7 +1503,7 @@ class Supervisor:
             )
             if held.stopping or child.name in held.restarting:
                 continue
-            if held.ready and child.name == rig_module.SLEEP_LOCK:
+            if held.ready and child.name in rig_module.HOLDS:
                 self._lock_lost(child.exit)
             elif held.ready:
                 self.crashed.append(child.exit)
@@ -1520,9 +1530,13 @@ class Supervisor:
                 self._say(message)
 
     def _lock_lost(self, record: dict[str, Any]) -> None:
-        """The sleep lock exited on its own (B6): kept as `sleep_lock_lost`
-        and said once on stderr, never a crash (see `sleep_lock_lost`)."""
-        self.sleep_lock_lost = record
+        """The sleep lock exited on its own (B6), or the power hold: kept as
+        `sleep_lock_lost` or `power_hold_lost` and said once on stderr,
+        never a crash (see `sleep_lock_lost`)."""
+        if record["name"] == rig_module.POWER_HOLD:
+            self.power_hold_lost = record
+        else:
+            self.sleep_lock_lost = record
         self.changed()
         self._say(f"{record['name']} (pid {record['pid']}) {how_it_ended(record)}: {record.get('means')}"
                   + (f"; its log is {record['log']}" if record.get("log") else "")
@@ -2140,6 +2154,7 @@ class Supervisor:
         described: dict[str, Any] = {
             "holds": None, "crashed": list(self.crashed), "problems": list(self.problems), "note": None,
             "amp_dry": self.dry, "sleep_lock_lost": self.sleep_lock_lost,
+            "power_hold_lost": self.power_hold_lost,
         }
         if self.doing:
             described["doing"] = self.doing

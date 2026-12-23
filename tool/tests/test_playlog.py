@@ -1224,6 +1224,20 @@ def test_the_sleep_locks_exit_is_a_child_exit_in_the_log_as_a_crash_is(tmp_path)
     assert "log" not in exits[0], "no log path in the play log"
 
 
+def test_the_power_holds_exit_is_a_child_exit_in_the_log_as_the_sleep_locks_is(tmp_path):
+    """The power hold's exit, kept out of `crashed` as the sleep lock's is,
+    is a `child_exit` event, once."""
+    lost = {"name": "power-hold", "pid": 98, "returncode": 1, "signal": None, "phase": "startup",
+            "at": "2026-12-22T20:01:00", "means": "nothing holds the performance power profile",
+            "log": "/logs/power-hold.log"}
+    log = driven(tmp_path, [snap(), snap(power_hold_lost=lost), snap(power_hold_lost=lost)])
+    asyncio.run(tick(log, 3))
+    exits = [line for line in written(tmp_path) if line.get("event") == "child_exit"]
+    assert len(exits) == 1, exits
+    assert {k: exits[0][k] for k in ("name", "pid", "returncode", "phase")} == \
+        {"name": "power-hold", "pid": 98, "returncode": 1, "phase": "startup"}
+
+
 def test_a_live_switch_is_the_same_run_and_its_nodes_counts_go_on(tmp_path):
     """Found in the review's rework: the run was keyed by the rig's name too,
     so a live switch began a "new" run and counted Sushi's whole ERR again."""

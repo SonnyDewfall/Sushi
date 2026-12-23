@@ -747,8 +747,45 @@ def test_a_launch_plans_the_sleep_lock(runtime, monkeypatch, tmp_path, frozen_ro
     folder = stand_in_plugins(tmp_path / "plugins")
     monkeypatch.setattr(rig, "plugins_folder", lambda root: folder)
     launch = rig.prepare_launch("electric-clean", amp=True, warn=lambda w: None, machine=str(MACHINE))
-    assert _names(launch.children)[:2] == ["sleep-lock", "qpwgraph"]
+    assert _names(launch.children)[:3] == ["sleep-lock", "power-hold", "qpwgraph"]
     assert launch.children[0]["command"][0] == "systemd-inhibit"
+    assert launch.children[1]["command"][0] == "powerprofilesctl"
+
+
+def test_the_power_hold_is_planned_after_the_sleep_lock_optional_and_holding_performance(plan_args):
+    """Sonny's crackle of 22 Dec: the laptop was in power-saver. Asked for,
+    the power hold comes after the sleep lock and before the sound,
+    optional (a hold refused still leaves a rig that plays), and holds the
+    performance profile through `powerprofilesctl launch` for as long as
+    the command it runs, which never ends by itself. Named, so `list-holds`
+    and doctor can tell it. Not asked for, it is not planned."""
+    root, config = plan_args
+    children = plan_children(root, config, amp_project=root / "amp.carxp",
+                             recorder_socket=root / "recorder.sock", sleep_lock=True, power_hold=True)
+    assert _names(children) == ["sleep-lock", "power-hold", "qpwgraph", "recorder", "sushi", "amp"]
+    hold = children[1]
+    assert hold["optional"] is True
+    assert hold["command"] == [
+        "powerprofilesctl", "launch", "--profile", "performance", "--reason", "a rig is up",
+        "--appid", "sushi-rig", "--", "sleep", "infinity"]
+    assert "env_set" not in hold, "not an audio client: no quantum to ask for"
+    assert "power-hold" not in _names(plan_children(root, config, sleep_lock=True))
+    assert rig.HOLDS == ("sleep-lock", "power-hold")
+
+
+def test_up_says_plainly_what_a_power_hold_not_held_means_and_how_to_set_it_by_hand(tmp_path):
+    """A hold refused at the start, or a `powerprofilesctl` not installed,
+    is a warning from `up` that says what it costs and gives the command
+    that sets the profile by hand; any other child's words are unchanged."""
+    refused = rig.startup_exit_problem("power-hold", 1, tmp_path)
+    assert refused.startswith(f"power-hold exited during startup (status 1) — see {tmp_path / 'power-hold.log'}")
+    assert "the performance power profile is not held" in refused
+    assert "refused the hold" in refused and "`powerprofilesctl set performance`" in refused
+    missing = rig.power_hold_note("power-hold", started=False)
+    assert "`powerprofilesctl` is not installed" in missing and "`powerprofilesctl set performance`" in missing
+    assert rig.startup_exit_problem("qpwgraph", 1, tmp_path) == (
+        f"qpwgraph exited during startup (status 1) — see {tmp_path / 'qpwgraph.log'}")
+    assert rig.power_hold_note("sleep-lock") == ""
 
 
 def test_commands_carry_no_shell_metacharacters(plan_args):

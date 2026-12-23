@@ -53,7 +53,10 @@ import shutil
 import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+if TYPE_CHECKING:
+    from .power import Look
 
 from . import patchbay
 from .machine import MachineError, MachineSpec, machine_path
@@ -1301,6 +1304,47 @@ def check_wifi_power_save(environment: Environment) -> Check:
     return Check("wifi-power-save", OK, f"Wi-Fi power saving is off ({', '.join(n for n, _ in found)})")
 
 
+def check_power_profile(found: "Look | None", rig: dict[str, Any] | None) -> Check:
+    """The laptop's power profile (Sonny's crackle of 22 Dec: power-saver,
+    the CPU near 1.3 GHz, periods lost though the DSP had time to spare),
+    and what holds it. `found` is `power.look`'s answer, None when no
+    power-profiles daemon answered; `rig` is `describe_rig`'s. A fault only
+    for power-saver with a rig up: the profile the crackle was found in.
+    Any other profile but performance, with a rig up, is said with
+    `power.warning`'s words and remedy. Pure."""
+    from .power import BUS, GUIDE, POWER_SAVER, advice, holders
+    from .rig import POWER_HOLD
+
+    up = bool((rig or {}).get("running"))
+    if found is None:
+        return Check(
+            "power-profile", UNCHECKED,
+            f"no power-profiles daemon answered on the system bus ({BUS}), so the power profile could not be "
+            "read, and a rig cannot hold it at performance",
+            "`powerprofilesctl get` asks by hand; power-profiles-daemon (or tuned-ppd) provides it",
+        )
+    said = f"the power profile is {found.profile} ({holders(found)})"
+    if found.degraded:
+        said += f"; performance runs degraded: {found.degraded}"
+    if not up:
+        return Check("power-profile", OK, f"{said}; a rig holds performance while it is up",
+                     f"see {GUIDE}" if found.profile == POWER_SAVER else "")
+    told = advice(found, child=((rig or {}).get("children") or {}).get(POWER_HOLD))
+    if told is None:
+        return Check("power-profile", OK, f"{said}, with a rig up")
+    if found.profile == POWER_SAVER:
+        return Check("power-profile", FAULT, f"{said}, with a rig up: the sound can crackle", told[1])
+    return Check("power-profile", OK, f"{said}, with a rig up: not performance", told[1])
+
+
+def power_now(rig: dict[str, Any] | None) -> Check:
+    """`check_power_profile` alone, on this machine as it is now: what the
+    agent's /health says of the power profile. Blocks on `busctl`."""
+    from .power import look
+
+    return check_power_profile(look(), rig)
+
+
 def environment_checks(environment: Environment) -> list[Check]:
     return [
         check_pw_jack(environment),
@@ -1739,4 +1783,5 @@ def run(root: Path, machine_file: Path | None = None,
     checks.append(tap_check(rig, state, tap, (threads_of(pid) or None) if isinstance(pid, int) else None,
                             _realtime_grant((tap or {}).get("agent_pid"))))
     checks += environment_checks(gather_environment(root))
+    checks.append(power_now(rig))
     return checks

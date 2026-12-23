@@ -232,6 +232,83 @@ notice a Start from the page leaves, "Started *rig* · 1 warning", with the
 warning in its text; no lamp, the Rig plate up, no Broken band and nothing
 more on the message line (none of the warning's words are ones
 `boxedWarnings` boxes). A lock lost after the start shows nothing on the page.
+**The laptop is held in the performance power profile while a rig is up**
+(Sonny's crackle of 22 Dec: power-saver, the CPU near 1.3 GHz, periods lost
+though the DSP had time to spare). Next after the sleep lock comes the power
+hold, `power-hold` in the state file: `powerprofilesctl launch --profile
+performance --reason "a rig is up" --appid sushi-rig -- sleep infinity`,
+in the rig's group, so `down` lets it go with the rest. power-profiles-daemon's
+D-Bus interface (org.freedesktop.UPower.PowerProfiles, `HoldProfile`) holds
+a profile "until either the caller quits, "ReleaseProfile" is called, or the
+"ActiveProfile" is changed by the user", and puts back the profile in place
+before
+([its documentation](https://freedesktop-team.pages.debian.net/power-profiles-daemon/gdbus-org.freedesktop.UPower.PowerProfiles.html)).
+So it is held until `down`, or until the rig's whole group goes (killed
+whole, with no `down`), as the sleep lock is. A crash of Sushi or Carla
+leaves the group up, and the hold with it, until `down`. Stopping the
+agent's service leaves the rig and its hold running (`KillMode=process`).
+A live switch and an amp restarted alone keep it. A restart is a `down` and
+an `up`, so the new group holds it again.
+
+It is optional, and its exit is never a crash, as the sleep lock's is. There
+are three ways it can exit:
+
+- polkit refuses the hold (its `hold-profile` action is allowed only to an
+  active local session);
+- no daemon answers;
+- `powerprofilesctl` is missing.
+
+The exit is then `agent.supervisor.power_hold_lost`, an exit record whose
+`means` gives `powerprofilesctl set performance`. It is cleared by a `down`
+that works and by the next start, and pushed to pages. `status` prints it as
+`NO HOLD`, and the play log has it as a `child_exit`. One that went during
+the start is `up`'s warning (`power-hold exited during startup … the
+performance power profile is not held …`, or `power-hold did not start …
+powerprofilesctl is not installed …`), so in `agent.warnings`.
+
+A change made by hand drops the hold but leaves its holder running, so no
+exit says it. That is `/health`'s `agent.power`: doctor's `power-profile`
+check (`{name, state, message, remedy}`) plus `warning`. The warning is a
+line while a rig is up, its `power-hold` runs, the daemon answers, and the
+profile is not performance. Otherwise it is null: a hold that never
+started, was refused or has gone was already said by `up` or as
+`power_hold_lost` (one cause, one warning). A machine with no daemon has
+doctor's `unchecked` and `up`'s note, not a warning for the whole run. It
+says:
+
+- the profile, and who holds it;
+- why the rig's hold is not doing its job: dropped by hand, or outranked (a
+  power-saver hold wins);
+- the command that fixes it;
+- that a profile set by hand outlasts the rig.
+
+That line is appended to `agent.warnings`, and `status` prints it as `POWER`.
+It is looked at as the lid is: never waited on, one look at a time on a
+thread of its own. A new look starts on the first `/health` 10 s
+(`POWER_REFRESH`) after the last, or at once when a rig comes up or goes, or
+its power hold starts or exits. A look is up to three `busctl --json=short
+get-property` calls: `ActiveProfile`, `ActiveProfileHolds` and
+`PerformanceDegraded`.
+
+**What the page shows for it.** `boxedWarnings` boxes the line (it starts
+"the laptop is in X, not performance"), as it boxes the amp's and the
+links'. So on the desk it lights the Engine lamp red, "not in Performance",
+and the message line says "Engine: not in Performance", the whole line in
+its title and in Messages. The old page has a "Not in Performance" problem
+box. A hold that exited during the start is `up`'s warning only: the
+Start notice's "1 warning", no lamp.
+
+**Read from power-profiles-daemon 0.30's source, not run on the rig**:
+`powerprofilesctl launch` prints an error and exits 1 without running its
+command when `HoldProfile` is refused; on SIGTERM it forwards the signal,
+releases the hold and exits; the daemon releases a hold when its holder's
+bus name goes. Tested with a stand-in `powerprofilesctl` whose daemon
+counts a hold only while its holder runs.
+**Not tried from the user service.** Polkit maps a process in no login
+session to the user's display session (`sd_uid_get_display`), so the hold
+should be granted while that session is active, but this is not verified
+([polkit#96](https://gitlab.freedesktop.org/polkit/polkit/-/issues/96)).
+
 `/health`'s `agent.lid` is doctor's `lid` check (`{name, state, message,
 remedy}`, as `/doctor` gives it). `/health` never waits for it: it answers
 the last look, or `unchecked` "looking at what closing the lid does" before

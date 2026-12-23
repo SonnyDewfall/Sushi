@@ -1395,6 +1395,72 @@ def test_the_rigs_lock_beside_a_desktops_is_said_first_with_the_desktop_and_who_
     assert alone.message.startswith("PowerDevil holds the lid switch"), "a desktop's alone is as it was"
 
 
+def test_the_power_profile_check_is_unchecked_with_no_daemon_a_fault_in_power_saver_with_a_rig_up_and_ok_else():
+    """Sonny's crackle of 22 Dec: power-saver, with a rig up. No daemon to
+    ask is unchecked; power-saver with a rig up a fault, with the command
+    that fixes it; anything with no rig up, and performance with one, ok.
+    It says who holds the profile, and a performance run degraded."""
+    from sushi_rig.power import Hold, Look
+
+    ours = Hold("sushi-rig", "performance", "a rig is up")
+    up = {"running": True, "children": {"power-hold": {"pid": 7, "alive": True}}}
+    down = {"running": False}
+
+    nothing = doctor.check_power_profile(None, up)
+    assert (nothing.name, nothing.state) == ("power-profile", UNCHECKED)
+    assert "no power-profiles daemon answered" in nothing.message and "powerprofilesctl get" in nothing.remedy
+
+    saver = doctor.check_power_profile(Look("power-saver"), up)
+    assert saver.state == FAULT
+    assert saver.message == ("the power profile is power-saver (nothing holds it), with a rig up: the sound "
+                             "can crackle")
+    assert "was dropped" in saver.remedy and "`powerprofilesctl set performance`" in saver.remedy
+
+    held = doctor.check_power_profile(Look("performance", (ours,), "lap-detected"), up)
+    assert held.state == OK and held.remedy == ""
+    assert held.message == ('the power profile is performance (held by sushi-rig (performance, "a rig is '
+                            'up")); performance runs degraded: lap-detected, with a rig up')
+
+    balanced = doctor.check_power_profile(Look("balanced"), up)
+    assert balanced.state == OK and "not performance" in balanced.message
+    assert "`powerprofilesctl set performance`" in balanced.remedy
+
+    resting = doctor.check_power_profile(Look("power-saver"), down)
+    assert resting.state == OK and "a rig holds performance while it is up" in resting.message
+    assert doctor.check_power_profile(None, down).state == UNCHECKED
+
+
+def test_doctor_runs_the_power_profile_check_on_the_rig_it_finds(monkeypatch):
+    """`doctor` (and /doctor) ends with the power profile, read from the
+    daemon (`power.look`, stood in here) for the rig the state file names."""
+    from sushi_rig import power
+
+    asked = []
+    monkeypatch.setattr(power, "look", lambda: asked.append(1) or power.Look("power-saver"))
+    check = doctor.power_now({"running": True, "children": {}})
+    assert asked == [1]
+    assert (check.name, check.state) == ("power-profile", FAULT)
+    assert "did not start its hold" in check.remedy
+
+
+def test_the_whole_examination_ends_with_the_power_profile(monkeypatch):
+    """`doctor.run` asks the daemon once, for the rig it finds (none here),
+    after the machine's other checks. No committed rig is read: the
+    machine's environment, the graph and the state file are stood in."""
+    from sushi_rig import patchbay, power, state as state_module
+
+    asked = []
+    monkeypatch.setattr(power, "look", lambda: asked.append(1) or power.Look("power-saver"))
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: CAPTURED)
+    monkeypatch.setattr(state_module, "read_state", lambda: None)
+    monkeypatch.setattr(doctor, "gather_environment", lambda root: Environment(
+        pw_jack=None, carla=None, jackd_pids=None, fuse2=False, sushi_is_appimage=None))
+    checks = doctor.run(ROOT, machine_file=THIS_MACHINE, list_ports=lambda: [])
+    assert asked == [1]
+    assert checks[-1].name == "power-profile" and checks[-1].state == OK
+    assert "a rig holds performance while it is up" in checks[-1].message
+
+
 def test_lid_now_is_check_lid_on_what_logind_says(monkeypatch):
     """`lid_now` (the agent's /health): the lid check alone, on this
     machine's logind."""

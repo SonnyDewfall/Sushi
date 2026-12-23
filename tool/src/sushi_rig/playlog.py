@@ -1339,10 +1339,11 @@ class PlayLog:
 
     def _note_exits(self, snap: Mapping[str, Any]) -> None:
         """Children that exited since the last sample, from the supervisor:
-        its crashes, and the sleep lock's exit (B6), which it keeps apart
-        from them (`sleep_lock_lost`), each a `child_exit` event."""
-        lost = snap.get("sleep_lock_lost")
-        crashed = [c for c in [*(snap.get("crashed") or []), lost] if isinstance(c, Mapping)]
+        its crashes, and the sleep lock's exit (B6) and the power hold's,
+        which it keeps apart from them (`sleep_lock_lost`,
+        `power_hold_lost`), each a `child_exit` event."""
+        lost = [snap.get("sleep_lock_lost"), snap.get("power_hold_lost")]
+        crashed = [c for c in [*(snap.get("crashed") or []), *lost] if isinstance(c, Mapping)]
         keys = {(c.get("name"), c.get("pid"), c.get("at")) for c in crashed}
         if self._crash_primed:
             for record in crashed:

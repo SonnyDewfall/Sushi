@@ -1769,14 +1769,20 @@ export function lifecycleCall(op, name, { discard = false, amp = false } = {}) {
 const NO_AMP = /NO AMP|^amp did not start|^amp exited|amp model not found|^amp parameters not restored/i;
 const UNWIRED = /AMP IS NOT WIRED|NAM:(Input|Output)/;
 const UNLINKED = /link\(s\) in .* were not made/;
+// The laptop not in the performance power profile while the rig's power
+// hold runs (/health's `agent.power.warning`, Sonny's crackle of 22 Dec): a
+// profile changed by hand, or a power-saver hold that outranks the rig's.
+const POWER = /^the laptop is in \S+, not performance/;
 
 // The warnings that are a box for the whole run (#246's review, #245's
 // scrolling): the amp's, and links not made, which are a channel or the amp
-// silent. The rest ("no machine file ...") are on the notice of the start
-// or switch that said them, and in /health's `agent.warnings`.
+// silent, and the power profile, which can bring the crackle back mid-set
+// with nothing else on the desk saying so. The rest ("no machine file ...")
+// are on the notice of the start or switch that said them, and in /health's
+// `agent.warnings`.
 export function boxedWarnings(lines) {
   return (Array.isArray(lines) ? lines : []).filter((l) => typeof l === "string"
-    && (NO_AMP.test(l) || UNWIRED.test(l) || UNLINKED.test(l)));
+    && (NO_AMP.test(l) || UNWIRED.test(l) || UNLINKED.test(l) || POWER.test(l)));
 }
 
 export function warningsTag(lines) {
@@ -1786,7 +1792,7 @@ export function warningsTag(lines) {
   const noAmp = list.some((l) => NO_AMP.test(l));
   const unwired = list.some((l) => UNWIRED.test(l));
   const text = noAmp ? "No amp" : unwired ? "Amp not wired" : list.every((l) => UNLINKED.test(l)) ? "Links not made"
-    : list.length === 1 ? "1 warning" : `${list.length} warnings`;
+    : list.every((l) => POWER.test(l)) ? "Not in Performance" : list.length === 1 ? "1 warning" : `${list.length} warnings`;
   return { text, title: said };
 }
 
@@ -3113,7 +3119,11 @@ export function brokenView(health, live, dismissed = null) {
   }
   if (rig.running) {
     const unwired = wiringTag(agent.amp_wiring);
-    const warned = warningsTag(boxedWarnings(agent.warnings));
+    // Not the power profile: Restart cuts the sound and fixes nothing when
+    // a power-saver hold outranks the rig's, and `powerprofilesctl set
+    // performance` fixes a hold dropped by hand without a gap. The sound
+    // goes last; the problem box says it (`agentProblems`).
+    const warned = warningsTag(boxedWarnings(agent.warnings).filter((l) => !POWER.test(l)));
     const tagKey = (tag) => problemKey({ title: tag.text, reason: tag.title, at: null });
     if (unwired) faults.push({ rank: 2, word: unwired.text, detail: unwired.title, key: tagKey(unwired), from: "agent" });
     if (warned && !(unwired && warned.text === unwired.text)) {
@@ -5569,6 +5579,8 @@ function deskRead(health, live = null, record = null) {
     if (NO_AMP.test(line)) fault("amp", "not started", line, AMP_GONE.test(line) ? broken("No amp") : null);
     else if (UNWIRED.test(line)) { if (!unwired) fault("amp", "not wired", line); }
     else if (UNLINKED.test(line)) fault("links", "not made", line);
+    // The sound's: the engine runs slow, and crackles.
+    else if (POWER.test(line)) fault("engine", "not in Performance", line);
   }
   const midi = agent.midi || {};
   if (midi.state === "failed") fault("pedals", "failed", midi.problem || "the MIDI listener failed");
