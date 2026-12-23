@@ -286,7 +286,7 @@ def test_every_frozen_rig_sounds_like_its_reference(name, tmp_path, request):
 
 @needs_sushi
 @pytest.mark.slow
-@pytest.mark.committed_rigs  # reads each rig file for its hash, and assumes nothing of what it holds
+@pytest.mark.rig_setup  # reads each rig file for its hash, and assumes nothing of what it holds
 @pytest.mark.parametrize("rig", RIGS, ids=lambda p: p.stem)
 def test_every_v2_rig_sounds_like_its_reference(rig, tmp_path, request):
     """Rendered through the master, each committed rig is finite, two-sided
