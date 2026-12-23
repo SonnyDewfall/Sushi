@@ -1,5 +1,15 @@
 # synth-lead exited on `sushi-rig up` (19 Nov, XPS 9320)
 
+**Since fixed** (note added 2026-12-22): all four suggested changes below are
+on master, from #188 in PR #198 (merged 2026-11-20). `plugins add` and
+`assemble` now search `/usr/lib/lv2` and then the multiarch folder
+(`plugins.default_sources`). A URI with no provider names the folder that
+has it and the `--from` to use. `up`, the agent's start and a rig switch
+check `plugins/` before starting Sushi (`rig.check_plugins`). Tests cover a
+bundle found only in a multiarch folder. `up` exiting 1 after "Sushi exited
+during startup" is now pinned by a test. The file and line numbers below are
+as they were on 19 Nov. The MANIFEST entry for #188 has the detail.
+
 ## Symptom
 
 `sushi-rig up --rig synth-lead` printed "Sushi exited during startup" and stopped everything it had started. `sushi.log` said only:

@@ -12360,3 +12360,19 @@ tests now read a name that is never there, so a rig or machine file that
 does not parse cannot fail them. With every file of `config/rigs/`,
 `machines/` and `Patchbay/` replaced by invalid YAML and two rigs added, the
 whole fast gating selection passes. *(2026-12-23)*
+
+**The synth-lead post-mortem moved into the docs.** *Before:* Sonny's
+write-up of synth-lead exiting on `up` (19 Nov: Calf in the multiarch LV2
+folder, `plugins add` searching `/usr/lib/lv2` alone, and `add` copying
+nothing while anything was missing) sat at the repository's root as
+`synth-lead-exit-writeup.md`, linked from nowhere. *Now:* it is
+`docs/design/synth-lead-exit.md`, moved with its history, and listed in the
+design pages and the repository layout. Design, because it records why
+`plugins add` searches the multiarch folder and why `up` checks `plugins/`
+first; it is not a guide, a reference page or a report to another project.
+Read against master, all four changes it suggests were made by #188, merged
+in PR #198 on 2026-11-20: the multiarch folder among `add`'s and
+`assemble`'s sources, a "no provider" message that names where the URI is,
+the check before Sushi starts, and a test of a bundle only in the multiarch
+folder. A dated note at its top says so. Its text is otherwise as Sonny
+wrote it, file and line numbers of 19 Nov included. *(2026-12-22)*
