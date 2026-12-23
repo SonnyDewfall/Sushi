@@ -394,7 +394,9 @@ def test_the_power_warning_lights_the_engine_and_is_said_on_the_line_and_on_the_
       boxed: R.boxedWarnings(['no machine file at box.yaml', arg.line]),
       other: R.deskLampItems(R.deskLamps(arg.other, arg.live, arg.ready)),
     };""", {"h": health(warnings=[POWER_LINE]), "live": LIVE_OK, "ready": READY, "line": POWER_LINE,
-            "other": health(warnings=["the power profile is balanced, and no machine file at box.yaml"])})
+            "other": health(warnings=["the power profile is balanced, and no machine file at box.yaml",
+                                      "doctor: the power profile is balanced, not performance, with a rig up",
+                                      "no machine file: the laptop is in balanced, not performance"])})
     assert [(i["title"], i["detail"]) for i in got["desk"]] == [("Engine: not in Performance",
                                                                  f"Engine: not in Performance.\n{POWER_LINE}")]
     assert got["lamp"]["state"] == "bad" and got["lamp"]["word"] == "not in Performance"

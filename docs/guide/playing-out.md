@@ -231,8 +231,9 @@ and the hold, in place until you press Stop. Stopping the agent's service
 leaves the rig playing, and the hold with it.
 
 The hold can be missing. `sushi-rig up` and the page's Start notice say so
-once, with the command that fixes it, and `sushi-rig status` says it as
-`NO HOLD`:
+once, with the command that fixes it. A hold that started and then exited
+is also `NO HOLD` in `sushi-rig status`; one that never started, because
+`powerprofilesctl` is not installed, is said only by `up`:
 
 - **No power-profiles daemon**: nothing to hold. Set the laptop's power mode
   to Performance in its settings while you play. On a laptop that has no

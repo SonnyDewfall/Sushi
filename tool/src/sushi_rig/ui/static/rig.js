@@ -3119,7 +3119,11 @@ export function brokenView(health, live, dismissed = null) {
   }
   if (rig.running) {
     const unwired = wiringTag(agent.amp_wiring);
-    const warned = warningsTag(boxedWarnings(agent.warnings));
+    // Not the power profile: Restart cuts the sound and fixes nothing when
+    // a power-saver hold outranks the rig's, and `powerprofilesctl set
+    // performance` fixes a hold dropped by hand without a gap. The sound
+    // goes last; the problem box says it (`agentProblems`).
+    const warned = warningsTag(boxedWarnings(agent.warnings).filter((l) => !POWER.test(l)));
     const tagKey = (tag) => problemKey({ title: tag.text, reason: tag.title, at: null });
     if (unwired) faults.push({ rank: 2, word: unwired.text, detail: unwired.title, key: tagKey(unwired), from: "agent" });
     if (warned && !(unwired && warned.text === unwired.text)) {
