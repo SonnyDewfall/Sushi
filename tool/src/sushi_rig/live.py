@@ -163,7 +163,39 @@ def _controller(address: str):
     controller = sc.SushiController(address, auto_update_async_command_responses=True)
     # Before any command is sent on it, so no response is registered yet.
     elkpy_seam.keep_responses(controller, Confirmations())
+    _say_elkpy_fit(controller)
     return controller
+
+
+_elkpy_fit: list[str] | None = None  # `elkpy_seam.fit` of the first connection, once made
+_elkpy_fit_lock = threading.Lock()
+
+
+def _say_elkpy_fit(controller: Any) -> None:
+    """Once a process, on its first connection: whether the elkpy installed
+    is one `elkpy_seam` fits, said on stderr when it is not. A seam that
+    does less does it quietly (`close_controller` skips the close it cannot
+    finish), and the descriptors of 2026-11-02 come back, once a connection
+    (#403's review). Never raises."""
+    global _elkpy_fit
+    with _elkpy_fit_lock:
+        if _elkpy_fit is not None:
+            return
+        try:
+            _elkpy_fit = elkpy_seam.fit(controller)
+        except Exception as exc:  # noqa: BLE001 -- said, never raised
+            _elkpy_fit = [f"whether elkpy fits could not be told: {type(exc).__name__}: {exc}"]
+        said = list(_elkpy_fit)
+    if said:
+        print("sushi-rig: elkpy is not the one the tool was read against, so a closed connection may not be "
+              "tidied (file descriptors left behind each time): " + "; ".join(said), file=sys.stderr, flush=True)
+
+
+def elkpy_fit() -> list[str] | None:
+    """What `_say_elkpy_fit` found: None before this process's first
+    connection, empty when the elkpy installed fits, else what does not."""
+    with _elkpy_fit_lock:
+        return None if _elkpy_fit is None else list(_elkpy_fit)
 
 
 # --------------------------------------------------------------------------- #

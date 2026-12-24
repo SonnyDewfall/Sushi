@@ -28,7 +28,17 @@ fails there by name rather than quietly on the rig.
 `CHECKED` is the elkpy each of these was read against. At run time each
 function asks for what it needs with `getattr` and does less, never raises,
 when it is not there (`missing` names what is not): a connection that is not
-fully tidied is better than one that fails.
+fully tidied is better than one that fails. Less is not silent: `fit` names
+an elkpy not in `CHECKED` and what of it is missing, and `live` says it once
+a process, on the first connection, on stderr and in /health
+(`agent.elkpy`), since a close that cannot be finished leaves descriptors
+behind, once a connection.
+
+What is not here, and is not elkpy's insides, but leans on elkpy all the
+same: `live.PEDAL_IDS`, an attribute of the tool's own that
+`live.set_live_parameters` keeps on elkpy's controller object (it relies
+only on the object taking one), and `live.ELKPY_CHATTER` and
+`live.ELKPY_ONCE`, the lines elkpy 1.3.0 prints, matched by their text.
 """
 
 from __future__ import annotations
@@ -46,6 +56,24 @@ PRINTING = ("grpc_gen", "sushicontroller", "notificationcontroller", "sushierror
 
 # What `notification_loop` and `disarm` read on elkpy's NotificationController.
 NOTIFICATION_ATTRIBUTES = ("notification_thread", "loop", "_async", "tasks", "_parent")
+
+
+def fit(controller: Any) -> list[str]:
+    """What keeps this module from doing all it does with `controller`'s
+    elkpy, said in words: an installed elkpy not in `CHECKED`, and each
+    thing `missing` names. Empty for an elkpy it fits."""
+    from importlib import metadata
+
+    try:
+        version = metadata.version("elkpy")
+    except metadata.PackageNotFoundError:
+        version = None
+    said = []
+    if version not in CHECKED:
+        said.append(f"elkpy {version or '(version unknown)'} is installed, and the tool was read against "
+                    f"{', '.join(CHECKED)} only")
+    said += [f"elkpy's controller has no {name}" for name in missing(controller)]
+    return said
 
 
 def missing(controller: Any) -> list[str]:

@@ -12479,5 +12479,9 @@ names and `disarm` does not reach: a cancelled task of elkpy's keeps its
 the controller, while grpc's call holds the task. `close_controller` now
 takes each cancelled task's error off it once they are done; the test
 fails on 3.12 without that and passes with it, with grpcio 1.85.4 and
-1.86.1 alike, and 3.13 never kept it. Like every elkpy test they skip without elkpy, and CI's 3.14
+1.86.1 alike, and 3.13 never kept it. And an elkpy the seam does not fit is no
+longer quiet: the first connection of a process says, once, on stderr, an
+elkpy not in the versions it was read against and what of it is missing,
+and /health carries it (`agent.elkpy`), since a close the seam cannot finish
+leaves a connection's descriptors behind. Like every elkpy test they skip without elkpy, and CI's 3.14
 leg and the rig container fail on such a skip. *(2026-12-24)*

@@ -35,7 +35,15 @@ def _unused_address() -> str:
 
 
 def _elkpy_sources() -> dict[str, ast.Module]:
-    """Every module of the installed elkpy package's own top level, parsed."""
+    """Every module of the installed elkpy package's own top level, parsed.
+
+    The scans of these see what elkpy 1.3.0 does, and no more: modules of
+    the package's top level only (1.3.0 has no subpackage; 1.4.0's `rpc`
+    would be missed), `print(` called by that name (not through an alias, a
+    `builtins.print` or `sys.stdout.write`), and `command_responses` named
+    as an attribute (not through `getattr` with a string). A new elkpy is
+    read by hand before it is added to `CHECKED`; these say only that 1.3.0's
+    shape has not moved under the seam."""
     pytest.importorskip("elkpy")
     package = resources.files("elkpy")
     return {
@@ -163,3 +171,31 @@ def test_the_seam_does_less_rather_than_raise_on_an_object_it_does_not_fit():
     assert elkpy_seam.missing(bare) == ["command_responses"] + [
         f"notifications.{name}" for name in elkpy_seam.NOTIFICATION_ATTRIBUTES]
     assert elkpy_seam.notification_loop(bare) is None
+
+
+def test_an_elkpy_the_seam_does_not_fit_is_said_once_on_stderr_and_in_health(monkeypatch, capsys):
+    """#403's review: a seam that does less does it quietly, and
+    `close_controller` then skips the close it cannot finish, leaving a
+    connection's descriptors (2026-11-02). So the first connection of a
+    process says, once, an elkpy not in `CHECKED` and what of it is
+    missing; /health carries it (`agent.elkpy`, `live.elkpy_fit`)."""
+    class Bare:
+        pass
+
+    monkeypatch.setattr(live, "_elkpy_fit", None)
+    monkeypatch.setattr(elkpy_seam, "CHECKED", ("0.0.0",))
+    live._say_elkpy_fit(Bare())
+    live._say_elkpy_fit(Bare())
+    err = capsys.readouterr().err
+    assert err.count("sushi-rig: elkpy is not the one the tool was read against") == 1, err
+    assert "read against 0.0.0 only" in err and "has no command_responses" in err and "has no notifications" in err
+    assert live.elkpy_fit() == elkpy_seam.fit(Bare())
+
+
+def test_an_elkpy_that_fits_is_said_as_nothing_and_health_says_so():
+    controller = _real_controller()
+    try:
+        assert elkpy_seam.fit(controller) == []
+    finally:
+        live.close_controller(controller)
+    assert live.elkpy_fit() == [], "the real connection above was this process's first, or one before it was"
