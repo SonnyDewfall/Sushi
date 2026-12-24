@@ -9062,6 +9062,76 @@ export function setupWithGroup(raw, name) {
   return out;
 }
 
+// How the draft records (#400): "each", a stem per channel (no
+// `recording:`); "groups", in its recording groups; "master", the master
+// alone and no channel stems (`groups: []`, a different thing from none:
+// offered by name, never reached by taking the last group away).
+export function setupRecording(raw) {
+  const groups = raw && raw.recording && typeof raw.recording === "object" ? raw.recording.groups : undefined;
+  if (!Array.isArray(groups)) return "each";
+  return groups.length ? "groups" : "master";
+}
+
+// Every channel's `group:` taken off where `drop(group)` says so.
+function setupUngrouped(out, drop) {
+  for (const c of out.channels || []) {
+    if (c && typeof c === "object" && typeof c.group === "string" && drop(c.group)) delete c.group;
+  }
+  return out;
+}
+
+// The draft recorded as `mode` ("each" or "master", `setupRecording`'s):
+// every group goes, and with them each channel's `group:`, which the
+// compiler refuses for a group the rig no longer has.
+export function setupWithRecording(raw, mode) {
+  const out = setupUngrouped(setupClone(raw), () => true);
+  if (mode === "master") out.recording = { groups: [] };
+  else delete out.recording;
+  return out;
+}
+
+// The draft with group `name` taken away: its channels' `group:` cleared
+// in the same save, or the compiler refuses. The last group gone, the rig
+// goes back to a stem per channel (no `recording:`), not to `groups: []`.
+export function setupWithoutGroup(raw, name) {
+  const out = setupUngrouped(setupClone(raw), (g) => g === name);
+  const groups = (out.recording && Array.isArray(out.recording.groups) ? out.recording.groups : []).filter((g) => g !== name);
+  if (groups.length) out.recording = { ...out.recording, groups };
+  else delete out.recording;
+  return out;
+}
+
+// The draft with group `from` named `to`, in its place among the groups
+// and on every channel in it, in one save: `{draft}`, or `{refused}` for a
+// name that is empty or another group's. Whether the name is one a group
+// may have is the compiler's, said by the check.
+export function setupRenamedGroup(raw, from, to) {
+  const name = typeof to === "string" ? to.trim() : "";
+  const groups = raw && raw.recording && Array.isArray(raw.recording.groups) ? raw.recording.groups : [];
+  if (!name) return { refused: "A group needs a name: Remove takes one away." };
+  if (name === from) return { draft: raw };
+  if (groups.includes(name)) return { refused: `There is a group called ${name} already.` };
+  const out = setupClone(raw);
+  out.recording = { ...out.recording, groups: groups.map((g) => (g === from ? name : g)) };
+  for (const c of out.channels || []) if (c && typeof c === "object" && c.group === from) c.group = name;
+  return { draft: out };
+}
+
+// The tracks plate's rows for the groups (#400), from the draft: each
+// group in output order with the channels in it, `empty` when none is
+// (its stem would be silence), and its stem's outputs from the check's
+// layout, whose tracks say their kind ("group") and group.
+export function setupGroupRows(raw, layout) {
+  const groups = raw && raw.recording && Array.isArray(raw.recording.groups) ? raw.recording.groups : [];
+  const channels = (raw && raw.channels || []).filter((c) => c && typeof c === "object");
+  const tracks = layout && Array.isArray(layout.tracks) ? layout.tracks : [];
+  return groups.map((group) => {
+    const members = channels.filter((c) => c.group === group).map((c) => c.name);
+    const track = tracks.find((t) => t.kind === "group" && t.group === group);
+    return { group, channels: members, empty: !members.length, outputs: track ? track.outputs : null };
+  });
+}
+
 // What POST /rigs/{name}/layout takes for the draft: only what the screen
 // edits (each channel's name, input, amp and group; the shared amp; the
 // master's output; the groups). An own amp by its model: the save keeps its

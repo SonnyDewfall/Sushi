@@ -374,6 +374,17 @@ master:
     leaving its channels master only; removing the last group removes
     `recording:`, which turns channel stems back on, so the screen says so
     first; a channel's "records in" sets or removes its `group:`.
+  - "Records" is a dropdown: a stem per channel (no `recording:`), in
+    recording groups (once there is one), or the master alone with no
+    channel stems (`groups: []`, a different thing from no `recording:`,
+    so offered by name and never reached by taking the last group away).
+    Either of the first and last takes every group away, and every
+    channel's `group:` with it.
+  - The tracks plate lists each group after the channels, by the check's
+    track `kind`, with the channels in it from the draft; one with none is
+    greyed. Saving the running rig's groups restarts it at the reload (a
+    group's track added or taken away, or a channel moved between them),
+    and the line says so, with why, before Save.
 - **Tuner**: decided by Sonny on 24 Dec, **always on iD14 input 1**: the
   machine file's `guitar-in` role, before any amp. No rig key; the screen
   shows a fixed, read-only row at the top of Sushi's inputs. This answers

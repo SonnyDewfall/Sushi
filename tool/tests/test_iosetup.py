@@ -532,6 +532,25 @@ def test_an_output_of_one_engine_channel_takes_that_one_output():
     assert layout["counts"] == {"inputs": 1, "outputs": 3, "tracks": 2}
 
 
+def test_each_track_says_its_kind_the_groups_by_the_compilers_own_test(tmp_path):
+    """Lane 7's read of the screens: the tracks plate marks a group's track
+    and the tuner's by `rigfile.is_group_track` and `is_tuner_track`."""
+    raw = rig("guitar_vocal")
+    raw["recording"] = {"groups": ["band", "quiet"]}
+    raw["channels"][0]["group"] = "band"
+    raw["channels"][1]["group"] = "band"
+    laid = iosetup.check_layout(raw, LAPTOP, checkout_root(), tmp_path)
+    assert laid["ok"], laid["refused"]
+    kinds = {t["name"]: (t["kind"], t.get("group")) for t in laid["layout"]["tracks"]}
+    channels = [c["name"] for c in raw["channels"]]
+    assert {n: kinds[n] for n in channels} == {n: ("channel", None) for n in channels}
+    assert kinds["tuner"] == ("tuner", None) and kinds["master"] == ("master", None)
+    assert kinds["group_band"] == ("group", "band") and kinds["group_quiet"] == ("group", "quiet")
+    # A channel a rig happens to call group_x is a channel.
+    assert iosetup.layout_of({"tracks": [{"name": "group_x", "inputs": [{"engine_channel": 0}],
+                                          "plugins": []}]})["tracks"][0]["kind"] == "channel"
+
+
 # --------------------------------------------------------------------------- #
 # The dropdowns' option lists
 # --------------------------------------------------------------------------- #

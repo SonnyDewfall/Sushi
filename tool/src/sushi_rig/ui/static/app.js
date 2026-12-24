@@ -8866,7 +8866,14 @@ function setupIo(S) {
       h("span", { class: "setup-cell" }, c.name, h("small", {}, label(c.input))),
       h("span", { class: "setup-cell" }, setupAmpWords(S, c, form),
         h("small", {}, c.group ? `records in ${c.group}` : track && track.outputs.length ? `stem: out ${track.outputs.join(",")}` : "no stem of its own")));
-    }));
+    }).concat(R.setupGroupRows(S.draft, layout).map((g) => h("div", {
+      class: `desk-well setup-row setup-group${g.empty ? " empty" : ""}`, "data-group": g.group, "data-kind": "group",
+      "aria-disabled": g.empty ? "true" : null,
+      title: g.empty ? `No channel records in ${g.group} yet: its stem would be silence. Pick it as a channel's group, or remove it.` : null },
+    h("span", { class: "setup-n" }, "group"),
+    h("span", { class: "setup-cell" }, g.group, h("small", {}, g.empty ? "no channel in it" : g.channels.join(", "))),
+    h("span", { class: "setup-cell" }, "a recording group",
+      h("small", {}, g.outputs && g.outputs.length ? `stem: out ${g.outputs.join(",")}` : ""))))));
   const tracks = deskPlate("setup-tracks", "Sushi's tracks", middle,
     h("div", { class: "setup-channel-keys" },
       deskKey("setup-add", "+ Channel", { "data-setup": "add-channel", onclick: () => setupAddChannel(S, roles) })));
@@ -8881,7 +8888,25 @@ function setupIo(S) {
     h("div", { class: "setup-line" }, h("label", {}, "Master goes to"),
       setupSelect("master", "The master goes to", { groups: R.setupRoleGroups(roles, S.devices && S.devices.devices, "to"),
         value: (S.draft.master || {}).output, onchange: (v) => setupChange({ draft: R.setupWithMaster(S.draft, v) }) })),
-    h("div", { class: "setup-line" }, h("label", {}, groups ? `Groups: ${groups.join(", ") || "none yet"}` : "Each channel its own stem"),
+    h("div", { class: "setup-line" }, h("label", {}, "Records"),
+      setupSelect("recording", "How the rig records", {
+        options: [{ value: "each", label: "A stem per channel" },
+          { value: "groups", label: "In recording groups", disabled: !(groups && groups.length),
+            title: "Add a group to record in groups" },
+          { value: "master", label: "The master alone, no channel stems" }],
+        value: R.setupRecording(S.draft),
+        onchange: (v) => { if (v !== "groups") setupChange({ draft: R.setupWithRecording(S.draft, v) }); } })),
+    ...(groups || []).map((g) => h("div", { class: "setup-line", "data-group-line": g },
+      h("input", { class: "desk-lib-field", type: "text", "data-setup": `group:${g}`, "aria-label": `Recording group ${g}'s name`,
+        value: g, onchange: (e) => {
+          const done = R.setupRenamedGroup(S.draft, g, e.target.value);
+          if (done.refused) { S.said = { refused: true, lines: [done.refused] }; render(); return; }
+          setupChange({ draft: done.draft });
+        } }),
+      deskKey(`setup-remove-group-${g}`, "Remove", { "data-setup": `remove-group:${g}`,
+        title: `Take ${g} away: its channels go back to a stem each${groups.length === 1 ? "; with no group left, the rig records a stem per channel" : ""}`,
+        onclick: () => setupChange({ draft: R.setupWithoutGroup(S.draft, g) }) }))),
+    h("div", { class: "setup-line" }, h("label", {}, "New group"),
       h("input", { class: "desk-lib-field", type: "text", "data-setup": "group-name", "aria-label": "A new recording group's name",
         placeholder: "new group", value: S.group, oninput: (e) => { S.group = e.target.value; } }),
       deskKey("setup-add-group", "+ Group", { "data-setup": "add-group", onclick: () => {

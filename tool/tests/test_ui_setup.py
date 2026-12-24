@@ -245,12 +245,12 @@ def checked(p):
 
 def test_every_choice_on_both_screens_is_a_dropdown(browser, setup_served):
     """Sonny, 24 Dec: a native select wherever there is a choice. Free text
-    only for a new group's name and a port's label."""
+    only for a group's name (a new one, or a rename) and a port's label."""
     page, p = opened(browser, setup_served)
     pick(p, "amp-form", "shared")
     checked(p)
     p.locator(f'{SETUP} [data-track="board"]').click()
-    for which in ("rig", "amp-form", "shared-input", "shared-model", "master",
+    for which in ("rig", "amp-form", "shared-input", "shared-model", "master", "recording",
                   "ch-input:board", "ch-amp:board", "ch-group:board"):
         expect(p.locator(f'{SETUP} select[data-setup="{which}"]')).to_have_count(1)
     # Free text on this screen (the devices' labels are on the other): a new group's name, only.
@@ -537,4 +537,105 @@ def test_a_kind_the_agent_could_not_check_is_said_and_saved(browser, setup_serve
     expect(said).to_contain_text("Saved", timeout=10000)
     expect(said).to_contain_text("guitar-in's kind was not checked: there is no graph to read.")
     assert yaml.safe_load(setup_served.save.machine.read_text())["roles"]["guitar-in"]["kind"] == "mic"
+    page.close()
+
+
+def test_groups_removed_renamed_and_recorded_as_master_alone(blank):
+    """Lane 7's read of the screens, against the design: the last group
+    gone is a stem per channel again (no `recording:`), not `groups: []`,
+    which records the master alone and is offered by name; a rename and a
+    removal carry every channel's `group:` with them in the same draft."""
+    got = rigjs(blank, """
+      const raw = {channels: [{name: 'a', group: 'band'}, {name: 'b', group: 'band'}, {name: 'c', group: 'vox'}],
+                   recording: {groups: ['band', 'vox']}};
+      const one = R.setupWithoutGroup(raw, 'band');
+      const none = R.setupWithoutGroup(one, 'vox');
+      const renamed = R.setupRenamedGroup(raw, 'band', ' guitars ').draft;
+      return [one, none, R.setupLayoutBody(none).groups, renamed,
+        R.setupRenamedGroup(raw, 'band', 'vox'), R.setupRenamedGroup(raw, 'band', '  '),
+        R.setupWithRecording(raw, 'master'), R.setupLayoutBody(R.setupWithRecording(raw, 'master')).groups,
+        R.setupWithRecording(raw, 'each'),
+        [R.setupRecording(raw), R.setupRecording(none), R.setupRecording(R.setupWithRecording(raw, 'master'))],
+        R.setupGroupRows(R.setupWithChannelGroup(raw, 'c', null), {tracks: [
+          {name: 'group_band', kind: 'group', group: 'band', outputs: [2, 3]},
+          {name: 'group_vox', kind: 'group', group: 'vox', outputs: [4, 5]}]}),
+        raw];
+    """)
+    one, none, none_groups, renamed, clash, empty, master, master_groups, each, modes, rows, raw = got
+    assert one == {"channels": [{"name": "a"}, {"name": "b"}, {"name": "c", "group": "vox"}],
+                   "recording": {"groups": ["vox"]}}
+    assert none == {"channels": [{"name": "a"}, {"name": "b"}, {"name": "c"}]} and none_groups is None
+    assert renamed == {"channels": [{"name": "a", "group": "guitars"}, {"name": "b", "group": "guitars"},
+                                    {"name": "c", "group": "vox"}], "recording": {"groups": ["guitars", "vox"]}}
+    assert clash == {"refused": "There is a group called vox already."}
+    assert empty == {"refused": "A group needs a name: Remove takes one away."}
+    assert master == {"channels": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "recording": {"groups": []}}
+    assert master_groups == []
+    assert each == none
+    assert modes == ["groups", "each", "master"]
+    assert rows == [{"group": "band", "channels": ["a", "b"], "empty": False, "outputs": [2, 3]},
+                    {"group": "vox", "channels": [], "empty": True, "outputs": [4, 5]}]
+    assert raw["recording"] == {"groups": ["band", "vox"]}, "pure: the draft given is not changed"
+
+
+def add_group(p, name):
+    p.locator(f'{SETUP} [data-setup="group-name"]').fill(name)
+    p.locator(f'{SETUP} [data-setup="add-group"]').click()
+    checked(p)
+
+
+def test_a_group_renamed_and_removed_is_saved_with_its_channels_in_one_save(browser, setup_served):
+    """A rename changes `groups` and every channel's `group:` in one save; a
+    removal clears its channels' `group:`, or the compiler would refuse;
+    the last one gone, the file has no `recording:` at all. Saving the
+    running rig's groups restarts it at the reload, and Save says so, with
+    why, before it is pressed."""
+    page, p = opened(browser, setup_served)
+    add_group(p, "guitars")
+    add_group(p, "spare")
+    p.locator(f'{SETUP} [data-track="board"]').click()
+    pick(p, "ch-group:board", "guitars")
+    checked(p)
+    p.locator(f'{SETUP} [data-setup="done"]').click()
+    # The empty group greyed on the tracks plate, worked out from the draft.
+    expect(p.locator(f'{SETUP} .setup-group[data-group="spare"]')).to_have_class(re.compile(r"\bempty\b"))
+    expect(p.locator(f'{SETUP} .setup-group[data-group="guitars"]')).not_to_have_class(re.compile(r"\bempty\b"))
+    expect(p.locator(f'{SETUP} .setup-group[data-group="guitars"]')).to_contain_text("board")
+    expect(p.locator(f'{SETUP} select[data-setup="recording"]')).to_have_value("groups")
+    rename = p.locator(f'{SETUP} [data-setup="group:guitars"]')
+    rename.fill("strings")
+    rename.press("Tab")
+    checked(p)
+    p.locator(f'{SETUP} [data-setup="remove-group:spare"]').click()
+    checked(p)
+    said = p.locator(SAID)
+    expect(said).to_have_attribute("data-setup-said", "ok")
+    save = p.locator(f'{SETUP} [data-setup="save"]')
+    # Said before Save is pressed: the restart, and why (a group's track added or taken away).
+    expect(said).to_contain_text(re.compile(r"Save writes electric_board's file; .*the reload restarts it \(.+\)"))
+    save.click()
+    expect(said).to_contain_text("Saved electric_board. It plays as it was until it is reloaded, and the reload restarts it.",
+                                 timeout=10000)
+    data = yaml.safe_load(rig_file(setup_served).read_text())
+    assert data["recording"] == {"groups": ["strings"]}
+    assert [c.get("group") for c in data["channels"]] == ["strings", None]
+    # The last one removed: a stem per channel again, no `recording:` left.
+    p.locator(f'{SETUP} [data-setup="remove-group:strings"]').click()
+    checked(p)
+    expect(p.locator(f'{SETUP} select[data-setup="recording"]')).to_have_value("each")
+    save.click()
+    expect(said).to_contain_text("Saved", timeout=10000)
+    data = yaml.safe_load(rig_file(setup_served).read_text())
+    assert "recording" not in data and all("group" not in c for c in data["channels"])
+    page.close()
+
+
+def test_the_master_alone_is_offered_by_name_and_saved_as_no_groups(browser, setup_served):
+    page, p = opened(browser, setup_served)
+    pick(p, "recording", "master")
+    checked(p)
+    expect(p.locator(SAID)).to_have_attribute("data-setup-said", "ok")
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    expect(p.locator(SAID)).to_contain_text("Saved", timeout=10000)
+    assert yaml.safe_load(rig_file(setup_served).read_text())["recording"] == {"groups": []}
     page.close()

@@ -52,7 +52,7 @@ from typing import Any, Callable
 
 from . import devices as devices_module
 from .machine import ROLE_KINDS, MachineError, MachineSpec
-from .rigfile import MAX_FRONTEND_CHANNELS
+from .rigfile import GROUP_PREFIX, MASTER, MAX_FRONTEND_CHANNELS, is_group_track, is_tuner_track
 
 # Sushi's engine: `MAX_TRACKS` in audio_engine.cpp (32, as 1.3.0 has it).
 MAX_TRACKS = 32
@@ -642,7 +642,10 @@ def layout_of(compiled: dict[str, Any]) -> dict[str, Any]:
     "tracks": [...], "counts"}`. A row is `{"n", "tracks"}`: every track on
     it (an input feeds more than one when the tuner shares the guitar's),
     an empty list when it is free. An output of `engine_bus` b is the pair
-    2b and 2b+1; one of `engine_channel` is that one."""
+    2b and 2b+1; one of `engine_channel` is that one. Each track says its
+    `kind`: "channel", "tuner" (`rigfile.is_tuner_track`), "group" with its
+    `group` (`rigfile.is_group_track`: a recording group's, the compiler's
+    and no channel), or "master"."""
     tracks = [t for t in compiled.get("tracks") or [] if isinstance(t, dict)]
     ins: dict[int, list[str]] = {}
     outs: dict[int, list[str]] = {}
@@ -661,7 +664,15 @@ def layout_of(compiled: dict[str, Any]) -> dict[str, Any]:
         for n in sorted(used_out):
             outs.setdefault(n, []).append(name)
         source = ((compiled.get("_wiring") or {}).get(name) or {}).get("source")
-        listed.append({"name": name, "inputs": used_in, "outputs": sorted(used_out), "source": source})
+        entry = {"name": name, "inputs": used_in, "outputs": sorted(used_out), "source": source,
+                 "kind": "channel"}
+        if is_tuner_track(track):
+            entry["kind"] = "tuner"
+        elif is_group_track(track):
+            entry["kind"], entry["group"] = "group", name[len(GROUP_PREFIX):]
+        elif name == MASTER and not track.get("inputs"):
+            entry["kind"] = "master"
+        listed.append(entry)
     width = max([MAX_FRONTEND_CHANNELS, *[n + 1 for n in ins], *[n + 1 for n in outs]])
     return {
         "inputs": [{"n": n, "tracks": ins.get(n, [])} for n in range(width)],

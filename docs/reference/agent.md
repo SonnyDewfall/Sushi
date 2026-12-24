@@ -1656,8 +1656,9 @@ iosetup.py; design and the screens still to build in
   `hash` of the file as read.
 - `POST /layout/check` takes an edit of the machine file and, optionally,
   a rig file's data, and answers whether they fit Sushi's 8 inputs, 8
-  outputs and 32 tracks, with which input and output each track takes. The
-  rig is compiled and wired as `up --rig` would compile and wire it, so a
+  outputs and 32 tracks, with which input and output each track takes and
+  each track's `kind` (`channel`, `tuner`, `group` with its `group`, or
+  `master`, by the compiler's own tests of a track). The rig is compiled and wired as `up --rig` would compile and wire it, so a
   refusal is the compiler's own words. Given the rig's `name` as well, it
   says whether that rig is the one up (`running`) and, if so, what a save
   would restart (`restart`, the reasons a reload would restart rather than
@@ -1668,7 +1669,9 @@ iosetup.py; design and the screens still to build in
   "groups"}}` writes what the set-up screen edits of a rig: its channels'
   order, input, amp (`"none"`, an own amp's `{model}`, or null for the
   shared amp's or none) and recording group, the shared amp's model and
-  `input`, the master's output and the recording groups. It is a rig file
+  `input`, the master's output and the recording groups: `null` for none
+  (a stem per channel, no `recording:`), `[]` for the master alone with no
+  channel stems. It is a rig file
   edit like the others: compiled and wired before it writes, comments kept,
   refused over unsaved work on the running rig, and answered with
   `takes_effect` and `how_reload`.
