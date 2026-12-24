@@ -17,7 +17,11 @@ own key.
   (`R.deskRefusalOver`).
 - **Not playing yet** (the old Pedals section's `pedal-behind`): the rig
   file's pedal settings waiting for a restart, on the line while they
-  wait, "Restart to play it" in the title (`R.deskPedalBehind`).
+  wait, "Restart to play it" in the title (`R.deskPedalBehind`). Its row
+  in Messages has Restart in the place a row's key goes, 80 px as Dismiss
+  is, inside the row at 1280 and on a phone (the owner,
+  8 Dec 2026: a change that needs a restart, played without a Stop and a
+  Start), which asks, then sends the agent's restart; the line has no key.
 - **Driven by pedal** (the old strip's "driven by pedal"): a channel's
   fader a pedal on its volume drives says "Pedal sets it" when touched,
   as a blend's does, its title naming the pedal and how
@@ -72,6 +76,8 @@ UP = {"running": True, "config_name": "electric_board", "pgid": 4242, "started_a
       "uptime_seconds": 720, "rig": "electric_board", "children": {}}
 LIVE_OK = {"ok": True, "status": 200, "body": {}}
 READY = {"ok": True, "status": 200, "body": {"state": "idle", "stems": []}}
+RESTART_NOW = ("Restart to play it: Restart, beside this in Messages (press the line), restarts electric_board from its "
+               "file, keeping its setlist and Mute all. It asks: press it again.")
 TODO = "To bring it back, press Stop (it asks: press it again), then Start, which starts electric_board again."
 VOLUME_MAP = "midi:\n  controller: fbv\n  controls:\n  - {control: pedal, volume: vocal}\n"
 
@@ -245,14 +251,43 @@ def test_a_pedal_setting_waiting_for_a_restart_is_a_message_with_what_to_press(b
     b = got["behind"]
     # The plain tone: "ask" (the accent) is a key waiting for its second press.
     assert (b["title"], b["ok"], b["tone"]) == ("Not playing yet", True, "info")
-    # The old Pedals section's words, then what to press: no Restart key.
+    # The old Pedals section's words, then what to press: Restart, in
+    # its row in Messages (no key on the line).
     assert b["detail"] == ("This file's pedal mappings are not playing yet: Sushi loads them when electric_board restarts.\n"
-                           "Restart to play it: press Stop (it asks: press it again), then Start, which starts electric_board again.")
-    assert b["id"] == "pedals:behind:electric_board:Not playing yet"
+                           + RESTART_NOW)
+    assert b["id"] == "pedals:behind:electric_board:Not playing yet" and b["restart"] == "electric_board"
     assert got["ranges"]["title"] == "Ranges changed" and "Restart to play it" in got["ranges"]["detail"]
     assert got["curve"]["title"] == "New blend curve" and "Restart to play it" in got["curve"]["detail"]
     # Nothing waiting, an answer for the run before, or none: nothing said.
     assert got["playing"] is None and got["old"] is None and got["unread"] is None and got["refused"] is None
+
+
+def test_a_row_waiting_for_a_restart_has_restart_where_its_key_goes(blank):
+    got = rigjs(blank, """
+      const wait = {id: 'w', n: 2, at: 2000, ok: true, tone: 'info', title: 'Not playing yet', detail: 'x', restart: 'electric_board'};
+      const rows = (o, items = [wait], history = []) => R.deskMessageRows(items, history, o);
+      const key = 'restart\u0000electric_board';
+      return {
+        edit: rows({})[0], play: rows({locked: true})[0], busy: rows({busy: 'Restarting'})[0],
+        armed: rows({arm: {key, what: 'restart', tell: null}})[0], drop: rows({arm: {key, what: 'discard'}})[0],
+        past: rows({}, [], [wait])[0], dismissed: rows({}, [{...wait, dismiss: true}])[0],
+        plain: rows({}, [{id: 'p', n: 1, ok: true, title: 'Muted'}])[0],
+      };""")
+    k = got["edit"]["restart"]
+    assert (k["label"], k["held"], k["off"], k["busy"], k["asks"], k["aria"]) == (
+        "Restart", None, None, False, "restart", "Restart electric_board now")
+    assert k["title"].startswith("Restart electric_board now, from its file") and "keeps its setlist and Mute all" in k["title"]
+    assert got["edit"]["clear"] is None
+    # Live in Play, as Stop and Start are; asking first, as Stop does there.
+    assert got["play"]["restart"]["held"] is None
+    assert got["busy"]["restart"]["busy"] and got["busy"]["restart"]["title"].endswith("Restarting: wait for it to finish.")
+    assert (got["armed"]["restart"]["label"], got["armed"]["restart"]["tell"]) == (
+        "Restart?", "Press Restart? again to restart electric_board")
+    assert got["drop"]["restart"]["label"] == "Drop?"
+    assert "drop what no save has written" in got["drop"]["restart"]["tell"]
+    # Only while it waits (standing), and never in place of a Dismiss.
+    assert got["past"]["restart"] is None and got["plain"]["restart"] is None
+    assert got["dismissed"]["restart"] is None and got["dismissed"]["clear"]["label"] == "Dismiss"
 
 
 def test_a_standing_failure_is_said_over_a_setting_waiting_or_a_question(blank):
@@ -371,6 +406,72 @@ def test_a_crashed_amp_says_so_on_the_line_and_in_messages_and_goes_once_stop_an
         row = messages(p).filter(has_text="Amp exited")
         expect(row).to_have_count(1)
         expect(row).not_to_have_class(re.compile(r"\bstanding\b"))
+        assert page.errors == []
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+POWER_LINE = ("the laptop is in power-saver, not performance (held by sushi-rig (performance, \"a rig is up\"), "
+              "org.gnome.SettingsDaemon.Power (power-saver, \"low battery\")): the sound can crackle. The rig's hold "
+              "on performance is held, but a power-saver hold wins over it. Run `powerprofilesctl set performance`")
+
+
+def test_the_power_warning_lights_the_engine_and_is_said_on_the_line_and_on_the_old_page(blank):
+    """Sonny's crackle of 22 Dec could come back mid-set (a profile changed
+    by hand, GNOME's power-saver hold on a low battery outranking the
+    rig's): /health's power line lights the Engine lamp, the sound's, and
+    the line says it, the whole line with its fix in the title. The old
+    page boxes it too. `up`'s other warnings stay on their notice."""
+    got = rigjs(blank, """return {
+      desk: R.deskLampItems(R.deskLamps(arg.h, arg.live, arg.ready)),
+      lamp: R.deskLamps(arg.h, arg.live, arg.ready).find((l) => l.key === 'engine'),
+      old: R.agentProblems(arg.h).map((p) => [p.title, p.reason]),
+      boxed: R.boxedWarnings(['no machine file at box.yaml', arg.line]),
+      other: R.deskLampItems(R.deskLamps(arg.other, arg.live, arg.ready)),
+    };""", {"h": health(warnings=[POWER_LINE]), "live": LIVE_OK, "ready": READY, "line": POWER_LINE,
+            "other": health(warnings=["the power profile is balanced, and no machine file at box.yaml",
+                                      "doctor: the power profile is balanced, not performance, with a rig up",
+                                      "no machine file: the laptop is in balanced, not performance"])})
+    assert [(i["title"], i["detail"]) for i in got["desk"]] == [("Engine: not in Performance",
+                                                                 f"Engine: not in Performance.\n{POWER_LINE}")]
+    assert got["lamp"]["state"] == "bad" and got["lamp"]["word"] == "not in Performance"
+    assert got["old"] == [["Not in Performance", POWER_LINE]]
+    assert got["boxed"] == [POWER_LINE]
+    assert got["other"] == [], "only the warning's own words light it"
+
+
+def test_the_power_warning_is_on_the_desk_line_while_it_holds_and_goes_when_performance_is_back(browser):
+    """Against a real agent: its power look stood in (the daemon answering
+    balanced while the rig's hold runs, as after a change by hand), the
+    desk's Engine lamp goes red and the line says it; performance back, the
+    lamp is green again."""
+    from sushi_rig.power import Hold, Look
+
+    with Served() as s:
+        own = s.state["describe"]
+
+        def holding():
+            up = own()
+            return {**up, "children": {**up.get("children", {}), "power-hold": {"pid": 4246, "alive": True}}}
+
+        s.state["describe"] = holding
+        ours = Hold("sushi-rig", "performance", "a rig is up")
+        answers = [Look("performance", (ours,))]
+        s.agent.power_check = lambda described: answers[-1]
+        s.agent.POWER_REFRESH = 0.0
+        page = desk_page(browser, s)
+        p = page.page
+        recorder_ready(p)
+        expect(lamp(p, "engine")).to_have_attribute("data-state", "ok")
+        answers.append(Look("balanced"))
+        expect(lamp(p, "engine")).to_have_attribute("data-state", "bad")
+        expect(line(p)).to_have_text("Engine: not in Performance")
+        title = p.locator(".desk-msg").get_attribute("title")
+        assert "the laptop is in balanced, not performance" in title and "`powerprofilesctl set performance`" in title
+        assert "`sushi-rig restart` holds it again" in title, title
+        answers.append(Look("performance", (ours,)))
+        expect(lamp(p, "engine")).to_have_attribute("data-state", "ok")
+        expect(line(p)).not_to_have_text("Engine: not in Performance")
         assert page.errors == []
         p.unroute_all(behavior="wait")
         page.close()
@@ -496,14 +597,17 @@ def test_a_pedal_setting_waiting_for_a_restart_is_said_and_goes_once_the_rig_sta
         expect(line(p)).to_have_text("Not playing yet")
         title = p.locator(".desk-msg").get_attribute("title")
         assert title == ("Not playing yet\nThis file's pedal mappings are not playing yet: Sushi loads them when electric_board "
-                         "restarts.\nRestart to play it: press Stop (it asks: press it again), then Start, which starts "
-                         "electric_board again."), title
+                         "restarts.\n" + RESTART_NOW), title
         expect(p.locator(".desk-msg")).to_have_attribute("data-tone", "info")
+        # No key on the line: the line is words, and pressing it opens Messages.
+        expect(p.locator(".desk-msg [data-key]")).to_have_count(0)
         row = messages(p).filter(has_text="Not playing yet")
         expect(row).to_have_class(re.compile(r"\bstanding\b"))
         expect(row.locator(".desk-msg-whole")).to_contain_text("Restart to play it")
-        # No offer: no key in the message, none in the panel for it.
-        expect(row.locator("[data-key]")).to_have_count(0)
+        # Its one key, Restart, where a row's key goes, inside the row.
+        expect(row.locator("[data-key]")).to_have_count(1)
+        expect(row.locator("[data-key]")).to_have_text("Restart")
+        restart_fits(p, row)
         close_panel(p)
         # The fader the map names does not say it waits: GET /midi's `behind`
         # is the whole file's and does not say which mapping waits. Its pedal
@@ -527,6 +631,111 @@ def test_a_pedal_setting_waiting_for_a_restart_is_said_and_goes_once_the_rig_sta
         page.close()
 
 
+def restart_now(p):
+    """Restart, in the row of Messages for what waits."""
+    return messages(p).filter(has_text="Not playing yet").locator('[data-key^="m:rst:"]')
+
+
+def restart_fits(p, row):
+    """Restart, and its words, inside its row, the row inside the page's
+    width: nothing of it cut (a 120 px key ran past the row at 1280 and off
+    a 390 px phone)."""
+    key = row.locator('[data-key^="m:rst:"]')
+    k, r = key.bounding_box(), row.bounding_box()
+    width = p.evaluate("() => document.documentElement.clientWidth")
+    assert r["x"] <= k["x"] and k["x"] + k["width"] <= r["x"] + r["width"] + 0.5, (k, r)
+    assert k["x"] + k["width"] <= width and k["height"] >= 44, (k, width)
+    assert key.evaluate("(el) => el.scrollWidth <= el.clientWidth"), "its word is cut"
+
+
+def test_restart_beside_a_setting_waiting_plays_it_with_one_restart_in_play(browser):
+    """The owner's ask of 8 Dec 2026: what waits for a restart is played
+    without a Stop and a Start. In Play (the lock on), the line is pressed,
+    and Restart beside "Not playing yet" asks, then sends the agent's
+    restart (`/rig/restart`, the busy command `restart`), once, and nothing
+    else: no `down`, no `up`. The rig is restarted from its file, so the
+    setting plays and the message goes."""
+    with Served(save=True, pedals=True, lifecycle=UpCompiles()) as s:
+        path = s.save.root / "config" / "rigs" / "electric_board.yaml"
+        path.write_text(path.read_text() + VOLUME_MAP)
+        page = desk_page(browser, s)
+        p = page.page
+        sent = []
+        p.on("request", lambda r: sent.append(r.post_data_json) if r.method == "POST" and "/rig/" in r.url
+             and r.url.rsplit("/", 1)[-1] in ("up", "down", "restart") else None)
+        recorder_ready(p)
+        expect(p.locator(".desk-mode-keys .desk-play")).to_have_attribute("aria-pressed", "true")
+        expect(line(p)).to_have_text("Not playing yet")
+        key = restart_now(p)
+        expect(key).to_have_text("Restart")
+        key.click()
+        expect(key).to_have_text("Restart?")
+        restart_fits(p, messages(p).filter(has_text="Not playing yet"))
+        expect(line(p)).to_have_text("Press Restart? again to restart electric_board")
+        assert s.lifecycle.calls == [], "nothing sent on the first press"
+        key.click()
+        until(lambda: ["restart"] in s.lifecycle.calls)
+        expect(line(p)).to_have_text("Restarted electric_board")
+        assert s.lifecycle.calls == [["restart"]] and sent == [{}]
+        close_panel(p)
+        expect(line(p)).not_to_have_text("Not playing yet")
+        expect(messages(p).filter(has_text="Not playing yet")).not_to_have_class(re.compile(r"\bstanding\b"))
+        expect(restart_now(p)).to_have_count(0)
+        assert page.errors == []
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def test_restart_refused_for_unsaved_work_asks_drop_and_then_drops_it(browser):
+    with Served(save=True, pedals=True, lifecycle=UpCompiles()) as s:
+        path = s.save.root / "config" / "rigs" / "electric_board.yaml"
+        path.write_text(path.read_text() + VOLUME_MAP)
+        agent_client.ask(s.url, "POST", "/live/parameter", {"processor": "board_send", "parameter": "gain", "value": 0.7})
+        page = desk_page(browser, s, unlocked=True)
+        p = page.page
+        sent = []
+        p.on("request", lambda r: sent.append(r.post_data_json) if r.method == "POST" and r.url.endswith("/rig/restart") else None)
+        recorder_ready(p)
+        expect(line(p)).to_have_text("Not playing yet")
+        key = restart_now(p)
+        key.click()
+        key.click()
+        until(lambda: len(sent) == 1)
+        expect(key).to_have_text("Drop?")
+        restart_fits(p, messages(p).filter(has_text="Not playing yet"))
+        assert s.lifecycle.calls == [], "refused: nothing restarted"
+        key.click()
+        until(lambda: ["restart"] in s.lifecycle.calls)
+        assert sent == [{}, {"discard": True}]
+        close_panel(p)
+        expect(line(p)).not_to_have_text("Not playing yet")
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+@pytest.mark.parametrize("size", [(390, 844), (320, 640)], ids=["390", "320"])
+def test_restart_beside_a_setting_waiting_fits_its_row_on_a_phone(browser, size):
+    """On the stacked desk the row is narrower: Restart, and Restart?
+    once pressed, stay inside it and on the screen."""
+    with Served(save=True, pedals=True, lifecycle=UpCompiles()) as s:
+        path = s.save.root / "config" / "rigs" / "electric_board.yaml"
+        path.write_text(path.read_text() + VOLUME_MAP)
+        page = phone_page(browser, s, size, edit=True)
+        p = page.page
+        recorder_ready(p)
+        expect(line(p)).to_have_text("Not playing yet")
+        row = messages(p).filter(has_text="Not playing yet")
+        key = restart_now(p)
+        expect(key).to_have_text("Restart")
+        restart_fits(p, row)
+        key.click()
+        expect(key).to_have_text("Restart?")
+        restart_fits(p, row)
+        assert s.lifecycle.calls == []
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
 def test_a_sweep_assigned_from_the_desk_says_not_playing_yet(browser):
     """The desk's own pedal key (the old row's panel in its popover): a
     sweep, which plays once Sushi loads it, is written; the line then says
@@ -539,7 +748,7 @@ def test_a_sweep_assigned_from_the_desk_says_not_playing_yet(browser):
         p.locator(".desk-pedal-pop").get_by_label("overdrive pedal sweeps").select_option("Drive")
         until(lambda: midi_of(s) == {"controller": "fbv", "controls": [{"control": "pedal", "parameter": "board/overdrive/Drive"}]})
         expect(line(p)).to_have_text("Not playing yet")
-        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape("Restart to play it: press Stop")))
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape("Restart to play it: Restart, beside")))
         # What the assignment said is kept in Messages beside it.
         rows = messages(p)
         expect(rows.filter(has_text="Assigned pedal: board/overdrive/Drive")).to_have_count(1)
