@@ -210,6 +210,20 @@ def frozen_files() -> list[Path]:
                    *FROZEN_SOUND.glob("*.yaml"), *FROZEN_SETUP.iterdir(), *FROZEN_SYNTH.iterdir()])
 
 
+def frozen_controller_entry(name: str, machine: Path = FROZEN_EXAMPLE) -> str:
+    """Controller `name`'s entry in a frozen machine file, its comments and
+    all, as text indented under `controllers:`, for a test's own machine
+    file to carry the real thing (#205: the FBV as #204 captured it)."""
+    lines = machine.read_text().splitlines()
+    start = next(i for i, line in enumerate(lines) if line == f"  {name}:" or line.startswith(f"  {name}: "))
+    block = [lines[start]]
+    for line in lines[start + 1:]:
+        if line.strip() and not line.startswith("   "):
+            break
+        block.append(line)
+    return "\n".join(block).rstrip() + "\n"
+
+
 def frozen_checkout(folder: Path) -> Path:
     """The frozen set laid out as a checkout at `folder`, for code that is
     given a root and a name (`prepare_rig`, `compile_named_rig`,
