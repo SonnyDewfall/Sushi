@@ -835,6 +835,132 @@ Seen on the laptop: the names, and that a link made with `aconnect` works.
 **Not yet run with the agent making it**: `AlsaPort`'s link has been shown
 only against a stand-in for alsa-midi.
 
+## Synth channels: a MIDI pickup (#286)
+
+A synth channel plays from an **instrument** in the machine file (a MIDI
+pickup, [the machine file](machine-file.md#an-instrument-a-midi-pickup-286))
+rather than an audio input: `input: midi`, `device: pickup`, and a chain that
+starts with a synth ([the rig file](rig-file.md#synth-channels-286)). An
+instrument is not a controller. Nothing it sends is bound to anything, a
+rig's `midi:` map cannot name it, and the agent acts on none of it: its
+notes are Sushi's, for the synths.
+
+**Its own input on Sushi.** The compiler gives each instrument a rig plays
+from a MIDI input of its own, after the pedal's: the map's `port` (0 without
+a map, where a pedal assigned live goes) is the pedal's, and the first
+instrument has the next (1 on every rig so far), the next instrument the one
+after. The host opens one past the last. Each synth channel's track is
+connected to its instrument's input once for each MIDI channel it hears
+(`midi_channels`, or once on all of them), in Sushi's `midi.track_connections`:
+
+```json
+"host_config": {"samplerate": 48000, "midi_inputs": 2},
+"midi": {
+  "cc_mappings": [{"port": 0, "channel": 0, "cc_number": 7, "plugin_name": "pad_send", "...": "..."}],
+  "track_connections": [
+    {"port": 1, "channel": 0, "track": "pad", "raw_midi": false},
+    {"port": 1, "channel": 1, "track": "pad", "raw_midi": false},
+    {"port": 1, "channel": 4, "track": "bass", "raw_midi": false}
+  ]
+}
+```
+
+and the compiled config's `_meta.midi_instruments` says which input each is
+on (`{"pickup": 1}`), for the agent.
+
+**Nothing of the pickup reaches the pedal's mappings.** The TriplePlay's
+volume knob sends CC 7, which is the FBV's volume pedal too, and in Hardware
+Mode its buttons send Program Changes (#284). Sushi looks a CC up by the
+input it came in on (`MidiDispatcher::send_midi`,
+`src/engine/midi_dispatcher.cpp:628` at Sushi's 1.3.0 tag,
+`_cc_routes.find(port)`), so CC 7 from the pickup on input 1 cannot move a
+mapping on input 0.
+
+**What reaches a synth: notes and performance, never a Program Change.**
+Every track connection is `raw_midi: false`, a keyboard connection
+(`src/engine/json_configurator.cpp:297-336`, `connect_kb_to_track`). Sushi hands such
+a track note on and off, pitch bend, polyphonic and channel aftertouch, and
+the mod wheel (CC 1), and nothing else (`send_midi`, lines 594-771). Every
+other CC goes only to a CC mapping on its input, and a Program Change only to
+a Program Change connection on its input, of which the compiler makes none
+for an instrument. So the pickup's knob and buttons reach no synth. That
+matters, because a synth's MIDI input is where it would take a Program
+Change and load one of its own presets, changing every sound behind its
+knobs, which would still show what they did (#285's review). A raw
+connection would pass everything on. The cost of keyboard connections is
+that the sustain pedal (CC 64) and any CC but the mod wheel do not reach a
+synth either. A rig that wants one is a change to make on purpose, and
+later.
+
+**Each note keeps its MIDI channel.** The events Sushi makes for a keyboard
+connection carry the channel the message came in on
+(`midi_dispatcher.cpp:35-87`, `make_note_on_event` and its fellows), and the
+LV2 wrapper writes that channel into the MIDI it hands the plugin
+(`src/library/lv2/lv2_wrapper.cpp:832-893`,
+`_convert_event_to_midi_buffer`). So one track hearing six channels hands its
+synth six channels, kept apart. Whether the synth keeps each string's bend
+to its own notes is the synth's business: a synth that treats every channel
+as one bends every note together (#288).
+
+**Linking it.** The agent links each instrument the running rig plays from
+to its Sushi input, as it links a pedal (#210, [above](#linking-the-pedals-to-sushi-210)),
+not the patchbay, which links audio alone. It finds Sushi's input by its
+place among the `Sushi` client's inputs, not by name. That matters here,
+because with two inputs Sushi names them `listen:in_1` and `listen:in_2`, not
+`listen:in` (`src/control_frontends/alsa_midi_frontend.cpp:262-288`, inputs
+first, then `read:out`). `up` with no agent links it once, as it does the
+pedal (`link_once`).
+
+**A missing pickup is a fault, and the rig plays on.** Its feed is
+`required`, as the pedal the rig's map is on is: unplugged, the agent's MIDI
+is failed, the pickup's feed `waiting`, and the page says it is not
+connected. The rig is not taken down and its other channels play. Plugged in,
+it is picked up and linked, with no restart. A rig that does not play from
+it does not open it. A machine file edited after `up` so that it no longer
+describes the instrument is a fault too (`agent.midi.faults`, and in
+`problem`): its synth channels are silent, and the pedal keeps its feed,
+its link and its bindings.
+
+**Run offline (2026-12-24), with Sushi 1.3.0's release AppImage** (Git commit
+08f24e9) in a container, with mda's plugins from Ubuntu 24.04's `mda-lv2`:
+
+- The frozen example rig, `tool/tests/fixtures/synth/pad-and-bass.yaml`
+  (cut to its pad as a render cuts a channel), loads: Sushi logs
+  `Connected MIDI port "1" to track` four times, the pad's four channels,
+  and the FBV's CC 7 mapping.
+- JX10, on a track with no audio input, sounds a note given in the config's
+  `events`: silent before it, sounding during it. That is
+  `test_synth_channels.py`'s slow test.
+- A track connection on an input Sushi did not open is refused (exit 5,
+  "Invalid port").
+
+What that run cannot show is the dispatcher at work. Offline, Sushi has no
+MIDI input (`NullMidiFrontend`), and a config's `events` go straight to the
+plugin, so the routing above is from the source, not heard.
+
+### Open until the pickup is here
+
+- **Its port and its channels.** The name `aseqdump -l` gives it, whether
+  the receiver is class compliant as the laptop sees it, and which channel
+  each string sends on in mono mode: [When the pickup arrives](machine-file.md#when-the-pickup-arrives).
+- **The link.** That the agent links it to `listen:in_2` (Sushi's second
+  input), and that the pad then plays from the strings. The link has been
+  shown only against a stand-in for alsa-midi, as the pedal's was.
+- **Sushi's routing, heard.** That a split by channel sends each string to
+  its own track, and that the pickup's CC 7 and Program Changes reach
+  nothing. Both are read from the source above, not heard.
+- **Per-string bend (#288).** Sushi keeps the channels apart. Whether JX10
+  and DX10 bend each channel's notes on their own is untested.
+- **A track taking audio and MIDI at once.** Not needed by a synth channel,
+  which has no audio input. In Sushi's source a track's audio inputs and its
+  track connections are set apart and look independent, but that has not
+  been run.
+- **The sustain pedal and other CCs**, which keyboard connections do not
+  pass. Whether they are wanted is to be found by playing.
+- **Latency** from string to sound, through the pickup, ALSA and the synth.
+- **What JX10 does with a Program Change.** Moot while no Program Change
+  reaches a synth. It is to be found out before anything passes one on.
+
 ## Not yet verified on the rig
 
 No committed rig carries a map yet. The FBV entry is from `aseqdump` on the

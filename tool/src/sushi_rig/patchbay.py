@@ -749,6 +749,27 @@ def live_port_names(dump: str) -> dict[str, list[str]]:
     }
 
 
+def ports_with_nodes(dump: str) -> list[tuple[dict, dict]]:
+    """Each port's properties beside its node's, from one reading of `dump`,
+    in the dump's order. A port whose node is not in the dump is left out.
+
+    For `devices.from_pw_dump` (#408), which needs what `live_port_nodes`
+    drops: the port's format (audio or MIDI), whether it is physical or a
+    monitor, and the node's card. Here for the reason `nodes_by_id` gives:
+    this module owns the pw-dump format.
+    """
+    objects = _objects(dump)
+    nodes = {o.get("id"): _props(o) for o in objects if o.get("type") == _NODE}
+    found: list[tuple[dict, dict]] = []
+    for obj in objects:
+        if obj.get("type") == _PORT:
+            props = _props(obj)
+            node = nodes.get(props.get("node.id"))
+            if node is not None:
+                found.append((node, props))
+    return found
+
+
 def resolve_nodes(
     roles: Mapping[str, list[str]],
     sources: Collection[str],
