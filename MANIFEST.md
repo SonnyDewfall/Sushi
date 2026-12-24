@@ -12474,3 +12474,20 @@ probe, is accepted, and a profile's `instrument.midi_in` is now a fact,
 checked against `midi_atom_inputs`. The plugin-profile skill says how to
 profile a synth.
 No rig and no profile changed. *(2026-12-24)*
+
+**Flaky tests on master: a signal missed between `ready` and a sleep.**
+test_procs' children that handle a signal printed `ready`, then slept
+60 s. A signal that landed between the two was taken by CPython's C
+handler, and the Python handler ran only once the sleep had ended, 60 s
+later: the stop moved on to SIGTERM or SIGKILL with a member that would
+have acted on SIGINT, and the test failed on its exit status or its note
+of the signals it had. Sent at once after `ready`, SIGINT was missed 11
+times in 40 on 3.14 (CI runs it) and 0 in 100 on 3.13; sent 0.2 s after,
+never. Each stuck child sat in `nanosleep` with nothing pending. The
+children now wait in 50 ms sleeps (`HANDLED_WAIT`), so a handler runs
+within 50 ms; only tests changed, and their claims are as they were. The
+five tests with such a child failed 17 runs in 100 under load before
+(the stopped-member ones 3 and 12 in 20, a step waited out 2 in 20), and
+passed 200 in 200 under load after. `procs` itself has no such wait: the
+recorder looks at its stop flag every 0.2 s, and the rig's other stand-ins
+leave SIGINT and SIGTERM to the kernel. *(2026-12-24)*
