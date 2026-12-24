@@ -185,7 +185,8 @@ loaded every 10 s (`supervisor.LINKS_EVERY`, as often as the amp's own look),
 off its watch: one `pw-link -l` and one `pw-dump`, no waiting
 (`rig.patchbay_links_now`), each shared with the agent's look at the amp's
 wiring (`patchbay.SHARED_LINKS` and `patchbay.SHARED`: one of each about
-every 10 s, never the one a look had last). The links wanted are the start's: those of a child
+every 10 s, never one begun before the look's last or within its 2 s settle
+of it, `supervisor.LINKS_SETTLE`). The links wanted are the start's: those of a child
 not running are left out, and so are the amp's own two, which `amp_wiring`
 says. /health has the last look as `supervisor.links`: `linked` (true, false,
 or null when it could not be looked at, with `problem`), `missing` (each link
