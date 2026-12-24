@@ -2754,6 +2754,10 @@ class Agent:
                 # volume fix is in place, the last look. A fault is a line in
                 # `warnings` too, with the commands that fix it.
                 "id14": id14,
+                # Whether the elkpy installed is the one the tool's seam into
+                # it was read against (`live.elkpy_fit`, #403's review): None
+                # before this process's first connection, empty when it is.
+                "elkpy": live_module.elkpy_fit(),
                 # The takes folder, for the rack's line naming it (#189), and
                 # whether this request came from this machine, the one peer
                 # POST /takes/open serves: only then is Open folder offered.
@@ -5797,6 +5801,7 @@ class Agent:
             "state": "off", "reason": "the agent has not looked for a rig yet",
             "rig": None, "controller": None, "port": None, "bindings": [], "programs": False,
             "feeds": [], "heard": 0, "last": None, "problem": None, "last_error": None, "rig_problem": None,
+            "faults": [],
         }
 
     @property
@@ -5880,7 +5885,7 @@ class Agent:
 
     def _midi_off(self, reason: str) -> None:
         self._midi.update(state="off", reason=reason, rig=None, controller=None, port=None,
-                          bindings=[], programs=False, feeds=[], problem=None, rig_problem=None)
+                          bindings=[], programs=False, feeds=[], problem=None, rig_problem=None, faults=[])
 
     def _midi_fail(self, problem: str) -> None:
         self._midi.update(state="failed", reason=None, problem=problem)
@@ -6029,7 +6034,7 @@ class Agent:
         self._midi.update(
             rig=plan.rig, controller=plan.controller, port=plan.port, programs=plan.programs,
             bindings=[b.describe() for feed in plan.feeds for b in feed.bindings.controls],
-            rig_problem=plan.rig_problem,
+            rig_problem=plan.rig_problem, faults=list(plan.faults),
         )
         self._midi_feed_state()
         for index, binding in recurved:
@@ -6057,9 +6062,12 @@ class Agent:
                     "link": feed.link_reason if feed.sushi_port is None else "not linked yet: opening the port"}
                    for feed in plan.feeds],
             heard=0, last=None, problem=None, last_error=None, rig_problem=plan.rig_problem,
+            faults=list(plan.faults),
         )
         if plan.rig_problem:
             self._midi_say(plan.rig_problem)
+        for fault in plan.faults:
+            self._midi_say(fault)
         for index, feed in enumerate(plan.feeds):
             self._listeners.append(midi_listener.Listener(
                 feed.port, self._midi_world.open_port,
@@ -6106,7 +6114,10 @@ class Agent:
         needs that is not plugged in is `absent`, "not connected", and not a
         problem: the machine's rig-stepping pedal on a laptop without it."""
         feeds = self._midi["feeds"]
-        problems = [f["problem"] for f in feeds if f["state"] in ("failed", "waiting")]
+        # The plan's own faults first (#286's review): what it could not
+        # make a feed of, a fault whatever its feeds are doing.
+        problems = list(self._midi.get("faults") or []) + [
+            f["problem"] for f in feeds if f["state"] in ("failed", "waiting")]
         if problems:
             self._midi.update(state="failed", reason=None, problem="; ".join(problems))
         elif any(f["state"] == "opening" for f in feeds):
@@ -6936,7 +6947,8 @@ class Agent:
                         "controller": rig.midi.controller, "port": rig.midi.port, "programs": rig.midi.programs,
                         "controls": [rigfile.control_line(c) for c in rig.midi.controls],
                     }
-                    if machine is not None and rig.midi.controller in (machine.controllers or {}):
+                    if (machine is not None and rig.midi.controller in (machine.controllers or {})
+                            and not machine.is_instrument(rig.midi.controller)):  # an instrument has no controls (#286)
                         answer["ignored"] = rigfile.ignored_controls(rig, machine.controller(rig.midi.controller))
         return answer
 

@@ -4008,3 +4008,16 @@ def test_a_failed_id14_look_is_unchecked_and_health_still_answers():
         assert time.monotonic() < deadline, said
         time.sleep(0.01)
     assert said["state"] == UNCHECKED and "RuntimeError: no amixer here" in said["message"]
+
+
+def test_health_says_whether_the_elkpy_installed_is_the_one_the_tool_was_read_against(monkeypatch):
+    """#403's review: `agent.elkpy` is `live.elkpy_fit`, None before the
+    process's first connection, else what of elkpy the seam does not fit."""
+    from sushi_rig import live
+
+    agent = Agent(describe=lambda: {"running": False})
+    monkeypatch.setattr(live, "_elkpy_fit", None)
+    assert call(agent, "GET", "/health")[1]["agent"]["elkpy"] is None
+    monkeypatch.setattr(live, "_elkpy_fit", ["elkpy 9.9 is installed, and the tool was read against 1.3.0 only"])
+    assert call(agent, "GET", "/health")[1]["agent"]["elkpy"] == [
+        "elkpy 9.9 is installed, and the tool was read against 1.3.0 only"]
