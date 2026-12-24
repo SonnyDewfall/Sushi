@@ -1001,7 +1001,8 @@ def read_live_parameter(
     the rig's parameters:
 
         {"chains": {track: [processors]},
-         "parameters": {name: {"automatable": bool}} | None,
+         "ids": {processor: id},
+         "parameters": {name: {"automatable": bool, "min": float, "max": float}} | None,
          "value": float | None}
 
     `parameters` is that one processor's (a track counts: it has gain and pan)
@@ -1009,19 +1010,27 @@ def read_live_parameter(
     parameter's current normalised value, and is None unless it exists and is
     automatable. The cost is the tracks, the processor's parameter listing and
     one value, not every value of every processor as `get_live_parameter_info`.
+    `ids` (the walk's) and each parameter's `min` and `max` (its range, which
+    Sushi normalises over; left out where Sushi gives none) cost nothing more:
+    they are what the agent holds a profile's limit with (#178, limits.py).
     """
     with _connection(address, controller) as c:
         chains, ids = _walk_chains(c)
-        reading: dict[str, Any] = {"chains": chains, "parameters": None, "value": None}
+        reading: dict[str, Any] = {"chains": chains, "ids": dict(ids), "parameters": None, "value": None}
         if processor in ids:
             infos = {
                 info.name: info
                 for info in c.parameters.get_processor_parameters(ids[processor])
             }
-            reading["parameters"] = {
-                name: {"automatable": bool(getattr(info, "automatable", True))}
-                for name, info in infos.items()
-            }
+
+            def described(info: Any) -> dict[str, Any]:
+                out: dict[str, Any] = {"automatable": bool(getattr(info, "automatable", True))}
+                lo, hi = getattr(info, "min_domain_value", None), getattr(info, "max_domain_value", None)
+                if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (lo, hi)):
+                    out.update(min=float(lo), max=float(hi))
+                return out
+
+            reading["parameters"] = {name: described(info) for name, info in infos.items()}
             info = infos.get(parameter)
             if info is not None and reading["parameters"][parameter]["automatable"]:
                 reading["value"] = c.parameters.get_parameter_value(ids[processor], info.id)

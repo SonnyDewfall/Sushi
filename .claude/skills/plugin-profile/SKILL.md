@@ -126,6 +126,14 @@ When the control a player wants is not one port but several moved together (a re
 - The page sets a control with one `POST /live/parameters` of all it drives a step: all or none, one change in the log, one Undo, saved as any parameter is. It only reads them to show where it is (the nearest point of its curve for a rig saved off it), sends nothing on load, and from off the curve moves each level from where it is to the curve's ends.
 - Drives that never move (`at_0` equal to `at_1`) are refused, and so is a control of only those.
 
+### A safe range: `limit`
+
+When a control is dangerous at full scale, give its parameter a `limit`: `limit: {value: {min: 0.0, max: 1.5}, provenance: draft}`, in the parameter's own units, as `facts` gives its range. GxEchoCat's Output reaches +78 dB at 4, so `gxechocat.yaml` holds it to 1.5; `calf-envelope-filter.yaml`, `calf-multichorus.yaml` and `string-machine-chorus.yaml` are the other examples. Limit only what is dangerous: a port whose top is many decibels over unity, not one that is merely loud.
+
+- The page caps the knob at the limit, and the agent holds everything else to it (#178). A set past it through `POST /live/parameter(s)`, an Undo or a switch's step is refused (400). A rig file or a preset saved past it plays at the limit and says so: `up` and a switch warn, and a preset's recall answers `limited`.
+- Measure the figures, don't guess them. Render a guitar through the plugin with `tool/spikes/plugin_research/bench.py` at the default, at the proposed limit and at full scale, and give the dB figures in the hand-back.
+- A limit is a judgement: `draft`, never `fact`. The validator checks that min and max are numbers inside the range, min below max (`bad-value`); that the range is restated under `facts` (`limit-needs-range`: the compiler converts through it without asking Sushi); that the port is not a toggle or an enumeration (`limit-not-allowed`); and that every control driving the parameter stays inside it (`outside-limit`). A default outside the limit is warned of (`limit-excludes-default`): the plugin starts there before anything sets it.
+
 ### Provenance: use `fact` sparingly
 
 `fact` means "mechanically derivable, and the validator will re-derive it". It is not a confidence rating, and claiming it where it does not hold fails the file. In practice only two judgements qualify:
@@ -163,6 +171,7 @@ Each finding carries a code, and the message is specific enough to act on withou
 - **`fact-mismatch`** — a restated fact disagrees with probe. Probe is right and you are wrong: `restated 9999.0 but probe says 1000.0`.
 - **`fact-not-derivable`** — you marked a judgement `fact` where the facts derive something else: `marked fact but the facts derive 'Drive', not 'Grind'`. Either use the derived value or mark it `draft`.
 - **`undefined-group`** — a parameter points at a group id that is not declared under `groups`.
+- **`outside-limit`** — a control drives a parameter past that parameter's `limit`. Bring the control's end inside the limit, or the page would offer what the agent refuses.
 - **unknown key** — a typo. Unknown keys are rejected deliberately, so a misspelling cannot pass silently.
 - **`unverified-version`** (warning) — probe reported no version, so a version pin cannot be checked. Fine to leave, but do not pretend the pin is verified.
 

@@ -610,6 +610,7 @@ from . import history as history_module  # One Undo (#209): the history POST /un
 from . import events as events_module  # pushed changes (#139): GET /events
 from . import setlist as setlist_module  # setlists (#224): the songs C steps through
 from . import presets as presets_module  # plugin presets (#370): config/presets/
+from . import limits as limits_module  # the profiles' limits (#178), held on every set
 from . import tuner as tuner_module  # the guitar's tuner (#58): GET /tuner
 from . import playlog as playlog_module  # the play log: what the rig did while it was played
 from .live import (AS_BEFORE, DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveDoubled, LiveError, LiveUncertain, Move, PairEnd,
@@ -663,6 +664,10 @@ VERSION = "0.1"
 # (slowly, rather than never) closes the connection it was using; `/health`
 # reports how many calls are in that state (`stuck_live_calls`).
 LIVE_TIMEOUT = 20.0
+# How long the profiles' limits (#178) are taken as read before their folder
+# is looked at again: a profile edited by hand is held within this, and a
+# knob's stream of sets between looks costs no file system call.
+LIMITS_LOOK_EVERY = 2.0
 
 # How many calls to Sushi may be in flight at once, stuck ones included. Sushi
 # calls run in a pool of this size that is the agent's own, not the loop's
@@ -2579,6 +2584,15 @@ class Agent:
         # Bumped by every structural add (#137, `_load_stale`): a sample, or a
         # run, from before one says nothing of the load with it in.
         self._load_gen = 0
+        # The profiles' limits (#178, limits.py), read again when a profile
+        # changes; and which plugin each processor is, by (name, Sushi's id
+        # for it), from one read of Sushi's session (`_plugin_uri`): kept
+        # until the processors change (`_plugins_changed`), so a knob's
+        # stream of sets reads the session at most once, and only for a
+        # parameter some profile limits.
+        self._limits: limits_module.Table | None = None
+        self._limits_reading: asyncio.Future | None = None  # the first read, begun at startup
+        self._plugin_uris: dict[tuple[str, Any], str | None] | None = None
         # The master's dip around a structural edit (#137, `_dip`): the wait
         # after the gain goes down, which a test stands in, and the level the
         # dip will put back while one is under way, which GET /live shows.
@@ -2647,6 +2661,8 @@ class Agent:
             app.on_startup.append(self._playlog_start)
             app.on_cleanup.append(self._playlog_stop)
         self._events_routes(app)  # pushed changes (#139): GET /events, see its block
+        app.on_startup.append(self._limits_warm)  # the profiles' limits (#178), read before a knob needs them
+        app.on_cleanup.append(self._limits_settle)
         app.router.add_get("/health", self.health)
         app.router.add_post("/visualiser/tap", self.visualiser_tap_route)
         app.router.add_post("/visualiser/tap/release", self.visualiser_tap_release_route)
@@ -3093,6 +3109,7 @@ class Agent:
                 began, was = time.monotonic(), self._playlog_rig_before(args)
                 if args[:1] == ["restart"]:
                     restarting = self._restarting_rig()
+                self._plugins_changed()  # #178: another Sushi, or none
                 outcome = await self.run(args)
                 self._playlog_lifecycle(args, outcome, began, was)
                 if not outcome.ok:
@@ -3105,6 +3122,7 @@ class Agent:
                         restored = (f"; {fallback[1]} was brought back" if back.ok else
                                     f"; bringing {fallback[1]} back failed too: {back.reason}")
                     break
+        self._plugins_changed()  # and after: whatever ran, or ran back, is the rig now
         # A restart that failed and brought the rig back as it was
         # (`Supervisor.restart`) started a run all the same: kept as any
         # start's is (review of PR #324).
@@ -3565,6 +3583,8 @@ class Agent:
             said.append(entry)
         self.events.publish("log")  # a pedal's change too, which sends no request (#139)
         self._history_follows(entry, self._trimmed + len(self.log) - 1)
+        if op in ("add", "remove", "rig") or (op == "undo" and args.get("of") in ("add", "remove")):
+            self._plugins_changed()  # #178: which plugin each processor is
         if op in ("add", "remove", "rig", "save") or (op == "undo" and args.get("of") in ("add", "remove")):
             self._chain_log.append(entry)
             if op in ("rig", "save"):
@@ -3852,13 +3872,15 @@ class Agent:
         here, before Sushi is asked anything, so that every path that sets a
         parameter (the routes, an undo, a switch's step) is held to them.
         `alone`, for a route: one of a channel's two sends is refused
-        (`_refuse_one_side`, #141)."""
+        (`_refuse_one_side`, #141). A value past its plugin's profile limit
+        (#178) is refused too, after the read, which gives Sushi's range."""
         _refuse_fixed(processor, {parameter: value})
         reading = await self._sushi(
             request, self.live.parameter, controller, processor, parameter, reading=True)
         if alone:
             self._refuse_one_side(reading, processor)
         previous = check_parameter(reading, processor, parameter)
+        await self._refuse_limited(request, controller, processor, {parameter: value}, {parameter: reading})
         if expect:
             expect(previous)
         if not dry_run:
@@ -3886,15 +3908,19 @@ class Agent:
         and is left as it is, said; after one, nothing more is sent through
         the stuck connection. What is left changed this way is not logged,
         and the answer says to read /live. Held to the master volume's top and
-        the limiter's settings as `_apply_parameter` is (#137)."""
+        the limiter's settings as `_apply_parameter` is (#137), and to the
+        profiles' limits (#178)."""
         _refuse_fixed(processor, values)
         previous: dict[str, float] = {}
+        readings: dict[str, Any] = {}
         for parameter in values:
             reading = await self._sushi(
                 request, self.live.parameter, controller, processor, parameter, reading=True)
             if alone:
                 self._refuse_one_side(reading, processor)  # #141, as `_apply_parameter`'s
             previous[parameter] = check_parameter(reading, processor, parameter)
+            readings[parameter] = reading
+        await self._refuse_limited(request, controller, processor, values, readings)
         if expect:
             expect(previous)
         if dry_run:
@@ -5562,10 +5588,103 @@ class Agent:
     def _load_stale(self) -> None:
         """A structural add was sent (#137): the sample held, and a pw-top run
         under way, are of the rig without it, so neither answers again. The
-        run in flight still answers those already waiting for it."""
+        run in flight still answers those already waiting for it. Which
+        plugin each processor is is read again too (`_plugins_changed`)."""
         self._load_gen += 1
         self._load_last = None
         self._load_run = None
+        self._plugins_changed()
+
+    def _plugins_changed(self) -> None:
+        """The processors on the rig may have changed (an add, a remove, a
+        switch, a start or restart): which plugin each is (`_plugin_uri`) is
+        read from Sushi's session again when next it is needed. Kept by
+        Sushi's id for each as well as its name, so a processor made again
+        under its old name by a path that did not say so is still a miss."""
+        self._plugin_uris = None
+
+    def _limit_table(self) -> dict[str, Any]:
+        if self._limits is None:
+            # Its own clock, not the agent's: a test's stand-in clock counts
+            # its ticks, and this look is not one of the things it times.
+            self._limits = limits_module.Table(self._midi_root() / library_module.PROFILES_DIR,
+                                               every=LIMITS_LOOK_EVERY)
+        return self._limits.get()
+
+    async def _limit_table_now(self) -> dict[str, Any]:
+        """The limits, off the loop only when the folder is looked at (at
+        most every `LIMITS_LOOK_EVERY`): every set of a knob's stream between
+        is answered from what is held, with no thread hop in its path. The
+        first read parses every profile (about half a second on this
+        container), so it is begun as the agent starts (`_limits_warm`) and
+        a set that comes before it is done waits for that one."""
+        reading, self._limits_reading = self._limits_reading, None
+        if reading is not None:
+            if reading.done():
+                if not reading.cancelled():
+                    reading.exception()  # retrieved: the read below says it again, if it is still so
+            elif reading.get_loop() is asyncio.get_running_loop():
+                # Not one of an app served before and stopped (the tests'),
+                # whose loop cancelled it: that one is passed over.
+                with contextlib.suppress(Exception):
+                    await reading
+        if self._limits is not None and self._limits.fresh():
+            return self._limits.get()
+        return await asyncio.to_thread(self._limit_table)
+
+    async def _limits_warm(self, app=None) -> None:
+        """Begin reading the profiles' limits (#178) as the agent starts, so
+        the first knob turned is not the one that pays for it. Not waited
+        for: the agent answers meanwhile."""
+        self._limits_reading = asyncio.ensure_future(asyncio.to_thread(self._limit_table))
+
+    async def _limits_settle(self, app=None) -> None:
+        """The read `_limits_warm` began, finished before its loop goes, so
+        no task of it is left pending (a fraction of a second at most)."""
+        reading = self._limits_reading
+        if reading is not None and not reading.done() and reading.get_loop() is asyncio.get_running_loop():
+            with contextlib.suppress(Exception):
+                await reading
+
+    async def _plugin_uri(self, request, controller, processor: str, reading: Any) -> str | None:
+        """Which plugin `processor` is, by URI, or None where this agent's
+        connection cannot say (a `Live` with no `plugins`) or Sushi's session
+        does not. From the cache (`_plugin_uris`), else one read of the
+        session for every processor at once, kept by the ids `reading` (a
+        `Live.parameter` read) gives."""
+        ids = (reading or {}).get("ids") or {}
+        key = (processor, ids.get(processor))
+        if self._plugin_uris is not None and key in self._plugin_uris:
+            return self._plugin_uris[key]
+        plugins = getattr(self.live, "plugins", None)
+        if plugins is None:
+            return None
+        found = (await self._sushi(request, plugins, controller, reading=True)) or {}
+        self._plugin_uris = {(name, ids.get(name)): plugin.get("uri") if isinstance(plugin, dict) else None
+                             for name, plugin in found.items()}
+        self._plugin_uris.setdefault(key, None)
+        return self._plugin_uris[key]
+
+    async def _refuse_limited(
+        self, request, controller, processor: str, values: dict[str, float], readings: dict[str, Any],
+    ) -> None:
+        """`AgentError` (a 400, as an out-of-range value is) for a value of
+        `values` past its plugin's profile limit (#178, limits.py): every set
+        asked for now, a route's, an undo's, a switch's step's, a preset's
+        once it is held (`live_preset`). A set of no parameter any profile
+        limits is let through without asking which plugin the processor is,
+        so a send, a strip and the master never cost a look. `readings` is
+        the `Live.parameter` read of each parameter: Sushi's range for it."""
+        table = await self._limit_table_now()
+        if not self._limits.names().intersection(values):
+            return
+        uri = await self._plugin_uri(request, controller, processor, next(iter(readings.values()), None))
+        limits = table.get(uri or "") or {}
+        for name, value in values.items():
+            limit = limits.get(name)
+            info = (((readings.get(name) or {}).get("parameters") or {}).get(name)) or {}
+            if limit is not None and limit.held(value, info.get("min"), info.get("max")) is not None:
+                raise AgentError(limit.refusal(processor, value, info.get("min"), info.get("max")))
 
     async def _load_before_add(self) -> tuple[dict[str, Any], str | None]:
         """`top.add_budget`'s `(load, refusal)` for a live add (#137): the
@@ -7511,8 +7630,11 @@ class Agent:
                 if mark:
                     mark(entry)
                 # No `up` ran, so nothing new was warned of: the run's own
-                # start's warnings are in /health (`agent.warnings`).
-                return {**answer, "how": "live", "entry": entry, "warnings": [],
+                # start's warnings are in /health (`agent.warnings`). What a
+                # profile's limit held of the next rig's file (#178) is that
+                # rig's own, said here as `up` would have said it.
+                return {**answer, "how": "live", "entry": entry,
+                        "warnings": rigfile.ignored_warnings(upcoming, rigfile.LIMITED),
                         "seconds": round(self.clock() - started, 3), "state": self.describe()}
             reasons = [failure]
         else:
@@ -7684,6 +7806,8 @@ class Agent:
         edit confirmed by reading the chain back. `AgentError` (or an HTTP
         error from `_sushi`) when the rig is not as the plan expects."""
         args = step.args
+        if step.op not in ("parameter", "bypass", "move", "amp"):
+            self._plugins_changed()  # #178: the processors change under this step
         if step.op == "parameter":
             await self._apply_parameter(origin, controller, args["processor"], args["parameter"], args["value"])
         elif step.op == "bypass":
@@ -10732,8 +10856,14 @@ class Agent:
             pedals, unsure = await self._preset_pedals(request, controller, processor)
             problems = [*problems, *unsure]
             apply, skipped = presets_module.recall_plan(preset, running, pedals)
-            said = "; ".join(part for part in (presets_module.skipped_said(skipped, found[2].name), *unsure)
-                             if part) or None
+            # Saved before a profile's limit was, or by hand (#178): played at
+            # the limit and said, not refused, so a preset still loads on
+            # stage. Through the profile's range; the set is then checked
+            # against Sushi's, which is the same port's.
+            table = await self._limit_table_now()
+            apply, limited = limits_module.hold(processor, table.get(plugin["uri"]) or {}, apply)
+            said = "; ".join(part for part in (presets_module.skipped_said(skipped, found[2].name), *limited,
+                                               *unsure) if part) or None
             if not apply:
                 error = _conflict(f"nothing of preset {preset.name} can be set on {processor}: {said}", "nothing")
                 error.agent_extra = {"skipped": skipped, "problems": problems}
@@ -10745,7 +10875,7 @@ class Agent:
             entry = self._record("parameters", {"processor": processor, "parameters": apply,
                                                 "preset": preset.name}, previous)
         return web.json_response({"ok": True, **entry, "preset": preset.name, "applied": list(apply),
-                                  "skipped": skipped, "said": said, "problems": problems})
+                                  "skipped": skipped, "limited": limited, "said": said, "problems": problems})
 
     async def _preset_pedals(self, request, controller, processor: str) -> tuple[set[str], list[str]]:
         """`(the controls of `processor` a pedal drives, why that may be
@@ -14453,16 +14583,17 @@ def running_with_map(running: dict[str, Any], compiled: dict[str, Any], *, midi:
     and the controller they are read from, and, with `midi`, the cc_mappings
     now made live as its `midi` section (the host stays what Sushi opened).
     Pure."""
-    from .rigfile import AGENT_BINDINGS, MIDI_CONTROLLER, MIDI_IGNORED
+    from .rigfile import AGENT_BINDINGS, LIMITED, MIDI_CONTROLLER, MIDI_IGNORED
 
     updated = copy.deepcopy(running)
     updated.pop(AGENT_BINDINGS, None)
     if compiled.get(AGENT_BINDINGS):
         updated[AGENT_BINDINGS] = copy.deepcopy(compiled[AGENT_BINDINGS])
     meta = dict(updated.get("_meta") or {}) if isinstance(updated.get("_meta"), dict) else {}
-    # The controller, and the file's lines a job wins over (#266), as the
-    # edited file's compile says them: a Drop leaves none.
-    for key in (MIDI_CONTROLLER, MIDI_IGNORED):
+    # The controller, the file's lines a job wins over (#266) and what a
+    # limit held (#178), as the edited file's compile says them: a Drop
+    # leaves none.
+    for key in (MIDI_CONTROLLER, MIDI_IGNORED, LIMITED):
         meta.pop(key, None)
         if key in (compiled.get("_meta") or {}):
             meta[key] = copy.deepcopy(compiled["_meta"][key])

@@ -110,6 +110,24 @@ def test_one_parameter_costs_one_listing_and_one_value_not_the_rigs_parameters(c
     assert controller.closed
 
 
+def test_one_parameter_says_each_processors_id_and_each_parameters_range_for_nothing_more(controller, monkeypatch):
+    """What the agent holds a profile's limit with (#178): Sushi's own range,
+    which it normalises over, and the walk's ids, which key which plugin a
+    processor is. No call beyond the two above."""
+    ranged = [SimpleNamespace(id=7, name="p7", automatable=True, min_domain_value=0.0, max_domain_value=4.0),
+              SimpleNamespace(id=1, name="p1", automatable=False)]
+    monkeypatch.setattr(controller, "get_processor_parameters",
+                        lambda pid: controller.calls.append(("get_processor_parameters", pid)) or ranged)
+    reading = live.read_live_parameter("drive", "p7")
+    assert reading["ids"] == controller.ids
+    assert reading["parameters"] == {"p7": {"automatable": True, "min": 0.0, "max": 4.0},
+                                     "p1": {"automatable": False}}, "no range where Sushi gives none"
+    assert _parameter_calls(controller) == [
+        ("get_processor_parameters", controller.ids["drive"]),
+        ("get_parameter_value", controller.ids["drive"], 7),
+    ]
+
+
 def test_a_track_has_parameters_to_set_too(controller):
     assert live.read_live_parameter("main", "p3")["value"] == 0.25
 
