@@ -101,23 +101,10 @@ function noteLastRig(health) {
   lastRig = next;
   try { localStorage.setItem(R.DESK_LAST_RIG_KEY, next); } catch { /* kept for this page only */ }
 }
-// The setlist the rig up was playing (`R.deskSetlistKept`), kept as the
-// last rig is, so Start after a Stop plays on in it.
-function readKeptSetlist() {
-  try { return R.deskSetlistKeptRead(localStorage.getItem(R.DESK_LAST_SETLIST_KEY)); } catch { return null; }
-}
-let keptSetlist = readKeptSetlist();
-function noteKeptSetlist(health) {
-  keepSetlist(R.deskSetlistKept(keptSetlist, health));
-}
-function keepSetlist(next) {
-  if (JSON.stringify(next) === JSON.stringify(keptSetlist)) return;
-  keptSetlist = next;
-  try {
-    if (next) localStorage.setItem(R.DESK_LAST_SETLIST_KEY, JSON.stringify(next));
-    else localStorage.removeItem(R.DESK_LAST_SETLIST_KEY);
-  } catch { /* kept for this page only */ }
-}
+// A copy of the playing setlist this page kept for a while, before the agent
+// kept it itself (/health's `rig.kept_setlist`): dropped, so nothing reads a
+// stale one.
+try { localStorage.removeItem("sushi-rig.last-setlist"); } catch { /* none to drop */ }
 
 // The problems dismissed in this browser (#261), as R.readDismissed reads
 // them: hidden until they happen again, kept across reloads, as the lock
@@ -802,7 +789,6 @@ async function poll() {
     state.health = health;
     if (health.ok) state.heard = { health, live };
     noteLastRig(health);
-    noteKeptSetlist(health);
     noteRefusalsOver(health, seq);
     // Each control's light, from /health's counts (#192): a count that moved since the last poll lights it.
     state.pedalUi.lights = R.pedalLights(state.pedalUi.lights, health, pedalBoard().controller, Date.now());
@@ -1981,9 +1967,7 @@ async function lifecycle(op, name, opts = {}) {
   state.confirming = false;
   state.pending = { op, name };
   render();
-  // A Start of the rig a setlist was playing on plays on in it (`R.deskStartResume`).
-  const resume = op === "start" ? R.deskStartResume(keptSetlist, name) : null;
-  const call = R.lifecycleCall(op, name, { ...opts, resume });
+  const call = R.lifecycleCall(op, name, opts);
   let answer;
   try {
     answer = await request("POST", call.path, call.json);
@@ -1991,9 +1975,6 @@ async function lifecycle(op, name, opts = {}) {
     state.pending = null;
   }
   const said = R.lifecycleOutcome(op, name, answer);
-  // The setlist kept is gone from config/setlists/ (409 `gone`): forgotten,
-  // so the next Start starts the rig following none.
-  if (resume && !answer.ok && answer.code === "gone") keepSetlist(null);
   if (said.ok) {
     state.notice = { text: said.title, title: said.text };
     // Follow the rig that is up now; after a stop, keep the one stopped, so
@@ -2791,6 +2772,13 @@ async function setlistApply(edit, base = openSetlist()) {
 
 // Play (from song 1, or the song chosen), Go (to the song chosen, while it
 // plays) and Leave: the agent's song routes, not Undo steps.
+// The setlist the agent kept for the rig that stopped, while none is up
+// (/health's `rig.kept_setlist`), or null.
+function deskKeptSetlist() {
+  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  return !rig.running && rig.kept_setlist && typeof rig.kept_setlist === "object" ? rig.kept_setlist : null;
+}
+
 async function setlistSong(kind, song = null) {
   const ui = state.setlistUi;
   const open = openSetlist();
@@ -2818,10 +2806,8 @@ async function songRequest(kind, [path, json]) {
     ui.chosen = null;
     if (kind === "leave") {
       const was = answer.body.was;
-      const rig = state.health && state.health.ok ? (state.health.body.rig || {}).config_name : null;
       ui.said = { ok: true, title: "Left", said: was ? was.name : null, rig: null, at: noticeClock(),
-        detail: was ? `${was.name} is no longer followed: ${rig || "the rig that is up"} stays up, and C steps through every rig again.`
-          : "No setlist was playing." };
+        detail: R.setlistLeftSays(was, state.health) };
     } else {
       // The desk's Next and Back: the song it went to, on its line. In its
       // own words, kept apart: the rack's zone says the old page's.
@@ -4326,7 +4312,7 @@ function deskLeftPlates(regions) {
 
 function deskSongView() {
   return R.deskSong(state.health, { control: R.nextControl(pedalBoard()), locked: state.locked,
-    pending: !!state.setlistUi.pending || !!state.pending });
+    pending: !!state.setlistUi.pending || !!state.pending, start: R.deskStartRig(state.health, lastRig, state.rigs).name });
 }
 
 function deskRecordView() {
@@ -7757,7 +7743,7 @@ function deskRigsDraw(lib, views) {
   const key = lib.key;
   const dl = state.deskLib;
   const list = R.deskRigRows(state.health, state.rigs, { byRig: state.rigChannels, locked: state.locked, pending: state.pending,
-    arm: state.deskArm, deleting: state.bin.pending, setlist: keptSetlist });
+    arm: state.deskArm, deleting: state.bin.pending });
   // Rebuilt only when the rigs listed change; their words drawn in place, so
   // no key is rebuilt under a finger as each rig's channels are read.
   deskLibPatch(r.list, JSON.stringify([list.rows.map((x) => [x.name, x.up]), list.problem, list.none, !!state.rigs]), () => {
@@ -7907,7 +7893,7 @@ function deskSetlistsDraw(lib, views) {
 
   const taken = list && list.ok ? list.body.setlists.map((x) => x.name) : [];
   const keys = R.deskSetlistKeys({ open: open ? open.name : null, locked: state.locked, playing, pending, editing,
-    rig: dl.addRig || null, name: ui.newName, taken });
+    rig: dl.addRig || null, name: ui.newName, taken, kept: deskKeptSetlist() });
   if (document.activeElement !== s.name && s.name.value !== ui.newName) s.name.value = ui.newName;
   views.set("s:leave", { view: keys.leave, run: () => setlistSong("leave") });
   views.set("s:delete", { view: keys.del, run: async () => { await deleteSetlist(open.name); ui.focus = null; } });
@@ -8157,19 +8143,29 @@ function deskMessagesDraw(regions, items) {
       h("span", { class: "desk-msg-words" }, h("strong", {}, r.title), r.text ? h("span", { class: "desk-msg-whole" }, r.text) : null),
       lib.key(`m:dis:${r.key}`, "desk-lib-mid")))));
   for (const r of pv.rows) views.set(`m:dis:${r.key}`, { view: r.dismiss, run: () => dismissKeys([r.key], r.from) });
-  const rows = R.deskMessageRows(items, state.activity.history);
+  const agentBusy = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
+  const busy = state.pending ? R.busyWord({ start: "up", stop: "down" }[state.pending.op] || state.pending.op)
+    : agentBusy ? R.busyWord(agentBusy) : null;
+  const rows = R.deskMessageRows(items, state.activity.history, { locked: state.locked, arm: state.deskArm, busy });
   const byId = new Map(items.map((i) => [i.id, i]));
-  deskLibPatch(m.list, JSON.stringify(rows.map((r) => [r.id, r.title, r.text, r.tone, when(r.at), !!r.clear, r.standing])), () => (!rows.length
+  deskLibPatch(m.list, JSON.stringify(rows.map((r) => [r.id, r.title, r.text, r.tone, when(r.at), !!r.clear, !!r.restart,
+    r.standing])), () => (!rows.length
     ? h("li", { class: "desk-lib-says desk-msg-none", title: "Nothing has been said on the message line since this page opened." }, "Nothing yet")
     : rows.map((r) => h("li", { class: `desk-msg-row ${r.tone}${r.standing ? " standing" : ""}`, "data-msg": r.id },
       h("span", { class: "desk-msg-at" }, when(r.at)),
       h("span", { class: "desk-msg-words" }, h("strong", {}, r.title), r.text ? h("span", { class: "desk-msg-whole" }, r.text) : null,
         r.elsewhere ? h("span", { class: "desk-msg-from", title: "Not from this page: another page, the CLI or a pedal did it." }, "Elsewhere") : null),
-      r.clear ? lib.key(`m:clr:${r.id}`, "desk-lib-mid") : h("span", { class: "desk-msg-gap", "aria-hidden": "true" })))));
+      r.clear ? lib.key(`m:clr:${r.id}`, "desk-lib-mid") : r.restart ? lib.key(`m:rst:${r.id}`, "desk-lib-mid")
+        : h("span", { class: "desk-msg-gap", "aria-hidden": "true" })))));
   for (const r of rows) {
     const item = byId.get(r.id);
     if (r.clear && item && item.dismiss) views.set(`m:clr:${r.id}`, { view: r.clear, run: () => item.dismiss() });
+    if (r.restart && item) views.set(`m:rst:${r.id}`, { view: r.restart, run: (armed) => deskRestartNow(item.restart, armed) });
   }
+  // An arm for a key here that is no longer drawn armed (its row gone: the
+  // rig restarted elsewhere) is let go.
+  const arm = state.deskArm;
+  if (arm && arm.panel === "library" && arm.tab === "messages" && !rows.some((r) => r.restart && r.restart.armed)) deskArmClear();
   for (const el of m.el.querySelectorAll("[data-key]")) {
     const got = views.get(el.dataset.key);
     if (got) deskLibKeyDraw(el, got.view);
@@ -8207,6 +8203,20 @@ async function deskLibPress(id) {
   }
   deskArmClear();
   await got.run(armed);
+}
+
+// Restart (`R.deskMessageRows`), its second press: the agent's
+// restart of `rig`, said on the line as every restart is (`lifecycle`).
+// Refused over unsaved work, the key asks again ("Drop?"), and a press then
+// drops it, as the amp card's Amp on does.
+async function deskRestartNow(rig, armed) {
+  const discard = !!armed && armed.what === "discard";
+  const before = state.failures[0];
+  await lifecycle("restart", rig, discard ? { discard: true } : {});
+  const said = state.failures[0];
+  if (said && said !== before && said.code === "unsaved" && !discard && deskLibTab() === "messages") {
+    deskArmSet({ key: R.deskArmKey("restart", rig), what: "discard", panel: "library", tab: "messages" });
+  }
 }
 
 // Delete: the rack's (`deleteRig`), said on the line, Undo putting it back.
@@ -8286,7 +8296,7 @@ async function deskAddPlugin(entry, track, slot) {
 
 function deskPowerView() {
   return R.deskPowerKey(state.health, { last: lastRig, rigs: state.rigs, pending: state.pending, arm: state.deskArm,
-    locked: state.locked, setlist: keptSetlist });
+    locked: state.locked });
 }
 
 function deskSaveView(unsaved = null) {
@@ -8436,7 +8446,10 @@ function renderDesk(regions, model = null, unsaved = null) {
   const arm = state.deskArm;
   if (arm && !(arm.panel === "plate" ? deskPowerView().armed
     : arm.panel === "amp" ? R.deskPanelShows(state.deskPanel.open, "amp", R.DESK_AMP) && !!regions.ampView && regions.ampView.load.armed
-    : arm.panel === "library" ? R.deskPanelShows(state.deskPanel.open, "library", arm.tab) && regions.libArmed
+    // Messages' keys are drawn at the end of the draw (`deskMessagesDraw`),
+    // which lets go of an arm none of them is drawn armed for.
+    : arm.panel === "library" ? R.deskPanelShows(state.deskPanel.open, "library", arm.tab)
+      && (regions.libArmed || arm.tab === "messages")
       : chan && arm.key.endsWith(`\u0000${chan.name}`))) deskArmClear();
   renderDeskLeft(regions);
   // The keys that open the library: lit while their tab shows; Add held in Play.
@@ -8455,7 +8468,9 @@ function renderDesk(regions, model = null, unsaved = null) {
 
   const record = R.readsLive(health) ? state.record : null;
   // With no rig up, the name the plate shows is the one Start starts.
-  const rig = R.deskRig(health, live, { last: deskLastName || lastRig, pending: state.pending, record });
+  const start = R.deskStartRig(health, null, state.rigs);
+  const rig = R.deskRig(health, live, { last: (start.kept ? start.name : null) || deskLastName || lastRig,
+    pending: state.pending, record });
   if (rigBody.config_name) deskLastName = rigBody.config_name;
   deskText(regions.rigName, rig.name);
   deskText(regions.rigWord, rig.word);

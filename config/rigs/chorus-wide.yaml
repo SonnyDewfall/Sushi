@@ -1,0 +1,92 @@
+kind: rig
+schema_version: 1
+name: chorus-wide
+description: Electric guitar — compressor, overdrive, octave, EQ, chorus, delay, and two reverbs — a
+  clean room and a big hall
+meta:
+  status: stable
+  source: config/src/electric_board.yaml
+host:
+  samplerate: 48000
+amp:
+  plugin: nam
+  model: amp/models/Justin Chancellor Clean GK 2001RB.nam
+  parameters:
+    Input Lvl: 0.0
+    Output Lvl: 0.0
+    Quality: 1.0
+channels:
+- name: board
+  input: guitar-in
+  width: stereo
+  strip:
+    gain: 0.833333
+    pan: 0.5
+    mute: 0.0
+  chain:
+  - name: abgate
+    uri: http://hippie.lt/lv2/gate
+    parameters:
+      Threshold: 0.426829
+      Attack: 1
+      Switch: 0
+      Hold: 0.165275
+      Decay: 0.249061
+      Range: 0
+  - name: board_eq
+    uri: http://distrho.sf.net/plugins/3BandEQ
+    bypassed: false
+    parameters:
+      Low: 0.291667
+      Mid: 0.67
+      High: 0.416667
+      Master: 0.5
+      Low-Mid Freq: 0.58
+      Mid-High Freq: 0.035
+  - name: board_x42_comp_dynamic_compressor_stereo
+    uri: http://gareus.org/oss/lv2/darc#stereo
+    parameters:
+      Threshold: 0.775
+      Ratio: 0.25
+      Attack Time: 0
+      Release Time: 0.065646
+      Enable: 1
+      Hold: 0
+      Input Gain: 0.25
+  - name: gxchorus_stereo
+    uri: http://guitarix.sourceforge.net/plugins/gx_chorus_stereo#_chorus_stereo
+    parameters:
+      Depth: 0.05
+      Level: 0.5
+      Delay: 0.1
+      Freq: 0.292929
+      BYPASS: 1
+  - name: string_machine_chorus
+    uri: http://jpcima.sdf1.org/lv2/string-machine-chorus
+    parameters:
+      Chorus global depth: 0.69
+      Chorus rate 1: 0
+      Chorus depth 1: 0.327152
+      Chorus rate 2: 0.25
+      Chorus depth 2: 0.656281
+      Chorus model: 0
+      Wet gain: 0.75
+      Enabled: 1
+      Dry gain: 0.155427
+  - name: board_gxzita_rev1_stereo
+    uri: http://guitarix.sourceforge.net/plugins/gx_zita_rev1_stereo#_zita_rev1_stereo
+    parameters:
+      LOW_RT60: 0.363636
+      MID_RT60: 0.236364
+      DRY_WET_MIX: 0.18375
+      LEVEL: 0.9375
+      EQ2_FREQ: 0.136179
+      EQ1_LEVEL: 0.5
+      EQ1_FREQ: 0.111789
+      IN_DELAY: 0.5
+      LF_X: 0.157895
+      HF_DAMPING: 0.20436
+      EQ2_LEVEL: 0.5
+master:
+  output: monitor-out
+  chain: []

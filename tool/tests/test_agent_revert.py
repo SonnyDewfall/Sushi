@@ -433,7 +433,7 @@ def test_a_slow_git_leaves_the_saves_listed_and_says_why_the_commits_are_not(roo
 
     agent, *_ = make_agent(root)
     _, first = call(agent, "POST", "/rig/save")
-    monkeypatch.setattr(agent_module, "SAVE_TIMEOUT", 0.3)
+    monkeypatch.setattr(agent_module, "GIT_TIMEOUT", 0.3)
     monkeypatch.setattr(saves, "commits", lambda root, path, limit=50: (_time.sleep(1.5), ([], None))[1])
     status, listed = call(agent, "GET", "/rigs/electric_board/saves")
     assert status == 200, listed

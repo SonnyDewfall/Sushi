@@ -47,17 +47,22 @@ from __future__ import annotations
 
 import ctypes
 import math
+import os
 import re
 import shutil
 import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
+
+if TYPE_CHECKING:
+    from .power import Look
 
 from . import patchbay
 from .machine import MachineError, MachineSpec, machine_path
-from .patchbay import PatchbayError
+from .patchbay import GUITAR_ROLE, PatchbayError
 from .procs import threads_of  # noqa: F401 -- read by the checks below, and doctor.threads_of to callers
+from .qpwgraph import patchbay_argument
 
 # The graph rate everything here assumes. Sushi's configs declare 48000, the
 # `.nam` models are trained at it, and a mismatch degrades tone without saying
@@ -162,6 +167,38 @@ def interface_clients(role_ports: dict[str, list[str]]) -> set[str]:
     }
 
 
+def role_clients(role_ports: dict[str, list[str]], role: str) -> set[str] | None:
+    """The devices one role's ports are on, or None when the machine file
+    has no such role (#382: the guitar's, which the rig's clock should be)."""
+    if role not in role_ports:
+        return None
+    return interface_clients({role: role_ports[role]})
+
+
+def _answers_to(names: set[str], clients: set[str]) -> bool:
+    """Whether a node known by `names` (`driver_names`) is one of `clients`."""
+    return bool(names & clients) or any(
+        name.startswith(f"{client} ") for name in names for client in clients)
+
+
+def device_id(props: dict) -> int | None:
+    """What one device's nodes share and no other device's do: PipeWire's
+    `device.id` (the iD14's capture and playback nodes have one between
+    them), or None for a node without one."""
+    device = props.get("device.id")
+    return device if type(device) is int else None
+
+
+def devices_named(nodes: dict[int, dict], clients: set[str]) -> set[int]:
+    """The devices (`device_id`) of the nodes known *exactly* by one of
+    `clients`: a machine file's client is a node's `node.nick` or card
+    name, as the JACK client name comes from it. Exactly, so a generic
+    "USB Audio" is not "USB Audio Device" (#384's review)."""
+    keys = {device_id(props) for props in nodes.values() if driver_names(props) & clients}
+    keys.discard(None)
+    return keys
+
+
 def driver_names(props: dict) -> set[str]:
     """Every name a node might be recognised by, for matching against the
     machine file. Generous on purpose, the same way `live_node_names` is: the
@@ -179,8 +216,15 @@ def describe_node(props: dict) -> str:
     return "an unnamed node"
 
 
-def check_clock_driver(nodes: dict[int, dict], clients: set[str]) -> Check:
+def check_clock_driver(nodes: dict[int, dict], clients: set[str], guitar: set[str] | None = None) -> Check:
     """Is the rig clocked by its own interface, or by something else entirely?
+
+    Its own interface is the device the guitar's role is on (`guitar`, from
+    `role_clients`; #382): a machine file may name other devices, such as a
+    USB microphone on a role of its own, which has its own clock and should
+    never drive the rig, so a driver that is merely named is a fault too.
+    With no guitar role (`guitar` None), any device the file names may clock
+    the rig, and the check says that is what it accepted.
 
     The failure: the tuner the rig then ran (removed in #262) reached
     PipeWire through the ALSA compatibility layer, which auto-connects to the
@@ -229,13 +273,45 @@ def check_clock_driver(nodes: dict[int, dict], clients: set[str]) -> Check:
             "bring the rig down and up again — the device it was clocked by has gone",
         )
     names = driver_names(driver)
-    if names & clients or any(
-        name.startswith(f"{client} ") for name in names for client in clients
-    ):
+    if guitar is None and _answers_to(names, clients):
         return Check(
             "clock-driver", OK,
             f"the rig is clocked by {describe_node(driver)}, which the machine "
-            f"file names",
+            f"file names; it has no {GUITAR_ROLE} role, so any device it names "
+            f"was accepted as the rig's clock",
+        )
+    # The guitar's device by a property only it has (`devices_named`) where
+    # the graph shows a node by its exact name and the driver has one too;
+    # else by name: exactly the guitar's device's, then exactly another's
+    # the file names, and only then a name beginning with the guitar's, so a
+    # "USB Audio Device" the file names is not taken for its "USB Audio". A
+    # driver of another device then counts as named only by a device the
+    # file names other than the guitar's.
+    devices = devices_named(nodes, guitar) if guitar is not None else set()
+    if devices and device_id(driver) is not None:
+        guitars = device_id(driver) in devices
+        named = _answers_to(names, clients - guitar)
+    else:
+        others = names & (clients - guitar) if guitar is not None else set()
+        guitars = guitar is not None and bool(names & guitar or not others and _answers_to(names, guitar))
+        named = _answers_to(names, clients)
+    if guitar is not None and guitars:
+        return Check(
+            "clock-driver", OK,
+            f"the rig is clocked by {describe_node(driver)}, the device the machine "
+            f"file's {GUITAR_ROLE} is on",
+        )
+    if guitar is not None and named:
+        return Check(
+            "clock-driver", FAULT,
+            f"the rig is clocked by {describe_node(driver)}, a device the machine file "
+            f"names but not the one its {GUITAR_ROLE} is on "
+            f"({', '.join(sorted(guitar)) or 'no device'}): the audio path, the guitar's "
+            f"included, is resampled to that device's clock and inherits its xruns",
+            f"PipeWire chose {describe_node(driver)} to drive the rig's group. Bring the "
+            f"rig down and up again; if it is chosen again, the guitar's interface "
+            f"needs a higher `priority.driver` than it (a WirePlumber rule), so that "
+            f"PipeWire picks it",
         )
     return Check(
         "clock-driver", FAULT,
@@ -398,6 +474,31 @@ def check_rate(nodes: dict[int, dict], expected: int = EXPECTED_RATE) -> Check:
     return Check("rate", OK, f"Sushi asked for {asked} Hz")
 
 
+# What every start asked for before the state file recorded its quantum
+# (until 8 Dec 2026, when the default went from 256 to 128).
+QUANTUM_UNRECORDED = 256
+
+
+def expected_quantum(rig: dict[str, Any], default: int, state: dict[str, Any] | None = None) -> int:
+    """The quantum Sushi's node should be forced to: the one the rig still
+    up asked for (`up --quantum`, or the default then), else `default`, the
+    one a start takes now. Up is running or orphaned: an orphaned rig's
+    children still play at what they were started with, and `describe_rig`
+    says nothing more of it, so its quantum is read from the state file,
+    `state` (#334's review). A rig up whose state file names none was
+    started before it was recorded, at 256, so a rig left up across the
+    change is not a fault."""
+    if not (rig.get("running") or rig.get("verdict") == "orphaned"):
+        return default
+    recorded = rig.get("quantum")
+    if recorded is None and isinstance(state, dict):
+        from .rig import quantum_refusal
+
+        if quantum_refusal(state.get("quantum")) is None:
+            recorded = state["quantum"]
+    return recorded or QUANTUM_UNRECORDED
+
+
 def graph_checks(
     nodes: dict[int, dict] | None,
     clients: set[str],
@@ -405,8 +506,10 @@ def graph_checks(
     expected_quantum: int,
     expected_rate: int = EXPECTED_RATE,
     reason: str = "",
+    guitar: set[str] | None = None,
 ) -> list[Check]:
-    """Everything the live graph can answer.
+    """Everything the live graph can answer. `guitar` is the devices the
+    guitar's role is on (`role_clients`), None with no such role.
 
     `nodes=None` means the graph could not be read at all, and comes back as one
     `unchecked` naming the four questions rather than four identical lines — the
@@ -423,7 +526,7 @@ def graph_checks(
             "there is nothing here to check",
         )]
     return [
-        check_clock_driver(nodes, clients),
+        check_clock_driver(nodes, clients, guitar),
         check_one_clock(nodes),
         check_quantum(nodes, expected_quantum),
         check_rate(nodes, expected_rate),
@@ -454,12 +557,9 @@ def machine_check(problems: list[str], *, file_name: str, readable: bool = True,
 
 def child_of_node(node: str) -> str | None:
     """Which of the rig's processes (the state file's child name) a saved
-    patchbay node names, or None for a device. Through `patchbay`'s own
-    matcher and `top.CHILD_NODES`, so the three cannot drift."""
-    from .top import CHILD_NODES
-
-    found = patchbay._rig_child(node, patchbay.rig_node_names())
-    return next((child for child, names in CHILD_NODES.items() if found in names), None)
+    patchbay node names, or None for a device: `patchbay.child_of_node`,
+    which the start's link check uses too (#274), so they cannot drift."""
+    return patchbay.child_of_node(node)
 
 
 def _why_absent(child: str, children: dict, crashed: list[dict],
@@ -486,9 +586,94 @@ def _why_absent(child: str, children: dict, crashed: list[dict],
     return f"{label} (pid {entry.get('pid')}) is running but has no node in the graph", False
 
 
+class RunPatchbay(NamedTuple):
+    """`run_patchbay`'s answer: the patchbay the running rig's qpwgraph
+    loaded, or None and why not. `unasked` is True when there may be one but
+    qpwgraph could not be asked (its `/proc` entry unreadable, or the pid no
+    longer the rig's qpwgraph), rather than there being none to ask: no rig
+    up, no qpwgraph running, or one started with no patchbay."""
+    path: Path | None
+    why: str
+    unasked: bool = False
+
+
+def run_patchbay(rig: dict | None, root: Path, proc: Path = Path("/proc"),
+                 uid: int | None = None) -> RunPatchbay:
+    """The patchbay the running rig's qpwgraph loaded, or why there is none
+    (the rig review's A2).
+
+    Read off the qpwgraph process itself, its patchbay-file argument
+    (`qpwgraph.patchbay_argument`): the one qpwgraph is making links from.
+    Not the committed `Patchbay/rig.qpwgraph`, which describes the v1 layout
+    and which no rig of channels loads, and not the file beside the run's
+    compiled config either: a live switch writes the next rig's config and
+    no patchbay, since one whose wiring differs restarts, so that file can
+    be missing or an older run's. And not a path recorded in the state file:
+    the process says what was loaded, for a rig started before this was
+    written too.
+
+    The process is the state file's qpwgraph, and a reused pid is not read
+    as it: it must be this user's (`uid`, by default `os.getuid()`), not
+    exited (a zombie, `Z`, or dead, `X`, or an empty command line), be
+    qpwgraph, and be in the rig's process group (`/proc/<pid>/stat` field 5
+    against `rig["pgid"]`, when the rig gives one). Every start puts
+    qpwgraph there: `_supervise` calls `setsid` and its children inherit
+    the group, and the agent starts each child with
+    `process_group=held.pgid`. A group id is not reused while the group
+    has a member, so a pid in it is one the rig started. Not the process's
+    start time against `started_at`, which mixes the boot clock with the
+    wall clock: a clock stepped forward after the start would make the
+    rig's own qpwgraph look started after the rig (review of #353).
+
+    `/proc` is read as bytes and decoded with `os.fsdecode`: the kernel
+    cuts a process's name to 15 bytes, which can split a UTF-8 character."""
+    if not (rig or {}).get("running"):
+        return RunPatchbay(None, "no rig is up, so no patchbay is loaded to compare")
+    child = (rig.get("children") or {}).get("qpwgraph") if isinstance(rig.get("children"), dict) else None
+    pid = child.get("pid") if isinstance(child, dict) else None
+    if not isinstance(pid, int) or isinstance(pid, bool) or not child.get("alive"):
+        return RunPatchbay(None, "the rig's qpwgraph is not running, so no patchbay is loaded")
+    entry = proc / str(pid)
+    try:
+        owner = entry.stat().st_uid
+        raw = (entry / "cmdline").read_bytes()
+        stat = os.fsdecode((entry / "stat").read_bytes())
+    except OSError as exc:
+        return RunPatchbay(None, f"the rig's qpwgraph (pid {pid}) could not be asked which patchbay it "
+                                 f"loaded ({exc})", unasked=True)
+    if owner != (os.getuid() if uid is None else uid):
+        return RunPatchbay(None, f"pid {pid}, recorded as the rig's qpwgraph, is another user's process now",
+                           unasked=True)
+    fields = stat[stat.rfind(")") + 2:].split()
+    argv = [os.fsdecode(a) for a in raw.split(b"\0") if a]
+    if not argv or fields[:1] in (["Z"], ["X"]):
+        return RunPatchbay(None, f"the rig's qpwgraph (pid {pid}) has exited, so no patchbay is loaded")
+    if Path(argv[0]).name != "qpwgraph":
+        return RunPatchbay(None, f"pid {pid}, recorded as the rig's qpwgraph, is not qpwgraph now", unasked=True)
+    pgid = rig.get("pgid")
+    if isinstance(pgid, int) and not isinstance(pgid, bool) and fields[2:3] != [str(pgid)]:
+        return RunPatchbay(None, f"pid {pid}, recorded as the rig's qpwgraph, is a qpwgraph outside the rig's "
+                                 f"process group ({pgid}), not the one it started", unasked=True)
+    named = patchbay_argument(argv)
+    if named is None:
+        return RunPatchbay(None, "the rig's qpwgraph was started with no patchbay")
+    loaded = Path(named)
+    return RunPatchbay(loaded if loaded.is_absolute() else root / loaded, "")
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    """Whether two paths name one file: by its inode when both exist, else
+    by their resolved paths."""
+    try:
+        return a.samefile(b)
+    except OSError:
+        return a.resolve() == b.resolve()
+
+
 def patchbay_checks(missing: dict, not_running: dict, *, file_name: str,
                     links: int, rig: dict | None = None,
-                    crashed: list[dict] | None = None, state: dict | None = None) -> list[Check]:
+                    crashed: list[dict] | None = None, state: dict | None = None,
+                    loaded: bool = False) -> list[Check]:
     """What the saved patchbay's node names did against the live graph.
 
     Takes the two dictionaries rather than `patchbay.NodeCheck` itself, so this
@@ -505,7 +690,10 @@ def patchbay_checks(missing: dict, not_running: dict, *, file_name: str,
 
     `rig` is `rig.describe_rig`'s answer, `crashed` the agent's crash
     records (`agent.supervisor.crashed`) when an agent was asked, and `state`
-    the state file, which says which run a crash record must belong to. With the rig
+    the state file, which says which run a crash record must belong to.
+    `loaded` is True for the patchbay the running rig's qpwgraph loaded
+    (`run_patchbay`), which the rig wrote at its start from the live graph:
+    a node gone from it has gone since, and the advice says so. With the rig
     up, a node of its own that is absent is not "the rig is down": on the rig
     on 2026-11-02 that sentence, and its `sushi-rig up`, were given for a tuner
     that had been killed. So the check says which process it is and why it is
@@ -522,9 +710,13 @@ def patchbay_checks(missing: dict, not_running: dict, *, file_name: str,
                 for node, node_links in sorted(missing.items())
             )
             + ") — qpwgraph keeps those links and never connects them",
-            "regenerate it with `sushi-rig patchbay generate`, which writes the "
-            "node names from the live graph rather than from whatever the device "
-            "was called last time",
+            "the rig wrote it from the live graph when it started, so the device has gone "
+            "since (unplugged, or on another profile): put it back and restart the rig "
+            "(Save first if you've changed it), which writes the patchbay again"
+            if loaded else
+            "a rig writes its own patchbay from the live graph each time it starts; one "
+            "made by hand is made again with `sushi-rig patchbay generate` from the rig "
+            "file it was made from",
         ))
     if not_running and not (rig or {}).get("running"):
         checks.append(Check(
@@ -1032,7 +1224,37 @@ def check_lid(environment: Environment) -> Check:
     first = actions[0][1] if actions else ""
     actions = tuple((name, value or first) for name, value in actions)
     said = ", ".join(f"{name}={value}" for name, value in actions)
-    holders = environment.lid_inhibitors
+    # The rig's own sleep lock (`rig.SLEEP_LOCK`, B6) is not a desktop's:
+    # while it holds the lid switch logind does nothing on the lid closing,
+    # and a desktop's own setting is all that could still act.
+    from .rig import SLEEP_LOCK_WHO
+
+    holders = tuple(h for h in environment.lid_inhibitors or () if h != SLEEP_LOCK_WHO)
+    locked = SLEEP_LOCK_WHO in (environment.lid_inhibitors or ())
+    if locked and holders:
+        # Both (the laptop run of #349: GNOME's gsd-power held one beside the
+        # rig's, and this said only the desktop's). logind's documentation
+        # (logind.conf, HandleLidSwitch=; systemd.io/INHIBITOR_LOCKS):
+        # while any handle-lid-switch block lock is held, logind takes no
+        # action on the lid, so neither lock outranks the other, and the
+        # desktop that holds one does its own handling. A suspend it then
+        # asks for is held off by the rig's sleep block from systemd 257
+        # (unless it asks to skip inhibitors, which polkit must allow);
+        # before 257 a block lock did not bind the user who holds it, who
+        # is the desktop's user on a laptop played as its owner
+        # (org.freedesktop.login1(5), "Inhibit()" and "block-weak").
+        return Check(
+            "lid", OK,
+            "the rig's sleep lock holds the lid switch and sleep while the rig is up, so logind does "
+            f"nothing when the lid closes ({said} are not used); {', '.join(holders)} holds the lid "
+            "switch too (a handle-lid-switch inhibitor), so the desktop's own power settings decide "
+            "what closing the lid does. If they suspend, the rig's sleep lock refuses that on systemd "
+            "257 and later (unless the desktop asks logind to skip inhibitors); an older logind lets a "
+            "suspend asked for by the rig's own user through",
+            "to be sure the rig plays on with the lid closed, set the desktop not to suspend on it "
+            "(KDE: System Settings, Power Management, \"When laptop lid closed\"; GNOME: Settings, Power), "
+            f"and check `systemctl --version`; see {LID_GUIDE}",
+        )
     if holders:
         # A desktop program has taken the lid from logind (review of PR
         # #185): what HandleLidSwitch says does not happen; its setting does.
@@ -1042,6 +1264,12 @@ def check_lid(environment: Environment) -> Check:
             f"own power settings decide what closing the lid does, not logind's ({said})",
             "set it in the desktop's power settings (KDE: System Settings, Power Management, "
             f"\"When laptop lid closed\"; GNOME: Settings, Power); see {LID_GUIDE}",
+        )
+    if locked:
+        return Check(
+            "lid", OK,
+            "the rig's sleep lock holds the lid switch and sleep while the rig is up, so closing the lid "
+            f"leaves it playing; once it is down, logind's own settings act again ({said})",
         )
     if any(value in LID_STOPS for _, value in actions):
         return Check(
@@ -1074,6 +1302,47 @@ def check_wifi_power_save(environment: Environment) -> Check:
         return Check("wifi-power-save", UNCHECKED, f"`iw` did not say whether power saving is on for {', '.join(unknown)}",
                      f"iw dev {unknown[0]} get power_save")
     return Check("wifi-power-save", OK, f"Wi-Fi power saving is off ({', '.join(n for n, _ in found)})")
+
+
+def check_power_profile(found: "Look | None", rig: dict[str, Any] | None) -> Check:
+    """The laptop's power profile (Sonny's crackle of 22 Dec: power-saver,
+    the CPU near 1.3 GHz, periods lost though the DSP had time to spare),
+    and what holds it. `found` is `power.look`'s answer, None when no
+    power-profiles daemon answered; `rig` is `describe_rig`'s. A fault only
+    for power-saver with a rig up: the profile the crackle was found in.
+    Any other profile but performance, with a rig up, is said with
+    `power.warning`'s words and remedy. Pure."""
+    from .power import BUS, GUIDE, POWER_SAVER, advice, holders
+    from .rig import POWER_HOLD
+
+    up = bool((rig or {}).get("running"))
+    if found is None:
+        return Check(
+            "power-profile", UNCHECKED,
+            f"no power-profiles daemon answered on the system bus ({BUS}), so the power profile could not be "
+            "read, and a rig cannot hold it at performance",
+            "`powerprofilesctl get` asks by hand; power-profiles-daemon (or tuned-ppd) provides it",
+        )
+    said = f"the power profile is {found.profile} ({holders(found)})"
+    if found.degraded:
+        said += f"; performance runs degraded: {found.degraded}"
+    if not up:
+        return Check("power-profile", OK, f"{said}; a rig holds performance while it is up",
+                     f"see {GUIDE}" if found.profile == POWER_SAVER else "")
+    told = advice(found, child=((rig or {}).get("children") or {}).get(POWER_HOLD))
+    if told is None:
+        return Check("power-profile", OK, f"{said}, with a rig up")
+    if found.profile == POWER_SAVER:
+        return Check("power-profile", FAULT, f"{said}, with a rig up: the sound can crackle", told[1])
+    return Check("power-profile", OK, f"{said}, with a rig up: not performance", told[1])
+
+
+def power_now(rig: dict[str, Any] | None) -> Check:
+    """`check_power_profile` alone, on this machine as it is now: what the
+    agent's /health says of the power profile. Blocks on `busctl`."""
+    from .power import look
+
+    return check_power_profile(look(), rig)
 
 
 def environment_checks(environment: Environment) -> list[Check]:
@@ -1128,6 +1397,16 @@ def _pulse_threads() -> dict[int, tuple[tuple[str, int, int], ...]] | None:
     return {pid: threads_of(pid) for pid in (int(line) for line in result.stdout.split() if line.strip().isdigit())}
 
 
+def lid_now() -> Check:
+    """`check_lid` alone, on this machine as it is now: what the agent's
+    /health says of the lid (B6), without the rest of doctor. Blocks on
+    `busctl`."""
+    actions = _lid_actions()
+    return check_lid(Environment(pw_jack=None, carla=None, jackd_pids=None, fuse2=False,
+                                 sushi_is_appimage=None, lid_actions=actions,
+                                 lid_inhibitors=_lid_inhibitors() if actions is not None else None))
+
+
 def _lid_actions() -> tuple[tuple[str, str], ...] | None:
     """What logind does on the lid closing, by `busctl get-property` (which
     prints `s "suspend"`), or None when it cannot be asked."""
@@ -1166,18 +1445,33 @@ def _lid_inhibitors() -> tuple[str, ...] | None:
                                 capture_output=True, text=True, check=False, timeout=5.0)
     except (OSError, subprocess.SubprocessError):
         return None
-    return lid_inhibitors_from(listed.stdout if listed.returncode == 0 else "") or ("a desktop program",)
+    from .playlog import login_names
+
+    return lid_inhibitors_from(listed.stdout if listed.returncode == 0 else "", login_names()) or (
+        "a desktop program",)
+
+
+# What a holder that names itself by this login's name is called instead
+# (`playlog.login_names`): GNOME's gsd-power gave the user's login as its
+# `who` on the laptop (#349), and the lid's message goes to /health, doctor
+# and the play log.
+LOGIN_SESSION_WHO = "a program of this login's session"
 
 
 _INHIBITOR = re.compile(r'"((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)" "(?:[^"\\]|\\.)*" "((?:[^"\\]|\\.)*)" \d+ \d+')
 
 
-def lid_inhibitors_from(text: str) -> tuple[str, ...]:
+def lid_inhibitors_from(text: str, logins: frozenset[str] = frozenset()) -> tuple[str, ...]:
     """Who holds a block `handle-lid-switch` inhibitor, from `busctl call
     ... ListInhibitors`, which prints `a(ssssuu) N "what" "who" "why"
-    "mode" uid pid ...`. Pure."""
+    "mode" uid pid ...`; one that gives one of `logins` as its name is
+    `LOGIN_SESSION_WHO`, so no login name is said, except the rig's own
+    lock's (a login called `sushi-rig` is still the lock's). Pure."""
+    from .rig import SLEEP_LOCK_WHO
+
     who = []
     for what, name, mode in _INHIBITOR.findall(text):
+        name = LOGIN_SESSION_WHO if name in logins and name != SLEEP_LOCK_WHO else name
         if mode == "block" and "handle-lid-switch" in what.split(":") and name not in who:
             who.append(name)
     return tuple(who)
@@ -1346,6 +1640,9 @@ def gather_environment(root: Path) -> Environment:
     takes = default_takes_dir()
     free, problem = free_bytes(takes)
     stems, rig = _largest_rig(root)
+    # No logind to ask what the lid does is no logind to ask who holds it:
+    # each would wait out its own timeout.
+    lid_actions = _lid_actions()
     return Environment(
         pw_jack=shutil.which("pw-jack"),
         carla=shutil.which("carla"),
@@ -1359,8 +1656,8 @@ def gather_environment(root: Path) -> Environment:
         take_rig=rig,
         models=_models(root),
         pulse_threads=_pulse_threads(),
-        lid_actions=_lid_actions(),
-        lid_inhibitors=_lid_inhibitors(),
+        lid_actions=lid_actions,
+        lid_inhibitors=_lid_inhibitors() if lid_actions is not None else None,
         wifi_power_save=_wifi_power_save(),
     )
 
@@ -1398,6 +1695,7 @@ def run(root: Path, machine_file: Path | None = None,
     # than as a fault in each of them.
     machine_file = machine_file or machine_path(root)
     clients: set[str] = set()
+    guitar: set[str] | None = None
     try:
         spec = MachineSpec.load(machine_file)
     except MachineError as exc:
@@ -1408,6 +1706,7 @@ def run(root: Path, machine_file: Path | None = None,
         checks.append(machine_check(problems, file_name=machine_file.name))
         if not problems:
             clients = interface_clients(spec.role_ports())
+            guitar = role_clients(spec.role_ports(), GUITAR_ROLE)
 
     # Read and parsed inside one try. `pw-dump` exiting 0 with output that is
     # not JSON raises from the parse, not the read, and that used to escape as a
@@ -1427,24 +1726,40 @@ def run(root: Path, machine_file: Path | None = None,
     checks += graph_checks(
         nodes,
         clients,
-        expected_quantum=QUANTUM,
+        expected_quantum=expected_quantum(rig, QUANTUM, state),
         expected_rate=EXPECTED_RATE,
         reason=why,
+        guitar=guitar,
     )
 
-    patchbay_file = patchbay_file or root / "Patchbay" / "rig.qpwgraph"
+    # The patchbay the running rig's qpwgraph loaded, unless one is named
+    # (the rig review's A2: this was the committed v1 file, which no rig of
+    # channels loads).
+    running_file, unloaded, _ = run_patchbay(rig, root)
+    # A file named that is the one the rig loaded gets the advice for it,
+    # not the advice for one made by hand.
+    loaded = patchbay_file is None or (running_file is not None and _same_file(patchbay_file, running_file))
+    if patchbay_file is None:
+        patchbay_file = running_file
 
     def not_compared(reason: str) -> Check:
         """One `unchecked` for a patchbay that could not be compared at all."""
         return Check(
             "patchbay-nodes", UNCHECKED,
-            f"{patchbay_file.name} could not be checked against the graph: "
-            f"{reason or 'no reason given'}",
+            f"{patchbay_file.name if patchbay_file else 'the patchbay'} could not be checked "
+            f"against the graph: {reason or 'no reason given'}",
             "`sushi-rig patchbay check` reports on it on its own",
         )
 
     if dump is None:
         checks.append(not_compared(why))
+    elif patchbay_file is None:
+        checks.append(Check(
+            "patchbay-nodes", UNCHECKED,
+            f"no patchbay was checked against the graph: {unloaded}",
+            "with a rig up, doctor checks the patchbay its qpwgraph loaded; "
+            "`sushi-rig doctor --patchbay FILE` checks a file of your own",
+        ))
     else:
         try:
             # Without the links of a child the rig no longer starts (the
@@ -1460,7 +1775,7 @@ def run(root: Path, machine_file: Path | None = None,
             checks += patchbay_checks(
                 result.missing, result.not_running,
                 file_name=patchbay_file.name, links=len(links), rig=rig, crashed=crashed,
-                state=state,
+                state=state, loaded=loaded,
             )
 
     checks.append(record_check(root, rig, state, list_ports=list_ports))
@@ -1468,4 +1783,5 @@ def run(root: Path, machine_file: Path | None = None,
     checks.append(tap_check(rig, state, tap, (threads_of(pid) or None) if isinstance(pid, int) else None,
                             _realtime_grant((tap or {}).get("agent_pid"))))
     checks += environment_checks(gather_environment(root))
+    checks.append(power_now(rig))
     return checks
