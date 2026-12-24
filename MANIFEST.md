@@ -12452,6 +12452,78 @@ the check before Sushi starts, and a test of a bundle only in the multiarch
 folder. A dated note at its top says so. Its text is otherwise as Sonny
 wrote it, file and line numbers of 19 Nov included. *(2026-12-22)*
 
+**A synth's MIDI input no longer makes it undrivable (#285).** *Before:*
+`probe.is_config_drivable` failed any plugin with an atom port it needs
+connected, and a synth's MIDI input is one, so mda JX10 and DX10 probed not
+drivable and `profile.py` refused controls for any synth. *Now:* an atom
+input that declares `atom:supports midi:MidiEvent` and no other type does
+not count; probe reports these as `midi_atom_inputs`, and `sushi-rig probe
+URI` says so under "config drivable". It is where notes and performance
+messages arrive, which Sushi sends from the track's MIDI connections, and it
+takes no `patch:` or `state:` message; MIDI can still change a synth's sound
+inside it (a Program Change loading one of its presets), which is the
+compiler's to keep off synth channels (#286). Everything
+else the check guards stays: a `patch:writable` or `state:interface` still
+fails a plugin, Calf Monosynth still fails on `state:interface`, and an atom
+input that supports anything beside MIDI, or declares nothing, still counts
+(x42's MIDI delay, which takes `time:Position` too, and x42's tuner). Over
+the manifest four plugins change, all mda: DX10, EPiano, JX10 and Piano.
+Tested against the TTL of Ubuntu 24.04's mda-lv2, calf-plugins and
+x42-plugins as installed (the CI image's), and a JX10 profile, from a frozen
+probe, is accepted, and a profile's `instrument.midi_in` is now a fact,
+checked against `midi_atom_inputs`. The plugin-profile skill says how to
+profile a synth.
+No rig and no profile changed. *(2026-12-24)*
+
+**Synth channels: a MIDI pickup in the machine file, `input: midi` in the
+rig file (#286).** *Before:* a channel played from an audio role and nothing
+else, and the machine file's MIDI devices were controllers, so a pickup had
+nowhere to go. *Now:* a machine file's `type: instrument` entry describes a
+MIDI pickup by its port and mode (`mono`, a MIDI channel per string, the
+six listed in `strings`; or `poly`, one `channel`). A rig's channel with
+`input: midi` and `device:` plays from one, optionally hearing only some of
+its MIDI channels (`midi_channels`, the string split), and its chain starts
+with a synth, with only MIDI effects before it; anything else is refused by
+name. The compiler gives each instrument its own Sushi MIDI input after the
+pedal's and keyboard (`raw_midi: false`) track connections, one per MIDI
+channel heard, and writes which input in `_meta.midi_instruments`. Read from
+Sushi 1.3.0's source, cited in docs/reference/midi.md: a CC is looked up by
+the input it came in on, so the pickup's CC 7 cannot move the FBV's volume
+mapping; a keyboard connection passes notes, bend, aftertouch and the mod
+wheel and never a Program Change, so the pickup's Hardware Mode buttons
+cannot load a synth's own preset (#285's review); and each note keeps its
+MIDI channel into the LV2 plugin. The agent links the pickup to its input,
+as it does the pedal, not the patchbay, which links audio alone; a missing
+pickup is a fault and the rig plays on, and so is one the machine file stops
+describing after `up`, the pedal kept as it was. A take records a synth channel's
+sound with no dry tap. A sound reference's hash takes in `device` and
+`midi_channels`, which Sushi's part of a render reads; no existing hash
+changes. Run offline with Sushi 1.3.0's release AppImage: the
+frozen example rig (`tool/tests/fixtures/synth/`, a guitar, a pad and a
+transposed bass split by string) loads with its connections, and JX10 sounds
+a note on a track with no audio input; Sushi's MIDI routing itself cannot
+run offline and is unheard. The pickup's port is a placeholder until it
+arrives: docs/reference/machine-file.md, "When the pickup arrives", has the
+lines Sonny adds. No machine file, rig or patchbay changed. *(2026-12-24)*
+
+**Flaky tests on master: a signal missed between `ready` and a sleep.**
+test_procs' children that handle a signal printed `ready`, then slept
+60 s. A signal that landed between the two was taken by CPython's C
+handler, and the Python handler ran only once the sleep had ended, 60 s
+later: the stop moved on to SIGTERM or SIGKILL with a member that would
+have acted on SIGINT, and the test failed on its exit status or its note
+of the signals it had. Sent at once after `ready`, SIGINT was missed 11
+times in 40 on 3.14 (CI runs it) and 0 in 100 on 3.13; sent 0.2 s after,
+never. Each stuck child sat in `nanosleep` with nothing pending. The
+children now wait in 50 ms sleeps (`HANDLED_WAIT`), so a handler runs
+within 50 ms; only tests changed, and their claims are as they were. The
+five tests with such a child failed 17 runs in 100 under load before
+(the stopped-member ones 3 and 12 in 20, a step waited out 2 in 20), and
+passed 200 in 200 under load after. The rig's own processes have no such
+wait: the recorder looks at its stop flag every 0.2 s, and the
+supervisor's `HOLDER` leaves SIGINT and SIGTERM to the kernel.
+*(2026-12-24)*
+
 **A prompt for the day the pickup arrives (#284).** *Before:* the checks the
 TriplePlay Express needs on its first day were three lists in different places:
 #284's day-it-arrives steps, the machine file's steps for adding an

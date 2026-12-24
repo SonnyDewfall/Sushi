@@ -26,9 +26,16 @@ Terms used here:
   keyboard or the MPD218's pads, with the FBV on a second port for the pedal.
   It doesn't need the pickup, so the rig side is proven before the pickup
   arrives.
-- **One known blocker:** today's plugin probe marks every synth not drivable
-  from the page (see [below](#synths-in-sushi-what-is-already-known)), so
-  programming a synth on the page needs a change to the probe first.
+- **The probe's blocker is gone (#285, 2026-12-24):** the probe used to mark
+  every synth not drivable from the page (see
+  [below](#synths-in-sushi-what-is-already-known)); an atom input that carries
+  only MIDI no longer counts against a plugin, so mda JX10 and DX10 are
+  drivable and a synth can have a profile.
+- **Synth channels are built (#286, 2026-12-24),** waiting for the pickup:
+  the `instrument` device in the machine file, `input: midi` channels with a
+  string split in the rig file, and the compile. They load in Sushi 1.3.0
+  offline, and JX10 plays on one. What is left to hear on the day is in
+  [MIDI, Open until the pickup is here](../reference/midi.md#open-until-the-pickup-is-here).
 
 ## The pickup: Fishman TriplePlay Express
 
@@ -159,6 +166,10 @@ MIDI input was never used, and nothing was heard.**
   exception for an input that only carries MIDI before any synth can be
   programmed on the page. A synth that also implements `state:interface` or
   `patch:writable` would still fail.
+  *Done (#285, 2026-12-24):* an atom input declaring `atom:supports
+  midi:MidiEvent` and nothing else no longer counts
+  ([plugins.md](../reference/plugins.md)). JX10 and DX10 now probe drivable;
+  Calf Monosynth still fails on `state:interface`.
 - **MIDI does not cross tracks inside Sushi.** Each synth channel must get its
   notes from Sushi's MIDI input, through the config, not from another track.
 - **A plugin's MIDI output reaches only the next plugin on the same track.**
@@ -194,9 +205,11 @@ The architecture extends the rig's existing parts:
      synth channel's track.
    - Keeps the pedal's mappings on the pedal's own port, so the pickup can
      never trigger them by accident (it may send CCs too).
-4. **The patchbay** links the pickup to its Sushi input, as it is meant to
-   link the pedal. That link is unverified for the pedal too: see
-   [MIDI, Not yet verified](../reference/midi.md#not-yet-verified-on-the-rig).
+4. **The agent** links the pickup to its Sushi input, as it links the pedal
+   (#210: the patchbay links audio alone, and the pedal's link moved to the
+   agent). That link has been shown only against a stand-in for alsa-midi,
+   for the pedal too: see
+   [MIDI, Linking the pedals](../reference/midi.md#linking-the-pedals-to-sushi-210).
 5. **The probe** gets an exception for a synth's MIDI input (above), so a
    synth can be drivable.
 6. **The page** shows a synth channel like any other: the synth's card first,
@@ -243,8 +256,12 @@ None of these has been heard on the rig.
 - **mda DX10, or another FM synth,** for an FM bass with a different
   character.
 - A bass layer usually wants the notes an octave down. Sushi's transposer in
-  front of the synth (untested) or the synth's own octave setting would do
-  that.
+  front of the synth or the synth's own octave setting would do that. The
+  transposer's `transpose` runs from -24 to +24 semitones, and a rig file's
+  value is Sushi's normalised 0 to 1 over that range, so an octave down is
+  0.25 (Sushi 1.3.0's src/plugins/transposer_plugin.cpp:39-46, linear by
+  src/library/plugin_parameters.h:143-149). It loaded and played in front of
+  DX10 offline (#286); its pitch was not measured reliably.
 
 **Getting them:** the mda synths are already handled. According to their
 download pages (not checked), Surge XT and sfizz publish Linux builds with LV2.
@@ -308,11 +325,11 @@ guitar's audio, not a hex pickup), pluck to synth note was:
 2. **The pickup's day-one check,** above. If its settings are needed from
    Linux, add the control-app steps after it.
 3. **Build:**
-   - the probe's exception for a synth's MIDI input;
-   - the `instrument` device;
-   - `input: midi` channels with MIDI-channel filters;
-   - the compile;
-   - the patchbay;
+   - the probe's exception for a synth's MIDI input (done, #285);
+   - the `instrument` device (done, #286);
+   - `input: midi` channels with MIDI-channel filters (done, #286);
+   - the compile (done, #286);
+   - the pickup's link to Sushi, by the agent (done, #286; unheard);
    - the page's synth channel;
    - profiles for the first synths;
    - a first synth rig: a pad and a plucked bass, with a dry guitar channel.
@@ -325,10 +342,16 @@ guitar's audio, not a hex pickup), pluck to synth note was:
   This decides how much programming on the page is possible.
 - **Polyphony limits.** Does a synth need its own polyphony limit, so CPU stays
   bounded on big chords?
-- **A missing pickup.** What should a synth rig do when its pickup isn't
-  plugged in? A pedal the running rig needs shows its port as `waiting` and the
-  agent's MIDI as `failed`, so the rig shows a fault but plays on. The pickup
-  would most likely do the same.
+- **A missing pickup** (settled, #286): as a pedal the running rig needs,
+  its port shows `waiting` and the agent's MIDI `failed`, so the rig shows a
+  fault and plays on.
+- **A Program Change reaching a synth** (kept off, #286). In Hardware Mode
+  the pickup's buttons send Program Changes (#284), and a synth may load one
+  of its own presets on one, behind its knobs. The compiler's keyboard
+  connections pass none to a synth (Sushi 1.3.0's source:
+  [MIDI](../reference/midi.md#synth-channels-a-midi-pickup-286)). What JX10
+  or DX10 does with one has not been tried. Sushi's offline config cannot
+  send a Program Change, and it matters only if one is ever passed on.
 
 ## Sources
 
