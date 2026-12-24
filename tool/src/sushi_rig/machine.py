@@ -326,6 +326,11 @@ class MachineSpec:
             # Sushi and the tuner the rig then ran.
 
         problems += self._controller_problems()
+        # A controller's label (#408), whatever its type: apart from
+        # `_controller_problems`, which checks each type's own keys.
+        for name, spec in (self.controllers if isinstance(self.controllers, dict) else {}).items():
+            if isinstance(spec, dict):
+                problems += [f"controller {name!r}: {p}" for p in _label_problems(spec)]
         problems += self.recorder_problems()
         return problems
 
@@ -378,7 +383,6 @@ class MachineSpec:
                 problems.append(f"{where}: channel must be 0 to 15 as Sushi counts it, or all (got {channel!r})")
             if "port" in spec and not isinstance(spec["port"], str):
                 problems.append(f"{where}: port must be the MIDI port's name as PipeWire lists it")
-            problems += [f"{where}: {p}" for p in _label_problems(spec)]
             controls = spec.get("controls")
             if not isinstance(controls, dict) or not controls:
                 problems.append(f"{where}: controls must be a mapping of control name to what it sends")
