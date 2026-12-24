@@ -12541,3 +12541,37 @@ costs about 0.1 ms beside a compile's 11 to 23 ms (11 frozen rigs on the
 frozen laptop file). Tested against the real compile and patchbay with a
 fake Sushi; not tried on the rig.
 *(2026-12-24)*
+
+**What the tool needs of elkpy's insides is in one place, checked against
+the elkpy installed (#214).** *Before:* closing a connection
+(`live.close_controller`) read and wrote elkpy's notification thread, loop,
+`_async`, `tasks` and `_parent` and each sub-controller's `_parent`; the
+print filter (`live.quiet_elkpy`) gave a list of elkpy's modules a `print`
+of their own; and `live._controller` put `Confirmations` in place of
+`command_responses`. elkpy 1.3.0 offers no public way to do any of the
+three. Their tests use fakes built to 1.3.0's shape, so an elkpy that
+changed would have left them green. *Now:* those reads and writes are
+`elkpy_seam`'s alone, and `live` calls it; nothing else in `tool/src`
+touches a private name of elkpy's or its stubs (searched). At run time the
+seam does less, and never raises, on an elkpy it does not fit.
+`tests/test_elkpy_seam.py` reads the installed elkpy, its objects and its
+source: the version must be one the seam was read against (1.3.0); a real
+connection must have every attribute the seam reads, and once closed must
+be freed with the cyclic collector off; the modules that call `print` must
+be exactly the ones given one; and elkpy must use `command_responses` by
+storing, `.get` and `.pop` alone, the three `Confirmations` overrides. With
+the seam made to leave a back-reference and to miss a printing module, the
+tests fail on both. Run against elkpy 1.4.0 (Python 3.12), they fail two
+ways, recorded in the dependencies page: what a move of the pin would have
+to fit first. The rig container (Python 3.12) found a cycle the seam's test
+names and `disarm` does not reach: a cancelled task of elkpy's keeps its
+`CancelledError`, whose traceback holds `close_controller`'s frame, and so
+the controller, while grpc's call holds the task. `close_controller` now
+takes each cancelled task's error off it once they are done; the test
+fails on 3.12 without that and passes with it, with grpcio 1.85.4 and
+1.86.1 alike, and 3.13 never kept it. And an elkpy the seam does not fit is no
+longer quiet: the first connection of a process says, once, on stderr, an
+elkpy not in the versions it was read against and what of it is missing,
+and /health carries it (`agent.elkpy`), since a close the seam cannot finish
+leaves a connection's descriptors behind. Like every elkpy test they skip without elkpy, and CI's 3.14
+leg and the rig container fail on such a skip. *(2026-12-24)*

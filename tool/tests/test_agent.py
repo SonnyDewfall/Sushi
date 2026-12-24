@@ -3957,3 +3957,16 @@ def test_the_cli_on_this_machine_can_name_a_model_by_path():
     status, _ = call(agent, "POST", "/rig/up", json={"config_name": "x", "amp_model": "/m/M.nam"})
     assert status == 200, "a TestClient is a loopback peer"
     assert runner.calls == [["up", "x", "--amp-model", "/m/M.nam"]]
+
+
+def test_health_says_whether_the_elkpy_installed_is_the_one_the_tool_was_read_against(monkeypatch):
+    """#403's review: `agent.elkpy` is `live.elkpy_fit`, None before the
+    process's first connection, else what of elkpy the seam does not fit."""
+    from sushi_rig import live
+
+    agent = Agent(describe=lambda: {"running": False})
+    monkeypatch.setattr(live, "_elkpy_fit", None)
+    assert call(agent, "GET", "/health")[1]["agent"]["elkpy"] is None
+    monkeypatch.setattr(live, "_elkpy_fit", ["elkpy 9.9 is installed, and the tool was read against 1.3.0 only"])
+    assert call(agent, "GET", "/health")[1]["agent"]["elkpy"] == [
+        "elkpy 9.9 is installed, and the tool was read against 1.3.0 only"]
