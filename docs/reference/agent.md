@@ -81,6 +81,10 @@ curl localhost:8029/takes            # the takes, newest first, each with take c
 curl -O localhost:8029/takes/riff-idea/master.wav   # one file of a take, read-only; ?download=1 to save it (#139)
 curl -X POST localhost:8029/takes/open   # open the takes folder in this machine's file manager; loopback only (#189)
 curl localhost:8029/machine/roles    # the machine file's roles: ports, the widths each can feed, who uses each
+curl localhost:8029/devices          # this machine's devices and ports from one pw-dump, which role names each, what is not plugged in (#408)
+curl localhost:8029/machine          # the machine file as data, and the hash a save sends back (#408)
+curl -X POST localhost:8029/layout/check -d '{"rig": {...}, "machine": {"roles": {"usb-mic": {"ports": ["RØDE NT-USB Mini:capture_MONO"], "mono_to_stereo": true}}}}'   # does it fit Sushi; writes nothing
+curl -X POST localhost:8029/machine -d '{"hash": "<from GET /machine>", "roles": {"guitar-in": {"ports": ["Audient iD14:capture_AUX0"], "mono_to_stereo": true, "label": "iD14 input 1", "kind": "instrument"}}}'   # the Save
 curl localhost:8029/rigs/guitar_vocal/channels                      # a rig file's channels, as the file has them
 curl -X POST localhost:8029/rigs/new -d '{"name": "two-guitars", "channels": [{"name": "clean", "input": "guitar-in", "width": "mono"}, {"name": "dirty", "input": "guitar-in", "width": "stereo", "from": {"rig": "electric_board", "channel": "board"}}]}'
 curl -X POST localhost:8029/rigs/guitar_vocal/channels/add -d '{"name": "keys", "input": "vocal-in", "width": "stereo"}'
@@ -1636,6 +1640,47 @@ page and played after the restart it offers has been done (a vocal channel on
 electric-chorus-2, at Sonny's word; MANIFEST, 2026-11-14). `POST /rigs/new` and
 a channel's input change are not recorded as run against a live Sushi: the
 rigs they write are shown to compile and wire as `up --rig` would.
+
+## Setting up inputs and devices (#408)
+
+The set-up screens' four routes (agent.py's set-up block; decisions in
+iosetup.py; design and the screens still to build in
+`docs/design/io-setup.md`).
+
+- `GET /devices` reads one `pw-dump` and lists this machine's devices and
+  their physical ports, each with the roles and controllers of the machine
+  file that name it, and gives every role and controller with whether its
+  port is plugged in. Unplugged is a warning, never a refusal. Without
+  PipeWire the roles still come back, with `devices` null and
+  `graph_error` saying why. `options` are the set-up screens' dropdown
+  lists: the roles a channel can come from, those the master can go to,
+  and what a port can be named as.
+- `GET /machine` gives the machine file's roles and controllers and a
+  `hash` of the file as read.
+- `POST /layout/check` takes an edit of the machine file and, optionally,
+  a rig file's data, and answers whether they fit Sushi's 8 inputs, 8
+  outputs and 32 tracks, with which input and output each track takes. The
+  rig is compiled and wired as `up --rig` would compile and wire it, so a
+  refusal is the compiler's own words. Writes nothing.
+- `POST /machine` is the Save, the only route that writes the machine file.
+  It takes the same edit and the `hash`. A role's edit patches it: what it
+  gives changes, null takes a key away, the rest is kept. It refuses (409,
+  `problems`, nothing written) a file changed since it was read (`stale`),
+  a save while the agent is busy (`busy`), and (`machine`) an edit `machine
+  check` would refuse, a role taken away that a rig of config/rigs/ still
+  uses, a role rewired (its ports, `mono_to_stereo` or `kind`) so that a
+  rig naming it would no longer compile and wire, said with the rig's name
+  in the compiler's words, a role taken away or rewired while a rig file
+  will not read, and, when a graph can be read, a kind its ports'
+  direction contradicts. `POST /layout/check` says the same before Save.
+  It keeps every comment and every key it does not edit. A running rig
+  keeps its wiring until it is next started, reloaded or switched, each of
+  which reads the machine file as saved.
+
+A role may now carry `label` (what the screens show; at most 40
+characters, one line, no tab or other control character) and `kind` (`instrument`, `mic` or `output`), and a
+controller a `label`. `machine check` checks both; the compiler and the
+patchbay never read them.
 
 ## Assigning a pedal
 
