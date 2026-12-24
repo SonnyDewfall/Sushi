@@ -240,3 +240,76 @@ def test_a_new_run_seeds_each_channel_amp_again(tmp_path):
     world.state["started_at"] = "2026-12-24T11:00:00+00:00"  # a restart replayed the config
     _, body = call(agent, "GET", "/channels/in1-amp/amp")
     assert (by_name(body)["Output Lvl"]["value"], by_name(body)["Output Lvl"]["source"]) == (6.0, "replayed")
+
+
+# --- POST /channels/<name>/amp/restart -------------------------------------------
+
+class _Held:
+    ready, stopping = True, False
+
+
+class FakeSupervisor:
+    """What the agent asks of a supervisor for a channel amp's restart."""
+
+    def __init__(self, result=None):
+        from sushi_rig.supervisor import AmpRestart
+
+        self.held = _Held()
+        self.calls = []
+        self.result = result or AmpRestart(True, pid=77)
+        self.crashed, self.problems = [], []
+
+    async def restart_channel_amp(self, channel, values):
+        self.calls.append((channel, values))
+        return self.result
+
+    def describe(self, rig=None):
+        return {}
+
+
+def restart_agent(tmp_path, result=None, world=None, models=("in1-amp",)):
+    for name in models:
+        (tmp_path / "amp" / "models").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "amp" / "models" / f"{name}.nam").write_text("{}")
+    world = world or World()
+    supervisor = FakeSupervisor(result)
+    agent = Agent(root=tmp_path, describe=world.described, switching=world.switching(),
+                  carla=FakeCarla().carla(), channel_carla=world.channel_carla, run=_runner, supervisor=supervisor)
+    return agent, world, supervisor
+
+
+def test_a_dead_channel_amp_is_restarted_alone_with_the_knobs_last_sent(tmp_path, capsys):
+    """Its Carla being dead is the point, so `carla_down` is no refusal here;
+    nothing goes into Undo's log."""
+    agent, world, supervisor = restart_agent(tmp_path, world=World(alive=False))
+    (status, body), (_, log) = calls(agent, ("POST", "/channels/in1-amp/amp/restart", {}), ("GET", "/live/log", {}))
+    assert status == 200 and body["ok"] and body["pid"] == 77, body
+    assert supervisor.calls == [("in1-amp", {"Input Lvl": -2.0, "Output Lvl": 6.0})]
+    assert "channel in1-amp's amp plays in1-amp.nam again" in body["message"]
+    assert "ITS SOUND STOPS" in capsys.readouterr().err
+    assert log["log"] == []
+
+
+def test_a_channel_amp_restart_is_refused_before_the_supervisor_for_a_missing_model_or_no_amp(tmp_path):
+    agent, _, supervisor = restart_agent(tmp_path, models=())
+    status, body = call(agent, "POST", "/channels/in1-amp/amp/restart")
+    assert (status, body["code"]) == (409, "model_missing"), body
+    status, body = call(agent, "POST", "/channels/in1-dry/amp/restart")
+    assert (status, body["code"]) == (404, "no_channel_amp"), body
+    assert supervisor.calls == []
+
+
+def test_a_channel_amp_restart_that_fails_is_502_with_what_became_of_the_channel(tmp_path):
+    from sushi_rig.supervisor import AmpRestart
+
+    failed = AmpRestart(False, "channel in1-amp's amp did not come back (x): channel in1-amp is playing DRY",
+                        restored=False, code="did_not_start")
+    agent, _, _ = restart_agent(tmp_path, result=failed)
+    status, body = call(agent, "POST", "/channels/in1-amp/amp/restart")
+    assert (status, body["code"]) == (502, "did_not_start") and "playing DRY" in body["reason"]
+
+
+def test_a_channel_amp_restart_needs_a_rig_this_agent_holds(tmp_path):
+    agent, _ = channel_agent(tmp_path)
+    status, body = call(agent, "POST", "/channels/in1-amp/amp/restart")
+    assert (status, body["code"]) == (409, "not_held"), body

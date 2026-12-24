@@ -218,3 +218,31 @@ def test_a_carla_given_a_name_and_port_already_taken_is_caught_by_the_checks(ser
             f"JACK gave the second the same names: {sorted(new)}")
     finally:
         _stop_group(pgid)
+
+
+def test_a_channel_carla_started_again_from_its_plan_gets_its_own_names_and_port_back(server, amps):
+    """#128 part 4: `Supervisor.restart_channel_amp` starts a channel's Carla
+    again from its plan, by `rig.start_child`, the command and environment
+    `up` gave it. Killed and started again so while the other plays, it
+    comes back as itself: its client's ports, its OSC port held by it, and
+    nothing of the other moved. Not shown: the supervisor's steps around it
+    (dry links, qpwgraph's links), which are test_supervisor.py's, with a
+    stand-in Carla."""
+    entries, children, tmp_path = amps
+    first = _start(children["amp-in1-amp"], tmp_path, group=None)
+    pgid = first.pid
+    try:
+        second = _start(children["amp-in2-amp"], tmp_path, group=pgid)
+        _wait(lambda: _ready(server, entries), "both Carlas' ports and OSC")
+        first.kill()
+        first.wait(timeout=10)
+        _wait(lambda: not any(p.startswith("NAM-in1-amp:") for p in _ports(server)), "the first amp's ports to go")
+        again = _start(children["amp-in1-amp"], tmp_path, group=pgid)
+        _wait(lambda: _ready(server, entries), "the restarted Carla's ports and OSC")
+        procs = {"amp-in1-amp": again, "amp-in2-amp": second}
+        assert amp_group.port_problems(entries, _ports(server)) == []
+        assert _osc(entries, procs) == [], "each OSC port held by its own Carla"
+        _replay_amp(entries[0]["values"], port=entries[0]["osc_port"], engine=entries[0]["engine"])
+        assert second.poll() is None and again.poll() is None
+    finally:
+        _stop_group(pgid)

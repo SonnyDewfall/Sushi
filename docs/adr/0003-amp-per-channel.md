@@ -345,14 +345,26 @@ names and ports, one killed left the other with both, and a third given the
 first's name and port came up as `Carla-in1-amp.01/NAM-in1-amp` on port
 22761, which the checks named. Not run on PipeWire or the rig.
 
-**The agent, the live switch and save.**
-- The amp routes take the channel: `/channels/<name>/amp`. The plain `/amp`
-  routes stay as the rig-level amp's, or the only amp's.
-- Each amp's state is held on its own.
-- A model change restarts that channel's Carla alone.
-- `_amp_plan` diffs each amp on its own: a parameter is a live step, a
-  model change is a restart of that amp.
+**The agent, the live switch and save** (part 4).
+- The amp routes take the channel: `GET /channels/<name>/amp`, `POST
+  /channels/<name>/amp/parameter` and `/restart`. The plain `/amp` routes
+  stay as the rig-level amp's, or the only amp's. A channel with no amp of
+  its own is 404 `no_channel_amp`, saying whether it is behind the shared
+  amp, set to no amp, or not a channel.
+- Each amp's state is held on its own: what the agent last sent its Carla,
+  seeded per run from its `_amps` entry. Its changes are logged as op
+  `channel_amp`, which Undo takes back.
+- A restart starts that channel's Carla alone, on the model it plays, from
+  its plan: its dry links go first, its own links are waited for, and the
+  other channels play on.
+- `_amp_plan` diffs each amp on its own: a parameter is a live step to that
+  channel's Carla; a model change, or a channel gaining or losing its own
+  amp, is a restart of the rig, each said by channel.
 - Save writes each channel's values into its own `amp:`.
+- Not built: a model change of one channel's amp alone. The state file
+  records only the shared amp's model, so `restart` would bring the old one
+  back; a channel's model is changed in its rig file. A take carries the
+  channel amps as compiled, not as last sent: the recorder takes one amp.
 
 ## Consequences
 
@@ -380,7 +392,8 @@ first's name and port came up as `Carla-in1-amp.01/NAM-in1-amp` on port
      committed rig;
   2. the patchbay, `amp.prepare` and the process group (done; "Starting
      them" above);
-  3. the agent, the live switch and save;
+  3. the agent, the live switch and save (part 4, but for a channel's
+     model change alone);
   4. the desk, after #318.
 - **For Sonny, on the rig:**
   - measure the CPU of two NAMs at the rig's quantum with `sushi-rig top`;
