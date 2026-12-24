@@ -26,7 +26,7 @@ from typing import Any
 # that is silently wired to the wrong place.
 SCHEMA_VERSION = 1
 
-_KNOWN_KEYS = ("schema_version", "interface", "roles", "controllers")
+_KNOWN_KEYS = ("schema_version", "interface", "roles", "controllers", "recorder")
 _ROLE_KEYS = ("ports", "mono_to_stereo")
 _CONTROLLER_KEYS = ("type", "port", "channel", "controls")
 MIDI_MAX = 127
@@ -53,15 +53,28 @@ BEHAVIOURS = ("momentary", "single", "latching")
 #   setlist's next song, once there are setlists);
 # - `mute-all`: the master out to the monitors muted, or unmuted, a toggle;
 #   the takes keep recording each channel;
+# - `keep`: Keep that (#225): the last `keep_seconds` the recorder holds,
+#   saved as a take, named and checked like any other; does nothing but say
+#   so while the machine file's `recorder: keep` is off;
 # - `previous-rig`: back one rig, stopping at the first. What A did before
 #   #224, kept so that a machine file written then still loads and does what
 #   it says; machines/example.yaml no longer gives it.
 #
 # `next-rig`, what B said before #224, is `next` by another name
 # (`JOB_ALIASES`): read as `next` everywhere past the file.
-JOBS = ("next", "mute-all", "previous-rig")
+JOBS = ("next", "mute-all", "keep", "previous-rig")
 JOB_ALIASES = {"next-rig": "next"}
 _MODEL_KEYS = ("kind", "behaviour", "range", "job")
+
+# Keep that (#225): the recorder's rolling buffer of what was just played,
+# set by the machine file's `recorder:` (`keep`, `keep_seconds`), since what
+# it costs is this machine's memory. `off`, the default, holds nothing and
+# opens no JACK client: the recorder costs nothing until a take, as before.
+# `mix` holds the master alone, `stems` every stem a take records.
+KEEP_MODES = ("off", "mix", "stems")
+KEEP_SECONDS = 90
+KEEP_SECONDS_RANGE = (60, 120)
+_RECORDER_KEYS = ("keep", "keep_seconds")
 
 
 def job_of(written: Any) -> Any:
@@ -97,6 +110,9 @@ class MachineSpec:
     # venue, so a rig names a control (`expression`, `switch_a`) and the
     # machine file says what that control sends.
     controllers: Any = field(default_factory=dict)
+    # The recorder's settings (#225): `keep` and `keep_seconds`, Keep that's
+    # buffer. None when the file has no `recorder:`, which is keep off.
+    recorder: Any = None
     # Keys the schema does not define. Kept so validate() can name them — a
     # misspelt `role:` would otherwise load as a machine with no roles.
     unknown_keys: list[str] = field(default_factory=list)
@@ -131,6 +147,7 @@ class MachineSpec:
             interface=raw.get("interface"),
             roles=raw.get("roles", {}),
             controllers=raw.get("controllers", {}),
+            recorder=raw.get("recorder"),
             unknown_keys=[str(k) for k in raw if k not in _KNOWN_KEYS],
             duplicate_keys=_duplicate_keys(tree),
             source=Path(path),
@@ -271,7 +288,38 @@ class MachineSpec:
             # Sushi and the tuner the rig then ran.
 
         problems += self._controller_problems()
+        problems += self.recorder_problems()
         return problems
+
+    def recorder_problems(self) -> list[str]:
+        """Every way `recorder:` could be wrong (#225), by name."""
+        if self.recorder is None:
+            return []
+        if not isinstance(self.recorder, dict):
+            return [f"recorder must be a mapping with keep and keep_seconds (got {self.recorder!r})"]
+        problems = [f"recorder: unknown key {key!r} (expected {', '.join(_RECORDER_KEYS)})"
+                    for key in self.recorder if key not in _RECORDER_KEYS]
+        keep = self.recorder.get("keep", "off")
+        if keep is not False and keep not in KEEP_MODES:
+            problems.append(f"recorder: keep must be off, mix or stems (got {keep!r}): mix keeps the "
+                            "master alone, stems every stem a take records")
+        seconds = self.recorder.get("keep_seconds", KEEP_SECONDS)
+        low, high = KEEP_SECONDS_RANGE
+        if type(seconds) is not int or not low <= seconds <= high:
+            problems.append(f"recorder: keep_seconds must be a whole number of seconds from {low} to "
+                            f"{high} (got {seconds!r})")
+        return problems
+
+    def keep_setting(self) -> tuple[str, int]:
+        """`(keep, keep_seconds)`: what Keep that holds on this machine
+        (#225), `("off", KEEP_SECONDS)` when the file says nothing. YAML
+        reads a bare `off` as false, which is off too. For a file that has
+        passed `validate()`; one that has not is off, since a buffer of a
+        size the file does not say cleanly is not one to guess at."""
+        if self.recorder_problems() or not isinstance(self.recorder, dict):
+            return "off", KEEP_SECONDS
+        keep = self.recorder.get("keep", "off")
+        return ("off" if keep is False else keep), self.recorder.get("keep_seconds", KEEP_SECONDS)
 
 
     def _controller_problems(self) -> list[str]:
@@ -365,7 +413,7 @@ class MachineSpec:
 
     def steppers(self) -> dict[str, dict[str, Any]]:
         """Every controller with a control that has a job (`JOBS`: next,
-        mute-all, previous-rig), as `controller(name)` describes it, by name:
+        mute-all, keep, previous-rig), as `controller(name)` describes it, by name:
         what the agent listens to on every rig, whatever the rig's own map.
         Only valid after `validate()` returned nothing about controllers."""
         found = {}
@@ -410,7 +458,7 @@ class MachineSpec:
 
 # A job in a word or two, as the page says it (rig.js's JOB_WORDS) and the
 # compiler's warning for a rig file's line on a switch that has one (#266).
-JOB_WORDS = {"next": "Next", "mute-all": "Mute all", "previous-rig": "Previous"}
+JOB_WORDS = {"next": "Next", "mute-all": "Mute all", "keep": "Keep that", "previous-rig": "Previous"}
 
 
 def _sends(sends: dict[str, Any]) -> tuple[str, int]:

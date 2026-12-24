@@ -121,12 +121,13 @@ def world(runtime, tmp_path, monkeypatch):
                           amp_model=amp_model, visualiser_tap=visualiser_tap))
         return state["launch"](config_name, visualiser_tap_requested=visualiser_tap)
 
-    def start_qpwgraph(child, root, env, logs, process_group=None):
+    def launch_qpwgraph(child, root, env, logs, process_group=None):
         return spawner(child["command"], cwd=root, env=env, log=logs / "qpwgraph.log",
                        process_group=process_group)
 
     made = World(
-        prepare=prepare, spawn=spawner, start_qpwgraph=start_qpwgraph,
+        prepare=prepare, spawn=spawner, launch_qpwgraph=launch_qpwgraph,
+        keep_qpwgraph=lambda proc, *a, **k: proc,
         sushi_ready=lambda alive: True,
         link_problems=lambda plan, root, running, rig_run: [],
         replay_amp=lambda values: None, shutdown_steps=QUICK_STEPS, watch_interval=0.05,
@@ -632,6 +633,284 @@ def test_a_failed_start_does_not_list_the_sleep_locks_exit_beside_its_cause(worl
 
 
 # --------------------------------------------------------------------------- #
+# The power hold (Sonny's crackle of 22 Dec)
+# --------------------------------------------------------------------------- #
+
+# A stand-in for `powerprofilesctl launch` and the daemon behind it. The
+# daemon is a folder: `base` is the profile set by hand, each `hold-<pid>`
+# a hold its holder took. The daemon's interface says a hold lasts "until
+# either the caller quits, "ReleaseProfile" is called, or the
+# "ActiveProfile" is changed by the user" (power.py), so a hold counts only
+# while its holder runs (`ppd_look`), and a change by hand drops them all
+# (`set_by_hand`). No folder is no daemon; a `refuse` file is polkit
+# refusing the hold. Both exit at once, as `powerprofilesctl` does when
+# HoldProfile fails, before running its command.
+FAKE_POWERPROFILESCTL = """
+import json, os, sys, time
+daemon = sys.argv[1]
+if not os.path.isdir(daemon):
+    sys.stderr.write("GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown\\n")
+    sys.exit(1)
+if os.path.exists(os.path.join(daemon, "refuse")):
+    sys.stderr.write("GDBus.Error:org.freedesktop.DBus.Error.AccessDenied\\n")
+    sys.exit(1)
+with open(os.path.join(daemon, f"hold-{os.getpid()}"), "w") as f:
+    json.dump({"app": "sushi-rig", "profile": "performance", "reason": "a rig is up"}, f)
+time.sleep(3600)
+"""
+
+
+def _running(pid: int) -> bool:
+    """Whether `pid` runs: not gone, and not a zombie nobody has reaped."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return False
+
+
+def ppd_look(daemon: Path):
+    """What the stand-in daemon answers, as `power.look` would read it:
+    the holds whose holder still runs, and the profile they make (a
+    power-saver hold wins, as the daemon's interface says)."""
+    from sushi_rig import power
+
+    holds = tuple(power.Hold(**json.loads(f.read_text())) for f in sorted(daemon.glob("hold-*"))
+                  if _running(int(f.name.removeprefix("hold-"))))
+    base = (daemon / "base").read_text()
+    profiles = {h.profile for h in holds}
+    active = "power-saver" if "power-saver" in profiles else "performance" if profiles else base
+    return power.Look(active, holds)
+
+
+def set_by_hand(daemon: Path, profile: str) -> None:
+    """`powerprofilesctl set <profile>`: every hold dropped, its holder left running."""
+    (daemon / "base").write_text(profile)
+    for hold in daemon.glob("hold-*"):
+        hold.unlink()
+
+
+def _with_power_hold(world, base: str = "power-saver", *, daemon: bool = True) -> Path:
+    """The world's launches plan the sleep lock and the power hold, as
+    `prepare_launch` does, and its `powerprofilesctl` is the stand-in,
+    over a daemon whose profile set by hand is `base` (none at all when
+    not `daemon`). The daemon's folder."""
+    folder = world.root / "ppd"
+    if daemon:
+        folder.mkdir()
+        (folder / "base").write_text(base)
+    launch = world.state["launch"]
+    world.state["launch"] = lambda name="t", **over: launch(name, children=plan_children(
+        world.root, world.root / "config" / "t.json", sleep_lock=True, power_hold=True), **over)
+    world.spawner.scripts["powerprofilesctl"] = [sys.executable, "-c", FAKE_POWERPROFILESCTL, str(folder)]
+    return folder
+
+
+async def _held_until(what, timeout: float = 5.0):
+    """`what()` once it is truthy, or its last answer after `timeout`."""
+    deadline = time.monotonic() + timeout
+    while not (said := what()) and time.monotonic() < deadline:
+        await asyncio.sleep(0.02)
+    return said
+
+
+def test_the_power_hold_holds_performance_while_the_rig_is_up_and_down_puts_back_what_was_set(world):
+    """Up holds performance, in the rig's own group, after the sleep lock;
+    `down` lets it go with the rest, not as a crash, and the profile set
+    before (power-saver, as Sonny's laptop was) is back."""
+    daemon = _with_power_hold(world, "power-saver")
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        held = supervisor.held
+        hold = held.children["power-hold"].proc
+        in_group = os.getpgid(hold.pid) == held.pgid
+        during = await _held_until(lambda: ppd_look(daemon).profile == "performance" and ppd_look(daemon))
+        stopped = await supervisor.down()
+        after = await _held_until(lambda: ppd_look(daemon).profile == "power-saver" and ppd_look(daemon))
+        return outcome, in_group, during, stopped, after, list(supervisor.crashed), supervisor.power_hold_lost
+
+    outcome, in_group, during, stopped, after, crashed, lost = run(go())
+    assert outcome.ok, outcome
+    assert world.spawner.commands()[:4] == [sys.executable, "systemd-inhibit", "powerprofilesctl", "qpwgraph"]
+    assert in_group
+    assert during and during.ours(), during
+    assert stopped.ok and after and after.holds == (), after
+    assert crashed == [] and lost is None
+
+
+def test_the_power_hold_is_let_go_when_the_rig_dies_without_a_down(world):
+    """Never left in performance after a crash: the hold's holder is a
+    member of the rig's group, so a rig killed whole, with no `down`,
+    takes the hold with it, and the daemon puts the profile back."""
+    daemon = _with_power_hold(world, "balanced")
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        held = await _held_until(lambda: ppd_look(daemon).ours())
+        os.killpg(supervisor.held.pgid, signal.SIGKILL)
+        after = await _held_until(lambda: ppd_look(daemon).profile == "balanced" and ppd_look(daemon))
+        await supervisor.down()
+        return held, after
+
+    held, after = run(go())
+    assert held
+    assert after and after.holds == (), after
+
+
+def test_a_power_hold_kept_over_a_restart_is_held_again_by_the_new_group(world):
+    """`restart` is a `down` and an `up`: the old group's hold goes with it
+    and the new group holds performance again."""
+    daemon = _with_power_hold(world, "power-saver")
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        first = supervisor.held.children["power-hold"].proc.pid
+        restarted = await supervisor.restart()
+        second = supervisor.held.children["power-hold"].proc
+        after = await _held_until(lambda: ppd_look(daemon).ours() and ppd_look(daemon))
+        out = restarted, first, second.pid, second.poll(), after
+        await supervisor.down()
+        return out
+
+    restarted, first, second, polled, after = run(go())
+    assert restarted.ok, restarted
+    assert first != second and polled is None
+    assert after and after.profile == "performance"
+
+
+def test_a_power_hold_refused_leaves_a_rig_that_plays_and_up_says_how_to_set_it_by_hand(world):
+    """Polkit refuses the hold (it allows it only to an active local
+    session): `powerprofilesctl` exits at once. The rig comes up all the
+    same, the exit is `power_hold_lost`, not a crash, and `up` says what
+    it costs with the command that sets the profile by hand."""
+    daemon = _with_power_hold(world, "power-saver")
+    (daemon / "refuse").write_text("")
+
+    def slow_ready(alive):
+        time.sleep(0.3)  # long enough for the hold to have gone
+        return True
+
+    world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
+    said: list[str] = []
+    supervisor = Supervisor(world.world, say=said.append)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        playing = supervisor.held.children["sushi"].proc.poll() is None
+        described = supervisor.describe()
+        await supervisor.down()
+        return outcome, playing, described
+
+    outcome, playing, described = run(go())
+    assert outcome.ok and playing, outcome
+    assert "warning: power-hold exited during startup (status 1)" in outcome.stderr
+    assert "the performance power profile is not held" in outcome.stderr
+    assert "`powerprofilesctl set performance`" in outcome.stderr
+    assert described["crashed"] == [] and described["problems"] == []
+    assert described["sleep_lock_lost"] is None
+    record = described["power_hold_lost"]
+    assert (record["name"], record["phase"]) == ("power-hold", "startup")
+    assert record["label"] == "the power hold (powerprofilesctl)"
+    assert "`powerprofilesctl set performance`" in record["means"]
+    assert ppd_look(daemon).profile == "power-saver"
+
+
+def test_no_power_profiles_daemon_leaves_a_rig_that_plays_and_says_so(world):
+    """No daemon on the system bus: the hold exits at once, as a refused
+    one does. A rig that plays, a warning, no crash."""
+    _with_power_hold(world, daemon=False)
+
+    def slow_ready(alive):
+        time.sleep(0.3)
+        return True
+
+    world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        described = supervisor.describe()
+        await supervisor.down()
+        return outcome, described
+
+    outcome, described = run(go())
+    assert outcome.ok, outcome
+    assert "warning: power-hold exited during startup (status 1)" in outcome.stderr
+    assert described["crashed"] == [] and described["power_hold_lost"]["name"] == "power-hold"
+
+
+def test_no_powerprofilesctl_is_a_warning_that_says_it_is_not_installed(world):
+    """`powerprofilesctl` missing: the rig is up without the hold, and `up`
+    says why and how to set the profile by hand."""
+    _with_power_hold(world)
+    world.spawner.refuse.add("powerprofilesctl")
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        await supervisor.down()
+        return outcome
+
+    outcome = run(go())
+    assert outcome.ok, outcome
+    assert "warning: power-hold did not start" in outcome.stderr
+    assert "`powerprofilesctl` is not installed" in outcome.stderr
+    assert "`powerprofilesctl set performance`" in outcome.stderr
+
+
+def test_a_power_hold_that_goes_while_the_rig_plays_is_not_a_crash_and_a_down_forgets_it(world):
+    """The holder killed after the rig is up: `power_hold_lost`, not a
+    crash, pushed to the pages, the daemon's profile put back. A `down`
+    that works forgets it. A change by hand drops the hold but leaves its
+    holder running: that is /health's `power` look to say, not this."""
+    daemon = _with_power_hold(world, "power-saver")
+    supervisor = Supervisor(world.world, say=lambda m: None)
+    pushed: list[object] = []
+    supervisor.changed = lambda: pushed.append(supervisor.power_hold_lost)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _held_until(lambda: ppd_look(daemon).ours())
+        set_by_hand(daemon, "balanced")
+        await asyncio.sleep(0.3)
+        by_hand = supervisor.power_hold_lost, supervisor.held.children["power-hold"].proc.poll(), ppd_look(daemon)
+        supervisor.held.children["power-hold"].proc.kill()
+        lost = await _held_until(lambda: supervisor.power_hold_lost)
+        described = supervisor.describe()
+        assert (await supervisor.down()).ok
+        return by_hand, lost, described, supervisor.power_hold_lost
+
+    by_hand, lost, described, after = run(go())
+    assert by_hand[0] is None and by_hand[1] is None, "dropped by hand: the holder runs on"
+    assert by_hand[2].profile == "balanced" and not by_hand[2].ours()
+    assert lost["name"] == "power-hold" and lost["phase"] != "startup"
+    assert described["crashed"] == [] and described["power_hold_lost"] == lost
+    assert any(isinstance(p, dict) and p.get("name") == "power-hold" for p in pushed), pushed
+    assert after is None, "a down that worked forgets it"
+
+
+def test_a_failed_start_does_not_list_the_power_holds_exit_beside_its_cause(world):
+    """A start that fails for another reason, the hold refused too: the
+    hold is not among the children said to have exited while starting."""
+    daemon = _with_power_hold(world)
+    (daemon / "refuse").write_text("")
+
+    def never(alive):
+        time.sleep(0.3)  # the hold has gone by now
+        return False
+
+    world.world = dataclasses.replace(world.world, sushi_ready=never)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+    outcome = run(supervisor.up("t"))
+    assert not outcome.ok
+    assert "Sushi's gRPC never came up" in outcome.reason
+    assert "power-hold" not in outcome.stderr, outcome.stderr
+
+
+# --------------------------------------------------------------------------- #
 # down and restart act on what the agent holds
 # --------------------------------------------------------------------------- #
 
@@ -1022,6 +1301,39 @@ def test_a_restart_whose_up_fails_brings_back_the_rig_that_was_playing(world):
     assert up, "a rig is held and up after the restart that failed"
     assert described["verdict"] == "running" and described["config_name"] == "t"
     assert [(a["amp"], a["rig_bytes"]) for a in asked] == [(False, None), (True, None), (False, played)]
+
+
+def test_a_restart_whose_up_fails_counts_the_qpwgraph_of_the_rig_brought_back(world):
+    """#349's review: a restart that fails and brings the rig back records
+    the bringing back's qpwgraph count, as documented: it is the qpwgraph
+    that now runs. The failed start's retries are each a line of the
+    agent's log all the same. Each start here takes one more attempt than
+    the one before, so the counts differ."""
+    playing_world(world)
+    counts: list[int] = []
+
+    def keep(proc, child, root, env, logs, *, since, process_group=None, retried):
+        for attempt in range(2, len(counts) + 2):
+            retried(attempt, 2)
+        counts.append(len(counts) + 1)
+        return proc
+
+    world.world = dataclasses.replace(world.world, keep_qpwgraph=keep)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t", amp=False)).ok
+        world.fail = True
+        outcome = await supervisor.run(["restart"])
+        attempts = supervisor.qpwgraph_attempts
+        await supervisor.down()
+        return outcome, attempts
+
+    outcome, attempts = run(go())
+    assert not outcome.ok and "so t was brought back" in outcome.reason, outcome.reason
+    assert len(counts) >= 2 and attempts == counts[-1] != counts[0], (counts, attempts)
+    assert len([line for line in lines if line.startswith("qpwgraph exited")]) == sum(n - 1 for n in counts)
 
 
 def test_a_restart_whose_up_fails_and_whose_rig_will_not_come_back_says_both(world):
@@ -1514,7 +1826,7 @@ def test_a_start_that_hangs_is_abandoned_and_what_it_started_is_stopped(world):
         release.wait(30)
         return proc
 
-    world.world = dataclasses.replace(world.world, start_qpwgraph=stuck_qpwgraph)
+    world.world = dataclasses.replace(world.world, launch_qpwgraph=stuck_qpwgraph)
     supervisor = Supervisor(world.world, say=lambda m: None, timeout=0.5)
 
     async def go():
@@ -1698,7 +2010,7 @@ def amp_world(world, runtime):
         fields.update(over)
         return Launch(**fields)
 
-    def start_qpwgraph(child, root, env, logs, process_group=None):
+    def launch_qpwgraph(child, root, env, logs, process_group=None):
         return world.spawner(child["command"], cwd=root, env=env, log=logs / "qpwgraph.log",
                              process_group=process_group)
 
@@ -1708,7 +2020,7 @@ def amp_world(world, runtime):
     # One look at them, taken when no qpwgraph runs (`World.amp_links_now`).
     world.links_now = {"wired": True, "problems": []}
     world.world = dataclasses.replace(world.world, spawn=world.spawner, replay_amp=replay,
-                                      start_qpwgraph=start_qpwgraph, amp_wired=lambda patchbay: world.wired,
+                                      launch_qpwgraph=launch_qpwgraph, amp_wired=lambda patchbay: world.wired,
                                       amp_links_now=lambda patchbay: world.links_now)
     world.state["launch"] = launch
     world.child_pids = child_pids
@@ -1722,6 +2034,36 @@ def amp_world(world, runtime):
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             pass
+
+
+def test_the_power_hold_is_kept_over_an_amp_restarted_alone(amp_world):
+    """POST /amp/restart restarts Carla alone, in the held group: the power
+    hold is the same process, holding, before and after."""
+    world = amp_world
+    daemon = world.root / "ppd"
+    daemon.mkdir()
+    (daemon / "base").write_text("power-saver")
+    launch = world.state["launch"]
+    world.state["launch"] = lambda name="t", **over: launch(name, children=plan_children(
+        world.root, world.root / "config" / "t.json", amp_project=world.project, power_hold=True), **over)
+    world.spawner.scripts["powerprofilesctl"] = [sys.executable, "-c", FAKE_POWERPROFILESCTL, str(daemon)]
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        before = supervisor.held.children["power-hold"].proc
+        await _held_until(lambda: ppd_look(daemon).ours())
+        result = await supervisor.restart_amp("<old project/>", {"Output Lvl": 6.0}, model=None, override=None)
+        after = supervisor.held.children["power-hold"].proc
+        out = result, before.pid, after.pid, after.poll(), ppd_look(daemon), state_file.read_state()
+        await supervisor.down()
+        return out
+
+    result, before, after, polled, look, recorded = run(go())
+    assert result.ok, result
+    assert before == after and polled is None
+    assert look.ours() and look.profile == "performance"
+    assert recorded["children"]["power-hold"] == after
 
 
 GUITAR_DRY = ("guitar:out", "sushi:audio_input_0")
@@ -3400,7 +3742,6 @@ def test_pipewire_down_is_said_and_only_a_look_that_cannot_be_made_says_nothing(
     assert sushi_graph_problem().startswith("Sushi is not in the audio graph"), "an empty graph has no Sushi"
 
 
-
 # --------------------------------------------------------------------------- #
 # Every link of the loaded patchbay, while a rig plays (the rig review's B2e)
 # --------------------------------------------------------------------------- #
@@ -3954,3 +4295,185 @@ def test_the_settle_looks_come_back_once_nothing_waits(world):
     run(go())
     found = len(turns) + 1  # the look that found the drop
     assert looks[found + 1] - looks[found] < 0.2, [round(b - a, 2) for a, b in zip(looks, looks[1:])]
+
+
+# --------------------------------------------------------------------------- #
+# When the sound stops (#230's review): past every refusal that leaves it playing
+# --------------------------------------------------------------------------- #
+
+def _hearing(supervisor, world=None):
+    """The supervisor's `sound_stops` calls, each as what it was doing then
+    (and how many of the world's events had happened, where it has them)."""
+    heard = []
+    supervisor.sound_stops = lambda: heard.append(
+        (supervisor.doing, len(world.events) if world is not None else None))
+    return heard
+
+
+def test_the_sound_stops_as_a_down_begins_and_as_a_start_starts_the_children(world):
+    supervisor = Supervisor(world.world, say=lambda m: None)
+    heard = _hearing(supervisor)
+
+    async def go():
+        assert (await supervisor.up("t", amp=False)).ok
+        started = list(heard)
+        assert (await supervisor.restart()).ok
+        restarted = heard[len(started):]
+        await supervisor.down()
+        return started, restarted, heard[len(started) + len(restarted):]
+
+    started, restarted, stopped = run(go())
+    # A start's: once prepared (its refusals past), before a child starts.
+    assert len(started) == 1 and started[0][0].startswith("preparing the rig"), started
+    assert [doing.split(" (")[0] for doing, _ in restarted] == ["stopping the rig", "preparing the rig"], restarted
+    assert [doing.split(" (")[0] for doing, _ in stopped] == ["stopping the rig"], "a down's own"
+
+
+def test_a_restart_refused_before_down_and_a_second_up_never_say_the_sound_stops(world, monkeypatch):
+    def unwireable(name, root, machine_file=None, **kw):
+        raise rig.RigError(f"{name}.yaml cannot be wired on this machine")
+
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t", amp=False)).ok
+        heard = _hearing(supervisor)
+        monkeypatch.setattr(rig, "check_rig", unwireable)
+        refused = await supervisor.restart()
+        monkeypatch.undo()
+        said = list(heard)
+        await supervisor.down()
+        return refused, said
+
+    refused, said = run(go())
+    assert not refused.ok and "plays on" in refused.reason
+    assert said == [], "the rig played on"
+
+    world.world = dataclasses.replace(world.world, prepare=rig.prepare_launch)
+    monkeypatch.setattr(rig, "checkout_root", lambda: world.root)
+    as_rig_of_channels(monkeypatch, world)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def again():
+        assert (await supervisor.up("t", amp=False)).ok
+        heard = _hearing(supervisor)
+        second = await supervisor.up("t", amp=False)
+        said = list(heard)
+        await supervisor.down()
+        return second, said
+
+    second, said = run(again())
+    assert not second.ok and "a rig is already running" in second.reason
+    assert said == []
+
+
+def test_the_sound_stops_before_an_amp_restart_takes_the_dry_links_away(dry_world):
+    world = dry_world
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await crash_the_amp(supervisor)
+        world.events.clear()
+        heard = _hearing(supervisor, world)
+        result = await supervisor.restart_amp("<old project/>", {"Output Lvl": 6.0}, model=None, override=None)
+        said = list(heard)
+        await supervisor.down()
+        return result, said
+
+    result, said = run(go())
+    assert result.ok, result
+    assert [events for _, events in said] == [0], "said once, before the dry links were unlinked"
+
+
+def test_a_qpwgraph_started_again_while_kept_is_in_the_rigs_group(world):
+    """`keep_qpwgraph` starts qpwgraph again when the first died: that one
+    must be in the group the agent holds, as the first is, or `down` would
+    leave it running."""
+    asked: list = []
+
+    def keep(proc, child, root, env, logs, *, since, process_group=None, retried=None):
+        asked.append(process_group)
+        return proc
+
+    world.world = dataclasses.replace(world.world, keep_qpwgraph=keep)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        pgid = supervisor.held.pgid
+        await supervisor.down()
+        return pgid
+
+    pgid = run(go())
+    assert asked == [pgid]
+
+
+def test_a_qpwgraph_started_again_is_said_in_the_agents_log_counted_and_warned_of(world):
+    """#349's run on the rig: a retry was said nowhere. Each is a line of the
+    agent's log as it is made, the count is kept for the play log, and `up`
+    warns that it took one; a start with none counts 1, and says nothing."""
+    def keep(proc, child, root, env, logs, *, since, process_group=None, retried):
+        retried(2, 2)
+        return proc
+
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go(supervisor):
+        outcome = await supervisor.up("t")
+        attempts = supervisor.qpwgraph_attempts
+        await supervisor.down()
+        return outcome, attempts
+
+    first, attempts = run(go(supervisor))
+    assert first.ok and attempts == 1 and "qpwgraph" not in first.stderr
+    assert not any(line.startswith("qpwgraph exited") for line in lines)
+    world.world = dataclasses.replace(world.world, keep_qpwgraph=keep)
+    supervisor = Supervisor(world.world, say=lines.append)
+    outcome, attempts = run(go(supervisor))
+    assert outcome.ok and attempts == 2
+    assert [line for line in lines if line.startswith("qpwgraph exited")] == [rig.qpwgraph_retry_line(2, 2)]
+    assert f"warning: {rig.qpwgraph_kept_problem([2])}\n" in outcome.stderr
+
+    # #349's review: a step refused before any start (an `up` while a rig
+    # runs, which `rig.prepare_launch` refuses; stood in here) carries none
+    # either, not the running start's.
+    def second_rig(*args, **kwargs):
+        raise rig.RigError("a rig is already running (t): take it down first")
+
+    async def refused(supervisor):
+        assert (await supervisor.up("t")).ok and supervisor.qpwgraph_attempts == 2
+        prepare, supervisor.world = supervisor.world, dataclasses.replace(supervisor.world, prepare=second_rig)
+        try:
+            return await supervisor.run(["up", "t"]), supervisor.qpwgraph_attempts
+        finally:
+            supervisor.world = prepare
+            await supervisor.down()
+
+    again, attempts = run(refused(supervisor))
+    assert not again.ok and attempts is None, again
+    # A later start that fails before qpwgraph is kept counts nothing: not
+    # the last start's attempts, which the play log would give it.
+    supervisor.world = dataclasses.replace(supervisor.world, sushi_ready=lambda alive: False)
+    failed, attempts = run(go(supervisor))
+    assert not failed.ok and attempts is None
+
+
+def test_the_agents_state_file_lists_the_children_in_the_plans_order(world):
+    """#349's review: qpwgraph is handed on once kept, after the children
+    started while it was watched, and the agent's state file listed it after
+    them. The children are kept in the plan's order, as before."""
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        recorded = list(state_file.read_state()["children"])
+        described = list(supervisor.held.children)
+        plan = [entry["name"] for entry in supervisor.held.launch.children]
+        await supervisor.down()
+        return recorded, described, plan
+
+    recorded, described, plan = run(go())
+    assert "qpwgraph" in recorded and recorded[0] == "qpwgraph", recorded
+    assert recorded == [name for name in plan if name in recorded] == described, (recorded, plan)

@@ -3,7 +3,7 @@ the agent, laid out by rig.js (`unitPanel`) over the parameter info Sushi
 would give the plugin (its ports from `fixtures/probe_gx*.json`). The values
 are worked out from each profile's own controls (`test_pedals.at`), or are
 the plugin's own defaults, which is what a pedal added from the library has;
-the committed rigs are read only by the test marked `committed_rigs`.
+the committed rigs are read only by the test marked `rig_setup`.
 Nothing here is a real Sushi; that the plugins load and sound is
 test_pedals.py's.
 """
@@ -148,7 +148,7 @@ def test_the_shimmer_at_the_plugins_own_settings_is_past_its_mix_and_turns_down_
     assert 0.5 > out["down"][0] > out["down"][1] > out["down"][2] == pytest.approx(0, abs=1e-9)
 
 
-@pytest.mark.committed_rigs
+@pytest.mark.rig_setup
 def test_every_committed_channel_with_these_pedals_is_shown_on_its_controls_curves(blank, served):
     """Each committed rig's channel with the echo or the shimmer in it
     (whatever there is): the page shows each of its controls on its curve,

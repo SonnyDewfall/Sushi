@@ -103,7 +103,7 @@ from .paths import log_dir
 from .procs import (
     SHUTDOWN_STEPS, group_members, pgid_alive, stop_group, stop_recorded, stop_signals_preexec, threads_of,
 )
-from .qpwgraph import start_qpwgraph
+from .qpwgraph import keep_qpwgraph, launch_qpwgraph
 from .state import read_state, write_state
 
 # How often the agent looks at its children. A crash is in /health within
@@ -358,6 +358,10 @@ CHILD_ROLES: dict[str, tuple[str, str]] = {
     rig_module.SLEEP_LOCK: ("the sleep lock (systemd-inhibit)",
                             "the sound is unaffected, but nothing now stops this machine sleeping, or "
                             "suspending when its lid closes, while the rig is up: its log says why"),
+    rig_module.POWER_HOLD: ("the power hold (powerprofilesctl)",
+                            "the sound is unaffected for now, but nothing holds the performance power profile "
+                            "while the rig is up, and a laptop in a power-saving mode can crackle: its log "
+                            "says why; `powerprofilesctl set performance` sets it by hand"),
     "group holder": ("the rig's group holder",
                      "the children play on, but `status` reads the rig as orphaned"),
     vistap.CHILD: ("the visualiser tap (pw-loopback)",
@@ -586,7 +590,10 @@ class World:
     # Why a restart must not stop the rig (`rig.restart_plugins_refusal`).
     restart_refusal: Callable[..., "str | None"] = rig_module.restart_plugins_refusal
     spawn: Callable[..., subprocess.Popen] = _spawn
-    start_qpwgraph: Callable[..., "subprocess.Popen | None"] = start_qpwgraph
+    # qpwgraph started, and then seen to stay up while the rest starts
+    # (`rig.start_children`, the rig review's C2).
+    launch_qpwgraph: Callable[..., "subprocess.Popen | None"] = launch_qpwgraph
+    keep_qpwgraph: Callable[..., "subprocess.Popen | None"] = keep_qpwgraph
     sushi_ready: Callable[["Callable[[], bool] | None"], bool] = rig_module.sushi_ready
     link_problems: Callable[[list, Path, set, bool], list[str]] = rig_module.link_problems
     replay_amp: Callable[[dict[str, float]], None] = rig_module._replay_amp
@@ -705,9 +712,14 @@ class Held:
         return self.holder.pid
 
     def add(self, name: str, proc: subprocess.Popen, log: Path | None) -> None:
-        # Called from the start's worker thread; a dict assignment, which the
-        # loop's snapshots (`list(...)`) never see half-done.
-        self.children[name] = Child(name, proc, log)
+        # Called from the start's worker thread. Kept in the plan's order,
+        # which the state file and /health show: qpwgraph is heard of after
+        # the children started while it was watched (the rig review's C2).
+        # A new dict, assigned whole, which the loop's snapshots
+        # (`list(...)`) never see half-done.
+        order = [entry["name"] for entry in self.launch.children]
+        added = {**self.children, name: Child(name, proc, log)}
+        self.children = {n: added[n] for n in sorted(added, key=lambda n: order.index(n) if n in order else len(order))}
 
     def provisional(self) -> dict[str, Any]:
         """A state record for what is running now: written as the state file
@@ -754,6 +766,12 @@ class Supervisor:
         # `boxedWarnings` boxes none of its words), and in /health's
         # `sleep_lock_lost`.
         self.sleep_lock_lost: dict[str, Any] | None = None
+        # The power hold's exit (`rig.POWER_HOLD`), kept as the sleep lock's
+        # is, for the same reasons: a hold refused (polkit, or no daemon)
+        # costs no sound by itself. A hold the daemon drops on a change by
+        # hand leaves its process running, so it is not here: /health's
+        # `power` look says that one (`power.warning`).
+        self.power_hold_lost: dict[str, Any] | None = None
         # The guitar linked dry after the held rig's amp exited (`_go_dry`):
         # when, the links made (by `pw-link -l`'s names) and what could not
         # be. None while the amp plays, or no rig is held.
@@ -763,6 +781,10 @@ class Supervisor:
         # ending with ("end", clock): timing marks for the play log
         # (`playlog.phases`), which change nothing the step does.
         self.marks: list[tuple[str, float]] = []
+        # How many qpwgraph starts the last start took (#349: 1, or 2 or 3
+        # when it died and was started again), for the play log's start
+        # event; None for a start that never got as far as keeping one.
+        self.qpwgraph_attempts: int | None = None
         # The visualiser's tap (#195): one start or stop of it at a time; the
         # last refusal and the last stop, for /health and doctor.
         self._tap_lock = asyncio.Lock()
@@ -778,6 +800,12 @@ class Supervisor:
         # timed out): a `down` then gives the polite signal half a second,
         # not six (`procs.HUNG_STEPS`, B5). The agent sets it; never by default.
         self.sushi_hung: Callable[[], bool] = lambda: False
+        # Called on the loop as the sound stops, past every refusal that
+        # leaves the rig playing (#230's review): a `down` about to begin its
+        # escalation, a start about to start the rig's children, Carla about
+        # to be stopped alone (its dry links first). The agent's
+        # `busy_detail` goes silent then. Nothing by default.
+        self.sound_stops: Callable[[], None] = lambda: None
         self._say = say or (lambda message: print(f"sushi-rig agent: {message}", file=sys.stderr, flush=True))
 
     # ------------------------------------------------------------- the runner
@@ -802,6 +830,9 @@ class Supervisor:
         said = " ".join(args)
         self.doing = f"running '{said}'"
         self.marks = []
+        # A step refused before it starts anything carries no qpwgraph count:
+        # not the running start's (#349's review). `_start` counts its own.
+        self.qpwgraph_attempts = None
         self.first_failure = None
         task = asyncio.ensure_future(self._dispatch(command, options))
         try:
@@ -891,6 +922,7 @@ class Supervisor:
 
     async def _start(self, launch: "rig_module.Launch", warnings: list[str]) -> Outcome:
         world = self.world
+        self.sound_stops()  # prepared, past `up`'s refusals: the children start now
         logs = world.log_dir()
         logs.mkdir(parents=True, exist_ok=True)
         env = _rig_env(launch)
@@ -898,8 +930,9 @@ class Supervisor:
         held = Held(launch=launch, holder=holder, logs=logs,
                     tap_leases=vistap.Leases(world.tap_lease, world.tap_linger))
         self.held, self.crashed, self.problems, self.dry = held, [], [], None
-        self.sleep_lock_lost = None
+        self.sleep_lock_lost = self.power_hold_lost = None
         self.tap_refused = self.tap_stopped = None
+        self.qpwgraph_attempts = None
         held.task = asyncio.create_task(self._watch(held))
         abandoned = threading.Event()
 
@@ -907,14 +940,19 @@ class Supervisor:
             self.doing = doing
             self._mark(doing)
 
+        def attempts(count: int) -> None:
+            self.qpwgraph_attempts = count
+
         try:
             _, problems, failure = await asyncio.to_thread(
                 rig_module.start_children, launch, env=env, logs=logs,
                 spawn=functools.partial(world.spawn, process_group=held.pgid),
-                start_qpwgraph=functools.partial(world.start_qpwgraph, process_group=held.pgid),
+                launch_qpwgraph=functools.partial(world.launch_qpwgraph, process_group=held.pgid),
+                keep_qpwgraph=functools.partial(world.keep_qpwgraph, process_group=held.pgid),
                 sushi_ready=world.sushi_ready,
                 link_problems=world.link_problems, replay_amp=world.replay_amp,
                 on_start=held.add, step=step, abandoned=abandoned.is_set,
+                say=self._say, qpwgraph_attempts=attempts,  # each retry in the agent's log (#349)
             )
             if failure is None:
                 record = held.provisional()
@@ -929,7 +967,7 @@ class Supervisor:
                 for exited in held.startup_exits:
                     # Seen before the state file existed: stamped with the run now.
                     exited.update(pgid=held.pgid, started_at=record.get("started_at"))
-                    if exited["name"] == rig_module.SLEEP_LOCK:
+                    if exited["name"] in rig_module.HOLDS:
                         self._lock_lost(exited)
                         continue
                     self.crashed.append(exited)
@@ -949,11 +987,11 @@ class Supervisor:
             # recorded as a crash.
             self._sweep(held)
             said = " ".join([failure, *problems]).lower()
-            # The sleep lock's exit is no cause of a failed start (B6): not
-            # listed beside the failure as if it were.
+            # The sleep lock's exit is no cause of a failed start (B6), nor
+            # the power hold's: not listed beside the failure as if it were.
             also = [
                 f"{e['name']} {_how(e)} while starting; see {e['log']}"
-                for e in held.startup_exits if e["name"].lower() not in said and e["name"] != rig_module.SLEEP_LOCK
+                for e in held.startup_exits if e["name"].lower() not in said and e["name"] not in rig_module.HOLDS
             ]
             torn = await self._tear_down(held)
             reason = failure + "".join(f"\n{line}" for line in also) + (f"\n{torn}" if torn else "")
@@ -980,6 +1018,7 @@ class Supervisor:
             held.stopping = True
         self.doing = "stopping the rig (rig.down: the shutdown escalation)"
         self._mark(self.doing)
+        self.sound_stops()
         out, err = io.StringIO(), io.StringIO()
         # In a thread: the escalation sleeps. Exited children are reaped by the
         # watch on the loop meanwhile, since a zombie still counts as a member
@@ -1004,7 +1043,7 @@ class Supervisor:
             # A graph problem was the rig's that is down now (#344's review).
             self.problems = [p for p in self.problems if p["kind"] not in ("stuck", "graph")]
             self.dry = None
-            self.sleep_lock_lost = None
+            self.sleep_lock_lost = self.power_hold_lost = None
         return Outcome(code == 0, code, out.getvalue(), err.getvalue())
 
     def _hung(self) -> bool:
@@ -1091,6 +1130,7 @@ class Supervisor:
         named = model or "its model"
         held.restarting.add("amp")
         try:
+            self.sound_stops()  # the dry links go, then Carla: past every refusal that leaves it playing
             had_dry = bool((self.dry or {}).get("links"))
             unlinked = await self._undry(held)
             if unlinked:
@@ -1463,7 +1503,7 @@ class Supervisor:
             )
             if held.stopping or child.name in held.restarting:
                 continue
-            if held.ready and child.name == rig_module.SLEEP_LOCK:
+            if held.ready and child.name in rig_module.HOLDS:
                 self._lock_lost(child.exit)
             elif held.ready:
                 self.crashed.append(child.exit)
@@ -1490,9 +1530,13 @@ class Supervisor:
                 self._say(message)
 
     def _lock_lost(self, record: dict[str, Any]) -> None:
-        """The sleep lock exited on its own (B6): kept as `sleep_lock_lost`
-        and said once on stderr, never a crash (see `sleep_lock_lost`)."""
-        self.sleep_lock_lost = record
+        """The sleep lock exited on its own (B6), or the power hold: kept as
+        `sleep_lock_lost` or `power_hold_lost` and said once on stderr,
+        never a crash (see `sleep_lock_lost`)."""
+        if record["name"] == rig_module.POWER_HOLD:
+            self.power_hold_lost = record
+        else:
+            self.sleep_lock_lost = record
         self.changed()
         self._say(f"{record['name']} (pid {record['pid']}) {how_it_ended(record)}: {record.get('means')}"
                   + (f"; its log is {record['log']}" if record.get("log") else "")
@@ -1632,8 +1676,9 @@ class Supervisor:
         def reap() -> None:
             # A zombie still counts as a member of its group. The watch reaps
             # the children it knows; a start abandoned mid-step may have just
-            # started one it does not (qpwgraph, before `start_qpwgraph`
-            # returned it), so any child of ours in the group is reaped too.
+            # started one it does not (qpwgraph, before `keep_qpwgraph` kept
+            # it or after it started it again), so any child
+            # of ours in the group is reaped too.
             # Its exit status is lost to its Popen, which is a teardown's
             # to lose: these exits are the stop's.
             for proc in [held.holder, *(child.proc for child in list(held.children.values()))]:
@@ -2109,6 +2154,7 @@ class Supervisor:
         described: dict[str, Any] = {
             "holds": None, "crashed": list(self.crashed), "problems": list(self.problems), "note": None,
             "amp_dry": self.dry, "sleep_lock_lost": self.sleep_lock_lost,
+            "power_hold_lost": self.power_hold_lost,
         }
         if self.doing:
             described["doing"] = self.doing

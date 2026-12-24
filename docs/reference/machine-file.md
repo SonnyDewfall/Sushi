@@ -67,7 +67,9 @@ lists it (client, `:`, port), its `channel` (0 to 15, or `all`), and its
   the last song and skipping songs whose rig is gone
   ([the setlist file](setlist-file.md)); `mute-all`, Mute all, the master
   out to the monitors muted or unmuted on each press while takes keep
-  recording; or `previous-rig`, back one rig (or one song, while a setlist
+  recording; `keep`, Keep that, the last minute or so played saved as a take
+  ([below](#the-recorder-225)), which does nothing but say so while
+  `recorder: keep` is off; or `previous-rig`, back one rig (or one song, while a setlist
   plays), stopping at the first. **A job beats a rig's map** (#266): a rig
   cannot assign a switch that has one (the page shows it disabled, and the
   agent refuses), and a rig file's line on it is not used, with a warning
@@ -91,6 +93,42 @@ without a type. What a rig may assign each control, and how the FBV Express
 MkII's entry was checked with `aseqdump`, and how another board is, is in [MIDI](midi.md#the-device-model-191). A pedal
 that is not plugged in is "not connected", not a fault, unless the running rig's
 map is written for it; it is picked up when it is plugged in.
+
+## The recorder (#225)
+
+`recorder:` sets **Keep that**, the recorder's buffer of what was just played,
+and is optional. It is in this file because what it costs is this machine's:
+memory, and a second JACK client copying the take's columns every cycle.
+
+```yaml
+recorder:
+  keep: mix          # off (the default), mix or stems
+  keep_seconds: 90   # 60 to 120; 90 when left out
+```
+
+- **`keep: off`**, or no `recorder:` at all, holds nothing: no buffer, no JACK
+  client, no ports. The recorder costs nothing until a take, as it always has.
+- **`keep: mix`** holds the last `keep_seconds` of `master.wav`, what reached
+  the monitors; **`keep: stems`** holds every stem a take of the rig records.
+  Either way the buffer captures every column a take would, so a take started
+  while it runs reads the same client rather than opening a second.
+- **What it holds is memory, from the moment the rig starts:** 4 bytes a
+  sample, a channel a column, for `keep_seconds` plus 5 s. A mix (two
+  columns) is about 23, 35 and 46 MB at 60, 90 and 120 s; eight columns
+  (guitar_vocal's stems) about 92, 138 and 184 MB.
+
+A keep is a take of its own, named, finished and checked like any other, with
+`kept` in its take.yaml; how it is made, and what it is refused for, is in
+[the agent](agent.md#keep-that-225). The buffer starts again, empty, when the
+rig, its stems, the quantum or this setting changes: a rig switch empties it.
+`sushi-rig machine check` refuses an unknown key under `recorder:`, a `keep`
+other than `off`, `mix` or `stems`, and a `keep_seconds` that is not a whole
+number from 60 to 120; with any of those, nothing is kept. YAML reads a bare
+`off` as false, which is off too. A switch's `job: keep` is how a pedal keeps;
+no machine file gives a switch that job unless its owner writes it.
+
+**Not run on the rig**: the buffer's xruns over an evening at quantum 128,
+the memory it leaves free, and how long a keep takes to write while playing.
 
 ## Ports by role, not by device name
 

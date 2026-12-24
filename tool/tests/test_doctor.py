@@ -21,7 +21,7 @@ import json
 from pathlib import Path
 
 import pytest
-from rig_fixtures import FROZEN_MACHINE, frozen
+from rig_fixtures import FROZEN_MACHINE, FROZEN_PATCHBAY, frozen
 
 from sushi_rig import doctor
 from sushi_rig.doctor import FAULT, OK, UNCHECKED, Check, Environment
@@ -264,6 +264,200 @@ def test_interface_clients_takes_the_ports_and_ignores_what_is_not_one():
     }) == {"Audient iD14", "Other Box"}
 
 
+# --------------------------------------------------------------------------- #
+# The clock is the guitar's device (#382): a third input on a USB microphone
+# --------------------------------------------------------------------------- #
+
+# A machine file with a third role on another device. The webcam of the
+# capture stands in for that device: it drives a group of its own there,
+# and has a clock of its own, as a USB microphone does.
+WEBCAM_CLIENT = "Logitech BRIO"
+WITH_A_USB_MIC = {"guitar-in": ["Audient iD14:capture_AUX0"], "vocal-in": ["Audient iD14:capture_AUX1"],
+                  "mic2-in": [f"{WEBCAM_CLIENT}:capture_MONO"],
+                  "monitor-out": ["Audient iD14:playback_AUX0", "Audient iD14:playback_AUX1"]}
+
+
+def test_the_guitars_device_is_read_off_its_role_and_none_without_one():
+    assert doctor.role_clients(WITH_A_USB_MIC, "guitar-in") == {"Audient iD14"}
+    assert doctor.role_clients(WITH_A_USB_MIC, "mic2-in") == {WEBCAM_CLIENT}
+    assert doctor.role_clients({"vocal-in": ["Audient iD14:capture_AUX1"]}, "guitar-in") is None
+    spec = MachineSpec.load(THIS_MACHINE)
+    assert doctor.role_clients(spec.role_ports(), doctor.GUITAR_ROLE) == CLIENTS
+
+
+def test_a_rig_clocked_by_the_guitars_device_is_ok_beside_another_named_device():
+    clients = doctor.interface_clients(WITH_A_USB_MIC)
+    check = doctor.check_clock_driver(captured_nodes(), clients, guitar={"Audient iD14"})
+    assert check.state == OK
+    assert check.message == ("the rig is clocked by Audient iD14 Multichannel, the device the machine "
+                             "file's guitar-in is on")
+
+
+def test_a_rig_clocked_by_another_device_the_machine_file_names_is_a_fault_naming_both():
+    """#382: with a USB mic on a role of its own, a rig it clocked read as ok,
+    since the check took any device the file names."""
+    clients = doctor.interface_clients(WITH_A_USB_MIC)
+    check = doctor.check_clock_driver(nodes_with({"node.driver-id": WEBCAM_ID}), clients, guitar={"Audient iD14"})
+    assert check.state == FAULT
+    assert check.message.startswith("the rig is clocked by BRIO Ultra HD Webcam Analog Stereo, a device the "
+                                    "machine file names but not the one its guitar-in is on (Audient iD14)")
+    assert "resampled to that device's clock" in check.message
+    assert "priority.driver" in check.remedy and "BRIO" in check.remedy
+    old = doctor.check_clock_driver(nodes_with({"node.driver-id": WEBCAM_ID}), clients)
+    assert old.state == OK, "without the guitar's device it is accepted, as said next"
+
+
+def generic_usb_names(driver: int) -> dict[int, dict]:
+    """The capture with both devices given generic names, the iD14 "USB
+    Audio" and the webcam "USB Audio Device", and the rig clocked by
+    `driver`. Names a USB microphone and interface may well have."""
+    nodes = nodes_with({"node.driver-id": driver})
+    nodes[AUDIENT_ID].update({"node.nick": "USB Audio", "api.alsa.card.name": "USB Audio",
+                              "node.description": "USB Audio Multichannel"})
+    nodes[WEBCAM_ID].update({"node.nick": "USB Audio Device", "api.alsa.card.name": "USB Audio Device",
+                             "node.description": "USB Audio Device Analog Stereo"})
+    return nodes
+
+
+@pytest.mark.parametrize("clients", [{"USB Audio"}, {"USB Audio", "USB Audio Device"}],
+                         ids=["the mic not named", "the mic named"])
+def test_a_generic_named_device_is_not_taken_for_the_guitars_by_its_name_beginning_alike(clients):
+    """#384's review: "USB Audio Device" begins with "USB Audio", and the
+    name match took a rig clocked by the mic as clocked by the guitar's
+    interface. The guitar's device is told by its device id."""
+    guitar = {"USB Audio"}
+    assert doctor.check_clock_driver(generic_usb_names(AUDIENT_ID), clients, guitar=guitar).state == OK
+    check = doctor.check_clock_driver(generic_usb_names(WEBCAM_ID), clients, guitar=guitar)
+    assert check.state == FAULT and "USB Audio Device Analog Stereo" in check.message
+    if "USB Audio Device" in clients:
+        assert "a device the machine file names but not the one its guitar-in is on (USB Audio)" in check.message
+    else:
+        assert "which is not a device the machine file names (USB Audio)" in check.message
+
+
+def test_a_device_whose_nodes_the_graph_does_not_name_exactly_is_still_matched_by_name():
+    """Where no node is known exactly by the guitar's client, its device
+    cannot be told by id, and the name match stands as it was."""
+    nodes = nodes_with({"node.driver-id": AUDIENT_ID})
+    for props in nodes.values():  # each of the iD14's nodes, its capture and its playback
+        if props.get("device.id") == nodes[AUDIENT_ID]["device.id"]:
+            props.update({"node.nick": "Audient iD14 Pro", "api.alsa.card.name": "Audient iD14 Pro"})
+    assert doctor.devices_named(nodes, {"Audient iD14"}) == set()
+    check = doctor.check_clock_driver(nodes, CLIENTS, guitar=CLIENTS)
+    assert check.state == OK and "guitar-in is on" in check.message
+
+
+AUDIENT_PLAYBACK_ID = 231  # the iD14's playback node in the capture: its device id, another node.name
+
+
+def test_the_guitars_device_clocks_the_rig_through_a_node_the_machine_file_does_not_name():
+    """A machine file may name the iD14 by its capture node's description;
+    its playback node answers to neither that nor the nick, yet is the same
+    device and so the same clock. The device id is what says so."""
+    guitar = {"Audient iD14 Multichannel"}
+    nodes = nodes_with({"node.driver-id": AUDIENT_PLAYBACK_ID})
+    assert nodes[AUDIENT_PLAYBACK_ID]["device.id"] == nodes[AUDIENT_ID]["device.id"]
+    assert not doctor.driver_names(nodes[AUDIENT_PLAYBACK_ID]) & guitar
+    check = doctor.check_clock_driver(nodes, guitar, guitar=guitar)
+    assert check.state == OK and "guitar-in is on" in check.message
+
+
+def test_a_driver_without_a_device_id_is_told_the_guitars_by_name_as_before():
+    """The #384 re-review: with no `device.id` on the node that clocks the
+    rig there is no device to compare, and its name decides, as it did
+    before ids were read. Here the iD14's playback node drives, knowing only
+    its longer name, while the capture node still has its id."""
+    nodes = nodes_with({"node.driver-id": AUDIENT_PLAYBACK_ID})
+    playback = nodes[AUDIENT_PLAYBACK_ID]
+    for key in ("device.id", "node.nick", "api.alsa.card.name"):
+        del playback[key]
+    assert doctor.devices_named(nodes, CLIENTS) == {nodes[AUDIENT_ID]["device.id"]}
+    check = doctor.check_clock_driver(nodes, CLIENTS, guitar=CLIENTS)
+    assert check.state == OK and "Audient iD14 Analog Surround 4.0" in check.message
+    for props in nodes.values():  # as the reviewer had it: no node with an id
+        props.pop("device.id", None)
+    check = doctor.check_clock_driver(nodes, CLIENTS, guitar=CLIENTS)
+    assert check.state == OK and "guitar-in is on" in check.message
+
+
+def without_device_ids(driver: int) -> dict[int, dict]:
+    nodes = generic_usb_names(driver)
+    for props in nodes.values():
+        props.pop("device.id", None)
+    return nodes
+
+
+def test_without_device_ids_a_mic_the_file_names_exactly_is_not_the_guitars_by_its_names_beginning():
+    """The #386 review: with no ids to tell them apart, "USB Audio Device"
+    began with the guitar's "USB Audio" and the mic clocking the rig read as
+    ok, though the file names it exactly as another role's device. An exact
+    name is weighed before a beginning; the iD14 is still ok."""
+    clients, guitar = {"USB Audio", "USB Audio Device"}, {"USB Audio"}
+    mic = doctor.check_clock_driver(without_device_ids(WEBCAM_ID), clients, guitar=guitar)
+    assert mic.state == FAULT
+    assert "USB Audio Device Analog Stereo, a device the machine file names but not the one its " \
+           "guitar-in is on (USB Audio)" in mic.message
+    assert doctor.check_clock_driver(without_device_ids(AUDIENT_ID), clients, guitar=guitar).state == OK
+
+
+def test_without_device_ids_the_guitars_exact_name_wins_over_another_roles_for_the_same_device():
+    """The other order's other half: a file naming the iD14 twice, its nick
+    for guitar-in and its description for another role, is still clocked by
+    the guitar's device when the iD14 drives. The guitar's exact name is
+    weighed first."""
+    nodes = nodes_with({"node.driver-id": AUDIENT_ID})
+    for props in nodes.values():
+        props.pop("device.id", None)
+    clients = {"Audient iD14", "Audient iD14 Multichannel"}
+    check = doctor.check_clock_driver(nodes, clients, guitar={"Audient iD14"})
+    assert check.state == OK and "guitar-in is on" in check.message
+
+
+def test_with_no_guitar_role_any_named_device_may_clock_the_rig_and_it_says_so():
+    clients = doctor.interface_clients({"vocal-in": ["Audient iD14:capture_AUX1"],
+                                        "mic2-in": [f"{WEBCAM_CLIENT}:capture_MONO"]})
+    for driver in (AUDIENT_ID, WEBCAM_ID):
+        check = doctor.check_clock_driver(nodes_with({"node.driver-id": driver}), clients, guitar=None)
+        assert check.state == OK
+        assert check.message.endswith("which the machine file names; it has no guitar-in role, so any device "
+                                      "it names was accepted as the rig's clock")
+
+
+def test_the_webcam_case_says_what_it_said_with_the_guitars_device_known():
+    """A device the machine file does not name at all keeps its message
+    (2026-10-26), whether or not the guitar's device is known."""
+    nodes = nodes_with({"node.driver-id": WEBCAM_ID})
+    known = doctor.check_clock_driver(nodes, CLIENTS, guitar=CLIENTS)
+    assert known == doctor.check_clock_driver(nodes, CLIENTS)
+    assert known.state == FAULT and known.message.startswith(
+        "the rig is clocked by BRIO Ultra HD Webcam Analog Stereo, which is not a device the machine file "
+        "names (Audient iD14)")
+    assert "autoconnect" in known.remedy
+
+
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
+def test_the_examination_wants_the_device_the_machine_files_guitar_is_on(tmp_path, monkeypatch):
+    """Through `run`: the machine file's guitar role, not any of its devices."""
+    import yaml
+
+    from sushi_rig import patchbay
+
+    raw = yaml.safe_load(THIS_MACHINE.read_text())
+    raw["roles"]["mic2-in"] = {"ports": [f"{WEBCAM_CLIENT}:capture_MONO"], "mono_to_stereo": True}
+    machine = tmp_path / "with-a-usb-mic.yaml"
+    machine.write_text(yaml.safe_dump(raw))
+    assert MachineSpec.load(machine).validate() == []
+    dump = json.loads(CAPTURED)
+    for obj in dump:
+        props = (obj.get("info") or {}).get("props") or {}
+        if props.get("node.name") == "sushi":
+            props["node.driver-id"] = WEBCAM_ID
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: json.dumps(dump))
+    monkeypatch.setattr(doctor, "record_check", lambda *a, **k: Check("record-ports", UNCHECKED, "stood in"))
+    clock = one(doctor.run(ROOT, machine_file=machine), "clock-driver")
+    assert clock.state == FAULT and "not the one its guitar-in is on (Audient iD14)" in clock.message
+
+
 @pytest.mark.parametrize("problems, readable, state", [
     ([], True, OK),
     (["role 'guitar-in': has no ports"], True, FAULT),
@@ -433,7 +627,7 @@ def test_an_appimage_is_recognised_by_its_magic_not_its_name(tmp_path):
     assert doctor._is_appimage(extracted) is False
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_gathering_the_environment_runs_and_answers_in_the_right_types():
     """The effect, exercised. What it finds depends on the machine, so only the
     shape is asserted — the decisions above are where the meaning is tested."""
@@ -454,7 +648,7 @@ def test_the_captured_fixture_is_still_a_dump_of_nodes_and_ports():
     assert {"sushi", "Carla", "NAM"} <= names
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_the_command_runs_end_to_end_and_names_every_check(capsys):
     """The anti-rot guarantee #48 asks for. What it *finds* depends on the
     machine — this container has no PipeWire, the rig machine has all of it — so
@@ -491,7 +685,7 @@ def test_the_command_runs_end_to_end_and_names_every_check(capsys):
     assert len(verdicts) == 1, f"expected one patchbay verdict, got {verdicts}"
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_a_pw_dump_that_is_not_json_does_not_abort_the_command(monkeypatch, capsys):
     """`pw-dump` exiting 0 with output that is not JSON raises from the *parse*,
     not the read. That escaped as a traceback, while the identical exception
@@ -566,7 +760,7 @@ def test_a_takes_folder_linked_to_an_unplugged_drive_is_a_fault(tmp_path):
     assert check.state == FAULT and "connect the drive" in check.remedy
 
 
-@pytest.mark.committed_rigs
+@pytest.mark.rig_setup
 def test_the_committed_amp_models_are_trained_at_the_rigs_rate():
     """Real files: both Neve models declare 48 kHz. A superset, so committing a
     third good model does not break the test of the property it shares."""
@@ -870,7 +1064,7 @@ def test_an_unexpected_error_planning_the_take_is_that_checks_fault_not_doctors_
     assert check.state == FAULT and "failed unexpectedly: KeyError: 'tracks'" in check.message
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_run_reports_the_recorders_ports(tmp_path, monkeypatch):
     """The whole examination, with the graph, the rig and JACK stood in: the
     check is there, between the patchbay and the machine around it."""
@@ -1001,7 +1195,7 @@ def _without_fmit(dump: str) -> str:
     return json.dumps([o for o in objects if o.get("id") not in gone and "fmit" not in json.dumps(o)])
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 @pytest.mark.parametrize("fmit_in_graph", [True, False])
 def test_an_old_patchbay_and_state_file_with_the_tuner_show_no_tuner_anywhere(tmp_path, monkeypatch, fmit_in_graph):
     """Back-compat for #262: doctor on a rig an older `up` started, with the
@@ -1164,8 +1358,8 @@ def test_the_rigs_own_sleep_lock_is_not_taken_for_a_desktops():
     """The sleep lock (B6) holds the lid switch as `sushi-rig`. Taken for a
     desktop's, the check would send the player to the desktop's power
     settings for a lid that does nothing while the rig is up. Beside a
-    desktop's, the desktop is still named alone: its own setting can still
-    act."""
+    desktop's, the rig's lock is said first and the desktop after it (the
+    next test)."""
     lid = (("HandleLidSwitch", "suspend"), ("HandleLidSwitchExternalPower", "suspend"))
     check = doctor.check_lid(environment(lid_actions=lid, lid_inhibitors=("sushi-rig",)))
     assert check.state == OK
@@ -1173,7 +1367,98 @@ def test_the_rigs_own_sleep_lock_is_not_taken_for_a_desktops():
                                     "so closing the lid leaves it playing")
     assert "HandleLidSwitch=suspend" in check.message and check.remedy == ""
     both = doctor.check_lid(environment(lid_actions=lid, lid_inhibitors=("sushi-rig", "PowerDevil")))
-    assert both.message.startswith("PowerDevil holds the lid switch")
+    assert both.message.startswith("the rig's sleep lock holds the lid switch")
+
+
+@pytest.mark.parametrize("order", [("sushi-rig", "PowerDevil"), ("PowerDevil", "sushi-rig")])
+def test_the_rigs_lock_beside_a_desktops_is_said_first_with_the_desktop_and_who_wins(order):
+    """The laptop run (#349): GNOME's gsd-power held a lid-switch lock beside
+    the rig's, and the check named only the desktop, so the rig's own lock
+    was hidden. Who wins is logind's documented rule (logind.conf(5),
+    org.freedesktop.login1(5)), not a guess: any holder stops logind acting
+    on the lid, the desktop then does its own setting, and a suspend it asks
+    for is refused by the rig's sleep block from systemd 257 only."""
+    lid = (("HandleLidSwitch", "suspend"), ("HandleLidSwitchExternalPower", "ignore"))
+    both = doctor.check_lid(environment(lid_actions=lid, lid_inhibitors=order))
+    assert (both.name, both.state) == ("lid", OK)
+    assert both.message.startswith("the rig's sleep lock holds the lid switch and sleep while the rig is up, "
+                                   "so logind does nothing when the lid closes (HandleLidSwitch=suspend, "
+                                   "HandleLidSwitchExternalPower=ignore are not used); PowerDevil holds the "
+                                   "lid switch too (a handle-lid-switch inhibitor), so the desktop's own power "
+                                   "settings decide what closing the lid does")
+    assert "refuses that on systemd 257 and later" in both.message
+    assert "an older logind lets a suspend asked for by the rig's own user through" in both.message
+    assert "sushi-rig" not in both.message, "the rig's lock is said as the rig's, not by its logind name"
+    assert "GNOME: Settings, Power" in both.remedy and "systemctl --version" in both.remedy
+    assert "playing-out.md" in both.remedy
+    alone = doctor.check_lid(environment(lid_actions=lid, lid_inhibitors=("PowerDevil",)))
+    assert alone.message.startswith("PowerDevil holds the lid switch"), "a desktop's alone is as it was"
+
+
+def test_the_power_profile_check_is_unchecked_with_no_daemon_a_fault_in_power_saver_with_a_rig_up_and_ok_else():
+    """Sonny's crackle of 22 Dec: power-saver, with a rig up. No daemon to
+    ask is unchecked; power-saver with a rig up a fault, with the command
+    that fixes it; anything with no rig up, and performance with one, ok.
+    It says who holds the profile, and a performance run degraded."""
+    from sushi_rig.power import Hold, Look
+
+    ours = Hold("sushi-rig", "performance", "a rig is up")
+    up = {"running": True, "children": {"power-hold": {"pid": 7, "alive": True}}}
+    down = {"running": False}
+
+    nothing = doctor.check_power_profile(None, up)
+    assert (nothing.name, nothing.state) == ("power-profile", UNCHECKED)
+    assert "no power-profiles daemon answered" in nothing.message and "powerprofilesctl get" in nothing.remedy
+
+    saver = doctor.check_power_profile(Look("power-saver"), up)
+    assert saver.state == FAULT
+    assert saver.message == ("the power profile is power-saver (nothing holds it), with a rig up: the sound "
+                             "can crackle")
+    assert "was dropped" in saver.remedy and "`powerprofilesctl set performance`" in saver.remedy
+
+    held = doctor.check_power_profile(Look("performance", (ours,), "lap-detected"), up)
+    assert held.state == OK and held.remedy == ""
+    assert held.message == ('the power profile is performance (held by sushi-rig (performance, "a rig is '
+                            'up")); performance runs degraded: lap-detected, with a rig up')
+
+    balanced = doctor.check_power_profile(Look("balanced"), up)
+    assert balanced.state == OK and "not performance" in balanced.message
+    assert "`powerprofilesctl set performance`" in balanced.remedy
+
+    resting = doctor.check_power_profile(Look("power-saver"), down)
+    assert resting.state == OK and "a rig holds performance while it is up" in resting.message
+    assert doctor.check_power_profile(None, down).state == UNCHECKED
+
+
+def test_doctor_runs_the_power_profile_check_on_the_rig_it_finds(monkeypatch):
+    """`doctor` (and /doctor) ends with the power profile, read from the
+    daemon (`power.look`, stood in here) for the rig the state file names."""
+    from sushi_rig import power
+
+    asked = []
+    monkeypatch.setattr(power, "look", lambda: asked.append(1) or power.Look("power-saver"))
+    check = doctor.power_now({"running": True, "children": {}})
+    assert asked == [1]
+    assert (check.name, check.state) == ("power-profile", FAULT)
+    assert "did not start its hold" in check.remedy
+
+
+def test_the_whole_examination_ends_with_the_power_profile(monkeypatch):
+    """`doctor.run` asks the daemon once, for the rig it finds (none here),
+    after the machine's other checks. No committed rig is read: the
+    machine's environment, the graph and the state file are stood in."""
+    from sushi_rig import patchbay, power, state as state_module
+
+    asked = []
+    monkeypatch.setattr(power, "look", lambda: asked.append(1) or power.Look("power-saver"))
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: CAPTURED)
+    monkeypatch.setattr(state_module, "read_state", lambda: None)
+    monkeypatch.setattr(doctor, "gather_environment", lambda root: Environment(
+        pw_jack=None, carla=None, jackd_pids=None, fuse2=False, sushi_is_appimage=None))
+    checks = doctor.run(ROOT, machine_file=THIS_MACHINE, list_ports=lambda: [])
+    assert asked == [1]
+    assert checks[-1].name == "power-profile" and checks[-1].state == OK
+    assert "a rig holds performance while it is up" in checks[-1].message
 
 
 def test_lid_now_is_check_lid_on_what_logind_says(monkeypatch):
@@ -1213,6 +1498,56 @@ def test_who_holds_the_lid_is_read_from_list_inhibitors_block_mode_only():
               '"PowerDevil" "KDE handles power events" "block" 1000 1650 "handle-lid-switch" "Odd" "x" "delay" 0 1')
     assert doctor.lid_inhibitors_from(listed) == ("PowerDevil",)
     assert doctor.lid_inhibitors_from("a(ssssuu) 0") == ()
+
+
+# A login name no real machine has (the tests never use a real one).
+FAKE_LOGIN = "alice-test"
+GNOME_LISTED = ('a(ssssuu) 2 "sleep:idle:handle-lid-switch" "sushi-rig" "a rig is up" "block" 1000 4242 '
+                f'"handle-lid-switch" "{FAKE_LOGIN}" "GNOME handles the lid switch" "block" 1000 1650')
+
+
+def test_a_holder_named_by_the_login_is_said_without_the_name():
+    """gsd-power gives the user's login as its `who` (the laptop run, #349),
+    and the lid's message goes to /health, doctor and the play log."""
+    logins = frozenset({FAKE_LOGIN, "other-test"})
+    assert doctor.lid_inhibitors_from(GNOME_LISTED, logins) == ("sushi-rig", doctor.LOGIN_SESSION_WHO)
+    assert doctor.lid_inhibitors_from(GNOME_LISTED) == ("sushi-rig", FAKE_LOGIN), "only a login's name is hidden"
+    assert doctor.lid_inhibitors_from(GNOME_LISTED, frozenset({"sushi-rig", FAKE_LOGIN})) == (
+        "sushi-rig", doctor.LOGIN_SESSION_WHO), "the rig's own lock is the lock's, whatever the login is called"
+    lid = (("HandleLidSwitch", "suspend"), ("HandleLidSwitchExternalPower", "suspend"))
+    check = doctor.check_lid(environment(lid_actions=lid,
+                                         lid_inhibitors=doctor.lid_inhibitors_from(GNOME_LISTED, logins)))
+    assert check.message.startswith("the rig's sleep lock holds the lid switch")
+    assert "a program of this login's session holds the lid switch too" in check.message
+    assert FAKE_LOGIN not in check.message + check.remedy
+
+
+def test_lid_now_asks_logind_and_hides_this_logins_name(monkeypatch):
+    """`lid_now` as the agent's /health runs it, with `busctl` stood in: the
+    login's names are this process's (`USER`, `LOGNAME`, its user's)."""
+    from types import SimpleNamespace
+
+    from sushi_rig import playlog
+
+    asked = []
+
+    def run(argv, **kwargs):
+        asked.append(argv)
+        if "ListInhibitors" in argv:
+            return SimpleNamespace(returncode=0, stdout=GNOME_LISTED, stderr="")
+        if "BlockInhibited" in argv:
+            return SimpleNamespace(returncode=0, stdout='s "sleep:idle:handle-lid-switch"', stderr="")
+        return SimpleNamespace(returncode=0, stdout='s "suspend"', stderr="")
+
+    monkeypatch.setattr(doctor.subprocess, "run", run)
+    monkeypatch.setenv("USER", FAKE_LOGIN)
+    monkeypatch.setenv("LOGNAME", FAKE_LOGIN)
+    assert FAKE_LOGIN in playlog.login_names()
+    check = doctor.lid_now()
+    assert any("ListInhibitors" in argv for argv in asked)
+    assert check.message.startswith("the rig's sleep lock holds the lid switch")
+    assert "a program of this login's session" in check.message
+    assert FAKE_LOGIN not in json.dumps(check.as_dict())
 
 
 # --------------------------------------------------------------------------- #
@@ -1290,7 +1625,7 @@ def test_whether_realtime_can_be_had_is_read_from_the_agents_limit_and_rtkit(mon
     assert doctor._realtime_grant(99) == (True, "rtkit-daemon is running")
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_the_examination_reads_the_agents_tap_and_its_threads_by_pid(tmp_path, monkeypatch):
     from sushi_rig import patchbay, rig as rig_module, state as state_module
 
@@ -1452,7 +1787,7 @@ def test_a_dead_qpwgraph_has_exited(tmp_path):
     assert path is None and not unasked and "has exited" in why, why
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_doctor_checks_the_patchbay_the_running_rig_loaded(tmp_path, monkeypatch):
     """The rig review's A2: doctor and the page's /doctor checked the
     committed v1 patchbay, which no rig of channels loads, whatever was
@@ -1479,7 +1814,7 @@ def test_doctor_checks_the_patchbay_the_running_rig_loaded(tmp_path, monkeypatch
     assert "gone since" in stale.remedy and "Save first" in stale.remedy, stale.remedy
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_with_no_rig_up_doctor_says_there_is_no_patchbay_to_compare(tmp_path, monkeypatch):
     from sushi_rig import patchbay, rig as rig_module, state as state_module
 
@@ -1497,7 +1832,7 @@ def test_a_named_patchbay_is_still_checked_with_advice_for_one_made_by_hand():
     assert "patchbay generate" in stale.remedy and "gone since" not in stale.remedy
 
 
-@pytest.mark.committed_rigs  # doctor reads every rig of config/rigs/ (#218)
+@pytest.mark.rig_setup  # doctor reads every rig of config/rigs/ (#218)
 def test_doctor_given_the_run_patchbay_by_name_gives_the_advice_for_it(tmp_path, monkeypatch):
     """`doctor --patchbay` naming the running rig's own file is that file,
     not one made by hand."""
@@ -1538,7 +1873,7 @@ def test_patchbay_check_checks_the_patchbay_the_running_rig_loaded(tmp_path, run
 
     loaded = tmp_path / "rigs" / "guitar_vocal.qpwgraph"
     loaded.parent.mkdir()
-    loaded.write_text((ROOT / "Patchbay" / "rig.qpwgraph").read_text()
+    loaded.write_text(FROZEN_PATCHBAY.read_text()
                       .replace('node="Audient iD14 Multichannel"', 'node="Gone Interface"', 1))
     proc = _qpwgraph_proc(tmp_path, 4242, ["qpwgraph", "-a", str(loaded), "-n", "-m"])
     monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: CAPTURED)

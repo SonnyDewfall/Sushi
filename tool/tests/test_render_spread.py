@@ -100,7 +100,12 @@ RENDERS = 40
 # The null tests' own sweep: what `nulltest` and the references use.
 STIMULUS = Stimulus()
 
-needs_sushi = pytest.mark.skipif(not SUSHI.exists(), reason="needs the Sushi binary")
+# And the rig's plugins/: every config the compiler writes has the master's
+# limiter in it, which Sushi loads from there, as it does every plugin here.
+needs_sushi = pytest.mark.skipif(
+    not SUSHI.exists() or not (ROOT / "plugins").is_dir(),
+    reason="needs the Sushi binary and the rig's plugins",
+)
 
 
 def _raw(path) -> dict:
@@ -289,6 +294,7 @@ COMMITTED_DETUNES = _committed_detunes()
 
 @needs_sushi
 @pytest.mark.slow
+@pytest.mark.rig_setup  # each gx_detune_ setting in config/rigs/ (rig_fixtures.committed_that): Sonny's, and they change
 def test_each_gx_detune_of_the_committed_rigs_renders_only_its_known_nan(tmp_path, request):
     """The guard above is of the frozen electric-octave-up's octave_up, which
     is the plugin as it was set when the NaN was found. What the owner plays

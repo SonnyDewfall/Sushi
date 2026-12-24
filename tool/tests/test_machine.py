@@ -11,9 +11,9 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from rig_fixtures import FROZEN_EXAMPLE, FROZEN_LAPTOP, LIVE_MACHINES
 
 from sushi_rig.machine import MachineError, MachineSpec, machine_path
-from sushi_rig.paths import checkout_root
 
 GOOD = """
 schema_version: 1
@@ -40,10 +40,15 @@ def test_a_good_file_loads_and_validates(tmp_path):
     assert machine.interface == "Audient iD14"
 
 
-def test_the_committed_example_is_valid():
+# `frozen`: the template as frozen with the tests (review of #399), which
+# gates; `live`: machines/example.yaml as it is, in the non-blocking job,
+# with the rest of machines/.
+@pytest.mark.parametrize("example", [
+    pytest.param(FROZEN_EXAMPLE, id="frozen"),
+    pytest.param(LIVE_MACHINES / "example.yaml", id="live", marks=pytest.mark.rig_setup)])
+def test_the_committed_example_is_valid(example):
     """The worked example is what the next machine starts from. One that does not
     validate would teach the wrong thing."""
-    example = checkout_root() / "machines" / "example.yaml"
     assert MachineSpec.load(example).validate() == []
 
 
@@ -383,7 +388,9 @@ def test_rig_controller_is_one_helper_for_every_caller(tmp_path):
 
 
 def test_the_rig_machines_file_describes_the_mpd218():
-    from rig_fixtures import FROZEN_MACHINE  # the file as it was when the MPD218 was measured
+    from rig_fixtures import (
+        FROZEN_MACHINE,  # the file as it was when the MPD218 was measured
+    )
 
     machine = MachineSpec.load(FROZEN_MACHINE)
     assert machine.validate() == []
@@ -459,9 +466,10 @@ def test_every_job_has_its_word_for_the_page_and_the_compilers_warning():
     from sushi_rig.machine import JOB_WORDS, JOBS
 
     assert set(JOB_WORDS) == set(JOBS)
-    assert JOB_WORDS == {"next": "Next", "mute-all": "Mute all", "previous-rig": "Previous"}
+    assert JOB_WORDS == {"next": "Next", "mute-all": "Mute all", "keep": "Keep that", "previous-rig": "Previous"}
     rigjs = (Path(__file__).resolve().parents[1] / "src" / "sushi_rig" / "ui" / "static" / "rig.js").read_text()
-    assert 'const JOB_WORDS = { next: "Next", "mute-all": "Mute all", "previous-rig": "Previous" };' in rigjs
+    assert ('const JOB_WORDS = { next: "Next", "mute-all": "Mute all", keep: "Keep that", '
+            '"previous-rig": "Previous" };') in rigjs
 
 
 @pytest.mark.parametrize("controllers, said", [
@@ -474,7 +482,7 @@ def test_every_job_has_its_word_for_the_page_and_the_compilers_warning():
     (_fbv(c={"note": 40, "kind": "switch", "behaviour": "latching"}), "a note is a press"),
     (_fbv(c={"cc": 22, "kind": "switch", "behaviour": "momentary", "range": [0, 127]}), "a switch has none"),
     (_fbv(c={"cc": 22, "kind": "switch", "behaviour": "momentary", "job": "tuner"}),
-     "job must be next, mute-all or previous-rig (next-rig is next)"),
+     "job must be next, mute-all, keep or previous-rig (next-rig is next)"),
     (_fbv(a={"cc": 20, "kind": "switch", "behaviour": "momentary", "job": "next-rig"}), "are both next"),
     (_fbv(a={"cc": 20, "kind": "switch", "behaviour": "momentary", "job": "mute-all"}), "are both mute-all"),
     (_fbv(pedal={"note": 7, "kind": "expression"}), "sends a cc, not a note"),
@@ -493,14 +501,21 @@ def test_a_device_model_that_is_not_one_is_named(controllers, said):
     assert any(said in p for p in problems), problems
 
 
-@pytest.mark.parametrize("name", ["example.yaml", "sonny-dewfall-XPS-9320.yaml"])
-def test_the_committed_machine_files_describe_the_fbv_as_aseqdump_heard_it(name):
+# `frozen` is the laptop's file frozen with the tests (rig_fixtures.FROZEN_LAPTOP),
+# which gates; the others are machines/ as it is, Sonny's set-up, `rig_setup`
+# (22 Dec 2026: each machine the rig runs on will have its own).
+FBV_FILES = [pytest.param(FROZEN_LAPTOP, id="frozen"), pytest.param(FROZEN_EXAMPLE, id="frozen-example")] + [
+    pytest.param(LIVE_MACHINES / name, id=name, marks=pytest.mark.rig_setup)
+    for name in ("example.yaml", "sonny-dewfall-XPS-9320.yaml")]
+
+
+@pytest.mark.parametrize("path", FBV_FILES)
+def test_the_committed_machine_files_describe_the_fbv_as_aseqdump_heard_it(path):
     """The FBV Express MkII as captured on the laptop on 2026-11-22, after
     FBV Control set it up (machines/fbv/sushi-rig-line-6.fbv): A to D on CC
     20 to 23, each a single message a press (CC n = 0, then CC 0 = 0 on
     release); the pedal CC 7 in Vol and CC 11 in Wah, its heel 8 to 13 at rest; the
     toe switch CC 43 toggling 127 / 0. No guess is left marked unverified."""
-    path = checkout_root() / "machines" / name
     machine = MachineSpec.load(path)
     assert machine.validate() == []
     fbv = machine.controller("fbv")
@@ -521,11 +536,18 @@ def test_the_committed_machine_files_describe_the_fbv_as_aseqdump_heard_it(name)
     assert fbv["model"]["pedal"]["range"] == [20, 127] and fbv["model"]["wah"]["range"] == [20, 127]
     text = path.read_text()
     assert "unverified" not in text[text.index("  fbv:"):]
-    assert (checkout_root() / "machines" / "fbv" / "sushi-rig-line-6.fbv").read_bytes().startswith(b"FBVP")
 
 
-def test_the_rig_machines_mpd218_is_unchanged_beside_the_fbv():
-    machine = MachineSpec.load(checkout_root() / "machines" / "sonny-dewfall-XPS-9320.yaml")
+@pytest.mark.rig_setup  # machines/fbv/ as it is: the board's own setup file, Sonny's
+def test_the_fbv_controls_setup_file_is_one():
+    assert (LIVE_MACHINES / "fbv" / "sushi-rig-line-6.fbv").read_bytes().startswith(b"FBVP")
+
+
+@pytest.mark.parametrize("path", [
+    pytest.param(FROZEN_LAPTOP, id="frozen"),
+    pytest.param(LIVE_MACHINES / "sonny-dewfall-XPS-9320.yaml", id="live", marks=pytest.mark.rig_setup)])
+def test_the_rig_machines_mpd218_is_unchanged_beside_the_fbv(path):
+    machine = MachineSpec.load(path)
     assert machine.controller("mpd218") == {
         "port": "MPD218:MPD218 Port A", "channel": "all",
         "controls": {"knob1": ("cc", 3), "pad1": ("note", 36), "pad2": ("note", 38),

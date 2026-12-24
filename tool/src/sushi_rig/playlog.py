@@ -25,14 +25,17 @@ pre-empt it, are read on the slow schedule only. A failure of the log is said
 once and backed off from; nothing it does is the rig's or the agent's problem.
 
 **Private by construction.** No machine file's name (they are named after the
-host), and the home folder (as `~`) and the host's names (as `<host>`) are
-taken out of every value written and every file bundled (`Scrubber`).
+host), and the home folder (as `~`), the host's names (as `<host>`) and the
+login's names (as `<user>`) are taken out of every value written and every
+file bundled (`Scrubber`).
 """
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import collections
+import functools
 import hashlib
 import io
 import json
@@ -59,6 +62,7 @@ SLOW_SYS_EVERY = 300.0
 SLOW_SYS_BURST_GAP = 60.0
 KEEP_DAYS = 30
 MAX_BYTES = 50 * 1024 * 1024
+STOP_WAIT = 10.0  # seconds `PlayLog.stop` waits for the log's writes before it gives them up
 XRUN_BURST = 3  # more of the rig's xruns than this between two pw-top runs is a burst
 BACKOFF_FIRST = 60.0
 BACKOFF_MAX = 900.0
@@ -127,29 +131,93 @@ NOT_HOST_NAMES = frozenset({
     "dummy-driver", "freewheel-driver", "midi-bridge"})
 
 
-class Scrubber:
-    """Takes the home folder (to `~`) and the host's names (to `<host>`, any
-    case) out of text. Machine files are named after the host, and a host's
-    name may be its owner's. A name is taken out only as a whole token (not
-    inside a longer word), never when it is a process's or node's name the
-    log writes about (`NOT_HOST_NAMES`, `keep`), and never when it is shorter
-    than four letters, so a host's name cannot mangle the log's own words."""
+def login_names() -> frozenset[str]:
+    """This process's login names: its user's, and `USER` and `LOGNAME`. A
+    desktop may name itself by one in what logind lists (GNOME's gsd-power
+    did on the laptop, #349), and a login name may be its owner's."""
+    names = {os.environ.get("USER"), os.environ.get("LOGNAME")}
+    try:
+        import pwd
 
-    def __init__(self, home: str | None = None, hosts: Iterable[str] = ()) -> None:
+        names.add(pwd.getpwuid(os.getuid()).pw_name)
+    except (ImportError, KeyError):
+        pass
+    return frozenset(n for n in names if n)
+
+
+# Login names that are nobody's own, or the placeholders themselves: a login
+# `user` or `host` would take the word out of `<user>` and `<host>` again on a
+# bundle's second pass. Never a host's name either.
+NOT_USER_NAMES = frozenset({"root", "user", "host"})
+
+# Maps whose keys are data (a process's, node's or track's names), not the
+# log's own words: their keys are scrubbed as values are. Every other key is
+# the log's (`rig`, `why`, `max`) and keeps its login-sized words (#381's
+# review: a login `rig` wrote `<user>` for the key `rig`).
+DATA_KEYED = frozenset({"children", "tracks", "plugins_by_track", "nodes", "procs", "scheduling", "http"})
+
+
+@functools.cache
+def log_words() -> frozenset[str]:
+    """The words the log's keys and values are made of: each word of this
+    module's string constants (not its docstrings), any case, so `rig`,
+    `why`, `max`, `rig_seen`'s `seen`. A login that is one of them is not
+    taken out (`Scrubber.add_users`): it would take the log's own words with
+    it. Read from this module's source once; without it, the names of
+    `NOT_HOST_NAMES` alone."""
+    words = {w for name in NOT_HOST_NAMES for w in re.findall(r"[a-z0-9]+", name)}
+    try:
+        tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError):
+        return frozenset(words)
+    docs = {id(node.value) for node in ast.walk(tree)
+            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
+            words |= {w.casefold() for w in re.findall(r"[A-Za-z0-9]+", node.value)}
+    return frozenset(words)
+
+
+class Scrubber:
+    """Takes the home folder (to `~`), the host's names (to `<host>`, any
+    case) and the login's names (to `<user>`, any case) out of text. Machine
+    files are named after the host, and a host's or login's name may be its
+    owner's. A name is taken out only as a whole token (not inside a longer
+    word; for a login, not joined to one by `_` either),
+    never when it is a process's or node's name the log writes about
+    (`NOT_HOST_NAMES`, `keep`), and never when it is shorter than four
+    letters for a host or three for a login, so a name cannot mangle the
+    log's own words. A login that is one of those words (`log_words`), all
+    digits, or a placeholder (`NOT_USER_NAMES`) is not taken out at all. A
+    key is the log's own word and loses only the home folder and the host,
+    except in a map of names (`DATA_KEYED`). Scrubbing twice is scrubbing
+    once."""
+
+    def __init__(self, home: str | None = None, hosts: Iterable[str] = (), users: Iterable[str] = ()) -> None:
         self.home = str(home).rstrip("/") if home and str(home).rstrip("/") else None
         self._names: set[str] = set()
+        self._users: set[str] = set()
         self._kept: set[str] = set(NOT_HOST_NAMES)
         self._host: re.Pattern | None = None
+        self._user: re.Pattern | None = None
         self.add(*hosts)
+        self.add_users(*users)
 
     @classmethod
     def here(cls) -> "Scrubber":
         names = {socket.gethostname(), os.uname().nodename}
         names |= {n.split(".")[0] for n in names}
-        return cls(os.environ.get("HOME") or str(Path.home()), names)
+        return cls(os.environ.get("HOME") or str(Path.home()), names, login_names())
 
     def add(self, *names: str | None) -> None:
-        self._names |= {n for n in names if isinstance(n, str) and len(n) >= 4}
+        self._names |= {n for n in names
+                        if isinstance(n, str) and len(n) >= 4 and n.casefold() not in NOT_USER_NAMES}
+        self._compile()
+
+    def add_users(self, *names: str | None) -> None:
+        self._users |= {n for n in names
+                        if isinstance(n, str) and len(n) >= 3 and not n.isdigit()
+                        and n.casefold() not in NOT_USER_NAMES and n.casefold() not in log_words()}
         self._compile()
 
     def keep(self, *names: str | None) -> None:
@@ -160,20 +228,30 @@ class Scrubber:
             self._compile()
 
     def _compile(self) -> None:
-        ordered = sorted((n for n in self._names if n.casefold() not in self._kept), key=len, reverse=True)
-        self._host = (re.compile("(?<![A-Za-z0-9])(?:" + "|".join(map(re.escape, ordered)) + ")(?![A-Za-z0-9])", re.I)
-                      if ordered else None)
+        self._host = self._pattern(self._names, "A-Za-z0-9")
+        # A login's edges also take in `_`: `rig_seen` is one of the log's
+        # words, and so is anything joined to one by `_`.
+        self._user = self._pattern(self._users, "A-Za-z0-9_")
 
-    def text(self, text: str) -> str:
+    def _pattern(self, names: set[str], inside: str) -> re.Pattern | None:
+        ordered = sorted((n for n in names if n.casefold() not in self._kept), key=len, reverse=True)
+        return (re.compile(f"(?<![{inside}])(?:" + "|".join(map(re.escape, ordered)) + f")(?![{inside}])", re.I)
+                if ordered else None)
+
+    def text(self, text: str, *, users: bool = True) -> str:
         if self.home:
             text = text.replace(self.home, "~")
-        return self._host.sub("<host>", text) if self._host else text
+        if self._host:  # first: a host named after its owner goes whole
+            text = self._host.sub("<host>", text)
+        return self._user.sub("<user>", text) if self._user and users else text
 
-    def value(self, value: Any) -> Any:
+    def value(self, value: Any, *, names: bool = False) -> Any:
+        """`value` scrubbed; `names` when it is a map of names (`DATA_KEYED`)."""
         if isinstance(value, str):
             return self.text(value)
         if isinstance(value, Mapping):
-            return {self.text(str(k)): self.value(v) for k, v in value.items()}
+            return {self.text(str(k), users=names): self.value(v, names=str(k) in DATA_KEYED)
+                    for k, v in value.items()}
         if isinstance(value, (list, tuple)):
             return [self.value(v) for v in value]
         if value is None or isinstance(value, (bool, int, float)):
@@ -528,6 +606,7 @@ def exit_event(record: Mapping[str, Any]) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 
 _PHASES = (("preparing", "prepare"), ("starting qpwgraph", "qpwgraph"), ("waiting for sushi", "sushi_up"),
+           ("keeping qpwgraph", "qpwgraph_kept"),
            ("checking the patchbay", "links"), ("restoring the amp", "amp_knobs"), ("stopping", "stop"))
 
 
@@ -976,6 +1055,15 @@ class Writer:
 # The log itself, as the agent runs it
 # --------------------------------------------------------------------------- #
 
+def _of_this_loop(task: asyncio.Future | None) -> asyncio.Future | None:
+    """`task` if it is still running in the running loop, else None: one
+    done has nothing to wait for, and one of another loop (a second
+    `asyncio.run` on the same log) cannot be awaited or cancelled here."""
+    if task is None or task.done() or task.get_loop() is not asyncio.get_running_loop():
+        return None
+    return task
+
+
 class PlayLog:
     """The agent's play log. Every method the agent calls notes something and
     never raises. What the agent knows is asked through `snapshot` (async,
@@ -989,8 +1077,10 @@ class PlayLog:
                  slow_sys: SlowSys | None = None, say: Callable[[str], None] | None = None,
                  clock: Callable[[], float] = time.monotonic, today: Callable[[], str] | None = None,
                  keep_days: int = KEEP_DAYS, max_bytes: int = MAX_BYTES, xrun_burst: int = XRUN_BURST,
-                 why_settings: str | None = None, scrub: Scrubber | None = None) -> None:
+                 why_settings: str | None = None, scrub: Scrubber | None = None,
+                 stop_wait: float = STOP_WAIT) -> None:
         self.directory, self.interval, self.root = Path(directory), interval, root
+        self.stop_wait = stop_wait
         self.snapshot, self.latency_facts = snapshot, latency_facts
         self.proc = proc or ProcReader()
         self.sys = sys_reader or SysReader()
@@ -1010,6 +1100,10 @@ class PlayLog:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._task: asyncio.Task | None = None
         self._flush_task: asyncio.Task | None = None
+        # The newest write of lines taken off the queue (`_write`): each waits
+        # for the one before, and none is cancelled with what asked for it.
+        self._writing: asyncio.Task | None = None
+        self._unwritten = 0  # lines handed to a write that has not yet ended
         self._latency_task: asyncio.Task | None = None
         self._latency_wanted: str | None = None
         self._granted: tuple[int, int] | None = None  # pw-top's quantum and rate, this run
@@ -1075,7 +1169,8 @@ class PlayLog:
 
     def lifecycle(self, command: str, *, ok: bool, seconds: float, marks: Sequence[tuple[str, float]],
                   rig: str | None, reason: str | None = None, cause: str | None = None,
-                  started: bool | None = None, quantum: int | None = None) -> None:
+                  started: bool | None = None, quantum: int | None = None,
+                  qpwgraph_attempts: int | None = None) -> None:
         """A start, stop or restart the agent ran, with its phases. `reason`'s
         last line is what became of it; `cause`, a restart's failed start in
         its own words, why (its first line that is not a warning). `started`
@@ -1083,9 +1178,13 @@ class PlayLog:
         rig back did too; by default, a start or restart that worked.
         `quantum` is the one the run that began asked PipeWire for
         (`rig.QUANTUM`, or `up --quantum`); the samples' pw-top fields say
-        the one the graph granted."""
+        the one the graph granted. `qpwgraph_attempts` is how many qpwgraph
+        starts it took (#349: more than 1 when it died and was started again,
+        which `qpwgraph_kept`'s length alone only hints at)."""
         try:
             fields: dict[str, Any] = {"ok": ok, "seconds": round(seconds, 3), "phases": phases(marks)}
+            if qpwgraph_attempts is not None:
+                fields["qpwgraph_attempts"] = qpwgraph_attempts
             if rig:
                 fields["rig"] = rig
             if quantum is not None:
@@ -1128,9 +1227,36 @@ class PlayLog:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             self.event("agent_stop")
-            await self._flush()
         except Exception:  # noqa: BLE001 -- the agent's stop must not fail for the log
             pass
+        # Bounded: a write whose thread never returns (a stuck disk) must not
+        # hang the agent's shutdown. Given up, it is said what was left.
+        try:
+            await asyncio.wait_for(self._finish(), self.stop_wait)
+        except TimeoutError:
+            self.say(f"play log: stopped without its last writes, still not done after "
+                     f"{self.stop_wait:g} s (is the disk stuck?); {self._unwritten} line(s) may "
+                     f"not have been written. The rig and the agent are not affected")
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def _finish(self) -> None:
+        """`stop`'s writing: its own flush, then nothing of the log's left
+        running. The delayed flush the events asked for, `agent_stop`'s
+        among them, has had its lines written by then and is cancelled; a
+        write still under way is waited for, even one this flush had no
+        lines to queue behind, through `asyncio.shield`, so a `stop` that
+        gives up leaves it to finish rather than cancelling it."""
+        try:
+            await self._flush()  # after any write under way: `_write` keeps the order
+        except Exception:  # noqa: BLE001 -- the agent's stop must not fail for the log
+            pass
+        flushing = _of_this_loop(self._flush_task)
+        if flushing is not None:
+            flushing.cancel()
+        writing = _of_this_loop(self._writing)
+        await asyncio.gather(*(t for t in (flushing, writing and asyncio.shield(writing)) if t is not None),
+                             return_exceptions=True)
 
     # ---------------------------------------------------------- the samples
 
@@ -1155,7 +1281,36 @@ class PlayLog:
             lines.insert(0, dumps({"type": "event", "t": _now_iso(), "event": "lines_lost", "count": self._lost}))
             self._lost = 0
         if lines:
-            await asyncio.to_thread(self.writer.write, lines)
+            await asyncio.shield(self._write(lines))
+
+    def _write(self, lines: list[str]) -> asyncio.Task:
+        """Write `lines`, taken off the queue, after the write before them.
+        Its own task, awaited through `asyncio.shield`: cancelling a flush
+        (the sampling task, at `stop`) cancelled its write too, and a write
+        still waiting for a thread was dropped with its lines (#384's
+        review). Chained rather than put back on the queue, since a write
+        already under way may still land: put back, its lines would be
+        written twice.
+
+        Only a write still running in this loop is waited for: one already
+        done has nothing to wait for (and a task of a loop since closed
+        cannot be awaited at all, which is what a second `asyncio.run` on
+        the same log met), and one left running in another loop will never
+        finish in this one."""
+        before = _of_this_loop(self._writing)
+
+        async def write() -> None:
+            try:
+                if before is not None:
+                    await asyncio.gather(before, return_exceptions=True)  # its failure was its flush's
+                await asyncio.to_thread(self.writer.write, lines)
+            finally:
+                self._unwritten -= len(lines)
+
+        self._unwritten += len(lines)
+
+        self._writing = asyncio.ensure_future(write())
+        return self._writing
 
     async def _run_loop(self) -> None:
         while True:
@@ -1184,10 +1339,11 @@ class PlayLog:
 
     def _note_exits(self, snap: Mapping[str, Any]) -> None:
         """Children that exited since the last sample, from the supervisor:
-        its crashes, and the sleep lock's exit (B6), which it keeps apart
-        from them (`sleep_lock_lost`), each a `child_exit` event."""
-        lost = snap.get("sleep_lock_lost")
-        crashed = [c for c in [*(snap.get("crashed") or []), lost] if isinstance(c, Mapping)]
+        its crashes, and the sleep lock's exit (B6) and the power hold's,
+        which it keeps apart from them (`sleep_lock_lost`,
+        `power_hold_lost`), each a `child_exit` event."""
+        lost = [snap.get("sleep_lock_lost"), snap.get("power_hold_lost")]
+        crashed = [c for c in [*(snap.get("crashed") or []), *lost] if isinstance(c, Mapping)]
         keys = {(c.get("name"), c.get("pid"), c.get("at")) for c in crashed}
         if self._crash_primed:
             for record in crashed:
