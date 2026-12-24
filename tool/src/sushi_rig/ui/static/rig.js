@@ -9053,11 +9053,34 @@ export function setupLayoutBody(draft) {
 }
 
 // The machine edit as POST /machine and POST /layout/check take it, or null for none.
-export function setupMachineBody(edit) {
-  const roles = (edit && edit.roles) || {};
+export function setupMachineBody(edit, original = null) {
+  const roles = setupRolesChanged((edit && edit.roles) || {}, original);
   const controllers = (edit && edit.controllers) || {};
   if (!Object.keys(roles).length && !Object.keys(controllers).length) return null;
   return { ...(Object.keys(roles).length ? { roles } : {}), ...(Object.keys(controllers).length ? { controllers } : {}) };
+}
+
+// Each role of the edit as only what changes from `original`, the machine
+// file's roles as read (`GET /machine`'s `roles`): the agent patches a role,
+// and reads the graph only for a role whose ports or kind change, so a
+// label's edit costs the rig no pw-dump. A role new to the file is sent
+// whole, one taken away as null, and one the edit leaves as it was not at
+// all. Without `original`, the edit as it stands.
+export function setupRolesChanged(roles, original) {
+  if (!original) return roles;
+  const out = {};
+  for (const [key, entry] of Object.entries(roles)) {
+    if (entry === null || !Object.hasOwn(original, key)) { out[key] = entry; continue; }
+    const was = setupRole(original[key]);
+    const now = setupRole(entry);
+    const change = {};
+    if (JSON.stringify(now.ports) !== JSON.stringify(was.ports)) change.ports = now.ports;
+    if (now.mono_to_stereo !== was.mono_to_stereo) change.mono_to_stereo = now.mono_to_stereo ? true : null;
+    if (now.label !== was.label) change.label = now.label;
+    if (now.kind !== was.kind) change.kind = now.kind;
+    if (Object.keys(change).length) out[key] = change;
+  }
+  return out;
 }
 
 export function setupDirty(raw, draft) {

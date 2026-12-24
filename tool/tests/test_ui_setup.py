@@ -479,3 +479,41 @@ def test_a_pair_that_would_stop_a_rig_coming_up_is_refused_before_save(browser, 
     expect(said).to_have_attribute("data-setup-said", "ok")
     assert setup_served.save.machine.read_bytes() == before
     page.close()
+
+
+def test_only_what_changed_of_a_role_is_sent(blank):
+    """The agent patches a role and reads the graph only for changed ports
+    or kind: a label's edit sends the label alone, so it costs no pw-dump."""
+    got = rigjs(blank, """
+      const original = {g: {ports: ['A:1'], mono_to_stereo: true, kind: 'instrument'}, m: ['A:5', 'A:6']};
+      const roles = R.setupRoles(original, null);
+      let edit = R.setupWithRole(null, 'g', {...roles.g, label: 'In 1'});
+      edit = R.setupWithRole(edit, 'm', {...roles.m});
+      edit = R.setupWithRole(edit, 'n', {ports: ['A:2'], mono_to_stereo: false, label: null, kind: 'mic'});
+      const paired = R.setupWithRole(null, 'g', {...roles.g, ports: ['A:1', 'A:2'], mono_to_stereo: false});
+      return [R.setupMachineBody(edit, original), R.setupMachineBody(paired, original),
+        R.setupMachineBody(R.setupWithRole(null, 'm', {...roles.m}), original)];
+    """)
+    assert got[0] == {"roles": {"g": {"label": "In 1"},
+                                "n": {"ports": ["A:2"], "mono_to_stereo": None, "label": None, "kind": "mic"}}}
+    assert got[1] == {"roles": {"g": {"ports": ["A:1", "A:2"], "mono_to_stereo": None}}}
+    assert got[2] is None  # an edit that changes nothing is nothing to save
+
+
+def test_a_label_edit_checks_and_saves_the_label_alone(browser, setup_served):
+    page, p = opened(browser, setup_served)
+    sent = []
+    p.on("request", lambda r: sent.append((r.url, r.post_data_json)) if r.method == "POST" and (
+        r.url.endswith("/layout/check") or r.url.endswith("/machine")) else None)
+    p.locator(f'{SETUP} [data-setup="view:devices"]').click()
+    label = p.locator(f'{SETUP} [data-setup="label:Audient iD14:capture_AUX0"]')
+    label.fill("In 1")
+    label.press("Tab")
+    checked(p)
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    expect(p.locator(SAID)).to_contain_text("Saved", timeout=10000)
+    bodies = [b for url, b in sent if url.endswith("/layout/check") and b.get("machine")]
+    assert bodies and all(b["machine"] == {"roles": {"guitar-in": {"label": "In 1"}}} for b in bodies), bodies
+    saves = [b for url, b in sent if url.endswith("/machine")]
+    assert len(saves) == 1 and saves[0]["roles"] == {"guitar-in": {"label": "In 1"}}, saves
+    page.close()

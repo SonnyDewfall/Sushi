@@ -8652,7 +8652,7 @@ async function setupCheck() {
   S.checking = true;
   render();
   const body = {};
-  const machine = R.setupMachineBody(S.edit);
+  const machine = R.setupMachineBody(S.edit, S.machine && S.machine.roles);
   if (machine) body.machine = machine;
   if (S.draft) { body.rig = S.draft; body.name = S.rig; }
   const answer = await request("POST", "/layout/check", body);
@@ -8694,7 +8694,7 @@ async function setupSave() {
   S.saving = true;
   render();
   const lines = [];
-  const machine = R.setupMachineBody(S.edit);
+  const machine = R.setupMachineBody(S.edit, S.machine && S.machine.roles);
   if (machine) {
     const answer = await request("POST", "/machine", { ...machine, hash: S.machine.hash });
     if (!answer.ok) {
@@ -8727,7 +8727,7 @@ async function setupSave() {
 }
 
 function setupKeyArgs(S) {
-  const dirty = (S.draft && R.setupDirty(S.raw, S.draft)) || !!R.setupMachineBody(S.edit);
+  const dirty = (S.draft && R.setupDirty(S.raw, S.draft)) || !!R.setupMachineBody(S.edit, S.machine && S.machine.roles);
   return { locked: state.locked, dirty, checking: S.checking, check: S.check, saving: S.saving };
 }
 
@@ -8805,7 +8805,7 @@ function setupSaid(S) {
   else if (S.check && S.check.ok === false && (S.check.refused || []).length) { lines = S.check.refused.map((r) => `Refused: ${r}`); refused = true; }
   else {
     const words = R.setupSaveWords(S.check, { rig: S.rig, rigDirty: !!(S.draft && R.setupDirty(S.raw, S.draft)),
-      machineDirty: !!R.setupMachineBody(S.edit), running: S.running });
+      machineDirty: !!R.setupMachineBody(S.edit, S.machine && S.machine.roles), running: S.running });
     lines = [words ? words.words : k.dirty ? "" : "Nothing changed. Each change is checked as it is made, and written only on Save."];
   }
   const keys = S.said && S.said.stale
