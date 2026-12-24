@@ -237,3 +237,201 @@ def test_the_recorder_takes_live_only_as_true_on_an_arm():
     for bad in ({"op": "arm", "run": run, "live": False}, {"op": "status", "live": True}):
         with pytest.raises(RequestError):
             parse_request(json.dumps(bad).encode())
+
+
+# --------------------------------------------------------------------------- #
+# #420's review
+# --------------------------------------------------------------------------- #
+
+def test_an_older_recorder_that_refuses_live_keeps_its_buffer_and_says_restart_the_rig(root):
+    """M1: a recorder from before live mode answers an arm with `live` as
+    `bad_request` (`arm does not take live`), and the buffer it armed before
+    stays held. /health's keep buffer and live mode's problem say so, and to
+    restart the rig, rather than nothing armed."""
+    agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+    asked = link.ask
+
+    def older(request, timeout):
+        if request["op"] == "arm" and "live" in request:
+            link.asked.append(request)
+            return {"ok": False, "code": "bad_request", "reason": "arm does not take live"}
+        return asked(request, timeout)
+
+    link.ask = older
+
+    async def test(client):
+        assert (await agent.keep_arm())["keep"]["state"] == "filling"
+        await client.post("/live-mode", json={"live": True})
+        answer = await agent.keep_arm()
+        assert answer["code"] == "bad_request"
+        assert Held.made[0].stopped == 0, "the older recorder still holds its buffer"
+        health = await (await client.get("/health")).json()
+        buffer = health["agent"]["keep"]["buffer"]
+        assert buffer["state"] == "error" and "bad_request: arm does not take live" in buffer["reason"]
+        mode = await (await client.get("/live-mode")).json()
+        assert mode["live"] is True and "Restart the rig" in mode["problem"]
+        assert "a keep buffer it armed before is still held" in mode["problem"]
+        sent = len(arms(link))
+        await agent.keep_arm()
+        assert len(arms(link)) == sent + 1, "asked again at the next tick, in case it was restarted"
+
+    against(agent, test)
+
+
+def held_recorder(agent, op):
+    """`agent`'s recorder calls of `op` held until `release` is set; `entered`
+    set once one is waiting."""
+    import asyncio
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    real = agent._recorder_call
+
+    async def held(origin, state, described, ask, timeout):
+        if ask["op"] == op:
+            entered.set()
+            await release.wait()
+        return await real(origin, state, described, ask, timeout)
+
+    agent._recorder_call = held
+    return entered, release
+
+
+def test_live_mode_turned_on_while_a_keep_is_written_waits_for_it(root):
+    """L1: the switch takes the record lock, so it lands after a keep the
+    recorder is writing, never beside it."""
+    import asyncio
+
+    agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+    entered, release = held_recorder(agent, "keep")
+
+    async def test(client):
+        await agent.keep_arm()
+        Held.made[0].play(50)
+        keep = asyncio.ensure_future(client.post("/record/keep", json={}))
+        await asyncio.wait_for(entered.wait(), 5)
+        on = asyncio.ensure_future(client.post("/live-mode", json={"live": True}))
+        done, _ = await asyncio.wait({on}, timeout=0.5)
+        assert on not in done and agent.live_mode is False, "live mode went on while the keep was written"
+        release.set()
+        kept, turned = await keep, await on
+        assert kept.status == 200, await kept.json()
+        assert turned.status == 200 and (await turned.json())["live"] is True
+
+    against(agent, test)
+
+
+def test_a_keep_that_waited_on_a_take_being_stopped_for_live_mode_is_refused(root):
+    """L1: Keep that checks live mode again under the record lock: one that
+    passed the first check while a take was being stopped for live mode is
+    refused once it gets the lock, and the recorder is never asked."""
+    import asyncio
+
+    agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+
+    async def test(client):
+        await agent.keep_arm()
+        Held.made[0].play(50)
+        started = await client.post("/record/start", json={"name": "riff-idea"})
+        assert started.status == 200, await started.json()
+        entered, release = held_recorder(agent, "stop")
+        on = asyncio.ensure_future(client.post("/live-mode", json={"live": True}))
+        await asyncio.wait_for(entered.wait(), 5)
+        keep = asyncio.ensure_future(client.post("/record/keep", json={}))
+        done, _ = await asyncio.wait({keep}, timeout=0.5)
+        assert keep not in done, "the keep waits for the record lock"
+        release.set()
+        turned, refused = await on, await keep
+        assert turned.status == 200 and (await turned.json())["live"] is True
+        body = await refused.json()
+        assert refused.status == 409 and body["code"] == "live", body
+        assert not [r for r in link.asked if r["op"] == "keep"], "the recorder was asked to keep in live mode"
+
+    against(agent, test)
+
+
+def test_a_change_wakes_the_arm_loop_at_once(root):
+    """L1: turning live mode on lets the buffer go now, and off arms it
+    again now, not at the next `KEEP_ARM_S`."""
+    import asyncio
+
+    agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+
+    async def waited(count):
+        for _ in range(100):  # a second, well inside KEEP_ARM_S
+            if len(arms(link)) >= count:
+                return True
+            await asyncio.sleep(0.01)
+        return False
+
+    async def test(client):
+        await agent.keep_arm_start()
+        try:
+            assert await waited(1)
+            await client.post("/live-mode", json={"live": True})
+            assert await waited(2), "live mode on did not arm at once"
+            assert arms(link)[1].get("live") is True and Held.made[0].stopped == 1
+            await client.post("/live-mode", json={"live": False})
+            assert await waited(3), "live mode off did not arm again at once"
+            assert "live" not in arms(link)[2]
+        finally:
+            await agent.keep_arm_stop()
+
+    against(agent, test)
+
+
+@pytest.mark.parametrize("why", ["v1", "no_rig"])
+def test_a_recorder_the_state_file_names_is_asked_when_no_take_can_start_here(root, why):
+    """L2: a run the agent cannot start a take on (a v1 run, or no rig up
+    while the state file still names a recorder, Sushi crashed mid-take)
+    may still have a take in its recorder: it is asked for its status, and
+    the take is stopped before live mode goes on."""
+    agent, world, link, _ = kept_agent(root)
+    (status, _), = calls(agent, START)
+    assert status == 200
+    if why == "v1":
+        world.state.pop("rig")
+    else:
+        world.running = False
+    (status, on), = calls(agent, ON)
+    assert status == 200 and on["live"] is True
+    assert on["stopped"]["ok"] and on["stopped"]["name"] == "riff-idea"
+    assert [r["op"] for r in link.asked][-2:] == ["status", "stop"]
+
+
+def test_with_no_take_held_and_none_to_start_the_recorder_is_only_asked(root):
+    agent, world, link, _ = kept_agent(root)
+    world.state.pop("rig")
+    (status, on), = calls(agent, ON)
+    assert status == 200 and on["live"] is True and "stopped" not in on
+    assert [r["op"] for r in link.asked] == ["status"]
+
+
+def test_with_no_recorder_named_nothing_is_asked(root):
+    world = World(root, recorder=False)
+    world.state.pop("rig")
+    agent, world, link, _ = kept_agent(root, world)
+    (status, on), = calls(agent, ON)
+    assert status == 200 and on["live"] is True and link.asked == []
+
+
+@pytest.mark.parametrize("text", ["{not json", '{"live": "yes"}'])
+def test_live_mode_on_from_a_file_that_would_not_read_says_so_where_a_take_is_refused(root, text):
+    """L3: nobody turned it on, so the record bar's reason and the 409s say
+    why it is on: the file's problem, after the usual refusal."""
+    path = root / "state" / "sushi-rig" / "live-mode.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+    agent, _, _, _ = kept_agent(root)
+    (status, start), (_, now) = calls(agent, START, STATUS)
+    assert status == 409 and start["code"] == "live"
+    assert start["reason"].startswith(LIVE_MODE_REFUSAL) and str(path) in start["reason"]
+    assert now["code"] == "live" and now["reason"] == start["reason"]
+
+
+def test_live_mode_on_whose_file_could_not_be_written_says_so_where_a_take_is_refused(root):
+    agent, _, _, path = kept_agent(root)
+    path.parent.parent.mkdir(parents=True)
+    path.parent.write_text("a file where the directory goes")
+    (_, on), (status, start) = calls(agent, ON, START)
+    assert status == 409 and "could not be written" in start["reason"]
+    assert start["reason"].startswith(LIVE_MODE_REFUSAL)

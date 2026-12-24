@@ -6884,15 +6884,30 @@ class Agent:
     def live_mode_status(self) -> dict[str, Any]:
         """`{live, since, by, kept, problem}`: `kept` whether the state
         directory holds it as it is (always false for an Agent with no path),
-        `problem` why not, when it should."""
+        `problem` why not, when it should, and why a keep buffer is still
+        held in live mode, when a recorder refused to let it go."""
         on = self._live_mode or {}
+        problem = self._live_mode_problem
+        armed = getattr(self, "_keep_armed", None) or {}
+        if self.live_mode and armed.get("state") == "error" and armed.get("live"):
+            # A recorder that would not let its keep buffer go (`keep_arm`).
+            problem = f"{problem}; and {armed['reason']}" if problem else armed["reason"]
         return {"live": self.live_mode, "since": on.get("since"), "by": on.get("by"),
                 "kept": self._live_mode_path is not None and self._live_mode_problem is None,
-                "problem": self._live_mode_problem}
+                "problem": problem}
+
+    def _live_mode_refusal(self) -> str:
+        """Why a take or a keep is refused in live mode: `LIVE_MODE_REFUSAL`,
+        and, where live mode is on because its file could not be read or
+        written, that problem with it (#420's review), so the record bar
+        says why when nobody turned it on."""
+        if self._live_mode_problem is not None:
+            return f"{LIVE_MODE_REFUSAL}. {self._live_mode_problem}"
+        return LIVE_MODE_REFUSAL
 
     def _refuse_in_live_mode(self) -> None:
         if self.live_mode:
-            raise _conflict(LIVE_MODE_REFUSAL, "live")
+            raise _conflict(self._live_mode_refusal(), "live")
 
     async def live_mode_route(self, request):
         """`GET /live-mode`: `live_mode_status`. A read: no lock, no rig."""
@@ -6944,10 +6959,26 @@ class Agent:
         """The running take stopped and finished, as `_finish_take` does it
         (held under the record lock, which the caller has): its answer, None
         when none was recording, or `{"ok": False, "reason"}` when it could
-        not be confirmed stopped."""
+        not be confirmed stopped.
+
+        Where no take can be started from here (`record_refusal`: no rig,
+        the retired panel, a v1 run), a recorder the state file still names
+        may yet hold one, Sushi having crashed under it mid-take, say: it is
+        asked for its status anyway, and a take it holds is stopped (#420's
+        review)."""
         state, described, refused = await self._record_state()
         if refused is not None:
-            return None
+            if "recorder" not in (state.get("children") or {}):
+                return None
+            try:
+                status = await self._ask_recorder({"op": "status"}, STATUS_TIMEOUT)
+            except RecorderDown:
+                return None  # no recorder answering, so none holding a take
+            except RecorderTimeout as exc:
+                return {"ok": False, "reason": f"a take may still be recording: the recorder did not say "
+                                               f"whether it holds one: {exc}"}
+            if not (isinstance(status, dict) and status.get("state") == "recording"):
+                return None
         try:
             return await self._stop_take(origin, state, described, "live mode")
         except web.HTTPException as exc:
@@ -12780,7 +12811,7 @@ class Agent:
         state is 502, never passed on."""
         state, described, refused = await self._record_state()
         if refused is None and self.live_mode:
-            refused = (LIVE_MODE_REFUSAL, "live")
+            refused = (self._live_mode_refusal(), "live")
         if refused is not None:
             reason, code = refused
             return web.json_response({"ok": True, "state": "unavailable", "code": code, "reason": reason})
@@ -13048,6 +13079,21 @@ class Agent:
         except Exception as exc:  # noqa: BLE001 -- said in /health, the loop carries on
             self._keep_armed = {"state": "error", "reason": f"{type(exc).__name__}: {exc}"}
             return None
+        if not isinstance(answer, dict) or answer.get("ok") is not True:
+            # Refused (#420's review): a recorder older than this agent
+            # answers an arm with `live` as `bad_request`, and its buffer,
+            # armed before, stays held. Said in /health, and in live mode's
+            # own problem, rather than taken as nothing armed; sent again at
+            # each tick, in case the recorder is restarted under it.
+            said = answer if isinstance(answer, dict) else {}
+            why = said.get("reason") or repr(answer)
+            reason = f"the recorder refused the arm ({said.get('code') or 'no code'}: {why})"
+            if live:
+                reason = (f"live mode is on, but {reason}, so a keep buffer it armed before is still held: it is "
+                          "older than this agent. Restart the rig to let it go")
+            self._keep_sent_on = True
+            self._keep_armed = {"state": "error", "reason": reason, "live": live}
+            return answer
         keep = answer.get("keep") if isinstance(answer.get("keep"), dict) else None
         # Sent again until the recorder says the buffer is off: turned off
         # while a take reads it, the recorder only notes it, and disarms at

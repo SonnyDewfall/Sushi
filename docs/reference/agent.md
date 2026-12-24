@@ -1929,6 +1929,18 @@ curl localhost:8029/health | jq '.agent.live'                # true
   mid-gig comes back in live mode, never recording. A file that does not say
   on or off is taken as on, and said (`problem`); one that cannot be written
   is said too (`kept: false`), and live mode holds in the agent either way.
+  Where live mode is on because its file could not be read or written, the
+  `409 live` refusals and `GET /record`'s reason say that problem too.
+- **One agent per rig.** Live mode is the agent's, held in its memory and
+  read from the file only when it starts: a second agent on the same rig
+  would not see the first's live mode, and would record.
+- **A recorder older than the agent** answers an arm carrying `live` with
+  `bad_request`, and its buffer, armed before, stays held. `/health`'s
+  `agent.keep.buffer` then says `error` with the recorder's refusal, and
+  live mode's `problem` says so and to restart the rig.
+- **With no take to start from here** (no rig, a v1 run), a recorder the
+  state file still names is asked for its status when live mode is turned
+  on, and a take it still holds (Sushi crashed mid-take, say) is stopped.
 - **Not an Undo step**, and not refused while a lifecycle command runs: it
   changes nothing of the rig. `400` for a body other than
   `{"live": true|false}`. Each change is pushed as `live_mode` (#139).
