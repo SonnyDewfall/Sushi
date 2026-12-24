@@ -812,8 +812,12 @@ Sushi starts (from ALSA's announcements, as for a hot-plugged pedal):
   (whichever ALSA announces first, the link going or Sushi going), or the
   next `up`, restart or switch, which make it again, and stays down across
   the pedal's port opened again or its listener restarted by a re-plan
-  (#233). It is that link that stays down: a re-plan onto another of
-  Sushi's inputs makes that one. The link outlives the agent: it is the
+  (#233). An `up` or restart that changes nothing (refused, or failed
+  before the rig went down) leaves it down. It is that link that stays
+  down: a re-plan onto another of Sushi's inputs makes that one, and the
+  hold goes with it, so a re-plan back makes the first again. A listener's
+  port left reading past its listener's stop only reads and reports: it
+  makes no link and takes none down. The link outlives the agent: it is the
   pedal's and Sushi's, and goes when either does.
 - **Which Sushi.** ALSA gives a client the lowest free number, so the next
   Sushi often has the last one's. The agent tells them apart by their

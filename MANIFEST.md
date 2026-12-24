@@ -12669,7 +12669,11 @@ After the review: a hold is lifted on `up`, a restart and a switch
 kept by a re-plan; it is on the one input taken down, not every input of
 that Sushi; with a pid not known either side it is only the port's that
 saw it, as before, so it lifts in doubt; a listener's thread left reading
-past its stop records none (`retire_ports`). The undo also leaves a
+past its stop records none (`retire_ports`), and after the re-review
+makes and takes down no link either; the port that saw a link go is known
+by a token of its own, not `id()`, which CPython gives the next port; a
+hold goes once the pedal is linked to another input; and an `up` or
+restart that changed nothing keeps the holds. The undo also leaves a
 mapping alone where Sushi lists one on its CC, input and channel that it
 cannot name ("parameter N"), and says it is not known. Shown against the
 stand-ins for alsa-midi and Sushi's connection only; not run with a

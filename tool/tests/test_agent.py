@@ -3382,6 +3382,35 @@ def test_up_a_restart_and_a_down_lift_every_hold_on_a_link_taken_down_by_hand(mo
     assert cleared == [True]
 
 
+@pytest.mark.parametrize("command", ["up", "restart"])
+def test_a_lifecycle_command_that_changed_nothing_keeps_the_holds(monkeypatch, command):
+    """#424's re-review (N-L1): an `up` refused for a rig already running,
+    or a restart that failed before taking the rig down, leaves the run as
+    it was, and a link taken down by hand down with it."""
+    cleared = _counting_clears(monkeypatch)
+    agent = Agent(describe=lambda: dict(UP), run=FakeRunner(Outcome(False, 1, "", "already running\n")))
+    status, body = call(agent, "POST", f"/rig/{command}", json={"config_name": "guitar_vocal"} if command == "up" else {})
+    assert cleared == [], (status, body)
+
+
+def test_every_stop_of_the_listeners_retires_their_ports(monkeypatch):
+    """A listener's thread left reading past its stop must only read
+    (`midi_listener.retire_ports`): the agent retires them at each stop."""
+    from sushi_rig import midi_listener
+
+    retired = []
+    real = midi_listener.retire_ports
+    monkeypatch.setattr(midi_listener, "retire_ports", lambda: (retired.append(True), real())[1])
+    agent = Agent(describe=lambda: dict(UP), run=FakeRunner())
+
+    async def go():
+        await agent._midi_stop("one")
+        await agent._midi_stop("two")
+
+    asyncio.run(go())
+    assert retired == [True, True]
+
+
 def test_the_listener_following_the_rig_keeps_the_holds(monkeypatch):
     """A refresh (`_midi_sync`: a re-plan, a listener restarted) keeps a
     link taken down by hand down: it does not lift the holds."""

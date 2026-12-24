@@ -3120,8 +3120,6 @@ class Agent:
                 # nothing recording, which `_finish_take` sees for itself.
                 take = (await self._finish_take(origin or _MidiOrigin("POST", f"/rig/{command}"), command)
                         if command in ("down", "restart") else None)
-                # A link taken down by hand is made again by the next run (#233).
-                midi_listener.clear_by_hand()
                 await self._midi_stop(f"stopped while '{command}' runs")
                 ran = _run_identity(self.describe())
                 outcome, args = await self._lifecycle_steps(steps, fallback)
@@ -3135,6 +3133,10 @@ class Agent:
                     # already running, a restart that failed before taking
                     # the rig down) leaves the run, and them, as they were.
                     self.history.drop_live()
+                    # So too a link taken down by hand: the next run makes it
+                    # again (#233), and a command that did nothing leaves it
+                    # down (#424's re-review). The stop has retired the ports.
+                    midi_listener.clear_by_hand()
                 await self._midi_sync()
         return outcome, args, take
 

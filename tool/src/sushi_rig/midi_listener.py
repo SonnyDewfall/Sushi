@@ -86,6 +86,7 @@ anything once PipeWire also holds the device, are for the rig session.
 from __future__ import annotations
 
 import errno
+import itertools
 import json
 import math
 import sys
@@ -1530,10 +1531,17 @@ _MADE_LOCK = threading.Lock()
 # link again (a refresh keeps them).
 _BY_HAND: dict[str, tuple[tuple[int, int], int | None, int]] = {}
 
-# Which listeners' ports may still record a hold: the agent's `retire_ports`
+# Each port's own token, for `_BY_HAND` to say which port saw a link go:
+# not `id()`, which CPython gives the next port at the freed address, so a
+# re-plan's new port would pass for the one before it (#424's re-review).
+_PORT_TOKENS = itertools.count(1)
+
+# Which listeners' ports may still change a link: the agent's `retire_ports`
 # at each stop of its listeners moves this on, and a port opened before it,
-# its thread left reading past the stop, no longer records one (#424's
-# review). Its links are still read, and its own record of them kept.
+# its thread left reading past the stop, only reads and reports its links
+# from then on (#424's reviews): it records no hold and lifts none, and
+# makes and takes down no link, since `_MADE` is the process's and two
+# ports at once would undo each other's.
 _ERA = 0
 
 
@@ -1549,8 +1557,8 @@ def clear_by_hand() -> None:
 
 
 def retire_ports() -> None:
-    """The ports open now are past their listener's stop: none of them
-    records a hold from here on."""
+    """The ports open now are past their listener's stop: from here on they
+    only read and report their links (`_ERA`)."""
     global _ERA
     with _MADE_LOCK:
         _ERA += 1
@@ -1642,7 +1650,8 @@ class AlsaPort:
         self.absence: str | None = None
         self._sushi_port = sushi_port
         self._linked_to: tuple[int, int] | None = None  # the input asked for, while seen linked
-        self._era = _ERA  # a hold is recorded only while this is the current one (`retire_ports`)
+        self._era = _ERA  # links are changed only while this is the current one (`retire_ports`)
+        self._token = next(_PORT_TOKENS)  # which port saw a link go (`_BY_HAND`)
         self.linked: bool = False
         self.link_reason: str = "not linked yet: opening the port"
         try:
@@ -1708,14 +1717,17 @@ class AlsaPort:
         # while its Sushi is still there, was taken down by hand.
         # A link to a Sushi that is not the one it was made to (the next, at
         # the same number) is not this process's either (#233).
-        _forget(lambda src, dest: src != source or (dest in held and _same_sushi(
-            _MADE.get((src, dest)), pids.get(dest[0]))))
+        with _MADE_LOCK:
+            retired = self._era != _ERA  # only read and report (`_ERA`)
+        if not retired:
+            _forget(lambda src, dest: src != source or (dest in held and _same_sushi(
+                _MADE.get((src, dest)), pids.get(dest[0]))))
         with _MADE_LOCK:
             if (self._linked_to is not None and self._linked_to not in held and self._linked_to[0] in sushis
-                    and self._era == _ERA):
-                _BY_HAND[self.name] = (self._linked_to, pids[self._linked_to[0]], id(self))
+                    and not retired):
+                _BY_HAND[self.name] = (self._linked_to, pids[self._linked_to[0]], self._token)
             down = _BY_HAND.get(self.name)
-            if down is not None and not self._holds(down, sushis, pids):
+            if down is not None and not retired and not self._holds(down, sushis, pids):
                 del _BY_HAND[self.name]  # that Sushi has gone, or may have: the next one is linked
                 down = None
         target, problem, how = None, None, None
@@ -1725,7 +1737,7 @@ class AlsaPort:
             except LinkProblem as exc:
                 problem = str(exc)
         said: list[str] = []
-        for dest in sorted(d for d in held if d[0] in sushis and d != target and _made(source, d)):
+        for dest in sorted(d for d in held if not retired and d[0] in sushis and d != target and _made(source, d)):
             try:
                 self._client.unsubscribe_port(source, dest)
             except a.ALSAError as exc:
@@ -1740,6 +1752,8 @@ class AlsaPort:
         elif target is not None and target in held:
             how = ("linked by the agent" if _made(source, target)
                    else "linked already, not by this agent, and left as it is")
+        elif target is not None and retired:
+            problem = "the listener that opened this port has stopped, so it makes no link"
         elif target is not None:
             try:
                 self._client.subscribe_port(source, target)
@@ -1756,6 +1770,13 @@ class AlsaPort:
                 how = "linked by the agent"
         others = sorted(d for d in held if d[0] in sushis and d != target)
         self._linked_to = target if target is not None and target in held else None
+        if self._linked_to is not None and down is not None and self._linked_to != down[0] and not retired:
+            # The pedal is linked elsewhere now (a re-plan onto another of
+            # Sushi's inputs): the link taken down by hand is no longer the
+            # one asked for, and a re-plan back to it makes it (#424's re-review).
+            with _MADE_LOCK:
+                if _BY_HAND.get(self.name) == down:
+                    del _BY_HAND[self.name]
         if self._linked_to is not None:
             self.linked, self.link_reason = True, f"{how}: {where(target)}"
         elif others:
@@ -1778,7 +1799,7 @@ class AlsaPort:
         if client not in sushis:
             return False
         if pid is None or pids[client] is None:
-            return seen_by == id(self)
+            return seen_by == self._token
         return pid == pids[client]
 
     def _pid(self, client: int) -> int | None:
