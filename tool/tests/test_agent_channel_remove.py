@@ -231,7 +231,7 @@ def test_a_live_removal_whose_step_fails_restarts_into_the_file_and_its_undo_is_
     path = rig_file(root, "guitar_vocal")
     before = path.read_bytes()
 
-    def refused(connection, track):
+    def refused(connection, track, settle_s=None):
         raise LiveError(f"Sushi refused to delete track {track!r}")
 
     fake.remove_track = refused
@@ -463,11 +463,13 @@ def test_a_sushi_link_that_removes_no_track_live_makes_every_removal_a_restart_a
     calls = []
     real = live.remove_live_track
     try:
-        live.remove_live_track = lambda track, address, c: calls.append((track, address, c))
+        live.remove_live_track = lambda track, address, c, settle_s=None: calls.append((track, address, c, settle_s))
         at.remove_track("controller", "vocal")
+        at.remove_track("controller", "vocal", settle_s=0.07)
     finally:
         live.remove_live_track = real
-    assert calls == [("vocal", "localhost:1", "controller")], "the ramped removal, on the link's own Sushi"
+    assert calls == [("vocal", "localhost:1", "controller", None), ("vocal", "localhost:1", "controller", 0.07)], \
+        "the ramped removal, on the link's own Sushi, with the wait the agent gives (#428's review, L1)"
     agent, world, fake, runner = make_agent(root)
     fake.remove_track = None  # as `Live.at`'s
     before = rig_file(root, "guitar_vocal").read_bytes()

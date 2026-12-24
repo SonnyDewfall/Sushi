@@ -3116,6 +3116,7 @@ class RigLive(FakeLive):
 
     def __init__(self, config):
         super().__init__()
+        self.settled = []  # (op, settle_s) of each track added or removed
         self.tracks = [t["name"] for t in config["tracks"]]
         self.chains = {t["name"]: [p["name"] for p in t["plugins"]] for t in config["tracks"]}
         self.plugins = {p["name"]: {"uri": p.get("uri"), "uid": p.get("uid"), "type": p.get("type")}
@@ -3251,9 +3252,11 @@ class RigLive(FakeLive):
             for table in (self.plugins, self.values, self.properties, self.bypassed, self.ids):
                 table.pop(name, None)
 
-    def remove_track(self, connection, track):
+    def remove_track(self, connection, track, settle_s=None):
         # A channel removed from the running rig (#190): the track and all
-        # on it, as `live.remove_live_track` deletes them.
+        # on it, as `live.remove_live_track` deletes them. `settle_s`, the
+        # sends' ramp's wait the agent gives (`ramp.settle`), is kept.
+        self.settled.append(("remove_track", settle_s))
         self._enter("remove_track", connection, track)
         for name in self.chains.pop(track):
             for table in (self.plugins, self.values, self.properties, self.bypassed, self.ids):
@@ -3263,11 +3266,12 @@ class RigLive(FakeLive):
         self.ids.pop(track, None)
         self.keyboard = [k for k in self.keyboard if k.get("track") != track]
 
-    def add_track(self, connection, spec):
+    def add_track(self, connection, spec, settle_s=None):
         # A channel added to the running rig (#400): the track and all on it,
         # as `live.add_live_track` builds it, appended after the master as
         # Sushi appends a track made live; its sends where the next rig
         # points them, at its values, on unless it is muted.
+        self.settled.append(("add_track", settle_s))
         self._enter("add_track", connection, spec["track"])
         name = spec["track"]
         assert name not in self.chains, f"there is already a track {name!r}"

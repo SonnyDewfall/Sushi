@@ -1800,6 +1800,14 @@ class Unconfirmed(AgentError):
     as read back (502)."""
 
 
+class NotWired(Unconfirmed):
+    """A channel added live (#400) whose input the graph would not take
+    (`_channel_wiring`: a link refused, a port not in the graph), raised
+    before Sushi is asked for its track, with any link made taken away
+    again. A switch that fails so at its first step has changed nothing,
+    and is refused rather than restarted into (#428's review, M1)."""
+
+
 def derive_name(plugin_name: str) -> str:
     """A processor name from a plugin's name: lower case, every run of anything
     but a-z and 0-9 one '_', at most 64 characters (`save.NAME_PATTERN`, which
@@ -2315,8 +2323,10 @@ class Live:
             # 300 (tool/spikes/live_remove_track/), and `delete_track` alone
             # was clean 300 in 300; on JACK beside a playing channel:
             # tests/test_live_channels_sushi.py.
-            remove_track=lambda c, track: m.remove_live_track(track, address, c),
-            add_track=lambda c, spec: m.add_live_track(spec, address, c),
+            # `settle_s`: the sends' ramp's wait, `ramp.settle` of the block
+            # pw-top measured (#428's review, L1).
+            remove_track=lambda c, track, settle_s=None: m.remove_live_track(track, address, c, settle_s),
+            add_track=lambda c, spec, settle_s=None: m.add_live_track(spec, address, c, settle_s),
             set_parameters=lambda c, changes: m.set_live_parameters(changes, address, c),  # #267
             tuner_find=m.find_tuner,  # #58
             tuner_read=m.read_tuner,
@@ -7577,7 +7587,7 @@ class Agent:
             decided = rigfile.diff(running, upcoming, root=self._amp_root(),
                                    amp_off=state.get("amp_requested") is False,
                                    remove_tracks=self._removable(remove_tracks),
-                                   add_tracks=self._addable(add_tracks))
+                                   add_tracks=self._addable(add_tracks, state))
         except Exception as exc:  # noqa: BLE001 -- unreadable is a reason to restart, said
             running = None
             decided = rigfile.NeedsRestart((rigfile.RestartReason(
@@ -7591,6 +7601,12 @@ class Agent:
         if blockers:
             decided = rigfile.NeedsRestart(tuple(blockers) + (
                 decided.reasons if isinstance(decided, rigfile.NeedsRestart) else ()))
+        if isinstance(decided, rigfile.SwitchPlan) and add_tracks:
+            # A channel to add live whose port is not in the graph: decided a
+            # restart, as `_would_restart` asked it (#428's review, M1).
+            unwired = await asyncio.to_thread(self._unwired_adds, decided, upcoming, state)
+            if unwired:
+                decided = rigfile.NeedsRestart(tuple(unwired))
 
         # Decided on, so a take recording from the web UI is finished before
         # the rig under it changes, live or by restart (`_finish_take`).
@@ -7605,6 +7621,16 @@ class Agent:
             tried = await self._switch_live(origin, name, running, upcoming, state, discarded, remove_tracks,
                                             setlist, add_tracks)
             failure = tried.pop("failed", None)  # a RestartReason, said under `why` below
+            if tried.pop("untouched", False):
+                # Nothing was changed (`NotWired` at the first step): refused,
+                # the running rig playing on as it was, rather than a restart
+                # that stops the sound to wire a channel (#428's review, M1).
+                reason = " ".join((f"not switched to {name}: {failure.detail}. Nothing was changed: "
+                                   f"{previous or 'the rig'} plays on as it was").split())
+                self._remember(["switch", name], reason, kind="lifecycle")
+                refused = SwitchRefused(reason, "not_wired")
+                refused.take, refused.detail = take, failure.detail
+                raise refused
             answer.update(tried)
             if tried["ok"]:
                 entry = self._record("rig", {
@@ -7712,7 +7738,7 @@ class Agent:
                     plan = rigfile.diff(running, upcoming, {**before, "amp": {"parameters": amp.sent()}},
                                         root=self._amp_root(), amp_off=amp_off,
                                         remove_tracks=self._removable(remove_tracks),
-                                        add_tracks=self._addable(add_tracks))
+                                        add_tracks=self._addable(add_tracks, state))
                     if isinstance(plan, rigfile.SwitchPlan) and discarded:
                         # Work dropped on purpose (a revert or a load with
                         # discard): what it touched goes back too, where
@@ -7750,6 +7776,13 @@ class Agent:
             raise
         except web.HTTPException as exc:
             return failed("failed", f"Sushi: {exc.reason}")
+        except NotWired as exc:
+            # A channel's input not linked, before Sushi was asked for its
+            # track: with no step before it applied, nothing has changed,
+            # and the switch is refused, not restarted into (`untouched`).
+            if progress["applied"] == 0:
+                return {**failed("not_wired", str(exc)), "untouched": True}
+            return failed("failed", f"{type(exc).__name__}: {exc}")
         except Exception as exc:  # noqa: BLE001 -- AgentError and the rest: a restart, said
             return failed("failed", f"{type(exc).__name__}: {exc}")
         if problems:
@@ -7782,19 +7815,29 @@ class Agent:
             return ()  # nothing to take out: the link is not asked
         return tuple(tracks) if getattr(self.live, "remove_track", None) is not None else ()
 
-    def _addable(self, tracks: tuple[str, ...]) -> tuple[str, ...]:
+    def _addable(self, tracks: tuple[str, ...], state: dict[str, Any] | None = None) -> tuple[str, ...]:
         """The tracks of `tracks` a live switch may put in (#400), as
         `_removable` decides it: all of them where the Sushi link can add a
         track (`Live.add_track`) and the agent can link the graph
         (`channel_links`, which `serve` always gives), none where either is
         missing, so the add is planned as the restart it would end in, and
-        asked, not tried and failed into one unasked."""
+        asked, not tried and failed into one unasked. So too for a run
+        whose state file names no machine file (`state`): its links cannot
+        be planned (#428's review, L4)."""
         if not tracks or self.channel_links is None:
+            return ()
+        if state is not None and not state.get("machine"):
             return ()
         return tuple(tracks) if getattr(self.live, "add_track", None) is not None else ()
 
+    def _ramp_settle(self) -> float:
+        """The wait a channel's sends' ramp is let run, in seconds:
+        `ramp.settle` of the block pw-top last measured, the master dip's
+        own wait (#428's review, L1)."""
+        return ramp.settle(self._block_s)
+
     async def _channel_wiring(self, origin, step: rigfile.SwitchStep, context: dict[str, Any] | None,
-                              *, adding: bool) -> list[str]:
+                              *, adding: bool, of: str | None = None) -> list[str]:
         """The patchbay's side of a channel's track put in or taken out live
         (#400, livechannel.py): its input's links made before Sushi connects
         the input (`adding`), or taken away after Sushi has let it go. The
@@ -7802,10 +7845,12 @@ class Agent:
         add, the running rig's for a removal; against the run's machine
         file. What could not be done, `[]` when all was: a link not made is
         a failed step (the channel would be silent), one not taken away is
-        said and the removal stands (no track reads that input now)."""
+        said and the removal stands (no track reads that input now). `of`
+        names the config to read the track from where it is not that one:
+        an add's links taken away again ("upcoming")."""
         context = context or {}
         track_name = step.args["track"]
-        config = context.get("upcoming" if adding else "running") or {}
+        config = context.get(of or ("upcoming" if adding else "running")) or {}
         track = next((t for t in config.get("tracks") or [] if isinstance(t, dict) and t.get("name") == track_name),
                      None)
         wiring = (config.get(rigfile.WIRING) or {}).get(track_name) or {}
@@ -7859,7 +7904,8 @@ class Agent:
                 raise Unconfirmed(f"there is no track {track!r} to remove, so the rig is not the one the plan "
                                   "was made from")
             try:
-                await self._sushi(origin, self.live.remove_track, controller, track, reading=False)
+                await self._sushi(origin, functools.partial(self.live.remove_track, settle_s=self._ramp_settle()),
+                                  controller, track, reading=False)
             finally:
                 self._load_stale()  # as an add or a remove through the routes (#137)
             after = await self._sushi(origin, self.live.walk, controller, reading=False)
@@ -7881,14 +7927,22 @@ class Agent:
                                   "was made from")
             problems = await self._channel_wiring(origin, step, context, adding=True)
             if problems:
-                raise Unconfirmed("; ".join(problems))
+                # Sushi has not been asked for the track: a link made of the
+                # input's (one half of a stereo pair) is taken away again, so
+                # the graph is as it was, and the switch is refused if this
+                # was its first step (`NotWired`, #428's review, M1).
+                left = await self._channel_wiring(origin, step, context, adding=False, of="upcoming")
+                raise NotWired("; ".join(problems) + (
+                    f"; and a link made was not taken away again: {'; '.join(left)}" if left else ""))
             try:
-                await self._sushi(origin, self.live.add_track, controller, step.args, reading=False)
+                await self._sushi(origin, functools.partial(self.live.add_track, settle_s=self._ramp_settle()),
+                                  controller, step.args, reading=False)
             except BaseException:
                 # Sushi took the track out again, or may hold it: either way
-                # its links go, and the restart the failure leads to wires
+                # its links go (the track as the next rig has it: the running
+                # rig has none), and the restart the failure leads to wires
                 # the rig afresh.
-                await self._channel_wiring(origin, step, context, adding=False)
+                await self._channel_wiring(origin, step, context, adding=False, of="upcoming")
                 raise
             finally:
                 self._load_stale()
@@ -11277,6 +11331,16 @@ class Agent:
             # the file is reverted either way, and the answer must say so
             # rather than be a bare 500 (review, 2026-11-07).
             why = str(exc) if isinstance(exc, SwitchRefused) else f"{type(exc).__name__}: {exc}"
+            if isinstance(exc, SwitchRefused) and exc.code == "not_wired":
+                # Nothing was changed, so the rig plays as it was for certain
+                # (#428's review, M1): said as that, for the caller to put
+                # the file back where it can (the add's route does).
+                out = {"ok": False, "code": "not_wired", "refused": "not_wired", "written": True,
+                       "reason": f"{name}'s file was {done} ({said['what']}), but {why}",
+                       "detail": getattr(exc, "detail", why)}
+                if exc.take is not None:
+                    out["take"] = exc.take
+                return out
             reason = " ".join((f"{name}'s file was {done} ({said['what']}), but the rig was not switched to it: "
                                f"{why}. It keeps playing as it was, unless the switch got part-way; restart it to play "
                                "the file as it is now").split())
@@ -11697,13 +11761,17 @@ class Agent:
             decided = rigfile.diff(running, compiled, root=self._amp_root(),
                                    amp_off=state.get("amp_requested") is False,
                                    remove_tracks=self._removable(remove_tracks),
-                                   add_tracks=self._addable(add_tracks))
+                                   add_tracks=self._addable(add_tracks, state))
         except Exception as exc:  # noqa: BLE001 -- unreadable is a restart, as the switch says it
             return reasons + [{"code": "unreadable", "detail": f"the running rig's compiled config could not be "
                                                                f"read: {type(exc).__name__}: {exc}"}]
         if isinstance(decided, rigfile.NeedsRestart):
-            reasons += [r.as_dict() for r in decided.reasons]
-        elif discarded:
+            return reasons + [r.as_dict() for r in decided.reasons]
+        # A channel to add live whose input is not in the graph (its device
+        # unplugged): its link would fail at the step, so it is a restart,
+        # asked here rather than met mid-switch (#428's review, M1).
+        reasons += [r.as_dict() for r in self._unwired_adds(decided, compiled, state)]
+        if discarded:
             _, _, structural = _touched(discarded)
             if structural:
                 reasons.append({"code": "discarded", "detail": (
@@ -11716,6 +11784,36 @@ class Agent:
                 if isinstance(planned, rigfile.NeedsRestart):
                     reasons += [r.as_dict() for r in planned.reasons]
         return reasons
+
+    def _unwired_adds(self, plan: rigfile.SwitchPlan, compiled: dict[str, Any],
+                      state: dict[str, Any]) -> list[rigfile.RestartReason]:
+        """`not_in_graph`, for each `add_track` step of `plan` whose input's
+        links `channel_links.check` finds a port missing for (the graph as
+        it is now), or cannot check. [] where there is no check to ask (a
+        stand-in's `Links`) or nothing to wire (a synth channel). Blocking:
+        off the loop."""
+        check = getattr(self.channel_links, "check", None)
+        machine = state.get("machine")
+        if check is None or not machine:
+            return []
+        out = []
+        wiring = compiled.get(rigfile.WIRING) or {}
+        for step in plan.steps:
+            if step.op != "add_track":
+                continue
+            name = step.args["track"]
+            track = next((t for t in compiled.get("tracks") or [] if isinstance(t, dict) and t.get("name") == name),
+                         None)
+            source = (wiring.get(name) or {}).get("source") if isinstance(wiring.get(name), dict) else None
+            if track is None or not source or not track.get("inputs"):
+                continue
+            try:
+                problems = list(check(track, source, machine))
+            except Exception as exc:  # noqa: BLE001 -- a graph that cannot be read is a restart, said
+                problems = [f"the graph could not be read: {type(exc).__name__}: {exc}"]
+            if problems:
+                out.append(rigfile.RestartReason("not_in_graph", f"{name}'s input ({source}): " + "; ".join(problems)))
+        return out
 
     def _withdraw_save(self, entry: dict[str, Any]) -> None:
         """A Save's Undo, the file put back: its log entry is no baseline any
@@ -12339,14 +12437,25 @@ class Agent:
         unless `"discard": true`; and `restarts`, with `why`, when the add
         cannot be made live (a synth on an instrument the rig opened no MIDI
         input for, a guitar channel that brings the tuner, a channel on the
-        amp's input while it runs, ...), unless `"restart": true`, which
-        adds it by a restart. A live add that fails part-way restarts into
-        the file, as every live switch does (`_switch_live`).
+        amp's input while it runs, one on an input a running channel plays
+        from (`shared_input`: the blend would sum a chunk apart, a comb
+        filter, until the next start), one whose port is not in the graph
+        (`not_in_graph`), a run whose state file names no machine file,
+        ...), unless `"restart": true`, which adds it by a restart; and
+        `over_budget`, with `load`, when the rig's load is over what a live
+        add may start from (#137, `top.add_budget`, as POST /live/add).
+
+        A live add whose input the graph will not link, before Sushi is
+        asked for its track, is refused, not restarted into (#428's review):
+        the file is put back, no Undo is kept, any link made is taken away,
+        and the rig plays on untouched; 409 `not_wired`, `written: false`.
+        One that fails later restarts into the file, as every live switch
+        does (`_switch_live`).
 
         200 with `file`, `channel`, `how` (`live` or `restart`), `plan`,
-        `kept_before`, `library`; 409 `not_switched` (or 504) when the file
-        was written and the rig could not be made to play it, `written:
-        true`. One Undo (#209) step, `act: "add_channel"`: the file put back
+        `kept_before`, `load`, `library`; 409 `not_switched` (or 504) when
+        the file was written and the rig could not be made to play it,
+        `written: true`. One Undo (#209) step, `act: "add_channel"`: the file put back
         and the channel taken out live (`remove_tracks`)."""
         from . import rigedit
 
@@ -12374,10 +12483,21 @@ class Agent:
                     raise _conflict(f"the running rig is {path.stem}, not {asked['rig']}, so nothing was added: "
                                     "look at the rig and add it again", "changed")
                 discarded: list[dict[str, Any]] = []
+                # The CPU check a plugin's live add makes (#137, `top.add_budget`),
+                # before anything is written (#428's review, M3): a channel is
+                # its chain and its send. Read off the live lock, as POST
+                # /live/add reads it, and again under it if an add went in
+                # meanwhile.
+                read_at = self._load_gen
+                load, over = await self._load_before_add()
+                self._refuse_over_budget(load, over)
                 try:
                     planned = await self._rigfile_thread(
                         request, path, lambda: self._plan_live_add(path, asked["channel"], run))
                     async with self._live_lock:
+                        if self._load_gen != read_at:
+                            load, over = await self._load_before_add()
+                            self._refuse_over_budget(load, over)
                         refusal = load_refusal(run["state"], self.log, f"adding {channel}", "add it")
                         if refusal is not None and not asked["discard"]:
                             raise RigFileRefused(*refusal)
@@ -12399,20 +12519,35 @@ class Agent:
                         error.agent_extra = exc.extra
                     raise error
                 answer = {"ok": True, "rig": path.stem, "file": self._save_shown(path), "channel": channel,
-                          "written": True, "discarded": bool(discarded), "kept_before": kept}
+                          "written": True, "discarded": bool(discarded), "kept_before": kept, "load": load}
                 # One Undo (#209): the file put back, and the channel taken
                 # out again, live as it came in (`live_channel`).
                 self._history_file(path, planned["before"], planned["after"], f"add channel {channel}",
                                    run=run, apply="switch", act="add_channel", live_channel={"added": channel})
+                undo_entry = self.history.newest()
 
                 def mark(entry: dict[str, Any]) -> None:
                     entry["args"]["add_channel"] = channel
 
                 switched = True
+                # A port not in the graph was asked as a restart (`not_in_graph`):
+                # agreed to, the add is made by one, not tried live again.
+                live_add = not any(r["code"] == "not_in_graph" for r in restarts)
                 answer.update(await self._revert_switch(
                     request, path.stem, {"id": f"add:{channel}", "what": f"with {channel}"}, mark=mark,
                     done="written", discarded=discarded, command=["add", f"{channel} to {path.stem}"],
-                    add_tracks=(channel,)))
+                    add_tracks=(channel,) if live_add else ()))
+                if answer.pop("refused", None) == "not_wired":
+                    # Its input was not linked, before Sushi changed (#428's
+                    # review, M1): the file is put back, its Undo with it,
+                    # and the rig plays on untouched.
+                    await self._rigfile_thread(request, path, lambda: path.write_bytes(planned["before"]))
+                    if undo_entry is not None:
+                        self.history.drop(undo_entry)
+                    answer.update(written=False, reason=" ".join((
+                        f"{channel} was not added: its input could not be linked ({answer.pop('detail', '')}), "
+                        f"so nothing was changed: {path.name} is as it was, and the rig plays on untouched").split()))
+                    self._remember(["add", f"{channel} to {path.stem}"], answer["reason"], kind="lifecycle")
                 if discarded:
                     answer["discard"] = discard_said(discarded, answer)
             finally:
@@ -13681,6 +13816,10 @@ class SwitchRefused(AgentError):
     def __init__(self, reason: str, code: str):
         super().__init__(reason)
         self.code = code
+        # The take a refusal after the decision finished (`not_wired`), for
+        # the answer to say, and what failed; None for one refused before it.
+        self.take: dict[str, Any] | None = None
+        self.detail: str | None = None
 
 
 # Why a switch restarts, beyond the configs' differences (`rigfile.RESTART_REASONS`):
@@ -13691,6 +13830,9 @@ SWITCH_RESTART_REASONS = {
     "failed": "a step of the live switch failed, so it restarts into the next rig rather than "
               "leave one half-switched",
     "unverified": "the rig read back after the live switch is not the next rig",
+    "not_wired": "a channel's input could not be linked before its track was added, so nothing was changed",
+    "not_in_graph": "a channel to add live plays from a port that is not in the graph (its device unplugged), "
+                    "so its input cannot be linked live",
     "amp_down": "the next rig has an amp and the running rig's Carla is not running, so a live switch "
                 "would leave it with none; a restart brings Carla back",
     "amp_unwired": "the next rig has an amp and the running rig's Carla runs with its links not made, so "

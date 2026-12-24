@@ -33,8 +33,32 @@ from test_agent_channel_load import (  # noqa: E402,F401
 
 OVERDRIVE = "http://drobilla.net/plugins/mda/Overdrive"
 JX10 = "http://drobilla.net/plugins/mda/JX10"
-VOX2 = {"name": "vox2", "input": "vocal-in", "width": "mono", "level": -3.0,
+# On a role of its own (`more_roles`): a channel added live on an input a
+# running channel plays from is a restart, asked (`shared_input`, below).
+VOX2 = {"name": "vox2", "input": "mic-in", "width": "mono", "level": -3.0,
         "chain": [{"name": "vox2_drive", "uri": OVERDRIVE}]}
+
+
+@pytest.fixture(autouse=True)
+def more_roles(root, monkeypatch):
+    """The checkout's machine file given two more inputs, a USB mic and a
+    line in, each one port fed to both halves of a stereo channel, so a
+    channel can be added on an input no running channel plays from. And no
+    pw-top: the load before an add (#137) is the stand-in's to say, and
+    unread it refuses nothing."""
+    from rig_fixtures import FROZEN_MACHINE
+    from sushi_rig import top
+
+    path = root / "machines" / FROZEN_MACHINE.name
+    raw = yaml.safe_load(path.read_text())
+    raw["roles"]["mic-in"] = {"ports": ["USB mic:capture_MONO"], "mono_to_stereo": True}
+    raw["roles"]["line-in"] = {"ports": ["Line box:capture_MONO"], "mono_to_stereo": True}
+    path.write_text(yaml.safe_dump(raw, sort_keys=False))
+
+    def no_pw_top(timeout):
+        raise top.LoadError("no pw-top here (test)", "failed")
+
+    monkeypatch.setattr(top, "read_pw_top", no_pw_top)
 
 
 class FakeLinks:
@@ -111,7 +135,7 @@ def test_a_channel_is_added_live_its_input_linked_first_the_file_written_and_not
     # The graph first, then Sushi, and nothing else: no dip of the master,
     # no knob of the channels playing.
     assert ops(fake) == ["link", "add_track"], fake.calls
-    assert ("link", "vox2", "vocal-in", world.machine.name) in fake.calls
+    assert ("link", "vox2", "mic-in", world.machine.name) in fake.calls
     assert fake.tracks[-2:] == ["master", "vox2"], "Sushi appends a track made live after the master"
     assert fake.chains["vox2"] == ["vox2_drive", "vox2_send"]
     assert fake.properties["vox2_send"] == {"destination_name": rigfile.RETURN}
@@ -175,7 +199,7 @@ def test_a_grouped_rigs_channel_sends_to_its_groups_return_and_has_no_stem(root)
     assert step["outputs"] == [] and step["state"]["vox2_send"]["properties"] == {
         "destination_name": rigfile.group_return("b")}
     assert fake.properties["vox2_send"] == {"destination_name": "group_b_return"}
-    status, body = add(agent, dict(VOX2, name="vox3", chain=[]))
+    status, body = add(agent, dict(VOX2, name="vox3", input="line-in", chain=[]))
     assert status == 200 and fake.properties["vox3_send"] == {"destination_name": rigfile.RETURN}, \
         "a channel in no group goes to the master"
 
@@ -211,8 +235,8 @@ def test_a_fourth_channel_of_a_rig_without_groups_is_the_compilers_refusal(root)
 def test_an_add_past_sushis_eight_inputs_is_the_compilers_refusal(root):
     grouped_rig(root)
     agent, world, fake, runner = agent_with_links(root, "grouped")
-    for name in ("vox2", "vox3"):
-        status, body = add(agent, dict(VOX2, name=name, width="stereo", chain=[]))
+    for name, role in (("vox2", "mic-in"), ("vox3", "line-in")):
+        status, body = add(agent, dict(VOX2, name=name, input=role, width="stereo", chain=[]))
         assert status == 200, body
     status, body = add(agent, dict(VOX2, name="vox4", width="stereo", chain=[]))
     assert status == 409 and body["code"] == "rig_problem", body
@@ -259,15 +283,139 @@ def test_an_add_that_cannot_be_live_is_asked_and_made_by_a_restart_only_when_sai
     assert status == 200 and body["how"] == "restart" and runner.calls[0][0] == "down", body
 
 
-def test_an_input_that_cannot_be_linked_fails_the_step_and_restarts(root):
-    """The graph refused the link: a channel that would be silent is not
-    played as added. The switch's rule for any step that fails: a restart
-    into the file, which wires the rig afresh."""
+def test_an_input_the_graph_will_not_link_is_refused_the_file_put_back_and_the_rig_untouched(root):
+    """#428's review, M1, a deliberate change: this was a restart. The graph
+    refused the link (or a port went missing since it was checked), and
+    Sushi has not been asked for the track: a restart would stop the sound
+    mid-song to wire one channel, so the add is refused instead, 409
+    `not_wired`, the file as it was, no Undo step, and any link made of the
+    input taken away again."""
     agent, world, fake, runner = agent_with_links(root, problems=["not linked: a -> b: refused"])
+    path = rig_file(root, "guitar_vocal")
+    before = path.read_bytes()
     status, body = add(agent, VOX2)
-    assert status == 200 and body["how"] == "restart", body
-    assert "not linked: a -> b: refused" in body["why"][0]["detail"]
-    assert "add_track" not in ops(fake)
+    assert status == 409 and body["code"] == "not_wired", body
+    assert body["written"] is False and body["ok"] is False, body
+    assert "vox2 was not added: its input could not be linked" in body["reason"], body["reason"]
+    assert "not linked: a -> b: refused" in body["reason"] and "plays on untouched" in body["reason"]
+    assert path.read_bytes() == before, "the file is put back"
+    assert runner.calls == [], "no restart"
+    assert ops(fake) == ["link", "unlink"], "the half made of the input is taken away; Sushi is not asked"
+    assert "vox2" not in fake.chains
+    status, undo = call(agent, "GET", "/undo")
+    assert undo["next"] is None, "nothing was done, so there is nothing to undo"
+    status, health = call(agent, "GET", "/health")
+    assert "vox2 was not added" in health["agent"]["last_error"]["message"]
+
+
+def test_a_track_sushi_would_not_add_has_its_input_links_taken_away_before_the_restart(root):
+    """Linked, then Sushi failed the track: the links go, read from the next
+    rig's track (the running rig has none, and before #428's review the
+    unlink read the running rig's and took nothing away), and the switch
+    restarts into the file, as one that fails part-way does."""
+    from sushi_rig.live import LiveError
+
+    agent, world, fake, runner = agent_with_links(root)
+    fake.fail, fake.fail_on = LiveError("Sushi said no (test)"), "add_track"
+    status, body = add(agent, VOX2)
+    assert body["how"] == "restart" and runner.calls[0][0] == "down", body
+    assert ops(fake) == ["link", "add_track", "unlink"], fake.calls
+    assert ("unlink", "vox2", "mic-in", world.machine.name) in fake.calls
+
+
+def test_a_port_not_in_the_graph_is_asked_as_a_restart_before_anything_is_written(root):
+    """#428's review, M1: a device unplugged is found before the add is
+    planned (`Links.check`), and asked as the restart it needs; agreed to,
+    it is made by one, not tried live."""
+    agent, world, fake, runner = make_agent(root)
+    links = FakeLinks(fake)
+    asked = []
+
+    def check(track, source, machine):
+        asked.append((track["name"], source))
+        return ["not linked: USB mic:capture_MONO -> sushi:audio_input_4: USB mic:capture_MONO is not in the graph"]
+
+    agent.channel_links = livechannel.Links(link=links.link, unlink=links.unlink, check=check)
+    before = rig_file(root, "guitar_vocal").read_bytes()
+    status, body = add(agent, VOX2)
+    assert status == 409 and body["code"] == "restarts", body
+    assert [r["code"] for r in body["why"]] == ["not_in_graph"], body["why"]
+    assert "vox2's input (mic-in)" in body["why"][0]["detail"] and "is not in the graph" in body["why"][0]["detail"]
+    assert rig_file(root, "guitar_vocal").read_bytes() == before and fake.calls == [] and runner.calls == []
+    assert asked == [("vox2", "mic-in")]
+    status, body = add(agent, VOX2, restart=True)
+    assert status == 200 and body["how"] == "restart" and runner.calls[0][0] == "down", body
+    assert "link" not in ops(fake), "not tried live"
+
+
+def test_a_channel_on_an_input_a_running_channel_plays_is_asked_as_a_restart(root):
+    """#428's review, M2: a blend made live would sum a chunk (64 samples)
+    behind the channel already on that input, a comb filter, until the next
+    start. So it is a restart, asked, and the answer says why."""
+    agent, world, fake, runner = agent_with_links(root)
+    before = rig_file(root, "guitar_vocal").read_bytes()
+    blend = dict(VOX2, input="vocal-in")
+    status, body = add(agent, blend)
+    assert status == 409 and body["code"] == "restarts", body
+    assert [r["code"] for r in body["why"]] == ["shared_input"], body["why"]
+    detail = body["why"][0]["detail"]
+    assert "'vox2' plays from vocal-in, as 'vocal' does" in detail and "comb filter" in detail, detail
+    assert "375 Hz" in detail
+    assert rig_file(root, "guitar_vocal").read_bytes() == before and fake.calls == [] and runner.calls == []
+    status, body = add(agent, blend, restart=True)
+    assert status == 200 and body["how"] == "restart" and runner.calls[0][0] == "down", body
+    assert "link" not in ops(fake) and "add_track" not in ops(fake)
+
+
+def test_an_add_over_the_load_budget_is_refused_before_anything_is_written(root, monkeypatch):
+    """#428's review, M3: the CPU check a plugin's live add makes (#137,
+    `top.add_budget`), before the file is written."""
+    from sushi_rig import top
+
+    sample = (Path(__file__).parent / "fixtures" / "pw-top-b-n2.txt").read_text(encoding="utf-8")
+    assert "0.00  0.03    0" in sample
+    agent, world, fake, runner = agent_with_links(root)
+    agent.pw_top = lambda timeout: sample.replace("0.00  0.03    0", "0.00  0.85    0")  # Sushi's B/Q
+    before = rig_file(root, "guitar_vocal").read_bytes()
+    status, body = add(agent, VOX2)
+    assert status == 409 and body["code"] == "over_budget", body
+    assert body["reason"].startswith("the rig is using 85%") and body["load"]["measured"] == 0.85, body
+    assert rig_file(root, "guitar_vocal").read_bytes() == before and fake.calls == [] and runner.calls == []
+    agent.pw_top = lambda timeout: sample
+    agent._load_last = None  # the refused reading's sample, shared for a while, let go
+    status, body = add(agent, VOX2)
+    assert status == 200 and body["load"] == {"measured": 0.03, "budget": top.ADD_BUDGET}, body
+
+
+def test_the_sends_ramp_waits_the_settle_of_the_block_pw_top_measured(root):
+    """#428's review, L1: a send's bypass ramp moves only as Sushi processes
+    audio, a block at a time, so the wait is `ramp.settle` of the block, the
+    master dip's wait, not a fixed 30 ms (8 ms to spare at a 1024 quantum,
+    none at 2048)."""
+    from sushi_rig import ramp
+
+    agent, world, fake, runner = agent_with_links(root)
+    assert add(agent, VOX2)[0] == 200
+    agent._block_s = 2048 / 48000
+    assert call(agent, "POST", "/rig/channels/vox2/remove", json={"restart": False})[0] == 200
+    assert fake.settled == [("add_track", ramp.settle(None)), ("remove_track", ramp.settle(2048 / 48000))]
+    assert ramp.settle(2048 / 48000) > 0.03 + 2048 / 48000 - 0.001
+
+
+def test_a_run_whose_state_file_names_no_machine_plans_the_add_as_a_restart(root):
+    """#428's review, L4: with no machine file the links cannot be planned,
+    so the add is the restart it would end in, asked, not a step that fails."""
+    from sushi_rig.machine import machine_path
+
+    agent, world, fake, runner = agent_with_links(root)
+    # A state file an older `up` wrote: the compile falls back to this
+    # host's machine file, given here as the run's own.
+    machine_path(root).write_bytes(world.machine.read_bytes())
+    del world.state["machine"]
+    status, body = add(agent, VOX2)
+    assert status == 409 and body["code"] == "restarts", body
+    assert [r["code"] for r in body["why"]] == ["track_added"], body["why"]
+    assert fake.calls == [] and runner.calls == []
 
 
 def test_an_agent_with_no_way_to_link_plans_the_add_as_a_restart_and_asks(root):

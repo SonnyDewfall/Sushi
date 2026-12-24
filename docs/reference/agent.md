@@ -2543,14 +2543,16 @@ playing go on untouched, and the master is not dipped.
   first, then **the running rig is switched to its file**: one
   `add_track` step, live. 200 with `channel`, `how` (`live`, or `restart`
   where a step failed and the switch restarted), `plan`, `why`,
-  `written`, `kept_before`, `library`.
+  `written`, `kept_before`, `load`, `library`.
 - **Refused**, each before anything is written: whatever the compiler
   refuses (`rig_problem`, in the compiler's words: a name the rig has, a
   fourth channel of a rig without recording groups, which has three stems'
   room, past Sushi's 8 inputs or its 32 tracks); **`channel_amp`** for a channel with an `amp:` of its own,
   until an amp per channel is built (#128 part 4); `no_rig`, `v1`,
   `changed`, `plugins_missing`, `unsaved` (unless `"discard": true`),
-  `busy`, `403 cross_site`; and **`restarts`** with `why`, unless
+  `busy`, `403 cross_site`; **`over_budget`**, with `load`, when the rig's
+  load is over what a live add may start from (#137's check, as for
+  `POST /live/add`); and **`restarts`** with `why`, unless
   `"restart": true`, for an add that cannot be live:
   - a synth channel on an instrument no MIDI input is open for (`host`):
     Sushi opens its MIDI inputs as it starts, so the first synth channel
@@ -2559,6 +2561,14 @@ playing go on untouched, and the master is not dipped.
     tuner is the compiler's, never added live;
   - a channel on the amp's input while the amp runs (`channel_amp`): the
     amp's patchbay is not rewired live;
+  - a channel on an input a running channel already plays from
+    (`shared_input`): added live it would reach the mix one chunk behind
+    the other, and the blend would sum as a comb filter (first notch near
+    375 Hz at 48 kHz) until the next start;
+  - a channel whose port is not in the graph (`not_in_graph`, its device
+    unplugged), checked before anything is written; and a run whose state
+    file names no machine file (`track_added`), whose links cannot be
+    planned;
   - a plugin Sushi cannot load live, a program, or a property other than a
     send's destination on a plugin of it (`plugin_type`, `program`,
     `properties`).
@@ -2570,24 +2580,31 @@ order, which the probe found):
 
 1. the track; its plugins, at the back; their values; each send pointed at
    its return (a grouped rig's group return, or the master's);
-2. the sends bypassed, and 30 ms for their ramp to run out on silence (a
-   send's bypass ramp moves only while it has a destination);
+2. the sends bypassed, and `ramp.settle` of the block pw-top measured
+   (the master dip's wait) for their ramp to run out on silence: a send's
+   bypass ramp moves only while it has a destination, and only as Sushi
+   processes audio, a block at a time;
 3. its outputs (a stem, in a rig without groups; none in a grouped rig),
    then its inputs, then a synth's keyboard connections;
 4. the sends un-bypassed, Sushi's 10 ms ramp: the channel comes in.
 
 The graph's link into Sushi's inputs is made before that
 (`livechannel.link_track`, `pw-link`, as the patchbay would link it at a
-start). A link the graph refuses fails the step: the switch restarts into
-the file, as it does for any step that fails, rather than play a channel
-with no input. An agent with no way to link the graph plans the add as a
-restart (`track_added`), asked.
+start). A link the graph refuses, before Sushi is asked for the track, is
+**refused, not restarted into** (409 `not_wired`, `written: false`): the
+file is put back, no Undo is kept, any link made is taken away, and the
+rig plays on untouched. A restart then would stop the sound mid-song to
+wire one channel. A step that fails later restarts into the file, as any
+live switch does. An agent with no way to link the graph plans the add as
+a restart (`track_added`), asked.
 
 **A channel taken out live** (`live.remove_live_track`): its sends
-bypassed, 30 ms for the ramp, its keyboard connections, inputs and outputs
-let go, then elkpy's `delete_track` alone, which takes the processors off
-inside Sushi, read back as gone. Then its links into Sushi
-(`livechannel.unlink_track`). `delete_track` after taking the processors
+bypassed, the same wait for the ramp, its keyboard connections, inputs and
+outputs let go, then elkpy's `delete_track` alone, which takes the
+processors off inside Sushi, read back as gone. Then its links into Sushi
+(`livechannel.unlink_track`): every link into the track's own Sushi
+inputs, read from its compiled `inputs`, so a device unplugged since does
+not leave its links behind. `delete_track` after taking the processors
 off one by one stuck Sushi 3 times in 300 in #190's probe
 ([README](../../tool/spikes/live_remove_track/README.md)); sent alone it
 was clean 300 times in 300, and 600 more on JACK beside a playing channel

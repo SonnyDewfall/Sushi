@@ -462,7 +462,7 @@ class UiRig:
                 for held in (self.info, self.bypassed, self.classes, self._id_of):
                     held.pop(name, None)
 
-    def remove_track(self, connection, track):
+    def remove_track(self, connection, track, settle_s=None):
         """A channel removed from the running rig (#190), as `Live.remove_track`
         takes it: the track and all on it. Here so the agent plans a removal
         live as it would on a Sushi that can (the switch itself is

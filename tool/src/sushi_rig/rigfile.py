@@ -3292,6 +3292,9 @@ RESTART_REASONS = {
     "stereo_missing": "the running rig was compiled before the copies to stereo existed, so a restart adds them",
     "channel_amp": "a channel added live on the amp's input would have to be wired through the amp, which only "
                    "a start wires (#128 part 4)",
+    "shared_input": "a channel added live would play from an input a running channel plays from: a track made "
+                    "live reaches the mix one chunk (64 samples) late, so the two would sum as a comb filter "
+                    "until the next start, which builds them together",
 }
 
 # The settings of the compiler's own processors that the next rig may leave
@@ -3505,7 +3508,10 @@ def diff(
     inputs it opens) is read only at the start, so a synth channel on an
     instrument the running rig has no input for is `host`. A channel on
     the amp's input while the amp runs is `channel_amp`: the amp's
-    patchbay wires it at the start. Sushi appends a track made live after
+    patchbay wires it at the start. One on an input a running channel plays
+    from (its role, or an engine input) is `shared_input`: the blend would
+    sum a chunk apart, a comb filter, until the next start (#428's review,
+    M2). Sushi appends a track made live after
     the master, so until the next start such a channel reaches its return
     one chunk (64 samples) later than the others (ADR-0002); the next start
     builds it in the file's order.
@@ -3629,10 +3635,27 @@ def diff(
     for name in order_n:
         if name not in by_track_r and name not in tracks_added:
             need("track_added", f"track {name!r}")
+    wired_r = wiring_r if isinstance(wiring_r, dict) else {}
     for name in tracks_added:
         source = (wiring_of.get(name) or {}).get("source") if isinstance(wiring_of.get(name), dict) else None
         if _amp_runs(running, next_config, amp_off) and source == _amp_role():
             need("channel_amp", f"channel {name!r} is on {source}, which the amp is wired in front of")
+        # A blend (two channels on one input) made live: the new one a chunk
+        # behind the one playing, summed into a notch near 375 Hz at 48 kHz
+        # (#428's review, M2). A restart builds the two in step.
+        inputs = _engine_inputs(by_track_n[name])
+        for other in order_r:
+            # The tuner's track reads its input and plays nothing into the mix.
+            if other in (name, MASTER, TUNER_TRACK) or other not in by_track_n:
+                continue
+            theirs = (wired_r.get(other) or {}).get("source") if isinstance(wired_r.get(other), dict) else None
+            if (source and theirs == source) or inputs & _engine_inputs(by_track_r[other]):
+                on = f"{source}" if source and theirs == source else "the same Sushi input"
+                need("shared_input", f"channel {name!r} plays from {on}, as {other!r} does: added live it "
+                                     f"would reach the mix 64 samples after {other!r}, and the two would sum "
+                                     "as a comb filter (its first notch near 375 Hz at 48 kHz) until the "
+                                     "next start; a restart builds them together")
+                break
     gone = [name for name in order_r if name not in by_track_n and name in remove_tracks and name != MASTER]
     for name in order_r:
         if name not in by_track_n and name not in gone:
@@ -3871,6 +3894,20 @@ def _midi_without(midi: Any, tracks: Collection[str]) -> Any:
         else:
             out.pop("track_connections")
     return out
+
+
+def _engine_inputs(track: dict[str, Any]) -> frozenset[int]:
+    """The engine channels compiled track `track` reads (a bus entry is its
+    two), for whether two tracks read one input."""
+    out: set[int] = set()
+    for entry in track.get("inputs") or []:
+        if not isinstance(entry, dict):
+            continue
+        if isinstance(entry.get("engine_channel"), int):
+            out.add(entry["engine_channel"])
+        elif isinstance(entry.get("engine_bus"), int):
+            out.update((2 * entry["engine_bus"], 2 * entry["engine_bus"] + 1))
+    return frozenset(out)
 
 
 def _addable_track(track: dict[str, Any]) -> bool:

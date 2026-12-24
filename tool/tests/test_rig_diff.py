@@ -340,6 +340,8 @@ NEVER_CODES = {
     "midi_unconfirmed": "only the agent marks a running config, after a live CC change it could not confirm",
     "channel_amp": "only a channel added live (`add_tracks`, which a pair of rig files never names) is refused for "
                    "the amp's input",
+    "shared_input": "only a channel added live (`add_tracks`, which a pair of rig files never names) is refused for "
+                    "an input a running channel plays from",
 }
 # The sections of a compiled config `diff` knows; any other that differs is `config_section`.
 _SECTIONS = {"tracks", "initial_state", "host_config", "midi", "_amp", WIRING, "_meta", rigfile.AGENT_BINDINGS,

@@ -24,7 +24,7 @@ has let it go, so neither is heard: a Sushi input no track reads is silent.
 
 NOT RUN ON THE RIG. No PipeWire here: `Links.at` is `pw-dump`, `pw-link` and
 `pw-link -d` as amp_live.py runs them, shown against stand-ins only
-(tests/test_agent_channel_add.py). What is unverified: that qpwgraph, which
+(tests/test_agent_channel_add.py, tests/test_live_channels.py). What is unverified: that qpwgraph, which
 holds the run's patchbay with `-n` (it leaves a link its file does not name
 alone, as the amp's dry links rely on), does not put back a link taken away
 here that its file does name.
@@ -62,19 +62,26 @@ class Links:
     - `link(track, source, machine)`: the links `input_links` plans for the
       track, made; `{"links": [(source, sink), ...], "problems": [...]}`, by
       the names `pw-link -l` lists, a link already there counting as made.
-    - `unlink(track, source, machine)`: every link into the Sushi inputs
-      those links reach taken away, whatever feeds it; what could not be,
-      `[]` when all went.
+    - `unlink(track, source, machine)`: every link into the track's Sushi
+      inputs taken away, whatever feeds it; what could not be, `[]` when
+      all went. The inputs are the track's own (`sushi_inputs`), so a
+      role's device unplugged since does not keep its links.
+    - `check(track, source, machine)`: what `link` would not find in the
+      graph, nothing made: `[]` when every port the links need is there.
+      Asked before the add is planned (`Agent._would_restart`), so a
+      device unplugged is a restart asked first, not a step that fails.
+      None (a stand-in's default): nothing is asked first.
 
     `machine` is the machine file's path, as the run's state file names it.
-    A stand-in replaces both in the tests."""
+    A stand-in replaces them in the tests."""
 
     link: Callable[[dict[str, Any], str | None, Any], dict[str, Any]]
     unlink: Callable[[dict[str, Any], str | None, Any], list[str]]
+    check: Callable[[dict[str, Any], str | None, Any], list[str]] | None = None
 
     @classmethod
     def at(cls) -> "Links":
-        return cls(link=link_track, unlink=unlink_track)
+        return cls(link=link_track, unlink=unlink_track, check=check_track)
 
 
 def _planned(track: dict[str, Any], source: str | None, machine_file: Any) -> tuple[list[Any], dict[str, list[str]]]:
@@ -83,6 +90,36 @@ def _planned(track: dict[str, Any], source: str | None, machine_file: Any) -> tu
 
     dump = read_pw_dump()
     return input_links(track, source, MachineSpec.load(machine_file), dump), live_port_names(dump)
+
+
+def sushi_inputs(track: dict[str, Any]) -> list[str]:
+    """The Sushi ports compiled track `track` reads, by alias
+    (`sushi:audio_input_<n>`, `patchbay.sushi_ports`), from its `inputs`
+    alone: no machine file and no graph, so they are known whatever is
+    plugged in. `[]` for a track with none (a synth channel)."""
+    from .patchbay import SUSHI_NODE, sushi_ports, track_route
+
+    if not track.get("inputs"):
+        return []
+    route, _ = track_route(SimpleNamespace(name=track.get("name"), inputs=list(track["inputs"])), "inputs")
+    return list(sushi_ports(SUSHI_NODE, "input", route))
+
+
+def check_track(track: dict[str, Any], source: str | None, machine_file: Any) -> list[str]:
+    """`Links.check` on the live graph: each link `input_links` plans whose
+    ends are not both in it, said as `link_track` would say it; the graph
+    planned against refusing (`PatchbayError`: a port of the role that is
+    not there) is said in its words. Nothing is linked."""
+    from .patchbay import PatchbayError
+
+    try:
+        wanted, names = _planned(track, source, machine_file)
+    except PatchbayError as exc:
+        return [f"{track.get('name')}'s input ({source}) cannot be wired: {problem}" for problem in exc.problems]
+    return [f"not linked: {want.out_port} -> {want.in_port}: "
+            + (f"{want.out_port} is not in the graph" if not names.get(want.out_port)
+               else f"{want.in_port} is not in the graph")
+            for want in wanted if not names.get(want.out_port) or not names.get(want.in_port)]
 
 
 def link_track(track: dict[str, Any], source: str | None, machine_file: Any) -> dict[str, Any]:
@@ -120,13 +157,19 @@ def link_track(track: dict[str, Any], source: str | None, machine_file: Any) -> 
 
 def unlink_track(track: dict[str, Any], source: str | None, machine_file: Any) -> list[str]:
     """`Links.unlink` on the live graph: `pw-link -d` every link `pw-link -l`
-    lists into the Sushi inputs the track's planned links reach."""
+    lists into the track's Sushi inputs (`sushi_inputs`, from its `inputs`
+    alone, #428's review: planned from the role, a removal with the role's
+    device unplugged found no links to take away, and left them). The graph
+    is read only for the names `pw-link` lists those inputs under. `source`
+    and `machine_file` are `Links`' shape, not used."""
+    from .patchbay import live_port_names, read_pw_dump
     from .qpwgraph import PATCHBAY_TIMEOUT, GraphUnreadable, listed_links
 
-    wanted, names = _planned(track, source, machine_file)
-    inputs = {name for want in wanted for name in (names.get(want.in_port) or [want.in_port])}
-    if not inputs:
+    aliases = sushi_inputs(track)
+    if not aliases:
         return []
+    names = live_port_names(read_pw_dump())
+    inputs = {name for alias in aliases for name in (names.get(alias) or [alias])}
     result = subprocess.run(["pw-link", "-l"], capture_output=True, text=True, check=False,
                             timeout=PATCHBAY_TIMEOUT)
     if result.returncode != 0:

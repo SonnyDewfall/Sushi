@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from sushi_rig import live, livechannel, rigedit, rigfile
+from sushi_rig import live, livechannel, ramp, rigedit, rigfile
 from sushi_rig.machine import MachineSpec
 from sushi_rig.rig import compile_rig_draft
 
@@ -38,6 +38,9 @@ def checkout(tmp_path_factory):
     machine = root / "machines" / FROZEN_MACHINE.name
     raw = yaml.safe_load(machine.read_text())
     raw["controllers"]["pickup"] = yaml.safe_load(FROZEN_SYNTH_MACHINE.read_text())["controllers"]["pickup"]
+    # A USB mic, an input no channel of the frozen rigs plays from: a channel
+    # added live on one a running channel plays is a restart (`shared_input`).
+    raw["roles"]["mic-in"] = {"ports": ["USB mic:capture_MONO"], "mono_to_stereo": True}
     machine.write_text(yaml.safe_dump(raw, sort_keys=False))
     return root, machine
 
@@ -61,7 +64,7 @@ def plus(raw, *entries):
     return raw
 
 
-VOX2 = {"name": "vox2", "input": "vocal-in", "width": "mono", "level": -3.0, "pan": -20,
+VOX2 = {"name": "vox2", "input": "mic-in", "width": "mono", "level": -3.0, "pan": -20,
         "chain": [{"name": "vox2_drive", "uri": OVERDRIVE}]}
 LEAD = {"name": "lead", "input": "midi", "device": "pickup", "midi_channels": [5],
         "chain": [{"name": "lead_synth", "uri": JX10}]}
@@ -86,7 +89,7 @@ def test_a_channel_added_live_is_one_step_holding_everything_its_track_needs(che
     assert [s.op for s in plan.steps] == ["add_track"], "nothing else of the rig changes"
     args = plan.steps[0].args
     track = next(t for t in upcoming["tracks"] if t["name"] == "vox2")
-    assert args["track"] == "vox2" and args["channels"] == 2 and args["source"] == "vocal-in"
+    assert args["track"] == "vox2" and args["channels"] == 2 and args["source"] == "mic-in"
     assert args["inputs"] == track["inputs"] and args["outputs"] == track["outputs"]
     assert [p["name"] for p in args["plugins"]] == [p["name"] for p in track["plugins"]] == [
         "vox2_drive", "vox2_send", "vox2_send_r"], "a panned channel's two sends, last, as compiled"
@@ -160,14 +163,40 @@ def test_a_guitar_channel_that_brings_the_tuner_is_a_restart_that_names_the_tune
         {"code": "track_added", "detail": "track 'tuner'"}], "the tuner is the compiler's, never added live"
 
 
+def test_a_channel_on_an_input_a_running_channel_plays_is_a_restart_that_says_why(checkout):
+    """#428's review, M2: a blend made live would reach the mix a chunk
+    (64 samples) behind the channel on the same input, a comb filter with
+    its first notch near 375 Hz at 48 kHz, until the next start."""
+    raw = rig(checkout)
+    running = compiled(checkout, raw)
+    upcoming = compiled(checkout, plus(raw, dict(VOX2, input="vocal-in")))
+    decided = rigfile.diff(running, upcoming, add_tracks=("vox2",))
+    assert decided.codes == ["shared_input"]
+    assert decided.reasons[0].detail.startswith("channel 'vox2' plays from vocal-in, as 'vocal' does")
+    assert "comb filter" in decided.reasons[0].detail and "375 Hz" in decided.reasons[0].detail
+    # By engine input, on a role of its own (a machine file mapping two
+    # roles to one port): the same.
+    upcoming = compiled(checkout, plus(raw, VOX2))
+    vocal = next(t for t in upcoming["tracks"] if t["name"] == "vocal")
+    next(t for t in upcoming["tracks"] if t["name"] == "vox2")["inputs"] = copy.deepcopy(vocal["inputs"])
+    decided = rigfile.diff(running, upcoming, add_tracks=("vox2",))
+    assert decided.codes == ["shared_input"] and "plays from the same Sushi input, as 'vocal' does" in \
+        decided.reasons[0].detail
+    # On an input no running channel plays from: live.
+    assert isinstance(rigfile.diff(running, compiled(checkout, plus(raw, VOX2)), add_tracks=("vox2",)),
+                      rigfile.SwitchPlan)
+
+
 def test_a_channel_on_the_amps_input_while_the_amp_runs_is_a_restart(checkout):
     raw = rig(checkout)
     running, upcoming = compiled(checkout, raw), compiled(checkout, plus(raw, dict(VOX2, input="guitar-in")))
     for config in (running, upcoming):
         config["_amp"] = {"model": "amp/models/a.nam"}
-    assert rigfile.diff(running, upcoming, add_tracks=("vox2",)).codes == ["channel_amp"]
-    assert isinstance(rigfile.diff(running, upcoming, add_tracks=("vox2",), amp_off=True), rigfile.SwitchPlan), \
-        "a run with no amp wires it as the patchbay does"
+    # On the guitar's input beside the guitar channel: a blend as well
+    # (`shared_input`, #428's review, M2), whatever the amp.
+    assert rigfile.diff(running, upcoming, add_tracks=("vox2",)).codes == ["channel_amp", "shared_input"]
+    assert rigfile.diff(running, upcoming, add_tracks=("vox2",), amp_off=True).codes == ["shared_input"], \
+        "a run with no amp wires it as the patchbay does: not channel_amp"
     other = compiled(checkout, plus(raw, VOX2))
     other["_amp"] = {"model": "amp/models/a.nam"}
     assert isinstance(rigfile.diff(running, other, add_tracks=("vox2",)), rigfile.SwitchPlan)
@@ -402,8 +431,9 @@ def test_a_track_is_built_silent_its_sends_pointed_and_bypassed_then_fed_then_ra
     assert max(sets) < min(feeds) and max(points) < min(offs) < max(offs) < min(feeds) < max(feeds) < min(ons), done
     assert max(i for i, r in enumerate(done) if r[0] == "out") < min(i for i, r in enumerate(done) if r[0] == "in"), \
         "its outputs before its source"
-    # The ramp out runs on silence: a wait between the last bypass and the first connection.
-    assert sushi.at[min(feeds)] - sushi.at[max(offs)] >= live.RAMP_OUT_S
+    # The ramp out runs on silence: a wait between the last bypass and the
+    # first connection, `ramp.SETTLE` with no block given (#428's review, L1).
+    assert sushi.at[min(feeds)] - sushi.at[max(offs)] >= ramp.SETTLE
     assert [r for r in done if r[0] == "in"] == [("in", "vox2", 0, 1), ("in", "vox2", 1, 1)]
     assert [r for r in done if r[0] == "out"] == [("out", "vox2", 0, 4), ("out", "vox2", 1, 5)], \
         "bus 2 is engine channels 4 and 5"
@@ -467,10 +497,27 @@ def test_a_track_is_taken_out_by_its_sends_ramp_then_let_go_then_deleted_whole(c
     live.remove_live_track("vox2", controller=sushi)
     done = sushi.done
     assert done[:2] == [("bypass", "vox2_send", True), ("bypass", "vox2_send_r", True)], done
-    assert sushi.at[2] - sushi.at[1] >= live.RAMP_OUT_S, "the ramp runs out before anything is let go"
+    assert sushi.at[2] - sushi.at[1] >= ramp.SETTLE, "the ramp runs out before anything is let go"
     assert [r[0] for r in done[2:]] == ["kbd off", "in off", "in off", "out off", "out off", "delete_track"]
     assert not [r for r in done if r[0] == "delete"], "delete_track alone, its processors still on it"
     assert [sushi.names[t] for t in sushi.tracks] == ["stays"] and sushi.kbd == []
+
+
+def test_the_ramps_wait_is_the_settle_the_caller_gives(clock):
+    """#428's review, L1: the agent passes `ramp.settle` of the block pw-top
+    measured; at a 2048 quantum that is over 70 ms, where 30 ms left none."""
+    wait = ramp.settle(2048 / 48000)
+    assert wait > 0.07
+    sushi = _Sushi(clock)
+    live.add_live_track(spec(), controller=sushi, settle_s=wait)
+    done = sushi.done
+    offs = [i for i, r in enumerate(done) if r[0] == "bypass" and r[2] is True]
+    feeds = [i for i, r in enumerate(done) if r[0] in ("in", "out")]
+    assert sushi.at[min(feeds)] - sushi.at[max(offs)] >= wait
+    sushi.done.clear()
+    sushi.at.clear()
+    live.remove_live_track("vox2", controller=sushi, settle_s=wait)
+    assert sushi.at[2] - sushi.at[1] >= wait
 
 
 def test_a_muted_track_is_taken_out_without_touching_its_sends(clock):
@@ -493,7 +540,8 @@ def test_a_channels_input_is_linked_as_the_patchbay_would_link_it_at_the_start(c
     root, machine_file = checkout
     machine = MachineSpec.load(machine_file)
     raw = rig(checkout, change=grouped)
-    upcoming = compiled(checkout, plus(raw, VOX2, dict(VOX2, name="vox3", width="stereo", pan=0, chain=[])))
+    on_vocal = dict(VOX2, input="vocal-in")
+    upcoming = compiled(checkout, plus(raw, on_vocal, dict(on_vocal, name="vox3", width="stereo", pan=0, chain=[])))
     tracks = {t["name"]: t for t in upcoming["tracks"]}
     links = livechannel.input_links(tracks["vox2"], "vocal-in", machine, None)
     assert [(l.out_port, l.in_port) for l in links] == [("Audient iD14:capture_AUX1", "sushi:audio_input_2")]
@@ -504,14 +552,21 @@ def test_a_channels_input_is_linked_as_the_patchbay_would_link_it_at_the_start(c
     assert livechannel.input_links({"name": "lead", "inputs": []}, None, machine, None) == []
     at = livechannel.Links.at()
     assert at.link is livechannel.link_track and at.unlink is livechannel.unlink_track
+    assert at.check is livechannel.check_track
+    assert livechannel.sushi_inputs(tracks["vox3"]) == ["sushi:audio_input_3", "sushi:audio_input_4"]
+    assert livechannel.sushi_inputs({"name": "lead", "inputs": []}) == []
 
 
 class _PwLink:
-    """`pw-link` as a stand-in: the links it holds, each call recorded."""
+    """`pw-link` as a stand-in: the links it holds, each call recorded.
+    `refuse` are pairs a link is refused for; `undeletable`, pairs `-d`
+    fails for with `-d`'s `said`."""
 
-    def __init__(self, held=(), refuse=()):
+    def __init__(self, held=(), refuse=(), undeletable=(), said="failed to unlink ports: Permission denied"):
         self.held = set(held)
         self.refuse = set(refuse)
+        self.undeletable = set(undeletable)
+        self.said = said
         self.calls = []
 
     def run(self, args, **kwargs):
@@ -522,6 +577,8 @@ class _PwLink:
                 lines += [out, f"  |-> {into}"]
             return SimpleNamespace(returncode=0, stdout="\n".join(lines) + "\n", stderr="")
         if args[1] == "-d":
+            if (args[2], args[3]) in self.undeletable:
+                return SimpleNamespace(returncode=1, stdout="", stderr=self.said)
             self.held.discard((args[2], args[3]))
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         pair = (args[1], args[2])
@@ -561,17 +618,95 @@ def test_link_makes_each_planned_link_by_its_live_names_and_takes_one_there_as_m
     assert said["links"] == [] and all("Audient iD14:capture_AUX1 is not in the graph" in p for p in said["problems"])
 
 
-def test_unlink_takes_away_every_link_into_the_tracks_inputs_and_nothing_else(monkeypatch):
-    from sushi_rig.patchbay import Link
+VOX2_TRACK = {"name": "vox2", "inputs": [{"engine_channel": 2, "track_channel": 0},
+                                         {"engine_channel": 2, "track_channel": 1}]}
 
-    wanted = [Link("Audient iD14", "Audient iD14:capture_AUX1", "sushi", "sushi:audio_input_2")]
-    _planned(monkeypatch, wanted, {"Audient iD14:capture_AUX1": ["alsa:AUX1"],
-                                   "sushi:audio_input_2": ["sushi:audio_input_2"]})
+
+def _graph(monkeypatch, names):
+    """The live graph `unlink_track` reads for `pw-link`'s names: `names`."""
+    from sushi_rig import patchbay
+
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda timeout=None: "a dump (test)")
+    monkeypatch.setattr(patchbay, "live_port_names", lambda dump: dict(names))
+    monkeypatch.setattr(livechannel, "_planned", lambda *a: pytest.fail("unlink plans nothing from the role"))
+
+
+def test_unlink_takes_away_every_link_into_the_tracks_inputs_and_nothing_else(monkeypatch):
+    _graph(monkeypatch, {"Audient iD14:capture_AUX1": ["alsa:AUX1"], "sushi:audio_input_2": ["sushi:audio_input_2"]})
     pw = _PwLink(held=[("alsa:AUX1", "sushi:audio_input_2"), ("NAM:Output", "sushi:audio_input_2"),
                        ("alsa:AUX1", "sushi:audio_input_1"), ("sushi:audio_output_0", "alsa:playback_FL")])
     monkeypatch.setattr(livechannel.subprocess, "run", pw.run)
-    assert livechannel.unlink_track({}, "vocal-in", "m.yaml") == []
+    assert livechannel.unlink_track(VOX2_TRACK, "vocal-in", "m.yaml") == []
     assert pw.held == {("alsa:AUX1", "sushi:audio_input_1"), ("sushi:audio_output_0", "alsa:playback_FL")}
-    _planned(monkeypatch, [], {})
     pw.calls.clear()
-    assert livechannel.unlink_track({}, None, "m.yaml") == [] and pw.calls == [], "a synth channel links nothing"
+    assert livechannel.unlink_track({"name": "lead", "inputs": []}, None, "m.yaml") == [] and pw.calls == [], \
+        "a synth channel links nothing"
+
+
+def test_unlink_with_the_roles_device_unplugged_still_takes_its_links_away(monkeypatch):
+    """#428's review, L3: the Sushi inputs are the track's own, so a USB mic
+    unplugged since (its port gone from the graph) does not leave a link
+    into the input a later channel reuses."""
+    _graph(monkeypatch, {"sushi:audio_input_2": ["sushi:audio_input_2"]})  # no mic in the graph
+    pw = _PwLink(held=[("USB mic:capture_MONO", "sushi:audio_input_2"), ("alsa:AUX0", "sushi:audio_input_0")])
+    monkeypatch.setattr(livechannel.subprocess, "run", pw.run)
+    assert livechannel.unlink_track(VOX2_TRACK, "mic-in", "m.yaml") == []
+    assert pw.held == {("alsa:AUX0", "sushi:audio_input_0")}
+    # Sushi's port not listed by its alias: its alias is the name tried.
+    _graph(monkeypatch, {})
+    pw = _PwLink(held=[("USB mic:capture_MONO", "sushi:audio_input_2")])
+    monkeypatch.setattr(livechannel.subprocess, "run", pw.run)
+    assert livechannel.unlink_track(VOX2_TRACK, "mic-in", "m.yaml") == [] and pw.held == set()
+
+
+def test_unlink_counts_a_link_already_gone_as_gone_and_says_one_it_could_not_take(monkeypatch):
+    """`pw-link -d` on a link that went meanwhile says so ("No such file or
+    directory"): gone, not a problem. Any other refusal is said."""
+    _graph(monkeypatch, {"sushi:audio_input_2": ["sushi:audio_input_2"]})
+    pair = ("alsa:AUX1", "sushi:audio_input_2")
+    for said in ("failed to unlink ports: No such file or directory", "Error: link not found",
+                 "the link does not exist"):
+        pw = _PwLink(held=[pair], undeletable=[pair], said=said)
+        monkeypatch.setattr(livechannel.subprocess, "run", pw.run)
+        assert livechannel.unlink_track(VOX2_TRACK, "vocal-in", "m.yaml") == [], said
+    pw = _PwLink(held=[pair], undeletable=[pair])
+    monkeypatch.setattr(livechannel.subprocess, "run", pw.run)
+    assert livechannel.unlink_track(VOX2_TRACK, "vocal-in", "m.yaml") == [
+        "alsa:AUX1 -> sushi:audio_input_2: failed to unlink ports: Permission denied"]
+
+
+def test_link_tries_the_next_name_a_source_is_listed_under(monkeypatch):
+    """A port `pw-link -l` lists under two names (a node renamed): the first
+    refused, the second takes it."""
+    from sushi_rig.patchbay import Link
+
+    wanted = [Link("Audient iD14", "Audient iD14:capture_AUX1", "sushi", "sushi:audio_input_2")]
+    _planned(monkeypatch, wanted, {"Audient iD14:capture_AUX1": ["old.name:capture_AUX1", "alsa:capture_AUX1"],
+                                   "sushi:audio_input_2": ["sushi:audio_input_2"]})
+    pw = _PwLink(refuse=[("old.name:capture_AUX1", "sushi:audio_input_2")])
+    monkeypatch.setattr(livechannel.subprocess, "run", pw.run)
+    said = livechannel.link_track({}, "vocal-in", "m.yaml")
+    assert said == {"links": [("alsa:capture_AUX1", "sushi:audio_input_2")], "problems": []}
+    assert [c[1] for c in pw.calls] == ["old.name:capture_AUX1", "alsa:capture_AUX1"]
+
+
+def test_check_says_a_port_not_in_the_graph_and_links_nothing(monkeypatch):
+    from sushi_rig.patchbay import Link, PatchbayError
+
+    wanted = [Link("USB mic", "USB mic:capture_MONO", "sushi", "sushi:audio_input_2")]
+    pw = _PwLink()
+    monkeypatch.setattr(livechannel.subprocess, "run", pw.run)
+    _planned(monkeypatch, wanted, {"sushi:audio_input_2": ["sushi:audio_input_2"]})
+    assert livechannel.check_track({}, "mic-in", "m.yaml") == [
+        "not linked: USB mic:capture_MONO -> sushi:audio_input_2: USB mic:capture_MONO is not in the graph"]
+    _planned(monkeypatch, wanted, {"USB mic:capture_MONO": ["usb:capture_MONO"],
+                                   "sushi:audio_input_2": ["sushi:audio_input_2"]})
+    assert livechannel.check_track({}, "mic-in", "m.yaml") == []
+
+    def refused(*args):
+        raise PatchbayError(["no live port with alias 'USB mic:capture_MONO'"])
+
+    monkeypatch.setattr(livechannel, "_planned", refused)
+    assert livechannel.check_track({"name": "vox2"}, "mic-in", "m.yaml") == [
+        "vox2's input (mic-in) cannot be wired: no live port with alias 'USB mic:capture_MONO'"]
+    assert pw.calls == [], "a check runs no pw-link"

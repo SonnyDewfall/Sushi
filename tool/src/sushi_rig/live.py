@@ -2001,9 +2001,20 @@ def remove_live_processor(
 # --------------------------------------------------------------------------- #
 
 # How long a send's bypass ramp is let run before what it fades is touched:
-# Sushi's ramp is 10 ms (BypassManager), and a chunk to spare. The probe's
-# (tests/test_live_add_sushi.py).
-RAMP_OUT_S = 0.03
+# `ramp.settle(block)`, the master dip's wait, passed in by the caller as
+# `settle_s` (the agent: the block pw-top measured), else `ramp.SETTLE`
+# (a 1024 block at 48 kHz). Sushi's ramp is 10 ms (BypassManager), but it
+# moves only as Sushi processes audio, a block at a time, so a wall-clock
+# wait must cover a block as well: the fixed 30 ms this was left about
+# 8 ms to spare at a 1024 quantum and none at 2048 (#428's review, L1).
+
+
+def _ramp_wait(settle_s: float | None) -> float:
+    from . import ramp
+
+    if isinstance(settle_s, (int, float)) and not isinstance(settle_s, bool) and settle_s > 0:
+        return float(settle_s)
+    return ramp.SETTLE
 
 
 def _pairs(entries: list[dict[str, Any]]) -> list[tuple[int, int]]:
@@ -2034,7 +2045,8 @@ def _track_ids(c) -> dict[str, int]:
     return {t.name: t.id for t in c.audio_graph.get_all_tracks()}
 
 
-def add_live_track(spec: dict[str, Any], address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None) -> None:
+def add_live_track(spec: dict[str, Any], address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
+                   settle_s: float | None = None) -> None:
     """Build a channel's track in a running Sushi from `spec`, an
     `add_track` step's args (`rigfile._track_added`), without a sound from
     it until its sends ramp it in, and with the channels already playing
@@ -2047,17 +2059,24 @@ def add_live_track(spec: dict[str, Any], address: str = DEFAULT_GRPC_ADDRESS, co
        (a send's gain and channels), and each send's destination, the
        master's return or a recording group's (#400).
     4. Every send bypassed, and any plugin `state` has bypassed; then
-       `RAMP_OUT_S` for the bypass to run out. **The order matters**: a
-       send's bypass ramp moves only while it has a destination
-       (send_plugin.cpp, `should_process() && _destination`), so one
-       bypassed before it was pointed stayed half-way and, once pointed,
-       played 10 ms of its source into the master (the probe's first run
-       on Sushi 1.3.0, 24 Dec).
+       `settle_s` (`ramp.settle(block)`, `_ramp_wait`) for the bypass to
+       run out.
     5. Its outputs (a stem, in a rig without recording groups), then its
        source: its engine inputs, or a synth channel's keyboard
        connections (#286), on the MIDI inputs the running rig opened.
     6. The sends the next rig has on un-bypassed: Sushi's 10 ms ramp in.
        A muted channel's (`mute: true` bypasses its sends) stay bypassed.
+
+    What keeps the add unheard is the source coming last (5): until then
+    the track has nothing to play, so nothing of it reaches the master
+    however its sends stand. What has the sends silent by then is 3 before
+    4 and the wait after: a send's bypass ramp moves only while it has a
+    destination (send_plugin.cpp, `should_process() && _destination`), and
+    only as Sushi processes audio. A send bypassed before it was pointed is
+    left part-way, and passes its source once it has one: the probe's
+    first runs on Sushi 1.3.0 (24 Dec) heard about 10 ms of it in the
+    master, every plain channel. A wait shorter than the ramp's run in
+    blocks would leave the same.
 
     Each command is strict and read back until Sushi holds it (`_wait`,
     `set_live_parameter`, `set_live_bypass`). If one fails after the track
@@ -2106,7 +2125,7 @@ def add_live_track(spec: dict[str, Any], address: str = DEFAULT_GRPC_ADDRESS, co
             for plugin in plugins:
                 if plugin["name"] not in sends and (state.get(plugin["name"]) or {}).get("bypassed"):
                     set_live_bypass(plugin["name"], True, controller=c)
-            time.sleep(RAMP_OUT_S)
+            time.sleep(_ramp_wait(settle_s))
             for track_channel, engine_channel in _pairs(spec.get("outputs") or []):
                 _wait(c.audio_routing.connect_output_channel_from_track(track_id, track_channel, engine_channel),
                       strict=True, applied=lambda t=track_channel, e=engine_channel: _routed(
@@ -2125,20 +2144,22 @@ def add_live_track(spec: dict[str, Any], address: str = DEFAULT_GRPC_ADDRESS, co
                     set_live_bypass(send, False, controller=c)
         except Exception as exc:
             try:
-                remove_live_track(name, controller=c)
+                remove_live_track(name, controller=c, settle_s=settle_s)
             except Exception as again:  # noqa: BLE001 -- both said
                 raise LiveError(f"adding {name}: {failure_words(exc)}; and taking it out again failed "
                                 f"({failure_words(again)}): Sushi may still hold {name}, restart the rig") from exc
             raise
 
 
-def remove_live_track(track: str, address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None) -> None:
+def remove_live_track(track: str, address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
+                      settle_s: float | None = None) -> None:
     """Take channel track `track` out of a running Sushi (#190, #400) with
     nothing heard of it going and the channels still playing left alone:
 
     1. Its sends bypassed (`set_live_bypass`, read back): Sushi's 10 ms ramp
        out, the channel's own fade. A send bypassed already stays so.
-    2. `RAMP_OUT_S` for the ramp to run out.
+    2. `settle_s` (`ramp.settle(block)`, `_ramp_wait`) for the ramp to run
+       out: it moves only as Sushi processes audio, a block at a time.
     3. What feeds it and what it feeds let go, each read back: a synth
        channel's keyboard connections, its engine inputs, its outputs.
     4. `delete_track` alone, the track still holding its processors:
@@ -2160,7 +2181,7 @@ def remove_live_track(track: str, address: str = DEFAULT_GRPC_ADDRESS, controlle
         for proc in c.audio_graph.get_track_processors(track_id):
             if is_send(track, proc.name) and not c.audio_graph.get_processor_bypass_state(proc.id):
                 set_live_bypass(proc.name, True, controller=c)
-        time.sleep(RAMP_OUT_S)
+        time.sleep(_ramp_wait(settle_s))
         for kbd in [k for k in c.midi_controller.get_all_kbd_input_connections() if k.track == track_id]:
             channel, port = int(kbd.channel), int(kbd.port)
             _wait(c.midi_controller.disconnect_kbd_input(track_id, channel, port, bool(kbd.raw_midi)),
