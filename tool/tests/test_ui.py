@@ -183,7 +183,7 @@ def test_the_ui_folder_itself_sends_the_browser_to_the_page(path):
     assert asyncio.run(go()) == (302, "/")
 
 
-@pytest.mark.parametrize("which", ["frozen", pytest.param("committed", marks=pytest.mark.committed_rigs)])
+@pytest.mark.parametrize("which", ["frozen", pytest.param("committed", marks=pytest.mark.rig_setup)])
 def test_the_rigs_a_start_or_switch_can_name_are_config_rigs(which, frozen_root):
     """The picker's list: config/rigs/ by name, in program order, whether or
     not the running rig's MIDI map switches rigs (which is when /rig lists
@@ -375,6 +375,57 @@ def test_the_ui_files_are_plain_and_need_no_build():
                                       'from "./visualiser-tap.js";', 'from "./visualiser-eq.js";')), line
 
 
+def test_a_connection_the_stand_in_takes_as_it_closes_is_closed_with_it(monkeypatch):
+    """`Served.close` while a browser is still connecting: a connection taken
+    off the listening socket in the loop's last turn before the close is
+    closed with the rest, not left half-made with its socket open. Left so,
+    the garbage collector found it later, in whatever test was running, and
+    asyncio raised in its `__del__` (`PytestUnraisableExceptionWarning`).
+    The turn is forced: the loop is held while the client connects and the
+    close is asked for, so both are waiting when it runs again."""
+    import gc
+    import socket
+    import sys
+    import threading
+    import warnings
+
+    gc.collect()  # what earlier tests left is theirs
+    unraisable = []
+    monkeypatch.setattr(sys, "unraisablehook", lambda u: unraisable.append(f"{u.exc_type.__name__}: {u.exc_value}"))
+    s = Served()
+    held, go, asked = threading.Event(), threading.Event(), threading.Event()
+    s._loop.call_soon_threadsafe(lambda: (held.set(), go.wait(10)))
+    assert held.wait(10)
+    queue = s._loop.call_soon_threadsafe
+
+    def asking(*a, **k):
+        handle = queue(*a, **k)
+        asked.set()
+        return handle
+
+    monkeypatch.setattr(s._loop, "call_soon_threadsafe", asking)
+    closed = []
+    closing = threading.Thread(target=lambda: closed.append(s.close() or "closed"))
+    try:
+        client = socket.create_connection(("127.0.0.1", int(s.url.rsplit(":", 1)[1])), timeout=10)
+        closing.start()
+        assert asked.wait(10)
+    finally:
+        go.set()
+        if closing.is_alive():
+            closing.join(30)
+        else:
+            s.close()
+    assert closed == ["closed"]
+    with warnings.catch_warnings(record=True) as said:
+        warnings.simplefilter("always")
+        gc.collect()
+    with client:
+        assert client.recv(1) == b""
+    assert unraisable == []
+    assert [str(w.message) for w in said if "unclosed transport" in str(w.message)] == []
+
+
 # --------------------------------------------------------------------------- #
 # The browser: rig.js's decisions, then the two screens
 # --------------------------------------------------------------------------- #
@@ -422,9 +473,17 @@ class Page:
 
 
 @pytest.fixture
-def blank(browser, served):
-    """A page of the agent's origin with nothing drawn, to import rig.js into."""
-    page = Page(browser, served.url + "/profiles")
+def blank(request, browser):
+    """A page with nothing drawn, to import rig.js into. Its origin is the
+    test's agent where the test has one (it asks for `served`, or a fixture
+    it uses does); otherwise only the page's own files (conftest's
+    `page_files_origin`): rig.js's decisions need no agent, and starting one
+    for each was most of these tests' time (review A14)."""
+    if "served" in request.fixturenames:
+        url = request.getfixturevalue("served").url + "/profiles"
+    else:
+        url = request.getfixturevalue("page_files_origin") + "/"
+    page = Page(browser, url)
     yield page.page
     page.close()
 
@@ -563,15 +622,46 @@ def test_a_card_keeps_what_its_profile_hides_for_its_all_drawn_plainly(blank, se
 
 def test_a_cards_all_leaves_out_the_plugins_own_bypass_or_on_switch(blank):
     """The profiles hide GxTS9's BYPASS, calf's Bypass, a-reverb's Enable and
-    string-machine's Enabled (symbol lv2_enabled): Sushi's bypass is what
-    switches a pedal. Matched as whole words, in any case, in the name or
-    the symbol; a word that only contains one is not."""
+    string-machine's Enabled (symbol lv2_enabled), GxTape's On and Calf
+    Multi Chorus's Active (symbol on): Sushi's bypass is what switches a
+    pedal. Bypass and enable(d) are matched as whole words, in any case, in
+    the name or the symbol; a word that only contains one is not. On and
+    active only as the whole name or symbol: an LFO's or an EQ band's Active
+    switches a part of the plugin, and stays in All and on the dials."""
     out = rigjs(blank, """
       const own = (name, symbol) => R.ownSwitch({name, symbol});
       return [own('BYPASS', 'BYPASS'), own('Bypass', 'bypass'), own('Enable', 'enable'),
               own('Enabled', 'lv2_enabled'), own('On', 'lv2_enabled'), own('Fx Bypass', null),
-              own('Bypassed', 'byp'), own('Enabler', 'x'), own('Tone', 'fslider1_'), own('Level', null)];""")
-    assert out == [True, True, True, True, True, True, False, False, False, False]
+              own('Bypassed', 'byp'), own('Enabler', 'x'), own('Tone', 'fslider1_'), own('Level', null),
+              own('On', 'on'), own('Active', 'on'), own('LFO Active', null), own('Online', 'online'),
+              own('Inactive', 'x'), own('Tone', 'tone'), own('F1 Active', 'f1_active'),
+              own('Floor active', null), own('LFO On', 'lfo_on')];""")
+    assert out == [True, True, True, True, True, True, False, False, False, False,
+                   True, True, False, False, False, False, False, False, False]
+
+
+@pytest.mark.parametrize("uri, switch", [
+    ("http://guitarix.sourceforge.net/plugins/gxtape#tape", "On"),
+    ("http://calf.sourceforge.net/plugins/MultiChorus", "Active"),
+], ids=["gxtape", "calf-multichorus"])
+def test_a_cards_all_leaves_out_gxtapes_on_and_the_choruss_active(blank, served, uri, switch):
+    """Review of #338: GxTape's On and Calf Multi Chorus's Active (symbol
+    `on`) are the plugins' own switches, hidden by their profiles. Set to 0
+    from All, either silences or bypasses the plugin while the rack shows it
+    on, so All leaves them out, as it does a BYPASS; the rest of what each
+    profile hides stays in it."""
+    profile = rigjs(blank, "return (await (await fetch('/profiles')).json()).profiles[arg];", uri)
+    out = rigjs(blank, """
+      const info = {};
+      for (const e of arg.parameters) {
+        info[e.name] = {automatable: true, value: 0.5, min_domain_value: 0, max_domain_value: 1};
+      }
+      return {hidden: R.unitPanel(info, arg).hidden.map((c) => c.name),
+              profileHides: arg.parameters.filter((e) => e.visibility === 'hidden').map((e) => e.name)};""",
+                profile)
+    assert switch in out["profileHides"]
+    assert switch not in out["hidden"], out
+    assert sorted(out["hidden"]) == sorted(n for n in out["profileHides"] if n != switch)
 
 
 def test_a_hidden_parameter_the_plugin_names_the_values_of_is_a_selector_of_them(blank):

@@ -83,7 +83,7 @@ def test_every_frozen_rig_compiles_with_the_limiter_last():
         assert verify.limiter_problems(config) == [], path.name
 
 
-@pytest.mark.committed_rigs
+@pytest.mark.rig_setup
 def test_every_committed_rig_compiles_with_the_limiter_last():
     """Whatever config/rigs/ holds: the limiter is the compiler's, so no rig
     file can be without it."""
