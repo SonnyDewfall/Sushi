@@ -34,7 +34,7 @@ needs_sushi = pytest.mark.skipif(
     not SUSHI.exists() or not (ROOT / "plugins").is_dir(),
     reason="needs the Sushi binary and the rig's plugins",
 )
-pytestmark = pytest.mark.committed_rigs
+pytestmark = pytest.mark.rig_setup
 
 
 def compiled(rig, tmp_path):

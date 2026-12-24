@@ -56,7 +56,7 @@ def positions(page, uri, values):
       }));""", {"uri": uri, "info": info_})
 
 
-def test_the_filter_card_shows_its_sweep_its_shape_and_a_safe_level(blank):
+def test_the_filter_card_shows_its_sweep_its_shape_and_a_safe_level(blank, served):
     """Drawn without a note or a missing control (and the page's errors fail
     the fixture), its two gains, linear to x64, nowhere on it: Level stands
     in for the output, and the input is left at 1."""
@@ -72,7 +72,7 @@ def test_the_filter_card_shows_its_sweep_its_shape_and_a_safe_level(blank):
         assert gain not in out["kinds"], gain
 
 
-def test_the_filter_at_the_synth_leads_settings_sits_on_its_controls(blank):
+def test_the_filter_at_the_synth_leads_settings_sits_on_its_controls(blank, served):
     out = positions(blank, FILTER, LEAD)
     assert out["sensitivity"]["v"] == pytest.approx(0.449, abs=0.002)
     assert out["resonance"]["v"] == pytest.approx(0.499, abs=0.002)
@@ -80,7 +80,7 @@ def test_the_filter_at_the_synth_leads_settings_sits_on_its_controls(blank):
     assert all(at["off"] < 1e-6 for at in out.values()), out
 
 
-def test_the_ensemble_card_shows_depth_and_mix_and_a_level_that_stops_at_0_db(blank):
+def test_the_ensemble_card_shows_depth_and_mix_and_a_level_that_stops_at_0_db(blank, served):
     out = panel(blank, CHORUS, ENSEMBLE)
     assert out["groups"] == [["Ensemble", ["Depth"]], ["Mix", ["Mix"]]]
     assert out["advanced"] == ["Model", "Level", "Fast rate", "Fast depth", "Slow rate", "Slow depth"]
