@@ -1795,6 +1795,9 @@ const UNLINKED = /link\(s\) in .* were not made/;
 // hold runs (/health's `agent.power.warning`, Sonny's crackle of 22 Dec): a
 // profile changed by hand, or a power-saver hold that outranks the rig's.
 const POWER = /^the laptop is in \S+, not performance/;
+// Doctor's `id14-volume` fault (#136, `doctor.ID14_HEARD`): the iD14's volume
+// fix is missing, so its right side plays quiet.
+const ID14 = /^the iD14's right side will be quiet or silent/;
 
 // The warnings that are a box for the whole run (#246's review, #245's
 // scrolling): the amp's, and links not made, which are a channel or the amp
@@ -1804,7 +1807,7 @@ const POWER = /^the laptop is in \S+, not performance/;
 // `agent.warnings`.
 export function boxedWarnings(lines) {
   return (Array.isArray(lines) ? lines : []).filter((l) => typeof l === "string"
-    && (NO_AMP.test(l) || UNWIRED.test(l) || UNLINKED.test(l) || POWER.test(l)));
+    && (NO_AMP.test(l) || UNWIRED.test(l) || UNLINKED.test(l) || POWER.test(l) || ID14.test(l)));
 }
 
 export function warningsTag(lines) {
@@ -1814,7 +1817,8 @@ export function warningsTag(lines) {
   const noAmp = list.some((l) => NO_AMP.test(l));
   const unwired = list.some((l) => UNWIRED.test(l));
   const text = noAmp ? "No amp" : unwired ? "Amp not wired" : list.every((l) => UNLINKED.test(l)) ? "Links not made"
-    : list.every((l) => POWER.test(l)) ? "Not in Performance" : list.length === 1 ? "1 warning" : `${list.length} warnings`;
+    : list.every((l) => POWER.test(l)) ? "Not in Performance" : list.every((l) => ID14.test(l)) ? "Right side quiet"
+    : list.length === 1 ? "1 warning" : `${list.length} warnings`;
   return { text, title: said };
 }
 
@@ -3145,7 +3149,9 @@ export function brokenView(health, live, dismissed = null) {
     // a power-saver hold outranks the rig's, and `powerprofilesctl set
     // performance` fixes a hold dropped by hand without a gap. The sound
     // goes last; the problem box says it (`agentProblems`).
-    const warned = warningsTag(boxedWarnings(agent.warnings).filter((l) => !POWER.test(l)));
+    // Nor the iD14's volume fix (#136): it is the laptop's, and a restart
+    // leaves it as it was.
+    const warned = warningsTag(boxedWarnings(agent.warnings).filter((l) => !POWER.test(l) && !ID14.test(l)));
     const tagKey = (tag) => problemKey({ title: tag.text, reason: tag.title, at: null });
     if (unwired) faults.push({ rank: 2, word: unwired.text, detail: unwired.title, key: tagKey(unwired), from: "agent" });
     if (warned && !(unwired && warned.text === unwired.text)) {
@@ -5603,6 +5609,8 @@ function deskRead(health, live = null, record = null) {
     else if (UNLINKED.test(line)) fault("links", "not made", line);
     // The sound's: the engine runs slow, and crackles.
     else if (POWER.test(line)) fault("engine", "not in Performance", line);
+    // The interface's: its right side plays quiet until the fix is back.
+    else if (ID14.test(line)) fault("engine", "right side quiet", line);
   }
   const midi = agent.midi || {};
   if (midi.state === "failed") fault("pedals", "failed", midi.problem || "the MIDI listener failed");
