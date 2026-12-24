@@ -67,6 +67,11 @@ await click('[data-input="2"]');
 await shot("io-shared-amp-input2.png");
 
 await fresh();
+await pick('[data-amp-mode-pick]', "shared");
+await click('[data-input="2"]');
+await shot("io-shared-amp-greyed.png");
+
+await fresh();
 await click('[data-input="0"]');
 await shot("io-edit-amped-channel.png");
 

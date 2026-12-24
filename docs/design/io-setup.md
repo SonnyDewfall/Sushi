@@ -18,6 +18,7 @@ The renders:
 | `io-optional-mic.png` | the optional USB mic added on in 4 and open: its source, its amp, its group |
 | `io-input-dropdown.png` | a channel's input dropdown held open: the named inputs by device, the rest disabled until named |
 | `io-shared-amp.png` | the same rig switched to one shared amp: both channels on iD14 input 1 through it |
+| `io-shared-amp-greyed.png` | one shared amp on iD14 input 1, a channel on iD14 input 2 open: "The shared amp" greyed, with the reason |
 | `io-shared-amp-input2.png` | the shared amp moved to iD14 input 2 with its input dropdown: those channels through it, iD14 input 1's now dry |
 | `io-edit-amped-channel.png` | iD14 input 1's amped channel open |
 | `io-refused-inputs.png` | four channels added: nine inputs, refused, with why |
@@ -333,8 +334,10 @@ master:
     No amp. The field that opts a channel out of the shared amp is **per
     #128** (being chosen); the mock-up calls it `noShared`. A channel on
     another role is dry, and its "The shared amp" is greyed with the
-    reason, "the shared amp is on <role>": whether one shared amp can take
-    two inputs at once is still open with Sonny;
+    reason, "the shared amp is on <role>; use an amp per channel to amp a
+    second input". Sonny decided on 24 Dec that the shared amp serves one
+    input only: the compiler refuses two inputs through it (#128), and
+    `POST /layout/check` returns that refusal as the compiler words it;
   - per channel: No amp is a channel without `amp:`, as ADR-0003 has it;
   - shared to per channel: each channel playing through the shared amp gets
     an `amp:` of the shared model, the rig-level `amp:` goes, and every
@@ -470,7 +473,9 @@ rig is written through the existing channel routes.
   given a rig, `options`: its `groups` (and None), the `amp_forms`, the
   `amp_form` it uses, the `amps` a channel may choose in it, `amp_input`
   (the role the shared amp sits on), and `channel_amps`, each channel's
-  amp options by name, "shared" disabled with its reason off that role. The
+  amp options by name, "shared" disabled off that role, with the reason
+  "the shared amp is on <role>; use an amp per channel to amp a second
+  input". The
   32 tracks are the one check of its own: the compiler does not count
   tracks, since no rig it takes today comes near. Writes nothing.
 - `POST /machine {"roles"?, "controllers"?, "hash"}`: the save. A role's

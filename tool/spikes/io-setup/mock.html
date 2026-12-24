@@ -362,7 +362,8 @@ const GROUP_KEYS = ["A", "B", "C", "D", "E", "F"];
 const TUNER_ROLE = "guitar-in";
 // The shared amp sits on one role, guitar-in unless the rig says (#128:
 // an optional `input:` on the rig-level `amp:`; Sonny, 24 Dec, so a channel
-// on iD14 input 2 can use it). Whether it can take two at once is open.
+// on iD14 input 2 can use it). One input only: a second is refused, and is
+// amped with an amp per channel (Sonny, 24 Dec).
 const ampRole = () => L().rig.sharedAmpRole || TUNER_ROLE;
 
 // A port: alias, dir ("out": the rig reads it; "in": the rig writes it),
@@ -762,7 +763,7 @@ function drawPop(lay) {
       h += `<label>Amp <span style="font-weight:400">(ADR-0003${rig.ampMode === "shared" ? "; opting out per #128" : ""})</span></label>
       <div class="row2"><select class="field" data-amp-pick>${choices.map(([k, t, off]) => `<option value="${k}"${now === k ? " selected" : ""}${off ? " disabled" : ""}>${t}</option>`).join("")}</select>
       ${now === "own" ? `<select class="field" data-amp>${AMP_MODELS.map((x) => `<option${x === ch.amp ? " selected" : ""}>${esc(x)}</option>`).join("")}</select>` : now === "shared" ? `<select class="field" disabled><option>${esc(rig.sharedAmp)}</option></select>` : "<span></span>"}</div>
-      <div class="why">${now === "none" ? "Dry: its input as it comes, into its chain." : now === "shared" ? "The rig's one amp; its model is set under the inputs." : "A NAM of its own, a process of its own."}${rig.ampMode === "shared" && !can ? ` The shared amp is greyed: the shared amp is on ${esc(R[ampRole()] ? R[ampRole()].label : ampRole())} (set under the inputs).` : ""}${rig.ampMode === "shared" ? " An amp of its own needs <b>An amp per channel</b>, under the inputs." : ""}</div>`;
+      <div class="why">${now === "none" ? "Dry: its input as it comes, into its chain." : now === "shared" ? "The rig's one amp; its model is set under the inputs." : "A NAM of its own, a process of its own."}${rig.ampMode === "shared" && !can ? ` The shared amp is greyed: the shared amp is on ${esc(R[ampRole()] ? R[ampRole()].label : ampRole())} (set under the inputs); use an amp per channel to amp a second input.` : ""}${rig.ampMode === "shared" ? " An amp of its own needs <b>An amp per channel</b>, under the inputs." : ""}</div>`;
     }
     else h += `<div class="why">A synth channel takes no Sushi input: the pickup's MIDI plays the synth on its track (#286).</div>`;
     h += `<label>Records in <span style="font-weight:400">(#400)</span></label><select class="field" data-group-pick>${rig.groups.map((g) =>

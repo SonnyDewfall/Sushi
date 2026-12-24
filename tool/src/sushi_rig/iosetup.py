@@ -191,8 +191,9 @@ def rig_options(rig_raw: Any) -> dict[str, Any]:
     The shared amp sits on one role: `amp_input`, the rig-level `amp:`'s
     `input:` (#128), guitar-in without one. `channel_amps` gives each
     channel its choices, by name: "The shared amp" is offered to a channel
-    on that role and disabled, with the reason, for any other, since
-    whether one shared amp can take two inputs is still open."""
+    on that role and disabled, with the reason, for any other: the shared
+    amp serves one input only (Sonny, 24 Dec), and the compiler refuses two
+    inputs through it, a refusal `check_layout` passes on as it stands."""
     raw = rig_raw if isinstance(rig_raw, dict) else {}
     recording = raw.get("recording")
     groups = recording.get("groups") if isinstance(recording, dict) else None
@@ -205,7 +206,7 @@ def rig_options(rig_raw: Any) -> dict[str, Any]:
         out: list[dict[str, Any]] = [{"value": "none", "disabled": False, "reason": None}]
         if form == "shared":
             off = channel.get("input") != on
-            out.append({"value": "shared", "disabled": off, "reason": f"the shared amp is on {on}" if off else None})
+            out.append({"value": "shared", "disabled": off, "reason": f"the shared amp is on {on}; use an amp per channel to amp a second input" if off else None})
         elif form == "channel":
             out.append({"value": "own", "disabled": False, "reason": None})
         return out

@@ -387,16 +387,17 @@ def test_a_rigs_options_are_its_groups_and_the_amps_its_form_allows():
 
 def test_the_shared_amp_is_offered_on_its_own_role_and_greyed_with_why_elsewhere():
     # Sonny, 24 Dec: a channel on iD14 input 2 can use the shared amp, once
-    # the rig's `amp:` names that input (#128). Two inputs at once is open.
+    # the rig's `amp:` names that input (#128). One input only: a second is
+    # amped with an amp per channel (Sonny, 24 Dec).
     raw = {"amp": {"plugin": "nam"}, "channels": [{"name": "one", "input": "guitar-in"},
                                                   {"name": "two", "input": "vocal-in"}]}
     shared = lambda o, ch: o["channel_amps"][ch][1]  # noqa: E731
     options = iosetup.rig_options(raw)
     assert options["amp_input"] == "guitar-in"
     assert shared(options, "one") == {"value": "shared", "disabled": False, "reason": None}
-    assert shared(options, "two") == {"value": "shared", "disabled": True, "reason": "the shared amp is on guitar-in"}
+    assert shared(options, "two") == {"value": "shared", "disabled": True, "reason": "the shared amp is on guitar-in; use an amp per channel to amp a second input"}
     raw["amp"]["input"] = "vocal-in"
     options = iosetup.rig_options(raw)
     assert options["amp_input"] == "vocal-in"
     assert shared(options, "two")["disabled"] is False
-    assert shared(options, "one") == {"value": "shared", "disabled": True, "reason": "the shared amp is on vocal-in"}
+    assert shared(options, "one") == {"value": "shared", "disabled": True, "reason": "the shared amp is on vocal-in; use an amp per channel to amp a second input"}
