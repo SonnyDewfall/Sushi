@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -6,20 +7,21 @@ import rig_fixtures
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 
-# The guard on config/rigs/ (rig_fixtures.py): on before any test module is
-# imported, so that a rig read as one is imported is seen too.
+# The guard on the checkout's rig set-up, config/rigs/, machines/ and
+# Patchbay/ (rig_fixtures.py): on before any test module is imported, so
+# that a file read as one is imported is seen too.
 rig_fixtures.watch()
 
 
 def pytest_collection_finish(session):
-    """What read config/rigs/ while the test modules were imported, set aside
+    """What read the set-up while the test modules were imported, set aside
     for test_rig_fixtures.py to fail on: no test was running to blame."""
     rig_fixtures.AT_COLLECTION[:] = rig_fixtures.STRAY
     del rig_fixtures.STRAY[:]
 
 
 def pytest_sessionfinish(session, exitstatus):
-    """A read of config/rigs/ that no test was failed for fails the run: one
+    """A read of the set-up that no test was failed for fails the run: one
     made in a module-, class- or session-scoped fixture is set up before the
     fixture below looks and torn down after it, and passed unseen, its
     entries left behind (review of 0ae6593). Said in the summary, below."""
@@ -29,9 +31,9 @@ def pytest_sessionfinish(session, exitstatus):
 
 @pytest.fixture(autouse=True)
 def _config_rigs_is_read_only_on_purpose(request):
-    """Fails a test that read the checkout's config/rigs/ without being
-    marked `committed_rigs` (rig_fixtures.py, the guard): from its fixtures'
-    set-up to its last line. First of the autouse fixtures, so it is around
+    """Fails a test that read the checkout's config/rigs/, machines/ or
+    Patchbay/ without being marked `rig_setup` (rig_fixtures.py, the guard):
+    from its fixtures' set-up to its last line. First of the autouse fixtures, so it is around
     the others."""
     if request.node.get_closest_marker(rig_fixtures.MARKER):
         with rig_fixtures.reading_committed():
@@ -51,7 +53,7 @@ def _the_checkouts_rigs_to_check_are_the_frozen_ones(request, monkeypatch):
     `plugins` and `doctor` take, and what a refusal's `plugins add` advice is
     worked out over (`plugins._add_requires`), since the v1 configs it once
     listed were retired (#218). For the real checkout, a test not marked
-    `committed_rigs` gets the frozen rigs (rig_fixtures.py) instead, so that
+    `rig_setup` gets the frozen rigs (rig_fixtures.py) instead, so that
     what it is told does not change with the owner's saves and no read of
     config/rigs/ is made that it did not mean. Another root, a test's own
     checkout, is listed as it is."""
@@ -106,6 +108,33 @@ def _the_play_log_writes_to_the_tests_own_folder(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _the_setlist_kept_through_a_stop_is_the_tests_own(tmp_path, monkeypatch):
+    """The setlist an agent keeps when a rig stops while playing one
+    (`state.KEPT_SETLIST`) is written to, and read from, the test's own
+    folder: no test reads or drops a record in the real runtime dir, whatever
+    stand-in for the state file its agent was given."""
+    from sushi_rig import state
+
+    monkeypatch.setattr(state, "kept_setlist_path", lambda: tmp_path / "kept" / state.KEPT_SETLIST)
+
+
+@pytest.fixture(autouse=True)
+def _no_supervisor_asks_this_machines_pipewire(monkeypatch):
+    """A held rig's Sushi is looked for in the audio graph every few
+    seconds (`supervisor.sushi_graph_problem`, the rig review's B2d), by
+    `pw-dump`. No test's supervisor asks this machine's PipeWire, whose
+    graph has no stand-in Sushi in it: Sushi is in the graph. A test of the
+    look gives its world its own `graph_look` (or `links_look`), or calls
+    the function."""
+    from sushi_rig import supervisor
+
+    monkeypatch.setattr(supervisor, "_graph_now", lambda: None)
+    # And the loaded patchbay's links (B2e, `rig.patchbay_links_now`), by
+    # `pw-link -l` and `pw-dump`: every one made.
+    monkeypatch.setattr(supervisor, "_links_now", lambda patchbay, running: {"linked": True, "missing": []})
+
+
+@pytest.fixture(autouse=True)
 def _no_agent_asks_logind_what_the_lid_does(monkeypatch):
     """/health carries doctor's `lid` check, looked at on a thread of the
     agent's own (`Agent.lid_status`, B6): up to four `busctl` calls to the
@@ -118,6 +147,20 @@ def _no_agent_asks_logind_what_the_lid_does(monkeypatch):
 
     said = doctor.Check("lid", doctor.UNCHECKED, "a test's agent does not ask logind")
     monkeypatch.setattr(Agent, "lid_check", staticmethod(lambda: said))
+
+
+@pytest.fixture(autouse=True)
+def _no_test_asks_the_power_profiles_daemon(monkeypatch):
+    """/health and doctor read the power profile (`power.look`): up to
+    three `busctl` calls to the machine's power-profiles daemon. No test
+    makes them: what they said would depend on the machine. The stand-in
+    says performance, held by a rig, which warns of nothing; a test of the
+    power profile gives its own (`Agent.power_check`, or `power.look`
+    patched again)."""
+    from sushi_rig import power
+
+    held = power.Look(power.PERFORMANCE, (power.Hold(power.HOLD_APP, power.PERFORMANCE, power.HOLD_REASON),))
+    monkeypatch.setattr(power, "look", lambda: held)
 
 
 @pytest.fixture(scope="session")
@@ -208,6 +251,17 @@ def frozen_root(tmp_path):
 SPREAD_ENV = "SUSHI_RIG_SPREAD"
 
 
+# The rig set-up's tests (`rig_setup`, rig_fixtures.py) are left out
+# unless `-m` names the marker: config/rigs/ is Sonny's, saved from the page
+# and committed often, and machines/ and Patchbay/ are the machine's own,
+# different on each machine the rig runs on, so the suite run by default,
+# and every gating CI job, does not depend on what they hold (Sonny's
+# decision, 22 Dec 2026). They run in their own job, rig-setup.yml, which
+# reports what broke and never blocks a merge. `-m rig_setup` runs them alone; `-m "rig_setup or
+# not rig_setup"` runs everything.
+COMMITTED_RIGS_NAMED = re.compile(rf"\b{rig_fixtures.MARKER}\b")
+
+
 # The marker of a test that drives the page in Chromium: one that uses the
 # `browser` fixture (test_ui.py), however it gets it. Given here, from the
 # fixtures, so it cannot be forgotten. CI runs these in one job, in shards
@@ -237,8 +291,10 @@ def shard_of(nodeids, k: int, n: int) -> set:
 def pytest_collection_modifyitems(config, items):
     """Around every other plugin's selection, `-m` and `-k` included. Before
     it: mark each test that uses Chromium `browser`, so `-m` can read the
-    mark, and leave the `spread` tests out unless `SUSHI_RIG_SPREAD=1`.
-    After it: keep only `--shard`'s share of what is left."""
+    mark, leave the `spread` tests out unless `SUSHI_RIG_SPREAD=1`, and the
+    `rig_setup` tests unless `-m` names that marker
+    (`COMMITTED_RIGS_NAMED`). After it: keep only `--shard`'s share of what
+    is left."""
     import os
 
     for item in items:
@@ -249,6 +305,11 @@ def pytest_collection_modifyitems(config, items):
         if left_out:
             config.hook.pytest_deselected(items=left_out)
             items[:] = [item for item in items if not item.get_closest_marker("spread")]
+    if not COMMITTED_RIGS_NAMED.search(config.getoption("markexpr") or ""):
+        left_out = [item for item in items if item.get_closest_marker(rig_fixtures.MARKER)]
+        if left_out:
+            config.hook.pytest_deselected(items=left_out)
+            items[:] = [item for item in items if not item.get_closest_marker(rig_fixtures.MARKER)]
     yield
     shard = config.getoption("--shard")
     if shard:
@@ -277,7 +338,7 @@ def pytest_terminal_summary(terminalreporter):
 
     unreported = rig_fixtures.left_unreported()
     if unreported:
-        terminalreporter.section("config/rigs/ read outside any test: THE RUN FAILS", sep="!", red=True, bold=True)
+        terminalreporter.section("the rig set-up read outside any test: THE RUN FAILS", sep="!", red=True, bold=True)
         terminalreporter.write_line(unreported)
     stash = terminalreporter.config.stash
     found = stash.get(stereo_table.ROWS, [])

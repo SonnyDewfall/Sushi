@@ -50,7 +50,10 @@ but decided by the test, not by `rigfile.diff`; a song change's switch
 (#224) hands it the setlist, which `UiSave.keep_setlist` writes into the
 state file with the rig, as the real switch does; an `up` (a Start) writes
 the state file's setlist afresh from its `--setlist NAME --song N`, none
-without (`UiSave.came_up`), as `rig.state_record` does. GET /rig/load answers with
+without (`UiSave.came_up`), as `rig.state_record` does, and names the rig
+it brought up; a `down` drops the state file's setlist (`UiSave.went_down`),
+as `rig.down` clears the file. The setlist the agent keeps through a stop
+is held in memory (`kept`), not in the runtime dir. GET /rig/load answers with
 `fixtures/pw-top-b-n2.txt`, which is test_top.py's sample of `pw-top -b -n 2`
 (said there to be real output, trimmed) copied as it is.
 
@@ -628,6 +631,7 @@ class UiAmp:
         self.delay = 0.0
         self.crashed: list = []
         self.problems: list = []
+        self.kept = None  # `write_kept`
 
     def state(self):
         rig = self.lifecycle.rig
@@ -643,7 +647,13 @@ class UiAmp:
         from rig_fixtures import whole_plugins
 
         return Switching(read_state=self.state, read_config=lambda path: copy.deepcopy(self.config),
-                         plugins=whole_plugins)
+                         plugins=whole_plugins, read_kept=lambda: copy.deepcopy(self.kept),
+                         write_kept=self.write_kept)
+
+    def write_kept(self, kept):
+        """The setlist kept through a stop, held here rather than in the
+        runtime dir (`state.KEPT_SETLIST`)."""
+        self.kept = copy.deepcopy(kept)
 
     def describe(self):
         if self.lifecycle.rig is None:
@@ -737,6 +747,7 @@ class UiSave:
             "children": {"sushi": 4243},
         }
         self.compiled: list = []
+        self.kept = None  # `write_kept`: the setlist kept through a stop
         self.refuse_compile: str | None = None
         # The machine file the run was compiled against, as the state file
         # records it, and the running config: the real compile of the file.
@@ -755,6 +766,7 @@ class UiSave:
         lifecycle.on_switch = self.switched
         lifecycle.on_setlist = self.keep_setlist
         lifecycle.on_up = self.came_up
+        lifecycle.on_down = self.went_down
         # Recording (`UiRecorder`): a machine file and the config `up --rig`
         # compiles, at real paths the state file names, and a recorder.
         self.recorder = UiRecorder(self.root, self.state) if record else None
@@ -806,11 +818,24 @@ class UiSave:
         file (#224): `(name, song)`, as `setlist.with_playing` writes it."""
         self.state = setlist_module.with_playing(self.state, held)
 
+    def went_down(self):
+        """A `down`: `rig.down` clears the state file, the setlist playing
+        with it; the rest of the fake's state is kept for the next `up`
+        (invented)."""
+        self.state = setlist_module.with_playing(self.state, None)
+
     def came_up(self, args):
         """An `up` (a Start): the state file `up` writes afresh follows the
         setlist its `--setlist NAME --song N` asks for, and none without
         (`rig.state_record`), whatever the run before it followed; the rest
-        of the state is kept, as the fake's `up` keeps it (invented)."""
+        of the state is kept, as the fake's `up` keeps it (invented), but for
+        the rig, which is the one brought up, as a switch's is (`switched`)."""
+        name = args[1]
+        if name != self.state["config_name"] and (self.root / "config" / "rigs" / f"{name}.yaml").exists():
+            self.state.update(config_name=name, rig=f"config/rigs/{name}.yaml",
+                              config=(str(self.root / "run" / f"{name}.json") if self.pedals
+                                      else f"/fake/rigs/{name}.json"))
+            self.config = self.compile_running()
         held = None
         if "--setlist" in args:
             at = args.index("--setlist")
@@ -885,7 +910,13 @@ class UiSave:
         # load checks them before it writes (`Agent._rigfile_plugins`).
         return Switching(read_state=lambda: copy.deepcopy(self.state), write_state=self.write_state,
                          compile=self.compile, write_config=self.write_config,
-                         read_config=lambda path: copy.deepcopy(self.config), plugins=whole_plugins)
+                         read_config=lambda path: copy.deepcopy(self.config), plugins=whole_plugins,
+                         read_kept=lambda: copy.deepcopy(self.kept), write_kept=self.write_kept)
+
+    def write_kept(self, kept):
+        """The setlist kept through a stop (`state.KEPT_SETLIST`), held here
+        rather than in the runtime dir."""
+        self.kept = copy.deepcopy(kept)
 
     def describe(self):
         if self.lifecycle.rig is None:
@@ -1186,6 +1217,12 @@ class UiLifecycle:
         self.rig = up
         self.started = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=12)
         self.refuse_up: str | None = None
+        # A restart that fails after its `down`: the rig left down (the state
+        # file cleared, `on_down`), as `Supervisor.restart` leaves one whose
+        # `up` failed and that it did not bring back; or, `brought_back`, the
+        # rig up again as it was, and the failure still answered.
+        self.refuse_restart: str | None = None
+        self.brought_back = False
         self.refuse_switch: tuple[str, str] | None = None  # (reason, code), as `SwitchRefused` takes them
         self.how: dict = {}
         self.delay = 0.0
@@ -1195,6 +1232,7 @@ class UiLifecycle:
         self.on_switch = None  # `UiSave.switched`, likewise
         self.on_setlist = None  # `UiSave.keep_setlist`, likewise: a song change's setlist (#224)
         self.on_up = None  # `UiSave.came_up`, likewise: the setlist an `up` asks for, or none
+        self.on_down = None  # `UiSave.went_down`, likewise: `down` clears the state file's setlist
         # What `up` warns of on stderr as an `up` or a restart brings a rig
         # up (#246), one line each, as `Supervisor._start` writes them.
         self.warnings: list[str] = []
@@ -1218,12 +1256,21 @@ class UiLifecycle:
             return Outcome(True, 0, f"Rig up: {self.rig}\n", self._warned())
         if args[0] == "down":
             if self.rig is None:
-                return Outcome(False, 1, "", "error: no rig is running\n")
+                # As `rig.down` answers with no rig up: 0, said on stdout.
+                return Outcome(True, 0, "No rig is running.\n", "")
             self.rig = None
+            if self.on_down:
+                self.on_down()
             return Outcome(True, 0, "down\n", "")
         if args[0] == "restart":
             if self.rig is None:
                 return Outcome(False, 1, "", "error: no rig to restart\n")
+            if self.refuse_restart:
+                if not self.brought_back:
+                    self.rig = None
+                    if self.on_down:
+                        self.on_down()
+                return Outcome(False, 1, "", f"error: {self.refuse_restart}\n")
             self.started = datetime.now(timezone.utc).replace(microsecond=0)
             if self.on_restart:
                 self.on_restart()
@@ -1374,7 +1421,8 @@ class Served:
             await self._runner.setup()
             site = web.TCPSite(self._runner, "127.0.0.1", self._port)
             await site.start()
-            self.url = "http://127.0.0.1:%d" % site._server.sockets[0].getsockname()[1]
+            self._listening = site._server.sockets
+            self.url = "http://127.0.0.1:%d" % self._listening[0].getsockname()[1]
 
         self._loop.run_until_complete(start())
         if self.pedals:
@@ -1390,6 +1438,19 @@ class Served:
         async def stop():
             if self.pedals:
                 await self.agent.midi_release()
+            # Stop accepting, then let a connection already taken off the
+            # listening socket become one of the server's before it closes.
+            # asyncio makes its transport a turn later; made after the close
+            # it fails half-built with its socket open, and the garbage
+            # collector says so later, as an unraisable exception, in
+            # whatever test is running. Three turns: the transport, its
+            # `connection_made`, and aiohttp's handler, which before Python
+            # 3.12 starts a turn after that and only then waits for a request
+            # its shutdown can cancel; still starting, it holds the shutdown.
+            for sock in self._listening:
+                self._loop.remove_reader(sock.fileno())
+            for _ in range(3):
+                await asyncio.sleep(0)
             await self._runner.cleanup()
 
         asyncio.run_coroutine_threadsafe(stop(), self._loop).result(10)

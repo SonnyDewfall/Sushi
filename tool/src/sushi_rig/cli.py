@@ -172,7 +172,25 @@ def _patchbay(args: argparse.Namespace) -> int:
     root = checkout_root()
 
     if args.patchbay_command == "check":
-        path = args.file or root / "Patchbay" / "rig.qpwgraph"
+        path = args.file
+        if path is None:
+            # The patchbay the running rig's qpwgraph loaded, not the
+            # committed v1 file no rig of channels loads (the rig review's A2).
+            from .doctor import run_patchbay
+            from .rig import describe_rig
+            from .state import read_state
+
+            path, why, unasked = run_patchbay(describe_rig(read_state()), root)
+            if path is None:
+                # Exit 0 when there is nothing loaded to compare (no rig up,
+                # no qpwgraph, or one with no patchbay): the check run at the
+                # wrong moment, not a node gone, which must not fail a script
+                # (exit 1 means a node is definitely gone, below). Exit 2 when
+                # there may be one but qpwgraph could not be asked: something
+                # is wrong, and it is not a node gone either.
+                print(f"no patchbay to check: {why}; name one: sushi-rig patchbay check FILE",
+                      file=sys.stderr)
+                return 2 if unasked else 0
         # The read and the live query are separate steps so that a failure in
         # one is not reported as the other: a pw-dump that cannot be executed
         # raises OSError too, and "cannot read rig.qpwgraph" would send the
@@ -494,12 +512,20 @@ def _nulltest(args: argparse.Namespace) -> int:
     from .rigfile import RigFileError
 
     root = checkout_root()
+    if args.only and not args.check_all:
+        sys.exit("--only picks half of what --all checks: give --all too")
     if args.check_all:
         # A v1 config left in config/ is still held to its reference; none is
-        # since they were retired to config/retired/v1/ (#218).
+        # since they were retired to config/retired/v1/ (#218). `--only`
+        # (22 Dec 2026): the committed rigs change often, so the gating job
+        # checks the rest (`frozen`) and reads nothing of config/rigs/, and
+        # the rigs job, which never blocks a merge, the committed ones.
+        # config/rigs/ is not even listed for `frozen`.
         targets = ([(path, "v1") for path in sorted((root / "config").glob("*.json"))]
-                   + [(path, "rig") for path in rigs_to_check(root)]
-                   + [(path, "frozen") for path in frozen_rigs_to_check(root)])
+                   if args.only != "committed" else [])
+        targets += [(path, "rig") for path in rigs_to_check(root)] if args.only != "frozen" else []
+        targets += ([(path, "frozen") for path in frozen_rigs_to_check(root)]
+                    if args.only != "committed" else [])
     elif args.config:
         kind = ("frozen" if is_frozen(root, args.config)
                 else "rig" if args.config.suffix in (".yaml", ".yml") else "v1")
@@ -793,7 +819,16 @@ def _nulltest(args: argparse.Namespace) -> int:
         # (#144): renaming a rig or a channel is the owner's to do. A v1
         # config's, or a frozen rig's, fails.
         for folder, which in ((root / "config" / SOUND_DIR, "sound"), (root / FROZEN_SOUND, "frozen")):
+            if which == "frozen" and args.only == "committed":
+                continue  # the frozen references are the other half's
             for ref in sorted(folder.glob("*.yaml")) if folder.is_dir() else []:
+                # config/sound/ holds both halves' references: a v1 config's
+                # (`.v1-mono`) with the frozen half, a committed rig's with
+                # its own. Each `--only` looks at its own alone.
+                v1_ref = ref.stem.endswith(V1_REFERENCE_SUFFIX)
+                if which == "sound" and (args.only == "frozen" and not v1_ref
+                                         or args.only == "committed" and v1_ref):
+                    continue
                 if ref.stem in expected[which] or any(
                     _references_of(ref.stem, stem, kind != "v1") for stem, kind in unexpanded
                     if (kind == "frozen") == (which == "frozen")
@@ -1067,6 +1102,12 @@ def _main(argv: list[str] | None = None) -> int:
         help="with --setlist: the song it is at, from 0 (default 0)",
     )
     p.add_argument(
+        "--no-setlist", action="store_true",
+        help="follow no setlist. Without --setlist, an up through the agent of the rig that stopped while "
+        "playing one plays on in it at the song it was on; this starts it following none and, through the agent, "
+        "drops what was kept. With --direct nothing kept is read or dropped: an older record stays in place",
+    )
+    p.add_argument(
         "--quantum", metavar="N", type=int, choices=QUANTA_CHOICES,
         help="the block size the rig asks PipeWire for, in samples at 48 kHz: 64, 128, 256 or 512 "
         f"(default {DEFAULT_QUANTUM}, rig.QUANTUM). Lower is less latency and more CPU wakeups; "
@@ -1122,6 +1163,13 @@ def _main(argv: list[str] | None = None) -> int:
         "--all", action="store_true", dest="check_all",
         help="every rig in config/rigs/, every frozen rig in tool/tests/fixtures/rigs/, and any "
         "v1 config left in config/ (none since #218)",
+    )
+    p.add_argument(
+        "--only", choices=("frozen", "committed"),
+        help="with --all, one half of its set: `frozen`, the frozen rigs and any v1 config, which "
+        "pin the code's sound and read nothing of config/rigs/ (the gating CI job's); `committed`, "
+        "the rigs of config/rigs/ alone, Sonny's (the rigs job's, which never blocks a merge). "
+        "Each half's orphan check is its own folder's. [default: both]",
     )
     p.add_argument(
         "--calibrate", action="store_true",
@@ -1219,11 +1267,13 @@ def _main(argv: list[str] | None = None) -> int:
         "check",
         help="saved links whose node is not in the live PipeWire graph. Exit 1 "
         "means a node is definitely gone; nodes the rig itself starts are "
-        "reported as unchecked when it is down, and do not fail",
+        "reported as unchecked when it is down, and do not fail. With no FILE "
+        "and no patchbay loaded (no rig up, no qpwgraph) it exits 0; exit 2 "
+        "means the running rig's qpwgraph could not be asked which it loaded",
     )
     q.add_argument(
         "file", type=Path, nargs="?",
-        help="patchbay to check [default: Patchbay/rig.qpwgraph at the repo root]",
+        help="patchbay to check [default: the one the running rig's qpwgraph loaded]",
     )
     q = patchbay_sub.add_parser(
         "generate",
@@ -1299,7 +1349,7 @@ def _main(argv: list[str] | None = None) -> int:
     )
     p.add_argument(
         "--patchbay", type=Path,
-        help="patchbay to check [default: Patchbay/rig.qpwgraph at the repo root]",
+        help="patchbay to check [default: the one the running rig's qpwgraph loaded]",
     )
 
     p = sub.add_parser("status", help="what is running, if anything")
@@ -1727,6 +1777,8 @@ def _setlist_args(args: argparse.Namespace, root: Path | None = None) -> dict:
     from .paths import checkout_root
 
     setlist, song = getattr(args, "setlist", None), getattr(args, "song", None)
+    if getattr(args, "no_setlist", False) and (setlist is not None or song is not None):
+        sys.exit("sushi-rig: --no-setlist is none: not with --setlist or --song. Nothing was done.")
     if setlist is None:
         if song is not None:
             sys.exit("sushi-rig: --song is the song of a --setlist; give the setlist too. Nothing was done.")

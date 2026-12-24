@@ -328,6 +328,75 @@ def test_a_writer_that_dies_accounts_for_everything_after_it(tmp_path, monkeypat
     assert result.summary()["error"].startswith("OSError")
 
 
+def until_failed(rec: Recorder, timeout: float = 5.0) -> dict:
+    """Wait for the writer to have failed, and say what the take knows then."""
+    import time
+
+    deadline = time.monotonic() + timeout
+    while not rec.trouble()["error"]:
+        assert time.monotonic() < deadline, "the writer never failed"
+        time.sleep(0.005)
+    return rec.trouble()
+
+
+def test_a_running_take_says_its_writer_failed_and_everything_lost_since(tmp_path, monkeypatch):
+    """B2f: a full disk was said only once the take was stopped, so a player
+    could record on for an hour into nothing. Mid-take, the error and the
+    frames past saving are what `stop` will say, the frames left in the ring
+    among them: nothing drains it again."""
+    real_write = signals.WavWriter.write
+    calls = {"n": 0}
+
+    def second_write_fails(self, block):
+        calls["n"] += 1
+        if calls["n"] > 1:
+            raise OSError(28, "No space left on device")
+        real_write(self, block)
+
+    monkeypatch.setattr(signals.WavWriter, "write", second_write_fails)
+    audio = source(1.0, 1)
+    rec = Recorder([(tmp_path / "a.wav", 1)], SR, Q, headroom_s=0.05)
+    rec.start()
+    for block in blocks(audio[:2560]):
+        rec.push(block)
+    drained(rec)
+    assert rec.trouble() == {"error": "", "lost_frames": 0}
+    for block in blocks(audio[2560:]):
+        rec.push(block)
+    seen = until_failed(rec)
+    assert "No space left on device" in seen["error"]
+    assert seen["lost_frames"] == len(audio) - 2560 > rec.ring.dropped, "the ring's frames count too"
+    result = rec.stop()
+    assert (result.error, result.dropped_frames) == (seen["error"], seen["lost_frames"])
+
+
+def test_frames_a_live_writer_has_still_to_write_are_not_called_lost(tmp_path, monkeypatch):
+    """A writer behind is not a take losing audio: only frames the ring had
+    no room for are, until the writer fails."""
+    import threading
+
+    release = threading.Event()
+    real_write = signals.WavWriter.write
+
+    def stalled(self, block):
+        release.wait()
+        real_write(self, block)
+
+    monkeypatch.setattr(signals.WavWriter, "write", stalled)
+    audio = source(1.0, 1)
+    rec = Recorder([(tmp_path / "a.wav", 1)], SR, Q, headroom_s=0.1)
+    rec.start()
+    for block in blocks(audio[:2048]):
+        rec.push(block)
+    assert rec.trouble() == {"error": "", "lost_frames": 0}, "in the ring, not lost"
+    for block in blocks(audio[2048:]):
+        rec.push(block)
+    assert rec.trouble() == {"error": "", "lost_frames": rec.ring.dropped}
+    assert rec.ring.dropped > 0
+    release.set()
+    assert rec.stop().dropped_frames == rec.ring.dropped
+
+
 def test_a_writer_failing_part_way_through_a_block_leaves_the_stems_equal(tmp_path, monkeypatch):
     """The stems before it held the block and those after did not."""
     real_write = signals.WavWriter.write

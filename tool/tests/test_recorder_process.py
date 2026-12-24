@@ -175,7 +175,11 @@ def test_without_jack_client_the_reason_says_how_to_get_it(duo):
 
     recorder = RecorderCore(engine=no_jack, say=lambda m: None, engine_problem=problem)
     assert recorder.status(Run(**duo)) == {"ok": True, "state": "unavailable", "doing": None,
-                                           "reason": f"recording is not available: {problem}"}
+                                           "reason": f"recording is not available: {problem}",
+                                           # Keep that (#225): off, as every status says until armed.
+                                           "keep": {"state": "off", "mode": "off", "length_s": 90,
+                                                    "reason": "off: the machine file's recorder: keep "
+                                                              "turns it on"}}
     refused = asked(recorder, {"op": "start", "name": "x", "run": duo, "amp": None})
     assert refused == {"ok": False, "code": "unavailable", "reason": f"recording is not available: {problem}"}
 
@@ -238,6 +242,88 @@ def test_a_take_from_start_to_stop_is_whole_and_says_how_long(duo):
     assert stopped["seconds"] == round(40 * QUANTUM / 48000, 3), "the stems' own length, not the clock's"
     assert check_take(load_take(Path(duo["takes_dir"]) / "riff-idea")) == []
     assert asked(recorder, {"op": "status", "run": duo})["state"] == "idle"
+
+
+def test_a_take_whose_disk_fills_says_so_while_it_runs_and_once_in_the_log(duo, monkeypatch):
+    """B2f: the writer's error and the frames lost were in the take's folder
+    only once it was stopped; a status while it ran said nothing was wrong.
+    Now each status says them, as the stop will, and the log says it once."""
+    import time as clock_time
+
+    from sushi_rig import signals
+
+    def full(self, block):
+        raise OSError(28, "No space left on device")
+
+    said = []
+    recorder = RecorderCore(engine=Pushing, clock=FakeClock(), say=said.append,
+                            now=lambda: datetime(2026, 11, 2, 21, 0, 0, tzinfo=timezone.utc))
+    clean = core()
+    asked(clean, {"op": "start", "name": "fine", "run": duo, "amp": None})
+    assert {k: asked(clean, {"op": "status"})[k] for k in ("error", "lost_frames")} == {
+        "error": None, "lost_frames": 0}
+    asked(clean, {"op": "stop"})
+
+    monkeypatch.setattr(signals.WavWriter, "write", full)
+    asked(recorder, {"op": "start", "name": "full", "run": duo, "amp": None})
+    deadline = clock_time.monotonic() + 5
+    while not (now := asked(recorder, {"op": "status"}))["error"]:
+        assert clock_time.monotonic() < deadline, "the writer's failure was never said"
+        clock_time.sleep(0.005)
+    asked(recorder, {"op": "status"})
+    from sushi_rig.rig import QUANTUM
+
+    assert now["state"] == "recording" and "No space left on device" in now["error"]
+    assert now["lost_frames"] == 40 * QUANTUM, "everything pushed, none of it written"
+    assert [line for line in said if "stopped writing" in line] == [
+        f"full stopped writing: {now['error']}; the take keeps running and loses what it captures "
+        "until it is stopped"]
+    asked(recorder, {"op": "stop"})
+    capture = load_take(Path(duo["takes_dir"]) / "full").metadata["capture"]
+    assert (capture["error"], capture["lost_frames"]) == (now["error"], now["lost_frames"]), "as the stop says"
+
+
+@pytest.mark.parametrize("short, starts", [(None, True), (0, True), (1, False)])
+def test_a_take_is_not_started_with_less_than_a_minute_of_room(duo, monkeypatch, short, starts):
+    """B2f: a RECORD with seconds of disk left started, and stopped writing a
+    few seconds in. Measured where takes go, against what this take's stems
+    write: exactly a minute's room starts, a byte less does not. Room that
+    cannot be read is not refused."""
+    rate = asked(core(), {"op": "status", "run": duo})["bytes_per_second"]
+    free = None if short is None else recorder_process.MIN_RECORD_S * rate - short
+    seconds = None if free is None else free // rate
+    asked_where = []
+    monkeypatch.setattr(recorder_process, "free_bytes", lambda path: asked_where.append(path) or free)
+    recorder = core()
+    answer = asked(recorder, {"op": "start", "name": "short", "run": duo, "amp": None})
+    assert asked_where == [Path(duo["takes_dir"])]
+    if starts:
+        assert answer["ok"] and answer["state"] == "recording"
+        asked(recorder, {"op": "stop"})
+        return
+    assert answer == {"ok": False, "code": "space", "reason": (
+        f"only {seconds} s of takes fit in {duo['takes_dir']} ({free} bytes free, {rate} bytes a second): "
+        f"a take needs room for at least {recorder_process.MIN_RECORD_S} s; free some space there first")}
+    assert not (Path(duo["takes_dir"]) / "short").exists() and recorder.status()["state"] == "idle"
+
+
+def test_the_room_a_take_needs_is_measured_where_takes_go(tmp_path, monkeypatch):
+    """`free_bytes` is the doctor's: the nearest folder that exists, and what
+    the disk says of it. Asked of the disk once, here: compared with a second
+    reading of its own, it failed whenever anything wrote to the disk between
+    the two (a CI runner's 3.11 leg, 36,864 bytes apart)."""
+    import shutil
+    from types import SimpleNamespace
+
+    asked = []
+
+    def usage(path):
+        asked.append(Path(path))
+        return SimpleNamespace(total=500_000_000_000, used=123_456_789_000, free=376_543_211_000)
+
+    monkeypatch.setattr(shutil, "disk_usage", usage)
+    assert recorder_process.free_bytes(tmp_path / "not" / "made") == 376_543_211_000
+    assert asked == [tmp_path]
 
 
 def test_record_while_recording_and_stop_while_stopped_are_refused(duo):
@@ -610,8 +696,9 @@ def test_the_planned_recorder_crashing_is_a_crash_in_health_and_is_not_restarted
                     amp_values={}, amp_requested=False, amp_model_requested=None,
                     rig_source="config/rigs/t.yaml", machine_file=None)
     world = World(prepare=lambda *a, **k: launch, spawn=spawn,
-                  start_qpwgraph=lambda child, root, env, logs, process_group=None: spawn(
+                  launch_qpwgraph=lambda child, root, env, logs, process_group=None: spawn(
                       child["command"], cwd=root, env=env, log=logs / "qpwgraph.log", process_group=process_group),
+                  keep_qpwgraph=lambda proc, *a, **k: proc,
                   sushi_ready=lambda alive: True,
                   link_problems=lambda *a: [], replay_amp=lambda values: None,
                   shutdown_steps=((signal.SIGINT, 1.0), (signal.SIGKILL, 1.0)), watch_interval=0.05)

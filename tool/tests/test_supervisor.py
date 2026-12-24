@@ -24,6 +24,7 @@ import asyncio
 import json
 import dataclasses
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -120,16 +121,19 @@ def world(runtime, tmp_path, monkeypatch):
                           amp_model=amp_model, visualiser_tap=visualiser_tap))
         return state["launch"](config_name, visualiser_tap_requested=visualiser_tap)
 
-    def start_qpwgraph(child, root, env, logs, process_group=None):
+    def launch_qpwgraph(child, root, env, logs, process_group=None):
         return spawner(child["command"], cwd=root, env=env, log=logs / "qpwgraph.log",
                        process_group=process_group)
 
     made = World(
-        prepare=prepare, spawn=spawner, start_qpwgraph=start_qpwgraph,
+        prepare=prepare, spawn=spawner, launch_qpwgraph=launch_qpwgraph,
+        keep_qpwgraph=lambda proc, *a, **k: proc,
         sushi_ready=lambda alive: True,
         link_problems=lambda plan, root, running, rig_run: [],
         replay_amp=lambda values: None, shutdown_steps=QUICK_STEPS, watch_interval=0.05,
         link_tap=lambda config: [],
+        # No test asks this machine's PipeWire (B2d): Sushi is in the graph.
+        graph_look=lambda: None,
     )
     made_ns = type("W", (), {})()
     made_ns.world, made_ns.spawner, made_ns.asked, made_ns.state, made_ns.root = (
@@ -629,6 +633,284 @@ def test_a_failed_start_does_not_list_the_sleep_locks_exit_beside_its_cause(worl
 
 
 # --------------------------------------------------------------------------- #
+# The power hold (Sonny's crackle of 22 Dec)
+# --------------------------------------------------------------------------- #
+
+# A stand-in for `powerprofilesctl launch` and the daemon behind it. The
+# daemon is a folder: `base` is the profile set by hand, each `hold-<pid>`
+# a hold its holder took. The daemon's interface says a hold lasts "until
+# either the caller quits, "ReleaseProfile" is called, or the
+# "ActiveProfile" is changed by the user" (power.py), so a hold counts only
+# while its holder runs (`ppd_look`), and a change by hand drops them all
+# (`set_by_hand`). No folder is no daemon; a `refuse` file is polkit
+# refusing the hold. Both exit at once, as `powerprofilesctl` does when
+# HoldProfile fails, before running its command.
+FAKE_POWERPROFILESCTL = """
+import json, os, sys, time
+daemon = sys.argv[1]
+if not os.path.isdir(daemon):
+    sys.stderr.write("GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown\\n")
+    sys.exit(1)
+if os.path.exists(os.path.join(daemon, "refuse")):
+    sys.stderr.write("GDBus.Error:org.freedesktop.DBus.Error.AccessDenied\\n")
+    sys.exit(1)
+with open(os.path.join(daemon, f"hold-{os.getpid()}"), "w") as f:
+    json.dump({"app": "sushi-rig", "profile": "performance", "reason": "a rig is up"}, f)
+time.sleep(3600)
+"""
+
+
+def _running(pid: int) -> bool:
+    """Whether `pid` runs: not gone, and not a zombie nobody has reaped."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return False
+
+
+def ppd_look(daemon: Path):
+    """What the stand-in daemon answers, as `power.look` would read it:
+    the holds whose holder still runs, and the profile they make (a
+    power-saver hold wins, as the daemon's interface says)."""
+    from sushi_rig import power
+
+    holds = tuple(power.Hold(**json.loads(f.read_text())) for f in sorted(daemon.glob("hold-*"))
+                  if _running(int(f.name.removeprefix("hold-"))))
+    base = (daemon / "base").read_text()
+    profiles = {h.profile for h in holds}
+    active = "power-saver" if "power-saver" in profiles else "performance" if profiles else base
+    return power.Look(active, holds)
+
+
+def set_by_hand(daemon: Path, profile: str) -> None:
+    """`powerprofilesctl set <profile>`: every hold dropped, its holder left running."""
+    (daemon / "base").write_text(profile)
+    for hold in daemon.glob("hold-*"):
+        hold.unlink()
+
+
+def _with_power_hold(world, base: str = "power-saver", *, daemon: bool = True) -> Path:
+    """The world's launches plan the sleep lock and the power hold, as
+    `prepare_launch` does, and its `powerprofilesctl` is the stand-in,
+    over a daemon whose profile set by hand is `base` (none at all when
+    not `daemon`). The daemon's folder."""
+    folder = world.root / "ppd"
+    if daemon:
+        folder.mkdir()
+        (folder / "base").write_text(base)
+    launch = world.state["launch"]
+    world.state["launch"] = lambda name="t", **over: launch(name, children=plan_children(
+        world.root, world.root / "config" / "t.json", sleep_lock=True, power_hold=True), **over)
+    world.spawner.scripts["powerprofilesctl"] = [sys.executable, "-c", FAKE_POWERPROFILESCTL, str(folder)]
+    return folder
+
+
+async def _held_until(what, timeout: float = 5.0):
+    """`what()` once it is truthy, or its last answer after `timeout`."""
+    deadline = time.monotonic() + timeout
+    while not (said := what()) and time.monotonic() < deadline:
+        await asyncio.sleep(0.02)
+    return said
+
+
+def test_the_power_hold_holds_performance_while_the_rig_is_up_and_down_puts_back_what_was_set(world):
+    """Up holds performance, in the rig's own group, after the sleep lock;
+    `down` lets it go with the rest, not as a crash, and the profile set
+    before (power-saver, as Sonny's laptop was) is back."""
+    daemon = _with_power_hold(world, "power-saver")
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        held = supervisor.held
+        hold = held.children["power-hold"].proc
+        in_group = os.getpgid(hold.pid) == held.pgid
+        during = await _held_until(lambda: ppd_look(daemon).profile == "performance" and ppd_look(daemon))
+        stopped = await supervisor.down()
+        after = await _held_until(lambda: ppd_look(daemon).profile == "power-saver" and ppd_look(daemon))
+        return outcome, in_group, during, stopped, after, list(supervisor.crashed), supervisor.power_hold_lost
+
+    outcome, in_group, during, stopped, after, crashed, lost = run(go())
+    assert outcome.ok, outcome
+    assert world.spawner.commands()[:4] == [sys.executable, "systemd-inhibit", "powerprofilesctl", "qpwgraph"]
+    assert in_group
+    assert during and during.ours(), during
+    assert stopped.ok and after and after.holds == (), after
+    assert crashed == [] and lost is None
+
+
+def test_the_power_hold_is_let_go_when_the_rig_dies_without_a_down(world):
+    """Never left in performance after a crash: the hold's holder is a
+    member of the rig's group, so a rig killed whole, with no `down`,
+    takes the hold with it, and the daemon puts the profile back."""
+    daemon = _with_power_hold(world, "balanced")
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        held = await _held_until(lambda: ppd_look(daemon).ours())
+        os.killpg(supervisor.held.pgid, signal.SIGKILL)
+        after = await _held_until(lambda: ppd_look(daemon).profile == "balanced" and ppd_look(daemon))
+        await supervisor.down()
+        return held, after
+
+    held, after = run(go())
+    assert held
+    assert after and after.holds == (), after
+
+
+def test_a_power_hold_kept_over_a_restart_is_held_again_by_the_new_group(world):
+    """`restart` is a `down` and an `up`: the old group's hold goes with it
+    and the new group holds performance again."""
+    daemon = _with_power_hold(world, "power-saver")
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        first = supervisor.held.children["power-hold"].proc.pid
+        restarted = await supervisor.restart()
+        second = supervisor.held.children["power-hold"].proc
+        after = await _held_until(lambda: ppd_look(daemon).ours() and ppd_look(daemon))
+        out = restarted, first, second.pid, second.poll(), after
+        await supervisor.down()
+        return out
+
+    restarted, first, second, polled, after = run(go())
+    assert restarted.ok, restarted
+    assert first != second and polled is None
+    assert after and after.profile == "performance"
+
+
+def test_a_power_hold_refused_leaves_a_rig_that_plays_and_up_says_how_to_set_it_by_hand(world):
+    """Polkit refuses the hold (it allows it only to an active local
+    session): `powerprofilesctl` exits at once. The rig comes up all the
+    same, the exit is `power_hold_lost`, not a crash, and `up` says what
+    it costs with the command that sets the profile by hand."""
+    daemon = _with_power_hold(world, "power-saver")
+    (daemon / "refuse").write_text("")
+
+    def slow_ready(alive):
+        time.sleep(0.3)  # long enough for the hold to have gone
+        return True
+
+    world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
+    said: list[str] = []
+    supervisor = Supervisor(world.world, say=said.append)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        playing = supervisor.held.children["sushi"].proc.poll() is None
+        described = supervisor.describe()
+        await supervisor.down()
+        return outcome, playing, described
+
+    outcome, playing, described = run(go())
+    assert outcome.ok and playing, outcome
+    assert "warning: power-hold exited during startup (status 1)" in outcome.stderr
+    assert "the performance power profile is not held" in outcome.stderr
+    assert "`powerprofilesctl set performance`" in outcome.stderr
+    assert described["crashed"] == [] and described["problems"] == []
+    assert described["sleep_lock_lost"] is None
+    record = described["power_hold_lost"]
+    assert (record["name"], record["phase"]) == ("power-hold", "startup")
+    assert record["label"] == "the power hold (powerprofilesctl)"
+    assert "`powerprofilesctl set performance`" in record["means"]
+    assert ppd_look(daemon).profile == "power-saver"
+
+
+def test_no_power_profiles_daemon_leaves_a_rig_that_plays_and_says_so(world):
+    """No daemon on the system bus: the hold exits at once, as a refused
+    one does. A rig that plays, a warning, no crash."""
+    _with_power_hold(world, daemon=False)
+
+    def slow_ready(alive):
+        time.sleep(0.3)
+        return True
+
+    world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        described = supervisor.describe()
+        await supervisor.down()
+        return outcome, described
+
+    outcome, described = run(go())
+    assert outcome.ok, outcome
+    assert "warning: power-hold exited during startup (status 1)" in outcome.stderr
+    assert described["crashed"] == [] and described["power_hold_lost"]["name"] == "power-hold"
+
+
+def test_no_powerprofilesctl_is_a_warning_that_says_it_is_not_installed(world):
+    """`powerprofilesctl` missing: the rig is up without the hold, and `up`
+    says why and how to set the profile by hand."""
+    _with_power_hold(world)
+    world.spawner.refuse.add("powerprofilesctl")
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        await supervisor.down()
+        return outcome
+
+    outcome = run(go())
+    assert outcome.ok, outcome
+    assert "warning: power-hold did not start" in outcome.stderr
+    assert "`powerprofilesctl` is not installed" in outcome.stderr
+    assert "`powerprofilesctl set performance`" in outcome.stderr
+
+
+def test_a_power_hold_that_goes_while_the_rig_plays_is_not_a_crash_and_a_down_forgets_it(world):
+    """The holder killed after the rig is up: `power_hold_lost`, not a
+    crash, pushed to the pages, the daemon's profile put back. A `down`
+    that works forgets it. A change by hand drops the hold but leaves its
+    holder running: that is /health's `power` look to say, not this."""
+    daemon = _with_power_hold(world, "power-saver")
+    supervisor = Supervisor(world.world, say=lambda m: None)
+    pushed: list[object] = []
+    supervisor.changed = lambda: pushed.append(supervisor.power_hold_lost)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _held_until(lambda: ppd_look(daemon).ours())
+        set_by_hand(daemon, "balanced")
+        await asyncio.sleep(0.3)
+        by_hand = supervisor.power_hold_lost, supervisor.held.children["power-hold"].proc.poll(), ppd_look(daemon)
+        supervisor.held.children["power-hold"].proc.kill()
+        lost = await _held_until(lambda: supervisor.power_hold_lost)
+        described = supervisor.describe()
+        assert (await supervisor.down()).ok
+        return by_hand, lost, described, supervisor.power_hold_lost
+
+    by_hand, lost, described, after = run(go())
+    assert by_hand[0] is None and by_hand[1] is None, "dropped by hand: the holder runs on"
+    assert by_hand[2].profile == "balanced" and not by_hand[2].ours()
+    assert lost["name"] == "power-hold" and lost["phase"] != "startup"
+    assert described["crashed"] == [] and described["power_hold_lost"] == lost
+    assert any(isinstance(p, dict) and p.get("name") == "power-hold" for p in pushed), pushed
+    assert after is None, "a down that worked forgets it"
+
+
+def test_a_failed_start_does_not_list_the_power_holds_exit_beside_its_cause(world):
+    """A start that fails for another reason, the hold refused too: the
+    hold is not among the children said to have exited while starting."""
+    daemon = _with_power_hold(world)
+    (daemon / "refuse").write_text("")
+
+    def never(alive):
+        time.sleep(0.3)  # the hold has gone by now
+        return False
+
+    world.world = dataclasses.replace(world.world, sushi_ready=never)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+    outcome = run(supervisor.up("t"))
+    assert not outcome.ok
+    assert "Sushi's gRPC never came up" in outcome.reason
+    assert "power-hold" not in outcome.stderr, outcome.stderr
+
+
+# --------------------------------------------------------------------------- #
 # down and restart act on what the agent holds
 # --------------------------------------------------------------------------- #
 
@@ -1019,6 +1301,39 @@ def test_a_restart_whose_up_fails_brings_back_the_rig_that_was_playing(world):
     assert up, "a rig is held and up after the restart that failed"
     assert described["verdict"] == "running" and described["config_name"] == "t"
     assert [(a["amp"], a["rig_bytes"]) for a in asked] == [(False, None), (True, None), (False, played)]
+
+
+def test_a_restart_whose_up_fails_counts_the_qpwgraph_of_the_rig_brought_back(world):
+    """#349's review: a restart that fails and brings the rig back records
+    the bringing back's qpwgraph count, as documented: it is the qpwgraph
+    that now runs. The failed start's retries are each a line of the
+    agent's log all the same. Each start here takes one more attempt than
+    the one before, so the counts differ."""
+    playing_world(world)
+    counts: list[int] = []
+
+    def keep(proc, child, root, env, logs, *, since, process_group=None, retried):
+        for attempt in range(2, len(counts) + 2):
+            retried(attempt, 2)
+        counts.append(len(counts) + 1)
+        return proc
+
+    world.world = dataclasses.replace(world.world, keep_qpwgraph=keep)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t", amp=False)).ok
+        world.fail = True
+        outcome = await supervisor.run(["restart"])
+        attempts = supervisor.qpwgraph_attempts
+        await supervisor.down()
+        return outcome, attempts
+
+    outcome, attempts = run(go())
+    assert not outcome.ok and "so t was brought back" in outcome.reason, outcome.reason
+    assert len(counts) >= 2 and attempts == counts[-1] != counts[0], (counts, attempts)
+    assert len([line for line in lines if line.startswith("qpwgraph exited")]) == sum(n - 1 for n in counts)
 
 
 def test_a_restart_whose_up_fails_and_whose_rig_will_not_come_back_says_both(world):
@@ -1511,7 +1826,7 @@ def test_a_start_that_hangs_is_abandoned_and_what_it_started_is_stopped(world):
         release.wait(30)
         return proc
 
-    world.world = dataclasses.replace(world.world, start_qpwgraph=stuck_qpwgraph)
+    world.world = dataclasses.replace(world.world, launch_qpwgraph=stuck_qpwgraph)
     supervisor = Supervisor(world.world, say=lambda m: None, timeout=0.5)
 
     async def go():
@@ -1695,7 +2010,7 @@ def amp_world(world, runtime):
         fields.update(over)
         return Launch(**fields)
 
-    def start_qpwgraph(child, root, env, logs, process_group=None):
+    def launch_qpwgraph(child, root, env, logs, process_group=None):
         return world.spawner(child["command"], cwd=root, env=env, log=logs / "qpwgraph.log",
                              process_group=process_group)
 
@@ -1705,7 +2020,7 @@ def amp_world(world, runtime):
     # One look at them, taken when no qpwgraph runs (`World.amp_links_now`).
     world.links_now = {"wired": True, "problems": []}
     world.world = dataclasses.replace(world.world, spawn=world.spawner, replay_amp=replay,
-                                      start_qpwgraph=start_qpwgraph, amp_wired=lambda patchbay: world.wired,
+                                      launch_qpwgraph=launch_qpwgraph, amp_wired=lambda patchbay: world.wired,
                                       amp_links_now=lambda patchbay: world.links_now)
     world.state["launch"] = launch
     world.child_pids = child_pids
@@ -1719,6 +2034,36 @@ def amp_world(world, runtime):
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             pass
+
+
+def test_the_power_hold_is_kept_over_an_amp_restarted_alone(amp_world):
+    """POST /amp/restart restarts Carla alone, in the held group: the power
+    hold is the same process, holding, before and after."""
+    world = amp_world
+    daemon = world.root / "ppd"
+    daemon.mkdir()
+    (daemon / "base").write_text("power-saver")
+    launch = world.state["launch"]
+    world.state["launch"] = lambda name="t", **over: launch(name, children=plan_children(
+        world.root, world.root / "config" / "t.json", amp_project=world.project, power_hold=True), **over)
+    world.spawner.scripts["powerprofilesctl"] = [sys.executable, "-c", FAKE_POWERPROFILESCTL, str(daemon)]
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        before = supervisor.held.children["power-hold"].proc
+        await _held_until(lambda: ppd_look(daemon).ours())
+        result = await supervisor.restart_amp("<old project/>", {"Output Lvl": 6.0}, model=None, override=None)
+        after = supervisor.held.children["power-hold"].proc
+        out = result, before.pid, after.pid, after.poll(), ppd_look(daemon), state_file.read_state()
+        await supervisor.down()
+        return out
+
+    result, before, after, polled, look, recorded = run(go())
+    assert result.ok, result
+    assert before == after and polled is None
+    assert look.ours() and look.profile == "performance"
+    assert recorded["children"]["power-hold"] == after
 
 
 GUITAR_DRY = ("guitar:out", "sushi:audio_input_0")
@@ -1897,7 +2242,7 @@ def test_an_amp_restart_that_brings_no_amp_back_links_the_guitar_dry_again(dry_w
 
 
 def test_an_amp_restarted_whose_links_are_not_made_is_stopped_and_leaves_the_guitar_dry(dry_world):
-    """Review of #329: `link_problems` leaves the amp's own links out
+    """Review of #329: `link_problems` left the amp's own links out
     (#274), so a Carla that came back with the guitar not linked into NAM
     was healed and answered ok, the dry links gone, and the guitar silent.
     Now its links are waited for, and without them the guitar is linked dry
@@ -1931,6 +2276,36 @@ def test_an_amp_restarted_whose_links_are_not_made_is_stopped_and_leaves_the_gui
     assert dry["links"] == [list(GUITAR_DRY)]
     assert [r["name"] for r in crashed] == ["amp"], "not healed, and its stop is not a second crash"
     assert not any(line.startswith("the amp is back") for line in lines)
+
+
+def test_an_amp_restart_leaves_the_amps_own_links_to_its_wiring_look(dry_world):
+    """#274: the patchbay check now takes `NAM` to the amp, so asked with
+    the amp among the children running it would wait for the amp's links
+    too. After an amp restart those are the wiring look's (`World.amp_wired`),
+    which decides on them: the patchbay check is asked for the rest, with
+    the amp left out, so a Carla left unlinked is not waited for and said
+    twice."""
+    world = dry_world
+    asked: list[set] = []
+
+    def link_problems(plan, root, running, rig_run):
+        asked.append(set(running))
+        return []
+
+    world.world = dataclasses.replace(world.world, link_problems=link_problems)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await crash_the_amp(supervisor)
+        asked.clear()
+        result = await supervisor.restart_amp("<old project/>", {"Output Lvl": 6.0}, model=None, override=None)
+        await supervisor.down()
+        return result
+
+    result = run(go())
+    assert result.ok, result
+    assert asked and all("qpwgraph" in running and "amp" not in running for running in asked), asked
 
 
 def test_an_amp_restarted_with_qpwgraph_gone_is_looked_at_once_and_not_healed_unlinked(dry_world):
@@ -3089,3 +3464,1016 @@ def test_a_steps_timing_marks_are_its_phases_in_order_and_end_with_its_end(world
     assert named[0] == "prepare" and "sushi_up" in named and "links" in named
     assert all(p["s"] >= 0 for p in phases(up_marks))
     assert [p["phase"] for p in phases(down_marks)] == ["stop"], "the marks are the last step's own"
+
+
+# --------------------------------------------------------------------------- #
+# Sushi's place in the audio graph (the rig review's B2d)
+# --------------------------------------------------------------------------- #
+
+def _graph_world(world, said: list):
+    """`world`, its graph looked at every tick, each look answering the
+    first of `said` (kept once it is the last): None is Sushi in the graph,
+    an exception a look that could not be made."""
+    looks: list[int] = []
+
+    def look():
+        looks.append(1)
+        answer = said.pop(0) if len(said) > 1 else said[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    world.world = dataclasses.replace(world.world, graph_look=look, graph_every=0.0)
+    return looks
+
+
+async def _until(test, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while not test():
+        assert time.monotonic() < deadline, "timed out"
+        await asyncio.sleep(0.02)
+
+
+def test_sushi_dropped_from_the_audio_graph_is_a_supervisor_problem_said_and_pushed(world):
+    """B2d: a PipeWire restarted left every child alive and Sushi out of the
+    graph, the rig silent for good and /health green. Two looks in a row
+    that find it so are a problem (`kind: graph`), said on stderr and pushed
+    to the pages; one is not, so a slow answer under load is no alarm."""
+    gone = "Sushi is not in the audio graph, though it is running: (test)"
+    said = [None, gone, None, gone, gone]
+    looks = _graph_world(world, said)
+    lines: list[str] = []
+    pushed: list[int] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+    supervisor.changed = lambda: pushed.append(1)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: any(p["kind"] == "graph" for p in supervisor.problems))
+        out = (len(looks), list(supervisor.problems), list(supervisor.crashed))
+        await supervisor.down()
+        return out
+
+    seen, problems, crashed = run(go())
+    assert seen >= 5, "one miss alone (the second look) was not a problem"
+    [problem] = problems
+    assert problem["kind"] == "graph" and problem["message"] == gone
+    assert crashed == []
+    assert lines.count(gone) == 1 and pushed, (lines, pushed)
+
+
+def test_a_graph_that_answers_again_takes_the_problem_away(world):
+    """A PipeWire that was only stalled comes back by itself: the problem
+    goes, said and pushed, and nothing else changes."""
+    stalled = "the audio graph is not answering (test)"
+    said = [stalled, stalled, stalled, None]
+    _graph_world(world, said)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: any(p["kind"] == "graph" for p in supervisor.problems))
+        await _until(lambda: not any(p["kind"] == "graph" for p in supervisor.problems))
+        await supervisor.down()
+
+    run(go())
+    assert lines.count(stalled) == 1, "said once, not every look"
+    assert "Sushi is in the audio graph again, and PipeWire answers" in lines
+
+
+def test_the_graph_is_not_looked_at_for_a_sushi_that_exited_or_by_a_failing_look(world):
+    """A Sushi that exited is its crash's to say, not the graph's; and a
+    look that raises is no finding."""
+    def broken():
+        raise OSError("no pw-dump (test)")
+
+    world.world = dataclasses.replace(world.world, graph_look=broken, graph_every=0.0)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await asyncio.sleep(0.3)
+        out = list(supervisor.problems)
+        await supervisor.down()
+        return out
+
+    assert run(go()) == []
+    looks = _graph_world(world, ["gone (test)"])
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def crash():
+        assert (await supervisor.up("t")).ok
+        supervisor.held.children["sushi"].proc.kill()
+        await _until(lambda: supervisor.crashed)
+        before = len(looks)
+        await asyncio.sleep(0.3)
+        out = (len(looks) - before, list(supervisor.problems))
+        await supervisor.down()
+        return out
+
+    more, problems = run(crash())
+    assert more <= 1 and not any(p["kind"] == "graph" for p in problems), (more, problems)
+
+
+def test_pipewire_stalling_then_dying_keeps_its_problem_and_a_failed_look_counts_neither_way(world, monkeypatch):
+    """#344's review: a pw-dump that failed was None, "Sushi is in the
+    graph", so a PipeWire that stalled and then died cleared its own
+    warning, saying "in the audio graph again" while the rig was silent.
+    Through the real look, `pw-dump` standing in: stalled twice is a
+    problem, and dead after it keeps one. And a look that could not be made
+    (no `pw-dump`) between two misses neither resets the count nor clears."""
+    from sushi_rig import patchbay as patchbay_module
+    from sushi_rig.patchbay import PatchbayError
+    from sushi_rig.supervisor import sushi_graph_problem
+
+    answers = ["stalled", "stalled", "down", "down", "down", "down"]
+
+    def dump(timeout):
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        raise PatchbayError({
+            "stalled": [f"pw-dump did not answer within {timeout:g}s"],
+            "down": ["pw-dump failed (exit 255): can't connect: Host is down"],
+            "missing": ["pw-dump is not installed, so the live graph cannot be read"],
+        }[answer])
+
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", dump)
+    world.world = dataclasses.replace(world.world, graph_look=lambda: sushi_graph_problem(), graph_every=0.0)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go(until):
+        assert (await supervisor.up("t")).ok
+        await _until(until)
+        await asyncio.sleep(0.2)
+        out = [p["message"] for p in supervisor.problems]
+        await supervisor.down()
+        return out
+
+    problems = run(go(lambda: len(answers) == 1))
+    assert len(problems) == 1 and problems[0].startswith("PipeWire is not running"), problems
+    assert not any("in the audio graph again" in line for line in lines), lines
+
+    answers[:] = ["stalled", "missing", "stalled", "missing"]
+    lines.clear()
+    problems = run(go(lambda: len(answers) == 1))
+    assert len(problems) == 1 and problems[0].startswith("the audio graph is not answering"), problems
+
+
+def test_a_graph_problem_changing_its_words_is_said_and_pushed_once(world):
+    """#344's review: a PipeWire stalled one look and missing Sushi the
+    next said and pushed a new problem every 5 s. While a graph problem
+    stands its words follow the last look, quietly."""
+    stalled = "the audio graph is not answering (test)"
+    gone = "Sushi is not in the audio graph, though it is running: (test)"
+    said = [stalled, gone, stalled, gone, stalled, gone, gone]
+    _graph_world(world, said)
+    lines: list[str] = []
+    pushed: list[int] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+    supervisor.changed = lambda: pushed.append(1)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: len(said) == 1)
+        await asyncio.sleep(0.1)
+        out = [dict(p) for p in supervisor.problems]
+        await supervisor.down()
+        return out
+
+    problems = run(go())
+    [problem] = problems
+    assert problem["message"] == gone, "the words follow the last look"
+    assert [line for line in lines if line in (stalled, gone)] == [gone], lines
+    assert len(pushed) == 1, pushed
+
+
+def test_a_graph_problem_goes_with_a_stop(world):
+    """#344's review: after a clean Stop the Agent lamp stayed red with a
+    graph problem of a rig no longer playing."""
+    _graph_world(world, ["Sushi is not in the audio graph, though it is running: (test)"])
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: any(p["kind"] == "graph" for p in supervisor.problems))
+        assert (await supervisor.down()).ok
+        return list(supervisor.problems)
+
+    assert run(go()) == []
+
+
+# The real default look, taken before conftest stands in for it.
+_REAL_GRAPH_NOW = supervisor_module._graph_now
+
+# What the graph's words say to do about PipeWire (#344's re-review): a
+# Restart, which guards unsaved work, once PipeWire answers.
+RESTART_PIPEWIRE = 'restart PipeWire (systemctl --user restart pipewire), then restart the rig; if the start is refused as cannot be wired, wait a moment and try again'
+
+
+def test_a_supervisor_looks_at_the_graph_through_sushi_graph_problem_by_default(monkeypatch):
+    """`World()`'s look is `sushi_graph_problem`, through the module's name
+    (conftest stands in for it there, so no test asks this machine)."""
+    monkeypatch.setattr(supervisor_module, "sushi_graph_problem", lambda: "asked (test)")
+    monkeypatch.setattr(supervisor_module, "_graph_now", _REAL_GRAPH_NOW)
+    assert World().graph_look() == "asked (test)"
+
+
+def test_what_the_graph_says_is_read_off_pw_dump(monkeypatch):
+    """`sushi_graph_problem`: the captured rig's graph has Sushi; one
+    without it says so; a `pw-dump` that does not answer in time is a
+    graph not answering; no `pw-dump` at all is nothing to say."""
+    from sushi_rig import patchbay as patchbay_module
+    from sushi_rig.patchbay import PatchbayError
+    from sushi_rig.supervisor import sushi_graph_problem
+
+    dump = (Path(__file__).parent / "fixtures" / "pw-dump-rig.json").read_text()
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", lambda timeout: dump)
+    assert sushi_graph_problem() is None
+    objects = [o for o in json.loads(dump)
+               if (o.get("info") or {}).get("props", {}).get("node.name") != "sushi"]
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", lambda timeout: json.dumps(objects))
+    assert sushi_graph_problem().startswith("Sushi is not in the audio graph, though it is running")
+
+    def slow(timeout):
+        raise PatchbayError([f"pw-dump did not answer within {timeout:g}s"])
+
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", slow)
+    stalled = sushi_graph_problem()
+    assert stalled.startswith("the audio graph is not answering (pw-dump did not answer within 2s)")
+    assert stalled.endswith("If it goes on, " + RESTART_PIPEWIRE), "a rig restart is refused while it is stalled"
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", lambda timeout: json.dumps(objects))
+    absent = sushi_graph_problem()
+    assert "POST /rig/restart" not in absent, "a player's words, not the API's"
+    assert absent.endswith("restart the rig (Save first if you've changed it)"), (
+        "a Restart, which guards unsaved work; a Stop and Start reloads the rig file and loses it")
+    assert "stop the rig" not in absent
+
+
+def test_pipewire_down_is_said_and_only_a_look_that_cannot_be_made_says_nothing(monkeypatch):
+    """#344's review: with no PipeWire, pw-dump exits 255 at once ("can't
+    connect: Host is down"). That was None, Sushi in the graph: a PipeWire
+    plainly down was never said. It is a finding now; no `pw-dump` at all,
+    one that cannot be run, or an answer that cannot be read, is a look
+    that could not be made (`GraphUnseen`), which counts neither way."""
+    from sushi_rig import patchbay as patchbay_module
+    from sushi_rig.patchbay import PatchbayError
+    from sushi_rig.supervisor import GraphUnseen, sushi_graph_problem
+
+    def down(timeout):
+        raise PatchbayError(["pw-dump failed (exit 255): can't connect: Host is down"])
+
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", down)
+    said = sushi_graph_problem()
+    assert said.startswith("PipeWire is not running (pw-dump failed (exit 255): can't connect: Host is down)")
+    assert said.endswith(RESTART_PIPEWIRE) and "stop the rig" not in said
+    for problem in ("pw-dump is not installed, so the live graph cannot be read",
+                    "pw-dump could not be run: [Errno 13] Permission denied"):
+        def cannot(timeout, problem=problem):
+            raise PatchbayError([problem])
+
+        monkeypatch.setattr(patchbay_module, "read_pw_dump", cannot)
+        with pytest.raises(GraphUnseen, match=re.escape(problem)):
+            sushi_graph_problem()
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", lambda timeout: "not json")
+    with pytest.raises(GraphUnseen):
+        sushi_graph_problem()
+    monkeypatch.setattr(patchbay_module, "read_pw_dump", lambda timeout: "[]")
+    assert sushi_graph_problem().startswith("Sushi is not in the audio graph"), "an empty graph has no Sushi"
+
+
+# --------------------------------------------------------------------------- #
+# Every link of the loaded patchbay, while a rig plays (the rig review's B2e)
+# --------------------------------------------------------------------------- #
+
+def _links_world(world, said: list):
+    """`world`, its patchbay's links looked at every tick, each look
+    answering the first of `said` (kept once it is the last), and every
+    look's (patchbay, running) recorded."""
+    looks: list[tuple] = []
+
+    def look(patchbay, running):
+        looks.append((patchbay, set(running)))
+        return said.pop(0) if len(said) > 1 else said[0]
+
+    world.world = dataclasses.replace(world.world, links_look=look, links_every=0.0)
+    return looks
+
+
+LINKED = {"linked": True, "missing": []}
+DROPPED = {"linked": False, "missing": [["sushi:audio_output_0", "iface:playback_FL"]]}
+
+
+def test_a_link_dropped_while_a_rig_plays_is_kept_for_health_said_and_pushed(world):
+    """B2e: with qpwgraph gone, a link dropped is never made again, and the
+    channel it fed is silent while /health said nothing. Every link of the
+    loaded patchbay is looked at while the rig plays: /health's
+    `supervisor.links` says which are missing, the log says so once, the
+    pages are pushed, and a link made again is said and pushed too."""
+    said = [LINKED, DROPPED, DROPPED, DROPPED, LINKED]
+    looks = _links_world(world, said)
+    lines: list[str] = []
+    pushed: list[int] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+    supervisor.changed = lambda: pushed.append(1)
+    seen: list = []
+
+    async def go():
+        assert supervisor.describe()["links"] is None, "no rig, no look"
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: (supervisor.describe()["links"] or {}).get("linked") is False)
+        seen.append(supervisor.describe()["links"])
+        seen.append(rig._patchbay_in(supervisor.held.launch.children, supervisor.held.launch.root))
+        await _until(lambda: len(said) == 1 and supervisor.describe()["links"]["linked"] is True)
+        await supervisor.down()
+
+    run(go())
+    dropped, patchbay = seen
+    assert (dropped["linked"], dropped["missing"]) == (False, DROPPED["missing"])
+    assert dropped["patchbay"] == patchbay.name and dropped["at"]
+    assert looks[0][0] == patchbay
+    assert all("amp" not in running and "sushi" in running for _, running in looks), looks
+    missing = [line for line in lines if line.startswith("not linked now in ")]
+    assert missing == [f"not linked now in {patchbay.name}: sushi:audio_output_0 -> iface:playback_FL. A channel "
+                       "fed by one is silent; qpwgraph is running and has not made them: a device missing from "
+                       "the graph (an interface unplugged) is linked again when it is back; otherwise restart "
+                       "the rig (Save first if you've changed it)"], lines
+    assert lines.count(f"every link in {patchbay.name} is made again") == 1
+    assert len(pushed) == 2, "the drop and the link made again; not the first look, nor the same again"
+    assert supervisor.describe()["links"] is None, "a rig gone down has no links to say"
+
+
+def test_the_links_are_not_looked_at_while_a_child_is_restarted_alone_and_a_failing_look_says_nothing(world):
+    """A child restarted alone (`restarting`) has its links coming and going;
+    a look that raises is no finding, and keeps no answer."""
+    def broken(patchbay, running):
+        raise OSError("no pw-link (test)")
+
+    world.world = dataclasses.replace(world.world, links_look=broken, links_every=0.0)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await asyncio.sleep(0.3)
+        out = (supervisor.describe()["links"], list(supervisor.problems))
+        await supervisor.down()
+        return out
+
+    assert run(go()) == (None, [])
+    looks = _links_world(world, [LINKED])
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def restarting():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: looks)
+        supervisor.held.restarting.add("amp")
+        await asyncio.sleep(0.1)
+        before = len(looks)
+        await asyncio.sleep(0.3)
+        out = len(looks) - before
+        supervisor.held.restarting.discard("amp")
+        await _until(lambda: len(looks) > before)
+        await supervisor.down()
+        return out
+
+    assert run(restarting()) == 0
+
+
+# The real default look, taken before conftest stands in for it.
+_REAL_LINKS_NOW = supervisor_module._links_now
+
+
+def test_a_supervisor_looks_at_the_links_through_patchbay_links_now_by_default(monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(rig, "patchbay_links_now", lambda patchbay, running: asked.append((patchbay, running)) or DROPPED)
+    monkeypatch.setattr(supervisor_module, "_links_now", _REAL_LINKS_NOW)
+    assert World().links_look(tmp_path / "p.qpwgraph", {"sushi"}) == DROPPED
+    assert asked == [(tmp_path / "p.qpwgraph", {"sushi"})]
+    assert World().links_every == supervisor_module.LINKS_EVERY == 10.0
+
+
+def test_the_amps_own_links_are_left_to_its_wiring_look(amp_world):
+    """The amp's two links are `amp_wiring`'s (#246), said as "Amp not
+    wired": this look leaves them out, as the start's check does after an
+    amp restart (#274), so one dropped link is not said twice."""
+    looks = _links_world(amp_world, [LINKED])
+    supervisor = Supervisor(amp_world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        assert "amp" in supervisor.held.children
+        await _until(lambda: looks)
+        await supervisor.down()
+
+    run(go())
+    assert all("amp" not in running and {"sushi", "qpwgraph"} <= running for _, running in looks), looks
+
+
+# #347's review of B2e
+# --------------------------------------------------------------------------- #
+
+def test_one_look_that_finds_a_link_missing_is_not_a_drop(world):
+    """A profile change, a re-enumeration or qpwgraph remaking a link (about
+    0.2 s) was one look said as "not linked now", and "made again" a look
+    later, with two pushes. A drop is said once a look `links_settle`
+    seconds later finds the same links missing."""
+    said = [LINKED, DROPPED, LINKED]
+    looks = _links_world(world, said)
+    lines: list[str] = []
+    pushed: list[int] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+    supervisor.changed = lambda: pushed.append(1)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: len(said) == 1 and len(looks) > 3)
+        out = supervisor.describe()["links"]
+        await supervisor.down()
+        return out
+
+    links = run(go())
+    assert links["linked"] is True
+    assert not [line for line in lines if "linked now" in line or "made again" in line], lines
+    assert pushed == []
+
+
+def test_links_whose_child_exited_are_not_made_again(world):
+    """A Sushi that dies takes its links out of the wanted ones, and the
+    next look found every link made: "made again" of links that were not.
+    Said made again only of a look over the children that found them
+    missing; a crash is the crash's to say."""
+    def look(patchbay, running):
+        return DROPPED if "sushi" in running else LINKED
+
+    world.world = dataclasses.replace(world.world, links_look=look, links_every=0.0)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: (supervisor.describe()["links"] or {}).get("linked") is False)
+        os.kill(supervisor.held.children["sushi"].proc.pid, signal.SIGKILL)
+        await _until(lambda: supervisor.describe()["links"]["linked"] is True)
+        await supervisor.down()
+
+    run(go())
+    assert [line for line in lines if line.startswith("not linked now")], lines
+    assert not [line for line in lines if "made again" in line], lines
+
+
+def test_a_look_whose_child_exited_while_it_looked_is_dropped(world):
+    """A child of the look's `running` that exits while it is in flight
+    makes its answer of a rig that is not there any more."""
+    gate = threading.Event()
+    answered: list[int] = []
+
+    def look(patchbay, running):
+        if "sushi" not in running:
+            gate.wait(5)  # no answer once Sushi is gone: only the look under way counts
+            return LINKED
+        if len(answered) < 2:
+            answered.append(1)
+            return DROPPED
+        proc = supervisor.held.children["sushi"].proc
+        proc.kill()
+        proc.wait()
+        answered.append(1)
+        return LINKED
+
+    world.world = dataclasses.replace(world.world, links_look=look, links_every=0.0)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: len(answered) >= 3)
+        await asyncio.sleep(0.2)
+        out = supervisor.describe()["links"]
+        gate.set()
+        await supervisor.down()
+        return out
+
+    assert run(go())["linked"] is False
+
+
+def test_links_the_start_warned_of_are_not_said_again_and_the_advice_follows_qpwgraph(world):
+    """The first look repeated the start's warning within a moment, with
+    advice wrong while qpwgraph runs and for an interface unplugged. A
+    first look finding links missing after a start that warned of links not
+    made is kept quietly; a drop later is said with advice for whether
+    qpwgraph runs, and its links capped as the start caps them."""
+    many = {"linked": False, "missing": [[f"sushi:audio_output_{i}", "iface:playback_FL"] for i in range(8)]}
+    world.world = dataclasses.replace(
+        world.world, link_problems=lambda plan, root, running, rig_run: [
+            "1 link(s) in t.qpwgraph were not made: sushi:audio_output_0 -> iface:playback_FL. (test)"])
+    _links_world(world, [DROPPED])
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go(until):
+        assert (await supervisor.up("t")).ok
+        await _until(until)
+        await asyncio.sleep(0.2)
+        out = supervisor.describe()["links"]
+        await supervisor.down()
+        return out
+
+    links = run(go(lambda: supervisor.describe()["links"] is not None))
+    assert links["linked"] is False, "kept for /health"
+    assert not [line for line in lines if "linked now" in line], lines
+
+    world.world = dataclasses.replace(world.world, link_problems=lambda plan, root, running, rig_run: [])
+    said = [LINKED, many]
+    _links_world(world, said)
+    lines.clear()
+    supervisor = Supervisor(world.world, say=lines.append)
+    run(go(lambda: (supervisor.describe()["links"] or {}).get("linked") is False))
+    [line] = [line for line in lines if "linked now" in line]
+    assert "sushi:audio_output_5 -> iface:playback_FL and 2 more." in line, line
+    assert "qpwgraph is running and has not made them" in line, line
+    assert "Save first if you've changed it" in line, line
+
+
+def test_links_are_not_said_for_a_rig_stopping(world):
+    looks = _links_world(world, [LINKED])
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: supervisor.describe()["links"] is not None)
+        supervisor.held.stopping = True
+        stopping = supervisor.describe()["links"]
+        supervisor.held.stopping = False
+        supervisor.held.stuck = True
+        stuck = supervisor.describe()["links"]
+        supervisor.held.stuck = False
+        await supervisor.down()
+        return stopping, stuck
+
+    assert run(go()) == (None, None)
+
+
+def test_a_drop_seen_once_before_a_child_is_restarted_alone_is_not_said_on_one_look_after(world):
+    """A drop seen once waits for a second look (`LINKS_SETTLE`); a child
+    restarted alone between the two makes a rig whose links are not the
+    first look's, so the look after the restart starts the wait again."""
+    calls: list[int] = []
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    def look(patchbay, running):
+        calls.append(1)
+        if len(calls) == 2:
+            supervisor.held.restarting.add("sushi")
+        return DROPPED if len(calls) in (2, 3) else LINKED
+
+    supervisor.world = dataclasses.replace(world.world, links_look=look, links_every=0.0)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: len(calls) >= 2)
+        await asyncio.sleep(0.3)
+        supervisor.held.restarting.discard("sushi")
+        await _until(lambda: len(calls) >= 5)
+        await supervisor.down()
+
+    run(go())
+    assert not [line for line in lines if line.startswith("not linked now in ")], lines
+
+
+def test_a_drop_is_looked_at_again_a_settle_after_not_a_whole_look_after(world):
+    """The second look that makes a drop said comes `links_settle` seconds
+    after the first, not `links_every`: a drop is said within seconds."""
+    looks = _links_world(world, [DROPPED])
+    world.world = dataclasses.replace(world.world, links_every=60.0, links_settle=0.05)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: any(line.startswith("not linked now in ") for line in lines), timeout=3.0)
+        await supervisor.down()
+
+    run(go())
+    assert len(looks) == 2, looks
+
+
+def test_with_qpwgraph_gone_the_advice_is_to_restart_the_rig(world):
+    """qpwgraph makes nothing once it has exited: a drop said then is not
+    waited on as one it may make again."""
+    def look(patchbay, running):
+        return LINKED if "qpwgraph" in running else DROPPED
+
+    world.world = dataclasses.replace(world.world, links_look=look, links_every=0.0)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: (supervisor.describe()["links"] or {}).get("linked") is True)
+        os.kill(supervisor.held.children["qpwgraph"].proc.pid, signal.SIGKILL)
+        await _until(lambda: any(line.startswith("not linked now") for line in lines))
+        await supervisor.down()
+
+    run(go())
+    missing = [line for line in lines if line.startswith("not linked now")]
+    assert len(missing) == 1 and missing[0].endswith(
+        "A channel fed by one is silent; qpwgraph is not running to make them again: restart the rig "
+        "(Save first if you've changed it)"), lines
+
+
+def test_two_looks_finding_different_links_missing_are_not_one_drop(world):
+    """A drop is said when a second look finds the same links missing; a
+    graph still changing between the two looks is waited on again."""
+    other = {"linked": False, "missing": [["sushi:audio_output_1", "iface:playback_FR"]]}
+    looks = _links_world(world, [LINKED, DROPPED, other, LINKED])
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: len(looks) >= 6)
+        await supervisor.down()
+
+    run(go())
+    assert not [line for line in lines if line.startswith("not linked now")], lines
+
+
+FLAPPING = {"linked": False, "missing": [["sushi:audio_output_0", "iface:playback_FL"],
+                                         ["iface:capture_1", "sushi:audio_input_1"]]}
+
+
+def test_a_drop_with_a_link_flapping_beside_it_is_said_and_the_looks_slow_again(world):
+    """A link really gone and a second one coming and going between looks
+    made every look a new set: the drop waited for ever, unsaid, and the
+    links were looked at every settle instead of every look. A link missing
+    from two looks in a row is said, whatever else comes and goes; the one
+    that flaps is not, and the looks go back to their own pace."""
+    looks: list[float] = []
+
+    def look(patchbay, running):
+        looks.append(time.monotonic())
+        return DROPPED if len(looks) % 2 else FLAPPING
+
+    world.world = dataclasses.replace(world.world, links_look=look, links_every=10.0, links_settle=0.05)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await asyncio.sleep(1.5)
+        out = supervisor.describe()["links"]
+        await supervisor.down()
+        return out
+
+    links = run(go())
+    missing = [line for line in lines if line.startswith("not linked now in ")]
+    assert len(missing) == 1 and "sushi:audio_output_0 -> iface:playback_FL. " in missing[0], lines
+    assert "capture_1" not in missing[0], missing
+    assert (links["linked"], links["missing"]) == (False, DROPPED["missing"]), links
+    assert len(looks) <= 4, f"{len(looks)} looks in 1.5 s: still at the settle's pace"
+
+
+def test_the_amps_start_warning_does_not_quiet_a_first_drop(world):
+    """The start's warning of the amp's own links ("N of the amp's link(s)
+    in … were not made", common and harmless) was read as one of the
+    patchbay's: a first look's passing drop was kept unconfirmed and then
+    said "made again" with nothing said before it."""
+    world.world = dataclasses.replace(
+        world.world, link_problems=lambda plan, root, running, rig_run: [
+            "1 of the amp's link(s) in t.qpwgraph were not made: amp:out_1 -> iface:playback_FL. (test)"])
+    looks = _links_world(world, [DROPPED, LINKED])
+    states: list = []
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+    supervisor.changed = lambda: states.append(supervisor.describe()["links"])
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: len(looks) >= 4)
+        await supervisor.down()
+
+    run(go())
+    assert not [line for line in lines if "linked now" in line or "made again" in line], lines
+    assert not [s for s in states if s and s["linked"] is False], states
+
+
+def test_links_the_start_warned_of_and_kept_quiet_are_not_said_made_again(world):
+    """Links missing that the start warned of are kept without a word, so
+    their being made later is not said either: "made again" of a drop the
+    log never said."""
+    world.world = dataclasses.replace(
+        world.world, link_problems=lambda plan, root, running, rig_run: [
+            "1 link(s) in t.qpwgraph were not made: sushi:audio_output_0 -> iface:playback_FL. (test)"])
+    said = [DROPPED, DROPPED, DROPPED, LINKED]
+    _links_world(world, said)
+    seen: list = []
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: (supervisor.describe()["links"] or {}).get("linked") is False)
+        seen.append(supervisor.describe()["links"]["linked"])
+        await _until(lambda: len(said) == 1 and supervisor.describe()["links"]["linked"] is True)
+        await supervisor.down()
+
+    run(go())
+    assert seen == [False]
+    assert not [line for line in lines if "linked now" in line or "made again" in line], lines
+
+
+def test_a_drop_found_first_after_the_amps_start_warning_is_said(world):
+    """The amp's own links not made at the start are not the patchbay's
+    links the start warned of: a drop of those found by the first looks is
+    said, not kept quietly as one the start had said already."""
+    world.world = dataclasses.replace(
+        world.world, link_problems=lambda plan, root, running, rig_run: [
+            "1 of the amp's link(s) in t.qpwgraph were not made: amp:out_1 -> iface:playback_FL. (test)"])
+    _links_world(world, [DROPPED])
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: (supervisor.describe()["links"] or {}).get("linked") is False)
+        await supervisor.down()
+
+    run(go())
+    assert len([line for line in lines if line.startswith("not linked now in ")]) == 1, lines
+
+
+COULD_NOT_LOOK = {"linked": None, "missing": [], "problem": "could not look at t.qpwgraph's links (test)"}
+
+
+def test_a_look_that_could_not_be_made_during_a_drop_does_not_turn_it_green(world):
+    """A look that fails (a `pw-dump` timing out, PipeWire stalled) during a
+    drop said already forgot it: the next look found the link missing as if
+    for the first time, and /health was pushed every link made, then the drop
+    was said again. A look that cannot be made is no finding either way."""
+    said = [DROPPED, DROPPED, COULD_NOT_LOOK, DROPPED, DROPPED, DROPPED]
+    looks = _links_world(world, said)
+    world.world = dataclasses.replace(world.world, links_every=0.05, links_settle=0.05)
+    lines: list[str] = []
+    pushed: list = []
+    supervisor = Supervisor(world.world, say=lines.append)
+    supervisor.changed = lambda: pushed.append(dict(supervisor.describe()["links"] or {}))
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: len(looks) >= 8)
+        await supervisor.down()
+
+    run(go())
+    shown = [(p.get("linked"), p.get("missing")) for p in pushed]
+    assert (True, []) not in shown, shown
+    assert shown[-1] == (False, DROPPED["missing"]), shown
+    assert len([line for line in lines if line.startswith("not linked now in ")]) == 1, lines
+
+
+def test_links_missing_in_turn_go_back_to_their_own_pace(world):
+    """Two links missing in turn, never both, are neither a drop nor a reason
+    to look every settle for ever: a few looks at the settle's pace, then
+    back to every look."""
+    other = {"linked": False, "missing": [["iface:capture_1", "sushi:audio_input_1"]]}
+    looks: list[int] = []
+
+    def look(patchbay, running):
+        looks.append(1)
+        return DROPPED if len(looks) % 2 else other
+
+    world.world = dataclasses.replace(world.world, links_look=look, links_every=10.0, links_settle=0.05)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await asyncio.sleep(1.0)
+        await supervisor.down()
+
+    run(go())
+    assert len(looks) == 1 + supervisor_module.LINKS_SETTLES, len(looks)
+
+
+def test_a_drop_made_again_just_after_a_look_that_failed_is_said(world):
+    """A drop said, a look that could not be made, then every link made: it
+    is made again, said once, the failed look between being no finding."""
+    said = [LINKED, DROPPED, DROPPED, COULD_NOT_LOOK, LINKED]
+    _links_world(world, said)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: len(said) == 1 and supervisor.describe()["links"]["linked"] is True)
+        await supervisor.down()
+
+    run(go())
+    assert len([line for line in lines if line.startswith("not linked now in ")]) == 1, lines
+    assert len([line for line in lines if line.endswith("is made again")]) == 1, lines
+
+
+def test_the_settle_looks_come_back_once_nothing_waits(world):
+    """The looks a settle apart are capped while links go missing in turn,
+    and the cap is lifted once nothing waits: a later drop is looked at again
+    a settle after it is found, not a whole look after."""
+    other = {"linked": False, "missing": [["iface:capture_1", "sushi:audio_input_1"]]}
+    turns = [DROPPED, other] * supervisor_module.LINKS_SETTLES
+    seq = turns + [LINKED, DROPPED]
+    looks: list[float] = []
+
+    def look(patchbay, running):
+        looks.append(time.monotonic())
+        return seq[min(len(looks), len(seq)) - 1]
+
+    world.world = dataclasses.replace(world.world, links_look=look, links_every=0.4, links_settle=0.01)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: len(looks) >= len(seq) + 1, timeout=10)
+        await supervisor.down()
+
+    run(go())
+    found = len(turns) + 1  # the look that found the drop
+    assert looks[found + 1] - looks[found] < 0.2, [round(b - a, 2) for a, b in zip(looks, looks[1:])]
+
+
+# --------------------------------------------------------------------------- #
+# When the sound stops (#230's review): past every refusal that leaves it playing
+# --------------------------------------------------------------------------- #
+
+def _hearing(supervisor, world=None):
+    """The supervisor's `sound_stops` calls, each as what it was doing then
+    (and how many of the world's events had happened, where it has them)."""
+    heard = []
+    supervisor.sound_stops = lambda: heard.append(
+        (supervisor.doing, len(world.events) if world is not None else None))
+    return heard
+
+
+def test_the_sound_stops_as_a_down_begins_and_as_a_start_starts_the_children(world):
+    supervisor = Supervisor(world.world, say=lambda m: None)
+    heard = _hearing(supervisor)
+
+    async def go():
+        assert (await supervisor.up("t", amp=False)).ok
+        started = list(heard)
+        assert (await supervisor.restart()).ok
+        restarted = heard[len(started):]
+        await supervisor.down()
+        return started, restarted, heard[len(started) + len(restarted):]
+
+    started, restarted, stopped = run(go())
+    # A start's: once prepared (its refusals past), before a child starts.
+    assert len(started) == 1 and started[0][0].startswith("preparing the rig"), started
+    assert [doing.split(" (")[0] for doing, _ in restarted] == ["stopping the rig", "preparing the rig"], restarted
+    assert [doing.split(" (")[0] for doing, _ in stopped] == ["stopping the rig"], "a down's own"
+
+
+def test_a_restart_refused_before_down_and_a_second_up_never_say_the_sound_stops(world, monkeypatch):
+    def unwireable(name, root, machine_file=None, **kw):
+        raise rig.RigError(f"{name}.yaml cannot be wired on this machine")
+
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t", amp=False)).ok
+        heard = _hearing(supervisor)
+        monkeypatch.setattr(rig, "check_rig", unwireable)
+        refused = await supervisor.restart()
+        monkeypatch.undo()
+        said = list(heard)
+        await supervisor.down()
+        return refused, said
+
+    refused, said = run(go())
+    assert not refused.ok and "plays on" in refused.reason
+    assert said == [], "the rig played on"
+
+    world.world = dataclasses.replace(world.world, prepare=rig.prepare_launch)
+    monkeypatch.setattr(rig, "checkout_root", lambda: world.root)
+    as_rig_of_channels(monkeypatch, world)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def again():
+        assert (await supervisor.up("t", amp=False)).ok
+        heard = _hearing(supervisor)
+        second = await supervisor.up("t", amp=False)
+        said = list(heard)
+        await supervisor.down()
+        return second, said
+
+    second, said = run(again())
+    assert not second.ok and "a rig is already running" in second.reason
+    assert said == []
+
+
+def test_the_sound_stops_before_an_amp_restart_takes_the_dry_links_away(dry_world):
+    world = dry_world
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await crash_the_amp(supervisor)
+        world.events.clear()
+        heard = _hearing(supervisor, world)
+        result = await supervisor.restart_amp("<old project/>", {"Output Lvl": 6.0}, model=None, override=None)
+        said = list(heard)
+        await supervisor.down()
+        return result, said
+
+    result, said = run(go())
+    assert result.ok, result
+    assert [events for _, events in said] == [0], "said once, before the dry links were unlinked"
+
+
+def test_a_qpwgraph_started_again_while_kept_is_in_the_rigs_group(world):
+    """`keep_qpwgraph` starts qpwgraph again when the first died: that one
+    must be in the group the agent holds, as the first is, or `down` would
+    leave it running."""
+    asked: list = []
+
+    def keep(proc, child, root, env, logs, *, since, process_group=None, retried=None):
+        asked.append(process_group)
+        return proc
+
+    world.world = dataclasses.replace(world.world, keep_qpwgraph=keep)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        pgid = supervisor.held.pgid
+        await supervisor.down()
+        return pgid
+
+    pgid = run(go())
+    assert asked == [pgid]
+
+
+def test_a_qpwgraph_started_again_is_said_in_the_agents_log_counted_and_warned_of(world):
+    """#349's run on the rig: a retry was said nowhere. Each is a line of the
+    agent's log as it is made, the count is kept for the play log, and `up`
+    warns that it took one; a start with none counts 1, and says nothing."""
+    def keep(proc, child, root, env, logs, *, since, process_group=None, retried):
+        retried(2, 2)
+        return proc
+
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go(supervisor):
+        outcome = await supervisor.up("t")
+        attempts = supervisor.qpwgraph_attempts
+        await supervisor.down()
+        return outcome, attempts
+
+    first, attempts = run(go(supervisor))
+    assert first.ok and attempts == 1 and "qpwgraph" not in first.stderr
+    assert not any(line.startswith("qpwgraph exited") for line in lines)
+    world.world = dataclasses.replace(world.world, keep_qpwgraph=keep)
+    supervisor = Supervisor(world.world, say=lines.append)
+    outcome, attempts = run(go(supervisor))
+    assert outcome.ok and attempts == 2
+    assert [line for line in lines if line.startswith("qpwgraph exited")] == [rig.qpwgraph_retry_line(2, 2)]
+    assert f"warning: {rig.qpwgraph_kept_problem([2])}\n" in outcome.stderr
+
+    # #349's review: a step refused before any start (an `up` while a rig
+    # runs, which `rig.prepare_launch` refuses; stood in here) carries none
+    # either, not the running start's.
+    def second_rig(*args, **kwargs):
+        raise rig.RigError("a rig is already running (t): take it down first")
+
+    async def refused(supervisor):
+        assert (await supervisor.up("t")).ok and supervisor.qpwgraph_attempts == 2
+        prepare, supervisor.world = supervisor.world, dataclasses.replace(supervisor.world, prepare=second_rig)
+        try:
+            return await supervisor.run(["up", "t"]), supervisor.qpwgraph_attempts
+        finally:
+            supervisor.world = prepare
+            await supervisor.down()
+
+    again, attempts = run(refused(supervisor))
+    assert not again.ok and attempts is None, again
+    # A later start that fails before qpwgraph is kept counts nothing: not
+    # the last start's attempts, which the play log would give it.
+    supervisor.world = dataclasses.replace(supervisor.world, sushi_ready=lambda alive: False)
+    failed, attempts = run(go(supervisor))
+    assert not failed.ok and attempts is None
+
+
+def test_the_agents_state_file_lists_the_children_in_the_plans_order(world):
+    """#349's review: qpwgraph is handed on once kept, after the children
+    started while it was watched, and the agent's state file listed it after
+    them. The children are kept in the plan's order, as before."""
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        recorded = list(state_file.read_state()["children"])
+        described = list(supervisor.held.children)
+        plan = [entry["name"] for entry in supervisor.held.launch.children]
+        await supervisor.down()
+        return recorded, described, plan
+
+    recorded, described, plan = run(go())
+    assert "qpwgraph" in recorded and recorded[0] == "qpwgraph", recorded
+    assert recorded == [name for name in plan if name in recorded] == described, (recorded, plan)

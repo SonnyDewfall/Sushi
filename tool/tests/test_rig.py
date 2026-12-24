@@ -45,7 +45,7 @@ from sushi_rig.state import liveness
 from pathlib import Path
 
 
-from rig_fixtures import FROZEN_MACHINE, declaring, fake_lv2_system, stand_in_plugins  # noqa: E402
+from rig_fixtures import FROZEN_MACHINE, FROZEN_PATCHBAY, declaring, fake_lv2_system, stand_in_plugins  # noqa: E402
 
 ROOT = checkout_root()
 CAPTURED_DUMP = (Path(__file__).parent / "fixtures" / "pw-dump-rig.json").read_text()
@@ -353,9 +353,15 @@ def test_the_patchbay_the_supervisor_checks_is_the_one_qpwgraph_loaded(tmp_path)
     assert rig._patchbay_in([], ROOT) == ROOT / "Patchbay" / "rig.qpwgraph"
 
 
+def test_the_planned_patchbay_is_qpwgraphs_positional_argument_wherever_a_is():
+    """Review of #353: `-a` is `--activated`, a flag, not the file's option."""
+    for command in (["qpwgraph", "-n", "/r/x.qpwgraph", "-a"], ["qpwgraph", "-a", "-m", "/r/x.qpwgraph"]):
+        assert rig._patchbay_in([{"name": "qpwgraph", "command": command}], ROOT) == Path("/r/x.qpwgraph"), command
+
+
 def test_unmade_links_are_one_loud_problem_and_an_unaskable_graph_is_said(tmp_path, monkeypatch):
     patchbay = tmp_path / "p.qpwgraph"
-    patchbay.write_text((ROOT / "Patchbay" / "rig.qpwgraph").read_text())
+    patchbay.write_text(FROZEN_PATCHBAY.read_text())
     monkeypatch.setattr("sushi_rig.patchbay.read_pw_dump", lambda *a, **k: "[]")
     monkeypatch.setattr("sushi_rig.qpwgraph.wait_for_links",
                         lambda wanted, read_names, settle=0: [("Audient iD14:capture_AUX1", "sushi:audio_input_1")])
@@ -382,7 +388,7 @@ def test_a_link_to_a_child_that_is_not_running_is_not_waited_for(tmp_path, monke
     about it, since a child that failed to start is already reported as
     that. Every link of the committed patchbay touches Sushi."""
     patchbay = tmp_path / "p.qpwgraph"
-    patchbay.write_text((ROOT / "Patchbay" / "rig.qpwgraph").read_text())
+    patchbay.write_text(FROZEN_PATCHBAY.read_text())
     monkeypatch.setattr("sushi_rig.patchbay.read_pw_dump", lambda *a, **k: "[]")
     asked = {}
 
@@ -397,6 +403,138 @@ def test_a_link_to_a_child_that_is_not_running_is_not_waited_for(tmp_path, monke
     assert "sushi:audio_input_0" in asked["sinks"], "wanted once Sushi runs"
 
 
+AMP_PATCHBAY = """<patchbay name="rig" version="0.9.0"><items>
+  <item><output node="iD14" port="Audient iD14:capture_AUX0"/><input node="NAM" port="NAM:Input"/></item>
+  <item><output node="NAM" port="NAM:Output"/><input node="sushi" port="sushi:audio_input_0"/></item>
+  <item><output node="sushi" port="sushi:audio_output_0"/><input node="iD14" port="Audient iD14:playback_FL"/></item>
+</items></patchbay>"""
+
+
+def test_the_amps_links_are_waited_for_while_the_amp_runs_and_not_while_it_does_not(tmp_path, monkeypatch):
+    """#274: the check compared a link's node name with the children
+    running, which are child names, so it worked only where the two agree,
+    Sushi. `NAM` is the amp's node and never a child's name: every link to
+    or from the amp was left out as a child not running, even with the amp
+    up, and an amp qpwgraph did not link was said by nothing at the start.
+    The node is taken to its child (`CHILD_NODES`): the amp's links are
+    waited for and said while the amp runs, and left out while it does not.
+    """
+    patchbay = tmp_path / "p.qpwgraph"
+    patchbay.write_text(AMP_PATCHBAY)
+    monkeypatch.setattr("sushi_rig.patchbay.read_pw_dump", lambda *a, **k: "[]")
+    asked = {}
+
+    def record(wanted, read_names, settle=0):
+        asked["links"] = {(link.out_port, link.in_port) for link in wanted}
+        return []
+
+    monkeypatch.setattr("sushi_rig.qpwgraph.wait_for_links", record)
+    rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph", "amp"})
+    assert asked["links"] == {("Audient iD14:capture_AUX0", "NAM:Input"), ("NAM:Output", "sushi:audio_input_0"),
+                              ("sushi:audio_output_0", "Audient iD14:playback_FL")}
+    rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph"})
+    assert asked["links"] == {("sushi:audio_output_0", "Audient iD14:playback_FL")}, "no amp: not its links"
+    rig._unmade_link_problems(patchbay, {"amp", "qpwgraph"})
+    assert asked["links"] == {("Audient iD14:capture_AUX0", "NAM:Input")}, "no Sushi: not its links"
+    monkeypatch.setattr("sushi_rig.qpwgraph.wait_for_links",
+                        lambda wanted, read_names, settle=0: [("Audient iD14:capture_AUX0", "NAM:Input")])
+    (problem,) = rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph", "amp"}, rig_run=True)
+    assert problem.startswith("1 of the amp's link(s) in p.qpwgraph were not made: "
+                              "Audient iD14:capture_AUX0 -> NAM:Input. ")
+
+
+def test_the_amps_links_not_made_are_said_apart_from_the_rest_and_each_once(tmp_path, monkeypatch):
+    """#344's review: the amp's links not made are their own warning, so
+    the agent can take it back once its wiring look finds them made (a NAM
+    that registered after the settle) without losing the others; and a link
+    saved under two profiles of a device is named once, not twice."""
+    patchbay = tmp_path / "p.qpwgraph"
+    patchbay.write_text(AMP_PATCHBAY)
+    monkeypatch.setattr("sushi_rig.patchbay.read_pw_dump", lambda *a, **k: "[]")
+    monkeypatch.setattr("sushi_rig.qpwgraph.wait_for_links", lambda wanted, read_names, settle=0: [
+        ("Audient iD14:capture_AUX0", "NAM:Input"), ("sushi:audio_output_0", "Audient iD14:playback_FL"),
+        ("sushi:audio_output_0", "Audient iD14:playback_FL")])
+    others, amp = rig._unmade_link_problems(patchbay, {"sushi", "qpwgraph", "amp"}, rig_run=True)
+    assert others.startswith("1 link(s) in p.qpwgraph were not made: sushi:audio_output_0 -> "
+                             "Audient iD14:playback_FL. ")
+    assert "NAM" not in others
+    assert amp.startswith("1 of the amp's link(s) in p.qpwgraph were not made: "
+                          "Audient iD14:capture_AUX0 -> NAM:Input. ")
+    from sushi_rig.agent import amp_unwired_warning
+
+    assert amp_unwired_warning(amp) and not amp_unwired_warning(others)
+
+
+def _pw_link_lists(monkeypatch, listing: str, *, returncode: int = 0) -> list:
+    """`pw-link -l` answering `listing`, every call recorded; any other
+    command is refused, so nothing here reaches this machine's graph."""
+    import subprocess as real
+
+    asked: list = []
+
+    def run(command, **kwargs):
+        assert command == ["pw-link", "-l"], command
+        asked.append(command)
+        return real.CompletedProcess(command, returncode, listing, "refused (test)" if returncode else "")
+
+    monkeypatch.setattr("sushi_rig.qpwgraph.subprocess.run", run)
+    monkeypatch.setattr("sushi_rig.patchbay.read_pw_dump", lambda *a, **k: "[]")
+    return asked
+
+
+def test_one_look_at_the_patchbays_links_names_each_link_missing_once(tmp_path, monkeypatch):
+    """B2e: `patchbay_links_now`, what the supervisor asks every few seconds
+    while a rig plays. One `pw-link -l`, no settle: a link that is there
+    counts, one that is not is named, and the links of a child not running
+    are left out as `up` leaves them out."""
+    patchbay = tmp_path / "p.qpwgraph"
+    patchbay.write_text(AMP_PATCHBAY)
+    made = ("NAM:Output\n  |-> sushi:audio_input_0\n"
+            "sushi:audio_output_0\n  |-> Audient iD14:playback_FL\n")
+    asked = _pw_link_lists(monkeypatch, made)
+    assert rig.patchbay_links_now(patchbay, {"sushi", "qpwgraph"}) == {"linked": True, "missing": []}
+    assert len(asked) == 1, "one look, no waiting for qpwgraph"
+    asked = _pw_link_lists(monkeypatch, "NAM:Output\n  |-> sushi:audio_input_0\n")
+    assert rig.patchbay_links_now(patchbay, {"sushi", "qpwgraph"}) == {
+        "linked": False, "missing": [["sushi:audio_output_0", "Audient iD14:playback_FL"]]}
+    assert len(asked) == 1, "a link missing is said at once, not after the start's settle"
+    assert rig.patchbay_links_now(patchbay, {"sushi", "qpwgraph", "amp"}) == {
+        "linked": False, "missing": [["Audient iD14:capture_AUX0", "NAM:Input"],
+                                     ["sushi:audio_output_0", "Audient iD14:playback_FL"]]}
+
+
+def test_a_look_at_the_links_that_cannot_be_made_says_why_and_never_raises(tmp_path, monkeypatch):
+    patchbay = tmp_path / "p.qpwgraph"
+    patchbay.write_text(AMP_PATCHBAY)
+    _pw_link_lists(monkeypatch, "", returncode=1)
+    said = rig.patchbay_links_now(patchbay, {"sushi"})
+    assert said["linked"] is None and said["missing"] == []
+    assert said["problem"] == "could not look at p.qpwgraph's links: pw-link -l exited 1: refused (test)"
+    said = rig.patchbay_links_now(tmp_path / "gone.qpwgraph", {"sushi"})
+    assert said["linked"] is None and said["problem"].startswith("could not look at gone.qpwgraph's links: ")
+
+
+def test_a_link_saved_under_two_profiles_of_a_device_is_named_once(tmp_path, monkeypatch):
+    patchbay = tmp_path / "p.qpwgraph"
+    patchbay.write_text(AMP_PATCHBAY.replace("</items>", (
+        '<item><output node="sushi" port="sushi:audio_output_0"/>'
+        '<input node="iD14" port="Audient iD14:playback_FL"/></item></items>')))
+    _pw_link_lists(monkeypatch, "")
+    assert rig.patchbay_links_now(patchbay, {"sushi"})["missing"] == [
+        ["sushi:audio_output_0", "Audient iD14:playback_FL"]]
+
+
+def test_a_rig_node_is_taken_to_the_child_that_owns_it():
+    """`patchbay.child_of_node`, shared by doctor and the start's check
+    (#274): the amp's two nodes are the amp's, Sushi's is Sushi's, the forms
+    PipeWire's ALSA layer gives a name are matched, and a device is none."""
+    from sushi_rig.patchbay import child_of_node
+
+    assert [child_of_node(n) for n in ("NAM", "Carla", "sushi", "PipeWire ALSA [NAM]/ALSA Capture [NAM]",
+                                       "Audient iD14 Multichannel", "NAM Keys")] == \
+        ["amp", "amp", "sushi", "amp", None, None]
+
+
 OLD_TUNER_LINK = (
     '  <item node-type="pipewire" port-type="pipewire-audio">\n'
     '   <output node="Audient iD14 Multichannel" port="Audient iD14:capture_AUX0"/>\n'
@@ -406,9 +544,10 @@ OLD_TUNER_LINK = (
 
 
 def old_patchbay_with_the_tuner() -> str:
-    """The committed patchbay as it was before the tuner was removed (#262):
+    """The committed patchbay (its frozen copy, rig_fixtures.FROZEN_PATCHBAY)
+    as it was before the tuner was removed (#262):
     the same links and the tuner's tap after them."""
-    text = (ROOT / "Patchbay" / "rig.qpwgraph").read_text()
+    text = FROZEN_PATCHBAY.read_text()
     return text.replace(" </items>", OLD_TUNER_LINK + " </items>")
 
 
@@ -608,8 +747,45 @@ def test_a_launch_plans_the_sleep_lock(runtime, monkeypatch, tmp_path, frozen_ro
     folder = stand_in_plugins(tmp_path / "plugins")
     monkeypatch.setattr(rig, "plugins_folder", lambda root: folder)
     launch = rig.prepare_launch("electric-clean", amp=True, warn=lambda w: None, machine=str(MACHINE))
-    assert _names(launch.children)[:2] == ["sleep-lock", "qpwgraph"]
+    assert _names(launch.children)[:3] == ["sleep-lock", "power-hold", "qpwgraph"]
     assert launch.children[0]["command"][0] == "systemd-inhibit"
+    assert launch.children[1]["command"][0] == "powerprofilesctl"
+
+
+def test_the_power_hold_is_planned_after_the_sleep_lock_optional_and_holding_performance(plan_args):
+    """Sonny's crackle of 22 Dec: the laptop was in power-saver. Asked for,
+    the power hold comes after the sleep lock and before the sound,
+    optional (a hold refused still leaves a rig that plays), and holds the
+    performance profile through `powerprofilesctl launch` for as long as
+    the command it runs, which never ends by itself. Named, so `list-holds`
+    and doctor can tell it. Not asked for, it is not planned."""
+    root, config = plan_args
+    children = plan_children(root, config, amp_project=root / "amp.carxp",
+                             recorder_socket=root / "recorder.sock", sleep_lock=True, power_hold=True)
+    assert _names(children) == ["sleep-lock", "power-hold", "qpwgraph", "recorder", "sushi", "amp"]
+    hold = children[1]
+    assert hold["optional"] is True
+    assert hold["command"] == [
+        "powerprofilesctl", "launch", "--profile", "performance", "--reason", "a rig is up",
+        "--appid", "sushi-rig", "--", "sleep", "infinity"]
+    assert "env_set" not in hold, "not an audio client: no quantum to ask for"
+    assert "power-hold" not in _names(plan_children(root, config, sleep_lock=True))
+    assert rig.HOLDS == ("sleep-lock", "power-hold")
+
+
+def test_up_says_plainly_what_a_power_hold_not_held_means_and_how_to_set_it_by_hand(tmp_path):
+    """A hold refused at the start, or a `powerprofilesctl` not installed,
+    is a warning from `up` that says what it costs and gives the command
+    that sets the profile by hand; any other child's words are unchanged."""
+    refused = rig.startup_exit_problem("power-hold", 1, tmp_path)
+    assert refused.startswith(f"power-hold exited during startup (status 1) — see {tmp_path / 'power-hold.log'}")
+    assert "the performance power profile is not held" in refused
+    assert "refused the hold" in refused and "`powerprofilesctl set performance`" in refused
+    missing = rig.power_hold_note("power-hold", started=False)
+    assert "`powerprofilesctl` is not installed" in missing and "`powerprofilesctl set performance`" in missing
+    assert rig.startup_exit_problem("qpwgraph", 1, tmp_path) == (
+        f"qpwgraph exited during startup (status 1) — see {tmp_path / 'qpwgraph.log'}")
+    assert rig.power_hold_note("sleep-lock") == ""
 
 
 def test_commands_carry_no_shell_metacharacters(plan_args):
@@ -2087,7 +2263,7 @@ def test_a_patchbay_that_will_not_stay_up_is_a_warning_not_a_failed_rig(
     monkeypatch.setattr(rig, "plan_children", lambda *a, **k: [{
         "name": "qpwgraph", "command": ["qpwgraph"], "optional": True,
     }])
-    monkeypatch.setattr(rig, "start_qpwgraph", lambda *a, **k: None)
+    monkeypatch.setattr(rig, "launch_qpwgraph", lambda *a, **k: None)
 
     assert rig.up(amp=False) == 0
 
@@ -2118,3 +2294,169 @@ def test_a_child_that_cannot_start_fails_up_and_takes_the_group_down_promptly(
         rig.up(amp=False)
     assert time.monotonic() - started < 3.0
     assert state_file.read_state() is None
+
+
+# --- qpwgraph watched while the rest starts (the rig review's C2) -----------
+
+
+class _StandIn:
+    """A started child that runs until killed."""
+
+    def __init__(self, name: str):
+        self.name, self.pid, self.returncode, self.killed = name, 0, None, False
+
+    def poll(self):
+        return -9 if self.killed else None
+
+    def kill(self):
+        self.killed = True
+
+    def wait(self, timeout=None):
+        return -9
+
+
+def _start_overlapped(tmp_path, *, ready=True, keep=lambda proc: proc, abandon_after=None, steps=None,
+                      abandon_in_keep=False, cannot_spawn=None):
+    """`start_children` over a plan of qpwgraph, Sushi and the amp, with
+    every step recorded in `events` as it happens."""
+    import time
+
+    events: list = []
+    made: dict[str, _StandIn] = {}
+    plan = [{"name": name, "command": [name], "optional": False} for name in ("qpwgraph", "sushi", "amp")]
+    launch = SimpleNamespace(root=tmp_path, children=plan, amp_model=None, amp_values={})
+
+    gave_up: list[bool] = []
+
+    def launch_qpwgraph(child, root, env, logs):
+        events.append(("launch", "qpwgraph", time.monotonic()))
+        made["qpwgraph"] = _StandIn("qpwgraph")
+        return made["qpwgraph"]
+
+    def keep_qpwgraph(proc, child, root, env, logs, *, since, retried=None):
+        events.append(("keep", "qpwgraph", since))
+        if abandon_in_keep:
+            gave_up.append(True)  # the agent gave up while it was kept
+        return keep(proc)
+
+    def spawn(command, *, cwd, env, log):
+        if command[0] == cannot_spawn:
+            raise OSError(f"no {command[0]} (test)")
+        events.append(("spawn", command[0], time.monotonic()))
+        made[command[0]] = _StandIn(command[0])
+        return made[command[0]]
+
+    def sushi_ready(alive):
+        events.append(("grpc",))
+        time.sleep(0.2)  # Sushi loading: time qpwgraph's watch spends meanwhile
+        return ready
+
+    def link_problems(plan, root, running, rig_run):
+        events.append(("links", sorted(running)))
+        return []
+
+    def abandoned():
+        return bool(gave_up) or (abandon_after is not None and any(e[:2] == ("spawn", abandon_after) for e in events))
+
+    procs, problems, failure = rig.start_children(
+        launch, env={}, logs=tmp_path, spawn=spawn, launch_qpwgraph=launch_qpwgraph,
+        keep_qpwgraph=keep_qpwgraph, sushi_ready=sushi_ready, link_problems=link_problems,
+        replay_amp=lambda values: None, abandoned=abandoned,
+        on_start=lambda name, proc, log: events.append(("on_start", name)),
+        step=(steps.append if steps is not None else lambda doing: None),
+    )
+    return procs, problems, failure, events, made
+
+
+def test_sushi_and_the_amp_start_while_qpwgraph_is_watched(tmp_path):
+    """qpwgraph's 1.5 s watch for #14 came before anything else started, and
+    a start took it every time. It is started first and believed after
+    Sushi's gRPC is up: the watch overlaps the rest of the start. Once kept
+    it is handed on in the plan's place, and its links are checked."""
+    from sushi_rig.playlog import phase_name
+
+    steps: list[str] = []
+    procs, problems, failure, events, _ = _start_overlapped(tmp_path, steps=steps)
+    assert failure is None and problems == []
+    assert [phase_name(doing) for doing in steps] == [
+        "qpwgraph", "spawn_sushi", "spawn_amp", "sushi_up", "qpwgraph_kept", "links"], steps
+    assert [e[:2] for e in events] == [
+        ("launch", "qpwgraph"), ("spawn", "sushi"), ("on_start", "sushi"), ("spawn", "amp"),
+        ("on_start", "amp"), ("grpc",), ("keep", "qpwgraph"), ("on_start", "qpwgraph"),
+        ("links", ["amp", "qpwgraph", "sushi"])], events
+    launched = next(e[2] for e in events if e[0] == "launch")
+    since = next(e[2] for e in events if e[0] == "keep")
+    assert since == pytest.approx(launched, abs=0.05), "its watch counts from its start"
+    assert list(procs) == ["qpwgraph", "sushi", "amp"], "in the plan's order, as the state file had it"
+
+
+def test_a_qpwgraph_that_will_not_stay_up_while_the_rest_starts_is_the_patchbay_warning(tmp_path):
+    procs, problems, failure, events, _ = _start_overlapped(tmp_path, keep=lambda proc: None)
+    assert failure is None
+    assert problems == [rig.qpwgraph_problem(tmp_path)]
+    assert "qpwgraph" not in procs and ("on_start", "qpwgraph") not in events
+    assert not [e for e in events if e[0] == "links"], "no patchbay running, no links to check"
+
+
+def test_a_start_that_fails_before_qpwgraph_is_kept_hands_it_on_to_be_stopped(tmp_path):
+    """A qpwgraph not kept yet when the start fails is handed on with the
+    rest, which the caller stops; it is not left running unknown."""
+    procs, problems, failure, events, made = _start_overlapped(tmp_path, ready=False)
+    assert failure and "gRPC" in failure
+    assert procs["qpwgraph"] is made["qpwgraph"] and ("on_start", "qpwgraph") in events
+    assert not [e for e in events if e[0] == "keep"], "a failed start does not wait to believe it"
+
+
+def test_a_start_abandoned_before_qpwgraph_is_kept_kills_it(tmp_path):
+    procs, problems, failure, events, made = _start_overlapped(tmp_path, abandon_after="amp")
+    assert failure == "abandoned"
+    assert made["qpwgraph"].killed and made["amp"].killed
+    assert "qpwgraph" not in procs and ("on_start", "qpwgraph") not in events
+
+
+def test_up_without_an_agent_watches_qpwgraph_while_the_rest_starts(
+    real_supervisor, monkeypatch, capsys
+):
+    """The forked supervisor starts qpwgraph and keeps it as the agent does
+    (C2): one that dies is the patchbay warning, not a child that started
+    and exited."""
+    import subprocess
+    import sys
+
+    from sushi_rig.qpwgraph import QPWGRAPH_ATTEMPTS
+
+    monkeypatch.setattr(rig, "plan_children", lambda *a, **k: [{
+        "name": "qpwgraph", "command": ["qpwgraph"], "optional": True,
+    }])
+    monkeypatch.setattr(rig, "launch_qpwgraph", lambda child, root, env, logs, **k: subprocess.Popen(
+        [sys.executable, "-c", "pass"], stdin=subprocess.DEVNULL))
+    monkeypatch.setattr(rig, "keep_qpwgraph", lambda proc, *a, **k: (proc.wait(), None)[1])
+
+    assert rig.up(amp=False) == 0
+
+    printed = capsys.readouterr()
+    assert f"{QPWGRAPH_ATTEMPTS} attempts" in printed.err, printed.err
+    assert "exited" not in printed.err, printed.err
+
+
+def test_a_start_abandoned_while_qpwgraph_is_kept_kills_it_and_checks_no_links(tmp_path):
+    """#349's review: given up while qpwgraph was kept (its retries take up
+    to 3 s), the start went on to wait for the links of a rig torn down."""
+    procs, problems, failure, events, made = _start_overlapped(tmp_path, abandon_in_keep=True)
+    assert failure == "abandoned"
+    assert made["qpwgraph"].killed and "qpwgraph" not in procs
+    assert not [e for e in events if e[0] == "links"], events
+
+
+def test_a_start_abandoned_while_a_qpwgraph_that_never_stayed_up_was_kept_checks_no_links(tmp_path):
+    procs, problems, failure, events, _ = _start_overlapped(
+        tmp_path, abandon_in_keep=True, keep=lambda proc: None)
+    assert failure == "abandoned" and "qpwgraph" not in procs
+    assert not [e for e in events if e[0] == "links"], events
+
+
+def test_a_start_whose_child_cannot_be_started_hands_qpwgraph_on_to_be_stopped(tmp_path):
+    procs, problems, failure, events, made = _start_overlapped(tmp_path, cannot_spawn="amp")
+    assert failure and failure.startswith("amp did not start")
+    assert procs["qpwgraph"] is made["qpwgraph"] and ("on_start", "qpwgraph") in events
+    assert not [e for e in events if e[0] == "keep"]

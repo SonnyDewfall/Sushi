@@ -64,6 +64,15 @@ restart pass on, as they pass `--muted`; to follow a setlist on a rig that is
 already up, the agent's Play (`POST /rig/setlist/play`) does it with no
 restart.
 
+Through the agent, an `up NAME` that names no setlist plays on in the one
+rig NAME was playing when a `down` through the agent stopped it, at the song
+it was on, and says so on stderr (`sushi-rig: plays on in setlist NAME, song
+N`), or says why it follows none (the setlist changed since, or the rig
+stopped more than 12 h before). `up --no-setlist` starts following no setlist
+and drops what was kept. With `--direct` there is no agent, so nothing is
+played on in and nothing kept is dropped ([the agent](agent.md), "What else
+follows the setlist").
+
 `up --quantum N` asks PipeWire for a block of N samples at 48 kHz, one of 64,
 128, 256 or 512, on Sushi, the amp and the recorder alike (any other is refused
 before anything starts). Without it a start takes `QUANTUM` in
@@ -122,6 +131,41 @@ After any `up`, the supervisor checks that every link in the patchbay it loaded 
 and warns naming the pairs that were not: a channel whose source never reached
 it is silent while everything looks healthy, and that is said rather than
 discovered.
+
+qpwgraph is started first and watched for 1.5 s, since it can exit silently
+just after starting (#14), but the rest of the rig is started meanwhile
+(the rig review's C2): Sushi and the amp start, and Sushi's gRPC is waited
+for, while that watch runs, and only what is left of it is waited for after.
+A qpwgraph that died is started again, up to three attempts in all, as
+before; a start given up meanwhile stops there, with no links waited for.
+A retry is said (#349's run on the rig, where one was said nowhere and showed
+only as a `qpwgraph_kept` phase about two watches long):
+
+- each retry is a line in the agent's log as it is made, with the status the
+  one before exited with ("qpwgraph exited (status 2) within 1.5 s of
+  starting; starting it again, attempt 2 of 3");
+- one that stayed up after a retry is a warning from `up`, with or without
+  the agent ("qpwgraph stayed up on attempt 2 of 3: the first exited
+  (status 2) within 1.5 s of starting (#14)"). One that never stayed up is
+  the warning it was before;
+- the play log's start event says how many starts it took
+  (`qpwgraph_attempts`, [the agent](agent.md#the-play-log)).
+
+A start that stops before qpwgraph is kept counts none, and so does a step
+refused before it starts anything (an `up` while a rig runs), or a start
+given up on (past its time) while qpwgraph was kept: never another start's
+count. A restart that fails and brings the rig back counts the
+bringing back's starts, the qpwgraph that now runs; the failed start's
+retries are still each a line of the agent's log. Without the agent there is
+no agent log, so the warning is what says it.
+Its patchbay is activated, so the links of children up before it are
+expected to be made when it loads: **not yet watched on the rig**. The waits after poll faster too: Sushi's gRPC every 0.05 s
+(`procs.GRPC_POLL`, was 0.25), the patchbay's links every 0.1 s
+(`qpwgraph.LINKS_POLL`, was 1.0; each look is a `pw-link -l` and a
+`pw-dump`), Carla's OSC port every 0.05 s (`rig.CARLA_OSC_POLL`, was 0.2).
+The deadlines are unchanged. **Not timed on the rig**: the start was 2.1 to
+2.4 s there, and these are expected to take about 0.5 to 1.5 s off it (the
+review's estimate, a hypothesis).
 
 `up` starts everything and hands the prompt back — the rig is detached, so it
 survives closing the terminal. Child output goes to log files rather than your

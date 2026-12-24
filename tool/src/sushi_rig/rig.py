@@ -48,7 +48,7 @@ from .paths import checkout_root, log_dir, recorder_socket, runtime_dir, state_p
 from .procs import (
     HUNG_STEPS, SHUTDOWN_STEPS, pgid_alive, pid_alive, port_is_open, stop_group, stop_signals_preexec, wait_for_grpc,
 )
-from .qpwgraph import QPWGRAPH_ATTEMPTS, start_qpwgraph
+from .qpwgraph import QPWGRAPH_ATTEMPTS, QPWGRAPH_SETTLE, keep_qpwgraph, launch_qpwgraph, patchbay_argument
 from .state import RETIRED_CHILDREN, clear_state, is_real_id, liveness, read_state, write_state
 
 DEFAULT_CONFIG_NAME = "electric_board"
@@ -60,6 +60,11 @@ GRPC_PORT = 51051
 # anything that ignores the polite one.
 # How long to wait for Sushi's gRPC to start accepting connections.
 GRPC_TIMEOUT = 15.0
+
+# How often `_replay_amp` asks whether Carla's OSC port is up: a local
+# connect, cheap, and the knobs are sent that much sooner (the rig review's
+# C2).
+CARLA_OSC_POLL = 0.05
 
 # The buffer size the rig asks PipeWire for, in samples at the graph rate.
 #
@@ -625,6 +630,15 @@ def write_compiled(name: str, compiled: dict[str, Any], runtime: Path) -> Path:
 SLEEP_LOCK = "sleep-lock"
 SLEEP_LOCK_WHO = "sushi-rig"
 
+# The power hold (Sonny's crackle of 22 Dec): power-profiles-daemon holds
+# the performance profile for as long as the rig is up, and puts back what
+# was set before when it goes (power.py says why and how). The child's name
+# in the state file.
+POWER_HOLD = "power-hold"
+# The rig's children whose exit costs no sound and is no crash: kept apart
+# by the supervisor (`Supervisor.sleep_lock_lost`, `power_hold_lost`).
+HOLDS = (SLEEP_LOCK, POWER_HOLD)
+
 
 def plan_children(
     root: Path,
@@ -635,6 +649,7 @@ def plan_children(
     recorder_socket: Path | None = None,
     quantum: int | None = None,
     sleep_lock: bool = False,
+    power_hold: bool = False,
 ) -> list[dict[str, Any]]:
     """The children to start, in order, as data.
 
@@ -661,6 +676,8 @@ def plan_children(
 
     `sleep_lock` plans the sleep lock first (`SLEEP_LOCK`): logind's block
     on sleep, idle and the lid switch, for as long as the rig is up.
+    `power_hold` plans the power hold next (`POWER_HOLD`): the performance
+    power profile, held for as long as the rig is up.
 
     No tuner: the external one this started first was removed (#262), and a
     tuner in the rig is to replace it (#58, not built yet).
@@ -684,6 +701,24 @@ def plan_children(
             "command": ["systemd-inhibit", "--no-ask-password", "--what=sleep:idle:handle-lid-switch",
                         f"--who={SLEEP_LOCK_WHO}", "--why=a rig is up", "--mode=block",
                         "sleep", "infinity"],
+            "optional": True,
+        })
+
+    if power_hold:
+        # Before the sound too, so the CPU is at speed when it starts.
+        # `powerprofilesctl launch` holds the profile while the command it
+        # runs runs, which never ends by itself; the daemon lets the hold go
+        # when its holder quits however it quits, so `down`, or a rig that
+        # dies, puts back the profile that was set before. Optional, and
+        # never a crash, as the sleep lock: a hold refused (polkit, or no
+        # daemon) leaves a rig that plays and a warning
+        # (`Supervisor.power_hold_lost`, `power.warning`).
+        from .power import HOLD_APP, HOLD_REASON, PERFORMANCE
+
+        children.append({
+            "name": POWER_HOLD,
+            "command": ["powerprofilesctl", "launch", "--profile", PERFORMANCE, "--reason", HOLD_REASON,
+                        "--appid", HOLD_APP, "--", "sleep", "infinity"],
             "optional": True,
         })
 
@@ -863,6 +898,22 @@ def qpwgraph_problem(root: Path) -> str:
     )
 
 
+def qpwgraph_retry_line(attempt: int, status: int | None) -> str:
+    """The agent's log line for one more qpwgraph start (#14). Pure."""
+    return (f"qpwgraph exited (status {status}) within {QPWGRAPH_SETTLE:g} s of starting; "
+            f"starting it again, attempt {attempt} of {QPWGRAPH_ATTEMPTS}")
+
+
+def qpwgraph_kept_problem(statuses: list[int | None]) -> str:
+    """What `up` warns of when qpwgraph stayed up only after a retry: the
+    attempt it took and why the ones before went (#14). Pure."""
+    attempt = len(statuses) + 1
+    which = "the first" if attempt == 2 else f"the first {attempt - 1}"
+    went = ", ".join(str(s) for s in statuses)
+    return (f"qpwgraph stayed up on attempt {attempt} of {QPWGRAPH_ATTEMPTS}: {which} exited "
+            f"(status {went}) within {QPWGRAPH_SETTLE:g} s of starting (#14)")
+
+
 def startup_exit_problem(name: str, returncode: int | None, logs: Path) -> str:
     """What to say about a child that started and then exited before the rig
     was up. The amp gets more, because its absence is a sound, not a silence."""
@@ -881,7 +932,22 @@ def startup_exit_problem(name: str, returncode: int | None, logs: Path) -> str:
             "(a rig the agent started is, and /health's amp_dry says so) "
             "or the amp is restarted"
         )
-    return problem
+    return problem + power_hold_note(name)
+
+
+def power_hold_note(name: str, *, started: bool = True) -> str:
+    """What the power hold's absence means, said with the start's words
+    for it: "" for any other child. `started`: whether `powerprofilesctl`
+    ran at all. Pure."""
+    if name != POWER_HOLD:
+        return ""
+    from .power import GUIDE, SET_BY_HAND
+
+    why = ("power-profiles-daemon refused the hold (polkit allows it only to an active local session) "
+           "or is not running: the log says which" if started
+           else "`powerprofilesctl` is not installed: it comes with power-profiles-daemon")
+    return (f"; the performance power profile is not held, so a laptop in a power-saving mode can "
+            f"crackle ({why}). Run `{SET_BY_HAND}` while playing; see {GUIDE}")
 
 
 def up_summary(config_name: str, state: dict[str, Any]) -> str:
@@ -965,25 +1031,43 @@ def start_children(
     env: dict[str, str],
     logs: Path,
     spawn: Callable[..., subprocess.Popen],
-    start_qpwgraph: Callable[..., "subprocess.Popen | None"],
+    launch_qpwgraph: Callable[..., "subprocess.Popen | None"],
+    keep_qpwgraph: Callable[..., "subprocess.Popen | None"],
     sushi_ready: Callable[["Callable[[], bool] | None"], bool],
     link_problems: Callable[[list, Path, set, bool], list[str]],
     replay_amp: Callable[[dict[str, float]], None],
     on_start: Callable[[str, subprocess.Popen, Path], None] = lambda name, proc, log: None,
     step: Callable[[str], None] = lambda doing: None,
     abandoned: Callable[[], bool] = lambda: False,
+    say: Callable[[str], None] = lambda line: None,
+    qpwgraph_attempts: Callable[[int], None] = lambda attempts: None,
 ) -> tuple[dict[str, subprocess.Popen], list[str], str | None]:
     """Start the planned children, in order, with every check a start makes:
     `(the children started, the problems to warn of, the failure that stopped
     the start or None)`. Blocking.
 
     The one start routine (#29): the forked supervisor runs it in its own
-    process, and the agent runs it in a worker thread with `spawn` and
-    `start_qpwgraph` bound to the group it holds. What a start checks, and in
+    process, and the agent runs it in a worker thread with `spawn`,
+    `launch_qpwgraph` and `keep_qpwgraph` bound to the group it holds. What a start checks, and in
     what order, therefore cannot drift between the two, as it had begun to.
 
-    `on_start` hears each child as it starts, so the agent watches it from the
-    first moment; `step` hears what is being done, for the agent to say what
+    qpwgraph is started first and believed later (the rig review's C2):
+    `launch_qpwgraph` starts one and returns at once, the rest of the rig is
+    started and Sushi's gRPC waited for meanwhile, and then `keep_qpwgraph`
+    waits out what is left of its settle and starts it again if it died. Its
+    1.5 s watch for #14 overlaps the rest of the start instead of coming
+    before it. Its patchbay is activated, so the links of children that came
+    up first are made when it does (from qpwgraph's `-a`; not yet watched on
+    the rig). It is handed on once kept; a start that fails or is abandoned
+    before then hands it on as it is, to be stopped with the rest.
+
+    A qpwgraph started again is said as it is (`say`, a line in the agent's
+    log), and how many attempts it took is handed on once known
+    (`qpwgraph_attempts`, for the play log's start event); one kept after a
+    retry is a warning too, so `up` says it whichever way it ran.
+
+    `on_start` hears each child as it starts (qpwgraph once kept), so the
+    agent watches it from the first moment; `step` hears what is being done, for the agent to say what
     was still running if it gives up waiting; `abandoned` is asked after each
     process starts, and once it says yes nothing more is started, and what was
     started last is stopped (the agent has torn the rest down by then).
@@ -991,6 +1075,8 @@ def start_children(
     root = launch.root
     procs: dict[str, subprocess.Popen] = {}
     problems: list[str] = []
+    # A qpwgraph started and not yet kept: (its plan entry, the process, when).
+    unkept: tuple[dict[str, Any], subprocess.Popen, float] | None = None
 
     def started(name: str, proc: subprocess.Popen, log: Path) -> bool:
         if abandoned():
@@ -1001,29 +1087,39 @@ def start_children(
         on_start(name, proc, log)
         return True
 
+    def given_up(failure: str) -> tuple[dict[str, subprocess.Popen], list[str], str]:
+        # A qpwgraph not kept yet is handed on as it is, to be stopped with
+        # the rest (or killed here, the start being abandoned). One that has
+        # exited already is handed on too, as it was before it was watched
+        # meanwhile: its exit is said with the failure, as part of what went
+        # wrong in that start (`test_a_child_that_exits_during_a_failed_start_
+        # is_the_failures_not_a_crash`).
+        if unkept is not None:
+            started("qpwgraph", unkept[1], logs / "qpwgraph.log")
+        return procs, problems, failure
+
     for child in launch.children:
         if abandoned():
-            return procs, problems, "abandoned"
+            return given_up("abandoned")
         name = child["name"]
         if name == "qpwgraph":
             step("starting qpwgraph, clearing any it finds first")
-            proc = start_qpwgraph(child, root, env, logs)
+            proc = launch_qpwgraph(child, root, env, logs)
             if proc is None:
                 problems.append(qpwgraph_problem(root))
                 continue
-            if not started(name, proc, logs / "qpwgraph.log"):
-                return procs, problems, "abandoned"
+            unkept = (child, proc, time.monotonic())
             continue
         step(f"starting {name}")
         try:
             proc, log = start_child(child, root=root, env=env, logs=logs, spawn=spawn)
         except OSError as exc:
             if child["optional"]:
-                problems.append(f"{name} did not start ({exc})")
+                problems.append(f"{name} did not start ({exc}){power_hold_note(name, started=False)}")
                 continue
-            return procs, problems, f"{name} did not start: {exc}"
+            return given_up(f"{name} did not start: {exc}")
         if not started(name, proc, log):
-            return procs, problems, "abandoned"
+            return given_up("abandoned")
 
     sushi_proc = procs.get("sushi")
     alive = (lambda: sushi_proc.poll() is None) if sushi_proc else None
@@ -1034,9 +1130,37 @@ def start_children(
             if sushi_proc and sushi_proc.poll() is not None
             else f"Sushi's gRPC never came up on {GRPC_HOST}:{GRPC_PORT}"
         )
-        return procs, problems, f"{why} — see {logs / 'sushi.log'}"
+        return given_up(f"{why} — see {logs / 'sushi.log'}")
     if abandoned():
-        return procs, problems, "abandoned"
+        return given_up("abandoned")
+    if unkept is not None:
+        child, proc, since = unkept
+        unkept = None
+        step("keeping qpwgraph: seeing it stay up, and starting it again if it died")
+        statuses: list["int | None"] = []
+
+        def retried(attempt: int, status: "int | None") -> None:
+            statuses.append(status)
+            say(qpwgraph_retry_line(attempt, status))
+
+        kept = keep_qpwgraph(proc, child, root, env, logs, since=since, retried=retried)
+        if not abandoned():  # else the next step may have begun, and the count is its own
+            qpwgraph_attempts(1 + len(statuses))
+        if kept is None:
+            problems.append(qpwgraph_problem(root))
+        else:
+            if statuses:
+                problems.append(qpwgraph_kept_problem(statuses))
+            started("qpwgraph", kept, logs / "qpwgraph.log")  # killed, if given up meanwhile
+        # In the plan's place, as before: the forked supervisor's state file
+        # lists it first (the agent's orders its own, `Held.add`).
+        order = [entry["name"] for entry in launch.children]
+        for name in sorted(procs, key=lambda n: order.index(n) if n in order else len(order)):
+            procs[name] = procs.pop(name)
+    if abandoned():
+        # Given up while qpwgraph was kept (its retries take up to 3 s): no
+        # links to wait for in a rig torn down.
+        return given_up("abandoned")
 
     # A child that starts and *then* exits was, until this check, silent.
     # Popen succeeding only means the binary existed; Carla dying a second
@@ -1142,7 +1266,8 @@ def _supervise(launch: "Launch", *, ready_w: int) -> None:
         # The module's names, looked up now, so a test that stands one in
         # (the real-fork tests do) has it reach the routine.
         procs, problems, failure = start_children(
-            launch, env=env, logs=logs, spawn=spawn_child, start_qpwgraph=start_qpwgraph,
+            launch, env=env, logs=logs, spawn=spawn_child, launch_qpwgraph=launch_qpwgraph,
+            keep_qpwgraph=keep_qpwgraph,
             sushi_ready=sushi_ready, link_problems=link_problems, replay_amp=_replay_amp,
         )
         if failure is not None:
@@ -1179,18 +1304,65 @@ def _machine_record(machine_file: Path | None) -> str | None:
 
 
 def _patchbay_in(children_plan: list[dict[str, Any]], root: Path) -> Path:
-    """The patchbay file qpwgraph was planned with: the argument after `-a`,
-    or the committed file when the plan names none (a stubbed plan in a test,
-    or a qpwgraph started some other way). Pure, and tolerant of a command
-    that is not qpwgraph's real one, because the supervisor's blanket `except`
+    """The patchbay file qpwgraph was planned with: its positional argument
+    (`qpwgraph.patchbay_argument`; `-a` is a flag, `--activated`), or the
+    committed file when the plan names none (a stubbed plan in a test, or a
+    qpwgraph started some other way). Pure, and tolerant of a command that
+    is not qpwgraph's real one, because the supervisor's blanket `except`
     turns any surprise here into a FAIL that tears down a playing rig."""
     for child in children_plan:
         if child.get("name") != "qpwgraph":
             continue
-        command = list(child.get("command") or [])
-        if "-a" in command and command.index("-a") + 1 < len(command):
-            return Path(command[command.index("-a") + 1])
+        named = patchbay_argument([str(a) for a in (child.get("command") or [])])
+        if named is not None:
+            return Path(named)
     return root / "Patchbay" / "rig.qpwgraph"
+
+
+def _wanted_links(patchbay: Path, running: set[str]) -> list:
+    """The links of `patchbay` to look for with the children `running` up:
+    all of them but those to or from a rig node of a child not running
+    (`patchbay.child_of_node`) and those of a child the rig no longer
+    starts (`patchbay.without_retired`). See `_unmade_link_problems`.
+    Raises what reading and parsing the file raise."""
+    from .patchbay import child_of_node, parse_patchbay, without_retired
+
+    def wanted_link(link) -> bool:
+        for node in (link.out_node, link.in_node):
+            child = child_of_node(node)
+            if child and child not in running:
+                return False
+        return True
+
+    return [link for link in without_retired(parse_patchbay(patchbay.read_text())) if wanted_link(link)]
+
+
+def patchbay_links_now(patchbay: Path, running: set[str]) -> dict[str, Any]:
+    """One look at the loaded patchbay's links, with no waiting (the rig
+    review's B2e): `{"linked": True, "missing": []}`, `{"linked": False,
+    "missing": [[out, in], ...]}` naming each link the graph lacks once, by
+    the patchbay's own names for its ports (the aliases saved in the file,
+    which are not always the names `pw-link -l` prints), or
+    `{"linked": None, "missing": [], "problem": why}` when it could not be
+    looked at. The links wanted are `up`'s (`_wanted_links`); what the
+    supervisor asks every `LINKS_EVERY` seconds while a rig plays, since a
+    link dropped while qpwgraph is not running is never made again and the
+    channel it fed is silent. Never raises. Blocking: a `pw-link -l` and a
+    `pw-dump`."""
+    from .patchbay import PatchbayError, live_port_names, read_pw_dump
+    from .qpwgraph import wait_for_links
+
+    try:
+        wanted = _wanted_links(patchbay, running)
+        found = wait_for_links(wanted, lambda: live_port_names(read_pw_dump()), settle=0)
+    except (OSError, ValueError, subprocess.TimeoutExpired, PatchbayError) as exc:
+        return {"linked": None, "missing": [],
+                "problem": f"could not look at {patchbay.name}'s links: {' '.join(str(exc).split())}"}
+    missing: list[list[str]] = []
+    for out_port, in_port in found:
+        if [out_port, in_port] not in missing:  # one port saved under each profile of a device
+            missing.append([out_port, in_port])
+    return {"linked": not missing, "missing": missing}
 
 
 def _unmade_link_problems(
@@ -1203,14 +1375,13 @@ def _unmade_link_problems(
 
     `running` is the rig's own children that are up, by their child names
     ("sushi", "amp", "recorder"). A link is left out when one of its ends is
-    a rig node (`patchbay.rig_node_names`, which are node names: "sushi",
-    "NAM", "Carla", the tap's) whose *node name* is not in `running`. That
-    compares node names with child names, so it does what was meant only
-    where the two agree, which is Sushi alone: a link to Sushi is left out
-    while Sushi is not running, and a link to the amp (`NAM`) is left out
-    always, running or not, so the amp's links are never waited for or said
-    here. That is a bug, filed as #274; the amp's two links are checked on
-    their own (`amp_live.unmade_amp_links`, #246). A link to or from a
+    a rig node (`patchbay.rig_node_names`: "sushi", "NAM", "Carla", the
+    tap's) of a child that is not in `running`, the node taken to its child
+    by `patchbay.child_of_node` ("NAM" and "Carla" are the amp's): a link to Sushi
+    is left out while Sushi is not running, and one to the amp while the
+    amp is not. Until #274 the node's own name was looked for in `running`,
+    so a link to `NAM` was left out always and the amp's links were never
+    waited for or said here. A link to or from a
     child the rig no longer starts (`patchbay.without_retired`) is left out
     too: a patchbay saved when it started the tuner still wires fmit, and
     that link is nothing to wait for or to say. The advice names the
@@ -1218,44 +1389,50 @@ def _unmade_link_problems(
     patchbay's ports come from (`rig_run`, which every run is since the v1
     configs were retired, #218; False is the committed patchbay's advice).
     """
-    from .patchbay import (
-        PatchbayError, _rig_child, live_port_names, parse_patchbay,
-        read_pw_dump, rig_node_names, without_retired,
-    )
+    from .patchbay import PatchbayError, child_of_node, live_port_names, read_pw_dump
     from .qpwgraph import wait_for_links
 
     try:
-        links = parse_patchbay(patchbay.read_text())
-        children = rig_node_names()
-
-        def wanted_link(link) -> bool:
-            for node in (link.out_node, link.in_node):
-                child = _rig_child(node, children)
-                if child and child not in running:
-                    return False
-            return True
-
-        wanted = [link for link in without_retired(links) if wanted_link(link)]
+        wanted = _wanted_links(patchbay, running)
         missing = wait_for_links(wanted, lambda: live_port_names(read_pw_dump()))
     except (OSError, ValueError, subprocess.TimeoutExpired, PatchbayError) as exc:
         return [
             f"could not check whether {patchbay.name}'s links were made ({exc}) — "
             "if a channel is silent, look at the patchbay in qpwgraph"
         ]
-    if not missing:
-        return []
-    shown = ", ".join(f"{a} -> {b}" for a, b in missing[:6])
-    more = f" and {len(missing) - 6} more" if len(missing) > 6 else ""
+    # Each link once: a port saved under each profile of a device is one link
+    # (#344's review). The amp's apart from the rest: a NAM that registers
+    # after the settle is found wired by the agent's look at the amp's links,
+    # which takes its own warning back (`agent.amp_unwired_warning`) and
+    # leaves the others standing.
+    amp_links = {(link.out_port, link.in_port) for link in wanted
+                 if "amp" in (child_of_node(link.out_node), child_of_node(link.in_node))}
+    unique = list(dict.fromkeys(missing))
+    others = [pair for pair in unique if pair not in amp_links]
+    amps = [pair for pair in unique if pair in amp_links]
     advice = (
         "check the device is present and the machine file names its ports"
         if rig_run else
         f"check the device is present, then wire it in qpwgraph and save {patchbay}"
     )
-    return [
-        f"{len(missing)} link(s) in {patchbay.name} were not made: {shown}{more}. "
-        f"A channel whose input is among them is silent while everything looks "
-        f"healthy; {advice}"
-    ]
+    problems = []
+    if others:
+        problems.append(
+            f"{len(others)} link(s) in {patchbay.name} were not made: {_links_shown(others)}. "
+            f"A channel whose input is among them is silent while everything looks "
+            f"healthy; {advice}")
+    if amps:
+        problems.append(
+            f"{len(amps)} of the amp's link(s) in {patchbay.name} were not made: {_links_shown(amps)}. "
+            "The guitar goes in dry, or not at all, while the amp looks healthy; if the amp's "
+            f"wiring is not found made in a moment, {advice}")
+    return problems
+
+
+def _links_shown(pairs: list[tuple[str, str]]) -> str:
+    """Up to six links as `out -> in`, and how many more."""
+    shown = ", ".join(f"{a} -> {b}" for a, b in pairs[:6])
+    return shown + (f" and {len(pairs) - 6} more" if len(pairs) > 6 else "")
 
 
 def _replay_amp(values: dict[str, float], timeout: float = 5.0) -> None:
@@ -1277,7 +1454,7 @@ def _replay_amp(values: dict[str, float], timeout: float = 5.0) -> None:
     while time.monotonic() < deadline:
         if port_is_open("127.0.0.1", CARLA_OSC_PORT):
             break
-        time.sleep(0.2)
+        time.sleep(CARLA_OSC_POLL)
     else:
         raise RuntimeError("Carla's OSC server never came up")
 
@@ -1484,7 +1661,7 @@ def prepare_launch(
     children_plan = plan_children(
         root, config, amp_project=amp_project, patchbay=amp_patch,
         recorder_socket=recorder_socket(), quantum=QUANTUM if quantum is None else quantum,
-        sleep_lock=True,
+        sleep_lock=True, power_hold=True,
     )
 
     return Launch(
