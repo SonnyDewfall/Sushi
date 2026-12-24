@@ -12525,7 +12525,13 @@ bypassed; that the send's gain, read window by window against the added
 channel's own stem, never steps more than 0.35 in 2 ms (Sushi's 10 ms
 ramp is about 0.2, a cut 0.5 or more); that each added channel is in the
 master at unity, exactly one chunk after the playing channel; and that no
-xrun is reported. Its numbers go into a warning. Sushi's JACK frontend
+xrun is reported. Its numbers go into a warning. The run is in JACK's
+freewheel mode, each cycle held to the clock by the recording client: the
+dummy jackd has no realtime scheduling, and a loaded runner would miss
+cycles that are its own, not Sushi's (#212's amp test met it). Checked
+here with a stand-in client under four busy loops at a load of about 15:
+5.003 s of wall time recorded 5.003 s of audio, no xrun while freewheeling,
+and the stand-in's output exact to its input at every frame. Sushi's JACK frontend
 will not start without `/dev/snd/seq`, so `ci/Dockerfile` builds the tuner
 spike's sequencer stand-in (`tool/spikes/tuner/alsa_seq_standin.c`) in a
 stage of its own into `/opt/alsa-seq-standin`, and the test preloads it
@@ -12533,7 +12539,7 @@ into Sushi alone; it delivers no MIDI, so the keyboard connection is made
 and read back but carries nothing. The analysis is tested without Sushi on
 simulated recordings (a clean run passes; a cut, a channel early or a
 period late, a dropout, a channel heard early and an xrun each fail by
-name), and the recorder on this jackd with a stand-in client. Not yet run
+name), and the recorder on a jackd with a stand-in client as above. Not yet run
 against Sushi: Sushi runs only in CI's image, which was not built where
 this was written. Not shown here: PipeWire, the iD14, the laptop's CPU and
 realtime scheduling, and a channel's track deleted while the sound plays.

@@ -39,7 +39,16 @@ What it measures, on the recording:
   the master, against the playing channel's from input 0 to the master. The
   ADR expects one 64-sample chunk (1.3 ms), as a track after the master's is
   read by the master's return a chunk later.
-- **No xrun** reported to this client anywhere in the run.
+- **No xrun** reported while the server freewheels.
+
+**Freewheel, paced.** The dummy jackd runs without realtime scheduling, and
+on a loaded machine a client misses its cycle, which would show here as a
+dropout that is the runner's, not Sushi's (#212's amp test met it). So the
+run is in JACK's freewheel mode, where each cycle waits for every client,
+and this client holds each cycle to the clock, so the gRPC calls land in
+the audio at the times they would. What is measured is what a graph change
+does to the audio, not whether a CI runner keeps time; whether the laptop
+does is for Sonny to run on his rig.
 
 The numbers go into a warning, which CI's log shows: the delays, each ramp's
 largest step, how long each add took.
@@ -435,9 +444,32 @@ class Recorder:
         self.n = 0            # frames recorded
         self.recording = False
         self.full = False
-        self.xruns: list[int] = []
+        self.xruns: list[int] = []   # the frame at each xrun told while freewheeling
+        self.freewheeling = False
+        self.started = threading.Event()
+        self.t0 = 0.0
         self.client.set_process_callback(self._process)
-        self.client.set_xrun_callback(lambda delay: self.xruns.append(self.n))
+        self.client.set_xrun_callback(self._xrun)
+        self.client.set_freewheel_callback(self._freewheel)
+
+    # Both on the client's one notification thread, in the server's order.
+    def _xrun(self, delayed_usecs: float) -> None:
+        if self.freewheeling:
+            self.xruns.append(self.n)
+
+    def _freewheel(self, starting: bool) -> None:
+        self.freewheeling = starting
+        if starting:
+            self.started.set()
+
+    def pace(self) -> None:
+        """Freewheel, held to the clock by this client: each cycle waits
+        until its time has come, and the server waits for every client, so
+        no cycle can be missed however loaded the machine."""
+        self.started.clear()
+        self.client.set_freewheel(True)
+        assert self.started.wait(10), "the JACK server never entered freewheel"
+        self.t0 = time.monotonic() - self.played / SR
 
     def _process(self, frames: int) -> None:
         size = self.noise.shape[1]
@@ -446,6 +478,10 @@ class Recorder:
         for i, port in enumerate(self.outs):
             port.get_array()[:] = self.noise[i, idx]
         self.played += frames
+        if self.freewheeling:
+            ahead = self.t0 + self.played / SR - time.monotonic()
+            if ahead > 0:
+                time.sleep(ahead)
         if not self.recording:
             return
         if self.n + frames > len(self.data):
@@ -548,6 +584,7 @@ def rig_on_jack(tmp_path):
             recorder.client.connect(out, f"sushi:audio_input_{i}")
         for i, into in enumerate(recorder.ins):
             recorder.client.connect(f"sushi:audio_output_{i}", into)
+        recorder.pace()
         time.sleep(0.5)  # links made, the graph settled
         recorder.recording = True
         yield address, recorder, sushi, logs
@@ -555,6 +592,7 @@ def rig_on_jack(tmp_path):
         if recorder is not None:
             recorder.recording = False
             try:
+                recorder.client.set_freewheel(False)
                 recorder.client.deactivate()
                 recorder.client.close()
             except Exception:  # noqa: BLE001 -- stopping anyway

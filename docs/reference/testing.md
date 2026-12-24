@@ -149,8 +149,10 @@ workflows because no single runner has everything:
   master's return, then mutes the send, and asserts that the channel
   already playing never leaves its input by a sample, that each added
   channel comes in and goes out on the send's ramp with no step, and that
-  it reaches the master one 64-frame chunk after the playing channel. Its
-  numbers are a warning at the end of the run. Sushi's JACK frontend will
+  it reaches the master one 64-frame chunk after the playing channel. It
+  runs in JACK's freewheel mode, held to the clock by its own client, so a
+  loaded runner cannot miss a cycle. Its numbers are a warning at the end
+  of the run. Sushi's JACK frontend will
   not start without `/dev/snd/seq`, so the image builds the tuner spike's
   sequencer stand-in into `/opt/alsa-seq-standin`, which the test preloads
   into Sushi alone; it delivers no MIDI. Elsewhere it needs `./sushi`,
