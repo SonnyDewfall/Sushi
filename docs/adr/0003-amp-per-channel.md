@@ -182,7 +182,8 @@ today's rig-level one (`plugin`, `model`, `parameters`).
     port is never wired by position: the rig starts with that amp unwired,
     and the start says `THE AMP IS NOT WIRED` with the reason. The
     guitar's role keeps its old fallback to Sushi's first input, said out
-    loud, for a rig with no machine file.
+    loud. Where the machine file gives it other than one port, the start's
+    warnings say it too, so `up` and the agent show it.
   - **Two inputs never share one amp** (decided by Sonny, 24 Dec). The
     shared amp sits on one role, and only channels on that role use it.
     Nothing mixes two inputs into one NAM. Converting amps on two inputs to

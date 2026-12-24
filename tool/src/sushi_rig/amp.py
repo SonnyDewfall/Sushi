@@ -743,6 +743,10 @@ def summarise_model(described: dict[str, Any], rig_rate: int = RIG_SAMPLE_RATE) 
     return "\n".join(lines)
 
 
+# What `role_port` says of a role of other than one port.
+NOT_ONE_PORT = "and NAM has one input"
+
+
 def role_port(root: Path, machine_file: Path | None = None, role: str | None = None) -> tuple[str | None, str | None]:
     """`(port, None)`: the one physical port the machine file gives `role`
     (the guitar's when None), which an amp is wired from; or `(None, why)`.
@@ -771,7 +775,7 @@ def role_port(root: Path, machine_file: Path | None = None, role: str | None = N
         return None, f"{path.name} has {len(problems)} problem(s), the first being: {problems[0]}"
     ports = machine.role_ports().get(role) or []
     if len(ports) != 1:
-        return None, f"{path.name} gives {role!r} {len(ports)} ports, and NAM has one input"
+        return None, f"{path.name} gives {role!r} {len(ports)} ports, {NOT_ONE_PORT}"
     return ports[0], None
 
 
@@ -885,6 +889,16 @@ def prepare(
         # `machine_file` is the run's, the one `base` was generated from.
         if role == GUITAR_ROLE:
             port, refused = guitar_port(Path(root), machine_file), None
+            if port is None:
+                # The positional fallback, said with the start's warnings
+                # too, not on stderr alone (#417's re-review), where the
+                # machine file gives the guitar other than one port.
+                _, why = role_port(Path(root), machine_file)
+                if why and NOT_ONE_PORT in why:
+                    warnings.append(
+                        f"THE AMP IS WIRED BY POSITION: {why}, so the amp is in front of whatever feeds "
+                        f"Sushi's first input, not the guitar's port. Give {GUITAR_ROLE} one port in the "
+                        "machine file")
         else:
             # Never by position (#128's review, H1): Sushi's first input is
             # the guitar's, and an amp meant for another role guessed onto
