@@ -639,3 +639,30 @@ def test_the_master_alone_is_offered_by_name_and_saved_as_no_groups(browser, set
     expect(p.locator(SAID)).to_contain_text("Saved", timeout=10000)
     assert yaml.safe_load(rig_file(setup_served).read_text())["recording"] == {"groups": []}
     page.close()
+
+
+def test_a_label_cleared_is_sent_as_null_and_taken_off_the_file(browser, setup_served):
+    """#432's review: a label cleared and sent as "" is refused as blank;
+    the screen sends null, which takes it away."""
+    page, p = opened(browser, setup_served)
+    sent = []
+    p.on("request", lambda r: sent.append(r.post_data_json) if r.method == "POST" and r.url.endswith("/machine") else None)
+    p.locator(f'{SETUP} [data-setup="view:devices"]').click()
+    label = p.locator(f'{SETUP} [data-setup="label:Audient iD14:capture_AUX0"]')
+    save = p.locator(f'{SETUP} [data-setup="save"]')
+    label.fill("In 1")
+    label.press("Tab")
+    checked(p)
+    save.click()
+    expect(p.locator(SAID)).to_contain_text("Saved", timeout=10000)
+    assert yaml.safe_load(setup_served.save.machine.read_text())["roles"]["guitar-in"]["label"] == "In 1"
+    label = p.locator(f'{SETUP} [data-setup="label:Audient iD14:capture_AUX0"]')
+    label.fill("   ")
+    label.press("Tab")
+    checked(p)
+    expect(p.locator(SAID)).to_have_attribute("data-setup-said", "ok")
+    save.click()
+    expect(p.locator(SAID)).to_contain_text("Saved", timeout=10000)
+    assert sent[-1]["roles"] == {"guitar-in": {"label": None}}, sent
+    assert "label" not in yaml.safe_load(setup_served.save.machine.read_text())["roles"]["guitar-in"]
+    page.close()
