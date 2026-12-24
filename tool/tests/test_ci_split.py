@@ -192,8 +192,11 @@ def test_conftest_marks_the_tests_that_drive_chromium_and_only_those():
     a mark; a test in test_ui.py that never opens the page stays with the
     quick tests, on every Python."""
     targets = _ui_files()
-    marked = _collect("-m", BROWSER, *targets)
-    unmarked = _collect("-m", f"not {BROWSER}", *targets)
+    # The rig set-up's tests too, which conftest leaves out unless `-m`
+    # names their marker: a browser test among them is marked as any other.
+    every = f"({COMMITTED_RIGS} or not {COMMITTED_RIGS})"
+    marked = _collect("-m", f"{BROWSER} and {every}", *targets)
+    unmarked = _collect("-m", f"not {BROWSER} and {every}", *targets)
     name = lambda ids: {(i.split("::")[0], i.split("::")[-1].split("[")[0]) for i in ids}
     session = ("tests/test_ui.py", "test_the_session_is_read_for_each_processors_plugin_and_track")
     assert session in name(unmarked)
