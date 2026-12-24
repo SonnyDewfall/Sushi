@@ -12593,3 +12593,34 @@ both (`valid_committed() if which == "committed" else []`), a helper that
 computes its key, a read by a child process, and `rig_fixtures.controller_of`,
 which globs the checkout's machines/ rather than the set-up's folder. The
 quick check by id stays, on every leg. *(2026-12-24)*
+
+**Doctor and the page say when the iD14's volume fix is not in place
+(#136).** *Before:* the left-only fault of 12 Nov is cured by two settings
+on the laptop, a WirePlumber rule (`51-id14-soft-volume.conf`) and the
+iD14's `Speaker Playback Volume` stored at 127, and a reinstall or an update
+could undo either with nothing saying so; the guide said doctor did not
+check. *Now:* doctor's `id14-volume`, when the machine file's monitor output
+is on an iD14 and one is attached (its card from the iD14's nodes in
+`pw-dump`), reads the control with `amixer -c iD14 cget` and requires 127
+on all four values, and requires PipeWire to do the iD14's volume in
+software: `api.alsa.soft-mixer` on its device in `pw-dump`, or, where the
+graph does not say, the rule in one of WirePlumber's folders. Either missing
+is a fault that says the right side will be quiet or silent and gives the
+commands from the rule's header. It changes nothing itself. With no iD14 in
+the machine file or none attached it is unchecked. `/health` carries it as
+`agent.id14`, looked at off the loop once a minute as the power profile is,
+and a fault is a line in `warnings`: the desk lights the Engine lamp ("right
+side quiet"), the old page boxes it, and it is never the broken band, whose
+Restart would fix nothing. **Written, not captured:** the `amixer` output
+and the iD14's PipeWire device the tests read (`tests/fixtures/id14/`, whose
+README says from what, and gives the two-minute capture). The capture's
+nodes do not carry `api.alsa.soft-mixer`, so whether the device does is the
+one thing the check rests on that has not been seen. Not yet run on the
+laptop. After its review: the card is named by its id
+(`iD14`), never a number a replug can hand to a laptop's own speaker
+control, in the reading and in the fix; with two iD14s it takes the one the
+monitor output is on, and with two that both answer to its name reads
+neither; the fix is for the rig down and in the guide's order, the rule
+first, the rule's path absolute; the graph is parsed once a look; and no
+test runs the machine's `amixer` or looks in its WirePlumber folders, a
+fake `amixer` first on the PATH showing it. *(2026-12-24)*
