@@ -10,6 +10,7 @@ Why the rig is built the way it is. None of this is needed to play it (the
 | [Quality principles](principles.md) | What "good" means here: the nine principles a change is argued against, and where they disagree |
 | [Where this is going: v2](v2.md) | The direction: a live-first rig that writes its own readable files |
 | [What this project owns](ownership.md) | What other Sushi tools do, and why this one keeps a file as the source of truth |
+| [Setting up inputs, amps and recording](io-setup.md) | #408's design: the desk's screens for this machine's devices and a rig's inputs, tracks and outputs, what each writes, and the API they need. A mock-up, not yet built |
 | [A MIDI rig](midi-rig.md) | The guitar as a MIDI instrument through a Fishman TriplePlay Express: what is known, what is not, and the plan |
 | [Pickup day](pickup-day.md) | The prompt Sonny pastes into Claude Code on the laptop the day the pickup arrives: #284's checks, the machine file, what is still open about synth channels, and a first listen to the shortlisted synths |
 | [The implementation brief](IMPLEMENTATION_BRIEF.md) | The brief the project started from |
