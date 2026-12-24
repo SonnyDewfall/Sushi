@@ -145,8 +145,11 @@ workflows because no single runner has everything:
   The same jackd runs Sushi on JACK for `tests/test_live_add_sushi.py`
   (#400), the probe of adding a channel to a running Sushi (ADR-0002's
   option C1): twenty times it adds a channel over gRPC (a plain one on
-  input 1, or mda JX10 played by a note sent over gRPC), sends it to the
-  master's return, then mutes the send, and asserts that the channel
+  input 1, or mda JX10 played by a note sent over gRPC), points its send at
+  the master's return and bypasses it before its source is connected (a
+  send bypassed with no destination leaves its ramp half-way, and played
+  9 ms into the master once pointed: found by this probe), un-bypasses the
+  send, then mutes it again, and asserts that the channel
   already playing never leaves its input by a sample, that each added
   channel comes in and goes out on the send's ramp with no step, and that
   it reaches the master one 64-frame chunk after the playing channel. It

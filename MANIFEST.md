@@ -12513,10 +12513,10 @@ offline frontend, not on JACK. *Now:* `tests/test_live_add_sushi.py`
 jackd with one channel playing noise on input 0 into the master, and this
 process recording the master and the stems frame for frame. Twenty times,
 on one gRPC connection and with `live.py`'s read-back helpers, it creates
-a track, gives it a source (input 1 and mda Overdrive, or mda JX10 with a
-keyboard connection and a note sent over gRPC, every other time), a send
-created bypassed and pointed at the master's return, and its stem on
-outputs 4 and 5; un-bypasses the send, holds it half a second, bypasses it
+a track and its plugin (mda Overdrive, or mda JX10 every other time), a
+send pointed at the master's return and then bypassed, and its stem on
+outputs 4 and 5, and only then its source (input 1, or for JX10 a keyboard
+connection and a note sent over gRPC); un-bypasses the send, holds it half a second, bypasses it
 again (the removal ADR-0002 proposes) and takes the stem off. It asserts
 that the playing channel's stem is its input, at the gain and lag fitted
 before the first add, at every frame of the run; that nothing of an added
@@ -12539,8 +12539,26 @@ into Sushi alone; it delivers no MIDI, so the keyboard connection is made
 and read back but carries nothing. The analysis is tested without Sushi on
 simulated recordings (a clean run passes; a cut, a channel early or a
 period late, a dropout, a channel heard early and an xrun each fail by
-name), and the recorder on a jackd with a stand-in client as above. Not yet run
-against Sushi: Sushi runs only in CI's image, which was not built where
-this was written. Not shown here: PipeWire, the iD14, the laptop's CPU and
+name), and the recorder on a jackd with a stand-in client as above.
+
+Run here on Sushi 1.3.0 (the release's AppImage, approved by Sonny for
+local tests on 24 Dec; CI's Sushi is still what counts), with Ubuntu's
+mda-lv2 and the stand-in. **It found an ordering fault**, which the first
+order made: a send is created playing, and its 10 ms bypass ramp moves only
+while it has a destination (`send_plugin.cpp`, `should_process() &&
+_destination`). Bypassed before it was pointed at the master, it stayed
+half-way, and once pointed it played the ramp's tail of its source into the
+master before anything un-bypassed it: about 447 frames (9 ms) at -11 to
+-14 dBFS, on every plain channel, in every run. The order is now: point
+the send at the master while the track is silent, bypass it, wait 30 ms
+for the ramp to run out, then connect the source. With that, 12 runs of
+the module in 12 passed under four busy loops (load about 18 on four
+cores), 240 adds and mutes: the playing channel exact at every frame, no
+xrun while freewheeling, every added channel at unity and exactly 64
+frames after the playing channel (input 1 to its own stem 256 frames, as
+input 0 to the playing channel's), the send's largest step in 2 ms 0.21 to
+0.29 coming in and 0.21 to 0.27 going out, against 0.77 to 0.84 for a cut
+in the simulated control. Each gRPC step took 8 to 61 ms. Not yet run in
+CI's image, which was not built where this was written. Not shown here: PipeWire, the iD14, the laptop's CPU and
 realtime scheduling, and a channel's track deleted while the sound plays.
 *(2026-12-24)*

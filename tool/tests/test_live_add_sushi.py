@@ -17,9 +17,10 @@ helpers, each read back until Sushi holds it), twenty times over:
    (ConnectInputChannelToTrack) and mda Overdrive; a synth channel, every
    other one, takes mda JX10 (#407's synth) and a keyboard connection on MIDI
    input 0 (ConnectKbdInputToTrack), and a note held over gRPC.
-3. Its send, created and bypassed before it is pointed at the master's
-   return, so nothing of it is heard yet; then un-bypassed, Sushi's 10 ms
-   ramp in.
+3. Its send, created, pointed at the master's return while the track is
+   silent, then bypassed, and the bypass ramp left to run out before the
+   source is connected (the order matters: see `_add_channel`), so nothing
+   of it is heard yet; then un-bypassed, Sushi's 10 ms ramp in.
 4. Heard for half a second, then removed as the ADR proposes: its send
    bypassed at once (the ramp out), the track left in place until a restart.
 
@@ -117,6 +118,8 @@ MAX_STEP = 0.35
 # periods, then 30 ms for the ramp and its last chunk.
 MARGIN = 3 * PERIOD
 SETTLE = int(0.03 * SR)
+# Time for a send's 10 ms bypass ramp to run out, with a chunk to spare.
+RAMP_OUT_S = 0.03
 # The most frames any path here is searched for: four JACK periods.
 MAX_LAG = 4 * PERIOD
 # What "untouched" means for a sample: float rounding, not a dropout.
@@ -444,6 +447,7 @@ class Recorder:
         self.n = 0            # frames recorded
         self.recording = False
         self.full = False
+        self.stopped_at = 0
         self.xruns: list[int] = []   # the frame at each xrun told while freewheeling
         self.freewheeling = False
         self.started = threading.Event()
@@ -497,8 +501,21 @@ class Recorder:
     def now(self) -> int:
         return self.n
 
+    def stop(self) -> int:
+        """Recording stopped, and the frames recorded once no cycle is still
+        writing: a cycle that began before `recording` went false may be
+        mid-way (the first runs under load read columns a period apart)."""
+        self.recording = False
+        last, deadline = -1, time.monotonic() + 10
+        while self.n != last:
+            assert time.monotonic() < deadline, "the recording would not stop"
+            last = self.n
+            time.sleep(4 * PERIOD / SR)
+        self.stopped_at = last
+        return last
+
     def column(self, name: str):
-        return self.data[:self.n, self.COLUMNS.index(name)].astype(np.float64)
+        return self.data[:self.stopped_at, self.COLUMNS.index(name)].astype(np.float64)
 
 
 def _free_port() -> int:
@@ -633,10 +650,6 @@ def _add_channel(c, live, rigfile, index: int) -> dict:
             c.midi_controller.connect_kbd_input_to_track(track, 0, 0, False), strict=True,
             applied=lambda: any(k.track == track for k in c.midi_controller.get_all_kbd_input_connections())))
     else:
-        for ch in (0, 1):
-            step(f"ConnectInputChannelToTrack {ch}", lambda ch=ch: live._wait(
-                c.audio_routing.connect_input_channel_to_track(track, ch, 1), strict=True,
-                applied=lambda: routed(c.audio_routing.get_input_connections_for_track, track, ch, 1)))
         step("Overdrive", lambda: live.add_live_processor(f"{name}_drive", OVERDRIVE, track, 0, True,
                                                           controller=c))
     step("send", lambda: live._wait(
@@ -644,12 +657,26 @@ def _add_channel(c, live, rigfile, index: int) -> dict:
             name=send, uid=rigfile.SEND_UID, path="", processor_type=info.PluginType.INTERNAL,
             track_id=track, before_processor=0, add_to_back=True),
         strict=True, applied=lambda: live._on_track(c, track, name=send)))
-    step("send bypassed", lambda: live.set_live_bypass(send, True, controller=c))
     send_id = c.audio_graph.get_processor_id(send)
     prop = next(p.id for p in c.parameters.get_processor_properties(send_id) if p.name == "destination_name")
+    # The order matters, and the first runs on Sushi 1.3.0 (24 Dec) showed
+    # why: a send is created playing, and its bypass ramp only moves while it
+    # has a destination (send_plugin.cpp: `should_process() && _destination`).
+    # Bypassed before it was pointed, it stayed half-way, and once pointed
+    # it played 10 ms of its source into the master, fading, before anyone
+    # un-bypassed it: about 447 frames at -11 to -14 dBFS, every plain channel.
+    # So: point it at the master while the track is silent, bypass it, let
+    # the ramp run out on silence, and only then connect the source.
     step("send to the master", lambda: live._wait(
         c.parameters.set_property_value(send_id, prop, rigfile.RETURN), strict=True,
         applied=lambda: c.parameters.get_property_value(send_id, prop) == rigfile.RETURN))
+    step("send bypassed", lambda: live.set_live_bypass(send, True, controller=c))
+    time.sleep(RAMP_OUT_S)
+    if not synth:
+        for ch in (0, 1):
+            step(f"ConnectInputChannelToTrack {ch}", lambda ch=ch: live._wait(
+                c.audio_routing.connect_input_channel_to_track(track, ch, 1), strict=True,
+                applied=lambda: routed(c.audio_routing.get_input_connections_for_track, track, ch, 1)))
     for ch in (0, 1):
         step(f"ConnectOutputChannelFromTrack {ch}", lambda ch=ch: live._wait(
             c.audio_routing.connect_output_channel_from_track(track, ch, 4 + ch), strict=True,
@@ -707,7 +734,7 @@ def test_a_channel_added_live_is_clean_and_a_chunk_late_twenty_times(rig_on_jack
         time.sleep(0.3)
     finally:
         live.close_controller(c)
-    recorder.recording = False
+    recorder.stop()
     alive = sushi.poll() is None
 
     assert not recorder.full, f"the recording ran out at {RECORD_S} s: raise RECORD_S"
