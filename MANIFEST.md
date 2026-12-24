@@ -12506,6 +12506,61 @@ run offline and is unheard. The pickup's port is a placeholder until it
 arrives: docs/reference/machine-file.md, "When the pickup arrives", has the
 lines Sonny adds. No machine file, rig or patchbay changed. *(2026-12-24)*
 
+**qpwgraph's node label is checked against the capture, and against
+qpwgraph's source (#62).** *Before:* the one assumption #62 named, that
+qpwgraph labels a node by `node.description`, falling back to the nick and
+then `node.name`, was in the code as an inference from one device's labels.
+The test of it against the real `pw-dump` (`fixtures/pw-dump-rig.json`)
+asked only whether the saved names were among any of a node's names, so it
+would have passed with the nick first. *Now:* a test takes every `node=`
+label in the patchbay qpwgraph's GUI saved (`fixtures/patchbay-handmade.qpwgraph`)
+whose node is in the capture, four of them, and requires each to be that
+node's description, behind the application name for the tuner's ALSA
+stream. Three of the four have a nick or `node.name` that differs, so the
+test tells the three apart; with the nick put first in `_display_name`, it
+fails on `Audient iD14`. The fallback below the description cannot be seen
+in the capture, since no node qpwgraph saved a label for lacks one. It was
+read instead from qpwgraph's source, `qpwgraph_registry_event_global` in
+`src/qpwgraph_pipewire.cpp` on its main branch, read on 24 Dec 2026: the
+description, else the nick, else `node.name`, else the word "node", with
+`<application.name>/` in front when the application name is set and is not
+the label itself. That is the order the code already used. Which qpwgraph
+version Sonny's laptop runs was not checked. *(2026-12-24)*
+
+**What the tool needs of elkpy's insides is in one place, checked against
+the elkpy installed (#214).** *Before:* closing a connection
+(`live.close_controller`) read and wrote elkpy's notification thread, loop,
+`_async`, `tasks` and `_parent` and each sub-controller's `_parent`; the
+print filter (`live.quiet_elkpy`) gave a list of elkpy's modules a `print`
+of their own; and `live._controller` put `Confirmations` in place of
+`command_responses`. elkpy 1.3.0 offers no public way to do any of the
+three. Their tests use fakes built to 1.3.0's shape, so an elkpy that
+changed would have left them green. *Now:* those reads and writes are
+`elkpy_seam`'s alone, and `live` calls it; nothing else in `tool/src`
+touches a private name of elkpy's or its stubs (searched). At run time the
+seam does less, and never raises, on an elkpy it does not fit.
+`tests/test_elkpy_seam.py` reads the installed elkpy, its objects and its
+source: the version must be one the seam was read against (1.3.0); a real
+connection must have every attribute the seam reads, and once closed must
+be freed with the cyclic collector off; the modules that call `print` must
+be exactly the ones given one; and elkpy must use `command_responses` by
+storing, `.get` and `.pop` alone, the three `Confirmations` overrides. With
+the seam made to leave a back-reference and to miss a printing module, the
+tests fail on both. Run against elkpy 1.4.0 (Python 3.12), they fail two
+ways, recorded in the dependencies page: what a move of the pin would have
+to fit first. The rig container (Python 3.12) found a cycle the seam's test
+names and `disarm` does not reach: a cancelled task of elkpy's keeps its
+`CancelledError`, whose traceback holds `close_controller`'s frame, and so
+the controller, while grpc's call holds the task. `close_controller` now
+takes each cancelled task's error off it once they are done; the test
+fails on 3.12 without that and passes with it, with grpcio 1.85.4 and
+1.86.1 alike, and 3.13 never kept it. And an elkpy the seam does not fit is no
+longer quiet: the first connection of a process says, once, on stderr, an
+elkpy not in the versions it was read against and what of it is missing,
+and /health carries it (`agent.elkpy`), since a close the seam cannot finish
+leaves a connection's descriptors behind. Like every elkpy test they skip without elkpy, and CI's 3.14
+leg and the rig container fail on such a skip. *(2026-12-24)*
+
 **An amp per channel (#128), part 1: how to host more than one NAM.** *Before:*
 one amp per rig, in one Carla, named `NAM` and set over OSC port 22752 as
 plugin 0. Nobody knew what a second Carla would do. *Now:* a spike
