@@ -12451,3 +12451,38 @@ in PR #198 on 2026-11-20: the multiarch folder among `add`'s and
 the check before Sushi starts, and a test of a bundle only in the multiarch
 folder. A dated note at its top says so. Its text is otherwise as Sonny
 wrote it, file and line numbers of 19 Nov included. *(2026-12-22)*
+
+**Many channels: the spike, the architecture page and the first ADRs
+(#400).** *Before:* a rig had at most three channels, because the compiler
+gives the master and every channel's stem two of Sushi's eight outputs. A
+fourth channel was refused, and every add or remove was a restart. Nothing
+said whether either limit was Sushi's or ours. *Now:* the spike's answers
+are in `docs/design/channels.md`, each marked as measured, read from source
+(with file and line) or unknown. The findings:
+
+- The eight is a constant in Sushi 1.3.0 (`base_audio_frontend.h:27`). No
+  config or option reaches it, so raising it is a rebuild.
+- The three-channel limit is ours: a channel without a stem plays through
+  the master, as the tuner's track already does with no output.
+- Over gRPC, Sushi 1.3.0 can create a track, its plugins, its send and its
+  MIDI connection while it plays, but adds no audio or MIDI port. A track
+  added live runs after the master, so read from source it is one 64-sample
+  chunk late in the mix until a restart.
+- The master is recorded from its own output, so a master-only recording
+  needs no output of its own.
+
+Sonny's notes of 24 Dec are options in the page: a recording panel, a live
+mode with no stems, and one recording of everything. The page recommends
+stems chosen by how a rig records, then live add for synth channels after a
+probe, and no rebuild for now. `docs/adr/` is new: what an ADR is here, the
+template, the statuses and an index. ADR-0001 (recording decisions as ADRs)
+is Accepted by Sonny. ADR-0002 (many channels) is Proposed, its decision
+left open for him. The diagrams are Mermaid in the Markdown, and each was
+rendered with mermaid-cli (`tool/spikes/channels/render_mermaid.py`, kept
+with a README). Mermaid's C4 diagrams parsed but rendered with labels over
+boxes, so the C4 views are flowcharts in C4's style; the design index says
+how diagrams are kept. **Not measured:** CPU and live adds. The Sushi
+AppImage could not be fetched into this container (the download was refused
+with HTTP 403), so the CPU figures are earlier measurements, the totals are
+estimates, and no live add was run. No code, rig file or machine file
+changed. *(2026-12-24)*
