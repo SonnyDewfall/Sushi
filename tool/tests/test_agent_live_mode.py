@@ -435,3 +435,116 @@ def test_live_mode_on_whose_file_could_not_be_written_says_so_where_a_take_is_re
     (_, on), (status, start) = calls(agent, ON, START)
     assert status == 409 and "could not be written" in start["reason"]
     assert start["reason"].startswith(LIVE_MODE_REFUSAL)
+
+
+# --------------------------------------------------------------------------- #
+# #420's review: its Lows, and the mutants that lived
+# --------------------------------------------------------------------------- #
+
+@pytest.mark.parametrize("how", ["mode", "child"])
+def test_live_mode_is_refused_beside_a_run_still_holding_the_retired_panel(root, how):
+    """The panel's own record bar records outside the agent, so live mode on
+    beside it would say recording is off while it may not be: 409 `panel`,
+    restart the rig first; live mode left off, and nothing written. Off is
+    never refused."""
+    agent, world, link, path = kept_agent(root)
+    if how == "mode":
+        world.state["mode"] = "panel"
+    else:
+        world.state["children"]["open-stage-control"] = 4300
+    (status, said), (_, mode), (off_status, off) = calls(agent, ON, MODE, OFF)
+    assert status == 409 and said["code"] == "panel", said
+    assert "restart it" in said["reason"] and said["reason"].endswith("then turn live mode on")
+    assert mode["live"] is False and not path.exists()
+    assert link.asked == [], "nothing asked of a recorder beside the panel's"
+    assert off_status == 200 and off["live"] is False
+
+
+def test_an_off_that_could_not_be_written_says_the_next_agent_starts_in_live_mode_again(root, monkeypatch):
+    """The file still says on, so the next agent does start in live mode:
+    said outright, not "as that file says"."""
+    from sushi_rig import state as state_module
+
+    agent, _, _, path = kept_agent(root)
+    (status, _), = calls(agent, ON)
+    assert status == 200 and json.loads(path.read_text())["live"] is True
+
+    def refusing(target, text):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(state_module, "write_atomically", refusing)
+    (status, off), = calls(agent, OFF)
+    assert status == 200 and off["live"] is False and off["kept"] is False
+    assert off["problem"].endswith("so the next agent starts in live mode again"), off["problem"]
+    monkeypatch.undo()
+    again, _, _, _ = kept_agent(root)
+    assert again.live_mode is True, "and so it does"
+
+
+def test_a_recorder_refusing_the_live_arm_for_another_reason_is_said_in_its_own_words(root):
+    """Only `bad_request` is the older recorder's refusal of `live`: any
+    other refusal is given as the recorder said it, with no guess at its age."""
+    agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+    asked = link.ask
+
+    def failing(request, timeout):
+        if request["op"] == "arm" and "live" in request:
+            link.asked.append(request)
+            return {"ok": False, "code": "failed", "reason": "the keep engine would not stop"}
+        return asked(request, timeout)
+
+    link.ask = failing
+
+    async def test(client):
+        assert (await agent.keep_arm())["keep"]["state"] == "filling"
+        await client.post("/live-mode", json={"live": True})
+        answer = await agent.keep_arm()
+        assert answer["code"] == "failed"
+        mode = await (await client.get("/live-mode")).json()
+        assert mode["live"] is True
+        assert "failed: the keep engine would not stop" in mode["problem"]
+        assert "older than this agent" not in mode["problem"] and "Restart the rig" not in mode["problem"]
+        assert "is not known" in mode["problem"]
+
+    against(agent, test)
+
+
+def test_a_status_that_times_out_where_no_take_can_start_leaves_live_mode_off(root):
+    """K8: a recorder the state file names, asked whether it holds a take
+    where none can be started from here, and not answering: 502
+    `take_running`, live mode left off, nothing written."""
+    from sushi_rig.recorder_process import RecorderTimeout
+
+    agent, world, link, path = kept_agent(root)
+    world.state.pop("rig")
+
+    def timing_out(request, timeout):
+        link.asked.append(request)
+        raise RecorderTimeout("the recorder did not answer a status within 2 s")
+
+    link.ask = timing_out
+    (status, said), (_, mode) = calls(agent, ON, MODE)
+    assert status == 502 and said["code"] == "take_running", said
+    assert "did not say whether it holds one" in said["reason"]
+    assert mode["live"] is False and not path.exists()
+    assert [r["op"] for r in link.asked] == ["status"]
+
+
+def test_a_recorder_named_but_down_where_no_take_can_start_lets_live_mode_on(root):
+    """K13: the state file names a recorder that no longer answers (gone
+    with Sushi, say): none is holding a take, so live mode goes on, with
+    nothing stopped."""
+    from sushi_rig.recorder_process import RecorderDown
+
+    agent, world, link, path = kept_agent(root)
+    world.state.pop("rig")
+
+    def down(request, timeout):
+        link.asked.append(request)
+        raise RecorderDown("nothing listens on the recorder's socket")
+
+    link.ask = down
+    (status, on), = calls(agent, ON)
+    assert status == 200 and on["live"] is True and "stopped" not in on, on
+    assert [r["op"] for r in link.asked] == ["status"]
+    assert json.loads(path.read_text())["live"] is True

@@ -12700,3 +12700,17 @@ would not see the first's live mode. The three lock races the review found
 untested (the switch under the record lock, Keep that's second check, the
 arm loop woken on a change) each have a test that holds the recorder's
 keep or stop and fires the other request meanwhile. *(2026-12-24)*
+
+**Live mode's Lows (#420's review).** *Before:* live mode could be turned on
+beside a run still holding the retired Open Stage Control panel, whose own
+record bar records outside the agent; an off that could not be written said
+"the next agent starts as that file says", where the file still said on; and
+any refusal of the live arm was said to be a recorder older than the agent.
+*Now:* turning it on beside such a run is `409 panel`, restart the rig
+first, with live mode left off and nothing written; an off that could not be
+written says the next agent starts in live mode again (tested: it does);
+only `bad_request` is said to be the older recorder, and any other refusal
+is given in the recorder's own words. Two mutants that lived are pinned: a
+recorder the state file names that times out on its status leaves live mode
+off (`502 take_running`), and one that is down lets it go on. Against the
+stand-in recorder and Sushi only; not run on the rig. *(2026-12-24)*

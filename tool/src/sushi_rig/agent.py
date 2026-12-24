@@ -6981,8 +6981,9 @@ class Agent:
         or without a rig up. Answers `{"ok", "was", **live_mode_status(),
         "stopped"?}`: `stopped` the answer of the take finished to turn it
         on (`_finish_take`), when one was recording. 400 for any other body;
-        502 `take_running` when a take could not be confirmed stopped, live
-        mode left off. Not an Undo step, and not refused while a lifecycle
+        409 `panel` turning it on beside a run holding the retired panel,
+        whose record bar is not the agent's; 502 `take_running` when a take
+        could not be confirmed stopped, live mode left off. Not an Undo step, and not refused while a lifecycle
         command runs: it changes nothing of the rig."""
         body = await self._json_body(request)
         if not isinstance(body, dict) or set(body) != {"live"} or not isinstance(body["live"], bool):
@@ -6997,6 +6998,13 @@ class Agent:
         said: dict[str, Any] = {}
         async with self._record_lock:
             if want and not was:
+                # A run still holding the retired panel: its own record bar
+                # records outside the agent, so live mode on beside it would
+                # say recording is off while it is not (#420's review).
+                state = await asyncio.to_thread(self.switching.read_state) or {}
+                refused = panel_run_refusal(state, "turn live mode on")
+                if refused is not None:
+                    raise _conflict(*refused)
                 stopped = await self._stop_for_live_mode(origin)
                 if stopped is not None:
                     if not stopped.get("ok") and not stopped.get("stopped"):
@@ -7063,8 +7071,12 @@ class Agent:
             path.parent.mkdir(parents=True, exist_ok=True)
             write_atomically(path, text)
         except Exception as exc:  # noqa: BLE001 -- said: the agent holds it either way
-            word = "on" if on is not None else "off"
-            return (f"live mode is {word}, but {path} could not be written ({type(exc).__name__}: {exc}), so the "
+            if on is None:
+                # The file still says on, or cannot be read, which is on too
+                # (`_live_mode_init`): said outright (#420's review).
+                return (f"live mode is off, but {path} could not be written ({type(exc).__name__}: {exc}), so "
+                        "the next agent starts in live mode again")
+            return (f"live mode is on, but {path} could not be written ({type(exc).__name__}: {exc}), so the "
                     f"next agent starts as that file says")
         return None
 
@@ -13151,9 +13163,14 @@ class Agent:
             said = answer if isinstance(answer, dict) else {}
             why = said.get("reason") or repr(answer)
             reason = f"the recorder refused the arm ({said.get('code') or 'no code'}: {why})"
-            if live:
+            if live and said.get("code") == "bad_request":
                 reason = (f"live mode is on, but {reason}, so a keep buffer it armed before is still held: it is "
                           "older than this agent. Restart the rig to let it go")
+            elif live:
+                # Not the older recorder's refusal (#420's review): its own
+                # reason, and no guess at why.
+                reason = (f"live mode is on, but {reason}, so whether a keep buffer it armed before is let go "
+                          "is not known")
             self._keep_sent_on = True
             self._keep_armed = {"state": "error", "reason": reason, "live": live}
             return answer
