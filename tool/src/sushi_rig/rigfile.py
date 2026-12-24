@@ -93,8 +93,12 @@ load tracks".
 
 A rig with recording groups (#400) has no stem per channel, so its outputs
 are two for the master and two per group, at most three groups, whatever its
-channels; its channels are held by the inputs alone (with Sushi's 32 tracks
-far above them). See "Recording groups".
+channels. Its channels are held by the inputs, and by Sushi's 32 tracks
+(`MAX_TRACKS`): a synth channel takes no input, so a rig of them would
+otherwise be held by nothing, and Sushi 1.3.0 fails to load 33. A rig's
+tracks are its channels, the tuner's where it has one, each group's and the
+master's, and one that needs more is refused with that sum. See "Recording
+groups".
 
 ## Recording groups
 
@@ -121,7 +125,9 @@ send's prefix, so it follows the rule takes and configs already use
 (`save.NAME_PATTERN`). `master`, `master_return`, `master_limiter`, `tuner`,
 `guitar_tuner`, `<channel>_send` and `<channel>_send_r` belong to the compiler, and in a rig with recording
 groups so do `group_<name>`, `group_<name>_return` and `group_<name>_send`; a name that would collide with one is
-refused by name.
+refused by name. A group's name follows the same rule itself, and its
+longest name, `group_<name>_return`, must still fit it: at most 51
+characters.
 """
 
 from __future__ import annotations
@@ -137,6 +143,9 @@ from . import stereo
 from .amp import AMP_CHANNEL_NAME_MAX, ENGINE_PREFIX as AMP_ENGINE_PREFIX
 from .emit import PARAMETER_DECIMALS
 from .save import NAME_PATTERN
+
+# The most characters `NAME_PATTERN` takes: a first and up to 63 more.
+_NAME_MAX = 64
 from .spec import PluginSpec, RigSpec, TrackSpec, looks_like_rig_file  # noqa: F401 (re-exported)
 
 KIND = "rig"
@@ -1199,6 +1208,12 @@ def tuner_track(channel: "Channel") -> TrackSpec:
 GROUP_PREFIX = "group_"
 # The master and three groups fill Sushi's outputs.
 MAX_GROUPS = MAX_FRONTEND_CHANNELS // 2 - 1
+# Sushi's engine holds 32 tracks (`MAX_TRACKS` in audio_engine.cpp, as 1.3.0
+# has it): a config of 33 fails to load. A compiled rig's tracks are its
+# channels, the tuner where it has one, each recording group's and the
+# master's, and `check_rig` counts them, so whatever reads a layout (the
+# set-up screens' check, #408) has the compiler's count and words.
+MAX_TRACKS = 32
 
 
 def group_track(group: str) -> str:
@@ -1253,10 +1268,36 @@ def is_group_track(track: Any, groups: Collection[str] | None = None) -> bool:
     return not inputs and [name_of(p) for p in (plugins or [])] == [group_return(group), group_send(group)]
 
 
-def is_group_chain(track: str, chain: Any) -> bool:
+def is_group_chain(track: str, chain: Any, *, ordered: bool = True) -> bool:
     """Whether `track`, with `chain` its processors by name as a running
-    rig's are read, is a recording group's track (#400)."""
-    return is_group_track({"name": track, "plugins": list(chain) if isinstance(chain, (list, tuple)) else None})
+    rig's are read, is a recording group's track (#400). Not `ordered`: the
+    processors in any order, as a read that lists them by name gives them."""
+    if not isinstance(chain, (list, tuple, set, frozenset)):
+        return False
+    if not ordered:
+        group = track[len(GROUP_PREFIX):] if isinstance(track, str) and track.startswith(GROUP_PREFIX) else None
+        return group is not None and set(chain) == {group_return(group), group_send(group)} and len(chain) == 2
+    return is_group_track({"name": track, "plugins": list(chain)})
+
+
+def without_groups(reading: dict[str, Any]) -> dict[str, Any]:
+    """A `/live` answer without the recording groups' tracks or their
+    processors (#400): the compiler's, and no channel, so the rack and the
+    mixer never draw one as a strip. As `tuner.without_tuner` leaves out the
+    tuner's. Pure."""
+    tracks = reading.get("tracks")
+    if not isinstance(tracks, dict):
+        return reading
+    groups = {name for name, chain in tracks.items() if is_group_chain(name, chain)}
+    if not groups:
+        return reading
+    hidden = groups | {p for name in groups for p in tracks[name]}
+    out = dict(reading)
+    for key in ("processors", "parameter_info", "tracks", "mix"):
+        value = out.get(key)
+        if isinstance(value, dict):
+            out[key] = {name: v for name, v in value.items() if name not in hidden}
+    return out
 
 
 def is_tuner_track(track: Any) -> bool:
@@ -1491,10 +1532,19 @@ def _parse_recording(raw: Any, problems: list[str]) -> Recording | None:
         return None
     names: list[str] = []
     for group in groups:
-        if not isinstance(group, str) or not NAME_PATTERN.fullmatch(group_track(group)):
+        if not isinstance(group, str) or not NAME_PATTERN.fullmatch(group):
             problems.append(
-                f"recording: group {group!r} must be a name that, after {GROUP_PREFIX!r}, matches "
-                f"{NAME_PATTERN.pattern}: it is its track's name and its stem's file name in a take"
+                f"recording: group {group!r} must be a name that matches {NAME_PATTERN.pattern}: "
+                f"it names its track ({group_track('<name>')}) and its stem's file name in a take"
+            )
+        elif not NAME_PATTERN.fullmatch(group_return(group)):
+            # The longest name made from it: the track, the send and the stem
+            # are shorter, so this one holding the pattern holds them all.
+            longest = group_return(group)
+            problems.append(
+                f"recording: group {group!r} is too long: its return is {longest!r}, "
+                f"{len(longest)} characters, and a name has at most {_NAME_MAX}, so a group's name "
+                f"has at most {_NAME_MAX - len(group_return(''))}"
             )
         elif group in names:
             problems.append(f"recording: group {group!r} appears twice")
@@ -1830,9 +1880,29 @@ def shared_amp(raw: dict[str, Any], keep: str | None = None, *,
     return rig, notes
 
 
+def track_count(rig: Rig) -> dict[str, int]:
+    """The tracks `compile_rig` makes of `rig`, by kind: its channels, the
+    tuner (1 where a channel is on the guitar's role, else 0), the recording
+    groups and the master. Pure."""
+    return {
+        "channels": len(rig.channels),
+        "tuner": 1 if tuner_channel(rig) is not None else 0,
+        "groups": len(rig.recording.groups) if rig.recording is not None else 0,
+        "master": 1,
+    }
+
+
 def check_rig(rig: Rig) -> list[str]:
     """Names and the channel ceiling. Every problem, with the arithmetic."""
     problems = []
+    counts = track_count(rig)
+    if sum(counts.values()) > MAX_TRACKS:
+        room = MAX_TRACKS - counts["tuner"] - counts["groups"] - counts["master"]
+        problems.append(
+            f"the rig needs {sum(counts.values())} tracks ({counts['channels']} channels + "
+            f"{counts['tuner']} for the tuner + {counts['groups']} recording groups + 1 master) "
+            f"and Sushi holds {MAX_TRACKS}: with this tuner and these groups, a rig has at most {room} channels"
+        )
     if isinstance(rig.host, dict) and rig.host.get("midi_inputs") is not None:
         # `compile_rig` raises it to hold the MIDI map's port. Here rather
         # than in `parse_rig`, so a Rig built any other way meets the same

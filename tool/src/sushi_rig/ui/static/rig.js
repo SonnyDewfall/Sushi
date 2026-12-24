@@ -694,11 +694,22 @@ export function primaryControls(panel) {
 // with its plugin, so a unit's neighbours here are the neighbours a move
 // steps past. `chain` keeps Sushi's whole chain, copies included, because
 // the agent's log records chains that way.
+// A recording group's track (#400), as rigfile.is_group_track tells one: a
+// name of the compiler's and a chain of its return and then its send.
+export const GROUP_PREFIX = "group_";
+export function isGroupTrack(track, chain) {
+  return typeof track === "string" && track.startsWith(GROUP_PREFIX) && Array.isArray(chain)
+    && chain.length === 2 && chain[0] === track + "_return" && chain[1] === track + SEND_SUFFIX;
+}
+
 export function rackModel(live, plugins, profiles) {
   const info = (live && live.parameter_info) || {};
   const processors = (live && live.processors) || {};
   const tracks = [];
   for (const [track, chain] of Object.entries((live && live.tracks) || {})) {
+    // A recording group's track (#400) is the compiler's and no channel: the
+    // agent leaves it out of /live, and a reading that has one gets no strip.
+    if (isGroupTrack(track, chain)) continue;
     const units = [];
     let send = null, ret = null, limiter = null;
     for (const name of chain) {
