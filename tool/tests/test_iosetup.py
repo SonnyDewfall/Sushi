@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 import yaml
 from rig_fixtures import FROZEN as RIGS
-from rig_fixtures import FROZEN_LAPTOP
+from rig_fixtures import FROZEN_LAPTOP, FROZEN_SYNTH_MACHINE, FROZEN_SYNTH_RIG
 
 from sushi_rig import iosetup
 from sushi_rig.machine import LABEL_MAX, MachineSpec
@@ -318,6 +318,18 @@ def test_a_rig_that_fits_shows_which_input_and_output_each_track_takes(tmp_path)
     assert layout["limits"] == {"inputs": 8, "outputs": 8, "tracks": 32}
     assert [(t["name"], t["source"]) for t in layout["tracks"]] == [
         ("guitar", "guitar-in"), ("vocal", "vocal-in"), ("tuner", "guitar-in"), ("master", None)]
+
+
+def test_a_synth_channel_takes_a_track_and_its_stem_but_no_sushi_input(tmp_path):
+    # #286: a channel played by the pickup is fed MIDI, not one of Sushi's 8 inputs.
+    raw = yaml.safe_load(Path(FROZEN_SYNTH_RIG).read_text())
+    laid = iosetup.check_layout(raw, Path(FROZEN_SYNTH_MACHINE).read_text(), checkout_root(), tmp_path)
+    assert laid["ok"], laid["refused"]
+    layout = laid["layout"]
+    assert [row["tracks"] for row in layout["inputs"]] == [["guitar"], [], [], [], [], [], [], ["tuner"]]
+    assert layout["counts"] == {"inputs": 2, "outputs": 8, "tracks": 5}
+    assert [(t["name"], t["inputs"]) for t in layout["tracks"] if t["name"] in ("pad", "bass")] == [
+        ("pad", []), ("bass", [])]
 
 
 def test_a_rig_past_sushis_outputs_is_refused_in_the_compilers_words(tmp_path):
