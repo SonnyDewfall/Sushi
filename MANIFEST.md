@@ -12642,3 +12642,29 @@ passed 200 in 200 under load after. The rig's own processes have no such
 wait: the recorder looks at its stop flag every 0.2 s, and the
 supervisor's `HOLDER` leaves SIGINT and SIGTERM to the kernel.
 *(2026-12-24)*
+
+**A prompt for the day the pickup arrives (#284).** *Before:* the checks the
+TriplePlay Express needs on its first day were three lists in different places:
+#284's day-it-arrives steps, the machine file's steps for adding an
+instrument, and what synth channels (#286) leave open until a real pickup
+plays. Nothing joined them into one run Sonny could start. *Now:*
+`docs/design/pickup-day.md` is one ready-to-paste prompt for a Claude Code
+session on the laptop, in #207's shape: what to read, the rules, the parts,
+and what to send back in `~/pickup-day-writeup.md`. The parts are:
+- the plug-in checks, in factory and Hardware Mode;
+- the bend range worked out from what the pickup sends;
+- the Fishman setup on Windows, which Sonny does, and whether it survives an
+  unplug;
+- the `pickup:` lines for Sonny to add, then `machine check` and `doctor`;
+- a rig for each synth of the #289 shortlist, in order (string-machine, the
+  spike's plucked string, mda JX10 in Poly mode), checking the agent's link
+  to Sushi's second input, per-string bends, CC 7 and Program Change
+  isolation, an unplug, and Sonny's ear;
+- optionally, Sushi run by hand for one track taking audio and MIDI and for
+  a raw connection.
+It takes no figure from a render: bend ranges, CPU and latency are measured
+on the laptop, the latency from a take's stems. It changes nothing in
+`~/Sushi` except, if Sonny agrees, the spike's rig files in `config/rigs/`,
+because `up` starts rigs only from there. It builds nothing and copies no
+plugin without asking. Each part saves the writeup, so the day can be split.
+Not run. *(2026-12-24)*
