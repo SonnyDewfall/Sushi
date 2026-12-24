@@ -1233,7 +1233,8 @@ def test_an_undo_sushi_refuses_marks_the_running_config_unconfirmed(served):
     assert midi_of_midi_route(served)["behind"]["unconfirmed"] == said
 
 
-def test_a_remove_that_fails_taking_nothing_off_is_not_connected_again(served):
+@pytest.mark.parametrize("whole", [False, True], ids=["exact", "whole-numbers"])
+def test_a_remove_that_fails_taking_nothing_off_is_not_connected_again(served, whole):
     """#233 (3): taking a mapping off live, the disconnect fails and Sushi
     still has the mapping. The undo connected it again, and Sushi 1.3.0
     connects a second of the same (`MidiDispatcher::connect_cc_to_parameter`
@@ -1241,6 +1242,9 @@ def test_a_remove_that_fails_taking_nothing_off_is_not_connected_again(served):
     config says one. Sushi's list, read before the undo, says it is still
     there, so it is left as it is: one, and Sushi known."""
     sushi = LiveCC(served.rig)
+    # As Sushi 1.3.0 lists them, a volume's fractional ranges read as 0-0:
+    # still there by `cc_held_as`, not by `cc_same` (#424's review).
+    sushi.whole = whole
     listening(served)
     assert assign(served, control="pedal", volume="vocal")[1]["how"] == "live"
     running_before = json.loads(json.dumps(served.save.config))
@@ -1286,6 +1290,41 @@ def test_a_remove_that_fails_with_sushis_list_unreadable_is_left_and_not_known(s
     assert sushi.calls == [("connect", "vocal_send", 7), ("disconnect", "vocal_send", 7)], sushi.calls
     said = served.save.config.get(MIDI_UNCONFIRMED)
     assert said and "came off is not known" in said and "Sushi did not answer" in said, said
+
+
+def test_a_remove_that_fails_where_sushi_lists_an_unnamed_mapping_on_its_cc_is_left_and_not_known(served):
+    """#424's review (L1): Sushi's list names a parameter it cannot read
+    "parameter N" (`live.read_live_cc`), so the mapping still on may list
+    so, and not match by name. One on the same CC, input and channel that
+    is unnamed is not reconnected over: it is left, and said not known."""
+    from sushi_rig.rigfile import MIDI_UNCONFIRMED
+
+    sushi = LiveCC(served.rig)
+    listening(served)
+    assert assign(served, control="pedal", volume="vocal")[1]["how"] == "live"
+    sushi.disconnect_fails = "Sushi refused the disconnect"
+    named = sushi.read
+    sushi.read = lambda controller: [dict(m, parameter_name="parameter 3") for m in named(controller)]
+    served.rig.cc_connections = sushi.read
+    status, body = assign(served, control="pedal", none=True)
+    assert status == 200 and body["how"] == "restart", body
+    assert sushi.calls == [("connect", "vocal_send", 7), ("disconnect", "vocal_send", 7)], sushi.calls
+    said = served.save.config.get(MIDI_UNCONFIRMED)
+    assert said and "came off is not known" in said and "parameter 3" in said, said
+
+
+def test_an_unnamed_mapping_is_alike_only_on_the_same_cc_input_and_channel():
+    from sushi_rig.agent import cc_unnamed_alike
+
+    m = {"plugin_name": "vocal_send", "parameter_name": "gain", "cc_number": 7, "port": 0, "channel": "all",
+         "min_range": 0.5, "max_range": 0.8, "mode": "absolute"}
+    assert cc_unnamed_alike(m, dict(m, parameter_name="parameter 3"))
+    assert cc_unnamed_alike(m, dict(m, plugin_name="processor 12"))
+    assert not cc_unnamed_alike(m, dict(m)), "named: `cc_held_as` says"
+    assert not cc_unnamed_alike(m, dict(m, parameter_name="parameter 3", cc_number=11))
+    assert not cc_unnamed_alike(m, dict(m, parameter_name="parameter 3", port=1))
+    assert not cc_unnamed_alike(m, dict(m, parameter_name="parameter 3", channel=2))
+    assert not cc_unnamed_alike(m, dict(m, parameter_name="parameter 3x"))
 
 
 def test_sushis_list_of_whole_number_ranges_is_read_as_sushi_writes_it():

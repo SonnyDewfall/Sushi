@@ -1518,24 +1518,56 @@ _MADE: dict[tuple[tuple[int, int], tuple[int, int]], int | None] = {}
 _MADE_LOCK = threading.Lock()
 
 # The pedals whose link asked for was taken down by hand, by the pedal's
-# port name, each with the Sushi it was taken down from, `(client, pid)`
-# (#233): the process's, as `_MADE` is, so a port opened again (a read
-# error's reopen, a refresh restarting a listener) leaves it down while
-# that Sushi runs. A Sushi of another client number, or of another process
-# at the same number, is the next one, and is linked.
-_BY_HAND: dict[str, tuple[int, int | None]] = {}
+# port name, each with the Sushi input it was taken down from, that Sushi's
+# pid and the port that saw it (#233): the process's, as `_MADE` is, so a
+# port opened again (a read error's reopen, a refresh restarting a
+# listener) leaves it down while that Sushi runs. Another Sushi, at another
+# number or of another process at the same one, is the next, and is linked.
+# A pid not known, either side, is not the same Sushi but to the port that
+# saw it (#424's review): a hold is lifted where in doubt, so with no pid
+# from ALSA it is the port's, as before #233. `clear_by_hand` lifts every
+# hold: the agent calls it on `up`, a restart and a switch, which make the
+# link again (a refresh keeps them).
+_BY_HAND: dict[str, tuple[tuple[int, int], int | None, int]] = {}
+
+# Which listeners' ports may still record a hold: the agent's `retire_ports`
+# at each stop of its listeners moves this on, and a port opened before it,
+# its thread left reading past the stop, no longer records one (#424's
+# review). Its links are still read, and its own record of them kept.
+_ERA = 0
+
+
+def clear_by_hand() -> None:
+    """Lift every hold on a link taken down by hand: the next port opened
+    links its pedal as asked. For `up`, a restart and a switch. The ports
+    open now are retired with it (`retire_ports`), so none of them records
+    a hold after it."""
+    global _ERA
+    with _MADE_LOCK:
+        _ERA += 1
+        _BY_HAND.clear()
+
+
+def retire_ports() -> None:
+    """The ports open now are past their listener's stop: none of them
+    records a hold from here on."""
+    global _ERA
+    with _MADE_LOCK:
+        _ERA += 1
 
 
 def _same_sushi(was: int | None, now: int | None) -> bool:
-    """Whether two pids, of one client number, are one Sushi: unknown on
-    either side reads as the same, the address being all there is."""
+    """Whether a link the agent made to a Sushi of pid `was` is to the
+    Sushi of pid `now` at the same number: unknown on either side reads as
+    the same, the address being all there is (`_MADE`). Pure."""
     return was is None or now is None or was == now
 
 
-def _made(source: tuple[int, int], dest: tuple[int, int], pid: int | None = None) -> bool:
-    key = (tuple(source), tuple(dest))
+def _made(source: tuple[int, int], dest: tuple[int, int]) -> bool:
+    """Whether this process made the link: `_MADE` holds it, the links to
+    another Sushi at the same number already forgotten (`AlsaPort._links`)."""
     with _MADE_LOCK:
-        return key in _MADE and _same_sushi(_MADE[key], pid)
+        return (tuple(source), tuple(dest)) in _MADE
 
 
 def _forget(keep: Callable[[tuple[int, int], tuple[int, int]], bool]) -> None:
@@ -1610,6 +1642,7 @@ class AlsaPort:
         self.absence: str | None = None
         self._sushi_port = sushi_port
         self._linked_to: tuple[int, int] | None = None  # the input asked for, while seen linked
+        self._era = _ERA  # a hold is recorded only while this is the current one (`retire_ports`)
         self.linked: bool = False
         self.link_reason: str = "not linked yet: opening the port"
         try:
@@ -1678,11 +1711,12 @@ class AlsaPort:
         _forget(lambda src, dest: src != source or (dest in held and _same_sushi(
             _MADE.get((src, dest)), pids.get(dest[0]))))
         with _MADE_LOCK:
-            if self._linked_to is not None and self._linked_to not in held and self._linked_to[0] in sushis:
-                _BY_HAND[self.name] = (self._linked_to[0], pids[self._linked_to[0]])
+            if (self._linked_to is not None and self._linked_to not in held and self._linked_to[0] in sushis
+                    and self._era == _ERA):
+                _BY_HAND[self.name] = (self._linked_to, pids[self._linked_to[0]], id(self))
             down = _BY_HAND.get(self.name)
-            if down is not None and not (down[0] in sushis and _same_sushi(down[1], pids[down[0]])):
-                del _BY_HAND[self.name]  # that Sushi has gone: the next one is linked
+            if down is not None and not self._holds(down, sushis, pids):
+                del _BY_HAND[self.name]  # that Sushi has gone, or may have: the next one is linked
                 down = None
         target, problem, how = None, None, None
         if self._sushi_port is not None:
@@ -1691,7 +1725,7 @@ class AlsaPort:
             except LinkProblem as exc:
                 problem = str(exc)
         said: list[str] = []
-        for dest in sorted(d for d in held if d[0] in sushis and d != target and _made(source, d, pids[d[0]])):
+        for dest in sorted(d for d in held if d[0] in sushis and d != target and _made(source, d)):
             try:
                 self._client.unsubscribe_port(source, dest)
             except a.ALSAError as exc:
@@ -1700,11 +1734,11 @@ class AlsaPort:
             held.discard(dest)
             _forget(lambda src, d, gone=dest: (src, d) != (source, gone))
             said.append(f"the agent's own link {where(dest)} taken down, as it is not asked for now")
-        if target is not None and down is not None and target[0] == down[0] and target not in held:
+        if target is not None and down is not None and target == down[0] and target not in held:
             problem = ("the link was taken down (by hand?), and is left down while that Sushi runs; it is "
-                       "made again for the next Sushi, when the rig is next brought up, restarted or switched")
+                       "made again for the next Sushi, and when the rig is next brought up, restarted or switched")
         elif target is not None and target in held:
-            how = ("linked by the agent" if _made(source, target, pids[target[0]])
+            how = ("linked by the agent" if _made(source, target)
                    else "linked already, not by this agent, and left as it is")
         elif target is not None:
             try:
@@ -1734,6 +1768,18 @@ class AlsaPort:
             self.linked, self.link_reason = False, NOT_ASKED
         if said:
             self.link_reason += " (" + "; ".join(said) + ")"
+
+    def _holds(self, down: tuple[tuple[int, int], int | None, int], sushis: list[int],
+               pids: dict[int, int | None]) -> bool:
+        """Whether a hold (`_BY_HAND`'s) still stands: its Sushi listed, and
+        known to be the same one, by pid, or, with a pid unknown on either
+        side, to this port, the one that saw the link go."""
+        (client, _), pid, seen_by = down
+        if client not in sushis:
+            return False
+        if pid is None or pids[client] is None:
+            return seen_by == id(self)
+        return pid == pids[client]
 
     def _pid(self, client: int) -> int | None:
         """The process of an ALSA client, as its client info says, or None

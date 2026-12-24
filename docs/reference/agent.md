@@ -1788,7 +1788,8 @@ that opens and fails its first read every time is one line, not two every
 5 s.
 The reopened port subscribes to the pedal again and asks for the same link to
 Sushi. A link taken down by hand stays down while that Sushi runs, across a
-reopen and a listener restarted (#233): [MIDI](midi.md).
+reopen and a listener restarted by a re-plan, until the next `up`, restart
+or switch (#233): [MIDI](midi.md).
 
 **Heard.** `/health`'s `agent.midi.seen` is the last message from each
 control of each device the listener reads, bound to anything or not:

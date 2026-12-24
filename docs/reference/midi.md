@@ -810,16 +810,20 @@ Sushi starts (from ALSA's announcements, as for a hot-plugged pedal):
   reads ALSA's own list of the pedal's links, not the plan. One taken down by
   hand while that Sushi still runs is left down until that Sushi goes
   (whichever ALSA announces first, the link going or Sushi going), or the
-  next `up`, restart or switch, and stays down across the pedal's port
-  opened again or its listener restarted (#233). The link outlives the
-  agent: it is the pedal's and Sushi's, and goes when either does.
+  next `up`, restart or switch, which make it again, and stays down across
+  the pedal's port opened again or its listener restarted by a re-plan
+  (#233). It is that link that stays down: a re-plan onto another of
+  Sushi's inputs makes that one. The link outlives the agent: it is the
+  pedal's and Sushi's, and goes when either does.
 - **Which Sushi.** ALSA gives a client the lowest free number, so the next
   Sushi often has the last one's. The agent tells them apart by their
   process (ALSA's client info's `pid`, #233): its list of the links it made,
   and a link taken down by hand, are each for the Sushi they were made to,
   so a link to the next Sushi made by hand is never the agent's to take
-  down. Where ALSA gives no `pid` (an older kernel or libasound), the
-  number is all there is, and the agent goes by it as before.
+  down. Where ALSA gives no `pid` (an older kernel or libasound), or will not
+  say it at a look, the list of the agent's links goes by the number as
+  before, and a link taken down by hand stays down only for the port that
+  saw it go, as before #233: in doubt, the link is made again.
 - **`/health`**: each of `agent.midi.feeds` has `linked_to_sushi` (what ALSA
   lists), `link_wanted` (whether the plan links it) and `link`, why: "linked
   by the agent: ...", "linked already, not by this agent ...", or "not linked

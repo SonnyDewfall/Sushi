@@ -12548,5 +12548,13 @@ an in-flight remove again only where Sushi's list says it came off; with
 the list unreadable it is left, and Sushi's mappings marked not known. The
 same read of the source shows a disconnect takes off every mapping of that
 processor on that CC and channel, whatever its parameter (lines 198-206).
-Shown against the stand-ins for alsa-midi and Sushi's connection only; not
-run with a sequencer or a real Sushi. *(2026-12-24)*
+After the review: a hold is lifted on `up`, a restart and a switch
+(`midi_listener.clear_by_hand`), as the link's reason had always said, and
+kept by a re-plan; it is on the one input taken down, not every input of
+that Sushi; with a pid not known either side it is only the port's that
+saw it, as before, so it lifts in doubt; a listener's thread left reading
+past its stop records none (`retire_ports`). The undo also leaves a
+mapping alone where Sushi lists one on its CC, input and channel that it
+cannot name ("parameter N"), and says it is not known. Shown against the
+stand-ins for alsa-midi and Sushi's connection only; not run with a
+sequencer or a real Sushi. *(2026-12-24)*
