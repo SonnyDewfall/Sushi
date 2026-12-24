@@ -616,7 +616,7 @@ def test_the_pedals_list_lights_what_is_heard_and_drop_is_held_in_play_then_work
         sent = posts(p, "/")
         p.locator(PARTS["pedals"]).click()
         rows = p.locator("#desk-panel .desk-pedal-row")
-        expect(rows.locator(".desk-pedal-name")).to_have_text(["A", "B", "C", "D", "pedal"])
+        expect(rows.locator(".desk-pedal-name")).to_have_text(["A", "B", "C", "D", "pedal", "wah", "toe"])
         row = lambda c: p.locator(f'#desk-panel .desk-pedal-row[data-control="{c}"]')  # noqa: E731
         expect(row("c").locator(".desk-pedal-does")).to_have_text("Next")
         expect(row("c").locator(".desk-pedal-tag")).to_have_text("Every rig")

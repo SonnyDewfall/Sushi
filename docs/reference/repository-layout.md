@@ -48,7 +48,8 @@ then.
 ├── scripts/                    the two plugins built from source, for plugins/ on the rig
 │                               and in ci/Dockerfile alike (see Plugins and portability):
 │                               build-rubberband4.sh (Rubber Band 4.0, the octave's) and
-│                               build-string-machine-chorus.sh (the string machine's ensemble)
+│                               build-string-machine-chorus.sh (the string machine's ensemble);
+│                               build-nam.sh builds the neural amp for ci/Dockerfile only (#212)
 ├── systemd/                    the agent's user unit; `sushi-rig agent install-service` installs it
 ├── .github/workflows/          ci.yml (fast suite; browser tests), rig-container.yml (all but the browser tests)
 ├── .claude/skills/             plugin-profile: how a component profile is written

@@ -471,6 +471,8 @@ GET_ROUTES = {
                                  # state file, and write nothing
     "/tuner",  # the guitar's tuner (#58): reads its FREQ on the reader's own connection for a lease; sets nothing
     "/plugin-presets",  # plugin presets (#370): reads and parses config/presets/*.yaml; asks Sushi nothing, writes nothing
+    "/devices",  # this machine's devices (#408): reads the machine file and one pw-dump; writes nothing
+    "/machine",  # the machine file as data and its hash (#408): reads it; writes nothing
 }
 
 
