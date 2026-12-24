@@ -12865,3 +12865,15 @@ path and in rig.js; a compiled one needs the same of its plugins
 (`is_group_track`). GET /live reads the session's uids only when a track is
 shaped as a group's, once for a rig, and again after a start, stop or
 switch. The reviewer's channel is a channel throughout. *(2026-12-24)*
+
+**A channel moves between recording groups live (#400).**
+*Before:* a switch that put a channel in another group, or into or out of
+none, was a restart (`properties`: its send's destination). *Now:*
+`rigfile.diff` plans it as one `move_group` step for the channel, its sends
+together, after the bypasses that go on and outside the master's dip; the
+agent carries it out with `live.move_live_sends`, in the order #421's probe
+found a playing send needs: bypassed, its 10 ms ramp left to run out,
+pointed, brought back in. A muted channel is pointed and stays muted.
+Adding, removing or renaming a group is still a restart. On Sushi 1.3.0
+on a dummy JACK (40 moves): both groups' stems clean, and the master
+without the channel for 32 to 42 ms a move. *(2026-12-24)*

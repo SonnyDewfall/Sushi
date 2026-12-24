@@ -1982,6 +1982,113 @@ def add_live_right_send(
             raise
 
 
+# How long a send's bypass ramp is left to run out before the send is
+# pointed elsewhere: Sushi's ramp is 10 ms (send_plugin.cpp's bypass manager),
+# and this leaves a chunk and more to spare, as #421's probe waits.
+SEND_RAMP_OUT_S = 0.03
+
+
+def _destination_of(c, processor_id: int) -> tuple[int, Any]:
+    """A send's `destination_name` property: its id, and what Sushi holds."""
+    prop = next((p.id for p in c.parameters.get_processor_properties(processor_id)
+                 if p.name == "destination_name"), None)
+    if prop is None:
+        raise LiveError(f"processor {processor_id} has no destination_name: it is not a send")
+    return prop, c.parameters.get_property_value(processor_id, prop)
+
+
+def move_live_sends(
+    sends: list[str], destination: str, address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
+    *, ramp_out: float = SEND_RAMP_OUT_S,
+) -> None:
+    """A channel moved to another recording group live (#400): its sends,
+    `sends` (one, or a panned channel's two), pointed at `destination`, a
+    group's return or the master's, in the order #421's probe found a send
+    must be handled while it plays.
+
+    On one connection: each send that plays is bypassed, read back until
+    held, and Sushi's 10 ms ramp left `ramp_out` to run out on the return it
+    leaves (a send's ramp moves only while it has a destination,
+    send_plugin.cpp's `should_process() && _destination`, and it always has
+    one here); then each send is pointed at `destination`, read back as the
+    property; then each send that was playing is brought back in, its ramp
+    now on the return it reaches. A send already bypassed (a muted channel)
+    is pointed and left bypassed. The sends go out and come back in one
+    after the other, each a gRPC call apart (8 to 61 ms each in #421's
+    probe), so a panned channel's sides move a call apart.
+
+    Bypassed first, too, because a send's destination is changed outside
+    the audio thread (Sushi's `_change_return_destination` swaps the pointer
+    on its event thread), so the send is not writing into a return while it
+    changes.
+
+    What is heard: the channel ramped out of the group it leaves and in to
+    the one it reaches, which is clean in both stems; and in the master,
+    which hears every group, the channel gone for the time between, from
+    the ramp out to the ramp in: 32 to 42 ms a move on Sushi 1.3.0 on a
+    dummy JACK, 40 moves, with every 2 ms step 0.25 or less in the stems and
+    the master (test_live_group_move_sushi.py, 2026-12-24). Pointing a send
+    that plays, without the bypass, was measured once beside it: the master
+    did not move at all, and each stem was cut (steps of 0.6 to 0.8).
+
+    On a failure after a send was bypassed or pointed, the ones that were
+    playing are bypassed again and their ramp left to run out, each send is
+    pointed back where it was, and the ones that were playing brought back
+    in, in the same order as the move, so the
+    channel plays in its group as before, and the failure is raised. If that
+    fails too, `LiveError` says both, and that the channel may be silent or
+    in either group until the rig is restarted."""
+    if isinstance(sends, (str, bytes)) or not sends:
+        raise TypeError(f"sends is a list of a channel's sends, not {sends!r}")
+    with _connection(address, controller) as c:
+        ids = {send: c.audio_graph.get_processor_id(send) for send in sends}
+        props: dict[str, int] = {}
+        before: dict[str, Any] = {}
+        for send, proc_id in ids.items():
+            props[send], before[send] = _destination_of(c, proc_id)
+        if all(before[send] == destination for send in sends):
+            return
+        playing = [send for send in sends if not bool(c.audio_graph.get_processor_bypass_state(ids[send]))]
+        out: list[str] = []
+        pointed: list[str] = []
+        try:
+            for send in playing:
+                out.append(send)
+                set_live_bypass(send, True, address, c)
+            if playing:
+                time.sleep(ramp_out)
+            for send in sends:
+                proc_id, prop = ids[send], props[send]
+                pointed.append(send)
+                _wait(c.parameters.set_property_value(proc_id, prop, destination), strict=True,
+                      applied=lambda proc_id=proc_id, prop=prop:
+                      c.parameters.get_property_value(proc_id, prop) == destination)
+            for send in playing:
+                set_live_bypass(send, False, address, c)
+        except Exception as exc:
+            try:
+                # Out again first, any already brought back in on the new
+                # return, so nothing is pointed while it plays.
+                for send in out:
+                    set_live_bypass(send, True, address, c)
+                if out:
+                    time.sleep(ramp_out)
+                for send in pointed:
+                    proc_id, prop = ids[send], props[send]
+                    was = before[send]
+                    _wait(c.parameters.set_property_value(proc_id, prop, was), strict=True,
+                          applied=lambda proc_id=proc_id, prop=prop, was=was:
+                          c.parameters.get_property_value(proc_id, prop) == was)
+                for send in out:
+                    set_live_bypass(send, False, address, c)
+            except Exception as again:  # noqa: BLE001 -- both said
+                raise LiveError(
+                    f"moving {', '.join(sends)} to {destination}: {type(exc).__name__}: {exc}; and putting "
+                    f"them back failed too ({type(again).__name__}: {again}): the channel may be silent, or in "
+                    "either group, until the rig is restarted") from exc
+            raise
+
+
 def remove_live_processor(
     processor_id: int, track_id: int,
     address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,

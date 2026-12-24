@@ -3133,6 +3133,10 @@ class RigLive(FakeLive):
             self.values[entry["processor"]].update(entry.get("parameters") or {})
             if "bypassed" in entry:
                 self.bypassed[entry["processor"]] = entry["bypassed"]
+            if entry["processor"] in self.properties:
+                # A send's destination as the config points it: a recording
+                # group's return in a grouped rig (#400).
+                self.properties[entry["processor"]].update(entry.get("properties") or {})
         self.ignore = None  # (processor, parameter or "bypassed") whose set is confirmed and not applied
         self.drift = None  # called once, at the first reading, to change the rig under the agent
 
@@ -3256,9 +3260,17 @@ class RigLive(FakeLive):
         self.values.pop(track, None)
         self.ids.pop(track, None)
 
+    def move_group(self, connection, sends, destination):
+        # A channel moved between recording groups (#400), as
+        # `live.move_live_sends` leaves it: each send pointed at the return,
+        # its bypass as it was (the bypass in between is Sushi's, not here).
+        self._enter("move_group", connection, list(sends), destination)
+        for send in sends:
+            self.properties[send]["destination_name"] = destination
+
     def writes(self):
         return [c for c in self.calls if c[0] in ("set_parameter", "set_bypass", "move", "add", "remove",
-                                                  "remove_track")]
+                                                  "remove_track", "move_group")]
 
 
 HEADLESS = {"supervisor_pid": 4242, "pgid": 4242, "config_name": "electric-delay",

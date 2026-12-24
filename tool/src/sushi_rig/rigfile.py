@@ -3309,7 +3309,8 @@ RESTART_REASONS = {
                  "(a rig running from before the limiter, #137, gets it on a restart)",
     "plugin_type": "a plugin to add is not LV2, the only kind the live add makes",
     "program": "a program would have to be set, and no live operation sets one",
-    "properties": "a property would have to be set, and no live operation sets one",
+    "properties": "a property would have to be set, and no live operation sets it (a channel's send "
+                  "pointed at another recording group's return, or the master's, is a `move_group`)",
     "parameter_default": "a parameter the next rig leaves at its default, whose default is not known",
     "midi_target": "a processor a cc_mapping drives would be replaced, and the mapping is bound at load",
     "drifted": "the running rig is no longer what its config says, so a plan made from it would be wrong",
@@ -3484,6 +3485,36 @@ def _cc_targets(midi: Any) -> set[str]:
     return names
 
 
+def _returns(tracks: dict[str, Any]) -> set[str]:
+    """Every return in a compiled rig, by name: the master's and each
+    recording group's (#400), the only processors a send may point at."""
+    return {p.get("name") for t in tracks.values() for p in t.get("plugins") or []
+            if isinstance(p, dict) and p.get("uid") == RETURN_UID}
+
+
+def _group_move(track: str, name: str, plugin: dict[str, Any], was: dict[str, Any], will: dict[str, Any],
+                returns: set[str], chain: list[dict[str, Any]]) -> str | None:
+    """The return a channel's send moves to, where its only change of
+    property is that (`move_group`), or None. A channel's send is one of
+    `channel_sends(track)`, by Sushi's uid, on the channel's own track,
+    which holds no return (`chain`, the track's processors in both rigs): a
+    group's track and the master's each hold one. The return it leaves and
+    the one it goes to are both in the running rig and the next (`returns`).
+    A group's own send, a send to anything that is not a return, or any
+    other property is not a move: that stays a restart."""
+    if plugin.get("uid") != SEND_UID or name not in channel_sends(track, True):
+        return None
+    if any(p.get("uid") == RETURN_UID for p in chain):
+        return None
+    before, after = was.get("properties") or {}, will.get("properties") or {}
+    if set(before) != {"destination_name"} or set(after) != {"destination_name"}:
+        return None
+    source, target = before["destination_name"], after["destination_name"]
+    if source == target or source not in returns or target not in returns:
+        return None
+    return target
+
+
 def diff(
     running: dict[str, Any], next_config: dict[str, Any], live: dict[str, Any] | None = None,
     *, root: Path | None = None, amp_off: bool = False, remove_tracks: Collection[str] = (),
@@ -3527,7 +3558,19 @@ def diff(
     1. **Bypass on**, for processors that stay and are off in the next rig: a
        pedal the next rig does not use goes quiet before anything around it
        changes, so it is never heard part-way between two settings.
-    1a. **Tracks removed** (`remove_tracks`), each whole, before anything
+    1a. **Group moves** (`move_group`, #400): a channel whose sends point
+       at another recording group's return, or at the master's, in the next
+       rig, its sends moved together, one step a channel. The step makes the
+       live-add order (#421) of a send that plays: bypassed, the 10 ms ramp
+       left to run out on the return it leaves, pointed, then brought back
+       in on the one it reaches (`live.move_live_sends`). Here, after the
+       bypasses that go on, so a channel the next rig mutes moves silent;
+       not structural, so not in the master's dip (`ramp.STRUCTURAL`): the
+       master hears the channel go out and come back, which a dip of
+       everything would only add to. Adding, removing or renaming a group
+       adds or removes a track, and is a restart (`track_added`,
+       `track_removed`).
+    1b. **Tracks removed** (`remove_tracks`), each whole, before anything
        else changes shape.
     2. **Removes.** Sushi's processor names are one namespace, tracks
        included, so a replaced processor, or one moving to another track, can
@@ -3674,6 +3717,10 @@ def diff(
     state_r = {e.get("processor"): e for e in running.get("initial_state") or [] if isinstance(e, dict)}
     state_n = {e.get("processor"): e for e in next_config.get("initial_state") or [] if isinstance(e, dict)}
     live_procs = (live or {}).get("processors") or {}
+    # The returns a channel's send may move between: in both rigs, since a
+    # group's track added or removed is a restart already.
+    returns = _returns(staying_r) & _returns(by_track_n)
+    moving: dict[str, str] = {}  # send -> the return it goes to
 
     survivors = {
         name for name, (track, plugin) in where_n.items()
@@ -3695,7 +3742,11 @@ def diff(
         was, will = state_r.get(name) or {}, state_n.get(name) or {}
         protected = protected_processor(track, name, plugin.get("uid"))
         if was.get("properties") != will.get("properties"):
-            if will.get("properties") or protected:
+            target = _group_move(track, name, plugin, was, will, returns,
+                                 chains_r[track] + chains_n[track])
+            if target is not None:
+                moving[name] = target
+            elif will.get("properties") or protected:
                 need("properties", f"{name!r}: {was.get('properties')} becomes {will.get('properties')}")
                 continue
         if will.get("program") is not None and will.get("program") != was.get("program"):
@@ -3803,6 +3854,13 @@ def diff(
     for name in where_n:
         set_values(name, fresh=name not in survivors)
 
+    group_moves: list[SwitchStep] = []
+    for track in by_track_n:  # a channel's sends together, in its chain's order
+        sends = [p["name"] for p in chains_n[track] if p["name"] in moving]
+        for target in dict.fromkeys(moving[name] for name in sends):
+            group_moves.append(SwitchStep("move_group", {
+                "track": track, "sends": [name for name in sends if moving[name] == target],
+                "destination": target}))
     tracks_out = [SwitchStep("remove_track", {"track": name}) for name in gone]
     removes = [SwitchStep("remove", {"processor": name}) for name in removed]
     moves: list[SwitchStep] = []
@@ -3830,7 +3888,7 @@ def diff(
             adds.append(SwitchStep("bypass", {"processor": name, "bypassed": True}))
             if not (state_n.get(name) or {}).get("bypassed", False):
                 comes_in.append(SwitchStep("bypass", {"processor": name, "bypassed": False}))
-    return SwitchPlan(tuple(bypass_on + tracks_out + removes + moves + adds + parameters + amp_steps + comes_in
+    return SwitchPlan(tuple(bypass_on + group_moves + tracks_out + removes + moves + adds + parameters + amp_steps + comes_in
                             + bypass_off))
 
 
@@ -3886,20 +3944,28 @@ def unapplied(plan: SwitchPlan, reading: dict[str, Any]) -> list[str]:
     acknowledged and did not apply would pass `diff_state` there and be
     reported as a live switch that worked (found by review). So the switch is
     checked against the plan's own targets too: each parameter's last value,
-    and each processor's last bypass, since an added processor is bypassed
-    and then brought in. Not the `amp` steps: Carla cannot be read back, so
+    each processor's last bypass, since an added processor is bypassed
+    and then brought in, and where each send a `move_group` moved points
+    (which `diff_state` checks too, from the next config). Not the `amp` steps: Carla cannot be read back, so
     a step it took is one it answered for (see `agent._amp_send`), and that
     is all a switch can check of it."""
     want_values: dict[tuple[str, str], float] = {}
     want_bypass: dict[str, bool] = {}
+    want_destination: dict[str, str] = {}
     for step in plan.steps:
         args = step.args
         if step.op == "parameter":
             want_values[(args["processor"], args["parameter"])] = args["value"]
         elif step.op == "bypass":
             want_bypass[args["processor"]] = bool(args["bypassed"])
+        elif step.op == "move_group":
+            want_destination.update({send: args["destination"] for send in args["sends"]})
     processors = reading.get("processors") or {}
     problems = []
+    for send, destination in want_destination.items():
+        got = ((processors.get(send) or {}).get("properties") or {}).get("destination_name")
+        if got != destination:
+            problems.append(f"{send}: was pointed at {destination} and reads back {got!r}")
     for (processor, parameter), value in want_values.items():
         got = ((processors.get(processor) or {}).get("parameters") or {}).get(parameter)
         if not (isinstance(got, (int, float)) and not isinstance(got, bool)

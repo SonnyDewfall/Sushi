@@ -2284,6 +2284,11 @@ class Live:
     # the left (`live.add_live_right_send`). None (or a stand-in without
     # it) is "only by the rig file and a restart".
     add_send: Callable[[Any, str, float, float, bool], None] | None = None
+    # -- a channel moved to another recording group by a live switch (#400):
+    # (c, its sends, the return they go to) -> None, each send bypassed,
+    # pointed and brought back in (`live.move_live_sends`). None (or a
+    # stand-in without it) is a switch step that fails, and so a restart.
+    move_group: Callable[[Any, list[str], str], None] | None = None
 
     @classmethod
     def at(cls, address: str = DEFAULT_GRPC_ADDRESS) -> "Live":
@@ -2326,6 +2331,7 @@ class Live:
             answers=functools.partial(m.answers, address),  # B2c
             add_send=lambda c, track, left, right, bypassed: m.add_live_right_send(  # #141
                 track, left, right, bypassed, address, c),
+            move_group=lambda c, sends, destination: m.move_live_sends(sends, destination, address, c),  # #400
         )
 
 
@@ -7846,6 +7852,23 @@ class Agent:
             after = await self._sushi(origin, self.live.walk, controller, reading=False)
             if track in ((after or {}).get("chains") or {}):
                 raise Unconfirmed(f"track {track!r} was removed and reads back still there")
+        elif step.op == "move_group":
+            # A channel moved to another recording group (#400): its sends,
+            # each on the channel's own track as the plan says, pointed at
+            # the next rig's return. Where each points is checked after the
+            # switch with everything else (`diff_state`, `unapplied`).
+            move = getattr(self.live, "move_group", None)
+            if move is None:
+                raise AgentError("this agent's Sushi link cannot point a send at another return, so a channel "
+                                 "moved between recording groups needs a restart")
+            track, sends = args["track"], list(args["sends"])
+            reading = await self._sushi(origin, self.live.walk, controller, reading=True)
+            chain = ((reading or {}).get("chains") or {}).get(track) or []
+            missing = [send for send in sends if send not in chain]
+            if missing:
+                raise Unconfirmed(f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} not on {track!r}, "
+                                  "so the rig is not the one the plan was made from")
+            await self._sushi(origin, move, controller, sends, args["destination"], reading=False)
         elif step.op == "amp":
             # The call POST /amp/parameter makes, with its checks: Carla must
             # answer, or the step fails and the switch restarts.
