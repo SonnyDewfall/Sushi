@@ -26,9 +26,11 @@ Terms used here:
   keyboard or the MPD218's pads, with the FBV on a second port for the pedal.
   It doesn't need the pickup, so the rig side is proven before the pickup
   arrives.
-- **One known blocker:** today's plugin probe marks every synth not drivable
-  from the page (see [below](#synths-in-sushi-what-is-already-known)), so
-  programming a synth on the page needs a change to the probe first.
+- **The probe's blocker is gone (#285, 2026-12-24):** the probe used to mark
+  every synth not drivable from the page (see
+  [below](#synths-in-sushi-what-is-already-known)); an atom input that carries
+  only MIDI no longer counts against a plugin, so mda JX10 and DX10 are
+  drivable and a synth can have a profile.
 
 ## The pickup: Fishman TriplePlay Express
 
@@ -156,6 +158,10 @@ MIDI input was never used, and nothing was heard.**
   exception for an input that only carries MIDI before any synth can be
   programmed on the page. A synth that also implements `state:interface` or
   `patch:writable` would still fail.
+  *Done (#285, 2026-12-24):* an atom input declaring `atom:supports
+  midi:MidiEvent` and nothing else no longer counts
+  ([plugins.md](../reference/plugins.md)). JX10 and DX10 now probe drivable;
+  Calf Monosynth still fails on `state:interface`.
 - **MIDI does not cross tracks inside Sushi.** Each synth channel must get its
   notes from Sushi's MIDI input, through the config, not from another track.
 - **A plugin's MIDI output reaches only the next plugin on the same track.**

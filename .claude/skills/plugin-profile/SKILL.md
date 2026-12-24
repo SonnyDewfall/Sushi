@@ -172,6 +172,8 @@ Warnings worth acting on rather than ignoring: an unmentioned settable parameter
 
 `probe` reports `config_drivable: false` when a plugin keeps state outside its control ports — a file, a model, an impulse response — reached through LV2 `patch:` or `state:`, which Sushi's wrapper does not bridge. The neural amp is the rig's own example: it selects its model through an `atom:Path` parameter, which is the entire reason it runs in Carla rather than in Sushi.
 
+A synth is not such a plugin just because it has a MIDI input. An atom input that declares `atom:supports midi:MidiEvent` and nothing else is where its notes and performance messages arrive, and takes no `patch:` or `state:` message, so probe does not count it (`midi_atom_inputs` in its output; mda JX10 and DX10 are drivable). Profile a synth as `kind: instrument` with `instrument: {midi_in: true, ...}` and `ports.audio_in: 0`, its parameters as for any plugin; `midi_in` is checked against probe's `midi_atom_inputs`. A Program Change or CC can still change a synth's sound inside the plugin, out of sight of its control ports, so do not describe a control as the whole of a sound a preset could replace. A synth that keeps state as well (a `patch:writable`, or `state:interface`, as Calf Monosynth has) is still not drivable, and the rest of this section applies.
+
 For such a plugin the profile's job is to **say so plainly, not to invent a control surface**. Set `ports.config_drivable: false`, set `host: carla-lv2` if that is how it runs, and describe what cannot be set from a config. A profile that offers knobs for a plugin that will ignore them is the worst possible outcome here: it looks helpful and it lies.
 
 ## Hand it back honestly
