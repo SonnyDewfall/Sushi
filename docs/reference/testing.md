@@ -132,7 +132,18 @@ workflows because no single runner has everything:
   (cents per note, the lag) are printed at the end of the run. They include
   string-machine chorus too, built by `scripts/build-string-machine-chorus.sh`,
   and `tests/test_string_machine.py` checks the build and what the string
-  machine's plugins do under Sushi.
+  machine's plugins do under Sushi. The image has the amp too (#212):
+  Ubuntu's Carla and a jackd, and NAM built by `scripts/build-nam.sh` into
+  `/opt/nam` with NAM Core's small example model. `tests/test_amp_e2e.py`
+  plays a 220 Hz sine through Carla hosting NAM on a dummy JACK server,
+  wired by the amp's own patchbay, and asserts on what comes out: finite,
+  not silent, a different level and harmonics the dry sine lacks (selftest's
+  own verdicts), that `Output Lvl` and `Input Lvl` sent as `up` sends them
+  do what they say, and that the same Carla with no model passes the sine
+  dry. Its jackd runs without realtime scheduling, so each take is played in
+  JACK's freewheel mode, where no cycle can be missed, and one with an xrun
+  reported while freewheeling is taken again, up to three times. Elsewhere it needs `SUSHI_RIG_NAM=DIR`, `DIR` as the script was
+  given, and `carla` and `jackd` on `PATH`; without them it skips.
 - The same job runs `nulltest --all --only frozen`, so **a change in the
   code or a plugin that alters the sound fails the build**. `--only frozen`
   is the frozen rigs and any v1 config; `--only committed`, the rigs of
@@ -256,7 +267,8 @@ workflows because no single runner has everything:
 
 Only `-m slow` used to run in the container, so the lilv- and Sushi-guarded
 tests ran in neither workflow and nothing said so. If a test genuinely cannot
-run in the container (it would need the NAM amp or Carla, which the image
-deliberately lacks), give it a registered marker that says what it needs and why
-CI cannot provide it, and exclude that marker in the container run — a declared
-exemption, not a silent skip. There are none today: `tests/test_amp.py` is pure.
+run in the container (it would need PipeWire or the rig's audio interface,
+which the image lacks), give it a registered marker that says what it needs and
+why CI cannot provide it, and exclude that marker in the container run — a
+declared exemption, not a silent skip. There are none today: the amp, which
+used to be the example, is in the image since #212.
