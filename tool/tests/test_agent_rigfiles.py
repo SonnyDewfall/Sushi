@@ -848,21 +848,32 @@ def test_git_is_read_after_the_lifecycle_lock_is_let_go(root, monkeypatch):
 
 def test_a_git_that_does_not_answer_in_time_leaves_the_write_said_and_git_not_known(root, monkeypatch):
     """Git is held until the answer is in (`calls`' `answered`), so it
-    cannot answer within any budget, and the budget can be one the real
-    compile and write keep to on a loaded runner: until 2026-11-29 they had
-    1 s, against git held for 5 s. What git says when let go is a state, so
-    an agent that waited for it is seen; let go after 30 s if nothing
-    answers, so such an agent fails and does not hang."""
+    cannot answer within any budget. The budget is git's own, `GIT_TIMEOUT`
+    (#239): the compile and write keep `SAVE_TIMEOUT`, and the write is made
+    slower here than git's budget, so one held to git's deadline is a 504.
+    What git says when let go is a state, so an agent that waited for it is
+    seen; let go after 30 s if nothing answers, so such an agent fails and
+    does not hang."""
     import threading
+    import time
+
+    from sushi_rig import rigfile
 
     agent, _ = rig_agent(root, World(root, rig=None))
     answered = threading.Event()
-    monkeypatch.setattr(agent_module, "SAVE_TIMEOUT", 2.0)
+    real_write = rigfile.write_rig
+
+    def slow_write(*args, **kwargs):
+        time.sleep(1.0)  # past git's budget, far inside the write's
+        return real_write(*args, **kwargs)
+
+    monkeypatch.setattr(agent_module, "GIT_TIMEOUT", 0.5)
+    monkeypatch.setattr(rigfile, "write_rig", slow_write)
     monkeypatch.setattr(Agent, "_rigfile_git", lambda self, path: (answered.wait(30), {"file": "unchanged"})[1])
     status, answer = call(agent, "POST", "/rigs/new", answered=answered,
                           json={"name": "solo", "channels": [mono("a")]})
     assert status == 200 and answer["library"] is None
-    assert answer["library_note"] == ("git did not answer within 2s, so what it says of config/rigs/solo.yaml is "
+    assert answer["library_note"] == ("git did not answer within 0.5s, so what it says of config/rigs/solo.yaml is "
                                       "not known; the file is written")
     assert (root / "config" / "rigs" / "solo.yaml").is_file() and not agent._lock.locked()
 

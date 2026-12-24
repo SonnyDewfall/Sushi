@@ -1,4 +1,5 @@
-"""Which rig files a test reads: the committed ones, or the frozen copies.
+"""Which rig files a test reads: the committed ones, or the frozen copies;
+and the same for the machine's own set-up, machines/ and Patchbay/.
 
 `config/rigs/` is the owner's: rigs are saved there from the web UI and
 committed, whenever a sound changes. On 2026-11-12 one such commit (a new rig,
@@ -39,11 +40,47 @@ held at c494625 (2026-11-07):
   that measures it (#143, 2026-11-24: the earliest path, not the strongest),
   19440 to 0 and 4163 to 1, every other byte as it came.
 
+- `setup/` (2026-12-22): the machine's own set-up, byte for byte what
+  master held at 616b21a. `laptop.yaml` (`FROZEN_LAPTOP`) is the laptop's
+  machine file, the frozen one above with the FBV board added (#191);
+  `rig.qpwgraph` (`FROZEN_PATCHBAY`) is Patchbay/rig.qpwgraph, which
+  `patchbay generate` makes from the frozen machine file. `example.yaml`
+  (`FROZEN_EXAMPLE`) and `loopback-test.yaml` (`FROZEN_LOOPBACK`) are
+  machines/' template and the loopback test's file, frozen in the review of
+  #399. Named for what they are, not for the machine: the rig is to run on
+  others, each with its own machine file and patchbay (Sonny's decision,
+  22 Dec 2026).
+
 `frozen_checkout` lays them out as a checkout. Two things a frozen rig still
 takes from the real one, and why: `plugin-ports.txt`, which is the compiler's
 table and changes with the compiler; and nothing of amp/models/, where a
 frozen checkout holds an empty stand-in under each name its rigs give, since
 no test reads a model's contents.
+
+**The machine's own set-up** (Sonny's decision, 22 Dec 2026, so the rig can
+run on other machines): machines/ (`LIVE_MACHINES`) and Patchbay/
+(`LIVE_PATCHBAY`) are held as config/rigs/ is. Each machine the rig runs on
+has its own machine file and its own qpwgraph patchbay, so a test that knows
+a port's name, a controller's CC or a link reads the frozen copies under
+setup/ (or machines/, above); a test that checks the files as they are
+(that each machine file validates, that the patchbay is what `patchbay
+generate` makes of it) is marked `rig_setup` with the rigs' tests. One
+marker for the three, not one each: they are one thing, the set-up a
+machine plays from, run in one job, and a test of the patchbay marked
+`committed_rigs`, the marker's name until then, would have said the wrong
+thing about what it reads.
+
+**Where they run** (Sonny's decision, 22 Dec 2026): not in the suite run by
+default, nor in any CI job that gates a merge. The set-up changes often, so a
+test over it is a report on Sonny's set-up, not on the code: conftest.py
+leaves every test marked `rig_setup` out unless `-m` names the marker,
+every gating job's -m says `not rig_setup`, and
+.github/workflows/rig-setup.yml runs `-m rig_setup`, all of them, in the
+container, as a check of its own that shows red on a broken rig and never
+blocks a merge. `pytest -m rig_setup` runs them here. So a test that
+takes even one case from config/rigs/, machines/ or Patchbay/ is marked, on that case if the others
+are frozen (`pytest.param(..., marks=pytest.mark.rig_setup)`), and its
+frozen cases stay in the gating run.
 
 **What a committed rig is held to** (`valid`, and test_rig_fixtures.py): it
 parses; it compiles, its MIDI map for a controller a machine file describes;
@@ -57,11 +94,13 @@ other test over the committed rigs (`valid_committed`, `committed_that`).
 
 **The guard** (`watch`, conftest.py). Every `open`, `os.scandir` and
 `os.listdir` in the test process is audited (`sys.addaudithook`), and one that
-lands in the checkout's config/rigs/ while nothing here is reading it, and in
-a test not marked `committed_rigs`, fails that test. So a test cannot read a
-committed rig by any spelling of its path, nor through code that is handed
-the checkout's root (`prepare_rig("guitar_vocal", ROOT, ...)`,
-`rigs_to_check(ROOT)`), without saying that it means to. A read in a
+lands in the checkout's config/rigs/, machines/ or Patchbay/ while nothing
+here is reading it, and in a test not marked `rig_setup`, fails that test.
+So a test cannot read a committed rig, the machine file or the patchbay by
+any spelling of its path, nor through code that is handed the checkout's
+root (`prepare_rig("guitar_vocal", ROOT, ...)`, `rigs_to_check(ROOT)`, an
+`Agent` whose root is the checkout asked for `/machine/roles`), without
+saying that it means to. A read in a
 fixture wider than one test (module, class, session) is nobody's to fail, so
 whatever is left unreported when the run ends fails the run, with its lines
 (`left_unreported`, conftest's `pytest_sessionfinish`).
@@ -72,11 +111,16 @@ is not a file's or a folder's, 0.3 for an open of an absolute path with no
 "rigs" in it, 0.7 for a relative one (one `getcwd`, to see whether the
 working directory is the folder), and 14 for a path that does say "rigs",
 which is the only kind resolved: a frozen rig, a temporary checkout's.
+Timed again on 2026-12-22, once "machines" and "Patchbay" were words that
+get a path resolved too: 0.1, 0.6 for an absolute path with none of the
+three words, 15 to 17 for one with any; a relative path cost 5.5 there only
+because that checkout's own folder was called rigs-ci, so every relative
+path was resolved.
 
 What it does not see: a rig read by a child process; a path only tested for
 existence (`is_file`, which opens nothing); a symbolic link into the folder
-whose own path has no "rigs" in it, since only a path that says "rigs" is
-resolved; a file opened relative to a directory descriptor
+whose own path has no "rigs", "machines" or "Patchbay" in it, since only a
+path that says one is resolved; a file opened relative to a directory descriptor
 (`os.open(name, dir_fd=...)`), whose path the event does not carry; a test
 that is not run where the suite is (the slow ones here: the container runs
 them, and the guard with them); and a marked test that goes on to name one
@@ -100,12 +144,30 @@ FROZEN_V1 = FIXTURES / "v1"
 FROZEN_SRC = FROZEN_V1 / "src"
 FROZEN_MACHINE = FIXTURES / "machines" / "sonny-dewfall-XPS-9320.yaml"
 FROZEN_SOUND = FIXTURES / "sound"
+# The machine's own set-up as the laptop held it on 2026-12-22, frozen so
+# that no test that gates reads machines/ or Patchbay/ (Sonny's decision,
+# 22 Dec 2026, so the rig can run on other machines, each with its own).
+FROZEN_SETUP = FIXTURES / "setup"
+FROZEN_LAPTOP = FROZEN_SETUP / "laptop.yaml"
+FROZEN_PATCHBAY = FROZEN_SETUP / "rig.qpwgraph"
+# machines/example.yaml, the template doctor tells a new machine to copy, and
+# machines/loopback-test.yaml, the loopback test's (review of #399).
+FROZEN_EXAMPLE = FROZEN_SETUP / "example.yaml"
+FROZEN_LOOPBACK = FROZEN_SETUP / "loopback-test.yaml"
 COMMITTED = checkout_root() / "config" / "rigs"
 # The machine file the committed rigs are wired against: the rig machine's.
 COMMITTED_MACHINE = checkout_root() / "machines" / "sonny-dewfall-XPS-9320.yaml"
+# The rest of the checkout's own set-up, the machine's (22 Dec 2026): every
+# machine file, and qpwgraph's patchbays. Each machine the rig runs on will
+# have its own, so a test that gates reads a frozen copy instead
+# (`FROZEN_MACHINE`, `FROZEN_PATCHBAY`).
+LIVE_MACHINES = checkout_root() / "machines"
+LIVE_PATCHBAY = checkout_root() / "Patchbay"
 
-# The marker of a test that reads the committed rigs on purpose (pyproject.toml).
-MARKER = "committed_rigs"
+# The marker of a test that reads the checkout's own set-up on purpose,
+# config/rigs/, machines/ or Patchbay/ (pyproject.toml). It was
+# `committed_rigs` until the set-up's other two folders joined it.
+MARKER = "rig_setup"
 
 
 # --------------------------------------------------------------------------- #
@@ -133,7 +195,7 @@ def frozen_v1(name: str) -> Path:
 def frozen_files() -> list[Path]:
     """Every file of the frozen set, for the checksums."""
     return sorted([*FROZEN.glob("*.yaml"), *FROZEN_V1.glob("*.json"), *FROZEN_SRC.glob("*.yaml"), FROZEN_MACHINE,
-                   *FROZEN_SOUND.glob("*.yaml")])
+                   *FROZEN_SOUND.glob("*.yaml"), *FROZEN_SETUP.iterdir()])
 
 
 def frozen_checkout(folder: Path) -> Path:
@@ -218,7 +280,7 @@ _reading = 0  # how many readers of this module are at work; the guard lets thos
 def reading_committed():
     """While this is open, reading config/rigs/ is meant. This module's own
     readers use it; a test that reads the committed rigs itself is marked
-    `committed_rigs` instead, and conftest opens this around it."""
+    `rig_setup` instead, and conftest opens this around it."""
     global _reading
     _reading += 1
     try:
@@ -354,12 +416,15 @@ def committed_that(read) -> list[tuple[Path, object]]:
 # The guard
 # --------------------------------------------------------------------------- #
 
-# Each read of config/rigs/ that nothing here meant: (event, path, where from).
+# Each read of the set-up (config/rigs/, machines/, Patchbay/) that nothing here meant: (event, path, where from).
 STRAY: list[tuple[str, str, str]] = []
 # Those of them made while the test modules were imported (conftest moves them here).
 AT_COLLECTION: list[tuple[str, str, str]] = []
 _WATCHED = ("open", "os.scandir", "os.listdir")
-_LIVE = os.path.realpath(COMMITTED)
+_LIVE = tuple(os.path.realpath(folder) for folder in (COMMITTED, LIVE_MACHINES, LIVE_PATCHBAY))
+# A path is resolved only if it, or the working directory it is relative
+# to, says one of these: the folders' own names.
+_WORDS = ("rigs", "machines", "Patchbay")
 _TESTS = str(Path(__file__).parent)
 _watching = False
 
@@ -387,13 +452,14 @@ def _audit(event: str, args: tuple) -> None:
         if not isinstance(target, (str, bytes, os.PathLike)):
             return  # a file descriptor, or the current directory
         text = os.fsdecode(target)
-        if "rigs" not in text and (text.startswith(os.sep) or "rigs" not in os.getcwd()):
+        if not any(word in text for word in _WORDS) and (
+                text.startswith(os.sep) or not any(word in os.getcwd() for word in _WORDS)):
             # The cheap half, where nearly every open in a run ends: a path
-            # with no "rigs" in it, nor in the working directory it is
-            # relative to (a relative path costs one getcwd to find out).
+            # with none of the folders' names in it, nor in the working
+            # directory it is relative to (a relative path costs one getcwd).
             return
         resolved = os.path.realpath(text)
-        if _within(resolved, _LIVE):
+        if any(_within(resolved, live) for live in _LIVE):
             STRAY.append((event, resolved, _where()))
     except Exception:  # noqa: BLE001 -- an audit hook that raises breaks the call it watches
         return
@@ -420,9 +486,10 @@ def left_unreported() -> str | None:
 def said(stray: list[tuple[str, str, str]]) -> str:
     lines = sorted({f"  {where}: {event} {os.path.relpath(path, checkout_root())}" for event, path, where in stray})
     return (
-        "config/rigs/ was read by a test that does not say it reads the committed rigs. They are the "
-        "owner's and change with every save: read a frozen rig (rig_fixtures.frozen, the frozen_root "
-        f"fixture), or take every committed rig through rig_fixtures and mark the test `{MARKER}`.\n"
+        "The checkout's own set-up (config/rigs/, machines/ or Patchbay/) was read by a test that does "
+        "not say it reads it. It is Sonny's, changes with every save, and differs on each machine the "
+        "rig runs on: read a frozen copy (rig_fixtures.frozen, the frozen_root fixture, FROZEN_MACHINE, "
+        f"FROZEN_PATCHBAY), or read the live one on purpose and mark the test `{MARKER}`.\n"
         + "\n".join(lines)
     )
 

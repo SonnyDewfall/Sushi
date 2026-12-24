@@ -1,0 +1,41 @@
+schema_version: 2
+config: reverse-reverb.reverse
+stimulus: log_sweep 20-20000Hz 5s -20dBFS 2ch
+sample_rate: 48000
+frames: 240000
+measured:
+  peak_dbfs: -18.5827
+  rms_dbfs: -32.3737
+  channel_rms_dbfs:
+  - -32.3737
+  - -32.3737
+  delay_samples: 4716
+  bands:
+  - low_hz: 20.0
+    high_hz: 80.0
+    level_dbfs: -38.3716
+  - low_hz: 80.0
+    high_hz: 250.0
+    level_dbfs: -36.4539
+  - low_hz: 250.0
+    high_hz: 800.0
+    level_dbfs: -36.9039
+  - low_hz: 800.0
+    high_hz: 2500.0
+    level_dbfs: -42.0619
+  - low_hz: 2500.0
+    high_hz: 8000.0
+    level_dbfs: -56.6882
+  - low_hz: 8000.0
+    high_hz: 20000.0
+    level_dbfs: -88.9735
+tolerance:
+  band_db: 0.0001
+  level_db: 0.0001
+  delay_samples: 0
+  note: 'measured: two renders of this config were identical to the 0.0001 dB this
+    file is written at'
+made_from:
+  rig: reverse-reverb.yaml
+  hash: 0fa64f9fa2f7b2db1af78864912de025261f5167d27c1644de23a723dcc8a45f
+  hash_rule: 2

@@ -36,7 +36,7 @@ def ids_of(page, url):
 # The decisions, pure (rig.js), and each link against the served guide
 # --------------------------------------------------------------------------- #
 
-def test_each_help_link_names_a_page_and_heading_the_served_guide_has(blank):
+def test_each_help_link_names_a_page_and_heading_the_served_guide_has(blank, served):
     out = rigjs(blank, """
       const keys = Object.keys(R.HELP);
       return {keys, links: Object.fromEntries(keys.map((k) => [k, R.helpLink(k, 'stage')])),

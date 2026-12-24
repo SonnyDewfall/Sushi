@@ -89,7 +89,7 @@ def test_left_goes_to_left_and_anything_but_a_pair_is_refused():
     assert "on 0 of Sushi's outputs" in vistap.tap_links(())
 
 
-@pytest.mark.committed_rigs
+@pytest.mark.rig_setup
 def test_every_committed_rig_has_its_master_on_the_same_two_ports_so_a_live_switch_keeps_the_links():
     """A live switch keeps Sushi, its ports and the tap's links: they stay
     right only because every rig's master is on bus 0 (rigfile.py). Any rig

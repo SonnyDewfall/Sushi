@@ -98,6 +98,47 @@ def write_atomically(path: Any, text: str) -> None:
 
 
 
+# The setlist a rig was playing when it stopped (the owner's evening of 8 Dec
+# 2026): `setlist.kept_record`'s `{rig, name, song, song_rig, at}`, beside
+# the state file in the runtime dir, which `down` clears and this outlives.
+# So a later `up` of that rig with no setlist asked for plays on in it
+# (`agent.lifecycle`), whichever page or client sent it, and after the agent
+# restarts. Not after `setlist.KEPT_FOR_S`: the runtime dir is cleared at
+# logout or a reboot, but not while a session lingers, nor in the ~/.cache
+# stand-in (`paths.runtime_dir`), so the age is what keeps a setlist from
+# being resumed into the next day's first start.
+KEPT_SETLIST = "setlist-kept.json"
+
+
+def kept_setlist_path():
+    from .paths import runtime_dir
+
+    return runtime_dir() / KEPT_SETLIST
+
+
+def read_kept_setlist() -> dict[str, Any] | None:
+    """The kept record as written, or None for none, or one that will not
+    read (`setlist.kept` says whether it is one)."""
+    try:
+        kept = json.loads(kept_setlist_path().read_text())
+    except (OSError, ValueError):
+        return None
+    return kept if isinstance(kept, dict) else None
+
+
+def write_kept_setlist(kept: dict[str, Any] | None) -> None:
+    """Keep `kept`, or drop the record with None."""
+    path = kept_setlist_path()
+    if kept is None:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_atomically(path, json.dumps(kept, indent=2) + "\n")
+
+
 def clear_state() -> None:
     try:
         state_path().unlink()

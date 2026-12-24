@@ -1,0 +1,140 @@
+# sushi-rig component profile (schema 1).
+# Machine-written and canonical: edit by hand if you like, but comments
+# do not survive the next rewrite. Facts are checked against `sushi-rig
+# probe`; judgements carry provenance (draft / reviewed / fact).
+# Check with:  sushi-rig profile validate <this file>
+schema_version: 1
+
+plugin:
+  uri: http://drobilla.net/plugins/fomp/triple_chorus
+  version: '2.0'
+  name: Triple chorus
+kind: effect
+host: sushi-lv2
+
+ports:
+  audio_in: 1
+  audio_out: 3
+  config_drivable: true
+
+groups:
+  - id: mod
+    label: Modulation
+    provenance: draft
+  - id: shimmer
+    label: Shimmer
+    provenance: draft
+
+parameters:
+  - name: Mod Amplitude 1
+    symbol: mod_amp_1
+    facts:
+      min: 0.0
+      max: 10.0
+      default: 1.0
+      unit: ms
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: primary, provenance: draft}
+    group: {value: mod, provenance: draft}
+    order: {value: 1, provenance: draft}
+    label: {value: Depth, provenance: draft}
+    description:
+      value: 'How far the three lines swing, ms: the pedal. Wet only: no dry comes out.'
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+    phone: {value: 1, provenance: draft}
+
+  - name: Mod Frequency 1
+    symbol: mod_freq_1
+    facts:
+      min: 0.003000000026077032
+      max: 10.0
+      default: 0.25
+      unit: Hz
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: true
+      settable: true
+    visibility: {value: primary, provenance: draft}
+    group: {value: mod, provenance: draft}
+    order: {value: 2, provenance: draft}
+    label: {value: Rate, provenance: draft}
+    description:
+      value: How fast they swing, Hz.
+      provenance: draft
+    scale: {value: log, provenance: draft}
+    control: {value: knob, provenance: draft}
+    phone: {value: 2, provenance: draft}
+
+  - name: Delay
+    symbol: delay
+    facts:
+      min: 0.0
+      max: 30.0
+      default: 1.0
+      unit: ms
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: primary, provenance: draft}
+    group: {value: mod, provenance: draft}
+    order: {value: 3, provenance: draft}
+    label: {value: Delay, provenance: fact}
+    description:
+      value: The lines' middle delay, ms.
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+    phone: {value: 3, provenance: draft}
+
+  - name: Mod Frequency 2
+    symbol: mod_freq_2
+    facts:
+      min: 0.009999999776482582
+      max: 30.0
+      default: 0.125
+      unit: Hz
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: true
+      settable: true
+    visibility: {value: advanced, provenance: draft}
+    group: {value: shimmer, provenance: draft}
+    order: {value: 1, provenance: draft}
+    label: {value: Shimmer rate, provenance: draft}
+    description:
+      value: A second, faster swing, Hz.
+      provenance: draft
+    scale: {value: log, provenance: draft}
+    control: {value: knob, provenance: draft}
+
+  - name: Mod Amplitude 2
+    symbol: mod_amp_2
+    facts:
+      min: 0.0
+      max: 3.0
+      default: 0.5
+      unit: ms
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: advanced, provenance: draft}
+    group: {value: shimmer, provenance: draft}
+    order: {value: 2, provenance: draft}
+    label: {value: Shimmer, provenance: draft}
+    description:
+      value: How far the second swing goes, ms.
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}

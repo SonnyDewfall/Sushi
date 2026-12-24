@@ -11,8 +11,10 @@ are a stand-in built from the real pw-dump fixture test_playlog.py reads.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -70,7 +72,13 @@ def test_a_rig_up_for_a_few_samples_writes_well_formed_lines(tmp_path):
     async def steps(client):
         for _ in range(3):
             assert (await client.get("/health")).status == 200
-        while log.samples < 4:
+        # A request is counted into the next sample to take the counts. The
+        # one under way now may have taken them before these three ended, so
+        # wait for the one after it, not for any four: under load the three
+        # could end after the fourth, and no sample said them.
+        counted, deadline = log.samples + 2, time.monotonic() + 30.0
+        while log.samples < max(4, counted):
+            assert time.monotonic() < deadline, f"{log.samples} samples in 30 s: the play log stalled"
             await asyncio.sleep(0.02)
             assert (await client.get("/health")).status == 200
 
@@ -147,6 +155,32 @@ def test_a_start_through_the_agent_is_an_event_with_its_rig_and_a_latency_line_f
         "a run started while the agent watched counts its own nodes' xruns from 0, the device's from now"
     assert samples[0]["xruns"]["nodes"] == {"NAM": 2}
     assert any(line.get("event") == "xrun_burst" for line in lines) is False
+
+
+def test_a_start_by_the_agents_own_supervisor_carries_its_qpwgraph_attempts(tmp_path):
+    """#349: the count the supervisor kept (`qpwgraph_attempts`) goes in the
+    start event; a stop has none."""
+    directory, said = tmp_path / "playlogs", []
+    state = [DOWN]
+    agent, log = make(tmp_path, directory, state, said)
+
+    async def runner(args):
+        state[0] = UP if args[0] == "up" else DOWN
+        if args[0] == "up":  # a stop leaves it, as the supervisor's does
+            agent.supervisor.qpwgraph_attempts = 3
+        return Outcome(True, 0, "ok\n", "")
+
+    agent.supervisor.run = agent.run = runner  # the agent's own supervisor, as `serve` runs it
+
+    async def steps(client):
+        assert (await client.post("/rig/up", json={"config_name": "electric_board"})).status == 200
+        assert (await client.post("/rig/down")).status == 200
+
+    serve(agent, steps)
+    lines = read(directory)
+    start = next(line for line in lines if line.get("event") == "start")
+    stop = next(line for line in lines if line.get("event") == "stop")
+    assert start["qpwgraph_attempts"] == 3 and "qpwgraph_attempts" not in stop
 
 
 @pytest.mark.parametrize("how", ["a folder that cannot be made", "a full disk"])
@@ -262,7 +296,9 @@ class RaisingPlayLog:
     def __getattr__(self, name):
         self.asked.append(name)
         member = getattr(PlayLog, name, None)
-        if asyncio.iscoroutinefunction(member):
+        # inspect's, not asyncio's: asyncio.iscoroutinefunction is deprecated
+        # (removed in Python 3.16), and the two agree on every PlayLog member.
+        if inspect.iscoroutinefunction(member):
             async def raising(*args, **kwargs):
                 raise RuntimeError(f"play log {name} broke")
             return raising
