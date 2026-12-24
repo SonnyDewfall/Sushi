@@ -506,3 +506,257 @@ def test_the_shared_amp_cannot_sit_on_midi():
     document = _shared_on_input_2()
     document["amp"]["input"] = "midi"
     assert any("amp: input must be an audio role" in p for p in problems_of(document))
+
+
+# --- #417's review ---------------------------------------------------------------
+
+@pytest.mark.parametrize("role", ["vocal_in", "monitor-out", "guitar-in-2"])
+def test_a_shared_amp_input_no_channel_plays_from_is_refused_at_compile(role):
+    """H1: a typo (`vocal_in`) or an output role compiled, and the amp went
+    in front of input 1 by position, in silence."""
+    document = _shared_on_input_2()
+    document["amp"]["input"] = role
+    said = [p for p in problems_of(document) if f"input: {role!r}" in p]
+    assert len(said) == 1 and "no channel plays from" in said[0] and "'guitar-in', 'vocal-in'" in said[0], said
+
+
+def test_an_explicit_guitar_in_is_no_change():
+    document = _two_on_guitar()
+    document["amp"]["input"] = "guitar-in"
+    config = emit_rig(parse_rig(document))
+    assert config["_amp"]["input"] == "guitar-in"
+
+
+def _prepared_on(tmp_path, role):
+    """`amp.prepare` for the shared amp on input 2, its config's role then
+    set to `role` by hand, as a hand-edited config might."""
+    import json
+
+    from rig_fixtures import FROZEN_MACHINE
+
+    _amp_patchbay_of(_shared_on_input_2(), tmp_path)
+    config = json.loads((tmp_path / "config.json").read_text())
+    config["_amp"]["input"] = role
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    out = amp.prepare(tmp_path / "config.json", tmp_path, tmp_path / "run", base=tmp_path / "rig.qpwgraph",
+                      machine_file=FROZEN_MACHINE)
+    from sushi_rig.patchbay import parse_patchbay
+
+    return out, parse_patchbay(out["patchbay"].read_text()), parse_patchbay((tmp_path / "rig.qpwgraph").read_text())
+
+
+@pytest.mark.parametrize("role, why", [("vocal_in", "gives 'vocal_in' 0 ports"),
+                                       ("monitor-out", "gives 'monitor-out' 2 ports")])
+def test_a_shared_amp_on_a_role_that_is_not_one_port_is_never_wired_by_position(tmp_path, capsys, role, why):
+    """H1: no positional fallback off the guitar's role. The patchbay is the
+    base's, every channel dry and nothing through NAM, and the start says
+    THE AMP IS NOT WIRED with the reason."""
+    out, links, base = _prepared_on(tmp_path, role)
+    pairs = {(l.out_port, l.in_port) for l in links}
+    assert pairs == {(l.out_port, l.in_port) for l in base}, "the base patchbay, unchanged"
+    assert not any(amp.AMP_NODE in (l.out_port + l.in_port) for l in links)
+    [warning] = out["warnings"]
+    assert warning.startswith("THE AMP IS NOT WIRED") and f"sits on {role!r}" in warning and why in warning
+    assert "input position" not in capsys.readouterr().err
+
+
+def test_the_guitars_role_alone_still_falls_back_by_position_and_says_so(tmp_path, capsys):
+    from sushi_rig.amp import role_port
+
+    port, why = role_port(tmp_path, tmp_path / "absent.yaml", "vocal-in")
+    assert port is None and "no machine file" in why
+    assert amp.guitar_port(tmp_path, tmp_path / "absent.yaml") is None
+    assert "first input" in capsys.readouterr().err
+
+
+def test_a_channel_amp_on_a_stereo_channel_is_refused():
+    """L6: NAM is mono."""
+    document = raw(FROZEN_TWO_AMPS)
+    document["channels"][0]["width"] = "stereo"
+    said = [p for p in problems_of(document) if "only on a mono channel" in p]
+    assert len(said) == 1 and "'in1-amp'" in said[0] and "stereo" in said[0], said
+
+
+@pytest.mark.parametrize("change, said", [
+    (lambda a: a.setdefault("parameters", {}).__setitem__("Input Lvl", 30), "Input Lvl must be from"),
+    (lambda a: a.setdefault("parameters", {}).__setitem__("Gain", 1.0), "unknown parameter 'Gain'"),
+    (lambda a: a.pop("model"), "model must name a .nam file"),
+])
+def test_amp_per_channel_refuses_a_shared_amp_the_compiler_would_refuse_in_a_channel(change, said):
+    """M4: it copied them into channel amps the compiler then refused. The
+    rig-level amp itself is still checked where it was, by the fixtures'
+    `valid` (test_rig_fixtures.py pins those messages), not at compile."""
+    document = _two_on_guitar()
+    change(document["amp"])
+    with pytest.raises(RigFileError) as caught:
+        amp_per_channel(document)
+    assert any(p.startswith("the shared amp: amp: ") and said in p for p in caught.value.problems)
+
+
+def _amps_checked(rigs) -> int:
+    checked = 0
+    for path in rigs:
+        document = yaml.safe_load(path.read_text())
+        if isinstance(document, dict) and document.get("kind") == "rig" and isinstance(document.get("amp"), dict):
+            checked += 1
+            stated = {k: v for k, v in document["amp"].items() if k != "input"}
+            assert amp.amp_problems("rig", stated) == [], path.name
+    return checked
+
+
+def test_every_frozen_rig_amp_passes_the_knob_check():
+    """M4's condition, for a compile-time check of the rig-level amp: every
+    rig file's amp would pass a channel amp's check."""
+    from rig_fixtures import frozen_files
+
+    assert _amps_checked([p for p in frozen_files() if p.suffix == ".yaml"]) >= 5
+
+
+@pytest.mark.rig_setup
+def test_every_committed_rig_amp_passes_the_knob_check():
+    """The same of the rigs in config/rigs/, Sonny's, which change with every save."""
+    from rig_fixtures import committed
+
+    assert _amps_checked(committed()) >= 1
+
+
+def test_shared_amp_refuses_different_models_unless_told_which_to_keep():
+    """M5: the second channel's model was dropped in silence."""
+    there, _ = amp_per_channel(_two_on_guitar())
+    first, second = [c for c in there["channels"] if "amp" in c][:2]
+    second["amp"] = {**second["amp"], "model": "amp/models/Other.nam"}
+    with pytest.raises(RigFileError) as caught:
+        shared_amp(there)
+    [said] = caught.value.problems
+    assert "different models" in said and "Other.nam" in said and "(keep)" in said
+    back, notes = shared_amp(there, keep=second["name"])
+    assert back["amp"] == second["amp"]
+    assert any(f"{first['name']}'s ({first['amp']['model']})" in n and "not kept" in n for n in notes), notes
+    assert any(first["name"] in n and "settings differed" in n for n in notes), notes
+    with pytest.raises(RigFileError, match="keep: 'nope' is not an amped channel"):
+        shared_amp(there, keep="nope")
+
+
+def test_a_stated_guitar_in_comes_back_when_the_caller_says_it_was_stated():
+    """L2: the channel amps keep no record of it."""
+    before = _two_on_guitar()
+    before["amp"]["input"] = "guitar-in"
+    there, _ = amp_per_channel(before)
+    assert shared_amp(there)[0]["amp"] == {k: v for k, v in before["amp"].items() if k != "input"}
+    assert shared_amp(there, state_input=True)[0] == before
+
+
+def test_write_amp_with_no_model_takes_out_every_form_of_amp():
+    """L3."""
+    config = {"_amp": {"model": "m"}, "_amps": [{"channel": "a"}], "_amp_dry": ["b"], "tracks": []}
+    assert amp.write_amp(config, None, {}) == {"tracks": []}
+
+
+def test_the_both_forms_refusal_names_the_shared_amps_own_input():
+    """L1."""
+    document = _shared_on_input_2()
+    document["channels"][0]["amp"] = {"model": "amp/models/Neve 1.nam"}
+    [said] = [p for p in problems_of(document) if "never both" in p]
+    assert "the guitar's input" not in said and "on its input (its input:" in said
+
+
+def test_add_amp_and_the_doctor_see_channel_amps(tmp_path):
+    """L5: Add amp offered to a rig with channel amps was a dead button.
+    L4: the doctor's model list had none of their models."""
+    from sushi_rig import doctor, rigedit
+
+    document = raw(FROZEN_TWO_AMPS)
+    assert rigedit.has_amp(document)
+    for channel in document["channels"]:
+        channel.pop("amp", None)
+    assert not rigedit.has_amp(document)
+    document["channels"][0]["amp"] = "none"
+    assert not rigedit.has_amp(document)
+
+    import shutil
+
+    (tmp_path / "config" / "rigs").mkdir(parents=True)
+    shutil.copy(FROZEN_TWO_AMPS, tmp_path / "config" / "rigs" / "two-amps.yaml")
+    library = tmp_path / "amp" / "models"
+    library.mkdir(parents=True)
+    (library / "Neve 1.nam").write_text("{}")
+    models = doctor._models(tmp_path)
+    by_name = {m.name: m for m in models}
+    assert by_name["Neve 2.nam"].error == "the file is not there", by_name
+    assert by_name["Neve 2.nam"].used_by == ("two-amps",)
+    assert by_name["Neve 1.nam"].used_by == ("two-amps",), by_name["Neve 1.nam"]
+
+
+def _frozen_rig_files():
+    from rig_fixtures import FROZEN_AMPS, frozen_files
+
+    out = []
+    for path in frozen_files():
+        if path.suffix != ".yaml" or path.parent == FROZEN_AMPS:
+            continue
+        document = yaml.safe_load(path.read_text())
+        if isinstance(document, dict) and document.get("kind") == "rig":
+            out.append(path)
+    return out
+
+
+def test_every_frozen_rig_compiles_its_amp_exactly_as_before_and_no_channel_amp():
+    """M1: existing rigs unchanged, as a committed guard. A compiler that
+    wrote `_amps: []` into every config passed the whole gate; this is the
+    assertion that would have caught it, until Lane 7's per-pair checksums
+    (#416) land and take over."""
+    from rig_fixtures import compiled
+
+    rigs = _frozen_rig_files()
+    assert len(rigs) >= 10, [p.name for p in rigs]
+    with_amp = 0
+    for path in rigs:
+        config = compiled(path)
+        document = yaml.safe_load(path.read_text())
+        assert amp.AMPS_KEY not in config and amp.DRY_KEY not in config, path.name
+        if "amp" in document and document["amp"] is not None:
+            with_amp += 1
+            assert config[amp.CONFIG_KEY] == document["amp"], path.name
+        else:
+            assert amp.CONFIG_KEY not in config, path.name
+    assert with_amp >= 5, with_amp
+
+
+def _probe_names(document, tmp_path, **kwargs):
+    from sushi_rig.cli import _shared_amp_of
+    from sushi_rig.probes import plan_probes
+    from sushi_rig.rigfile import compile_rig
+
+    path = tmp_path / "r.yaml"
+    path.write_text(yaml.safe_dump(document))
+    asked = _shared_amp_of(path)
+    plan = plan_probes(compile_rig(parse_rig(document))[0], amp=True, **asked)
+    return asked, plan
+
+
+def _via(plan) -> set[str]:
+    """The tracks planned through the amp, probed or said not to be."""
+    said = [p.name for p in plan.points] + [n.split(":")[0] for n in plan.not_checked]
+    return {name.split(" via amp")[0] for name in said if " via amp" in name}
+
+
+def test_the_probes_put_the_shared_amp_on_its_own_role(tmp_path):
+    """M2: a valid shared amp on vocal-in raised ProbeError, the probes
+    looking for it on guitar-in."""
+    asked, plan = _probe_names(_shared_on_input_2(), tmp_path)
+    assert asked == {"amp_role": "vocal-in", "amp_dry": []}
+    [amp_point] = [p for p in plan.points if p.name == "amp"]
+    assert amp_point.beside == "vocal-in"
+    # The frozen machine's 8 outputs leave no room for a probe track, so
+    # each "via amp" is said, not probed: what matters is whose it is.
+    assert _via(plan) == {"in2-amp"}
+
+
+def test_the_probes_leave_an_amp_none_channel_dry(tmp_path):
+    """M2: the dry channel was planned "via amp"."""
+    document = _two_on_guitar()
+    document["channels"][1]["amp"] = "none"
+    asked, plan = _probe_names(document, tmp_path)
+    dry = document["channels"][1]["name"]
+    assert asked == {"amp_role": "guitar-in", "amp_dry": [dry]}
+    assert _via(plan) == {document["channels"][0]["name"]}

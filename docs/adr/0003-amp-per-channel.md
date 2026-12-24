@@ -158,7 +158,8 @@ below.
 
 **The rig file.** A channel may carry its own `amp:`, of the same shape as
 today's rig-level one (`plugin`, `model`, `parameters`).
-- A channel with an `amp:` plays through its own NAM.
+- A channel with an `amp:` plays through its own NAM. It must be a mono
+  channel: a NAM has one input and one output.
 - A channel without one is dry, including a second channel on the same
   socket as an amped one.
 - Today's rig-level `amp:` keeps its meaning: one NAM in front of every
@@ -173,6 +174,15 @@ today's rig-level one (`plugin`, `model`, `parameters`).
   shared amp unless it says `amp: none`. The tuner stays on iD14 input 1
   whichever input the amp is on. A save keeps the `input:`, and a change
   of it reloads the rig, as a change of model does.
+  - An `input:` that no channel plays from is refused when the rig is
+    compiled, naming the roles the channels do play from, since a typo
+    there once put the amp in front of input 1 in silence (#417's review).
+  - At the start, the role must be exactly one port in the machine file:
+    NAM has one input. Off the guitar's role, an amp whose role is not one
+    port is never wired by position: the rig starts with that amp unwired,
+    and the start says `THE AMP IS NOT WIRED` with the reason. The
+    guitar's role keeps its old fallback to Sushi's first input, said out
+    loud, for a rig with no machine file.
   - **Two inputs never share one amp** (decided by Sonny, 24 Dec). The
     shared amp sits on one role, and only channels on that role use it.
     Nothing mixes two inputs into one NAM. Converting amps on two inputs to
@@ -214,14 +224,23 @@ today's rig-level one (`plugin`, `model`, `parameters`).
     twice the CPU, and the conversion says so.
   - **Per channel to shared:** the shared amp sits on the amped channels'
     input, written as its `input:` when it is not the guitar's, and takes
-    the first amped channel's model and knob values. Where another channel's differ, they
-    are not kept, and the conversion names that channel. A dry channel on
+    the first amped channel's model and knob values, or those of the channel
+    the caller names (`keep`). Where the amped channels play different
+    models, it is refused unless the caller names the channel to keep, since
+    a model is the sound and is not dropped in silence. Where only another
+    channel's knobs differ, they are not kept, and the conversion names that
+    channel, for the screen to show before it writes. A dry channel on
     the guitar's role is written `amp: none`, so it stays dry behind the
     shared amp, and the conversion says so. It is refused, with the
     reason, when amped channels are on two inputs, since two inputs never
     share one amp.
   - A conversion and back gives the file it started from, when no knob was
-    changed in between.
+    changed in between: the same mapping, not the same key order, as the
+    file is written again. A shared amp that stated `input: guitar-in`
+    leaves no record of it in the channel amps, so the way back writes it
+    only when the caller says it was stated (`state_input`).
+  - A shared amp whose knobs the compiler would refuse is refused before
+    the conversion, rather than copied into each channel.
 - No committed rig is rewritten.
 
 **Names and ports.** Each channel amp is named after its channel, as the rig

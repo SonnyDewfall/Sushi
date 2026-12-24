@@ -449,6 +449,19 @@ def amp_view(amp: AmpState, state: dict[str, Any], model: dict[str, Any] | None)
     }
 
 
+def role_view(config: Any) -> dict[str, Any]:
+    """`{"role", "dry"}` of GET /amp: the role the shared amp sits on
+    (`amp.shared_role`, the guitar's when the config names none) and the
+    channels on it that take it dry (`amp.DRY_KEY`, `amp: none`), from the
+    running config; the guitar's and none when it cannot be read. Pure."""
+    from .amp import DRY_KEY, read_amp, shared_role
+
+    config = config if isinstance(config, dict) else {}
+    dry = config.get(DRY_KEY)
+    return {"role": shared_role(read_amp(config)),
+            "dry": [n for n in dry if isinstance(n, str)] if isinstance(dry, list) else []}
+
+
 # --------------------------------------------------------------------------- #
 # Undo
 # --------------------------------------------------------------------------- #
