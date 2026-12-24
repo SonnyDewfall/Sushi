@@ -113,7 +113,8 @@ decision](docs/design/problem-and-decision.md), the
 [where v2 is going](docs/design/v2.md),
 [what this project owns](docs/design/ownership.md), and the
 [original brief](docs/design/IMPLEMENTATION_BRIEF.md), kept as history. They are
-indexed in [docs/design](docs/design/README.md).
+indexed in [docs/design](docs/design/README.md). Decisions from 24 Dec 2026 on
+are [architecture decision records](docs/adr/README.md).
 
 ## What changed, and when
 
