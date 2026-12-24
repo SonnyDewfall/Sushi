@@ -604,6 +604,7 @@ from . import live as live_module
 from . import midi_listener
 from . import top as top_module  # GET /rig/load (#111)
 from . import amp_live  # the amp: GET /amp, POST /amp/parameter and /amp/model
+from . import amp as amp_module  # where the shared amp sits (#128)
 from . import stereo  # the compiler's copy to stereo after a mono plugin
 from . import ramp  # the master's dip around a live structural edit (#137)
 from . import history as history_module  # One Undo (#209): the history POST /undo steps back through
@@ -7775,6 +7776,8 @@ class Agent:
         # GET /amp's model view for one (run, model): polled every second by
         # every page, it is read once per run and model, not per poll.
         self._amp_model_view: tuple[tuple, Any] | None = None
+        # `(run, amp_live.role_view)`: the running config's, read once a run.
+        self._amp_role_view: tuple[Any, dict[str, Any]] | None = None
         # The last look at the amp's links (#246, `_amp_wiring`): (the run
         # and Carla's pid, clock, `amp_live.wiring_said`'s answer).
         self._amp_wiring_seen: tuple[tuple, float, dict[str, Any]] | None = None
@@ -7914,6 +7917,12 @@ class Agent:
             model = await asyncio.to_thread(amp_live.model_view, amp.model, self._amp_root(), self._amp_shelf)
             self._amp_model_view = (key, model)
         view = amp_live.amp_view(amp, state, self._amp_model_view[1])
+        if self._amp_role_view is None or self._amp_role_view[0] != amp.run:
+            config = await asyncio.to_thread(self._read_running_config, state)
+            self._amp_role_view = (amp.run, amp_live.role_view(config))
+        # Where the amp sits (#128's review, M3): the page places its card
+        # and the desk its offer by this, not by guitar-in.
+        view.update(self._amp_role_view[1])
         view["carla"] = (described.get("children") or {}).get("amp")
         view["held"] = self._amp_held()
         view["wiring"] = await self._amp_wiring(described)
@@ -7940,7 +7949,10 @@ class Agent:
             config = await asyncio.to_thread(self._read_running_config, state)
             has = bool(((config or {}).get("_amp") or {}).get("model"))
         rig = switching_from(state, self.describe()) if has or add else None
-        return {"amp_on": has, "add_amp": add, "rig": rig}
+        # Where Amp on would put it (#128's review, M3): the role of the
+        # config's amp; Add amp's is the guitar's, as `with_amp` writes none.
+        return {"amp_on": has, "add_amp": add, "rig": rig,
+                **amp_live.role_view(config if has else None)}
 
     def _amp_addable(self, state: dict[str, Any], described: dict[str, Any]) -> bool:
         """Whether the running rig's file has no `amp:` and is one `POST
@@ -11831,7 +11843,8 @@ class Agent:
             "raw": edited, "source": source,
             "names": {e["name"]: n["name"] for e, n in zip(source.chain, entry["chain"])},
             "followed": followed, "dropped": dropped, "width": width,
-            "amp": channelcopy.amp_note(source, channel, str(old.get("input")), rig_amp),
+            "amp": channelcopy.amp_note(source, channel, str(old.get("input")), rig_amp,
+                                    amp_role=amp_module.shared_role(edited.get("amp")), own_amp=entry.get("amp")),
             "amp_copied": ({"from": source.rig, "model": copied_amp["model"],
                             "parameters": copy.deepcopy(copied_amp.get("parameters"))}
                            if copied_amp is not None else None),

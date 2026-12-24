@@ -367,6 +367,20 @@ def _convert(args: argparse.Namespace) -> int:
     return 0
 
 
+def _shared_amp_of(path: Path) -> dict:
+    """`plan_probes`' `amp_role` and `amp_dry` for a rig file: the role its
+    shared amp sits on, and its channels there with `amp: none` (#128's
+    review, M2). A v1 config's are the guitar's role and none."""
+    from .amp import shared_role
+    from .rigfile import Rig, load_any
+
+    rig = load_any(path)
+    if not isinstance(rig, Rig):
+        return {}
+    role = shared_role(rig.amp)
+    return {"amp_role": role, "amp_dry": [c.name for c in rig.channels if c.no_amp and c.input == role]}
+
+
 def _probes(args: argparse.Namespace) -> int:
     from .probes import ProbeError, plan_probes
 
@@ -386,7 +400,7 @@ def _probes(args: argparse.Namespace) -> int:
     problems = [f"{args.rig.name}: {p}" for p in rig.validate()]
     if not problems:
         try:
-            plan = plan_probes(rig, amp=args.amp)
+            plan = plan_probes(rig, amp=args.amp, **_shared_amp_of(args.rig))
         except ProbeError as exc:
             problems = exc.problems
     if problems:
