@@ -672,3 +672,62 @@ def test_a_synth_channel_sends_to_its_group_and_has_no_stem_of_its_own():
     assert [(s.channel, s.tap) for s, _ in stems] == [
         ("guitar", DRY), ("group_a", PROCESSED), ("group_b", PROCESSED), ("master", PROCESSED),
     ], "no dry tap for a synth, and no stem of the empty group"
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@needs_sushi
+@pytest.mark.slow
+def test_a_grouped_rig_loads_as_compiled(tmp_path):
+    """Five channels and three groups, every one of Sushi's eight outputs,
+    loaded by Sushi 1.3.0's dummy frontend (ten channels; the rig's JACK
+    frontend has eight, which this does not run): what runs is what was
+    compiled, every send's destination included."""
+    import socket
+    import subprocess
+    import time
+
+    pytest.importorskip("elkpy")
+    from sushi_rig import live
+    from sushi_rig.agent import connect_quietly
+    from sushi_rig.verify import diff_state, sushi_env
+
+    config = compiled(RIG)
+    path = tmp_path / "grouped.json"
+    path.write_text(json.dumps(config))
+    port = _free_port()
+    proc = subprocess.Popen([str(SUSHI), "-d", "-c", str(path), f"--grpc-address=localhost:{port}"],
+                            cwd=tmp_path, env=sushi_env(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                    break
+            except OSError:
+                if proc.poll() is not None:
+                    said = proc.stderr.read().decode(errors="replace")[-1500:]
+                    pytest.fail(f"Sushi exited {proc.returncode} before its gRPC answered: {said}")
+                assert time.monotonic() < deadline, "Sushi's gRPC never answered"
+                time.sleep(0.1)
+        c = connect_quietly(f"localhost:{port}")
+        try:
+            captured = live.capture(f"localhost:{port}", c)
+        finally:
+            live.close_controller(c)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(5)
+    assert diff_state(config, captured) == [], "the grouped rig as compiled is what runs"
+    for group in "abc":
+        assert captured["tracks"][f"group_{group}"] == [f"group_{group}_return", f"group_{group}_send"]
