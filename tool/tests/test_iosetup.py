@@ -345,3 +345,38 @@ def test_an_output_of_one_engine_channel_takes_that_one_output():
         {"name": "b", "inputs": [], "outputs": [{"engine_bus": 3, "track_bus": 0}]}]})
     assert [r["tracks"] for r in layout["outputs"]] == [[], [], [], [], [], ["a"], ["b"], ["b"]]
     assert layout["counts"] == {"inputs": 1, "outputs": 3, "tracks": 2}
+
+
+# --------------------------------------------------------------------------- #
+# The dropdowns' option lists
+# --------------------------------------------------------------------------- #
+
+def test_the_devices_answer_gives_the_dropdowns_their_options():
+    data = yaml.safe_load(LAPTOP)
+    data["roles"]["vocal-in"]["kind"] = "mic"
+    data["roles"]["guitar-in"]["label"] = "iD14 input 1"
+    options = iosetup.devices_answer(MachineSpec.from_text(yaml.safe_dump(data, sort_keys=False)), CAPTURED)["options"]
+    assert options["inputs"] == [{"value": "guitar-in", "label": "iD14 input 1", "present": True},
+                                 {"value": "vocal-in", "label": "vocal-in", "present": True}]
+    assert options["outputs"] == [{"value": "monitor-out", "label": "monitor-out", "present": True}]
+    assert options["kinds"] == {"from": ["instrument", "mic"], "to": ["output"]}
+    assert [c["value"] for c in options["controllers"]] == ["mpd218", "fbv"]
+
+
+def test_a_role_with_nothing_to_tell_its_way_by_is_offered_both_ways():
+    data = yaml.safe_load(LAPTOP)
+    data["roles"]["spare"] = ["Nowhere:at_all"]
+    options = iosetup.devices_answer(MachineSpec.from_text(yaml.safe_dump(data)), None)["options"]
+    assert "spare" in [o["value"] for o in options["inputs"]]
+    assert "spare" in [o["value"] for o in options["outputs"]]
+
+
+def test_a_rigs_options_are_its_groups_and_the_amps_its_form_allows():
+    options = iosetup.rig_options(rig("accustomed"))  # one shared amp, today's rig-level `amp:`
+    assert options == {"groups": [None], "amp_forms": ["shared", "channel"], "amp_form": "shared",
+                       "amps": ["none", "shared"]}
+    assert iosetup.rig_options(rig("guitar_vocal"))["amps"] == ["none"]
+    raw = {"recording": {"groups": ["a", "b"]}, "channels": [{"name": "x", "amp": {"plugin": "nam"}}]}
+    assert iosetup.rig_options(raw) == {"groups": ["a", "b", None], "amp_forms": ["shared", "channel"],
+                                        "amp_form": "channel", "amps": ["none", "own"]}
+    assert iosetup.rig_options({"amp": {"plugin": "nam"}, "channels": []})["amps"] == ["none", "shared"]

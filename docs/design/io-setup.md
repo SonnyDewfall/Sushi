@@ -16,6 +16,7 @@ The renders:
 |---|---|
 | `io-sonny-glass.png` | Sonny's layout of 24 Dec on his laptop, in the Glass skin |
 | `io-optional-mic.png` | the optional USB mic added on in 4 and open: its source, its amp, its group |
+| `io-input-dropdown.png` | a channel's input dropdown held open: the named inputs by device, the rest disabled until named |
 | `io-shared-amp.png` | the same rig switched to one shared amp: both channels on iD14 input 1 through it |
 | `io-edit-amped-channel.png` | iD14 input 1's amped channel open |
 | `io-refused-inputs.png` | four channels added: nine inputs, refused, with why |
@@ -77,21 +78,29 @@ Three plates, the desk's own (`io-sonny-glass.png`):
   the take's mix), then each group's stem pair (to the recorder), then free.
   A note says dry files come from the devices and use no output.
 
-Every row is a key. A channel's row opens a pop-up over the tables
-(`io-optional-mic.png`): its name; **comes from**, a list of this machine's
-devices with their ports, the named ones to pick and the rest greyed with
-"name it on Devices first"; **its own amp**, NAM on or dry, and the model;
-**records in**, one of the rig's groups or none. A group's row renames it
+**Dropdowns wherever there is a choice** (Sonny, 24 Dec): a native
+`<select>` for each, and free text only where there is nothing to choose
+from (a channel's or group's name, a port's label). The API gives each
+dropdown its options (`options` in `GET /devices` and in
+`POST /layout/check`'s answer; the amp models are `GET /amp/models`).
+
+Every row is a key. A channel's row opens a panel over the tables
+(`io-optional-mic.png`): its name; **comes from**, a dropdown of this
+machine's devices (an option group each) and their ports, the named ones to
+pick and the rest disabled, "not named" (`io-input-dropdown.png`); **amp**,
+a dropdown of No amp and The shared amp or Its own amp, as the rig's form
+allows, with the model's dropdown beside it; **records in**, a dropdown of
+the rig's groups and None. A group's row renames it
 (and every channel's `group:` that names it, in the same edit).
 The tuner's row is fixed and read-only: it always hears iD14 input 1 (the
-`guitar-in` role), before any amp. The master's row picks the named output
-it goes to. A free input row adds a channel there; the first free one
+`guitar-in` role), before any amp. The master's row has a dropdown of the named outputs. A free input row adds a channel there; the first free one
 offers the optional USB mic, dashed, as a row to add.
 
-Under the inputs, **One shared amp | An amp per channel** switches the
-rig's amp form (`io-shared-amp.png`). Shared: one model picker, and each
-channel on iD14 input 1 shows "shared NAM" unless set to No amp. Per channel: each channel's pop-up has its own
-NAM toggle and model, and with more than one NAM the line under the switch
+Under the inputs, the **Amps** dropdown, One shared amp or An amp per
+channel, switches the rig's amp form (`io-shared-amp.png`). Shared: one
+model dropdown, and each channel on iD14 input 1 shows "shared NAM" unless
+set to No amp. Per channel: each channel's panel has its own amp and
+model dropdowns, and with more than one NAM the line under the switch
 and the message line warn that each is a process of its own and its CPU is
 not yet measured on the rig.
 
@@ -139,11 +148,13 @@ Two plates (`devices-sonny-id14.png`):
 - **Ports** of the device picked: each port as PipeWire names it
   (`Audient iD14:capture_AUX0`, the alias the machine file writes), its
   direction (into the rig, out of it, MIDI in), its **name** and **label**,
-  its **kind**, and what uses it. An unnamed port has "+ Name it". A named
-  one has its label to edit, its kind (instrument or mic for an input,
-  output for a playback, pedal board or instrument for MIDI), and "stereo,
-  with the next port" for a pair. A name a rig uses cannot be taken away
-  ("Refused: amped-and-dry uses guitar-in…"); one nothing uses can.
+  its **kind**, and what uses it. The kind is one dropdown that also names
+  the port: Not used, or what it is (instrument or mic for an input, output
+  for a playback, pedal board or MIDI instrument for MIDI). Picking a kind
+  names an unnamed port; Not used takes a name away, refused while a rig
+  uses it ("Refused: amped-and-dry uses guitar-in…"). A named port has its
+  label to edit, and a second dropdown, Mono or Stereo with the next port,
+  where a pair is possible.
 
 **Name and label.** A role's key (`guitar-in`) is what rig files name;
 renaming it would break every rig that uses it. So the screen shows and
@@ -422,8 +433,10 @@ rig is written through the existing channel routes.
   machine file's `roles` and `controllers`, each with `present` and its
   label, a role with its `kind` (as written, else from its ports'
   direction, else its name); and `warnings`: a port not plugged in, a
-  `kind` the wrong way round for its ports. Without a graph, `devices` is
-  null, `graph_error` says why and nothing is called missing. Read only.
+  `kind` the wrong way round for its ports; and `options`, the dropdowns'
+  lists (`inputs`, `outputs`, `kinds` by direction, `controllers`, each
+  option `{value, label, present}`). Without a graph, `devices` is null,
+  `graph_error` says why and nothing is called missing. Read only.
 
   ```json
   {"devices": [{"name": "Audient iD14", "api": "alsa", "bus": "usb",
@@ -447,7 +460,9 @@ rig is written through the existing channel routes.
   the screen and the compiler cannot disagree. `ok`, `refused` (every
   reason), `machine_problems`, `rig_problems`, and `layout`: each of
   Sushi's inputs and outputs with the tracks on it, the tracks with their
-  inputs, outputs and source role, `counts` and `limits` (8, 8, 32). The
+  inputs, outputs and source role, `counts` and `limits` (8, 8, 32); and,
+  given a rig, `options`: its `groups` (and None), the `amp_forms`, the
+  `amp_form` it uses, and the `amps` a channel may choose in it. The
   32 tracks are the one check of its own: the compiler does not count
   tracks, since no rig it takes today comes near. Writes nothing.
 - `POST /machine {"roles"?, "controllers"?, "hash"}`: the save. A role's

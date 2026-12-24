@@ -1642,7 +1642,9 @@ iosetup.py; design and the screens still to build in
   file that name it, and gives every role and controller with whether its
   port is plugged in. Unplugged is a warning, never a refusal. Without
   PipeWire the roles still come back, with `devices` null and
-  `graph_error` saying why.
+  `graph_error` saying why. `options` are the set-up screens' dropdown
+  lists: the roles a channel can come from, those the master can go to,
+  and what a port can be named as.
 - `GET /machine` gives the machine file's roles and controllers and a
   `hash` of the file as read.
 - `POST /layout/check` takes an edit of the machine file and, optionally,

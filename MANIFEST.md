@@ -12510,7 +12510,9 @@ compiler's own words), and `POST /machine`, the Save: the only thing that
 writes the machine file, keeping its comments, refusing a file changed
 since it was read and a role a rig still uses. A role may carry a `label`
 and a `kind` (instrument, mic, output) and a controller a `label`, checked
-by `machine check`. No screen yet; the channel amp and the recording groups
+by `machine check`. The answers carry the option lists the screens'
+dropdowns need, and the mock-up now uses dropdowns for every choice, as
+Sonny asked. No screen yet; the channel amp and the recording groups
 are left to their own issues. Tested on copies of the frozen machine file
 and the rig's pw-dump capture; not tried on the rig.
 *(2026-12-24)*

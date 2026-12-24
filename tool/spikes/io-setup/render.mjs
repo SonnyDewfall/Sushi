@@ -47,6 +47,7 @@ async function shot(name) {
   console.log(join(here, name));
 }
 const click = (sel) => page.click(sel);
+const pick = (sel, value) => page.selectOption(sel, value);
 
 await fresh();
 await shot("io-sonny-glass.png");
@@ -55,7 +56,7 @@ await click('[data-optional]');
 await shot("io-optional-mic.png");
 
 await fresh();
-await click('[data-amp-mode="shared"]');
+await pick('[data-amp-mode-pick]', "shared");
 await click('[data-input="1"]');
 await shot("io-shared-amp.png");
 
@@ -71,7 +72,7 @@ await fresh();
 await click("#add-group");
 await click('[data-close]');
 await click('[data-track-ch="1"]');
-await click('[data-set-group="D"]');
+await pick('[data-group-pick]', "D");
 await click('[data-close]');
 await shot("io-refused-outputs.png");
 
@@ -80,6 +81,11 @@ await click('[data-screen="devices"]');
 await shot("devices-sonny-id14.png");
 await click('[data-device="1"]');
 await shot("devices-sonny-rode.png");
+
+await fresh();
+await click('[data-input="1"]');
+await page.evaluate(() => { const s = document.querySelector("[data-source]"); s.size = 9; s.style.height = "auto"; });
+await shot("io-input-dropdown.png");
 
 await fresh();
 await click('[data-machine="studio"]');

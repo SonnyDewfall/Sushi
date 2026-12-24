@@ -9617,6 +9617,8 @@ class Agent:
                     laid = iosetup.check_layout(rig, done["text"], root, Path(scratch))
                 answer["rig_problems"], answer["layout"] = laid["refused"], laid["layout"]
             answer["refused"] = answer["machine_problems"] + answer["rig_problems"]
+            if rig is not None:
+                answer["options"] = iosetup.rig_options(rig)
             return answer
 
         answer = await asyncio.to_thread(check)

@@ -148,7 +148,52 @@ def devices_answer(machine: MachineSpec, dump: str | None, graph_error: str | No
                        "monitor": p.monitor, "named": named.get(p.alias, [])} for p in d.ports],
         } for d in found]
     return {"devices": devices, "graph_error": graph_error, "roles": roles, "controllers": controllers_out,
-            "warnings": warnings}
+            "warnings": warnings, "options": machine_options(roles, controllers_out)}
+
+
+# What a port can be named as, by which way it goes: the Devices screen's
+# dropdown for a port the rig reads from, and for one it writes to.
+PORT_KINDS = {"from": ["instrument", "mic"], "to": ["output"]}
+
+
+def machine_options(roles: dict[str, Any], controllers: dict[str, Any]) -> dict[str, Any]:
+    """The option lists the set-up screens' dropdowns need from the machine
+    file (Sonny, 24 Dec: dropdowns wherever possible): `inputs`, the roles a
+    channel can come from; `outputs`, those the master can go to; `kinds`,
+    what a port can be named as (`PORT_KINDS`); `controllers`. Each option
+    is `{"value", "label", "present"}`, `value` what the files hold. A role
+    with no kind and nothing to tell it by is offered in both lists. The amp
+    models are `GET /amp/models`'s."""
+    def option(key: str, entry: dict[str, Any]) -> dict[str, Any]:
+        return {"value": key, "label": entry["label"], "present": entry["present"]}
+
+    return {
+        "inputs": [option(k, v) for k, v in roles.items() if v["kind"] in ("instrument", "mic", None)],
+        "outputs": [option(k, v) for k, v in roles.items() if v["kind"] in ("output", None)],
+        "kinds": PORT_KINDS,
+        "controllers": [option(k, v) for k, v in controllers.items()],
+    }
+
+
+def rig_options(rig_raw: Any) -> dict[str, Any]:
+    """The option lists a rig's dropdowns need: `groups`, its recording
+    groups and None (#400: `recording.groups`, none without `recording:`);
+    `amp_forms`, the rig-level choice (ADR-0003); `amp_form`, the one it
+    uses ("shared" for a rig-level `amp:`, "channel" for a channel's, None
+    for neither); `amps`, what a channel may choose in that form: "none"
+    always (Sonny, 24 Dec: any channel can have no amp), with "shared" or
+    "own". How a channel opts out of the shared amp is #128's to name."""
+    raw = rig_raw if isinstance(rig_raw, dict) else {}
+    recording = raw.get("recording")
+    groups = recording.get("groups") if isinstance(recording, dict) else None
+    channels = [c for c in raw.get("channels") or [] if isinstance(c, dict)]
+    form = "shared" if raw.get("amp") is not None else "channel" if any(c.get("amp") for c in channels) else None
+    return {
+        "groups": [*(g for g in groups or [] if isinstance(g, str)), None],
+        "amp_forms": ["shared", "channel"],
+        "amp_form": form,
+        "amps": ["none", *({"shared": ["shared"], "channel": ["own"]}.get(form or "", []))],
+    }
 
 
 # --------------------------------------------------------------------------- #

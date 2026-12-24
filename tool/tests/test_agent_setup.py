@@ -163,6 +163,8 @@ def test_devices_are_one_snapshot_with_the_machine_files_names_and_warnings(root
     assert body["warnings"] == ["mpd218 (mpd218): MPD218:MPD218 Port A is not plugged in",
                                 "fbv (fbv): FBV Express Mk II:FBV Express Mk II MIDI 1 is not plugged in"]
     assert body["problems"] == [] and body["graph_error"] is None
+    assert [o["value"] for o in body["options"]["inputs"]] == ["guitar-in", "vocal-in"]
+    assert [o["value"] for o in body["options"]["outputs"]] == ["monitor-out"]
 
 
 def test_devices_without_pipewire_still_give_the_roles_and_say_why(root, graph):
@@ -204,6 +206,7 @@ def test_a_layout_that_fits_says_so_and_writes_nothing(root):
     assert status == 200, body
     assert body["ok"] and body["refused"] == []
     assert body["layout"]["counts"] == {"inputs": 3, "outputs": 6, "tracks": 4}
+    assert body["options"]["groups"] == [None] and body["options"]["amps"] == ["none"]
     assert files_of(root) == before
 
 

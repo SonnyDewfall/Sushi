@@ -214,7 +214,7 @@ html.skin-rack .key { text-shadow: none; }
 .note[hidden] { display: none; }
 .ampmode { flex: none; display: flex; flex-direction: column; gap: 4px; }
 .ampmode[hidden] { display: none; }
-.ampmode .seg .key { height: 30px; }
+.ampmode .line2 select { height: 26px; }
 .ampmode .line2 { display: flex; gap: var(--space-2); align-items: center; font-size: var(--size-small); color: var(--m-lens-dim); height: 22px; white-space: nowrap; overflow: hidden; }
 .ampmode .line2.warn { color: var(--m-warn-text); }
 .ampmode select { flex: 1; min-width: 0; height: 22px; padding: 0 4px; font-size: var(--size-small); }
@@ -234,16 +234,8 @@ html.skin-rack .key { text-shadow: none; }
 .pop label { font-size: var(--size-small); font-weight: 600; color: var(--m-lens-dim); }
 .field { height: 36px; padding: 0 var(--space-2); border: 1px solid var(--m-lens-edge); border-radius: var(--radius-box); background: var(--m-lens-solid); color: var(--m-lens-text); }
 .field.bad { border-color: var(--m-bad-edge); color: var(--m-bad-text); }
-.picker { max-height: 168px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--m-lens-edge); border-radius: var(--radius-box); background: var(--m-lens-solid); padding: var(--space-1); }
-.picker .dev { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--m-lens-dim); padding: 6px 6px 2px; }
-.opt { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; padding: 5px 6px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; background: transparent; text-align: left; color: var(--m-lens-text); }
-.opt:hover:not(:disabled) { border-color: var(--m-lens-edge); }
-.opt.chosen { border-color: var(--m-tab-on-edge); background: var(--m-lens); }
-.opt:disabled { opacity: .55; cursor: default; }
-.opt .dot { width: 10px; height: 10px; border-radius: var(--radius-round); border: 1px solid var(--m-lens-dim); }
-.opt.chosen .dot { background: var(--m-group-a); border-color: var(--m-group-a); box-shadow: 0 0 8px var(--m-group-a); }
-.opt .what { font-size: var(--size-small); color: var(--m-lens-dim); white-space: nowrap; }
-.opt .port { font-family: var(--mono); font-size: 11px; color: var(--m-lens-dim); display: block; }
+select.field { appearance: auto; width: 100%; height: 32px; padding: 0 6px; cursor: pointer; }
+.pop .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
 .seg { display: flex; gap: var(--space-1); }
 .seg .key { flex: 1; height: 34px; padding: 0 var(--space-1); font-size: var(--size-small); }
 .amp-line { display: flex; gap: var(--space-2); align-items: center; }
@@ -707,7 +699,7 @@ function drawIO(lay) {
   $("outputs-note").hidden = Object.values(lay.stems).some((a) => a >= 8);
   $("ampmode").hidden = lay.overflow.length > 0;
   const n = ampCount();
-  $("ampmode").innerHTML = `<div class="seg"><button class="key${rig.ampMode === "shared" ? " on" : ""}" data-amp-mode="shared">One shared amp</button><button class="key${rig.ampMode === "channel" ? " on" : ""}" data-amp-mode="channel">An amp per channel</button></div>`
+  $("ampmode").innerHTML = `<div class="line2">Amps <select class="field" data-amp-mode-pick>${[["shared", "One shared amp"], ["channel", "An amp per channel"]].map(([k, t]) => `<option value="${k}"${rig.ampMode === k ? " selected" : ""}>${t}</option>`).join("")}</select></div>`
     + (rig.ampMode === "shared"
       ? `<div class="line2">The shared amp, on ${esc(R[TUNER_ROLE] ? R[TUNER_ROLE].label : TUNER_ROLE)}: <select class="field" data-shared-amp>${AMP_MODELS.map((x) => `<option${x === rig.sharedAmp ? " selected" : ""}>${esc(x)}</option>`).join("")}</select></div>`
       : `<div class="line2${n > 1 ? " warn" : ""}">${n} NAM${n === 1 ? "" : "s"}, a process each${n > 1 ? ": CPU not yet measured on the rig" : ""}</div>`);
@@ -715,11 +707,12 @@ function drawIO(lay) {
 }
 
 // ---------------------------------------------------------------- the pop-up
-function sourcePicker(chosen, want) {
-  // Every port of this machine's devices that a channel could take, by
-  // device: the named ones to pick, the rest greyed, named on Devices.
+function sourcePicker(chosen, want, attr = "data-source") {
+  // A dropdown (Sonny, 24 Dec: dropdowns wherever possible): every port of
+  // this machine's devices a channel could take, by device; the named ones
+  // to pick, the rest shown and disabled, to be named on Devices first.
   const R = roles();
-  let h = "";
+  let h = chosen ? "" : `<option value="" selected disabled>Pick a named input…</option>`;
   for (const dev of L().devices) {
     const rows = [];
     dev.ports.forEach((p, i) => {
@@ -731,14 +724,14 @@ function sourcePicker(chosen, want) {
       if (p.role) {
         const r = R[p.role];
         const what = `${r.kind === "midi-instrument" ? "MIDI" : r.kind}${r.width === 2 ? ", stereo" : ""}${r.present ? "" : ", not plugged in"}`;
-        rows.push(`<button class="opt${chosen === p.role ? " chosen" : ""}" data-pick="${p.role}"><span class="dot"></span><span>${esc(r.label)}<span class="port">${esc(r.ports.join(" + "))}</span></span><span class="what">${esc(what)}</span></button>`);
+        rows.push(`<option value="${esc(p.role)}"${chosen === p.role ? " selected" : ""}>${esc(r.label)} · ${esc(what)}</option>`);
       } else if (state.showAll || dev.ports.some((q) => q.role)) {
-        rows.push(`<button class="opt" disabled><span class="dot"></span><span>${esc(p.alias.split(":").pop())}<span class="port">${esc(p.alias)}</span></span><span class="what">not named</span></button>`);
+        rows.push(`<option disabled>${esc(p.alias.split(":").pop())} · not named</option>`);
       }
     });
-    if (rows.length) h += `<div class="dev">${esc(dev.name)}</div>${rows.join("")}`;
+    if (rows.length) h += `<optgroup label="${esc(dev.name)}">${rows.join("")}</optgroup>`;
   }
-  return `<div class="picker">${h}</div><div class="why">A port that is not named yet is named on <b>This machine's devices</b> first, so every rig on this machine can use it.</div>`;
+  return `<select class="field" ${attr}>${h}</select><div class="why">A port that is not named yet is named on <b>This machine's devices</b> first, so every rig on this machine can use it.</div>`;
 }
 
 function drawPop(lay) {
@@ -755,24 +748,27 @@ function drawPop(lay) {
       <label>${midi ? "Plays from (MIDI)" : "Comes from"}</label>${sourcePicker(ch.source, midi ? "midi" : "audio")}`;
     // Any channel can be set to no amp (Sonny, 24 Dec). The field for a
     // channel opting out of the shared amp is #128's to choose.
-    if (!midi && rig.ampMode === "channel") h += `<label>Amp <span style="font-weight:400">(ADR-0003: its own)</span></label>
-      <div class="seg"><button class="key small${ch.amp ? "" : " on"}" data-amp-set="none">No amp</button><button class="key small${ch.amp ? " on" : ""}" data-amp-set="own">Its own amp</button></div>
-      ${ch.amp ? `<select class="field" data-amp>${AMP_MODELS.map((x) => `<option${x === ch.amp ? " selected" : ""}>${esc(x)}</option>`).join("")}</select>` : `<div class="why">Its input as it comes, into its chain.</div>`}`;
-    else if (!midi) {
-      const can = ch.source === TUNER_ROLE, on = can && !ch.noShared;
-      h += `<label>Amp <span style="font-weight:400">(ADR-0003: shared · opting out per #128)</span></label>
-      <div class="seg"><button class="key small${on ? "" : " on"}" data-amp-set="none">No amp</button><button class="key small${on ? " on" : ""}" data-amp-set="shared"${can ? "" : " disabled"}>The shared amp</button></div>
-      <div class="why">${can ? (on ? `Through the rig's one amp, ${esc(rig.sharedAmp)}.` : "Dry: its input as it comes, into its chain.") : `Dry. The shared amp is on ${esc(R[TUNER_ROLE] ? R[TUNER_ROLE].label : TUNER_ROLE)} only.`} An amp of its own needs <b>An amp per channel</b>, under the inputs.</div>`;
+    // Any channel can be set to no amp (Sonny, 24 Dec). The field for a
+    // channel opting out of the shared amp is #128's to choose.
+    if (!midi) {
+      const can = ch.source === TUNER_ROLE;
+      const now = rig.ampMode === "channel" ? (ch.amp ? "own" : "none") : (can && !ch.noShared ? "shared" : "none");
+      const choices = rig.ampMode === "channel" ? [["none", "No amp"], ["own", "Its own amp"]]
+        : [["none", "No amp"], ["shared", "The shared amp", !can]];
+      h += `<label>Amp <span style="font-weight:400">(ADR-0003${rig.ampMode === "shared" ? "; opting out per #128" : ""})</span></label>
+      <div class="row2"><select class="field" data-amp-pick>${choices.map(([k, t, off]) => `<option value="${k}"${now === k ? " selected" : ""}${off ? " disabled" : ""}>${t}</option>`).join("")}</select>
+      ${now === "own" ? `<select class="field" data-amp>${AMP_MODELS.map((x) => `<option${x === ch.amp ? " selected" : ""}>${esc(x)}</option>`).join("")}</select>` : now === "shared" ? `<select class="field" disabled><option>${esc(rig.sharedAmp)}</option></select>` : "<span></span>"}</div>
+      <div class="why">${now === "none" ? "Dry: its input as it comes, into its chain." : now === "shared" ? "The rig's one amp; its model is set under the inputs." : "A NAM of its own, a process of its own."}${rig.ampMode === "shared" && !can ? ` The shared amp is on ${esc(R[TUNER_ROLE] ? R[TUNER_ROLE].label : TUNER_ROLE)} only.` : ""}${rig.ampMode === "shared" ? " An amp of its own needs <b>An amp per channel</b>, under the inputs." : ""}</div>`;
     }
     else h += `<div class="why">A synth channel takes no Sushi input: the pickup's MIDI plays the synth on its track (#286).</div>`;
-    h += `<label>Records in <span style="font-weight:400">(#400)</span></label><div class="seg">${rig.groups.map((g) =>
-      `<button class="key${ch.group === g.key ? " on" : ""}" data-set-group="${g.key}">${esc(g.name)}</button>`).join("")}<button class="key${ch.group ? "" : " on"}" data-set-group="">None</button></div>
+    h += `<label>Records in <span style="font-weight:400">(#400)</span></label><select class="field" data-group-pick>${rig.groups.map((g) =>
+      `<option value="${g.key}"${ch.group === g.key ? " selected" : ""}>${esc(g.name)}</option>`).join("")}<option value=""${ch.group ? "" : " selected"}>None</option></select>
       <div class="why">None: heard in the master, and in no stem of its own.</div>`;
     if (o.type === "input") { left = 440; top = 8; }
     else { left = 862 - 372 - 20; top = 8; }
   } else if (o.type === "free") {
     h = `<h3>Add a channel<button class="key small x" data-close>Cancel</button></h3>
-      <label>Comes from</label>${sourcePicker(null, "audio")}
+      <label>Comes from</label>${sourcePicker(null, "audio", "data-source-new")}
       <div class="why">The new channel takes the next free input, after the channels before it.</div>`;
     left = 440; top = 8;
   } else if (o.type === "group") {
@@ -784,14 +780,12 @@ function drawPop(lay) {
     left = 862 - 372 - 20; top = 200;
   } else if (o.type === "master") {
     h = `<h3>Master<button class="key small x" data-close>Done</button></h3>
-      <label>Goes to</label><div class="picker">${Object.values(R).filter((r) => r.kind === "output").map((r) =>
-        `<button class="opt${rig.master === r.key ? " chosen" : ""}" data-master-pick="${r.key}"><span class="dot"></span><span>${esc(r.label)}<span class="port">${esc(r.ports.join(" + "))}</span></span><span class="what">${r.width === 2 ? "stereo" : "mono"}</span></button>`).join("")}</div>
+      <label>Goes to</label><select class="field" data-master-pick>${Object.values(R).filter((r) => r.kind === "output").map((r) =>
+        `<option value="${r.key}"${rig.master === r.key ? " selected" : ""}>${esc(r.label)} · ${r.width === 2 ? "stereo" : "mono"}</option>`).join("")}</select>
       <div class="why">The monitors hear the master; the recorder takes it as the take's mix.</div>`;
     left = 1248 - 372 - 344 - 12; top = 8;
   }
   pop.innerHTML = h; pop.hidden = false; pop.style.left = left + "px"; pop.style.top = top + "px";
-  const chosen = pop.querySelector(".opt.chosen"), picker = pop.querySelector(".picker");
-  if (chosen && picker) picker.scrollTop = chosen.offsetTop - picker.offsetTop - 40;
 }
 
 // ---------------------------------------------------------------- the devices screen
@@ -818,9 +812,14 @@ function devProblems() {
   return problems;
 }
 function kindKeys(p, i) {
-  const opts = p.media === "midi" ? [["pedal", "Pedal board"], ["midi-instrument", "Instrument"]]
+  // One dropdown names a port and says what it is: "Not used" leaves it
+  // unnamed (or unnames it), anything else names it as that kind.
+  const opts = p.media === "midi" ? [["pedal", "Pedal board"], ["midi-instrument", "MIDI instrument"]]
     : p.dir === "in" ? [["output", "Output"]] : [["instrument", "Instrument"], ["mic", "Mic"]];
-  return `<div class="seg">${opts.map(([k, t]) => `<button class="key${p.kind === k ? " on" : ""}" data-kind="${k}" data-port="${i}">${t}</button>`).join("")}</div>`;
+  return `<select class="field" data-kind-pick="${i}"><option value=""${p.role ? "" : " selected"}>Not used</option>${opts.map(([k, t]) => `<option value="${k}"${p.role && p.kind === k ? " selected" : ""}>${t}</option>`).join("")}</select>`;
+}
+function pairPick(p, i) {
+  return `<select class="field" data-pair-pick="${i}" style="margin-top:4px"><option value=""${p.pair ? "" : " selected"}>Mono</option><option value="1"${p.pair ? " selected" : ""}>Stereo, with the next port</option></select>`;
 }
 function drawDevices() {
   const devs = L().devices;
@@ -843,14 +842,14 @@ function drawDevices() {
     if (right) return `<div class="well prow paired"><span class="alias">${aliasHtml(p.alias)}</span><span class="dir">${p.dir === "out" ? "into the rig" : "out of the rig"}</span><span class="used">the right of ${esc(prev.label)}</span><span></span><span></span></div>`;
     const dir = p.monitor ? "a monitor" : p.dir === "out" ? (p.media === "midi" ? "MIDI in" : "into the rig") : "out of the rig";
     if (!p.role) return `<div class="well prow unnamed"><span class="alias">${aliasHtml(p.alias)}</span><span class="dir">${dir}</span>
-      <span><button class="key small" data-name-port="${i}">+ Name it</button></span><span class="dir">${p.media === "midi" ? "MIDI" : "audio"}</span><span class="used"></span></div>`;
+      <span class="dir">${p.media === "midi" ? "MIDI" : "audio"}, not named</span><span>${kindKeys(p, i)}</span><span class="used"></span></div>`;
     const users = usedBy(p.role);
     const next = dev.ports[i + 1];
     const pairable = next && !next.role && next.media === p.media && next.dir === p.dir;
     return `<div class="well prow"><span class="alias">${aliasHtml(p.alias)}${p.pair && next ? `<br>+ ${aliasHtml(next.alias)}` : ""}</span><span class="dir">${dir}</span>
       <span><input class="field" data-label="${i}" value="${esc(p.label)}"><span class="dir" style="font-family:var(--mono)">role: ${esc(p.role)}${p.fresh ? " · new" : ""}</span></span>
-      <span>${kindKeys(p, i)}${p.media === "audio" && (pairable || p.pair) ? `<label class="check" style="margin-top:4px"><input type="checkbox" data-pair="${i}" ${p.pair ? "checked" : ""}> stereo, with the next port</label>` : ""}</span>
-      <span class="used">${users.length ? esc(users.join(", ")) : `<button class="key small" data-unname="${i}">Unname</button>`}</span></div>`;
+      <span>${kindKeys(p, i)}${p.media === "audio" && (pairable || p.pair) ? pairPick(p, i) : ""}</span>
+      <span class="used">${users.length ? esc(users.join(", ")) : "no rig"}</span></div>`;
   }).join("");
   $("dev-note").innerHTML = dev.placeholder
     ? "The pickup has not arrived: its name is kept with no port, and a rig that uses it saves but is silent until it is plugged in and its port picked here."
@@ -898,47 +897,13 @@ document.addEventListener("click", (e) => {
   if (d.trackCh !== undefined) return change(() => { state.open = { type: "track", ch: +d.trackCh }; state.armed = null; });
   if (d.group !== undefined) return change(() => { state.open = { type: "group", key: d.group }; });
   if (d.master) return change(() => { state.open = { type: "master" }; });
-  if (d.pick !== undefined) return change(() => {
-    const o = state.open;
-    if (o.type === "free") { rig.channels.push({ name: `ch${rig.channels.length + 1}`, source: d.pick, amp: null, group: null }); state.open = { type: "input", n: o.n, ch: rig.channels.length - 1 }; }
-    else rig.channels[o.ch].source = d.pick;
-  });
-  if (d.masterPick) return change(() => { rig.master = d.masterPick; });
-  if (d.ampMode) return change(() => {
-    if (rig.ampMode === d.ampMode) return;
-    if (d.ampMode === "channel") {
-      // Each channel on the guitar role gets an amp of its own, the shared one's model.
-      rig.channels.forEach((c) => { c.amp = c.source === TUNER_ROLE && !c.noShared && rig.sharedAmp ? rig.sharedAmp : null; delete c.noShared; });
-    } else {
-      const first = rig.channels.find((c) => c.amp);
-      if (first) rig.sharedAmp = first.amp;
-      rig.channels.forEach((c) => { if (c.source === TUNER_ROLE && !c.amp) c.noShared = true; c.amp = null; });
-    }
-    rig.ampMode = d.ampMode;
-  });
-  if (d.ampSet) return change(() => {
-    const ch = rig.channels[state.open.ch];
-    if (d.ampSet === "none") { ch.amp = null; ch.noShared = true; }
-    else if (d.ampSet === "own") ch.amp = ch.amp || rig.sharedAmp || AMP_MODELS[1];
-    else delete ch.noShared;
-  });
-  if (d.setGroup !== undefined) return change(() => { rig.channels[state.open.ch].group = d.setGroup || null; });
+  if (d.ampMode) return change(() => setAmpMode(d.ampMode));
   if (d.remove !== undefined) return change(() => {
     if (state.armed !== "remove") { state.armed = "remove"; return; }
     rig.channels.splice(state.open.ch, 1); state.open = null; state.armed = null;
   });
   if (d.removeGroup !== undefined) return change(() => { rig.groups = rig.groups.filter((g) => g.key !== state.open.key); state.open = null; });
   if (d.device !== undefined) return change(() => { state.device = +d.device; });
-  if (d.kind) return change(() => { L().devices[state.device].ports[+d.port].kind = d.kind; });
-  if (d.namePort !== undefined) return change(() => {
-    const p = L().devices[state.device].ports[+d.namePort];
-    const base = p.alias.split(":").pop().toLowerCase().replace(/^capture_|^playback_/, "").replace(/[^a-z0-9]+/g, "-");
-    const dev = L().devices[state.device].name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 12);
-    p.role = `${dev}-${base}`.replace(/-+/g, "-"); p.label = `${L().devices[state.device].name} ${p.alias.split(":").pop()}`;
-    p.kind = p.media === "midi" ? "pedal" : p.dir === "in" ? "output" : "instrument"; p.fresh = true;
-  });
-  if (d.unname !== undefined) return change(() => { const p = L().devices[state.device].ports[+d.unname]; delete p.role; delete p.label; delete p.kind; delete p.pair; });
-  if (d.pair !== undefined) return change(() => { const p = L().devices[state.device].ports[+d.pair]; p.pair = t.checked; });
   if (t.id === "show-all") return change(() => { state.showAll = t.checked; });
 });
 document.addEventListener("input", (e) => {
@@ -948,7 +913,47 @@ document.addEventListener("input", (e) => {
   if (d.groupName !== undefined) { rig.groups.find((g) => g.key === state.open.key).name = t.value; state.said = null; keep(); }
   if (d.label !== undefined) { L().devices[state.device].ports[+d.label].label = t.value; state.said = null; keep(); }
 });
+function setAmpMode(mode) {
+  const rig = L().rig;
+  if (rig.ampMode === mode) return;
+  if (mode === "channel") {
+    // Each channel through the shared amp gets an amp of its own, of its model.
+    rig.channels.forEach((c) => { c.amp = c.source === TUNER_ROLE && !c.noShared && rig.sharedAmp ? rig.sharedAmp : null; delete c.noShared; });
+  } else {
+    const first = rig.channels.find((c) => c.amp);
+    if (first) rig.sharedAmp = first.amp;
+    rig.channels.forEach((c) => { if (c.source === TUNER_ROLE && !c.amp) c.noShared = true; c.amp = null; });
+  }
+  rig.ampMode = mode;
+}
+function nameIt(dev, p) {
+  const base = p.alias.split(":").pop().toLowerCase().replace(/^capture_|^playback_/, "").replace(/[^a-z0-9]+/g, "-");
+  const key = dev.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 12);
+  p.role = `${key}-${base}`.replace(/-+/g, "-"); p.label = `${dev.name} ${p.alias.split(":").pop()}`; p.fresh = true;
+}
 document.addEventListener("change", (e) => {
+  const t = e.target, d = t.dataset, rig = L().rig;
+  if (d.source !== undefined) return change(() => { rig.channels[state.open.ch].source = t.value; });
+  if (d.sourceNew !== undefined) return change(() => {
+    rig.channels.push({ name: `ch${rig.channels.length + 1}`, source: t.value, amp: null, group: null });
+    state.open = { type: "input", n: state.open.n, ch: rig.channels.length - 1 };
+  });
+  if (d.masterPick !== undefined) return change(() => { rig.master = t.value; });
+  if (d.groupPick !== undefined) return change(() => { rig.channels[state.open.ch].group = t.value || null; });
+  if (d.ampModePick !== undefined) return change(() => setAmpMode(t.value));
+  if (d.ampPick !== undefined) return change(() => {
+    const ch = rig.channels[state.open.ch];
+    if (t.value === "none") { ch.amp = null; ch.noShared = true; }
+    else if (t.value === "own") ch.amp = ch.amp || rig.sharedAmp || AMP_MODELS[1];
+    else delete ch.noShared;
+  });
+  if (d.kindPick !== undefined) return change(() => {
+    const dev = L().devices[state.device], p = dev.ports[+d.kindPick];
+    if (!t.value) { delete p.role; delete p.label; delete p.kind; delete p.pair; return; }
+    if (!p.role) nameIt(dev, p);
+    p.kind = t.value;
+  });
+  if (d.pairPick !== undefined) return change(() => { L().devices[state.device].ports[+d.pairPick].pair = !!t.value; });
   if (e.target.dataset.amp !== undefined) change(() => { L().rig.channels[state.open.ch].amp = e.target.value; });
   if (e.target.dataset.sharedAmp !== undefined) change(() => { L().rig.sharedAmp = e.target.value; });
 });
