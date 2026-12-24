@@ -3554,7 +3554,11 @@ def test_a_switch_by_restart_answers_the_warnings_up_said_and_health_keeps_them(
 def test_a_live_switch_answers_no_new_warnings():
     agent, fake, world, runner = switch_agent("electric-delay")
     status, body = call(agent, "POST", "/rig/switch", json={"config_name": "electric-octave-up"})
-    assert body["how"] == "live" and body["warnings"] == []
+    # None but the next rig's warning of guitarix's Detune (#423), which no
+    # `up` is there to say.
+    assert body["how"] == "live"
+    assert body["warnings"] == _rigfile.plugin_warnings(switch_config("electric-octave-up"))
+    assert len(body["warnings"]) == 2
 
 
 def test_the_warnings_of_another_run_are_not_said_as_this_ones():

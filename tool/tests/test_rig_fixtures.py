@@ -280,7 +280,11 @@ def test_every_frozen_rig_is_still_a_rig(name, frozen_root, tmp_path):
     out = rig.prepare_rig(name, frozen_root, tmp_path / "run",
                           machine_file=frozen_root / "machines" / FROZEN_MACHINE.name, dump=CAPTURED_DUMP)
     assert [t["name"] for t in json.loads(out["config"].read_text())["tracks"]] == _tracks(loaded)
-    assert out["warnings"] == []
+    # Nothing but a warning of guitarix's Detune, one per processor that is
+    # it (#423): the retired rigs that load it are warned of, and still up.
+    detunes = [p["name"] for t in config["tracks"] for p in t["plugins"] if p.get("uri") == rigfile.DETUNE_URI]
+    assert out["warnings"] == rigfile.plugin_warnings(json.loads(out["config"].read_text()))
+    assert len(out["warnings"]) == len(detunes)
     _wired(out["patchbay"].read_text(), channels, path.name)
 
 
