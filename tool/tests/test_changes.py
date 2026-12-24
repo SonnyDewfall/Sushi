@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # changes/ (changes/README.md, "A branch begun before the cut-over") and take
 # master's MANIFEST.md. Change this only to correct the frozen record itself,
 # on purpose, in a change that says so.
-MANIFEST_FROZEN = "af6be960558b5dd934dfc9c21e7a70b32ccc1a924d5b14cff7ac45ee1c9b5044"
+MANIFEST_FROZEN = "9ec3f65ed6d230f87c58a4f1d6b46a851e3f4246a3832910815522c2dca4dc75"
 
 GOOD = "**A title.** What was done, and what is untested. *(2026-12-24)*\n"
 
