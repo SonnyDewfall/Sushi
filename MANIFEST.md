@@ -12668,3 +12668,17 @@ on the laptop, the latency from a take's stems. It changes nothing in
 because `up` starts rigs only from there. It builds nothing and copies no
 plugin without asking. Each part saves the writeup, so the day can be split.
 Not run. *(2026-12-24)*
+
+**A rig that loads guitarix's Detune is warned of (#423).** *Before:*
+gx_detune_ reads past two of its arrays and can go NaN for good at a random
+point after Sushi starts (`tool/spikes/gx_detune_nan/`, and #423 in
+test_stereo), and nothing said so when a rig loaded it. No rig of
+`config/rigs/` does; the retired electric-octave-up and the v1 rigs do.
+*Now:* `rigfile.plugin_warnings` gives one warning per gx_detune_ processor
+in a compiled config, naming #423, and `emit` prints it, `up` says it with
+its other warnings (so the agent's answer and /health carry it), and a live
+switch's answer carries the next rig's. Warned, not refused: a retired rig
+can still be brought back to be heard. A launch guard was tried and dropped:
+glibc's malloc perturb, which fills new allocations with the complement
+byte, made 600 of 600 local renders NaN. The warning is tested against the
+frozen electric-octave-up; not seen on the rig. *(2026-12-24)*

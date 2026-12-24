@@ -7581,9 +7581,11 @@ class Agent:
                     "plan": tried["counts"]}, previous)
                 if mark:
                     mark(entry)
-                # No `up` ran, so nothing new was warned of: the run's own
-                # start's warnings are in /health (`agent.warnings`).
-                return {**answer, "how": "live", "entry": entry, "warnings": [],
+                # No `up` ran, so nothing else new was warned of: the run's
+                # own start's warnings are in /health (`agent.warnings`). A
+                # plugin known to fail (#423) is the next rig's, so said here.
+                return {**answer, "how": "live", "entry": entry,
+                        "warnings": rigfile.plugin_warnings(upcoming),
                         "seconds": round(self.clock() - started, 3), "state": self.describe()}
             reasons = [failure]
         else:

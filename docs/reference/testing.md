@@ -243,7 +243,10 @@ workflows because no single runner has everything:
   whose table prints at the end of the run). An octave up, as
   electric-octave-up's was, also reads past the end of
   two of the plugin's arrays, and one or two loads in a hundred render NaN
-  from some point on (`tool/spikes/gx_detune_nan/`). The null tests render
+  from some point on (`tool/spikes/gx_detune_nan/`; seen again in
+  test_stereo, #423). A rig that loads gx_detune_ is warned of, not
+  refused, by `emit`, `up` and a live switch (`rigfile.plugin_warnings`).
+  The null tests render
   such a NaN once more, and only that NaN (a config running gx_detune_, starting on
   its hop grid): any other NaN, or the same one twice, fails. A retry is never
   quiet: `nulltest` prints "retried after a NaN" beside the channel and a

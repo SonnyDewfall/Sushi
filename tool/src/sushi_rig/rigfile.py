@@ -1759,6 +1759,32 @@ def ignored_controls(rig: Rig, controller: dict[str, Any] | None) -> list[dict[s
     return found
 
 
+# guitarix's Detune (gx_detune), which reads one float past each of two of
+# its arrays (#423): what it finds there goes into its phase, every hop,
+# and when that is large the plugin's output goes NaN for good, at a moment
+# that differs from one start to the next. Read in guitarix 0.46.0's
+# `detune.cc`, and shown in offline renders on Sushi 1.3.0 (about 1 to 3 in
+# 100). No rig of config/rigs loads it; a rig that does is warned, not
+# refused, so a retired rig can still be brought back to be heard.
+DETUNE_URI = "http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_"
+
+
+def plugin_warnings(config: Any) -> list[str]:
+    """The warnings for the plugins a compiled config loads: one for each
+    processor that is guitarix's Detune (`DETUNE_URI`, #423). Pure."""
+    tracks = config.get("tracks") if isinstance(config, dict) else None
+    said = []
+    for track in tracks if isinstance(tracks, list) else []:
+        plugins = track.get("plugins") if isinstance(track, dict) else None
+        for plugin in plugins if isinstance(plugins, list) else []:
+            if isinstance(plugin, dict) and plugin.get("uri") == DETUNE_URI:
+                said.append(
+                    f"{plugin.get('name')!r} on {track.get('name')!r} is guitarix's Detune (gx_detune), "
+                    "which can go silent with NaN at any time after Sushi starts, and takes the mix with "
+                    "it: a fault in the plugin (#423)")
+    return said
+
+
 def ignored_warnings(config: Any) -> list[str]:
     """The warnings a compiled config carries for its rig file's lines on a
     switch with a job (#266, `MIDI_IGNORED`), for `up` to say. Pure."""

@@ -3353,6 +3353,18 @@ def test_a_switch_the_live_operations_can_make_is_made_live_and_verified():
     assert fake.one_connection_per_request_all_closed() and len(fake.opened) == 1
 
 
+def test_a_live_switch_to_a_rig_loading_guitarixs_detune_says_the_warning():
+    """#423: no `up` runs on a live switch, so the next rig's warning is the
+    switch's own; a switch to a rig without it warns of nothing."""
+    agent, *_ = switch_agent("electric-delay")
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "electric-octave-up"})
+    assert status == 200 and body["how"] == "live", body
+    assert len(body["warnings"]) == 2 and all("#423" in w for w in body["warnings"]), body["warnings"]
+    agent, *_ = switch_agent("electric-delay")
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "electric-chorus"})
+    assert status == 200 and body["how"] == "live" and body["warnings"] == [], body
+
+
 def test_a_switch_that_removes_adds_and_moves_reaches_the_next_rigs_chains():
     """electric-chorus to electric-delay: two removed, three added (the delay
     a different plugin under the same name), two moved."""

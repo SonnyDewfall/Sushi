@@ -52,6 +52,16 @@ CAPTURED_DUMP = (Path(__file__).parent / "fixtures" / "pw-dump-rig.json").read_t
 MACHINE = FROZEN_MACHINE  # frozen beside the capture above (rig_fixtures.py)
 
 
+def test_up_warns_of_guitarixs_detune_and_brings_the_rig_up_all_the_same(tmp_path, frozen_root):
+    """#423: a rig loading gx_detune is warned of on every `up` (and so in
+    the agent's answer and /health), not refused."""
+    out = rig.prepare_rig("electric-octave-up", frozen_root, tmp_path / "run",
+                          machine_file=MACHINE, dump=CAPTURED_DUMP)
+    said = [w for w in out["warnings"] if "#423" in w]
+    assert len(said) == 2 and {w.split()[0] for w in said} == {"'octave_up'", "'octave_down'"}
+    assert out["config"].exists()
+
+
 def test_a_v2_rig_is_compiled_and_wired_from_its_own_file(tmp_path, frozen_root):
     """The committed patchbay describes the v1 layout: on guitar_vocal it would
     feed the guitar into input 1, the vocal channel under v2, and wire the

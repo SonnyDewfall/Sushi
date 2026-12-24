@@ -364,7 +364,7 @@ def prepare_rig(
     whose `up` failed bringing back the rig that was playing
     (`playing_bytes`), whatever the file says now.
     """
-    from .rigfile import ignored_warnings, muted_master
+    from .rigfile import ignored_warnings, muted_master, plugin_warnings
 
     path, machine_file, machine, spec, compiled = _compile_named_rig(name, root, machine_file, rig_bytes)
     if muted:
@@ -382,7 +382,8 @@ def prepare_rig(
         "patchbay": patchbay,
         "source": source,
         # The map's lines a switch's job wins over (#266) first: the compile's.
-        "warnings": ignored_warnings(compiled) + list(warnings),
+        # Then a plugin known to fail (#423), then the wiring's.
+        "warnings": ignored_warnings(compiled) + plugin_warnings(compiled) + list(warnings),
         # What the config and patchbay were compiled against, for the state
         # file: a restart, a switch and a take must compile against the same one.
         "machine": machine_file,

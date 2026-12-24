@@ -295,7 +295,7 @@ def _emit_any(path: Path, state: dict | None, machine_file: Path | None = None) 
     """A config from either kind of rig file: channels and a master (#30), or
     tracks spelt out by hand. The file says which, by its `kind`."""
     from .emit import EmitError
-    from .rigfile import Rig, RigFileError, emit_rig, load_any
+    from .rigfile import Rig, RigFileError, emit_rig, load_any, plugin_warnings
 
     from .paths import checkout_root
 
@@ -305,6 +305,8 @@ def _emit_any(path: Path, state: dict | None, machine_file: Path | None = None) 
         config = emit_rig(rig, state, controller=controller) if isinstance(rig, Rig) else emit(rig, state)
     except (RigFileError, EmitError) as exc:
         sys.exit(f"{path}:\n  " + "\n  ".join(exc.problems))
+    for warning in plugin_warnings(config):  # a plugin known to fail (#423): said, not refused
+        print(f"warning: {path}: {warning}", file=sys.stderr)
     # Where this config came from, so `up` can find the rig SAVE saves from
     # without guessing. Only within the checkout: a path outside it is not one
     # another machine can follow.
