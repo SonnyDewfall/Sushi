@@ -12814,3 +12814,59 @@ and stays waived there. The module takes about 6 to 15 s; the image build gains
 a NAM stage, about 2 minutes of compiling on four cores, and Carla's Qt
 and PyQt5 packages. Not yet run in CI: the image was not built where this
 was written, which has no Docker daemon. *(2026-12-24)*
+
+**Many channels: the spike, the architecture page and the first ADRs
+(#400).** *Before:* a rig had at most three channels, because the compiler
+gives the master and every channel's stem two of Sushi's eight outputs. A
+fourth channel was refused, and every add or remove was a restart. Nothing
+said whether either limit was Sushi's or ours. *Now:* the spike's answers
+are in `docs/design/channels.md`, each marked as measured, read from source
+(with file and line) or unknown. The findings:
+
+- The eight is a constant in Sushi 1.3.0 (`base_audio_frontend.h:27`). No
+  config or option reaches it, so raising it is a rebuild.
+- The three-channel limit is ours: a channel without a stem plays through
+  the master, as the tuner's track already does with no output.
+- Over gRPC, Sushi 1.3.0 can create a track, its plugins, its send and its
+  MIDI connection while it plays, but adds no audio or MIDI port. A track
+  added live runs after the master, so read from source it is one 64-sample
+  chunk late in the mix until a restart.
+- The master is recorded from its own output, so a master-only recording
+  needs no output of its own.
+
+Sonny's notes of 24 Dec are options in the page: a recording panel, a live
+mode with no stems, and one recording of everything. The page recommends
+stems chosen by how a rig records, then live add for synth channels after a
+probe, and no rebuild for now. `docs/adr/` is new: what an ADR is here, the
+template, the statuses and an index. ADR-0001 (recording decisions as ADRs)
+is Accepted by Sonny. ADR-0002 (many channels) is Proposed, its decision
+left open for him. The diagrams are Mermaid in the Markdown, and each was
+rendered with mermaid-cli (`tool/spikes/channels/render_mermaid.py`, kept
+with a README). Mermaid's C4 diagrams parsed but rendered with labels over
+boxes, so the C4 views are flowcharts in C4's style; the design index says
+how diagrams are kept. **Not measured:** CPU and live adds. The Sushi
+AppImage could not be fetched into this container (the download was refused
+with HTTP 403), so the CPU figures are earlier measurements, the totals are
+estimates, and no live add was run. No code, rig file or machine file
+changed. *(2026-12-24)*
+
+**ADR-0002 accepted (#400).** *Before:* ADR-0002 (many channels) was
+Proposed, with three questions open for Sonny. *Now:* it is Accepted,
+decided by Sonny on 24 Dec: B (recording decides the stems), then C1 (a
+channel added live, as a new track, for synth channels first), not A. His
+decisions are listed in it: three separate stems in one take is enough; a
+live-added channel may sit out of the rig file's order until the next
+restart; live mode is a switch on the desk that turns recording off for
+the night, while each rig's recording groups stay a setting of the rig;
+three recording groups, A, B and C, that each rig names and fills;
+channels named by input and amp. The input layout, the tuner and the amps
+are referred to ADR-0003, and the set-up screen to #408. A new table says
+which of the ADR's facts are measured and which are still read from
+source. The live-add facts are measured by the live-add probe
+(`tests/test_live_add_sushi.py`, not merged here), run on Sushi 1.3.0 in a
+container on 24 Dec but not yet in CI's image: clean, one chunk late, and
+clean only in the right order (a send pointed, bypassed and its ramp run
+out before its source is connected), which the ADR now says. In `docs/design/channels.md`, the person in
+the diagrams is now the user, the live-mode diagram is the desk's switch,
+and the page points to the ADR as the later word. Every diagram was
+rendered again with mermaid-cli and parses. *(2026-12-24)*
