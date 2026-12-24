@@ -12561,6 +12561,114 @@ and /health carries it (`agent.elkpy`), since a close the seam cannot finish
 leaves a connection's descriptors behind. Like every elkpy test they skip without elkpy, and CI's 3.14
 leg and the rig container fail on such a skip. *(2026-12-24)*
 
+**No test of frozen data can sit in the non-blocking job unseen, whatever
+it is called.** *Before:* the check that no frozen case was left to the
+rig set-up's job (`test_ci_split.py`, the review of #399) asked only whether
+a `rig_setup` case's id said "frozen". A frozen test whose name does not,
+`test_patchbay.py`'s check of the hand-made patchbay say, could be marked
+`rig_setup` and gate nowhere with the check green; tried, and it was.
+*Now:* a slow test beside it runs every case `-m rig_setup` selects with
+the set-up emptied, collects them again with another machine's set-up in
+its place, and requires each to be seen to read the set-up: pytest's case
+for a parametrize over nothing; a parameter, or a global its code names,
+holding a path into it; a use of one of `rig_fixtures`' ways to it
+(`committed`, `valid_committed`, ...) by the test or a helper of its module;
+what it is given changing with the set-up (a mapping indexed by its
+parameter taken at that key alone); or a file of it opened, scanned or
+listed while it ran. A mapping is taken at the key a case picks: a
+parameter, a string in its code, or a string default of a helper it calls
+(`compiled(name, where="frozen")`). A case whose set-up did not finish (no
+browser, say) is not judged, and said as a warning, since its code never
+ran. What the cases find is not asked. Tried by marking eleven modules
+`rig_setup` whole (`test_rig_diff`, `test_patchbay`, `test_ui_mix`,
+`test_doctor`, `test_probes`, `test_rigfile_master`, `test_ui_pedals`,
+`test_stereo`, `test_stereo_compile`, `test_render_spread`, `test_machine`):
+of their 1,171 cases not marked already, 1,051 were named, 106 were not
+judged (their set-up skips without Sushi, lilv or the plugins), and 14
+passed. Thirteen of the 14 have "frozen" in their ids, which the quick check
+by id names; `test_rig_diff.py`'s `test_steps_name_only_what_the_routes_take`
+passes both. What the check cannot tell: a case that picks its frozen half
+in its body by a test of a value, of a reader it names or a global holding
+both (`valid_committed() if which == "committed" else []`), a helper that
+computes its key, a read by a child process, and `rig_fixtures.controller_of`,
+which globs the checkout's machines/ rather than the set-up's folder. The
+quick check by id stays, on every leg. *(2026-12-24)*
+
+**Doctor and the page say when the iD14's volume fix is not in place
+(#136).** *Before:* the left-only fault of 12 Nov is cured by two settings
+on the laptop, a WirePlumber rule (`51-id14-soft-volume.conf`) and the
+iD14's `Speaker Playback Volume` stored at 127, and a reinstall or an update
+could undo either with nothing saying so; the guide said doctor did not
+check. *Now:* doctor's `id14-volume`, when the machine file's monitor output
+is on an iD14 and one is attached (its card from the iD14's nodes in
+`pw-dump`), reads the control with `amixer -c iD14 cget` and requires 127
+on all four values, and requires PipeWire to do the iD14's volume in
+software: `api.alsa.soft-mixer` on its device in `pw-dump`, or, where the
+graph does not say, the rule in one of WirePlumber's folders. Either missing
+is a fault that says the right side will be quiet or silent and gives the
+commands from the rule's header. It changes nothing itself. With no iD14 in
+the machine file or none attached it is unchecked. `/health` carries it as
+`agent.id14`, looked at off the loop once a minute as the power profile is,
+and a fault is a line in `warnings`: the desk lights the Engine lamp ("right
+side quiet"), the old page boxes it, and it is never the broken band, whose
+Restart would fix nothing. **Written, not captured:** the `amixer` output
+and the iD14's PipeWire device the tests read (`tests/fixtures/id14/`, whose
+README says from what, and gives the two-minute capture). The capture's
+nodes do not carry `api.alsa.soft-mixer`, so whether the device does is the
+one thing the check rests on that has not been seen. Not yet run on the
+laptop. After its review: the card is named by its id
+(`iD14`), never a number a replug can hand to a laptop's own speaker
+control, in the reading and in the fix; with two iD14s it takes the one the
+monitor output is on, and with two that both answer to its name reads
+neither; the fix is for the rig down and in the guide's order, the rule
+first, the rule's path absolute; the graph is parsed once a look; and no
+test runs the machine's `amixer` or looks in its WirePlumber folders, a
+fake `amixer` first on the PATH showing it. *(2026-12-24)*
+
+**Flaky tests on master: a signal missed between `ready` and a sleep.**
+test_procs' children that handle a signal printed `ready`, then slept
+60 s. A signal that landed between the two was taken by CPython's C
+handler, and the Python handler ran only once the sleep had ended, 60 s
+later: the stop moved on to SIGTERM or SIGKILL with a member that would
+have acted on SIGINT, and the test failed on its exit status or its note
+of the signals it had. Sent at once after `ready`, SIGINT was missed 11
+times in 40 on 3.14 (CI runs it) and 0 in 100 on 3.13; sent 0.2 s after,
+never. Each stuck child sat in `nanosleep` with nothing pending. The
+children now wait in 50 ms sleeps (`HANDLED_WAIT`), so a handler runs
+within 50 ms; only tests changed, and their claims are as they were. The
+five tests with such a child failed 17 runs in 100 under load before
+(the stopped-member ones 3 and 12 in 20, a step waited out 2 in 20), and
+passed 200 in 200 under load after. The rig's own processes have no such
+wait: the recorder looks at its stop flag every 0.2 s, and the
+supervisor's `HOLDER` leaves SIGINT and SIGTERM to the kernel.
+*(2026-12-24)*
+
+**A prompt for the day the pickup arrives (#284).** *Before:* the checks the
+TriplePlay Express needs on its first day were three lists in different places:
+#284's day-it-arrives steps, the machine file's steps for adding an
+instrument, and what synth channels (#286) leave open until a real pickup
+plays. Nothing joined them into one run Sonny could start. *Now:*
+`docs/design/pickup-day.md` is one ready-to-paste prompt for a Claude Code
+session on the laptop, in #207's shape: what to read, the rules, the parts,
+and what to send back in `~/pickup-day-writeup.md`. The parts are:
+- the plug-in checks, in factory and Hardware Mode;
+- the bend range worked out from what the pickup sends;
+- the Fishman setup on Windows, which Sonny does, and whether it survives an
+  unplug;
+- the `pickup:` lines for Sonny to add, then `machine check` and `doctor`;
+- a rig for each synth of the #289 shortlist, in order (string-machine, the
+  spike's plucked string, mda JX10 in Poly mode), checking the agent's link
+  to Sushi's second input, per-string bends, CC 7 and Program Change
+  isolation, an unplug, and Sonny's ear;
+- optionally, Sushi run by hand for one track taking audio and MIDI and for
+  a raw connection.
+It takes no figure from a render: bend ranges, CPU and latency are measured
+on the laptop, the latency from a take's stems. It changes nothing in
+`~/Sushi` except, if Sonny agrees, the spike's rig files in `config/rigs/`,
+because `up` starts rigs only from there. It builds nothing and copies no
+plugin without asking. Each part saves the writeup, so the day can be split.
+Not run. *(2026-12-24)*
+
 **Recording groups: a rig records by group, not by channel (#400).**
 *Before:* every channel's track had an output of its own, its stem, on
 out 2-3, 4-5 or 6-7, so a rig had at most three channels, every channel was
