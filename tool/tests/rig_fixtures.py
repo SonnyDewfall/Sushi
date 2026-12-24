@@ -50,6 +50,12 @@ held at c494625 (2026-11-07):
   #399. Named for what they are, not for the machine: the rig is to run on
   others, each with its own machine file and patchbay (Sonny's decision,
   22 Dec 2026).
+- `synth/` (#286, 2026-12-24): written as test data, not copied from
+  anywhere. `machine.yaml` (`FROZEN_SYNTH_MACHINE`) is a machine with the
+  FBV and a MIDI pickup, its port a placeholder until the real one is known;
+  `pad-and-bass.yaml` (`FROZEN_SYNTH_RIG`) a rig of a guitar channel and two
+  synth channels split by MIDI channel. Not in `rigs/`, so the tests that
+  take every frozen rig (the sound references, nulltest) do not take it.
 
 `frozen_checkout` lays them out as a checkout. Two things a frozen rig still
 takes from the real one, and why: `plugin-ports.txt`, which is the compiler's
@@ -154,6 +160,12 @@ FROZEN_PATCHBAY = FROZEN_SETUP / "rig.qpwgraph"
 # machines/loopback-test.yaml, the loopback test's (review of #399).
 FROZEN_EXAMPLE = FROZEN_SETUP / "example.yaml"
 FROZEN_LOOPBACK = FROZEN_SETUP / "loopback-test.yaml"
+# A machine with a MIDI pickup, and a small rig of synth channels on it
+# (#286, 2026-12-24): test data written for the synth channels, not copied
+# from config/rigs/ or machines/, whose pickup port is a placeholder.
+FROZEN_SYNTH = FIXTURES / "synth"
+FROZEN_SYNTH_MACHINE = FROZEN_SYNTH / "machine.yaml"
+FROZEN_SYNTH_RIG = FROZEN_SYNTH / "pad-and-bass.yaml"
 COMMITTED = checkout_root() / "config" / "rigs"
 # The machine file the committed rigs are wired against: the rig machine's.
 COMMITTED_MACHINE = checkout_root() / "machines" / "sonny-dewfall-XPS-9320.yaml"
@@ -195,7 +207,7 @@ def frozen_v1(name: str) -> Path:
 def frozen_files() -> list[Path]:
     """Every file of the frozen set, for the checksums."""
     return sorted([*FROZEN.glob("*.yaml"), *FROZEN_V1.glob("*.json"), *FROZEN_SRC.glob("*.yaml"), FROZEN_MACHINE,
-                   *FROZEN_SOUND.glob("*.yaml"), *FROZEN_SETUP.iterdir()])
+                   *FROZEN_SOUND.glob("*.yaml"), *FROZEN_SETUP.iterdir(), *FROZEN_SYNTH.iterdir()])
 
 
 def frozen_controller_entry(name: str, machine: Path = FROZEN_EXAMPLE) -> str:

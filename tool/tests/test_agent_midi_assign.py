@@ -2135,6 +2135,24 @@ def test_a_right_send_added_live_is_remembered_past_the_logs_trim(served):
     assert body["how"] == "restart" and [r["code"] for r in body["why"]][:1] == ["two_sends"], body
 
 
+def test_get_midi_answers_for_a_rig_whose_map_names_an_instrument(mapped):
+    """#286: an instrument has no controls, so a map written for one, which
+    the compiler refuses, must not take GET /midi down with it: the page
+    still lists the controllers (the instrument not among them) and the
+    map as the file says it."""
+    s = mapped
+    s.save.machine.write_text(s.save.machine.read_text() + (
+        '  pickup:\n    type: instrument\n    port: "PICKUP-CLIENT:PICKUP-PORT"\n    mode: mono\n'))
+    path = s.save.root / "config" / "rigs" / f"{RIG}.yaml"
+    text = path.read_text()
+    assert "controller: fbv" in text
+    path.write_text(text.replace("controller: fbv", "controller: pickup"))
+    status, midi = ask(s, "GET", "/midi")
+    assert status == 200, midi
+    assert midi["machine_problem"] is None and "pickup" not in [c["name"] for c in midi["controllers"]]
+    assert midi["assignments"]["controller"] == "pickup" and midi["ignored"] == []
+
+
 # --------------------------------------------------------------------------- #
 # The toe switch and the wah, the board as it is set up (#204, #205)
 # --------------------------------------------------------------------------- #
@@ -2143,7 +2161,8 @@ def test_the_toe_on_an_effect_is_latching_and_plays_now_its_value_the_effects_st
     """The toe switch sends CC 43, 127 then 0, one message a press, and is
     `latching` in the machine file: assigned to an effect's on/off it is
     the agent's alone, so it plays now, and the effect follows its value,
-    on at 127 and bypassed at 0 (`SetBypass`), as the board's toe flips."""
+    on at 127 and bypassed at 0 (`SetBypass`), as the board's toe flips.
+    The effect is off first, so each press is seen to change it."""
     listening(served)
     status, body = assign(served, control="toe", bypass="board/overdrive")
     assert status == 200 and body["how"] == "live", body
@@ -2151,12 +2170,12 @@ def test_the_toe_on_an_effect_is_latching_and_plays_now_its_value_the_effects_st
     assert served.save.config[AGENT_BINDINGS] == [
         {"control": "toe", "cc": 43, "channel": 0, "bypass": "board/overdrive", "switch": "latching"}]
     listening(served)
-    assert served.rig.bypassed["overdrive"] is False
-    # The toe's first press sends 127: the effect on, as it is.
+    with served.rig.lock:
+        served.rig.bypassed["overdrive"] = True  # off, so the first press is seen to act
+    # The toe's first press sends 127: the effect on.
     served.pedals.press("toe")
-    until(lambda: midi_health(served)["seen"].get("fbv", {}).get("toe", {}).get("value") == 127, what="the toe")
+    until(lambda: served.rig.bypassed["overdrive"] is False, what="the toe's 127 to bring the drive on")
     assert served.pedals.pedal_mode == "wah", "the board's pedal is in Wah now"
-    assert served.rig.bypassed["overdrive"] is False
     served.pedals.press("toe")
     until(lambda: served.rig.bypassed["overdrive"] is True, what="the toe's 0 to bypass the drive")
     served.pedals.press("toe")
