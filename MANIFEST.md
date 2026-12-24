@@ -12698,32 +12698,65 @@ off, so each press is seen to change it. The heel of 20 is Sonny's,
 confirmed on 24 Dec. Invented still: that the board starts in Vol. The
 rig is not changed. *(2026-12-24)*
 
-**Recording groups: a rig records by group, not by channel (#400).**
-*Before:* every channel's track had an output of its own, its stem, on
-out 2-3, 4-5 or 6-7, so a rig had at most three channels, every channel was
-recorded, and a take held a stem per channel. *Now:* a rig may say
-`recording: {groups: [a, b, c]}` and put each channel in one group,
-`group: a`, or in none. Then no channel has an output of its own, and each
-group is a group track of the compiler's, `group_<name>`: its return, which
-its channels' sends reach in place of the master's, then a send at unity
-into the master's return, its own output the group's stem, the first group
-on out 2-3. The group tracks come after every channel and the tuner and
-before the master, the one place no group is a chunk late (the spike's
-measurement, on CI's Sushi 1.3.0). A group's stem is its channels as the
-master hears them, at their level, pan and mute, and a channel in no group
-is in the master alone. With the outputs the master's and at most three
-groups', a grouped rig's channels are held by its eight inputs alone. An
-empty group keeps its track, so the outputs do not move; a take does not
-record it. The take planner records the dry taps, each group with a channel
-in it (`group_<name>.wav`) and the master; take.yaml says which channels
-each group's stem holds, and `take check` holds the take to the rig in its
-folder. The agent takes no group track for a channel and puts no plugin on
-one; SAVE writes the groups back as they were; a live pan sends its new
-right side where the left goes. A rig without `recording:` compiles exactly
-as before: all 18 committed rigs on each of the three machine files, config
-and patchbay, are byte for byte the same. schema_version stays 1. No
-committed rig names groups yet, and the desk's Live switch and group
-pickers are still to come. *(2026-12-24)*
+**A design for setting up inputs, amps and recording on the desk (#408).**
+*Before:* a new interface, the RØDE USB mic or another laptop meant editing
+the machine file by hand, and nothing showed which of Sushi's 8 inputs, 8
+outputs and 32 tracks a rig used. *Now:* `docs/design/io-setup.md` designs
+two desk screens, Sonny's tables of 24 Dec made editable: a rig's inputs,
+tracks and outputs, each row's source, amp and recording group picked in
+place, one shared amp or an amp per channel (with a CPU warning), the tuner
+fixed on input 1, and a layout that does not fit refused with the arithmetic; and this
+machine's devices, where ports are named and typed (instrument, mic,
+output, MIDI) instead of written in YAML. It proposes one schema for the
+two files (a role's optional `label` and `kind`; a channel's `amp:` as
+ADR-0003 has it; groups left to #400), the saving rules (the machine file
+written only when the user presses Save, never by tests) and the API. An interactive
+mock-up, `tool/spikes/io-setup/mock.html`, standalone in the desk's Glass
+and Rack skins, shows Sonny's layout on his laptop's real ports and a
+second machine that is invented; its renders are beside it. The one piece
+of code is read-only: `devices.from_pw_dump` lists a snapshot's devices and
+their physical ports (the iD14 as one device of two nodes, the RØDE's
+`capture_MONO`, no program's ports), on `patchbay.ports_with_nodes`, tested
+against the rig's capture. No endpoint, screen, rig or machine file changed.
+*(2026-12-24)*
+
+**The set-up screens' back end: devices, a layout check and the machine file's Save (#408).**
+*Before:* naming a new interface's ports, or the RØDE USB mic, meant
+editing the machine file by hand, and nothing could say whether a rig and
+a machine file together fit Sushi without starting it. *Now:* the agent
+answers `GET /devices` (this machine's devices and ports from one
+`pw-dump`, which role or controller names each, and what is not plugged
+in), `GET /machine`, `POST /layout/check` (an edit of the machine file and
+a rig, compiled and wired as `up --rig` would, with which of Sushi's 8
+inputs, 8 outputs and 32 tracks each track takes, refused in the
+compiler's own words), and `POST /machine`, the Save: the only thing that
+writes the machine file, keeping its comments, refusing a file changed
+since it was read and a role a rig still uses. A role may carry a `label`
+and a `kind` (instrument, mic, output) and a controller a `label`, checked
+by `machine check`; a pickup (#286's instrument) may have a label too.
+The answers carry the option lists the screens'
+dropdowns need, and the mock-up now uses dropdowns for every choice, as
+Sonny asked. No screen yet; the channel amp and the recording groups
+are left to their own issues. Tested on copies of the frozen machine file
+and the rig's pw-dump capture; not tried on the rig.
+*(2026-12-24)*
+
+**The machine file's Save no longer leaves a rig unable to start (#408, #418's review).**
+*Before:* the Save refused only taking away a role a rig used. Making
+guitar-in stereo, as the Devices screen's "Stereo, with the next port"
+writes it, saved, and two rigs then failed to wire at their next start or
+switch; an `output` kind on a capture saved; a role edit dropped the label
+and kind it did not repeat; a tab could go into a label; a dict of ports
+was taken and None a 500; every check read all of config/rigs/. *Now:* an
+edit that takes a role away or rewires one (its ports, `mono_to_stereo`,
+`kind`) compiles and wires every rig naming it against the edited file
+and is refused naming any that would not come up, in the compiler's
+words, and while a rig file will not read; with a graph, a kind its ports
+contradict is refused; a role edit patches; labels refuse control
+characters; config/rigs/ is read only when a role is taken away or
+rewired. The busy refusal and two saves at once are tested. Not tried on
+the rig.
+*(2026-12-24)*
 
 **CI plays the amp end to end (#212).** *Before:* CI's image had no Carla
 and no NAM, so nothing in CI had loaded the amp: its tests were pure, and
@@ -12825,6 +12858,33 @@ in the simulated control. Each gRPC step took 8 to 61 ms. Not yet run in
 CI's image, which was not built where this was written. Not shown here: PipeWire, the iD14, the laptop's CPU and
 realtime scheduling, and a channel's track deleted while the sound plays.
 
+**Recording groups: a rig records by group, not by channel (#400).**
+*Before:* every channel's track had an output of its own, its stem, on
+out 2-3, 4-5 or 6-7, so a rig had at most three channels, every channel was
+recorded, and a take held a stem per channel. *Now:* a rig may say
+`recording: {groups: [a, b, c]}` and put each channel in one group,
+`group: a`, or in none. Then no channel has an output of its own, and each
+group is a group track of the compiler's, `group_<name>`: its return, which
+its channels' sends reach in place of the master's, then a send at unity
+into the master's return, its own output the group's stem, the first group
+on out 2-3. The group tracks come after every channel and the tuner and
+before the master, the one place no group is a chunk late (the spike's
+measurement, on CI's Sushi 1.3.0). A group's stem is its channels as the
+master hears them, at their level, pan and mute, and a channel in no group
+is in the master alone. With the outputs the master's and at most three
+groups', a grouped rig's channels are held by its eight inputs alone. An
+empty group keeps its track, so the outputs do not move; a take does not
+record it. The take planner records the dry taps, each group with a channel
+in it (`group_<name>.wav`) and the master; take.yaml says which channels
+each group's stem holds, and `take check` holds the take to the rig in its
+folder. The agent takes no group track for a channel and puts no plugin on
+one; SAVE writes the groups back as they were; a live pan sends its new
+right side where the left goes. A rig without `recording:` compiles exactly
+as before: all 18 committed rigs on each of the three machine files, config
+and patchbay, are byte for byte the same. schema_version stays 1. No
+committed rig names groups yet, and the desk's Live switch and group
+pickers are still to come. *(2026-12-24)*
+
 **Recording groups, from the review (#400).** *Before:* GET /live listed a
 group track as a channel, with a mix of its own, and GET /live/plugins gave
 its return and send roles, so the desk drew a strip for it whose fader
@@ -12850,6 +12910,19 @@ tool/tests/fixtures/compiled-sha256.json (60 pairs, 55 compiled, 5 refused
 for a role the machine lacks), the same on master as on this change, with
 the step to regenerate it in tool/tests/test_compiled_unchanged.py.
 *(2026-12-24)*
+
+**Recording groups: a group's track is told by Sushi's uids (#400).**
+*Before:* on a running rig a group's track was known by its names alone,
+`group_<x>` with `group_<x>_return` then `group_<x>_send`, and a rig
+without group x may call a channel `group_x`: given a plugin called
+`group_x_return`, that channel vanished from GET /live, its mix, GET
+/live/plugins and the rack, its level and mute were refused, and so was a
+plugin added to it live. *Now:* a group's track also needs its return and
+send to be Sushi's own by uid (`rigfile.is_group_chain`), on every running
+path and in rig.js; a compiled one needs the same of its plugins
+(`is_group_track`). GET /live reads the session's uids only when a track is
+shaped as a group's, once for a rig, and again after a start, stop or
+switch. The reviewer's channel is a channel throughout. *(2026-12-24)*
 
 **A channel is added to the running rig, and taken out, with no restart
 (#400).** *Before:* adding a channel to the rig file meant a restart, and

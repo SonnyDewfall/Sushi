@@ -74,6 +74,13 @@ its listener are retired (#139, #218); the page is the control surface.
                         `?download=1` to save it
     POST /takes/open    {} -- open the takes folder in this machine's file manager; loopback peers only (#189)
     GET  /machine/roles the machine file's roles: ports, widths each can feed, which tracks use each
+    GET  /devices       this machine's devices and ports from one pw-dump, which roles and controllers name
+                        each, and a warning for each that is not plugged in (#408)
+    GET  /machine       the machine file as data, and the hash a save sends back (#408)
+    POST /layout/check  {"machine"?: {"roles"?, "controllers"?}, "rig"?} -- whether the edit and the rig fit
+                        Sushi's 8 inputs, 8 outputs and 32 tracks, in the compiler's words; writes nothing
+    POST /machine       {"roles"?, "controllers"?, "hash"} -- the machine file edited, on the user's Save
+                        only: comments kept, refused if it changed since read or a rig uses a role it takes away
     POST /visualiser/tap  {"page"} -- start, or renew this page's lease on, the visualiser's tap on the
                         rig's output (#195); 200 once linked and realtime, else 409 and the page falls back.
                         Loopback peers only
@@ -1270,15 +1277,16 @@ def channel_mix(channel: str, left: float, right: float | None) -> dict[str, Any
     return {"channel": channel, "sends": sends, "level": level, "pan": rigfile.pan_percent(pan)}
 
 
-def mixes(tracks: Any, processors: Any) -> dict[str, dict[str, Any]]:
+def mixes(tracks: Any, processors: Any, uids: Any = None) -> dict[str, dict[str, Any]]:
     """GET /live's `mix` (#141): each channel's `{level, pan, muted}` from
     its sends as a read of the rig has them, a channel whose send gives no
-    gain left out. Pure."""
+    gain left out. A recording group's track (#400), told by the session's
+    `uids` (`rigfile.is_group_chain`), is no channel and has none. Pure."""
     out = {}
     for track in tracks if isinstance(tracks, dict) else {}:
         if track in (rigfile.MASTER, rigfile.TUNER_TRACK) or not isinstance(processors, dict):
             continue
-        if rigfile.is_group_chain(track, tracks[track]):
+        if rigfile.is_group_chain(track, tracks[track], uids):
             continue  # a recording group's track (#400): the compiler's, no channel, no level to set
         send, right = processors.get(track + rigfile.SEND_SUFFIX), processors.get(track + rigfile.RIGHT_SEND_SUFFIX)
         gains = [((p or {}).get("parameters") or {}).get("gain") if isinstance(p, dict) else None for p in (send, right)]
@@ -1972,7 +1980,7 @@ def check_add(reading: dict[str, Any], request: AddRequest) -> Addition:
         # it would be heard by nobody, and it is the compiler's.
         raise Conflict(f"{track!r} is the guitar's tuner's own track, the compiler's, which reaches no "
                        "output: add the plugin to a channel")
-    if rigfile.is_group_chain(track, chains[track]):
+    if rigfile.is_group_chain(track, chains[track], uids):
         # A recording group's track (#400) is its channels summed, the
         # compiler's: a plugin on it would change the group's stem and what
         # the master hears of every channel in it, and no file could say so.
@@ -2702,6 +2710,7 @@ class Agent:
         self._save_routes(app)  # saving the running rig (S4): see its block
         self._record_routes(app)  # recording from the web UI (S7): see its block
         self._rigfile_routes(app)  # the New rig screen's rig files: see its block
+        self._setup_routes(app)  # setting up inputs, amps and recording (#408): see its block
         self._revert_routes(app)  # revert to a previous save: see its block
         self._bin_routes(app)  # deleting a rig file into the bin, and Undo (#129): see its block
         self._setlist_routes(app)  # setlists, and the songs C steps through (#224): see its block
@@ -3720,6 +3729,7 @@ class Agent:
             await self._sushi(request, answers, reading=True)
         async with self._connected(request) as controller:
             rig = await self._sushi(request, self.live.snapshot, controller, reading=True)
+            uids = await self._group_uids(request, controller, rig.get("tracks", {}))
         processors = self._hide_dip(rig.get("processors", {}), before, dips_before)
         # The guitar's tuner and its track (#58) are the compiler's and no
         # channel: the page shows the tuner from GET /tuner, never as a track.
@@ -3731,8 +3741,32 @@ class Agent:
             "parameter_info": rig.get("parameter_info", {}),
             # Each channel's level, pan and mute (#141), from its one send or
             # two: what POST /live/level, /live/pan and /live/mute set.
-            "mix": mixes(rig.get("tracks", {}), processors),
-        }))
+            "mix": mixes(rig.get("tracks", {}), processors, uids),
+        }), uids)
+
+    async def _group_uids(self, origin, controller, chains: Any) -> dict[str, Any] | None:
+        """The session's uids of the processors on tracks shaped as a
+        recording group's (`rigfile.group_shaped`), so a group's track is told
+        from a channel a rig named so (#416's re-review), or None when no
+        track is. Read from the session (`Live.plugins`) only when those
+        tracks' chains change, since GET /live is polled and a session read
+        is the heaviest there is: a rig's group tracks change only with the
+        rig, and every start, stop and switch forgets them (`_midi_sync`).
+        None too where the `Live` cannot say which plugin a processor
+        is; then no track is taken for a group's."""
+        shaped = tuple(sorted((name, tuple(chain)) for name, chain in (chains or {}).items()
+                              if rigfile.group_shaped(name, chain))) if isinstance(chains, dict) else ()
+        plugins = getattr(self.live, "plugins", None)
+        if not shaped or plugins is None:
+            return None
+        cached = getattr(self, "_group_uids_seen", None)
+        if cached is not None and cached[0] == shaped:
+            return cached[1]
+        found = await self._sushi(origin, plugins, controller, reading=True)
+        names = {p for _, chain in shaped for p in chain}
+        uids = {name: (plugin or {}).get("uid") for name, plugin in (found or {}).items() if name in names}
+        self._group_uids_seen = (shaped, uids)
+        return uids
 
     def _hide_dip(self, processors: Any, before: float | None, dips_before: int) -> Any:
         """`processors` with the master's gain as the level a dip puts back,
@@ -4231,12 +4265,15 @@ class Agent:
         return pedal_channels(await asyncio.to_thread(self._read_running_config, state))
 
     @staticmethod
-    def _channel_of(reading: dict[str, Any], channel: str) -> list[str]:
-        """The chain of `channel` on the running rig, or `AgentError`."""
+    def _channel_of(reading: dict[str, Any], channel: str, uids: Any = None) -> list[str]:
+        """The chain of `channel` on the running rig, or `AgentError`. A
+        recording group's track is told by the session's `uids`
+        (`_group_uids`); the reading's own, where it has them."""
         chains = reading.get("chains") or {}
+        uids = uids if uids is not None else reading.get("uids")
         def compilers(track: str) -> bool:
             # The master, the tuner (#58) and a recording group (#400).
-            return track in (rigfile.MASTER, rigfile.TUNER_TRACK) or rigfile.is_group_chain(track, chains[track])
+            return track in (rigfile.MASTER, rigfile.TUNER_TRACK) or rigfile.is_group_chain(track, chains[track], uids)
 
         if channel not in chains or compilers(channel):
             names = sorted(t for t in chains if not compilers(t))
@@ -4249,7 +4286,7 @@ class Agent:
         """`channel_mix` of `channel` as Sushi holds it, with its `chains`."""
         send, right = channel + rigfile.SEND_SUFFIX, channel + rigfile.RIGHT_SEND_SUFFIX
         reading = await self._sushi(origin, self.live.parameter, controller, send, "gain", reading=True)
-        chain = self._channel_of(reading, channel)
+        chain = self._channel_of(reading, channel, await self._group_uids(origin, controller, reading.get("chains")))
         gains = [check_parameter(reading, send, "gain")]
         if right in chain:
             other = await self._sushi(origin, self.live.parameter, controller, right, "gain", reading=True)
@@ -4344,7 +4381,7 @@ class Agent:
         unlogged without saying so."""
         send, right = channel + rigfile.SEND_SUFFIX, channel + rigfile.RIGHT_SEND_SUFFIX
         reading = await self._sushi(origin, self.live.bypass, controller, send, reading=True)
-        chain = self._channel_of(reading, channel)
+        chain = self._channel_of(reading, channel, await self._group_uids(origin, controller, reading.get("chains")))
         previous = check_bypass(reading, send)
         sends = [send] + ([right] if right in chain else [])
         if expect:
@@ -5744,7 +5781,9 @@ class Agent:
         on_track: dict[str, list[str]] = {}
         for name, plugin in (found or {}).items():
             on_track.setdefault(plugin.get("track") or "", []).append(name)
-        groups = {track for track, names in on_track.items() if rigfile.is_group_chain(track, names, ordered=False)}
+        uids = {name: plugin.get("uid") for name, plugin in (found or {}).items() if isinstance(plugin, dict)}
+        groups = {track for track, names in on_track.items()
+                  if rigfile.is_group_chain(track, names, uids, ordered=False)}
         for name, plugin in (found or {}).items():
             track = plugin.get("track") or ""
             if track == rigfile.TUNER_TRACK or name in (rigfile.TUNER, rigfile.TUNER_TRACK):
@@ -5956,6 +5995,7 @@ class Agent:
         whatever goes wrong is the listener's problem, in /health, and not the
         lifecycle command's. Does nothing once the agent has released MIDI."""
         self.keep_nudge()  # Keep that's buffer follows the rig as the listener does
+        self._group_uids_seen = None  # a rig changed: its group tracks are read again (`_group_uids`)
         if self._midi_released:
             return
         described = self.describe()
@@ -9715,6 +9755,243 @@ class Agent:
 
     # ======================================================================= #
     # (end of the rig files)
+    # ======================================================================= #
+
+    # ======================================================================= #
+    # Setting up inputs, amps and recording (#408): GET /devices, GET /machine,
+    # POST /layout/check, POST /machine
+    # ======================================================================= #
+    #
+    # The set-up screens' routes (docs/design/io-setup.md). The decisions are
+    # iosetup.py's; what a rig may be is the compiler's, asked through
+    # `rig.compile_rig_draft` as the rig files block asks it. The machine file
+    # is the run's (`_rigfile_run`): the running rig's, or this machine's.
+    #
+    # Only POST /machine writes, and only the machine file, under the
+    # lifecycle lock (`busy: "machine file edit"`) as a rig file edit takes
+    # it, with the hash of the file the screen read: a file changed since
+    # (by hand, or by another page) is refused, never overwritten. A running
+    # rig is not restarted: what it was wired with stays until it is next
+    # started, reloaded or switched (each of which compiles against the
+    # machine file as it then stands).
+    #
+    # An edit that takes a role away or rewires one (its ports,
+    # `mono_to_stereo`, `kind`) compiles and wires every rig of config/rigs/
+    # that names it against the edited file, and is refused naming any that
+    # would not come up (`iosetup.machine_edit`). With a graph to read, a
+    # kind its ports' direction contradicts is refused as well.
+
+    def _setup_routes(self, app) -> None:
+        app.router.add_get("/devices", self.devices_route)
+        app.router.add_get("/machine", self.machine_route)
+        app.router.add_post("/layout/check", self.layout_check_route)
+        app.router.add_post("/machine", self.machine_save_route)
+
+    @staticmethod
+    def _graph_directions(edit: dict[str, Any]) -> dict[str, str] | None:
+        """The graph's ports and which way each goes (alias -> "out" for one
+        that sends, "in" for one that takes), for `iosetup.kind_problems`;
+        read only when the edit gives a role's kind or ports, and None when
+        there is no graph to read (offline: nothing is checked)."""
+        from . import devices as devices_module
+        from . import patchbay
+
+        if not any(isinstance(v, dict) and ("kind" in v or "ports" in v) for v in edit["roles"].values()):
+            return None
+        try:
+            found = devices_module.from_pw_dump(patchbay.read_pw_dump(), include_monitors=True)
+        except Exception:  # noqa: BLE001 -- no graph, or one that will not read: nothing to check against
+            return None
+        return {p.alias: p.direction for d in found for p in d.ports}
+
+    async def _machine_text(self) -> tuple[Path, str]:
+        """The run's machine file and its text, or 409 `machine`."""
+        machine_file = (await self._rigfile_run(look=False))["machine"]
+        try:
+            return machine_file, await asyncio.to_thread(machine_file.read_text)
+        except OSError as exc:
+            raise _conflict(f"the machine file {self._save_shown(machine_file)} could not be read: {exc}",
+                            "machine")
+
+    async def devices_route(self, request):
+        """`GET /devices`: this machine's devices and their physical ports
+        from one `pw-dump` (`iosetup.devices_answer`), the machine file's
+        roles and controllers with whether each is plugged in, and the
+        warnings. Without a graph (no PipeWire, pw-dump failing) the roles
+        and controllers are still given, `devices` None and `graph_error`
+        why. 409 `machine` for a machine file that will not read."""
+        from . import iosetup, patchbay
+        from .machine import MachineError, MachineSpec
+
+        machine_file, text = await self._machine_text()
+        try:
+            machine = MachineSpec.from_text(text, machine_file)
+        except MachineError as exc:
+            raise _conflict(" ".join(str(exc).split()), "machine")
+
+        def read() -> tuple[str | None, str | None]:
+            try:
+                return patchbay.read_pw_dump(), None
+            except patchbay.PatchbayError as exc:
+                return None, "; ".join(exc.problems)
+
+        dump, why = await asyncio.to_thread(read)
+        try:
+            found = iosetup.devices_answer(machine, dump, why)
+        except patchbay.PatchbayError as exc:
+            found = iosetup.devices_answer(machine, None, "; ".join(exc.problems))
+        return web.json_response({"ok": True, "machine": self._save_shown(machine_file),
+                                  "problems": machine.validate(), **found})
+
+    async def machine_route(self, request):
+        """`GET /machine`: the machine file as data (`roles`, `controllers`),
+        its problems as `machine check` finds them, and `hash`, which a save
+        sends back. 409 `machine` for a file that will not read."""
+        import yaml
+
+        from . import iosetup
+
+        machine_file, text = await self._machine_text()
+        try:
+            data = yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            raise _conflict(" ".join(f"{self._save_shown(machine_file)} is not valid YAML: {exc}".split()),
+                            "machine")
+        from .machine import MachineError, MachineSpec
+
+        try:
+            problems = MachineSpec.from_text(text, machine_file).validate()
+        except MachineError as exc:
+            raise _conflict(" ".join(str(exc).split()), "machine")
+        return web.json_response({
+            "ok": True, "machine": self._save_shown(machine_file), "hash": iosetup.text_hash(text),
+            "roles": data.get("roles") or {}, "controllers": data.get("controllers") or {},
+            "problems": problems,
+        })
+
+    async def layout_check_route(self, request):
+        """`POST /layout/check {"machine"?: {"roles"?, "controllers"?},
+        "rig"?: <a rig file's data>}`: the machine file with that edit
+        (`iosetup.machine_edit`) and, given a rig, the rig on it
+        (`iosetup.check_layout`): `ok`, `refused` (every reason, in the
+        compiler's and `machine check`'s words), `machine_problems`,
+        `rig_problems`, and `layout`, which of Sushi's inputs and outputs
+        each track takes and how many tracks there are. Writes nothing; the
+        page calls it on each change. 400 for a body of the wrong shape."""
+        import tempfile
+
+        from . import iosetup
+
+        body = await self._json_body(request)
+        if not isinstance(body, dict) or any(k not in ("machine", "rig") for k in body):
+            raise web.HTTPBadRequest(reason="give {\"machine\"?: {\"roles\"?, \"controllers\"?}, \"rig\"?}")
+        try:
+            edit = iosetup.edit_request(body.get("machine") or {})
+        except iosetup.EditRequestError as exc:
+            raise web.HTTPBadRequest(reason=str(exc))
+        if "hash" in (body.get("machine") or {}):
+            raise web.HTTPBadRequest(reason="a check takes no hash: that is a save's")
+        rig = body.get("rig")
+        if rig is not None and not isinstance(rig, dict):
+            raise web.HTTPBadRequest(reason="rig must be a rig file's data, as an object")
+        machine_file, text = await self._machine_text()
+        root = self._midi_root()
+
+        def check() -> dict[str, Any]:
+            with tempfile.TemporaryDirectory(prefix="sushi-rig-layout-") as scratch:
+                done = iosetup.machine_edit(text, edit, root, self._save_shown(machine_file), Path(scratch),
+                                            self._graph_directions(edit))
+                answer: dict[str, Any] = {"machine_problems": done["problems"], "rig_problems": [],
+                                          "layout": None}
+                if rig is not None and done["text"] is not None:
+                    laid = iosetup.check_layout(rig, done["text"], root, Path(scratch))
+                    answer["rig_problems"], answer["layout"] = laid["refused"], laid["layout"]
+            answer["refused"] = answer["machine_problems"] + answer["rig_problems"]
+            if rig is not None:
+                answer["options"] = iosetup.rig_options(rig)
+            return answer
+
+        answer = await asyncio.to_thread(check)
+        return web.json_response({"ok": not answer["refused"], "machine": self._save_shown(machine_file),
+                                  **answer})
+
+    async def machine_save_route(self, request):
+        """`POST /machine {"roles"?, "controllers"?, "hash"}`: write the
+        machine file with the edit, on the user's Save and nothing else.
+        Refused, nothing written (409, with `problems`): `stale` when the file
+        is not the one read (`hash`, from `GET /machine`), `machine` when the
+        edit leaves a file `machine check` refuses, takes away a role a rig
+        of config/rigs/ uses, rewires one so a rig naming it would not come
+        up, or gives a kind the graph's ports contradict. Comments and every key the screen does not edit
+        are kept (`yamlmerge.merged`). 400 for a body of the wrong shape.
+        200 with `changed` (false when the edit changes nothing) and `hash`,
+        the file's as written. A running rig keeps what it was wired with
+        until it is next started, reloaded or switched, and the answer says
+        so."""
+        from . import iosetup
+        from .state import write_atomically
+
+        body = await self._json_body(request)
+        try:
+            edit = iosetup.edit_request(body)
+        except iosetup.EditRequestError as exc:
+            raise web.HTTPBadRequest(reason=str(exc))
+        seen = body.get("hash")
+        if not isinstance(seen, str) or not seen:
+            raise web.HTTPBadRequest(reason="give the hash GET /machine answered, so a file changed since "
+                                            "is not overwritten")
+        root = self._midi_root()
+        # Read before the lock: pw-dump is a second or so at worst, and the
+        # graph is what it is whichever save goes first.
+        directions = await asyncio.to_thread(self._graph_directions, edit)
+
+        async def write(run: dict[str, Any]) -> dict[str, Any]:
+            machine_file = run["machine"]
+            shown = self._save_shown(machine_file)
+
+            def edit_file() -> dict[str, Any]:
+                try:
+                    text = machine_file.read_text()
+                except OSError as exc:
+                    raise RigFileRefused(f"the machine file {shown} could not be read: {exc}", "machine") from exc
+                if iosetup.text_hash(text) != seen:
+                    raise RigFileRefused(f"{shown} changed since it was read: nothing was written. Read it "
+                                         "again and make the change on that", "stale")
+                done = iosetup.machine_edit(text, edit, root, shown, directions=directions)
+                if done["problems"]:
+                    raise RigFileRefused("nothing was written: " + "; ".join(done["problems"]), "machine",
+                                         {"problems": done["problems"]})
+                changed = done["text"] != text
+                if changed:
+                    write_atomically(machine_file, done["text"])
+                return {"changed": changed, "hash": iosetup.text_hash(done["text"])}
+
+            return await asyncio.to_thread(edit_file)
+
+        self._refuse_while_busy()
+        async with self._lock:
+            self.busy = "machine file edit"
+            try:
+                run = await self._rigfile_run(look=False)
+                try:
+                    answer = await write(run)
+                except RigFileRefused as exc:
+                    error = _conflict(" ".join(str(exc).split()), exc.code)
+                    if exc.extra:
+                        error.agent_extra = exc.extra
+                    raise error
+            finally:
+                self.busy = None
+        running = run["running"]
+        return web.json_response({
+            "ok": True, "machine": self._save_shown(run["machine"]), **answer,
+            "note": (None if running is None or not answer["changed"] else
+                     f"{running.stem} keeps what it was wired with until it is next started, reloaded or "
+                     "switched: each reads the machine file as saved"),
+        })
+
+    # ======================================================================= #
+    # (end of setting up inputs, amps and recording)
     # ======================================================================= #
 
     # ======================================================================= #
