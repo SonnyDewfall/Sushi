@@ -32,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -217,19 +218,25 @@ def test_a_rig_whose_amp_model_is_not_there_is_not_valid(frozen_root):
 
 
 @pytest.mark.parametrize("parameters, said", [
-    ({"Output Lvl": 99.0}, r"amp parameter Output Lvl is 99.0, outside -20.0 to 20.0: the amp would be sent 20.0"),
-    ({"Quality": -1}, r"amp parameter Quality is -1, outside 0.0 to 1.0"),
-    ({"Gain": 1.0}, r"amp parameter 'Gain' is not one the amp has"),
-    ({"Input Lvl": "loud"}, r"amp parameter Input Lvl is 'loud', not a number"),
-    ({"Input Lvl": float("nan")}, r"Input Lvl got nan"),
+    ({"Output Lvl": 99.0}, r"rig: amp: Output Lvl must be from -20 to 20 \(got 99.0\)"),
+    ({"Quality": -1}, r"rig: amp: Quality must be from 0 to 1 \(got -1\)"),
+    ({"Gain": 1.0}, r"rig: amp: unknown parameter 'Gain' \(expected one of Input Lvl, Output Lvl, Quality\)"),
+    ({"Input Lvl": "loud"}, r"rig: amp: Input Lvl must be a number \(got 'loud'\)"),
+    ({"Input Lvl": float("nan")}, r"rig: amp: Input Lvl must be a number \(got nan\)"),
 ])
 def test_a_rig_whose_amp_is_set_to_what_the_amp_cannot_be_is_not_valid(frozen_root, parameters, said):
     """A level past the amp's range is sent clamped, so the rig would not
     play what its file says. It used to pass here and fail seven tests of
-    pairs instead, none of them about this rig (review, 2026-11-12)."""
+    pairs instead, none of them about this rig (review, 2026-11-12). Since
+    #128 part 4 (#417's review, M4) the compiler refuses it, as it refuses a
+    channel's own amp set so, before `valid`'s own check (`amp_problems`),
+    which still names a model that is not there."""
+    from sushi_rig.rigfile import RigFileError
+
     path = _changed(frozen_root, "electric-clean", lambda raw: raw["amp"]["parameters"].update(parameters))
-    with pytest.raises(AssertionError, match="electric-clean.yaml: " + said):
+    with pytest.raises(RigFileError) as caught:
         valid(path, frozen_root)
+    assert any(re.fullmatch(said, p) for p in caught.value.problems), caught.value.problems
 
 
 def test_a_rig_that_is_not_valid_is_left_out_of_the_tests_over_them_all(frozen_root, monkeypatch):

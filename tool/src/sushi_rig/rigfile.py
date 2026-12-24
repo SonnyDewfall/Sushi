@@ -1432,6 +1432,15 @@ def parse_rig(raw: Any) -> Rig:
         elif role == MIDI_INPUT:
             problems.append("amp: input must be an audio role: a NAM takes audio, and midi is "
                             "the synth channels' (#286)")
+    if isinstance(raw.get("amp"), dict):
+        # The rig-level amp's knobs as a channel amp's are checked (#417's
+        # review, M4): a value past its range was sent clamped, and an
+        # unknown name dropped, so the rig did not play what its file said.
+        # Every committed and frozen rig's amp passed when this came in.
+        from .amp import SHARED_INPUT_KEY, amp_problems
+
+        problems += amp_problems("rig", {k: v for k, v in raw["amp"].items() if k != SHARED_INPUT_KEY},
+                                 model_required=False)
     for key in ("name", "description"):
         if isinstance(raw.get("meta"), dict) and key in raw["meta"]:
             problems.append(f"meta: {key!r} is the rig's own {key}, set at the top of the file")
