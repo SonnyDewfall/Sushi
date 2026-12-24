@@ -73,14 +73,20 @@ def summary(p, control):
 # --------------------------------------------------------------------------- #
 
 # #224: A and B free, C Next and D Mute all, which take nothing (#266: a job
-# always wins), as GET /midi says them.
-FBV = {"name": "fbv", "type": "pedal", "port": "FBV", "channel": 0, "controls": [
-    {"name": "a", "sends": {"cc": 20}, "kind": "switch", "behaviour": "momentary", "range": None, "job": None, "takes": ["bypass", "mute"]},
-    {"name": "b", "sends": {"cc": 21}, "kind": "switch", "behaviour": "momentary", "range": None, "job": None, "takes": ["bypass", "mute"]},
-    {"name": "c", "sends": {"cc": 22}, "kind": "switch", "behaviour": "momentary", "range": None, "job": "next", "takes": []},
-    {"name": "d", "sends": {"cc": 23}, "kind": "switch", "behaviour": "momentary", "range": None, "job": "mute-all", "takes": []},
-    {"name": "pedal", "sends": {"cc": 7}, "kind": "expression", "behaviour": None, "range": [0, 127], "job": None,
-     "takes": ["volume", "parameter", "blend"]}]}
+# always wins), as GET /midi says them: the fake's own board (#205), asked of
+# an agent once, so a change to the frozen machine file (a range, a CC, a
+# control) is a change here too (#414's review).
+def _fbv_as_midi_says() -> dict:
+    from sushi_rig import agent_client
+
+    with Served(save=True, pedals=True) as s:
+        status, answer = agent_client.ask(s.url, "GET", "/midi")
+    assert status == 200, answer
+    (fbv,) = [c for c in answer["controllers"] if c["name"] == "fbv"]
+    return fbv
+
+
+FBV = _fbv_as_midi_says()
 MIDI = {"ok": True, "status": 200, "body": {"ok": True, "controllers": [FBV], "rig": "electric_board",
         "assignments": {"controller": "fbv", "port": 0, "programs": None, "controls": [
             {"control": "a", "bypass": "board/overdrive"}, {"control": "pedal", "volume": "vocal"}]}, "ignored": [],
@@ -99,9 +105,9 @@ def test_only_the_controls_that_can_take_a_target_are_offered_and_a_job_shown_di
       };""", MIDI)
     assert out["controller"] == "fbv"
     assert out["onoff"] == [["", "none", False], ["a", "A (now board/overdrive on/off)", False], ["b", "B", False],
-                            ["c", "C · Next", True], ["d", "D · Mute all", True]]
-    assert out["mute"] == ["", "a", "b", "c", "d"], "every switch, C and D shown with their jobs, disabled (#266)"
-    assert out["volume"] == [["", "none"], ["pedal", "pedal (now vocal volume)"]]
+                            ["c", "C · Next", True], ["d", "D · Mute all", True], ["toe", "toe", False]]
+    assert out["mute"] == ["", "a", "b", "c", "d", "toe"], "every switch, C and D shown with their jobs, disabled (#266)"
+    assert out["volume"] == [["", "none"], ["pedal", "pedal (now vocal volume)"], ["wah", "wah"]]
     assert out["on"] == ["a", "pedal", None]
 
 
@@ -147,8 +153,9 @@ def test_the_lights_and_states(blank):
     assert out["old"] is False, "a count first seen long after it was heard does not light"
     assert out["rows"] == [["A", "board/overdrive on/off", True, None], ["B", "nothing on this rig", False, None],
                            ["C", "Next", False, None], ["D", "Mute all", False, None],
-                           ["pedal", "vocal volume", True, 90]]
-    assert out["later"] == [False] * 5, "a light goes out once nothing more is heard"
+                           ["pedal", "vocal volume", True, 90], ["wah", "nothing on this rig", False, None],
+                           ["toe", "nothing on this rig", False, None]]
+    assert out["later"] == [False] * 7, "a light goes out once nothing more is heard"
     assert out["states"] == ["listening", "not connected", "waiting", "it broke"]
     assert out["waiting"] == "Waiting: this rig needs it, and it is not plugged in"
     assert out["down"] == "not listened to: no rig is running"
@@ -202,7 +209,7 @@ def test_c_and_d_do_their_jobs_on_every_rig_and_a_files_line_on_one_is_not_used(
     assert out["keys"] == [], "no Taken, no struck-through job (#266)"
     assert "On every rig: its job is box.yaml's" in out["titles"][2]
     assert out["on"] is None and out["use"] is None, "the line is not an assignment"
-    assert out["option"][3:] == ["C · Next", "D · Mute all"]
+    assert out["option"][3:] == ["C · Next", "D · Mute all", "toe"]
     assert out["words"] == ["Next", "Mute all", "Previous"]
 
 
@@ -238,7 +245,7 @@ def test_a_switch_is_assigned_to_an_effects_on_off_from_its_row_and_plays_now(br
     panel = open_panel(p, "overdrive")
     onoff = panel.get_by_label("overdrive on/off")
     expect(onoff.locator("option")).to_have_text(
-        ["none", "A", "B", "C · Next", "D · Mute all"])
+        ["none", "A", "B", "C · Next", "D · Mute all", "toe"])
     onoff.select_option("a")
     expect(summary(p, "a")).to_have_text("board/overdrive on/off")
     expect(badge(p, "overdrive")).to_have_text("A")
@@ -264,7 +271,7 @@ def test_a_control_in_use_says_where_it_is_and_moves_at_once_saying_where_it_cam
     panel = open_panel(p, "vocal")
     mute = panel.get_by_label("vocal on/off")
     expect(mute.locator("option")).to_have_text(
-        ["none", "A (now board/overdrive on/off)", "B", "C · Next", "D · Mute all"])
+        ["none", "A (now board/overdrive on/off)", "B", "C · Next", "D · Mute all", "toe"])
     mute.select_option("a")
     expect(summary(p, "a")).to_have_text("vocal on/off")
     expect(p.locator(".pedal-panel .confirm")).to_have_count(0)
@@ -335,7 +342,7 @@ def test_a_pedal_on_a_channels_volume_from_its_strip(browser, pedals_served):
     unlock(p)
     panel = open_panel(p, "vocal")
     volume = panel.get_by_label("vocal volume")
-    expect(volume.locator("option")).to_have_text(["none", "pedal"])
+    expect(volume.locator("option")).to_have_text(["none", "pedal", "wah"])
     volume.select_option("pedal")
     expect(summary(p, "pedal")).to_have_text("vocal volume")
     assert midi_of(s)["controls"] == [{"control": "pedal", "volume": "vocal"}]
@@ -682,4 +689,79 @@ def test_a_file_whose_map_waits_for_a_restart_offers_it_in_pedals(browser, pedal
     p.locator(".activity").get_by_role("group", name="Restart?").get_by_role("button", name="Yes").click()
     until(lambda: ["restart"] in s.lifecycle.calls)
     expect(behind).to_have_count(0)
+    page.close()
+
+
+# --------------------------------------------------------------------------- #
+# The wah and the toe switch, the board as it is set up (#204, #205)
+# --------------------------------------------------------------------------- #
+
+def test_the_wah_sweeps_an_effects_parameter_from_its_row_and_offers_the_restart(browser, pedals_served):
+    """The wah, the pedal in the toe's other mode (CC 11), sweeps a
+    parameter as the pedal does, from its own select in the effect's panel."""
+    s = pedals_served
+    page = rack(browser, s)
+    p = page.page
+    unlock(p)
+    panel = open_panel(p, "overdrive")
+    expect(panel.get_by_label("overdrive pedal sweeps")).to_be_visible()
+    sweep = panel.get_by_label("overdrive wah sweeps")
+    expect(sweep.locator("option")).to_have_text(["none", "Drive", "Tone", "Level"])
+    sweep.select_option("Tone")
+    result = p.locator(".activity .pedal-result")
+    expect(result).to_contain_text("Assigned wah: board/overdrive/Tone")
+    expect(result).to_have_attribute("title", re.compile(re.escape("It plays when electric_board restarts")))
+    assert midi_of(s)["controls"] == [{"control": "wah", "parameter": "board/overdrive/Tone"}]
+    expect(summary(p, "wah")).to_have_text("board/overdrive/Tone")
+    expect(summary(p, "pedal")).to_have_text("nothing on this rig")
+    page.close()
+
+
+def test_the_toe_on_an_effects_on_off_plays_now_and_each_press_of_it_flips_the_effect(browser, pedals_served):
+    """The toe switch, latching, is offered beside A to D for an effect's
+    on/off; assigned, it plays now. The effect is off (bypassed) first, so
+    each press changes it: the first sends 127, on; the second 0, off; the
+    third 127, on again (#414's review: an effect already on showed
+    nothing of the first)."""
+    s = pedals_served
+    page = rack(browser, s)
+    p = page.page
+    unlock(p)
+    panel = open_panel(p, "overdrive")
+    onoff = panel.get_by_label("overdrive on/off")
+    expect(onoff.locator("option")).to_have_text(["none", "A", "B", "C · Next", "D · Mute all", "toe"])
+    onoff.select_option("toe")
+    expect(summary(p, "toe")).to_have_text("board/overdrive on/off")
+    expect(p.locator(".activity .pedal-result")).to_contain_text("Assigned toe: board/overdrive on/off")
+    assert midi_of(s) == {"controller": "fbv", "controls": [{"control": "toe", "bypass": "board/overdrive"}]}
+    toe = p.locator('section.pedals .pedal-row[data-control="toe"]')
+    calls = lambda: [c[2] for c in s.rig.calls if c[:2] == ("set_bypass", "overdrive")]  # noqa: E731
+    with s.rig.lock:
+        s.rig.bypassed["overdrive"] = True  # off, as a press of the page's light leaves it
+    assert calls() == []
+    s.pedals.press("toe")
+    expect(toe).to_have_class(re.compile(r"\bheard-once\b"))
+    until(lambda: calls() == [False] and s.rig.bypassed["overdrive"] is False)
+    s.pedals.press("toe")
+    until(lambda: calls() == [False, True] and s.rig.bypassed["overdrive"] is True)
+    s.pedals.press("toe")
+    until(lambda: calls() == [False, True, False] and s.rig.bypassed["overdrive"] is False)
+    page.close()
+
+
+def test_after_the_toe_the_pedals_sweep_is_heard_on_the_wahs_row(browser, pedals_served):
+    """The rack's Pedals rows say what the board sent: in Vol the pedal's
+    row has the sweep's value; after a press of the toe, the wah's does,
+    and the pedal's keeps its last."""
+    s = pedals_served
+    page = rack(browser, s)
+    p = page.page
+    value = lambda control: p.locator(f'section.pedals .pedal-row[data-control="{control}"] .value')  # noqa: E731
+    s.pedals.sweep(40)
+    expect(value("pedal")).to_have_text("40")
+    s.pedals.press("toe")
+    s.pedals.sweep(90)
+    expect(value("wah")).to_have_text("90")
+    expect(value("pedal")).to_have_text("40")
+    assert midi_of(s) is None, "heard, not assigned"
     page.close()
