@@ -53,4 +53,5 @@ written. The single-file prototype it refers to was deleted on 2026-10-31; git
 history has it.
 
 What was done, found and decided since, in date order, is in
-[MANIFEST.md](../../MANIFEST.md).
+[MANIFEST.md](../../MANIFEST.md) up to 2026-12-24, and after that in
+[changes/](../../changes/README.md), a file per change.

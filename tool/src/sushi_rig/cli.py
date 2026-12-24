@@ -1360,6 +1360,10 @@ def _main(argv: list[str] | None = None) -> int:
         help="patchbay to check [default: the one the running rig's qpwgraph loaded]",
     )
 
+    p = sub.add_parser("changes", help="the change log, newest first: changes/, then where MANIFEST.md takes over")
+    p.add_argument("--since", metavar="YYYY-MM-DD", help="only the changes on or after this day")
+    p.add_argument("--check", action="store_true",
+                   help="say what is wrong with the files in changes/ (as the tests do), and print nothing else")
     p = sub.add_parser("status", help="what is running, if anything")
     p.add_argument("--direct", action="store_true", help=_DIRECT_HELP)
     p = sub.add_parser(
@@ -1718,6 +1722,24 @@ def _main(argv: list[str] | None = None) -> int:
                                                            interval=args.play_log_interval)} if flags else {}))
         except AgentError as exc:
             sys.exit(str(exc))
+    elif args.command == "changes":
+        from datetime import date
+
+        from . import changes
+        from .paths import checkout_root
+
+        root = checkout_root()
+        if args.check:
+            problems = changes.check(root)
+            for problem in problems:
+                print(f"sushi-rig changes: {problem}", file=sys.stderr)
+            return 1 if problems else 0
+        try:
+            since = date.fromisoformat(args.since) if args.since else None
+        except ValueError:
+            sys.exit(f"sushi-rig changes: --since takes a day, YYYY-MM-DD, not {args.since!r}")
+        sys.stdout.write(changes.render(root, since))
+        return 0
     elif args.command in ("up", "down", "status", "restart"):
         from .amp import AmpError
         from .rig import RigError, down, restart, status, up

@@ -85,7 +85,9 @@ then.
 │                                 channels/ (#400: the many-channels spike, and the
 │                                 check that renders a page's Mermaid diagrams)
 │
-├── MANIFEST.md                 the change log: what was done, found and decided
+├── changes/                    the change log, a file per change: what was done,
+│                               found and decided (`sushi-rig changes`)
+├── MANIFEST.md                 the change log up to 2026-12-24, frozen
 └── README.md                   the front page
 ```
 
