@@ -7,13 +7,13 @@ pedals=True)`): a checkout in a temporary folder holding `ui_fake.RIG_FILE`
 file with the FBV Express MkII (`ui_fake.FBV_CONTROLLERS`), the real compiler
 (`rig.compile_rig_draft`) before every write, the real `rigfile.write_rig`,
 and the agent's real MIDI listener and `plan_for` over fake ports, into which
-a test sends what a footswitch would.
+a test sends what the board sends (#204).
 
 What stands in for what: Sushi is `ui_fake.UiRig`; the running config is
 the real compile of the rig file as it was when the fake rig "came up", and
 a restart (`UiLifecycle`) compiles the file again. Nothing here is a board,
-ALSA, or a running Sushi: that the FBV sends what its entry says is
-docs/reference/midi.md's list of what is unverified.
+ALSA, or a running Sushi; what the fake board sends is what #204's aseqdump
+capture heard the real one send.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ pytest.importorskip("aiohttp")
 from sushi_rig import agent_client  # noqa: E402
 from sushi_rig.rigfile import AGENT_BINDINGS, level_to_gain  # noqa: E402
 
-from ui_fake import FBV_CONTROLLERS, MACHINE_FILE, RIG_FILE, Served  # noqa: E402
+from ui_fake import FBV_CONTROLLERS, FBV_HEEL, MACHINE_FILE, RIG_FILE, Served  # noqa: E402
 
 RIG = "electric_board"
 
@@ -112,7 +112,7 @@ def test_a_switch_on_an_effect_is_written_with_the_controller_and_plays_now(serv
     assert "# the drive: a comment the save keeps" in after and after.startswith("# The fake rig")
     assert rig_midi(served) == {"controller": "fbv", "controls": [{"control": "a", "bypass": "board/overdrive"}]}
     assert served.save.config[AGENT_BINDINGS] == [
-        {"control": "a", "cc": 20, "channel": 0, "bypass": "board/overdrive", "switch": "momentary"}]
+        {"control": "a", "cc": 20, "channel": 0, "bypass": "board/overdrive", "switch": "single"}]
     assert served.lifecycle.calls == [], "nothing restarted"
     listening(served)
     assert any("bypass board/overdrive" in b for b in midi_health(served)["bindings"]), midi_health(served)
@@ -269,11 +269,9 @@ def test_a_second_driver_of_a_volume_is_refused(mapped):
     assert rig_text(mapped) == before
 
 
-# #222: a blend from the page, its Swap and its Undo. The fake's FBV has one
-# expression control; `with_wah` gives it the second machines/example.yaml has.
-
-def with_wah(s):
-    s.save.machine.write_text(s.save.machine.read_text() + "      wah: {cc: 11, kind: expression, range: [20, 127]}\n")
+# #222: a blend from the page, its Swap and its Undo. The fake's FBV is the
+# board's own entry (#205), with both its expression controls, the pedal and
+# the wah.
 
 
 def with_keys(s):
@@ -317,7 +315,6 @@ def test_a_blend_moved_from_a_volume_says_where_it_came_from(served):
 def test_a_blend_given_to_another_control_takes_the_first_off_it(served):
     """The page keeps a blend's channels and their order when its control
     changes, so it is the same target, and the other control comes off it."""
-    with_wah(served)
     assert assign(served, control="pedal", blend=["board", "vocal"])[0] == 200
     status, body = assign(served, control="wah", blend=["board", "vocal"])
     assert status == 200, body
@@ -329,7 +326,6 @@ def test_a_blend_given_to_another_control_turned_round_takes_the_first_off_it_to
     """A blend's pair is the same target in either order: the wah on
     [vocal, board] drives the same two volumes the pedal on [board, vocal]
     did, so the pedal comes off it, as the same order would take it off."""
-    with_wah(served)
     assert assign(served, control="pedal", blend=["board", "vocal"])[0] == 200
     status, body = assign(served, control="wah", blend=["vocal", "board"])
     assert status == 200, body
@@ -343,7 +339,6 @@ def test_a_blend_given_to_another_control_turned_round_takes_the_first_off_it_to
 def test_one_driver_per_channel_refuses_a_second_driver_beside_a_blend(served, second):
     """A second blend sharing one channel with the first, or a volume on
     one of its channels: two drivers of vocal's volume."""
-    with_wah(served)
     with_keys(served)
     assert assign(served, control="pedal", blend=["board", "vocal"])[0] == 200
     before = rig_text(served)
@@ -433,7 +428,9 @@ def test_each_control_heard_is_counted_bound_or_not_with_its_value(served):
     served.pedals.sweep(90)
     until(lambda: midi_health(served)["seen"].get("fbv", {}).get("pedal", {}).get("count") == 2, what="the pedal")
     seen = midi_health(served)["seen"]["fbv"]
-    assert seen["b"]["count"] == 2 and seen["b"]["value"] == 0, "a press and its release"
+    # A press of B is CC 21 = 0, its release CC 0 = 0 (#204): the press is
+    # B's, the release no control's.
+    assert seen["b"]["count"] == 1 and seen["b"]["value"] == 0, "a press, its release on CC 0"
     assert seen["pedal"]["value"] == 90 and seen["pedal"]["ago"] < 5
     assert set(seen) == {"b", "pedal"}
     served.pedals.send(0xB1, 7, 30)  # channel 1: not the board's
@@ -564,7 +561,7 @@ def test_a_re_plan_while_the_heel_is_being_silenced_keeps_the_silence_it_lands()
             return real(connection, processor, parameter, value)
 
         s.rig.set_parameter = slow
-        s.pedals.sweep(0)
+        s.pedals.sweep(FBV_HEEL)
         until(entered.is_set, what="the silencing to reach Sushi")
         # The plan changes (A given the drive, as an assignment applied live
         # leaves the running config) while that call is out.
@@ -589,7 +586,7 @@ def test_a_press_a_stopped_listener_heard_is_said_as_dropped():
         listening(s)
         on_loop(s, s.agent._midi_lock.acquire())
         s.pedals.press("a")
-        until(lambda: (midi_health(s)["last"] or {}).get("message", "").startswith("cc 20"), what="the press")
+        until(lambda: "a" in (midi_health(s)["seen"].get("fbv") or {}), what="the press")
         on_loop(s, s.agent._midi_stop("a test replacing it"))
 
         async def release():
@@ -863,7 +860,7 @@ def test_a_heel_silencing_refused_as_busy_lands_once_the_agent_is_free():
         t = threading.Thread(target=lambda: answer.update(r=assign(s, control="a", bypass="board/overdrive")))
         t.start()
         until(compiling.is_set, what="the assignment to hold the agent")
-        s.pedals.sweep(0)
+        s.pedals.sweep(FBV_HEEL)
         until(lambda: s.agent._midi_snapping, what="the silencing to start")
         assert s.rig.info["vocal_send"]["gain"]["value"] != 0.0
         gate.set()
@@ -918,7 +915,7 @@ def test_a_heel_silencing_waiting_on_a_busy_agent_stops_if_its_binding_goes():
     with Served(save=True, pedals=True, rig_file=mapped) as s:
         listening(s)
         on_loop(s, s.agent._lock.acquire())  # the agent held, as a lifecycle command holds it
-        s.pedals.sweep(0)
+        s.pedals.sweep(FBV_HEEL)
         until(lambda: s.agent._midi_snapping, what="the silencing to wait")
         config = json.loads(json.dumps(s.save.config))
         config.pop(AGENT_BINDINGS)
@@ -1585,7 +1582,6 @@ def test_fades_beside_anything_but_a_blend_are_refused_as_the_wrong_shape(served
 
 
 def test_another_control_taking_the_blend_says_its_cuffs_were_dropped(served):
-    with_wah(served)
     assert assign(served, control="pedal", blend=["board", "vocal"], fades=CUFFS)[0] == 200
     status, body = assign(served, control="wah", blend=["board", "vocal"])
     assert status == 200, body
@@ -1930,7 +1926,7 @@ def test_a_line_on_c_never_stops_the_rig_c_is_next_and_drop_takes_it_out(lines):
     with Served(save=True, pedals=True, rig_file=_stale(*lines)) as s:
         listening(s)
         bindings = midi_health(s)["bindings"]
-        assert "c: cc 22 on channel 0 (momentary), step next" in bindings, bindings
+        assert "c: cc 22 on channel 0 (single), step next" in bindings, bindings
         assert not [e for e in s.save.config.get(AGENT_BINDINGS) or [] if e.get("control") == "c"]
         status, midi = ask(s, "GET", "/midi")
         assert status == 200 and midi["rig_problem"] is None, midi
@@ -2008,9 +2004,9 @@ def test_an_older_machine_files_a_previous_rig_is_refused_as_any_job():
     "Previous", and C, free on such a file, is assigned."""
     with Served(save=True, pedals=True) as s:
         old = s.save.machine.read_text().replace(
-            "a: {cc: 20, kind: switch, behaviour: momentary}",
+            "a: {cc: 20, kind: switch, behaviour: single}",
             "a: {cc: 20, kind: switch, behaviour: momentary, job: previous-rig}").replace(
-            "b: {cc: 21, kind: switch, behaviour: momentary}",
+            "b: {cc: 21, kind: switch, behaviour: single}",
             "b: {cc: 21, kind: switch, behaviour: momentary, job: next-rig}").replace(
             ", job: next}", "}").replace(", job: mute-all}", "}")
         assert old != s.save.machine.read_text()
@@ -2255,3 +2251,67 @@ def test_get_midi_answers_for_a_rig_whose_map_names_an_instrument(mapped):
     assert status == 200, midi
     assert midi["machine_problem"] is None and "pickup" not in [c["name"] for c in midi["controllers"]]
     assert midi["assignments"]["controller"] == "pickup" and midi["ignored"] == []
+
+
+# --------------------------------------------------------------------------- #
+# The toe switch and the wah, the board as it is set up (#204, #205)
+# --------------------------------------------------------------------------- #
+
+def test_the_toe_on_an_effect_is_latching_and_plays_now_its_value_the_effects_state(served):
+    """The toe switch sends CC 43, 127 then 0, one message a press, and is
+    `latching` in the machine file: assigned to an effect's on/off it is
+    the agent's alone, so it plays now, and the effect follows its value,
+    on at 127 and bypassed at 0 (`SetBypass`), as the board's toe flips.
+    The effect is off first, so each press is seen to change it."""
+    listening(served)
+    status, body = assign(served, control="toe", bypass="board/overdrive")
+    assert status == 200 and body["how"] == "live", body
+    assert rig_midi(served) == {"controller": "fbv", "controls": [{"control": "toe", "bypass": "board/overdrive"}]}
+    assert served.save.config[AGENT_BINDINGS] == [
+        {"control": "toe", "cc": 43, "channel": 0, "bypass": "board/overdrive", "switch": "latching"}]
+    listening(served)
+    with served.rig.lock:
+        served.rig.bypassed["overdrive"] = True  # off, so the first press is seen to act
+    # The toe's first press sends 127: the effect on.
+    served.pedals.press("toe")
+    until(lambda: served.rig.bypassed["overdrive"] is False, what="the toe's 127 to bring the drive on")
+    assert served.pedals.pedal_mode == "wah", "the board's pedal is in Wah now"
+    served.pedals.press("toe")
+    until(lambda: served.rig.bypassed["overdrive"] is True, what="the toe's 0 to bypass the drive")
+    served.pedals.press("toe")
+    until(lambda: served.rig.bypassed["overdrive"] is False, what="the toe's 127 to bring it back")
+    assert midi_health(served)["seen"]["fbv"]["toe"]["count"] == 3
+
+
+def test_the_wah_on_a_parameter_is_sushis_mapping_on_cc_11_and_live_where_sushi_takes_it(served):
+    """The wah is the pedal in the toe's other mode, CC 11: on a parameter
+    it is Sushi's own cc_mapping, on CC 11, not the volume pedal's CC 7, and
+    goes live where Sushi maps CCs live."""
+    sushi = LiveCC(served.rig)
+    listening(served)
+    status, body = assign(served, control="wah", parameter="board/overdrive/Drive")
+    assert status == 200, body
+    assert rig_midi(served) == {"controller": "fbv", "controls": [{"control": "wah", "parameter": "board/overdrive/Drive"}]}
+    assert body["how"] == "live", body
+    assert sushi.calls == [("connect", "overdrive", 11)]
+    (mapping,) = served.save.config["midi"]["cc_mappings"]
+    assert (mapping["plugin_name"], mapping["cc_number"]) == ("overdrive", 11)
+
+
+def test_a_wah_sweep_is_heard_as_the_wah_after_the_toe_and_as_the_pedal_after_it_again(served):
+    """The pedal sweeps on CC 7 in Vol and on CC 11 once the toe has put it
+    in Wah; each is counted under its own control, by what the machine file
+    says it sends."""
+    listening(served)
+    served.pedals.sweep(40)
+    until(lambda: "pedal" in midi_health(served)["seen"].get("fbv", {}), what="the pedal in Vol")
+    served.pedals.press("toe")
+    served.pedals.sweep(90)
+    until(lambda: "wah" in midi_health(served)["seen"]["fbv"], what="the pedal in Wah")
+    seen = midi_health(served)["seen"]["fbv"]
+    assert seen["wah"]["value"] == 90 and seen["wah"]["count"] == 1
+    assert seen["pedal"]["value"] == 40 and seen["pedal"]["count"] == 1
+    served.pedals.press("toe")
+    served.pedals.sweep(100)
+    until(lambda: midi_health(served)["seen"]["fbv"]["pedal"]["value"] == 100, what="back in Vol")
+    assert midi_health(served)["seen"]["fbv"]["wah"]["count"] == 1

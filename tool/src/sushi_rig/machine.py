@@ -27,8 +27,15 @@ from typing import Any
 SCHEMA_VERSION = 1
 
 _KNOWN_KEYS = ("schema_version", "interface", "roles", "controllers", "recorder")
-_ROLE_KEYS = ("ports", "mono_to_stereo")
-_CONTROLLER_KEYS = ("type", "port", "channel", "controls")
+_ROLE_KEYS = ("ports", "mono_to_stereo", "label", "kind")
+_CONTROLLER_KEYS = ("type", "port", "channel", "controls", "label")
+# What a role is, for the set-up screens' pickers (#408): what it reads from
+# (`instrument`, `mic`) or writes to (`output`). Optional; the compiler and
+# the patchbay never read it. Absent, a role reads from its name (`-in`,
+# `-out`) or from its ports' direction in the live graph.
+ROLE_KINDS = ("instrument", "mic", "output")
+# The longest label: one line on a row of the desk.
+LABEL_MAX = 40
 MIDI_MAX = 127
 
 # The device model (#191). A controller with a `type` describes each of its
@@ -48,7 +55,7 @@ CONTROLLER_TYPES = ("pedal", "instrument")
 INSTRUMENT = "instrument"
 INSTRUMENT_MODES = ("poly", "mono")
 STRINGS = 6
-_INSTRUMENT_KEYS = ("type", "port", "mode", "channel", "strings")
+_INSTRUMENT_KEYS = ("type", "port", "mode", "channel", "strings", "label")
 KINDS = ("switch", "expression")
 # How a footswitch sends (#191), which decides what a press is. Momentary: 64
 # or more when pressed and less when let go, a press being the rise. Single:
@@ -137,12 +144,20 @@ class MachineSpec:
 
     @classmethod
     def load(cls, path: Path) -> "MachineSpec":
-        import yaml
-
         try:
             text = Path(path).read_text()
         except OSError as exc:
             raise MachineError(f"cannot read machine file {path}: {exc}") from exc
+        return cls.from_text(text, Path(path))
+
+    @classmethod
+    def from_text(cls, text: str, path: Path | None = None) -> "MachineSpec":
+        """A machine file's text as `load` reads it, for one not on the disk
+        yet: an edit the set-up screen checks before it saves (#408). `path`
+        names it in a message, and is its `source`."""
+        import yaml
+
+        path = "the machine file" if path is None else path
         try:
             tree = yaml.compose(text)
             raw = yaml.safe_load(text)
@@ -162,8 +177,25 @@ class MachineSpec:
             recorder=raw.get("recorder"),
             unknown_keys=[str(k) for k in raw if k not in _KNOWN_KEYS],
             duplicate_keys=_duplicate_keys(tree),
-            source=Path(path),
+            source=Path(path) if isinstance(path, Path) else None,
         )
+
+    def labels(self) -> dict[str, str]:
+        """role or controller -> what the set-up screens show for it: its
+        `label`, or its key when it has none (#408)."""
+        found: dict[str, str] = {}
+        for section in (self.roles, self.controllers):
+            for key, value in (section if isinstance(section, dict) else {}).items():
+                label = value.get("label") if isinstance(value, dict) else None
+                found[key] = label if isinstance(label, str) and label.strip() else key
+        return found
+
+    def role_kinds(self) -> dict[str, str | None]:
+        """role -> its `kind` as written, None where it has none (#408)."""
+        return {
+            role: (value.get("kind") if isinstance(value, dict) else None)
+            for role, value in (self.roles if isinstance(self.roles, dict) else {}).items()
+        }
 
     def role_ports(self) -> dict[str, list[str]]:
         """role -> its ports, whichever form each was written in.
@@ -255,6 +287,12 @@ class MachineSpec:
                             f"role {role!r}: unknown key {key!r} "
                             f"(expected {', '.join(_ROLE_KEYS)})"
                         )
+                problems += [f"role {role!r}: {p}" for p in _label_problems(value)]
+                if "kind" in value and value["kind"] not in ROLE_KINDS:
+                    problems.append(
+                        f"role {role!r}: kind must be one of {', '.join(ROLE_KINDS)} "
+                        f"(got {value['kind']!r})"
+                    )
                 ports = value.get("ports")
                 mono = value.get("mono_to_stereo", False)
                 if not isinstance(mono, bool):
@@ -300,6 +338,11 @@ class MachineSpec:
             # Sushi and the tuner the rig then ran.
 
         problems += self._controller_problems()
+        # A controller's label (#408), whatever its type: apart from
+        # `_controller_problems`, which checks each type's own keys.
+        for name, spec in (self.controllers if isinstance(self.controllers, dict) else {}).items():
+            if isinstance(spec, dict):
+                problems += [f"controller {name!r}: {p}" for p in _label_problems(spec)]
         problems += self.recorder_problems()
         return problems
 
@@ -730,3 +773,25 @@ def _duplicate_keys(tree: Any) -> list[tuple[str, Any, int]]:
         ):
             found += repeats(value_node, "roles")
     return found
+
+
+def _label_problems(entry: dict[str, Any]) -> list[str]:
+    """Why a role's or controller's `label` (#408) is not one, if it has one:
+    one line of text, not blank, with no control character, at most
+    `LABEL_MAX` characters."""
+    import unicodedata
+
+    if "label" not in entry:
+        return []
+    label = entry["label"]
+    if not isinstance(label, str) or not label.strip():
+        return [f"label must be some text (got {label!r})"]
+    if "\n" in label or label != label.strip():
+        return [f"label {label!r} must be one line, with no space at either end"]
+    if any(unicodedata.category(ch) in ("Cc", "Cf") for ch in label):
+        # A tab, a bell, a zero-width space (#418 review, L6): drawn as
+        # nothing, or as something else, in a row of the screens.
+        return [f"label {label!r} must be plain text, with no tab or other control character"]
+    if len(label) > LABEL_MAX:
+        return [f"label {label!r} is {len(label)} characters; at most {LABEL_MAX} fit a row"]
+    return []

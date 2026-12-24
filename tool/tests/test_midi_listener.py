@@ -743,9 +743,24 @@ MOMENTARY_BYPASS = {"control": "c", "cc": 22, "channel": 0, "bypass": "lead/driv
 MOMENTARY_MUTE = {"control": "d", "cc": 23, "channel": 0, "mute": "clean", "switch": "momentary"}
 LATCHING_BYPASS = {"control": "c", "cc": 22, "channel": 0, "bypass": "lead/drive", "switch": "latching"}
 
-# The machine file's FBV, as `MachineSpec.controller` describes it: #224's
-# plan, A and B free, C Next and D Mute all.
-FBV = {
+# The machine file's FBV, as `MachineSpec.controller` describes it: the
+# board as #204 captured it (machines/example.yaml's frozen copy, read
+# through the real loader), A and B free, C Next and D Mute all, each
+# switch `single` (A to D send CC n = 0 on a press, CC 0 = 0 on release),
+# the pedal CC 7 in Vol and CC 11 in Wah, the toe CC 43, latching (#205).
+def _the_board():
+    from rig_fixtures import FROZEN_EXAMPLE
+
+    from sushi_rig.machine import MachineSpec
+
+    return MachineSpec.load(FROZEN_EXAMPLE).controller("fbv")
+
+
+FBV = _the_board()
+# The same board with its switches set to FBV Control's momentary proper (127
+# on a press, 0 on release on the switch's own CC), which the entry's comment
+# says should be possible (not tried): what a momentary job switch does.
+MOMENTARY_FBV = {
     "port": "FBV Express Mk II:FBV Express Mk II MIDI 1", "channel": 0, "type": "pedal",
     "controls": {"a": ("cc", 20), "b": ("cc", 21), "c": ("cc", 22), "d": ("cc", 23), "pedal": ("cc", 7)},
     "model": {
@@ -758,8 +773,8 @@ FBV = {
 }
 # A machine file from before #224 (A previous-rig, B next-rig), as
 # `MachineSpec.controller` reads it: `next-rig` is `next` by its old name.
-OLD_FBV = {**FBV, "model": {
-    **FBV["model"],
+OLD_FBV = {**MOMENTARY_FBV, "model": {
+    **MOMENTARY_FBV["model"],
     "a": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "previous-rig"},
     "b": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "next"},
     "c": {"kind": "switch", "behaviour": "momentary", "range": None, "job": None},
@@ -809,9 +824,10 @@ def test_the_machine_files_controls_with_jobs_are_bindings_of_their_own():
     machine file; A and B have no job and are not bound here."""
     jobs = ml.job_bindings(FBV)
     assert jobs == (
-        Binding("c", "cc", 22, 0, "step", "next", "next", "momentary"),
-        Binding("d", "cc", 23, 0, "mute_all", "master", "mute-all", "momentary"),
+        Binding("c", "cc", 22, 0, "step", "next", "next", "single"),
+        Binding("d", "cc", 23, 0, "mute_all", "master", "mute-all", "single"),
     )
+    assert [b.switch for b in ml.job_bindings(MOMENTARY_FBV)] == ["momentary", "momentary"]
     assert ml.job_bindings({"port": "x:y", "channel": "all", "controls": {"k": ("cc", 3)}}) == ()
 
 
@@ -829,7 +845,8 @@ def test_a_machine_file_from_before_224_still_steps_with_a_and_b():
 
 
 def test_a_job_press_is_its_job_and_its_release_nothing():
-    parsed = ml.Bindings(ml.job_bindings(FBV))
+    """On a board set momentary proper: 127 the press, 0 the release."""
+    parsed = ml.Bindings(ml.job_bindings(MOMENTARY_FBV))
     assert dispatch(cc(127, 22), parsed, {})[0] == ml.StepRig("c", "next")
     assert dispatch(cc(0, 22), parsed, {})[0] is None
     assert dispatch(cc(100, 23), parsed, {})[0] == ml.MuteAll("d")
@@ -837,10 +854,28 @@ def test_a_job_press_is_its_job_and_its_release_nothing():
     assert dispatch(cc(127, 20), parsed, {})[0] is None, "A has no job"
 
 
+def test_the_boards_own_press_is_the_job_and_its_release_nothing():
+    """#205, the board as it is set up (#204): a press of C or D is CC n =
+    0, its release CC 0 = 0. The press is the job, whatever its value; the
+    release is on a CC no control sends, so it is nothing. The toe, the
+    pedal and the wah have no job."""
+    parsed = ml.Bindings(ml.job_bindings(FBV))
+    assert dispatch(cc(0, 22), parsed, {})[0] == ml.StepRig("c", "next")
+    assert dispatch(cc(0, 0), parsed, {})[0] is None
+    assert dispatch(cc(0, 23), parsed, {})[0] == ml.MuteAll("d")
+    for number, value in ((20, 0), (21, 0), (43, 127), (43, 0), (7, 64), (11, 64)):
+        assert dispatch(cc(value, number), parsed, {})[0] is None, (number, value)
+    assert {c: m["kind"] for c, m in FBV["model"].items() if c in ("wah", "toe")} == {"wah": "expression",
+                                                                                    "toe": "switch"}
+    assert FBV["controls"]["wah"] == ("cc", 11) and FBV["controls"]["toe"] == ("cc", 43)
+    assert FBV["model"]["toe"]["behaviour"] == "latching"
+
+
 def test_a_switch_whose_job_is_keep_is_keep_that_and_nothing_else():
     """#225: the job is bound to no switch by any machine file; one that
     gives it a switch gets Keep that on its press, latching or not."""
-    machine = {**FBV, "model": {**FBV["model"], "a": {**FBV["model"]["a"], "job": "keep"}}}
+    machine = {**MOMENTARY_FBV, "model": {**MOMENTARY_FBV["model"],
+                                          "a": {**MOMENTARY_FBV["model"]["a"], "job": "keep"}}}
     jobs = ml.job_bindings(machine)
     assert jobs[0] == Binding("a", "cc", 20, 0, "keep", "master", "keep", "momentary")
     parsed = ml.Bindings(jobs)
@@ -890,23 +925,29 @@ def test_a_step_from_a_rig_outside_config_rigs_is_refused_and_said():
     assert isinstance(gone, Refused) and "electric_board is not a file of config/rigs/" in gone.reason
 
 
-FBV_MACHINE = MACHINE + """\
+# A machine file with the board in it as #204 captured it: its entry taken
+# whole from machines/example.yaml's frozen copy (#205).
+def _the_boards_entry() -> str:
+    from rig_fixtures import frozen_controller_entry
+
+    return frozen_controller_entry("fbv")
+
+
+FBV_MACHINE = MACHINE + _the_boards_entry()
+# The board in a machine file from before #224, when its switches were
+# written momentary: A previous-rig, B next-rig, C and D no job.
+OLD_FBV_MACHINE = MACHINE + """\
   fbv:
     type: pedal
     port: "FBV Express Mk II:FBV Express Mk II MIDI 1"
     channel: 0
     controls:
-      a: {cc: 20, kind: switch, behaviour: momentary}
-      b: {cc: 21, kind: switch, behaviour: momentary}
-      c: {cc: 22, kind: switch, behaviour: momentary, job: next}
-      d: {cc: 23, kind: switch, behaviour: momentary, job: mute-all}
+      a: {cc: 20, kind: switch, behaviour: momentary, job: previous-rig}
+      b: {cc: 21, kind: switch, behaviour: momentary, job: next-rig}
+      c: {cc: 22, kind: switch, behaviour: momentary}
+      d: {cc: 23, kind: switch, behaviour: momentary}
       pedal: {cc: 7, kind: expression}
 """
-# The same board in a machine file from before #224.
-OLD_FBV_MACHINE = FBV_MACHINE.replace(
-    "behaviour: momentary}\n      b:", "behaviour: momentary, job: previous-rig}\n      b:").replace(
-    "b: {cc: 21, kind: switch, behaviour: momentary}", "b: {cc: 21, kind: switch, behaviour: momentary, job: next-rig}").replace(
-    ", job: next}", "}").replace(", job: mute-all}", "}")
 
 UNMAPPED_RIG = RIG[:RIG.index("midi:")]
 
