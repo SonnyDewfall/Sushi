@@ -115,16 +115,16 @@ WATCH_INTERVAL = 0.2
 # this many looks in a row found it so. A PipeWire restarted left Sushi, the
 # amp, the recorder and qpwgraph alive with no ports in the graph, the rig
 # silent for good and /health green; a PipeWire stopped for 12 s was 12 s of
-# silence with /health green. Every 5 s, not every tick: a `pw-dump` of the
+# silence with /health green. Every 10 s, not every tick: a `pw-dump` of the
 # rig's graph is a process and a full listing, on the machine running the
 # audio. Two looks, so one slow answer under load is not an alarm. Guesses
 # with room in them, not measured on the rig.
 #
-# Every 10 s since 24 Dec, the links' and the amp's pace, and with their
-# `pw-dump` shared (`patchbay.SHARED`): the three looks took about 0.4 dumps
-# a second between them while a page was open, and take about 0.1 now. A
-# PipeWire stopped or stalled is said within about 20 to 30 s, where it was
-# about 10 s.
+# It was every 5 s until 24 Dec; at the links' and the amp's pace, and with
+# their `pw-dump` shared (`patchbay.SHARED`), the three looks take about 0.1
+# dumps a second between them while a page is open, where they took about
+# 0.4. A PipeWire stopped or stalled is said within about 20 to 30 s, where
+# it was about 10 s (Sonny accepted that).
 GRAPH_EVERY = 10.0
 GRAPH_TIMEOUT = 2.0
 GRAPH_MISSES = 2
@@ -219,15 +219,19 @@ def _links_now(patchbay: Path, running: set[str]) -> dict[str, Any]:
     share (`patchbay.SHARED`), at most a look's interval old."""
     from .patchbay import shared_pw_dump
 
+    # Never one begun within a settle of its own last (#419's review, L2):
+    # the look made again `LINKS_SETTLE` on must see the graph as it is then.
     return rig_module.patchbay_links_now(patchbay, running,
-                                         dump=lambda: shared_pw_dump("links", LINKS_EVERY))
+                                         dump=lambda: shared_pw_dump("links", LINKS_EVERY, gap=LINKS_SETTLE))
 
 
 def _graph_now() -> str | None:
     """`World.graph_look`'s default: `sushi_graph_problem`, called through
     this module's name so that the tests' conftest can stand in for this
     machine's PipeWire in every supervisor at once. On the dump the looks
-    share (`patchbay.SHARED`), with the look's own timeout."""
+    share (`patchbay.SHARED`), with the look's own timeout: one another look
+    waited longer for than that is not handed to it (#419's review, M1), so
+    a PipeWire slow to answer is still a miss here."""
     from .patchbay import shared_pw_dump
 
     return sushi_graph_problem(read=lambda timeout: shared_pw_dump("graph", GRAPH_EVERY, timeout))

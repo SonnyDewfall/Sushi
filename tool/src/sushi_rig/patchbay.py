@@ -22,6 +22,7 @@ be tested without PipeWire (quality principle 1).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 import threading
@@ -990,63 +991,85 @@ def read_pw_dump(timeout: float = PW_DUMP_TIMEOUT) -> str:
 
 class SharedDump:
     """The last `pw-dump` one of the looks took, handed to the next look
-    that asks within `max_age` seconds of it, and never to the same looker
-    twice: a look always sees the graph as it is since its own last one, so
-    a look made again to be sure (the links' settle) is a new reading. A
-    failed read is the asker's to say and is not kept, so each looker meets
-    a PipeWire that does not answer itself, with its own timeout. Thread-safe;
-    two that ask at the same moment may both read, which costs a dump and
-    nothing else. Its own clock, not any caller's: a test's stand-in clock
-    counts its ticks.
+    that asks within `max_age` seconds of when it began, and only to one
+    that would have had it from a read of its own:
+
+    - **in its time:** a dump is handed only to an asker whose timeout it
+      was read within (#419's review, M1). The graph's look gives a `pw-dump`
+      2 s; one the links' look waited 3 s for, with its 5 s, is not the
+      graph's to have, or a PipeWire slow to answer but answering would
+      never be said slow;
+    - **newer than its last:** never the dump a looker had before, nor one
+      begun before it, nor within `gap` seconds after it began (#419's
+      review, L2): a look made again to be sure (the links' settle, 2 s
+      on) sees the graph as it is then, not as it was a moment after its
+      own last.
+
+    A failed read is the asker's to say and is not kept, so each looker
+    meets a PipeWire that does not answer itself, with its own timeout. A
+    dump that finishes after a newer one began does not replace it.
+    Thread-safe; two that ask at the same moment may both read, which costs
+    a dump and nothing else. Its own clock, not any caller's: a test's
+    stand-in clock counts its ticks.
 
     A look that comes round less often names a longer `max_age`: the iD14's,
     once a minute, can take the dump of the 10 s looks while a rig plays and
-    reads its own when none does (`take("id14", 60.0)`)."""
+    reads its own when none does (`take("id14", 60.0)`). What a decision
+    rests on reads afresh, past this altogether (`read_afresh`)."""
 
     def __init__(self, read: Any = None, clock: Any = None) -> None:
         self._read = read
         self._clock = clock or time.monotonic
         self._lock = threading.Lock()
-        self._kept: tuple[int, float, str] | None = None  # (serial, taken at, dump)
-        self._serial = 0
-        self._seen: dict[str, int] = {}  # looker -> the serial it last had
+        self._kept: tuple[float, float, str] | None = None  # (began, how long it took, dump)
+        self._seen: dict[str, float] = {}  # looker -> when the dump it last had began
         self.reads = 0  # how many pw-dumps were run, for the tests and the curious
 
-    def take(self, looker: str, max_age: float, timeout: float = PW_DUMP_TIMEOUT) -> str:
+    def take(self, looker: str, max_age: float, timeout: float = PW_DUMP_TIMEOUT, gap: float = 0.0) -> str:
         """The graph as `read_pw_dump` prints it, shared (see the class).
         Raises `PatchbayError` as `read_pw_dump` does. Blocking."""
         with self._lock:
-            kept = self._kept
-            if (kept is not None and self._clock() - kept[1] < max_age
-                    and kept[0] > self._seen.get(looker, 0)):
+            kept, last, began = self._kept, self._seen.get(looker), self._clock()
+            if (kept is not None and began - kept[0] < max_age and kept[1] <= timeout
+                    and (last is None or (kept[0] > last and kept[0] - last >= gap))):
                 self._seen[looker] = kept[0]
                 return kept[2]
-            began = self._clock()
         # Looked up now, so a test that stands in for `read_pw_dump` has it here too.
         dump = (self._read or read_pw_dump)(timeout)
         with self._lock:
             self.reads += 1
-            self._serial += 1
-            kept = (self._serial, began, dump)
-            if self._kept is None or self._kept[1] <= began:
-                self._kept = kept
-            self._seen[looker] = kept[0]
+            if self._kept is None or self._kept[0] <= began:
+                self._kept = (began, self._clock() - began, dump)
+            self._seen[looker] = max(began, self._seen.get(looker, began))
         return dump
-
-    def forget(self) -> None:
-        """The next `take` of every looker reads afresh: for a decision that
-        must not rest on a dump taken before it was asked (the amp's
-        restart, `Agent._amp_wiring_decided`)."""
-        with self._lock:
-            self._kept = None
 
 
 SHARED = SharedDump()
 
 
-def shared_pw_dump(looker: str, max_age: float, timeout: float = PW_DUMP_TIMEOUT) -> str:
+_AFRESH = threading.local()
+
+
+@contextlib.contextmanager
+def read_afresh():
+    """Within it, on this thread, `shared_pw_dump` runs `read_pw_dump`
+    itself and leaves `SHARED` alone: for a look a decision rests on (the
+    amp's switch or restart, `Agent._amp_wiring_decided`), which must be of
+    the graph since it was asked (#419's review, M2: a read already under
+    way when it was asked could otherwise hand it one begun before)."""
+    before = getattr(_AFRESH, "on", False)
+    _AFRESH.on = True
+    try:
+        yield
+    finally:
+        _AFRESH.on = before
+
+
+def shared_pw_dump(looker: str, max_age: float, timeout: float = PW_DUMP_TIMEOUT, gap: float = 0.0) -> str:
     """`SHARED.take`: the one `pw-dump` of the looks that run while a rig
-    plays, at most `max_age` seconds old and never the same one twice to
-    `looker`. Through the module's name, so a test's fresh `SHARED` is
-    the one used."""
-    return SHARED.take(looker, max_age, timeout)
+    plays (see `SharedDump`), or a read of its own within `read_afresh`.
+    Through the module's names, so a test's fresh `SHARED` and its stand-in
+    `read_pw_dump` are the ones used."""
+    if getattr(_AFRESH, "on", False):
+        return read_pw_dump(timeout)
+    return SHARED.take(looker, max_age, timeout, gap)
